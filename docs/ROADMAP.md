@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 237 个 xUnit 测试 | 持续扩充 |
+| 测试 | 243 个 xUnit 测试 | 持续扩充 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
@@ -284,9 +284,9 @@
 - [x] **HR-01** `.NET Hot Reload` 核心、重挂载引擎与演示宿主。完成于 2026-12-16。
   - 实现：在 `src/WowUI.Core` 新增最小生命周期与零反射状态保留钩子（`WowComponent.OnMounted`/`OnUnmounting`/`Unmount`、`NodeArena.InsertBefore`、`HotReloadStateBag`/`IHotReloadState`）；新增 Debug 专用零反射热重载库 `src/WowUI.HotReload`（`#if DEBUG` 注册 `MetadataUpdateHandler`、`HotReloadFeature` 静态裁剪开关、线程安全 `HotReloadSession`/`HotReloadMountHandle` 帧合并与异常保活、`EnterScope()` 绑定独立调度器、`WakeUiLoop` 唤醒空闲窗口）；新增 `samples/WowUI.Demo.HotReload`（复用 `ShowcaseApp` 与本地 `HotReloadBanner.wowui`，配置 `<Watch Include="**\*.wowui" />` 并接入按需渲染）并纳入 `WowUI.slnx`。
   - 验证：新增 `HotReloadRemountTests` 10 个测试（含非 `Current` 独立调度器、20 次 `ShowcaseApp` 连续重挂载 0 泄漏、异常恢复、兄弟顺序保持）；实测 `dotnet watch` 实时修改 `HotReloadBanner.wowui` 触发热重载（同 HWND `0x2A0CC0`、Remount `2.98 ms`、保留 `ClickCount=3` / `BannerClicks=2` 与暗色主题、前后截屏人工验收）；`build/verify.ps1 -Gpu -Aot` 全部通过（77/77 测试、0 警告、0 个 IL 警告、AOT 10.5 MB、GPU/AOT 45/45）；`samples/WowUI.Demo.HotReload` Release AOT 发布 0 个 IL 警告（`HotReloadEnabled=False`，AOT GPU 冒烟 30/30 帧）。
-- [ ] **HR-02** 亚 100 ms `.wowui` 纯样式极速热重载路径（替代 `M8-04`）：
-  - 范围：`WowUiStyleWatcher`（`FileSystemWatcher` + 去抖 + 原子保存重试 + `<script>`/`<template>` 与 `<style>` 哈希比对，仅纯 `<style>` 编辑走极速路径）；零反射 `HotReloadStyleEvaluator`（复用 `WowUI.Compiler.Core.WowUiParser`，以静态 `switch` 对 `AliasToken`/`MapToken`/`SeedToken` 属性及字面量 hex/px 求值并生成新 `ResolvedStyleSheet`）；经 `ReactiveScheduler.PostToFrame` 在下一帧替换样式表并重算子树样式，不销毁节点、不丢失组件/Signal 状态（`M2-01` 落地前确保已移除声明不残留）；输出 `Stopwatch` 端到端耗时指标（`HotReloadMetrics`）并对同哈希后续 `MetadataUpdateHandler` 更新去重；解析/CSS 错误输出诊断并保留上一有效样式表。
-  - 验收：`HotReloadStyleTests`（使用可控时钟/去抖，无真实等待：`<style>` 修改更新样式且 0 节点销毁、Signal 状态完好；移除属性不残留；无效 CSS 保留旧样式；`<template>`/`<script>` 修改归类为结构变更）；在 `samples/WowUI.Demo.HotReload` 实机 GPU 编辑独立 `.wowui` 组件，前后截屏验收且实测端到端延迟 < 100 ms；`build/verify.ps1 -Gpu -Aot` 通过（0 个 IL 警告）。
+- [x] **HR-02** 亚 100 ms `.wowui` 纯样式极速热重载路径（替代 `M8-04`）。完成于 2026-12-16。
+  - 实现：新增 `WowUiStyleWatcher`（`FileSystemWatcher` + 可注入 `TimeProvider` 去抖 + 原子保存重试 + `<script>`/`<template>` 与 `<style>` 哈希比对分类）、零反射 `HotReloadStyleEvaluator`（复用 `WowUI.Compiler.Core.WowUiParser` 单次解析产物与 `CssSelectorParser`，静态 `switch` 求值 `AliasToken`/`MapToken`/`SeedToken` 及 hex/rgb/px/排版/边框声明，兼容 M2-03 选择器与 M2-04 作用域）与 `HotReloadStyleApplier`（经 `RegisterScopedStyleSheet` + `ResolveTree` 替换作用域样式表，零节点销毁且保留 Signal 状态与内联覆写）；接入 `HotReloadMountHandle`/`HotReloadSession` 主题切换重求值与同哈希 `MetadataUpdateHandler` 去重，并在 `Demo.HotReload` 展示实时样式热替换耗时遥测。
+  - 验证：新增 `HotReloadStyleTests` 6 个可控时钟测试（纯样式/结构变更/解析错误分类、Token 与字面量求值、零节点重建保留状态与内联覆写、无效 CSS 诊断回退保留旧样式、可控 `FakeTimeProvider` 去抖、主题切换重求值与后续重挂载去重）；`samples/WowUI.Demo.HotReload` 实机 GPU 编辑 `HotReloadBanner.wowui` 截屏验收通过（`33.17 ms` 端到端 / `3.27 ms` 求值、`0 Nodes Rebuilt`、`Remounts: 0`、保留 `ClickCount=3`/`BannerClicks=2` 与暗色主题）；`build/verify.ps1 -Gpu -Aot` 全部通过（243/243 测试、0 警告、0 个 IL 警告、AOT 10.7 MB、GPU/AOT 45/45）；`samples/WowUI.Demo.HotReload` Release AOT 发布 0 个 IL 警告（`HotReloadEnabled=False`，AOT GPU 冒烟 30/30 帧）。
 - [ ] **HR-03** Release / Native AOT 零开销裁剪、样式系统 v1 对齐与容错加固：
   - 范围：对接 `M2-01`（计算样式重置）、`M2-02`（继承属性）、`M2-03`（完整选择器与特异性）、`M2-04`（组件作用域隔离）；重挂载 `Build()` 抛异常时回滚至有效界面；在 `Demo.HotReload` 中展示热重载状态遥测（模式、延迟 ms、次数、最近错误）；对 `samples/WowUI.Demo.HotReload` 执行 Release Native AOT 发布验证，确认 `WowUI.HotReload.IsSupported=false` 静态裁剪生效。
   - 验收：`HotReloadResilienceTests`（异常回滚、M2 选择器与作用域热替换一致性、Release 特性开关禁用行为）；`build/verify.ps1 -Gpu -Aot`（`Demo.Desktop`）与 `dotnet publish samples/WowUI.Demo.HotReload -c Release -r win-x64` 均 0 个 `IL2xxx`/`IL3xxx` 警告且通过 GPU 冒烟测试。
