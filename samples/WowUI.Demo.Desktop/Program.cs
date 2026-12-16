@@ -45,6 +45,7 @@ var textTypographyTest = args.Contains("--text-typography-test", StringComparer.
 var repaintBoundaryTest = args.Contains("--repaint-boundary-test", StringComparer.OrdinalIgnoreCase);
 var dualThreadTest = args.Contains("--dual-thread-test", StringComparer.OrdinalIgnoreCase);
 var compositorTest = args.Contains("--compositor-test", StringComparer.OrdinalIgnoreCase);
+var effectsTest = args.Contains("--effects-test", StringComparer.OrdinalIgnoreCase);
 var singleThreadMode = args.Contains("--single-thread", StringComparer.OrdinalIgnoreCase);
 var eagerFonts = args.Contains("--eager-fonts", StringComparer.OrdinalIgnoreCase);
 
@@ -54,7 +55,7 @@ if (headless || !OperatingSystem.IsWindows())
     return 0;
 }
 
-return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
+return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
 
 static int RunNativeWin32ImpellerDemo(
     int smokeTestFrames,
@@ -66,6 +67,7 @@ static int RunNativeWin32ImpellerDemo(
     bool repaintBoundaryTest,
     bool dualThreadTest,
     bool compositorTest,
+    bool effectsTest,
     bool singleThreadMode,
     bool eagerFonts,
     string? screenshotPath,
@@ -419,6 +421,18 @@ static int RunNativeWin32ImpellerDemo(
         try
         {
             return RunScriptedCompositorTest(window, backend, layout, screenshotPath);
+        }
+        finally
+        {
+            remoteServer?.Dispose();
+        }
+    }
+
+    if (effectsTest)
+    {
+        try
+        {
+            return RunScriptedEffectsTest(window, backend, layout, screenshotPath);
         }
         finally
         {
@@ -1862,6 +1876,242 @@ static int RunScriptedCompositorTest(
 
     Console.WriteLine(
         $"[CompositorTest] PASS | SaveLayerOverlap=RGB({saveOverlapRgb.R},{saveOverlapRgb.G},{saveOverlapRgb.B}) vs NaiveAlphaOverlap=RGB({naiveOverlapRgb.R},{naiveOverlapRgb.G},{naiveOverlapRgb.B}) | DiffHole=RGB({holeCenterRgb.R},{holeCenterRgb.G},{holeCenterRgb.B}) inside Ring=RGB({diffRingRgb.R},{diffRingRgb.G},{diffRingRgb.B}) | WebGPU WOW2={encodedBytes}B ({decoded.Commands.Length} cmds) | RBMatrixCacheHit=100%");
+    return 0;
+}
+
+static int RunScriptedEffectsTest(
+    Win32NativeWindow window,
+    ImpellerRenderBackend backend,
+    FlexLayoutEngine layout,
+    string? screenshotPath)
+{
+    Console.WriteLine("[EffectsTest] Verifying M4-05 outer/inset box-shadow, AntD elevation tokens, linear/radial gradients & WebGPU round-trip...");
+
+    var lightTheme = ThemeEngine.Resolve(new ThemeConfig { Algorithms = [ThemeAlgorithm.Default] });
+    var dl = new DisplayList { ClearColorRgba = ColorRgba.FromHex("#F5F5F5").Packed };
+    var white = ColorRgba.FromHex("#FFFFFF").Packed;
+    var darkText = ColorRgba.FromHex("#1F1F1F").Packed;
+    var mutedLight = ColorRgba.FromHex("#595959").Packed;
+    var mutedDark = ColorRgba.FromHex("#BFBFBF").Packed;
+    var boldStyle = new TextParagraphStyle { FontWeight = 600 };
+
+    // Top half (#F5F5F5 light surface) & bottom half (#141414 dark surface)
+    dl.DrawRect(new LayoutRect(0, 0, 960, 266), ColorRgba.FromHex("#F5F5F5").Packed);
+    dl.DrawRect(new LayoutRect(0, 266, 960, 274), ColorRgba.FromHex("#141414").Packed);
+
+    // ---- Quadrant 1 (Top-Left): Multi-Layer AntD Elevation Shadows ----
+    dl.DrawText(new LayoutRect(24, 14, 440, 22), "1. Multi-Layer AntD Elevation Box-Shadows (Light Surface)", 14f, darkText, boldStyle);
+
+    // 1a. AntD BoxShadowTertiary (subtle card)
+    var card1a = new LayoutRect(24, 52, 132, 176);
+    dl.DrawBoxShadows(card1a, 12f, lightTheme.Alias.BoxShadowTertiary);
+    dl.DrawRRect(card1a, 12f, white);
+    dl.DrawBorderRRect(card1a, 12f, 1f, ColorRgba.FromHex("#F0F0F0").Packed);
+    dl.DrawText(new LayoutRect(card1a.X + 12, card1a.Y + 18, 108, 44), "AntD\nTertiary\n3-Layer", 13f, darkText, boldStyle);
+    dl.DrawText(new LayoutRect(card1a.X + 12, card1a.Y + 128, 108, 36), "Subtle Card\nElevation", 11f, mutedLight);
+
+    // 1b. AntD Default BoxShadow (3-layer modal/popover elevation)
+    var card1b = new LayoutRect(176, 52, 132, 176);
+    dl.DrawBoxShadows(card1b, 12f, lightTheme.Alias.BoxShadow);
+    dl.DrawRRect(card1b, 12f, white);
+    dl.DrawText(new LayoutRect(card1b.X + 12, card1b.Y + 18, 108, 44), "AntD\nBoxShadow\n3-Layer", 13f, darkText, boldStyle);
+    dl.DrawText(new LayoutRect(card1b.X + 12, card1b.Y + 128, 108, 36), "0 6 16 / 0 3 6 -4\n0 9 28 8", 11f, mutedLight);
+
+    // 1c. Strong Elevated + Spread Drop Shadow (pixel-verified below bottom edge)
+    var card1c = new LayoutRect(328, 52, 132, 176);
+    ReadOnlySpan<BoxShadowEffect> strongElev =
+    [
+        new(0f, 14f, 24f, -2f, new ColorRgba(0, 0, 0, 120).Packed),
+        new(0f, 6f, 10f, 2f, new ColorRgba(22, 119, 255, 64).Packed)
+    ];
+    dl.DrawBoxShadows(card1c, 14f, strongElev);
+    dl.DrawRRect(card1c, 14f, white);
+    dl.DrawText(new LayoutRect(card1c.X + 12, card1c.Y + 18, 108, 44), "Elevated\nSpread +\nBlue Tint", 13f, darkText, boldStyle);
+    dl.DrawText(new LayoutRect(card1c.X + 12, card1c.Y + 128, 108, 36), "y=14 blur=24\nspread=-2/+2", 11f, mutedLight);
+
+    // ---- Quadrant 2 (Top-Right): Inset Shadows & Combined Outer + Inset ----
+    dl.DrawText(new LayoutRect(496, 14, 440, 22), "2. Inset Shadows & Combined Outer + Inset Layers", 14f, darkText, boldStyle);
+
+    // 2a. Deep Recessed Inset Well (pixel-verified inner top edge vs white center)
+    var card2a = new LayoutRect(496, 52, 136, 176);
+    dl.DrawRRect(card2a, 14f, white);
+    dl.DrawBoxShadow(card2a, 14f, new BoxShadowEffect(0f, 10f, 18f, 2f, new ColorRgba(0, 0, 0, 140).Packed, Inset: true));
+    dl.DrawBorderRRect(card2a, 14f, 1f, ColorRgba.FromHex("#D9D9D9").Packed);
+    dl.DrawText(new LayoutRect(card2a.X + 12, card2a.Y + 44, 112, 44), "Inset Well\nTop Shadow", 13f, darkText, boldStyle);
+    dl.DrawText(new LayoutRect(card2a.X + 12, card2a.Y + 132, 112, 36), "inset 0 10 18 2\nrgba(0,0,0,.55)", 11f, mutedLight);
+
+    // 2b. Colored Inner Glow Inset
+    var card2b = new LayoutRect(648, 52, 136, 176);
+    dl.DrawRRect(card2b, 16f, ColorRgba.FromHex("#F0F5FF").Packed);
+    dl.DrawBoxShadow(card2b, 16f, new BoxShadowEffect(0f, 0f, 22f, 4f, new ColorRgba(22, 119, 255, 190).Packed, Inset: true));
+    dl.DrawBorderRRect(card2b, 16f, 1.5f, ColorRgba.FromHex("#69B1FF").Packed);
+    dl.DrawText(new LayoutRect(card2b.X + 12, card2b.Y + 64, 112, 56), "Inset\nBlue Glow", 13f, ColorRgba.FromHex("#0958D9").Packed, boldStyle);
+    dl.DrawText(new LayoutRect(card2b.X + 12, card2b.Y + 128, 112, 36), "inset 0 0 22 4\n#1677FF", 11f, mutedLight);
+
+    // 2c. Combined Outer Elevation + Subtle Inset Highlight/Shadow
+    var card2c = new LayoutRect(800, 52, 136, 176);
+    var combinedCss = BoxShadowEffect.ParseCss("0 10px 22px 0px rgba(114, 46, 209, 0.35), inset 0 6px 12px 0px rgba(114, 46, 209, 0.30)");
+    dl.DrawBoxShadow(card2c, 16f, in combinedCss[0]);
+    dl.DrawRRect(card2c, 16f, white);
+    dl.DrawBoxShadow(card2c, 16f, in combinedCss[1]);
+    dl.DrawText(new LayoutRect(card2c.X + 12, card2c.Y + 64, 112, 56), "Outer +\nInset CSS", 13f, ColorRgba.FromHex("#531DAB").Packed, boldStyle);
+    dl.DrawText(new LayoutRect(card2c.X + 12, card2c.Y + 128, 112, 36), "CSS Parser\n2 Layers", 11f, mutedLight);
+
+    // ---- Quadrant 3 (Bottom-Left): Colored Glows & Multi-Stop Linear Gradients ----
+    dl.DrawText(new LayoutRect(24, 280, 440, 22), "3. Colored Glow Shadows & Multi-Stop Linear Gradients", 14f, white, boldStyle);
+
+    // 3a. Neon Blue/Purple Glow + 135deg 3-stop Linear Gradient
+    var card3a = new LayoutRect(28, 316, 204, 92);
+    ReadOnlySpan<BoxShadowEffect> neonGlow =
+    [
+        new(0f, 0f, 26f, 4f, new ColorRgba(22, 119, 255, 220).Packed),
+        new(0f, 8f, 18f, 0f, new ColorRgba(114, 46, 209, 180).Packed)
+    ];
+    var grad135 = LinearGradientBrush.Parse("linear-gradient(135deg, #1677FF 0%, #722ED1 52%, #EB2F96 100%)");
+    dl.DrawBoxShadows(card3a, 14f, neonGlow);
+    dl.DrawLinearGradientRRect(card3a, 14f, grad135);
+    dl.DrawText(new LayoutRect(card3a.X + 14, card3a.Y + 16, 176, 24), "135deg + Neon Glow", 14f, white, boldStyle);
+    dl.DrawText(new LayoutRect(card3a.X + 14, card3a.Y + 46, 176, 30), "#1677FF -> #722ED1 -> #EB2F96", 11f, white);
+
+    // 3b. Horizontal Sunset Linear Gradient (pixel-verified red-left -> green-right)
+    var card3b = new LayoutRect(252, 316, 204, 92);
+    var gradSunset = LinearGradientBrush.Parse("linear-gradient(to right, #FA541C 0%, #FAAD14 50%, #52C41A 100%)");
+    dl.DrawBoxShadow(card3b, 14f, new BoxShadowEffect(0f, 4f, 18f, 0f, new ColorRgba(250, 140, 22, 150).Packed));
+    dl.DrawLinearGradientRRect(card3b, 14f, gradSunset);
+    dl.DrawText(new LayoutRect(card3b.X + 14, card3b.Y + 16, 176, 24), "to right (3 Stops)", 14f, darkText, boldStyle);
+    dl.DrawText(new LayoutRect(card3b.X + 14, card3b.Y + 46, 176, 30), "#FA541C -> #FAAD14 -> #52C41A", 11f, darkText);
+
+    // 3c. Diagonal to bottom right Linear Gradient
+    var card3c = new LayoutRect(28, 428, 428, 86);
+    var gradDiag = LinearGradientBrush.Parse("linear-gradient(to bottom right, #13C2C2 0%, #1677FF 55%, #002C8C 100%)");
+    dl.DrawBoxShadow(card3c, 12f, new BoxShadowEffect(0f, 6f, 20f, 0f, new ColorRgba(19, 194, 194, 120).Packed));
+    dl.DrawLinearGradientRRect(card3c, 12f, gradDiag);
+    dl.DrawText(new LayoutRect(card3c.X + 16, card3c.Y + 16, 396, 24), "to bottom right Diagonal (Cyan -> Blue -> Navy)", 14f, white, boldStyle);
+    dl.DrawText(new LayoutRect(card3c.X + 16, card3c.Y + 46, 396, 24), "ImpellerColorSource.CreateLinearGradientNew + ImpellerMaskFilter.CreateBlurNew", 11f, ColorRgba.FromHex("#E6F4FF").Packed);
+
+    // ---- Quadrant 4 (Bottom-Right): Radial Gradients & WebGPU Parity ----
+    dl.DrawText(new LayoutRect(496, 280, 440, 22), "4. Radial Gradients & WebGPU WOW2 Round-Trip Parity", 14f, white, boldStyle);
+
+    // 4a. Spotlight Orb Radial Gradient (pixel-verified bright focal highlight vs deep blue rim)
+    var card4a = new LayoutRect(504, 316, 124, 124);
+    var gradOrb = RadialGradientBrush.Parse("radial-gradient(circle at 32% 30%, #FFFFFF 0%, #69B1FF 28%, #1677FF 62%, #001D66 100%)");
+    dl.DrawBoxShadow(card4a, 62f, new BoxShadowEffect(0f, 0f, 24f, 2f, new ColorRgba(64, 150, 255, 200).Packed));
+    dl.DrawRadialGradientRRect(card4a, 62f, gradOrb);
+
+    // 4b. Multi-Stop Aurora Radial Gradient Card
+    var card4b = new LayoutRect(648, 316, 288, 124);
+    var gradAurora = RadialGradientBrush.Parse("radial-gradient(circle at 25% 50%, #FAAD14 0%, #EB2F96 46%, #722ED1 82%, #1F1F1F 100%)");
+    dl.DrawBoxShadow(card4b, 14f, new BoxShadowEffect(0f, 6f, 22f, 0f, new ColorRgba(235, 47, 150, 140).Packed));
+    dl.DrawRadialGradientRRect(card4b, 14f, gradAurora);
+    dl.DrawText(new LayoutRect(card4b.X + 16, card4b.Y + 18, 256, 24), "Radial Aurora (4 Stops)", 14f, white, boldStyle);
+    dl.DrawText(new LayoutRect(card4b.X + 16, card4b.Y + 48, 256, 56), "circle at 25% 50%\n#FAAD14 -> #EB2F96 -> #722ED1", 12f, white);
+
+    // Verify WebGPU round-trip + RenderFramePipeline integration
+    var encodedCmdCount = dl.CommandCount;
+    using var webBackend = new WebGpuRenderBackend();
+    var encodedBytes = webBackend.EncodeDisplayList(dl, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, expandLayers: false);
+    webBackend.SubmitFrame(dl, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+    var decoded = WebGpuRenderBackend.DecodeDisplayList(webBackend.LastEncodedFrame);
+
+    var roundTripOk = decoded.ProtocolVersion == WebGpuRenderBackend.ProtocolVersion
+        && decoded.Commands.Length == encodedCmdCount
+        && decoded.Commands.Any(c => c.Kind == DisplayListCommandKind.DrawBoxShadow && !c.BoxShadow.Inset)
+        && decoded.Commands.Any(c => c.Kind == DisplayListCommandKind.DrawBoxShadow && c.BoxShadow.Inset)
+        && decoded.Commands.Any(c => c.Kind == DisplayListCommandKind.DrawLinearGradientRRect)
+        && decoded.Commands.Any(c => c.Kind == DisplayListCommandKind.DrawRadialGradientRRect);
+
+    // Also verify RenderFramePipeline SetNodeBoxShadows & SetNodeBackgroundGradient
+    var pArena = new NodeArena();
+    var pPipeline = new RenderFramePipeline(pArena, new ReactiveScheduler(), layout, backend);
+    var pRoot = pArena.CreateNode(ElementTag.Root, "EffectsRoot");
+    var pCard = pArena.CreateNode(ElementTag.Div, "EffectsCard");
+    pArena.GetLayoutSpec(pCard) = new NodeLayoutSpec { HasExplicitWidth = true, Width = 200f, HasExplicitHeight = true, Height = 80f };
+    pArena.GetVisualStyle(pCard).BorderRadius = 10f;
+    pArena.AppendChild(pRoot, pCard);
+    pPipeline.SetNodeBoxShadows(pCard, lightTheme.Alias.BoxShadow);
+    pPipeline.SetNodeBackgroundGradient(pCard, grad135);
+    var pMetrics = pPipeline.TickFrame(pRoot, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+    var pipelineOk = !pMetrics.Skipped && pMetrics.DrawCommands >= 4;
+
+    dl.DrawRRect(new LayoutRect(496, 456, 440, 58), 10f, ColorRgba.FromHex("#1F1F1F").Packed);
+    dl.DrawBorderRRect(new LayoutRect(496, 456, 440, 58), 10f, 1f, ColorRgba.FromHex("#303030").Packed);
+    dl.DrawText(
+        new LayoutRect(510, 464, 412, 22),
+        $"WOW{decoded.ProtocolVersion}: {encodedBytes}B ({decoded.Commands.Length}/{encodedCmdCount} cmds) | RoundTrip={(roundTripOk ? "PASS" : "FAIL")} | Pipeline={(pipelineOk ? "PASS" : "FAIL")}",
+        11.5f,
+        roundTripOk && pipelineOk ? ColorRgba.FromHex("#95DE64").Packed : ColorRgba.FromHex("#FF4D4F").Packed,
+        boldStyle);
+    dl.DrawText(new LayoutRect(510, 488, 412, 20), "Snapshot-safe DisplayList IR + Zero-Alloc Steady-State", 11f, mutedDark);
+
+    for (var i = 0; i < 3; i++)
+    {
+        _ = window.PollEvents();
+        backend.SubmitFrame(dl, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+        Win32NativeWindow.WaitForVsync();
+    }
+    backend.Flush();
+
+    var capturePath = string.IsNullOrWhiteSpace(screenshotPath)
+        ? Path.Combine(Path.GetTempPath(), $"wowui_effects_test_{Environment.ProcessId}.bmp")
+        : screenshotPath;
+    var deleteTempCapture = string.IsNullOrWhiteSpace(screenshotPath);
+
+    Win32NativeWindow.WaitForVsync();
+    if (!window.CaptureClientAreaBmp(capturePath))
+    {
+        Console.Error.WriteLine("[EffectsTest FAIL] Failed to capture effects BMP.");
+        return 1;
+    }
+
+    var scale = MathF.Max(1f, window.ScaleFactor);
+    (byte R, byte G, byte B) Sample(float lx, float ly)
+        => SampleBmpPixelRgb(capturePath, (int)MathF.Round(lx * scale), (int)MathF.Round(ly * scale));
+
+    // 1. Outer drop shadow pixel directly below card1c bottom edge (y=228 -> y=236) vs clean light bg
+    var lightBgRgb = Sample(10, 252);
+    var outerShadowRgb = Sample(394, 236);
+    // 2. Inset shadow pixel near top inner edge of card2a (y=58) vs pure white interior of card2a (y=162)
+    var insetEdgeRgb = Sample(564, 58);
+    var insetCenterRgb = Sample(564, 162);
+    // 3. Colored neon glow halo pixel right above card3a (y=308) on #141414 dark surface
+    var darkBgRgb = Sample(10, 530);
+    var neonGlowRgb = Sample(130, 308);
+    // 4. Linear gradient card3b left (#FA541C) vs right (#52C41A)
+    var linLeftRgb = Sample(266, 396);
+    var linRightRgb = Sample(442, 396);
+    // 5. Radial gradient orb card4a highlight focal point (~32%, 30% -> 544, 353) vs outer rim (612, 410)
+    var radFocalRgb = Sample(544, 353);
+    var radRimRgb = Sample(608, 412);
+
+    if (deleteTempCapture && File.Exists(capturePath))
+    {
+        File.Delete(capturePath);
+    }
+    else if (!deleteTempCapture)
+    {
+        Console.WriteLine($"[Screenshot] Saved effects GPU frame to {capturePath}");
+    }
+
+    window.RequestClose();
+    _ = window.PollEvents();
+
+    var outerShadowOk = lightBgRgb.R - outerShadowRgb.R >= 18;
+    var insetShadowOk = insetCenterRgb.R > 235 && insetCenterRgb.R - insetEdgeRgb.R >= 20;
+    var neonGlowOk = neonGlowRgb.B > darkBgRgb.B + 35;
+    var linearGradOk = linLeftRgb.R > linLeftRgb.G + 60 && linRightRgb.G > linRightRgb.R + 40;
+    var radialGradOk = radFocalRgb.R > 180 && radFocalRgb.G > 200 && radFocalRgb.B > 220
+        && radRimRgb.B > radRimRgb.R + 60 && radFocalRgb.R > radRimRgb.R + 120;
+
+    var passed = roundTripOk && pipelineOk && outerShadowOk && insetShadowOk && neonGlowOk && linearGradOk && radialGradOk;
+    if (!passed)
+    {
+        Console.Error.WriteLine(
+            $"[EffectsTest FAIL] roundTrip={roundTripOk} pipeline={pipelineOk} outerShadow={outerShadowOk}(bg={lightBgRgb},shadow={outerShadowRgb}) insetShadow={insetShadowOk}(edge={insetEdgeRgb},center={insetCenterRgb}) neonGlow={neonGlowOk}(bg={darkBgRgb},glow={neonGlowRgb}) linearGrad={linearGradOk}(left={linLeftRgb},right={linRightRgb}) radialGrad={radialGradOk}(focal={radFocalRgb},rim={radRimRgb})");
+        return 1;
+    }
+
+    Console.WriteLine(
+        $"[EffectsTest] PASS | OuterShadow={outerShadowRgb} vs LightBg={lightBgRgb} | InsetEdge={insetEdgeRgb} vs Center={insetCenterRgb} | NeonGlow={neonGlowRgb} vs DarkBg={darkBgRgb} | LinearGrad(L={linLeftRgb}->R={linRightRgb}) | RadialOrb(Focal={radFocalRgb}->Rim={radRimRgb}) | WebGPU WOW2={encodedBytes}B ({decoded.Commands.Length} cmds)");
     return 0;
 }
 

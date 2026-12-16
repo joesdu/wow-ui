@@ -3,6 +3,7 @@ using System.Numerics;
 using WowUI.Core;
 using WowUI.Layout;
 using WowUI.Reactive;
+using WowUI.Style;
 
 namespace WowUI.Rendering.Abstractions;
 
@@ -56,6 +57,8 @@ public sealed class RenderFramePipeline
     private readonly Dictionary<uint, TextParagraphStyle> _nodeTextStyles = new();
     private readonly Dictionary<uint, NodeClipSpec> _nodeClips = new();
     private readonly Dictionary<uint, NodeTransformSpec> _nodeTransforms = new();
+    private readonly Dictionary<uint, BoxShadowEffect[]> _nodeBoxShadows = new();
+    private readonly Dictionary<uint, GradientBrush> _nodeGradients = new();
     private readonly HashSet<uint> _baselineAlignedRows = new();
     private readonly List<uint> _retiredBoundaryIds = new();
     private readonly List<uint> _pruneScratch = new();
@@ -245,6 +248,119 @@ public sealed class RenderFramePipeline
     public NodeTransformSpec? GetNodeTransform(NodeId node)
         => !node.IsNone && _arena.IsAlive(node) && _nodeTransforms.TryGetValue(node.RawValue, out var spec) ? spec : null;
 
+    /// <summary>
+    /// Attaches or clears multi-layer <c>box-shadow</c> effects for <paramref name="node"/>.
+    /// Layers are defensively copied into an immutable array so steady-state frame recording allocates zero bytes.
+    /// </summary>
+    public void SetNodeBoxShadows(NodeId node, IReadOnlyList<BoxShadowEffect>? shadows)
+    {
+        if (node.IsNone) return;
+        if (shadows is null || shadows.Count == 0)
+        {
+            _nodeBoxShadows.Remove(node.RawValue);
+        }
+        else
+        {
+            var copy = new BoxShadowEffect[shadows.Count];
+            for (var i = 0; i < shadows.Count; i++) copy[i] = shadows[i];
+            _nodeBoxShadows[node.RawValue] = copy;
+        }
+
+        if (_arena.IsAlive(node))
+        {
+            _arena.MarkDirty(node, DirtyFlags.Paint);
+        }
+        RequestFrame();
+    }
+
+    /// <summary>Attaches or clears multi-layer <c>box-shadow</c> effects from a span.</summary>
+    public void SetNodeBoxShadows(NodeId node, ReadOnlySpan<BoxShadowEffect> shadows)
+    {
+        if (node.IsNone) return;
+        if (shadows.IsEmpty)
+        {
+            _nodeBoxShadows.Remove(node.RawValue);
+        }
+        else
+        {
+            _nodeBoxShadows[node.RawValue] = shadows.ToArray();
+        }
+
+        if (_arena.IsAlive(node))
+        {
+            _arena.MarkDirty(node, DirtyFlags.Paint);
+        }
+        RequestFrame();
+    }
+
+    /// <summary>Attaches or clears a multi-layer <see cref="BoxShadowToken"/> (such as AntD <c>AliasToken.BoxShadow</c>) for <paramref name="node"/>.</summary>
+    public void SetNodeBoxShadows(NodeId node, in BoxShadowToken token)
+    {
+        if (node.IsNone) return;
+        if (token.LayerCount == 0)
+        {
+            _nodeBoxShadows.Remove(node.RawValue);
+        }
+        else
+        {
+            _nodeBoxShadows[node.RawValue] = BoxShadowEffect.FromToken(in token);
+        }
+
+        if (_arena.IsAlive(node))
+        {
+            _arena.MarkDirty(node, DirtyFlags.Paint);
+        }
+        RequestFrame();
+    }
+
+    /// <summary>Attaches or clears a single <c>box-shadow</c> effect for <paramref name="node"/>.</summary>
+    public void SetNodeBoxShadow(NodeId node, BoxShadowEffect? shadow)
+    {
+        if (node.IsNone) return;
+        if (shadow is null || !shadow.Value.IsVisible)
+        {
+            _nodeBoxShadows.Remove(node.RawValue);
+        }
+        else
+        {
+            _nodeBoxShadows[node.RawValue] = [shadow.Value];
+        }
+
+        if (_arena.IsAlive(node))
+        {
+            _arena.MarkDirty(node, DirtyFlags.Paint);
+        }
+        RequestFrame();
+    }
+
+    /// <summary>Gets the explicit <c>box-shadow</c> layers attached to <paramref name="node"/>, if any.</summary>
+    public IReadOnlyList<BoxShadowEffect>? GetNodeBoxShadows(NodeId node)
+        => !node.IsNone && _arena.IsAlive(node) && _nodeBoxShadows.TryGetValue(node.RawValue, out var shadows) ? shadows : null;
+
+    /// <summary>Attaches or clears a linear or radial gradient background brush for <paramref name="node"/>.</summary>
+    public void SetNodeBackgroundGradient(NodeId node, GradientBrush? gradient)
+    {
+        if (node.IsNone) return;
+        if (gradient is null)
+        {
+            _nodeGradients.Remove(node.RawValue);
+        }
+        else
+        {
+            _nodeGradients[node.RawValue] = gradient.CreateImmutableSnapshot();
+        }
+
+        if (_arena.IsAlive(node))
+        {
+            _arena.MarkDirty(node, DirtyFlags.Paint);
+        }
+        RequestFrame();
+    }
+
+    /// <summary>Gets the gradient background brush attached to <paramref name="node"/>, if any.</summary>
+    public GradientBrush? GetNodeBackgroundGradient(NodeId node)
+        => !node.IsNone && _arena.IsAlive(node) && _nodeGradients.TryGetValue(node.RawValue, out var grad) ? grad : null;
+
     public RenderFramePipeline(
         NodeArena arena,
         ReactiveScheduler reactive,
@@ -369,7 +485,7 @@ public sealed class RenderFramePipeline
         PrepareRepaintBoundariesBeforeLayout();
         if (treeCountChanged)
         {
-            PruneDeadNodeTypography();
+            PruneDeadNodeMetadata();
         }
 
         // 4. Incremental Pure C# Flexbox Layout
@@ -533,7 +649,7 @@ public sealed class RenderFramePipeline
         return count;
     }
 
-    private void PruneDeadNodeTypography()
+    private void PruneDeadNodeMetadata()
     {
         if (_nodeTextStyles.Count > 0)
         {
@@ -596,6 +712,38 @@ public sealed class RenderFramePipeline
             for (var i = 0; i < _pruneScratch.Count; i++)
             {
                 _nodeTransforms.Remove(_pruneScratch[i]);
+            }
+        }
+
+        if (_nodeBoxShadows.Count > 0)
+        {
+            _pruneScratch.Clear();
+            foreach (var rawId in _nodeBoxShadows.Keys)
+            {
+                if (!_arena.IsAlive(new NodeId(rawId)))
+                {
+                    _pruneScratch.Add(rawId);
+                }
+            }
+            for (var i = 0; i < _pruneScratch.Count; i++)
+            {
+                _nodeBoxShadows.Remove(_pruneScratch[i]);
+            }
+        }
+
+        if (_nodeGradients.Count > 0)
+        {
+            _pruneScratch.Clear();
+            foreach (var rawId in _nodeGradients.Keys)
+            {
+                if (!_arena.IsAlive(new NodeId(rawId)))
+                {
+                    _pruneScratch.Add(rawId);
+                }
+            }
+            for (var i = 0; i < _pruneScratch.Count; i++)
+            {
+                _nodeGradients.Remove(_pruneScratch[i]);
             }
         }
     }
@@ -798,12 +946,89 @@ public sealed class RenderFramePipeline
             target.PushSaveLayer(borderBox, Math.Clamp(visual.Opacity, 0f, 1f));
         }
 
+        BoxShadowEffect[]? explicitShadows = null;
+        var hasExplicitShadows = _nodeBoxShadows.Count > 0
+            && _nodeBoxShadows.TryGetValue(node.RawValue, out explicitShadows)
+            && explicitShadows is { Length: > 0 };
+        var styledShadowToken = BoxShadowToken.None;
+        var hasStyledShadows = !hasExplicitShadows
+            && StyleResolver.TryGetComputedBoxShadow(_arena, node, out styledShadowToken);
+
+        // 1. Outer box-shadows (painted behind element background in CSS back-to-front order)
+        if (hasExplicitShadows)
+        {
+            for (var i = explicitShadows!.Length - 1; i >= 0; i--)
+            {
+                if (!explicitShadows[i].Inset)
+                {
+                    target.DrawBoxShadow(borderBox, visual.BorderRadius, in explicitShadows[i]);
+                }
+            }
+        }
+        else if (hasStyledShadows)
+        {
+            Span<BoxShadowEffect> styledLayers = stackalloc BoxShadowEffect[3];
+            var layerCount = BoxShadowEffect.CopyFromToken(in styledShadowToken, styledLayers);
+            for (var i = layerCount - 1; i >= 0; i--)
+            {
+                if (!styledLayers[i].Inset)
+                {
+                    target.DrawBoxShadow(borderBox, visual.BorderRadius, in styledLayers[i]);
+                }
+            }
+        }
+
+        // 2. Solid background color (paints underneath gradient if gradient has translucent stops)
         if ((visual.BackgroundRgba >> 24) != 0)
         {
             if (visual.BorderRadius > 0f)
                 target.DrawRRect(borderBox, visual.BorderRadius, visual.BackgroundRgba);
             else
                 target.DrawRect(borderBox, visual.BackgroundRgba);
+        }
+
+        // 3. Linear or radial gradient background
+        if (_nodeGradients.Count > 0 && _nodeGradients.TryGetValue(node.RawValue, out var nodeGradient))
+        {
+            target.DrawGradientRRect(borderBox, visual.BorderRadius, nodeGradient);
+        }
+
+        // 4. Inset box-shadows (painted over background inside padding-box, beneath border and children)
+        if (hasExplicitShadows || hasStyledShadows)
+        {
+            var insetRect = box.Border.Horizontal > 0f || box.Border.Vertical > 0f
+                ? new LayoutRect(
+                    borderBox.X + box.Border.Left,
+                    borderBox.Y + box.Border.Top,
+                    MathF.Max(0f, borderBox.Width - box.Border.Horizontal),
+                    MathF.Max(0f, borderBox.Height - box.Border.Vertical))
+                : borderBox;
+            var insetRadius = box.Border.Horizontal > 0f || box.Border.Vertical > 0f
+                ? LayoutStyleTable.ComputeInnerClipRadius(visual.BorderRadius, in box.Border)
+                : visual.BorderRadius;
+
+            if (hasExplicitShadows)
+            {
+                for (var i = explicitShadows!.Length - 1; i >= 0; i--)
+                {
+                    if (explicitShadows[i].Inset)
+                    {
+                        target.DrawBoxShadow(insetRect, insetRadius, in explicitShadows[i]);
+                    }
+                }
+            }
+            else
+            {
+                Span<BoxShadowEffect> styledLayers = stackalloc BoxShadowEffect[3];
+                var layerCount = BoxShadowEffect.CopyFromToken(in styledShadowToken, styledLayers);
+                for (var i = layerCount - 1; i >= 0; i--)
+                {
+                    if (styledLayers[i].Inset)
+                    {
+                        target.DrawBoxShadow(insetRect, insetRadius, in styledLayers[i]);
+                    }
+                }
+            }
         }
 
         if ((visual.BorderColorRgba >> 24) != 0 && box.Border.Top > 0f)

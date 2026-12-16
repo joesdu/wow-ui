@@ -1,6 +1,7 @@
 using System.Numerics;
 using WowUI.Core;
 using WowUI.Layout;
+using WowUI.Style;
 
 namespace WowUI.Rendering.Abstractions;
 
@@ -18,7 +19,10 @@ public enum DisplayListCommandKind : byte
     PushClipRRect = 10,
     PushSaveLayer = 11,
     PopSaveLayer = 12,
-    PushTransformMatrix = 13
+    PushTransformMatrix = 13,
+    DrawBoxShadow = 14,
+    DrawLinearGradientRRect = 15,
+    DrawRadialGradientRRect = 16
 }
 
 /// <summary>Boolean clipping combination mode shared by NImpeller and WebGPU/WebGL2 backends.</summary>
@@ -44,7 +48,9 @@ public readonly record struct DisplayListCommand(
     float Opacity = 1f,
     TextParagraphStyle? TextStyle = null,
     Matrix3x2 Transform = default,
-    ClipOperation ClipOp = ClipOperation.Intersect);
+    ClipOperation ClipOp = ClipOperation.Intersect,
+    BoxShadowEffect BoxShadow = default,
+    GradientBrush? Gradient = null);
 
 public sealed class DisplayList
 {
@@ -111,6 +117,14 @@ public sealed class DisplayList
                     cmd = cmd with { TextStyle = frozen };
                 }
             }
+            if (cmd.Gradient is not null)
+            {
+                var frozenGrad = cmd.Gradient.CreateImmutableSnapshot();
+                if (!ReferenceEquals(frozenGrad, cmd.Gradient))
+                {
+                    cmd = cmd with { Gradient = frozenGrad };
+                }
+            }
             _commands.Add(cmd);
         }
 
@@ -172,6 +186,77 @@ public sealed class DisplayList
     public void PopTransform() => _commands.Add(new(DisplayListCommandKind.PopTransform, default, 0));
     public void DrawLayer(LayoutRect rect, uint layerId, uint layerVersion, float opacity = 1f)
         => _commands.Add(new(DisplayListCommandKind.DrawLayer, rect, 0u, 0f, 0f, 14f, null, layerId, layerVersion, Math.Clamp(opacity, 0f, 1f)));
+
+    /// <summary>Records a single outer or inset <c>box-shadow</c> pass around/inside <paramref name="rect"/>.</summary>
+    public void DrawBoxShadow(LayoutRect rect, float radius, in BoxShadowEffect shadow)
+    {
+        if (!shadow.IsVisible) return;
+        _commands.Add(new(
+            DisplayListCommandKind.DrawBoxShadow,
+            rect,
+            shadow.ColorRgba,
+            Radius: MathF.Max(0f, radius),
+            BoxShadow: shadow));
+    }
+
+    /// <summary>Records multiple <c>box-shadow</c> layers in W3C CSS back-to-front order (layer 0 painted on top).</summary>
+    public void DrawBoxShadows(LayoutRect rect, float radius, ReadOnlySpan<BoxShadowEffect> shadows)
+    {
+        for (var i = shadows.Length - 1; i >= 0; i--)
+        {
+            DrawBoxShadow(rect, radius, in shadows[i]);
+        }
+    }
+
+    /// <summary>Records all active layers of a <see cref="BoxShadowToken"/> in W3C CSS back-to-front order with zero heap allocation.</summary>
+    public void DrawBoxShadows(LayoutRect rect, float radius, in BoxShadowToken token)
+    {
+        if (token.LayerCount == 0) return;
+        Span<BoxShadowEffect> layers = stackalloc BoxShadowEffect[3];
+        var count = BoxShadowEffect.CopyFromToken(in token, layers);
+        DrawBoxShadows(rect, radius, layers[..count]);
+    }
+
+    /// <summary>Records a linear gradient rounded rectangle fill.</summary>
+    public void DrawLinearGradientRRect(LayoutRect rect, float radius, LinearGradientBrush gradient)
+    {
+        ArgumentNullException.ThrowIfNull(gradient);
+        _commands.Add(new(
+            DisplayListCommandKind.DrawLinearGradientRRect,
+            rect,
+            0u,
+            Radius: MathF.Max(0f, radius),
+            Gradient: gradient.CreateImmutableSnapshot()));
+    }
+
+    /// <summary>Records a radial gradient rounded rectangle fill.</summary>
+    public void DrawRadialGradientRRect(LayoutRect rect, float radius, RadialGradientBrush gradient)
+    {
+        ArgumentNullException.ThrowIfNull(gradient);
+        _commands.Add(new(
+            DisplayListCommandKind.DrawRadialGradientRRect,
+            rect,
+            0u,
+            Radius: MathF.Max(0f, radius),
+            Gradient: gradient.CreateImmutableSnapshot()));
+    }
+
+    /// <summary>Records either a linear or radial gradient rounded rectangle fill.</summary>
+    public void DrawGradientRRect(LayoutRect rect, float radius, GradientBrush gradient)
+    {
+        ArgumentNullException.ThrowIfNull(gradient);
+        switch (gradient)
+        {
+            case LinearGradientBrush lg:
+                DrawLinearGradientRRect(rect, radius, lg);
+                break;
+            case RadialGradientBrush rg:
+                DrawRadialGradientRRect(rect, radius, rg);
+                break;
+            default:
+                throw new NotSupportedException($"Unsupported gradient brush type '{gradient.GetType().Name}'.");
+        }
+    }
 }
 
 public readonly record struct GpuCacheStats(

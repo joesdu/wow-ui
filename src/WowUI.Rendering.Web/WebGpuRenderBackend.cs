@@ -255,6 +255,44 @@ public sealed class WebGpuRenderBackend : IRenderBackend
                 WriteSingle(Math.Clamp(cmd.Opacity, 0f, 1f), ref offset);
                 break;
 
+            case DisplayListCommandKind.DrawBoxShadow:
+                WriteRect(cmd.Rect, ref offset);
+                WriteSingle(cmd.Radius, ref offset);
+                WriteSingle(cmd.BoxShadow.OffsetX, ref offset);
+                WriteSingle(cmd.BoxShadow.OffsetY, ref offset);
+                WriteSingle(cmd.BoxShadow.BlurRadius, ref offset);
+                WriteSingle(cmd.BoxShadow.SpreadRadius, ref offset);
+                WriteUInt32(cmd.BoxShadow.ColorRgba, ref offset);
+                WriteByte(cmd.BoxShadow.Inset ? (byte)1 : (byte)0, ref offset);
+                break;
+
+            case DisplayListCommandKind.DrawLinearGradientRRect:
+                if (cmd.Gradient is not LinearGradientBrush linearGrad)
+                    throw new InvalidDataException("DrawLinearGradientRRect command requires a LinearGradientBrush.");
+                WriteRect(cmd.Rect, ref offset);
+                WriteSingle(cmd.Radius, ref offset);
+                WriteByte(linearGrad.UseAngle ? (byte)1 : (byte)0, ref offset);
+                WriteSingle(linearGrad.AngleDegrees, ref offset);
+                WriteSingle(linearGrad.StartX, ref offset);
+                WriteSingle(linearGrad.StartY, ref offset);
+                WriteSingle(linearGrad.EndX, ref offset);
+                WriteSingle(linearGrad.EndY, ref offset);
+                WriteByte((byte)linearGrad.TileMode, ref offset);
+                WriteGradientStops(linearGrad.StopsSpan, ref offset);
+                break;
+
+            case DisplayListCommandKind.DrawRadialGradientRRect:
+                if (cmd.Gradient is not RadialGradientBrush radialGrad)
+                    throw new InvalidDataException("DrawRadialGradientRRect command requires a RadialGradientBrush.");
+                WriteRect(cmd.Rect, ref offset);
+                WriteSingle(cmd.Radius, ref offset);
+                WriteSingle(radialGrad.CenterX, ref offset);
+                WriteSingle(radialGrad.CenterY, ref offset);
+                WriteSingle(radialGrad.RadiusRatio, ref offset);
+                WriteByte((byte)radialGrad.TileMode, ref offset);
+                WriteGradientStops(radialGrad.StopsSpan, ref offset);
+                break;
+
             default:
                 throw new InvalidDataException($"Unsupported DisplayListCommandKind '{cmd.Kind}'.");
         }
@@ -391,6 +429,52 @@ public sealed class WebGpuRenderBackend : IRenderBackend
                 var layerVersion = ReadUInt32(buffer, ref offset);
                 var opacity = ReadSingle(buffer, ref offset);
                 return new DisplayListCommand(kind, rect, 0u, LayerId: layerId, LayerVersion: layerVersion, Opacity: opacity);
+            }
+            case DisplayListCommandKind.DrawBoxShadow:
+            {
+                var rect = ReadRect(buffer, ref offset);
+                var radius = ReadSingle(buffer, ref offset);
+                var ox = ReadSingle(buffer, ref offset);
+                var oy = ReadSingle(buffer, ref offset);
+                var blur = ReadSingle(buffer, ref offset);
+                var spread = ReadSingle(buffer, ref offset);
+                var color = ReadUInt32(buffer, ref offset);
+                var insetRaw = ReadByte(buffer, ref offset);
+                if (insetRaw > 1)
+                    throw new InvalidDataException($"Invalid BoxShadow inset flag ({insetRaw}).");
+                var shadow = new BoxShadowEffect(ox, oy, blur, spread, color, insetRaw == 1);
+                return new DisplayListCommand(kind, rect, color, Radius: radius, BoxShadow: shadow);
+            }
+            case DisplayListCommandKind.DrawLinearGradientRRect:
+            {
+                var rect = ReadRect(buffer, ref offset);
+                var radius = ReadSingle(buffer, ref offset);
+                var useAngleRaw = ReadByte(buffer, ref offset);
+                if (useAngleRaw > 1)
+                    throw new InvalidDataException($"Invalid LinearGradient UseAngle flag ({useAngleRaw}).");
+                var angleDeg = ReadSingle(buffer, ref offset);
+                var sx = ReadSingle(buffer, ref offset);
+                var sy = ReadSingle(buffer, ref offset);
+                var ex = ReadSingle(buffer, ref offset);
+                var ey = ReadSingle(buffer, ref offset);
+                var tileMode = ReadGradientTileMode(buffer, ref offset);
+                var stops = ReadGradientStops(buffer, ref offset);
+                var brush = useAngleRaw == 1
+                    ? LinearGradientBrush.FromAngle(angleDeg, stops, tileMode)
+                    : LinearGradientBrush.FromPoints(sx, sy, ex, ey, stops, tileMode);
+                return new DisplayListCommand(kind, rect, 0u, Radius: radius, Gradient: brush);
+            }
+            case DisplayListCommandKind.DrawRadialGradientRRect:
+            {
+                var rect = ReadRect(buffer, ref offset);
+                var radius = ReadSingle(buffer, ref offset);
+                var cx = ReadSingle(buffer, ref offset);
+                var cy = ReadSingle(buffer, ref offset);
+                var radiusRatio = ReadSingle(buffer, ref offset);
+                var tileMode = ReadGradientTileMode(buffer, ref offset);
+                var stops = ReadGradientStops(buffer, ref offset);
+                var brush = new RadialGradientBrush(cx, cy, radiusRatio, stops, tileMode);
+                return new DisplayListCommand(kind, rect, 0u, Radius: radius, Gradient: brush);
             }
             default:
                 throw new InvalidDataException($"Unknown DisplayListCommandKind opcode {rawKind}.");
@@ -595,6 +679,40 @@ public sealed class WebGpuRenderBackend : IRenderBackend
         var w = ReadSingle(buffer, ref offset);
         var h = ReadSingle(buffer, ref offset);
         return new LayoutRect(x, y, w, h);
+    }
+
+    private void WriteGradientStops(ReadOnlySpan<GradientStop> stops, ref int offset)
+    {
+        WriteInt32(stops.Length, ref offset);
+        for (var i = 0; i < stops.Length; i++)
+        {
+            WriteSingle(stops[i].Offset, ref offset);
+            WriteUInt32(stops[i].ColorRgba, ref offset);
+        }
+    }
+
+    private static GradientTileMode ReadGradientTileMode(ReadOnlySpan<byte> buffer, ref int offset)
+    {
+        var raw = ReadByte(buffer, ref offset);
+        if (raw > (byte)GradientTileMode.Decal)
+            throw new InvalidDataException($"Invalid GradientTileMode value ({raw}).");
+        return (GradientTileMode)raw;
+    }
+
+    private static GradientStop[] ReadGradientStops(ReadOnlySpan<byte> buffer, ref int offset)
+    {
+        var count = ReadInt32(buffer, ref offset);
+        if (count < 2 || count > (buffer.Length - offset) / 8)
+            throw new InvalidDataException($"Invalid gradient stop count ({count}).");
+
+        var stops = new GradientStop[count];
+        for (var i = 0; i < count; i++)
+        {
+            var stopOffset = ReadSingle(buffer, ref offset);
+            var stopColor = ReadUInt32(buffer, ref offset);
+            stops[i] = new GradientStop(stopOffset, stopColor);
+        }
+        return stops;
     }
 
     private static ClipOperation ReadClipOp(ReadOnlySpan<byte> buffer, ref int offset)

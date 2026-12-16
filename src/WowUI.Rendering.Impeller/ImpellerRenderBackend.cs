@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Numerics;
 using Avalonia.NImpeller;
@@ -762,6 +763,24 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
                     strokePaint.SetColor(ToImpellerColor(cmd.ColorRgba));
                     strokePaint.SetStrokeWidth(MathF.Max(1f, cmd.StrokeWidth));
                     builder.DrawRoundedRect(ToImpellerRect(cmd.Rect), ToUniformRadii(cmd.Radius), strokePaint);
+                    break;
+
+                case DisplayListCommandKind.DrawBoxShadow:
+                    DrawBoxShadowCommand(builder, in cmd);
+                    break;
+
+                case DisplayListCommandKind.DrawLinearGradientRRect:
+                    if (cmd.Gradient is LinearGradientBrush linearGrad)
+                    {
+                        DrawLinearGradientCommand(builder, in cmd, linearGrad);
+                    }
+                    break;
+
+                case DisplayListCommandKind.DrawRadialGradientRRect:
+                    if (cmd.Gradient is RadialGradientBrush radialGrad)
+                    {
+                        DrawRadialGradientCommand(builder, in cmd, radialGrad);
+                    }
                     break;
 
                 case DisplayListCommandKind.DrawText:
@@ -1592,6 +1611,278 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             Bottom_right = pt
         };
     }
+
+    private static void DrawBoxShadowCommand(ImpellerDisplayListBuilder builder, in DisplayListCommand cmd)
+    {
+        var shadow = cmd.BoxShadow;
+        if (!shadow.IsVisible || cmd.Rect.Width <= 0f || cmd.Rect.Height <= 0f)
+        {
+            return;
+        }
+
+        var elemRect = ToImpellerRect(cmd.Rect);
+        var elemRadius = MathF.Max(0f, cmd.Radius);
+        var elemRadii = ToUniformRadii(elemRadius);
+        var blurRadius = MathF.Max(0f, shadow.BlurRadius);
+        // W3C CSS Backgrounds & Borders L3 §7.1: Gaussian blur standard deviation sigma = blur-radius / 2.
+        var sigma = blurRadius * 0.5f;
+
+        using var shadowPaint = ImpellerPaint.New();
+        if (shadowPaint is null) return;
+
+        shadowPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
+        shadowPaint.SetColor(ToImpellerColor(shadow.ColorRgba));
+
+        ImpellerMaskFilter? maskFilter = null;
+        try
+        {
+            if (!shadow.Inset)
+            {
+                var spread = shadow.SpreadRadius;
+                var sw = cmd.Rect.Width + spread * 2f;
+                var sh = cmd.Rect.Height + spread * 2f;
+                if (sw <= 0f || sh <= 0f) return;
+
+                var shadowRect = new ImpellerRect
+                {
+                    X = cmd.Rect.X + shadow.OffsetX - spread,
+                    Y = cmd.Rect.Y + shadow.OffsetY - spread,
+                    Width = sw,
+                    Height = sh
+                };
+                var shadowRadius = BoxShadowEffect.ComputeSpreadCornerRadius(elemRadius, spread);
+
+                if (sigma > 0.001f)
+                {
+                    maskFilter = ImpellerMaskFilter.CreateBlurNew(ImpellerBlurStyle.kImpellerBlurStyleNormal, sigma);
+                    if (maskFilter is not null)
+                    {
+                        shadowPaint.SetMaskFilter(maskFilter);
+                    }
+                }
+
+                builder.Save();
+                if (elemRadius > 0f)
+                {
+                    builder.ClipRoundedRect(elemRect, elemRadii, ImpellerClipOperation.kImpellerClipOperationDifference);
+                }
+                else
+                {
+                    builder.ClipRect(elemRect, ImpellerClipOperation.kImpellerClipOperationDifference);
+                }
+
+                if (shadowRadius > 0f)
+                {
+                    builder.DrawRoundedRect(shadowRect, ToUniformRadii(shadowRadius), shadowPaint);
+                }
+                else
+                {
+                    builder.DrawRect(shadowRect, shadowPaint);
+                }
+
+                builder.Restore();
+                return;
+            }
+
+            // Inset box-shadow: clip to element interior, then draw blurred inverse ring around the inner cutout hole.
+            var insetSpread = shadow.SpreadRadius;
+            var holeW = cmd.Rect.Width - insetSpread * 2f;
+            var holeH = cmd.Rect.Height - insetSpread * 2f;
+
+            builder.Save();
+            if (elemRadius > 0f)
+            {
+                builder.ClipRoundedRect(elemRect, elemRadii, ImpellerClipOperation.kImpellerClipOperationIntersect);
+            }
+            else
+            {
+                builder.ClipRect(elemRect, ImpellerClipOperation.kImpellerClipOperationIntersect);
+            }
+
+            if (holeW <= 0f || holeH <= 0f)
+            {
+                builder.DrawRect(elemRect, shadowPaint);
+                builder.Restore();
+                return;
+            }
+
+            var holeRect = new ImpellerRect
+            {
+                X = cmd.Rect.X + shadow.OffsetX + insetSpread,
+                Y = cmd.Rect.Y + shadow.OffsetY + insetSpread,
+                Width = holeW,
+                Height = holeH
+            };
+            var holeRadius = insetSpread >= 0f
+                ? (elemRadius > 0f ? MathF.Max(0f, elemRadius - insetSpread) : 0f)
+                : BoxShadowEffect.ComputeSpreadCornerRadius(elemRadius, -insetSpread);
+
+            var pad = MathF.Max(32f, blurRadius * 3f + MathF.Abs(shadow.OffsetX) + MathF.Abs(shadow.OffsetY) + MathF.Abs(insetSpread) + 16f);
+            var outerLeft = MathF.Min(elemRect.X, holeRect.X) - pad;
+            var outerTop = MathF.Min(elemRect.Y, holeRect.Y) - pad;
+            var outerRight = MathF.Max(elemRect.X + elemRect.Width, holeRect.X + holeRect.Width) + pad;
+            var outerBottom = MathF.Max(elemRect.Y + elemRect.Height, holeRect.Y + holeRect.Height) + pad;
+            var outerRect = new ImpellerRect
+            {
+                X = outerLeft,
+                Y = outerTop,
+                Width = outerRight - outerLeft,
+                Height = outerBottom - outerTop
+            };
+
+            if (sigma > 0.001f)
+            {
+                maskFilter = ImpellerMaskFilter.CreateBlurNew(ImpellerBlurStyle.kImpellerBlurStyleNormal, sigma);
+                if (maskFilter is not null)
+                {
+                    shadowPaint.SetMaskFilter(maskFilter);
+                }
+            }
+
+            builder.DrawRoundedRectDifference(outerRect, ToUniformRadii(0f), holeRect, ToUniformRadii(holeRadius), shadowPaint);
+            builder.Restore();
+        }
+        finally
+        {
+            maskFilter?.Dispose();
+        }
+    }
+
+    private static void DrawLinearGradientCommand(
+        ImpellerDisplayListBuilder builder,
+        in DisplayListCommand cmd,
+        LinearGradientBrush gradient)
+    {
+        var stops = gradient.StopsSpan;
+        if (stops.Length < 2 || cmd.Rect.Width <= 0f || cmd.Rect.Height <= 0f)
+        {
+            return;
+        }
+
+        gradient.ResolvePoints(cmd.Rect, out var sx, out var sy, out var ex, out var ey);
+        if (MathF.Abs(ex - sx) < 0.0005f && MathF.Abs(ey - sy) < 0.0005f)
+        {
+            ey = sy + 0.001f;
+        }
+
+        var count = stops.Length;
+        ImpellerColor[]? pooledColors = null;
+        float[]? pooledOffsets = null;
+        Span<ImpellerColor> colors = count <= 16
+            ? stackalloc ImpellerColor[count]
+            : (pooledColors = ArrayPool<ImpellerColor>.Shared.Rent(count)).AsSpan(0, count);
+        Span<float> offsets = count <= 16
+            ? stackalloc float[count]
+            : (pooledOffsets = ArrayPool<float>.Shared.Rent(count)).AsSpan(0, count);
+
+        try
+        {
+            for (var i = 0; i < count; i++)
+            {
+                colors[i] = ToImpellerColor(stops[i].ColorRgba);
+                offsets[i] = stops[i].Offset;
+            }
+
+            using var colorSource = ImpellerColorSource.CreateLinearGradientNew(
+                new ImpellerPoint { X = sx, Y = sy },
+                new ImpellerPoint { X = ex, Y = ey },
+                colors,
+                offsets,
+                ToImpellerTileMode(gradient.TileMode),
+                transformation: null);
+            using var gradPaint = ImpellerPaint.New();
+            if (colorSource is null || gradPaint is null) return;
+
+            gradPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
+            gradPaint.SetColor(ImpellerColor.FromArgb(255, 255, 255, 255));
+            gradPaint.SetColorSource(colorSource);
+
+            var rect = ToImpellerRect(cmd.Rect);
+            if (cmd.Radius > 0f)
+            {
+                builder.DrawRoundedRect(rect, ToUniformRadii(cmd.Radius), gradPaint);
+            }
+            else
+            {
+                builder.DrawRect(rect, gradPaint);
+            }
+        }
+        finally
+        {
+            if (pooledColors is not null) ArrayPool<ImpellerColor>.Shared.Return(pooledColors);
+            if (pooledOffsets is not null) ArrayPool<float>.Shared.Return(pooledOffsets);
+        }
+    }
+
+    private static void DrawRadialGradientCommand(
+        ImpellerDisplayListBuilder builder,
+        in DisplayListCommand cmd,
+        RadialGradientBrush gradient)
+    {
+        var stops = gradient.StopsSpan;
+        if (stops.Length < 2 || cmd.Rect.Width <= 0f || cmd.Rect.Height <= 0f)
+        {
+            return;
+        }
+
+        gradient.ResolveGeometry(cmd.Rect, out var cx, out var cy, out var radius);
+
+        var count = stops.Length;
+        ImpellerColor[]? pooledColors = null;
+        float[]? pooledOffsets = null;
+        Span<ImpellerColor> colors = count <= 16
+            ? stackalloc ImpellerColor[count]
+            : (pooledColors = ArrayPool<ImpellerColor>.Shared.Rent(count)).AsSpan(0, count);
+        Span<float> offsets = count <= 16
+            ? stackalloc float[count]
+            : (pooledOffsets = ArrayPool<float>.Shared.Rent(count)).AsSpan(0, count);
+
+        try
+        {
+            for (var i = 0; i < count; i++)
+            {
+                colors[i] = ToImpellerColor(stops[i].ColorRgba);
+                offsets[i] = stops[i].Offset;
+            }
+
+            using var colorSource = ImpellerColorSource.CreateRadialGradientNew(
+                new ImpellerPoint { X = cx, Y = cy },
+                radius,
+                colors,
+                offsets,
+                ToImpellerTileMode(gradient.TileMode),
+                transformation: null);
+            using var gradPaint = ImpellerPaint.New();
+            if (colorSource is null || gradPaint is null) return;
+
+            gradPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
+            gradPaint.SetColor(ImpellerColor.FromArgb(255, 255, 255, 255));
+            gradPaint.SetColorSource(colorSource);
+
+            var rect = ToImpellerRect(cmd.Rect);
+            if (cmd.Radius > 0f)
+            {
+                builder.DrawRoundedRect(rect, ToUniformRadii(cmd.Radius), gradPaint);
+            }
+            else
+            {
+                builder.DrawRect(rect, gradPaint);
+            }
+        }
+        finally
+        {
+            if (pooledColors is not null) ArrayPool<ImpellerColor>.Shared.Return(pooledColors);
+            if (pooledOffsets is not null) ArrayPool<float>.Shared.Return(pooledOffsets);
+        }
+    }
+
+    private static ImpellerTileMode ToImpellerTileMode(GradientTileMode tileMode) => tileMode switch
+    {
+        GradientTileMode.Repeat => ImpellerTileMode.kImpellerTileModeRepeat,
+        GradientTileMode.Mirror => ImpellerTileMode.kImpellerTileModeMirror,
+        GradientTileMode.Decal => ImpellerTileMode.kImpellerTileModeDecal,
+        _ => ImpellerTileMode.kImpellerTileModeClamp
+    };
 
     private static ImpellerClipOperation ToImpellerClipOperation(ClipOperation op)
         => op == ClipOperation.Difference

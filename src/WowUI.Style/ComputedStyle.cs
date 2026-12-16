@@ -241,6 +241,9 @@ public struct ComputedStyle
     public float TranslateY;
     public uint ThemeHash;
 
+    /// <summary>Multi-layer CSS <c>box-shadow</c> token resolved from stylesheet rules or inline overrides.</summary>
+    public BoxShadowToken BoxShadow;
+
     /// <summary>Initial CSS default values before any inheritance, stylesheet rule, or inline override is applied.</summary>
     public static ComputedStyle Default => new()
     {
@@ -886,6 +889,22 @@ internal sealed class ArenaStyleState
     {
         var idx = EnsureSlot(arena, node);
         return _hasComputed[idx] ? _computed[idx] : ComputedStyle.FromArena(arena, node);
+    }
+
+    public bool TryGetComputedBoxShadow(NodeId node, out BoxShadowToken shadow)
+    {
+        var idx = node.Index;
+        if (idx < _generations.Length && _generations[idx] == node.Generation && _hasComputed[idx])
+        {
+            var token = _computed[idx].BoxShadow;
+            if (token.LayerCount > 0)
+            {
+                shadow = token;
+                return true;
+            }
+        }
+        shadow = BoxShadowToken.None;
+        return false;
     }
 
     public ComputedStyle GetPreviousComputedOrArena(NodeArena arena, NodeId node, int slot)

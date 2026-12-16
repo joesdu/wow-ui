@@ -75,6 +75,7 @@ public sealed class StyleDeclaration
     private const uint BitBorderLength = 1u << 25;
     private const uint BitBorderRadiusLength = 1u << 26;
     private const uint BitFontSizeLength = 1u << 27;
+    private const uint BitBoxShadow = 1u << 28;
 
     private const uint LayoutGroupMask =
         BitIsFlexRow | BitWidth | BitWidthLength | BitHeight | BitHeightLength |
@@ -85,7 +86,7 @@ public sealed class StyleDeclaration
     private const uint VisualGroupMask =
         BitBackground | BitBorderColor | BitColor | BitBorderRadius | BitBorderRadiusLength |
         BitFontSize | BitFontSizeLength | BitFontWeight | BitLineHeight |
-        BitOpacity | BitTranslateX | BitTranslateY;
+        BitOpacity | BitTranslateX | BitTranslateY | BitBoxShadow;
 
     private uint _setMask;
     private Optional<bool> _isFlexRow;
@@ -116,6 +117,7 @@ public sealed class StyleDeclaration
     private Optional<float> _translateY;
     private Optional<byte> _justifyContent;
     private Optional<byte> _alignItems;
+    private Optional<BoxShadowToken> _boxShadow;
 
     private void UpdateMask(uint bit, bool hasValue)
     {
@@ -151,6 +153,7 @@ public sealed class StyleDeclaration
     public Optional<float> TranslateY { get => _translateY; set { _translateY = value; UpdateMask(BitTranslateY, value.HasValue); } }
     public Optional<byte> JustifyContent { get => _justifyContent; set { _justifyContent = value; UpdateMask(BitJustifyContent, value.HasValue); } }
     public Optional<byte> AlignItems { get => _alignItems; set { _alignItems = value; UpdateMask(BitAlignItems, value.HasValue); } }
+    public Optional<BoxShadowToken> BoxShadow { get => _boxShadow; set { _boxShadow = value; UpdateMask(BitBoxShadow, value.HasValue); } }
 
     internal void CopyFrom(StyleDeclaration source)
     {
@@ -183,6 +186,7 @@ public sealed class StyleDeclaration
         _translateY = source._translateY;
         _justifyContent = source._justifyContent;
         _alignItems = source._alignItems;
+        _boxShadow = source._boxShadow;
     }
 
     internal void ApplyTo(
@@ -340,6 +344,7 @@ public sealed class StyleDeclaration
             if ((mask & BitOpacity) != 0u) target.Opacity = _opacity.Value;
             if ((mask & BitTranslateX) != 0u) target.TranslateX = _translateX.Value;
             if ((mask & BitTranslateY) != 0u) target.TranslateY = _translateY.Value;
+            if ((mask & BitBoxShadow) != 0u) target.BoxShadow = _boxShadow.Value;
         }
     }
 }
@@ -761,6 +766,8 @@ public sealed class StyleSheetBuilder(ushort scopeId, uint themeHash = 0)
         public RuleBuilder LineHeight(float lineHeight) { decl.LineHeight = lineHeight; return this; }
         public RuleBuilder Opacity(float alpha) { decl.Opacity = alpha; return this; }
         public RuleBuilder Translate(float x, float y) { decl.TranslateX = x; decl.TranslateY = y; return this; }
+        public RuleBuilder BoxShadow(BoxShadowToken shadow) { decl.BoxShadow = shadow; return this; }
+        public RuleBuilder BoxShadow(BoxShadowLayer layer) { decl.BoxShadow = new BoxShadowToken(layer, LayerCount: 1); return this; }
         public RuleBuilder JustifyCenter() { decl.JustifyContent = 1; return this; }
         public RuleBuilder AlignCenter() { decl.AlignItems = 2; return this; }
 
@@ -2615,6 +2622,19 @@ public static class StyleResolver
         return arenaState.GetComputed(arena, node);
     }
 
+    /// <summary>
+    /// Zero-allocation lookup returning the node's computed <see cref="BoxShadowToken"/> when styled with at least one layer.
+    /// </summary>
+    public static bool TryGetComputedBoxShadow(NodeArena arena, NodeId node, out BoxShadowToken shadow)
+    {
+        if (ArenaStyleState.TryGet(arena, out var arenaState) && arenaState is not null)
+        {
+            return arenaState.TryGetComputedBoxShadow(node, out shadow);
+        }
+        shadow = BoxShadowToken.None;
+        return false;
+    }
+
     /// <summary>Returns a copy of the node's Layer-2 inline overrides, or <see langword="null"/> if none are set.</summary>
     public static StyleDeclaration? GetInlineStyle(NodeArena arena, NodeId node)
     {
@@ -2747,6 +2767,11 @@ public static class StyleResolver
         if (visual.BorderRadius != next.BorderRadius)
         {
             visual.BorderRadius = next.BorderRadius;
+            impact |= StyleChangeImpact.PaintOnly;
+        }
+        if ((previous.BoxShadow.LayerCount != 0 || next.BoxShadow.LayerCount != 0)
+            && previous.BoxShadow != next.BoxShadow)
+        {
             impact |= StyleChangeImpact.PaintOnly;
         }
         if (visual.FontSize != next.FontSize)
