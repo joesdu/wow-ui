@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "runtimeIdentifier": "win-x64",
+  "startupWarmupRuns": 1,
+  "startupMeasuredRuns": 5,
+  "optimizationComparison": {
+    "targetId": "demo-gallery",
+    "defaultPreference": "Speed",
+    "defaultDeployableMb": 10.54,
+    "defaultExeMb": 3.98,
+    "defaultColdStartMedianMs": 176.0,
+    "sizePreferenceDeployableMb": 10.10,
+    "sizePreferenceExeMb": 3.54,
+    "sizePreferenceColdStartMedianMs": 173.0,
+    "decision": "Keep default OptimizationPreference=Speed for peak runtime throughput; OptimizationPreference=Size saves 0.44 MB (-10.9% exe, -4.1% deployable) with similar TTFF and remains an opt-in -p:OptimizationPreference=Size publish flag."
+  },
+  "targets": [
+    {
+      "id": "demo-desktop",
+      "project": "samples/WowUI.Demo.Desktop",
+      "executable": "WowUI.Demo.Desktop.exe",
+      "additionalDeployFiles": [
+        "impeller.dll"
+      ],
+      "requiresGpu": true,
+      "startupKind": "GpuTimeToFirstFrame",
+      "startupArgs": [
+        "--smoke-test",
+        "15"
+      ],
+      "gpuExpectedPattern": "GpuPresentedFrames=15/15",
+      "headlessArgs": [
+        "--headless"
+      ],
+      "headlessExpectedPattern": "\\[Headless Frame #1\\]",
+      "maxDeployableMb": 16.0,
+      "maxColdStartMedianMs": 300.0,
+      "baselineDeployableMb": 14.15,
+      "baselineExeMb": 7.59,
+      "baselineColdStartMedianMs": 196.0
+    },
+    {
+      "id": "demo-gallery",
+      "project": "samples/WowUI.Demo.Gallery",
+      "executable": "WowUI.Demo.Gallery.exe",
+      "additionalDeployFiles": [
+        "impeller.dll"
+      ],
+      "requiresGpu": true,
+      "startupKind": "GpuTimeToFirstFrame",
+      "startupArgs": [
+        "--gallery-smoke"
+      ],
+      "gpuExpectedPattern": "Rendered=24 \\| Presented=24",
+      "headlessArgs": [
+        "--headless"
+      ],
+      "headlessExpectedPattern": "\\[GalleryHeadless\\] PASS",
+      "maxDeployableMb": 12.5,
+      "maxColdStartMedianMs": 300.0,
+      "baselineDeployableMb": 10.54,
+      "baselineExeMb": 3.98,
+      "baselineColdStartMedianMs": 176.0
+    },
+    {
+      "id": "demo-hotreload",
+      "project": "samples/WowUI.Demo.HotReload",
+      "executable": "WowUI.Demo.HotReload.exe",
+      "additionalDeployFiles": [
+        "impeller.dll"
+      ],
+      "requiresGpu": true,
+      "startupKind": "GpuTimeToFirstFrame",
+      "startupArgs": [
+        "--smoke-test",
+        "15"
+      ],
+      "gpuExpectedPattern": "GpuPresentedFrames=15/15",
+      "headlessArgs": [
+        "--headless"
+      ],
+      "headlessExpectedPattern": "HotReloadEnabled=False[\\s\\S]*\\[Headless HotReload\\]",
+      "maxDeployableMb": 11.5,
+      "maxColdStartMedianMs": 300.0,
+      "baselineDeployableMb": 9.69,
+      "baselineExeMb": 3.14,
+      "baselineColdStartMedianMs": 177.0
+    },
+    {
+      "id": "wowui-lsp",
+      "project": "src/WowUI.LanguageServer",
+      "executable": "wowui-lsp.exe",
+      "additionalDeployFiles": [],
+      "requiresGpu": false,
+      "startupKind": "LspStdioInitialize",
+      "startupArgs": [
+        "--stdio"
+      ],
+      "gpuExpectedPattern": "",
+      "headlessArgs": [],
+      "headlessExpectedPattern": "",
+      "maxDeployableMb": 5.5,
+      "maxColdStartMedianMs": 80.0,
+      "baselineDeployableMb": 3.86,
+      "baselineExeMb": 3.86,
+      "baselineColdStartMedianMs": 25.26
+    }
+  ]
+}
