@@ -81,4 +81,7 @@ public sealed class HotReloadMountOptions<TComponent> where TComponent : WowComp
 
     /// <summary>Optional explicit session (defaults to <see cref="HotReloadSession.Default"/>).</summary>
     public HotReloadSession? Session { get; init; }
+
+    /// <summary>Optional time provider used for duplicate-remount suppression windows (defaults to <see cref="TimeProvider.System"/>).</summary>
+    public TimeProvider? TimeProvider { get; init; }
 }

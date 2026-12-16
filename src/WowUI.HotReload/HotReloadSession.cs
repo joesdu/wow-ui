@@ -130,4 +130,23 @@ public static class HotReloadHost
         var session = options.Session ?? HotReloadSession.Default;
         return session.Mount(options);
     }
+
+    /// <summary>
+    /// Attaches a sub-100ms &lt;style&gt;-only file watcher to <paramref name="handle"/> in Debug builds.
+    /// Returns null in Release / Native AOT builds where <see cref="HotReloadFeature.IsSupported"/> is trimmed to false.
+    /// </summary>
+    public static WowUiStyleWatcher<TComponent>? AttachStyleWatcher<TComponent>(
+        HotReloadMountHandle<TComponent> handle,
+        WowUiStyleWatcherOptions options)
+        where TComponent : WowComponent
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        ArgumentNullException.ThrowIfNull(options);
+        if (!HotReloadFeature.IsSupported || !handle.IsHotReloadActive)
+        {
+            return null;
+        }
+
+        return new WowUiStyleWatcher<TComponent>(handle, options);
+    }
 }

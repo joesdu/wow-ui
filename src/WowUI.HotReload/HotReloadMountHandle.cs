@@ -20,10 +20,12 @@ public sealed class HotReloadMountHandle<TComponent> : IHotReloadTarget, IDispos
 {
     private readonly HotReloadMountOptions<TComponent> _options;
     private readonly HotReloadSession? _session;
+    private readonly TimeProvider _timeProvider;
     private readonly Lock _pendingLock = new();
     private List<Type>? _pendingUpdatedTypes;
     private bool _remountScheduled;
     private int _cacheInvalidationCount;
+    private DateTimeOffset _suppressRemountUntilUtc;
     private bool _disposed;
 
     private TComponent _current;
@@ -33,6 +35,7 @@ public sealed class HotReloadMountHandle<TComponent> : IHotReloadTarget, IDispos
     {
         _options = options;
         _session = session;
+        _timeProvider = options.TimeProvider ?? TimeProvider.System;
         _styleCache = options.InitialStyleCache ?? new StyleSheetCache();
         StateBag = new HotReloadStateBag();
 
@@ -56,11 +59,83 @@ public sealed class HotReloadMountHandle<TComponent> : IHotReloadTarget, IDispos
     /// <summary>Active stylesheet cache (refreshed on Hot Reload cache invalidation).</summary>
     public StyleSheetCache StyleCache => _styleCache;
 
+    /// <summary>UI frame reactive scheduler associated with this mount.</summary>
+    public ReactiveScheduler Scheduler => _options.Scheduler;
+
+    /// <summary>Latest hot-swapped stylesheet applied via the style-only fast path, or null if using compiled styles.</summary>
+    public ResolvedStyleSheet? HotSwappedStyleSheet { get; private set; }
+
+    /// <summary>Number of successful sub-100ms style-only swaps completed on this mount.</summary>
+    public int StyleSwapGeneration { get; private set; }
+
     /// <summary>Typed state bag preserved across remounts.</summary>
     public HotReloadStateBag StateBag { get; }
 
-    /// <summary>Number of successful reloads completed on this mount.</summary>
+    /// <summary>Number of successful full remounts completed on this mount.</summary>
     public int ReloadGeneration { get; private set; }
+
+    /// <summary>Returns the hot-swapped stylesheet if active; otherwise <paramref name="compiledFallback"/>.</summary>
+    public ResolvedStyleSheet? GetEffectiveStyleSheet(ResolvedStyleSheet? compiledFallback)
+        => HotSwappedStyleSheet ?? compiledFallback;
+
+    /// <summary>
+    /// Applies a hot-swapped <see cref="ResolvedStyleSheet"/> across the live component subtree on the UI thread
+    /// without destroying nodes or losing any local component state.
+    /// </summary>
+    public HotReloadStyleApplyStats ApplyHotSwappedStyleSheet(
+        ResolvedStyleSheet sheet,
+        double totalEndToEndMs = 0d)
+    {
+        ArgumentNullException.ThrowIfNull(sheet);
+        if (_disposed) return default;
+
+        var arena = _options.Arena;
+        if (_current.RootNode.IsNone || !arena.IsAlive(_current.RootNode))
+        {
+            return default;
+        }
+
+        var stats = HotReloadStyleApplier.ApplySubtree(arena, _current.RootNode, sheet);
+        HotSwappedStyleSheet = sheet;
+        StyleSwapGeneration++;
+
+        if ((stats.Impact & StyleChangeImpact.LayoutAffecting) != 0 && arena.IsAlive(_options.ParentNode))
+        {
+            arena.MarkDirty(_options.ParentNode, DirtyFlags.Layout | DirtyFlags.Paint);
+        }
+
+        var result = new HotReloadResult(
+            MountKey: Key,
+            Kind: HotReloadKind.StyleFastPath,
+            Generation: StyleSwapGeneration,
+            ElapsedMs: totalEndToEndMs,
+            Succeeded: true,
+            ErrorMessage: null,
+            UpdatedTypes: null);
+
+        LastResult = result;
+        Reloaded?.Invoke(result);
+        _session?.PublishReloadResult(result);
+        return stats;
+    }
+
+    internal void WakeUiLoop() => _options.WakeUiLoop?.Invoke();
+
+    internal void MarkStyleOnlySwapHandled(DateTimeOffset suppressUntilUtc)
+    {
+        lock (_pendingLock)
+        {
+            _suppressRemountUntilUtc = suppressUntilUtc;
+        }
+    }
+
+    internal void ClearStyleOnlyRemountSuppression()
+    {
+        lock (_pendingLock)
+        {
+            _suppressRemountUntilUtc = DateTimeOffset.MinValue;
+        }
+    }
 
     /// <summary>Number of stylesheet cache invalidations received from Hot Reload.</summary>
     public int CacheInvalidationCount => Volatile.Read(ref _cacheInvalidationCount);
@@ -76,10 +151,12 @@ public sealed class HotReloadMountHandle<TComponent> : IHotReloadTarget, IDispos
 
     /// <summary>
     /// Schedules a remount on the target's <see cref="ReactiveScheduler"/> (safe to call from any thread).
+    /// Explicit requests bypass style-only duplicate-remount suppression.
     /// </summary>
     public void RequestRemount(Type[]? updatedTypes = null)
     {
         if (_disposed || _session is null) return;
+        ClearStyleOnlyRemountSuppression();
         ScheduleRemount(updatedTypes);
     }
 
@@ -109,6 +186,12 @@ public sealed class HotReloadMountHandle<TComponent> : IHotReloadTarget, IDispos
         lock (_pendingLock)
         {
             if (_disposed) return;
+
+            if (_suppressRemountUntilUtc > _timeProvider.GetUtcNow())
+            {
+                // Trailing MetadataUpdateHandler delta for a .wowui edit already handled by sub-100ms style fast path.
+                return;
+            }
 
             if (updatedTypes is { Length: > 0 })
             {
@@ -207,6 +290,7 @@ public sealed class HotReloadMountHandle<TComponent> : IHotReloadTarget, IDispos
 
         // Always swap to a fresh StyleSheetCache on full remount so updated GenerateStyles methods execute cleanly.
         _styleCache = new StyleSheetCache();
+        HotSwappedStyleSheet = null;
         _current = next;
 
         try

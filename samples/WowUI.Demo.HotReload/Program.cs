@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using WowUI.AntDesign;
 using WowUI.Core;
 using WowUI.Demo.HotReload;
@@ -32,6 +33,11 @@ var captureDir = waitDirIdx >= 0 && waitDirIdx + 1 < args.Length
     ? args[waitDirIdx + 1]
     : Environment.GetEnvironmentVariable("WOWUI_HOTRELOAD_CAPTURE_DIR");
 
+var waitStyleIdx = Array.FindIndex(args, a => string.Equals(a, "--wait-for-style-swap", StringComparison.OrdinalIgnoreCase));
+var styleCaptureDir = waitStyleIdx >= 0 && waitStyleIdx + 1 < args.Length
+    ? args[waitStyleIdx + 1]
+    : Environment.GetEnvironmentVariable("WOWUI_HOTRELOAD_STYLE_CAPTURE_DIR");
+
 var timeoutIdx = Array.FindIndex(args, a => string.Equals(a, "--timeout", StringComparison.OrdinalIgnoreCase));
 var waitTimeoutSeconds = timeoutIdx >= 0 && timeoutIdx + 1 < args.Length && int.TryParse(args[timeoutIdx + 1], out var parsedTimeout)
     ? Math.Max(5, parsedTimeout)
@@ -43,9 +49,14 @@ if (headless || !OperatingSystem.IsWindows())
     return 0;
 }
 
-return RunNativeHotReloadDemo(smokeTestFrames, screenshotPath, captureDir, waitTimeoutSeconds);
+return RunNativeHotReloadDemo(smokeTestFrames, screenshotPath, captureDir, styleCaptureDir, waitTimeoutSeconds);
 
-static int RunNativeHotReloadDemo(int smokeTestFrames, string? screenshotPath, string? captureDir, int waitTimeoutSeconds)
+static int RunNativeHotReloadDemo(
+    int smokeTestFrames,
+    string? screenshotPath,
+    string? captureDir,
+    string? styleCaptureDir,
+    int waitTimeoutSeconds)
 {
     Console.WriteLine($"=== WowUI Hot Reload Demo (HotReloadEnabled={HotReloadFeature.IsSupported} | .NET 11 + NImpeller Vulkan) ===");
 
@@ -98,6 +109,7 @@ static int RunNativeHotReloadDemo(int smokeTestFrames, string? screenshotPath, s
 
     HotReloadMountHandle<HotReloadBanner>? bannerHandle = null;
     HotReloadMountHandle<ShowcaseApp>? showcaseHandle = null;
+    WowUiStyleWatcher<HotReloadBanner>? bannerStyleWatcher = null;
 
     void ClearTransientPointers()
     {
@@ -114,7 +126,10 @@ static int RunNativeHotReloadDemo(int smokeTestFrames, string? screenshotPath, s
 
         if (bannerHandle is not null)
         {
-            bannerHandle.Component.ApplyTheme(arena, theme, bannerHandle.StyleCache);
+            if (bannerStyleWatcher is null || !bannerStyleWatcher.ReapplyForTheme(theme))
+            {
+                bannerHandle.Component.ApplyTheme(arena, theme, bannerHandle.StyleCache);
+            }
         }
 
         if (showcaseHandle is not null)
@@ -206,10 +221,62 @@ static int RunNativeHotReloadDemo(int smokeTestFrames, string? screenshotPath, s
     });
 
     var liveReloadDetected = false;
+    var styleSwapDetected = false;
     HotReloadResult lastBannerReload = default;
+    HotReloadStyleSwapEvent lastStyleSwap = default;
+
+    var bannerWowUiPath = ResolveBannerWowUiPath();
+    if (HotReloadFeature.IsSupported && File.Exists(bannerWowUiPath))
+    {
+        bannerStyleWatcher = HotReloadHost.AttachStyleWatcher(bannerHandle, new WowUiStyleWatcherOptions
+        {
+            FilePath = bannerWowUiPath,
+            ScopeId = HotReloadBanner.StyleKey.ScopeId,
+            ThemeProvider = () => configProvider.Theme.Value,
+            DebounceDelay = TimeSpan.FromMilliseconds(10),
+            OnStyleSwapped = (_, swap) =>
+            {
+                lastStyleSwap = swap;
+                styleSwapDetected = true;
+                var banner = bannerHandle.Component;
+                var showcase = showcaseHandle.Component;
+                banner.StatusLine.Value = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Style Fast-Path #{0} ({1:F2}ms e2e / {2:F2}ms eval) | 0 Nodes Rebuilt | ClickCount={3} | BannerClicks={4}",
+                    swap.SwapGeneration,
+                    swap.TotalEndToEndMs,
+                    swap.ParseAndEvalMs,
+                    showcase.ClickCount.Peek(),
+                    banner.BannerClicks.Peek());
+                var swapSnap = devTools.CaptureFullSnapshot(root);
+                showcase.TelemetryLine.Value = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "FPS: {0:F1} | StyleSwap: {1:F2}ms | Swaps: {2} | Remounts: {3} | Arena: {4}",
+                    swapSnap.AverageFps,
+                    swap.TotalEndToEndMs,
+                    bannerHandle.StyleSwapGeneration,
+                    bannerHandle.ReloadGeneration,
+                    arena.ActiveCount);
+                Console.WriteLine(
+                    $"[StyleFastPath] Swapped {Path.GetFileName(swap.FilePath)} Swap=#{swap.SwapGeneration} | E2E={swap.TotalEndToEndMs:F2}ms Eval={swap.ParseAndEvalMs:F2}ms Impact={swap.Impact} UpdatedNodes={swap.UpdatedNodes} | ClickCount={showcase.ClickCount.Peek()} BannerClicks={banner.BannerClicks.Peek()}");
+            },
+            OnDiagnostics = diags =>
+            {
+                for (var i = 0; i < diags.Count; i++)
+                {
+                    Console.Error.WriteLine($"[StyleFastPath Diag] {diags[i].Code} (L{diags[i].Line}): {diags[i].Message}");
+                }
+            }
+        });
+    }
 
     bannerHandle.Reloaded += result =>
     {
+        if (result.Kind != HotReloadKind.FullRemount)
+        {
+            return;
+        }
+
         lastBannerReload = result;
         if (result.Succeeded)
         {
@@ -243,6 +310,7 @@ static int RunNativeHotReloadDemo(int smokeTestFrames, string? screenshotPath, s
         }
     };
 
+    using var styleWatcherRegistration = bannerStyleWatcher;
     using var bannerRegistration = bannerHandle;
     using var showcaseRegistration = showcaseHandle;
 
@@ -252,14 +320,20 @@ static int RunNativeHotReloadDemo(int smokeTestFrames, string? screenshotPath, s
     {
         if (node.IsNone || !arena.IsAlive(node)) return;
 
+        if (StyleResolver.GetNodeScope(arena, node) != 0)
+        {
+            StyleResolver.ResolveNode(arena, node);
+            return;
+        }
+
         ResolvedStyleSheet? sheet = null;
         if (IsInSubtree(arena, node, bannerHandle.Component.RootNode))
         {
-            sheet = bannerHandle.Component.ActiveStyleSheet;
+            sheet = bannerHandle.GetEffectiveStyleSheet(bannerHandle.Component.ActiveStyleSheet);
         }
         else if (IsInSubtree(arena, node, showcaseHandle.Component.RootNode))
         {
-            sheet = showcaseHandle.Component.ActiveStyleSheet;
+            sheet = showcaseHandle.GetEffectiveStyleSheet(showcaseHandle.Component.ActiveStyleSheet);
         }
 
         if (sheet is not null)
@@ -348,17 +422,24 @@ static int RunNativeHotReloadDemo(int smokeTestFrames, string? screenshotPath, s
     Console.WriteLine($"[GPU Ready] Backend={backend.BackendName} | HWND=0x{window.Hwnd:X} | Window={window.PhysicalWidth}x{window.PhysicalHeight} (Scale={window.ScaleFactor:F2}x)");
 
     var waitingForLiveReload = !string.IsNullOrWhiteSpace(captureDir);
-    if (waitingForLiveReload)
+    var waitingForStyleSwap = !string.IsNullOrWhiteSpace(styleCaptureDir);
+    var activeCaptureDir = waitingForStyleSwap ? styleCaptureDir : captureDir;
+    var initialBannerComponent = bannerHandle.Component;
+    var initialBannerRootNode = bannerHandle.Component.RootNode;
+
+    if (waitingForLiveReload || waitingForStyleSwap)
     {
-        Directory.CreateDirectory(captureDir!);
-        // Establish recognizable non-default state (ClickCount=3, BannerClicks=2, AntD Dark theme) before reload
+        Directory.CreateDirectory(activeCaptureDir!);
+        // Establish recognizable non-default state (ClickCount=3, BannerClicks=2, AntD Dark theme) before edit
         showcaseHandle.Component.HandleIncrement();
         showcaseHandle.Component.HandleIncrement();
         showcaseHandle.Component.HandleIncrement();
         bannerHandle.Component.HandleBannerClick();
         bannerHandle.Component.HandleBannerClick();
         CycleTheme(); // Switch to Dark theme
-        bannerHandle.Component.StatusLine.Value = $"Awaiting live dotnet watch edit... | HWND=0x{window.Hwnd:X} | ClickCount=3 | BannerClicks=2";
+        bannerHandle.Component.StatusLine.Value = waitingForStyleSwap
+            ? $"Awaiting live <style> edit... | HWND=0x{window.Hwnd:X} | ClickCount=3 | BannerClicks=2"
+            : $"Awaiting live dotnet watch edit... | HWND=0x{window.Hwnd:X} | ClickCount=3 | BannerClicks=2";
     }
 
     var renderedFrames = 0;
@@ -387,7 +468,7 @@ static int RunNativeHotReloadDemo(int smokeTestFrames, string? screenshotPath, s
             // Smoke test explicitly verifies continuous GPU presentation of N frames under on-demand pipeline.
             pipeline.RequestFrame();
         }
-        else if (waitingForLiveReload && (!beforeCaptured || liveReloadDetected))
+        else if ((waitingForLiveReload || waitingForStyleSwap) && (!beforeCaptured || (waitingForStyleSwap ? styleSwapDetected : liveReloadDetected)))
         {
             // Ensure warm-up and post-reload frames present cleanly for screenshot capture.
             pipeline.RequestFrame();
@@ -409,36 +490,46 @@ static int RunNativeHotReloadDemo(int smokeTestFrames, string? screenshotPath, s
             {
                 var snap = devTools.CaptureFullSnapshot(root);
                 showcaseHandle.Component.TelemetryLine.Value =
-                    $"FPS: {snap.AverageFps:F1} | Frame: {lastMetrics.TotalFrameMs:F2}ms | HotReload Gen: {bannerHandle.ReloadGeneration} | Presented: {backend.GpuPresentedFrames} | Arena: {arena.ActiveCount}";
+                    $"FPS: {snap.AverageFps:F1} | Frame: {lastMetrics.TotalFrameMs:F2}ms | HotReload Gen: {bannerHandle.ReloadGeneration} | StyleSwaps: {bannerHandle.StyleSwapGeneration} | Arena: {arena.ActiveCount}";
             }
         }
 
-        if (waitingForLiveReload)
+        if (waitingForLiveReload || waitingForStyleSwap)
         {
+            var targetDetected = waitingForStyleSwap ? styleSwapDetected : liveReloadDetected;
             if (!beforeCaptured && renderedFrames >= 8)
             {
                 beforeCaptured = true;
-                var beforeBmp = Path.Combine(captureDir!, "before.bmp");
+                var beforeBmp = Path.Combine(activeCaptureDir!, "before.bmp");
                 Win32NativeWindow.WaitForVsync();
                 window.CaptureClientAreaBmp(beforeBmp);
-                var readyPath = Path.Combine(captureDir!, "ready.txt");
+                var readyPath = Path.Combine(activeCaptureDir!, "ready.txt");
                 File.WriteAllText(
                     readyPath,
-                    $"HWND=0x{window.Hwnd:X}\nClickCount={showcaseHandle.Component.ClickCount.Peek()}\nBannerClicks={bannerHandle.Component.BannerClicks.Peek()}\nTheme={themePresets[themeIndex].Label}\n");
-                Console.WriteLine($"[HotReload Verify] Captured before frame -> {beforeBmp}; waiting up to {waitTimeoutSeconds}s for live reload...");
+                    $"HWND=0x{window.Hwnd:X}\nBannerRoot={initialBannerRootNode}\nClickCount={showcaseHandle.Component.ClickCount.Peek()}\nBannerClicks={bannerHandle.Component.BannerClicks.Peek()}\nTheme={themePresets[themeIndex].Label}\n");
+                Console.WriteLine($"[HotReload Verify] Captured before frame -> {beforeBmp}; waiting up to {waitTimeoutSeconds}s...");
             }
-            else if (beforeCaptured && liveReloadDetected)
+            else if (beforeCaptured && targetDetected)
             {
                 postReloadFrames++;
                 if (postReloadFrames >= 6)
                 {
-                    var afterBmp = Path.Combine(captureDir!, "after.bmp");
+                    var afterBmp = Path.Combine(activeCaptureDir!, "after.bmp");
                     Win32NativeWindow.WaitForVsync();
                     window.CaptureClientAreaBmp(afterBmp);
-                    var donePath = Path.Combine(captureDir!, "done.txt");
-                    File.WriteAllText(
-                        donePath,
-                        $"HWND_BEFORE=0x{initialHwnd:X}\nHWND_AFTER=0x{window.Hwnd:X}\nSameHwnd={window.Hwnd == initialHwnd}\nClickCount={showcaseHandle.Component.ClickCount.Peek()}\nBannerClicks={bannerHandle.Component.BannerClicks.Peek()}\nTheme={themePresets[themeIndex].Label}\nReloadGeneration={bannerHandle.ReloadGeneration}\nRemountMs={lastBannerReload.ElapsedMs.ToString("F2", CultureInfo.InvariantCulture)}\nArenaActiveNodes={arena.ActiveCount}\n");
+                    var donePath = Path.Combine(activeCaptureDir!, "done.txt");
+                    if (waitingForStyleSwap)
+                    {
+                        File.WriteAllText(
+                            donePath,
+                            $"HWND_BEFORE=0x{initialHwnd:X}\nHWND_AFTER=0x{window.Hwnd:X}\nSameHwnd={window.Hwnd == initialHwnd}\nSameBannerInstance={ReferenceEquals(initialBannerComponent, bannerHandle.Component)}\nSameBannerRootNode={initialBannerRootNode == bannerHandle.Component.RootNode}\nClickCount={showcaseHandle.Component.ClickCount.Peek()}\nBannerClicks={bannerHandle.Component.BannerClicks.Peek()}\nTheme={themePresets[themeIndex].Label}\nReloadGeneration={bannerHandle.ReloadGeneration}\nStyleSwapGeneration={bannerHandle.StyleSwapGeneration}\nParseAndEvalMs={lastStyleSwap.ParseAndEvalMs.ToString("F2", CultureInfo.InvariantCulture)}\nTotalEndToEndMs={lastStyleSwap.TotalEndToEndMs.ToString("F2", CultureInfo.InvariantCulture)}\nImpact={lastStyleSwap.Impact}\nUpdatedNodes={lastStyleSwap.UpdatedNodes}\nArenaActiveNodes={arena.ActiveCount}\n");
+                    }
+                    else
+                    {
+                        File.WriteAllText(
+                            donePath,
+                            $"HWND_BEFORE=0x{initialHwnd:X}\nHWND_AFTER=0x{window.Hwnd:X}\nSameHwnd={window.Hwnd == initialHwnd}\nClickCount={showcaseHandle.Component.ClickCount.Peek()}\nBannerClicks={bannerHandle.Component.BannerClicks.Peek()}\nTheme={themePresets[themeIndex].Label}\nReloadGeneration={bannerHandle.ReloadGeneration}\nRemountMs={lastBannerReload.ElapsedMs.ToString("F2", CultureInfo.InvariantCulture)}\nArenaActiveNodes={arena.ActiveCount}\n");
+                    }
                     Console.WriteLine($"[HotReload Verify] Captured after frame -> {afterBmp}; exiting cleanly.");
                     window.RequestClose();
                     break;
@@ -446,7 +537,7 @@ static int RunNativeHotReloadDemo(int smokeTestFrames, string? screenshotPath, s
             }
             else if (beforeCaptured && waitWatch.Elapsed.TotalSeconds >= waitTimeoutSeconds)
             {
-                Console.Error.WriteLine($"[HotReload Verify] Timed out after {waitTimeoutSeconds}s waiting for live Hot Reload.");
+                Console.Error.WriteLine($"[HotReload Verify] Timed out after {waitTimeoutSeconds}s waiting for live update.");
                 window.RequestClose();
                 return 2;
             }
@@ -467,14 +558,14 @@ static int RunNativeHotReloadDemo(int smokeTestFrames, string? screenshotPath, s
         }
 
         var needsMoreFrames = smokeTestFrames > 0
-            || (waitingForLiveReload && (!beforeCaptured || liveReloadDetected))
+            || ((waitingForLiveReload || waitingForStyleSwap) && (!beforeCaptured || (waitingForStyleSwap ? styleSwapDetected : liveReloadDetected)))
             || pipeline.NeedsFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
 
         if (needsMoreFrames)
         {
             Win32NativeWindow.WaitForVsync();
         }
-        else if (waitingForLiveReload)
+        else if (waitingForLiveReload || waitingForStyleSwap)
         {
             window.WaitForEvents(timeoutMs: 200);
         }
@@ -493,6 +584,18 @@ static int RunNativeHotReloadDemo(int smokeTestFrames, string? screenshotPath, s
     }
 
     return 0;
+}
+
+static string ResolveBannerWowUiPath([CallerFilePath] string sourceFilePath = "")
+{
+    var dir = Path.GetDirectoryName(sourceFilePath);
+    if (!string.IsNullOrEmpty(dir))
+    {
+        var candidate = Path.Combine(dir, "HotReloadBanner.wowui");
+        if (File.Exists(candidate)) return candidate;
+    }
+
+    return Path.Combine(AppContext.BaseDirectory, "HotReloadBanner.wowui");
 }
 
 static bool IsInSubtree(NodeArena arena, NodeId node, NodeId ancestor)

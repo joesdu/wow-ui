@@ -4,6 +4,7 @@
     <RootNamespace>WowUI.HotReload</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\WowUI.Compiler.Core\WowUI.Compiler.Core.csproj" />
     <ProjectReference Include="..\WowUI.Core\WowUI.Core.csproj" />
     <ProjectReference Include="..\WowUI.Reactive\WowUI.Reactive.csproj" />
     <ProjectReference Include="..\WowUI.Style\WowUI.Style.csproj" />

@@ -1,0 +1,851 @@
+using System.Diagnostics;
+using System.Globalization;
+using WowUI.Compiler.Core;
+using WowUI.Core;
+using WowUI.Style;
+
+namespace WowUI.HotReload;
+
+/// <summary>Classifies an edit to a .wowui single-file component.</summary>
+public enum WowUiChangeClassification : byte
+{
+    /// <summary>No semantic change across directives, script, template, or style.</summary>
+    Unchanged = 0,
+
+    /// <summary>Only the &lt;style&gt; section changed; eligible for sub-100ms zero-remount stylesheet hot swap.</summary>
+    StyleOnly = 1,
+
+    /// <summary>Directives, &lt;script&gt;, &lt;template&gt;, or style attributes changed; requires full remount.</summary>
+    Structural = 2,
+
+    /// <summary>The updated .wowui source contains fatal parse errors; retain previous valid UI and styles.</summary>
+    ParseError = 3
+}
+
+/// <summary>Diagnostic produced while parsing or evaluating a hot-reloaded &lt;style&gt; block.</summary>
+public readonly record struct HotReloadStyleDiagnostic(string Code, string Message, int Line);
+
+/// <summary>Result of evaluating a .wowui &lt;style&gt; section into a <see cref="ResolvedStyleSheet"/>.</summary>
+public sealed class HotReloadStyleEvaluationResult
+{
+    public HotReloadStyleEvaluationResult(
+        bool succeeded,
+        ResolvedStyleSheet? styleSheet,
+        IReadOnlyList<HotReloadStyleDiagnostic> diagnostics,
+        double elapsedMs)
+    {
+        Succeeded = succeeded;
+        StyleSheet = styleSheet;
+        Diagnostics = diagnostics;
+        ElapsedMs = elapsedMs;
+    }
+
+    /// <summary>True when a valid <see cref="ResolvedStyleSheet"/> was produced.</summary>
+    public bool Succeeded { get; }
+
+    /// <summary>Evaluated stylesheet when <see cref="Succeeded"/> is true; otherwise null.</summary>
+    public ResolvedStyleSheet? StyleSheet { get; }
+
+    /// <summary>Any parse or evaluation diagnostics collected while evaluating &lt;style&gt;.</summary>
+    public IReadOnlyList<HotReloadStyleDiagnostic> Diagnostics { get; }
+
+    /// <summary>Parse + evaluation wall time in milliseconds.</summary>
+    public double ElapsedMs { get; }
+}
+
+/// <summary>
+/// 100% reflection-free runtime evaluator for .wowui &lt;style&gt; sections backed by <see cref="WowUiParser"/>.
+/// Resolves {token.*} expressions against the active <see cref="AliasToken"/> via a compiled static switch table.
+/// </summary>
+public static class HotReloadStyleEvaluator
+{
+    private static readonly char[] DotSeparator = ['.'];
+    private static readonly char[] WhitespaceSeparators = [' ', '\t', '\r', '\n'];
+
+    /// <summary>
+    /// Compares two pre-parsed <see cref="WowUiDocument"/> snapshots to determine whether only &lt;style&gt; changed.
+    /// </summary>
+    public static WowUiChangeClassification ClassifyChange(WowUiDocument previousDocument, WowUiDocument nextDocument)
+    {
+        ArgumentNullException.ThrowIfNull(previousDocument);
+        ArgumentNullException.ThrowIfNull(nextDocument);
+
+        for (var i = 0; i < nextDocument.Diagnostics.Count; i++)
+        {
+            if (nextDocument.Diagnostics[i].Severity == WowDiagnosticSeverity.Error)
+            {
+                return WowUiChangeClassification.ParseError;
+            }
+        }
+
+        if (!HasSameStructuralSections(previousDocument, nextDocument))
+        {
+            return WowUiChangeClassification.Structural;
+        }
+
+        return string.Equals(NormalizeText(previousDocument.StyleRaw), NormalizeText(nextDocument.StyleRaw), StringComparison.Ordinal)
+            ? WowUiChangeClassification.Unchanged
+            : WowUiChangeClassification.StyleOnly;
+    }
+
+    /// <summary>
+    /// Compares two versions of a .wowui file to determine whether only &lt;style&gt; changed.
+    /// </summary>
+    public static WowUiChangeClassification ClassifyChange(string previousSource, string nextSource, string filePath = "Component.wowui")
+    {
+        ArgumentNullException.ThrowIfNull(previousSource);
+        ArgumentNullException.ThrowIfNull(nextSource);
+
+        if (string.Equals(previousSource, nextSource, StringComparison.Ordinal))
+        {
+            return WowUiChangeClassification.Unchanged;
+        }
+
+        var prevDoc = WowUiParser.Parse(filePath, previousSource);
+        var nextDoc = WowUiParser.Parse(filePath, nextSource);
+        return ClassifyChange(prevDoc, nextDoc);
+    }
+
+    /// <summary>
+    /// Parses a .wowui document and evaluates its &lt;style&gt; rules against <paramref name="theme"/>
+    /// without reflection or code generation.
+    /// </summary>
+    public static HotReloadStyleEvaluationResult EvaluateStyle(
+        string filePath,
+        string source,
+        ushort scopeId,
+        in ResolvedTheme theme)
+    {
+        ArgumentNullException.ThrowIfNull(filePath);
+        ArgumentNullException.ThrowIfNull(source);
+
+        var t0 = Stopwatch.GetTimestamp();
+        var doc = WowUiParser.Parse(filePath, source);
+        return EvaluateDocument(doc, scopeId, in theme, t0);
+    }
+
+    /// <summary>
+    /// Evaluates a pre-parsed <see cref="WowUiDocument"/>'s &lt;style&gt; rules against <paramref name="theme"/>
+    /// without re-parsing the source file.
+    /// </summary>
+    public static HotReloadStyleEvaluationResult EvaluateDocument(
+        WowUiDocument doc,
+        ushort scopeId,
+        in ResolvedTheme theme)
+    {
+        ArgumentNullException.ThrowIfNull(doc);
+        return EvaluateDocument(doc, scopeId, in theme, Stopwatch.GetTimestamp());
+    }
+
+    private static HotReloadStyleEvaluationResult EvaluateDocument(
+        WowUiDocument doc,
+        ushort scopeId,
+        in ResolvedTheme theme,
+        long startTimestamp)
+    {
+        var diagnostics = new List<HotReloadStyleDiagnostic>();
+        var hasFatalError = false;
+
+        for (var i = 0; i < doc.Diagnostics.Count; i++)
+        {
+            var d = doc.Diagnostics[i];
+            diagnostics.Add(new HotReloadStyleDiagnostic(d.Code, d.Message, d.Line));
+            if (d.Severity == WowDiagnosticSeverity.Error)
+            {
+                hasFatalError = true;
+            }
+        }
+
+        if (hasFatalError)
+        {
+            return new HotReloadStyleEvaluationResult(
+                succeeded: false,
+                styleSheet: null,
+                diagnostics: diagnostics,
+                elapsedMs: ElapsedMs(startTimestamp, Stopwatch.GetTimestamp()));
+        }
+
+        if (!HasBalancedBraces(doc.StyleRaw))
+        {
+            diagnostics.Add(new HotReloadStyleDiagnostic(
+                "WOWHR01",
+                "Unbalanced braces in <style> block; keeping previous valid stylesheet.",
+                doc.StyleStartLine));
+            return new HotReloadStyleEvaluationResult(
+                succeeded: false,
+                styleSheet: null,
+                diagnostics: diagnostics,
+                elapsedMs: ElapsedMs(startTimestamp, Stopwatch.GetTimestamp()));
+        }
+
+        var effectiveScopeId = doc.StyleScoped ? scopeId : (ushort)0;
+        var builder = new StyleSheetBuilder(effectiveScopeId, theme.ThemeHash);
+        var token = theme.Alias;
+
+        for (var i = 0; i < doc.CssRules.Count; i++)
+        {
+            var rule = doc.CssRules[i];
+            if (rule.Declarations.Count == 0) continue;
+
+            if (!TryParseSelector(rule.Selector, out var primaryAtom, out var extraAtom, out var state))
+            {
+                diagnostics.Add(new HotReloadStyleDiagnostic(
+                    "WOWHR02",
+                    $"Unsupported CSS selector '{rule.Selector}' in style fast path.",
+                    rule.Line));
+                continue;
+            }
+
+            var rb = builder.Rule(primaryAtom, extraAtom, state);
+            ApplyDeclarations(rb, rule.Declarations, in token, diagnostics);
+        }
+
+        var sheet = builder.Build();
+        return new HotReloadStyleEvaluationResult(
+            succeeded: true,
+            styleSheet: sheet,
+            diagnostics: diagnostics,
+            elapsedMs: ElapsedMs(startTimestamp, Stopwatch.GetTimestamp()));
+    }
+
+    private static bool HasSameStructuralSections(WowUiDocument a, WowUiDocument b)
+    {
+        if (!string.Equals(a.Namespace, b.Namespace, StringComparison.Ordinal)) return false;
+        if (a.StyleScoped != b.StyleScoped) return false;
+        if (!string.Equals(a.StyleTokenType, b.StyleTokenType, StringComparison.Ordinal)) return false;
+        if (!string.Equals(NormalizeText(a.ScriptCode), NormalizeText(b.ScriptCode), StringComparison.Ordinal)) return false;
+        if (!string.Equals(NormalizeText(a.TemplateRaw), NormalizeText(b.TemplateRaw), StringComparison.Ordinal)) return false;
+
+        if (a.Usings.Count != b.Usings.Count) return false;
+        for (var i = 0; i < a.Usings.Count; i++)
+        {
+            if (!string.Equals(a.Usings[i], b.Usings[i], StringComparison.Ordinal)) return false;
+        }
+
+        if (a.Params.Count != b.Params.Count) return false;
+        for (var i = 0; i < a.Params.Count; i++)
+        {
+            var pa = a.Params[i];
+            var pb = b.Params[i];
+            if (!string.Equals(pa.TypeName, pb.TypeName, StringComparison.Ordinal) ||
+                !string.Equals(pa.PropertyName, pb.PropertyName, StringComparison.Ordinal) ||
+                !string.Equals(pa.DefaultExpression, pb.DefaultExpression, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string NormalizeText(string text)
+        => text.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+
+    private static bool HasBalancedBraces(string css)
+    {
+        var depth = 0;
+        var inComment = false;
+        for (var i = 0; i < css.Length; i++)
+        {
+            if (inComment)
+            {
+                if (i + 1 < css.Length && css[i] == '*' && css[i + 1] == '/')
+                {
+                    inComment = false;
+                    i++;
+                }
+                continue;
+            }
+
+            if (i + 1 < css.Length && css[i] == '/' && css[i + 1] == '*')
+            {
+                inComment = true;
+                i++;
+                continue;
+            }
+
+            if (css[i] == '{') depth++;
+            else if (css[i] == '}')
+            {
+                depth--;
+                if (depth < 0) return false;
+            }
+        }
+
+        return depth == 0 && !inComment;
+    }
+
+    private static bool TryParseSelector(
+        string selector,
+        out ushort primaryClassAtom,
+        out ushort extraClassAtom,
+        out ElementStateFlags state)
+    {
+        primaryClassAtom = 0;
+        extraClassAtom = 0;
+        state = ElementStateFlags.None;
+
+        var sel = selector.Trim();
+        if (sel.Length == 0) return false;
+
+        // Parse pseudo-classes anywhere in the compound selector
+        sel = ConsumePseudo(sel, ":focus-visible", ElementStateFlags.FocusVisible, ref state);
+        sel = ConsumePseudo(sel, ":hover", ElementStateFlags.Hover, ref state);
+        sel = ConsumePseudo(sel, ":active", ElementStateFlags.Active, ref state);
+        sel = ConsumePseudo(sel, ":focus", ElementStateFlags.Focus, ref state);
+        sel = ConsumePseudo(sel, ":disabled", ElementStateFlags.Disabled, ref state);
+        sel = ConsumePseudo(sel, ":checked", ElementStateFlags.Checked, ref state);
+
+        var parts = sel.Split(DotSeparator, StringSplitOptions.RemoveEmptyEntries);
+        var count = 0;
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var trimmed = parts[i].Trim();
+            if (trimmed.Length == 0) continue;
+            if (count == 0) primaryClassAtom = CssAtomRegistry.Intern(trimmed);
+            else if (count == 1) extraClassAtom = CssAtomRegistry.Intern(trimmed);
+            count++;
+        }
+
+        return count > 0 || state != ElementStateFlags.None;
+    }
+
+    private static string ConsumePseudo(string selector, string pseudo, ElementStateFlags flag, ref ElementStateFlags state)
+    {
+        if (selector.Contains(pseudo, StringComparison.OrdinalIgnoreCase))
+        {
+            state |= flag;
+            return selector.Replace(pseudo, string.Empty, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return selector;
+    }
+
+    private static void ApplyDeclarations(
+        StyleSheetBuilder.RuleBuilder rb,
+        List<WowCssDeclaration> declarations,
+        in AliasToken token,
+        List<HotReloadStyleDiagnostic> diagnostics)
+    {
+        var hasExplicitBorderColor = false;
+        ColorRgba explicitBorderColor = default;
+        var hasBorderWidth = false;
+        float borderWidth = 0f;
+
+        for (var i = 0; i < declarations.Count; i++)
+        {
+            var d = declarations[i];
+            var prop = d.Property.Trim().ToLowerInvariant();
+            var raw = d.RawValue.Trim();
+
+            switch (prop)
+            {
+                case "flex-direction":
+                    if (string.Equals(raw, "row", StringComparison.OrdinalIgnoreCase)) rb.FlexRow();
+                    else if (string.Equals(raw, "column", StringComparison.OrdinalIgnoreCase)) rb.FlexColumn();
+                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Unknown flex-direction '{raw}'.", d.Line));
+                    break;
+
+                case "width":
+                    if (TryEvaluateFloat(raw, in token, out var w)) rb.Width(w);
+                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid width '{raw}'.", d.Line));
+                    break;
+
+                case "height":
+                    if (TryEvaluateFloat(raw, in token, out var h)) rb.Height(h);
+                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid height '{raw}'.", d.Line));
+                    break;
+
+                case "gap":
+                    if (TryEvaluateFloat(raw, in token, out var gap)) rb.Gap(gap);
+                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid gap '{raw}'.", d.Line));
+                    break;
+
+                case "flex-grow":
+                    if (TryEvaluateFloat(raw, in token, out var grow)) rb.FlexGrow(grow);
+                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid flex-grow '{raw}'.", d.Line));
+                    break;
+
+                case "padding":
+                    if (!TryApplyPadding(rb, raw, in token))
+                    {
+                        diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid padding '{raw}'.", d.Line));
+                    }
+                    break;
+
+                case "margin":
+                    if (TryEvaluateFloat(raw, in token, out var margin)) rb.Margin(margin);
+                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid margin '{raw}'.", d.Line));
+                    break;
+
+                case "border-radius":
+                    if (TryEvaluateFloat(raw, in token, out var radius)) rb.BorderRadius(radius);
+                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid border-radius '{raw}'.", d.Line));
+                    break;
+
+                case "font-size":
+                    if (TryEvaluateFloat(raw, in token, out var fontSize)) rb.FontSize(fontSize);
+                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid font-size '{raw}'.", d.Line));
+                    break;
+
+                case "font-weight":
+                    if (TryEvaluateFontWeight(raw, in token, out var fontWeight)) rb.FontWeight(fontWeight);
+                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid font-weight '{raw}'.", d.Line));
+                    break;
+
+                case "line-height":
+                    if (TryEvaluateFloat(raw, in token, out var lineHeight)) rb.LineHeight(lineHeight);
+                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid line-height '{raw}'.", d.Line));
+                    break;
+
+                case "opacity":
+                    if (TryEvaluateFloat(raw, in token, out var opacity)) rb.Opacity(opacity);
+                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid opacity '{raw}'.", d.Line));
+                    break;
+
+                case "background":
+                case "background-color":
+                    if (TryEvaluateColor(raw, in token, out var bg)) rb.Background(bg);
+                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid background color '{raw}'.", d.Line));
+                    break;
+
+                case "border-color":
+                    if (TryEvaluateColor(raw, in token, out var bc))
+                    {
+                        hasExplicitBorderColor = true;
+                        explicitBorderColor = bc;
+                        rb.BorderColor(bc);
+                    }
+                    else
+                    {
+                        diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid border-color '{raw}'.", d.Line));
+                    }
+                    break;
+
+                case "border-width":
+                    if (TryEvaluateFloat(raw, in token, out var bw))
+                    {
+                        hasBorderWidth = true;
+                        borderWidth = bw;
+                    }
+                    else
+                    {
+                        diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid border-width '{raw}'.", d.Line));
+                    }
+                    break;
+
+                case "border":
+                    if (TryParseBorderShorthand(raw, in token, out var shorthandWidth, out var shorthandColor))
+                    {
+                        hasBorderWidth = true;
+                        borderWidth = shorthandWidth;
+                        hasExplicitBorderColor = true;
+                        explicitBorderColor = shorthandColor;
+                    }
+                    else
+                    {
+                        diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid border shorthand '{raw}'.", d.Line));
+                    }
+                    break;
+
+                case "color":
+                    if (TryEvaluateColor(raw, in token, out var fg)) rb.Color(fg);
+                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid color '{raw}'.", d.Line));
+                    break;
+
+                case "justify-content":
+                    if (string.Equals(raw, "center", StringComparison.OrdinalIgnoreCase)) rb.JustifyCenter();
+                    break;
+
+                case "align-items":
+                    if (string.Equals(raw, "center", StringComparison.OrdinalIgnoreCase)) rb.AlignCenter();
+                    break;
+            }
+        }
+
+        if (hasBorderWidth)
+        {
+            rb.Border(borderWidth, hasExplicitBorderColor ? explicitBorderColor : token.ColorBorder);
+        }
+    }
+
+    private static bool TryApplyPadding(StyleSheetBuilder.RuleBuilder rb, string raw, in AliasToken token)
+    {
+        if (TryEvaluateFloat(raw, in token, out var uniform))
+        {
+            rb.Padding(uniform);
+            return true;
+        }
+
+        var parts = raw.Split(WhitespaceSeparators, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 2 &&
+            TryEvaluateFloat(parts[0], in token, out var vertical) &&
+            TryEvaluateFloat(parts[1], in token, out var horizontal))
+        {
+            rb.Padding(vertical, horizontal);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryParseBorderShorthand(string raw, in AliasToken token, out float width, out ColorRgba color)
+    {
+        width = 0f;
+        color = token.ColorBorder;
+        var parts = raw.Split(WhitespaceSeparators, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2) return false;
+        if (!TryEvaluateFloat(parts[0], in token, out width)) return false;
+
+        var colorPart = parts[^1];
+        return TryEvaluateColor(colorPart, in token, out color);
+    }
+
+    private static bool TryEvaluateFontWeight(string raw, in AliasToken token, out int weight)
+    {
+        var trimmed = raw.Trim();
+        if (string.Equals(trimmed, "normal", StringComparison.OrdinalIgnoreCase))
+        {
+            weight = 400;
+            return true;
+        }
+        if (string.Equals(trimmed, "bold", StringComparison.OrdinalIgnoreCase))
+        {
+            weight = 700;
+            return true;
+        }
+
+        if (TryEvaluateFloat(trimmed, in token, out var numeric) && numeric > 0f)
+        {
+            weight = (int)MathF.Round(numeric);
+            return true;
+        }
+
+        weight = 400;
+        return false;
+    }
+
+    /// <summary>Evaluates a float literal (with optional px suffix) or {token.*} expression without reflection.</summary>
+    public static bool TryEvaluateFloat(string raw, in AliasToken token, out float value)
+    {
+        var trimmed = raw.Trim();
+        if (trimmed.StartsWith('{') && trimmed.EndsWith('}'))
+        {
+            var expr = trimmed.Substring(1, trimmed.Length - 2).Trim();
+            return TryResolveTokenFloat(expr, in token, out value);
+        }
+
+        if (trimmed.EndsWith("px", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed.Substring(0, trimmed.Length - 2).Trim();
+        }
+
+        return float.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+    }
+
+    /// <summary>Evaluates a hex/rgb/rgba/transparent color literal or {token.*} expression without reflection.</summary>
+    public static bool TryEvaluateColor(string raw, in AliasToken token, out ColorRgba color)
+    {
+        var trimmed = raw.Trim();
+        if (trimmed.StartsWith('{') && trimmed.EndsWith('}'))
+        {
+            var expr = trimmed.Substring(1, trimmed.Length - 2).Trim();
+            return TryResolveTokenColor(expr, in token, out color);
+        }
+
+        if (string.Equals(trimmed, "transparent", StringComparison.OrdinalIgnoreCase))
+        {
+            color = new ColorRgba(0, 0, 0, 0);
+            return true;
+        }
+
+        if (trimmed.StartsWith('#'))
+        {
+            return TryParseHexColor(trimmed.AsSpan(), out color);
+        }
+
+        if (trimmed.StartsWith("rgb(", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("rgba(", StringComparison.OrdinalIgnoreCase))
+        {
+            return TryParseRgbColor(trimmed, out color);
+        }
+
+        color = default;
+        return false;
+    }
+
+    private static bool TryResolveTokenFloat(string expr, in AliasToken token, out float value)
+    {
+        switch (expr)
+        {
+            case "token.FontSize":
+            case "token.Map.Seed.FontSize":
+                value = token.FontSize;
+                return true;
+            case "token.FontSizeLG":
+            case "token.Map.FontSizeLG":
+                value = token.FontSizeLG;
+                return true;
+            case "token.FontSizeSM":
+            case "token.Map.FontSizeSM":
+                value = token.Map.FontSizeSM;
+                return true;
+            case "token.BorderRadius":
+            case "token.Map.Seed.BorderRadius":
+                value = token.BorderRadius;
+                return true;
+            case "token.BorderRadiusLG":
+            case "token.Map.BorderRadiusLG":
+                value = token.BorderRadiusLG;
+                return true;
+            case "token.BorderRadiusSM":
+            case "token.Map.BorderRadiusSM":
+                value = token.Map.BorderRadiusSM;
+                return true;
+            case "token.ControlHeight":
+            case "token.Map.Seed.ControlHeight":
+                value = token.ControlHeight;
+                return true;
+            case "token.ControlHeightSM":
+            case "token.Map.ControlHeightSM":
+                value = token.Map.ControlHeightSM;
+                return true;
+            case "token.ControlHeightLG":
+            case "token.Map.ControlHeightLG":
+                value = token.Map.ControlHeightLG;
+                return true;
+            case "token.PaddingXS":
+            case "token.Map.PaddingXS":
+                value = token.Map.PaddingXS;
+                return true;
+            case "token.PaddingSM":
+            case "token.Map.PaddingSM":
+                value = token.PaddingSM;
+                return true;
+            case "token.PaddingMD":
+            case "token.Map.PaddingMD":
+                value = token.PaddingMD;
+                return true;
+            case "token.PaddingLG":
+            case "token.Map.PaddingLG":
+                value = token.Map.PaddingLG;
+                return true;
+            case "token.PaddingContentHorizontal":
+                value = token.PaddingContentHorizontal;
+                return true;
+            case "token.PaddingContentVertical":
+                value = token.PaddingContentVertical;
+                return true;
+            case "token.MarginXXS":
+            case "token.Map.MarginXXS":
+                value = token.MarginXXS;
+                return true;
+            case "token.MarginSM":
+            case "token.Map.MarginSM":
+                value = token.MarginSM;
+                return true;
+            case "token.MarginMD":
+            case "token.Map.MarginMD":
+                value = token.Map.MarginMD;
+                return true;
+            case "token.MotionDurationFastMs":
+            case "token.Map.MotionDurationFastMs":
+                value = token.MotionDurationFastMs;
+                return true;
+            case "token.MotionDurationMidMs":
+            case "token.Map.MotionDurationMidMs":
+                value = token.MotionDurationMidMs;
+                return true;
+            case "token.MotionDurationSlowMs":
+            case "token.Map.MotionDurationSlowMs":
+                value = token.Map.MotionDurationSlowMs;
+                return true;
+            case "token.FontWeightStrong":
+                value = token.FontWeightStrong;
+                return true;
+            default:
+                value = 0f;
+                return false;
+        }
+    }
+
+    private static bool TryResolveTokenColor(string expr, in AliasToken token, out ColorRgba color)
+    {
+        switch (expr)
+        {
+            case "token.ColorPrimary":
+            case "token.Map.Seed.ColorPrimary":
+                color = token.ColorPrimary;
+                return true;
+            case "token.ColorPrimaryBg":
+            case "token.Map.ColorPrimaryBg":
+                color = token.ColorPrimaryBg;
+                return true;
+            case "token.ColorPrimaryHover":
+            case "token.Map.ColorPrimaryHover":
+                color = token.ColorPrimaryHover;
+                return true;
+            case "token.ColorPrimaryActive":
+            case "token.Map.ColorPrimaryActive":
+                color = token.ColorPrimaryActive;
+                return true;
+            case "token.ColorBgContainer":
+            case "token.Map.ColorBgContainer":
+                color = token.ColorBgContainer;
+                return true;
+            case "token.ColorBgElevated":
+            case "token.Map.ColorBgElevated":
+                color = token.ColorBgElevated;
+                return true;
+            case "token.ColorBgLayout":
+            case "token.Map.ColorBgLayout":
+                color = token.ColorBgLayout;
+                return true;
+            case "token.ColorBgContainerDisabled":
+            case "token.Map.ColorBgContainerDisabled":
+                color = token.ColorBgContainerDisabled;
+                return true;
+            case "token.ColorText":
+            case "token.Map.ColorText":
+                color = token.ColorText;
+                return true;
+            case "token.ColorTextSecondary":
+            case "token.Map.ColorTextSecondary":
+                color = token.ColorTextSecondary;
+                return true;
+            case "token.ColorTextDisabled":
+            case "token.Map.ColorTextDisabled":
+                color = token.ColorTextDisabled;
+                return true;
+            case "token.ColorBorder":
+            case "token.Map.ColorBorder":
+                color = token.ColorBorder;
+                return true;
+            case "token.ColorBorderSecondary":
+            case "token.Map.ColorBorderSecondary":
+                color = token.ColorBorderSecondary;
+                return true;
+            case "token.ColorLink":
+                color = token.ColorLink;
+                return true;
+            case "token.ColorLinkHover":
+                color = token.ColorLinkHover;
+                return true;
+            case "token.ControlOutline":
+                color = token.ControlOutline;
+                return true;
+            case "token.ColorSuccess":
+            case "token.Map.Seed.ColorSuccess":
+                color = token.Map.Seed.ColorSuccess;
+                return true;
+            case "token.ColorWarning":
+            case "token.Map.Seed.ColorWarning":
+                color = token.Map.Seed.ColorWarning;
+                return true;
+            case "token.ColorError":
+            case "token.Map.Seed.ColorError":
+                color = token.Map.Seed.ColorError;
+                return true;
+            case "token.ColorBgBase":
+            case "token.Map.Seed.ColorBgBase":
+                color = token.Map.Seed.ColorBgBase;
+                return true;
+            case "token.ColorTextBase":
+            case "token.Map.Seed.ColorTextBase":
+                color = token.Map.Seed.ColorTextBase;
+                return true;
+            default:
+                color = default;
+                return false;
+        }
+    }
+
+    private static bool TryParseHexColor(ReadOnlySpan<char> hex, out ColorRgba color)
+    {
+        color = default;
+        if (hex.StartsWith("#")) hex = hex[1..];
+
+        if (hex.Length == 3)
+        {
+            if (TryParseHexNibble(hex[0], out var r) &&
+                TryParseHexNibble(hex[1], out var g) &&
+                TryParseHexNibble(hex[2], out var b))
+            {
+                color = new ColorRgba((byte)((r << 4) | r), (byte)((g << 4) | g), (byte)((b << 4) | b), 255);
+                return true;
+            }
+            return false;
+        }
+
+        if (hex.Length == 6)
+        {
+            if (byte.TryParse(hex[0..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var r) &&
+                byte.TryParse(hex[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var g) &&
+                byte.TryParse(hex[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b))
+            {
+                color = new ColorRgba(r, g, b, 255);
+                return true;
+            }
+            return false;
+        }
+
+        if (hex.Length == 8)
+        {
+            if (byte.TryParse(hex[0..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var r) &&
+                byte.TryParse(hex[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var g) &&
+                byte.TryParse(hex[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b) &&
+                byte.TryParse(hex[6..8], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var a))
+            {
+                color = new ColorRgba(r, g, b, a);
+                return true;
+            }
+            return false;
+        }
+
+        return false;
+    }
+
+    private static bool TryParseHexNibble(char ch, out byte nibble)
+    {
+        if (ch >= '0' && ch <= '9') { nibble = (byte)(ch - '0'); return true; }
+        if (ch >= 'a' && ch <= 'f') { nibble = (byte)(ch - 'a' + 10); return true; }
+        if (ch >= 'A' && ch <= 'F') { nibble = (byte)(ch - 'A' + 10); return true; }
+        nibble = 0;
+        return false;
+    }
+
+    private static bool TryParseRgbColor(string raw, out ColorRgba color)
+    {
+        color = default;
+        var open = raw.IndexOf('(');
+        var close = raw.LastIndexOf(')');
+        if (open < 0 || close <= open) return false;
+
+        var inner = raw.Substring(open + 1, close - open - 1);
+        var parts = inner.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length is < 3 or > 4) return false;
+
+        if (!byte.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var r) ||
+            !byte.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var g) ||
+            !byte.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var b))
+        {
+            return false;
+        }
+
+        byte a = 255;
+        if (parts.Length == 4)
+        {
+            if (!float.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var af))
+            {
+                return false;
+            }
+            a = af <= 1f ? (byte)Math.Clamp(MathF.Round(af * 255f), 0f, 255f) : (byte)Math.Clamp(MathF.Round(af), 0f, 255f);
+        }
+
+        color = new ColorRgba(r, g, b, a);
+        return true;
+    }
+
+    private static double ElapsedMs(long start, long end)
+        => (end - start) * 1000.0 / Stopwatch.Frequency;
+}
