@@ -87,6 +87,7 @@ public sealed class NodeArena
     private string?[] _debugNames;
     private string?[] _textContents;
     private HashSet<ushort>?[] _classAtoms;
+    private int?[] _tabIndices;
     private Dictionary<EventKind, Action>?[] _eventHandlers;
     private Dictionary<EventKind, List<RoutedEventListener>>?[] _routedListeners;
     private Dictionary<int, NodeId>? _pointerCaptures;
@@ -113,6 +114,7 @@ public sealed class NodeArena
         _debugNames = new string?[cap];
         _textContents = new string?[cap];
         _classAtoms = new HashSet<ushort>?[cap];
+        _tabIndices = new int?[cap];
         _eventHandlers = new Dictionary<EventKind, Action>?[cap];
         _routedListeners = new Dictionary<EventKind, List<RoutedEventListener>>?[cap];
     }
@@ -152,6 +154,7 @@ public sealed class NodeArena
         _debugNames[slot] = debugName ?? tag.ToString();
         _textContents[slot] = null;
         _classAtoms[slot] = null;
+        _tabIndices[slot] = null;
         _eventHandlers[slot] = null;
         _routedListeners[slot] = null;
         _activeCount++;
@@ -253,6 +256,7 @@ public sealed class NodeArena
         _debugNames[root.Index] = null;
         _textContents[root.Index] = null;
         _classAtoms[root.Index] = null;
+        _tabIndices[root.Index] = null;
         _eventHandlers[root.Index] = null;
         _routedListeners[root.Index] = null;
         _freeSlots.Push(root.Index);
@@ -269,6 +273,39 @@ public sealed class NodeArena
     public NodeBoundaryFlags GetBoundaries(NodeId id) { EnsureAlive(id); return _boundaries[id.Index]; }
     public string? GetDebugName(NodeId id) { EnsureAlive(id); return _debugNames[id.Index]; }
     public string? GetText(NodeId id) { EnsureAlive(id); return _textContents[id.Index]; }
+
+    /// <summary>Gets the explicit HTML-style <c>tabindex</c> assigned to <paramref name="id"/>, or <see langword="null"/> if unset.</summary>
+    public int? GetTabIndex(NodeId id) { EnsureAlive(id); return _tabIndices[id.Index]; }
+
+    /// <summary>
+    /// Sets the HTML-style <c>tabindex</c> for <paramref name="id"/>:
+    /// positive values participate first in ascending order, <c>0</c> participates in document order,
+    /// negative values (e.g. <c>-1</c>) allow programmatic/pointer focus but exclude sequential Tab traversal,
+    /// and <see langword="null"/> restores tag defaults.
+    /// </summary>
+    public void SetTabIndex(NodeId id, int? tabIndex)
+    {
+        EnsureAlive(id);
+        _tabIndices[id.Index] = tabIndex;
+    }
+
+    /// <summary>Returns true if <paramref name="id"/> is alive, not disabled, and can receive focus.</summary>
+    public bool IsFocusable(NodeId id)
+    {
+        if (!IsAlive(id)) return false;
+        if ((_states[id.Index] & ElementStateFlags.Disabled) != 0) return false;
+        if (_tabIndices[id.Index].HasValue) return true;
+        return IsNaturallyFocusable(_tags[id.Index]);
+    }
+
+    /// <summary>Returns true if <paramref name="id"/> participates in sequential Tab / Shift+Tab focus navigation.</summary>
+    public bool IsTabbable(NodeId id)
+    {
+        if (!IsFocusable(id)) return false;
+        return _tabIndices[id.Index] is not int explicitIndex || explicitIndex >= 0;
+    }
+
+    private static bool IsNaturallyFocusable(ElementTag tag) => tag is ElementTag.Button or ElementTag.Input;
 
     public void SetBoundaries(NodeId id, NodeBoundaryFlags flags)
     {
@@ -694,6 +731,7 @@ public sealed class NodeArena
         Array.Resize(ref _debugNames, newCap);
         Array.Resize(ref _textContents, newCap);
         Array.Resize(ref _classAtoms, newCap);
+        Array.Resize(ref _tabIndices, newCap);
         Array.Resize(ref _eventHandlers, newCap);
         Array.Resize(ref _routedListeners, newCap);
     }
