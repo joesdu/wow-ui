@@ -49,17 +49,25 @@ public sealed class StyleDeclaration
 {
     public Optional<bool> IsFlexRow { get; set; }
     public Optional<float> Width { get; set; }
+    public Optional<CssLength> WidthLength { get; set; }
     public Optional<float> Height { get; set; }
+    public Optional<CssLength> HeightLength { get; set; }
     public Optional<float> Gap { get; set; }
+    public Optional<CssLength> GapLength { get; set; }
     public Optional<float> FlexGrow { get; set; }
     public Optional<EdgeInsets> Padding { get; set; }
+    public Optional<CssEdgeInsets> PaddingLength { get; set; }
     public Optional<EdgeInsets> Margin { get; set; }
+    public Optional<CssEdgeInsets> MarginLength { get; set; }
     public Optional<EdgeInsets> Border { get; set; }
+    public Optional<CssEdgeInsets> BorderLength { get; set; }
     public Optional<ColorRgba> Background { get; set; }
     public Optional<ColorRgba> BorderColor { get; set; }
     public Optional<ColorRgba> Color { get; set; }
     public Optional<float> BorderRadius { get; set; }
+    public Optional<CssLength> BorderRadiusLength { get; set; }
     public Optional<float> FontSize { get; set; }
+    public Optional<CssLength> FontSizeLength { get; set; }
     public Optional<int> FontWeight { get; set; }
     public Optional<float> LineHeight { get; set; }
     public Optional<float> Opacity { get; set; }
@@ -72,17 +80,25 @@ public sealed class StyleDeclaration
     {
         IsFlexRow = source.IsFlexRow;
         Width = source.Width;
+        WidthLength = source.WidthLength;
         Height = source.Height;
+        HeightLength = source.HeightLength;
         Gap = source.Gap;
+        GapLength = source.GapLength;
         FlexGrow = source.FlexGrow;
         Padding = source.Padding;
+        PaddingLength = source.PaddingLength;
         Margin = source.Margin;
+        MarginLength = source.MarginLength;
         Border = source.Border;
+        BorderLength = source.BorderLength;
         Background = source.Background;
         BorderColor = source.BorderColor;
         Color = source.Color;
         BorderRadius = source.BorderRadius;
+        BorderRadiusLength = source.BorderRadiusLength;
         FontSize = source.FontSize;
+        FontSizeLength = source.FontSizeLength;
         FontWeight = source.FontWeight;
         LineHeight = source.LineHeight;
         Opacity = source.Opacity;
@@ -92,16 +108,97 @@ public sealed class StyleDeclaration
         AlignItems = source.AlignItems;
     }
 
-    internal void ApplyTo(ref ComputedStyle target, ref InheritedPropertyFlags explicitInherited)
+    internal void ApplyTo(
+        ref ComputedStyle target,
+        ref InheritedPropertyFlags explicitInherited,
+        ref PendingLengthValues pending,
+        float parentFontSize,
+        float rootFontSize)
     {
         if (IsFlexRow.HasValue) target.IsFlexRow = IsFlexRow.Value;
-        if (Width.HasValue) { target.HasExplicitWidth = true; target.Width = Width.Value; }
-        if (Height.HasValue) { target.HasExplicitHeight = true; target.Height = Height.Value; }
-        if (Gap.HasValue) target.Gap = Gap.Value;
+
+        if (Width.HasValue)
+        {
+            target.HasExplicitWidth = true;
+            target.Width = Width.Value;
+            pending.HasWidth = false;
+        }
+        else if (WidthLength.HasValue)
+        {
+            pending.Width = WidthLength.Value;
+            pending.HasWidth = true;
+            pending.HasAny = true;
+            pending.Deps |= PendingLengthValues.TrackDeps(WidthLength.Value);
+        }
+
+        if (Height.HasValue)
+        {
+            target.HasExplicitHeight = true;
+            target.Height = Height.Value;
+            pending.HasHeight = false;
+        }
+        else if (HeightLength.HasValue)
+        {
+            pending.Height = HeightLength.Value;
+            pending.HasHeight = true;
+            pending.HasAny = true;
+            pending.Deps |= PendingLengthValues.TrackDeps(HeightLength.Value);
+        }
+
+        if (Gap.HasValue)
+        {
+            target.Gap = Gap.Value;
+            pending.HasGap = false;
+        }
+        else if (GapLength.HasValue)
+        {
+            pending.Gap = GapLength.Value;
+            pending.HasGap = true;
+            pending.HasAny = true;
+            pending.Deps |= PendingLengthValues.TrackDeps(GapLength.Value);
+        }
+
         if (FlexGrow.HasValue) target.FlexGrow = FlexGrow.Value;
-        if (Padding.HasValue) target.Padding = Padding.Value;
-        if (Margin.HasValue) target.Margin = Margin.Value;
-        if (Border.HasValue) target.Border = Border.Value;
+
+        if (Padding.HasValue)
+        {
+            target.Padding = Padding.Value;
+            pending.HasPadding = false;
+        }
+        else if (PaddingLength.HasValue)
+        {
+            pending.Padding = PaddingLength.Value;
+            pending.HasPadding = true;
+            pending.HasAny = true;
+            pending.Deps |= PendingLengthValues.TrackDeps(PaddingLength.Value);
+        }
+
+        if (Margin.HasValue)
+        {
+            target.Margin = Margin.Value;
+            pending.HasMargin = false;
+        }
+        else if (MarginLength.HasValue)
+        {
+            pending.Margin = MarginLength.Value;
+            pending.HasMargin = true;
+            pending.HasAny = true;
+            pending.Deps |= PendingLengthValues.TrackDeps(MarginLength.Value);
+        }
+
+        if (Border.HasValue)
+        {
+            target.Border = Border.Value;
+            pending.HasBorder = false;
+        }
+        else if (BorderLength.HasValue)
+        {
+            pending.Border = BorderLength.Value;
+            pending.HasBorder = true;
+            pending.HasAny = true;
+            pending.Deps |= PendingLengthValues.TrackDeps(BorderLength.Value);
+        }
+
         if (JustifyContent.HasValue) target.JustifyContent = JustifyContent.Value;
         if (AlignItems.HasValue) target.AlignItems = AlignItems.Value;
 
@@ -112,12 +209,38 @@ public sealed class StyleDeclaration
             target.TextColorRgba = Color.Value.Packed;
             explicitInherited |= InheritedPropertyFlags.Color;
         }
-        if (BorderRadius.HasValue) target.BorderRadius = BorderRadius.Value;
+
+        if (BorderRadius.HasValue)
+        {
+            target.BorderRadius = BorderRadius.Value;
+            pending.HasBorderRadius = false;
+        }
+        else if (BorderRadiusLength.HasValue)
+        {
+            pending.BorderRadius = BorderRadiusLength.Value;
+            pending.HasBorderRadius = true;
+            pending.HasAny = true;
+            pending.Deps |= PendingLengthValues.TrackDeps(BorderRadiusLength.Value);
+        }
+
         if (FontSize.HasValue)
         {
             target.FontSize = FontSize.Value;
             explicitInherited |= InheritedPropertyFlags.FontSize;
         }
+        else if (FontSizeLength.HasValue)
+        {
+            var fsLen = FontSizeLength.Value;
+            var fsCtx = new CssLengthContext(parentFontSize, parentFontSize, parentFontSize, rootFontSize);
+            if (fsLen.TryResolve(in fsCtx, out var resolvedFs, forFontSize: true))
+            {
+                target.FontSize = resolvedFs;
+                explicitInherited |= InheritedPropertyFlags.FontSize;
+                if (fsLen.UsesEm || fsLen.UsesPercent) pending.Deps |= RelativeLengthDeps.UsesParentFontSize;
+                if (fsLen.UsesRem) pending.Deps |= RelativeLengthDeps.UsesRem;
+            }
+        }
+
         if (FontWeight.HasValue)
         {
             target.FontWeight = FontWeight.Value;
@@ -460,20 +583,34 @@ public sealed class StyleSheetBuilder(ushort scopeId, uint themeHash = 0)
     {
         public RuleBuilder FlexRow() { decl.IsFlexRow = true; return this; }
         public RuleBuilder FlexColumn() { decl.IsFlexRow = false; return this; }
-        public RuleBuilder Width(float px) { decl.Width = px; return this; }
-        public RuleBuilder Height(float px) { decl.Height = px; return this; }
-        public RuleBuilder Gap(float px) { decl.Gap = px; return this; }
+        public RuleBuilder Width(float px) { decl.Width = px; decl.WidthLength = Optional<CssLength>.None; return this; }
+        public RuleBuilder Width(CssLength length) { decl.WidthLength = length; decl.Width = Optional<float>.None; return this; }
+        public RuleBuilder Height(float px) { decl.Height = px; decl.HeightLength = Optional<CssLength>.None; return this; }
+        public RuleBuilder Height(CssLength length) { decl.HeightLength = length; decl.Height = Optional<float>.None; return this; }
+        public RuleBuilder Gap(float px) { decl.Gap = px; decl.GapLength = Optional<CssLength>.None; return this; }
+        public RuleBuilder Gap(CssLength length) { decl.GapLength = length; decl.Gap = Optional<float>.None; return this; }
         public RuleBuilder FlexGrow(float grow) { decl.FlexGrow = grow; return this; }
-        public RuleBuilder Padding(float all) { decl.Padding = EdgeInsets.All(all); return this; }
-        public RuleBuilder Padding(float vertical, float horizontal) { decl.Padding = EdgeInsets.Symmetric(vertical, horizontal); return this; }
-        public RuleBuilder Margin(float all) { decl.Margin = EdgeInsets.All(all); return this; }
-        public RuleBuilder Border(float width, ColorRgba color) { decl.Border = EdgeInsets.All(width); decl.BorderColor = color; return this; }
-        public RuleBuilder BorderWidth(float width) { decl.Border = EdgeInsets.All(width); return this; }
+        public RuleBuilder Padding(float all) { decl.Padding = EdgeInsets.All(all); decl.PaddingLength = Optional<CssEdgeInsets>.None; return this; }
+        public RuleBuilder Padding(float vertical, float horizontal) { decl.Padding = EdgeInsets.Symmetric(vertical, horizontal); decl.PaddingLength = Optional<CssEdgeInsets>.None; return this; }
+        public RuleBuilder Padding(CssLength all) { decl.PaddingLength = CssEdgeInsets.All(all); decl.Padding = Optional<EdgeInsets>.None; return this; }
+        public RuleBuilder Padding(CssLength vertical, CssLength horizontal) { decl.PaddingLength = CssEdgeInsets.Symmetric(vertical, horizontal); decl.Padding = Optional<EdgeInsets>.None; return this; }
+        public RuleBuilder Padding(CssEdgeInsets insets) { decl.PaddingLength = insets; decl.Padding = Optional<EdgeInsets>.None; return this; }
+        public RuleBuilder Margin(float all) { decl.Margin = EdgeInsets.All(all); decl.MarginLength = Optional<CssEdgeInsets>.None; return this; }
+        public RuleBuilder Margin(float vertical, float horizontal) { decl.Margin = EdgeInsets.Symmetric(vertical, horizontal); decl.MarginLength = Optional<CssEdgeInsets>.None; return this; }
+        public RuleBuilder Margin(CssLength all) { decl.MarginLength = CssEdgeInsets.All(all); decl.Margin = Optional<EdgeInsets>.None; return this; }
+        public RuleBuilder Margin(CssLength vertical, CssLength horizontal) { decl.MarginLength = CssEdgeInsets.Symmetric(vertical, horizontal); decl.Margin = Optional<EdgeInsets>.None; return this; }
+        public RuleBuilder Margin(CssEdgeInsets insets) { decl.MarginLength = insets; decl.Margin = Optional<EdgeInsets>.None; return this; }
+        public RuleBuilder Border(float width, ColorRgba color) { decl.Border = EdgeInsets.All(width); decl.BorderLength = Optional<CssEdgeInsets>.None; decl.BorderColor = color; return this; }
+        public RuleBuilder Border(CssLength width, ColorRgba color) { decl.BorderLength = CssEdgeInsets.All(width); decl.Border = Optional<EdgeInsets>.None; decl.BorderColor = color; return this; }
+        public RuleBuilder BorderWidth(float width) { decl.Border = EdgeInsets.All(width); decl.BorderLength = Optional<CssEdgeInsets>.None; return this; }
+        public RuleBuilder BorderWidth(CssLength width) { decl.BorderLength = CssEdgeInsets.All(width); decl.Border = Optional<EdgeInsets>.None; return this; }
         public RuleBuilder Background(ColorRgba color) { decl.Background = color; return this; }
         public RuleBuilder BorderColor(ColorRgba color) { decl.BorderColor = color; return this; }
         public RuleBuilder Color(ColorRgba color) { decl.Color = color; return this; }
-        public RuleBuilder BorderRadius(float px) { decl.BorderRadius = px; return this; }
-        public RuleBuilder FontSize(float px) { decl.FontSize = px; return this; }
+        public RuleBuilder BorderRadius(float px) { decl.BorderRadius = px; decl.BorderRadiusLength = Optional<CssLength>.None; return this; }
+        public RuleBuilder BorderRadius(CssLength radius) { decl.BorderRadiusLength = radius; decl.BorderRadius = Optional<float>.None; return this; }
+        public RuleBuilder FontSize(float px) { decl.FontSize = px; decl.FontSizeLength = Optional<CssLength>.None; return this; }
+        public RuleBuilder FontSize(CssLength fontSize) { decl.FontSizeLength = fontSize; decl.FontSize = Optional<float>.None; return this; }
         public RuleBuilder FontWeight(int weight) { decl.FontWeight = weight; return this; }
         public RuleBuilder LineHeight(float lineHeight) { decl.LineHeight = lineHeight; return this; }
         public RuleBuilder Opacity(float alpha) { decl.Opacity = alpha; return this; }
@@ -573,6 +710,30 @@ public sealed class StyleSheetCache
 /// </summary>
 public static class StyleResolver
 {
+    /// <summary>Sets the explicit root font size (in px) used to resolve <c>rem</c> units across this arena.</summary>
+    public static void SetRootFontSize(NodeArena arena, float fontSizePx)
+    {
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        arenaState.SetRootFontSize(fontSizePx);
+    }
+
+    /// <summary>Gets the active root font size (in px) used to resolve <c>rem</c> units across this arena.</summary>
+    public static float GetRootFontSize(NodeArena arena)
+    {
+        if (ArenaStyleState.TryGet(arena, out var arenaState) && arenaState is not null)
+        {
+            return arenaState.RootFontSize;
+        }
+        return NodeVisualStyle.Default.FontSize;
+    }
+
+    /// <summary>Sets the fallback viewport dimensions (in px) used as containing block when a root/parent has no explicit size.</summary>
+    public static void SetViewportSize(NodeArena arena, float width, float height)
+    {
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        arenaState.SetViewportSize(width, height);
+    }
+
     /// <summary>Assigns a component scope identifier to a node (0 = unscoped/global).</summary>
     public static void SetNodeScope(NodeArena arena, NodeId node, ushort scopeId)
     {
@@ -1281,6 +1442,14 @@ public static class StyleResolver
 
         var isStyleDirty = resolveDirtyNodes && (dirty & DirtyFlags.Style) != 0;
         var isForced = expansion.ShouldForceNode(nodeScope);
+        if (!isStyleDirty && !isForced && (incomingInherited & InheritedPropertyFlags.FontSize) != 0)
+        {
+            var relDeps = arenaState.GetRelativeDepsUnchecked(slot);
+            if ((relDeps & (RelativeLengthDeps.UsesParentFontSize | RelativeLengthDeps.UsesEm)) != 0)
+            {
+                isForced = true;
+            }
+        }
         var shouldRecompute = isStyleDirty || isForced;
 
         var impact = StyleChangeImpact.None;
@@ -1402,6 +1571,14 @@ public static class StyleResolver
 
         var isStyleDirty = resolveDirtyNodes && (dirty & DirtyFlags.Style) != 0;
         var isForced = expansion.ShouldForceNode(nodeScope);
+        if (!isStyleDirty && !isForced && (incomingInherited & InheritedPropertyFlags.FontSize) != 0)
+        {
+            var relDeps = arenaState.GetRelativeDepsUnchecked(slot);
+            if ((relDeps & (RelativeLengthDeps.UsesParentFontSize | RelativeLengthDeps.UsesEm)) != 0)
+            {
+                isForced = true;
+            }
+        }
         var shouldRecompute = isStyleDirty || isForced;
 
         var impact = StyleChangeImpact.None;
@@ -1525,6 +1702,14 @@ public static class StyleResolver
 
         var isStyleDirty = resolveDirtyNodes && (dirty & DirtyFlags.Style) != 0;
         var isForced = expansion.ShouldForceNode(nodeScope);
+        if (!isStyleDirty && !isForced && (incomingInherited & InheritedPropertyFlags.FontSize) != 0)
+        {
+            var relDeps = arenaState.GetRelativeDepsUnchecked(slot);
+            if ((relDeps & (RelativeLengthDeps.UsesParentFontSize | RelativeLengthDeps.UsesEm)) != 0)
+            {
+                isForced = true;
+            }
+        }
         var shouldRecompute = isStyleDirty || isForced;
 
         var impact = StyleChangeImpact.None;
@@ -1835,9 +2020,11 @@ public static class StyleResolver
 
         var previous = arenaState.GetPreviousComputedOrArena(arena, node, slot);
         var inherited = arenaState.GetInheritedFromParent(arena, node);
+        var rootFontSize = arenaState.RootFontSize;
 
         var ruleComputed = ComputedStyle.FromInherited(in inherited, sheet.ThemeHash);
         var ruleExplicit = InheritedPropertyFlags.None;
+        PendingLengthValues rulePending = default;
 
         var sortedRules = sheet.SortedRules;
         for (var i = 0; i < sortedRules.Length; i++)
@@ -1851,12 +2038,13 @@ public static class StyleResolver
                 continue;
             }
 
-            rule.Declarations.ApplyTo(ref ruleComputed, ref ruleExplicit);
+            rule.Declarations.ApplyTo(ref ruleComputed, ref ruleExplicit, ref rulePending, inherited.FontSize, rootFontSize);
         }
 
         wasApplied = true;
         return FinalizeAndCommit(
-            arena, arenaState, node, slot, in previous, in ruleComputed, ruleExplicit,
+            arena, arenaState, node, slot, in previous, in ruleComputed, ruleExplicit, in rulePending,
+            inherited.FontSize, rootFontSize,
             nodeState, classes, nodeClassMask, nodeAttrMask, nodeScope,
             propagateToChildren, out finalComputed, out changedInherited);
     }
@@ -1926,8 +2114,10 @@ public static class StyleResolver
 
         var previous = arenaState.GetPreviousComputedOrArena(arena, node, slot);
         var inherited = arenaState.GetInheritedFromParent(arena, node);
+        var rootFontSize = arenaState.RootFontSize;
         var ruleComputed = ComputedStyle.FromInherited(in inherited, themeHash);
         var ruleExplicit = InheritedPropertyFlags.None;
+        PendingLengthValues rulePending = default;
 
         // Zero-allocation K-way merge over pre-sorted sheet rule spans ordered by (Specificity, SheetOrder, SourceOrder)
         Span<int> cursors = sheets.Length <= 16 ? stackalloc int[sheets.Length] : new int[sheets.Length];
@@ -1964,7 +2154,7 @@ public static class StyleResolver
 
             if (bestRule is null) break;
 
-            bestRule.Declarations.ApplyTo(ref ruleComputed, ref ruleExplicit);
+            bestRule.Declarations.ApplyTo(ref ruleComputed, ref ruleExplicit, ref rulePending, inherited.FontSize, rootFontSize);
             cursors[bestSheet] = FindNextMatchingRule(
                 arena, arenaState, node, classes, nodeClassMask, nodeAttrMask, nodeState,
                 hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
@@ -1973,7 +2163,8 @@ public static class StyleResolver
 
         wasApplied = true;
         return FinalizeAndCommit(
-            arena, arenaState, node, slot, in previous, in ruleComputed, ruleExplicit,
+            arena, arenaState, node, slot, in previous, in ruleComputed, ruleExplicit, in rulePending,
+            inherited.FontSize, rootFontSize,
             nodeState, classes, nodeClassMask, nodeAttrMask, nodeScope,
             propagateToChildren, out finalComputed, out changedInherited);
     }
@@ -2033,6 +2224,9 @@ public static class StyleResolver
         in ComputedStyle previous,
         in ComputedStyle ruleComputed,
         InheritedPropertyFlags ruleExplicit,
+        in PendingLengthValues rulePending,
+        float parentFontSize,
+        float rootFontSize,
         ElementStateFlags nodeState,
         IReadOnlyCollection<ushort> classes,
         ulong nodeClassMask,
@@ -2042,12 +2236,34 @@ public static class StyleResolver
         out ComputedStyle finalComputed,
         out InheritedPropertyFlags changedInherited)
     {
+        var resolvedRuleComputed = ruleComputed;
         finalComputed = ruleComputed;
         var finalExplicit = ruleExplicit;
-        var inlineDecl = arenaState.GetInlineRaw(slot);
-        inlineDecl?.ApplyTo(ref finalComputed, ref finalExplicit);
+        var finalPending = rulePending;
 
-        arenaState.SetRuleAndComputed(slot, in ruleComputed, ruleExplicit, in finalComputed, finalExplicit);
+        var inlineDecl = arenaState.GetInlineRaw(slot);
+        inlineDecl?.ApplyTo(ref finalComputed, ref finalExplicit, ref finalPending, parentFontSize, rootFontSize);
+
+        if (rulePending.HasAny || finalPending.HasAny)
+        {
+            arenaState.GetContainingBlockSize(arena, node, out var cbWidth, out var cbHeight);
+            if (rulePending.HasAny)
+            {
+                rulePending.ResolveInto(ref resolvedRuleComputed, cbWidth, cbHeight, parentFontSize, rootFontSize);
+            }
+            if (finalPending.HasAny)
+            {
+                finalPending.ResolveInto(ref finalComputed, cbWidth, cbHeight, parentFontSize, rootFontSize);
+            }
+        }
+
+        arenaState.SetRelativeDepsUnchecked(slot, finalPending.Deps);
+        if (arena.GetTopology(node).Parent.IsNone)
+        {
+            arenaState.UpdateImplicitRootFontSize(finalComputed.FontSize);
+        }
+
+        arenaState.SetRuleAndComputed(slot, in resolvedRuleComputed, ruleExplicit, in finalComputed, finalExplicit);
         arenaState.RecordMatchSnapshot(slot, nodeState, classes, nodeClassMask, nodeAttrMask, nodeScope);
 
         var impact = CommitComputedStyle(arena, node, in previous, in finalComputed, updateThemeHash: true);

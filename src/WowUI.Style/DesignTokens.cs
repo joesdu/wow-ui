@@ -21,25 +21,62 @@ public readonly record struct ColorRgba(byte R, byte G, byte B, byte A = 255)
 
     public string ToHex() => A == 255 ? $"#{R:X2}{G:X2}{B:X2}" : $"#{R:X2}{G:X2}{B:X2}{A:X2}";
 
+    /// <summary>
+    /// Converts HSL(A) coordinates (hue in degrees, saturation/lightness in 0..100, alpha in 0..1) to <see cref="ColorRgba"/>.
+    /// </summary>
+    public static ColorRgba FromHsl(float hueDegrees, float saturationPercent, float lightnessPercent, float alpha = 1f)
+    {
+        var h = hueDegrees % 360f;
+        if (h < 0f) h += 360f;
+
+        var s = Math.Clamp(saturationPercent, 0f, 100f) * 0.01f;
+        var l = Math.Clamp(lightnessPercent, 0f, 100f) * 0.01f;
+        var a = Math.Clamp(alpha, 0f, 1f);
+
+        var c = (1f - MathF.Abs(2f * l - 1f)) * s;
+        var x = c * (1f - MathF.Abs((h / 60f) % 2f - 1f));
+        var m = l - c * 0.5f;
+
+        float r1, g1, b1;
+        if (h < 60f) { r1 = c; g1 = x; b1 = 0f; }
+        else if (h < 120f) { r1 = x; g1 = c; b1 = 0f; }
+        else if (h < 180f) { r1 = 0f; g1 = c; b1 = x; }
+        else if (h < 240f) { r1 = 0f; g1 = x; b1 = c; }
+        else if (h < 300f) { r1 = x; g1 = 0f; b1 = c; }
+        else { r1 = c; g1 = 0f; b1 = x; }
+
+        return new ColorRgba(
+            (byte)Math.Clamp(MathF.Round((r1 + m) * 255f, MidpointRounding.AwayFromZero), 0f, 255f),
+            (byte)Math.Clamp(MathF.Round((g1 + m) * 255f, MidpointRounding.AwayFromZero), 0f, 255f),
+            (byte)Math.Clamp(MathF.Round((b1 + m) * 255f, MidpointRounding.AwayFromZero), 0f, 255f),
+            (byte)Math.Clamp(MathF.Round(a * 255f, MidpointRounding.AwayFromZero), 0f, 255f));
+    }
+
+    /// <summary>Parses a CSS hex color (<c>#RGB</c>, <c>#RGBA</c>, <c>#RRGGBB</c>, or <c>#RRGGBBAA</c>).</summary>
     public static ColorRgba FromHex(ReadOnlySpan<char> hex)
     {
-        if (hex.StartsWith("#")) hex = hex[1..];
-        if (hex.Length == 6)
+        if (CssColorParser.TryParseHex(hex, out var color))
         {
-            var r = byte.Parse(hex[0..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-            var g = byte.Parse(hex[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-            var b = byte.Parse(hex[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-            return new(r, g, b, 255);
-        }
-        if (hex.Length == 8)
-        {
-            var r = byte.Parse(hex[0..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-            var g = byte.Parse(hex[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-            var b = byte.Parse(hex[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-            var a = byte.Parse(hex[6..8], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-            return new(r, g, b, a);
+            return color;
         }
         throw new FormatException($"Invalid hex color '{hex.ToString()}'.");
+    }
+
+    /// <summary>
+    /// Attempts to parse any supported CSS color literal (<c>#RGB</c>, <c>#RGBA</c>, <c>#RRGGBB</c>, <c>#RRGGBBAA</c>,
+    /// <c>rgb()</c>, <c>rgba()</c>, <c>hsl()</c>, <c>hsla()</c>, or standard named color) with zero heap allocation.
+    /// </summary>
+    public static bool TryParse(ReadOnlySpan<char> cssColor, out ColorRgba color)
+        => CssColorParser.TryParse(cssColor, out color);
+
+    /// <summary>Parses a CSS color literal, throwing <see cref="FormatException"/> on invalid syntax.</summary>
+    public static ColorRgba Parse(ReadOnlySpan<char> cssColor)
+    {
+        if (CssColorParser.TryParse(cssColor, out var color))
+        {
+            return color;
+        }
+        throw new FormatException($"Invalid CSS color '{cssColor.ToString()}'.");
     }
 }
 

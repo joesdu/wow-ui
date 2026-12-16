@@ -35,6 +35,130 @@ public readonly record struct SelectorSpecificity(ushort IdCount, ushort ClassLi
 }
 
 /// <summary>
+/// Tracks which relative length units a node depends on so font-size/root changes trigger precise re-resolution.
+/// </summary>
+[Flags]
+internal enum RelativeLengthDeps : byte
+{
+    None = 0,
+    UsesParentFontSize = 1 << 0,
+    UsesEm = 1 << 1,
+    UsesRem = 1 << 2,
+    UsesPercent = 1 << 3
+}
+
+/// <summary>
+/// Stack-only pending <see cref="CssLength"/> values accumulated during a single cascade pass and resolved once
+/// the node's final <c>font-size</c> is known (zero heap allocation).
+/// </summary>
+internal struct PendingLengthValues
+{
+    public bool HasAny;
+    public bool HasWidth;
+    public bool HasHeight;
+    public bool HasGap;
+    public bool HasPadding;
+    public bool HasMargin;
+    public bool HasBorder;
+    public bool HasBorderRadius;
+
+    public CssLength Width;
+    public CssLength Height;
+    public CssLength Gap;
+    public CssEdgeInsets Padding;
+    public CssEdgeInsets Margin;
+    public CssEdgeInsets Border;
+    public CssLength BorderRadius;
+
+    public RelativeLengthDeps Deps;
+
+    public static RelativeLengthDeps TrackDeps(CssLength length)
+    {
+        var deps = RelativeLengthDeps.None;
+        if (length.UsesEm) deps |= RelativeLengthDeps.UsesEm;
+        if (length.UsesRem) deps |= RelativeLengthDeps.UsesRem;
+        if (length.UsesPercent) deps |= RelativeLengthDeps.UsesPercent;
+        return deps;
+    }
+
+    public static RelativeLengthDeps TrackDeps(CssEdgeInsets insets)
+    {
+        var deps = RelativeLengthDeps.None;
+        if (insets.UsesEm) deps |= RelativeLengthDeps.UsesEm;
+        if (insets.UsesRem) deps |= RelativeLengthDeps.UsesRem;
+        if (insets.UsesPercent) deps |= RelativeLengthDeps.UsesPercent;
+        return deps;
+    }
+
+    public readonly void ResolveInto(
+        ref ComputedStyle target,
+        float containingBlockWidth,
+        float containingBlockHeight,
+        float parentFontSize,
+        float rootFontSize)
+    {
+        if (!HasAny) return;
+
+        var elementFontSize = target.FontSize;
+        var widthCtx = new CssLengthContext(containingBlockWidth, elementFontSize, parentFontSize, rootFontSize);
+        var heightCtx = new CssLengthContext(containingBlockHeight, elementFontSize, parentFontSize, rootFontSize);
+
+        if (HasWidth)
+        {
+            if (Width.TryResolve(in widthCtx, out var px))
+            {
+                target.HasExplicitWidth = true;
+                target.Width = px;
+            }
+            else
+            {
+                target.HasExplicitWidth = false;
+                target.Width = 0f;
+            }
+        }
+
+        if (HasHeight)
+        {
+            if (Height.TryResolve(in heightCtx, out var px))
+            {
+                target.HasExplicitHeight = true;
+                target.Height = px;
+            }
+            else
+            {
+                target.HasExplicitHeight = false;
+                target.Height = 0f;
+            }
+        }
+
+        if (HasGap)
+        {
+            target.Gap = Gap.Resolve(in widthCtx);
+        }
+
+        if (HasPadding)
+        {
+            target.Padding = Padding.ResolveBoxSpacing(in widthCtx);
+        }
+
+        if (HasMargin)
+        {
+            target.Margin = Margin.ResolveBoxSpacing(in widthCtx);
+        }
+
+        if (HasBorder)
+        {
+            target.Border = Border.ResolveBoxSpacing(in widthCtx);
+        }
+
+        if (HasBorderRadius)
+        {
+            target.BorderRadius = BorderRadius.Resolve(in widthCtx);
+        }
+    }
+}
+
+/// <summary>
 /// Tracks which CSS inherited properties were explicitly specified on a node (by rules or inline overrides).
 /// </summary>
 [Flags]
@@ -226,6 +350,11 @@ internal sealed class ArenaStyleState
     private ushort[] _lastScopes;
     private ulong[] _dirtyAttrMasks;
     private bool[] _hasDirtyAttr;
+    private RelativeLengthDeps[] _relativeDeps;
+    private float _rootFontSize = NodeVisualStyle.Default.FontSize;
+    private bool _hasExplicitRootFontSize;
+    private float _viewportWidth;
+    private float _viewportHeight;
     private ResolvedStyleSheet[]? _combinedSheetsScratch;
     private readonly Dictionary<ushort, ResolvedStyleSheet> _scopedSheets = new();
     private readonly List<ResolvedStyleSheet> _globalSheets = new();
@@ -255,6 +384,7 @@ internal sealed class ArenaStyleState
         _lastScopes = new ushort[cap];
         _dirtyAttrMasks = new ulong[cap];
         _hasDirtyAttr = new bool[cap];
+        _relativeDeps = new RelativeLengthDeps[cap];
     }
 
     public static ArenaStyleState GetOrCreate(NodeArena arena)
@@ -298,10 +428,86 @@ internal sealed class ArenaStyleState
             _lastScopes[idx] = 0;
             _dirtyAttrMasks[idx] = 0UL;
             _hasDirtyAttr[idx] = false;
+            _relativeDeps[idx] = RelativeLengthDeps.None;
         }
 
         return idx;
     }
+
+    public float RootFontSize => _rootFontSize;
+
+    public void SetRootFontSize(float px)
+    {
+        if (px <= 0f || float.IsNaN(px) || float.IsInfinity(px))
+        {
+            throw new ArgumentOutOfRangeException(nameof(px), "Root font size must be a positive finite number.");
+        }
+        _rootFontSize = px;
+        _hasExplicitRootFontSize = true;
+    }
+
+    public void UpdateImplicitRootFontSize(float px)
+    {
+        if (!_hasExplicitRootFontSize && px > 0f && !float.IsNaN(px) && !float.IsInfinity(px))
+        {
+            _rootFontSize = px;
+        }
+    }
+
+    public void SetViewportSize(float width, float height)
+    {
+        _viewportWidth = MathF.Max(0f, width);
+        _viewportHeight = MathF.Max(0f, height);
+    }
+
+    public void GetContainingBlockSize(NodeArena arena, NodeId node, out float width, out float height)
+    {
+        var parent = arena.GetTopology(node).Parent;
+        if (!parent.IsNone && arena.IsAlive(parent))
+        {
+            var parentIdx = parent.Index;
+            var hasParentComputed = parentIdx < _generations.Length
+                && _generations[parentIdx] == parent.Generation
+                && _hasComputed[parentIdx];
+            ref var parentBox = ref arena.GetBoxModel(parent);
+
+            if (hasParentComputed && _computed[parentIdx].HasExplicitWidth)
+            {
+                var p = _computed[parentIdx];
+                width = MathF.Max(0f, p.Width - p.Border.Horizontal - p.Padding.Horizontal);
+            }
+            else if (parentBox.BorderBox.Width > 0f)
+            {
+                width = parentBox.ContentBox.Width;
+            }
+            else
+            {
+                width = _viewportWidth;
+            }
+
+            if (hasParentComputed && _computed[parentIdx].HasExplicitHeight)
+            {
+                var p = _computed[parentIdx];
+                height = MathF.Max(0f, p.Height - p.Border.Vertical - p.Padding.Vertical);
+            }
+            else if (parentBox.BorderBox.Height > 0f)
+            {
+                height = parentBox.ContentBox.Height;
+            }
+            else
+            {
+                height = _viewportHeight;
+            }
+            return;
+        }
+
+        ref var selfBox = ref arena.GetBoxModel(node);
+        width = _viewportWidth > 0f ? _viewportWidth : selfBox.BorderBox.Width;
+        height = _viewportHeight > 0f ? _viewportHeight : selfBox.BorderBox.Height;
+    }
+
+    public RelativeLengthDeps GetRelativeDepsUnchecked(int slot) => _relativeDeps[slot];
+    public void SetRelativeDepsUnchecked(int slot, RelativeLengthDeps deps) => _relativeDeps[slot] = deps;
 
     public NodeMatchSnapshot GetMatchSnapshot(int slot) => new(
         _hasMatchSnapshot[slot],
@@ -700,9 +906,9 @@ internal sealed class ArenaStyleState
         // Always refresh non-explicitly-ruled inherited properties from the parent's current computed style
         // so clearing an inline override reveals any parent changes that occurred while the override was active.
         var ruleExplicit = _ruleExplicitInherited[idx];
+        var inherited = GetInheritedFromParent(arena, node);
         if (ruleExplicit != InheritedPropertyFlags.All)
         {
-            var inherited = GetInheritedFromParent(arena, node);
             if ((ruleExplicit & InheritedPropertyFlags.Color) == 0) _ruleComputed[idx].TextColorRgba = inherited.TextColorRgba;
             if ((ruleExplicit & InheritedPropertyFlags.FontSize) == 0) _ruleComputed[idx].FontSize = inherited.FontSize;
             if ((ruleExplicit & InheritedPropertyFlags.FontWeight) == 0) _ruleComputed[idx].FontWeight = inherited.FontWeight;
@@ -721,9 +927,21 @@ internal sealed class ArenaStyleState
 
         var next = _ruleComputed[idx];
         var finalExplicit = _ruleExplicitInherited[idx];
+        PendingLengthValues pending = default;
         if (_inlineStyles[idx] is { } activeInline)
         {
-            activeInline.ApplyTo(ref next, ref finalExplicit);
+            activeInline.ApplyTo(ref next, ref finalExplicit, ref pending, inherited.FontSize, _rootFontSize);
+            if (pending.HasAny)
+            {
+                GetContainingBlockSize(arena, node, out var cbWidth, out var cbHeight);
+                pending.ResolveInto(ref next, cbWidth, cbHeight, inherited.FontSize, _rootFontSize);
+            }
+        }
+
+        _relativeDeps[idx] |= pending.Deps;
+        if (arena.GetTopology(node).Parent.IsNone)
+        {
+            UpdateImplicitRootFontSize(next.FontSize);
         }
 
         _computed[idx] = next;
@@ -934,5 +1152,6 @@ internal sealed class ArenaStyleState
         Array.Resize(ref _lastScopes, newCap);
         Array.Resize(ref _dirtyAttrMasks, newCap);
         Array.Resize(ref _hasDirtyAttr, newCap);
+        Array.Resize(ref _relativeDeps, newCap);
     }
 }

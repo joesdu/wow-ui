@@ -271,20 +271,20 @@ public static class WowUiCodeEmitter
                 var v = d.RawValue.Trim();
                 if (p == "flex-direction" && v == "row") sb.Append(".FlexRow()");
                 else if (p == "flex-direction" && v == "column") sb.Append(".FlexColumn()");
-                else if (p == "width") AppendCssCall(sb, ".Width(", filePath, v, ToFloatExpr(v), d.ValueSpan);
-                else if (p == "height") AppendCssCall(sb, ".Height(", filePath, v, ToFloatExpr(v), d.ValueSpan);
-                else if (p == "gap") AppendCssCall(sb, ".Gap(", filePath, v, ToFloatExpr(v), d.ValueSpan);
+                else if (p == "width") AppendCssCall(sb, ".Width(", filePath, v, ToLengthExpr(v), d.ValueSpan);
+                else if (p == "height") AppendCssCall(sb, ".Height(", filePath, v, ToLengthExpr(v), d.ValueSpan);
+                else if (p == "gap") AppendCssCall(sb, ".Gap(", filePath, v, ToLengthExpr(v), d.ValueSpan);
                 else if (p == "flex-grow") AppendCssCall(sb, ".FlexGrow(", filePath, v, ToFloatExpr(v), d.ValueSpan);
-                else if (p == "padding") AppendCssCall(sb, ".Padding(", filePath, v, ToFloatExpr(v), d.ValueSpan);
-                else if (p == "margin") AppendCssCall(sb, ".Margin(", filePath, v, ToFloatExpr(v), d.ValueSpan);
-                else if (p == "border-radius") AppendCssCall(sb, ".BorderRadius(", filePath, v, ToFloatExpr(v), d.ValueSpan);
-                else if (p == "font-size") AppendCssCall(sb, ".FontSize(", filePath, v, ToFloatExpr(v), d.ValueSpan);
+                else if (p == "padding") AppendCssCall(sb, ".Padding(", filePath, v, ToBoxSpacingExpr(v), d.ValueSpan);
+                else if (p == "margin") AppendCssCall(sb, ".Margin(", filePath, v, ToBoxSpacingExpr(v), d.ValueSpan);
+                else if (p == "border-radius") AppendCssCall(sb, ".BorderRadius(", filePath, v, ToLengthExpr(v), d.ValueSpan);
+                else if (p == "font-size") AppendCssCall(sb, ".FontSize(", filePath, v, ToLengthExpr(v), d.ValueSpan);
                 else if (p == "font-weight") AppendCssCall(sb, ".FontWeight(", filePath, v, ToFontWeightExpr(v), d.ValueSpan);
-                else if (p == "line-height") AppendCssCall(sb, ".LineHeight(", filePath, v, ToFloatExpr(v), d.ValueSpan);
+                else if (p == "line-height") AppendCssCall(sb, ".LineHeight(", filePath, v, ToLineHeightExpr(v), d.ValueSpan);
                 else if (p == "opacity") AppendCssCall(sb, ".Opacity(", filePath, v, ToFloatExpr(v), d.ValueSpan);
                 else if (p == "background") AppendCssCall(sb, ".Background(", filePath, v, ToColorExpr(v), d.ValueSpan);
                 else if (p == "border-color") AppendCssCall(sb, ".BorderColor(", filePath, v, ToColorExpr(v), d.ValueSpan);
-                else if (p == "border-width") AppendCssCall(sb, ".BorderWidth(", filePath, v, ToFloatExpr(v), d.ValueSpan);
+                else if (p == "border-width") AppendCssCall(sb, ".BorderWidth(", filePath, v, ToLengthExpr(v), d.ValueSpan);
                 else if (p == "color") AppendCssCall(sb, ".Color(", filePath, v, ToColorExpr(v), d.ValueSpan);
             }
             sb.Append(";\n");
@@ -485,8 +485,90 @@ public static class WowUiCodeEmitter
             return UnwrapBraces(raw);
         var stripped = raw.EndsWith("px", StringComparison.OrdinalIgnoreCase) ? raw.Substring(0, raw.Length - 2) : raw;
         return float.TryParse(stripped, NumberStyles.Float, CultureInfo.InvariantCulture, out var f)
-            ? f.ToString(CultureInfo.InvariantCulture) + "f"
+            ? FormatFloat(f)
             : "0f";
+    }
+
+    private static string ToLineHeightExpr(string raw)
+    {
+        if (raw.StartsWith('{') && raw.EndsWith('}'))
+            return UnwrapBraces(raw);
+        if (CssValueParser.TryParseLength(raw, out var parsed))
+        {
+            if (parsed.Kind == ParsedCssLengthKind.Percent)
+                return FormatFloat(parsed.Percent * 0.01f);
+            if (parsed.Kind == ParsedCssLengthKind.Em)
+                return FormatFloat(parsed.Em);
+            if (parsed.Kind == ParsedCssLengthKind.Px)
+                return FormatFloat(parsed.Px);
+        }
+        return ToFloatExpr(raw);
+    }
+
+    private static string ToLengthExpr(string raw)
+    {
+        if (raw.StartsWith('{') && raw.EndsWith('}'))
+            return UnwrapBraces(raw);
+
+        if (CssValueParser.TryParseLength(raw, out var parsed))
+        {
+            // Preserve compact float literal emission for plain px values (keeps snapshot compatibility & zero overhead)
+            if (parsed.Kind == ParsedCssLengthKind.Px)
+            {
+                return FormatFloat(parsed.Px);
+            }
+            return FormatCssLengthCtor(parsed);
+        }
+
+        return ToFloatExpr(raw);
+    }
+
+    private static string ToBoxSpacingExpr(string raw)
+    {
+        if (raw.StartsWith('{') && raw.EndsWith('}'))
+            return UnwrapBraces(raw);
+
+        if (CssValueParser.TrySplitLengthTokens(raw, out var tokens))
+        {
+            if (tokens.Count == 1)
+            {
+                return tokens[0].Kind == ParsedCssLengthKind.Px
+                    ? FormatFloat(tokens[0].Px)
+                    : FormatCssLengthCtor(tokens[0]);
+            }
+            if (tokens.Count == 2)
+            {
+                if (tokens[0].Kind == ParsedCssLengthKind.Px && tokens[1].Kind == ParsedCssLengthKind.Px)
+                {
+                    return $"{FormatFloat(tokens[0].Px)}, {FormatFloat(tokens[1].Px)}";
+                }
+                return $"{FormatCssLengthCtor(tokens[0])}, {FormatCssLengthCtor(tokens[1])}";
+            }
+            if (tokens.Count == 3)
+            {
+                return $"new CssEdgeInsets({FormatCssLengthCtor(tokens[0])}, {FormatCssLengthCtor(tokens[1])}, {FormatCssLengthCtor(tokens[2])}, {FormatCssLengthCtor(tokens[1])})";
+            }
+            return $"new CssEdgeInsets({FormatCssLengthCtor(tokens[0])}, {FormatCssLengthCtor(tokens[1])}, {FormatCssLengthCtor(tokens[2])}, {FormatCssLengthCtor(tokens[3])})";
+        }
+
+        return ToFloatExpr(raw);
+    }
+
+    private static string FormatCssLengthCtor(ParsedCssLength len) => len.Kind switch
+    {
+        ParsedCssLengthKind.Px => $"CssLength.Px({FormatFloat(len.Px)})",
+        ParsedCssLengthKind.Percent => $"CssLength.Percent({FormatFloat(len.Percent)})",
+        ParsedCssLengthKind.Em => $"CssLength.Em({FormatFloat(len.Em)})",
+        ParsedCssLengthKind.Rem => $"CssLength.Rem({FormatFloat(len.Rem)})",
+        ParsedCssLengthKind.Auto => "CssLength.Auto",
+        ParsedCssLengthKind.Calc => $"CssLength.Calc({FormatFloat(len.Px)}, {FormatFloat(len.Percent)}, {FormatFloat(len.Em)}, {FormatFloat(len.Rem)})",
+        _ => "CssLength.Zero"
+    };
+
+    private static string FormatFloat(float value)
+    {
+        if (value == 0f) value = 0f; // normalize -0f to 0f
+        return value.ToString(CultureInfo.InvariantCulture) + "f";
     }
 
     private static string ToFontWeightExpr(string raw)
@@ -506,14 +588,10 @@ public static class WowUiCodeEmitter
     {
         if (raw.StartsWith('{') && raw.EndsWith('}'))
             return UnwrapBraces(raw);
-        if (raw.StartsWith('#'))
+        if (raw.StartsWith('#') && (raw.Length == 7 || raw.Length == 9))
             return $"ColorRgba.FromHex(\"{EscapeString(raw)}\")";
-        if (string.Equals(raw, "transparent", StringComparison.OrdinalIgnoreCase))
-            return "new ColorRgba(0, 0, 0, 0)";
-        if (string.Equals(raw, "white", StringComparison.OrdinalIgnoreCase))
-            return "new ColorRgba(255, 255, 255, 255)";
-        if (string.Equals(raw, "black", StringComparison.OrdinalIgnoreCase))
-            return "new ColorRgba(0, 0, 0, 255)";
+        if (CssValueParser.TryParseColor(raw, out var r, out var g, out var b, out var a))
+            return $"new ColorRgba({r}, {g}, {b}, {a})";
         return "default(ColorRgba)";
     }
 
