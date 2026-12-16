@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia.NImpeller;
 using WowUI.Core;
 using WowUI.Layout;
@@ -11,6 +12,23 @@ public enum ImpellerGraphicsApi : byte
     Metal = 1,
     Vulkan = 2,
     OpenGLES = 3
+}
+
+/// <summary>Measured GPU backend initialization breakdown (all values in milliseconds; zero in headless mode).</summary>
+public readonly record struct ImpellerStartupTimings(
+    double VulkanLoaderMs,
+    double VulkanContextMs,
+    double SwapchainCreateMs,
+    double FontFileReadMs,
+    double FontRegisterMs,
+    long FontBytesLoaded,
+    int FontsLoaded)
+{
+    /// <summary>Total font loading time (disk read + Impeller RegisterFont).</summary>
+    public double TotalFontLoadMs => FontFileReadMs + FontRegisterMs;
+
+    /// <summary>Total backend attach duration across loader, Vulkan context, swapchain, and typography.</summary>
+    public double TotalAttachMs => VulkanLoaderMs + VulkanContextMs + SwapchainCreateMs + TotalFontLoadMs;
 }
 
 /// <summary>
@@ -34,6 +52,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend
     private static ImpellerTypographyContext? _sharedTypography;
     private static readonly List<ImpellerUnmanagedMemory> _sharedFontBuffers = new();
     private static string _sharedPrimaryFontFamily = "Segoe UI";
+    private static long _sharedFontBytesLoaded;
 
     private readonly ImpellerGraphicsApi _graphicsApi;
     private readonly Dictionary<ParagraphCacheKey, ImpellerParagraph> _nativeParagraphCache = new();
@@ -68,6 +87,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend
     private int _submittedFrames;
     private int _gpuPresentedFrames;
     private int _lastCommandCount;
+    private ImpellerStartupTimings _startupTimings;
     private bool _disposed;
 
     public ImpellerRenderBackend(
@@ -100,6 +120,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend
     public int GpuPresentedFrames => _gpuPresentedFrames;
     public int LastCommandCount => _lastCommandCount;
     public int RegisteredFontCount => _typography is null ? 0 : _sharedFontBuffers.Count;
+
+    /// <summary>Measured startup phase timings captured during the most recent <see cref="AttachWin32VulkanWindow"/> call.</summary>
+    public ImpellerStartupTimings StartupTimings => _startupTimings;
 
     /// <summary>
     /// Attaches a real Win32 window (HWND + HINSTANCE) to Flutter Impeller's Vulkan Swapchain.
@@ -134,7 +157,10 @@ public sealed class ImpellerRenderBackend : IRenderBackend
             _isSurfaceMinimized = false;
             _swapchainNeedsRecreate = false;
 
+            var t0 = Stopwatch.GetTimestamp();
             _vulkanLoader = new Win32VulkanLoader();
+            var tLoader = Stopwatch.GetTimestamp();
+
             Func<nint, nint, nint> procResolver = _vulkanLoader.GetInstanceProcAddr;
             _context = ImpellerContext.CreateVulkanNew(procResolver, enableValidation);
             if (_context is null)
@@ -142,10 +168,22 @@ public sealed class ImpellerRenderBackend : IRenderBackend
 
             var vkInfo = _context.GetVulkanInfo()
                 ?? throw new InvalidOperationException("ImpellerContext.GetVulkanInfo() failed after Vulkan context creation.");
+            var tContext = Stopwatch.GetTimestamp();
 
             _vkInstance = vkInfo.Vk_instance;
             _swapchain = CreateWin32Swapchain(_surfacePhysicalWidth, _surfacePhysicalHeight);
-            (_typography, _primaryFontFamily) = GetOrInitializeSharedTypography();
+            var tSwapchain = Stopwatch.GetTimestamp();
+
+            (_typography, _primaryFontFamily, var fontReadMs, var fontRegMs, var fontBytes) = GetOrInitializeSharedTypography();
+
+            _startupTimings = new ImpellerStartupTimings(
+                VulkanLoaderMs: ElapsedMs(t0, tLoader),
+                VulkanContextMs: ElapsedMs(tLoader, tContext),
+                SwapchainCreateMs: ElapsedMs(tContext, tSwapchain),
+                FontFileReadMs: fontReadMs,
+                FontRegisterMs: fontRegMs,
+                FontBytesLoaded: fontBytes,
+                FontsLoaded: _sharedFontBuffers.Count);
         }
         catch
         {
@@ -666,52 +704,73 @@ public sealed class ImpellerRenderBackend : IRenderBackend
             => _backend.MeasureTextCached(in request);
     }
 
-    private static (ImpellerTypographyContext Typography, string PrimaryFamily) GetOrInitializeSharedTypography()
+    private static (ImpellerTypographyContext Typography, string PrimaryFamily, double FontReadMs, double FontRegisterMs, long FontBytes) GetOrInitializeSharedTypography()
     {
         lock (_sharedTypographyLock)
         {
             if (_sharedTypography is not null)
-                return (_sharedTypography, _sharedPrimaryFontFamily);
+                return (_sharedTypography, _sharedPrimaryFontFamily, 0.0, 0.0, _sharedFontBytesLoaded);
 
+            var tNew0 = Stopwatch.GetTimestamp();
             var typo = ImpellerTypographyContext.New()
                 ?? throw new InvalidOperationException("ImpellerTypographyContext.New() returned null.");
+            double fontReadMs = 0.0;
+            double fontRegMs = ElapsedMs(tNew0, Stopwatch.GetTimestamp());
+            long totalBytes = 0;
 
             var fontsDir = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
             if (!string.IsNullOrEmpty(fontsDir) && Directory.Exists(fontsDir))
             {
-                TryRegisterSharedFont(typo, Path.Combine(fontsDir, "msyh.ttc"), "WowUISans", setPrimary: true);
-                TryRegisterSharedFont(typo, Path.Combine(fontsDir, "segoeui.ttf"), "WowUISans", setPrimary: _sharedFontBuffers.Count == 0);
-                TryRegisterSharedFont(typo, Path.Combine(fontsDir, "arial.ttf"), "WowUISans", setPrimary: _sharedFontBuffers.Count == 0);
-                TryRegisterSharedFont(typo, Path.Combine(fontsDir, "consola.ttf"), "WowUIMono", setPrimary: false);
+                TryRegisterSharedFont(typo, Path.Combine(fontsDir, "msyh.ttc"), "WowUISans", setPrimary: true, ref fontReadMs, ref fontRegMs, ref totalBytes);
+                TryRegisterSharedFont(typo, Path.Combine(fontsDir, "segoeui.ttf"), "WowUISans", setPrimary: _sharedFontBuffers.Count == 0, ref fontReadMs, ref fontRegMs, ref totalBytes);
+                TryRegisterSharedFont(typo, Path.Combine(fontsDir, "arial.ttf"), "WowUISans", setPrimary: _sharedFontBuffers.Count == 0, ref fontReadMs, ref fontRegMs, ref totalBytes);
+                TryRegisterSharedFont(typo, Path.Combine(fontsDir, "consola.ttf"), "WowUIMono", setPrimary: false, ref fontReadMs, ref fontRegMs, ref totalBytes);
             }
 
+            _sharedFontBytesLoaded = totalBytes;
             _sharedTypography = typo;
-            return (_sharedTypography, _sharedPrimaryFontFamily);
+            return (_sharedTypography, _sharedPrimaryFontFamily, fontReadMs, fontRegMs, totalBytes);
         }
     }
 
-    private static void TryRegisterSharedFont(ImpellerTypographyContext typo, string fontPath, string familyAlias, bool setPrimary)
+    private static void TryRegisterSharedFont(
+        ImpellerTypographyContext typo,
+        string fontPath,
+        string familyAlias,
+        bool setPrimary,
+        ref double fontReadMs,
+        ref double fontRegMs,
+        ref long totalBytes)
     {
         if (!File.Exists(fontPath)) return;
         try
         {
+            var tRead0 = Stopwatch.GetTimestamp();
             var bytes = File.ReadAllBytes(fontPath);
+            var tRead1 = Stopwatch.GetTimestamp();
+            fontReadMs += ElapsedMs(tRead0, tRead1);
+
             var mem = new ImpellerUnmanagedMemory(bytes);
             if (typo.RegisterFont(mem, familyAlias))
             {
                 _sharedFontBuffers.Add(mem);
+                totalBytes += bytes.Length;
                 if (setPrimary) _sharedPrimaryFontFamily = familyAlias;
             }
             else
             {
                 mem.Dispose();
             }
+            fontRegMs += ElapsedMs(tRead1, Stopwatch.GetTimestamp());
         }
         catch
         {
             // Ignore unreadable optional system font
         }
     }
+
+    private static double ElapsedMs(long start, long end)
+        => (end - start) * 1000.0 / Stopwatch.Frequency;
 
     private void TrackHeadlessStats(DisplayList rootFrameList, DisplayList currentList)
     {

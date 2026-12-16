@@ -11,6 +11,9 @@ using WowUI.Rendering.Abstractions;
 using WowUI.Rendering.Impeller;
 using WowUI.Style;
 
+var mainEntryTimestamp = Stopwatch.GetTimestamp();
+var mainEntryWallUtc = DateTime.UtcNow;
+
 var headless = args.Contains("--headless", StringComparer.OrdinalIgnoreCase);
 var smokeTestIdx = Array.FindIndex(args, a => string.Equals(a, "--smoke-test", StringComparison.OrdinalIgnoreCase));
 var smokeTestFrames = 0;
@@ -44,19 +47,34 @@ if (headless || !OperatingSystem.IsWindows())
     return 0;
 }
 
-return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, repaintBoundaryTest, screenshotPath);
+return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, repaintBoundaryTest, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
 
-static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, bool resizeTest, bool inputTest, bool textMeasureTest, bool repaintBoundaryTest, string? screenshotPath)
+static int RunNativeWin32ImpellerDemo(
+    int smokeTestFrames,
+    int idleTestMs,
+    bool resizeTest,
+    bool inputTest,
+    bool textMeasureTest,
+    bool repaintBoundaryTest,
+    string? screenshotPath,
+    long mainEntryTimestamp,
+    DateTime mainEntryWallUtc)
 {
+    static double ElapsedMs(long start, long end) => (end - start) * 1000.0 / Stopwatch.Frequency;
+
     Console.WriteLine("=== WowUI Native GPU Window (Win32 + Avalonia.NImpeller Vulkan + .NET 11) ===");
 
+    var tWin0 = Stopwatch.GetTimestamp();
     using var platform = DesktopPlatformHost.CreateNativeWindow(
         "WowUI — .NET 11 + Avalonia.NImpeller (Vulkan) + AntD Token",
         logicalWidth: 960,
         logicalHeight: 540);
+    var tWin1 = Stopwatch.GetTimestamp();
 
     var window = platform.Window!;
     using var backend = (ImpellerRenderBackend)platform.CreateRenderBackend();
+    var tBackend1 = Stopwatch.GetTimestamp();
+
     var arena = new NodeArena();
     var reactive = ReactiveScheduler.Current;
     var layout = new FlexLayoutEngine();
@@ -161,6 +179,7 @@ static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, bool 
     }
 
     ApplyCurrentTheme();
+    var tSceneReady = Stopwatch.GetTimestamp();
 
     // Wire real Win32 pointer & keyboard events into NodeArena + StyleResolver
     NodeId hoveredNode = NodeId.None;
@@ -395,9 +414,17 @@ static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, bool 
 
                 if (renderedFrames == 1)
                 {
-                    // Cold-start metric: OS process creation -> first GPU frame presented
-                    var startupMs = (DateTime.Now - currentProcess.StartTime).TotalMilliseconds;
+                    // Cold-start metric: OS process creation -> first GPU frame presented + per-phase breakdown (TD-15)
+                    var procStartUtc = currentProcess.StartTime.ToUniversalTime();
+                    var processToMainMs = Math.Max(0.0, (mainEntryWallUtc - procStartUtc).TotalMilliseconds);
+                    var startupMs = Math.Max(0.0, (DateTime.UtcNow - procStartUtc).TotalMilliseconds);
+                    var bt = backend.StartupTimings;
+                    var winCreateMs = ElapsedMs(tWin0, tWin1);
+                    var sceneMountMs = ElapsedMs(tBackend1, tSceneReady);
+                    var mainToFirstFrameMs = ElapsedMs(mainEntryTimestamp, Stopwatch.GetTimestamp());
                     Console.WriteLine($"[Startup] TimeToFirstFrame={startupMs:F0}ms | Presented={backend.GpuPresentedFrames}");
+                    Console.WriteLine(
+                        $"[StartupPhases] ProcessToMain={processToMainMs:F1}ms | Window={winCreateMs:F1}ms | VkLoader={bt.VulkanLoaderMs:F1}ms | VkContext={bt.VulkanContextMs:F1}ms | Swapchain={bt.SwapchainCreateMs:F1}ms | FontRead={bt.FontFileReadMs:F1}ms ({bt.FontBytesLoaded / (1024.0 * 1024.0):F1}MB) | FontReg={bt.FontRegisterMs:F1}ms | MountTheme={sceneMountMs:F1}ms | Frame1(Layout={lastMetrics.LayoutMs:F2}ms, Paint={lastMetrics.PaintRecordMs:F2}ms, GpuSubmit={lastMetrics.GpuSubmitMs:F2}ms, Total={lastMetrics.TotalFrameMs:F2}ms) | MainToFrame1={mainToFirstFrameMs:F1}ms");
                 }
 
                 if (renderedFrames == 1 || renderedFrames % 15 == 0)
