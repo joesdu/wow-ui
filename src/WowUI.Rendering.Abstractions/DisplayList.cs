@@ -1,0 +1,119 @@
+using WowUI.Core;
+
+namespace WowUI.Rendering.Abstractions;
+
+public enum DisplayListCommandKind : byte
+{
+    DrawRect = 1,
+    DrawRRect = 2,
+    DrawBorderRRect = 3,
+    DrawText = 4,
+    PushClipRect = 5,
+    PopClip = 6,
+    PushTransform = 7,
+    PopTransform = 8
+}
+
+/// <summary>
+/// Platform-agnostic GPU draw command IR shared by NImpeller (5 native platforms) and WebGPU/WebGL2 (WASM).
+/// </summary>
+public readonly record struct DisplayListCommand(
+    DisplayListCommandKind Kind,
+    LayoutRect Rect,
+    uint ColorRgba,
+    float Radius = 0f,
+    float StrokeWidth = 0f,
+    float FontSize = 14f,
+    string? Text = null);
+
+public sealed class DisplayList
+{
+    private readonly List<DisplayListCommand> _commands = new(64);
+    public uint ClearColorRgba { get; set; } = 0xFFF5F5F5u;
+    public IReadOnlyList<DisplayListCommand> Commands => _commands;
+    public int CommandCount => _commands.Count;
+
+    public void Clear() => _commands.Clear();
+    public void DrawRect(LayoutRect rect, uint colorRgba) => _commands.Add(new(DisplayListCommandKind.DrawRect, rect, colorRgba));
+    public void DrawRRect(LayoutRect rect, float radius, uint colorRgba) => _commands.Add(new(DisplayListCommandKind.DrawRRect, rect, colorRgba, radius));
+    public void DrawBorderRRect(LayoutRect rect, float radius, float strokeWidth, uint colorRgba) => _commands.Add(new(DisplayListCommandKind.DrawBorderRRect, rect, colorRgba, radius, strokeWidth));
+    public void DrawText(LayoutRect rect, string text, float fontSize, uint colorRgba) => _commands.Add(new(DisplayListCommandKind.DrawText, rect, colorRgba, 0f, 0f, fontSize, text));
+    public void PushTransform(float tx, float ty) => _commands.Add(new(DisplayListCommandKind.PushTransform, new LayoutRect(tx, ty, 0, 0), 0));
+    public void PopTransform() => _commands.Add(new(DisplayListCommandKind.PopTransform, default, 0));
+}
+
+public readonly record struct GpuCacheStats(
+    string BackendName,
+    int CachedDisplayLists,
+    int CachedParagraphs,
+    int CachedTextures,
+    long EstimatedGpuMemoryBytes);
+
+public interface IRenderBackend : IDisposable
+{
+    string BackendName { get; }
+    RenderExecutionMode ExecutionMode { get; }
+    void SubmitFrame(DisplayList displayList, float viewportWidth, float viewportHeight, float scaleFactor);
+    GpuCacheStats GetCacheStats();
+}
+
+/// <summary>Zero-allocation per-frame telemetry struct feeding F12 DevTools Performance Profiler.</summary>
+public readonly record struct FrameMetrics(
+    long FrameNumber,
+    double TotalFrameMs,
+    double InputMs,
+    double ReactiveFlushMs,
+    double StyleMs,
+    double LayoutMs,
+    double PaintRecordMs,
+    double GpuSubmitMs,
+    int ActiveNodes,
+    int NodesLaidOut,
+    int DrawCommands,
+    long ManagedAllocatedBytesDelta);
+
+/// <summary>Fixed-size ring buffer storing recent frame metrics with zero heap allocation during rendering.</summary>
+public sealed class FrameMetricsRingBuffer
+{
+    private readonly FrameMetrics[] _buffer;
+    private int _writeIndex;
+    private int _count;
+
+    public FrameMetricsRingBuffer(int capacity = 240)
+    {
+        _buffer = new FrameMetrics[Math.Max(16, capacity)];
+    }
+
+    public int Count => _count;
+
+    public void Push(in FrameMetrics metrics)
+    {
+        _buffer[_writeIndex] = metrics;
+        _writeIndex = (_writeIndex + 1) % _buffer.Length;
+        if (_count < _buffer.Length) _count++;
+    }
+
+    public FrameMetrics[] Snapshot()
+    {
+        var result = new FrameMetrics[_count];
+        var start = _count < _buffer.Length ? 0 : _writeIndex;
+        for (var i = 0; i < _count; i++)
+        {
+            result[i] = _buffer[(start + i) % _buffer.Length];
+        }
+        return result;
+    }
+
+    public double AverageFps()
+    {
+        if (_count == 0) return 0;
+        double totalMs = 0;
+        var start = _count < _buffer.Length ? 0 : _writeIndex;
+        for (var i = 0; i < _count; i++)
+        {
+            totalMs += _buffer[(start + i) % _buffer.Length].TotalFrameMs;
+        }
+        var avgMs = totalMs / _count;
+        return avgMs <= 0.0001 ? 120.0 : Math.Min(240.0, 1000.0 / avgMs);
+    }
+}

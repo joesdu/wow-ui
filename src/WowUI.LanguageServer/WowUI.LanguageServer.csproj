@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>WowUI.LanguageServer</RootNamespace>
+    <AssemblyName>wowui-lsp</AssemblyName>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Compiler.Core\WowUI.Compiler.Core.csproj" />
+  </ItemGroup>
+</Project>

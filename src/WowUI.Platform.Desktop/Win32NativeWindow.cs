@@ -1,0 +1,514 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+namespace WowUI.Platform.Desktop;
+
+public enum DesktopKey : ushort
+{
+    Unknown = 0,
+    Escape = 0x1B,
+    Space = 0x20,
+    Enter = 0x0D,
+    KeyL = 0x4C,
+    KeyT = 0x54,
+    F12 = 0x7B
+}
+
+/// <summary>
+/// Zero-reflection Native AOT Win32 window host (Per-Monitor DPI v2 aware) using [LibraryImport] and [UnmanagedCallersOnly].
+/// </summary>
+public sealed unsafe partial class Win32NativeWindow : IDisposable
+{
+    private const uint WS_OVERLAPPEDWINDOW = 0x00CF0000;
+    private const uint WS_VISIBLE = 0x10000000;
+    private const uint CS_HREDRAW = 0x0002;
+    private const uint CS_VREDRAW = 0x0001;
+    private const uint CS_OWNDC = 0x0020;
+    private const int CW_USEDEFAULT = unchecked((int)0x80000000);
+    private const int SW_SHOW = 5;
+    private const uint PM_REMOVE = 0x0001;
+    private const int IDC_ARROW = 32512;
+
+    private const uint WM_DESTROY = 0x0002;
+    private const uint WM_SIZE = 0x0005;
+    private const uint WM_PAINT = 0x000F;
+    private const uint WM_CLOSE = 0x0010;
+    private const uint WM_QUIT = 0x0012;
+    private const uint WM_ERASEBKGND = 0x0014;
+    private const uint WM_KEYDOWN = 0x0100;
+    private const uint WM_MOUSEMOVE = 0x0200;
+    private const uint WM_LBUTTONDOWN = 0x0201;
+    private const uint WM_LBUTTONUP = 0x0202;
+    private const uint WM_DPICHANGED = 0x02E0;
+
+    private static readonly Dictionary<nint, Win32NativeWindow> _windows = new();
+    private static ushort _registeredClassAtom;
+
+    private readonly string _className = "WowUI_Win32_NativeWindow";
+    private bool _disposed;
+
+    public nint HInstance { get; }
+    public nint Hwnd { get; private set; }
+    public int PhysicalWidth { get; private set; }
+    public int PhysicalHeight { get; private set; }
+    public float ScaleFactor { get; private set; } = 1f;
+    public float LogicalWidth => PhysicalWidth / MathF.Max(0.5f, ScaleFactor);
+    public float LogicalHeight => PhysicalHeight / MathF.Max(0.5f, ScaleFactor);
+    public bool IsClosing { get; private set; }
+
+    public event Action<int, int, float>? Resized;
+    public event Action<float, float>? PointerMoved;
+    public event Action<float, float>? PointerDown;
+    public event Action<float, float>? PointerUp;
+    public event Action<DesktopKey>? KeyDown;
+
+    public Win32NativeWindow(string title, int logicalWidth = 960, int logicalHeight = 640)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Win32NativeWindow is only supported on Windows.");
+
+        // Enable Per-Monitor DPI Awareness v2 before creating window (ignore error if already set)
+        _ = SetProcessDpiAwarenessContext((nint)(-4));
+
+        HInstance = GetModuleHandleW(null);
+        EnsureWindowClassRegistered(HInstance, _className);
+
+        var initialDpi = GetDpiForSystem();
+        ScaleFactor = initialDpi > 0 ? initialDpi / 96f : 1f;
+
+        var clientRect = new RECT
+        {
+            Left = 0,
+            Top = 0,
+            Right = (int)MathF.Round(logicalWidth * ScaleFactor),
+            Bottom = (int)MathF.Round(logicalHeight * ScaleFactor)
+        };
+        AdjustWindowRectEx(&clientRect, WS_OVERLAPPEDWINDOW, 0, 0);
+
+        var winWidth = clientRect.Right - clientRect.Left;
+        var winHeight = clientRect.Bottom - clientRect.Top;
+
+        fixed (char* pClass = _className)
+        fixed (char* pTitle = title)
+        {
+            Hwnd = CreateWindowExW(
+                0,
+                pClass,
+                pTitle,
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                winWidth,
+                winHeight,
+                0,
+                0,
+                HInstance,
+                0);
+        }
+
+        if (Hwnd == 0)
+            throw new InvalidOperationException($"CreateWindowExW failed with Win32 error {Marshal.GetLastPInvokeError()}.");
+
+        _windows[Hwnd] = this;
+
+        var dpi = GetDpiForWindow(Hwnd);
+        if (dpi > 0) ScaleFactor = dpi / 96f;
+
+        RECT actualClient;
+        GetClientRect(Hwnd, &actualClient);
+        PhysicalWidth = Math.Max(1, actualClient.Right - actualClient.Left);
+        PhysicalHeight = Math.Max(1, actualClient.Bottom - actualClient.Top);
+
+        ShowWindow(Hwnd, SW_SHOW);
+        UpdateWindow(Hwnd);
+    }
+
+    public void SetTitle(string title)
+    {
+        if (Hwnd == 0) return;
+        fixed (char* pTitle = title)
+        {
+            SetWindowTextW(Hwnd, pTitle);
+        }
+    }
+
+    /// <summary>Captures the DWM-composited client region of this window to a 24-bit BMP file for visual verification.</summary>
+    public bool CaptureClientAreaBmp(string filePath)
+    {
+        if (Hwnd == 0 || PhysicalWidth <= 0 || PhysicalHeight <= 0) return false;
+
+        var topLeft = new POINT { X = 0, Y = 0 };
+        if (ClientToScreen(Hwnd, &topLeft) == 0) return false;
+
+        var w = PhysicalWidth;
+        var h = PhysicalHeight;
+        var screenDc = GetDC(0);
+        if (screenDc == 0) return false;
+
+        nint memDc = 0;
+        nint dib = 0;
+        nint oldObj = 0;
+        try
+        {
+            memDc = CreateCompatibleDC(screenDc);
+            if (memDc == 0) return false;
+
+            var bmi = new BITMAPINFOHEADER
+            {
+                biSize = (uint)sizeof(BITMAPINFOHEADER),
+                biWidth = w,
+                biHeight = -h, // top-down DIB
+                biPlanes = 1,
+                biBitCount = 24,
+                biCompression = 0
+            };
+
+            void* pBits = null;
+            dib = CreateDIBSection(memDc, &bmi, 0, &pBits, 0, 0);
+            if (dib == 0 || pBits == null) return false;
+
+            oldObj = SelectObject(memDc, dib);
+            if (BitBlt(memDc, 0, 0, w, h, screenDc, topLeft.X, topLeft.Y, 0x00CC0020) == 0) return false;
+
+            var stride = ((w * 3) + 3) & ~3;
+            var imageSize = stride * h;
+            var pixelSpan = new ReadOnlySpan<byte>(pBits, imageSize);
+
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(filePath))!);
+            using var fs = File.Create(filePath);
+            using var bw = new BinaryWriter(fs);
+            // BITMAPFILEHEADER (14 bytes)
+            bw.Write((byte)'B');
+            bw.Write((byte)'M');
+            bw.Write(14 + 40 + imageSize);
+            bw.Write((ushort)0);
+            bw.Write((ushort)0);
+            bw.Write(14 + 40);
+            // BITMAPINFOHEADER (40 bytes, bottom-up or top-down)
+            bw.Write(40);
+            bw.Write(w);
+            bw.Write(-h);
+            bw.Write((ushort)1);
+            bw.Write((ushort)24);
+            bw.Write(0);
+            bw.Write(imageSize);
+            bw.Write(0);
+            bw.Write(0);
+            bw.Write(0);
+            bw.Write(0);
+            bw.Write(pixelSpan);
+            return true;
+        }
+        finally
+        {
+            if (oldObj != 0 && memDc != 0) SelectObject(memDc, oldObj);
+            if (dib != 0) DeleteObject(dib);
+            if (memDc != 0) DeleteDC(memDc);
+            ReleaseDC(0, screenDc);
+        }
+    }
+
+    /// <summary>Processes all pending Win32 messages without blocking. Returns false when window is closing.</summary>
+    public bool PollEvents()
+    {
+        MSG msg;
+        while (PeekMessageW(&msg, 0, 0, 0, PM_REMOVE) != 0)
+        {
+            if (msg.message == WM_QUIT)
+            {
+                IsClosing = true;
+                return false;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        return !IsClosing;
+    }
+
+    /// <summary>Waits for Desktop Window Manager Vsync for smooth, low-CPU frame pacing.</summary>
+    public static void WaitForVsync()
+    {
+        var hr = DwmFlush();
+        if (hr != 0)
+        {
+            Thread.Sleep(8);
+        }
+    }
+
+    public void RequestClose()
+    {
+        if (Hwnd != 0 && !IsClosing)
+        {
+            IsClosing = true;
+            PostMessageW(Hwnd, WM_CLOSE, 0, 0);
+        }
+    }
+
+    private nint HandleMessage(uint msg, nuint wParam, nint lParam)
+    {
+        switch (msg)
+        {
+            case WM_ERASEBKGND:
+                return 1; // Impeller clears and draws the entire client area on GPU
+
+            case WM_PAINT:
+                _ = ValidateRect(Hwnd, null);
+                return 0;
+
+            case WM_SIZE:
+                var w = (int)(lParam & 0xFFFF);
+                var h = (int)((lParam >> 16) & 0xFFFF);
+                if (w > 0 && h > 0 && (w != PhysicalWidth || h != PhysicalHeight))
+                {
+                    PhysicalWidth = w;
+                    PhysicalHeight = h;
+                    Resized?.Invoke(PhysicalWidth, PhysicalHeight, ScaleFactor);
+                }
+                return 0;
+
+            case WM_DPICHANGED:
+                var newDpi = (uint)(wParam & 0xFFFF);
+                if (newDpi > 0)
+                {
+                    ScaleFactor = newDpi / 96f;
+                    Resized?.Invoke(PhysicalWidth, PhysicalHeight, ScaleFactor);
+                }
+                return 0;
+
+            case WM_MOUSEMOVE:
+                ExtractLogicalPoint(lParam, out var mx, out var my);
+                PointerMoved?.Invoke(mx, my);
+                return 0;
+
+            case WM_LBUTTONDOWN:
+                ExtractLogicalPoint(lParam, out var dx, out var dy);
+                PointerDown?.Invoke(dx, dy);
+                return 0;
+
+            case WM_LBUTTONUP:
+                ExtractLogicalPoint(lParam, out var ux, out var uy);
+                PointerUp?.Invoke(ux, uy);
+                return 0;
+
+            case WM_KEYDOWN:
+                var vk = (DesktopKey)(ushort)(wParam & 0xFFFF);
+                KeyDown?.Invoke(vk);
+                return 0;
+
+            case WM_CLOSE:
+                IsClosing = true;
+                DestroyWindow(Hwnd);
+                return 0;
+
+            case WM_DESTROY:
+                IsClosing = true;
+                _windows.Remove(Hwnd);
+                Hwnd = 0;
+                PostQuitMessage(0);
+                return 0;
+        }
+
+        return DefWindowProcW(Hwnd, msg, wParam, lParam);
+    }
+
+    private void ExtractLogicalPoint(nint lParam, out float x, out float y)
+    {
+        var px = (short)(lParam & 0xFFFF);
+        var py = (short)((lParam >> 16) & 0xFFFF);
+        var invScale = 1f / MathF.Max(0.5f, ScaleFactor);
+        x = px * invScale;
+        y = py * invScale;
+    }
+
+    private static void EnsureWindowClassRegistered(nint hInstance, string className)
+    {
+        if (_registeredClassAtom != 0) return;
+
+        fixed (char* pClass = className)
+        {
+            var wc = new WNDCLASSEXW
+            {
+                cbSize = (uint)sizeof(WNDCLASSEXW),
+                style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC,
+                lpfnWndProc = &StaticWndProc,
+                hInstance = hInstance,
+                hCursor = LoadCursorW(0, (nint)IDC_ARROW),
+                lpszClassName = pClass
+            };
+            _registeredClassAtom = RegisterClassExW(&wc);
+            if (_registeredClassAtom == 0)
+                throw new InvalidOperationException($"RegisterClassExW failed with error {Marshal.GetLastPInvokeError()}.");
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    private static nint StaticWndProc(nint hwnd, uint msg, nuint wParam, nint lParam)
+    {
+        if (_windows.TryGetValue(hwnd, out var window))
+        {
+            return window.HandleMessage(msg, wParam, lParam);
+        }
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        if (Hwnd != 0)
+        {
+            _windows.Remove(Hwnd);
+            DestroyWindow(Hwnd);
+            Hwnd = 0;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left, Top, Right, Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int X, Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSG
+    {
+        public nint hwnd;
+        public uint message;
+        public nuint wParam;
+        public nint lParam;
+        public uint time;
+        public POINT pt;
+        public uint lPrivate;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WNDCLASSEXW
+    {
+        public uint cbSize;
+        public uint style;
+        public delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nint> lpfnWndProc;
+        public int cbClsExtra;
+        public int cbWndExtra;
+        public nint hInstance;
+        public nint hIcon;
+        public nint hCursor;
+        public nint hbrBackground;
+        public char* lpszMenuName;
+        public char* lpszClassName;
+        public nint hIconSm;
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial nint GetModuleHandleW(char* lpModuleName);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    private static partial ushort RegisterClassExW(WNDCLASSEXW* lpwcx);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    private static partial nint CreateWindowExW(
+        uint dwExStyle, char* lpClassName, char* lpWindowName, uint dwStyle,
+        int x, int y, int nWidth, int nHeight, nint hWndParent, nint hMenu, nint hInstance, nint lpParam);
+
+    [LibraryImport("user32.dll")]
+    private static partial int ShowWindow(nint hWnd, int nCmdShow);
+
+    [LibraryImport("user32.dll")]
+    private static partial int UpdateWindow(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    private static partial int DestroyWindow(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    private static partial int PostMessageW(nint hWnd, uint msg, nuint wParam, nint lParam);
+
+    [LibraryImport("user32.dll")]
+    private static partial void PostQuitMessage(int nExitCode);
+
+    [LibraryImport("user32.dll")]
+    private static partial int PeekMessageW(MSG* lpMsg, nint hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
+    [LibraryImport("user32.dll")]
+    private static partial int TranslateMessage(MSG* lpMsg);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint DispatchMessageW(MSG* lpMsg);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint DefWindowProcW(nint hWnd, uint msg, nuint wParam, nint lParam);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint LoadCursorW(nint hInstance, nint lpCursorName);
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetClientRect(nint hWnd, RECT* lpRect);
+
+    [LibraryImport("user32.dll")]
+    private static partial int AdjustWindowRectEx(RECT* lpRect, uint dwStyle, int bMenu, uint dwExStyle);
+
+    [LibraryImport("user32.dll")]
+    private static partial int ValidateRect(nint hWnd, RECT* lpRect);
+
+    [LibraryImport("user32.dll")]
+    private static partial int SetWindowTextW(nint hWnd, char* lpString);
+
+    [LibraryImport("user32.dll")]
+    private static partial uint GetDpiForSystem();
+
+    [LibraryImport("user32.dll")]
+    private static partial uint GetDpiForWindow(nint hwnd);
+
+    [LibraryImport("user32.dll")]
+    private static partial int SetProcessDpiAwarenessContext(nint value);
+
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmFlush();
+
+    [LibraryImport("user32.dll")]
+    private static partial int ClientToScreen(nint hWnd, POINT* lpPoint);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetDC(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    private static partial int ReleaseDC(nint hWnd, nint hDC);
+
+    [LibraryImport("gdi32.dll")]
+    private static partial nint CreateCompatibleDC(nint hdc);
+
+    [LibraryImport("gdi32.dll")]
+    private static partial int DeleteDC(nint hdc);
+
+    [LibraryImport("gdi32.dll")]
+    private static partial nint SelectObject(nint hdc, nint h);
+
+    [LibraryImport("gdi32.dll")]
+    private static partial int DeleteObject(nint ho);
+
+    [LibraryImport("gdi32.dll")]
+    private static partial nint CreateDIBSection(nint hdc, BITMAPINFOHEADER* pbmi, uint usage, void** ppvBits, nint hSection, uint offset);
+
+    [LibraryImport("gdi32.dll")]
+    private static partial int BitBlt(nint hdc, int x, int y, int cx, int cy, nint hdcSrc, int x1, int y1, uint rop);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPINFOHEADER
+    {
+        public uint biSize;
+        public int biWidth;
+        public int biHeight;
+        public ushort biPlanes;
+        public ushort biBitCount;
+        public uint biCompression;
+        public uint biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public uint biClrUsed;
+        public uint biClrImportant;
+    }
+}

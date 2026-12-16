@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Roslyn Incremental Source Generators must target netstandard2.0 -->
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <RootNamespace>WowUI.Compiler</RootNamespace>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <!-- Ensure WowUI.Compiler.Core is copied next to the analyzer DLL for local ProjectReference usage -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" PrivateAssets="all" />
+    <ProjectReference Include="..\WowUI.Compiler.Core\WowUI.Compiler.Core.csproj" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

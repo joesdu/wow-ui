@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>WowUI.Reactive.R3</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="R3" />
+    <ProjectReference Include="..\WowUI.Reactive\WowUI.Reactive.csproj" />
+  </ItemGroup>
+</Project>

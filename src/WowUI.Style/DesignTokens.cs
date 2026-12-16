@@ -1,0 +1,377 @@
+using System.Globalization;
+
+namespace WowUI.Style;
+
+/// <summary>
+/// Zero-boxing AOT partial override primitive distinguishing "unset" from explicit values in TokenPatch types.
+/// </summary>
+public readonly record struct Optional<T>(bool HasValue, T Value)
+{
+    public static readonly Optional<T> None = new(false, default!);
+    public static implicit operator Optional<T>(T value) => new(true, value);
+    public T OrElse(T fallback) => HasValue ? Value : fallback;
+}
+
+public readonly record struct ColorRgba(byte R, byte G, byte B, byte A = 255)
+{
+    public uint Packed => ((uint)A << 24) | ((uint)R << 16) | ((uint)G << 8) | B;
+
+    public ColorRgba WithAlpha(float alpha)
+        => new(R, G, B, (byte)Math.Clamp(MathF.Round(alpha * 255f), 0, 255));
+
+    public string ToHex() => A == 255 ? $"#{R:X2}{G:X2}{B:X2}" : $"#{R:X2}{G:X2}{B:X2}{A:X2}";
+
+    public static ColorRgba FromHex(ReadOnlySpan<char> hex)
+    {
+        if (hex.StartsWith("#")) hex = hex[1..];
+        if (hex.Length == 6)
+        {
+            var r = byte.Parse(hex[0..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            var g = byte.Parse(hex[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            var b = byte.Parse(hex[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            return new(r, g, b, 255);
+        }
+        if (hex.Length == 8)
+        {
+            var r = byte.Parse(hex[0..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            var g = byte.Parse(hex[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            var b = byte.Parse(hex[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            var a = byte.Parse(hex[6..8], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            return new(r, g, b, a);
+        }
+        throw new FormatException($"Invalid hex color '{hex.ToString()}'.");
+    }
+}
+
+/// <summary>
+/// Zero-allocation color derivation math inspired by @ant-design/fast-color and @ant-design/colors.
+/// </summary>
+public static class FastColor
+{
+    public static ColorRgba Mix(ColorRgba a, ColorRgba b, float ratio)
+    {
+        var t = Math.Clamp(ratio, 0f, 1f);
+        var inv = 1f - t;
+        return new(
+            (byte)MathF.Round(a.R * inv + b.R * t),
+            (byte)MathF.Round(a.G * inv + b.G * t),
+            (byte)MathF.Round(a.B * inv + b.B * t),
+            (byte)MathF.Round(a.A * inv + b.A * t));
+    }
+
+    public static ColorRgba Lighten(ColorRgba c, float amount) => Mix(c, new(255, 255, 255, c.A), amount);
+    public static ColorRgba Darken(ColorRgba c, float amount) => Mix(c, new(0, 0, 0, c.A), amount);
+
+    /// <summary>Generates a 10-step palette (index 0..9, where index 5 is the base color) for light or dark themes.</summary>
+    public static ColorRgba[] GeneratePalette(ColorRgba baseColor, bool isDark)
+    {
+        var palette = new ColorRgba[10];
+        var bg = isDark ? new ColorRgba(20, 20, 20) : new ColorRgba(255, 255, 255);
+        for (var i = 0; i < 5; i++)
+        {
+            var mixRatio = 0.85f - i * 0.16f;
+            palette[i] = Mix(baseColor, bg, mixRatio);
+        }
+        palette[5] = baseColor;
+        for (var i = 6; i < 10; i++)
+        {
+            var step = (i - 5) * 0.14f;
+            palette[i] = isDark ? Lighten(baseColor, step) : Darken(baseColor, step);
+        }
+        return palette;
+    }
+}
+
+/// <summary>Marks a Design Token record for AOT zero-reflection TokenPatch generation.</summary>
+[AttributeUsage(AttributeTargets.Struct | AttributeTargets.Class)]
+public sealed class DesignTokenAttribute : Attribute;
+
+/// <summary>Tier 1: Atomic design DNA (AntD SeedToken equivalent).</summary>
+[DesignToken]
+public readonly record struct SeedToken(
+    ColorRgba ColorPrimary,
+    ColorRgba ColorSuccess,
+    ColorRgba ColorWarning,
+    ColorRgba ColorError,
+    ColorRgba ColorBgBase,
+    ColorRgba ColorTextBase,
+    float FontSize,
+    float BorderRadius,
+    float ControlHeight,
+    float MotionUnit,
+    bool Motion,
+    bool Wireframe)
+{
+    public static readonly SeedToken Default = new(
+        ColorPrimary: ColorRgba.FromHex("#1677FF"),
+        ColorSuccess: ColorRgba.FromHex("#52C41A"),
+        ColorWarning: ColorRgba.FromHex("#FAAD14"),
+        ColorError: ColorRgba.FromHex("#FF4D4F"),
+        ColorBgBase: ColorRgba.FromHex("#FFFFFF"),
+        ColorTextBase: ColorRgba.FromHex("#000000"),
+        FontSize: 14f,
+        BorderRadius: 6f,
+        ControlHeight: 32f,
+        MotionUnit: 0.1f,
+        Motion: true,
+        Wireframe: false);
+}
+
+/// <summary>Zero-reflection partial SeedToken override for ConfigProvider.</summary>
+public struct SeedTokenPatch
+{
+    public Optional<ColorRgba> ColorPrimary;
+    public Optional<ColorRgba> ColorSuccess;
+    public Optional<ColorRgba> ColorWarning;
+    public Optional<ColorRgba> ColorError;
+    public Optional<ColorRgba> ColorBgBase;
+    public Optional<ColorRgba> ColorTextBase;
+    public Optional<float> FontSize;
+    public Optional<float> BorderRadius;
+    public Optional<float> ControlHeight;
+    public Optional<float> MotionUnit;
+    public Optional<bool> Motion;
+    public Optional<bool> Wireframe;
+
+    public SeedToken ApplyTo(in SeedToken baseToken) => new(
+        ColorPrimary.OrElse(baseToken.ColorPrimary),
+        ColorSuccess.OrElse(baseToken.ColorSuccess),
+        ColorWarning.OrElse(baseToken.ColorWarning),
+        ColorError.OrElse(baseToken.ColorError),
+        ColorBgBase.OrElse(baseToken.ColorBgBase),
+        ColorTextBase.OrElse(baseToken.ColorTextBase),
+        FontSize.OrElse(baseToken.FontSize),
+        BorderRadius.OrElse(baseToken.BorderRadius),
+        ControlHeight.OrElse(baseToken.ControlHeight),
+        MotionUnit.OrElse(baseToken.MotionUnit),
+        Motion.OrElse(baseToken.Motion),
+        Wireframe.OrElse(baseToken.Wireframe));
+}
+
+/// <summary>Tier 2: Algorithm-derived map tokens (AntD MapToken equivalent).</summary>
+public readonly record struct MapToken(
+    SeedToken Seed,
+    bool IsDark,
+    bool IsCompact,
+    ColorRgba ColorPrimaryBg,
+    ColorRgba ColorPrimaryHover,
+    ColorRgba ColorPrimaryActive,
+    ColorRgba ColorBgContainer,
+    ColorRgba ColorBgElevated,
+    ColorRgba ColorBgLayout,
+    ColorRgba ColorBgContainerDisabled,
+    ColorRgba ColorText,
+    ColorRgba ColorTextSecondary,
+    ColorRgba ColorTextDisabled,
+    ColorRgba ColorBorder,
+    ColorRgba ColorBorderSecondary,
+    float FontSizeSM,
+    float FontSizeLG,
+    float BorderRadiusSM,
+    float BorderRadiusLG,
+    float ControlHeightSM,
+    float ControlHeightLG,
+    float PaddingXS,
+    float PaddingSM,
+    float PaddingMD,
+    float PaddingLG,
+    float MarginXXS,
+    float MarginSM,
+    float MarginMD,
+    int MotionDurationFastMs,
+    int MotionDurationMidMs,
+    int MotionDurationSlowMs);
+
+/// <summary>Tier 3: Semantic shortcut tokens consumed by components (AntD AliasToken equivalent).</summary>
+public readonly record struct AliasToken(
+    MapToken Map,
+    ColorRgba ColorLink,
+    ColorRgba ColorLinkHover,
+    ColorRgba ControlOutline,
+    float PaddingContentHorizontal,
+    float PaddingContentVertical,
+    int FontWeightStrong)
+{
+    public ColorRgba ColorPrimary => Map.Seed.ColorPrimary;
+    public ColorRgba ColorPrimaryBg => Map.ColorPrimaryBg;
+    public ColorRgba ColorPrimaryHover => Map.ColorPrimaryHover;
+    public ColorRgba ColorPrimaryActive => Map.ColorPrimaryActive;
+    public ColorRgba ColorBgContainer => Map.ColorBgContainer;
+    public ColorRgba ColorBgElevated => Map.ColorBgElevated;
+    public ColorRgba ColorBgLayout => Map.ColorBgLayout;
+    public ColorRgba ColorBgContainerDisabled => Map.ColorBgContainerDisabled;
+    public ColorRgba ColorText => Map.ColorText;
+    public ColorRgba ColorTextSecondary => Map.ColorTextSecondary;
+    public ColorRgba ColorTextDisabled => Map.ColorTextDisabled;
+    public ColorRgba ColorBorder => Map.ColorBorder;
+    public ColorRgba ColorBorderSecondary => Map.ColorBorderSecondary;
+    public float FontSize => Map.Seed.FontSize;
+    public float FontSizeLG => Map.FontSizeLG;
+    public float BorderRadius => Map.Seed.BorderRadius;
+    public float BorderRadiusLG => Map.BorderRadiusLG;
+    public float ControlHeight => Map.Seed.ControlHeight;
+    public float PaddingSM => Map.PaddingSM;
+    public float PaddingMD => Map.PaddingMD;
+    public float MarginXXS => Map.MarginXXS;
+    public float MarginSM => Map.MarginSM;
+    public int MotionDurationFastMs => Map.MotionDurationFastMs;
+    public int MotionDurationMidMs => Map.MotionDurationMidMs;
+}
+
+public interface IThemeAlgorithm
+{
+    string Name { get; }
+    MapToken Derive(in SeedToken seed, in MapToken? previous);
+}
+
+public static class ThemeAlgorithm
+{
+    public static readonly IThemeAlgorithm Default = new DefaultThemeAlgorithm();
+    public static readonly IThemeAlgorithm Dark = new DarkThemeAlgorithm();
+    public static readonly IThemeAlgorithm Compact = new CompactThemeAlgorithm();
+
+    private sealed class DefaultThemeAlgorithm : IThemeAlgorithm
+    {
+        public string Name => "default";
+        public MapToken Derive(in SeedToken seed, in MapToken? previous)
+        {
+            var primary = FastColor.GeneratePalette(seed.ColorPrimary, isDark: false);
+            var motionScale = seed.Motion ? seed.MotionUnit : 0f;
+            return new MapToken(
+                Seed: seed,
+                IsDark: false,
+                IsCompact: false,
+                ColorPrimaryBg: primary[0],
+                ColorPrimaryHover: primary[4],
+                ColorPrimaryActive: primary[6],
+                ColorBgContainer: seed.ColorBgBase,
+                ColorBgElevated: seed.ColorBgBase,
+                ColorBgLayout: ColorRgba.FromHex("#F5F5F5"),
+                ColorBgContainerDisabled: seed.ColorTextBase.WithAlpha(0.04f),
+                ColorText: seed.ColorTextBase.WithAlpha(0.88f),
+                ColorTextSecondary: seed.ColorTextBase.WithAlpha(0.65f),
+                ColorTextDisabled: seed.ColorTextBase.WithAlpha(0.25f),
+                ColorBorder: ColorRgba.FromHex("#D9D9D9"),
+                ColorBorderSecondary: ColorRgba.FromHex("#F0F0F0"),
+                FontSizeSM: MathF.Max(12f, seed.FontSize - 2f),
+                FontSizeLG: seed.FontSize + 2f,
+                BorderRadiusSM: MathF.Max(2f, seed.BorderRadius - 2f),
+                BorderRadiusLG: seed.BorderRadius + 2f,
+                ControlHeightSM: seed.ControlHeight - 8f,
+                ControlHeightLG: seed.ControlHeight + 8f,
+                PaddingXS: 8f,
+                PaddingSM: 12f,
+                PaddingMD: 16f,
+                PaddingLG: 24f,
+                MarginXXS: 4f,
+                MarginSM: 12f,
+                MarginMD: 16f,
+                MotionDurationFastMs: (int)MathF.Round(motionScale * 1000f),
+                MotionDurationMidMs: (int)MathF.Round(motionScale * 2000f),
+                MotionDurationSlowMs: (int)MathF.Round(motionScale * 3000f));
+        }
+    }
+
+    private sealed class DarkThemeAlgorithm : IThemeAlgorithm
+    {
+        public string Name => "dark";
+        public MapToken Derive(in SeedToken seed, in MapToken? previous)
+        {
+            var baseMap = previous ?? Default.Derive(seed, null);
+            var primary = FastColor.GeneratePalette(seed.ColorPrimary, isDark: true);
+            var darkBg = ColorRgba.FromHex("#141414");
+            var white = new ColorRgba(255, 255, 255);
+            return baseMap with
+            {
+                IsDark = true,
+                ColorPrimaryBg = primary[0],
+                ColorPrimaryHover = primary[4],
+                ColorPrimaryActive = primary[6],
+                ColorBgContainer = darkBg,
+                ColorBgElevated = ColorRgba.FromHex("#1F1F1F"),
+                ColorBgLayout = ColorRgba.FromHex("#000000"),
+                ColorBgContainerDisabled = white.WithAlpha(0.08f),
+                ColorText = white.WithAlpha(0.85f),
+                ColorTextSecondary = white.WithAlpha(0.65f),
+                ColorTextDisabled = white.WithAlpha(0.25f),
+                ColorBorder = ColorRgba.FromHex("#424242"),
+                ColorBorderSecondary = ColorRgba.FromHex("#303030")
+            };
+        }
+    }
+
+    private sealed class CompactThemeAlgorithm : IThemeAlgorithm
+    {
+        public string Name => "compact";
+        public MapToken Derive(in SeedToken seed, in MapToken? previous)
+        {
+            var baseMap = previous ?? Default.Derive(seed, null);
+            return baseMap with
+            {
+                IsCompact = true,
+                ControlHeightSM = MathF.Max(20f, baseMap.ControlHeightSM - 4f),
+                ControlHeightLG = MathF.Max(28f, baseMap.ControlHeightLG - 4f),
+                PaddingXS = 4f,
+                PaddingSM = 8f,
+                PaddingMD = 12f,
+                PaddingLG = 16f,
+                MarginXXS = 2f,
+                MarginSM = 8f,
+                MarginMD = 12f
+            };
+        }
+    }
+}
+
+public sealed class ThemeConfig
+{
+    public SeedTokenPatch Token { get; init; }
+    public IReadOnlyList<IThemeAlgorithm> Algorithms { get; init; } = [ThemeAlgorithm.Default];
+    public bool Inherit { get; init; } = true;
+}
+
+public readonly record struct ResolvedTheme(uint ThemeHash, AliasToken Alias, IReadOnlyList<string> AlgorithmNames);
+
+public static class ThemeEngine
+{
+    public static ResolvedTheme Resolve(ThemeConfig? config = null, ResolvedTheme? parent = null)
+    {
+        var baseSeed = (config?.Inherit ?? true) && parent.HasValue
+            ? parent.Value.Alias.Map.Seed
+            : SeedToken.Default;
+
+        var seed = config is not null ? config.Token.ApplyTo(baseSeed) : baseSeed;
+        var algorithms = config?.Algorithms is { Count: > 0 } algs ? algs : [ThemeAlgorithm.Default];
+
+        MapToken? currentMap = null;
+        var names = new string[algorithms.Count];
+        for (var i = 0; i < algorithms.Count; i++)
+        {
+            names[i] = algorithms[i].Name;
+            currentMap = algorithms[i].Derive(seed, currentMap);
+        }
+
+        var finalMap = currentMap!.Value;
+        var alias = new AliasToken(
+            Map: finalMap,
+            ColorLink: seed.ColorPrimary,
+            ColorLinkHover: finalMap.ColorPrimaryHover,
+            ControlOutline: seed.ColorPrimary.WithAlpha(0.15f),
+            PaddingContentHorizontal: finalMap.PaddingMD,
+            PaddingContentVertical: finalMap.PaddingSM,
+            FontWeightStrong: 600);
+
+        var hash = ComputeThemeHash(in alias, names);
+        return new ResolvedTheme(hash, alias, names);
+    }
+
+    private static uint ComputeThemeHash(in AliasToken alias, string[] algorithms)
+    {
+        var hc = new HashCode();
+        hc.Add(alias.Map.Seed);
+        hc.Add(alias.Map.IsDark);
+        hc.Add(alias.Map.IsCompact);
+        foreach (var name in algorithms) hc.Add(name);
+        return unchecked((uint)hc.ToHashCode());
+    }
+}

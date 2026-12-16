@@ -1,0 +1,33 @@
+#!/bin/sh
+# WowUI commit-msg hook
+# 规则来源：AGENTS.md §0.1 —— 禁止将作者署名写入 git 提交记录。
+# 启用方式：git config core.hooksPath .githooks
+
+msg_file="$1"
+
+# 去掉注释行与 Windows 回车符后再检查
+body=$(grep -v '^#' "$msg_file" | tr -d '\r')
+
+reject() {
+  echo "commit-msg: 提交被拒绝 —— $1" >&2
+  echo "commit-msg: 违规内容: $2" >&2
+  echo "commit-msg: 规则见 AGENTS.md §0.1（禁止在提交记录中写入作者署名）。" >&2
+  exit 1
+}
+
+# 1. 署名类尾注（Co-authored-by / Signed-off-by 等）
+trailer_pattern='^[[:space:]]*(co-authored-by|signed-off-by|authored-by|author|generated-by|assisted-by|created-by|written-by|made-by)[[:space:]]*:'
+hit=$(printf '%s\n' "$body" | grep -Ei "$trailer_pattern" | head -n 1)
+[ -n "$hit" ] && reject "包含署名尾注" "$hit"
+
+# 2. 「由某 AI 工具/代理生成」类说明（只匹配与 AI 工具名同时出现的情况，避免误伤正常描述）
+tool_names='(claude|anthropic|chatgpt|openai|gpt-?[0-9]|copilot|gemini|codex|cursor|antigravity|windsurf|devin|aider|llm|ai agent|ai assistant)'
+phrase_pattern="(generated|created|written|authored|assisted|made|produced)[[:space:]]+(with|by|using)[[:space:]].*${tool_names}"
+hit=$(printf '%s\n' "$body" | grep -Ei "$phrase_pattern" | head -n 1)
+[ -n "$hit" ] && reject "包含 AI 工具生成署名" "$hit"
+
+# 3. 机器人表情署名
+hit=$(printf '%s\n' "$body" | grep -F '🤖' | head -n 1)
+[ -n "$hit" ] && reject "包含机器人署名标记" "$hit"
+
+exit 0

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>WowUI.Platform.Abstractions</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Core\WowUI.Core.csproj" />
+    <ProjectReference Include="..\WowUI.Rendering.Abstractions\WowUI.Rendering.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,61 @@
+@namespace WowUI.Demo.Shared
+@using WowUI.Reactive
+
+@param string Heading = "WowUI .wowui Native Component"
+
+<script>
+public Signal<int> ClickCount { get; } = new(0);
+public Signal<bool> IsHighlighted { get; } = new(false);
+
+public void Increment()
+{
+    ClickCount.Value++;
+    IsHighlighted.Value = ClickCount.Value % 2 == 1;
+}
+</script>
+
+<template>
+  <div class="card" class:active={IsHighlighted.Value}>
+    <text class="title">{Heading}</text>
+    <text class="counter">{ClickCount.Value}</text>
+    <button class="action-btn" onClick={Increment}>+1 Click</button>
+  </div>
+</template>
+
+<style scoped token="AliasToken">
+.card {
+  flex-direction: column;
+  width: 360px;
+  gap: {token.MarginSM};
+  padding: {token.PaddingMD};
+  background: {token.ColorBgContainer};
+  border-color: {token.ColorBorderSecondary};
+  border-radius: {token.BorderRadiusLG};
+
+  &.active {
+    border-color: {token.ColorPrimary};
+  }
+}
+
+.title {
+  font-size: {token.FontSizeLG};
+  color: {token.ColorText};
+}
+
+.counter {
+  font-size: {token.FontSize};
+  color: {token.ColorTextSecondary};
+}
+
+.action-btn {
+  height: {token.ControlHeight};
+  padding: {token.PaddingSM};
+  background: {token.ColorPrimary};
+  color: #FFFFFF;
+  border-radius: {token.BorderRadius};
+
+  &:hover {
+    background: {token.ColorPrimaryHover};
+  }
+}
+</style>

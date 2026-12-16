@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>WowUI.DevTools</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Core\WowUI.Core.csproj" />
+    <ProjectReference Include="..\WowUI.Style\WowUI.Style.csproj" />
+    <ProjectReference Include="..\WowUI.Layout\WowUI.Layout.csproj" />
+    <ProjectReference Include="..\WowUI.Reactive\WowUI.Reactive.csproj" />
+    <ProjectReference Include="..\WowUI.Rendering.Abstractions\WowUI.Rendering.Abstractions.csproj" />
+    <ProjectReference Include="..\WowUI.DevTools.Protocol\WowUI.DevTools.Protocol.csproj" />
+  </ItemGroup>
+</Project>

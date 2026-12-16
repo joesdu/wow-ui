@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Default builds as net11.0 shared contract; pass -p:EnableWasmTarget=true after installing wasm-tools workload -->
+    <TargetFrameworks Condition="'$(EnableWasmTarget)' == 'true'">net11.0;net11.0-browser</TargetFrameworks>
+    <TargetFramework Condition="'$(EnableWasmTarget)' != 'true'">net11.0</TargetFramework>
+    <RootNamespace>WowUI.Platform.Browser</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Platform.Abstractions\WowUI.Platform.Abstractions.csproj" />
+    <ProjectReference Include="..\WowUI.Rendering.Web\WowUI.Rendering.Web.csproj" />
+  </ItemGroup>
+</Project>

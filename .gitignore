@@ -1,0 +1,30 @@
+## .NET / C#
+bin/
+obj/
+artifacts/
+*.user
+*.suo
+*.cache
+.vs/
+TestResults/
+*.trx
+*.coverage
+
+## Native & Platform outputs
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.obj
+
+## VS Code / Visual Studio extensions
+tooling/vscode-wowui/node_modules/
+tooling/vscode-wowui/*.vsix
+tooling/vs-wowui/bin/
+tooling/vs-wowui/obj/
+tooling/vs-wowui/*.vsix
+
+## OS / Editor
+.DS_Store
+Thumbs.db
+.idea/

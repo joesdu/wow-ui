@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>WowUI.Layout</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Core\WowUI.Core.csproj" />
+    <ProjectReference Include="..\WowUI.Style\WowUI.Style.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,174 @@
+# AGENTS.md — WowUI 代理工作约束
+
+本文件约束所有在本仓库工作的 AI 代理（以及人类贡献者）。开始任何工作前必须完整阅读。
+
+---
+
+## 0. 最高优先级约束（用户自定义，任何情况下不得违反）
+
+### 0.1 禁止将作者署名写入 git 提交记录
+
+任何代理**不得**以任何形式把作者署名写入 git 提交记录。具体包括但不限于：
+
+- 提交信息中不得出现署名尾注：`Co-authored-by:`、`Signed-off-by:`、`Authored-by:`、`Author:`、`Generated-by:`、`Assisted-by:`、`Created-by:`、`Written-by:` 等。
+- 提交信息中不得出现「由某工具/代理/模型生成」类说明，例如 `Generated with ...`、`Created by <代理名>`、`🤖 ...` 及任何代理、模型、工具的名称或链接作为署名。
+- 不得使用 `git commit --author`、`--signoff` / `-s`。
+- 不得修改 `git config user.name` / `user.email`（任何作用域），不得通过 `GIT_AUTHOR_*` / `GIT_COMMITTER_*` 环境变量覆盖身份。提交一律使用用户现有的 git 配置。
+- 同样适用于标签信息（`git tag -m`）与 `git notes`。
+- 不得使用 `--no-verify` 跳过钩子，不得修改、删除或停用 `.githooks/commit-msg` 来绕过本规则。
+
+仓库通过 `.githooks/commit-msg` 自动拦截违规提交信息。新克隆的仓库需执行一次：
+
+```powershell
+git config core.hooksPath .githooks
+```
+
+### 0.2 其他 git 操作约束
+
+- 仅在用户明确要求时才创建提交。
+- 未经用户明确要求，不得 `push`、`force push`、`rebase` 已有历史、`reset --hard`、删除分支或修改远程配置。
+- 提交信息格式：`<type>(<scope>): <摘要> [任务编号]`，例如 `feat(layout): 实现 flex-wrap [M3-02]`。`type` 取 `feat` / `fix` / `refactor` / `test` / `docs` / `build` / `chore` / `perf`。
+
+---
+
+## 1. 项目速览
+
+WowUI 是基于 **.NET 11 / C# 预览语言版本** 的原生 GPU 声明式 UI 框架：
+
+- `.wowui` 单文件组件（类 React 模板 + C# 脚本 + 基于 Design Token 的 CSS），由 Roslyn 增量源生成器编译。
+- 对标 Ant Design 的三层 Design Token + CSS-in-C# 样式系统。
+- 细粒度 Signal 响应式内核，兼容 MVVM、R3、Rx.NET。
+- 纯 C# 布局引擎；原生端通过 **Avalonia.NImpeller（Flutter Impeller）** 渲染，WebAssembly 端规划为 WebGPU/WebGL2。
+- 目标平台：Windows、macOS、Linux、Android、iOS、WebAssembly；Native AOT 优先。
+
+关键文档：
+
+| 文档 | 作用 |
+| :--- | :--- |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | **唯一执行计划**：任务顺序、状态、验收标准、技术债、待决策事项 |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 设计原理与架构（规范版本） |
+| [README.md](README.md) | 快速开始 |
+
+> 仓库根目录的 `wowui_architecture_design.md` 是用户保存的早期版本，**不要修改**；以 `docs/ARCHITECTURE.md` 为准。
+
+---
+
+## 2. 工作流程（必须遵守）
+
+1. 开始前阅读 `docs/ROADMAP.md`，找到「下一个任务」。除非用户另有指示，只做这一个任务。
+2. 不顺手扩大范围。发现的其他问题记录到 ROADMAP 的技术债表或新任务中，而不是直接修改。
+3. 任务过大时，先在 ROADMAP 中拆分子任务，再实现。
+4. 涉及「待决策」项（`D-xx`）或存在多个合理方案时，先询问用户，不擅自决定。
+5. 完成任务后：
+   - 在 ROADMAP 中将任务标记为 `[x]`，追加完成日期与验证证据；更新「下一个任务」指针。
+   - 若设计发生变化，同步更新 `docs/ARCHITECTURE.md`。
+6. 如实报告：未运行的验证不得声称已通过；无法在本机验证的平台（macOS、iOS 等）明确标注「未验证」。
+
+---
+
+## 3. 构建与验证（完成定义）
+
+在仓库根目录 `G:\wow-ui` 执行：
+
+```powershell
+dotnet build WowUI.slnx                       # 必须 0 错误；不得新增警告
+dotnet test WowUI.slnx                        # 必须全部通过
+dotnet run --project samples/WowUI.Demo.Desktop -- --headless          # 无头演示
+dotnet run --project samples/WowUI.Demo.Desktop -- --smoke-test 45     # GPU 冒烟测试（需 Vulkan）
+dotnet run --project samples/WowUI.Demo.Desktop -- --smoke-test 45 --screenshot <路径.bmp>
+```
+
+一个任务只有满足以下全部条件才算完成：
+
+- 构建 0 错误，且未新增警告。
+- 全部测试通过；**新增行为必须有对应测试**，修复缺陷必须有能复现该缺陷的测试。
+- 修改渲染、平台、窗口、布局或样式相关代码时，必须运行 GPU 冒烟测试（退出码 0、呈现帧数等于渲染帧数），并截屏人工查看画面。
+- 修改 `src/WowUI.Compiler*` 时，确认 `samples/` 中所有 `.wowui` 仍可编译。
+- ROADMAP 已更新。
+
+---
+
+## 4. 代码约束
+
+### 4.1 目标框架与语言
+
+- 运行时库与应用：`net11.0`，`LangVersion=preview`，启用 Nullable 与 ImplicitUsings（由 `Directory.Build.props` 统一配置，不在项目中重复设置）。
+- `WowUI.Compiler`（源生成器）必须保持 `netstandard2.0`；`WowUI.Compiler.Core` 保持 `netstandard2.0;net11.0` 双目标。这两个项目中不得使用 `netstandard2.0` 不支持的 API。
+- 移动端与 WASM 目标通过 `EnableMobileTargets` / `EnableWasmTarget` 条件开启，默认构建不得依赖未安装的工作负载。
+
+### 4.2 Native AOT 与裁剪（强制）
+
+- 禁止运行时反射（`GetType().GetProperty`、`Activator.CreateInstance` 等）、`Reflection.Emit`、`Expression.Compile()`、`dynamic`。
+- JSON 一律使用 `System.Text.Json` 源生成上下文。
+- 原生互操作一律使用 `[LibraryImport]` 与函数指针，不使用 `[DllImport]`；回调使用 `[UnmanagedCallersOnly]`，且**绝不能从托管代码直接调用**被标记的方法。
+- 不得通过 `#pragma` 或 `UnconditionalSuppressMessage` 压制 `IL2xxx` / `IL3xxx` 警告，除非经用户同意并注明理由。
+
+### 4.3 依赖管理
+
+- 包版本只能写在 `Directory.Packages.props`（中央包管理），项目文件中不写版本号。
+- 新增第三方依赖前必须向用户说明理由并获得同意；优先使用 BCL。
+
+### 4.4 性能
+
+- 帧热路径（样式重算、布局、绘制录制、事件分发）避免分配：不使用 LINQ、不创建闭包、不装箱；优先 `struct`、`Span<T>`、数组池。
+- 性能相关声明必须附带实测数据，不写未经测量的数字。
+
+### 4.5 NImpeller 互操作规则（已踩坑，务必遵守）
+
+- `ImpellerContext.VulkanSwapchainCreateNew(surface)` 成功后，`VkSurfaceKHR` 的所有权**转移给 Impeller**，不得再调用 `vkDestroySurfaceKHR`（否则进程退出时堆损坏 `0xC0000374`）。仅在创建失败时手动销毁。
+- `ImpellerTypographyContext` 为进程级共享单例，**不得调用其 `Dispose()`**（上游 3.50.0.7 缺陷，会触发 `UnmanagedCallersOnly` 致命错误）。字体只注册一次。
+- `ImpellerContext.CreateVulkanNew` 有两个委托重载，传参时必须显式声明 `Func<nint, nint, nint>` 以避免二义性。
+- 升级 `Avalonia.NImpeller` 版本后，必须重新运行 GPU 冒烟测试并复查 ROADMAP 中的 TD-10。
+
+### 4.6 测试约束
+
+- 单元测试不得依赖 GPU、窗口或网络；GPU 相关代码必须有无头（headless）路径。
+- 测试中不得使用固定端口或真实时间等待；时间相关逻辑使用可控时间源。
+
+### 4.7 风格
+
+- 遵循 `.editorconfig`：文件范围命名空间、4 空格缩进、LF 换行。
+- 公共 API 写 XML 文档注释；注释说明「为什么」，不复述代码。
+- 代码标识符使用英文；文档与提交信息可使用中文。
+
+---
+
+## 5. 目录职责
+
+| 路径 | 职责 | 约束 |
+| :--- | :--- | :--- |
+| `src/WowUI.Core` | NodeArena、组件基类、事件 | 不依赖其他 WowUI 项目 |
+| `src/WowUI.Reactive*`、`src/WowUI.Mvvm` | 响应式内核与适配 | 核心不依赖 R3 / Rx.NET |
+| `src/WowUI.Style` | Token、CSS-in-C#、样式解析 | |
+| `src/WowUI.Layout` | 纯 C# 布局 | 不得引用渲染后端 |
+| `src/WowUI.Rendering.Abstractions` | DisplayList IR、帧管线 | 不得引用 NImpeller |
+| `src/WowUI.Rendering.Impeller` | NImpeller 后端 | 唯一允许直接引用 `Avalonia.NImpeller` 的项目 |
+| `src/WowUI.Rendering.Web` | WebGPU 指令编码 | |
+| `src/WowUI.Platform.*` | 平台宿主 | 平台 API 必须有 `OperatingSystem.IsXxx()` 守卫 |
+| `src/WowUI.Compiler*` | 解析器与源生成器 | 见 4.1 |
+| `src/WowUI.LanguageServer` | LSP 服务 | VS Code 与 VS 共用 |
+| `src/WowUI.DevTools*` | F12 调试器 | |
+| `tooling/` | 语法与 IDE 扩展 | 语法文件以 `tooling/grammars/` 为唯一来源，修改后同步复制到 `tooling/vscode-wowui/` |
+| `samples/`、`tests/` | 示例与测试 | |
+
+---
+
+## 6. 环境说明（当前开发机）
+
+- Windows，shell 为 **Windows PowerShell 5.1**：不要使用 `&&`、`||` 或 POSIX 命令；命令输出为中文。
+- 已安装 .NET SDK 11.0.101（`global.json` 锁定 11.0.100 + latestFeature）。
+- 未安装 android / ios / wasm-tools 工作负载；未安装 Node.js。安装任何工具前须征得用户同意。
+- 具备 Vulkan（`vulkan-1.dll`），可运行 GPU 冒烟测试。
+
+---
+
+## 7. 禁止事项速查
+
+- ❌ 在提交、标签、notes 中写入任何作者署名（见 §0.1）
+- ❌ 修改 git 身份配置、使用 `--author` / `--signoff` / `--no-verify`
+- ❌ 未经要求提交、推送或改写历史
+- ❌ 运行时反射、动态代码、压制 AOT 警告
+- ❌ 在项目文件中写包版本号；未经同意新增依赖
+- ❌ 声称未执行的验证已通过；把未验证平台标为完成
+- ❌ 修改根目录 `wowui_architecture_design.md`
+- ❌ 对 `ImpellerTypographyContext` 调用 `Dispose()`；在 Swapchain 接管后销毁 `VkSurfaceKHR`

@@ -1,0 +1,255 @@
+# WowUI 实施路线图（ROADMAP）
+
+> 本文件是 WowUI 的**唯一执行计划**。设计原理见 [ARCHITECTURE.md](ARCHITECTURE.md)，代理工作约束见 [AGENTS.md](../AGENTS.md)。
+> 当两者冲突时：**执行顺序与范围以本文件为准，设计细节以 ARCHITECTURE.md 为准**；发现冲突需同步修正。
+
+## 使用规则
+
+1. 按里程碑顺序推进（M0 → M10），里程碑内按编号顺序推进；除非用户明确调整优先级。
+2. **一次只做一个任务**。任务过大时先在本文件中拆分为子任务（如 `M3-02a`），再开始实现。
+3. 状态标记：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 已完成 · `[-]` 延后/放弃（必须写明原因）。
+4. 完成任务时，在该条目后追加：`完成于 YYYY-MM-DD；验证：<命令或证据摘要>`。
+5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
+6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
+
+**下一个任务：`M0-04`（需要用户执行或明确授权首次提交），其后为 `M0-05`。**
+
+---
+
+## 0. 当前基线盘点（2026-12-16）
+
+| 模块 | 现状 | 成熟度 |
+| :--- | :--- | :--- |
+| 工程结构 | 24 个项目、`WowUI.slnx`、中央包管理、.NET SDK 11.0.101 | 可用 |
+| Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，截屏验收通过，退出码 0 | 原型 |
+| 响应式内核（Signal/Computed/Effect） | 可用于演示；依赖不清理，非线程安全 | 原型 |
+| R3 / Rx.NET / MVVM 适配 | 基础桥接可用，测试覆盖少 | 原型 |
+| Design Token + CSS-in-C# | 三层 Token、Builder、哈希缓存可用；无继承/级联/重置 | 原型 |
+| 布局引擎 | 简化 Flexbox（无 wrap/shrink/min/max/百分比/定位/Grid） | 原型 |
+| `.wowui` 编译器 | 字符串扫描式解析；仅类选择器 + 单伪类；无 `@if`/`@for`/`bind:` | 原型 |
+| LSP 语言服务 | 全量同步、简单补全/悬停/诊断 | 原型 |
+| VS Code 扩展 | 代码已写，**未实测**（本机无 Node.js） | 骨架 |
+| Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
+| F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
+| macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
+| 测试 | 7 个 xUnit 测试 | 不足 |
+| Native AOT 发布 | **从未实际执行 `PublishAot` 验证** | 未验证 |
+
+## 1. 已知技术债（TD）
+
+| 编号 | 描述 | 处理任务 |
+| :--- | :--- | :--- |
+| TD-01 | `Signal` 订阅者只增不减，重算时不重建依赖，存在泄漏与过度通知 | M1-01 |
+| TD-02 | `ReactiveScheduler.Current` 全局静态单例，且非线程安全 | M1-02 |
+| TD-03 | `StyleResolver` 无计算样式重置：仅由状态规则设置的属性在状态取消后残留；无继承属性 | M2-01、M2-02 |
+| TD-04 | 组件 `ApplyTheme` 对整棵子树套用同一张样式表，无跨组件作用域与级联 | M2-04 |
+| TD-05 | 编译器选择器仅支持 `.a` / `.a.b` + 单伪类，后代选择器会被错误拆分；`token="X"` 属性未生效（固定为 `AliasToken`） | M2-03、M6-06 |
+| TD-06 | 编译器诊断使用 `TextSpan(0,0)`，`#line` 映射未覆盖模板表达式 | M6-02 |
+| TD-07 | 文本测量为「字符数 × 字号 × 0.6」估算，未用 `ImpellerParagraph` 度量；文本未按基线对齐 | M3-03、M4-07 |
+| TD-08 | 每帧全量重录 DisplayList，RepaintBoundary 仅为标记；空闲时仍持续渲染 | M4-01、M4-03 |
+| TD-09 | Win32 窗口静态字典非线程安全；缺少滚轮、`WM_CHAR`、IME、光标处理 | M5-02 ~ M5-05 |
+| TD-10 | 上游 `Avalonia.NImpeller 3.50.0.7` 的 `ImpellerTypographyContext.Dispose()` 会触发崩溃，已用进程级单例规避 | 跟踪上游，升级时复测 |
+| TD-11 | 为压制 87 条 CA 警告，`AnalysisLevel` 由 `latest-recommended` 降为 `latest` | M0-06 |
+| TD-12 | Swapchain 在窗口缩放 / 最小化 / DPI 变化时的行为未专门验证 | M4-02 |
+| TD-13 | `DualThreadPipelined` 仅为枚举值，未实现 | M4-09 |
+| TD-14 | 无 CI，无提交历史 | M0-04、M0-08 |
+
+## 2. 待决策事项（D）
+
+| 编号 | 问题 | 当前默认（未经用户确认） | 需在何时前确认 |
+| :--- | :--- | :--- | :--- |
+| D-01 | WebAssembly 渲染后端 | 自研 WebGPU + WebGL2 回退；Skwasm 作为备选 | M9-05 前 |
+| D-02 | Rx 生态主轴 | R3 为主，`System.Reactive` 为兼容层 | M1-06 前 |
+| D-03 | `.wowui` 语法形态 | `<script>` / `<template>` / `<style>` 三段式 | M6-01 前 |
+| D-04 | 主题切换是否内置色彩过渡 | 默认瞬时切换，过渡作为可选能力 | M2-10 前 |
+| D-05 | macOS / Linux 窗口层 | 纯原生（Cocoa / Wayland+X11），SDL3 作为备选 | M9-01 前 |
+| D-06 | MVVM 源生成器 | 自研 `[ObservableProperty]`，或直接兼容 CommunityToolkit.Mvvm | M6-08 前 |
+| D-07 | 图片解码方案 | Windows 用 WIC，其他平台待定 | M4-06 前 |
+
+---
+
+## M0 工程治理与基线
+
+- [x] **M0-01** 解决方案骨架、中央包管理、核心模块原型、7 个单元测试。完成于 2026-12-16；验证：`dotnet build` 0 警告 0 错误，`dotnet test` 7/7。
+- [x] **M0-02** Win32 + Avalonia.NImpeller（Vulkan）首个原生 GPU 窗口。完成于 2026-12-16；验证：`--smoke-test 45 --screenshot` 呈现 45/45 帧、退出码 0、截屏人工验收。
+- [x] **M0-03** 编写 `AGENTS.md`、本路线图，加入提交署名拦截钩子。完成于 2026-12-16；验证：`git hook run commit-msg` 正反例测试通过。
+- [ ] **M0-04** 首次提交（需用户执行或明确授权）。
+  - 验收：`main` 分支存在初始提交；提交信息不含任何署名；`git config core.hooksPath` 为 `.githooks`。
+- [ ] **M0-05** Native AOT 发布验证。
+  - 内容：`dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64`（`PublishAot=true`），确认 `impeller.dll` 随产物输出；修复所有 `IL2xxx` / `IL3xxx` 警告。若缺少 C++ 链接工具链，记录前置条件并告知用户。
+  - 验收：AOT 产物运行 `--smoke-test 45` 退出码 0；在本文件记录产物体积与冷启动时间。
+- [ ] **M0-06** 恢复 `AnalysisLevel=latest-recommended`，清零警告；确需豁免的规则在 `.editorconfig` 中逐条降级并注明理由。（TD-11）
+  - 验收：完整构建 0 警告。
+- [ ] **M0-07** 本地一键校验脚本 `build/verify.ps1`：构建 → 测试 → 无头演示 → 可选 GPU 冒烟测试（`-Gpu` 开关）。
+  - 验收：脚本在本机全部通过，失败时返回非零退出码。
+- [ ] **M0-08** CI（可选，需用户提供远程仓库）：Windows runner 执行构建、测试、无头演示；GPU 冒烟测试保留为本地步骤。
+
+## M1 核心运行时正确性加固（先修地基）
+
+> 前置：M0-04。目标：响应式与节点树在扩展功能前达到可信的正确性。
+
+- [ ] **M1-01** 重写依赖追踪：每次重算前清除旧依赖，信号与观察者双向链接，`Effect.Dispose()` 解除全部订阅。（TD-01）
+  - 验收：条件依赖切换测试；菱形依赖无毛刺（glitch-free）测试；Dispose 后不再收到通知；10 万次更新无订阅者增长。
+- [ ] **M1-02** 调度器实例化与批处理：每个应用/窗口持有自己的 `ReactiveScheduler`；提供 `Batch()`；非 UI 线程写入必须经 `PostToFrame` 封送，Debug 下断言线程。（TD-02）
+  - 验收：跨线程写入测试；批处理内多次写入仅触发一次 Effect。
+- [ ] **M1-03** `Computed` 采用 push-pull + 版本号；检测循环依赖并抛出明确异常。
+  - 验收：惰性求值计数测试；循环依赖测试。
+- [ ] **M1-04** `NodeArena` 测试补全：代数句柄复用、`DestroySubtree`、`MarkDirty` 在 RelayoutBoundary 处截止、`HitTest` 顺序。
+  - 验收：新增测试覆盖上述行为。
+- [ ] **M1-05** 组件生命周期：挂载 / 卸载 / 释放顺序，子组件树，`OnMounted` / `OnUnmounting` 钩子，`DisposableBag` 释放验证。
+  - 验收：生命周期顺序测试；卸载后无残留订阅。
+- [ ] **M1-06** R3 / Rx 适配层：组件卸载自动退订；基于 `FrameProvider` / `TimeProvider` 的 Throttle、Debounce 测试（使用可控时间源）。（依赖 D-02）
+  - 验收：使用 FakeTimeProvider 的确定性测试通过。
+
+## M2 样式系统 v1
+
+> 前置：M1。
+
+- [ ] **M2-01** 计算样式模型：`默认值 → 按特异性与顺序叠加匹配规则 → 内联样式`，每次重算从默认值开始，消除状态残留。（TD-03）
+  - 验收：hover 设置的属性在取消 hover 后恢复的测试。
+- [ ] **M2-02** 继承属性：`color`、`font-size`、`font-weight`、`line-height` 等沿树继承。（TD-03）
+  - 验收：父节点设置颜色、子文本节点继承的测试。
+- [ ] **M2-03** 选择器引擎：类、复合类、后代、子代、伪类组合（`:hover`、`:active`、`:focus`、`:focus-visible`、`:disabled`、`:checked`）、`[data-*]` 属性选择器；特异性排序；编译为位掩码匹配。（TD-05）
+  - 验收：选择器匹配表驱动测试；后代选择器不再被错误拆分。
+- [ ] **M2-04** 组件作用域与多样式表级联：每个组件独立 scope，父子组件样式互不污染。（TD-04）
+  - 验收：嵌套组件同名 class 隔离测试。
+- [ ] **M2-05** 增量样式重算：只重算脏节点；状态变化仅影响该节点（存在后代选择器时扩展到子树）。
+  - 验收：重算节点计数测试。
+- [ ] **M2-06** 值与单位：`px`、`%`、`em`/`rem`、`auto`、`calc()` 子集；`rgb()`/`rgba()`/`hsl()` 颜色。
+  - 验收：解析与计算测试。
+- [ ] **M2-07** Token 体系对齐 AntD v5：补齐 Seed/Map/Alias 全字段（含 success/warning/error/info 派生色阶）；选取若干 antd 官方算法输出作为对照样本。
+  - 验收：对照样本测试（允许约定容差）。
+- [ ] **M2-08** `[DesignToken]` → `TokenPatch` 源生成器，替换手写的 `SeedTokenPatch` / `ButtonTokenPatch`。
+  - 验收：生成代码快照测试；AOT 无警告。
+- [ ] **M2-09** 主题切换性能：仅重算已挂载组件种类的样式表；建立基准（1 万节点）。
+  - 验收：基准结果写入本文件（目标值以实测为准，不预设）。
+- [ ] **M2-10** Transition / Animation：`transition`、`@keyframes` 子集、帧驱动插值；`transform`/`opacity` 走合成快路径。（依赖 D-04）
+  - 验收：使用可控帧时钟的插值测试。
+
+## M3 布局引擎 v1
+
+> 前置：M2-01。
+
+- [ ] **M3-01** 布局夹具测试框架：表驱动期望值；可从 Taffy / Yoga 测试用例移植（须遵守其 MIT 许可证并注明来源）。
+  - 验收：框架就绪并移植首批 20 个用例。
+- [ ] **M3-02** Flexbox 完整实现：`flex-wrap`、`flex-shrink`、`flex-basis`、`align-self`、`align-content`、`justify-content` 全部取值、`order`、min/max 尺寸、`auto` 外边距、百分比。
+  - 验收：Flexbox 夹具全部通过。
+- [ ] **M3-03** 文本测量接口 `ITextMeasurer`：由渲染后端提供（NImpeller Paragraph 度量），无头模式使用估算实现；支持宽度约束与换行。（TD-07）
+  - 验收：GPU 模式下文本尺寸与 Paragraph 度量一致的测试。
+- [ ] **M3-04** 测量缓存与 RelayoutBoundary 生效：边界内变化不触发外部重排。
+  - 验收：重排节点计数测试 + 基准。
+- [ ] **M3-05** 定位：`position: relative | absolute | fixed`、`inset`、`z-index` 层叠顺序。
+  - 验收：夹具测试；HitTest 遵循层叠顺序。
+- [ ] **M3-06** `overflow: hidden | scroll`、滚动偏移与裁剪区域（渲染部分见 M4-04）。
+  - 验收：布局与 HitTest 测试。
+- [ ] **M3-07** CSS Grid 子集：`grid-template-rows/columns`（`px`、`fr`、`auto`、`repeat()`）、`gap`、显式放置。
+  - 验收：Grid 夹具测试。
+
+## M4 渲染管线 v1（Windows / NImpeller）
+
+> 前置：M3-03。所有任务需通过 GPU 冒烟测试与截屏人工验收。
+
+- [ ] **M4-01** 按需渲染：无脏标记时不录制、不呈现；输入或动画唤醒。（TD-08）
+  - 验收：静止窗口 CPU 占用接近 0（记录测量值）。
+- [ ] **M4-02** 窗口缩放、最小化、DPI 变化下的 Swapchain 处理。（TD-12）
+  - 验收：手动拖拽缩放、最小化恢复、跨 DPI 屏幕移动无崩溃、无黑屏。
+- [ ] **M4-03** RepaintBoundary：子树 `ImpellerDisplayList` 缓存与复用，仅脏时重录；输出命中率指标。（TD-08）
+  - 验收：静态子树重录次数测试；DevTools 显示命中率。
+- [ ] **M4-04** 裁剪（ClipRect / ClipRoundedRect）、`SaveLayer` 透明度层、任意变换矩阵。
+  - 验收：截屏验收。
+- [ ] **M4-05** `box-shadow`（DrawShadow / 模糊遮罩）、线性/径向渐变背景。
+  - 验收：截屏验收。
+- [ ] **M4-06** 图片：解码 → `ImpellerTexture`，纹理缓存与 LRU 回收。（依赖 D-07）
+  - 验收：截屏验收；纹理内存计入 DevTools。
+- [ ] **M4-07** 文本：基线对齐、多样式片段、省略号、最大行数、字体回退链、可配置字体注册。（TD-07）
+  - 验收：中英混排截屏验收。
+- [ ] **M4-08** DisplayList IR 新增指令同步到 `WebGpuRenderBackend` 编码器，保持 IR 为两类后端的公共子集。
+  - 验收：编码往返测试。
+- [ ] **M4-09** 双线程管线（UI 线程录制，Raster 线程提交）。先评估 NImpeller 线程安全约束，再决定实施方式。（TD-13）
+  - 验收：可配置切换；冒烟测试通过。
+- [ ] **M4-10** 视觉回归：截屏与基准图比对（容差），纳入 `build/verify.ps1 -Gpu`。
+  - 验收：故意改动样式时比对失败。
+
+## M5 输入、焦点与文本编辑（Windows）
+
+> 前置：M3-05、M4-01。
+
+- [ ] **M5-01** 事件系统：捕获 / 目标 / 冒泡三阶段、`stopPropagation`、PointerEnter/Leave、指针捕获。
+  - 验收：事件顺序测试。
+- [ ] **M5-02** 滚轮与触摸板滚动、光标形状（`WM_SETCURSOR`）、双击。（TD-09）
+  - 验收：手动验收清单。
+- [ ] **M5-03** 键盘与焦点：`tabindex`、Tab 导航、`:focus-visible`、快捷键路由。
+  - 验收：焦点顺序测试。
+- [ ] **M5-04** 文本输入框 v1：`WM_CHAR`、光标与选区（Paragraph 字形信息）、剪贴板复制粘贴。
+  - 验收：手动验收清单 + 编辑模型单元测试。
+- [ ] **M5-05** IME：IMM32 / TSF 组合字符串，候选框跟随光标。
+  - 验收：使用中文输入法输入一段文字的手动验收。
+- [ ] **M5-06** 无障碍 v0：UI Automation 最小语义树（按钮、文本）。
+  - 验收：使用「讲述人」读出按钮名称。
+
+## M6 `.wowui` 编译器 v1
+
+> 前置：M2-03。M6-01 前确认 D-03。
+
+- [ ] **M6-01** 正式词法 / 语法分析器与带位置信息的 AST，替换字符串扫描；支持错误恢复。
+  - 验收：解析器单元测试；现有示例全部可编译。
+- [ ] **M6-02** 诊断精确定位（真实 `TextSpan`），`#line` 覆盖模板表达式。（TD-06）
+  - 验收：IDE 中错误定位到 `.wowui` 正确行列。
+- [ ] **M6-03** 控制流：`@if` / `@else`、带 key 的 `@for`（对接 `ObservableCollection` 增量更新）、`@switch`。
+  - 验收：增量列表更新测试（增、删、移动）。
+- [ ] **M6-04** 绑定：`bind:value` 双向绑定、`style:prop` 内联快车道、事件参数、`command=`。
+  - 验收：绑定测试。
+- [ ] **M6-05** 组件组合：子组件标签与属性传递、children / 具名插槽、组件引用。
+  - 验收：嵌套组件示例与测试。
+- [ ] **M6-06** `<style token="X">` 按指定 Token 类型生成（含组件 Token）。（TD-05）
+  - 验收：生成代码快照测试。
+- [ ] **M6-07** CSS 属性全量映射；不支持的属性产生 `WOWxxx` 诊断而非静默忽略。
+  - 验收：诊断测试。
+- [ ] **M6-08** MVVM 源生成器 `[ObservableProperty]` / `[RelayCommand]`。（依赖 D-06）
+  - 验收：生成代码快照测试；AOT 无警告。
+- [ ] **M6-09** 生成代码快照测试体系与增量生成器缓存正确性测试。
+  - 验收：修改无关文件时生成器不重复执行。
+- [ ] **M6-10** 纯 C# 声明式 API（不使用 `.wowui`）与生成代码能力对等。
+  - 验收：同一界面两种写法的等价性测试。
+
+## M7 控件库与 Ant Design 第一批
+
+> 前置：M5、M6。
+
+- [ ] **M7-01** 原语：ScrollView（惯性滚动）、VirtualList（接入真实布局的虚拟化）、Portal / Overlay 层、弹层定位。
+- [ ] **M7-02** AntD 基础：Button（全变体）、Typography、Space、Divider、Flex、Row/Col。
+- [ ] **M7-03** 表单：Input、InputNumber、Checkbox、Radio、Switch、Select、Form 校验。
+- [ ] **M7-04** 反馈：Modal、Message、Notification、Tooltip、Popover、Spin。
+- [ ] **M7-05** 数据展示：Table（虚拟化）、List、Tabs、Card、Tag、Badge。
+- [ ] **M7-06** Wave 动效与全局 motion 开关；每个组件的 ComponentToken 与 AntD 默认值对照表。
+- [ ] **M7-07** Gallery 示例应用：全部组件 + 在线主题编辑器。
+- 每个组件的验收：交互测试 + 亮/暗/紧凑三套主题截屏验收。
+
+## M8 工具链
+
+> M8-01 可随时插队执行（成本低）。
+
+- [ ] **M8-01** VS Code 扩展实测：安装 Node.js（需用户同意），打包 `.vsix`，按清单手测高亮 / 诊断 / 补全 / 悬停。
+- [ ] **M8-02** Visual Studio VSIX 构建（需「Visual Studio 扩展开发」工作负载），打包 AOT 版 `wowui-lsp`。
+- [ ] **M8-03** LSP v2：增量同步；通过投影文档接入 Roslyn 提供 C# 补全与跳转；CSS 属性与 Token 补全由编译器元数据生成（不使用运行时反射）。
+- [ ] **M8-04** 样式热重载（Debug）：监视 `.wowui` 的 `<style>` 变化，运行时替换样式表并保留组件状态。
+- [ ] **M8-05** DevTools v2：WebSocket 推送、元素树交互选择、样式在线编辑、Token 编辑器、帧耗时火焰图、内存趋势图。
+- [ ] **M8-06** 应用内 F12 面板（由 WowUI 自身绘制）。
+
+## M9 跨平台
+
+> 每个平台的验收：在目标设备运行 Showcase 冒烟测试并截屏。无目标设备时只能标记「已实现、未验证」。
+
+- [ ] **M9-01** macOS：Cocoa + CAMetalLayer + Metal 上下文。（依赖 D-05，需要 Mac）
+- [ ] **M9-02** Linux：Wayland / X11 + Vulkan。（依赖 D-05）
+- [ ] **M9-03** Android：SurfaceView + Vulkan/GLES，生命周期中的 Surface 重建。（需 `android` 工作负载）
+- [ ] **M9-04** iOS：UIView + Metal，静态链接 `impeller.framework`。（需 `ios` 工作负载与 Mac）
+- [ ] **M9-05** WebAssembly：WebGPU / WebGL2 渲染器（JS 端）+ `[JSImport]` 批量提交 + 字体加载 + IME 代理。（依赖 D-01，需 `wasm-tools` 工作负载）
+
+## M10 性能、质量与发布
+
+- [ ] **M10-01** BenchmarkDotNet 基准：1 万节点布局、样式重算、主题切换、列表滚动。
+- [ ] **M10-02** 稳态帧零托管分配验证（`FrameMetrics.ManagedAllocatedBytesDelta`）。
+- [ ] **M10-03** AOT 体积预算与冷启动时间预算。
+- [ ] **M10-04** NuGet 打包、版本策略、文档站点。
+- [ ] **M10-05** CI 多平台矩阵。

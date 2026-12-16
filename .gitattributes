@@ -1,0 +1,12 @@
+* text=auto eol=lf
+*.cs text eol=lf
+*.wowui text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+.githooks/* text eol=lf
+*.ps1 text eol=crlf
+*.dll binary
+*.png binary
+*.bmp binary
+*.ttf binary
+*.ttc binary

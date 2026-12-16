@@ -1,0 +1,82 @@
+<Solution>
+  <Folder Name="/Solution Items/">
+    <File Path="AGENTS.md" />
+    <File Path="README.md" />
+    <File Path="global.json" />
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path=".editorconfig" />
+    <File Path=".gitattributes" />
+    <File Path=".gitignore" />
+    <File Path=".githooks/commit-msg" />
+  </Folder>
+  <Folder Name="/docs/">
+    <File Path="docs/ROADMAP.md" />
+    <File Path="docs/ARCHITECTURE.md" />
+  </Folder>
+
+  <Folder Name="/src/" />
+  <Folder Name="/src/Core/">
+    <Project Path="src/WowUI.Core/WowUI.Core.csproj" />
+    <Project Path="src/WowUI.Reactive/WowUI.Reactive.csproj" />
+    <Project Path="src/WowUI.Reactive.R3/WowUI.Reactive.R3.csproj" />
+    <Project Path="src/WowUI.Reactive.Rx/WowUI.Reactive.Rx.csproj" />
+    <Project Path="src/WowUI.Mvvm/WowUI.Mvvm.csproj" />
+    <Project Path="src/WowUI.Style/WowUI.Style.csproj" />
+    <Project Path="src/WowUI.Layout/WowUI.Layout.csproj" />
+  </Folder>
+  <Folder Name="/src/Rendering/">
+    <Project Path="src/WowUI.Rendering.Abstractions/WowUI.Rendering.Abstractions.csproj" />
+    <Project Path="src/WowUI.Rendering.Impeller/WowUI.Rendering.Impeller.csproj" />
+    <Project Path="src/WowUI.Rendering.Web/WowUI.Rendering.Web.csproj" />
+  </Folder>
+  <Folder Name="/src/Platforms/">
+    <Project Path="src/WowUI.Platform.Abstractions/WowUI.Platform.Abstractions.csproj" />
+    <Project Path="src/WowUI.Platform.Desktop/WowUI.Platform.Desktop.csproj" />
+    <Project Path="src/WowUI.Platform.Mobile/WowUI.Platform.Mobile.csproj" />
+    <Project Path="src/WowUI.Platform.Browser/WowUI.Platform.Browser.csproj" />
+  </Folder>
+  <Folder Name="/src/Controls/">
+    <Project Path="src/WowUI.Controls/WowUI.Controls.csproj" />
+    <Project Path="src/WowUI.AntDesign/WowUI.AntDesign.csproj" />
+  </Folder>
+  <Folder Name="/src/Compiler/">
+    <Project Path="src/WowUI.Compiler.Core/WowUI.Compiler.Core.csproj" />
+    <Project Path="src/WowUI.Compiler/WowUI.Compiler.csproj" />
+  </Folder>
+
+  <Folder Name="/tooling/" />
+  <Folder Name="/tooling/DevTools/">
+    <Project Path="src/WowUI.DevTools.Protocol/WowUI.DevTools.Protocol.csproj" />
+    <Project Path="src/WowUI.DevTools/WowUI.DevTools.csproj" />
+  </Folder>
+  <Folder Name="/tooling/LanguageServer/">
+    <Project Path="src/WowUI.LanguageServer/WowUI.LanguageServer.csproj" />
+  </Folder>
+  <Folder Name="/tooling/Grammars/">
+    <File Path="tooling/grammars/wowui.tmLanguage.json" />
+    <File Path="tooling/grammars/wowui.language-configuration.json" />
+  </Folder>
+  <Folder Name="/tooling/VSCode/">
+    <File Path="tooling/vscode-wowui/package.json" />
+    <File Path="tooling/vscode-wowui/extension.js" />
+    <File Path="tooling/vscode-wowui/language-configuration.json" />
+    <File Path="tooling/vscode-wowui/syntaxes/wowui.tmLanguage.json" />
+    <File Path="tooling/vscode-wowui/README.md" />
+  </Folder>
+  <Folder Name="/tooling/VisualStudio/">
+    <File Path="tooling/vs-wowui/WowUI.VisualStudio.csproj" />
+    <File Path="tooling/vs-wowui/WowUiLanguageClient.cs" />
+    <File Path="tooling/vs-wowui/source.extension.vsixmanifest" />
+    <File Path="tooling/vs-wowui/WowUI.VisualStudio.pkgdef" />
+    <File Path="tooling/vs-wowui/README.md" />
+  </Folder>
+
+  <Folder Name="/samples/">
+    <Project Path="samples/WowUI.Demo.Shared/WowUI.Demo.Shared.csproj" />
+    <Project Path="samples/WowUI.Demo.Desktop/WowUI.Demo.Desktop.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/WowUI.Tests/WowUI.Tests.csproj" />
+  </Folder>
+</Solution>

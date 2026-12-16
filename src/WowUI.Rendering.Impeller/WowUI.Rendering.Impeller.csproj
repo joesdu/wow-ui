@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>WowUI.Rendering.Impeller</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Enable Avalonia.NImpeller native bindings when ready for GPU surface integration -->
+    <UseAvaloniaNImpeller Condition="'$(UseAvaloniaNImpeller)' == ''">true</UseAvaloniaNImpeller>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Rendering.Abstractions\WowUI.Rendering.Abstractions.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseAvaloniaNImpeller)' == 'true'">
+    <PackageReference Include="Avalonia.NImpeller" />
+  </ItemGroup>
+</Project>

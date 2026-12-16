@@ -1,0 +1,5 @@
+[$RootKey$\TextMate\Repositories]
+"WowUI"="$PackageFolder$\Grammars"
+
+[$RootKey$\Languages\File Extensions\.wowui]
+"DisplayName"="WowUI Component"

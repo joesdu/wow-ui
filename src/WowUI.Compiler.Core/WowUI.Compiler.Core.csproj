@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Shared by Roslyn Source Generator (netstandard2.0) AND Native AOT LSP Server (net11.0) -->
+    <TargetFrameworks>netstandard2.0;net11.0</TargetFrameworks>
+    <RootNamespace>WowUI.Compiler.Core</RootNamespace>
+    <IsAotCompatible Condition="'$(TargetFramework)' == 'net11.0'">true</IsAotCompatible>
+    <EnableTrimAnalyzer Condition="'$(TargetFramework)' == 'net11.0'">true</EnableTrimAnalyzer>
+  </PropertyGroup>
+</Project>

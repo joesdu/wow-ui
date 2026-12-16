@@ -1,0 +1,58 @@
+{
+  "name": "wowui-vscode",
+  "displayName": "WowUI (.wowui) Language & DevTools",
+  "description": "Syntax highlighting, Token-CSS & C# IntelliSense (via shared wowui-lsp), and F12 DevTools integration for WowUI .wowui files.",
+  "version": "0.1.0",
+  "publisher": "wowui",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": ["Programming Languages", "Debuggers"],
+  "activationEvents": [
+    "onLanguage:wowui",
+    "onCommand:wowui.openDevTools"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "wowui",
+        "aliases": ["WowUI", "wowui"],
+        "extensions": [".wowui"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "wowui",
+        "scopeName": "source.wowui",
+        "path": "./syntaxes/wowui.tmLanguage.json",
+        "embeddedLanguages": {
+          "source.cs.embedded.wowui": "csharp",
+          "source.css.embedded.wowui": "css"
+        }
+      }
+    ],
+    "commands": [
+      {
+        "command": "wowui.openDevTools",
+        "title": "WowUI: Open F12 DevTools Inspector"
+      }
+    ],
+    "configuration": {
+      "title": "WowUI",
+      "properties": {
+        "wowui.lsp.serverPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to compiled wowui-lsp executable. Leave empty to launch via 'dotnet run --project src/WowUI.LanguageServer'."
+        },
+        "wowui.devtools.url": {
+          "type": "string",
+          "default": "http://127.0.0.1:9229/",
+          "description": "Remote F12 DevTools inspector endpoint exposed by a running WowUI app."
+        }
+      }
+    }
+  }
+}

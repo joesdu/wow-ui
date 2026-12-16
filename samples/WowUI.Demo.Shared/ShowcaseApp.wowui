@@ -1,0 +1,173 @@
+@namespace WowUI.Demo.Shared
+@using WowUI.Reactive
+
+@param string ThemeLabel = "AntD Light (#1677FF)"
+
+<script>
+public Signal<int> ClickCount { get; } = new(0);
+public Signal<string> LiveThemeText { get; } = new("Theme: AntD Light (#1677FF)");
+public Signal<string> TelemetryLine { get; } = new("FPS: -- | Backend: NImpeller (Vulkan) | Press F12 for Inspector");
+public Signal<bool> IsInspectorOn { get; } = new(false);
+
+public Action? OnToggleTheme { get; set; }
+public Action? OnToggleInspector { get; set; }
+
+public void HandleIncrement()
+{
+    ClickCount.Value++;
+}
+
+public void HandleToggleTheme()
+{
+    OnToggleTheme?.Invoke();
+}
+
+public void HandleToggleInspector()
+{
+    IsInspectorOn.Value = !IsInspectorOn.Value;
+    OnToggleInspector?.Invoke();
+}
+</script>
+
+<template>
+  <div class="shell">
+    <div class="header-card">
+      <text class="hero-title">WowUI Native GPU Window — .NET 11 + Avalonia.NImpeller (Vulkan)</text>
+      <text class="hero-sub">{LiveThemeText.Value}</text>
+    </div>
+
+    <div class="toolbar">
+      <button class="btn-primary" onClick={HandleIncrement}>+1 Reactive Click</button>
+      <button class="btn-default" onClick={HandleToggleTheme}>Switch Theme (T)</button>
+      <button class="btn-default" class:inspector-on={IsInspectorOn.Value} onClick={HandleToggleInspector}>F12 BoxModel Overlay</button>
+    </div>
+
+    <div class="content-card">
+      <text class="section-title">Fine-Grained Signal Counter &amp; AntD Token Demo</text>
+      <text class="counter-value">{ClickCount.Value}</text>
+      <text class="hint-line">Move mouse over any button/card to test live :hover CSS-in-C# state &amp; F12 HitTest. Press T / F12 / L / Space / Esc.</text>
+    </div>
+
+    <div class="telemetry-bar">
+      <text class="telemetry-text">{TelemetryLine.Value}</text>
+    </div>
+  </div>
+</template>
+
+<style scoped token="AliasToken">
+.shell {
+  flex-direction: column;
+  flex-grow: 1;
+  padding: {token.PaddingMD};
+  gap: {token.MarginSM};
+  background: {token.ColorBgLayout};
+}
+
+.header-card {
+  flex-direction: column;
+  padding: {token.PaddingMD};
+  gap: {token.MarginSM};
+  height: 98px;
+  background: {token.ColorBgContainer};
+  border-width: 1px;
+  border-color: {token.ColorBorderSecondary};
+  border-radius: {token.BorderRadiusLG};
+}
+
+.hero-title {
+  font-size: {token.FontSizeLG};
+  color: {token.ColorText};
+}
+
+.hero-sub {
+  font-size: {token.FontSize};
+  color: {token.ColorPrimary};
+}
+
+.toolbar {
+  flex-direction: row;
+  height: 44px;
+  gap: {token.MarginSM};
+}
+
+.btn-primary {
+  width: 190px;
+  height: 36px;
+  padding: 8px;
+  background: {token.ColorPrimary};
+  color: #FFFFFF;
+  border-radius: {token.BorderRadius};
+  font-size: {token.FontSize};
+
+  &:hover {
+    background: {token.ColorPrimaryHover};
+  }
+
+  &:active {
+    background: {token.ColorPrimaryActive};
+  }
+}
+
+.btn-default {
+  width: 200px;
+  height: 36px;
+  padding: 8px;
+  background: {token.ColorBgContainer};
+  border-width: 1px;
+  border-color: {token.ColorBorder};
+  color: {token.ColorText};
+  border-radius: {token.BorderRadius};
+  font-size: {token.FontSize};
+
+  &:hover {
+    border-color: {token.ColorPrimaryHover};
+    color: {token.ColorPrimaryHover};
+  }
+
+  &.inspector-on {
+    border-color: {token.ColorPrimary};
+    background: {token.ColorPrimaryBg};
+  }
+}
+
+.content-card {
+  flex-direction: column;
+  padding: {token.PaddingMD};
+  gap: {token.MarginSM};
+  height: 210px;
+  background: {token.ColorBgContainer};
+  border-width: 1px;
+  border-color: {token.ColorBorderSecondary};
+  border-radius: {token.BorderRadiusLG};
+}
+
+.section-title {
+  font-size: {token.FontSizeLG};
+  color: {token.ColorText};
+}
+
+.counter-value {
+  font-size: 36px;
+  color: {token.ColorPrimary};
+}
+
+.hint-line {
+  font-size: {token.FontSize};
+  color: {token.ColorTextSecondary};
+}
+
+.telemetry-bar {
+  flex-direction: row;
+  padding: {token.PaddingSM};
+  height: 46px;
+  background: {token.ColorBgElevated};
+  border-width: 1px;
+  border-color: {token.ColorBorderSecondary};
+  border-radius: {token.BorderRadius};
+}
+
+.telemetry-text {
+  font-size: 13px;
+  color: {token.ColorTextSecondary};
+}
+</style>
