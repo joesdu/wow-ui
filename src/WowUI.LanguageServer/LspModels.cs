@@ -1,0 +1,134 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace WowUI.LanguageServer;
+
+/// <summary>Zero-based UTF-16 line and character position per LSP 3.17.</summary>
+public sealed record LspPosition(int Line, int Character);
+
+/// <summary>Zero-based UTF-16 range per LSP 3.17.</summary>
+public sealed record LspRange(LspPosition Start, LspPosition End);
+
+/// <summary>Location inside a workspace document per LSP 3.17.</summary>
+public sealed record LspLocation(string Uri, LspRange Range);
+
+/// <summary>Diagnostic published via <c>textDocument/publishDiagnostics</c>.</summary>
+public sealed record LspDiagnostic(LspRange Range, int Severity, string Code, string Source, string Message);
+
+/// <summary>Completion item returned by <c>textDocument/completion</c>.</summary>
+public sealed record LspCompletionItem(
+    string Label,
+    int Kind,
+    string Detail,
+    string? InsertText = null,
+    string? Documentation = null,
+    string? SortText = null,
+    string? FilterText = null);
+
+/// <summary>Markdown hover payload returned by <see cref="WowUiLanguageService.GetHover"/>.</summary>
+public sealed record LspHover(string Contents, LspRange? Range = null);
+
+/// <summary>Hierarchical document symbol returned by <c>textDocument/documentSymbol</c>.</summary>
+public sealed record LspDocumentSymbol(
+    string Name,
+    string? Detail,
+    int Kind,
+    LspRange Range,
+    LspRange SelectionRange,
+    IReadOnlyList<LspDocumentSymbol>? Children = null);
+
+/// <summary>Single incremental or full content change from <c>textDocument/didChange</c>.</summary>
+public sealed record LspTextDocumentContentChangeEvent(LspRange? Range, string Text);
+
+/// <summary>Bidirectional UTF-16 source mapping entry between a <c>.wowui</c> file and its projected C# document.</summary>
+public sealed record ProjectedSourceMapping(
+    int SourceStartOffset,
+    int SourceLength,
+    LspRange SourceRange,
+    int ProjectedStartOffset,
+    int ProjectedLength,
+    LspRange ProjectedRange,
+    string Kind);
+
+/// <summary>Response payload for the custom <c>wowui/projectedDocument</c> LSP request.</summary>
+public sealed record ProjectedDocumentResult(
+    string SourceUri,
+    string ProjectedUri,
+    int Version,
+    string Code,
+    IReadOnlyList<ProjectedSourceMapping> Mappings);
+
+internal sealed record LspMarkupContent(string Kind, string Value);
+
+internal sealed record LspHoverWire(LspMarkupContent Contents, LspRange? Range = null);
+
+internal sealed record LspPublishDiagnosticsParams(string Uri, int? Version, IReadOnlyList<LspDiagnostic> Diagnostics);
+
+internal sealed record LspCompletionOptions(string[] TriggerCharacters);
+
+internal sealed record LspServerCapabilities(
+    int TextDocumentSync,
+    bool HoverProvider,
+    bool DefinitionProvider,
+    bool DocumentSymbolProvider,
+    LspCompletionOptions CompletionProvider);
+
+internal sealed record LspServerInfo(string Name, string Version);
+
+internal sealed record LspInitializeResult(LspServerCapabilities Capabilities, LspServerInfo ServerInfo);
+
+internal static class LspCompletionItemKind
+{
+    public const int Text = 1;
+    public const int Method = 2;
+    public const int Function = 3;
+    public const int Field = 5;
+    public const int Variable = 6;
+    public const int Class = 7;
+    public const int Property = 10;
+    public const int Value = 12;
+    public const int Enum = 13;
+    public const int Keyword = 14;
+    public const int Snippet = 15;
+    public const int Color = 16;
+    public const int Event = 23;
+}
+
+internal static class LspSymbolKind
+{
+    public const int Module = 2;
+    public const int Namespace = 3;
+    public const int Class = 5;
+    public const int Method = 6;
+    public const int Property = 7;
+    public const int Field = 8;
+    public const int Enum = 10;
+    public const int Function = 12;
+    public const int Variable = 13;
+    public const int Constant = 14;
+    public const int Struct = 23;
+}
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(LspPosition))]
+[JsonSerializable(typeof(LspRange))]
+[JsonSerializable(typeof(LspLocation))]
+[JsonSerializable(typeof(LspDiagnostic))]
+[JsonSerializable(typeof(IReadOnlyList<LspDiagnostic>))]
+[JsonSerializable(typeof(LspCompletionItem))]
+[JsonSerializable(typeof(IReadOnlyList<LspCompletionItem>))]
+[JsonSerializable(typeof(LspHover))]
+[JsonSerializable(typeof(LspHoverWire))]
+[JsonSerializable(typeof(LspMarkupContent))]
+[JsonSerializable(typeof(LspDocumentSymbol))]
+[JsonSerializable(typeof(IReadOnlyList<LspDocumentSymbol>))]
+[JsonSerializable(typeof(LspPublishDiagnosticsParams))]
+[JsonSerializable(typeof(LspInitializeResult))]
+[JsonSerializable(typeof(ProjectedSourceMapping))]
+[JsonSerializable(typeof(IReadOnlyList<ProjectedSourceMapping>))]
+[JsonSerializable(typeof(ProjectedDocumentResult))]
+[JsonSerializable(typeof(string))]
+[JsonSerializable(typeof(JsonElement))]
+internal sealed partial class LspJsonContext : JsonSerializerContext;
