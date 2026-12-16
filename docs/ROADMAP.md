@@ -21,7 +21,7 @@
 | 模块 | 现状 | 成熟度 |
 | :--- | :--- | :--- |
 | 工程结构 | 26 个项目、`WowUI.slnx`、中央包管理、.NET SDK 11.0.101 | 可用 |
-| Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，支持按需渲染、缩放/最小化/DPI 重建、RepaintBoundary 原生缓存、富文本基线/省略号/按需 CJK 字体与 `DualThreadPipelined` 双线程流水线，截屏验收通过，退出码 0 | 可用 |
+| Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，支持按需渲染、缩放/最小化/DPI 重建、RepaintBoundary 原生缓存、裁剪/`SaveLayer`/2D 变换矩阵、富文本基线/省略号/按需 CJK 字体、`DualThreadPipelined` 双线程流水线与 WebGPU v2 二进制同步，截屏验收通过，退出码 0 | 可用 |
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02） | 可用 |
 | Design Token + CSS-in-C# | AntD v5 完整三层 Token（HSV 10 阶语义色板/暗色/紧凑/阴影/字号行高阶梯）、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联、增量样式重算与 CSS 长度/calc/rgb/hsl 值解析已就绪 | 可用 |
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 518 个 xUnit 测试 | 持续扩充 |
+| 测试 | 522 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -186,8 +186,9 @@
 - [x] **M4-03** RepaintBoundary：子树 `ImpellerDisplayList` 缓存与复用，仅脏时重录；输出命中率指标。（TD-08）完成于 2026-12-16。
   - 实现：`DisplayList` IR 新增 `DrawLayer` 指令、图层表与失效图层回收列表；`RenderFramePipeline` 实现 `RepaintBoundary` 子树局部坐标 DisplayList 缓存与按脏标记/尺寸/子节点数精准失效（平移与仅合成器 transform/opacity 变更零重录复用，销毁或取消标记自动回收）；`ImpellerRenderBackend` 按 `(LayerId, Version)` 缓存原生 `ImpellerDisplayList` 并通过 `ImpellerDisplayListBuilder.DrawDisplayList` 合成（销毁时安全释放）；`WebGpuRenderBackend` 兼容展开 `DrawLayer` 编码；`DevTools` Protocol/Agent/RemoteServer 与 Demo 遥测条暴露 `RepaintBoundaryCount`、`CacheHits`/`Misses`、`HitRate` 与 `GpuDisplayListCacheHits`（全量走源生成 JSON）。
   - 验证：新增 `RenderRepaintBoundaryTests` 3 个测试；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（213/213 测试、0 警告、0 个 IL 警告、AOT 10.7 MB、GPU/AOT 冒烟 45/45 帧）；AOT 产物实机 `--repaint-boundary-test` 通过（3 个静态层各仅录制 1 次、原生 `ImpellerDisplayList` 命中 60/84 即 `71.4%`、4 缓存层、21 帧呈现，带洋红 RepaintBoundary 轮廓截屏人工验收通过）。
-- [ ] **M4-04** 裁剪（ClipRect / ClipRoundedRect）、`SaveLayer` 透明度层、任意变换矩阵。
-  - 验收：截屏验收。
+- [x] **M4-04** 裁剪（ClipRect / ClipRoundedRect）、`SaveLayer` 透明度层、任意变换矩阵。完成于 2026-12-16。
+  - 实现：在 `DisplayList` IR 新增 `PushClipRRect`、`PushSaveLayer`、`PopSaveLayer`、`PushTransformMatrix`、`ClipOperation`（`Intersect`/`Difference`）与 `Matrix3x2` 变换字段；在 `RenderFramePipeline` 接入节点组透明度（`visual.Opacity < 1` 走 `SaveLayer`）、`SetNodeClip`（矩形/圆角继承 `BorderRadius`/差集裁剪）与绕归一化枢轴 2D `Matrix3x2` 变换（`RepaintBoundary` 旋转/缩放 100% 命中缓存、节点销毁自动清理且稳态零分配）；在 `ImpellerRenderBackend` 实现 `ClipRect`、`ClipRoundedRect`、离屏 `SaveLayer` 透明度组与 `Matrix3x2 -> Matrix4x4` `Transform`；在 `Demo.Desktop` 新增 `--compositor-test` 实机像素校验与 4 象限视觉验收场景。
+  - 验证：新增 `RenderClipTransformWebGpuTests`；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、522/522 测试含 `PerfZeroAllocTests` 0 B / 0 GC、0 个 IL 警告、AOT 11.1 MB、GPU/AOT 冒烟 45/45 帧、截图验收通过）；主分支 AOT 实机 `--compositor-test` 像素校验通过（`SaveLayer` 交叠区 `RGB(26,75,143)` 无红色穿透对比单元素透明 `RGB(82,87,155)`，差集镂空孔洞 `RGB(31,31,31)` 位于金环 `RGB(250,173,20)` 内，`RepaintBoundary` 矩阵缓存命中 100%，4 象限实机截屏人工验收通过）。
 - [ ] **M4-05** `box-shadow`（DrawShadow / 模糊遮罩）、线性/径向渐变背景。
   - 验收：截屏验收。
 - [ ] **M4-06** 图片：解码 → `ImpellerTexture`，纹理缓存与 LRU 回收。（依赖 D-07）
@@ -195,8 +196,9 @@
 - [x] **M4-07** 文本：基线对齐、多样式片段、省略号、最大行数、字体回退链、可配置字体注册。（TD-07）完成于 2026-12-16。
   - 实现：在 `WowUI.Rendering.Abstractions` 新增排版 IR（`TextSpanRun`/`TextParagraphStyle`/`TextBaselineAlignment`/`TextBaselineAligner`/`IRichTextMeasurer`）与可配置字体注册及脚本回退链（`FontRegistration`/`FontRegistryOptions`/`FontFallbackResolver`）；在 `ImpellerRenderBackend`/`ImpellerFontRegistry` 实现多样式片段（颜色/字重 100–900/字号/斜体/背景高亮/下划线/上划线/删除线）、`MaxLines` 与省略号（`"..."`）截断、基于 alphabetic/ideographic 基线的段落对齐与按需延迟注册 CJK 字体（默认 `LazyLoadCjkFonts=true`，保持进程级共享 `ImpellerTypographyContext` 单例不释放）；在 `RenderFramePipeline` 接入节点富文本样式与 FlexRow 基线对齐（`AlignItems == 4` / `SetRowBaselineAlign`）。
   - 验证：新增 `RenderTypographyTests` 5 个测试；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、334/334 测试、0 个 IL 警告、AOT 10.8 MB、GPU/AOT 冒烟 45/45 帧）；AOT 实机 `--text-typography-test`（`Baselines(big=36.7, ital=25.9, cjk=19.0)`、`Ellipsis1/2 truncated=True`、`LazyCJK=False->True`）与 `--text-measure-test` 全部通过，中英混排基线对齐与省略号截屏人工验收通过；TD-15 AOT 3 轮中位实测冷启动字体 I/O 由 22.1 MB / 26.8 ms 降至 3.3 MB / 9.7 ms，`TimeToFirstFrame` 中位数 198 ms → 186 ms。
-- [ ] **M4-08** DisplayList IR 新增指令同步到 `WebGpuRenderBackend` 编码器，保持 IR 为两类后端的公共子集。
-  - 验收：编码往返测试。
+- [x] **M4-08** DisplayList IR 新增指令同步到 `WebGpuRenderBackend` 编码器，保持 IR 为两类后端的公共子集。完成于 2026-12-16。
+  - 实现：将 `WebGpuRenderBackend` 升级为二进制协议 v2（`WOW\x02`，24 字节头含 `ClearColorRgba`），同步覆盖全部 13 类 `DisplayListCommandKind` 指令（含 `PushClipRect`/`PushClipRRect` + `ClipOperation`、`PushSaveLayer`/`PopSaveLayer`、`PushTransform`/`PushTransformMatrix` 完整 6 浮点 `Matrix3x2`、完整富文本 `TextParagraphStyle` + `TextSpanRun` UTF-8 及带透明度 `SaveLayer` 包装的 `DrawLayer` 展开/原始保留），并新增严格边界与枚举校验的无损解码器 `DecodeDisplayList(ReadOnlySpan<byte>)`（拒绝短流、非法魔数、旧版本、截断、未知操作码与尾部冗余字节）。
+  - 验证：`RenderClipTransformWebGpuTests` 覆盖全 13 类指令无损往返、带透明度 `DrawLayer` 展开与 6 类畸形流拒绝测试，主分支 AOT `--compositor-test` 实机验证 `WebGPU WOW2=2214B (57/57 cmds)` 往返一致；`build/verify.ps1 -Gpu -Aot` 全部通过（522/522 测试、0 警告、0 个 IL 警告）。
 - [x] **M4-09** 双线程管线（UI 线程录制，Raster 线程提交）。先评估 NImpeller 线程安全约束，再决定实施方式。（TD-13）完成于 2026-12-16。
   - 实现：经实测评估 NImpeller 线程安全边界（共享 `ImpellerTypographyContext` 需加锁跨线程使用，`ImpellerVulkanSwapchain` 须严格单线程独占）后，在 `WowUI.Rendering.Abstractions` 新增 `DisplayList.CopyFrom`（含 `TextParagraphStyle.CreateImmutableSnapshot` 防御性冻结 `Spans`/`FontFallbackChain` 及嵌套图层拷贝）与 `IRenderBackend.Flush()` 同步屏障；在 `WowUI.Rendering.Impeller` 新增专用光栅线程 `ImpellerRasterThread`（有界单槽帧队列 + 池化快照复用 + 背压零丢帧 + 每调用独立 `BarrierRequest` 队列 + 不吞异常的 `WaitForIdleQuiet`）；在 `ImpellerRenderBackend` 中用 `_lifecycleLock` 串行化 `SubmitFrame`/表面变更/模式切换/销毁并拦截 Raster 线程重入调用，通过 `_statsLock` 原子发布 `_publishedStats` 保障 DevTools `GetCacheStats()` 并发安全且不隐藏光栅异常，支持 `SetExecutionMode` 在 `SingleThreaded` 与 `DualThreadPipelined` 间运行时切换；在 `Demo.Desktop` 新增 `--dual-thread-test` 与 `--single-thread`。
   - 验证：新增 `RenderDualThreadTests` 6 项确定性测试（双线程执行与顺序、单槽背压零丢帧、同步屏障与运行时双向切换、富文本可变列表提交后修改隔离、`GetCacheStats` 不吞光栅异常与 Raster 重入拦截）；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、492/492 测试含 `PerfZeroAllocTests` 0 B / 0 GC、0 个 IL 警告、AOT 11.0 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过，UI 帧耗时 0.13 ms）；主分支 AOT 实机 `--dual-thread-test`（35/35 帧、`UIThread=1`、`RasterThreads=(2,5)`、`MaxQueueDepth=1`、`BackpressureWaits=21`、`SwapchainRecreates=2`、`RecoveryRetries=0`、`ModeSwitches=2`、截屏人工验收通过）与 `--resize-test`（30/30 帧、5 次重建、0 重试）全部通过。
