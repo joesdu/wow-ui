@@ -113,15 +113,45 @@ public sealed class DevToolsOverlayRenderer
     /// <summary>Appends F12 debug outlines and box-model overlays into <paramref name="displayList"/>.</summary>
     public void PaintOverlay(NodeArena arena, NodeId root, DisplayList displayList)
     {
-        if (ShowLayoutBounds || ShowRepaintBoundaries)
+        var inspectNode = !HoveredNode.IsNone ? HoveredNode : SelectedNode;
+        var hasInspect = !inspectNode.IsNone && arena.IsAlive(inspectNode);
+        var hasOutlines = ShowLayoutBounds || ShowRepaintBoundaries;
+        if (!hasOutlines && !hasInspect)
         {
-            PaintDebugOutlines(arena, root, displayList);
+            return;
         }
 
-        var inspectNode = !HoveredNode.IsNone ? HoveredNode : SelectedNode;
-        if (!inspectNode.IsNone && arena.IsAlive(inspectNode))
+        // Clip out any excluded in-app DevTools panel subtree so underlying LayoutBounds / highlights
+        // never bleed visually on top of the F12 panel chrome.
+        var clippedExcluded = false;
+        if (!_excludedSubtreeRoot.IsNone && arena.IsAlive(_excludedSubtreeRoot))
         {
-            PaintBoxModelHighlight(arena, inspectNode, displayList);
+            var excludedRect = arena.GetBoxModel(_excludedSubtreeRoot).BorderBox;
+            if (excludedRect.Width > 0f && excludedRect.Height > 0f)
+            {
+                displayList.PushClipRect(excludedRect, ClipOperation.Difference);
+                clippedExcluded = true;
+            }
+        }
+
+        try
+        {
+            if (hasOutlines)
+            {
+                PaintDebugOutlines(arena, root, displayList);
+            }
+
+            if (hasInspect)
+            {
+                PaintBoxModelHighlight(arena, inspectNode, displayList);
+            }
+        }
+        finally
+        {
+            if (clippedExcluded)
+            {
+                displayList.PopClip();
+            }
         }
     }
 

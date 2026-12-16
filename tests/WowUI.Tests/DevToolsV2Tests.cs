@@ -560,6 +560,149 @@ public sealed class DevToolsV2Tests
         await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "Done", cts.Token);
     }
 
+    [Fact]
+    public void InAppDevToolsPanel_MountUnmountZeroLeak_SelfExclusion_Tabs_Selection_AndThemeButtons()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 14, 0, 0, TimeSpan.Zero));
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var layout = new FlexLayoutEngine();
+        using var backend = new ImpellerRenderBackend();
+        var pipeline = new RenderFramePipeline(arena, scheduler, layout, backend);
+        var config = new ConfigProvider(new ThemeConfig
+        {
+            Algorithms = [ThemeAlgorithm.Default],
+            Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex("#1677FF") }
+        });
+
+        var root = arena.CreateNode(ElementTag.Root, "AppRoot");
+        var header = arena.CreateNode(ElementTag.Div, "HeaderCard");
+        var actionBtn = arena.CreateNode(ElementTag.Button, "PlusOneButton");
+        arena.SetText(actionBtn, "+1 Reactive Click");
+        arena.SetBoundaries(header, NodeBoundaryFlags.RepaintBoundary);
+        arena.GetLayoutSpec(header) = new NodeLayoutSpec { HasExplicitWidth = true, HasExplicitHeight = true, Width = 320f, Height = 80f, Padding = EdgeInsets.All(10f) };
+        arena.GetLayoutSpec(actionBtn) = new NodeLayoutSpec { HasExplicitWidth = true, HasExplicitHeight = true, Width = 180f, Height = 36f };
+        arena.AppendChild(root, header);
+        arena.AppendChild(header, actionBtn);
+        _ = pipeline.TickFrame(root, 960f, 540f);
+
+        var devTools = new DevToolsAgent(arena, pipeline, backend, scheduler, config.StyleCache, () => config.Theme.Value, clock);
+        devTools.AttachOverlay(root);
+
+        var themeRequests = new List<DevToolsThemeUpdateRequest>();
+        devTools.OnThemeUpdateRequested = req =>
+        {
+            themeRequests.Add(req);
+            IReadOnlyList<IThemeAlgorithm> algorithms = req.Preset switch
+            {
+                "dark" => [ThemeAlgorithm.Dark],
+                "compact" => [ThemeAlgorithm.Dark, ThemeAlgorithm.Compact],
+                _ => [ThemeAlgorithm.Default]
+            };
+            config.UpdateTheme(new ThemeConfig { Algorithms = algorithms, Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex("#1677FF") } });
+        };
+
+        var baselineActiveNodes = arena.ActiveCount;
+        var baselineEffects = scheduler.ActiveEffectsCount;
+
+        using var panel = new InAppDevToolsPanel(devTools, () => root);
+        Assert.False(panel.IsOpen);
+
+        // 1. Mount & verify fixed high-z RepaintBoundary overlay + self-exclusion from Elements tree
+        panel.Mount(arena, root);
+        _ = pipeline.TickFrame(root, 960f, 540f);
+
+        Assert.True(panel.IsOpen);
+        Assert.Equal(panel.RootNode, devTools.ExcludedSubtreeRoot);
+        Assert.True((arena.GetBoundaries(panel.RootNode) & NodeBoundaryFlags.RepaintBoundary) != 0);
+        var panelExt = LayoutStyleTable.GetStyle(arena, panel.RootNode);
+        Assert.Equal(PositionType.Fixed, panelExt.Position);
+        Assert.True(panelExt.HasZIndex && panelExt.ZIndex >= 9000);
+        Assert.True(arena.GetBoxModel(panel.RootNode).BorderBox.Width >= 300f);
+
+        // Elements tree must contain AppRoot, HeaderCard, PlusOneButton, and NEVER any node from the panel itself
+        Assert.Equal(3, panel.ElementRowNodes.Count);
+        Assert.Contains(root.RawValue, panel.ElementRowTargetIds);
+        Assert.Contains(header.RawValue, panel.ElementRowTargetIds);
+        Assert.Contains(actionBtn.RawValue, panel.ElementRowTargetIds);
+        Assert.DoesNotContain(panel.RootNode.RawValue, panel.ElementRowTargetIds);
+        foreach (var targetRaw in panel.ElementRowTargetIds)
+        {
+            Assert.False(devTools.IsNodeExcluded(new NodeId(targetRaw)));
+        }
+
+        // 2. Clicking an element row selects it in DevToolsOverlayRenderer
+        var btnRowIndex = panel.ElementRowTargetIds.ToList().IndexOf(actionBtn.RawValue);
+        Assert.True(btnRowIndex >= 0);
+        _ = arena.DispatchEvent(panel.ElementRowNodes[btnRowIndex], EventKind.Click);
+        Assert.Equal(actionBtn, devTools.Overlay.SelectedNode);
+
+        // Clicking -Opacity and Reset inline style buttons modifies and restores the selected element
+        _ = arena.DispatchEvent(panel.OpacityDownButtonNode, EventKind.Click);
+        Assert.Equal(0.80f, arena.GetVisualStyle(actionBtn).Opacity, precision: 2);
+        _ = arena.DispatchEvent(panel.ResetStyleButtonNode, EventKind.Click);
+        Assert.Equal(1.00f, arena.GetVisualStyle(actionBtn).Opacity, precision: 2);
+
+        // Clicking Bounds & RB toggles flips Overlay flags
+        _ = arena.DispatchEvent(panel.LayoutBoundsButtonNode, EventKind.Click);
+        _ = arena.DispatchEvent(panel.RepaintBoundariesButtonNode, EventKind.Click);
+        Assert.True(devTools.Overlay.ShowLayoutBounds);
+        Assert.True(devTools.Overlay.ShowRepaintBoundaries);
+
+        // 3. Tab switching across Tokens -> Perf -> Memory -> Elements
+        _ = arena.DispatchEvent(panel.GetTabButtonNode(DevToolsTab.Tokens), EventKind.Click);
+        Assert.Equal(DevToolsTab.Tokens, panel.ActiveTab);
+        _ = pipeline.TickFrame(root, 960f, 540f);
+
+        // Clicking live Dark & Dark+Compact theme buttons triggers OnThemeUpdateRequested
+        _ = arena.DispatchEvent(panel.GetThemeButtonNode("dark"), EventKind.Click);
+        Assert.Single(themeRequests);
+        Assert.Equal("dark", themeRequests[0].Preset);
+        Assert.True(config.Theme.Value.Alias.Map.IsDark);
+
+        _ = arena.DispatchEvent(panel.GetThemeButtonNode("compact"), EventKind.Click);
+        Assert.Equal(2, themeRequests.Count);
+        Assert.Equal("compact", themeRequests[1].Preset);
+        Assert.True(config.Theme.Value.Alias.Map.IsCompact);
+
+        _ = arena.DispatchEvent(panel.GetTabButtonNode(DevToolsTab.Perf), EventKind.Click);
+        Assert.Equal(DevToolsTab.Perf, panel.ActiveTab);
+        _ = pipeline.TickFrame(root, 960f, 540f);
+
+        _ = arena.DispatchEvent(panel.GetTabButtonNode(DevToolsTab.Memory), EventKind.Click);
+        Assert.Equal(DevToolsTab.Memory, panel.ActiveTab);
+        _ = pipeline.TickFrame(root, 960f, 540f);
+
+        _ = arena.DispatchEvent(panel.GetTabButtonNode(DevToolsTab.Elements), EventKind.Click);
+        Assert.Equal(DevToolsTab.Elements, panel.ActiveTab);
+
+        // 4. Close button invokes OnCloseRequested & unmounting leaves zero leaked nodes/effects across 5 cycles
+        var closeRequested = 0;
+        panel.OnCloseRequested = () =>
+        {
+            closeRequested++;
+            panel.Unmount(arena);
+        };
+        _ = arena.DispatchEvent(panel.CloseButtonNode, EventKind.Click);
+        Assert.Equal(1, closeRequested);
+        Assert.False(panel.IsOpen);
+        Assert.Equal(NodeId.None, devTools.ExcludedSubtreeRoot);
+        Assert.Equal(baselineActiveNodes, arena.ActiveCount);
+        Assert.Equal(baselineEffects, scheduler.ActiveEffectsCount);
+
+        for (var i = 0; i < 5; i++)
+        {
+            panel.Mount(arena, root);
+            panel.SelectTab((DevToolsTab)(i % 4));
+            _ = pipeline.TickFrame(root, 960f, 540f);
+            panel.Unmount(arena);
+            Assert.Equal(baselineActiveNodes, arena.ActiveCount);
+            Assert.Equal(baselineEffects, scheduler.ActiveEffectsCount);
+            Assert.Equal(NodeId.None, devTools.ExcludedSubtreeRoot);
+        }
+    }
+
     private static async Task<DevToolsWsMessageDto> SendWsCommandAsync(
         ClientWebSocket ws,
         DevToolsCommandDto command,
@@ -629,5 +772,65 @@ public sealed class DevToolsZeroAllocTests
         Assert.Equal(0L, afterBytes - beforeBytes);
         Assert.Equal(0, gen0After - gen0Before);
         Assert.Equal(64, ring.Count);
+    }
+
+    [Fact]
+    public void InAppDevToolsPanel_WhenClosed_SteadyStateTickFrameAllocatesZeroBytes()
+    {
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var layout = new FlexLayoutEngine();
+        using var backend = new ZeroAllocCountingBackend();
+        var pipeline = new RenderFramePipeline(arena, scheduler, layout, backend);
+        var config = new ConfigProvider(new ThemeConfig { Algorithms = [ThemeAlgorithm.Default] });
+
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var card = arena.CreateNode(ElementTag.Div, "Card");
+        arena.GetLayoutSpec(card) = new NodeLayoutSpec { HasExplicitWidth = true, HasExplicitHeight = true, Width = 200f, Height = 80f };
+        arena.AppendChild(root, card);
+
+        var devTools = new DevToolsAgent(arena, pipeline, backend, scheduler, config.StyleCache, () => config.Theme.Value);
+        devTools.AttachOverlay(root);
+
+        // Open, switch tabs, and close the in-app DevTools panel cleanly.
+        using var panel = new InAppDevToolsPanel(devTools, () => root);
+        panel.Mount(arena, root);
+        panel.SelectTab(DevToolsTab.Perf);
+        _ = pipeline.TickFrame(root, 800f, 600f);
+        panel.Unmount(arena);
+        _ = pipeline.TickFrame(root, 800f, 600f);
+
+        for (var i = 0; i < 128; i++)
+        {
+            _ = pipeline.TickFrame(root, 800f, 600f);
+        }
+
+        var skipped = 0;
+        var peakDelta = 0L;
+        var beforeBytes = GC.GetAllocatedBytesForCurrentThread();
+        var gen0Before = GC.CollectionCount(0);
+        for (var i = 0; i < 200; i++)
+        {
+            var m = pipeline.TickFrame(root, 800f, 600f);
+            if (m.Skipped) skipped++;
+            if (m.ManagedAllocatedBytesDelta > peakDelta) peakDelta = m.ManagedAllocatedBytesDelta;
+        }
+        var afterBytes = GC.GetAllocatedBytesForCurrentThread();
+        var gen0After = GC.CollectionCount(0);
+
+        Assert.Equal(200, skipped);
+        Assert.Equal(0L, peakDelta);
+        Assert.Equal(0L, afterBytes - beforeBytes);
+        Assert.Equal(0, gen0After - gen0Before);
+    }
+
+    private sealed class ZeroAllocCountingBackend : IRenderBackend
+    {
+        public string BackendName => nameof(ZeroAllocCountingBackend);
+        public RenderExecutionMode ExecutionMode => RenderExecutionMode.SingleThreaded;
+        public void SubmitFrame(DisplayList displayList, float viewportWidth, float viewportHeight, float scaleFactor) { }
+        public GpuCacheStats GetCacheStats() => new(BackendName, 0, 0, 0, 0);
+        public void Dispose() { }
     }
 }

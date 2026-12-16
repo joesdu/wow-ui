@@ -55,6 +55,7 @@ var effectsTest = args.Contains("--effects-test", StringComparer.OrdinalIgnoreCa
 var imageTest = args.Contains("--image-test", StringComparer.OrdinalIgnoreCase);
 var animationTest = args.Contains("--animation-test", StringComparer.OrdinalIgnoreCase);
 var a11yTest = args.Contains("--a11y-test", StringComparer.OrdinalIgnoreCase);
+var devtoolsTest = args.Contains("--devtools-test", StringComparer.OrdinalIgnoreCase);
 var singleThreadMode = args.Contains("--single-thread", StringComparer.OrdinalIgnoreCase);
 var eagerFonts = args.Contains("--eager-fonts", StringComparer.OrdinalIgnoreCase);
 
@@ -64,7 +65,7 @@ if (headless || !OperatingSystem.IsWindows())
     return 0;
 }
 
-return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, animationTest, a11yTest, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
+return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, animationTest, a11yTest, devtoolsTest, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
 
 static int RunNativeWin32ImpellerDemo(
     int smokeTestFrames,
@@ -80,6 +81,7 @@ static int RunNativeWin32ImpellerDemo(
     bool imageTest,
     bool animationTest,
     bool a11yTest,
+    bool devtoolsTest,
     bool singleThreadMode,
     bool eagerFonts,
     string? screenshotPath,
@@ -167,12 +169,18 @@ static int RunNativeWin32ImpellerDemo(
         }
     }
 
+    InAppDevToolsPanel? devToolsPanel = null;
+
     void ApplyCurrentTheme()
     {
         var theme = configProvider.Theme.Value;
         pipeline.ClearColorRgba = theme.Alias.ColorBgLayout.Packed;
         app.LiveThemeText.Value = activeThemeLabel;
         app.ApplyTheme(arena, theme, configProvider.StyleCache);
+        if (devToolsPanel is { IsOpen: true })
+        {
+            devToolsPanel.Refresh();
+        }
         arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
     }
 
@@ -253,32 +261,52 @@ static int RunNativeWin32ImpellerDemo(
     devTools.OnThemeUpdateRequested = ApplyThemeUpdate;
     devTools.AttachOverlay(root);
 
+    using var ownedDevToolsPanel = new InAppDevToolsPanel(devTools, () => root);
+    devToolsPanel = ownedDevToolsPanel;
+
     var f12Enabled = false;
-    void ToggleF12()
+    void SetF12Enabled(bool enabled)
     {
-        f12Enabled = !f12Enabled;
-        app.IsInspectorOn.Value = f12Enabled;
-        devTools.Overlay.ShowLayoutBounds = f12Enabled;
-        if (!f12Enabled)
+        if (f12Enabled == enabled && devToolsPanel.IsOpen == enabled)
         {
+            return;
+        }
+
+        f12Enabled = enabled;
+        app.IsInspectorOn.Value = enabled;
+        devTools.Overlay.ShowLayoutBounds = enabled;
+        if (enabled)
+        {
+            if (!devToolsPanel.IsOpen)
+            {
+                devToolsPanel.Mount(arena, root);
+            }
+            else
+            {
+                devToolsPanel.Refresh();
+            }
+        }
+        else
+        {
+            if (devToolsPanel.IsOpen)
+            {
+                devToolsPanel.Unmount(arena);
+            }
             devTools.Overlay.HoveredNode = NodeId.None;
             devTools.Overlay.SelectedNode = NodeId.None;
         }
+
         app.ApplyTheme(arena, configProvider.Theme.Value, configProvider.StyleCache);
+        arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
+        pipeline.RequestFrame();
     }
 
+    void ToggleF12() => SetF12Enabled(!f12Enabled);
+
+    devToolsPanel.OnCloseRequested = () => SetF12Enabled(false);
+
     app.OnToggleTheme = CycleTheme;
-    app.OnToggleInspector = () =>
-    {
-        f12Enabled = app.IsInspectorOn.Value;
-        devTools.Overlay.ShowLayoutBounds = f12Enabled;
-        if (!f12Enabled)
-        {
-            devTools.Overlay.HoveredNode = NodeId.None;
-            devTools.Overlay.SelectedNode = NodeId.None;
-        }
-        app.ApplyTheme(arena, configProvider.Theme.Value, configProvider.StyleCache);
-    };
+    app.OnToggleInspector = () => SetF12Enabled(app.IsInspectorOn.Value);
 
     // Start optional remote F12 DevTools HTTP + WebSocket server at http://127.0.0.1:9229/
     DevToolsRemoteServer? remoteServer = null;
@@ -297,15 +325,15 @@ static int RunNativeWin32ImpellerDemo(
     ApplyCurrentTheme();
     var tSceneReady = Stopwatch.GetTimestamp();
 
-    // Wire real Win32 pointer & keyboard events into NodeArena + StyleResolver
+    // Wire real Win32 pointer & keyboard events into NodeArena + LayoutStacking + StyleResolver
     NodeId hoveredNode = NodeId.None;
     NodeId pressedNode = NodeId.None;
 
     void RefreshNodeStyle(NodeId node)
     {
-        if (!node.IsNone && arena.IsAlive(node) && app.ActiveStyleSheet is not null)
+        if (!node.IsNone && arena.IsAlive(node))
         {
-            StyleResolver.ApplyStyleSheet(arena, node, app.ActiveStyleSheet);
+            StyleResolver.ResolveNode(arena, node);
         }
     }
 
@@ -314,7 +342,7 @@ static int RunNativeWin32ImpellerDemo(
 
     window.PointerMoved += (lx, ly) =>
     {
-        var hit = arena.HitTest(root, lx, ly);
+        var hit = layout.HitTest(arena, root, lx, ly);
         if (hit != hoveredNode)
         {
             if (!hoveredNode.IsNone && arena.IsAlive(hoveredNode))
@@ -341,25 +369,30 @@ static int RunNativeWin32ImpellerDemo(
         }
         if (f12Enabled)
         {
-            devTools.Overlay.HoveredNode = hit;
+            devTools.Overlay.HoveredNode = !hit.IsNone && devTools.IsNodeExcluded(hit)
+                ? NodeId.None
+                : hit;
         }
     };
 
     window.PointerDown += (lx, ly) =>
     {
-        var hit = arena.HitTest(root, lx, ly);
+        var hit = layout.HitTest(arena, root, lx, ly);
         pressedNode = hit;
         if (!hit.IsNone && arena.IsAlive(hit))
         {
             arena.SetStateFlag(hit, ElementStateFlags.Active, true);
             RefreshNodeStyle(hit);
-            if (f12Enabled) devTools.Overlay.SelectedNode = hit;
+            if (f12Enabled && !devTools.IsNodeExcluded(hit))
+            {
+                devTools.Overlay.SelectedNode = hit;
+            }
         }
     };
 
     window.PointerUp += (lx, ly) =>
     {
-        var hit = arena.HitTest(root, lx, ly);
+        var hit = layout.HitTest(arena, root, lx, ly);
         if (!pressedNode.IsNone && arena.IsAlive(pressedNode))
         {
             arena.SetStateFlag(pressedNode, ElementStateFlags.Active, false);
@@ -375,10 +408,17 @@ static int RunNativeWin32ImpellerDemo(
 
     window.MouseWheel += wheel =>
     {
-        var hit = arena.HitTest(root, wheel.LogicalX, wheel.LogicalY);
+        var hit = layout.HitTest(arena, root, wheel.LogicalX, wheel.LogicalY);
         if (!hit.IsNone && arena.IsAlive(hit))
         {
-            _ = arena.DispatchEvent(hit, EventKind.Scroll);
+            if (devToolsPanel.IsOpen && devTools.IsNodeExcluded(hit))
+            {
+                _ = devToolsPanel.ScrollElementsTreeBy(-wheel.DeltaY * 0.4f);
+            }
+            else
+            {
+                _ = arena.DispatchEvent(hit, EventKind.Scroll);
+            }
         }
     };
 
@@ -566,6 +606,19 @@ static int RunNativeWin32ImpellerDemo(
         }
     }
 
+    if (devtoolsTest)
+    {
+        try
+        {
+            return RunScriptedDevToolsTest(window, backend, arena, layout, pipeline, app, configProvider, devTools, devToolsPanel, root, SetF12Enabled, screenshotPath);
+        }
+        finally
+        {
+            if (devToolsPanel.IsOpen) devToolsPanel.Unmount(arena);
+            remoteServer?.Dispose();
+        }
+    }
+
     var renderedFrames = 0;
     FrameMetrics lastMetrics = default;
 
@@ -734,6 +787,7 @@ static int RunNativeWin32ImpellerDemo(
     finally
     {
         backend.Flush();
+        if (devToolsPanel.IsOpen) devToolsPanel.Unmount(arena);
         remoteServer?.Dispose();
     }
 
@@ -3267,6 +3321,191 @@ static int RunScriptedAccessibilityTest(
     var plusOneRect = buttons.Find(b => b.Name == "+1 Reactive Click").BoundingRectangle;
     Console.WriteLine(
         $"[A11yTest] PASS | Root(Name='{report1.Root.Name}', Type={report1.Root.ControlTypeId}, FrameworkId={report1.Root.FrameworkId}, Rect={report1.Root.BoundingRectangle.Width}x{report1.Root.BoundingRectangle.Height}) | WowUiDescendants={wowUiDescendants} (Buttons={buttons.Count}, Texts={texts.Count}, WrapperDivsPruned=True, TotalUiaDescendants={report1.Descendants.Count}, NonEmptyRects={nonEmptyBoundsCount}/{report1.Descendants.Count}) | Button '+1 Reactive Click' Rect=({plusOneRect.Left},{plusOneRect.Top},{plusOneRect.Width}x{plusOneRect.Height}) | InvokePattern(HR=0x{report1.InvokeHResult:X8}, ClickCount={clicksBefore}->{clicksAfter}, LiveText='0'->'1') | DisabledInvoke(HR=0x{report1.DisabledInvokeHResult:X8}, Clicks={disabledClicks}) | DisconnectOnDestroy={disconnectOk}");
+    return 0;
+}
+
+static int RunScriptedDevToolsTest(
+    Win32NativeWindow window,
+    ImpellerRenderBackend backend,
+    NodeArena arena,
+    FlexLayoutEngine layout,
+    RenderFramePipeline pipeline,
+    ShowcaseApp app,
+    ConfigProvider configProvider,
+    DevToolsAgent devTools,
+    InAppDevToolsPanel panel,
+    NodeId root,
+    Action<bool> setF12Enabled,
+    string? screenshotPath)
+{
+    Console.WriteLine("[DevToolsTest] Starting live Vulkan native InAppDevToolsPanel verification...");
+
+    void Render(int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            _ = window.PollEvents();
+            pipeline.RequestFrame();
+            _ = pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+            Win32NativeWindow.WaitForVsync();
+        }
+        backend.Flush();
+    }
+
+    bool ClickNodeViaHitTest(NodeId expectedNode, string label)
+    {
+        if (expectedNode.IsNone || !arena.IsAlive(expectedNode))
+        {
+            Console.Error.WriteLine($"[DevToolsTest FAIL] Target node '{label}' is not alive.");
+            return false;
+        }
+        var box = arena.GetBoxModel(expectedNode).BorderBox;
+        var cx = box.X + box.Width * 0.5f;
+        var cy = box.Y + box.Height * 0.5f;
+        var hit = layout.HitTest(arena, root, cx, cy);
+        if (hit != expectedNode)
+        {
+            Console.Error.WriteLine($"[DevToolsTest FAIL] HitTest at ({cx:F1},{cy:F1}) for '{label}' hit {hit} instead of {expectedNode}.");
+            return false;
+        }
+        _ = arena.DispatchEvent(hit, EventKind.Click);
+        Render(2);
+        return true;
+    }
+
+    // 1. Baseline with F12 panel closed
+    Render(3);
+    var baselineNodes = arena.ActiveCount;
+    if (panel.IsOpen)
+    {
+        Console.Error.WriteLine("[DevToolsTest FAIL] Expected InAppDevToolsPanel to start closed.");
+        return 1;
+    }
+
+    // 2. Open native F12 panel, click "+1 Reactive Click" once, and inspect it
+    app.HandleIncrement();
+    setF12Enabled(true);
+    Render(3);
+
+    var plusOnePicked = devTools.PickElementAt(root, 60f, 132f);
+    Render(2);
+
+    var panelRect = arena.GetBoxModel(panel.RootNode).BorderBox;
+    var selfExcluded = !panel.ElementRowTargetIds.Contains(panel.RootNode.RawValue);
+    var plusOneText = !plusOnePicked.IsNone && arena.IsAlive(plusOnePicked) ? arena.GetText(plusOnePicked) : null;
+    if (!panel.IsOpen || !selfExcluded || plusOneText != "+1 Reactive Click" || panelRect.Width < 300f || panelRect.X < 400f)
+    {
+        Console.Error.WriteLine($"[DevToolsTest FAIL] Panel open state invalid: open={panel.IsOpen}, selfExcluded={selfExcluded}, picked='{plusOneText}', rect=({panelRect.X:F0},{panelRect.Y:F0},{panelRect.Width:F0}x{panelRect.Height:F0}).");
+        return 1;
+    }
+
+    // 3. Verify clicking tabs & controls INSIDE the native WowUI panel via real HitTest
+    if (!ClickNodeViaHitTest(panel.GetTabButtonNode(DevToolsTab.Tokens), "TokensTab")
+        || panel.ActiveTab != DevToolsTab.Tokens)
+    {
+        Console.Error.WriteLine($"[DevToolsTest FAIL] Tokens tab click failed (active={panel.ActiveTab}).");
+        return 1;
+    }
+
+    // Click live "Dark" theme button inside the native Tokens tab
+    if (!ClickNodeViaHitTest(panel.GetThemeButtonNode("dark"), "DarkThemeBtn")
+        || !configProvider.Theme.Value.Alias.Map.IsDark)
+    {
+        Console.Error.WriteLine("[DevToolsTest FAIL] Live Dark theme button click inside Tokens tab did not switch theme.");
+        return 1;
+    }
+
+    if (!ClickNodeViaHitTest(panel.GetTabButtonNode(DevToolsTab.Perf), "PerfTab")
+        || panel.ActiveTab != DevToolsTab.Perf)
+    {
+        Console.Error.WriteLine($"[DevToolsTest FAIL] Perf tab click failed (active={panel.ActiveTab}).");
+        return 1;
+    }
+
+    if (!ClickNodeViaHitTest(panel.GetTabButtonNode(DevToolsTab.Memory), "MemoryTab")
+        || panel.ActiveTab != DevToolsTab.Memory)
+    {
+        Console.Error.WriteLine($"[DevToolsTest FAIL] Memory tab click failed (active={panel.ActiveTab}).");
+        return 1;
+    }
+
+    if (!ClickNodeViaHitTest(panel.GetTabButtonNode(DevToolsTab.Elements), "ElementsTab")
+        || panel.ActiveTab != DevToolsTab.Elements)
+    {
+        Console.Error.WriteLine($"[DevToolsTest FAIL] Elements tab click failed (active={panel.ActiveTab}).");
+        return 1;
+    }
+
+    // Click the "+1 Reactive Click" tree row inside Elements tab to verify row-click -> Overlay.SelectedNode
+    var plusOneRowIdx = -1;
+    for (var i = 0; i < panel.ElementRowTargetIds.Count; i++)
+    {
+        if (panel.ElementRowTargetIds[i] == plusOnePicked.RawValue)
+        {
+            plusOneRowIdx = i;
+            break;
+        }
+    }
+    if (plusOneRowIdx < 0)
+    {
+        Console.Error.WriteLine("[DevToolsTest FAIL] Could not find '+1 Reactive Click' row inside Elements tree.");
+        return 1;
+    }
+
+    devTools.Overlay.SelectedNode = NodeId.None;
+    Render(2);
+    var plusOneRowBox = arena.GetBoxModel(panel.ElementRowNodes[plusOneRowIdx]).BorderBox;
+    if (plusOneRowBox.Height < 22f)
+    {
+        Console.Error.WriteLine($"[DevToolsTest FAIL] Elements tree row compressed unexpectedly (height={plusOneRowBox.Height:F1}px, expected >= 22px).");
+        return 1;
+    }
+    if (!ClickNodeViaHitTest(panel.ElementRowNodes[plusOneRowIdx], "PlusOneTreeRow")
+        || devTools.Overlay.SelectedNode != plusOnePicked)
+    {
+        Console.Error.WriteLine($"[DevToolsTest FAIL] Clicking Elements tree row did not select {plusOnePicked} (actual={devTools.Overlay.SelectedNode}).");
+        return 1;
+    }
+
+    // 4. Capture live Vulkan GPU screenshot with F12 panel docked open inspecting "+1 Reactive Click"
+    Render(3);
+    var panelPixelOk = true;
+    var panelSample = ((byte)0, (byte)0, (byte)0);
+    if (!string.IsNullOrWhiteSpace(screenshotPath))
+    {
+        var dir = Path.GetDirectoryName(screenshotPath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        Win32NativeWindow.WaitForVsync();
+        if (!window.CaptureClientAreaBmp(screenshotPath))
+        {
+            Console.Error.WriteLine($"[DevToolsTest FAIL] Failed to capture screenshot to {screenshotPath}.");
+            return 1;
+        }
+        var sampleX = (int)Math.Clamp((panelRect.X + 40f) * window.ScaleFactor, 1, window.PhysicalWidth - 2);
+        var sampleY = (int)Math.Clamp(20f * window.ScaleFactor, 1, window.PhysicalHeight - 2);
+        panelSample = SampleBmpPixelRgb(screenshotPath, sampleX, sampleY);
+        panelPixelOk = panelSample.Item1 < 80 && panelSample.Item2 < 90 && panelSample.Item3 < 110;
+        Console.WriteLine($"[Screenshot] Saved live native F12 DevTools GPU frame to {screenshotPath} (PanelBgSample=RGB({panelSample.Item1},{panelSample.Item2},{panelSample.Item3}))");
+    }
+
+    // 5. Click Close (x) button inside the panel and verify clean zero-leak unmount
+    var treeRowCount = panel.ElementRowTargetIds.Count;
+    if (!ClickNodeViaHitTest(panel.CloseButtonNode, "CloseBtn"))
+    {
+        return 1;
+    }
+
+    var afterCloseNodes = arena.ActiveCount;
+    var zeroLeak = !panel.IsOpen && devTools.ExcludedSubtreeRoot.IsNone && afterCloseNodes == baselineNodes;
+    if (!zeroLeak || !panelPixelOk)
+    {
+        Console.Error.WriteLine($"[DevToolsTest FAIL] zeroLeak={zeroLeak} (open={panel.IsOpen}, excluded={devTools.ExcludedSubtreeRoot}, nodes={baselineNodes}->{afterCloseNodes}) panelPixelOk={panelPixelOk}.");
+        return 1;
+    }
+
+    Console.WriteLine(
+        $"[DevToolsTest] PASS | PanelRect=({panelRect.X:F0},{panelRect.Y:F0},{panelRect.Width:F0}x{panelRect.Height:F0}) | SelfExcluded={selfExcluded} | TreeRows={treeRowCount} | Selected='{plusOneText}' | TabsVerified=Elements/Tokens/Perf/Memory | DarkThemeSwitched=True | ZeroLeakUnmount=True (Nodes {baselineNodes}->{afterCloseNodes}) | Presented={backend.GpuPresentedFrames}");
+    window.RequestClose();
     return 0;
 }
 
