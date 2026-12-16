@@ -688,9 +688,22 @@ static int RunNativeWin32ImpellerDemo(
 
                 if (renderedFrames == 1 || renderedFrames % 15 == 0)
                 {
-                    var snap = devTools.CaptureFullSnapshot(root);
-                    app.TelemetryLine.Value =
-                        $"FPS: {snap.AverageFps:F1} | Frame: {lastMetrics.TotalFrameMs:F2}ms | RB Hit: {snap.Memory.RepaintBoundaryHitRate * 100.0:F0}% ({snap.Memory.RepaintBoundaryCacheHits}/{snap.Memory.RepaintBoundaryCacheHits + snap.Memory.RepaintBoundaryCacheMisses}) | Presented: {backend.GpuPresentedFrames} | Heap: {snap.Memory.ManagedHeapBytes / 1024.0:F0}KB";
+                    var hasActiveInspector = devToolsPanel.IsOpen || (remoteServer is { ConnectedClientCount: > 0 });
+                    if (hasActiveInspector)
+                    {
+                        var snap = devTools.CaptureFullSnapshot(root);
+                        app.TelemetryLine.Value =
+                            $"FPS: {snap.AverageFps:F1} | Frame: {lastMetrics.TotalFrameMs:F2}ms | RB Hit: {snap.Memory.RepaintBoundaryHitRate * 100.0:F0}% ({snap.Memory.RepaintBoundaryCacheHits}/{snap.Memory.RepaintBoundaryCacheHits + snap.Memory.RepaintBoundaryCacheMisses}) | Presented: {backend.GpuPresentedFrames} | Heap: {snap.Memory.ManagedHeapBytes / 1024.0:F0}KB";
+                    }
+                    else
+                    {
+                        var rbHits = pipeline.RepaintBoundaryCacheHits;
+                        var rbMisses = pipeline.RepaintBoundaryCacheMisses;
+                        var avgFps = pipeline.MetricsHistory.AverageFps();
+                        var heapKb = GC.GetTotalMemory(forceFullCollection: false) / 1024.0;
+                        app.TelemetryLine.Value =
+                            $"FPS: {avgFps:F1} | Frame: {lastMetrics.TotalFrameMs:F2}ms | RB Hit: {pipeline.RepaintBoundaryHitRate * 100.0:F0}% ({rbHits}/{rbHits + rbMisses}) | Presented: {backend.GpuPresentedFrames} | Heap: {heapKb:F0}KB";
+                    }
                 }
             }
 

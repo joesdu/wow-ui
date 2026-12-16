@@ -169,12 +169,14 @@ public sealed class DevToolsRemoteServer : IDisposable
     private readonly int _requestedPort;
     private readonly TimeProvider _clock;
     private readonly ConcurrentDictionary<long, WsClientSession> _clients = new();
+    private readonly SemaphoreSlim _clientConnectedSignal = new(0, 1);
 
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
     private Task? _listenTask;
     private Task? _pushTask;
     private long _nextClientId;
+    private int _signalPending;
     private bool _started;
     private bool _disposed;
 
@@ -462,6 +464,7 @@ public sealed class DevToolsRemoteServer : IDisposable
         var clientId = Interlocked.Increment(ref _nextClientId);
         var session = new WsClientSession(wsCtx.WebSocket);
         _clients[clientId] = session;
+        SignalClientConnected();
 
         try
         {
@@ -574,10 +577,56 @@ public sealed class DevToolsRemoteServer : IDisposable
         }
     }
 
+    private void SignalClientConnected()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _signalPending, 1) == 0)
+        {
+            try
+            {
+                _clientConnectedSignal.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Server already disposed.
+            }
+            catch (SemaphoreFullException)
+            {
+                // Signal already pending.
+            }
+        }
+    }
+
     private async Task PushLoopAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
+            if (_clients.IsEmpty)
+            {
+                try
+                {
+                    await _clientConnectedSignal.WaitAsync(ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
+
+                Interlocked.Exchange(ref _signalPending, 0);
+                if (_clients.IsEmpty)
+                {
+                    continue;
+                }
+            }
+
             try
             {
                 var interval = PushInterval < TimeSpan.FromMilliseconds(20)
@@ -735,6 +784,7 @@ public sealed class DevToolsRemoteServer : IDisposable
         _listenTask = null;
         _pushTask = null;
 
+        _clientConnectedSignal.Dispose();
         _cts?.Dispose();
         _cts = null;
     }

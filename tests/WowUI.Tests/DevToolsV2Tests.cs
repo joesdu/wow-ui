@@ -33,6 +33,25 @@ public sealed class DevToolsV2Tests
         public override DateTimeOffset GetUtcNow() => _utcNow;
     }
 
+    private sealed class TimerTrackingTimeProvider : TimeProvider, IDisposable
+    {
+        private readonly ManualResetEventSlim _firstTimerCreated = new(false);
+        private int _timerCreateCount;
+
+        public int TimerCreateCount => Volatile.Read(ref _timerCreateCount);
+
+        public bool WaitForTimerCreation(TimeSpan timeout) => _firstTimerCreated.Wait(timeout);
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Interlocked.Increment(ref _timerCreateCount);
+            _firstTimerCreated.Set();
+            return base.CreateTimer(callback, state, dueTime, period);
+        }
+
+        public void Dispose() => _firstTimerCreated.Dispose();
+    }
+
     private sealed class DedicatedUiHost : IDisposable
     {
         private readonly AutoResetEvent _wake = new(false);
@@ -556,6 +575,39 @@ public sealed class DevToolsV2Tests
         using var wrongMethodResp = await http.GetAsync("/api/command", cts.Token);
         Assert.Equal(HttpStatusCode.MethodNotAllowed, wrongMethodResp.StatusCode);
         Assert.Contains("POST", wrongMethodResp.Content.Headers.Allow);
+
+        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "Done", cts.Token);
+    }
+
+    [Fact]
+    public async Task DevToolsRemoteServer_IdleWithZeroClients_DoesNotSpinTimersOrCaptureSnapshots()
+    {
+        using var host = new DedicatedUiHost();
+        using var timerClock = new TimerTrackingTimeProvider();
+        using var server = new DevToolsRemoteServer(host.Agent, () => host.Root, port: 0, clock: timerClock);
+        server.PushInterval = TimeSpan.FromMilliseconds(20);
+        server.Start();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        // Verify the HTTP listener is actively serving while PushLoopAsync remains suspended with 0 WS clients.
+        using var http = new HttpClient { BaseAddress = new Uri(server.EndpointUrl) };
+        var html = await http.GetStringAsync("/", cts.Token);
+        Assert.Contains("WowUI F12 DevTools v2", html, StringComparison.Ordinal);
+
+        // PushLoopAsync must not create any Task.Delay timers or capture any snapshots while 0 clients are connected.
+        Assert.Equal(0, server.ConnectedClientCount);
+        Assert.Equal(0, timerClock.TimerCreateCount);
+        Assert.Equal(0, host.Agent.MemoryTrend.Count);
+
+        // Once a WebSocket client connects, PushLoopAsync wakes immediately and schedules its push timer.
+        using var ws = new ClientWebSocket();
+        await ws.ConnectAsync(new Uri(server.WebSocketUrl), cts.Token);
+        var initial = await ReceiveWsMessageAsync(ws, cts.Token);
+        Assert.Equal("snapshot", initial.Type);
+        Assert.True(timerClock.WaitForTimerCreation(TimeSpan.FromSeconds(5)));
+        Assert.True(timerClock.TimerCreateCount >= 1);
+        Assert.True(host.Agent.MemoryTrend.Count >= 1);
 
         await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "Done", cts.Token);
     }
