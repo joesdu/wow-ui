@@ -133,9 +133,10 @@ public static class HotReloadHost
 
     /// <summary>
     /// Attaches a sub-100ms &lt;style&gt;-only file watcher to <paramref name="handle"/> in Debug builds.
-    /// Returns null in Release / Native AOT builds where <see cref="HotReloadFeature.IsSupported"/> is trimmed to false.
+    /// Returns null in Release / Native AOT builds where <see cref="HotReloadFeature.IsSupported"/> is trimmed to false,
+    /// allowing the trimmer to remove FileSystemWatcher, WowUiParser, and style evaluator completely.
     /// </summary>
-    public static WowUiStyleWatcher<TComponent>? AttachStyleWatcher<TComponent>(
+    public static IHotReloadStyleSubscription? AttachStyleWatcher<TComponent>(
         HotReloadMountHandle<TComponent> handle,
         WowUiStyleWatcherOptions options)
         where TComponent : WowComponent

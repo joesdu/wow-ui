@@ -57,11 +57,21 @@ public sealed class WowUiStyleWatcherOptions
 }
 
 /// <summary>
+/// Trimming-friendly handle for a Debug style-only hot reload subscription so Release / Native AOT callers
+/// never directly reference <see cref="WowUiStyleWatcher{TComponent}"/> or parser types.
+/// </summary>
+public interface IHotReloadStyleSubscription : IDisposable
+{
+    /// <summary>Re-evaluates the latest hot-edited &lt;style&gt; block against <paramref name="theme"/>.</summary>
+    bool ReapplyForTheme(in ResolvedTheme theme);
+}
+
+/// <summary>
 /// Debug-only sub-100ms .wowui style watcher that detects &lt;style&gt;-only edits, re-parses via WowUI.Compiler.Core,
 /// evaluates against the active AliasToken without reflection, and hot-swaps the stylesheet on the next UI frame
 /// without rebuilding nodes or losing component state.
 /// </summary>
-public sealed class WowUiStyleWatcher<TComponent> : IDisposable where TComponent : WowComponent
+public sealed class WowUiStyleWatcher<TComponent> : IHotReloadStyleSubscription where TComponent : WowComponent
 {
     private readonly HotReloadMountHandle<TComponent> _handle;
     private readonly WowUiStyleWatcherOptions _options;

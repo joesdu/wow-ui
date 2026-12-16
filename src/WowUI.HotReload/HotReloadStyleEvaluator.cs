@@ -59,7 +59,6 @@ public sealed class HotReloadStyleEvaluationResult
 /// </summary>
 public static class HotReloadStyleEvaluator
 {
-    private static readonly char[] DotSeparator = ['.'];
     private static readonly char[] WhitespaceSeparators = [' ', '\t', '\r', '\n'];
 
     /// <summary>
@@ -187,17 +186,20 @@ public static class HotReloadStyleEvaluator
             var rule = doc.CssRules[i];
             if (rule.Declarations.Count == 0) continue;
 
-            if (!TryParseSelector(rule.Selector, out var primaryAtom, out var extraAtom, out var state))
+            if (!StyleSelector.TryParseList(rule.Selector, out var selectors, out var selectorError) || selectors is null)
             {
                 diagnostics.Add(new HotReloadStyleDiagnostic(
                     "WOWHR02",
-                    $"Unsupported CSS selector '{rule.Selector}' in style fast path.",
+                    $"Invalid CSS selector '{rule.Selector}': {selectorError}",
                     rule.Line));
                 continue;
             }
 
-            var rb = builder.Rule(primaryAtom, extraAtom, state);
-            ApplyDeclarations(rb, rule.Declarations, in token, diagnostics);
+            for (var s = 0; s < selectors.Length; s++)
+            {
+                var rb = builder.Rule(selectors[s]);
+                ApplyDeclarations(rb, rule.Declarations, in token, diagnostics);
+            }
         }
 
         var sheet = builder.Build();
@@ -273,52 +275,6 @@ public static class HotReloadStyleEvaluator
         }
 
         return depth == 0 && !inComment;
-    }
-
-    private static bool TryParseSelector(
-        string selector,
-        out ushort primaryClassAtom,
-        out ushort extraClassAtom,
-        out ElementStateFlags state)
-    {
-        primaryClassAtom = 0;
-        extraClassAtom = 0;
-        state = ElementStateFlags.None;
-
-        var sel = selector.Trim();
-        if (sel.Length == 0) return false;
-
-        // Parse pseudo-classes anywhere in the compound selector
-        sel = ConsumePseudo(sel, ":focus-visible", ElementStateFlags.FocusVisible, ref state);
-        sel = ConsumePseudo(sel, ":hover", ElementStateFlags.Hover, ref state);
-        sel = ConsumePseudo(sel, ":active", ElementStateFlags.Active, ref state);
-        sel = ConsumePseudo(sel, ":focus", ElementStateFlags.Focus, ref state);
-        sel = ConsumePseudo(sel, ":disabled", ElementStateFlags.Disabled, ref state);
-        sel = ConsumePseudo(sel, ":checked", ElementStateFlags.Checked, ref state);
-
-        var parts = sel.Split(DotSeparator, StringSplitOptions.RemoveEmptyEntries);
-        var count = 0;
-        for (var i = 0; i < parts.Length; i++)
-        {
-            var trimmed = parts[i].Trim();
-            if (trimmed.Length == 0) continue;
-            if (count == 0) primaryClassAtom = CssAtomRegistry.Intern(trimmed);
-            else if (count == 1) extraClassAtom = CssAtomRegistry.Intern(trimmed);
-            count++;
-        }
-
-        return count > 0 || state != ElementStateFlags.None;
-    }
-
-    private static string ConsumePseudo(string selector, string pseudo, ElementStateFlags flag, ref ElementStateFlags state)
-    {
-        if (selector.Contains(pseudo, StringComparison.OrdinalIgnoreCase))
-        {
-            state |= flag;
-            return selector.Replace(pseudo, string.Empty, StringComparison.OrdinalIgnoreCase);
-        }
-
-        return selector;
     }
 
     private static void ApplyDeclarations(
@@ -465,7 +421,14 @@ public static class HotReloadStyleEvaluator
 
         if (hasBorderWidth)
         {
-            rb.Border(borderWidth, hasExplicitBorderColor ? explicitBorderColor : token.ColorBorder);
+            if (hasExplicitBorderColor)
+            {
+                rb.Border(borderWidth, explicitBorderColor);
+            }
+            else
+            {
+                rb.BorderWidth(borderWidth);
+            }
         }
     }
 

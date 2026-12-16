@@ -53,6 +53,26 @@ public abstract class WowComponent : IDisposable
     }
 
     /// <summary>
+    /// Mounts this component while recording all nodes allocated through <see cref="ComponentMountContext"/> into
+    /// <paramref name="createdNodes"/> so callers (such as Debug Hot Reload) can roll back partial allocations if
+    /// <see cref="Build"/> throws before returning a root node.
+    /// </summary>
+    public NodeId MountTracked(NodeArena arena, NodeId parent, List<NodeId> createdNodes)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(createdNodes);
+
+        var ctx = new ComponentMountContext(arena, createdNodes);
+        RootNode = Build(ref ctx, ref _disposables);
+        if (!parent.IsNone && !RootNode.IsNone)
+        {
+            arena.AppendChild(parent, RootNode);
+        }
+        OnMounted();
+        return RootNode;
+    }
+
+    /// <summary>
     /// Unmounts this component from <paramref name="arena"/>, invoking <see cref="OnUnmounting"/>,
     /// releasing component-scoped subscriptions, and destroying its retained node subtree.
     /// </summary>
@@ -108,19 +128,32 @@ public abstract class WowComponent : IDisposable
 
 public ref struct ComponentMountContext
 {
+    private readonly List<NodeId>? _trackedNodes;
+
     public NodeArena Arena { get; }
 
     public ComponentMountContext(NodeArena arena)
+        : this(arena, trackedNodes: null)
+    {
+    }
+
+    internal ComponentMountContext(NodeArena arena, List<NodeId>? trackedNodes)
     {
         Arena = arena;
+        _trackedNodes = trackedNodes;
     }
 
     public NodeId CreateElement(ElementTag tag, string? debugName = null)
-        => Arena.CreateNode(tag, debugName);
+    {
+        var node = Arena.CreateNode(tag, debugName);
+        _trackedNodes?.Add(node);
+        return node;
+    }
 
     public NodeId CreateText(NodeId parent, string? initialText = null, string? debugName = null)
     {
         var node = Arena.CreateNode(ElementTag.Text, debugName ?? "Text");
+        _trackedNodes?.Add(node);
         Arena.SetText(node, initialText);
         if (!parent.IsNone) Arena.AppendChild(parent, node);
         return node;

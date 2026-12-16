@@ -109,7 +109,7 @@ static int RunNativeHotReloadDemo(
 
     HotReloadMountHandle<HotReloadBanner>? bannerHandle = null;
     HotReloadMountHandle<ShowcaseApp>? showcaseHandle = null;
-    WowUiStyleWatcher<HotReloadBanner>? bannerStyleWatcher = null;
+    IHotReloadStyleSubscription? bannerStyleWatcher = null;
 
     void ClearTransientPointers()
     {
@@ -126,7 +126,7 @@ static int RunNativeHotReloadDemo(
 
         if (bannerHandle is not null)
         {
-            if (bannerStyleWatcher is null || !bannerStyleWatcher.ReapplyForTheme(theme))
+            if (!HotReloadFeature.IsSupported || bannerStyleWatcher is null || !bannerStyleWatcher.ReapplyForTheme(theme))
             {
                 bannerHandle.Component.ApplyTheme(arena, theme, bannerHandle.StyleCache);
             }
@@ -262,6 +262,11 @@ static int RunNativeHotReloadDemo(
             },
             OnDiagnostics = diags =>
             {
+                if (diags.Count > 0)
+                {
+                    bannerHandle.Component.StatusLine.Value =
+                        $"Style Error ({diags[0].Code} L{diags[0].Line}): {diags[0].Message} — previous valid style kept";
+                }
                 for (var i = 0; i < diags.Count; i++)
                 {
                     Console.Error.WriteLine($"[StyleFastPath Diag] {diags[i].Code} (L{diags[i].Line}): {diags[i].Message}");
@@ -306,6 +311,8 @@ static int RunNativeHotReloadDemo(
         }
         else
         {
+            bannerHandle.Component.StatusLine.Value =
+                $"Hot Reload Error ({result.MountKey}): {result.ErrorMessage} — previous UI kept alive";
             Console.Error.WriteLine($"[HotReload] Failed {result.MountKey}: {result.ErrorMessage}");
         }
     };

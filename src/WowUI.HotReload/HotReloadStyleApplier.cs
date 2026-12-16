@@ -13,14 +13,16 @@ public readonly record struct HotReloadStyleApplyStats(StyleChangeImpact Impact,
 public static class HotReloadStyleApplier
 {
     /// <summary>
-    /// Resolves <paramref name="sheet"/> across <paramref name="root"/> and all live descendants in top-down order
-    /// via <see cref="StyleResolver.ApplyStyleTree"/> (resetting removed declarations, propagating inherited typography,
-    /// and preserving Layer-2 inline overrides).
+    /// Resolves <paramref name="sheet"/> across <paramref name="root"/> and all live descendants in top-down order.
+    /// Scoped sheets are registered via <see cref="StyleResolver.RegisterScopedStyleSheet"/> and resolved with
+    /// <see cref="StyleResolver.ResolveTree"/> (preserving strict component scope isolation); unscoped sheets replace
+    /// any prior global hot-swapped sheet cleanly via <see cref="StyleResolver.AddGlobalStyleSheet"/> or direct tree application.
     /// </summary>
     public static HotReloadStyleApplyStats ApplySubtree(
         NodeArena arena,
         NodeId root,
-        ResolvedStyleSheet sheet)
+        ResolvedStyleSheet sheet,
+        ResolvedStyleSheet? previousGlobalSheet = null)
     {
         ArgumentNullException.ThrowIfNull(arena);
         ArgumentNullException.ThrowIfNull(sheet);
@@ -30,10 +32,20 @@ public static class HotReloadStyleApplier
             return default;
         }
 
+        if (previousGlobalSheet is not null && !previousGlobalSheet.IsScoped)
+        {
+            StyleResolver.RemoveGlobalStyleSheet(arena, previousGlobalSheet);
+        }
+
         StyleChangeImpact impact;
         if (sheet.IsScoped)
         {
             StyleResolver.RegisterScopedStyleSheet(arena, sheet);
+            impact = StyleResolver.ResolveTree(arena, root);
+        }
+        else if (StyleResolver.GetNodeScope(arena, root) != 0)
+        {
+            StyleResolver.AddGlobalStyleSheet(arena, sheet);
             impact = StyleResolver.ResolveTree(arena, root);
         }
         else

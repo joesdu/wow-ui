@@ -95,7 +95,7 @@ public sealed class HotReloadMountHandle<TComponent> : IHotReloadTarget, IDispos
             return default;
         }
 
-        var stats = HotReloadStyleApplier.ApplySubtree(arena, _current.RootNode, sheet);
+        var stats = HotReloadStyleApplier.ApplySubtree(arena, _current.RootNode, sheet, HotSwappedStyleSheet);
         HotSwappedStyleSheet = sheet;
         StyleSwapGeneration++;
 
@@ -242,8 +242,10 @@ public sealed class HotReloadMountHandle<TComponent> : IHotReloadTarget, IDispos
 
         using var schedulerScope = _options.Scheduler.EnterScope();
 
-        // Phase A (non-destructive): capture state, build replacement detached so errors keep existing UI alive.
+        // Phase A (non-destructive): capture state, build replacement detached with node tracking so any mid-Build throw
+        // rolls back every partial node & reactive effect while keeping the existing UI 100% intact.
         TComponent? next = null;
+        var trackedBuildNodes = new List<NodeId>(16);
         try
         {
             if (_current is IHotReloadState statefulCurrent)
@@ -259,7 +261,7 @@ public sealed class HotReloadMountHandle<TComponent> : IHotReloadTarget, IDispos
             }
             _options.RestoreState?.Invoke(next, StateBag);
 
-            next.Mount(arena, NodeId.None);
+            next.MountTracked(arena, NodeId.None, trackedBuildNodes);
         }
         catch (Exception ex)
         {
@@ -267,6 +269,16 @@ public sealed class HotReloadMountHandle<TComponent> : IHotReloadTarget, IDispos
             {
                 next.Unmount(arena);
                 next.Dispose();
+            }
+
+            // Destroy any detached nodes created before Build() threw and never assigned to next.RootNode.
+            for (var i = trackedBuildNodes.Count - 1; i >= 0; i--)
+            {
+                var orphan = trackedBuildNodes[i];
+                if (arena.IsAlive(orphan))
+                {
+                    arena.DestroySubtree(orphan);
+                }
             }
 
             _options.OnError?.Invoke(ex);
@@ -289,6 +301,10 @@ public sealed class HotReloadMountHandle<TComponent> : IHotReloadTarget, IDispos
         }
 
         // Always swap to a fresh StyleSheetCache on full remount so updated GenerateStyles methods execute cleanly.
+        if (HotSwappedStyleSheet is { IsScoped: false } prevGlobal)
+        {
+            StyleResolver.RemoveGlobalStyleSheet(arena, prevGlobal);
+        }
         _styleCache = new StyleSheetCache();
         HotSwappedStyleSheet = null;
         _current = next;
@@ -353,6 +369,11 @@ public sealed class HotReloadMountHandle<TComponent> : IHotReloadTarget, IDispos
         }
 
         _session?.Unregister(this);
+        if (HotSwappedStyleSheet is { IsScoped: false } prevGlobal)
+        {
+            StyleResolver.RemoveGlobalStyleSheet(_options.Arena, prevGlobal);
+        }
+        HotSwappedStyleSheet = null;
         _current.Unmount(_options.Arena);
         _current.Dispose();
     }
