@@ -154,8 +154,32 @@ public static class WowUiParser
         {
             doc.StyleRaw = styleRaw;
             doc.StyleStartLine = styleStartLine;
-            doc.StyleScoped = styleHeader.Contains("scoped", StringComparison.OrdinalIgnoreCase);
-            doc.StyleTokenType = ExtractAttributeValue(styleHeader, "token") ?? "AliasToken";
+            doc.StyleScoped = HasTagAttribute(styleHeader, "scoped");
+
+            if (TryExtractAttributeValue(styleHeader, "token", out var rawToken))
+            {
+                var trimmedToken = rawToken.Trim();
+                if (trimmedToken.Length == 0 || !IsValidTokenTypeName(trimmedToken))
+                {
+                    doc.Diagnostics.Add(new WowDiagnostic(
+                        "WOW010",
+                        $"Invalid <style token=\"{rawToken}\"> type name. Expected a valid C# type identifier (e.g. AliasToken or ButtonToken).",
+                        WowDiagnosticSeverity.Error,
+                        styleStartLine,
+                        1,
+                        Math.Max(1, styleHeader.Length)));
+                    doc.StyleTokenType = "AliasToken";
+                }
+                else
+                {
+                    doc.StyleTokenType = trimmedToken;
+                }
+            }
+            else
+            {
+                doc.StyleTokenType = "AliasToken";
+            }
+
             ParseCssRules(styleRaw, styleStartLine, doc.CssRules, doc.Diagnostics);
             ValidateCssSelectors(doc.CssRules, doc.Diagnostics);
         }
@@ -251,18 +275,126 @@ public static class WowUiParser
         return true;
     }
 
-    private static string? ExtractAttributeValue(string tagHeader, string attrName)
+    private static bool HasTagAttribute(string tagHeader, string attrName)
     {
-        var key = attrName + "=";
-        var idx = tagHeader.IndexOf(key, StringComparison.OrdinalIgnoreCase);
-        if (idx < 0) return null;
-        var start = idx + key.Length;
-        if (start >= tagHeader.Length) return null;
-        var quote = tagHeader[start];
-        if (quote != '"' && quote != '\'') return null;
-        var end = tagHeader.IndexOf(quote, start + 1);
-        if (end < 0) return null;
-        return tagHeader.Substring(start + 1, end - start - 1);
+        var i = 0;
+        var len = tagHeader.Length;
+        // Skip '<' and tag name
+        while (i < len && tagHeader[i] != '<') i++;
+        if (i < len) i++;
+        while (i < len && !char.IsWhiteSpace(tagHeader[i]) && tagHeader[i] != '>' && tagHeader[i] != '/') i++;
+
+        while (i < len)
+        {
+            while (i < len && char.IsWhiteSpace(tagHeader[i])) i++;
+            if (i >= len || tagHeader[i] == '>' || tagHeader[i] == '/') break;
+
+            var nameStart = i;
+            while (i < len && !char.IsWhiteSpace(tagHeader[i]) && tagHeader[i] != '=' && tagHeader[i] != '>' && tagHeader[i] != '/') i++;
+            var name = tagHeader.Substring(nameStart, i - nameStart);
+
+            while (i < len && char.IsWhiteSpace(tagHeader[i])) i++;
+            if (i < len && tagHeader[i] == '=')
+            {
+                i++;
+                while (i < len && char.IsWhiteSpace(tagHeader[i])) i++;
+                if (i < len && (tagHeader[i] == '"' || tagHeader[i] == '\''))
+                {
+                    var q = tagHeader[i++];
+                    while (i < len && tagHeader[i] != q) i++;
+                    if (i < len) i++;
+                }
+                else
+                {
+                    while (i < len && !char.IsWhiteSpace(tagHeader[i]) && tagHeader[i] != '>') i++;
+                }
+            }
+
+            if (string.Equals(name, attrName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryExtractAttributeValue(string tagHeader, string attrName, out string value)
+    {
+        value = string.Empty;
+        var i = 0;
+        var len = tagHeader.Length;
+        // Skip '<' and tag name
+        while (i < len && tagHeader[i] != '<') i++;
+        if (i < len) i++;
+        while (i < len && !char.IsWhiteSpace(tagHeader[i]) && tagHeader[i] != '>' && tagHeader[i] != '/') i++;
+
+        while (i < len)
+        {
+            while (i < len && char.IsWhiteSpace(tagHeader[i])) i++;
+            if (i >= len || tagHeader[i] == '>' || tagHeader[i] == '/') break;
+
+            var nameStart = i;
+            while (i < len && !char.IsWhiteSpace(tagHeader[i]) && tagHeader[i] != '=' && tagHeader[i] != '>' && tagHeader[i] != '/') i++;
+            var name = tagHeader.Substring(nameStart, i - nameStart);
+
+            while (i < len && char.IsWhiteSpace(tagHeader[i])) i++;
+            if (i < len && tagHeader[i] == '=')
+            {
+                i++;
+                while (i < len && char.IsWhiteSpace(tagHeader[i])) i++;
+                string attrVal;
+                if (i < len && (tagHeader[i] == '"' || tagHeader[i] == '\''))
+                {
+                    var q = tagHeader[i++];
+                    var valStart = i;
+                    while (i < len && tagHeader[i] != q) i++;
+                    attrVal = tagHeader.Substring(valStart, i - valStart);
+                    if (i < len) i++;
+                }
+                else
+                {
+                    var valStart = i;
+                    while (i < len && !char.IsWhiteSpace(tagHeader[i]) && tagHeader[i] != '>' && tagHeader[i] != '/') i++;
+                    attrVal = tagHeader.Substring(valStart, i - valStart);
+                }
+
+                if (string.Equals(name, attrName, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = attrVal;
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsValidTokenTypeName(string typeName)
+    {
+        if (string.IsNullOrWhiteSpace(typeName)) return false;
+
+        // Supports simple or dotted C# type names (e.g. AliasToken, ButtonToken, WowUI.AntDesign.ButtonToken)
+        var expectStart = true;
+        for (var i = 0; i < typeName.Length; i++)
+        {
+            var c = typeName[i];
+            if (expectStart)
+            {
+                if (!(char.IsLetter(c) || c == '_')) return false;
+                expectStart = false;
+            }
+            else if (c == '.')
+            {
+                expectStart = true;
+            }
+            else if (!(char.IsLetterOrDigit(c) || c == '_'))
+            {
+                return false;
+            }
+        }
+
+        return !expectStart;
     }
 
     private static WowTemplateElement? ParseTemplate(string raw, int baseLine, List<WowDiagnostic> diagnostics)

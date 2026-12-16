@@ -1,0 +1,25 @@
+@namespace WowUI.Demo.Shared
+
+@param string Title = "Custom Token Card"
+
+<template>
+  <div class="custom-card">
+    <text class="custom-heading">{Title}</text>
+  </div>
+</template>
+
+<style scoped token="CustomCardToken">
+.custom-card {
+  flex-direction: column;
+  padding: {token.CardPadding};
+  background: {token.SurfaceBg};
+  border-width: 2px;
+  border-color: {token.AccentBorder};
+  border-radius: {token.CardRadius};
+}
+
+.custom-heading {
+  font-size: {token.HeadingSize};
+  color: {token.HeadingColor};
+}
+</style>

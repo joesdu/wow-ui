@@ -1,0 +1,26 @@
+@namespace WowUI.Demo.Shared
+@using WowUI.AntDesign
+
+@param string Label = "AntD Token Button"
+
+<template>
+  <button class="ant-demo-btn">{Label}</button>
+</template>
+
+<style scoped token="ButtonToken">
+.ant-demo-btn {
+  height: {token.ControlHeight};
+  padding: {token.PaddingInline};
+  font-size: {token.ContentFontSize};
+  border-radius: {token.BorderRadius};
+  border-width: 1px;
+  border-color: {token.Alias.ColorPrimary};
+  background: {token.Alias.ColorPrimary};
+  color: {token.PrimaryColor};
+
+  &:hover {
+    background: {token.Alias.ColorPrimaryHover};
+    border-color: {token.Alias.ColorPrimaryHover};
+  }
+}
+</style>

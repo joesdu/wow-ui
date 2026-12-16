@@ -14,8 +14,10 @@ public readonly record struct ButtonToken(
     float ContentFontSize,
     float PaddingInline,
     float BorderRadius,
-    float ControlHeight)
+    float ControlHeight) : IComponentToken<ButtonToken>
 {
+    static ButtonToken IComponentToken<ButtonToken>.FromAlias(in AliasToken alias) => FromAlias(in alias, default);
+
     public static ButtonToken FromAlias(in AliasToken alias, in ButtonTokenPatch patch = default) => new(
         Alias: alias,
         PrimaryColor: patch.PrimaryColor.OrElse(ColorRgba.FromHex("#FFFFFF")),

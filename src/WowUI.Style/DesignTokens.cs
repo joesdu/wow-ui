@@ -86,6 +86,16 @@ public static class FastColor
 [AttributeUsage(AttributeTargets.Struct | AttributeTargets.Class)]
 public sealed class DesignTokenAttribute : Attribute;
 
+/// <summary>
+/// Implemented by component Design Token value types that can derive defaults from an <see cref="AliasToken"/>
+/// with zero runtime reflection (100% Native AOT compatible).
+/// </summary>
+public interface IComponentToken<TSelf> where TSelf : struct, IComponentToken<TSelf>
+{
+    /// <summary>Derives default component token values from the resolved theme <see cref="AliasToken"/>.</summary>
+    static abstract TSelf FromAlias(in AliasToken alias);
+}
+
 /// <summary>Tier 1: Atomic design DNA (AntD SeedToken equivalent).</summary>
 [DesignToken]
 public readonly record struct SeedToken(
@@ -363,6 +373,14 @@ public static class ThemeEngine
 
         var hash = ComputeThemeHash(in alias, names);
         return new ResolvedTheme(hash, alias, names);
+    }
+
+    /// <summary>Derives a component token from a resolved theme with zero reflection.</summary>
+    public static TToken ResolveComponentToken<TToken>(in ResolvedTheme theme)
+        where TToken : struct, IComponentToken<TToken>
+    {
+        var alias = theme.Alias;
+        return TToken.FromAlias(in alias);
     }
 
     private static uint ComputeThemeHash(in AliasToken alias, string[] algorithms)
