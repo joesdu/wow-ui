@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M2-08`（`[DesignToken]` → `TokenPatch` 源生成器）；`M1` 里程碑已全部完成。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M2-09`（主题切换性能与 1 万节点基准）；`M1` 里程碑已全部完成。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 492 个 xUnit 测试 | 持续扩充 |
+| 测试 | 498 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -141,8 +141,9 @@
 - [x] **M2-07** Token 体系对齐 AntD v5：补齐 Seed/Map/Alias 全字段（含 success/warning/error/info 派生色阶）；选取若干 antd 官方算法输出作为对照样本。完成于 2026-12-16。
   - 实现：在 `WowUI.Style/DesignTokens.cs` 将 `FastColor.GeneratePalette` 升级为 Ant Design v5（`@ant-design/colors`）HSV 10 阶色板算法（含零分配 `Span<ColorRgba>` 重载、暗色 `DarkColorMap` 重混与 `FastColor.GetAlphaColor` 透明轮廓推导），新增零装箱 `SemanticColorPalette` / `BoxShadowLayer` / `BoxShadowToken`，并将 `SeedToken` / `SeedTokenPatch` / `MapToken` / `AliasToken` 全面对齐 AntD v5（完整 5 组 10 阶 `ColorPrimary*`/`ColorSuccess*`/`ColorWarning*`/`ColorError*`/`ColorInfo*`、中性 Text/Fill/Bg/Border/Split/Outline、`genFontSizes` 与 `(fontSize + 8) / fontSize` 行高阶梯、`genRadius` 圆角、`ControlOutlineWidth`/`LineWidthFocus`/`LineWidthBold`、3 层 `BoxShadow` 及 `Dark`/`Compact` 算法，100% 保持既有属性向后兼容）。
   - 验证：新增 `StyleAntdTokenParityTests` 6 项 AntD v5 官方算法对照样本测试（覆盖亮色 5 组 50 个语义色阶、`#722ED1` 定制品牌色板、暗色算法、字号与行高公式、透明度轮廓/圆角/线宽/阴影与紧凑/定制 `ColorInfo` & `ColorLink`）；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、486/486 测试含 `PerfZeroAllocTests` 0 B / 0 GC、0 个 IL 警告、AOT 10.9 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过）。
-- [ ] **M2-08** `[DesignToken]` → `TokenPatch` 源生成器，替换手写的 `SeedTokenPatch` / `ButtonTokenPatch`。
-  - 验收：生成代码快照测试；AOT 无警告。
+- [x] **M2-08** `[DesignToken]` → `TokenPatch` 源生成器，替换手写的 `SeedTokenPatch` / `ButtonTokenPatch`。完成于 2026-12-16。
+  - 实现：在 `WowUI.Compiler.Core` 新增确定性值等价模型与 LF 代码发射器 `DesignTokenPatchEmitter`（`DesignTokenSpec`/`DesignTokenMemberSpec`/`DesignTokenConstructionKind`，兼容 `netstandard2.0`），在 `WowUI.Compiler` 新增基于 `ForAttributeWithMetadataName("WowUI.Style.DesignTokenAttribute", ...)` 的 Roslyn 增量源生成器 `DesignTokenSourceGenerator`，为 `[DesignToken]` 类型自动生成零反射 `partial struct <Name>Patch`（`Optional<T>` 字段、`readonly HasAnyOverride` / `ApplyTo` / `GetHash`，支持位置构造与对象初始化器两种形态，自动跳过父层 `AliasToken`/`MapToken`/`SeedToken` 与 `[DesignTokenIgnore]` 成员并在 `ApplyTo` 中原样透传，非法形态报 `WOW020`）；在 `WowUI.Style` 与 `WowUI.AntDesign` 挂载编译期分析器并彻底删除手写 `SeedTokenPatch` 与 `ButtonTokenPatch` 样板代码（同时自动为 `WowUI.Demo.Shared` 的 `CustomCardToken` 生成 `CustomCardTokenPatch`）。
+  - 验证：新增 `CompilerDesignTokenGeneratorTests` 6 项生成代码快照、增量模型值等价与端到端生成类型测试；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、498/498 测试含 `PerfZeroAllocTests` 0 B / 0 GC、**Native AOT 发布 0 个 IL 警告**/11.0 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过）。
 - [ ] **M2-09** 主题切换性能：仅重算已挂载组件种类的样式表；建立基准（1 万节点）。
   - 验收：基准结果写入本文件（目标值以实测为准，不预设）。
 - [ ] **M2-10** Transition / Animation：`transition`、`@keyframes` 子集、帧驱动插值；`transform`/`opacity` 走合成快路径。（依赖 D-04）
