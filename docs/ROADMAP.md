@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 249 个 xUnit 测试 | 持续扩充 |
+| 测试 | 250 个 xUnit 测试 | 持续扩充 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
@@ -53,7 +53,7 @@
 | TD-12 | ~~Swapchain 在窗口缩放 / 最小化 / DPI 变化时的行为未专门验证~~ 已解决 | M4-02 ✔ |
 | TD-13 | `DualThreadPipelined` 仅为枚举值，未实现 | M4-09 |
 | TD-14 | 无 CI | M0-08 |
-| TD-15 | 冷启动稳定性未知：预热后首帧时间稳定（AOT 中位数 176 ms、裁剪 JIT 中位数 396 ms），但新产物首次运行曾出现 2343 ms；尚未拆分各阶段耗时（磁盘缓存、Vulkan 驱动初始化、同步加载约 22 MB 系统字体均未证实） | M10-03 |
+| TD-15 | 冷启动阶段拆分采集已落地（2026-12-16，`RenderStartupTimingTests` + `[StartupPhases]` 埋点，`verify.ps1 -Gpu -Aot` 250/250、0 IL 警告）。AOT 预热 3 轮中位实测 `TimeToFirstFrame=259 ms`：`VkContext ~110 ms` + `Swapchain ~29 ms` + `VkLoader ~2 ms`（Vulkan 初始化合计 ~141 ms，主瓶颈）、`FontRead ~14 ms`（21.1 MB / 4 字体）+ `FontReg ~21 ms`（字体合计 ~35 ms）、`Window ~27 ms`、`Frame1 ~17 ms`（Layout 5.7 / Paint 0.03 / GpuSubmit 10.5 ms）、`ProcessToMain ~15 ms`、`MountTheme ~6 ms`；待 `M10-03` 按预算优化冷启动与字体按需加载 | M10-03 |
 
 ## 2. 待决策事项（D）
 
