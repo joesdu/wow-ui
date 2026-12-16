@@ -21,7 +21,7 @@
 | 模块 | 现状 | 成熟度 |
 | :--- | :--- | :--- |
 | 工程结构 | 26 个项目、`WowUI.slnx`、中央包管理、.NET SDK 11.0.101 | 可用 |
-| Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，截屏验收通过，退出码 0 | 原型 |
+| Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，支持按需渲染、缩放/最小化/DPI 重建、RepaintBoundary 原生缓存、富文本基线/省略号/按需 CJK 字体与 `DualThreadPipelined` 双线程流水线，截屏验收通过，退出码 0 | 可用 |
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02） | 可用 |
 | Design Token + CSS-in-C# | AntD v5 完整三层 Token（HSV 10 阶语义色板/暗色/紧凑/阴影/字号行高阶梯）、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联、增量样式重算与 CSS 长度/calc/rgb/hsl 值解析已就绪 | 可用 |
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 486 个 xUnit 测试 | 持续扩充 |
+| 测试 | 492 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -52,7 +52,7 @@
 | TD-10 | 上游 `Avalonia.NImpeller 3.50.0.7` 的 `ImpellerTypographyContext.Dispose()` 会触发崩溃，已用进程级单例规避 | 跟踪上游，升级时复测 |
 | TD-11 | ~~为压制 87 条 CA 警告，`AnalysisLevel` 由 `latest-recommended` 降为 `latest`~~ 已解决 | M0-06 ✔ |
 | TD-12 | ~~Swapchain 在窗口缩放 / 最小化 / DPI 变化时的行为未专门验证~~ 已解决 | M4-02 ✔ |
-| TD-13 | `DualThreadPipelined` 仅为枚举值，未实现 | M4-09 |
+| TD-13 | ~~`DualThreadPipelined` 仅为枚举值，未实现~~ 已解决 | M4-09 ✔ |
 | TD-14 | 无 CI | M0-08 |
 | TD-15 | 冷启动阶段拆分采集已落地（2026-12-16，`RenderStartupTimingTests` + `[StartupPhases]` 埋点）。`M4-07` 默认开启按需延迟加载 CJK 字体（`LazyLoadCjkFonts=true`）后，AOT 3 轮中位实测冷启动字体读取+注册由 `22.1 MB / 26.8 ms` 降至 `3.3 MB / 9.7 ms`（`-18.8 MB / -17.1 ms`），`TimeToFirstFrame` 中位数由 `198 ms` 降至 `186 ms`（剩余主瓶颈为 Vulkan 上下文 + Swapchain 初始化 ~140 ms）；待 `M10-03` 按预算整体收敛 | M4-07（字体按需 ✔）、M10-03 |
 
@@ -195,8 +195,9 @@
   - 验证：新增 `RenderTypographyTests` 5 个测试；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、334/334 测试、0 个 IL 警告、AOT 10.8 MB、GPU/AOT 冒烟 45/45 帧）；AOT 实机 `--text-typography-test`（`Baselines(big=36.7, ital=25.9, cjk=19.0)`、`Ellipsis1/2 truncated=True`、`LazyCJK=False->True`）与 `--text-measure-test` 全部通过，中英混排基线对齐与省略号截屏人工验收通过；TD-15 AOT 3 轮中位实测冷启动字体 I/O 由 22.1 MB / 26.8 ms 降至 3.3 MB / 9.7 ms，`TimeToFirstFrame` 中位数 198 ms → 186 ms。
 - [ ] **M4-08** DisplayList IR 新增指令同步到 `WebGpuRenderBackend` 编码器，保持 IR 为两类后端的公共子集。
   - 验收：编码往返测试。
-- [ ] **M4-09** 双线程管线（UI 线程录制，Raster 线程提交）。先评估 NImpeller 线程安全约束，再决定实施方式。（TD-13）
-  - 验收：可配置切换；冒烟测试通过。
+- [x] **M4-09** 双线程管线（UI 线程录制，Raster 线程提交）。先评估 NImpeller 线程安全约束，再决定实施方式。（TD-13）完成于 2026-12-16。
+  - 实现：经实测评估 NImpeller 线程安全边界（共享 `ImpellerTypographyContext` 需加锁跨线程使用，`ImpellerVulkanSwapchain` 须严格单线程独占）后，在 `WowUI.Rendering.Abstractions` 新增 `DisplayList.CopyFrom`（含 `TextParagraphStyle.CreateImmutableSnapshot` 防御性冻结 `Spans`/`FontFallbackChain` 及嵌套图层拷贝）与 `IRenderBackend.Flush()` 同步屏障；在 `WowUI.Rendering.Impeller` 新增专用光栅线程 `ImpellerRasterThread`（有界单槽帧队列 + 池化快照复用 + 背压零丢帧 + 每调用独立 `BarrierRequest` 队列 + 不吞异常的 `WaitForIdleQuiet`）；在 `ImpellerRenderBackend` 中用 `_lifecycleLock` 串行化 `SubmitFrame`/表面变更/模式切换/销毁并拦截 Raster 线程重入调用，通过 `_statsLock` 原子发布 `_publishedStats` 保障 DevTools `GetCacheStats()` 并发安全且不隐藏光栅异常，支持 `SetExecutionMode` 在 `SingleThreaded` 与 `DualThreadPipelined` 间运行时切换；在 `Demo.Desktop` 新增 `--dual-thread-test` 与 `--single-thread`。
+  - 验证：新增 `RenderDualThreadTests` 6 项确定性测试（双线程执行与顺序、单槽背压零丢帧、同步屏障与运行时双向切换、富文本可变列表提交后修改隔离、`GetCacheStats` 不吞光栅异常与 Raster 重入拦截）；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、492/492 测试含 `PerfZeroAllocTests` 0 B / 0 GC、0 个 IL 警告、AOT 11.0 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过，UI 帧耗时 0.13 ms）；主分支 AOT 实机 `--dual-thread-test`（35/35 帧、`UIThread=1`、`RasterThreads=(2,5)`、`MaxQueueDepth=1`、`BackpressureWaits=21`、`SwapchainRecreates=2`、`RecoveryRetries=0`、`ModeSwitches=2`、截屏人工验收通过）与 `--resize-test`（30/30 帧、5 次重建、0 重试）全部通过。
 - [x] **M4-10** 视觉回归：截屏与基准图比对（容差），纳入 `build/verify.ps1 -Gpu`。完成于 2026-12-16。
   - 实现：新增零依赖 24/32 位 BI_RGB BMP 像素视觉回归比对引擎 `VisualRegressionComparer`（兼容 Win32 负高度自顶向下与自底向上位图、DWORD 行对齐、默认单通道容差 4 与失配比例上限 0.2%、洋红 `RGB(255,0,255)` 差异图输出及头/截断校验）与纯 ASCII PowerShell 5.1 命令行脚本 `build/visual-diff.ps1`（通过 .NET file-based app 复用同一核心实现，匹配退出 0、回归或非法输入退出 1；待检入参考基准图后可按需挂载至 `build/verify.ps1 -Gpu`）。
   - 验证：新增 `VisualRegressionTests` 8 项无头测试；`build/visual-diff.ps1` 实测合成 4×4 BMP 与实机 960×540 Vulkan GPU 截图（正例匹配退出 0、故意篡改颜色退出 1 并生成洋红差异图、`-TreatWarningsAsErrors=true` 0 警告）；`build/verify.ps1 -Gpu -Aot` 全部通过（334/334 测试、0 警告、0 个 IL 警告）。
