@@ -377,8 +377,11 @@ public sealed class IosMetalDrawableSource : IMetalDrawableSource
         Interlocked.Increment(ref _releasedDrawableCount);
     }
 
-    /// <summary>Updates <c>CAMetalLayer.contentsScale</c> and <c>CAMetalLayer.drawableSize</c>.</summary>
-    public void OnDrawableResize(int physicalWidth, int physicalHeight, float scaleFactor)
+    /// <summary>
+    /// Updates <c>CAMetalLayer.contentsScale</c> and <c>CAMetalLayer.drawableSize</c> via Objective-C on the UI thread,
+    /// keeping cached drawable geometry synchronized for the Raster thread.
+    /// </summary>
+    public void ApplyLayerGeometryOnMainThread(int physicalWidth, int physicalHeight, float scaleFactor)
     {
         if (Volatile.Read(ref _disposed) != 0)
         {
@@ -407,6 +410,36 @@ public sealed class IosMetalDrawableSource : IMetalDrawableSource
         if (clampedW > 0 && clampedH > 0)
         {
             _driver.ResizeMetalLayer(layer, clampedW, clampedH, clampedScale);
+        }
+    }
+
+    /// <summary>
+    /// Updates cached drawable dimensions/scale when invoked by <see cref="ImpellerRenderBackend"/> (which may execute
+    /// on the dedicated Raster thread). Never mutates Objective-C <c>CAMetalLayer</c> properties off the UI thread;
+    /// UI-thread layer mutations happen exclusively in <see cref="ApplyLayerGeometryOnMainThread"/> and construction.
+    /// </summary>
+    public void OnDrawableResize(int physicalWidth, int physicalHeight, float scaleFactor)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        var clampedW = Math.Max(0, physicalWidth);
+        var clampedH = Math.Max(0, physicalHeight);
+        var clampedScale = MathF.Max(1f, scaleFactor);
+
+        lock (_geometryLock)
+        {
+            if (Volatile.Read(ref _metalLayerHandle) == 0 || Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            Volatile.Write(ref _physicalWidth, clampedW);
+            Volatile.Write(ref _physicalHeight, clampedH);
+            Volatile.Write(ref _scaleFactor, clampedScale);
+            Interlocked.Increment(ref _resizeCount);
         }
     }
 

@@ -142,10 +142,13 @@ internal static unsafe partial class AndroidNativeInterop
     [LibraryImport("libandroid.so", EntryPoint = "AChoreographer_getInstance")]
     internal static partial nint AChoreographerGetInstance();
 
-    [LibraryImport("libandroid.so", EntryPoint = "AChoreographer_postFrameCallback64")]
-    internal static partial void AChoreographerPostFrameCallback64(
+    // Note: AChoreographer_postFrameCallback64 was introduced in Android API 29, whereas
+    // SupportedOSPlatformVersion=24.0 targets API 24+. Resolve postFrameCallback64 dynamically
+    // via NativeLibrary.TryGetExport and fall back cleanly to API-24 AChoreographer_postFrameCallback.
+    [LibraryImport("libandroid.so", EntryPoint = "AChoreographer_postFrameCallback")]
+    internal static partial void AChoreographerPostFrameCallbackLegacy(
         nint choreographer,
-        delegate* unmanaged[Cdecl]<long, nint, void> callback,
+        delegate* unmanaged[Cdecl]<nint, nint, void> callback,
         nint data);
 
     // ---- libvulkan.so ----

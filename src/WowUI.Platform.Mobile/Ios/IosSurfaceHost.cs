@@ -317,7 +317,15 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
             throw new ArgumentException("CAMetalLayer handle must be non-zero.", nameof(nativeSurfaceHandle));
         }
 
-        _drawableSource?.Dispose();
+        if (_drawableSource is not null)
+        {
+            _drawableSource.SetBackgroundSuspended(true);
+            if (_backend is { IsDisposed: false } existingBackend)
+            {
+                _backendBridge.DetachSurfaceKeepContext(existingBackend);
+            }
+            _drawableSource.Dispose();
+        }
         _metalLayerHandle = nativeSurfaceHandle;
 
         var clampedScale = MathF.Max(1f, scaleFactor);
@@ -350,7 +358,8 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
         var clampedScale = MathF.Max(1f, scaleFactor);
         UpdateMetricsCore(physicalWidth, physicalHeight, clampedScale);
 
-        _drawableSource?.OnDrawableResize(_physicalWidth, _physicalHeight, clampedScale);
+        // Mutate CAMetalLayer contentsScale/drawableSize strictly on the UI thread before notifying Impeller.
+        _drawableSource?.ApplyLayerGeometryOnMainThread(_physicalWidth, _physicalHeight, clampedScale);
         if (_backend is { IsDisposed: false } backend)
         {
             _backendBridge.OnSurfaceChanged(backend, _physicalWidth, _physicalHeight, clampedScale);
@@ -385,6 +394,7 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
 
         _touchRouter?.CancelAllActiveTouches();
         DisplayLink.UpdateSurfaceState(SurfaceState.Lost);
+        _drawableSource?.SetBackgroundSuspended(true);
 
         if (_backend is { IsDisposed: false } backend)
         {
@@ -410,6 +420,12 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
         var isBackground = state is MobileAppLifecycleState.Paused or MobileAppLifecycleState.Stopped or MobileAppLifecycleState.Destroyed;
         DisplayLink.UpdateLifecycleState(state);
         _drawableSource?.SetBackgroundSuspended(isBackground);
+        if (isBackground && _backend is { IsDisposed: false } backend)
+        {
+            // Drain any in-flight Raster frame AFTER blocking new drawable acquisition,
+            // guaranteeing zero Metal commands execute after the app enters background.
+            backend.Flush();
+        }
         AppLifecycleChanged?.Invoke(state);
 
         if (isBackground)

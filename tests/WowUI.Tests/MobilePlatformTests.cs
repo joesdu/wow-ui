@@ -44,6 +44,7 @@ public sealed class MobilePlatformTests
         public bool IsVulkanAvailable { get; set; } = true;
         public bool IsOpenGlesAvailable { get; set; } = true;
         public bool ThrowOnVulkanSurfaceCreate { get; set; }
+        public bool FailCreateEglWindowSurface { get; set; }
         public bool EnforceStrictEglThreadOwnership { get; set; }
 
         public int AcquiredWindows { get; private set; }
@@ -97,6 +98,11 @@ public sealed class MobilePlatformTests
 
         public nint CreateEglWindowSurface(nint display, nint config, nint nativeWindow)
         {
+            if (FailCreateEglWindowSurface)
+            {
+                return AndroidEglConstants.EglNoSurface;
+            }
+
             EglSurfaceCreations++;
             return ++_nextHandle;
         }
@@ -158,6 +164,8 @@ public sealed class MobilePlatformTests
         private int _resizeCalls;
         private int _acquiredDrawables;
         private int _releasedDrawables;
+        private int _expectedUiThreadId;
+        private int _nonUiLayerMutationCount;
 
         public int ConfigureCalls => Volatile.Read(ref _configureCalls);
         public int ResizeCalls => Volatile.Read(ref _resizeCalls);
@@ -166,10 +174,19 @@ public sealed class MobilePlatformTests
         public float LastScale { get; private set; }
         public int AcquiredDrawables => Volatile.Read(ref _acquiredDrawables);
         public int ReleasedDrawables => Volatile.Read(ref _releasedDrawables);
+        public int NonUiLayerMutationCount => Volatile.Read(ref _nonUiLayerMutationCount);
         public bool ReturnNullDrawable { get; set; }
+
+        public void SetExpectedUiThreadId(int threadId) => Volatile.Write(ref _expectedUiThreadId, threadId);
 
         public void ConfigureMetalLayer(nint metalLayerHandle, int physicalWidth, int physicalHeight, float scaleFactor)
         {
+            var expected = Volatile.Read(ref _expectedUiThreadId);
+            if (expected != 0 && Environment.CurrentManagedThreadId != expected)
+            {
+                Interlocked.Increment(ref _nonUiLayerMutationCount);
+            }
+
             Interlocked.Increment(ref _configureCalls);
             LastWidth = physicalWidth;
             LastHeight = physicalHeight;
@@ -178,6 +195,12 @@ public sealed class MobilePlatformTests
 
         public void ResizeMetalLayer(nint metalLayerHandle, int physicalWidth, int physicalHeight, float scaleFactor)
         {
+            var expected = Volatile.Read(ref _expectedUiThreadId);
+            if (expected != 0 && Environment.CurrentManagedThreadId != expected)
+            {
+                Interlocked.Increment(ref _nonUiLayerMutationCount);
+            }
+
             Interlocked.Increment(ref _resizeCalls);
             LastWidth = physicalWidth;
             LastHeight = physicalHeight;
@@ -1321,6 +1344,228 @@ public sealed class MobilePlatformTests
         var iosObjcSource = File.ReadAllText(iosObjcPath);
         Assert.Contains("MTLCreateSystemDefaultDevice", iosObjcSource, StringComparison.Ordinal);
         Assert.Contains("setDevice:", iosObjcSource, StringComparison.Ordinal);
+    }
+
+    // =========================================================================
+    // 11. Astra Audit P1 Regression Tests (Android API-24/EGL/Leases, iOS Threading/Flush, Touch Capture)
+    // =========================================================================
+
+    [Fact]
+    public void AndroidChoreographerAndEglLifecycle_AstraP1Regressions_AreFixed()
+    {
+        // P1-1: API 29 AChoreographer_postFrameCallback64 -> API 24 AChoreographer_postFrameCallback fallback
+        Assert.Equal(AndroidChoreographerCallbackApi.Api29Frame64, AndroidChoreographerPacer.SelectCallbackApi(true, true));
+        Assert.Equal(AndroidChoreographerCallbackApi.Api24Legacy, AndroidChoreographerPacer.SelectCallbackApi(false, true));
+        Assert.Equal(AndroidChoreographerCallbackApi.None, AndroidChoreographerPacer.SelectCallbackApi(false, false));
+
+        var repoRoot = FindRepoRoot();
+        var bindingsSource = File.ReadAllText(Path.Combine(repoRoot, "src", "WowUI.Platform.Mobile", "Android", "AndroidNativeBindings.cs"));
+        var pacerSource = File.ReadAllText(Path.Combine(repoRoot, "src", "WowUI.Platform.Mobile", "Android", "AndroidChoreographerPacer.cs"));
+        Assert.Contains("AChoreographer_postFrameCallback\"", bindingsSource, StringComparison.Ordinal);
+        Assert.Contains("TryGetExport(lib, \"AChoreographer_postFrameCallback64\"", pacerSource, StringComparison.Ordinal);
+
+        // P1-2: Continuous animation calling RequestNextFrame during dispatch posts AT MOST 1 native callback per frame
+        var clock = new FakeTimeProvider();
+        using var pacer = new AndroidChoreographerPacer(refreshRateHz: 60f, timeProvider: clock);
+        pacer.UpdateLifecycleState(MobileAppLifecycleState.Resumed);
+        pacer.UpdateSurfaceState(SurfaceState.Active);
+
+        var animationTicks = 0;
+        void ScheduleContinuousFrame()
+        {
+            pacer.RequestNextFrame(_ =>
+            {
+                animationTicks++;
+                if (animationTicks < 5)
+                {
+                    ScheduleContinuousFrame();
+                    // Second sibling frame request in the same tick must still coalesce into ONE native post.
+                    pacer.RequestNextFrame(() => { });
+                }
+            });
+        }
+
+        ScheduleContinuousFrame();
+        Assert.Equal(1, pacer.NativeCallbackPostCount);
+
+        for (var tick = 1; tick <= 5; tick++)
+        {
+            clock.AdvanceMilliseconds(16.6);
+            _ = pacer.OnVsyncTick();
+            var expectedPosts = tick < 5 ? tick + 1 : 5;
+            Assert.Equal(expectedPosts, pacer.NativeCallbackPostCount);
+        }
+        Assert.Equal(5, animationTicks);
+
+        // P1-3: Surface recreation WITHOUT intervening OnSurfaceDestroyed detaches Raster/EGL first (zero EGL_BAD_ACCESS)
+        var strictDriver = new FakeAndroidNativeDriver
+        {
+            IsVulkanAvailable = false,
+            IsOpenGlesAvailable = true,
+            EnforceStrictEglThreadOwnership = true
+        };
+        var glesRuntime = new FakeMobileImpellerRuntime();
+        using (var backend = new ImpellerRenderBackend(glesRuntime, ImpellerGraphicsApi.OpenGLES, RenderExecutionMode.DualThreadPipelined))
+        using (var host = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
+        {
+            NativeDriver = strictDriver,
+            PreferredExecutionMode = RenderExecutionMode.DualThreadPipelined,
+            AttachNativeImpeller = true
+        }))
+        {
+            host.AttachRenderBackend(backend);
+            host.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+            host.OnSurfaceCreated(0xE101, 720, 1280, 2f);
+
+            backend.SubmitFrame(CreateSimpleFrameDisplayList(), 360f, 640f, 2f);
+            backend.Flush();
+            Assert.Equal(1, glesRuntime.GlesPresents);
+            Assert.Equal(backend.RasterThreadId, strictDriver.CurrentEglThreadId);
+
+            // Direct recreation without OnSurfaceDestroyed: must detach backend & release EGL before replacing EGLSurface!
+            host.OnSurfaceCreated(0xE102, 1080, 1920, 3f);
+            Assert.Equal(1, backend.SurfaceDetachCount);
+            Assert.Equal(1, backend.SurfaceReattachCount);
+            Assert.Equal(1, host.LiveNativeWindowLeaseCount);
+            Assert.Equal(1, strictDriver.LiveWindowRefCount);
+
+            backend.SubmitFrame(CreateSimpleFrameDisplayList(), 360f, 640f, 3f);
+            backend.Flush();
+            Assert.Equal(2, glesRuntime.GlesPresents);
+            Assert.Equal(2, strictDriver.EglSwapCount);
+        }
+        Assert.Equal(0, strictDriver.LiveWindowRefCount);
+
+        // P1-4: AttachWindowSurface failure throws and rolls back ANativeWindow lease cleanly (zero leaks!)
+        var failingEglDriver = new FakeAndroidNativeDriver
+        {
+            IsVulkanAvailable = false,
+            IsOpenGlesAvailable = true,
+            FailCreateEglWindowSurface = true
+        };
+        using var failingHost = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
+        {
+            NativeDriver = failingEglDriver,
+            AttachNativeImpeller = false
+        });
+        Assert.Throws<InvalidOperationException>(() => failingHost.OnSurfaceCreated(0xE103, 720, 1280, 2f));
+        Assert.Equal(0, failingHost.LiveNativeWindowLeaseCount);
+        Assert.Equal(0, failingEglDriver.LiveWindowRefCount);
+        Assert.Equal((nint)0, failingHost.NativeWindowHandle);
+        Assert.Equal(SurfaceState.Lost, failingHost.SurfaceState);
+    }
+
+    [Fact]
+    public async Task IosMetalUiThreadAffinityAndBackgroundFlush_AstraP1Regressions_AreFixed()
+    {
+        var uiThreadId = Environment.CurrentManagedThreadId;
+        var metalRuntime = new FakeMobileImpellerRuntime();
+        var metalDriver = new FakeIosMetalLayerDriver();
+        metalDriver.SetExpectedUiThreadId(uiThreadId);
+
+        using var backend = new ImpellerRenderBackend(metalRuntime, ImpellerGraphicsApi.Metal, RenderExecutionMode.DualThreadPipelined);
+        using var host = new IosSurfaceHost(new IosSurfaceHostOptions
+        {
+            InitialLogicalWidth = 393f,
+            InitialLogicalHeight = 852f,
+            InitialScaleFactor = 2f,
+            MetalLayerDriver = metalDriver,
+            PreferredExecutionMode = RenderExecutionMode.DualThreadPipelined,
+            AttachNativeImpeller = true
+        });
+
+        host.AttachRenderBackend(backend);
+        host.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        host.AttachMetalView(0xEE01, 0xEE02, logicalWidth: 393f, logicalHeight: 852f, contentScaleFactor: 2f);
+
+        // P1-6: Resize & attach must never invoke CAMetalLayer ObjC mutations from the Raster thread!
+        var frame = CreateSimpleFrameDisplayList();
+        backend.SubmitFrame(frame, 393f, 852f, 2f);
+        host.OnRetinaScaleChanged(3f);
+        backend.SubmitFrame(frame, 393f, 852f, 3f);
+        backend.Flush();
+
+        Assert.Equal(0, metalDriver.NonUiLayerMutationCount);
+        Assert.Equal(1, metalDriver.ConfigureCalls);
+        Assert.Equal(1, metalDriver.ResizeCalls);
+        Assert.Equal(2, metalRuntime.MetalPresents);
+
+        // P1-5: Entering background sets suspended=true AND blocks in backend.Flush() until in-flight Raster frames finish!
+        using var rasterEntered = new ManualResetEventSlim(false);
+        using var allowRasterFinish = new ManualResetEventSlim(false);
+        backend.RasterFrameExecuting += _ =>
+        {
+            rasterEntered.Set();
+            allowRasterFinish.Wait(TimeSpan.FromSeconds(5));
+        };
+
+        backend.SubmitFrame(frame, 393f, 852f, 3f);
+        Assert.True(rasterEntered.Wait(TimeSpan.FromSeconds(5)), "Raster thread did not pick up queued frame.");
+
+        var backgroundTask = Task.Run(() => host.OnAppLifecycleChanged(MobileAppLifecycleState.Stopped));
+        Assert.True(
+            SpinWait.SpinUntil(() => host.DrawableSource!.IsBackgroundSuspended, TimeSpan.FromSeconds(5)),
+            "OnAppLifecycleChanged did not suspend drawable acquisition before flushing.");
+
+        // Release the blocked in-flight Raster frame and verify backgrounding waits for full completion.
+        allowRasterFinish.Set();
+        await backgroundTask;
+
+        Assert.True(host.DrawableSource!.IsBackgroundSuspended);
+        Assert.Equal(backend.SubmittedFrames, backend.CompletedFrames);
+        Assert.Equal(0, host.DrawableSource.OutstandingDrawableCount);
+    }
+
+    [Fact]
+    public void TouchInputRouter_ReleasesPointerCaptureOnNormalEnded_PreventingCrossControlMisrouting()
+    {
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var buttonA = arena.CreateNode(ElementTag.Button, "ButtonA");
+        var buttonB = arena.CreateNode(ElementTag.Button, "ButtonB");
+        arena.AppendChild(root, buttonA);
+        arena.AppendChild(root, buttonB);
+
+        arena.GetBoxModel(root).BorderBox = new LayoutRect(0, 0, 400, 800);
+        arena.GetBoxModel(buttonA).BorderBox = new LayoutRect(20, 40, 160, 60);
+        arena.GetBoxModel(buttonB).BorderBox = new LayoutRect(20, 140, 160, 60);
+
+        var aDownCount = 0;
+        var aUpCount = 0;
+        var aLostCaptureCount = 0;
+        var bDownCount = 0;
+        var bClickCount = 0;
+
+        arena.AddEventListener(buttonA, EventKind.PointerDown, e =>
+        {
+            aDownCount++;
+            arena.SetPointerCapture(buttonA, e.PointerId);
+        });
+        arena.AddEventListener(buttonA, EventKind.PointerUp, _ => aUpCount++);
+        arena.AddEventListener(buttonA, EventKind.LostPointerCapture, _ => aLostCaptureCount++);
+        arena.AddEventListener(buttonB, EventKind.PointerDown, _ => bDownCount++);
+        arena.AddEventListener(buttonB, EventKind.Click, _ => bClickCount++);
+
+        var router = new TouchInputRouter(arena, root);
+
+        // First touch (PointerId = 0) captures on buttonA and ends normally
+        router.ProcessTouch(new TouchPoint(0, 60f, 60f, 1f, TouchPhase.Began), timestampMs: 100);
+        Assert.True(arena.HasPointerCapture(buttonA, pointerId: 0));
+        router.ProcessTouch(new TouchPoint(0, 60f, 60f, 1f, TouchPhase.Ended), timestampMs: 130);
+
+        // P1-7: Capture must have been released after PointerUp so PointerId 0 is free for the next touch!
+        Assert.Equal(1, aDownCount);
+        Assert.Equal(1, aUpCount);
+        Assert.Equal(1, aLostCaptureCount);
+        Assert.False(arena.HasPointerCapture(buttonA, pointerId: 0));
+
+        // Second touch reusing PointerId = 0 on buttonB must route cleanly to buttonB, NOT buttonA!
+        router.ProcessTouch(new TouchPoint(0, 60f, 160f, 1f, TouchPhase.Began), timestampMs: 500);
+        router.ProcessTouch(new TouchPoint(0, 60f, 160f, 1f, TouchPhase.Ended), timestampMs: 530);
+
+        Assert.Equal(1, aDownCount);
+        Assert.Equal(1, bDownCount);
+        Assert.Equal(1, bClickCount);
     }
 
     private static NodeId FindNodeByText(NodeArena arena, NodeId current, string expectedText)

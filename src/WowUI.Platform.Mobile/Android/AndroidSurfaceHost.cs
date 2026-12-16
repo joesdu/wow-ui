@@ -430,9 +430,18 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
             throw new ArgumentException("ANativeWindow handle must be non-zero.", nameof(nativeSurfaceHandle));
         }
 
-        // Release any previous native window lease cleanly if recreated without an intervening OnSurfaceDestroyed.
+        // If a new surface arrives without an intervening OnSurfaceDestroyed, drain the Raster thread
+        // and detach the active swapchain/EGLSurface first so UI-thread EGL operations never race Raster.
         if (_nativeWindowHandle != 0)
         {
+            if (_backend is { IsDisposed: false } existingBackend)
+            {
+                _backendBridge.DetachSurfaceKeepContext(existingBackend);
+            }
+
+            _vulkanProvider?.Dispose();
+            _vulkanProvider = null;
+            _glesProvider?.DetachWindowSurfaceKeepContext();
             ReleaseActiveWindowLease();
         }
 
@@ -443,8 +452,27 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
         LiveNativeWindowLeaseCount++;
         _nativeWindowHandle = nativeSurfaceHandle;
 
-        UpdateMetricsCore(physicalWidth, physicalHeight, scaleFactor);
-        BindSurfaceToBackend(nativeSurfaceHandle, _physicalWidth, _physicalHeight, CurrentMetrics.ScaleFactor, isRecreation);
+        try
+        {
+            UpdateMetricsCore(physicalWidth, physicalHeight, scaleFactor);
+            BindSurfaceToBackend(nativeSurfaceHandle, _physicalWidth, _physicalHeight, CurrentMetrics.ScaleFactor, isRecreation);
+        }
+        catch
+        {
+            // Roll back all partially attached surface resources and release the ANativeWindow lease on failure.
+            if (_backend is { IsDisposed: false } failedBackend)
+            {
+                _backendBridge.DetachSurfaceKeepContext(failedBackend);
+            }
+
+            _vulkanProvider?.Dispose();
+            _vulkanProvider = null;
+            _glesProvider?.DetachWindowSurfaceKeepContext();
+            ReleaseActiveWindowLease();
+            Choreographer.UpdateSurfaceState(SurfaceState.Lost);
+            TransitionSurfaceState(SurfaceState.Lost);
+            throw;
+        }
 
         SurfaceCreationCount++;
         if (isRecreation)
@@ -487,7 +515,7 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
     /// <inheritdoc />
     public void OnSurfaceDestroyed()
     {
-        if (_disposed || SurfaceState == SurfaceState.Lost)
+        if (_disposed || (SurfaceState == SurfaceState.Lost && _nativeWindowHandle == 0))
         {
             return;
         }
@@ -623,7 +651,10 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
         _glesProvider ??= new AndroidOpenGlesSurfaceProvider(_driver);
         if (_driver.IsOpenGlesAvailable)
         {
-            _ = _glesProvider.AttachWindowSurface(nativeWindow);
+            if (!_glesProvider.AttachWindowSurface(nativeWindow))
+            {
+                throw new InvalidOperationException("Failed to create or bind Android EGLWindowSurface for OpenGL ES 3.0 fallback.");
+            }
         }
 
         ActiveBackendKind = AndroidGraphicsBackendKind.OpenGles3;

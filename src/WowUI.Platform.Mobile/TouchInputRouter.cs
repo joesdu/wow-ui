@@ -343,6 +343,14 @@ public sealed class TouchInputRouter
             }
         }
 
+        // Release any active pointer capture for this pointer ID on normal TouchPhase.Ended (W3C Pointer Events)
+        // so subsequent touches reusing pointer ID 0 are never misrouted to a previously captured control.
+        var captured = _arena.GetPointerCapture(touch.PointerId);
+        if (!captured.IsNone && _arena.IsAlive(captured))
+        {
+            _ = _arena.ReleasePointerCapture(captured, touch.PointerId);
+        }
+
         if (_activeCount == 0)
         {
             GestureState = TouchGestureState.Idle;

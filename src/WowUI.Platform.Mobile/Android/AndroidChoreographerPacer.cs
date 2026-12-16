@@ -5,8 +5,19 @@ using WowUI.Platform.Abstractions;
 
 namespace WowUI.Platform.Mobile.Android;
 
+/// <summary>Native Android <c>AChoreographer</c> callback API tier resolved at runtime.</summary>
+public enum AndroidChoreographerCallbackApi : byte
+{
+    None = 0,
+    /// <summary>Android API 24–28 <c>AChoreographer_postFrameCallback</c> (<c>long</c>/<c>nint</c> frame time).</summary>
+    Api24Legacy = 1,
+    /// <summary>Android API 29+ <c>AChoreographer_postFrameCallback64</c> (<c>int64_t</c> frame time).</summary>
+    Api29Frame64 = 2
+}
+
 /// <summary>
-/// VSync frame pacer backed by Android <c>AChoreographer</c> with automatic background pausing.
+/// VSync frame pacer backed by Android <c>AChoreographer</c> with automatic background pausing
+/// and runtime API 29 (<c>AChoreographer_postFrameCallback64</c>) to API 24 (<c>AChoreographer_postFrameCallback</c>) fallback.
 /// When the app is <see cref="MobileAppLifecycleState.Paused"/>, <see cref="MobileAppLifecycleState.Stopped"/>,
 /// <see cref="MobileAppLifecycleState.Destroyed"/>, or the surface is not <see cref="SurfaceState.Active"/>,
 /// all VSync ticks are suppressed so zero CPU/GPU frames are wasted in the background.
@@ -14,6 +25,7 @@ namespace WowUI.Platform.Mobile.Android;
 public sealed unsafe class AndroidChoreographerPacer : IDisposable
 {
     private static readonly ConcurrentDictionary<nint, WeakReference<AndroidChoreographerPacer>> s_livePacers = new();
+    private static readonly Lazy<(AndroidChoreographerCallbackApi Api, nint PostFnPtr)> s_resolvedNativeApi = new(ResolveNativeChoreographerApi);
     private static long s_nextToken;
 
     private readonly TimeProvider _timeProvider;
@@ -23,6 +35,8 @@ public sealed unsafe class AndroidChoreographerPacer : IDisposable
     private SurfaceState _surfaceState = SurfaceState.None;
     private bool _manualPause;
     private bool _frameScheduled;
+    private bool _nativeScheduled;
+    private bool _isDispatching;
     private bool _disposed;
 
     public AndroidChoreographerPacer(float refreshRateHz = 60f, TimeProvider? timeProvider = null)
@@ -30,6 +44,22 @@ public sealed unsafe class AndroidChoreographerPacer : IDisposable
         RefreshRateHz = MathF.Max(1f, refreshRateHz);
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
+
+    /// <summary>Selects the highest available <c>AChoreographer</c> callback export (API 29 64-bit preferred over API 24 legacy).</summary>
+    public static AndroidChoreographerCallbackApi SelectCallbackApi(bool hasPostFrameCallback64, bool hasLegacyPostFrameCallback)
+    {
+        if (hasPostFrameCallback64)
+        {
+            return AndroidChoreographerCallbackApi.Api29Frame64;
+        }
+
+        return hasLegacyPostFrameCallback
+            ? AndroidChoreographerCallbackApi.Api24Legacy
+            : AndroidChoreographerCallbackApi.None;
+    }
+
+    /// <summary>Active native <c>AChoreographer</c> callback tier resolved on this runtime (<see cref="AndroidChoreographerCallbackApi.None"/> off-Android).</summary>
+    public static AndroidChoreographerCallbackApi ResolvedNativeCallbackApi => s_resolvedNativeApi.Value.Api;
 
     /// <summary>Target display refresh rate in Hertz (typically 60, 90, or 120).</summary>
     public float RefreshRateHz { get; private set; }
@@ -45,6 +75,9 @@ public sealed unsafe class AndroidChoreographerPacer : IDisposable
 
     /// <summary>Number of frame callbacks queued via <see cref="RequestNextFrame"/>.</summary>
     public int ScheduledCallbackCount { get; private set; }
+
+    /// <summary>Number of distinct native VSync callback postings scheduled (guaranteed at most 1 per frame).</summary>
+    public int NativeCallbackPostCount { get; private set; }
 
     /// <summary>Number of VSync frames actually delivered to callbacks.</summary>
     public int DeliveredFrameCount { get; private set; }
@@ -78,10 +111,9 @@ public sealed unsafe class AndroidChoreographerPacer : IDisposable
         {
             _frameScheduled = false;
         }
-        else if (_pendingCallbacks.Count > 0 && !_frameScheduled)
+        else if (_pendingCallbacks.Count > 0)
         {
-            _frameScheduled = true;
-            PostNativeChoreographerCallbackIfAndroid();
+            EnsureNativeFrameScheduled();
         }
     }
 
@@ -98,10 +130,9 @@ public sealed unsafe class AndroidChoreographerPacer : IDisposable
         {
             _frameScheduled = false;
         }
-        else if (_pendingCallbacks.Count > 0 && !_frameScheduled)
+        else if (_pendingCallbacks.Count > 0)
         {
-            _frameScheduled = true;
-            PostNativeChoreographerCallbackIfAndroid();
+            EnsureNativeFrameScheduled();
         }
     }
 
@@ -121,10 +152,9 @@ public sealed unsafe class AndroidChoreographerPacer : IDisposable
         }
 
         _manualPause = false;
-        if (!IsPaused && _pendingCallbacks.Count > 0 && !_frameScheduled)
+        if (!IsPaused && _pendingCallbacks.Count > 0)
         {
-            _frameScheduled = true;
-            PostNativeChoreographerCallbackIfAndroid();
+            EnsureNativeFrameScheduled();
         }
     }
 
@@ -136,10 +166,9 @@ public sealed unsafe class AndroidChoreographerPacer : IDisposable
 
         _pendingCallbacks.Enqueue(onVsync);
         ScheduledCallbackCount++;
-        if (!IsPaused && !_frameScheduled)
+        if (!IsPaused && !_isDispatching)
         {
-            _frameScheduled = true;
-            PostNativeChoreographerCallbackIfAndroid();
+            EnsureNativeFrameScheduled();
         }
     }
 
@@ -161,6 +190,10 @@ public sealed unsafe class AndroidChoreographerPacer : IDisposable
             return 0;
         }
 
+        // The scheduled native callback has now fired; clear pending flags before checking pause or dispatching.
+        _nativeScheduled = false;
+        _frameScheduled = false;
+
         if (IsPaused)
         {
             SuppressedTickCount++;
@@ -168,8 +201,6 @@ public sealed unsafe class AndroidChoreographerPacer : IDisposable
         }
 
         var timestampNanos = frameTimeNanos ?? GetTimestampNanos();
-        _frameScheduled = false;
-
         var batchCount = _pendingCallbacks.Count;
         if (batchCount == 0)
         {
@@ -178,16 +209,24 @@ public sealed unsafe class AndroidChoreographerPacer : IDisposable
 
         LastFrameTimestampNanos = timestampNanos;
         var executed = 0;
-        for (var i = 0; i < batchCount; i++)
+        _isDispatching = true;
+        try
         {
-            if (IsPaused)
+            for (var i = 0; i < batchCount; i++)
             {
-                break;
-            }
+                if (IsPaused)
+                {
+                    break;
+                }
 
-            var callback = _pendingCallbacks.Dequeue();
-            callback(timestampNanos);
-            executed++;
+                var callback = _pendingCallbacks.Dequeue();
+                callback(timestampNanos);
+                executed++;
+            }
+        }
+        finally
+        {
+            _isDispatching = false;
         }
 
         if (executed > 0)
@@ -195,18 +234,37 @@ public sealed unsafe class AndroidChoreographerPacer : IDisposable
             DeliveredFrameCount++;
         }
 
+        // Schedule at most ONE native VSync callback if callbacks re-requested another frame during dispatch.
         if (!IsPaused && _pendingCallbacks.Count > 0)
         {
-            _frameScheduled = true;
-            PostNativeChoreographerCallbackIfAndroid();
+            EnsureNativeFrameScheduled();
         }
 
         return executed;
     }
 
+    private void EnsureNativeFrameScheduled()
+    {
+        if (IsPaused || _nativeScheduled)
+        {
+            return;
+        }
+
+        _frameScheduled = true;
+        _nativeScheduled = true;
+        NativeCallbackPostCount++;
+        PostNativeChoreographerCallbackIfAndroid();
+    }
+
     private void PostNativeChoreographerCallbackIfAndroid()
     {
         if (!OperatingSystem.IsAndroid() || _disposed)
+        {
+            return;
+        }
+
+        var (api, postFnPtr) = s_resolvedNativeApi.Value;
+        if (api == AndroidChoreographerCallbackApi.None)
         {
             return;
         }
@@ -223,14 +281,53 @@ public sealed unsafe class AndroidChoreographerPacer : IDisposable
             s_livePacers[_callbackToken] = new WeakReference<AndroidChoreographerPacer>(this);
         }
 
-        AndroidNativeInterop.AChoreographerPostFrameCallback64(
-            choreographer,
-            &OnNativeChoreographerFrame,
-            _callbackToken);
+        if (api == AndroidChoreographerCallbackApi.Api29Frame64 && postFnPtr != 0)
+        {
+            var post64 = (delegate* unmanaged[Cdecl]<nint, delegate* unmanaged[Cdecl]<long, nint, void>, nint, void>)postFnPtr;
+            post64(choreographer, &OnNativeChoreographerFrame64, _callbackToken);
+        }
+        else if (api == AndroidChoreographerCallbackApi.Api24Legacy)
+        {
+            AndroidNativeInterop.AChoreographerPostFrameCallbackLegacy(
+                choreographer,
+                &OnNativeChoreographerFrameLegacy,
+                _callbackToken);
+        }
+    }
+
+    private static (AndroidChoreographerCallbackApi Api, nint PostFnPtr) ResolveNativeChoreographerApi()
+    {
+        if (!OperatingSystem.IsAndroid())
+        {
+            return (AndroidChoreographerCallbackApi.None, 0);
+        }
+
+        if (!NativeLibrary.TryLoad("libandroid.so", out var lib))
+        {
+            return (AndroidChoreographerCallbackApi.None, 0);
+        }
+
+        var has64 = NativeLibrary.TryGetExport(lib, "AChoreographer_postFrameCallback64", out var fn64) && fn64 != 0;
+        var hasLegacy = NativeLibrary.TryGetExport(lib, "AChoreographer_postFrameCallback", out var fnLegacy) && fnLegacy != 0;
+        var selected = SelectCallbackApi(has64, hasLegacy);
+        // Keep libandroid.so loaded for process lifetime when holding the resolved function pointer.
+        return selected switch
+        {
+            AndroidChoreographerCallbackApi.Api29Frame64 => (selected, fn64),
+            AndroidChoreographerCallbackApi.Api24Legacy => (selected, fnLegacy),
+            _ => (AndroidChoreographerCallbackApi.None, 0)
+        };
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void OnNativeChoreographerFrame(long frameTimeNanos, nint data)
+    private static void OnNativeChoreographerFrame64(long frameTimeNanos, nint data)
+        => DispatchNativeFrame(frameTimeNanos, data);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnNativeChoreographerFrameLegacy(nint frameTimeNanos, nint data)
+        => DispatchNativeFrame(unchecked((long)frameTimeNanos), data);
+
+    private static void DispatchNativeFrame(long frameTimeNanos, nint data)
     {
         if (data == 0)
         {
@@ -272,6 +369,7 @@ public sealed unsafe class AndroidChoreographerPacer : IDisposable
 
         _disposed = true;
         _frameScheduled = false;
+        _nativeScheduled = false;
         _pendingCallbacks.Clear();
         if (_callbackToken != 0)
         {
