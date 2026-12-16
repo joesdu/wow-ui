@@ -189,7 +189,9 @@ public sealed class CompoundSelector
         IReadOnlyCollection<ushort> classes,
         ulong nodeClassMask,
         ulong nodeAttrMask,
-        ElementStateFlags nodeState)
+        ElementStateFlags nodeState,
+        bool classesExact = false,
+        ulong packedClasses = 0UL)
     {
         // Fast-path bitmask rejection (3 bitwise ops eliminate the vast majority of non-matching rules)
         if ((nodeState & RequiredState) != RequiredState) return false;
@@ -197,13 +199,27 @@ public sealed class CompoundSelector
         if ((nodeAttrMask & RequiredAttributeMask) != RequiredAttributeMask) return false;
         if (Tag.HasValue && arena.GetTag(node) != Tag.Value) return false;
 
-        // Exact class verification (guards against mod-64 Bloom collisions)
-        for (var i = 0; i < _classAtoms.Length; i++)
+        // Exact class verification (guards against mod-64 Bloom collisions; uses 4-slot packed ulong when <=4 classes)
+        if (classesExact)
         {
-            var atom = _classAtoms[i];
-            if (atom != 0 && !StyleSelector.HasClassAtom(classes, atom))
+            for (var i = 0; i < _classAtoms.Length; i++)
             {
-                return false;
+                var atom = _classAtoms[i];
+                if (atom != 0 && !ArenaStyleState.PackedContainsAtom(packedClasses, atom))
+                {
+                    return false;
+                }
+            }
+        }
+        else
+        {
+            for (var i = 0; i < _classAtoms.Length; i++)
+            {
+                var atom = _classAtoms[i];
+                if (atom != 0 && !StyleSelector.HasClassAtom(classes, atom))
+                {
+                    return false;
+                }
             }
         }
 
@@ -372,10 +388,12 @@ public sealed class StyleSelector
         bool hasAncestorBloom,
         ulong ancestorClassMask,
         ulong ancestorAttrMask,
-        ElementStateFlags ancestorStateMask)
+        ElementStateFlags ancestorStateMask,
+        bool classesExact = false,
+        ulong packedClasses = 0UL)
     {
         var subject = _segments[_segments.Length - 1];
-        if (!subject.MatchesNode(arena, arenaState, node, classes, nodeClassMask, nodeAttrMask, nodeState))
+        if (!subject.MatchesNode(arena, arenaState, node, classes, nodeClassMask, nodeAttrMask, nodeState, classesExact, packedClasses))
         {
             return false;
         }

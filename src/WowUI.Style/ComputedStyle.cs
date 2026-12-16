@@ -531,20 +531,78 @@ internal sealed class ArenaStyleState
         ElementStateFlags state,
         IReadOnlyCollection<ushort> classes,
         ulong classMask,
+        ulong packedClasses,
+        bool classesExact,
         ulong attrMask,
         ushort scope)
     {
         _hasMatchSnapshot[slot] = true;
         _lastStates[slot] = state;
         _lastClassMasks[slot] = classMask;
-        _lastClassesExact[slot] = TryPackClassAtoms(classes, out var packed);
-        _lastPackedClasses[slot] = packed;
+        _lastClassesExact[slot] = classesExact;
+        _lastPackedClasses[slot] = packedClasses;
         _lastClassCounts[slot] = classes.Count;
-        _lastClassFingerprints[slot] = _lastClassesExact[slot] ? 0UL : ComputeClassFingerprint(classes);
+        _lastClassFingerprints[slot] = classesExact ? 0UL : ComputeClassFingerprint(classes);
         _lastAttrMasks[slot] = attrMask;
         _lastScopes[slot] = scope;
         _dirtyAttrMasks[slot] = 0UL;
         _hasDirtyAttr[slot] = false;
+    }
+
+    public static ulong ComputeClassMaskAndPack(
+        IReadOnlyCollection<ushort> classes,
+        out ulong packedClasses,
+        out bool classesExact)
+    {
+        var count = classes.Count;
+        if (count == 0)
+        {
+            packedClasses = 0UL;
+            classesExact = true;
+            return 0UL;
+        }
+
+        ulong mask = 0UL;
+        if (count <= 4)
+        {
+            ulong packed = 0UL;
+            var shift = 0;
+            if (classes is HashSet<ushort> set)
+            {
+                foreach (var atom in set)
+                {
+                    mask |= 1UL << (atom & 63);
+                    packed |= (ulong)atom << shift;
+                    shift += 16;
+                }
+            }
+            else if (classes is ushort[] arr)
+            {
+                for (var i = 0; i < arr.Length; i++)
+                {
+                    var atom = arr[i];
+                    mask |= 1UL << (atom & 63);
+                    packed |= (ulong)atom << shift;
+                    shift += 16;
+                }
+            }
+            else
+            {
+                foreach (var atom in classes)
+                {
+                    mask |= 1UL << (atom & 63);
+                    packed |= (ulong)atom << shift;
+                    shift += 16;
+                }
+            }
+            packedClasses = packed;
+            classesExact = true;
+            return mask;
+        }
+
+        packedClasses = 0UL;
+        classesExact = false;
+        return StyleSelector.ComputeClassBitmask(classes);
     }
 
     public ReadOnlySpan<ResolvedStyleSheet> GetCombinedSheetsSpan(ResolvedStyleSheet? scopedSheet)

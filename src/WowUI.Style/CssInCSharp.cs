@@ -47,65 +47,142 @@ public readonly record struct StyleSheetHandle(uint Value)
 
 public sealed class StyleDeclaration
 {
-    public Optional<bool> IsFlexRow { get; set; }
-    public Optional<float> Width { get; set; }
-    public Optional<CssLength> WidthLength { get; set; }
-    public Optional<float> Height { get; set; }
-    public Optional<CssLength> HeightLength { get; set; }
-    public Optional<float> Gap { get; set; }
-    public Optional<CssLength> GapLength { get; set; }
-    public Optional<float> FlexGrow { get; set; }
-    public Optional<EdgeInsets> Padding { get; set; }
-    public Optional<CssEdgeInsets> PaddingLength { get; set; }
-    public Optional<EdgeInsets> Margin { get; set; }
-    public Optional<CssEdgeInsets> MarginLength { get; set; }
-    public Optional<EdgeInsets> Border { get; set; }
-    public Optional<CssEdgeInsets> BorderLength { get; set; }
-    public Optional<ColorRgba> Background { get; set; }
-    public Optional<ColorRgba> BorderColor { get; set; }
-    public Optional<ColorRgba> Color { get; set; }
-    public Optional<float> BorderRadius { get; set; }
-    public Optional<CssLength> BorderRadiusLength { get; set; }
-    public Optional<float> FontSize { get; set; }
-    public Optional<CssLength> FontSizeLength { get; set; }
-    public Optional<int> FontWeight { get; set; }
-    public Optional<float> LineHeight { get; set; }
-    public Optional<float> Opacity { get; set; }
-    public Optional<float> TranslateX { get; set; }
-    public Optional<float> TranslateY { get; set; }
-    public Optional<byte> JustifyContent { get; set; }
-    public Optional<byte> AlignItems { get; set; }
+    private const uint BitIsFlexRow = 1u << 0;
+    private const uint BitWidth = 1u << 1;
+    private const uint BitHeight = 1u << 2;
+    private const uint BitGap = 1u << 3;
+    private const uint BitFlexGrow = 1u << 4;
+    private const uint BitPadding = 1u << 5;
+    private const uint BitMargin = 1u << 6;
+    private const uint BitBorder = 1u << 7;
+    private const uint BitJustifyContent = 1u << 8;
+    private const uint BitAlignItems = 1u << 9;
+    private const uint BitBackground = 1u << 10;
+    private const uint BitBorderColor = 1u << 11;
+    private const uint BitColor = 1u << 12;
+    private const uint BitBorderRadius = 1u << 13;
+    private const uint BitFontSize = 1u << 14;
+    private const uint BitFontWeight = 1u << 15;
+    private const uint BitLineHeight = 1u << 16;
+    private const uint BitOpacity = 1u << 17;
+    private const uint BitTranslateX = 1u << 18;
+    private const uint BitTranslateY = 1u << 19;
+    private const uint BitWidthLength = 1u << 20;
+    private const uint BitHeightLength = 1u << 21;
+    private const uint BitGapLength = 1u << 22;
+    private const uint BitPaddingLength = 1u << 23;
+    private const uint BitMarginLength = 1u << 24;
+    private const uint BitBorderLength = 1u << 25;
+    private const uint BitBorderRadiusLength = 1u << 26;
+    private const uint BitFontSizeLength = 1u << 27;
+
+    private const uint LayoutGroupMask =
+        BitIsFlexRow | BitWidth | BitWidthLength | BitHeight | BitHeightLength |
+        BitGap | BitGapLength | BitFlexGrow | BitPadding | BitPaddingLength |
+        BitMargin | BitMarginLength | BitBorder | BitBorderLength |
+        BitJustifyContent | BitAlignItems;
+
+    private const uint VisualGroupMask =
+        BitBackground | BitBorderColor | BitColor | BitBorderRadius | BitBorderRadiusLength |
+        BitFontSize | BitFontSizeLength | BitFontWeight | BitLineHeight |
+        BitOpacity | BitTranslateX | BitTranslateY;
+
+    private uint _setMask;
+    private Optional<bool> _isFlexRow;
+    private Optional<float> _width;
+    private Optional<CssLength> _widthLength;
+    private Optional<float> _height;
+    private Optional<CssLength> _heightLength;
+    private Optional<float> _gap;
+    private Optional<CssLength> _gapLength;
+    private Optional<float> _flexGrow;
+    private Optional<EdgeInsets> _padding;
+    private Optional<CssEdgeInsets> _paddingLength;
+    private Optional<EdgeInsets> _margin;
+    private Optional<CssEdgeInsets> _marginLength;
+    private Optional<EdgeInsets> _border;
+    private Optional<CssEdgeInsets> _borderLength;
+    private Optional<ColorRgba> _background;
+    private Optional<ColorRgba> _borderColor;
+    private Optional<ColorRgba> _color;
+    private Optional<float> _borderRadius;
+    private Optional<CssLength> _borderRadiusLength;
+    private Optional<float> _fontSize;
+    private Optional<CssLength> _fontSizeLength;
+    private Optional<int> _fontWeight;
+    private Optional<float> _lineHeight;
+    private Optional<float> _opacity;
+    private Optional<float> _translateX;
+    private Optional<float> _translateY;
+    private Optional<byte> _justifyContent;
+    private Optional<byte> _alignItems;
+
+    private void UpdateMask(uint bit, bool hasValue)
+    {
+        if (hasValue) _setMask |= bit;
+        else _setMask &= ~bit;
+    }
+
+    public Optional<bool> IsFlexRow { get => _isFlexRow; set { _isFlexRow = value; UpdateMask(BitIsFlexRow, value.HasValue); } }
+    public Optional<float> Width { get => _width; set { _width = value; UpdateMask(BitWidth, value.HasValue); } }
+    public Optional<CssLength> WidthLength { get => _widthLength; set { _widthLength = value; UpdateMask(BitWidthLength, value.HasValue); } }
+    public Optional<float> Height { get => _height; set { _height = value; UpdateMask(BitHeight, value.HasValue); } }
+    public Optional<CssLength> HeightLength { get => _heightLength; set { _heightLength = value; UpdateMask(BitHeightLength, value.HasValue); } }
+    public Optional<float> Gap { get => _gap; set { _gap = value; UpdateMask(BitGap, value.HasValue); } }
+    public Optional<CssLength> GapLength { get => _gapLength; set { _gapLength = value; UpdateMask(BitGapLength, value.HasValue); } }
+    public Optional<float> FlexGrow { get => _flexGrow; set { _flexGrow = value; UpdateMask(BitFlexGrow, value.HasValue); } }
+    public Optional<EdgeInsets> Padding { get => _padding; set { _padding = value; UpdateMask(BitPadding, value.HasValue); } }
+    public Optional<CssEdgeInsets> PaddingLength { get => _paddingLength; set { _paddingLength = value; UpdateMask(BitPaddingLength, value.HasValue); } }
+    public Optional<EdgeInsets> Margin { get => _margin; set { _margin = value; UpdateMask(BitMargin, value.HasValue); } }
+    public Optional<CssEdgeInsets> MarginLength { get => _marginLength; set { _marginLength = value; UpdateMask(BitMarginLength, value.HasValue); } }
+    public Optional<EdgeInsets> Border { get => _border; set { _border = value; UpdateMask(BitBorder, value.HasValue); } }
+    public Optional<CssEdgeInsets> BorderLength { get => _borderLength; set { _borderLength = value; UpdateMask(BitBorderLength, value.HasValue); } }
+    public Optional<ColorRgba> Background { get => _background; set { _background = value; UpdateMask(BitBackground, value.HasValue); } }
+    public Optional<ColorRgba> BorderColor { get => _borderColor; set { _borderColor = value; UpdateMask(BitBorderColor, value.HasValue); } }
+    public Optional<ColorRgba> Color { get => _color; set { _color = value; UpdateMask(BitColor, value.HasValue); } }
+    public Optional<float> BorderRadius { get => _borderRadius; set { _borderRadius = value; UpdateMask(BitBorderRadius, value.HasValue); } }
+    public Optional<CssLength> BorderRadiusLength { get => _borderRadiusLength; set { _borderRadiusLength = value; UpdateMask(BitBorderRadiusLength, value.HasValue); } }
+    public Optional<float> FontSize { get => _fontSize; set { _fontSize = value; UpdateMask(BitFontSize, value.HasValue); } }
+    public Optional<CssLength> FontSizeLength { get => _fontSizeLength; set { _fontSizeLength = value; UpdateMask(BitFontSizeLength, value.HasValue); } }
+    public Optional<int> FontWeight { get => _fontWeight; set { _fontWeight = value; UpdateMask(BitFontWeight, value.HasValue); } }
+    public Optional<float> LineHeight { get => _lineHeight; set { _lineHeight = value; UpdateMask(BitLineHeight, value.HasValue); } }
+    public Optional<float> Opacity { get => _opacity; set { _opacity = value; UpdateMask(BitOpacity, value.HasValue); } }
+    public Optional<float> TranslateX { get => _translateX; set { _translateX = value; UpdateMask(BitTranslateX, value.HasValue); } }
+    public Optional<float> TranslateY { get => _translateY; set { _translateY = value; UpdateMask(BitTranslateY, value.HasValue); } }
+    public Optional<byte> JustifyContent { get => _justifyContent; set { _justifyContent = value; UpdateMask(BitJustifyContent, value.HasValue); } }
+    public Optional<byte> AlignItems { get => _alignItems; set { _alignItems = value; UpdateMask(BitAlignItems, value.HasValue); } }
 
     internal void CopyFrom(StyleDeclaration source)
     {
-        IsFlexRow = source.IsFlexRow;
-        Width = source.Width;
-        WidthLength = source.WidthLength;
-        Height = source.Height;
-        HeightLength = source.HeightLength;
-        Gap = source.Gap;
-        GapLength = source.GapLength;
-        FlexGrow = source.FlexGrow;
-        Padding = source.Padding;
-        PaddingLength = source.PaddingLength;
-        Margin = source.Margin;
-        MarginLength = source.MarginLength;
-        Border = source.Border;
-        BorderLength = source.BorderLength;
-        Background = source.Background;
-        BorderColor = source.BorderColor;
-        Color = source.Color;
-        BorderRadius = source.BorderRadius;
-        BorderRadiusLength = source.BorderRadiusLength;
-        FontSize = source.FontSize;
-        FontSizeLength = source.FontSizeLength;
-        FontWeight = source.FontWeight;
-        LineHeight = source.LineHeight;
-        Opacity = source.Opacity;
-        TranslateX = source.TranslateX;
-        TranslateY = source.TranslateY;
-        JustifyContent = source.JustifyContent;
-        AlignItems = source.AlignItems;
+        _setMask = source._setMask;
+        _isFlexRow = source._isFlexRow;
+        _width = source._width;
+        _widthLength = source._widthLength;
+        _height = source._height;
+        _heightLength = source._heightLength;
+        _gap = source._gap;
+        _gapLength = source._gapLength;
+        _flexGrow = source._flexGrow;
+        _padding = source._padding;
+        _paddingLength = source._paddingLength;
+        _margin = source._margin;
+        _marginLength = source._marginLength;
+        _border = source._border;
+        _borderLength = source._borderLength;
+        _background = source._background;
+        _borderColor = source._borderColor;
+        _color = source._color;
+        _borderRadius = source._borderRadius;
+        _borderRadiusLength = source._borderRadiusLength;
+        _fontSize = source._fontSize;
+        _fontSizeLength = source._fontSizeLength;
+        _fontWeight = source._fontWeight;
+        _lineHeight = source._lineHeight;
+        _opacity = source._opacity;
+        _translateX = source._translateX;
+        _translateY = source._translateY;
+        _justifyContent = source._justifyContent;
+        _alignItems = source._alignItems;
     }
 
     internal void ApplyTo(
@@ -115,146 +192,155 @@ public sealed class StyleDeclaration
         float parentFontSize,
         float rootFontSize)
     {
-        if (IsFlexRow.HasValue) target.IsFlexRow = IsFlexRow.Value;
+        var mask = _setMask;
+        if (mask == 0u) return;
 
-        if (Width.HasValue)
+        if ((mask & LayoutGroupMask) != 0u)
         {
-            target.HasExplicitWidth = true;
-            target.Width = Width.Value;
-            pending.HasWidth = false;
-        }
-        else if (WidthLength.HasValue)
-        {
-            pending.Width = WidthLength.Value;
-            pending.HasWidth = true;
-            pending.HasAny = true;
-            pending.Deps |= PendingLengthValues.TrackDeps(WidthLength.Value);
-        }
+            if ((mask & BitIsFlexRow) != 0u) target.IsFlexRow = _isFlexRow.Value;
 
-        if (Height.HasValue)
-        {
-            target.HasExplicitHeight = true;
-            target.Height = Height.Value;
-            pending.HasHeight = false;
-        }
-        else if (HeightLength.HasValue)
-        {
-            pending.Height = HeightLength.Value;
-            pending.HasHeight = true;
-            pending.HasAny = true;
-            pending.Deps |= PendingLengthValues.TrackDeps(HeightLength.Value);
-        }
-
-        if (Gap.HasValue)
-        {
-            target.Gap = Gap.Value;
-            pending.HasGap = false;
-        }
-        else if (GapLength.HasValue)
-        {
-            pending.Gap = GapLength.Value;
-            pending.HasGap = true;
-            pending.HasAny = true;
-            pending.Deps |= PendingLengthValues.TrackDeps(GapLength.Value);
-        }
-
-        if (FlexGrow.HasValue) target.FlexGrow = FlexGrow.Value;
-
-        if (Padding.HasValue)
-        {
-            target.Padding = Padding.Value;
-            pending.HasPadding = false;
-        }
-        else if (PaddingLength.HasValue)
-        {
-            pending.Padding = PaddingLength.Value;
-            pending.HasPadding = true;
-            pending.HasAny = true;
-            pending.Deps |= PendingLengthValues.TrackDeps(PaddingLength.Value);
-        }
-
-        if (Margin.HasValue)
-        {
-            target.Margin = Margin.Value;
-            pending.HasMargin = false;
-        }
-        else if (MarginLength.HasValue)
-        {
-            pending.Margin = MarginLength.Value;
-            pending.HasMargin = true;
-            pending.HasAny = true;
-            pending.Deps |= PendingLengthValues.TrackDeps(MarginLength.Value);
-        }
-
-        if (Border.HasValue)
-        {
-            target.Border = Border.Value;
-            pending.HasBorder = false;
-        }
-        else if (BorderLength.HasValue)
-        {
-            pending.Border = BorderLength.Value;
-            pending.HasBorder = true;
-            pending.HasAny = true;
-            pending.Deps |= PendingLengthValues.TrackDeps(BorderLength.Value);
-        }
-
-        if (JustifyContent.HasValue) target.JustifyContent = JustifyContent.Value;
-        if (AlignItems.HasValue) target.AlignItems = AlignItems.Value;
-
-        if (Background.HasValue) target.BackgroundRgba = Background.Value.Packed;
-        if (BorderColor.HasValue) target.BorderColorRgba = BorderColor.Value.Packed;
-        if (Color.HasValue)
-        {
-            target.TextColorRgba = Color.Value.Packed;
-            explicitInherited |= InheritedPropertyFlags.Color;
-        }
-
-        if (BorderRadius.HasValue)
-        {
-            target.BorderRadius = BorderRadius.Value;
-            pending.HasBorderRadius = false;
-        }
-        else if (BorderRadiusLength.HasValue)
-        {
-            pending.BorderRadius = BorderRadiusLength.Value;
-            pending.HasBorderRadius = true;
-            pending.HasAny = true;
-            pending.Deps |= PendingLengthValues.TrackDeps(BorderRadiusLength.Value);
-        }
-
-        if (FontSize.HasValue)
-        {
-            target.FontSize = FontSize.Value;
-            explicitInherited |= InheritedPropertyFlags.FontSize;
-        }
-        else if (FontSizeLength.HasValue)
-        {
-            var fsLen = FontSizeLength.Value;
-            var fsCtx = new CssLengthContext(parentFontSize, parentFontSize, parentFontSize, rootFontSize);
-            if (fsLen.TryResolve(in fsCtx, out var resolvedFs, forFontSize: true))
+            if ((mask & BitWidth) != 0u)
             {
-                target.FontSize = resolvedFs;
-                explicitInherited |= InheritedPropertyFlags.FontSize;
-                if (fsLen.UsesEm || fsLen.UsesPercent) pending.Deps |= RelativeLengthDeps.UsesParentFontSize;
-                if (fsLen.UsesRem) pending.Deps |= RelativeLengthDeps.UsesRem;
+                target.HasExplicitWidth = true;
+                target.Width = _width.Value;
+                pending.HasWidth = false;
             }
+            else if ((mask & BitWidthLength) != 0u)
+            {
+                pending.Width = _widthLength.Value;
+                pending.HasWidth = true;
+                pending.HasAny = true;
+                pending.Deps |= PendingLengthValues.TrackDeps(_widthLength.Value);
+            }
+
+            if ((mask & BitHeight) != 0u)
+            {
+                target.HasExplicitHeight = true;
+                target.Height = _height.Value;
+                pending.HasHeight = false;
+            }
+            else if ((mask & BitHeightLength) != 0u)
+            {
+                pending.Height = _heightLength.Value;
+                pending.HasHeight = true;
+                pending.HasAny = true;
+                pending.Deps |= PendingLengthValues.TrackDeps(_heightLength.Value);
+            }
+
+            if ((mask & BitGap) != 0u)
+            {
+                target.Gap = _gap.Value;
+                pending.HasGap = false;
+            }
+            else if ((mask & BitGapLength) != 0u)
+            {
+                pending.Gap = _gapLength.Value;
+                pending.HasGap = true;
+                pending.HasAny = true;
+                pending.Deps |= PendingLengthValues.TrackDeps(_gapLength.Value);
+            }
+
+            if ((mask & BitFlexGrow) != 0u) target.FlexGrow = _flexGrow.Value;
+
+            if ((mask & BitPadding) != 0u)
+            {
+                target.Padding = _padding.Value;
+                pending.HasPadding = false;
+            }
+            else if ((mask & BitPaddingLength) != 0u)
+            {
+                pending.Padding = _paddingLength.Value;
+                pending.HasPadding = true;
+                pending.HasAny = true;
+                pending.Deps |= PendingLengthValues.TrackDeps(_paddingLength.Value);
+            }
+
+            if ((mask & BitMargin) != 0u)
+            {
+                target.Margin = _margin.Value;
+                pending.HasMargin = false;
+            }
+            else if ((mask & BitMarginLength) != 0u)
+            {
+                pending.Margin = _marginLength.Value;
+                pending.HasMargin = true;
+                pending.HasAny = true;
+                pending.Deps |= PendingLengthValues.TrackDeps(_marginLength.Value);
+            }
+
+            if ((mask & BitBorder) != 0u)
+            {
+                target.Border = _border.Value;
+                pending.HasBorder = false;
+            }
+            else if ((mask & BitBorderLength) != 0u)
+            {
+                pending.Border = _borderLength.Value;
+                pending.HasBorder = true;
+                pending.HasAny = true;
+                pending.Deps |= PendingLengthValues.TrackDeps(_borderLength.Value);
+            }
+
+            if ((mask & BitJustifyContent) != 0u) target.JustifyContent = _justifyContent.Value;
+            if ((mask & BitAlignItems) != 0u) target.AlignItems = _alignItems.Value;
         }
 
-        if (FontWeight.HasValue)
+        if ((mask & VisualGroupMask) != 0u)
         {
-            target.FontWeight = FontWeight.Value;
-            explicitInherited |= InheritedPropertyFlags.FontWeight;
-        }
-        if (LineHeight.HasValue)
-        {
-            target.LineHeight = LineHeight.Value;
-            explicitInherited |= InheritedPropertyFlags.LineHeight;
-        }
+            if ((mask & BitBackground) != 0u) target.BackgroundRgba = _background.Value.Packed;
+            if ((mask & BitBorderColor) != 0u) target.BorderColorRgba = _borderColor.Value.Packed;
+            if ((mask & BitColor) != 0u)
+            {
+                target.TextColorRgba = _color.Value.Packed;
+                explicitInherited |= InheritedPropertyFlags.Color;
+            }
 
-        if (Opacity.HasValue) target.Opacity = Opacity.Value;
-        if (TranslateX.HasValue) target.TranslateX = TranslateX.Value;
-        if (TranslateY.HasValue) target.TranslateY = TranslateY.Value;
+            if ((mask & BitBorderRadius) != 0u)
+            {
+                target.BorderRadius = _borderRadius.Value;
+                pending.HasBorderRadius = false;
+            }
+            else if ((mask & BitBorderRadiusLength) != 0u)
+            {
+                pending.BorderRadius = _borderRadiusLength.Value;
+                pending.HasBorderRadius = true;
+                pending.HasAny = true;
+                pending.Deps |= PendingLengthValues.TrackDeps(_borderRadiusLength.Value);
+            }
+
+            if ((mask & BitFontSize) != 0u)
+            {
+                target.FontSize = _fontSize.Value;
+                explicitInherited |= InheritedPropertyFlags.FontSize;
+            }
+            else if ((mask & BitFontSizeLength) != 0u)
+            {
+                var fsLen = _fontSizeLength.Value;
+                var fsCtx = new CssLengthContext(parentFontSize, parentFontSize, parentFontSize, rootFontSize);
+                if (fsLen.TryResolve(in fsCtx, out var resolvedFs, forFontSize: true))
+                {
+                    target.FontSize = resolvedFs;
+                    explicitInherited |= InheritedPropertyFlags.FontSize;
+                    if (fsLen.UsesEm || fsLen.UsesPercent) pending.Deps |= RelativeLengthDeps.UsesParentFontSize;
+                    if (fsLen.UsesRem) pending.Deps |= RelativeLengthDeps.UsesRem;
+                }
+            }
+
+            if ((mask & BitFontWeight) != 0u)
+            {
+                target.FontWeight = _fontWeight.Value;
+                explicitInherited |= InheritedPropertyFlags.FontWeight;
+            }
+            if ((mask & BitLineHeight) != 0u)
+            {
+                target.LineHeight = _lineHeight.Value;
+                explicitInherited |= InheritedPropertyFlags.LineHeight;
+            }
+
+            if ((mask & BitOpacity) != 0u) target.Opacity = _opacity.Value;
+            if ((mask & BitTranslateX) != 0u) target.TranslateX = _translateX.Value;
+            if ((mask & BitTranslateY) != 0u) target.TranslateY = _translateY.Value;
+        }
     }
 }
 
@@ -318,9 +404,26 @@ internal readonly struct CombinatorAncestorEntry(
     public ulong RelativeDepthMask { get; } = relativeDepthMask;
 }
 
+internal readonly struct RuleMatchKey(
+    ElementStateFlags requiredState,
+    ulong requiredClassMask,
+    ulong requiredAttributeMask,
+    ulong requiredAncestorClassMask,
+    ulong requiredAncestorAttributeMask,
+    ElementStateFlags requiredAncestorStateMask)
+{
+    public readonly ElementStateFlags RequiredState = requiredState;
+    public readonly ulong RequiredClassMask = requiredClassMask;
+    public readonly ulong RequiredAttributeMask = requiredAttributeMask;
+    public readonly ulong RequiredAncestorClassMask = requiredAncestorClassMask;
+    public readonly ulong RequiredAncestorAttributeMask = requiredAncestorAttributeMask;
+    public readonly ElementStateFlags RequiredAncestorStateMask = requiredAncestorStateMask;
+}
+
 public sealed class ResolvedStyleSheet
 {
     private readonly StyleRule[] _sortedRules;
+    private readonly RuleMatchKey[] _ruleKeys;
     private readonly CombinatorAncestorEntry[] _combinatorAncestors;
 
     public ResolvedStyleSheet(ushort scopeId, uint themeHash, IReadOnlyList<StyleRule> rules)
@@ -329,6 +432,7 @@ public sealed class ResolvedStyleSheet
         ThemeHash = themeHash;
         Rules = rules;
         _sortedRules = SortByCascadeOrder(rules);
+        _ruleKeys = BuildRuleKeys(_sortedRules);
 
         List<CombinatorAncestorEntry>? combinatorEntries = null;
         for (var i = 0; i < _sortedRules.Length; i++)
@@ -374,6 +478,28 @@ public sealed class ResolvedStyleSheet
         HasCombinatorRules = _combinatorAncestors.Length > 0;
     }
 
+    private ResolvedStyleSheet(
+        ushort scopeId,
+        uint themeHash,
+        IReadOnlyList<StyleRule> rules,
+        StyleRule[] sortedRules,
+        RuleMatchKey[] ruleKeys,
+        CombinatorAncestorEntry[] combinatorAncestors)
+    {
+        ScopeId = scopeId;
+        ThemeHash = themeHash;
+        Rules = rules;
+        _sortedRules = sortedRules;
+        _ruleKeys = ruleKeys;
+        _combinatorAncestors = combinatorAncestors;
+        HasCombinatorRules = combinatorAncestors.Length > 0;
+    }
+
+    internal ResolvedStyleSheet WithThemeHash(uint themeHash)
+        => ThemeHash == themeHash
+            ? this
+            : new ResolvedStyleSheet(ScopeId, themeHash, Rules, _sortedRules, _ruleKeys, _combinatorAncestors);
+
     public ushort ScopeId { get; }
     public uint ThemeHash { get; }
     public IReadOnlyList<StyleRule> Rules { get; }
@@ -385,6 +511,26 @@ public sealed class ResolvedStyleSheet
     public bool HasCombinatorRules { get; }
 
     internal ReadOnlySpan<StyleRule> SortedRules => _sortedRules;
+    internal ReadOnlySpan<RuleMatchKey> RuleKeys => _ruleKeys;
+
+    private static RuleMatchKey[] BuildRuleKeys(StyleRule[] sortedRules)
+    {
+        if (sortedRules.Length == 0) return Array.Empty<RuleMatchKey>();
+        var keys = new RuleMatchKey[sortedRules.Length];
+        for (var i = 0; i < sortedRules.Length; i++)
+        {
+            var sel = sortedRules[i].Selector;
+            var subj = sel.Subject;
+            keys[i] = new RuleMatchKey(
+                subj.RequiredState,
+                subj.RequiredClassMask,
+                subj.RequiredAttributeMask,
+                sel.RequiredAncestorClassMask,
+                sel.RequiredAncestorAttributeMask,
+                sel.RequiredAncestorStateMask);
+        }
+        return keys;
+    }
 
     internal void EvaluateCombinatorInvalidation(
         NodeArena arena,
@@ -660,6 +806,10 @@ public sealed class StyleSheetCache
 
         CacheMisses++;
         var sheet = factory(in token);
+        if (sheet.ThemeHash == 0 && theme.ThemeHash != 0)
+        {
+            sheet = sheet.WithThemeHash(theme.ThemeHash);
+        }
         var handle = new StyleSheetHandle(_nextHandle++);
         _keyToHandle[key] = handle;
         _sheets[handle] = sheet;
@@ -961,19 +1111,33 @@ public static class StyleResolver
     /// component-scoped stylesheet, preserving strict scope isolation while propagating CSS inheritance across boundaries.
     /// </summary>
     public static StyleChangeImpact ResolveTree(NodeArena arena, NodeId root)
+        => ResolveTree(arena, root, out _);
+
+    /// <summary>
+    /// Resolves a multi-component subtree in a single top-down pass and reports the number of nodes resolved.
+    /// </summary>
+    public static StyleChangeImpact ResolveTree(NodeArena arena, NodeId root, out int nodesResolved)
     {
+        nodesResolved = 0;
         if (!arena.IsAlive(root)) return StyleChangeImpact.None;
         var arenaState = ArenaStyleState.GetOrCreate(arena);
 
+        var hasCombinators = arenaState.HasAnyCombinatorRules();
         ulong initialClassMask = 0UL;
         ulong initialAttrMask = 0UL;
         var initialStateMask = ElementStateFlags.None;
-        if (arenaState.HasAnyCombinatorRules())
+        if (hasCombinators)
         {
             SeedAncestorBloom(arena, arenaState, root, out initialClassMask, out initialAttrMask, out initialStateMask);
         }
 
-        return ResolveRegisteredTreeCore(arena, arenaState, root, initialClassMask, initialAttrMask, initialStateMask);
+        ushort cachedScopeId = 0;
+        ResolvedStyleSheet? cachedScopedSheet = null;
+        return ResolveRegisteredTreeCore(
+            arena, arenaState, root,
+            hasCombinators,
+            initialClassMask, initialAttrMask, initialStateMask,
+            ref cachedScopeId, ref cachedScopedSheet, ref nodesResolved);
     }
 
     /// <summary>
@@ -1815,28 +1979,43 @@ public static class StyleResolver
         NodeArena arena,
         ArenaStyleState arenaState,
         NodeId node,
+        bool hasCombinators,
         ulong ancestorClassMask,
         ulong ancestorAttrMask,
-        ElementStateFlags ancestorStateMask)
+        ElementStateFlags ancestorStateMask,
+        ref ushort cachedScopeId,
+        ref ResolvedStyleSheet? cachedScopedSheet,
+        ref int nodesResolved)
     {
         if (!arena.IsAlive(node)) return StyleChangeImpact.None;
 
         var impact = ResolveRegisteredNodeCore(
             arena, arenaState, node,
             propagateToChildren: false,
-            hasAncestorBloom: true,
+            hasAncestorBloom: hasCombinators,
             ancestorClassMask, ancestorAttrMask, ancestorStateMask,
+            ref cachedScopeId, ref cachedScopedSheet,
             out var nodeClassMask, out var nodeAttrMask, out var nodeState,
             out _, out _, out _);
+        nodesResolved++;
 
-        var nextClassMask = ancestorClassMask | nodeClassMask;
-        var nextAttrMask = ancestorAttrMask | nodeAttrMask;
-        var nextStateMask = ancestorStateMask | nodeState;
+        ulong nextClassMask = ancestorClassMask;
+        ulong nextAttrMask = ancestorAttrMask;
+        var nextStateMask = ancestorStateMask;
+        if (hasCombinators)
+        {
+            nextClassMask |= nodeClassMask;
+            nextAttrMask |= nodeAttrMask;
+            nextStateMask |= nodeState;
+        }
 
         var child = arena.GetTopology(node).FirstChild;
         while (!child.IsNone)
         {
-            impact |= ResolveRegisteredTreeCore(arena, arenaState, child, nextClassMask, nextAttrMask, nextStateMask);
+            impact |= ResolveRegisteredTreeCore(
+                arena, arenaState, child, hasCombinators,
+                nextClassMask, nextAttrMask, nextStateMask,
+                ref cachedScopeId, ref cachedScopedSheet, ref nodesResolved);
             child = arena.GetTopology(child).NextSibling;
         }
 
@@ -1859,22 +2038,68 @@ public static class StyleResolver
         out InheritedPropertyFlags changedInherited,
         out bool wasApplied)
     {
+        ushort cachedScopeId = 0;
+        ResolvedStyleSheet? cachedScopedSheet = null;
+        return ResolveRegisteredNodeCore(
+            arena, arenaState, node, propagateToChildren, hasAncestorBloom,
+            ancestorClassMask, ancestorAttrMask, ancestorStateMask,
+            ref cachedScopeId, ref cachedScopedSheet,
+            out nodeClassMask, out nodeAttrMask, out nodeState,
+            out finalComputed, out changedInherited, out wasApplied);
+    }
+
+    private static StyleChangeImpact ResolveRegisteredNodeCore(
+        NodeArena arena,
+        ArenaStyleState arenaState,
+        NodeId node,
+        bool propagateToChildren,
+        bool hasAncestorBloom,
+        ulong ancestorClassMask,
+        ulong ancestorAttrMask,
+        ElementStateFlags ancestorStateMask,
+        ref ushort cachedScopeId,
+        ref ResolvedStyleSheet? cachedScopedSheet,
+        out ulong nodeClassMask,
+        out ulong nodeAttrMask,
+        out ElementStateFlags nodeState,
+        out ComputedStyle finalComputed,
+        out InheritedPropertyFlags changedInherited,
+        out bool wasApplied)
+    {
         var slot = arenaState.EnsureSlot(arena, node);
         var nodeScope = arenaState.GetNodeScopeUnchecked(slot);
         var globalSheets = arenaState.GlobalSheets;
-        var hasScoped = arenaState.TryGetScopedSheet(nodeScope, out var scopedSheet) && scopedSheet is not null;
+
+        ResolvedStyleSheet? scopedSheet;
+        bool hasScoped;
+        if (nodeScope == 0)
+        {
+            scopedSheet = null;
+            hasScoped = false;
+        }
+        else if (nodeScope == cachedScopeId)
+        {
+            scopedSheet = cachedScopedSheet;
+            hasScoped = scopedSheet is not null;
+        }
+        else
+        {
+            hasScoped = arenaState.TryGetScopedSheet(nodeScope, out scopedSheet) && scopedSheet is not null;
+            cachedScopeId = nodeScope;
+            cachedScopedSheet = scopedSheet;
+        }
 
         if (globalSheets.Count == 0 && !hasScoped)
         {
             var classes = arena.GetClassAtoms(node);
-            nodeClassMask = StyleSelector.ComputeClassBitmask(classes);
+            nodeClassMask = ArenaStyleState.ComputeClassMaskAndPack(classes, out var packedClasses, out var classesExact);
             nodeAttrMask = arenaState.GetAttributeBitmaskUnchecked(slot);
             nodeState = arena.GetState(node);
             var previous = arenaState.GetPreviousComputedOrArena(arena, node, slot);
             SyncForeignNodeInherited(arena, arenaState, node);
             finalComputed = arenaState.GetComputed(arena, node);
             changedInherited = ArenaStyleState.DiffInherited(in previous, in finalComputed);
-            arenaState.RecordMatchSnapshot(slot, nodeState, classes, nodeClassMask, nodeAttrMask, nodeScope);
+            arenaState.RecordMatchSnapshot(slot, nodeState, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeScope);
             arena.ClearDirty(node, DirtyFlags.Style);
             wasApplied = false;
             return StyleChangeImpact.None;
@@ -2001,7 +2226,7 @@ public static class StyleResolver
     {
         var slot = arenaState.EnsureSlot(arena, node);
         var classes = arena.GetClassAtoms(node);
-        nodeClassMask = StyleSelector.ComputeClassBitmask(classes);
+        nodeClassMask = ArenaStyleState.ComputeClassMaskAndPack(classes, out var packedClasses, out var classesExact);
         nodeAttrMask = arenaState.GetAttributeBitmaskUnchecked(slot);
         nodeState = arena.GetState(node);
 
@@ -2027,13 +2252,31 @@ public static class StyleResolver
         PendingLengthValues rulePending = default;
 
         var sortedRules = sheet.SortedRules;
+        var ruleKeys = sheet.RuleKeys;
         for (var i = 0; i < sortedRules.Length; i++)
         {
+            ref readonly var key = ref ruleKeys[i];
+            if ((nodeState & key.RequiredState) != key.RequiredState ||
+                (nodeClassMask & key.RequiredClassMask) != key.RequiredClassMask ||
+                (nodeAttrMask & key.RequiredAttributeMask) != key.RequiredAttributeMask)
+            {
+                continue;
+            }
+
+            if (hasAncestorBloom &&
+                ((ancestorClassMask & key.RequiredAncestorClassMask) != key.RequiredAncestorClassMask ||
+                 (ancestorAttrMask & key.RequiredAncestorAttributeMask) != key.RequiredAncestorAttributeMask ||
+                 (ancestorStateMask & key.RequiredAncestorStateMask) != key.RequiredAncestorStateMask))
+            {
+                continue;
+            }
+
             var rule = sortedRules[i];
             if (!rule.Selector.Matches(
                     arena, arenaState, node, classes, nodeClassMask, nodeAttrMask, nodeState,
                     requiredScopeId: sheet.ScopeId,
-                    hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask))
+                    hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
+                    classesExact, packedClasses))
             {
                 continue;
             }
@@ -2045,7 +2288,7 @@ public static class StyleResolver
         return FinalizeAndCommit(
             arena, arenaState, node, slot, in previous, in ruleComputed, ruleExplicit, in rulePending,
             inherited.FontSize, rootFontSize,
-            nodeState, classes, nodeClassMask, nodeAttrMask, nodeScope,
+            nodeState, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeScope,
             propagateToChildren, out finalComputed, out changedInherited);
     }
 
@@ -2069,7 +2312,7 @@ public static class StyleResolver
     {
         var slot = arenaState.EnsureSlot(arena, node);
         var classes = arena.GetClassAtoms(node);
-        nodeClassMask = StyleSelector.ComputeClassBitmask(classes);
+        nodeClassMask = ArenaStyleState.ComputeClassMaskAndPack(classes, out var packedClasses, out var classesExact);
         nodeAttrMask = arenaState.GetAttributeBitmaskUnchecked(slot);
         nodeState = arena.GetState(node);
 
@@ -2130,7 +2373,7 @@ public static class StyleResolver
                 continue;
             }
             cursors[s] = FindNextMatchingRule(
-                arena, arenaState, node, classes, nodeClassMask, nodeAttrMask, nodeState,
+                arena, arenaState, node, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeState,
                 hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
                 sh, startIndex: 0);
         }
@@ -2156,7 +2399,7 @@ public static class StyleResolver
 
             bestRule.Declarations.ApplyTo(ref ruleComputed, ref ruleExplicit, ref rulePending, inherited.FontSize, rootFontSize);
             cursors[bestSheet] = FindNextMatchingRule(
-                arena, arenaState, node, classes, nodeClassMask, nodeAttrMask, nodeState,
+                arena, arenaState, node, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeState,
                 hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
                 sheets[bestSheet], startIndex: cursors[bestSheet] + 1);
         }
@@ -2165,7 +2408,7 @@ public static class StyleResolver
         return FinalizeAndCommit(
             arena, arenaState, node, slot, in previous, in ruleComputed, ruleExplicit, in rulePending,
             inherited.FontSize, rootFontSize,
-            nodeState, classes, nodeClassMask, nodeAttrMask, nodeScope,
+            nodeState, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeScope,
             propagateToChildren, out finalComputed, out changedInherited);
     }
 
@@ -2175,6 +2418,8 @@ public static class StyleResolver
         NodeId node,
         IReadOnlyCollection<ushort> classes,
         ulong nodeClassMask,
+        ulong packedClasses,
+        bool classesExact,
         ulong nodeAttrMask,
         ElementStateFlags nodeState,
         bool hasAncestorBloom,
@@ -2185,12 +2430,30 @@ public static class StyleResolver
         int startIndex)
     {
         var rules = sheet.SortedRules;
+        var ruleKeys = sheet.RuleKeys;
         for (var i = startIndex; i < rules.Length; i++)
         {
+            ref readonly var key = ref ruleKeys[i];
+            if ((nodeState & key.RequiredState) != key.RequiredState ||
+                (nodeClassMask & key.RequiredClassMask) != key.RequiredClassMask ||
+                (nodeAttrMask & key.RequiredAttributeMask) != key.RequiredAttributeMask)
+            {
+                continue;
+            }
+
+            if (hasAncestorBloom &&
+                ((ancestorClassMask & key.RequiredAncestorClassMask) != key.RequiredAncestorClassMask ||
+                 (ancestorAttrMask & key.RequiredAncestorAttributeMask) != key.RequiredAncestorAttributeMask ||
+                 (ancestorStateMask & key.RequiredAncestorStateMask) != key.RequiredAncestorStateMask))
+            {
+                continue;
+            }
+
             if (rules[i].Selector.Matches(
                     arena, arenaState, node, classes, nodeClassMask, nodeAttrMask, nodeState,
                     requiredScopeId: sheet.ScopeId,
-                    hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask))
+                    hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
+                    classesExact, packedClasses))
             {
                 return i;
             }
@@ -2230,18 +2493,44 @@ public static class StyleResolver
         ElementStateFlags nodeState,
         IReadOnlyCollection<ushort> classes,
         ulong nodeClassMask,
+        ulong packedClasses,
+        bool classesExact,
         ulong nodeAttrMask,
         ushort nodeScope,
         bool propagateToChildren,
         out ComputedStyle finalComputed,
         out InheritedPropertyFlags changedInherited)
     {
+        var inlineDecl = arenaState.GetInlineRaw(slot);
+        if (inlineDecl is null && !rulePending.HasAny)
+        {
+            finalComputed = ruleComputed;
+            arenaState.SetRelativeDepsUnchecked(slot, rulePending.Deps);
+            if (arena.GetTopology(node).Parent.IsNone)
+            {
+                arenaState.UpdateImplicitRootFontSize(finalComputed.FontSize);
+            }
+
+            arenaState.SetRuleAndComputed(slot, in ruleComputed, ruleExplicit, in ruleComputed, ruleExplicit);
+            arenaState.RecordMatchSnapshot(slot, nodeState, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeScope);
+
+            var fastImpact = CommitComputedStyle(arena, node, in previous, in ruleComputed, updateThemeHash: true);
+            arena.ClearDirty(node, DirtyFlags.Style);
+
+            changedInherited = ArenaStyleState.DiffInherited(in previous, in ruleComputed);
+            if (propagateToChildren && changedInherited != InheritedPropertyFlags.None)
+            {
+                arenaState.PropagateInheritedToChildren(arena, node, in ruleComputed, changedInherited);
+            }
+
+            return fastImpact;
+        }
+
         var resolvedRuleComputed = ruleComputed;
         finalComputed = ruleComputed;
         var finalExplicit = ruleExplicit;
         var finalPending = rulePending;
 
-        var inlineDecl = arenaState.GetInlineRaw(slot);
         inlineDecl?.ApplyTo(ref finalComputed, ref finalExplicit, ref finalPending, parentFontSize, rootFontSize);
 
         if (rulePending.HasAny || finalPending.HasAny)
@@ -2264,7 +2553,7 @@ public static class StyleResolver
         }
 
         arenaState.SetRuleAndComputed(slot, in resolvedRuleComputed, ruleExplicit, in finalComputed, finalExplicit);
-        arenaState.RecordMatchSnapshot(slot, nodeState, classes, nodeClassMask, nodeAttrMask, nodeScope);
+        arenaState.RecordMatchSnapshot(slot, nodeState, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeScope);
 
         var impact = CommitComputedStyle(arena, node, in previous, in finalComputed, updateThemeHash: true);
         arena.ClearDirty(node, DirtyFlags.Style);
