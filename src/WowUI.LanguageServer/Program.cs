@@ -74,8 +74,12 @@ public sealed class WowUiLanguageService
         var list = new List<LspDiagnostic>(doc.Diagnostics.Count);
         foreach (var d in doc.Diagnostics)
         {
-            var line = Math.Max(0, d.Line - 1);
-            var col = Math.Max(0, d.Column - 1);
+            var startLine = Math.Max(0, d.Line - 1);
+            var startCol = Math.Max(0, d.Column - 1);
+            var endLine = Math.Max(startLine, d.EndLine - 1);
+            var endCol = endLine == startLine
+                ? Math.Max(startCol + Math.Max(0, d.Length), d.EndColumn - 1)
+                : Math.Max(0, d.EndColumn - 1);
             var sev = d.Severity switch
             {
                 WowDiagnosticSeverity.Error => 1,
@@ -83,7 +87,7 @@ public sealed class WowUiLanguageService
                 _ => 3
             };
             list.Add(new LspDiagnostic(
-                new LspRange(new LspPosition(line, col), new LspPosition(line, col + Math.Max(1, d.Length))),
+                new LspRange(new LspPosition(startLine, startCol), new LspPosition(endLine, endCol)),
                 sev, d.Code, "wowui", d.Message));
         }
         return list;

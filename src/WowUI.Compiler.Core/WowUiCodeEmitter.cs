@@ -54,7 +54,9 @@ public static class WowUiCodeEmitter
             sb.Append("    public ").Append(p.TypeName).Append(' ').Append(p.PropertyName).Append(" { get; set; }");
             if (!string.IsNullOrEmpty(p.DefaultExpression))
             {
-                sb.Append(" = ").Append(p.DefaultExpression).Append(';');
+                sb.Append(" =");
+                AppendMappedExpression(sb, doc.FilePath, p.DefaultExpression!, p.DefaultExpressionSpan, indentSpaces: 8, spaceIfUnmapped: true);
+                sb.Append(';');
             }
             sb.Append('\n');
         }
@@ -79,7 +81,7 @@ public static class WowUiCodeEmitter
         foreach (var rule in doc.CssRules)
         {
             if (rule.Declarations.Count == 0) continue;
-            EmitCssRule(sb, rule);
+            EmitCssRule(sb, doc.FilePath, rule);
         }
         AppendLf(sb, "        return css.Build();");
         AppendLf(sb, "    }");
@@ -129,7 +131,7 @@ public static class WowUiCodeEmitter
         AppendLf(sb, "    protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)");
         AppendLf(sb, "    {");
         var counter = 0;
-        var rootVar = EmitTemplateElement(sb, doc.TemplateRoot, null, ref counter);
+        var rootVar = EmitTemplateElement(sb, doc.FilePath, doc.TemplateRoot, null, ref counter);
         sb.Append("        return ").Append(rootVar).Append(";\n");
         AppendLf(sb, "    }");
         AppendLf(sb, "}");
@@ -160,7 +162,7 @@ public static class WowUiCodeEmitter
         return null;
     }
 
-    private static string EmitTemplateElement(StringBuilder sb, WowTemplateElement elem, string? parentVar, ref int counter)
+    private static string EmitTemplateElement(StringBuilder sb, string filePath, WowTemplateElement elem, string? parentVar, ref int counter)
     {
         var varName = $"__n{counter++}";
         var tagEnum = MapTagEnum(elem.Tag);
@@ -175,6 +177,8 @@ public static class WowUiCodeEmitter
 
         foreach (var kv in elem.Attributes)
         {
+            elem.AttributeValueSpans.TryGetValue(kv.Key, out var valueSpan);
+
             if (kv.Key == "class")
             {
                 var classes = kv.Value.Split(SpaceSeparator, StringSplitOptions.RemoveEmptyEntries);
@@ -189,13 +193,16 @@ public static class WowUiCodeEmitter
                 var cls = kv.Key.Substring("class:".Length);
                 var expr = UnwrapBraces(kv.Value);
                 sb.Append("        { var __arena = ctx.Arena; disposables.Add(new ReactiveEffect(() => __arena.ToggleClass(")
-                  .Append(varName).Append(", CssAtomRegistry.Intern(\"").Append(EscapeString(cls)).Append("\"), ")
-                  .Append(expr).Append("))); }\n");
+                  .Append(varName).Append(", CssAtomRegistry.Intern(\"").Append(EscapeString(cls)).Append("\"),");
+                AppendMappedExpression(sb, filePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
+                sb.Append("))); }\n");
             }
             else if (kv.Key.Equals("onClick", StringComparison.OrdinalIgnoreCase))
             {
                 var expr = UnwrapBraces(kv.Value);
-                sb.Append("        ctx.Arena.BindEvent(").Append(varName).Append(", EventKind.Click, ").Append(expr).Append(");\n");
+                sb.Append("        ctx.Arena.BindEvent(").Append(varName).Append(", EventKind.Click,");
+                AppendMappedExpression(sb, filePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
+                sb.Append(");\n");
             }
             else if (kv.Key.StartsWith("data-", StringComparison.OrdinalIgnoreCase))
             {
@@ -204,9 +211,10 @@ public static class WowUiCodeEmitter
                 if (rawVal.StartsWith('{') && rawVal.EndsWith('}'))
                 {
                     var expr = UnwrapBraces(rawVal);
-                    sb.Append("        { var __arena = ctx.Arena; disposables.Add(new ReactiveEffect(() => StyleResolver.SetDataAttribute(__arena, ")
-                      .Append(varName).Append(", \"").Append(EscapeString(attrName)).Append("\", $\"{(")
-                      .Append(expr).Append(")}\"))); }\n");
+                    sb.Append("        { var __arena = ctx.Arena; disposables.Add(new ReactiveEffect(() => { var __v =");
+                    AppendMappedExpression(sb, filePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
+                    sb.Append("; StyleResolver.SetDataAttribute(__arena, ")
+                      .Append(varName).Append(", \"").Append(EscapeString(attrName)).Append("\", $\"{__v}\"); })); }\n");
                 }
                 else
                 {
@@ -223,8 +231,9 @@ public static class WowUiCodeEmitter
             if (text.StartsWith('{') && text.EndsWith('}'))
             {
                 var expr = UnwrapBraces(text);
-                sb.Append("        { var __arena = ctx.Arena; disposables.Add(new ReactiveEffect(() => __arena.SetText(")
-                  .Append(varName).Append(", $\"{(").Append(expr).Append(")}\"))); }\n");
+                sb.Append("        { var __arena = ctx.Arena; disposables.Add(new ReactiveEffect(() => { var __v =");
+                AppendMappedExpression(sb, filePath, expr, elem.TextExpressionSpan, indentSpaces: 12, spaceIfUnmapped: true);
+                sb.Append("; __arena.SetText(").Append(varName).Append(", $\"{__v}\"); })); }\n");
             }
             else
             {
@@ -234,13 +243,13 @@ public static class WowUiCodeEmitter
 
         foreach (var child in elem.Children)
         {
-            EmitTemplateElement(sb, child, varName, ref counter);
+            EmitTemplateElement(sb, filePath, child, varName, ref counter);
         }
 
         return varName;
     }
 
-    private static void EmitCssRule(StringBuilder sb, WowCssRule rule)
+    private static void EmitCssRule(StringBuilder sb, string filePath, WowCssRule rule)
     {
         if (!CssSelectorParser.TryParseSelectorList(rule.Selector, out var selectors, out _))
         {
@@ -262,23 +271,74 @@ public static class WowUiCodeEmitter
                 var v = d.RawValue.Trim();
                 if (p == "flex-direction" && v == "row") sb.Append(".FlexRow()");
                 else if (p == "flex-direction" && v == "column") sb.Append(".FlexColumn()");
-                else if (p == "width") sb.Append(".Width(").Append(ToFloatExpr(v)).Append(')');
-                else if (p == "height") sb.Append(".Height(").Append(ToFloatExpr(v)).Append(')');
-                else if (p == "gap") sb.Append(".Gap(").Append(ToFloatExpr(v)).Append(')');
-                else if (p == "flex-grow") sb.Append(".FlexGrow(").Append(ToFloatExpr(v)).Append(')');
-                else if (p == "padding") sb.Append(".Padding(").Append(ToFloatExpr(v)).Append(')');
-                else if (p == "margin") sb.Append(".Margin(").Append(ToFloatExpr(v)).Append(')');
-                else if (p == "border-radius") sb.Append(".BorderRadius(").Append(ToFloatExpr(v)).Append(')');
-                else if (p == "font-size") sb.Append(".FontSize(").Append(ToFloatExpr(v)).Append(')');
-                else if (p == "font-weight") sb.Append(".FontWeight(").Append(ToFontWeightExpr(v)).Append(')');
-                else if (p == "line-height") sb.Append(".LineHeight(").Append(ToFloatExpr(v)).Append(')');
-                else if (p == "opacity") sb.Append(".Opacity(").Append(ToFloatExpr(v)).Append(')');
-                else if (p == "background") sb.Append(".Background(").Append(ToColorExpr(v)).Append(')');
-                else if (p == "border-color") sb.Append(".BorderColor(").Append(ToColorExpr(v)).Append(')');
-                else if (p == "border-width") sb.Append(".BorderWidth(").Append(ToFloatExpr(v)).Append(')');
-                else if (p == "color") sb.Append(".Color(").Append(ToColorExpr(v)).Append(')');
+                else if (p == "width") AppendCssCall(sb, ".Width(", filePath, v, ToFloatExpr(v), d.ValueSpan);
+                else if (p == "height") AppendCssCall(sb, ".Height(", filePath, v, ToFloatExpr(v), d.ValueSpan);
+                else if (p == "gap") AppendCssCall(sb, ".Gap(", filePath, v, ToFloatExpr(v), d.ValueSpan);
+                else if (p == "flex-grow") AppendCssCall(sb, ".FlexGrow(", filePath, v, ToFloatExpr(v), d.ValueSpan);
+                else if (p == "padding") AppendCssCall(sb, ".Padding(", filePath, v, ToFloatExpr(v), d.ValueSpan);
+                else if (p == "margin") AppendCssCall(sb, ".Margin(", filePath, v, ToFloatExpr(v), d.ValueSpan);
+                else if (p == "border-radius") AppendCssCall(sb, ".BorderRadius(", filePath, v, ToFloatExpr(v), d.ValueSpan);
+                else if (p == "font-size") AppendCssCall(sb, ".FontSize(", filePath, v, ToFloatExpr(v), d.ValueSpan);
+                else if (p == "font-weight") AppendCssCall(sb, ".FontWeight(", filePath, v, ToFontWeightExpr(v), d.ValueSpan);
+                else if (p == "line-height") AppendCssCall(sb, ".LineHeight(", filePath, v, ToFloatExpr(v), d.ValueSpan);
+                else if (p == "opacity") AppendCssCall(sb, ".Opacity(", filePath, v, ToFloatExpr(v), d.ValueSpan);
+                else if (p == "background") AppendCssCall(sb, ".Background(", filePath, v, ToColorExpr(v), d.ValueSpan);
+                else if (p == "border-color") AppendCssCall(sb, ".BorderColor(", filePath, v, ToColorExpr(v), d.ValueSpan);
+                else if (p == "border-width") AppendCssCall(sb, ".BorderWidth(", filePath, v, ToFloatExpr(v), d.ValueSpan);
+                else if (p == "color") AppendCssCall(sb, ".Color(", filePath, v, ToColorExpr(v), d.ValueSpan);
             }
             sb.Append(";\n");
+        }
+    }
+
+    private static void AppendCssCall(
+        StringBuilder sb,
+        string methodPrefix,
+        string filePath,
+        string rawValue,
+        string emittedExpr,
+        WowSourceSpan valueSpan)
+    {
+        sb.Append(methodPrefix);
+        if (rawValue.StartsWith('{') && rawValue.EndsWith('}') && !valueSpan.IsEmpty && !string.IsNullOrEmpty(filePath))
+        {
+            AppendMappedExpression(sb, filePath, emittedExpr, valueSpan, indentSpaces: 12, spaceIfUnmapped: false);
+        }
+        else
+        {
+            sb.Append(emittedExpr);
+        }
+        sb.Append(')');
+    }
+
+    private static void AppendMappedExpression(
+        StringBuilder sb,
+        string filePath,
+        string expr,
+        WowSourceSpan span,
+        int indentSpaces,
+        bool spaceIfUnmapped)
+    {
+        if (!span.IsEmpty && !string.IsNullOrEmpty(filePath))
+        {
+            sb.Append("\n#line (")
+              .Append(span.StartLine).Append(", ").Append(span.StartColumn)
+              .Append(") - (")
+              .Append(span.EndLine).Append(", ").Append(span.EndColumn)
+              .Append(") ")
+              .Append(indentSpaces)
+              .Append(" \"")
+              .Append(EscapePath(filePath))
+              .Append("\"\n")
+              .Append(' ', indentSpaces)
+              .Append(NormalizeLf(expr))
+              .Append("\n#line default\n")
+              .Append(' ', indentSpaces);
+        }
+        else
+        {
+            if (spaceIfUnmapped) sb.Append(' ');
+            sb.Append(expr);
         }
     }
 

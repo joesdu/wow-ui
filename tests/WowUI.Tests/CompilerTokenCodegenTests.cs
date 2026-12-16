@@ -54,7 +54,23 @@ public sealed class CompilerTokenCodegenTests
                 public static ResolvedStyleSheet GenerateStyles(in ButtonToken token)
                 {
                     var css = new StyleSheetBuilder(StyleKey.ScopeId);
-                    css.Rule(CssAtomRegistry.Intern("btn"), (ushort)0, ElementStateFlags.None).Height(token.ControlHeight).BorderWidth(1f).BorderColor(token.Alias.ColorBorder).Background(token.Alias.ColorPrimary).Color(token.PrimaryColor);
+                    css.Rule(CssAtomRegistry.Intern("btn"), (ushort)0, ElementStateFlags.None).Height(
+            #line (8, 12) - (8, 31) 12 "SaveButton.wowui"
+                        token.ControlHeight
+            #line default
+                        ).BorderWidth(1f).BorderColor(
+            #line (10, 18) - (10, 41) 12 "SaveButton.wowui"
+                        token.Alias.ColorBorder
+            #line default
+                        ).Background(
+            #line (11, 16) - (11, 40) 12 "SaveButton.wowui"
+                        token.Alias.ColorPrimary
+            #line default
+                        ).Color(
+            #line (12, 11) - (12, 29) 12 "SaveButton.wowui"
+                        token.PrimaryColor
+            #line default
+                        );
                     return css.Build();
                 }
 

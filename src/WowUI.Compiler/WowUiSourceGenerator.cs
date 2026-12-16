@@ -42,9 +42,18 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
                     severity,
                     isEnabledByDefault: true);
 
-                var linePos = new LinePosition(Math.Max(0, diag.Line - 1), Math.Max(0, diag.Column - 1));
-                var span = new LinePositionSpan(linePos, new LinePosition(linePos.Line, linePos.Character + Math.Max(1, diag.Length)));
-                var location = Location.Create(doc.FilePath, new TextSpan(0, 0), span);
+                var clampedStart = Math.Max(0, Math.Min(diag.StartOffset, doc.SourceLength));
+                var clampedLength = Math.Max(0, Math.Min(diag.Length, doc.SourceLength - clampedStart));
+                var textSpan = new TextSpan(clampedStart, clampedLength);
+
+                var startPos = new LinePosition(Math.Max(0, diag.Line - 1), Math.Max(0, diag.Column - 1));
+                var endLine = Math.Max(startPos.Line, diag.EndLine - 1);
+                var endCol = endLine == startPos.Line
+                    ? Math.Max(startPos.Character, diag.EndColumn - 1)
+                    : Math.Max(0, diag.EndColumn - 1);
+                var lineSpan = new LinePositionSpan(startPos, new LinePosition(endLine, endCol));
+
+                var location = Location.Create(doc.FilePath, textSpan, lineSpan);
                 spc.ReportDiagnostic(Diagnostic.Create(descriptor, location));
             }
 
