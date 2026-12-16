@@ -1,0 +1,6 @@
+<Project>
+  <!-- Keep the net472 Visual Studio VSIX project isolated from the root .NET 11 Central Package Management file -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+</Project>

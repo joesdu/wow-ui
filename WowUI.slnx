@@ -81,11 +81,14 @@
     <File Path="tooling/vscode-wowui/README.md" />
   </Folder>
   <Folder Name="/tooling/VisualStudio/">
+    <File Path="tooling/vs-wowui/Directory.Build.props" />
+    <File Path="tooling/vs-wowui/Directory.Packages.props" />
     <File Path="tooling/vs-wowui/WowUI.VisualStudio.csproj" />
     <File Path="tooling/vs-wowui/WowUiLanguageClient.cs" />
     <File Path="tooling/vs-wowui/source.extension.vsixmanifest" />
     <File Path="tooling/vs-wowui/WowUI.VisualStudio.pkgdef" />
     <File Path="tooling/vs-wowui/stage-lsp.ps1" />
+    <File Path="tooling/vs-wowui/build-vsix.ps1" />
     <File Path="tooling/vs-wowui/README.md" />
   </Folder>
 

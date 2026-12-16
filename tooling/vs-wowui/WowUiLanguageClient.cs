@@ -18,12 +18,12 @@ namespace WowUI.VisualStudio
         [Export]
         [Name(ContentTypeName)]
         [BaseDefinition(CodeRemoteContentDefinition.CodeRemoteContentTypeName)]
-        internal static ContentTypeDefinition WowUiContentType { get; set; }
+        internal static ContentTypeDefinition? WowUiContentType { get; set; }
 
         [Export]
         [FileExtension(".wowui")]
         [ContentType(ContentTypeName)]
-        internal static FileExtensionToContentTypeDefinition WowUiFileExtension { get; set; }
+        internal static FileExtensionToContentTypeDefinition? WowUiFileExtension { get; set; }
     }
 
     /// <summary>
@@ -31,51 +31,153 @@ namespace WowUI.VisualStudio
     /// </summary>
     [Export(typeof(ILanguageClient))]
     [ContentType(WowUiContentTypeDefinitions.ContentTypeName)]
-    public sealed class WowUiLanguageClient : ILanguageClient
+    public sealed class WowUiLanguageClient : ILanguageClient, IDisposable
     {
+        private readonly object _processLock = new object();
+        private Process? _serverProcess;
+        private bool _disposed;
+
         public string Name => "WowUI Language Server";
-        public IEnumerable<string> ConfigurationSections => null;
-        public object InitializationOptions => null;
+        public IEnumerable<string>? ConfigurationSections => null;
+        public object? InitializationOptions => null;
         public IEnumerable<string> FilesToWatch => new[] { "**/*.wowui" };
         public bool ShowNotificationOnInitializeFailed => true;
 
-        public event AsyncEventHandler<EventArgs> StartAsync;
-        public event AsyncEventHandler<EventArgs> StopAsync;
+        public event AsyncEventHandler<EventArgs>? StartAsync;
+        public event AsyncEventHandler<EventArgs>? StopAsync;
 
-        public async Task<Connection> ActivateAsync(CancellationToken token)
+        /// <summary>Resolves the bundled Native AOT wowui-lsp.exe path next to this extension assembly.</summary>
+        public static string ResolveBundledServerPath()
+        {
+            var asmDir = Path.GetDirectoryName(typeof(WowUiLanguageClient).Assembly.Location) ?? string.Empty;
+            return Path.Combine(asmDir, "server", "wowui-lsp.exe");
+        }
+
+        public async Task<Connection?> ActivateAsync(CancellationToken token)
         {
             await Task.Yield();
-            var asmDir = Path.GetDirectoryName(typeof(WowUiLanguageClient).Assembly.Location) ?? string.Empty;
-            var bundledServer = Path.Combine(asmDir, "server", "wowui-lsp.exe");
+            token.ThrowIfCancellationRequested();
 
+            var bundledServer = ResolveBundledServerPath();
             var psi = File.Exists(bundledServer)
                 ? new ProcessStartInfo(bundledServer, "--stdio")
                 : new ProcessStartInfo("dotnet", "wowui-lsp.dll --stdio");
 
             psi.RedirectStandardInput = true;
             psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = false;
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
 
-            var proc = Process.Start(psi);
-            if (proc == null) return null;
+            Process? proc;
+            try
+            {
+                proc = Process.Start(psi);
+            }
+            catch
+            {
+                return null;
+            }
+
+            if (proc == null)
+            {
+                return null;
+            }
+
+            lock (_processLock)
+            {
+                if (_disposed)
+                {
+                    TryTerminateProcess(proc);
+                    return null;
+                }
+
+                if (_serverProcess != null && !ReferenceEquals(_serverProcess, proc))
+                {
+                    TryTerminateProcess(_serverProcess);
+                }
+
+                _serverProcess = proc;
+            }
+
             return new Connection(proc.StandardOutput.BaseStream, proc.StandardInput.BaseStream);
         }
 
         public async Task OnLoadedAsync()
         {
-            if (StartAsync != null)
+            var handler = StartAsync;
+            if (handler != null)
             {
-                await StartAsync.InvokeAsync(this, EventArgs.Empty);
+                await handler.InvokeAsync(this, EventArgs.Empty).ConfigureAwait(false);
             }
+        }
+
+        public async Task StopServerAsync()
+        {
+            var handler = StopAsync;
+            if (handler != null)
+            {
+                await handler.InvokeAsync(this, EventArgs.Empty).ConfigureAwait(false);
+            }
+
+            StopActiveProcess();
         }
 
         public Task OnServerInitializedAsync() => Task.CompletedTask;
 
-        public Task<InitializationFailureContext> OnServerInitializeFailedAsync(ILanguageClientInitializationInfo initializationState)
-            => Task.FromResult(new InitializationFailureContext
+        public Task<InitializationFailureContext?> OnServerInitializeFailedAsync(ILanguageClientInitializationInfo initializationState)
+            => Task.FromResult<InitializationFailureContext?>(new InitializationFailureContext
             {
-                FailureMessage = $"Failed to initialize WowUI Language Server: {initializationState.InitializationException?.Message}"
+                FailureMessage = $"Failed to initialize WowUI Language Server: {initializationState?.InitializationException?.Message}"
             });
+
+        public void Dispose()
+        {
+            lock (_processLock)
+            {
+                if (_disposed) return;
+                _disposed = true;
+            }
+
+            StopActiveProcess();
+        }
+
+        private void StopActiveProcess()
+        {
+            Process? proc;
+            lock (_processLock)
+            {
+                proc = _serverProcess;
+                _serverProcess = null;
+            }
+
+            if (proc != null)
+            {
+                TryTerminateProcess(proc);
+            }
+        }
+
+        private static void TryTerminateProcess(Process proc)
+        {
+            try
+            {
+                if (!proc.HasExited)
+                {
+                    try { proc.StandardInput.Close(); } catch { }
+                    if (!proc.WaitForExit(1000))
+                    {
+                        proc.Kill();
+                    }
+                }
+            }
+            catch
+            {
+                // Best-effort cleanup on shutdown.
+            }
+            finally
+            {
+                proc.Dispose();
+            }
+        }
     }
 }

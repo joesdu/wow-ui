@@ -1,0 +1,10 @@
+<Project>
+  <!-- Isolate net472 Visual Studio VSIX compilation from root .NET 11 / AOT Directory.Build.props -->
+  <PropertyGroup>
+    <LangVersion>12.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <Deterministic>true</Deterministic>
+    <IsPackable>false</IsPackable>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>

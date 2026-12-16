@@ -1,0 +1,403 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    Builds and verifies the Visual Studio 2022/2026 VSIX extension (M8-02) bundling Native AOT wowui-lsp.exe.
+
+.DESCRIPTION
+    Pure-ASCII Windows PowerShell 5.1 build and verification pipeline for tooling/vs-wowui:
+      1. Runs stage-lsp.ps1 to publish Native AOT wowui-lsp.exe (0 IL warnings) into server/ (unless -SkipStage).
+      2. Builds WowUI.VisualStudio.csproj (-c Release -p:DeployExtension=false --no-incremental -warnaserror)
+         producing WowUI.VisualStudio.vsix via Microsoft.VSSDK.BuildTools.
+      3. Verifies OPC .vsix archive entries, manifest metadata, [Content_Types].xml (no leading dots),
+         and byte-identity of bundled TextMate grammar & language-configuration files.
+      4. Extracts the .vsix into an isolated temp directory, loads the compiled net472 WowUI.VisualStudio.dll
+         in .NET Framework, checks MEF [Export]/[ContentType]/[FileExtension] metadata, instantiates
+         WowUiLanguageClient, invokes ActivateAsync() live to launch the VSIX-bundled server\wowui-lsp.exe,
+         and executes a live LSP v2 round-trip (initialize, didOpen, completion, wowui/projectedDocument,
+         shutdown, exit) over Connection.Output/Input streams with clean process disposal.
+
+.PARAMETER SkipStage
+    Skip running stage-lsp.ps1 if server/wowui-lsp.exe is already staged.
+
+.PARAMETER OutputDir
+    Optional directory where a copy of WowUI.VisualStudio.vsix is placed (default: artifacts/vsix).
+
+.EXAMPLE
+    .\tooling\vs-wowui\build-vsix.ps1
+#>
+[CmdletBinding()]
+param(
+    [switch]$SkipStage,
+    [string]$OutputDir = ''
+)
+
+$ErrorActionPreference = 'Stop'
+
+$vsDir = $PSScriptRoot
+$repoRoot = Split-Path -Parent (Split-Path -Parent $vsDir)
+$stageScript = Join-Path $vsDir 'stage-lsp.ps1'
+$csprojPath = Join-Path $vsDir 'WowUI.VisualStudio.csproj'
+$vsixPath = Join-Path $vsDir 'bin\Release\net472\WowUI.VisualStudio.vsix'
+$grammarsDir = Join-Path $repoRoot 'tooling\grammars'
+
+if ($env:OS -ne 'Windows_NT') {
+    Write-Error 'build-vsix.ps1 requires Windows (.NET Framework 4.7.2 + MSVC Native AOT).'
+    exit 1
+}
+
+if ([string]::IsNullOrWhiteSpace($OutputDir)) {
+    $OutputDir = Join-Path $repoRoot 'artifacts\vsix'
+}
+
+# Step 1: Stage Native AOT wowui-lsp.exe
+if (-not $SkipStage) {
+    Write-Host '==> [1/4] Staging Native AOT wowui-lsp.exe' -ForegroundColor Cyan
+    & $stageScript
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "stage-lsp.ps1 failed with exit code $LASTEXITCODE."
+        exit 1
+    }
+} elseif (-not (Test-Path (Join-Path $vsDir 'server\wowui-lsp.exe'))) {
+    Write-Error 'server\wowui-lsp.exe not found; run without -SkipStage first.'
+    exit 1
+}
+
+# Step 2: Restore & Build VSIX (-warnaserror)
+Write-Host '==> [2/4] Building WowUI.VisualStudio.vsix (Release, -warnaserror)' -ForegroundColor Cyan
+$env:MSBUILDDISABLENODEREUSE = '1'
+& dotnet restore $csprojPath --nologo
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "dotnet restore failed with exit code $LASTEXITCODE."
+    exit 1
+}
+& dotnet build $csprojPath -c Release -p:DeployExtension=false --no-incremental --no-restore -warnaserror -nologo
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "dotnet build failed with exit code $LASTEXITCODE."
+    exit 1
+}
+if (-not (Test-Path $vsixPath)) {
+    Write-Error "Expected VSIX container was not produced at $vsixPath."
+    exit 1
+}
+
+$vsixSize = (Get-Item $vsixPath).Length
+Write-Host ('    PASS - Built {0} ({1:N2} MB, {2} bytes)' -f $vsixPath, ($vsixSize / 1MB), $vsixSize) -ForegroundColor Green
+
+# Step 3: Verify VSIX OPC entries, manifest, [Content_Types].xml, and grammar byte-identity
+Write-Host '==> [3/4] Verifying VSIX OPC archive, manifest, and bundled assets' -ForegroundColor Cyan
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$requiredEntries = @(
+    '[Content_Types].xml',
+    'catalog.json',
+    'manifest.json',
+    'extension.vsixmanifest',
+    'WowUI.VisualStudio.dll',
+    'WowUI.VisualStudio.pkgdef',
+    'Grammars/wowui.tmLanguage.json',
+    'Grammars/wowui.language-configuration.json',
+    'server/wowui-lsp.exe'
+)
+
+$zip = [System.IO.Compression.ZipFile]::OpenRead($vsixPath)
+try {
+    $entryMap = @{}
+    foreach ($entry in $zip.Entries) {
+        $norm = $entry.FullName.Replace('\', '/')
+        $entryMap[$norm] = $entry
+    }
+
+    foreach ($req in $requiredEntries) {
+        if (-not $entryMap.ContainsKey($req)) {
+            throw "Missing required VSIX entry: $req"
+        }
+        if ($entryMap[$req].Length -le 0) {
+            throw "VSIX entry is empty: $req"
+        }
+    }
+
+    # Check OPC [Content_Types].xml has no leading dot in Extension attributes
+    $ctStream = $entryMap['[Content_Types].xml'].Open()
+    $ctReader = New-Object System.IO.StreamReader($ctStream)
+    $ctXml = $ctReader.ReadToEnd()
+    $ctReader.Dispose()
+    if ($ctXml -match 'Extension="\.') {
+        throw "Invalid OPC [Content_Types].xml contains leading period in Extension attribute: $ctXml"
+    }
+
+    # Check extension.vsixmanifest targets VS 2022/2026 [17.0,19.0) and lists MEF + pkgdef assets
+    $mfStream = $entryMap['extension.vsixmanifest'].Open()
+    $mfReader = New-Object System.IO.StreamReader($mfStream)
+    $mfXml = $mfReader.ReadToEnd()
+    $mfReader.Dispose()
+    if ($mfXml -notmatch 'Version="\[17\.0,19\.0\)"' -or $mfXml -notmatch 'Path="WowUI\.VisualStudio\.dll"' -or $mfXml -notmatch 'Path="WowUI\.VisualStudio\.pkgdef"') {
+        throw "extension.vsixmanifest missing expected installation target or assets."
+    }
+
+    # Verify bundled TextMate grammar & language config are byte-identical to tooling/grammars
+    foreach ($gFile in @('wowui.tmLanguage.json', 'wowui.language-configuration.json')) {
+        $srcBytes = [System.IO.File]::ReadAllBytes((Join-Path $grammarsDir $gFile))
+        $zStream = $entryMap["Grammars/$gFile"].Open()
+        $ms = New-Object System.IO.MemoryStream
+        $zStream.CopyTo($ms)
+        $zStream.Dispose()
+        $pkgBytes = $ms.ToArray()
+        $ms.Dispose()
+        if ($srcBytes.Length -ne $pkgBytes.Length) {
+            throw "Bundled Grammars/$gFile length mismatch ($($pkgBytes.Length) vs $($srcBytes.Length))."
+        }
+        for ($i = 0; $i -lt $srcBytes.Length; $i++) {
+            if ($srcBytes[$i] -ne $pkgBytes[$i]) {
+                throw "Bundled Grammars/$gFile byte mismatch at offset $i."
+            }
+        }
+    }
+
+    Write-Host ('    PASS - Verified {0} VSIX entries (manifest, OPC Content_Types, byte-identical grammars, {1:N2} MB AOT wowui-lsp.exe)' -f $zip.Entries.Count, ($entryMap['server/wowui-lsp.exe'].Length / 1MB)) -ForegroundColor Green
+} finally {
+    $zip.Dispose()
+}
+
+# Step 4: Live .NET Framework runtime test of extracted WowUI.VisualStudio.dll -> WowUiLanguageClient.ActivateAsync()
+Write-Host '==> [4/4] Live .NET Framework E2E test: extracted WowUI.VisualStudio.dll -> ActivateAsync() -> LSP v2' -ForegroundColor Cyan
+$extractDir = Join-Path ([System.IO.Path]::GetTempPath()) ("wowui-vsix-verify-" + [System.Guid]::NewGuid().ToString('N'))
+[System.IO.Directory]::CreateDirectory($extractDir) | Out-Null
+
+$resolver = $null
+try {
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($vsixPath, $extractDir)
+
+    # Resolve Visual Studio host contract assemblies dynamically from obj/project.assets.json
+    $nugetRoot = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $env:USERPROFILE '.nuget\packages' }
+    $assetsPath = Join-Path $vsDir 'obj\project.assets.json'
+    $contractDirSet = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
+    $contractDirSet.Add($extractDir) | Out-Null
+    if (Test-Path $assetsPath) {
+        $assetsJson = Get-Content $assetsPath -Raw | ConvertFrom-Json
+        $libMap = @{}
+        foreach ($lp in $assetsJson.libraries.PSObject.Properties) {
+            $libMap[$lp.Name.ToLowerInvariant()] = $lp.Value.path
+        }
+        $firstTarget = $assetsJson.targets.PSObject.Properties | Select-Object -First 1
+        if ($null -ne $firstTarget -and $null -ne $firstTarget.Value) {
+            foreach ($prop in $firstTarget.Value.PSObject.Properties) {
+                $relPkg = $libMap[$prop.Name.ToLowerInvariant()]
+                if ([string]::IsNullOrWhiteSpace($relPkg)) { continue }
+                $pkgRoot = Join-Path $nugetRoot ($relPkg.Replace('/', '\'))
+                foreach ($sectionName in @('compile', 'runtime')) {
+                    $sec = $prop.Value.$sectionName
+                    if ($null -eq $sec) { continue }
+                    foreach ($relProp in $sec.PSObject.Properties) {
+                        $relPath = $relProp.Name
+                        if ($relPath.EndsWith('.dll', [System.StringComparison]::OrdinalIgnoreCase)) {
+                            $fullDir = Split-Path -Parent (Join-Path $pkgRoot ($relPath.Replace('/', '\')))
+                            if (Test-Path $fullDir) {
+                                $contractDirSet.Add($fullDir) | Out-Null
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    $contractDirs = [string[]]@($contractDirSet)
+
+    if (-not ('WowUiVsixContractResolver' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Reflection;
+
+public static class WowUiVsixContractResolver
+{
+    private static string[] _dirs = Array.Empty<string>();
+    [ThreadStatic]
+    private static bool _resolving;
+    private static bool _installed;
+
+    public static void Configure(string[] dirs)
+    {
+        _dirs = dirs ?? Array.Empty<string>();
+        if (!_installed)
+        {
+            AppDomain.CurrentDomain.AssemblyResolve += OnResolve;
+            _installed = true;
+        }
+    }
+
+    public static void Clear()
+    {
+        _dirs = Array.Empty<string>();
+    }
+
+    private static Assembly OnResolve(object sender, ResolveEventArgs args)
+    {
+        if (_resolving || string.IsNullOrEmpty(args.Name)) return null;
+        _resolving = true;
+        try
+        {
+            var shortName = new AssemblyName(args.Name).Name;
+            if (string.IsNullOrEmpty(shortName) || shortName.EndsWith(".resources", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+            var fileName = shortName + ".dll";
+            foreach (var dir in _dirs)
+            {
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
+                var candidate = Path.Combine(dir, fileName);
+                if (File.Exists(candidate))
+                {
+                    return Assembly.LoadFrom(candidate);
+                }
+            }
+            return null;
+        }
+        finally
+        {
+            _resolving = false;
+        }
+    }
+}
+'@
+    }
+
+    [WowUiVsixContractResolver]::Configure($contractDirs)
+
+    Add-Type -AssemblyName System.ComponentModel.Composition
+    $extDll = Join-Path $extractDir 'WowUI.VisualStudio.dll'
+    $extAsm = [System.Reflection.Assembly]::LoadFrom($extDll)
+
+    # Verify MEF Export & ContentType metadata
+    $clientType = $extAsm.GetType('WowUI.VisualStudio.WowUiLanguageClient', $true)
+    $ctDefType = $extAsm.GetType('WowUI.VisualStudio.WowUiContentTypeDefinitions', $true)
+
+    $exportAttr = $clientType.GetCustomAttributes($false) | Where-Object { $_.GetType().Name -eq 'ExportAttribute' } | Select-Object -First 1
+    $ctAttr = $clientType.GetCustomAttributes($false) | Where-Object { $_.GetType().Name -eq 'ContentTypeAttribute' } | Select-Object -First 1
+    if (-not $exportAttr -or -not $ctAttr) {
+        throw 'WowUiLanguageClient is missing required MEF [Export] or [ContentType] attributes.'
+    }
+    $extProp = $ctDefType.GetProperty('WowUiFileExtension', [System.Reflection.BindingFlags]::Static -bor [System.Reflection.BindingFlags]::NonPublic)
+    $feAttr = $extProp.GetCustomAttributes($false) | Where-Object { $_.GetType().Name -eq 'FileExtensionAttribute' } | Select-Object -First 1
+    if (-not $feAttr) {
+        throw 'WowUiContentTypeDefinitions.WowUiFileExtension is missing [FileExtension(".wowui")] attribute.'
+    }
+
+    # Verify ResolveBundledServerPath points inside the extracted VSIX directory
+    $resolvedServer = $clientType.GetMethod('ResolveBundledServerPath').Invoke($null, $null)
+    $expectedServer = Join-Path $extractDir 'server\wowui-lsp.exe'
+    if (-not [string]::Equals($resolvedServer, $expectedServer, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "ResolveBundledServerPath mismatch: got '$resolvedServer', expected '$expectedServer'."
+    }
+    if (-not (Test-Path $resolvedServer)) {
+        throw "Extracted VSIX server binary missing at $resolvedServer."
+    }
+
+    # Instantiate WowUiLanguageClient and call ActivateAsync() live
+    $client = [System.Activator]::CreateInstance($clientType)
+    try {
+        $connTask = $client.ActivateAsync([System.Threading.CancellationToken]::None)
+        $conn = $connTask.GetAwaiter().GetResult()
+        if ($null -eq $conn) {
+            throw 'WowUiLanguageClient.ActivateAsync returned null Connection.'
+        }
+
+        $utf8 = New-Object System.Text.UTF8Encoding($false)
+
+        function Send-LspMessage([System.IO.Stream]$outStream, [string]$json) {
+            $body = $utf8.GetBytes($json)
+            $hdr = [System.Text.Encoding]::ASCII.GetBytes("Content-Length: $($body.Length)`r`n`r`n")
+            $outStream.Write($hdr, 0, $hdr.Length)
+            $outStream.Write($body, 0, $body.Length)
+            $outStream.Flush()
+        }
+
+        function Read-LspMessage([System.IO.Stream]$inStream) {
+            $headerBytes = New-Object System.Collections.Generic.List[byte]
+            while ($true) {
+                $b = $inStream.ReadByte()
+                if ($b -lt 0) { throw 'Unexpected EOF reading LSP header from wowui-lsp.exe.' }
+                $headerBytes.Add([byte]$b)
+                $cnt = $headerBytes.Count
+                if ($cnt -ge 4 -and $headerBytes[$cnt-4] -eq 13 -and $headerBytes[$cnt-3] -eq 10 -and $headerBytes[$cnt-2] -eq 13 -and $headerBytes[$cnt-1] -eq 10) {
+                    break
+                }
+            }
+            $headerText = [System.Text.Encoding]::ASCII.GetString($headerBytes.ToArray())
+            if ($headerText -notmatch 'Content-Length:\s*(\d+)') {
+                throw "Missing Content-Length in LSP header: $headerText"
+            }
+            $len = [int]$matches[1]
+            $buf = New-Object byte[] $len
+            $read = 0
+            while ($read -lt $len) {
+                $n = $inStream.Read($buf, $read, $len - $read)
+                if ($n -le 0) { throw 'Unexpected EOF reading LSP body from wowui-lsp.exe.' }
+                $read += $n
+            }
+            return $utf8.GetString($buf)
+        }
+
+        # 1. initialize
+        Send-LspMessage $conn.Writer '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":1,"rootUri":null,"capabilities":{}}}'
+        $initResp = Read-LspMessage $conn.Reader
+        if ($initResp -notmatch '"textDocumentSync"\s*:\s*2' -or $initResp -notmatch '"definitionProvider"\s*:\s*true') {
+            throw "Unexpected initialize response: $initResp"
+        }
+
+        # 2. didOpen a .wowui file with token expression and unknown CSS property (WOW011)
+        $docUri = 'file:///C:/temp/VsixSmoke.wowui'
+        $docText = "<script>`npublic int Count = 1;`n</script>`n<template>`n  <div class=`"card`">{Count}</div>`n</template>`n<style token=`"AliasToken`">`n.card { color: {token.ColorPrimary}; bogus-prop: 1px; }`n</style>`n"
+        $escapedText = $docText.Replace('\', '\\').Replace('"', '\"').Replace("`n", '\n')
+        Send-LspMessage $conn.Writer ("{`"jsonrpc`":`"2.0`",`"method`":`"textDocument/didOpen`",`"params`":{`"textDocument`":{`"uri`":`"$docUri`",`"languageId`":`"wowui`",`"version`":1,`"text`":`"$escapedText`"}}}")
+
+        # Expect publishDiagnostics with WOW011
+        $diagMsg = Read-LspMessage $conn.Reader
+        if ($diagMsg -notmatch 'textDocument/publishDiagnostics' -or $diagMsg -notmatch 'WOW011') {
+            throw "Expected WOW011 diagnostic after didOpen, got: $diagMsg"
+        }
+
+        # 3. Request completion inside {token.ColorPrimary} (line 7, char 22 -> after "{token.")
+        Send-LspMessage $conn.Writer ("{`"jsonrpc`":`"2.0`",`"id`":2,`"method`":`"textDocument/completion`",`"params`":{`"textDocument`":{`"uri`":`"$docUri`"},`"position`":{`"line`":7,`"character`":22}}}")
+        $compResp = Read-LspMessage $conn.Reader
+        if ($compResp -notmatch '"ColorPrimary"') {
+            throw "Expected ColorPrimary token completion, got: $compResp"
+        }
+
+        # 4. Request virtual C# projection (wowui/projectedDocument)
+        Send-LspMessage $conn.Writer ("{`"jsonrpc`":`"2.0`",`"id`":3,`"method`":`"wowui/projectedDocument`",`"params`":{`"textDocument`":{`"uri`":`"$docUri`"}}}")
+        $projResp = Read-LspMessage $conn.Reader
+        if ($projResp -notmatch 'VsixSmoke\.wowui\.g\.cs' -or $projResp -notmatch '"mappings"') {
+            throw "Expected VsixSmoke.wowui.g.cs virtual C# projection with mappings, got: $projResp"
+        }
+
+        # 5. Clean shutdown + exit
+        Send-LspMessage $conn.Writer '{"jsonrpc":"2.0","id":4,"method":"shutdown","params":null}'
+        $shutResp = Read-LspMessage $conn.Reader
+        if ($shutResp -notmatch '"id"\s*:\s*4') {
+            throw "Unexpected shutdown response: $shutResp"
+        }
+        Send-LspMessage $conn.Writer '{"jsonrpc":"2.0","method":"exit","params":null}'
+        $null = $client.StopServerAsync().GetAwaiter().GetResult()
+    } finally {
+        $client.Dispose()
+    }
+
+    Write-Host '    PASS - Live WowUiLanguageClient.ActivateAsync() verified (MEF exports, textDocumentSync:2, WOW011, ColorPrimary completion, VsixSmoke.wowui.g.cs projection, clean exit)' -ForegroundColor Green
+} finally {
+    if ('WowUiVsixContractResolver' -as [type]) {
+        [WowUiVsixContractResolver]::Clear()
+    }
+    # Release temp directory best-effort (extracted DLL remains loaded in current PS AppDomain until exit)
+    try {
+        if (Test-Path $extractDir) {
+            Get-ChildItem $extractDir -Recurse -File | Where-Object { $_.Name -ne 'WowUI.VisualStudio.dll' } | Remove-Item -Force -ErrorAction SilentlyContinue
+        }
+    } catch { }
+}
+
+# Copy final verified VSIX into gitignored artifacts/vsix/
+New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+$destVsix = Join-Path $OutputDir 'WowUI.VisualStudio.vsix'
+Copy-Item $vsixPath $destVsix -Force
+Write-Host ('VSIX BUILD & E2E VERIFICATION PASSED -> {0} ({1:N2} MB)' -f $destVsix, ($vsixSize / 1MB)) -ForegroundColor Green
+exit 0
