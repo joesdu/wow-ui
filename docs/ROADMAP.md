@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M6-08`（直接兼容 `CommunityToolkit.Mvvm 8.4.2`，`M6` 收官）与 `M2-10`（Transition/`@keyframes` 动画与可选 `ThemeTransitionOptions` 主题色彩过渡，`M2` 收官）并行推进；后续按优先级推进 `M5-06`（无障碍 v0）与 `M7`（控件库与 Ant Design 第一批）。`M1`、`M3`、`M4`（100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M6-08`（直接兼容 `CommunityToolkit.Mvvm 8.4.2`，`M6` 收官）进行中；后续按优先级推进 `M5-06`（无障碍 v0）与 `M7`（控件库与 Ant Design 第一批）。`M1`、`M2`、`M3`、`M4`（均 100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -24,7 +24,7 @@
 | Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，支持按需渲染、缩放/最小化/DPI 重建、RepaintBoundary 原生缓存、裁剪/`SaveLayer`/2D 变换矩阵、`box-shadow` 阴影与线性/径向渐变背景、`Sdcb.SimdCodecs 2.1.0` 图片解码与 `ImpellerTexture` LRU 纹理缓存、富文本基线/省略号/按需 CJK 字体、`DualThreadPipelined` 双线程流水线、视觉回归比对与 WebGPU v2 二进制同步，截屏验收通过，退出码 0（M4 全部完成） | 可用 |
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02） | 可用 |
-| Design Token + CSS-in-C# | AntD v5 完整三层 Token（HSV 10 阶语义色板/暗色/紧凑/阴影/字号行高阶梯）、`[DesignToken]` 增量源生成器、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联、增量样式重算、CSS 长度/calc/rgb/hsl 值解析与万节点零分配主题切换协调器已就绪 | 可用 |
+| Design Token + CSS-in-C# | AntD v5 完整三层 Token（HSV 10 阶语义色板/暗色/紧凑/阴影/字号行高阶梯）、`[DesignToken]` 增量源生成器、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联、增量样式重算、CSS 长度/calc/rgb/hsl 值解析、万节点零分配主题切换协调器、以及 `transition`/`@keyframes` 帧驱动动画、合成快路径与 `D-04` 可选 `PaintOnly` 主题过渡已全部就绪（M2 完成） | 可用 |
 | 布局引擎 | 完整 W3C CSS Flexbox L1（wrap/shrink/basis/align-self/align-content/justify-content/reverse/order/min-max/auto margin/百分比/`LayoutStyleTable`）+ `ITextMeasurer` + 9-slot 测量缓存与 `RelayoutBoundary` 增量重排截止 + CSS Positioned Layout L3（`relative`/`absolute`/`fixed`/`inset`/`z-index` 层叠与命中测试）+ `overflow: hidden \| scroll` 裁剪、滚动偏移与命中测试 + 纯 C# CSS Grid L1 子集（`px`/`%`/`fr`/`auto`/`minmax`/`repeat`、显式与稀疏自动放置、隐式轨道、Flex/Grid 互嵌）已全部就绪（M3 完成） | 可用 |
 | `.wowui` 编译器 | 正式定位词法分析器 `WowUiLexer` + 完整位置 AST (`WowUiAst`) + 错误恢复递归下降解析器 `WowUiParser` + 零反射编译期 `<style lang="less">` 引擎 `LessCompiler` + 全量 CSS/Layout 属性表与 `WOW011` 诊断 (`CssPropertyCatalog`) + `CssSelectorParser` + `WowUiCodeEmitter`（强类型 Token/作用域隔离/真实 `TextSpan` 诊断/增强 `#line`/`@if`·`@for`·`@switch` 控制流/`bind:value`·`style:*`·事件参数·`command=`/类 React `.tsx` PascalCase 组件组合·`@import`·响应式 `@param`·`ref`·默认与具名 `<slot>`/Flex·Grid·Position·Overflow 扩展布局映射）+ Roslyn 增量源生成器缓存验证 | 可用 |
 | LSP 语言服务 | 全量同步、简单补全/悬停/诊断 | 原型 |
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、GPU 纹理显存与 LRU 遥测、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 646 个 xUnit 测试 | 持续扩充 |
+| 测试 | 662 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -151,8 +151,9 @@
     - 冷切全新主题（5 轮）：中位数 **6.405 ms**，托管分配 **11,547 B/次**（严格 O(K) 仅求值 4 份已挂载样式表，0 次未挂载工厂调用）。
     - 暖切 `Light -> Dark + Compact`（触发布局）：**9.640 ms**，托管分配 **0 B**（`LayoutRequired=True`）。
   - 验证：新增 `StyleThemeSwitchBenchmarkTests` 3 项非并行测试（万节点已挂载/未挂载过滤、万节点延迟与 0 B 分配基准、全局样式表替换与卸载清理）；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、535/535 测试含 `PerfZeroAllocTests` 0 B / 0 GC、0 个 IL 警告、AOT 11.1 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过）。
-- [~] **M2-10** Transition / Animation：`transition`、`@keyframes` 子集、帧驱动插值；`transform`/`opacity` 走合成快路径；主题切换默认瞬时 0 开销，通过 `ThemeTransitionOptions` 提供可选 `PaintOnly` 色彩过渡。（`D-04` 已确认）
-  - 验收：使用可控帧时钟的插值测试。
+- [x] **M2-10** Transition / Animation：`transition`、`@keyframes` 子集、帧驱动插值；`transform`/`opacity` 走合成快路径；主题切换默认瞬时 0 开销，通过 `ThemeTransitionOptions` 提供可选 `PaintOnly` 色彩过渡。（`D-04` 已确认）完成于 2026-12-16（至此里程碑 **M2 100% 完成**）。
+  - 实现：在 `WowUI.Style/Animations.cs` 新增零装箱 `CssEasing`（`Linear`/`Ease`/`EaseIn`/`EaseOut`/`EaseInOut`/AntD `MotionEaseInOut`·`MotionEaseOutBack` 等预设、带安全二分回退并保留过冲的牛顿法 `CubicBezier`、`Steps` 与零分配 `TryParse`）、按管线影响分级的 `AnimatableProperty`（`CompositorOnly`/`PaintOnly`/`LayoutAffecting`）、`TransitionSpec`/`CssTransitionParser`、`@keyframes` 子集（`KeyframeStop`/`KeyframeAnimation`/`AnimationDirection`/`AnimationFillMode`/`AnimationSpec`/`AnimationRegistry`）及稳态零分配可控时钟 `AnimationController`（支持延迟、飞行中平滑重目标、`MotionEnabled`/`SeedToken.Motion=false` 0 帧瞬切、死节点与槽位复用自动清理及通知 `IAnimationTransformSink`、非有限 `deltaMs` 拒收）；在 `ComputedStyle`/`CssInCSharp` 独立维护规则级与内联级 motion 元数据支持声明式 `.Transition()`/`.Animation()` 与 `SetInlineStyle`/`ClearInlineStyle` 无泄漏还原、取消 `@keyframes` 时立即复原 `Scale`/`Rotate` 且不因无关样式重算覆写活跃动画；在 `ThemeSwitchCoordinator` 保持默认万节点瞬切零开销，同时按 `D-04` 新增 `ThemeTransitionOptions` 可选 `PaintOnly` 色彩过渡重载（含同帧反转自动取消陈旧过渡）；在 `RenderFramePipeline` 接入 `Animations`、`AnimationClock`/显式 `deltaMs`、`HasActiveAnimations` 自动唤醒与完工即归零休眠及 `IAnimationTransformSink` 合成层矩阵同步；在 `Demo.Desktop` 新增 `--animation-test` GPU 验收场景。
+  - 验证：新增 `StyleAnimationTests` + `StyleAnimationZeroAllocTests` 共 16 项可控帧时钟确定性测试（0 真实等待；主分支 `44c7381` `-c Release` 实测 200 帧活跃合成+绘制动画 `0 B / 0 GC`、`NodesLaidOut=0`、`RepaintBoundary` 命中 `200/200` `Misses=0`，`StyleThemeSwitchBenchmarkTests` 万节点默认瞬切与 `PerfZeroAllocTests` 均维持 `0 B / 0 GC`）；主分支 `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、662/662 测试通过、无头正常、GPU 冒烟 45/45、Native AOT 发布 **0 个 IL 警告** / 可部署 12.7 MB、AOT 冒烟 45/45、截屏人工验收通过）；主分支 AOT 实机 `--animation-test` 通过并截屏人工验收（`CompositorOnly` 20 帧 `NodesLaidOut=0` + `RBHits=20/20` 100% + `RBMisses=0` + `MotionEaseOutBack` 过冲、`D-04` 主题过渡 12 帧 `NodesLaidOut=0` `#FFFFFF->#868686->#141414`、完工次帧 `IdleSkipped=True`、`MotionOffSnap=True`、`Pixels(Light=(255,255,255), Mid=(134,134,134), Dark=(20,20,20), Card=(23,104,216))`）。
 
 ## M3 布局引擎 v1
 
