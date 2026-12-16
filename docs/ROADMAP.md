@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M1-05`（组件生命周期）。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M2-05`（增量样式重算）；`M1` 里程碑已全部完成。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 229 个 xUnit 测试 | 持续扩充 |
+| 测试 | 237 个 xUnit 测试 | 持续扩充 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
@@ -109,8 +109,8 @@
   - 验证：新增 `ReactiveComputedTests` 25 个测试（旧实现上 5 个缺陷复现测试失败，新实现全过；含 10,000 个未释放 `Computed` 0 订阅增长、深链/菱形短路、循环检测与异常恢复、500 独立 Effect 与重入超限）；`build/verify.ps1 -Gpu -Aot` 全部通过（102/102 测试、0 警告、0 个 IL 警告、AOT 10.5 MB、GPU/AOT 冒烟 45/45 帧）。
 - [x] **M1-04** `NodeArena` 测试补全：代数句柄复用、`DestroySubtree`、`MarkDirty` 在 RelayoutBoundary 处截止、`HitTest` 顺序。完成于 2026-12-16。
   - 验证：新增 `CoreNodeArenaTests` 16 个测试（代数句柄槽位复用与旧句柄全接口拒绝、复用后 SoA 字段归零、260 次销毁重建跨 `255 -> 1` 回绕跳过 0、容量翻倍扩容、`DestroySubtree` 释放后代槽位与兄弟链修复、`InsertBefore` 头/中/尾与跨父节点校验、`MarkDirty` 在 `RelayoutBoundary` 处截断 `Layout` 同时传播 `SubtreeDirty`、`HitTest` 逆绘制序与边界/越界/死节点处理、事件冒泡分发）；`build/verify.ps1 -Gpu -Aot` 全部通过（229/229 测试、0 警告、0 个 IL 警告、AOT 10.7 MB、GPU/AOT 45/45）。
-- [ ] **M1-05** 组件生命周期：挂载 / 卸载 / 释放顺序，子组件树，`OnMounted` / `OnUnmounting` 钩子，`DisposableBag` 释放验证。
-  - 验收：生命周期顺序测试；卸载后无残留订阅。
+- [x] **M1-05** 组件生命周期：挂载 / 卸载 / 释放顺序，子组件树，`OnMounted` / `OnUnmounting` 钩子，`DisposableBag` 释放验证。完成于 2026-12-16。
+  - 验证：新增 `CoreLifecycleTests` 8 个测试（`DisposableBag` LIFO 释放与幂等性、单组件 `Build → OnMounted → OnUnmounting → DisposableBag → DestroySubtree` 顺序与零残留订阅、嵌套子组件树自底向上挂载与自顶向下 LIFO 卸载、`OnUnmounting` 抛异常时仍释放订阅并销毁子树、`Unmount` 重复调用幂等、未 `Unmount` 直接 `Dispose` 释放全部订阅、编译生成的 `.wowui` 组件反复挂载/卸载零泄漏、空 `arena` 参数校验）；`build/verify.ps1 -Gpu -Aot` 全部通过（237/237 测试、0 警告、0 个 IL 警告、AOT 10.7 MB、GPU/AOT 45/45）。
 - [x] **M1-06** R3 / Rx 适配层：组件卸载自动退订；基于 `FrameProvider` / `TimeProvider` 的 Throttle、Debounce 测试（使用可控时间源）。（依赖 D-02；保留 R3 与 Rx.NET 双轨支持，未擅自拍板 D-02）完成于 2026-12-16。
   - 实现：加固 `WowUiR3FrameProvider`（绑定每窗口 `ReactiveScheduler`、`VerifyAccess` 线程亲和校验、`EnterScope` 回调作用域、线程安全跨线程 `Register`、FIFO 顺序与重入注册延迟到下一帧、`AdvanceFrames`/`ActiveWorkItemCount`）；加固 `WowUiRxFrameScheduler`（可注入 `TimeProvider`、实现 `ISchedulerPeriodic` 与基于 `TimeProvider` 的 `StartStopwatch` 消除真实时钟漂移、自动释放已触发/已取消 `ITimer`、回调恢复窗口 `EnterScope`）；加固 R3/Rx `ToSignal`（退订后丢弃已在 `PostToFrame` 队列中的过期写入，与 `ReactiveScheduler.IsFlushing` 协同消除定时器回调的 1 帧滞后）。
   - 验证：新增 `ReactiveAdaptersTests` 15 个确定性测试（内置零依赖可控 `ControllableTimeProvider`，覆盖 R3 Debounce/ThrottleFirst/ThrottleLast/DebounceFrame/ThrottleFirstFrame、Rx Throttle/Sample、多线程并发 `Register`/`PostToFrame`、双窗口隔离、`WowComponent.Unmount` 自动退订且 0 泄漏）；`build/verify.ps1 -Gpu -Aot` 全部通过（200/200 测试、0 警告、0 个 IL 警告、AOT 10.6 MB、GPU/AOT 冒烟 45/45 帧）。
