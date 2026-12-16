@@ -440,6 +440,7 @@ public static class WowUiParser
             doc.Diagnostics);
 
         ValidateCssSelectors(doc.CssRules, doc.Diagnostics);
+        CssPropertyCatalog.ValidateDeclarations(doc.CssRules, doc.Diagnostics);
     }
 
     private static void ValidateCssSelectors(List<WowCssRule> rules, List<WowDiagnostic> diagnostics)

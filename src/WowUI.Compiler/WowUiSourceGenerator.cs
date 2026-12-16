@@ -7,26 +7,41 @@ using WowUI.Compiler.Core;
 namespace WowUI.Compiler;
 
 /// <summary>
+/// Well-known incremental pipeline step names for <see cref="WowUiSourceGenerator"/>
+/// (used by Roslyn <c>CSharpGeneratorDriver</c> incremental caching verification tests).
+/// </summary>
+public static class WowUiGeneratorSteps
+{
+    public const string SourceInput = "WowUiSourceInput";
+    public const string EmittedOutput = "WowUiEmittedOutput";
+}
+
+/// <summary>
 /// Roslyn Incremental Source Generator compiling .wowui single-file components
-/// into zero-reflection, Native AOT compatible C# 15 partial classes + Token CSS-in-C# factories.
+/// into zero-reflection, Native AOT compatible C# partial classes + Token CSS-in-C# factories.
+/// Uses pure value-equatable pipeline models so modifying unrelated C# files hits Roslyn's
+/// incremental cache (<c>IncrementalStepRunReason.Cached</c>) without re-parsing or re-emitting.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class WowUiSourceGenerator : IIncrementalGenerator
 {
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        var wowuiFiles = context.AdditionalTextsProvider
+        var wowuiInputs = context.AdditionalTextsProvider
             .Where(static file => file.Path.EndsWith(".wowui", StringComparison.OrdinalIgnoreCase))
-            .Select(static (file, ct) =>
-            {
-                var text = file.GetText(ct)?.ToString() ?? string.Empty;
-                return WowUiParser.Parse(file.Path, text);
-            });
+            .Select(static (file, ct) => new WowUiSourceInput(file.Path, file.GetText(ct)?.ToString() ?? string.Empty))
+            .WithTrackingName(WowUiGeneratorSteps.SourceInput);
 
-        context.RegisterSourceOutput(wowuiFiles, static (spc, doc) =>
+        var emittedOutputs = wowuiInputs
+            .Select(static (input, _) => CompileInput(input))
+            .WithTrackingName(WowUiGeneratorSteps.EmittedOutput);
+
+        context.RegisterSourceOutput(emittedOutputs, static (spc, output) =>
         {
-            foreach (var diag in doc.Diagnostics)
+            var diagnostics = output.Diagnostics;
+            for (var i = 0; i < diagnostics.Length; i++)
             {
+                var diag = diagnostics[i];
                 var severity = diag.Severity switch
                 {
                     WowDiagnosticSeverity.Error => DiagnosticSeverity.Error,
@@ -42,9 +57,7 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
                     severity,
                     isEnabledByDefault: true);
 
-                var clampedStart = Math.Max(0, Math.Min(diag.StartOffset, doc.SourceLength));
-                var clampedLength = Math.Max(0, Math.Min(diag.Length, doc.SourceLength - clampedStart));
-                var textSpan = new TextSpan(clampedStart, clampedLength);
+                var textSpan = new TextSpan(diag.StartOffset, diag.Length);
 
                 var startPos = new LinePosition(Math.Max(0, diag.Line - 1), Math.Max(0, diag.Column - 1));
                 var endLine = Math.Max(startPos.Line, diag.EndLine - 1);
@@ -53,14 +66,199 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
                     : Math.Max(0, diag.EndColumn - 1);
                 var lineSpan = new LinePositionSpan(startPos, new LinePosition(endLine, endCol));
 
-                var location = Location.Create(doc.FilePath, textSpan, lineSpan);
+                var location = Location.Create(output.FilePath, textSpan, lineSpan);
                 spc.ReportDiagnostic(Diagnostic.Create(descriptor, location));
             }
 
-            if (doc.TemplateRoot == null) return;
+            if (output.GeneratedCode is null) return;
 
-            var generated = WowUiCodeEmitter.EmitComponentCode(doc);
-            spc.AddSource($"{doc.ComponentName}.wowui.g.cs", SourceText.From(generated, Encoding.UTF8));
+            spc.AddSource(output.HintName, SourceText.From(output.GeneratedCode, Encoding.UTF8));
         });
+    }
+
+    private static WowUiEmittedOutput CompileInput(WowUiSourceInput input)
+    {
+        var doc = WowUiParser.Parse(input.FilePath, input.SourceText);
+        var diags = doc.Diagnostics.Count == 0
+            ? Array.Empty<WowUiDiagnosticItem>()
+            : new WowUiDiagnosticItem[doc.Diagnostics.Count];
+
+        for (var i = 0; i < doc.Diagnostics.Count; i++)
+        {
+            var d = doc.Diagnostics[i];
+            var clampedStart = Math.Max(0, Math.Min(d.StartOffset, doc.SourceLength));
+            var clampedLength = Math.Max(0, Math.Min(d.Length, doc.SourceLength - clampedStart));
+            diags[i] = new WowUiDiagnosticItem(
+                d.Code,
+                d.Message,
+                d.Severity,
+                clampedStart,
+                clampedLength,
+                d.Line,
+                d.Column,
+                d.EndLine,
+                d.EndColumn);
+        }
+
+        var generatedCode = doc.TemplateRoot is not null
+            ? WowUiCodeEmitter.EmitComponentCode(doc)
+            : null;
+
+        return new WowUiEmittedOutput(
+            doc.FilePath,
+            $"{doc.ComponentName}.wowui.g.cs",
+            generatedCode,
+            diags);
+    }
+
+    private readonly struct WowUiSourceInput : IEquatable<WowUiSourceInput>
+    {
+        public string FilePath { get; }
+        public string SourceText { get; }
+
+        public WowUiSourceInput(string filePath, string sourceText)
+        {
+            FilePath = filePath ?? string.Empty;
+            SourceText = sourceText ?? string.Empty;
+        }
+
+        public bool Equals(WowUiSourceInput other)
+            => string.Equals(FilePath, other.FilePath, StringComparison.Ordinal)
+            && string.Equals(SourceText, other.SourceText, StringComparison.Ordinal);
+
+        public override bool Equals(object? obj) => obj is WowUiSourceInput other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            unchecked
+            {
+                var hash = StringComparer.Ordinal.GetHashCode(FilePath);
+                hash = (hash * 397) ^ StringComparer.Ordinal.GetHashCode(SourceText);
+                return hash;
+            }
+        }
+    }
+
+    private readonly struct WowUiDiagnosticItem : IEquatable<WowUiDiagnosticItem>
+    {
+        public string Code { get; }
+        public string Message { get; }
+        public WowDiagnosticSeverity Severity { get; }
+        public int StartOffset { get; }
+        public int Length { get; }
+        public int Line { get; }
+        public int Column { get; }
+        public int EndLine { get; }
+        public int EndColumn { get; }
+
+        public WowUiDiagnosticItem(
+            string code,
+            string message,
+            WowDiagnosticSeverity severity,
+            int startOffset,
+            int length,
+            int line,
+            int column,
+            int endLine,
+            int endColumn)
+        {
+            Code = code;
+            Message = message;
+            Severity = severity;
+            StartOffset = startOffset;
+            Length = length;
+            Line = line;
+            Column = column;
+            EndLine = endLine;
+            EndColumn = endColumn;
+        }
+
+        public bool Equals(WowUiDiagnosticItem other)
+            => string.Equals(Code, other.Code, StringComparison.Ordinal)
+            && string.Equals(Message, other.Message, StringComparison.Ordinal)
+            && Severity == other.Severity
+            && StartOffset == other.StartOffset
+            && Length == other.Length
+            && Line == other.Line
+            && Column == other.Column
+            && EndLine == other.EndLine
+            && EndColumn == other.EndColumn;
+
+        public override bool Equals(object? obj) => obj is WowUiDiagnosticItem other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            unchecked
+            {
+                var hash = StringComparer.Ordinal.GetHashCode(Code);
+                hash = (hash * 397) ^ StringComparer.Ordinal.GetHashCode(Message);
+                hash = (hash * 397) ^ (int)Severity;
+                hash = (hash * 397) ^ StartOffset;
+                hash = (hash * 397) ^ Length;
+                hash = (hash * 397) ^ Line;
+                hash = (hash * 397) ^ Column;
+                hash = (hash * 397) ^ EndLine;
+                hash = (hash * 397) ^ EndColumn;
+                return hash;
+            }
+        }
+    }
+
+    private sealed class WowUiEmittedOutput : IEquatable<WowUiEmittedOutput>
+    {
+        public string FilePath { get; }
+        public string HintName { get; }
+        public string? GeneratedCode { get; }
+        public WowUiDiagnosticItem[] Diagnostics { get; }
+
+        public WowUiEmittedOutput(
+            string filePath,
+            string hintName,
+            string? generatedCode,
+            WowUiDiagnosticItem[] diagnostics)
+        {
+            FilePath = filePath;
+            HintName = hintName;
+            GeneratedCode = generatedCode;
+            Diagnostics = diagnostics;
+        }
+
+        public bool Equals(WowUiEmittedOutput? other)
+        {
+            if (ReferenceEquals(this, other)) return true;
+            if (other is null) return false;
+            if (!string.Equals(FilePath, other.FilePath, StringComparison.Ordinal) ||
+                !string.Equals(HintName, other.HintName, StringComparison.Ordinal) ||
+                !string.Equals(GeneratedCode, other.GeneratedCode, StringComparison.Ordinal) ||
+                Diagnostics.Length != other.Diagnostics.Length)
+            {
+                return false;
+            }
+
+            for (var i = 0; i < Diagnostics.Length; i++)
+            {
+                if (!Diagnostics[i].Equals(other.Diagnostics[i])) return false;
+            }
+
+            return true;
+        }
+
+        public override bool Equals(object? obj) => Equals(obj as WowUiEmittedOutput);
+
+        public override int GetHashCode()
+        {
+            unchecked
+            {
+                var hash = StringComparer.Ordinal.GetHashCode(FilePath);
+                hash = (hash * 397) ^ StringComparer.Ordinal.GetHashCode(HintName);
+                hash = (hash * 397) ^ (GeneratedCode is not null ? StringComparer.Ordinal.GetHashCode(GeneratedCode) : 0);
+                hash = (hash * 397) ^ Diagnostics.Length;
+                for (var i = 0; i < Diagnostics.Length; i++)
+                {
+                    hash = (hash * 397) ^ Diagnostics[i].GetHashCode();
+                }
+                return hash;
+            }
+        }
     }
 }

@@ -15,6 +15,9 @@ namespace WowUI.Compiler;
 [Generator(LanguageNames.CSharp)]
 public sealed class DesignTokenSourceGenerator : IIncrementalGenerator
 {
+    public const string ExtractionStepName = "DesignTokenExtraction";
+    public const string EmitStepName = "DesignTokenEmit";
+
     private const string DesignTokenAttributeMetadataName = "WowUI.Style.DesignTokenAttribute";
     private const string DesignTokenIgnoreAttributeMetadataName = "WowUI.Style.DesignTokenIgnoreAttribute";
 
@@ -30,9 +33,14 @@ public sealed class DesignTokenSourceGenerator : IIncrementalGenerator
         var candidates = context.SyntaxProvider.ForAttributeWithMetadataName(
             fullyQualifiedMetadataName: DesignTokenAttributeMetadataName,
             predicate: static (_, _) => true,
-            transform: static (ctx, _) => ExtractTarget(ctx));
+            transform: static (ctx, _) => ExtractTarget(ctx))
+            .WithTrackingName(ExtractionStepName);
 
-        context.RegisterSourceOutput(candidates, static (spc, result) =>
+        var emitted = candidates
+            .Select(static (result, _) => EmitTarget(result))
+            .WithTrackingName(EmitStepName);
+
+        context.RegisterSourceOutput(emitted, static (spc, result) =>
         {
             if (result is null) return;
 
@@ -52,11 +60,58 @@ public sealed class DesignTokenSourceGenerator : IIncrementalGenerator
                 return;
             }
 
-            if (result.Spec is null) return;
+            if (result.HintName is null || result.GeneratedCode is null) return;
 
-            var code = DesignTokenPatchEmitter.EmitPatchCode(result.Spec);
-            spc.AddSource(result.Spec.HintName, SourceText.From(code, Encoding.UTF8));
+            spc.AddSource(result.HintName, SourceText.From(result.GeneratedCode, Encoding.UTF8));
         });
+    }
+
+    private static EmittedPatchResult? EmitTarget(ExtractionResult? extraction)
+    {
+        if (extraction is null) return null;
+        if (extraction.ErrorTypeName is not null) return new EmittedPatchResult(extraction.ErrorTypeName);
+        if (extraction.Spec is null) return null;
+        return new EmittedPatchResult(extraction.Spec.HintName, DesignTokenPatchEmitter.EmitPatchCode(extraction.Spec));
+    }
+
+    private sealed class EmittedPatchResult : IEquatable<EmittedPatchResult>
+    {
+        public string? HintName { get; }
+        public string? GeneratedCode { get; }
+        public string? ErrorTypeName { get; }
+
+        public EmittedPatchResult(string hintName, string generatedCode)
+        {
+            HintName = hintName;
+            GeneratedCode = generatedCode;
+        }
+
+        public EmittedPatchResult(string errorTypeName)
+        {
+            ErrorTypeName = errorTypeName;
+        }
+
+        public bool Equals(EmittedPatchResult? other)
+        {
+            if (ReferenceEquals(this, other)) return true;
+            if (other is null) return false;
+            return string.Equals(HintName, other.HintName, StringComparison.Ordinal)
+                && string.Equals(GeneratedCode, other.GeneratedCode, StringComparison.Ordinal)
+                && string.Equals(ErrorTypeName, other.ErrorTypeName, StringComparison.Ordinal);
+        }
+
+        public override bool Equals(object? obj) => Equals(obj as EmittedPatchResult);
+
+        public override int GetHashCode()
+        {
+            unchecked
+            {
+                var hash = HintName is not null ? StringComparer.Ordinal.GetHashCode(HintName) : 0;
+                hash = (hash * 397) ^ (GeneratedCode is not null ? StringComparer.Ordinal.GetHashCode(GeneratedCode) : 0);
+                hash = (hash * 397) ^ (ErrorTypeName is not null ? StringComparer.Ordinal.GetHashCode(ErrorTypeName) : 0);
+                return hash;
+            }
+        }
     }
 
     private sealed class ExtractionResult : IEquatable<ExtractionResult>

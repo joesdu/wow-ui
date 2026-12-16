@@ -95,6 +95,19 @@ public sealed class WowUiLanguageService
         new("lang=\"less\"", 10, "Enable compile-time LESS preprocessing in <style>", "lang=\"less\"")
     ];
 
+    private static readonly LspCompletionItem[] CssPropertyCompletions = BuildCssPropertyCompletions();
+
+    private static LspCompletionItem[] BuildCssPropertyCompletions()
+    {
+        var props = CssPropertyCatalog.AllSupportedPropertyNames;
+        var items = new LspCompletionItem[props.Count];
+        for (var i = 0; i < props.Count; i++)
+        {
+            items[i] = new LspCompletionItem(props[i], 10, "WowUI CSS/Layout property", $"{props[i]}: ");
+        }
+        return items;
+    }
+
     public IReadOnlyList<LspDiagnostic> UpdateDocument(string uri, string text)
     {
         _documents[uri] = text;
@@ -142,12 +155,16 @@ public sealed class WowUiLanguageService
         {
             if (string.Equals(doc.StyleLang, "less", StringComparison.Ordinal))
             {
-                var combined = new List<LspCompletionItem>(LessCompletions.Length + TokenCompletions.Length);
+                var combined = new List<LspCompletionItem>(LessCompletions.Length + CssPropertyCompletions.Length + TokenCompletions.Length);
                 combined.AddRange(LessCompletions);
+                combined.AddRange(CssPropertyCompletions);
                 combined.AddRange(TokenCompletions);
                 return combined;
             }
-            return TokenCompletions;
+            var cssCombined = new List<LspCompletionItem>(CssPropertyCompletions.Length + TokenCompletions.Length);
+            cssCombined.AddRange(CssPropertyCompletions);
+            cssCombined.AddRange(TokenCompletions);
+            return cssCombined;
         }
 
         if (prefix.TrimStart().StartsWith('@'))

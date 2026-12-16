@@ -730,7 +730,12 @@ public sealed class CompilerAstAndLessTests
             """";
 
         var doc = WowUiParser.Parse("EdgeStrings.wowui", source);
-        Assert.Empty(doc.Diagnostics);
+        Assert.DoesNotContain(doc.Diagnostics, d => d.Severity == WowDiagnosticSeverity.Error);
+        // background-image is not an implemented WowUI CSS property -> emits WOW011 warning (never silently ignored)
+        var unsupportedWarn = Assert.Single(doc.Diagnostics);
+        Assert.Equal("WOW011", unsupportedWarn.Code);
+        Assert.Equal(WowDiagnosticSeverity.Warning, unsupportedWarn.Severity);
+        Assert.Contains("background-image", unsupportedWarn.Message, StringComparison.Ordinal);
 
         Assert.Contains("Raw2", doc.ScriptCode);
         Assert.Equal("{@$\"hello }} world\"}", doc.TemplateRoot!.Children[0].TextContent);

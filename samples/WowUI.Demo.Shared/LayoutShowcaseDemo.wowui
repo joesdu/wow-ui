@@ -1,0 +1,150 @@
+@namespace WowUI.Demo.Shared
+@using WowUI.Reactive
+
+<script>
+public Signal<bool> IsGridMode { get; } = new(false);
+
+public NodeId ShellRef { get; private set; }
+public NodeId GridBoxRef { get; private set; }
+public NodeId HeroCellRef { get; private set; }
+public NodeId FlexBarRef { get; private set; }
+public NodeId FlexItemRef { get; private set; }
+public NodeId CenteredRef { get; private set; }
+public NodeId ScrollAreaRef { get; private set; }
+public NodeId BadgeRef { get; private set; }
+public NodeId SwitchableRef { get; private set; }
+public NodeId TokenShadowCardRef { get; private set; }
+public WowButton? NestedBtnRef { get; private set; }
+</script>
+
+<template>
+  <div class="layout-shell" ref={ShellRef}>
+    <div class="grid-board" ref={GridBoxRef}>
+      <div class="hero-cell" ref={HeroCellRef}><text>Hero</text></div>
+      <div class="side-cell"><text>Side</text></div>
+    </div>
+
+    <div class="flex-bar" ref={FlexBarRef}>
+      <div class="flex-item" ref={FlexItemRef}><text>Item</text></div>
+    </div>
+
+    <div class="centered-box" ref={CenteredRef}><text>Centered</text></div>
+
+    <div class="scroll-panel" ref={ScrollAreaRef}>
+      <div class="badge" ref={BadgeRef}><text>NEW</text></div>
+    </div>
+
+    <div class="mode-box" class:grid-mode={IsGridMode.Value} ref={SwitchableRef}>
+      <text>Mode</text>
+    </div>
+
+    <div class="token-shadow-card" ref={TokenShadowCardRef}>
+      <WowButton ref={NestedBtnRef} Variant="primary" Label="Scoped Child" />
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+@grid-col-gap: 12px;
+@grid-row-gap: 8px;
+
+.layout-shell {
+  display: flex;
+  flex-direction: column;
+  width: 600px;
+  background-color: {token.ColorBgLayout};
+  padding: 16px;
+  gap: 12px;
+  position: relative;
+}
+
+.grid-board {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: 40px minmax(60px, 1fr);
+  row-gap: @grid-row-gap;
+  column-gap: @grid-col-gap;
+  width: 324px;
+  height: 120px;
+  border: 2px solid {token.ColorPrimary};
+  box-shadow: 0 6px 16px 0 rgba(0, 0, 0, 0.08), 0 3px 6px -4px rgba(0, 0, 0, 0.12);
+}
+
+.hero-cell {
+  grid-column: 1 / span 2;
+  grid-row: 1 / 3;
+  background: #1677FF;
+}
+
+.side-cell {
+  grid-column: 3;
+  grid-row: 1;
+  background: #52C41A;
+}
+
+.flex-bar {
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  align-content: space-around;
+  width: 400px;
+  height: 100px;
+}
+
+.flex-item {
+  flex-shrink: 0;
+  flex-basis: 120px;
+  align-self: center;
+  order: -1;
+  min-width: 80px;
+  max-width: 240px;
+  min-height: 30px;
+  max-height: 90px;
+}
+
+.centered-box {
+  width: 200px;
+  height: 40px;
+  margin: 4px auto;
+}
+
+.scroll-panel {
+  width: 240px;
+  height: 80px;
+  overflow-x: hidden;
+  overflow-y: scroll;
+  position: relative;
+}
+
+.badge {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  bottom: auto;
+  left: auto;
+  z-index: 42;
+  width: 40px;
+  height: 20px;
+}
+
+.mode-box {
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-start;
+
+  &.grid-mode {
+    display: grid;
+    grid-template-columns: 100px 1fr;
+    gap: 6px 10px;
+  }
+}
+
+.token-shadow-card {
+  padding: {token.PaddingSM};
+  background-color: {token.ColorBgContainer};
+  box-shadow: {token.BoxShadow};
+  overflow: hidden;
+}
+</style>
