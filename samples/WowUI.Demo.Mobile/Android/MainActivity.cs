@@ -4,6 +4,7 @@ using Android.Content.PM;
 using Android.Graphics;
 using Android.OS;
 using Android.Runtime;
+using Android.Util;
 using Android.Views;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
@@ -14,30 +15,45 @@ namespace WowUI.Demo.Mobile.Android;
 /// <summary>
 /// Android <c>Activity</c> entrypoint hosting <see cref="MobileShowcaseHost"/> inside a full-screen
 /// <see cref="SurfaceView"/> and forwarding Android surface, lifecycle, insets, and multi-touch callbacks.
-/// Compiled when building with <c>-p:EnableMobileTargets=true -f net11.0-android</c>.
+/// Compiled when building with <c>-p:EnableAndroidTarget=true -f net11.0-android</c>.
 /// </summary>
 [Activity(
+    Name = "dev.wowui.demo.mobile.MainActivity",
     Label = "WowUI Mobile Showcase",
+    Theme = "@android:style/Theme.DeviceDefault.NoActionBar",
     MainLauncher = true,
+    Exported = true,
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize | ConfigChanges.Density)]
 public sealed class MainActivity : Activity, ISurfaceHolderCallback
 {
+    private const string LogTag = "WowUI";
+
     private SurfaceView? _surfaceView;
+    private AndroidSurfaceHost? _androidHost;
     private MobilePlatformHost? _platformHost;
     private MobileShowcaseHost? _showcase;
     private float _density = 1f;
+    private int _surfaceCreatedCount;
+    private int _surfaceDestroyedCount;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
 
         _density = MathF.Max(1f, Resources?.DisplayMetrics?.Density ?? 1f);
-        var androidHost = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
+        var explicitPreferGles = Intent?.HasExtra("prefer_gles") == true && Intent.GetBooleanExtra("prefer_gles", false);
+        var explicitPreferVulkan = Intent?.HasExtra("prefer_vulkan") == true && Intent.GetBooleanExtra("prefer_vulkan", false);
+        var preferGles = explicitPreferGles || (!explicitPreferVulkan && IsAndroidEmulator());
+        var initialTopDp = ReadStatusBarHeightDp();
+
+        _androidHost = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
         {
-            InitialDensity = _density
+            InitialDensity = _density,
+            PreferOpenGles = preferGles,
+            InitialSafeArea = new SafeAreaInsets(Top: initialTopDp, Right: 0f, Bottom: 24f, Left: 0f)
         });
 
-        _platformHost = new MobilePlatformHost(androidHost);
+        _platformHost = new MobilePlatformHost(_androidHost);
         _showcase = new MobileShowcaseHost(_platformHost, ownsPlatformHost: true);
 
         _surfaceView = new SurfaceView(this);
@@ -45,6 +61,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         SetContentView(_surfaceView);
 
         _platformHost.OnAppLifecycleChanged(MobileAppLifecycleState.Created);
+        Log.Info(LogTag, $"OnCreate | Density={_density:F2} | PreferGles={preferGles} | TopInsetDp={initialTopDp:F0}");
     }
 
     protected override void OnStart()
@@ -57,12 +74,13 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     {
         base.OnResume();
         _platformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
-        _ = _showcase?.RenderFrame(forceRender: true);
+        RenderAndLog("OnResume", forceRender: true);
     }
 
     protected override void OnPause()
     {
         _platformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Paused);
+        Log.Info(LogTag, $"OnPause | Clicks={_showcase?.App.ClickCount.Peek() ?? 0} | Dark={_showcase?.IsDarkTheme ?? false}");
         base.OnPause();
     }
 
@@ -78,6 +96,8 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         _showcase?.Dispose();
         _showcase = null;
         _platformHost = null;
+        _androidHost = null;
+        Log.Info(LogTag, "OnDestroy | Clean disposal complete");
         base.OnDestroy();
     }
 
@@ -93,6 +113,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         var nativeWindow = AndroidNativeWindowInterop.FromJavaSurface(JNIEnv.Handle, surface.Handle);
         if (nativeWindow == 0)
         {
+            Log.Error(LogTag, "SurfaceCreated | ANativeWindow_fromSurface returned 0");
             return;
         }
 
@@ -101,8 +122,9 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
             var frame = holder.SurfaceFrame;
             var width = frame?.Width() ?? (_surfaceView?.Width ?? 0);
             var height = frame?.Height() ?? (_surfaceView?.Height ?? 0);
+            _surfaceCreatedCount++;
             _platformHost.OnSurfaceCreated(nativeWindow, width, height, _density);
-            _ = _showcase?.RenderFrame(forceRender: true);
+            RenderAndLog(_surfaceCreatedCount > 1 ? "SurfaceRecreated" : "SurfaceCreated", forceRender: true);
         }
         finally
         {
@@ -115,12 +137,14 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     public void SurfaceChanged(ISurfaceHolder holder, [GeneratedEnum] Format format, int width, int height)
     {
         _platformHost?.OnSurfaceChanged(width, height, _density);
-        _ = _showcase?.RenderFrame(forceRender: true);
+        RenderAndLog("SurfaceChanged", forceRender: true);
     }
 
     public void SurfaceDestroyed(ISurfaceHolder holder)
     {
+        _surfaceDestroyedCount++;
         _platformHost?.OnSurfaceDestroyed();
+        Log.Info(LogTag, $"SurfaceDestroyed #{_surfaceDestroyedCount} | State={_platformHost?.SurfaceState} | PreservedClicks={_showcase?.App.ClickCount.Peek() ?? 0} | PreservedDark={_showcase?.IsDarkTheme ?? false}");
     }
 
     public override bool OnTouchEvent(MotionEvent? e)
@@ -147,8 +171,58 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         }
 
         _showcase.DispatchTouches(batch, e.EventTime);
-        _ = _showcase.RenderFrame();
+        RenderAndLog(action == MotionEventActions.Up ? "TouchUp" : "Touch", forceRender: true);
         return true;
+    }
+
+    private void RenderAndLog(string reason, bool forceRender)
+    {
+        if (_showcase is null || _androidHost is null)
+        {
+            return;
+        }
+
+        var frame = _showcase.RenderFrame(forceRender);
+        _showcase.Backend.Flush();
+        var summary = _showcase.GetSummary();
+        Log.Info(
+            LogTag,
+            $"{reason} | GpuApi={_androidHost.ActiveBackendKind} | NativeGpu={_showcase.Backend.IsNativeGpuActive} | Backend={summary.BackendName} | Presented={_showcase.Backend.GpuPresentedFrames} | Fonts={_showcase.Backend.RegisteredFontCount} | DrawCmds={frame.DrawCommands} | Clicks={summary.ClickCount} | Theme={(summary.IsDarkTheme ? "Dark" : "Light")} | SurfaceCreated={_surfaceCreatedCount} | SurfaceDestroyed={_surfaceDestroyedCount}");
+    }
+
+    private float ReadStatusBarHeightDp()
+    {
+        try
+        {
+            var resId = Resources?.GetIdentifier("status_bar_height", "dimen", "android") ?? 0;
+            if (resId > 0)
+            {
+                var px = Resources!.GetDimensionPixelSize(resId);
+                if (px > 0)
+                {
+                    return px / _density;
+                }
+            }
+        }
+        catch
+        {
+            // Fall back to standard Android status bar inset.
+        }
+
+        return 36f;
+    }
+
+    private static bool IsAndroidEmulator()
+    {
+        var fingerprint = Build.Fingerprint ?? string.Empty;
+        var hardware = Build.Hardware ?? string.Empty;
+        var model = Build.Model ?? string.Empty;
+        return fingerprint.StartsWith("generic", StringComparison.OrdinalIgnoreCase)
+            || fingerprint.Contains("emulator", StringComparison.OrdinalIgnoreCase)
+            || hardware.Contains("ranchu", StringComparison.OrdinalIgnoreCase)
+            || hardware.Contains("goldfish", StringComparison.OrdinalIgnoreCase)
+            || model.Contains("Emulator", StringComparison.OrdinalIgnoreCase)
+            || model.Contains("Android SDK built for", StringComparison.OrdinalIgnoreCase);
     }
 
     private static TouchPhase MapTouchPhase(MotionEventActions action, bool isActionPointer) => action switch

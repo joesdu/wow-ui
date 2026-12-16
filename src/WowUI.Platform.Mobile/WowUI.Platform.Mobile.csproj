@@ -1,8 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <!-- Default builds as net11.0 shared contract without mobile workloads; pass -p:EnableMobileTargets=true after installing android/ios workloads -->
+    <!-- Default builds as net11.0 shared contract without mobile workloads;
+         pass -p:EnableAndroidTarget=true (with android workload), -p:EnableIosTarget=true (with ios workload),
+         or -p:EnableMobileTargets=true (both). -->
     <TargetFrameworks Condition="'$(EnableMobileTargets)' == 'true'">net11.0;net11.0-android;net11.0-ios</TargetFrameworks>
-    <TargetFramework Condition="'$(EnableMobileTargets)' != 'true'">net11.0</TargetFramework>
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableAndroidTarget)' == 'true' and '$(EnableIosTarget)' != 'true'">net11.0;net11.0-android</TargetFrameworks>
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableIosTarget)' == 'true' and '$(EnableAndroidTarget)' != 'true'">net11.0;net11.0-ios</TargetFrameworks>
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableAndroidTarget)' == 'true' and '$(EnableIosTarget)' == 'true'">net11.0;net11.0-android;net11.0-ios</TargetFrameworks>
+    <TargetFramework Condition="'$(TargetFrameworks)' == ''">net11.0</TargetFramework>
     <RootNamespace>WowUI.Platform.Mobile</RootNamespace>
     <Description>Cross-platform mobile host for Android (SurfaceView/ANativeWindow + Vulkan/GLES + Choreographer) and iOS (UIView/CAMetalLayer + Metal + CADisplayLink).</Description>
     <PackageTags>wowui;platform;mobile;android;ios;vulkan;metal;aot;dotnet</PackageTags>

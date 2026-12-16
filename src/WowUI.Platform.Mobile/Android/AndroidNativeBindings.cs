@@ -151,58 +151,9 @@ internal static unsafe partial class AndroidNativeInterop
         delegate* unmanaged[Cdecl]<nint, nint, void> callback,
         nint data);
 
-    // ---- libvulkan.so ----
-
-    [LibraryImport("libvulkan.so", EntryPoint = "vkGetInstanceProcAddr")]
-    internal static partial nint VkGetInstanceProcAddr(nint instance, nint nameUtf8);
-
-    // ---- libEGL.so ----
-
-    [LibraryImport("libEGL.so", EntryPoint = "eglGetDisplay")]
-    internal static partial nint EglGetDisplay(nint displayId);
-
-    [LibraryImport("libEGL.so", EntryPoint = "eglInitialize")]
-    internal static partial int EglInitialize(nint display, out int major, out int minor);
-
-    [LibraryImport("libEGL.so", EntryPoint = "eglChooseConfig")]
-    internal static partial int EglChooseConfig(
-        nint display,
-        int* attribList,
-        nint* configs,
-        int configSize,
-        out int numConfig);
-
-    [LibraryImport("libEGL.so", EntryPoint = "eglCreateContext")]
-    internal static partial nint EglCreateContext(
-        nint display,
-        nint config,
-        nint shareContext,
-        int* attribList);
-
-    [LibraryImport("libEGL.so", EntryPoint = "eglCreateWindowSurface")]
-    internal static partial nint EglCreateWindowSurface(
-        nint display,
-        nint config,
-        nint nativeWindow,
-        int* attribList);
-
-    [LibraryImport("libEGL.so", EntryPoint = "eglMakeCurrent")]
-    internal static partial int EglMakeCurrent(nint display, nint draw, nint read, nint context);
-
-    [LibraryImport("libEGL.so", EntryPoint = "eglSwapBuffers")]
-    internal static partial int EglSwapBuffers(nint display, nint surface);
-
-    [LibraryImport("libEGL.so", EntryPoint = "eglDestroySurface")]
-    internal static partial int EglDestroySurface(nint display, nint surface);
-
-    [LibraryImport("libEGL.so", EntryPoint = "eglDestroyContext")]
-    internal static partial int EglDestroyContext(nint display, nint context);
-
-    [LibraryImport("libEGL.so", EntryPoint = "eglTerminate")]
-    internal static partial int EglTerminate(nint display);
-
-    [LibraryImport("libEGL.so", EntryPoint = "eglGetProcAddress", StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial nint EglGetProcAddress(string procName);
+    // ---- libvulkan.so & libEGL.so ----
+    // Resolved dynamically via NativeLibrary.TryLoad + TryGetExport in LiveAndroidNativeDriver
+    // so calls from the dedicated Raster thread never contend on monodroid's DSO loader lock.
 }
 
 /// <summary>
@@ -216,14 +167,30 @@ public sealed unsafe class LiveAndroidNativeDriver : IAndroidNativeDriver
     private readonly Lazy<bool> _vulkanAvailable;
     private readonly Lazy<bool> _eglAvailable;
 
+    private nint _vkLibHandle;
+    private delegate* unmanaged[Cdecl]<nint, nint, nint> _vkGetInstanceProcAddr;
+
+    private nint _eglLibHandle;
+    private delegate* unmanaged[Cdecl]<nint, nint> _eglGetDisplay;
+    private delegate* unmanaged[Cdecl]<nint, int*, int*, int> _eglInitialize;
+    private delegate* unmanaged[Cdecl]<nint, int*, nint*, int, int*, int> _eglChooseConfig;
+    private delegate* unmanaged[Cdecl]<nint, nint, nint, int*, nint> _eglCreateContext;
+    private delegate* unmanaged[Cdecl]<nint, nint, nint, int*, nint> _eglCreateWindowSurface;
+    private delegate* unmanaged[Cdecl]<nint, nint, nint, nint, int> _eglMakeCurrent;
+    private delegate* unmanaged[Cdecl]<nint, nint, int> _eglSwapBuffers;
+    private delegate* unmanaged[Cdecl]<nint, nint, int> _eglDestroySurface;
+    private delegate* unmanaged[Cdecl]<nint, nint, int> _eglDestroyContext;
+    private delegate* unmanaged[Cdecl]<nint, int> _eglTerminate;
+    private delegate* unmanaged[Cdecl]<byte*, nint> _eglGetProcAddress;
+
     private LiveAndroidNativeDriver()
     {
         _vulkanAvailable = new Lazy<bool>(ProbeVulkan);
         _eglAvailable = new Lazy<bool>(ProbeEgl);
     }
 
-    public bool IsVulkanAvailable => _vulkanAvailable.Value;
-    public bool IsOpenGlesAvailable => _eglAvailable.Value;
+    public bool IsVulkanAvailable => _vulkanAvailable.Value && _vkLibHandle != 0;
+    public bool IsOpenGlesAvailable => _eglAvailable.Value && _eglLibHandle != 0;
 
     public void AcquireNativeWindow(nint nativeWindow)
     {
@@ -243,12 +210,12 @@ public sealed unsafe class LiveAndroidNativeDriver : IAndroidNativeDriver
 
     public nint GetVulkanInstanceProcAddr(nint vkInstance, nint procNameUtf8)
     {
-        if (!OperatingSystem.IsAndroid() || procNameUtf8 == 0)
+        if (!OperatingSystem.IsAndroid() || procNameUtf8 == 0 || !IsVulkanAvailable || _vkGetInstanceProcAddr == null)
         {
             return 0;
         }
 
-        return AndroidNativeInterop.VkGetInstanceProcAddr(vkInstance, procNameUtf8);
+        return _vkGetInstanceProcAddr(vkInstance, procNameUtf8);
     }
 
     public nint CreateAndroidVulkanSurface(nint vkInstance, nint nativeWindow)
@@ -321,18 +288,19 @@ public sealed unsafe class LiveAndroidNativeDriver : IAndroidNativeDriver
         display = AndroidEglConstants.EglNoDisplay;
         config = 0;
         context = AndroidEglConstants.EglNoContext;
-        if (!OperatingSystem.IsAndroid())
+        if (!OperatingSystem.IsAndroid() || !IsOpenGlesAvailable || _eglGetDisplay == null)
         {
             return false;
         }
 
-        display = AndroidNativeInterop.EglGetDisplay(AndroidEglConstants.EglDefaultDisplay);
+        display = _eglGetDisplay(AndroidEglConstants.EglDefaultDisplay);
         if (display == AndroidEglConstants.EglNoDisplay)
         {
             return false;
         }
 
-        if (AndroidNativeInterop.EglInitialize(display, out _, out _) == AndroidEglConstants.EglFalse)
+        int major = 0, minor = 0;
+        if (_eglInitialize(display, &major, &minor) == AndroidEglConstants.EglFalse)
         {
             display = AndroidEglConstants.EglNoDisplay;
             return false;
@@ -340,13 +308,14 @@ public sealed unsafe class LiveAndroidNativeDriver : IAndroidNativeDriver
 
         var configAttrs = AndroidEglConstants.DefaultConfigAttributes;
         nint chosenConfig = 0;
+        int numConfigs = 0;
         fixed (int* pConfigAttrs = configAttrs)
         {
-            if (AndroidNativeInterop.EglChooseConfig(display, pConfigAttrs, &chosenConfig, 1, out var numConfigs) == AndroidEglConstants.EglFalse
+            if (_eglChooseConfig(display, pConfigAttrs, &chosenConfig, 1, &numConfigs) == AndroidEglConstants.EglFalse
                 || numConfigs <= 0
                 || chosenConfig == 0)
             {
-                _ = AndroidNativeInterop.EglTerminate(display);
+                _ = _eglTerminate(display);
                 display = AndroidEglConstants.EglNoDisplay;
                 return false;
             }
@@ -355,12 +324,12 @@ public sealed unsafe class LiveAndroidNativeDriver : IAndroidNativeDriver
         var contextAttrs = AndroidEglConstants.OpenGles3ContextAttributes;
         fixed (int* pContextAttrs = contextAttrs)
         {
-            context = AndroidNativeInterop.EglCreateContext(display, chosenConfig, AndroidEglConstants.EglNoContext, pContextAttrs);
+            context = _eglCreateContext(display, chosenConfig, AndroidEglConstants.EglNoContext, pContextAttrs);
         }
 
         if (context == AndroidEglConstants.EglNoContext)
         {
-            _ = AndroidNativeInterop.EglTerminate(display);
+            _ = _eglTerminate(display);
             display = AndroidEglConstants.EglNoDisplay;
             return false;
         }
@@ -371,59 +340,68 @@ public sealed unsafe class LiveAndroidNativeDriver : IAndroidNativeDriver
 
     public nint CreateEglWindowSurface(nint display, nint config, nint nativeWindow)
     {
-        if (!OperatingSystem.IsAndroid() || display == 0 || config == 0 || nativeWindow == 0)
+        if (!OperatingSystem.IsAndroid() || !IsOpenGlesAvailable || _eglCreateWindowSurface == null || display == 0 || config == 0 || nativeWindow == 0)
         {
             return AndroidEglConstants.EglNoSurface;
         }
 
         int terminator = AndroidEglConstants.EglNone;
-        return AndroidNativeInterop.EglCreateWindowSurface(display, config, nativeWindow, &terminator);
+        return _eglCreateWindowSurface(display, config, nativeWindow, &terminator);
     }
 
     public void DestroyEglWindowSurface(nint display, nint surface)
     {
-        if (!OperatingSystem.IsAndroid() || display == 0 || surface == 0)
+        if (!OperatingSystem.IsAndroid() || !IsOpenGlesAvailable || display == 0 || surface == 0)
         {
             return;
         }
 
-        _ = AndroidNativeInterop.EglMakeCurrent(display, AndroidEglConstants.EglNoSurface, AndroidEglConstants.EglNoSurface, AndroidEglConstants.EglNoContext);
-        _ = AndroidNativeInterop.EglDestroySurface(display, surface);
+        if (_eglMakeCurrent != null)
+        {
+            _ = _eglMakeCurrent(display, AndroidEglConstants.EglNoSurface, AndroidEglConstants.EglNoSurface, AndroidEglConstants.EglNoContext);
+        }
+        if (_eglDestroySurface != null)
+        {
+            _ = _eglDestroySurface(display, surface);
+        }
     }
 
     public void DestroyEglContext(nint display, nint context)
     {
-        if (!OperatingSystem.IsAndroid() || display == 0)
+        if (!OperatingSystem.IsAndroid() || !IsOpenGlesAvailable || display == 0)
         {
             return;
         }
 
-        if (context != 0)
+        if (context != 0 && _eglDestroyContext != null)
         {
-            _ = AndroidNativeInterop.EglDestroyContext(display, context);
+            _ = _eglDestroyContext(display, context);
         }
 
-        _ = AndroidNativeInterop.EglTerminate(display);
+        if (_eglTerminate != null)
+        {
+            _ = _eglTerminate(display);
+        }
     }
 
     public bool MakeEglCurrent(nint display, nint surface, nint context)
     {
-        if (!OperatingSystem.IsAndroid() || display == 0 || surface == 0 || context == 0)
+        if (!OperatingSystem.IsAndroid() || !IsOpenGlesAvailable || _eglMakeCurrent == null || display == 0 || surface == 0 || context == 0)
         {
             return false;
         }
 
-        return AndroidNativeInterop.EglMakeCurrent(display, surface, surface, context) != AndroidEglConstants.EglFalse;
+        return _eglMakeCurrent(display, surface, surface, context) != AndroidEglConstants.EglFalse;
     }
 
     public void ReleaseEglCurrent(nint display)
     {
-        if (!OperatingSystem.IsAndroid() || display == 0)
+        if (!OperatingSystem.IsAndroid() || !IsOpenGlesAvailable || _eglMakeCurrent == null || display == 0)
         {
             return;
         }
 
-        _ = AndroidNativeInterop.EglMakeCurrent(
+        _ = _eglMakeCurrent(
             display,
             AndroidEglConstants.EglNoSurface,
             AndroidEglConstants.EglNoSurface,
@@ -432,23 +410,30 @@ public sealed unsafe class LiveAndroidNativeDriver : IAndroidNativeDriver
 
     public bool SwapEglBuffers(nint display, nint surface)
     {
-        if (!OperatingSystem.IsAndroid() || display == 0 || surface == 0)
+        if (!OperatingSystem.IsAndroid() || !IsOpenGlesAvailable || _eglSwapBuffers == null || display == 0 || surface == 0)
         {
             return false;
         }
 
-        return AndroidNativeInterop.EglSwapBuffers(display, surface) != AndroidEglConstants.EglFalse;
+        return _eglSwapBuffers(display, surface) != AndroidEglConstants.EglFalse;
     }
 
     public nint GetEglProcAddress(string procName)
     {
         ArgumentNullException.ThrowIfNull(procName);
-        if (!OperatingSystem.IsAndroid())
+        if (!OperatingSystem.IsAndroid() || !IsOpenGlesAvailable || _eglGetProcAddress == null)
         {
             return 0;
         }
 
-        return AndroidNativeInterop.EglGetProcAddress(procName);
+        var byteCount = Encoding.UTF8.GetByteCount(procName);
+        Span<byte> buf = byteCount < 128 ? stackalloc byte[byteCount + 1] : new byte[byteCount + 1];
+        Encoding.UTF8.GetBytes(procName, buf);
+        buf[byteCount] = 0;
+        fixed (byte* p = buf)
+        {
+            return _eglGetProcAddress(p);
+        }
     }
 
     private nint GetInstanceProcAddrByName(nint vkInstance, string procName)
@@ -460,7 +445,7 @@ public sealed unsafe class LiveAndroidNativeDriver : IAndroidNativeDriver
         }
     }
 
-    private static bool ProbeVulkan()
+    private bool ProbeVulkan()
     {
         if (!OperatingSystem.IsAndroid())
         {
@@ -472,17 +457,18 @@ public sealed unsafe class LiveAndroidNativeDriver : IAndroidNativeDriver
             return false;
         }
 
-        try
-        {
-            return NativeLibrary.TryGetExport(handle, "vkGetInstanceProcAddr", out _);
-        }
-        finally
+        if (!NativeLibrary.TryGetExport(handle, "vkGetInstanceProcAddr", out var fn) || fn == 0)
         {
             NativeLibrary.Free(handle);
+            return false;
         }
+
+        _vkLibHandle = handle;
+        _vkGetInstanceProcAddr = (delegate* unmanaged[Cdecl]<nint, nint, nint>)fn;
+        return true;
     }
 
-    private static bool ProbeEgl()
+    private bool ProbeEgl()
     {
         if (!OperatingSystem.IsAndroid())
         {
@@ -494,14 +480,35 @@ public sealed unsafe class LiveAndroidNativeDriver : IAndroidNativeDriver
             return false;
         }
 
-        try
-        {
-            return NativeLibrary.TryGetExport(handle, "eglGetProcAddress", out _);
-        }
-        finally
+        if (!NativeLibrary.TryGetExport(handle, "eglGetDisplay", out var getDisplay)
+            || !NativeLibrary.TryGetExport(handle, "eglInitialize", out var initialize)
+            || !NativeLibrary.TryGetExport(handle, "eglChooseConfig", out var chooseConfig)
+            || !NativeLibrary.TryGetExport(handle, "eglCreateContext", out var createContext)
+            || !NativeLibrary.TryGetExport(handle, "eglCreateWindowSurface", out var createWindowSurface)
+            || !NativeLibrary.TryGetExport(handle, "eglMakeCurrent", out var makeCurrent)
+            || !NativeLibrary.TryGetExport(handle, "eglSwapBuffers", out var swapBuffers)
+            || !NativeLibrary.TryGetExport(handle, "eglDestroySurface", out var destroySurface)
+            || !NativeLibrary.TryGetExport(handle, "eglDestroyContext", out var destroyContext)
+            || !NativeLibrary.TryGetExport(handle, "eglTerminate", out var terminate)
+            || !NativeLibrary.TryGetExport(handle, "eglGetProcAddress", out var getProcAddress))
         {
             NativeLibrary.Free(handle);
+            return false;
         }
+
+        _eglLibHandle = handle;
+        _eglGetDisplay = (delegate* unmanaged[Cdecl]<nint, nint>)getDisplay;
+        _eglInitialize = (delegate* unmanaged[Cdecl]<nint, int*, int*, int>)initialize;
+        _eglChooseConfig = (delegate* unmanaged[Cdecl]<nint, int*, nint*, int, int*, int>)chooseConfig;
+        _eglCreateContext = (delegate* unmanaged[Cdecl]<nint, nint, nint, int*, nint>)createContext;
+        _eglCreateWindowSurface = (delegate* unmanaged[Cdecl]<nint, nint, nint, int*, nint>)createWindowSurface;
+        _eglMakeCurrent = (delegate* unmanaged[Cdecl]<nint, nint, nint, nint, int>)makeCurrent;
+        _eglSwapBuffers = (delegate* unmanaged[Cdecl]<nint, nint, int>)swapBuffers;
+        _eglDestroySurface = (delegate* unmanaged[Cdecl]<nint, nint, int>)destroySurface;
+        _eglDestroyContext = (delegate* unmanaged[Cdecl]<nint, nint, int>)destroyContext;
+        _eglTerminate = (delegate* unmanaged[Cdecl]<nint, int>)terminate;
+        _eglGetProcAddress = (delegate* unmanaged[Cdecl]<byte*, nint>)getProcAddress;
+        return true;
     }
 }
 

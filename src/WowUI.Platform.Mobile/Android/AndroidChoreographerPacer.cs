@@ -73,7 +73,7 @@ public sealed unsafe class AndroidChoreographerPacer : IDisposable
     /// <summary>True while a VSync callback has been queued and is awaiting the next tick.</summary>
     public bool IsFrameScheduled => _frameScheduled && !IsPaused;
 
-    /// <summary>Number of frame callbacks queued via <see cref="RequestNextFrame"/>.</summary>
+    /// <summary>Number of frame callbacks queued via <see cref="RequestNextFrame(Action{long})"/>.</summary>
     public int ScheduledCallbackCount { get; private set; }
 
     /// <summary>Number of distinct native VSync callback postings scheduled (guaranteed at most 1 per frame).</summary>

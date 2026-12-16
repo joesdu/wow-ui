@@ -222,8 +222,48 @@ public sealed class MobileShowcaseHost : IDisposable
             ? $"Theme: AntD Dark ({PlatformHost.Platform})"
             : $"Theme: AntD Light ({PlatformHost.Platform})";
         App.ApplyTheme(Arena, theme, _configProvider.StyleCache);
-        Arena.MarkDirty(RootNode, DirtyFlags.Layout | DirtyFlags.Paint);
+        ApplyMobileResponsiveLayout(App.RootNode);
+        Arena.MarkDirty(RootNode, DirtyFlags.Style | DirtyFlags.Layout | DirtyFlags.Paint);
         Pipeline.RequestFrame();
+    }
+
+    private void ApplyMobileResponsiveLayout(NodeId root)
+    {
+        if (root.IsNone || !Arena.IsAlive(root))
+        {
+            return;
+        }
+
+        // Adapt desktop-authored ShowcaseApp toolbar/card heights cleanly for narrow portrait phones
+        // without modifying shared desktop ShowcaseApp.wowui.
+        var child = Arena.GetTopology(root).FirstChild;
+        while (!child.IsNone)
+        {
+            var tag = Arena.GetTag(child);
+            if (tag == ElementTag.Button)
+            {
+                StyleResolver.SetInlineStyle(Arena, child, new StyleDeclaration
+                {
+                    Height = 52f,
+                    Padding = EdgeInsets.Symmetric(6f, 8f)
+                });
+            }
+            else if (tag == ElementTag.Div)
+            {
+                // Detect toolbar row (holds Button children) and give it breathing room for 52dp touch targets.
+                var grand = Arena.GetTopology(child).FirstChild;
+                if (!grand.IsNone && Arena.GetTag(grand) == ElementTag.Button)
+                {
+                    StyleResolver.SetInlineStyle(Arena, child, new StyleDeclaration
+                    {
+                        Height = 58f
+                    });
+                }
+            }
+
+            ApplyMobileResponsiveLayout(child);
+            child = Arena.GetTopology(child).NextSibling;
+        }
     }
 
     public void Dispose()

@@ -10,7 +10,8 @@ internal enum SystemFontPlatform : byte
     Windows = 1,
     MacOS = 2,
     Linux = 3,
-    Other = 4
+    Android = 4,
+    Other = 5
 }
 
 /// <summary>Snapshot of startup and lazy on-demand font registration metrics.</summary>
@@ -464,10 +465,46 @@ internal sealed class ImpellerFontRegistry
         "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf"
     ];
 
+    private static readonly string[] s_androidSansPrimaryCandidates =
+    [
+        "/system/fonts/Roboto-Regular.ttf",
+        "/system/fonts/RobotoStatic-Regular.ttf",
+        "/system/fonts/DroidSans.ttf",
+        "/system/fonts/NotoSans-Regular.ttf"
+    ];
+
+    private static readonly string[] s_androidSansBoldCandidates =
+    [
+        "/system/fonts/Roboto-Bold.ttf",
+        "/system/fonts/RobotoStatic-Bold.ttf",
+        "/system/fonts/DroidSans-Bold.ttf"
+    ];
+
+    private static readonly string[] s_androidSansItalicCandidates =
+    [
+        "/system/fonts/Roboto-Italic.ttf",
+        "/system/fonts/RobotoStatic-Italic.ttf"
+    ];
+
+    private static readonly string[] s_androidMonoCandidates =
+    [
+        "/system/fonts/DroidSansMono.ttf",
+        "/system/fonts/RobotoMono-Regular.ttf",
+        "/system/fonts/CutiveMono.ttf"
+    ];
+
+    private static readonly string[] s_androidCjkCandidates =
+    [
+        "/system/fonts/NotoSansCJK-Regular.ttc",
+        "/system/fonts/NotoSansSC-Regular.otf",
+        "/system/fonts/DroidSansFallback.ttf"
+    ];
+
     private List<FontRegistration> CollectConfiguredRegistrations()
     {
         var platform = OperatingSystem.IsWindows() ? SystemFontPlatform.Windows :
             OperatingSystem.IsMacOS() ? SystemFontPlatform.MacOS :
+            OperatingSystem.IsAndroid() ? SystemFontPlatform.Android :
             OperatingSystem.IsLinux() ? SystemFontPlatform.Linux :
             SystemFontPlatform.Other;
 
@@ -542,6 +579,18 @@ internal sealed class ImpellerFontRegistry
                     s_linuxSansItalicCandidates,
                     s_linuxMonoCandidates,
                     s_linuxCjkCandidates,
+                    fileExists);
+            }
+            else if (platform == SystemFontPlatform.Android)
+            {
+                DiscoverUnixPlatformFonts(
+                    list,
+                    options,
+                    s_androidSansPrimaryCandidates,
+                    s_androidSansBoldCandidates,
+                    s_androidSansItalicCandidates,
+                    s_androidMonoCandidates,
+                    s_androidCjkCandidates,
                     fileExists);
             }
             else

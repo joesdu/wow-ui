@@ -974,6 +974,28 @@ public sealed class MobilePlatformTests
         Assert.Equal(SurfaceState.Active, mobileHost.SurfaceState);
     }
 
+    [Fact]
+    public void ImpellerFontRegistry_AndroidSystemFontDiscovery_FindsRobotoMonoAndDeferredCjk()
+    {
+        var existing = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "/system/fonts/Roboto-Regular.ttf",
+            "/system/fonts/Roboto-Bold.ttf",
+            "/system/fonts/DroidSansMono.ttf",
+            "/system/fonts/NotoSansCJK-Regular.ttc"
+        };
+
+        var discovered = ImpellerFontRegistry.DiscoverSystemFonts(
+            SystemFontPlatform.Android,
+            FontRegistryOptions.Default,
+            existing.Contains);
+
+        Assert.Contains(discovered, f => f.FilePath == "/system/fonts/Roboto-Regular.ttf" && !f.LazyLoad && f.Weight == 400);
+        Assert.Contains(discovered, f => f.FilePath == "/system/fonts/Roboto-Bold.ttf" && !f.LazyLoad && f.Weight == 700);
+        Assert.Contains(discovered, f => f.FilePath == "/system/fonts/DroidSansMono.ttf" && !f.LazyLoad);
+        Assert.Contains(discovered, f => f.FilePath == "/system/fonts/NotoSansCJK-Regular.ttc" && f.LazyLoad);
+    }
+
     private sealed class FakeMobileImpellerRuntime : IImpellerSurfaceTestRuntime
     {
         private long _nextContextId = 0x100;
