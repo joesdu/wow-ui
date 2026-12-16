@@ -197,7 +197,7 @@
   - 验证：新增 `RenderClipTransformWebGpuTests`；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、522/522 测试含 `PerfZeroAllocTests` 0 B / 0 GC、0 个 IL 警告、AOT 11.1 MB、GPU/AOT 冒烟 45/45 帧、截图验收通过）；主分支 AOT 实机 `--compositor-test` 像素校验通过（`SaveLayer` 交叠区 `RGB(26,75,143)` 无红色穿透对比单元素透明 `RGB(82,87,155)`，差集镂空孔洞 `RGB(31,31,31)` 位于金环 `RGB(250,173,20)` 内，`RepaintBoundary` 矩阵缓存命中 100%，4 象限实机截屏人工验收通过）。
 - [ ] **M4-05** `box-shadow`（DrawShadow / 模糊遮罩）、线性/径向渐变背景。
   - 验收：截屏验收。
-- [ ] **M4-06** 图片：解码 → `ImpellerTexture`，纹理缓存与 LRU 回收。（依赖 D-07）
+- [ ] **M4-06** 图片：解码 → `ImpellerTexture`，纹理缓存与 LRU 回收。（依赖 D-07）实施前先分析(https://github.com/sdcb/SimdCodecs)解码库是否符合要求.
   - 验收：截屏验收；纹理内存计入 DevTools。
 - [x] **M4-07** 文本：基线对齐、多样式片段、省略号、最大行数、字体回退链、可配置字体注册。（TD-07）完成于 2026-12-16。
   - 实现：在 `WowUI.Rendering.Abstractions` 新增排版 IR（`TextSpanRun`/`TextParagraphStyle`/`TextBaselineAlignment`/`TextBaselineAligner`/`IRichTextMeasurer`）与可配置字体注册及脚本回退链（`FontRegistration`/`FontRegistryOptions`/`FontFallbackResolver`）；在 `ImpellerRenderBackend`/`ImpellerFontRegistry` 实现多样式片段（颜色/字重 100–900/字号/斜体/背景高亮/下划线/上划线/删除线）、`MaxLines` 与省略号（`"..."`）截断、基于 alphabetic/ideographic 基线的段落对齐与按需延迟注册 CJK 字体（默认 `LazyLoadCjkFonts=true`，保持进程级共享 `ImpellerTypographyContext` 单例不释放）；在 `RenderFramePipeline` 接入节点富文本样式与 FlexRow 基线对齐（`AlignItems == 4` / `SetRowBaselineAlign`）。
