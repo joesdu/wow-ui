@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M2-09`（主题切换性能与 1 万节点基准）；`M1` 里程碑已全部完成。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M2-10`（Transition / Animation，执行前需向用户确认 `D-04`）或 `M3-06`（`overflow: hidden | scroll`）；`M1` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -24,7 +24,7 @@
 | Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，支持按需渲染、缩放/最小化/DPI 重建、RepaintBoundary 原生缓存、裁剪/`SaveLayer`/2D 变换矩阵、富文本基线/省略号/按需 CJK 字体、`DualThreadPipelined` 双线程流水线与 WebGPU v2 二进制同步，截屏验收通过，退出码 0 | 可用 |
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02） | 可用 |
-| Design Token + CSS-in-C# | AntD v5 完整三层 Token（HSV 10 阶语义色板/暗色/紧凑/阴影/字号行高阶梯）、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联、增量样式重算与 CSS 长度/calc/rgb/hsl 值解析已就绪 | 可用 |
+| Design Token + CSS-in-C# | AntD v5 完整三层 Token（HSV 10 阶语义色板/暗色/紧凑/阴影/字号行高阶梯）、`[DesignToken]` 增量源生成器、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联、增量样式重算、CSS 长度/calc/rgb/hsl 值解析与万节点零分配主题切换协调器已就绪 | 可用 |
 | 布局引擎 | 完整 W3C CSS Flexbox L1（wrap/shrink/basis/align-self/align-content/justify-content/reverse/order/min-max/auto margin/百分比/`LayoutStyleTable`）+ `ITextMeasurer` + 9-slot 测量缓存与 `RelayoutBoundary` 增量重排截止 + CSS Positioned Layout L3（`relative`/`absolute`/`fixed`/`inset`/`z-index` 层叠与命中测试）已就绪；尚无 overflow/Grid | 可用 |
 | `.wowui` 编译器 | 共享 `CssSelectorParser` + 确定性 `WowUiCodeEmitter`：支持完整选择器、作用域隔离、`<style token="X">` 强类型生成、真实 `TextSpan` 诊断与增强 `#line` 行列映射；尚无正式词法/语法 AST、`@if`/`@for`/`bind:` | 原型 |
 | LSP 语言服务 | 全量同步、简单补全/悬停/诊断 | 原型 |
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 532 个 xUnit 测试 | 持续扩充 |
+| 测试 | 535 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -144,8 +144,13 @@
 - [x] **M2-08** `[DesignToken]` → `TokenPatch` 源生成器，替换手写的 `SeedTokenPatch` / `ButtonTokenPatch`。完成于 2026-12-16。
   - 实现：在 `WowUI.Compiler.Core` 新增确定性值等价模型与 LF 代码发射器 `DesignTokenPatchEmitter`（`DesignTokenSpec`/`DesignTokenMemberSpec`/`DesignTokenConstructionKind`，兼容 `netstandard2.0`），在 `WowUI.Compiler` 新增基于 `ForAttributeWithMetadataName("WowUI.Style.DesignTokenAttribute", ...)` 的 Roslyn 增量源生成器 `DesignTokenSourceGenerator`，为 `[DesignToken]` 类型自动生成零反射 `partial struct <Name>Patch`（`Optional<T>` 字段、`readonly HasAnyOverride` / `ApplyTo` / `GetHash`，支持位置构造与对象初始化器两种形态，自动跳过父层 `AliasToken`/`MapToken`/`SeedToken` 与 `[DesignTokenIgnore]` 成员并在 `ApplyTo` 中原样透传，非法形态报 `WOW020`）；在 `WowUI.Style` 与 `WowUI.AntDesign` 挂载编译期分析器并彻底删除手写 `SeedTokenPatch` 与 `ButtonTokenPatch` 样板代码（同时自动为 `WowUI.Demo.Shared` 的 `CustomCardToken` 生成 `CustomCardTokenPatch`）。
   - 验证：新增 `CompilerDesignTokenGeneratorTests` 6 项生成代码快照、增量模型值等价与端到端生成类型测试；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、498/498 测试含 `PerfZeroAllocTests` 0 B / 0 GC、**Native AOT 发布 0 个 IL 警告**/11.0 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过）。
-- [ ] **M2-09** 主题切换性能：仅重算已挂载组件种类的样式表；建立基准（1 万节点）。
-  - 验收：基准结果写入本文件（目标值以实测为准，不预设）。
+- [x] **M2-09** 主题切换性能：仅重算已挂载组件种类的样式表；建立基准（1 万节点）。完成于 2026-12-16。
+  - 实现：在 `WowUI.Style` 新增零反射 `ThemeSwitchCoordinator`（`ComponentStyleSheetResolver`/`ThemeSwitchStats`），按组件类型引用计数追踪 `MountComponentType`/`UnmountComponentType`，`SwitchTheme` 仅重算已挂载组件种类的 `StyleSheet`、完全跳过未挂载类型、卸载时清理过期全局样式表、跨主题复访命中 `StyleSheetCache` 零分配复用，并通过单遍 `StyleResolver.ResolveTree(..., out int nodesResolved)` 完成全树提交；优化热路径（`StyleDeclaration` 位掩码分组 `LayoutGroupMask`/`VisualGroupMask`、`ResolvedStyleSheet` 紧凑 `RuleMatchKey[]` 预筛、`StyleSheetCache.GetOrCreate` `ThemeHash` 标记、`ArenaStyleState.ComputeClassMaskAndPack` 单遍打包与 `StyleSelector` 4 槽打包 `ulong` 精确匹配、1 项作用域表缓存与 `FinalizeAndCommit` 快路径）。
+  - 基准实测（主分支 `b24278c`，`StyleThemeSwitchBenchmarkTests`，10,000 活动节点、4 种已挂载组件 + 20 种未挂载组件，`-c Release`）：
+    - 暖切 `Light <-> Dark`（10 轮）：中位数 **6.555 ms**（均值 **7.161 ms**），托管分配 **0 B/次**，**GC=(0/0/0)**，`StyleChangeImpact.PaintOnly`（`LayoutRequired=False`）。
+    - 冷切全新主题（5 轮）：中位数 **6.405 ms**，托管分配 **11,547 B/次**（严格 O(K) 仅求值 4 份已挂载样式表，0 次未挂载工厂调用）。
+    - 暖切 `Light -> Dark + Compact`（触发布局）：**9.640 ms**，托管分配 **0 B**（`LayoutRequired=True`）。
+  - 验证：新增 `StyleThemeSwitchBenchmarkTests` 3 项非并行测试（万节点已挂载/未挂载过滤、万节点延迟与 0 B 分配基准、全局样式表替换与卸载清理）；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、535/535 测试含 `PerfZeroAllocTests` 0 B / 0 GC、0 个 IL 警告、AOT 11.1 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过）。
 - [ ] **M2-10** Transition / Animation：`transition`、`@keyframes` 子集、帧驱动插值；`transform`/`opacity` 走合成快路径。（依赖 D-04）
   - 验收：使用可控帧时钟的插值测试。
 
