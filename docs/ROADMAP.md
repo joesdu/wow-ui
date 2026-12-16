@@ -23,7 +23,7 @@
 | 工程结构 | 26 个项目、`WowUI.slnx`、中央包管理、.NET SDK 11.0.101 | 可用 |
 | Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，截屏验收通过，退出码 0 | 原型 |
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
-| R3 / Rx.NET / MVVM 适配 | 基础桥接可用，测试覆盖少 | 原型 |
+| R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02） | 可用 |
 | Design Token + CSS-in-C# | 三层 Token、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎与组件作用域隔离/多样式表级联已就绪 | 可用 |
 | 布局引擎 | 简化 Flexbox（无 wrap/shrink/min/max/百分比/定位/Grid） | 原型 |
 | `.wowui` 编译器 | 字符串扫描式解析；仅类选择器 + 单伪类；无 `@if`/`@for`/`bind:` | 原型 |
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 185 个 xUnit 测试 | 持续扩充 |
+| 测试 | 200 个 xUnit 测试 | 持续扩充 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
@@ -111,8 +111,9 @@
   - 验收：新增测试覆盖上述行为。
 - [ ] **M1-05** 组件生命周期：挂载 / 卸载 / 释放顺序，子组件树，`OnMounted` / `OnUnmounting` 钩子，`DisposableBag` 释放验证。
   - 验收：生命周期顺序测试；卸载后无残留订阅。
-- [ ] **M1-06** R3 / Rx 适配层：组件卸载自动退订；基于 `FrameProvider` / `TimeProvider` 的 Throttle、Debounce 测试（使用可控时间源）。（依赖 D-02）
-  - 验收：使用 FakeTimeProvider 的确定性测试通过。
+- [x] **M1-06** R3 / Rx 适配层：组件卸载自动退订；基于 `FrameProvider` / `TimeProvider` 的 Throttle、Debounce 测试（使用可控时间源）。（依赖 D-02；保留 R3 与 Rx.NET 双轨支持，未擅自拍板 D-02）完成于 2026-12-16。
+  - 实现：加固 `WowUiR3FrameProvider`（绑定每窗口 `ReactiveScheduler`、`VerifyAccess` 线程亲和校验、`EnterScope` 回调作用域、线程安全跨线程 `Register`、FIFO 顺序与重入注册延迟到下一帧、`AdvanceFrames`/`ActiveWorkItemCount`）；加固 `WowUiRxFrameScheduler`（可注入 `TimeProvider`、实现 `ISchedulerPeriodic` 与基于 `TimeProvider` 的 `StartStopwatch` 消除真实时钟漂移、自动释放已触发/已取消 `ITimer`、回调恢复窗口 `EnterScope`）；加固 R3/Rx `ToSignal`（退订后丢弃已在 `PostToFrame` 队列中的过期写入，与 `ReactiveScheduler.IsFlushing` 协同消除定时器回调的 1 帧滞后）。
+  - 验证：新增 `ReactiveAdaptersTests` 15 个确定性测试（内置零依赖可控 `ControllableTimeProvider`，覆盖 R3 Debounce/ThrottleFirst/ThrottleLast/DebounceFrame/ThrottleFirstFrame、Rx Throttle/Sample、多线程并发 `Register`/`PostToFrame`、双窗口隔离、`WowComponent.Unmount` 自动退订且 0 泄漏）；`build/verify.ps1 -Gpu -Aot` 全部通过（200/200 测试、0 警告、0 个 IL 警告、AOT 10.6 MB、GPU/AOT 冒烟 45/45 帧）。
 
 ## M2 样式系统 v1
 
