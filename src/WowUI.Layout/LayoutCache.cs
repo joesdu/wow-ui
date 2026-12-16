@@ -118,6 +118,10 @@ internal struct FinalLayoutEntry
     public byte InsetPresenceMask;
     public float RelativeOffsetX;
     public float RelativeOffsetY;
+    public GridPlacement GridPlacement;
+    public AlignSelf AlignSelf;
+    public AlignSelf JustifySelf;
+    public int Order;
     public byte Flags;
 
     public readonly bool IsValid => (Flags & FlagValid) != 0;
@@ -292,7 +296,11 @@ internal sealed class ArenaLayoutCache
         bool definiteH,
         bool hadExplicitW,
         bool hadExplicitH,
-        EdgeInsets resolvedMargin)
+        EdgeInsets resolvedMargin,
+        GridPlacement gridPlacement,
+        AlignSelf alignSelf,
+        AlignSelf justifySelf,
+        int order)
     {
         var idx = node.Index;
         if (idx >= _headers.Length)
@@ -325,6 +333,10 @@ internal sealed class ArenaLayoutCache
             InsetPresenceMask = insetPresenceMask,
             RelativeOffsetX = relativeOffsetX,
             RelativeOffsetY = relativeOffsetY,
+            GridPlacement = gridPlacement,
+            AlignSelf = alignSelf,
+            JustifySelf = justifySelf,
+            Order = order,
             Flags = (byte)(FinalLayoutEntry.FlagValid
                 | (definiteW ? FinalLayoutEntry.FlagDefiniteW : 0)
                 | (definiteH ? FinalLayoutEntry.FlagDefiniteH : 0)

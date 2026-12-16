@@ -17,20 +17,20 @@ public sealed class FlexLayoutEngine
 {
     private const float FloatEpsilon = 0.001f;
 
-    private enum RunMode : byte
+    internal enum RunMode : byte
     {
         PerformLayout = 0,
         ComputeSize = 1
     }
 
-    private enum AvailableSpaceKind : byte
+    internal enum AvailableSpaceKind : byte
     {
         Definite = 0,
         MinContent = 1,
         MaxContent = 2
     }
 
-    private readonly record struct AvailableSpace(AvailableSpaceKind Kind, float Value)
+    internal readonly record struct AvailableSpace(AvailableSpaceKind Kind, float Value)
     {
         public static AvailableSpace Definite(float value) => new(AvailableSpaceKind.Definite, MathF.Max(0f, value));
         public static AvailableSpace MinContent => new(AvailableSpaceKind.MinContent, 0f);
@@ -38,7 +38,7 @@ public sealed class FlexLayoutEngine
         public bool IsDefinite => Kind == AvailableSpaceKind.Definite;
     }
 
-    private readonly record struct Size2F(float Width, float Height);
+    internal readonly record struct Size2F(float Width, float Height);
 
     private struct FlexItem
     {
@@ -297,7 +297,7 @@ public sealed class FlexLayoutEngine
         return new LayoutPassStats(laidOut, boundariesHit);
     }
 
-    private void PerformNodeLayout(
+    internal void PerformNodeLayout(
         NodeArena arena,
         LayoutStyleTable? extTable,
         ArenaLayoutCache cache,
@@ -382,31 +382,63 @@ public sealed class FlexLayoutEngine
         var topology = arena.GetTopology(node);
         if (topology.ChildCount > 0)
         {
-            _ = ComputeFlexContainer(
-                arena,
-                extTable,
-                cache,
-                node,
-                in spec,
-                in ext,
-                RunMode.PerformLayout,
-                knownWidth: nextBorderBox.Width,
-                knownHeight: nextBorderBox.Height,
-                hasDefiniteWidthForPercent: hasDefiniteWidthForPercent,
-                hasDefiniteHeightForPercent: hasDefiniteHeightForPercent,
-                availWidth: AvailableSpace.Definite(nextBorderBox.Width),
-                availHeight: AvailableSpace.Definite(nextBorderBox.Height),
-                minWidth: 0f,
-                maxWidth: float.PositiveInfinity,
-                minHeight: 0f,
-                maxHeight: float.PositiveInfinity,
-                originX: nextBorderBox.X,
-                originY: nextBorderBox.Y,
-                viewportRect: viewportRect,
-                absContainingBlock: absContainingBlock,
-                ref laidOut,
-                ref boundariesHit,
-                ref cacheStats);
+            if (ext.Display == LayoutDisplayMode.Grid)
+            {
+                _ = GridLayoutEngine.ComputeGridContainer(
+                    this,
+                    arena,
+                    extTable,
+                    cache,
+                    node,
+                    in spec,
+                    in ext,
+                    RunMode.PerformLayout,
+                    knownWidth: nextBorderBox.Width,
+                    knownHeight: nextBorderBox.Height,
+                    hasDefiniteWidthForPercent: hasDefiniteWidthForPercent,
+                    hasDefiniteHeightForPercent: hasDefiniteHeightForPercent,
+                    availWidth: AvailableSpace.Definite(nextBorderBox.Width),
+                    availHeight: AvailableSpace.Definite(nextBorderBox.Height),
+                    minWidth: 0f,
+                    maxWidth: float.PositiveInfinity,
+                    minHeight: 0f,
+                    maxHeight: float.PositiveInfinity,
+                    originX: nextBorderBox.X,
+                    originY: nextBorderBox.Y,
+                    viewportRect: viewportRect,
+                    absContainingBlock: absContainingBlock,
+                    ref laidOut,
+                    ref boundariesHit,
+                    ref cacheStats);
+            }
+            else
+            {
+                _ = ComputeFlexContainer(
+                    arena,
+                    extTable,
+                    cache,
+                    node,
+                    in spec,
+                    in ext,
+                    RunMode.PerformLayout,
+                    knownWidth: nextBorderBox.Width,
+                    knownHeight: nextBorderBox.Height,
+                    hasDefiniteWidthForPercent: hasDefiniteWidthForPercent,
+                    hasDefiniteHeightForPercent: hasDefiniteHeightForPercent,
+                    availWidth: AvailableSpace.Definite(nextBorderBox.Width),
+                    availHeight: AvailableSpace.Definite(nextBorderBox.Height),
+                    minWidth: 0f,
+                    maxWidth: float.PositiveInfinity,
+                    minHeight: 0f,
+                    maxHeight: float.PositiveInfinity,
+                    originX: nextBorderBox.X,
+                    originY: nextBorderBox.Y,
+                    viewportRect: viewportRect,
+                    absContainingBlock: absContainingBlock,
+                    ref laidOut,
+                    ref boundariesHit,
+                    ref cacheStats);
+            }
         }
 
         if (extTable is not null)
@@ -442,7 +474,11 @@ public sealed class FlexLayoutEngine
             hasDefiniteHeightForPercent,
             hadExplicitW,
             hadExplicitH,
-            resolvedMargin);
+            resolvedMargin,
+            ext.GridPlacement,
+            ext.AlignSelf,
+            ext.JustifySelf,
+            ext.Order);
 
         arena.ClearDirty(node, DirtyFlags.Layout | DirtyFlags.SubtreeDirty);
     }
@@ -586,7 +622,12 @@ public sealed class FlexLayoutEngine
         ref var spec = ref arena.GetLayoutSpec(node);
         var ext = extTable is not null ? extTable.GetUnchecked(node) : default;
 
-        if (ext.Position != final.Position || ext.AutoMargins != final.AutoMargins)
+        if (ext.Position != final.Position
+            || ext.AutoMargins != final.AutoMargins
+            || ext.GridPlacement != final.GridPlacement
+            || ext.AlignSelf != final.AlignSelf
+            || ext.JustifySelf != final.JustifySelf
+            || ext.Order != final.Order)
         {
             return false;
         }
@@ -760,7 +801,7 @@ public sealed class FlexLayoutEngine
         return true;
     }
 
-    private Size2F ComputeNodeSize(
+    internal Size2F ComputeNodeSize(
         NodeArena arena,
         LayoutStyleTable? extTable,
         ArenaLayoutCache cache,
@@ -855,7 +896,38 @@ public sealed class FlexLayoutEngine
 
         Size2F result;
         var topology = arena.GetTopology(node);
-        if (topology.ChildCount > 0)
+        if (ext.Display == LayoutDisplayMode.Grid)
+        {
+            var dummyLaidOut = 0;
+            var dummyBoundaries = 0;
+            result = GridLayoutEngine.ComputeGridContainer(
+                this,
+                arena,
+                extTable,
+                cache,
+                node,
+                in spec,
+                in ext,
+                RunMode.ComputeSize,
+                knownWidth: knownWidth,
+                knownHeight: knownHeight,
+                hasDefiniteWidthForPercent: float.IsFinite(knownWidth),
+                hasDefiniteHeightForPercent: float.IsFinite(knownHeight),
+                availWidth: availWidth,
+                availHeight: availHeight,
+                minWidth: minW,
+                maxWidth: maxW,
+                minHeight: minH,
+                maxHeight: maxH,
+                originX: 0f,
+                originY: 0f,
+                viewportRect: default,
+                absContainingBlock: default,
+                ref dummyLaidOut,
+                ref dummyBoundaries,
+                ref cacheStats);
+        }
+        else if (topology.ChildCount > 0)
         {
             var dummyLaidOut = 0;
             var dummyBoundaries = 0;
@@ -1679,7 +1751,7 @@ public sealed class FlexLayoutEngine
         }
     }
 
-    private void LayoutOutOfFlowChild(
+    internal void LayoutOutOfFlowChild(
         NodeArena arena,
         LayoutStyleTable extTable,
         ArenaLayoutCache cache,
@@ -1832,7 +1904,7 @@ public sealed class FlexLayoutEngine
             ref cacheStats);
     }
 
-    private static LayoutRect ComputeNextAbsContainingBlock(
+    internal static LayoutRect ComputeNextAbsContainingBlock(
         in NodeLayoutSpec spec,
         in ExtendedLayoutStyle ext,
         float originX,
@@ -1854,7 +1926,7 @@ public sealed class FlexLayoutEngine
             MathF.Max(0f, borderHeight - spec.Border.Vertical));
     }
 
-    private static void ComputeRelativeOffset(
+    internal static void ComputeRelativeOffset(
         in ExtendedLayoutStyle ext,
         float parentContentWidth,
         float parentContentHeight,
@@ -2228,7 +2300,7 @@ public sealed class FlexLayoutEngine
         return _textMeasurer.Measure(in req);
     }
 
-    private static AvailableSpace ComputeInnerAvailableSpace(
+    internal static AvailableSpace ComputeInnerAvailableSpace(
         float knownOuter,
         AvailableSpace availOuter,
         float maxOuter,
@@ -2250,7 +2322,7 @@ public sealed class FlexLayoutEngine
         return availOuter;
     }
 
-    private static float ResolveDimension(LayoutLength extLen, bool hasSpecLen, float specLen, float containingSize)
+    internal static float ResolveDimension(LayoutLength extLen, bool hasSpecLen, float specLen, float containingSize)
     {
         if (!extLen.IsAuto)
         {
@@ -2259,7 +2331,7 @@ public sealed class FlexLayoutEngine
         return hasSpecLen ? specLen : float.NaN;
     }
 
-    private static float ResolveMin(LayoutLength extMin, float specMin, float containingSize)
+    internal static float ResolveMin(LayoutLength extMin, float specMin, float containingSize)
     {
         if (!extMin.IsAuto)
         {
@@ -2268,7 +2340,7 @@ public sealed class FlexLayoutEngine
         return MathF.Max(0f, specMin);
     }
 
-    private static float ResolveMax(LayoutLength extMax, float containingSize)
+    internal static float ResolveMax(LayoutLength extMax, float containingSize)
     {
         if (!extMax.IsAuto)
         {
@@ -2277,10 +2349,10 @@ public sealed class FlexLayoutEngine
         return float.PositiveInfinity;
     }
 
-    private static float ClampMinMax(float value, float min, float max)
+    internal static float ClampMinMax(float value, float min, float max)
         => MathF.Max(min, MathF.Min(value, max));
 
-    private static AlignItems ResolveAlignSelf(AlignSelf alignSelf, AlignItems parentAlignItems) => alignSelf switch
+    internal static AlignItems ResolveAlignSelf(AlignSelf alignSelf, AlignItems parentAlignItems) => alignSelf switch
     {
         AlignSelf.Stretch => AlignItems.Stretch,
         AlignSelf.Start => AlignItems.Start,
@@ -2315,7 +2387,7 @@ public sealed class FlexLayoutEngine
         }
     }
 
-    private static void ComputeDistribution(
+    internal static void ComputeDistribution(
         JustifyContent mode,
         float freeSpace,
         int count,
@@ -2375,7 +2447,7 @@ public sealed class FlexLayoutEngine
         }
     }
 
-    private static void ComputeAlignContentDistribution(
+    internal static void ComputeAlignContentDistribution(
         AlignContent mode,
         float freeSpace,
         int lineCount,

@@ -393,6 +393,33 @@ public struct ExtendedLayoutStyle
     /// <summary>Vertical CSS <c>overflow-y</c> mode (default <see cref="OverflowMode.Visible"/>).</summary>
     public OverflowMode OverflowY;
 
+    /// <summary>CSS <c>display</c> container algorithm (<see cref="LayoutDisplayMode.Flex"/> default, or <see cref="LayoutDisplayMode.Grid"/>).</summary>
+    public LayoutDisplayMode Display;
+
+    /// <summary>Explicit CSS <c>grid-template-columns</c> track definitions.</summary>
+    public GridTemplateTracks GridTemplateColumns;
+
+    /// <summary>Explicit CSS <c>grid-template-rows</c> track definitions.</summary>
+    public GridTemplateTracks GridTemplateRows;
+
+    /// <summary>Default track size for implicitly generated grid rows (<c>grid-auto-rows</c>, default <c>auto</c>).</summary>
+    public GridTrackSize GridAutoRows;
+
+    /// <summary>Default track size for implicitly generated grid columns (<c>grid-auto-columns</c>, default <c>auto</c>).</summary>
+    public GridTrackSize GridAutoColumns;
+
+    /// <summary>CSS <c>grid-auto-flow</c> placement direction (default <see cref="GridAutoFlow.Row"/>).</summary>
+    public GridAutoFlow GridAutoFlow;
+
+    /// <summary>CSS <c>justify-items</c> inline-axis alignment for grid items (default <see cref="AlignItems.Stretch"/>).</summary>
+    public AlignItems JustifyItems;
+
+    /// <summary>CSS <c>justify-self</c> inline-axis alignment override for a grid item (default <see cref="AlignSelf.Auto"/>).</summary>
+    public AlignSelf JustifySelf;
+
+    /// <summary>CSS Grid item placement (<c>grid-row</c> / <c>grid-column</c>).</summary>
+    public GridPlacement GridPlacement;
+
     /// <summary>Sets all four CSS <c>inset</c> edges to <paramref name="all"/>.</summary>
     public void SetInset(LayoutLength all)
     {
@@ -452,6 +479,44 @@ public struct ExtendedLayoutStyle
 
     /// <summary>True when scrolling is enabled on at least one axis.</summary>
     public readonly bool IsScrollContainer => OverflowX == OverflowMode.Scroll || OverflowY == OverflowMode.Scroll;
+
+    /// <summary>Sets <see cref="RowGap"/> and <see cref="ColumnGap"/> to <paramref name="gap"/>.</summary>
+    public void SetGap(float gap)
+    {
+        HasRowGap = true;
+        RowGap = gap;
+        HasColumnGap = true;
+        ColumnGap = gap;
+    }
+
+    /// <summary>Sets <see cref="RowGap"/> and <see cref="ColumnGap"/> independently.</summary>
+    public void SetGap(float rowGap, float columnGap)
+    {
+        HasRowGap = true;
+        RowGap = rowGap;
+        HasColumnGap = true;
+        ColumnGap = columnGap;
+    }
+
+    /// <summary>Parses and assigns <see cref="GridTemplateColumns"/> from a CSS track list string and sets <see cref="Display"/> to <see cref="LayoutDisplayMode.Grid"/>.</summary>
+    public void SetGridTemplateColumns(string cssTrackList)
+    {
+        Display = LayoutDisplayMode.Grid;
+        GridTemplateColumns = GridTemplateTracks.Parse(cssTrackList);
+    }
+
+    /// <summary>Parses and assigns <see cref="GridTemplateRows"/> from a CSS track list string and sets <see cref="Display"/> to <see cref="LayoutDisplayMode.Grid"/>.</summary>
+    public void SetGridTemplateRows(string cssTrackList)
+    {
+        Display = LayoutDisplayMode.Grid;
+        GridTemplateRows = GridTemplateTracks.Parse(cssTrackList);
+    }
+
+    /// <summary>Parses and assigns <see cref="GridPlacement"/> row placement from CSS <c>grid-row</c> shorthand (e.g. <c>"2 / 4"</c>).</summary>
+    public void SetGridRow(string cssShorthand) => GridPlacement.SetRow(cssShorthand);
+
+    /// <summary>Parses and assigns <see cref="GridPlacement"/> column placement from CSS <c>grid-column</c> shorthand (e.g. <c>"1 / span 2"</c>).</summary>
+    public void SetGridColumn(string cssShorthand) => GridPlacement.SetColumn(cssShorthand);
 
     /// <summary>Default CSS initial values.</summary>
     public static ExtendedLayoutStyle Default => default;
