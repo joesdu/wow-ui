@@ -1022,6 +1022,428 @@ public sealed class CoreSlotReconcilerTests
         Assert.Equal(0, scheduler.ActiveEffectsCount);
     }
 
+    [Fact]
+    public void KeyedListReconciler_NestedConditionalSlotInsideKeyedItem_MaterializesAtLiveAnchorAndMovesWithItem()
+    {
+        var scheduler = new ReactiveScheduler();
+        var arena = new NodeArena();
+        var parent = arena.CreateNode(ElementTag.Div, "List");
+        var footer = arena.CreateNode(ElementTag.Text, "Footer");
+        arena.AppendChild(parent, footer);
+
+        var itemA = new ToggleListItem(1, "A", new Signal<bool>(false, scheduler), new Signal<bool>(false, scheduler));
+        var itemB = new ToggleListItem(2, "B", new Signal<bool>(true, scheduler), new Signal<bool>(false, scheduler));
+
+        using var reconciler = new KeyedListReconciler<ToggleListItem, int>(
+            arena,
+            parent,
+            keySelector: static x => x.Id,
+            mountItem: (item, _, ref ctx, p, before, ref itemDisp) =>
+            {
+                if (item.Id == 1)
+                {
+                    // Item A has ONLY a nested @if that starts empty (0 nodes at mount time)!
+                    var condA = ReactiveSlotBindings.BindConditional(
+                        ctx.Arena,
+                        p,
+                        ref itemDisp,
+                        condition: () => item.PrimaryVisible.Value,
+                        whenTrue: (ref ComponentMountContext bctx, NodeId bp, NodeId bbefore, ref DisposableBag _) =>
+                        {
+                            bctx.CreateTextBefore(bp, bbefore, "A-Node", "A-Node");
+                        },
+                        trailingAnchor: ctx.GetTrailingAnchor(before),
+                        scheduler: scheduler);
+                    ctx.RegisterNestedSlot(condA);
+                }
+                else
+                {
+                    // Item B has a static node followed by a nested @if that initially starts empty and later adds 2 nodes!
+                    ctx.CreateTextBefore(p, before, "B-Static", "B-Static");
+                    var condB = ReactiveSlotBindings.BindConditional(
+                        ctx.Arena,
+                        p,
+                        ref itemDisp,
+                        condition: () => item.ExtraVisible.Value,
+                        whenTrue: (ref ComponentMountContext bctx, NodeId bp, NodeId bbefore, ref DisposableBag _) =>
+                        {
+                            bctx.CreateTextBefore(bp, bbefore, "B-Extra1", "B-Extra1");
+                            bctx.CreateTextBefore(bp, bbefore, "B-Extra2", "B-Extra2");
+                        },
+                        trailingAnchor: ctx.GetTrailingAnchor(before),
+                        scheduler: scheduler);
+                    ctx.RegisterNestedSlot(condB);
+                }
+            },
+            trailingAnchor: footer);
+
+        // Initial: [A(empty), B(B-Static)] -> arena has [B-Static, Footer].
+        reconciler.Reconcile([itemA, itemB]);
+        Assert.Equal(["B-Static", "Footer"], CollectChildNames(arena, parent));
+
+        // Reorder while A is still empty: [B, A] -> A's live successor anchor is now Footer!
+        reconciler.Reconcile([itemB, itemA]);
+        Assert.Equal(["B-Static", "Footer"], CollectChildNames(arena, parent));
+
+        // Now A materializes -> MUST insert AFTER B-Static (before Footer)!
+        itemA.PrimaryVisible.Value = true;
+        scheduler.FlushFrame();
+        Assert.Equal(["B-Static", "A-Node", "Footer"], CollectChildNames(arena, parent));
+        var materializedNodeA = CollectChildrenForward(arena, parent)[1];
+        Assert.Equal(materializedNodeA, reconciler.GetItemFirstNode(1));
+
+        // Reorder back to [A, B] -> A's dynamically materialized node MUST move BEFORE B-Static with exact NodeId!
+        reconciler.Reconcile([itemA, itemB]);
+        Assert.Equal(["A-Node", "B-Static", "Footer"], CollectChildNames(arena, parent));
+        Assert.Equal(materializedNodeA, CollectChildrenForward(arena, parent)[0]);
+
+        // Materialize B's 2 extra nodes -> MUST insert after B-Static and before Footer!
+        itemB.ExtraVisible.Value = true;
+        scheduler.FlushFrame();
+        Assert.Equal(["A-Node", "B-Static", "B-Extra1", "B-Extra2", "Footer"], CollectChildNames(arena, parent));
+        var bNodesBeforeMove = CollectChildrenForward(arena, parent).Skip(1).Take(3).ToArray();
+
+        // Reorder [A, B] -> [B, A] -> ALL 3 nodes of B (static + dynamically materialized) move together before A-Node!
+        reconciler.Reconcile([itemB, itemA]);
+        Assert.Equal(["B-Static", "B-Extra1", "B-Extra2", "A-Node", "Footer"], CollectChildNames(arena, parent));
+        Assert.Equal(bNodesBeforeMove, CollectChildrenForward(arena, parent).Take(3).ToArray());
+        Assert.Equal(materializedNodeA, CollectChildrenForward(arena, parent)[3]);
+
+        // Dispose cleans up every node and nested conditional effect with 0 leaks.
+        reconciler.Dispose();
+        Assert.Equal(0, scheduler.ActiveEffectsCount);
+        Assert.Equal(0, itemA.PrimaryVisible.SubscriberCount);
+        Assert.Equal(0, itemB.ExtraVisible.SubscriberCount);
+        Assert.Equal(2, arena.ActiveCount);
+        AssertSiblingChainConsistent(arena, parent, [footer]);
+    }
+
+    [Fact]
+    public void KeyedListReconciler_DeferredBackgroundClearThenAdd_CoalescesWithoutDuplicateKeyCrash()
+    {
+        var scheduler = new ReactiveScheduler();
+        var arena = new NodeArena();
+        var parent = arena.CreateNode(ElementTag.Div, "List");
+        var footer = arena.CreateNode(ElementTag.Text, "Footer");
+        arena.AppendChild(parent, footer);
+
+        var obs = new ObservableCollection<ListItem>
+        {
+            new(1, "One"),
+            new(2, "Two")
+        };
+
+        var disposables = new DisposableBag();
+        var reconciler = ReactiveSlotBindings.BindObservableList(
+            arena,
+            parent,
+            ref disposables,
+            obs,
+            keySelector: static x => x.Id,
+            mountItem: static (item, _, ref ctx, p, before, ref _) =>
+                ctx.CreateTextBefore(p, before, item.Label, $"Item-{item.Id}"),
+            trailingAnchor: footer,
+            scheduler: scheduler);
+
+        Assert.Equal(["Item-1", "Item-2", "Footer"], CollectChildNames(arena, parent));
+
+        // Background thread runs Clear() followed immediately by Add(10), Add(20), RemoveAt(0) BEFORE FlushFrame!
+        Exception? bgError = null;
+        var bgThread = new Thread(() =>
+        {
+            try
+            {
+                obs.Clear();
+                obs.Add(new ListItem(10, "X"));
+                obs.Add(new ListItem(20, "Y"));
+                obs.RemoveAt(0);
+            }
+            catch (Exception ex)
+            {
+                bgError = ex;
+            }
+        }) { IsBackground = true };
+        bgThread.Start();
+        bgThread.Join();
+        Assert.Null(bgError);
+
+        // UI FlushFrame runs ONE coalesced Reconcile without duplicate-key crash!
+        var flushed = scheduler.FlushFrame();
+        Assert.Equal(1, flushed);
+        Assert.Equal(["Item-20", "Footer"], CollectChildNames(arena, parent));
+        Assert.Equal(1, reconciler.Count);
+
+        // Subsequent UI-thread Add still takes the O(1) incremental path!
+        var incBefore = reconciler.IncrementalEventCount;
+        obs.Add(new ListItem(30, "Z"));
+        Assert.Equal(incBefore + 1, reconciler.IncrementalEventCount);
+        Assert.Equal(["Item-20", "Item-30", "Footer"], CollectChildNames(arena, parent));
+
+        disposables.Dispose();
+        Assert.Equal(2, arena.ActiveCount);
+        AssertSiblingChainConsistent(arena, parent, [footer]);
+    }
+
+    [Fact]
+    public void KeyedListReconciler_ExceptionMidLisReconcile_RecoversPhysicalArenaOrderForRetry()
+    {
+        var arena = new NodeArena();
+        var parent = arena.CreateNode(ElementTag.Div, "List");
+        var footer = arena.CreateNode(ElementTag.Text, "Footer");
+        arena.AppendChild(parent, footer);
+
+        var throwOnKey = 99;
+        using var reconciler = new KeyedListReconciler<ListItem, int>(
+            arena,
+            parent,
+            keySelector: static x => x.Id,
+            mountItem: (item, _, ref ctx, p, before, ref _) =>
+            {
+                if (item.Id == throwOnKey)
+                {
+                    // Allocate a detached orphan node AND an attached node before throwing to verify full rollback!
+                    _ = ctx.CreateElement(ElementTag.Div, "DetachedOrphan");
+                    ctx.CreateTextBefore(p, before, "PartialAttached", "PartialAttached");
+                    throw new InvalidOperationException("simulated item mount failure");
+                }
+                ctx.CreateTextBefore(p, before, item.Label, $"Item-{item.Id}");
+            },
+            trailingAnchor: footer);
+
+        // Start with [1, 2, 3, 4]
+        reconciler.Reconcile([new(1, "A"), new(2, "B"), new(3, "C"), new(4, "D")]);
+        Assert.Equal(["Item-1", "Item-2", "Item-3", "Item-4", "Footer"], CollectChildNames(arena, parent));
+
+        // Reconcile to [4, 99(THROWS), 2, 50, 1] -> backward pass moves 1, mounts 50, keeps 2, throws on 99 BEFORE moving 4!
+        Assert.Throws<InvalidOperationException>(() =>
+            reconciler.Reconcile([new(4, "D"), new(99, "Bad"), new(2, "B"), new(50, "Y"), new(1, "A")]));
+
+        // Detached orphan and partial attached node from key 99 MUST be completely rolled back (4 surviving items + parent + footer = 6).
+        Assert.Equal(6, arena.ActiveCount);
+        Assert.Equal(4, reconciler.Count);
+
+        // _entries order MUST match exact physical NodeArena order [2, 50, 1, 4] (NOT naive compacted [4, 2, 50, 1])!
+        var physicalNames = CollectChildNames(arena, parent);
+        Assert.Equal(["Item-2", "Item-50", "Item-1", "Item-4", "Footer"], physicalNames);
+        Assert.Equal(2, reconciler.GetKeyAt(0));
+        Assert.Equal(50, reconciler.GetKeyAt(1));
+        Assert.Equal(1, reconciler.GetKeyAt(2));
+        Assert.Equal(4, reconciler.GetKeyAt(3));
+
+        // Retry with fixed item 99 -> MUST produce exact target order [4, 99, 2, 50, 1, Footer]!
+        throwOnKey = -1;
+        reconciler.Reconcile([new(4, "D"), new(99, "Fixed"), new(2, "B"), new(50, "Y"), new(1, "A")]);
+        Assert.Equal(["Item-4", "Item-99", "Item-2", "Item-50", "Item-1", "Footer"], CollectChildNames(arena, parent));
+        Assert.Equal(7, arena.ActiveCount);
+
+        reconciler.Dispose();
+        Assert.Equal(2, arena.ActiveCount);
+        AssertSiblingChainConsistent(arena, parent, [footer]);
+    }
+
+    [Fact]
+    public void DisposableBagAndReconcilerClear_WhenItemThrows_DrainsAllRemainingItemsWithoutLeaks()
+    {
+        // 1. DisposableBag drains all items in LIFO order even when multiple throw.
+        var bagOrder = new List<int>();
+        var bag = new DisposableBag();
+        bag.Add(new ActionDisposable(() => { bagOrder.Add(1); throw new InvalidOperationException("err-1"); }));
+        bag.Add(new ActionDisposable(() => bagOrder.Add(2)));
+        bag.Add(new ActionDisposable(() => { bagOrder.Add(3); throw new InvalidOperationException("err-3"); }));
+        bag.Add(new ActionDisposable(() => bagOrder.Add(4)));
+
+        var agg = Assert.Throws<AggregateException>(() => bag.Dispose());
+        Assert.Equal(2, agg.InnerExceptions.Count);
+        Assert.Equal([4, 3, 2, 1], bagOrder);
+        Assert.Equal(0, bag.Count);
+
+        // Single throwing item preserves exact original exception type.
+        var singleBag = new DisposableBag();
+        var singleRan = false;
+        singleBag.Add(new ActionDisposable(() => singleRan = true));
+        singleBag.Add(new ActionDisposable(() => throw new InvalidOperationException("single-err")));
+        Assert.Throws<InvalidOperationException>(() => singleBag.Dispose());
+        Assert.True(singleRan);
+        Assert.Equal(0, singleBag.Count);
+
+        // 2. KeyedListReconciler.Clear drains every item's disposables and nodes even when an item throws!
+        var scheduler = new ReactiveScheduler();
+        var arena = new NodeArena();
+        var parent = arena.CreateNode(ElementTag.Div, "List");
+        var signal = new Signal<int>(0, scheduler);
+        var disposedIds = new List<int>();
+
+        using var reconciler = new KeyedListReconciler<ListItem, int>(
+            arena,
+            parent,
+            keySelector: static x => x.Id,
+            mountItem: (item, _, ref ctx, p, before, ref disp) =>
+            {
+                ctx.CreateTextBefore(p, before, item.Label, $"Item-{item.Id}");
+                disp.Add(new ReactiveEffect(() => _ = signal.Value, scheduler));
+                disp.Add(new ActionDisposable(() =>
+                {
+                    disposedIds.Add(item.Id);
+                    if (item.Id == 2)
+                    {
+                        throw new InvalidOperationException("item-2 dispose failed");
+                    }
+                }));
+            });
+
+        reconciler.Reconcile([new(1, "A"), new(2, "B"), new(3, "C")]);
+        Assert.Equal(3, scheduler.ActiveEffectsCount);
+        Assert.Equal(4, arena.ActiveCount);
+
+        Assert.Throws<InvalidOperationException>(() => reconciler.Clear());
+
+        // All 3 items drained in LIFO order, 0 leaked nodes, 0 leaked effects!
+        Assert.Equal([3, 2, 1], disposedIds);
+        Assert.Equal(0, reconciler.Count);
+        Assert.Equal(1, arena.ActiveCount);
+        Assert.Equal(0, scheduler.ActiveEffectsCount);
+        Assert.Equal(0, signal.SubscriberCount);
+    }
+
+    [Fact]
+    public void WowComponent_MountChildAndScopedChild_WhenBuildThrowsWithDetachedNodes_RollsBackEveryNodeAndEffect()
+    {
+        var scheduler = new ReactiveScheduler();
+        var arena = new NodeArena();
+        var host = arena.CreateNode(ElementTag.Root, "Host");
+        var signal = new Signal<int>(7, scheduler);
+
+        using var parent = new ManualChildHostComponent();
+        parent.Mount(arena, host);
+        var baselineNodes = arena.ActiveCount;
+
+        // 1. WowComponent.MountChild rollback
+        Assert.Throws<InvalidOperationException>(() =>
+            parent.MountChild(new ThrowingDetachedChildComponent(signal, scheduler), arena, parent.RootNode));
+
+        Assert.Empty(parent.MountedChildren);
+        Assert.Equal(baselineNodes, arena.ActiveCount);
+        Assert.Equal(0, scheduler.ActiveEffectsCount);
+        Assert.Equal(0, signal.SubscriberCount);
+
+        // 2. WowComponent.MountScopedChild rollback
+        var scopedBag = new DisposableBag();
+        Assert.Throws<InvalidOperationException>(() =>
+            WowComponent.MountScopedChild(new ThrowingDetachedChildComponent(signal, scheduler), arena, parent.RootNode, ref scopedBag));
+
+        Assert.Equal(0, scopedBag.Count);
+        Assert.Equal(baselineNodes, arena.ActiveCount);
+        Assert.Equal(0, scheduler.ActiveEffectsCount);
+        Assert.Equal(0, signal.SubscriberCount);
+
+        // 3. ComponentMountContext.MountChild rollback
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            var ctx = new ComponentMountContext(arena);
+            ctx.MountChild(new ThrowingDetachedChildComponent(signal, scheduler), parent.RootNode, ref scopedBag);
+        });
+
+        Assert.Equal(0, scopedBag.Count);
+        Assert.Equal(baselineNodes, arena.ActiveCount);
+        Assert.Equal(0, scheduler.ActiveEffectsCount);
+        Assert.Equal(0, signal.SubscriberCount);
+
+        parent.Unmount(arena);
+        Assert.Equal(1, arena.ActiveCount);
+    }
+
+    [Fact]
+    public void WowComponent_UnmountChild_ForeignChildReturnsFalseWithoutUnmountingOrDisposingIt()
+    {
+        var scheduler = new ReactiveScheduler();
+        var arena = new NodeArena();
+        var host = arena.CreateNode(ElementTag.Root, "Host");
+        var events = new List<string>();
+        var signal = new Signal<int>(1, scheduler);
+
+        using var parentA = new ManualChildHostComponent();
+        using var parentB = new ManualChildHostComponent();
+        parentA.Mount(arena, host);
+        parentB.Mount(arena, host);
+
+        var childA = parentA.MountChild(new ValueEqualChildComponent("SharedKey", signal, scheduler, events), arena, parentA.RootNode);
+        var childB = parentB.MountChild(new ValueEqualChildComponent("SharedKey", signal, scheduler, events), arena, parentB.RootNode);
+
+        // childA.Equals(childB) is true by value, yet parentA does NOT own childB (reference equality guard!).
+        Assert.True(childA.Equals(childB));
+        Assert.False(parentA.UnmountChild(childB, arena));
+
+        // childB MUST remain completely untouched, alive, and subscribed!
+        Assert.True(arena.IsAlive(childB.RootNode));
+        Assert.False(childB.RootNode.IsNone);
+        Assert.Empty(events);
+        Assert.Single(parentA.MountedChildren);
+        Assert.Single(parentB.MountedChildren);
+        Assert.Equal(2, signal.SubscriberCount);
+        Assert.Equal(2, scheduler.ActiveEffectsCount);
+
+        // Unmounting childB from its actual owner parentB succeeds cleanly.
+        Assert.True(parentB.UnmountChild(childB, arena));
+        Assert.False(arena.IsAlive(childB.RootNode));
+        Assert.Equal(1, signal.SubscriberCount);
+        Assert.True(arena.IsAlive(childA.RootNode));
+
+        parentA.Unmount(arena);
+        parentB.Unmount(arena);
+        Assert.Equal(1, arena.ActiveCount);
+        Assert.Equal(0, scheduler.ActiveEffectsCount);
+    }
+
+    private sealed class ToggleListItem(int id, string name, Signal<bool> primaryVisible, Signal<bool> extraVisible)
+    {
+        public int Id { get; } = id;
+        public string Name { get; } = name;
+        public Signal<bool> PrimaryVisible { get; } = primaryVisible;
+        public Signal<bool> ExtraVisible { get; } = extraVisible;
+    }
+
+    private sealed class ThrowingDetachedChildComponent(Signal<int> signal, ReactiveScheduler scheduler) : WowComponent
+    {
+        protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+        {
+            var orphanRoot = ctx.CreateElement(ElementTag.Div, "OrphanRoot");
+            _ = ctx.CreateText(orphanRoot, "OrphanChild", "OrphanChild");
+            disposables.Add(new ReactiveEffect(() => _ = signal.Value, scheduler));
+            MountChild(new OwnedChildComponent("GrandChildBeforeThrow", signal, scheduler, []), ctx.Arena, orphanRoot);
+            throw new InvalidOperationException("build failed before returning root");
+        }
+    }
+
+    private sealed class ValueEqualChildComponent(
+        string key,
+        Signal<int> signal,
+        ReactiveScheduler scheduler,
+        List<string> events) : WowComponent
+    {
+        private readonly string _key = key;
+
+        protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+        {
+            var root = ctx.CreateElement(ElementTag.Div, _key);
+            disposables.Add(new ReactiveEffect(() => _ = signal.Value, scheduler));
+            return root;
+        }
+
+        protected override void OnUnmounting() => events.Add($"{_key}:OnUnmounting");
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                events.Add($"{_key}:Dispose");
+            }
+        }
+
+        public override bool Equals(object? obj) => obj is ValueEqualChildComponent other && other._key == _key;
+        public override int GetHashCode() => _key.GetHashCode(StringComparison.Ordinal);
+    }
+
     private sealed class ManualChildHostComponent : WowComponent
     {
         protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)

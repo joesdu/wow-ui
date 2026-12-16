@@ -18,6 +18,22 @@ public interface ISlotAnchor
     /// or <see cref="NodeId.None"/> to insert at the end of the parent.
     /// </summary>
     NodeId ResolveInsertBefore(NodeArena arena);
+
+    /// <summary>
+    /// Appends all currently live direct child nodes owned by this slot (including nodes dynamically materialized
+    /// by nested slots) in exact sibling order to <paramref name="destination"/>.
+    /// </summary>
+    void CollectLiveNodes(NodeArena arena, List<NodeId> destination);
+}
+
+/// <summary>
+/// Extended <see cref="ISlotAnchor"/> whose trailing successor anchor can be retargeted dynamically
+/// (implemented by <see cref="AnchorSlot"/>, <see cref="ConditionalSlot"/>, and <see cref="KeyedListReconciler{TItem, TKey}"/>).
+/// </summary>
+public interface ISlotAnchorHost : ISlotAnchor
+{
+    /// <summary>Anchor identifying the sibling or slot immediately following this slot.</summary>
+    SlotAnchor TrailingAnchor { get; set; }
 }
 
 /// <summary>
@@ -73,16 +89,21 @@ public readonly struct SlotAnchor : IEquatable<SlotAnchor>
 }
 
 /// <summary>
-/// Owns a contiguous anchored range of zero, one, or many direct child nodes and a scoped <see cref="DisposableBag"/>
-/// inside a parent node. Supports mounting, replacing, and tearing down retained subtrees with zero phantom nodes.
+/// Owns a contiguous anchored range of zero, one, or many direct child nodes (including nested dynamic slots)
+/// and a scoped <see cref="DisposableBag"/> inside a parent node. Supports mounting, moving, replacing, and
+/// tearing down retained subtrees with zero phantom nodes and full rollback on exception.
 /// </summary>
-public sealed class AnchorSlot : ISlotAnchor, IDisposable
+public sealed class AnchorSlot : ISlotAnchorHost, IDisposable
 {
     private readonly List<NodeId> _nodes = new(2);
-    private List<ISlotAnchor>? _leadingChildAnchors;
+    private readonly List<NodeId> _trackedNodes = new(4);
+    private List<SlotSegment>? _segments;
+    private List<NodeId>? _nestedScratch;
+    private TrailingAnchorForwarder? _trailingForwarder;
+    private ISlotAnchor? _lastRegisteredNestedSlot;
     private DisposableBag _disposables;
     private bool _isMounting;
-    private NodeId _mountPrevSibling;
+    private NodeId _mountSegmentCursor;
     private NodeId _mountInsertBefore;
     private bool _disposed;
 
@@ -101,30 +122,42 @@ public sealed class AnchorSlot : ISlotAnchor, IDisposable
     /// <summary>Direct parent container into which this slot mounts its nodes.</summary>
     public NodeId Parent { get; }
 
-    /// <summary>Anchor identifying the sibling or slot immediately following this slot.</summary>
+    /// <inheritdoc />
     public SlotAnchor TrailingAnchor { get; set; }
 
-    /// <summary>Direct child nodes currently owned by this slot in sibling order.</summary>
+    /// <summary>Direct static child nodes currently owned by this slot in sibling order.</summary>
     public IReadOnlyList<NodeId> ActiveNodes => _nodes;
 
-    /// <summary>Number of direct child nodes currently owned by this slot.</summary>
+    /// <summary>Number of direct static child nodes currently owned by this slot.</summary>
     public int ActiveNodeCount => _nodes.Count;
+
+    /// <summary>True when one or more nested dynamic slots are registered inside this slot.</summary>
+    public bool HasNestedSlots => _segments is not null;
 
     /// <inheritdoc />
     public NodeId FirstLiveNode
     {
         get
         {
-            if (_leadingChildAnchors is not null)
+            if (_segments is not null)
             {
-                for (var i = 0; i < _leadingChildAnchors.Count; i++)
+                for (var i = 0; i < _segments.Count; i++)
                 {
-                    var nestedFirst = _leadingChildAnchors[i].FirstLiveNode;
-                    if (!nestedFirst.IsNone && Arena.IsAlive(nestedFirst))
+                    var seg = _segments[i];
+                    if (seg.NestedSlot is not null)
                     {
-                        return nestedFirst;
+                        var nestedFirst = seg.NestedSlot.FirstLiveNode;
+                        if (!nestedFirst.IsNone && Arena.IsAlive(nestedFirst))
+                        {
+                            return nestedFirst;
+                        }
+                    }
+                    else if (!seg.Node.IsNone && Arena.IsAlive(seg.Node))
+                    {
+                        return seg.Node;
                     }
                 }
+                return NodeId.None;
             }
 
             for (var i = 0; i < _nodes.Count; i++)
@@ -147,17 +180,42 @@ public sealed class AnchorSlot : ISlotAnchor, IDisposable
     public void SetTrailingSlot(ISlotAnchor? slot) => TrailingAnchor = SlotAnchor.BeforeSlot(slot);
 
     /// <summary>
-    /// Registers a nested child slot mounted directly inside this slot's parent so <see cref="FirstLiveNode"/>
-    /// remains accurate even when the nested slot starts empty and populates later.
+    /// Registers a nested child slot mounted directly inside this slot's parent so <see cref="FirstLiveNode"/>,
+    /// <see cref="CollectLiveNodes"/>, <see cref="MoveBefore"/>, and dynamic trailing anchor chaining stay exact
+    /// even when the nested slot starts empty and materializes later.
     /// </summary>
     public void RegisterChildAnchor(ISlotAnchor childAnchor)
     {
         ArgumentNullException.ThrowIfNull(childAnchor);
-        if (_isMounting && !HasDirectNodeInsertedSince(_mountPrevSibling, _mountInsertBefore))
+        if (!_isMounting)
         {
-            _leadingChildAnchors ??= new List<ISlotAnchor>(2);
-            _leadingChildAnchors.Add(childAnchor);
+            return;
         }
+
+        _segments ??= new List<SlotSegment>(4);
+        _nestedScratch ??= new List<NodeId>(4);
+        _nestedScratch.Clear();
+        childAnchor.CollectLiveNodes(Arena, _nestedScratch);
+
+        var childFirst = _nestedScratch.Count > 0 ? _nestedScratch[0] : NodeId.None;
+        var childLast = _nestedScratch.Count > 0 ? _nestedScratch[^1] : NodeId.None;
+        var stopAt = !childFirst.IsNone ? childFirst : _mountInsertBefore;
+
+        var firstStaticInGap = CollectStaticGap(stopAt, addToSegments: true);
+        if (_lastRegisteredNestedSlot is ISlotAnchorHost prevHost)
+        {
+            prevHost.TrailingAnchor = !firstStaticInGap.IsNone
+                ? SlotAnchor.BeforeNode(firstStaticInGap)
+                : SlotAnchor.BeforeSlot(childAnchor);
+        }
+
+        if (!childLast.IsNone)
+        {
+            _mountSegmentCursor = childLast;
+        }
+
+        _segments.Add(new SlotSegment(NodeId.None, childAnchor));
+        _lastRegisteredNestedSlot = childAnchor;
     }
 
     /// <inheritdoc />
@@ -167,9 +225,79 @@ public sealed class AnchorSlot : ISlotAnchor, IDisposable
         return !first.IsNone ? first : TrailingAnchor.Resolve(arena);
     }
 
+    /// <inheritdoc />
+    public void CollectLiveNodes(NodeArena arena, List<NodeId> destination)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(destination);
+
+        if (_segments is not null)
+        {
+            for (var i = 0; i < _segments.Count; i++)
+            {
+                var seg = _segments[i];
+                if (seg.NestedSlot is not null)
+                {
+                    seg.NestedSlot.CollectLiveNodes(arena, destination);
+                }
+                else if (!seg.Node.IsNone && arena.IsAlive(seg.Node))
+                {
+                    destination.Add(seg.Node);
+                }
+            }
+            return;
+        }
+
+        for (var i = 0; i < _nodes.Count; i++)
+        {
+            var node = _nodes[i];
+            if (arena.IsAlive(node))
+            {
+                destination.Add(node);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Moves all currently live direct child nodes owned by this slot (including nodes dynamically materialized
+    /// by nested slots) immediately before <paramref name="beforeChild"/> in exact sibling order.
+    /// Returns <see langword="true"/> if at least one <see cref="NodeArena.MoveBefore"/> operation was performed.
+    /// </summary>
+    public bool MoveBefore(NodeId beforeChild, List<NodeId>? scratch = null)
+    {
+        if (_segments is null)
+        {
+            if (_nodes.Count == 0)
+            {
+                return false;
+            }
+
+            if (_nodes.Count == 1)
+            {
+                var single = _nodes[0];
+                if (Arena.IsAlive(single)
+                    && single != beforeChild
+                    && Arena.GetTopology(single).NextSibling != beforeChild)
+                {
+                    Arena.MoveBefore(Parent, single, beforeChild);
+                    return true;
+                }
+                return false;
+            }
+
+            return MoveNodeListBefore(_nodes, beforeChild);
+        }
+
+        var live = scratch ?? (_nestedScratch ??= new List<NodeId>(4));
+        live.Clear();
+        CollectLiveNodes(Arena, live);
+        return MoveNodeListBefore(live, beforeChild);
+    }
+
     /// <summary>
     /// Clears any previously mounted content and invokes <paramref name="render"/> to mount replacement content
-    /// at this slot's exact anchor position. Rolls back partial allocations if <paramref name="render"/> throws.
+    /// at this slot's exact anchor position. Rolls back all created nodes (attached or detached) and subscriptions
+    /// if <paramref name="render"/> throws.
     /// </summary>
     public void Mount(WowSlot render)
     {
@@ -184,22 +312,46 @@ public sealed class AnchorSlot : ISlotAnchor, IDisposable
             : Arena.GetTopology(insertBefore).PrevSibling;
 
         _isMounting = true;
-        _mountPrevSibling = prevSibling;
+        _mountSegmentCursor = prevSibling;
         _mountInsertBefore = insertBefore;
+        _lastRegisteredNestedSlot = null;
+        _trackedNodes.Clear();
 
-        var ctx = new ComponentMountContext(Arena, trackedNodes: null, activeSlot: this);
+        var ctx = new ComponentMountContext(Arena, _trackedNodes, activeSlot: this);
         var succeeded = false;
         try
         {
             render(ref ctx, Parent, insertBefore, ref _disposables);
-            CollectRangeBetween(prevSibling, insertBefore, _nodes);
+
+            if (_segments is null)
+            {
+                _ = CollectStaticGap(insertBefore, addToSegments: false);
+            }
+            else
+            {
+                var firstTrailingStatic = CollectStaticGap(insertBefore, addToSegments: true);
+                if (_lastRegisteredNestedSlot is ISlotAnchorHost lastHost)
+                {
+                    if (!firstTrailingStatic.IsNone)
+                    {
+                        lastHost.TrailingAnchor = SlotAnchor.BeforeNode(firstTrailingStatic);
+                    }
+                    else
+                    {
+                        _trailingForwarder ??= new TrailingAnchorForwarder(this);
+                        lastHost.TrailingAnchor = SlotAnchor.BeforeSlot(_trailingForwarder);
+                    }
+                }
+            }
+
             succeeded = true;
         }
         finally
         {
             _isMounting = false;
-            _mountPrevSibling = NodeId.None;
+            _mountSegmentCursor = NodeId.None;
             _mountInsertBefore = NodeId.None;
+            _lastRegisteredNestedSlot = null;
 
             if (!succeeded)
             {
@@ -209,11 +361,22 @@ public sealed class AnchorSlot : ISlotAnchor, IDisposable
                 }
                 finally
                 {
-                    _leadingChildAnchors?.Clear();
+                    _segments?.Clear();
+                    _segments = null;
                     _nodes.Clear();
                     DestroyRangeBetween(prevSibling, insertBefore);
+                    for (var i = _trackedNodes.Count - 1; i >= 0; i--)
+                    {
+                        var orphan = _trackedNodes[i];
+                        if (Arena.IsAlive(orphan))
+                        {
+                            Arena.DestroySubtree(orphan);
+                        }
+                    }
                 }
             }
+
+            _trackedNodes.Clear();
         }
     }
 
@@ -229,7 +392,8 @@ public sealed class AnchorSlot : ISlotAnchor, IDisposable
         }
         finally
         {
-            _leadingChildAnchors?.Clear();
+            _segments?.Clear();
+            _segments = null;
             for (var i = _nodes.Count - 1; i >= 0; i--)
             {
                 var node = _nodes[i];
@@ -253,35 +417,69 @@ public sealed class AnchorSlot : ISlotAnchor, IDisposable
         Clear();
     }
 
-    private bool HasDirectNodeInsertedSince(NodeId prevSibling, NodeId insertBefore)
+    internal ReadOnlySpan<NodeId> GetLiveNodesSpan(List<NodeId> scratch)
     {
-        if (!Arena.IsAlive(Parent))
+        if (_segments is null)
         {
-            return false;
+            return CollectionsMarshal.AsSpan(_nodes);
         }
 
-        var first = prevSibling.IsNone
-            ? Arena.GetTopology(Parent).FirstChild
-            : (Arena.IsAlive(prevSibling) ? Arena.GetTopology(prevSibling).NextSibling : NodeId.None);
-        return !first.IsNone && first != insertBefore;
+        scratch.Clear();
+        CollectLiveNodes(Arena, scratch);
+        return CollectionsMarshal.AsSpan(scratch);
     }
 
-    private void CollectRangeBetween(NodeId prevSibling, NodeId insertBefore, List<NodeId> destination)
+    private NodeId CollectStaticGap(NodeId stopBefore, bool addToSegments)
     {
         if (!Arena.IsAlive(Parent))
         {
-            return;
+            return NodeId.None;
         }
 
-        var cursor = prevSibling.IsNone
+        var cursor = _mountSegmentCursor.IsNone
             ? Arena.GetTopology(Parent).FirstChild
-            : (Arena.IsAlive(prevSibling) ? Arena.GetTopology(prevSibling).NextSibling : NodeId.None);
+            : (Arena.IsAlive(_mountSegmentCursor) ? Arena.GetTopology(_mountSegmentCursor).NextSibling : NodeId.None);
 
-        while (!cursor.IsNone && cursor != insertBefore)
+        var firstStatic = NodeId.None;
+        while (!cursor.IsNone && cursor != stopBefore)
         {
-            destination.Add(cursor);
+            if (firstStatic.IsNone)
+            {
+                firstStatic = cursor;
+            }
+
+            _nodes.Add(cursor);
+            if (addToSegments)
+            {
+                _segments!.Add(new SlotSegment(cursor, null));
+            }
+            _mountSegmentCursor = cursor;
             cursor = Arena.GetTopology(cursor).NextSibling;
         }
+
+        return firstStatic;
+    }
+
+    private bool MoveNodeListBefore(List<NodeId> list, NodeId beforeChild)
+    {
+        var movedAny = false;
+        var target = beforeChild;
+        for (var i = list.Count - 1; i >= 0; i--)
+        {
+            var node = list[i];
+            if (!Arena.IsAlive(node))
+            {
+                continue;
+            }
+
+            if (node != target && Arena.GetTopology(node).NextSibling != target)
+            {
+                Arena.MoveBefore(Parent, node, target);
+                movedAny = true;
+            }
+            target = node;
+        }
+        return movedAny;
     }
 
     private void DestroyRangeBetween(NodeId prevSibling, NodeId insertBefore)
@@ -305,6 +503,19 @@ public sealed class AnchorSlot : ISlotAnchor, IDisposable
             cursor = next;
         }
     }
+
+    private readonly struct SlotSegment(NodeId node, ISlotAnchor? nestedSlot)
+    {
+        public readonly NodeId Node = node;
+        public readonly ISlotAnchor? NestedSlot = nestedSlot;
+    }
+
+    private sealed class TrailingAnchorForwarder(AnchorSlot owner) : ISlotAnchor
+    {
+        public NodeId FirstLiveNode => owner.TrailingAnchor.Resolve(owner.Arena);
+        public NodeId ResolveInsertBefore(NodeArena arena) => owner.TrailingAnchor.Resolve(arena);
+        public void CollectLiveNodes(NodeArena arena, List<NodeId> destination) { }
+    }
 }
 
 /// <summary>
@@ -312,7 +523,7 @@ public sealed class AnchorSlot : ISlotAnchor, IDisposable
 /// Switching branches tears down the previous branch's <see cref="DisposableBag"/> and nodes before mounting the
 /// next branch in the exact sibling position; re-evaluating to the same branch index is an O(1) no-op.
 /// </summary>
-public sealed class ConditionalSlot : ISlotAnchor, IDisposable
+public sealed class ConditionalSlot : ISlotAnchorHost, IDisposable
 {
     /// <summary>Sentinel branch index indicating no branch is currently active.</summary>
     public const int NoBranch = -1;
@@ -338,10 +549,10 @@ public sealed class ConditionalSlot : ISlotAnchor, IDisposable
     /// <inheritdoc />
     public NodeId FirstLiveNode => _anchor.FirstLiveNode;
 
-    /// <summary>Direct child nodes currently owned by the active branch.</summary>
+    /// <summary>Direct static child nodes currently owned by the active branch.</summary>
     public IReadOnlyList<NodeId> ActiveNodes => _anchor.ActiveNodes;
 
-    /// <summary>Anchor identifying the sibling or slot immediately following this conditional region.</summary>
+    /// <inheritdoc />
     public SlotAnchor TrailingAnchor
     {
         get => _anchor.TrailingAnchor;
@@ -356,6 +567,10 @@ public sealed class ConditionalSlot : ISlotAnchor, IDisposable
 
     /// <inheritdoc />
     public NodeId ResolveInsertBefore(NodeArena arena) => _anchor.ResolveInsertBefore(arena);
+
+    /// <inheritdoc />
+    public void CollectLiveNodes(NodeArena arena, List<NodeId> destination)
+        => _anchor.CollectLiveNodes(arena, destination);
 
     /// <summary>
     /// Switches the active branch to <paramref name="branchIndex"/>. Returns <see langword="false"/> without
@@ -435,7 +650,7 @@ public delegate void KeyedItemUpdate<in TItem>(TItem item, int index, ReadOnlySp
 /// Subsequence (LIS) minimal DOM moves for arbitrary <see cref="IEnumerable{T}"/> snapshots and O(1)/O(k)
 /// incremental updates for <see cref="INotifyCollectionChanged"/> sources (<see cref="System.Collections.ObjectModel.ObservableCollection{T}"/>).
 /// </summary>
-public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
+public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchorHost, IDisposable
     where TKey : notnull
 {
     private readonly NodeArena _arena;
@@ -451,6 +666,7 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
     private readonly List<TItem> _nextItems = new(8);
     private readonly List<TKey> _nextKeys = new(8);
     private readonly Dictionary<TKey, int> _newKeyToIndex;
+    private readonly List<NodeId> _liveNodeScratch = new(4);
     private List<IDisposable>? _attachments;
     private bool _disposed;
 
@@ -488,7 +704,7 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
     /// <summary>Number of currently mounted keyed items.</summary>
     public int Count => _entries.Count;
 
-    /// <summary>Anchor identifying the sibling or slot immediately following this list.</summary>
+    /// <inheritdoc />
     public SlotAnchor TrailingAnchor { get; set; }
 
     /// <summary>Cumulative number of <see cref="NodeArena.MoveBefore"/> operations performed by this reconciler.</summary>
@@ -519,12 +735,23 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
         return !first.IsNone ? first : TrailingAnchor.Resolve(arena);
     }
 
+    /// <inheritdoc />
+    public void CollectLiveNodes(NodeArena arena, List<NodeId> destination)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(destination);
+        for (var i = 0; i < _entries.Count; i++)
+        {
+            _entries[i].Slot.CollectLiveNodes(arena, destination);
+        }
+    }
+
     /// <summary>Returns the first live <see cref="NodeId"/> owned by the item at <paramref name="index"/>.</summary>
     public NodeId GetItemFirstNode(int index)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, _entries.Count);
-        return _entries[index].FirstLiveNode(_arena);
+        return _entries[index].Slot.FirstLiveNode;
     }
 
     /// <summary>Returns the key of the currently mounted item at <paramref name="index"/>.</summary>
@@ -588,6 +815,7 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
                     _entries.Add(entry);
                     _keyToEntry[key] = entry;
                 }
+                SyncEntryIndices();
                 return;
             }
 
@@ -634,18 +862,14 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
                         _keyToEntry[key] = entry;
                     }
                     _entries.InsertRange(oldStart, inserted);
+                    SyncEntryIndices(oldStart);
                     insertSucceeded = true;
                 }
                 finally
                 {
                     if (!insertSucceeded)
                     {
-                        for (var i = inserted.Count - 1; i >= 0; i--)
-                        {
-                            _keyToEntry.Remove(inserted[i].Key);
-                            inserted[i].DisposeAndDestroy(_arena);
-                            TotalUnmountCount++;
-                        }
+                        DisposeEntriesLifo(inserted, removeKeysFromMap: true);
                     }
                 }
                 return;
@@ -654,14 +878,11 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
             // Fast path 6: pure contiguous removal (0 moves, 0 mounts).
             if (newStart > newEnd && oldStart <= oldEnd)
             {
-                for (var i = oldEnd; i >= oldStart; i--)
-                {
-                    var removed = _entries[i];
-                    _keyToEntry.Remove(removed.Key);
-                    removed.DisposeAndDestroy(_arena);
-                    TotalUnmountCount++;
-                }
-                _entries.RemoveRange(oldStart, oldEnd - oldStart + 1);
+                var removeCount = oldEnd - oldStart + 1;
+                var removedSlice = _entries.GetRange(oldStart, removeCount);
+                _entries.RemoveRange(oldStart, removeCount);
+                SyncEntryIndices(oldStart);
+                DisposeEntriesLifo(removedSlice, removeKeysFromMap: true);
                 return;
             }
 
@@ -678,14 +899,50 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
 
     /// <summary>
     /// Reconciles immediately against <paramref name="source"/> and, if <paramref name="source"/> implements
-    /// <see cref="INotifyCollectionChanged"/>, subscribes for incremental <c>Add</c>/<c>Remove</c>/<c>Move</c>/
-    /// <c>Replace</c>/<c>Reset</c> updates. Dispose the returned handle (or this reconciler) to unsubscribe.
+    /// <see cref="INotifyCollectionChanged"/>, subscribes for updates. When <paramref name="deferToUiThread"/> is
+    /// <see langword="null"/>, notifications apply incrementally; when non-<see langword="null"/>, deferred
+    /// notifications are coalesced into a single snapshot <see cref="Reconcile"/> on the UI thread to prevent
+    /// stale-event replay collisions (such as background <c>Clear()</c> + <c>Add(X)</c>).
     /// </summary>
-    public IDisposable AttachCollection(IEnumerable<TItem> source, Action<Action>? marshalToUiThread = null)
+    public IDisposable AttachCollection(IEnumerable<TItem> source, Action<Action>? deferToUiThread = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(source);
 
+        if (deferToUiThread is null)
+        {
+            return AttachCollectionCore(source, checkUiThread: null, runImmediate: null, postDeferred: null);
+        }
+
+        return AttachCollectionCore(source, checkUiThread: static () => false, runImmediate: null, postDeferred: deferToUiThread);
+    }
+
+    /// <summary>
+    /// Reconciles immediately against <paramref name="source"/> and subscribes with explicit UI-thread affinity:
+    /// UI-thread events execute incrementally via <paramref name="runImmediateOnUiThread"/>, while off-thread events
+    /// coalesce into a single <see cref="Reconcile"/> posted to <paramref name="postDeferredToUiThread"/>.
+    /// </summary>
+    public IDisposable AttachCollection(
+        IEnumerable<TItem> source,
+        Func<bool> checkUiThread,
+        Action<Action> runImmediateOnUiThread,
+        Action<Action> postDeferredToUiThread)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(checkUiThread);
+        ArgumentNullException.ThrowIfNull(runImmediateOnUiThread);
+        ArgumentNullException.ThrowIfNull(postDeferredToUiThread);
+
+        return AttachCollectionCore(source, checkUiThread, runImmediateOnUiThread, postDeferredToUiThread);
+    }
+
+    private IDisposable AttachCollectionCore(
+        IEnumerable<TItem> source,
+        Func<bool>? checkUiThread,
+        Action<Action>? runImmediate,
+        Action<Action>? postDeferred)
+    {
         Reconcile(source);
 
         if (source is not INotifyCollectionChanged notifySource)
@@ -694,6 +951,24 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
         }
 
         var unsubscribed = false;
+        var deferredPending = 0;
+
+        void ScheduleCoalescedReconcile()
+        {
+            if (Interlocked.Exchange(ref deferredPending, 1) != 0)
+            {
+                return;
+            }
+
+            postDeferred!(() =>
+            {
+                Volatile.Write(ref deferredPending, 0);
+                if (!unsubscribed && !_disposed)
+                {
+                    Reconcile(source);
+                }
+            });
+        }
 
         void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
         {
@@ -702,20 +977,32 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
                 return;
             }
 
-            if (marshalToUiThread is not null)
-            {
-                marshalToUiThread(() =>
-                {
-                    if (!unsubscribed && !_disposed)
-                    {
-                        ApplyCollectionChanged(source, e);
-                    }
-                });
-            }
-            else
+            if (postDeferred is null)
             {
                 ApplyCollectionChanged(source, e);
+                return;
             }
+
+            if (checkUiThread is not null && checkUiThread() && Volatile.Read(ref deferredPending) == 0)
+            {
+                if (runImmediate is not null)
+                {
+                    runImmediate(() =>
+                    {
+                        if (!unsubscribed && !_disposed)
+                        {
+                            ApplyCollectionChanged(source, e);
+                        }
+                    });
+                }
+                else
+                {
+                    ApplyCollectionChanged(source, e);
+                }
+                return;
+            }
+
+            ScheduleCoalescedReconcile();
         }
 
         notifySource.CollectionChanged += OnCollectionChanged;
@@ -772,16 +1059,36 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
         }
     }
 
-    /// <summary>Unmounts and destroys all currently mounted list items in LIFO order.</summary>
+    /// <summary>Unmounts and destroys all currently mounted list items in LIFO order, draining every entry even if one throws.</summary>
     public void Clear()
     {
-        for (var i = _entries.Count - 1; i >= 0; i--)
+        if (_entries.Count == 0)
         {
-            _entries[i].DisposeAndDestroy(_arena);
-            TotalUnmountCount++;
+            _keyToEntry.Clear();
+            return;
         }
-        _entries.Clear();
+
+        List<Exception>? exceptions = null;
+        while (_entries.Count > 0)
+        {
+            var lastIndex = _entries.Count - 1;
+            var entry = _entries[lastIndex];
+            _entries.RemoveAt(lastIndex);
+            _keyToEntry.Remove(entry.Key);
+            TotalUnmountCount++;
+            try
+            {
+                entry.Slot.Dispose();
+            }
+            catch (Exception ex)
+            {
+                exceptions ??= new List<Exception>(1);
+                exceptions.Add(ex);
+            }
+        }
         _keyToEntry.Clear();
+
+        DisposableBag.ThrowCollectedExceptions(exceptions);
     }
 
     /// <inheritdoc />
@@ -793,22 +1100,37 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
         }
         _disposed = true;
 
-        try
+        List<Exception>? exceptions = null;
+        if (_attachments is not null)
         {
-            if (_attachments is not null)
+            while (_attachments.Count > 0)
             {
-                while (_attachments.Count > 0)
+                var lastIndex = _attachments.Count - 1;
+                var attachment = _attachments[lastIndex];
+                _attachments.RemoveAt(lastIndex);
+                try
                 {
-                    var last = _attachments[_attachments.Count - 1];
-                    _attachments.RemoveAt(_attachments.Count - 1);
-                    last.Dispose();
+                    attachment.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    exceptions ??= new List<Exception>(1);
+                    exceptions.Add(ex);
                 }
             }
         }
-        finally
+
+        try
         {
             Clear();
         }
+        catch (Exception ex)
+        {
+            exceptions ??= new List<Exception>(1);
+            exceptions.Add(ex);
+        }
+
+        DisposableBag.ThrowCollectedExceptions(exceptions);
     }
 
     private void ReconcileMiddleWithLis(int oldStart, int oldEnd, int newStart, int newEnd, int newLen)
@@ -845,10 +1167,11 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
         var moved = false;
         var maxNewIndexSoFar = -1;
         var swapped = false;
+        List<Entry>? toRemove = null;
 
         try
         {
-            // Remove disappeared old middle items and place surviving ones into _nextEntries.
+            // Partition old middle items into survivors placed in _nextEntries vs removed items.
             for (var i = oldStart; i <= oldEnd; i++)
             {
                 var oldEntry = _entries[i];
@@ -868,10 +1191,14 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
                 }
                 else
                 {
-                    _keyToEntry.Remove(oldEntry.Key);
-                    oldEntry.DisposeAndDestroy(_arena);
-                    TotalUnmountCount++;
+                    toRemove ??= new List<Entry>(4);
+                    toRemove.Add(oldEntry);
                 }
+            }
+
+            if (toRemove is not null)
+            {
+                DisposeEntriesLifo(toRemove, removeKeysFromMap: true);
             }
 
             // Compute Longest Increasing Subsequence only when surviving nodes actually reordered.
@@ -905,7 +1232,7 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
                     _nextEntries[newIdx] = mounted;
                     _keyToEntry[key] = mounted;
 
-                    var firstLive = mounted.FirstLiveNode(_arena);
+                    var firstLive = mounted.Slot.FirstLiveNode;
                     if (!firstLive.IsNone)
                     {
                         nextAnchor = firstLive;
@@ -922,7 +1249,7 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
                         }
                         else
                         {
-                            if (entry.MoveBefore(_arena, _parent, nextAnchor))
+                            if (entry.Slot.MoveBefore(nextAnchor, _liveNodeScratch))
                             {
                                 TotalMoveCount++;
                             }
@@ -931,7 +1258,7 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
 
                     UpdateEntryIfChanged(entry, _nextItems[newIdx], oldIdxPlusOne - 1, newIdx);
 
-                    var firstLive = entry.FirstLiveNode(_arena);
+                    var firstLive = entry.Slot.FirstLiveNode;
                     if (!firstLive.IsNone)
                     {
                         nextAnchor = firstLive;
@@ -941,24 +1268,16 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
 
             (_entries, _nextEntries) = (_nextEntries, _entries);
             _nextEntries.Clear();
+            SyncEntryIndices();
             swapped = true;
         }
         finally
         {
             if (!swapped)
             {
-                // Preserve ownership of every still-live entry so Dispose() cannot leak if mountItem threw mid-pass.
-                _entries.Clear();
-                _keyToEntry.Clear();
-                for (var i = 0; i < _nextEntries.Count; i++)
-                {
-                    var survivor = _nextEntries[i];
-                    if (survivor is not null)
-                    {
-                        _entries.Add(survivor);
-                        _keyToEntry[survivor.Key] = survivor;
-                    }
-                }
+                // Rebuild _entries in exact physical NodeArena sibling order so a subsequent retry never
+                // desynchronizes prefix/suffix trimming from the actual tree topology.
+                RecoverEntriesInPhysicalArenaOrder(_nextEntries);
                 _nextEntries.Clear();
             }
 
@@ -967,6 +1286,61 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
             if (predecessors is not null) ArrayPool<int>.Shared.Return(predecessors);
             if (lisIndices is not null) ArrayPool<int>.Shared.Return(lisIndices);
         }
+    }
+
+    private void RecoverEntriesInPhysicalArenaOrder(List<Entry> partialNext)
+    {
+        var liveMap = new Dictionary<NodeId, Entry>(partialNext.Count);
+        var zeroNodeEntries = new List<Entry>();
+
+        for (var i = 0; i < partialNext.Count; i++)
+        {
+            var entry = partialNext[i];
+            if (entry is null)
+            {
+                continue;
+            }
+
+            var first = entry.Slot.FirstLiveNode;
+            if (!first.IsNone)
+            {
+                liveMap[first] = entry;
+            }
+            else
+            {
+                zeroNodeEntries.Add(entry);
+            }
+        }
+
+        _entries.Clear();
+        _keyToEntry.Clear();
+
+        if (_arena.IsAlive(_parent) && liveMap.Count > 0)
+        {
+            for (var cur = _arena.GetTopology(_parent).FirstChild; !cur.IsNone; cur = _arena.GetTopology(cur).NextSibling)
+            {
+                if (liveMap.Remove(cur, out var found))
+                {
+                    _entries.Add(found);
+                    _keyToEntry[found.Key] = found;
+                }
+            }
+        }
+
+        foreach (var remaining in liveMap.Values)
+        {
+            _entries.Add(remaining);
+            _keyToEntry[remaining.Key] = remaining;
+        }
+
+        for (var i = 0; i < zeroNodeEntries.Count; i++)
+        {
+            var emptyEntry = zeroNodeEntries[i];
+            _entries.Add(emptyEntry);
+            _keyToEntry[emptyEntry.Key] = emptyEntry;
+        }
+
+        SyncEntryIndices();
     }
 
     private void ApplyIncrementalAdd(IEnumerable<TItem> source, NotifyCollectionChangedEventArgs e)
@@ -1014,18 +1388,14 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
             }
 
             _entries.InsertRange(insertIndex, mounted);
+            SyncEntryIndices(insertIndex);
             addSucceeded = true;
         }
         finally
         {
             if (!addSucceeded)
             {
-                for (var i = mounted.Count - 1; i >= 0; i--)
-                {
-                    _keyToEntry.Remove(mounted[i].Key);
-                    mounted[i].DisposeAndDestroy(_arena);
-                    TotalUnmountCount++;
-                }
+                DisposeEntriesLifo(mounted, removeKeysFromMap: true);
             }
         }
         IncrementalEventCount++;
@@ -1054,16 +1424,12 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
             return;
         }
 
-        for (var i = removeIndex + removeCount - 1; i >= removeIndex; i--)
-        {
-            var entry = _entries[i];
-            _keyToEntry.Remove(entry.Key);
-            entry.DisposeAndDestroy(_arena);
-            TotalUnmountCount++;
-        }
-
+        var removedSlice = _entries.GetRange(removeIndex, removeCount);
         _entries.RemoveRange(removeIndex, removeCount);
+        SyncEntryIndices(removeIndex);
         IncrementalEventCount++;
+
+        DisposeEntriesLifo(removedSlice, removeKeysFromMap: true);
 
         if (_updateItem is not null)
         {
@@ -1097,11 +1463,12 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
         var movedSlice = _entries.GetRange(oldIndex, count);
         _entries.RemoveRange(oldIndex, count);
         _entries.InsertRange(newIndex, movedSlice);
+        SyncEntryIndices(Math.Min(oldIndex, newIndex));
 
         var beforeAnchor = ResolveAnchorAtEntryIndex(newIndex + count);
         for (var i = 0; i < movedSlice.Count; i++)
         {
-            if (movedSlice[i].MoveBefore(_arena, _parent, beforeAnchor))
+            if (movedSlice[i].Slot.MoveBefore(beforeAnchor, _liveNodeScratch))
             {
                 TotalMoveCount++;
             }
@@ -1166,24 +1533,25 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
         _keyToEntry.Remove(oldEntry.Key);
         _entries[startIndex] = replacement;
         _keyToEntry[newKey] = replacement;
-        oldEntry.DisposeAndDestroy(_arena);
+        replacement.CurrentIndex = startIndex;
         TotalUnmountCount++;
         IncrementalEventCount++;
+        oldEntry.Slot.Dispose();
     }
 
     private Entry MountEntry(TKey key, TItem item, int index, NodeId insertBefore)
     {
-        var prevSibling = insertBefore.IsNone
-            ? _arena.GetTopology(_parent).LastChild
-            : _arena.GetTopology(insertBefore).PrevSibling;
-
-        var entry = new Entry(key, item);
-        var ctx = new ComponentMountContext(_arena);
+        var entry = new Entry(this, key, item, index, _arena, _parent, insertBefore);
         var succeeded = false;
         try
         {
-            _mountItem(item, index, ref ctx, _parent, insertBefore, ref entry.Disposables);
-            CollectInsertedNodes(prevSibling, insertBefore, entry);
+            entry.Slot.Mount((ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag disp) =>
+            {
+                _mountItem(item, index, ref ctx, parent, before, ref disp);
+            });
+            // Switch the entry's slot from its initial mount-time anchor to its live successor anchor so
+            // nested dynamic slots (e.g. @if inside @for) always resolve the entry's current successor across moves.
+            entry.Slot.TrailingAnchor = SlotAnchor.BeforeSlot(entry.SuccessorAnchor);
             TotalMountCount++;
             succeeded = true;
             return entry;
@@ -1192,15 +1560,40 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
         {
             if (!succeeded)
             {
-                try
-                {
-                    entry.Disposables.Dispose();
-                }
-                finally
-                {
-                    DestroyRangeBetween(prevSibling, insertBefore);
-                }
+                entry.Slot.Dispose();
             }
+        }
+    }
+
+    private void DisposeEntriesLifo(List<Entry> entries, bool removeKeysFromMap)
+    {
+        List<Exception>? exceptions = null;
+        for (var i = entries.Count - 1; i >= 0; i--)
+        {
+            var entry = entries[i];
+            if (removeKeysFromMap)
+            {
+                _keyToEntry.Remove(entry.Key);
+            }
+            TotalUnmountCount++;
+            try
+            {
+                entry.Slot.Dispose();
+            }
+            catch (Exception ex)
+            {
+                exceptions ??= new List<Exception>(1);
+                exceptions.Add(ex);
+            }
+        }
+        DisposableBag.ThrowCollectedExceptions(exceptions);
+    }
+
+    private void SyncEntryIndices(int startIndex = 0)
+    {
+        for (var i = startIndex; i < _entries.Count; i++)
+        {
+            _entries[i].CurrentIndex = i;
         }
     }
 
@@ -1216,14 +1609,17 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
 
         if (oldIndex != newIndex || !EqualityComparer<TItem>.Default.Equals(previousItem, newItem))
         {
-            _updateItem(newItem, newIndex, entry.GetNodesSpan());
+            _updateItem(newItem, newIndex, entry.Slot.GetLiveNodesSpan(_liveNodeScratch));
         }
     }
 
     private void NotifyEntryIndexShifted(Entry entry, int newIndex)
     {
-        _updateItem?.Invoke(entry.Item, newIndex, entry.GetNodesSpan());
+        _updateItem?.Invoke(entry.Item, newIndex, entry.Slot.GetLiveNodesSpan(_liveNodeScratch));
     }
+
+    private NodeId ResolveAnchorAfterEntry(Entry entry)
+        => ResolveAnchorAtEntryIndex(entry.CurrentIndex + 1);
 
     private NodeId ResolveAnchorAtEntryIndex(int startIndex)
         => ResolveAnchorFromList(_entries, startIndex);
@@ -1237,7 +1633,7 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
             {
                 continue;
             }
-            var first = entry.FirstLiveNode(_arena);
+            var first = entry.Slot.FirstLiveNode;
             if (!first.IsNone)
             {
                 return first;
@@ -1250,48 +1646,13 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
     {
         for (var i = startIndex; i < _entries.Count; i++)
         {
-            var first = _entries[i].FirstLiveNode(_arena);
+            var first = _entries[i].Slot.FirstLiveNode;
             if (!first.IsNone)
             {
                 return first;
             }
         }
         return NodeId.None;
-    }
-
-    private void CollectInsertedNodes(NodeId prevSibling, NodeId insertBefore, Entry entry)
-    {
-        var cursor = prevSibling.IsNone
-            ? _arena.GetTopology(_parent).FirstChild
-            : (_arena.IsAlive(prevSibling) ? _arena.GetTopology(prevSibling).NextSibling : NodeId.None);
-
-        while (!cursor.IsNone && cursor != insertBefore)
-        {
-            entry.AddNode(cursor);
-            cursor = _arena.GetTopology(cursor).NextSibling;
-        }
-    }
-
-    private void DestroyRangeBetween(NodeId prevSibling, NodeId insertBefore)
-    {
-        if (!_arena.IsAlive(_parent))
-        {
-            return;
-        }
-
-        var cursor = prevSibling.IsNone
-            ? _arena.GetTopology(_parent).FirstChild
-            : (_arena.IsAlive(prevSibling) ? _arena.GetTopology(prevSibling).NextSibling : NodeId.None);
-
-        while (!cursor.IsNone && cursor != insertBefore)
-        {
-            var next = _arena.GetTopology(cursor).NextSibling;
-            if (_arena.IsAlive(cursor))
-            {
-                _arena.DestroySubtree(cursor);
-            }
-            cursor = next;
-        }
     }
 
     /// <summary>
@@ -1351,125 +1712,37 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchor, IDisposable
         return lisLen;
     }
 
-    private sealed class Entry(TKey key, TItem item)
+    private sealed class Entry : IDisposable
     {
-        public readonly TKey Key = key;
-        public TItem Item = item;
-        public NodeId SingleNode;
-        public List<NodeId>? MultiNodes;
-        public DisposableBag Disposables;
+        public readonly TKey Key;
+        public TItem Item;
+        public int CurrentIndex;
+        public readonly AnchorSlot Slot;
+        public readonly EntrySuccessorAnchor SuccessorAnchor;
 
-        public void AddNode(NodeId node)
+        public Entry(
+            KeyedListReconciler<TItem, TKey> owner,
+            TKey key,
+            TItem item,
+            int initialIndex,
+            NodeArena arena,
+            NodeId parent,
+            NodeId initialInsertBefore)
         {
-            if (MultiNodes is not null)
-            {
-                MultiNodes.Add(node);
-            }
-            else if (SingleNode.IsNone)
-            {
-                SingleNode = node;
-            }
-            else
-            {
-                MultiNodes = new List<NodeId>(4) { SingleNode, node };
-                SingleNode = NodeId.None;
-            }
+            Key = key;
+            Item = item;
+            CurrentIndex = initialIndex;
+            SuccessorAnchor = new EntrySuccessorAnchor(owner, this);
+            Slot = new AnchorSlot(arena, parent, SlotAnchor.BeforeNode(initialInsertBefore));
         }
 
-        public ReadOnlySpan<NodeId> GetNodesSpan()
-        {
-            if (MultiNodes is not null)
-            {
-                return CollectionsMarshal.AsSpan(MultiNodes);
-            }
-            return SingleNode.IsNone
-                ? ReadOnlySpan<NodeId>.Empty
-                : MemoryMarshal.CreateReadOnlySpan(ref SingleNode, 1);
-        }
+        public void Dispose() => Slot.Dispose();
+    }
 
-        public NodeId FirstLiveNode(NodeArena arena)
-        {
-            if (MultiNodes is not null)
-            {
-                for (var i = 0; i < MultiNodes.Count; i++)
-                {
-                    var node = MultiNodes[i];
-                    if (arena.IsAlive(node))
-                    {
-                        return node;
-                    }
-                }
-                return NodeId.None;
-            }
-
-            return !SingleNode.IsNone && arena.IsAlive(SingleNode) ? SingleNode : NodeId.None;
-        }
-
-        public bool MoveBefore(NodeArena arena, NodeId parent, NodeId beforeChild)
-        {
-            if (MultiNodes is not null)
-            {
-                var movedAny = false;
-                var target = beforeChild;
-                for (var i = MultiNodes.Count - 1; i >= 0; i--)
-                {
-                    var node = MultiNodes[i];
-                    if (!arena.IsAlive(node))
-                    {
-                        continue;
-                    }
-
-                    if (node != target && arena.GetTopology(node).NextSibling != target)
-                    {
-                        arena.MoveBefore(parent, node, target);
-                        movedAny = true;
-                    }
-                    target = node;
-                }
-                return movedAny;
-            }
-
-            if (!SingleNode.IsNone && arena.IsAlive(SingleNode)
-                && SingleNode != beforeChild
-                && arena.GetTopology(SingleNode).NextSibling != beforeChild)
-            {
-                arena.MoveBefore(parent, SingleNode, beforeChild);
-                return true;
-            }
-
-            return false;
-        }
-
-        public void DisposeAndDestroy(NodeArena arena)
-        {
-            try
-            {
-                Disposables.Dispose();
-            }
-            finally
-            {
-                if (MultiNodes is not null)
-                {
-                    for (var i = MultiNodes.Count - 1; i >= 0; i--)
-                    {
-                        var node = MultiNodes[i];
-                        if (arena.IsAlive(node))
-                        {
-                            arena.DestroySubtree(node);
-                        }
-                    }
-                    MultiNodes.Clear();
-                }
-                else if (!SingleNode.IsNone)
-                {
-                    var node = SingleNode;
-                    SingleNode = NodeId.None;
-                    if (arena.IsAlive(node))
-                    {
-                        arena.DestroySubtree(node);
-                    }
-                }
-            }
-        }
+    private sealed class EntrySuccessorAnchor(KeyedListReconciler<TItem, TKey> owner, Entry entry) : ISlotAnchor
+    {
+        public NodeId FirstLiveNode => owner.ResolveAnchorAfterEntry(entry);
+        public NodeId ResolveInsertBefore(NodeArena arena) => owner.ResolveAnchorAfterEntry(entry);
+        public void CollectLiveNodes(NodeArena arena, List<NodeId> destination) { }
     }
 }

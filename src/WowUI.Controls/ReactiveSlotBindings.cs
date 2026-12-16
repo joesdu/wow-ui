@@ -384,17 +384,11 @@ public static class ReactiveSlotBindings
         ReactiveScheduler scheduler)
         where TKey : notnull
     {
-        return reconciler.AttachCollection(source, action =>
-        {
-            if (scheduler.CheckAccess())
-            {
-                RunUntrackedInScope(scheduler, action);
-            }
-            else
-            {
-                scheduler.PostToFrame(() => RunUntrackedInScope(scheduler, action));
-            }
-        });
+        return reconciler.AttachCollection(
+            source,
+            checkUiThread: scheduler.CheckAccess,
+            runImmediateOnUiThread: action => RunUntrackedInScope(scheduler, action),
+            postDeferredToUiThread: action => scheduler.PostToFrame(() => RunUntrackedInScope(scheduler, action)));
     }
 
     /// <summary>
