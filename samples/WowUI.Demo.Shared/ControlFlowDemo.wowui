@@ -1,0 +1,107 @@
+@namespace WowUI.Demo.Shared
+@using System.Collections.Generic
+@using System.Collections.ObjectModel
+@using WowUI.Reactive
+
+<script>
+public sealed record ControlFlowItem(int Id, string Title, Signal<bool> ShowBadge);
+public sealed record SnapshotRow(int Id, string Label, Signal<bool> Visible);
+public sealed record NestedGroup(int Id, string GroupName, List<string> Tags);
+
+public Signal<bool> ShowBanner { get; } = new(false);
+public Signal<bool> ShowWarning { get; } = new(false);
+public Signal<string> Status { get; } = new("idle");
+public ObservableCollection<ControlFlowItem> ObservableItems { get; } = new();
+public Signal<List<SnapshotRow>> SnapshotRows { get; } = new(new List<SnapshotRow>());
+public Signal<List<NestedGroup>> Groups { get; } = new(new List<NestedGroup>());
+public List<int> SelectedIds { get; } = new();
+
+public void SelectItem(int id) => SelectedIds.Add(id);
+</script>
+
+<template>
+  <div class="cf-root">
+    <text class="top-anchor">Top</text>
+
+    @if (ShowBanner.Value) {
+      <div class="banner">
+        <text class="banner-text">Banner Active</text>
+      </div>
+    } @else if (ShowWarning.Value) {
+      <div class="warning">
+        <text class="warning-text">Warning Active</text>
+      </div>
+    } @else {
+      <text class="idle-text">All Quiet</text>
+    }
+
+    <text class="mid-anchor">Mid</text>
+
+    <div class="obs-section">
+      @for (var item in ObservableItems; key: item.Id; index: idx) {
+        <div class="row" data-id={item.Id}>
+          @if (item.ShowBadge.Value) {
+            <span class="badge">HOT</span>
+          }
+          <text class="row-label">#{idx}: {item.Title}</text>
+          <button class="row-btn" onClick={() => SelectItem(item.Id)}>Pick</button>
+        </div>
+      }
+      <text class="list-footer">ObsFooter</text>
+    </div>
+
+    <div class="snap-section">
+      @for (var row in SnapshotRows.Value; key: row.Id) {
+        @if (row.Visible.Value) {
+          <text class="snap-item">{row.Label}</text>
+        }
+      }
+      <text class="snap-footer">SnapFooter</text>
+    </div>
+
+    <div class="switch-section">
+      @switch (Status.Value) {
+        @case "loading":
+          <text class="st-loading">Loading...</text>
+        @case "ready":
+          <text class="st-ready">Ready!</text>
+        @case "error":
+          <text class="st-error">Failed</text>
+        @default:
+          <text class="st-default">Idle</text>
+      }
+    </div>
+
+    <div class="nested-for-section">
+      @for (var g in Groups.Value; key: g.Id) {
+        <div class="group-box">
+          @for (var tag in g.Tags; key: tag) {
+            <text class="tag-item">{g.GroupName}:{tag}</text>
+          }
+        </div>
+      }
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+@pad: 8px;
+
+.cf-root {
+  flex-direction: column;
+  padding: @pad * 2;
+  gap: @pad;
+  background: {token.ColorBgContainer};
+}
+
+.row {
+  flex-direction: row;
+  gap: @pad;
+  padding: @pad;
+}
+
+.badge {
+  background: {token.ColorPrimary};
+  color: #FFFFFF;
+}
+</style>

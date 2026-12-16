@@ -138,13 +138,148 @@ public static class WowUiCodeEmitter
 
         AppendLf(sb, "    protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)");
         AppendLf(sb, "    {");
-        var counter = 0;
-        var rootVar = EmitTemplateElement(sb, doc.FilePath, doc.TemplateRoot, null, ref counter);
+        var emitCtx = new EmitContext(doc.FilePath);
+        var rootScope = new EmitScope("ctx", "disposables", parentVar: null, insertBeforeVar: null, isDirectSlotChild: false, indent: "        ");
+        var rootVar = EmitTemplateElement(sb, emitCtx, rootScope, doc.TemplateRoot);
         sb.Append("        return ").Append(rootVar).Append(";\n");
         AppendLf(sb, "    }");
+
+        EmitRuntimeHelpers(sb, emitCtx);
+
         AppendLf(sb, "}");
 
         return sb.ToString();
+    }
+
+    private readonly struct LoopBinding
+    {
+        public string VarName { get; }
+        public string SignalVarName { get; }
+
+        public LoopBinding(string varName, string signalVarName)
+        {
+            VarName = varName;
+            SignalVarName = signalVarName;
+        }
+    }
+
+    private sealed class EmitContext
+    {
+        public string FilePath { get; }
+        public int NodeCounter { get; set; }
+        public int SlotCounter { get; set; }
+        public int LoopCounter { get; set; }
+        public int LambdaCounter { get; set; }
+        public bool NeedsForHelper { get; set; }
+        public bool NeedsSwitchHelper { get; set; }
+        public bool NeedsLoopClickHelper { get; set; }
+        public List<LoopBinding> LoopScopes { get; } = new List<LoopBinding>();
+
+        public EmitContext(string filePath) => FilePath = filePath;
+
+        public string FormatLoopLocals(bool peek)
+        {
+            if (LoopScopes.Count == 0) return string.Empty;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var active = new List<LoopBinding>(LoopScopes.Count);
+            for (var i = LoopScopes.Count - 1; i >= 0; i--)
+            {
+                if (seen.Add(LoopScopes[i].VarName))
+                {
+                    active.Add(LoopScopes[i]);
+                }
+            }
+            active.Reverse();
+
+            var sb = new StringBuilder();
+            var accessor = peek ? ".Peek()" : ".Value";
+            for (var i = 0; i < active.Count; i++)
+            {
+                sb.Append("var ").Append(active[i].VarName).Append(" = ").Append(active[i].SignalVarName).Append(accessor).Append("; ");
+            }
+            return sb.ToString();
+        }
+    }
+
+    private readonly struct EmitScope
+    {
+        public string CtxVar { get; }
+        public string DispVar { get; }
+        public string? ParentVar { get; }
+        public string? InsertBeforeVar { get; }
+        public bool IsDirectSlotChild { get; }
+        public string Indent { get; }
+
+        public EmitScope(string ctxVar, string dispVar, string? parentVar, string? insertBeforeVar, bool isDirectSlotChild, string indent)
+        {
+            CtxVar = ctxVar;
+            DispVar = dispVar;
+            ParentVar = parentVar;
+            InsertBeforeVar = insertBeforeVar;
+            IsDirectSlotChild = isDirectSlotChild;
+            Indent = indent;
+        }
+    }
+
+    private static void EmitRuntimeHelpers(StringBuilder sb, EmitContext emitCtx)
+    {
+        if (emitCtx.NeedsForHelper)
+        {
+            sb.Append('\n');
+            AppendLf(sb, "    private delegate void __ForBody<TItem>(Signal<TItem> item, Signal<int> index, ref ComponentMountContext ctx, NodeId parent, NodeId insertBefore, ref DisposableBag disposables);");
+            sb.Append('\n');
+            AppendLf(sb, "    private static KeyedListReconciler<TItem, TKey> __BindFor<TItem, TKey>(");
+            AppendLf(sb, "        NodeArena arena,");
+            AppendLf(sb, "        NodeId parent,");
+            AppendLf(sb, "        ref DisposableBag disposables,");
+            AppendLf(sb, "        Func<global::System.Collections.Generic.IEnumerable<TItem>?> itemsGetter,");
+            AppendLf(sb, "        Func<TItem, TKey> keySelector,");
+            AppendLf(sb, "        __ForBody<TItem> mountBody,");
+            AppendLf(sb, "        SlotAnchor trailingAnchor = default)");
+            AppendLf(sb, "        where TKey : notnull");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        var itemSignals = new global::System.Collections.Generic.Dictionary<TKey, (Signal<TItem> Item, Signal<int> Index)>();");
+            AppendLf(sb, "        return global::WowUI.Controls.ReactiveSlotBindings.BindKeyedList(");
+            AppendLf(sb, "            arena,");
+            AppendLf(sb, "            parent,");
+            AppendLf(sb, "            ref disposables,");
+            AppendLf(sb, "            itemsGetter,");
+            AppendLf(sb, "            keySelector,");
+            AppendLf(sb, "            (TItem initialItem, int initialIndex, ref ComponentMountContext ctx, NodeId p, NodeId before, ref DisposableBag d) =>");
+            AppendLf(sb, "            {");
+            AppendLf(sb, "                var key = keySelector(initialItem);");
+            AppendLf(sb, "                var itemSig = new Signal<TItem>(initialItem);");
+            AppendLf(sb, "                var idxSig = new Signal<int>(initialIndex);");
+            AppendLf(sb, "                itemSignals[key] = (itemSig, idxSig);");
+            AppendLf(sb, "                d.Add(new ActionDisposable(() => itemSignals.Remove(key)));");
+            AppendLf(sb, "                mountBody(itemSig, idxSig, ref ctx, p, before, ref d);");
+            AppendLf(sb, "            },");
+            AppendLf(sb, "            (TItem updatedItem, int updatedIndex, ReadOnlySpan<NodeId> _) =>");
+            AppendLf(sb, "            {");
+            AppendLf(sb, "                var key = keySelector(updatedItem);");
+            AppendLf(sb, "                if (itemSignals.TryGetValue(key, out var pair))");
+            AppendLf(sb, "                {");
+            AppendLf(sb, "                    pair.Item.Value = updatedItem;");
+            AppendLf(sb, "                    pair.Index.Value = updatedIndex;");
+            AppendLf(sb, "                }");
+            AppendLf(sb, "            },");
+            AppendLf(sb, "            trailingAnchor: trailingAnchor);");
+            AppendLf(sb, "    }");
+        }
+
+        if (emitCtx.NeedsSwitchHelper)
+        {
+            sb.Append('\n');
+            AppendLf(sb, "    private static bool __SwitchEquals<T>(T left, T right)");
+            AppendLf(sb, "        => global::System.Collections.Generic.EqualityComparer<T>.Default.Equals(left, right);");
+        }
+
+        if (emitCtx.NeedsLoopClickHelper)
+        {
+            sb.Append('\n');
+            AppendLf(sb, "    private static void __BindLoopClick(NodeArena arena, NodeId node, Func<Action> handlerFactory)");
+            AppendLf(sb, "        => arena.BindEvent(node, EventKind.Click, () => handlerFactory()?.Invoke());");
+        }
     }
 
     private static string? GetBuiltInThemeTokenExpr(string tokenType)
@@ -170,17 +305,33 @@ public static class WowUiCodeEmitter
         return null;
     }
 
-    private static string EmitTemplateElement(StringBuilder sb, string filePath, WowTemplateElement elem, string? parentVar, ref int counter)
+    private static string EmitTemplateElement(StringBuilder sb, EmitContext emitCtx, EmitScope scope, WowTemplateElement elem)
     {
-        var varName = $"__n{counter++}";
+        var varName = $"__n{emitCtx.NodeCounter++}";
         var tagEnum = MapTagEnum(elem.Tag);
-        sb.Append("        var ").Append(varName).Append(" = ctx.CreateElement(ElementTag.").Append(tagEnum)
-          .Append(", \"").Append(elem.Tag).Append("\");\n");
-        sb.Append("        StyleResolver.SetNodeScope(ctx.Arena, ").Append(varName).Append(", StyleKey.ScopeId);\n");
+        var indent = scope.Indent;
+        var ctxVar = scope.CtxVar;
+        var dispVar = scope.DispVar;
+        var loopLocalsReactive = emitCtx.FormatLoopLocals(peek: false);
+        var loopLocalsPeek = emitCtx.FormatLoopLocals(peek: true);
 
-        if (parentVar != null)
+        sb.Append(indent).Append("var ").Append(varName).Append(" = ").Append(ctxVar)
+          .Append(".CreateElement(ElementTag.").Append(tagEnum)
+          .Append(", \"").Append(elem.Tag).Append("\");\n");
+        sb.Append(indent).Append("StyleResolver.SetNodeScope(").Append(ctxVar).Append(".Arena, ").Append(varName).Append(", StyleKey.ScopeId);\n");
+
+        if (scope.ParentVar != null)
         {
-            sb.Append("        ctx.Arena.AppendChild(").Append(parentVar).Append(", ").Append(varName).Append(");\n");
+            if (scope.IsDirectSlotChild && scope.InsertBeforeVar != null)
+            {
+                sb.Append(indent).Append(ctxVar).Append(".AttachChild(").Append(scope.ParentVar)
+                  .Append(", ").Append(varName).Append(", ").Append(scope.InsertBeforeVar).Append(");\n");
+            }
+            else
+            {
+                sb.Append(indent).Append(ctxVar).Append(".Arena.AppendChild(").Append(scope.ParentVar)
+                  .Append(", ").Append(varName).Append(");\n");
+            }
         }
 
         foreach (var kv in elem.Attributes)
@@ -192,7 +343,7 @@ public static class WowUiCodeEmitter
                 var classes = kv.Value.Split(SpaceSeparator, StringSplitOptions.RemoveEmptyEntries);
                 foreach (var cls in classes)
                 {
-                    sb.Append("        ctx.Arena.ToggleClass(").Append(varName)
+                    sb.Append(indent).Append(ctxVar).Append(".Arena.ToggleClass(").Append(varName)
                       .Append(", CssAtomRegistry.Intern(\"").Append(EscapeString(cls)).Append("\"), true);\n");
                 }
             }
@@ -200,61 +351,565 @@ public static class WowUiCodeEmitter
             {
                 var cls = kv.Key.Substring("class:".Length);
                 var expr = UnwrapBraces(kv.Value);
-                sb.Append("        { var __arena = ctx.Arena; disposables.Add(new ReactiveEffect(() => __arena.ToggleClass(")
-                  .Append(varName).Append(", CssAtomRegistry.Intern(\"").Append(EscapeString(cls)).Append("\"),");
-                AppendMappedExpression(sb, filePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
-                sb.Append("))); }\n");
+                if (loopLocalsReactive.Length > 0)
+                {
+                    sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
+                      .Append(".Add(new ReactiveEffect(() => { ").Append(loopLocalsReactive)
+                      .Append("__arena.ToggleClass(").Append(varName)
+                      .Append(", CssAtomRegistry.Intern(\"").Append(EscapeString(cls)).Append("\"),");
+                    AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
+                    sb.Append("); })); }\n");
+                }
+                else
+                {
+                    sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
+                      .Append(".Add(new ReactiveEffect(() => __arena.ToggleClass(")
+                      .Append(varName).Append(", CssAtomRegistry.Intern(\"").Append(EscapeString(cls)).Append("\"),");
+                    AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
+                    sb.Append("))); }\n");
+                }
             }
             else if (kv.Key.Equals("onClick", StringComparison.OrdinalIgnoreCase))
             {
                 var expr = UnwrapBraces(kv.Value);
-                sb.Append("        ctx.Arena.BindEvent(").Append(varName).Append(", EventKind.Click,");
-                AppendMappedExpression(sb, filePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
-                sb.Append(");\n");
+                if (loopLocalsPeek.Length > 0)
+                {
+                    emitCtx.NeedsLoopClickHelper = true;
+                    sb.Append(indent).Append("__BindLoopClick(").Append(ctxVar).Append(".Arena, ").Append(varName)
+                      .Append(", () => { ").Append(loopLocalsPeek).Append("return");
+                    AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
+                    sb.Append("; });\n");
+                }
+                else
+                {
+                    sb.Append(indent).Append(ctxVar).Append(".Arena.BindEvent(").Append(varName).Append(", EventKind.Click,");
+                    AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
+                    sb.Append(");\n");
+                }
             }
             else if (kv.Key.StartsWith("data-", StringComparison.OrdinalIgnoreCase))
             {
                 var attrName = kv.Key.ToLowerInvariant();
                 var rawVal = kv.Value.Trim();
-                if (rawVal.StartsWith('{') && rawVal.EndsWith('}'))
+                if (IsSingleBraceExpression(rawVal))
                 {
                     var expr = UnwrapBraces(rawVal);
-                    sb.Append("        { var __arena = ctx.Arena; disposables.Add(new ReactiveEffect(() => { var __v =");
-                    AppendMappedExpression(sb, filePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
+                    sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
+                      .Append(".Add(new ReactiveEffect(() => { ").Append(loopLocalsReactive).Append("var __v =");
+                    AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
                     sb.Append("; StyleResolver.SetDataAttribute(__arena, ")
                       .Append(varName).Append(", \"").Append(EscapeString(attrName)).Append("\", $\"{__v}\"); })); }\n");
                 }
                 else
                 {
-                    sb.Append("        StyleResolver.SetDataAttribute(ctx.Arena, ").Append(varName)
+                    sb.Append(indent).Append("StyleResolver.SetDataAttribute(").Append(ctxVar).Append(".Arena, ").Append(varName)
                       .Append(", \"").Append(EscapeString(attrName)).Append("\", \"")
                       .Append(EscapeString(kv.Value)).Append("\");\n");
                 }
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(elem.TextContent))
+        // Partition child nodes into inline text/interpolations vs structural children (elements & control-flow)
+        var textParts = new List<WowTemplateNode>();
+        var structuralChildren = new List<WowTemplateNode>();
+        for (var i = 0; i < elem.ChildNodes.Count; i++)
         {
-            var text = elem.TextContent!.Trim();
-            if (text.StartsWith('{') && text.EndsWith('}'))
+            var cn = elem.ChildNodes[i];
+            if (cn is WowTemplateTextNode || cn is WowTemplateInterpolationNode)
             {
-                var expr = UnwrapBraces(text);
-                sb.Append("        { var __arena = ctx.Arena; disposables.Add(new ReactiveEffect(() => { var __v =");
-                AppendMappedExpression(sb, filePath, expr, elem.TextExpressionSpan, indentSpaces: 12, spaceIfUnmapped: true);
-                sb.Append("; __arena.SetText(").Append(varName).Append(", $\"{__v}\"); })); }\n");
+                textParts.Add(cn);
             }
             else
             {
-                sb.Append("        ctx.Arena.SetText(").Append(varName).Append(", \"").Append(EscapeString(text)).Append("\");\n");
+                structuralChildren.Add(cn);
             }
         }
 
-        foreach (var child in elem.Children)
+        EmitElementTextContent(sb, emitCtx, scope, elem, varName, textParts, loopLocalsReactive);
+
+        if (structuralChildren.Count > 0)
         {
-            EmitTemplateElement(sb, filePath, child, varName, ref counter);
+            // Descending into a container element resets IsDirectSlotChild to false so nested slots anchor inside varName (NOT outer slot!)
+            var childScope = new EmitScope(ctxVar, dispVar, parentVar: varName, insertBeforeVar: null, isDirectSlotChild: false, indent: indent);
+            EmitNodeSequence(sb, emitCtx, childScope, structuralChildren);
         }
 
         return varName;
+    }
+
+    private static void EmitElementTextContent(
+        StringBuilder sb,
+        EmitContext emitCtx,
+        EmitScope scope,
+        WowTemplateElement elem,
+        string varName,
+        List<WowTemplateNode> textParts,
+        string loopLocalsReactive)
+    {
+        var indent = scope.Indent;
+        var ctxVar = scope.CtxVar;
+        var dispVar = scope.DispVar;
+
+        // Fast path preserving exact snapshots for legacy elements constructed without ChildNodes or single static/interpolated text
+        if (textParts.Count == 0)
+        {
+            if (!string.IsNullOrWhiteSpace(elem.TextContent))
+            {
+                var text = elem.TextContent!.Trim();
+                if (IsSingleBraceExpression(text))
+                {
+                    var expr = UnwrapBraces(text);
+                    sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
+                      .Append(".Add(new ReactiveEffect(() => { ").Append(loopLocalsReactive).Append("var __v =");
+                    AppendMappedExpression(sb, emitCtx.FilePath, expr, elem.TextExpressionSpan, indentSpaces: 12, spaceIfUnmapped: true);
+                    sb.Append("; __arena.SetText(").Append(varName).Append(", $\"{__v}\"); })); }\n");
+                }
+                else
+                {
+                    sb.Append(indent).Append(ctxVar).Append(".Arena.SetText(").Append(varName).Append(", \"")
+                      .Append(EscapeString(text)).Append("\");\n");
+                }
+            }
+            return;
+        }
+
+        var hasInterpolation = false;
+        for (var i = 0; i < textParts.Count; i++)
+        {
+            if (textParts[i] is WowTemplateInterpolationNode)
+            {
+                hasInterpolation = true;
+                break;
+            }
+        }
+
+        if (!hasInterpolation)
+        {
+            var combined = new StringBuilder();
+            for (var i = 0; i < textParts.Count; i++)
+            {
+                combined.Append(((WowTemplateTextNode)textParts[i]).Text);
+            }
+            var staticText = combined.ToString().Trim();
+            if (staticText.Length > 0)
+            {
+                sb.Append(indent).Append(ctxVar).Append(".Arena.SetText(").Append(varName).Append(", \"")
+                  .Append(EscapeString(staticText)).Append("\");\n");
+            }
+            return;
+        }
+
+        if (textParts.Count == 1 && textParts[0] is WowTemplateInterpolationNode onlyInterp)
+        {
+            sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
+              .Append(".Add(new ReactiveEffect(() => { ").Append(loopLocalsReactive).Append("var __v =");
+            AppendMappedExpression(sb, emitCtx.FilePath, onlyInterp.Expression, onlyInterp.ExpressionSpan, indentSpaces: 12, spaceIfUnmapped: true);
+            sb.Append("; __arena.SetText(").Append(varName).Append(", $\"{__v}\"); })); }\n");
+            return;
+        }
+
+        // Mixed literal text + multiple {expr} interpolations inside a single element
+        sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
+          .Append(".Add(new ReactiveEffect(() => { ").Append(loopLocalsReactive);
+        var partVars = new List<string>(textParts.Count);
+        for (var i = 0; i < textParts.Count; i++)
+        {
+            if (textParts[i] is WowTemplateInterpolationNode interp)
+            {
+                var pv = $"__tp{i}";
+                partVars.Add($"$\"{{{pv}}}\"");
+                sb.Append("var ").Append(pv).Append(" =");
+                AppendMappedExpression(sb, emitCtx.FilePath, interp.Expression, interp.ExpressionSpan, indentSpaces: 12, spaceIfUnmapped: true);
+                sb.Append("; ");
+            }
+            else if (textParts[i] is WowTemplateTextNode txt)
+            {
+                var segment = txt.Text;
+                if (i == 0) segment = segment.TrimStart();
+                if (i == textParts.Count - 1) segment = segment.TrimEnd();
+                if (segment.Length > 0)
+                {
+                    partVars.Add("\"" + EscapeString(segment) + "\"");
+                }
+            }
+        }
+        sb.Append("__arena.SetText(").Append(varName).Append(", string.Concat(")
+          .Append(string.Join(", ", partVars)).Append(")); })); }\n");
+    }
+
+    private static void EmitNodeSequence(
+        StringBuilder sb,
+        EmitContext emitCtx,
+        EmitScope scope,
+        IReadOnlyList<WowTemplateNode> nodes)
+    {
+        string? prevDynamicSlotVar = null;
+
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
+            if (node is WowTemplateElement elem)
+            {
+                var nodeVar = EmitTemplateElement(sb, emitCtx, scope, elem);
+                if (!scope.IsDirectSlotChild && prevDynamicSlotVar != null)
+                {
+                    sb.Append(scope.Indent).Append(prevDynamicSlotVar).Append(".SetTrailingNode(").Append(nodeVar).Append(");\n");
+                    prevDynamicSlotVar = null;
+                }
+            }
+            else if (node is WowIfNode ifNode)
+            {
+                var slotVar = EmitIfNode(sb, emitCtx, scope, ifNode);
+                if (!scope.IsDirectSlotChild && prevDynamicSlotVar != null)
+                {
+                    sb.Append(scope.Indent).Append(prevDynamicSlotVar).Append(".SetTrailingSlot(").Append(slotVar).Append(");\n");
+                }
+                prevDynamicSlotVar = slotVar;
+            }
+            else if (node is WowForNode forNode)
+            {
+                var slotVar = EmitForNode(sb, emitCtx, scope, forNode);
+                if (!scope.IsDirectSlotChild && prevDynamicSlotVar != null)
+                {
+                    sb.Append(scope.Indent).Append(prevDynamicSlotVar).Append(".SetTrailingSlot(").Append(slotVar).Append(");\n");
+                }
+                prevDynamicSlotVar = slotVar;
+            }
+            else if (node is WowSwitchNode switchNode)
+            {
+                var slotVar = EmitSwitchNode(sb, emitCtx, scope, switchNode);
+                if (!scope.IsDirectSlotChild && prevDynamicSlotVar != null)
+                {
+                    sb.Append(scope.Indent).Append(prevDynamicSlotVar).Append(".SetTrailingSlot(").Append(slotVar).Append(");\n");
+                }
+                prevDynamicSlotVar = slotVar;
+            }
+            else if (node is WowTemplateTextNode txtNode)
+            {
+                var text = txtNode.Text.Trim();
+                if (text.Length == 0) continue;
+                var nodeVar = EmitStandaloneTextNode(sb, emitCtx, scope, text, isInterp: false, WowSourceSpan.Empty);
+                if (!scope.IsDirectSlotChild && prevDynamicSlotVar != null)
+                {
+                    sb.Append(scope.Indent).Append(prevDynamicSlotVar).Append(".SetTrailingNode(").Append(nodeVar).Append(");\n");
+                    prevDynamicSlotVar = null;
+                }
+            }
+            else if (node is WowTemplateInterpolationNode interpNode)
+            {
+                var nodeVar = EmitStandaloneTextNode(sb, emitCtx, scope, interpNode.Expression, isInterp: true, interpNode.ExpressionSpan);
+                if (!scope.IsDirectSlotChild && prevDynamicSlotVar != null)
+                {
+                    sb.Append(scope.Indent).Append(prevDynamicSlotVar).Append(".SetTrailingNode(").Append(nodeVar).Append(");\n");
+                    prevDynamicSlotVar = null;
+                }
+            }
+        }
+    }
+
+    private static string EmitStandaloneTextNode(
+        StringBuilder sb,
+        EmitContext emitCtx,
+        EmitScope scope,
+        string contentOrExpr,
+        bool isInterp,
+        WowSourceSpan exprSpan)
+    {
+        var nodeVar = $"__n{emitCtx.NodeCounter++}";
+        var indent = scope.Indent;
+        var ctxVar = scope.CtxVar;
+        var dispVar = scope.DispVar;
+        var parentVar = scope.ParentVar!;
+        var insertBefore = scope.IsDirectSlotChild && scope.InsertBeforeVar != null ? scope.InsertBeforeVar : "NodeId.None";
+
+        if (!isInterp)
+        {
+            sb.Append(indent).Append("var ").Append(nodeVar).Append(" = ").Append(ctxVar)
+              .Append(".CreateTextBefore(").Append(parentVar).Append(", ").Append(insertBefore)
+              .Append(", \"").Append(EscapeString(contentOrExpr)).Append("\");\n");
+            sb.Append(indent).Append("StyleResolver.SetNodeScope(").Append(ctxVar).Append(".Arena, ").Append(nodeVar).Append(", StyleKey.ScopeId);\n");
+            return nodeVar;
+        }
+
+        var loopLocalsReactive = emitCtx.FormatLoopLocals(peek: false);
+        sb.Append(indent).Append("var ").Append(nodeVar).Append(" = ").Append(ctxVar)
+          .Append(".CreateTextBefore(").Append(parentVar).Append(", ").Append(insertBefore).Append(", string.Empty);\n");
+        sb.Append(indent).Append("StyleResolver.SetNodeScope(").Append(ctxVar).Append(".Arena, ").Append(nodeVar).Append(", StyleKey.ScopeId);\n");
+        sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
+          .Append(".Add(new ReactiveEffect(() => { ").Append(loopLocalsReactive).Append("var __v =");
+        AppendMappedExpression(sb, emitCtx.FilePath, contentOrExpr, exprSpan, indentSpaces: 12, spaceIfUnmapped: true);
+        sb.Append("; __arena.SetText(").Append(nodeVar).Append(", $\"{__v}\"); })); }\n");
+        return nodeVar;
+    }
+
+    private static string EmitIfNode(StringBuilder sb, EmitContext emitCtx, EmitScope scope, WowIfNode ifNode)
+    {
+        var slotVar = $"__s{emitCtx.SlotCounter++}";
+        var indent = scope.Indent;
+        var ctxVar = scope.CtxVar;
+        var dispVar = scope.DispVar;
+        var parentVar = scope.ParentVar!;
+        var anchorExpr = scope.IsDirectSlotChild && scope.InsertBeforeVar != null
+            ? $"{ctxVar}.GetTrailingAnchor({scope.InsertBeforeVar})"
+            : "SlotAnchor.End";
+        var loopLocals = emitCtx.FormatLoopLocals(peek: false);
+
+        // Simple @if or @if / @else without @else if -> boolean overload
+        var isSimpleBool =
+            ifNode.Branches.Count == 1 ||
+            (ifNode.Branches.Count == 2 && ifNode.Branches[1].IsElse);
+
+        if (isSimpleBool && ifNode.Branches.Count > 0)
+        {
+            var trueBranch = ifNode.Branches[0];
+            var falseBranch = ifNode.Branches.Count == 2 ? ifNode.Branches[1] : null;
+
+            sb.Append(indent).Append("var ").Append(slotVar).Append(" = global::WowUI.Controls.ReactiveSlotBindings.BindConditional(\n");
+            sb.Append(indent).Append("    ").Append(ctxVar).Append(".Arena, ").Append(parentVar).Append(", ref ").Append(dispVar).Append(",\n");
+            sb.Append(indent).Append("    () => { ").Append(loopLocals).Append("return");
+            AppendMappedExpression(sb, emitCtx.FilePath, trueBranch.Condition ?? "false", trueBranch.ConditionSpan, indentSpaces: 12, spaceIfUnmapped: true);
+            sb.Append("; },\n");
+
+            EmitWowSlotLambda(sb, emitCtx, indent + "    ", trueBranch.Body);
+            sb.Append(",\n");
+
+            if (falseBranch != null)
+            {
+                EmitWowSlotLambda(sb, emitCtx, indent + "    ", falseBranch.Body);
+            }
+            else
+            {
+                sb.Append(indent).Append("    null");
+            }
+
+            sb.Append(",\n");
+            sb.Append(indent).Append("    trailingAnchor: ").Append(anchorExpr).Append(");\n");
+        }
+        else
+        {
+            // Multi-branch @if / @else if / @else -> integer branch selector overload
+            sb.Append(indent).Append("var ").Append(slotVar).Append(" = global::WowUI.Controls.ReactiveSlotBindings.BindConditional(\n");
+            sb.Append(indent).Append("    ").Append(ctxVar).Append(".Arena, ").Append(parentVar).Append(", ref ").Append(dispVar).Append(",\n");
+            sb.Append(indent).Append("    () =>\n");
+            sb.Append(indent).Append("    {\n");
+            if (loopLocals.Length > 0)
+            {
+                sb.Append(indent).Append("        ").Append(loopLocals).Append('\n');
+            }
+
+            var hasElse = false;
+            for (var b = 0; b < ifNode.Branches.Count; b++)
+            {
+                var br = ifNode.Branches[b];
+                if (br.IsElse)
+                {
+                    hasElse = true;
+                    sb.Append(indent).Append("        return ").Append(b).Append(";\n");
+                }
+                else
+                {
+                    sb.Append(indent).Append("        if (");
+                    AppendMappedExpression(sb, emitCtx.FilePath, br.Condition ?? "false", br.ConditionSpan, indentSpaces: 12, spaceIfUnmapped: false);
+                    sb.Append(") return ").Append(b).Append(";\n");
+                }
+            }
+            if (!hasElse)
+            {
+                sb.Append(indent).Append("        return ConditionalSlot.NoBranch;\n");
+            }
+            sb.Append(indent).Append("    },\n");
+
+            var branchParam = $"__br{emitCtx.LambdaCounter++}";
+            sb.Append(indent).Append("    (").Append(branchParam).Append(") => ").Append(branchParam).Append(" switch\n");
+            sb.Append(indent).Append("    {\n");
+            for (var b = 0; b < ifNode.Branches.Count; b++)
+            {
+                sb.Append(indent).Append("        ").Append(b).Append(" => ");
+                EmitWowSlotLambda(sb, emitCtx, indent + "        ", ifNode.Branches[b].Body, leadingIndentOnFirstLine: false);
+                sb.Append(",\n");
+            }
+            sb.Append(indent).Append("        _ => null\n");
+            sb.Append(indent).Append("    },\n");
+            sb.Append(indent).Append("    trailingAnchor: ").Append(anchorExpr).Append(");\n");
+        }
+
+        if (scope.IsDirectSlotChild)
+        {
+            sb.Append(indent).Append(ctxVar).Append(".RegisterNestedSlot(").Append(slotVar).Append(");\n");
+        }
+
+        return slotVar;
+    }
+
+    private static string EmitSwitchNode(StringBuilder sb, EmitContext emitCtx, EmitScope scope, WowSwitchNode switchNode)
+    {
+        emitCtx.NeedsSwitchHelper = true;
+        var slotVar = $"__s{emitCtx.SlotCounter++}";
+        var indent = scope.Indent;
+        var ctxVar = scope.CtxVar;
+        var dispVar = scope.DispVar;
+        var parentVar = scope.ParentVar!;
+        var anchorExpr = scope.IsDirectSlotChild && scope.InsertBeforeVar != null
+            ? $"{ctxVar}.GetTrailingAnchor({scope.InsertBeforeVar})"
+            : "SlotAnchor.End";
+        var loopLocals = emitCtx.FormatLoopLocals(peek: false);
+        var swValVar = $"__sw{emitCtx.LambdaCounter++}";
+
+        sb.Append(indent).Append("var ").Append(slotVar).Append(" = global::WowUI.Controls.ReactiveSlotBindings.BindConditional(\n");
+        sb.Append(indent).Append("    ").Append(ctxVar).Append(".Arena, ").Append(parentVar).Append(", ref ").Append(dispVar).Append(",\n");
+        sb.Append(indent).Append("    () =>\n");
+        sb.Append(indent).Append("    {\n");
+        if (loopLocals.Length > 0)
+        {
+            sb.Append(indent).Append("        ").Append(loopLocals).Append('\n');
+        }
+        sb.Append(indent).Append("        var ").Append(swValVar).Append(" =");
+        AppendMappedExpression(sb, emitCtx.FilePath, switchNode.Expression, switchNode.ExpressionSpan, indentSpaces: 12, spaceIfUnmapped: true);
+        sb.Append(";\n");
+
+        var defaultIdx = -1;
+        for (var i = 0; i < switchNode.Cases.Count; i++)
+        {
+            var arm = switchNode.Cases[i];
+            if (arm.IsDefault)
+            {
+                if (defaultIdx < 0) defaultIdx = i;
+                continue;
+            }
+            sb.Append(indent).Append("        if (__SwitchEquals(").Append(swValVar).Append(',');
+            AppendMappedExpression(sb, emitCtx.FilePath, arm.CaseExpression ?? "default", arm.CaseExpressionSpan, indentSpaces: 12, spaceIfUnmapped: true);
+            sb.Append(")) return ").Append(i).Append(";\n");
+        }
+
+        if (defaultIdx >= 0)
+        {
+            sb.Append(indent).Append("        return ").Append(defaultIdx).Append(";\n");
+        }
+        else
+        {
+            sb.Append(indent).Append("        return ConditionalSlot.NoBranch;\n");
+        }
+        sb.Append(indent).Append("    },\n");
+
+        var branchParam = $"__br{emitCtx.LambdaCounter++}";
+        sb.Append(indent).Append("    (").Append(branchParam).Append(") => ").Append(branchParam).Append(" switch\n");
+        sb.Append(indent).Append("    {\n");
+        for (var i = 0; i < switchNode.Cases.Count; i++)
+        {
+            sb.Append(indent).Append("        ").Append(i).Append(" => ");
+            EmitWowSlotLambda(sb, emitCtx, indent + "        ", switchNode.Cases[i].Body, leadingIndentOnFirstLine: false);
+            sb.Append(",\n");
+        }
+        sb.Append(indent).Append("        _ => null\n");
+        sb.Append(indent).Append("    },\n");
+        sb.Append(indent).Append("    trailingAnchor: ").Append(anchorExpr).Append(");\n");
+
+        if (scope.IsDirectSlotChild)
+        {
+            sb.Append(indent).Append(ctxVar).Append(".RegisterNestedSlot(").Append(slotVar).Append(");\n");
+        }
+
+        return slotVar;
+    }
+
+    private static string EmitForNode(StringBuilder sb, EmitContext emitCtx, EmitScope scope, WowForNode forNode)
+    {
+        emitCtx.NeedsForHelper = true;
+        var slotVar = $"__s{emitCtx.SlotCounter++}";
+        var loopId = emitCtx.LoopCounter++;
+        var itemSigVar = $"__fi{loopId}";
+        var idxSigVar = $"__fx{loopId}";
+        var lambdaId = emitCtx.LambdaCounter++;
+        var cVar = $"__c{lambdaId}";
+        var pVar = $"__p{lambdaId}";
+        var ibVar = $"__ib{lambdaId}";
+        var dVar = $"__d{lambdaId}";
+
+        var indent = scope.Indent;
+        var ctxVar = scope.CtxVar;
+        var dispVar = scope.DispVar;
+        var parentVar = scope.ParentVar!;
+        var anchorExpr = scope.IsDirectSlotChild && scope.InsertBeforeVar != null
+            ? $"{ctxVar}.GetTrailingAnchor({scope.InsertBeforeVar})"
+            : "SlotAnchor.End";
+        var outerLoopLocals = emitCtx.FormatLoopLocals(peek: false);
+        var keyParamDecl = string.IsNullOrEmpty(forNode.ItemType)
+            ? $"({forNode.ItemVariable})"
+            : $"({forNode.ItemType} {forNode.ItemVariable})";
+        var keyExpr = string.IsNullOrWhiteSpace(forNode.KeyExpression) ? forNode.ItemVariable + "!" : forNode.KeyExpression!;
+
+        sb.Append(indent).Append("var ").Append(slotVar).Append(" = __BindFor(\n");
+        sb.Append(indent).Append("    ").Append(ctxVar).Append(".Arena, ").Append(parentVar).Append(", ref ").Append(dispVar).Append(",\n");
+
+        // itemsGetter
+        sb.Append(indent).Append("    () => { ").Append(outerLoopLocals).Append("return");
+        AppendMappedExpression(sb, emitCtx.FilePath, forNode.SourceExpression, forNode.SourceSpan, indentSpaces: 12, spaceIfUnmapped: true);
+        sb.Append("; },\n");
+
+        // keySelector
+        sb.Append(indent).Append("    ").Append(keyParamDecl).Append(" =>");
+        AppendMappedExpression(sb, emitCtx.FilePath, keyExpr, forNode.KeySpan, indentSpaces: 12, spaceIfUnmapped: true);
+        sb.Append(",\n");
+
+        // mountBody (C# 14 implicit lambda parameters with ref modifiers allow full TItem inference)
+        sb.Append(indent).Append("    (").Append(itemSigVar).Append(", ").Append(idxSigVar)
+          .Append(", ref ").Append(cVar).Append(", ").Append(pVar).Append(", ").Append(ibVar).Append(", ref ").Append(dVar).Append(") =>\n");
+        sb.Append(indent).Append("    {\n");
+
+        var pushedCount = 0;
+        emitCtx.LoopScopes.Add(new LoopBinding(forNode.ItemVariable, itemSigVar));
+        pushedCount++;
+        if (!string.IsNullOrEmpty(forNode.IndexVariable))
+        {
+            emitCtx.LoopScopes.Add(new LoopBinding(forNode.IndexVariable!, idxSigVar));
+            pushedCount++;
+        }
+
+        try
+        {
+            var bodyScope = new EmitScope(cVar, dVar, pVar, ibVar, isDirectSlotChild: true, indent: indent + "        ");
+            EmitNodeSequence(sb, emitCtx, bodyScope, forNode.Body);
+        }
+        finally
+        {
+            emitCtx.LoopScopes.RemoveRange(emitCtx.LoopScopes.Count - pushedCount, pushedCount);
+        }
+
+        sb.Append(indent).Append("    },\n");
+        sb.Append(indent).Append("    trailingAnchor: ").Append(anchorExpr).Append(");\n");
+
+        if (scope.IsDirectSlotChild)
+        {
+            sb.Append(indent).Append(ctxVar).Append(".RegisterNestedSlot(").Append(slotVar).Append(");\n");
+        }
+
+        return slotVar;
+    }
+
+    private static void EmitWowSlotLambda(
+        StringBuilder sb,
+        EmitContext emitCtx,
+        string indent,
+        IReadOnlyList<WowTemplateNode> body,
+        bool leadingIndentOnFirstLine = true)
+    {
+        var lambdaId = emitCtx.LambdaCounter++;
+        var cVar = $"__c{lambdaId}";
+        var pVar = $"__p{lambdaId}";
+        var ibVar = $"__ib{lambdaId}";
+        var dVar = $"__d{lambdaId}";
+
+        if (leadingIndentOnFirstLine) sb.Append(indent);
+        sb.Append("(ref ComponentMountContext ").Append(cVar)
+          .Append(", NodeId ").Append(pVar)
+          .Append(", NodeId ").Append(ibVar)
+          .Append(", ref DisposableBag ").Append(dVar).Append(") =>\n");
+        sb.Append(indent).Append("{\n");
+
+        var bodyScope = new EmitScope(cVar, dVar, pVar, ibVar, isDirectSlotChild: true, indent: indent + "    ");
+        EmitNodeSequence(sb, emitCtx, bodyScope, body);
+
+        sb.Append(indent).Append('}');
     }
 
     private static void EmitCssRule(StringBuilder sb, string filePath, WowCssRule rule)
