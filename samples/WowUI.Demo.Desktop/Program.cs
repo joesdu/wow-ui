@@ -54,6 +54,7 @@ var compositorTest = args.Contains("--compositor-test", StringComparer.OrdinalIg
 var effectsTest = args.Contains("--effects-test", StringComparer.OrdinalIgnoreCase);
 var imageTest = args.Contains("--image-test", StringComparer.OrdinalIgnoreCase);
 var animationTest = args.Contains("--animation-test", StringComparer.OrdinalIgnoreCase);
+var a11yTest = args.Contains("--a11y-test", StringComparer.OrdinalIgnoreCase);
 var singleThreadMode = args.Contains("--single-thread", StringComparer.OrdinalIgnoreCase);
 var eagerFonts = args.Contains("--eager-fonts", StringComparer.OrdinalIgnoreCase);
 
@@ -63,7 +64,7 @@ if (headless || !OperatingSystem.IsWindows())
     return 0;
 }
 
-return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, animationTest, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
+return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, animationTest, a11yTest, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
 
 static int RunNativeWin32ImpellerDemo(
     int smokeTestFrames,
@@ -78,6 +79,7 @@ static int RunNativeWin32ImpellerDemo(
     bool effectsTest,
     bool imageTest,
     bool animationTest,
+    bool a11yTest,
     bool singleThreadMode,
     bool eagerFonts,
     string? screenshotPath,
@@ -145,6 +147,9 @@ static int RunNativeWin32ImpellerDemo(
     var root = arena.CreateNode(ElementTag.Root, "AppRoot");
     using var app = new ShowcaseApp();
     app.Mount(arena, root);
+
+    using var a11yBridge = new Win32UiaAccessibilityBridge(window);
+    a11yBridge.Attach(arena, root);
 
     // Promote ShowcaseApp's top-level cards (.header-card, .toolbar, .content-card, .telemetry-bar) to RepaintBoundaries
     // so static cards reuse their cached ImpellerDisplayList while interactive cards update.
@@ -349,6 +354,10 @@ static int RunNativeWin32ImpellerDemo(
     {
         Console.WriteLine("[ResizeTest] Running scripted Win32 resize / minimize-restore / DPI-change verification...");
     }
+    else if (a11yTest)
+    {
+        Console.WriteLine("[A11yTest] Starting live Win32 UI Automation verification window...");
+    }
     else
     {
         Console.WriteLine("[Interactive] Window is live (on-demand rendering)! Click buttons or press T (Theme), F12 (Inspector), L (Bounds), Space (+1), Esc (Exit).");
@@ -474,6 +483,18 @@ static int RunNativeWin32ImpellerDemo(
         }
     }
 
+    if (a11yTest)
+    {
+        try
+        {
+            return RunScriptedAccessibilityTest(window, backend, arena, pipeline, app, a11yBridge, root);
+        }
+        finally
+        {
+            remoteServer?.Dispose();
+        }
+    }
+
     var renderedFrames = 0;
     FrameMetrics lastMetrics = default;
 
@@ -521,6 +542,7 @@ static int RunNativeWin32ImpellerDemo(
             var metrics = pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
             if (!metrics.Skipped)
             {
+                a11yBridge.SyncSnapshotIfClientActive();
                 lastMetrics = metrics;
                 renderedFrames++;
 
@@ -2994,6 +3016,186 @@ static int RunScriptedAnimationTest(
 
     Console.WriteLine(
         $"[AnimationTest] PASS | CompositorOnly(Frames=20, NodesLaidOut={compositorRelayouts}, RBHits={rbHitsDuringAnim}/20 100%, RBMisses={rbMissesDuringAnim}, MaxTx={maxTranslateX:F1}px, MinOpacity={minOpacity:F2}, IdleSkipped={compositorIdleAfter}) | D04ThemePaintOnly(Frames=12, NodesLaidOut={themeRelayouts}, {lightStartBg.ToHex()}->{midThemeBg.ToHex()}->{darkEndBg.ToHex()}, IdleSkipped={themeIdleAfter}) | MotionOffSnap={motionOffSnapOk} | Pixels(Light={lightSwatchRgb},Mid={midSwatchRgb},Dark={darkSwatchRgb},Card={blueCardRgb})");
+    return 0;
+}
+
+static int RunScriptedAccessibilityTest(
+    Win32NativeWindow window,
+    ImpellerRenderBackend backend,
+    NodeArena arena,
+    RenderFramePipeline pipeline,
+    ShowcaseApp app,
+    Win32UiaAccessibilityBridge a11yBridge,
+    NodeId root)
+{
+    Console.WriteLine("[A11yTest] Running live Win32 UI Automation (CUIAutomation) discovery & InvokePattern verification...");
+
+    // Add a disabled probe button to verify UIA_E_ELEMENTNOTENABLED rejection through real Windows UIA.
+    var disabledButton = arena.CreateNode(ElementTag.Button, "DisabledA11yProbe");
+    arena.SetText(disabledButton, "Disabled A11y Probe");
+    arena.SetStateFlag(disabledButton, ElementStateFlags.Disabled, true);
+    ref var disabledSpec = ref arena.GetLayoutSpec(disabledButton);
+    disabledSpec.HasExplicitWidth = true;
+    disabledSpec.Width = 180f;
+    disabledSpec.HasExplicitHeight = true;
+    disabledSpec.Height = 32f;
+    var disabledClicks = 0;
+    arena.BindEvent(disabledButton, EventKind.Click, () => disabledClicks++);
+    arena.AppendChild(app.RootNode, disabledButton);
+
+    // Render initial live frames so every node has real laid-out screen bounds.
+    for (var i = 0; i < 3; i++)
+    {
+        if (!window.PollEvents())
+        {
+            Console.Error.WriteLine("[A11yTest FAIL] Window closed before initial frame settled.");
+            return 1;
+        }
+        pipeline.RequestFrame();
+        _ = pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+        Win32NativeWindow.WaitForVsync();
+    }
+    backend.Flush();
+
+    Win32UiaProbeReport? RunProbeOffUiThread(string? invokeButtonName, string? disabledName)
+    {
+        Win32UiaProbeReport? probeResult = null;
+        Exception? probeException = null;
+        using var done = new ManualResetEventSlim(false);
+        var hwnd = window.Hwnd;
+
+        var worker = new Thread(() =>
+        {
+            try
+            {
+                probeResult = Win32UiaClientProbe.InspectLiveWindow(hwnd, invokeButtonName, disabledName);
+            }
+            catch (Exception ex)
+            {
+                probeException = ex;
+            }
+            finally
+            {
+                done.Set();
+                window.PostWakeUp();
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "WowUI-UIA-ClientProbe"
+        };
+        worker.SetApartmentState(ApartmentState.MTA);
+        worker.Start();
+
+        var sw = Stopwatch.StartNew();
+        while (!done.IsSet && sw.ElapsedMilliseconds < 10_000)
+        {
+            if (!window.PollEvents())
+            {
+                break;
+            }
+            _ = window.WaitForEvents(15);
+        }
+
+        if (!done.Wait(2000))
+        {
+            Console.Error.WriteLine("[A11yTest FAIL] Live CUIAutomation client probe timed out.");
+            return null;
+        }
+
+        if (probeException is not null)
+        {
+            Console.Error.WriteLine($"[A11yTest FAIL] UIA client probe threw: {probeException}");
+            return null;
+        }
+
+        return probeResult;
+    }
+
+    var clicksBefore = app.ClickCount.Value;
+    var report1 = RunProbeOffUiThread("+1 Reactive Click", "Disabled A11y Probe");
+    if (report1 is null || !report1.Succeeded)
+    {
+        Console.Error.WriteLine($"[A11yTest FAIL] Live UIA probe #1 failed: {report1?.Error ?? "null report"}");
+        return 1;
+    }
+
+    // Flush reactive ClickCount change ("0" -> "1") into the Text node and notify UIA.
+    pipeline.RequestFrame();
+    _ = pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+    backend.Flush();
+    a11yBridge.NotifyTreeChanged();
+
+    var report2 = RunProbeOffUiThread(null, null);
+    if (report2 is null || !report2.Succeeded)
+    {
+        Console.Error.WriteLine($"[A11yTest FAIL] Live UIA probe #2 failed: {report2?.Error ?? "null report"}");
+        return 1;
+    }
+
+    var buttons = new List<Win32UiaElementInfo>();
+    var texts = new List<Win32UiaElementInfo>();
+    var wowUiDescendants = 0;
+    var nonEmptyBoundsCount = 0;
+    for (var i = 0; i < report1.Descendants.Count; i++)
+    {
+        var d = report1.Descendants[i];
+        if (string.Equals(d.FrameworkId, Win32UiaConstants.FrameworkId, StringComparison.Ordinal))
+        {
+            wowUiDescendants++;
+            if (d.ControlTypeId == Win32UiaConstants.ButtonControlTypeId) buttons.Add(d);
+            if (d.ControlTypeId == Win32UiaConstants.TextControlTypeId) texts.Add(d);
+        }
+        if (d.BoundingRectangle.Width > 0 && d.BoundingRectangle.Height > 0) nonEmptyBoundsCount++;
+    }
+
+    var hasPlusOneBtn = buttons.Exists(b => b.Name == "+1 Reactive Click" && b.IsEnabled && b.IsKeyboardFocusable && b.SupportsInvokePattern && b.BoundingRectangle.Width > 0 && b.BoundingRectangle.Height > 0);
+    var hasThemeBtn = buttons.Exists(b => b.Name == "Switch Theme (T)" && b.IsEnabled && b.IsKeyboardFocusable && b.SupportsInvokePattern && b.BoundingRectangle.Width > 0 && b.BoundingRectangle.Height > 0);
+    var hasF12Btn = buttons.Exists(b => b.Name == "F12 BoxModel Overlay" && b.IsEnabled && b.IsKeyboardFocusable && b.SupportsInvokePattern && b.BoundingRectangle.Width > 0 && b.BoundingRectangle.Height > 0);
+    var hasCounterZeroBefore = texts.Exists(t => t.Name == "0" && t.BoundingRectangle.Width > 0 && t.BoundingRectangle.Height > 0);
+    var hasCounterOneAfter = false;
+    for (var i = 0; i < report2.Descendants.Count; i++)
+    {
+        var d = report2.Descendants[i];
+        if (d.ControlTypeId == Win32UiaConstants.TextControlTypeId && d.Name == "1")
+        {
+            hasCounterOneAfter = true;
+            break;
+        }
+    }
+
+    var clicksAfter = app.ClickCount.Value;
+    var rootOk = report1.Root.ControlTypeId == Win32UiaConstants.WindowControlTypeId
+        && report1.Root.FrameworkId == Win32UiaConstants.FrameworkId
+        && !string.IsNullOrEmpty(report1.Root.Name)
+        && report1.Root.BoundingRectangle.Width > 0
+        && report1.Root.BoundingRectangle.Height > 0;
+    var pruningOk = wowUiDescendants == buttons.Count + texts.Count && buttons.Count == 4 && texts.Count == 6;
+    var invokeOk = report1.InvokedTarget && report1.InvokeHResult == 0 && clicksBefore == 0 && clicksAfter == 1;
+    var disabledOk = report1.DisabledRejectVerified
+        && report1.DisabledInvokeHResult == Win32UiaConstants.UiaEElementNotEnabled
+        && disabledClicks == 0;
+
+    // Close window and confirm clean provider disconnect on WM_DESTROY.
+    window.RequestClose();
+    var closeSw = Stopwatch.StartNew();
+    while (window.PollEvents() && closeSw.ElapsedMilliseconds < 2000)
+    {
+        _ = window.WaitForEvents(10);
+    }
+
+    var disconnectOk = a11yBridge.IsDisconnected && a11yBridge.ActiveFragmentProviderCount == 0;
+
+    if (!rootOk || !pruningOk || !hasPlusOneBtn || !hasThemeBtn || !hasF12Btn || !hasCounterZeroBefore || !hasCounterOneAfter || !invokeOk || !disabledOk || !disconnectOk)
+    {
+        Console.Error.WriteLine(
+            $"[A11yTest FAIL] rootOk={rootOk}(name='{report1.Root.Name}',type={report1.Root.ControlTypeId},fw={report1.Root.FrameworkId},rect={report1.Root.BoundingRectangle.Width}x{report1.Root.BoundingRectangle.Height}) pruningOk={pruningOk}(wowui={wowUiDescendants},btns={buttons.Count},txts={texts.Count}) +1={hasPlusOneBtn} theme={hasThemeBtn} f12={hasF12Btn} before0={hasCounterZeroBefore} after1={hasCounterOneAfter} invokeOk={invokeOk}(hr=0x{report1.InvokeHResult:X8},clicks={clicksBefore}->{clicksAfter}) disabledOk={disabledOk}(hr=0x{report1.DisabledInvokeHResult:X8},clicks={disabledClicks}) disconnectOk={disconnectOk}(disc={a11yBridge.IsDisconnected},cached={a11yBridge.ActiveFragmentProviderCount})");
+        return 1;
+    }
+
+    var plusOneRect = buttons.Find(b => b.Name == "+1 Reactive Click").BoundingRectangle;
+    Console.WriteLine(
+        $"[A11yTest] PASS | Root(Name='{report1.Root.Name}', Type={report1.Root.ControlTypeId}, FrameworkId={report1.Root.FrameworkId}, Rect={report1.Root.BoundingRectangle.Width}x{report1.Root.BoundingRectangle.Height}) | WowUiDescendants={wowUiDescendants} (Buttons={buttons.Count}, Texts={texts.Count}, WrapperDivsPruned=True, TotalUiaDescendants={report1.Descendants.Count}, NonEmptyRects={nonEmptyBoundsCount}/{report1.Descendants.Count}) | Button '+1 Reactive Click' Rect=({plusOneRect.Left},{plusOneRect.Top},{plusOneRect.Width}x{plusOneRect.Height}) | InvokePattern(HR=0x{report1.InvokeHResult:X8}, ClickCount={clicksBefore}->{clicksAfter}, LiveText='0'->'1') | DisabledInvoke(HR=0x{report1.DisabledInvokeHResult:X8}, Clicks={disabledClicks}) | DisconnectOnDestroy={disconnectOk}");
     return 0;
 }
 

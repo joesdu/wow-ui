@@ -230,6 +230,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint WM_QUIT = 0x0012;
     private const uint WM_ERASEBKGND = 0x0014;
     private const uint WM_SETCURSOR = 0x0020;
+    private const uint WM_GETOBJECT = 0x003D;
     private const uint WM_KEYDOWN = 0x0100;
     private const uint WM_CHAR = 0x0102;
     private const uint WM_IME_STARTCOMPOSITION = Win32ImeDecoder.WmImeStartComposition;
@@ -245,6 +246,9 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint WM_CAPTURECHANGED = Win32InputDecoder.WmCaptureChanged;
     private const uint WM_DPICHANGED = 0x02E0;
     private const uint WM_APP_WAKE = 0x8001;
+    private const uint WM_APP_UIA_DISPATCH = 0x8002;
+    private const uint SMTO_ABORTIFHUNG = 0x0002;
+    private const uint SMTO_ERRORONEXIT = 0x0020;
 
     private const uint QS_ALLINPUT = 0x04FF;
     private const uint MWMO_INPUTAVAILABLE = 0x0004;
@@ -258,12 +262,16 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     private readonly string _className = "WowUI_Win32_NativeWindow";
     private readonly Win32CallbackExceptionTrap _callbackExceptions = new();
+    private readonly ConcurrentDictionary<nint, UiDispatchState> _pendingUiDispatches = new();
+    private long _nextUiDispatchToken;
     private CursorKind _cursor = CursorKind.Default;
     private LayoutRect _lastImeCaretRect;
     private bool _hasImeCaretRect;
     private char _pendingHighSurrogate;
+    private int _destroyingNotified;
     private bool _disposed;
 
+    public int UiThreadId { get; }
     public nint HInstance { get; }
     public nint Hwnd { get; private set; }
     public int PhysicalWidth { get; private set; }
@@ -283,6 +291,15 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     /// <summary>Optional dynamic resolver invoked on <c>WM_SETCURSOR</c> (client area) to determine cursor shape.</summary>
     public Func<CursorKind>? CursorResolver { get; set; }
+
+    /// <summary>
+    /// Optional <c>WM_GETOBJECT</c> handler (e.g. Windows UI Automation provider). Return a non-null <c>LRESULT</c>
+    /// to handle the message, or <see langword="null"/> to delegate to <c>DefWindowProcW</c>.
+    /// </summary>
+    public Func<nint, nuint, nint, nint?>? GetObjectHandler { get; set; }
+
+    /// <summary>Raised once just before the native HWND is destroyed (during <c>WM_DESTROY</c> or <see cref="Dispose"/>).</summary>
+    public event Action? Destroying;
 
     public event Action<int, int, float>? Resized;
     public event Action<bool>? MinimizedStateChanged;
@@ -307,6 +324,8 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Win32NativeWindow is only supported on Windows.");
+
+        UiThreadId = Environment.CurrentManagedThreadId;
 
         // Enable Per-Monitor DPI Awareness v2 before creating window (ignore error if already set)
         _ = SetProcessDpiAwarenessContext((nint)(-4));
@@ -488,6 +507,92 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         var res = SendMessageW(hwnd, msg, wParam, lParam);
         _callbackExceptions.ThrowIfCaptured();
         return res;
+    }
+
+    /// <summary>Returns the physical screen coordinates of the client area's top-left origin <c>(0, 0)</c>.</summary>
+    public bool TryGetClientScreenOrigin(out int screenX, out int screenY)
+    {
+        var hwnd = Hwnd;
+        if (!OperatingSystem.IsWindows() || hwnd == 0)
+        {
+            screenX = 0;
+            screenY = 0;
+            return false;
+        }
+
+        var pt = new POINT { X = 0, Y = 0 };
+        if (ClientToScreen(hwnd, &pt) == 0)
+        {
+            screenX = 0;
+            screenY = 0;
+            return false;
+        }
+
+        screenX = pt.X;
+        screenY = pt.Y;
+        return true;
+    }
+
+    /// <summary>
+    /// Executes <paramref name="action"/> synchronously on this window's UI thread (inline if already on the UI thread,
+    /// otherwise marshaled via <c>SendMessageTimeoutW</c> so off-thread UIA callers respect UI-thread affinity).
+    /// </summary>
+    public bool TryInvokeOnUiThread(Func<int> action, out int result, uint timeoutMs = 5000u)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        var hwnd = Hwnd;
+        if (!OperatingSystem.IsWindows() || hwnd == 0 || IsClosing || Volatile.Read(ref _destroyingNotified) != 0)
+        {
+            result = 0;
+            return false;
+        }
+
+        if (Environment.CurrentManagedThreadId == UiThreadId)
+        {
+            result = action();
+            return true;
+        }
+
+        var state = new UiDispatchState(action);
+        var token = unchecked((nint)Interlocked.Increment(ref _nextUiDispatchToken));
+        if (token == 0)
+        {
+            token = unchecked((nint)Interlocked.Increment(ref _nextUiDispatchToken));
+        }
+
+        _pendingUiDispatches[token] = state;
+        try
+        {
+            hwnd = Hwnd;
+            if (hwnd == 0 || IsClosing || Volatile.Read(ref _destroyingNotified) != 0)
+            {
+                result = 0;
+                return false;
+            }
+
+            nint msgResult = 0;
+            var sent = SendMessageTimeoutW(
+                hwnd,
+                WM_APP_UIA_DISPATCH,
+                0,
+                token,
+                SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+                timeoutMs,
+                &msgResult);
+
+            if (sent == 0 || !Volatile.Read(ref state.Executed))
+            {
+                result = 0;
+                return false;
+            }
+
+            result = unchecked((int)msgResult);
+            return true;
+        }
+        finally
+        {
+            _ = _pendingUiDispatches.TryRemove(token, out _);
+        }
     }
 
     /// <summary>Captures the DWM-composited client region of this window to a 24-bit BMP file for visual verification.</summary>
@@ -737,6 +842,31 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             case WM_APP_WAKE:
                 return 0;
 
+            case WM_APP_UIA_DISPATCH:
+                if (lParam != 0 && _pendingUiDispatches.TryRemove(lParam, out var dispatchState))
+                {
+                    if (IsClosing || Volatile.Read(ref _destroyingNotified) != 0)
+                    {
+                        return 0;
+                    }
+                    var dispatchResult = dispatchState.Action();
+                    Volatile.Write(ref dispatchState.Executed, true);
+                    return dispatchResult;
+                }
+                return 0;
+
+            case WM_GETOBJECT:
+                var getObjectHandler = GetObjectHandler;
+                if (getObjectHandler is not null)
+                {
+                    var objectResult = getObjectHandler(hwnd, wParam, lParam);
+                    if (objectResult.HasValue)
+                    {
+                        return objectResult.Value;
+                    }
+                }
+                break;
+
             case WM_SIZE:
                 var w = (int)(lParam & 0xFFFF);
                 var h = (int)((lParam >> 16) & 0xFFFF);
@@ -898,6 +1028,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
             case WM_DESTROY:
                 IsClosing = true;
+                NotifyDestroyingOnce();
                 _ = _windows.TryUnregister(hwnd);
                 Hwnd = 0;
                 PostQuitMessage(0);
@@ -1130,17 +1261,34 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
+    private void NotifyDestroyingOnce()
+    {
+        if (Interlocked.Exchange(ref _destroyingNotified, 1) == 0)
+        {
+            _pendingUiDispatches.Clear();
+            Destroying?.Invoke();
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         if (Hwnd != 0)
         {
+            IsClosing = true;
+            NotifyDestroyingOnce();
             _ = _windows.TryUnregister(Hwnd);
             // Best effort during teardown; the OS reclaims the window when the owning thread exits.
             _ = DestroyWindow(Hwnd);
             Hwnd = 0;
         }
+    }
+
+    private sealed class UiDispatchState(Func<int> action)
+    {
+        public Func<int> Action { get; } = action;
+        public bool Executed;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -1209,6 +1357,16 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     [LibraryImport("user32.dll")]
     private static partial nint SendMessageW(nint hWnd, uint msg, nuint wParam, nint lParam);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint SendMessageTimeoutW(
+        nint hWnd,
+        uint msg,
+        nuint wParam,
+        nint lParam,
+        uint fuFlags,
+        uint uTimeout,
+        nint* lpdwResult);
 
     [LibraryImport("user32.dll", SetLastError = true)]
     private static partial int SetWindowPos(nint hWnd, nint hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
