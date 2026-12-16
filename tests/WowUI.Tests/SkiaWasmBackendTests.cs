@@ -653,6 +653,124 @@ public sealed class SkiaWasmBackendTests
         Assert.True(jsHost.RgbaPresentedFrameCount >= 3);
     }
 
+    [Fact]
+    public void BrowserRafScheduler_CancelsIndividualTokenWithoutStallingSiblingCallbacks()
+    {
+        var nativeScheduleCalls = 0;
+        var nativeCancelCalls = new List<int>();
+        var nextNativeId = 100;
+
+        var scheduler = new BrowserRafScheduler(
+            scheduleNative: () =>
+            {
+                nativeScheduleCalls++;
+                return nextNativeId++;
+            },
+            cancelNative: id => nativeCancelCalls.Add(id));
+
+        var invoked = new List<string>();
+        var tokenA = scheduler.Schedule(ts => invoked.Add($"A:{ts:F0}"));
+        var tokenB = scheduler.Schedule(ts => invoked.Add($"B:{ts:F0}"));
+
+        // Multiple managed requests coalesce onto one native rAF
+        Assert.Equal(1, nativeScheduleCalls);
+        Assert.Equal(2, scheduler.PendingCount);
+        Assert.Equal(100, scheduler.ActiveNativeHandle);
+
+        // Cancelling tokenA must NOT cancel native rAF while tokenB remains active
+        Assert.True(scheduler.Cancel(tokenA));
+        Assert.False(scheduler.Cancel(tokenA));
+        Assert.Empty(nativeCancelCalls);
+        Assert.Equal(1, scheduler.PendingCount);
+
+        // Dispatching frame runs ONLY tokenB
+        Assert.Equal(1, scheduler.DispatchFrame(16.0));
+        Assert.Equal(["B:16"], invoked);
+        Assert.Equal(0, scheduler.ActiveNativeHandle);
+
+        // Cancelling the sole remaining token cancels native browser rAF cleanly
+        var tokenC = scheduler.Schedule(ts => invoked.Add($"C:{ts:F0}"));
+        Assert.Equal(2, nativeScheduleCalls);
+        Assert.True(scheduler.Cancel(tokenC));
+        Assert.Equal([101], nativeCancelCalls);
+        Assert.Equal(0, scheduler.PendingCount);
+        Assert.Equal(0, scheduler.DispatchFrame(32.0));
+        Assert.Equal(["B:16"], invoked);
+    }
+
+    [Fact]
+    public void BrowserImeBridge_DeduplicatesTrailingDirectInputImmediatelyAfterCompositionEnd()
+    {
+        var jsHost = new InMemoryBrowserJsHost();
+        var ime = new BrowserImeBridge(jsHost);
+        var committed = new List<string>();
+        var direct = new List<string>();
+        ime.CompositionCommitted += t => committed.Add(t);
+        ime.DirectTextInput += t => direct.Add(t);
+
+        ime.BeginTextInput(new LayoutRect(10, 20, 2, 18));
+        ime.HandleCompositionStart();
+        ime.HandleCompositionUpdate("nihao", 5);
+        ime.HandleCompositionEnd("你好");
+
+        // Browser echo trailing input immediately after compositionend must be suppressed once
+        ime.HandleDirectInput("你好");
+        Assert.Equal(["你好"], committed);
+        Assert.Empty(direct);
+
+        // Subsequent legitimate direct input (even identical text) fires normally
+        ime.HandleDirectInput("你好");
+        Assert.Equal(["你好", "你好"], committed);
+        Assert.Equal(["你好"], direct);
+
+        // Consecutive CJK compositions both commit cleanly
+        ime.HandleCompositionStart();
+        ime.HandleCompositionEnd("世界");
+        ime.HandleDirectInput("!");
+        Assert.Equal(["你好", "你好", "世界", "!"], committed);
+        Assert.Equal(["你好", "!"], direct);
+    }
+
+    [Fact]
+    public void SkiaWasmRenderBackend_HandlesIsolatedUtf16SurrogatesWithoutThrowingOrCorruptingFrames()
+    {
+        using var backend = new SkiaWasmRenderBackend();
+
+        // Isolated high surrogate, isolated low surrogate, and valid surrogate pair
+        const string malformedText = "BadHigh:\uD800 BadLow:\uDC00 Good:\uD83D\uDE00 OK";
+        var measured = backend.TextMeasurer.Measure(new TextMeasureRequest(malformedText, 16f));
+        Assert.True(measured.Width > 0f && measured.Height > 0f);
+
+        var dl = new DisplayList { ClearColorRgba = 0xFF101010u };
+        dl.DrawText(new LayoutRect(10f, 10f, 300f, 40f), malformedText, 16f, 0xFFFFFFFFu);
+        backend.SubmitFrame(dl, 320f, 80f, scaleFactor: 1f);
+
+        // Follow-up frame renders cleanly at exact coordinates (verifying root save/restore hygiene)
+        var dl2 = new DisplayList { ClearColorRgba = 0xFF000000u };
+        dl2.DrawRect(new LayoutRect(20f, 20f, 40f, 30f), 0xFF00FF00u);
+        backend.SubmitFrame(dl2, 320f, 80f, scaleFactor: 1f);
+        var greenPx = backend.SamplePixelRgba(40, 35);
+        Assert.True(greenPx.G >= 250 && greenPx.R < 5 && greenPx.B < 5);
+    }
+
+    [Fact]
+    public void BrowserWasmContracts_EnableUnsafeBlocksAndExportPlatformBrowserAssembly()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WowUI.slnx")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.NotNull(dir);
+
+        var browserCsproj = File.ReadAllText(Path.Combine(dir!.FullName, "src", "WowUI.Platform.Browser", "WowUI.Platform.Browser.csproj"));
+        Assert.Contains("<AllowUnsafeBlocks>true</AllowUnsafeBlocks>", browserCsproj, StringComparison.Ordinal);
+
+        var indexHtml = File.ReadAllText(Path.Combine(dir.FullName, "samples", "WowUI.Demo.Browser", "wwwroot", "index.html"));
+        Assert.Contains("getAssemblyExports('WowUI.Platform.Browser')", indexHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("getAssemblyExports(config.mainAssemblyName)", indexHtml, StringComparison.Ordinal);
+    }
+
     private static byte[] CreateTwoToneBmp(int width, int height, (byte R, byte G, byte B) leftRgb, (byte R, byte G, byte B) rightRgb)
     {
         const int headerSize = 54;

@@ -98,10 +98,83 @@ function createMockBrowserEnv({ enableWebGl2 = false, initialDpr = 1.5 } = {}) {
     },
   };
 
-  const glCalls = { viewports: [], flushes: 0 };
+  const glCalls = {
+    viewports: [],
+    flushes: 0,
+    shadersCreated: 0,
+    programsCreated: 0,
+    texturesCreated: 0,
+    texUploads: [],
+    draws: [],
+    deletedResources: 0,
+  };
   const gl2 = {
+    VERTEX_SHADER: 0x8B31,
+    FRAGMENT_SHADER: 0x8B30,
+    TEXTURE_2D: 0x0DE1,
+    TEXTURE0: 0x84C0,
+    RGBA: 0x1908,
+    UNSIGNED_BYTE: 0x1401,
+    TRIANGLES: 0x0004,
+    UNPACK_FLIP_Y_WEBGL: 0x9240,
     viewport(x, y, w, h) {
       glCalls.viewports.push({ x, y, w, h });
+    },
+    disable() {},
+    createShader(type) {
+      glCalls.shadersCreated++;
+      return { kind: 'shader', type };
+    },
+    shaderSource() {},
+    compileShader() {},
+    deleteShader() {},
+    createProgram() {
+      glCalls.programsCreated++;
+      return { kind: 'program' };
+    },
+    attachShader() {},
+    linkProgram() {},
+    useProgram() {},
+    getUniformLocation(_prog, name) {
+      return { uniform: name };
+    },
+    uniform1i() {},
+    createTexture() {
+      glCalls.texturesCreated++;
+      return { kind: 'texture' };
+    },
+    activeTexture() {},
+    bindTexture() {},
+    texParameteri() {},
+    pixelStorei() {},
+    texImage2D(target, level, internalFormat, width, height, border, format, type, pixels) {
+      glCalls.texUploads.push({
+        target,
+        level,
+        internalFormat,
+        width,
+        height,
+        border,
+        format,
+        type,
+        firstPixel: Array.from(pixels.slice(0, 4)),
+      });
+    },
+    createVertexArray() {
+      return { kind: 'vao' };
+    },
+    bindVertexArray() {},
+    drawArrays(mode, first, count) {
+      glCalls.draws.push({ mode, first, count });
+    },
+    deleteTexture() {
+      glCalls.deletedResources++;
+    },
+    deleteProgram() {
+      glCalls.deletedResources++;
+    },
+    deleteVertexArray() {
+      glCalls.deletedResources++;
     },
     flush() {
       glCalls.flushes++;
@@ -246,31 +319,58 @@ describe('wowui-skwasm.js browser host runtime', () => {
     expect(hostGl.presentWebGl2Frame(640, 360)).toBe(true);
     expect(envGl.glCalls.flushes).toBe(1);
     expect(envGl.glCalls.viewports.at(-1)).toEqual({ x: 0, y: 0, w: 640, h: 360 });
+
+    // CPU-raster fallback on a WebGL2 canvas must still upload RGBA pixels via texImage2D + fullscreen quad drawArrays
+    const glRgba = new Uint8Array(2 * 2 * 4);
+    glRgba.set([255, 128, 64, 255], 0);
+    expect(hostGl.presentRgbaPixels(glRgba, 2, 2)).toBe(true);
+    expect(envGl.glCalls.shadersCreated).toBe(2);
+    expect(envGl.glCalls.programsCreated).toBe(1);
+    expect(envGl.glCalls.texturesCreated).toBe(1);
+    expect(envGl.glCalls.texUploads.length).toBe(1);
+    expect(envGl.glCalls.texUploads[0].width).toBe(2);
+    expect(envGl.glCalls.texUploads[0].height).toBe(2);
+    expect(envGl.glCalls.texUploads[0].firstPixel).toEqual([255, 128, 64, 255]);
+    expect(envGl.glCalls.draws).toEqual([{ mode: 0x0004, first: 0, count: 3 }]);
+
     hostGl.dispose();
+    expect(envGl.glCalls.deletedResources).toBe(3); // texture + program + vao
   });
 
-  test('schedules, coalesces, and cancels single-threaded requestAnimationFrame', () => {
+  test('tracks per-token requestAnimationFrame cancellation without stalling sibling callbacks', () => {
     const env = createMockBrowserEnv();
-    const ticks = [];
+    const calls = [];
     const host = createWowUiSkwasmHost(env.canvas, {
       window: env.win,
       document: env.doc,
-      onFrame: (ts) => ticks.push(ts),
+      onFrame: (ts) => calls.push(['default', ts]),
     });
 
-    const id1 = host.scheduleAnimationFrame();
-    const id2 = host.scheduleAnimationFrame();
-    expect(id1).toBeGreaterThan(0);
-    expect(id2).toBe(id1); // Coalesced duplicate rAF
+    // Two distinct tokens coalesce onto ONE native browser rAF
+    const tokenA = host.scheduleAnimationFrame((ts) => calls.push(['A', ts]));
+    const tokenB = host.scheduleAnimationFrame((ts) => calls.push(['B', ts]));
+    expect(tokenA).toBeGreaterThan(0);
+    expect(tokenB).toBeGreaterThan(tokenA);
+    expect(env.rafQueue.size).toBe(1);
 
-    host.cancelAnimationFrame(id1);
-    expect(env.win.flushRaf(33.3)).toBe(0);
-    expect(ticks).toEqual([]);
+    // Cancelling tokenA must NOT cancel the native rAF while tokenB is still waiting
+    host.cancelAnimationFrame(tokenA);
+    expect(env.rafQueue.size).toBe(1);
+    expect(env.win.flushRaf(33.3)).toBe(1);
+    expect(calls).toEqual([['B', 33.3]]);
 
-    const id3 = host.scheduleAnimationFrame();
-    expect(id3).toBeGreaterThan(id1);
-    expect(env.win.flushRaf(50.0)).toBe(1);
-    expect(ticks).toEqual([50.0]);
+    // Cancelling the sole remaining token DOES cancel the native browser rAF
+    const tokenC = host.scheduleAnimationFrame();
+    expect(env.rafQueue.size).toBe(1);
+    host.cancelAnimationFrame(tokenC);
+    expect(env.rafQueue.size).toBe(0);
+    expect(env.win.flushRaf(50.0)).toBe(0);
+
+    // Default callback fires once when uncancelled
+    const tokenD = host.scheduleAnimationFrame();
+    expect(tokenD).toBeGreaterThan(tokenC);
+    expect(env.win.flushRaf(66.7)).toBe(1);
+    expect(calls).toEqual([['B', 33.3], ['default', 66.7]]);
 
     host.dispose();
   });
@@ -359,7 +459,16 @@ describe('wowui-skwasm.js browser host runtime', () => {
     host.imeInput.dispatchEvent('compositionend', { data: '你好' });
     expect(host.imeInput.value).toBe(''); // Cleared after commit
 
-    // Non-composing direct input after composition ended
+    // Browser trailing duplicate non-composing input immediately after compositionend must be deduplicated
+    host.imeInput.value = '你好';
+    host.imeInput.dispatchEvent('input', { data: '你好', isComposing: false });
+    expect(host.imeInput.value).toBe('');
+
+    // insertCompositionText inputType must also never duplicate committed text
+    host.imeInput.value = '你好';
+    host.imeInput.dispatchEvent('input', { data: '你好', isComposing: false, inputType: 'insertCompositionText' });
+
+    // Non-composing direct input after composition ended still fires normally
     host.imeInput.value = '!';
     host.imeInput.dispatchEvent('input', { data: '!', isComposing: false });
     expect(host.imeInput.value).toBe('');
@@ -469,6 +578,26 @@ describe('wowui-skwasm.js browser host runtime', () => {
     host.applyAriaPatches([{ kind: AriaPatchKind.Remove, nodeId: 2 }]);
     expect(host.ariaNodes.size).toBe(1);
     expect(host.ariaNodes.has(2)).toBe(false);
+
+    // Reparenting via Update moves existing node into new parent before old parent is removed
+    host.applyAriaPatches([
+      { kind: AriaPatchKind.Add, nodeId: 10, parentNodeId: 1, role: 'group', label: 'OldGroup', disabled: false, tabIndex: -1, x: 0, y: 0, width: 100, height: 100 },
+      { kind: AriaPatchKind.Add, nodeId: 20, parentNodeId: 1, role: 'group', label: 'NewGroup', disabled: false, tabIndex: -1, x: 0, y: 0, width: 100, height: 100 },
+      { kind: AriaPatchKind.Add, nodeId: 30, parentNodeId: 10, role: 'button', label: 'MovedBtn', disabled: false, tabIndex: 0, x: 10, y: 10, width: 80, height: 30 },
+    ]);
+    const oldGroup = host.ariaNodes.get(10);
+    const newGroup = host.ariaNodes.get(20);
+    const movedBtn = host.ariaNodes.get(30);
+    expect(movedBtn.parentNode).toBe(oldGroup);
+
+    host.applyAriaPatches([
+      { kind: AriaPatchKind.Update, nodeId: 30, parentNodeId: 20, role: 'button', label: 'MovedBtn', disabled: false, tabIndex: 0, x: 10, y: 10, width: 80, height: 30 },
+      { kind: AriaPatchKind.Remove, nodeId: 10 },
+    ]);
+    expect(host.ariaNodes.has(10)).toBe(false);
+    expect(host.ariaNodes.has(30)).toBe(true);
+    expect(movedBtn.parentNode).toBe(newGroup);
+    expect(newGroup.children).toContain(movedBtn);
 
     // Web font fetch
     const fetched = await host.fetchFontBytes('/fonts/inter.ttf');

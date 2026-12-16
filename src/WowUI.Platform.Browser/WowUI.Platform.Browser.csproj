@@ -4,6 +4,7 @@
     <TargetFrameworks Condition="'$(EnableWasmTarget)' == 'true'">net11.0;net11.0-browser</TargetFrameworks>
     <TargetFramework Condition="'$(EnableWasmTarget)' != 'true'">net11.0</TargetFramework>
     <DefineConstants Condition="'$(TargetFramework)' == 'net11.0-browser'">$(DefineConstants);BROWSER</DefineConstants>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>WowUI.Platform.Browser</RootNamespace>
     <Description>Browser and WebAssembly platform host with Skwasm / SkiaSharp backend, JS interop, hidden-input CJK IME bridge, web font loader, ARIA accessibility projection, and wowui-skwasm.js runtime.</Description>
     <PackageTags>wowui;platform;browser;wasm;skwasm;skia;ime;aria;aot;dotnet</PackageTags>

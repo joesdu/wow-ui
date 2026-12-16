@@ -516,9 +516,15 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer
         canvas.Clear(ToSkColor(displayList.ClearColorRgba));
 
         var rootSave = canvas.Save();
-        canvas.Scale(clampedScale, clampedScale);
-        ReplayCommands(displayList, displayList, canvas);
-        canvas.RestoreToCount(rootSave);
+        try
+        {
+            canvas.Scale(clampedScale, clampedScale);
+            ReplayCommands(displayList, displayList, canvas);
+        }
+        finally
+        {
+            canvas.RestoreToCount(rootSave);
+        }
 
         _surface.Flush();
         _grContext?.Flush();
@@ -1828,12 +1834,24 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer
     private SKTypeface EnsureGlyphTypeface(SKTypeface primary, string family, int weight, TextFontStyle style, string sample)
     {
         if (string.IsNullOrEmpty(sample)) return primary;
-        var cp = char.ConvertToUtf32(sample, 0);
+        var cp = DecodeFirstCodePointSafe(sample);
         if (primary.GetGlyph(cp) != 0)
         {
             return primary;
         }
         return _fontManager.MatchCharacterTypeface(family, weight, style, cp) ?? primary;
+    }
+
+    private static int DecodeFirstCodePointSafe(string sample)
+    {
+        var first = sample[0];
+        if (char.IsHighSurrogate(first))
+        {
+            return sample.Length > 1 && char.IsLowSurrogate(sample[1])
+                ? char.ConvertToUtf32(first, sample[1])
+                : 0xFFFD;
+        }
+        return char.IsLowSurrogate(first) ? 0xFFFD : first;
     }
 
     private void ApplyEllipsis(

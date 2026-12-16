@@ -67,13 +67,12 @@
 
     try {
       const { dotnet } = await import('./_framework/dotnet.js');
-      const { setModuleImports, getAssemblyExports, getConfig } = await dotnet
+      const { setModuleImports, getAssemblyExports } = await dotnet
         .withDiagnosticTracing(false)
         .create();
 
       registerWasmImports(setModuleImports, host);
-      const config = getConfig();
-      managedExports = await getAssemblyExports(config.mainAssemblyName);
+      managedExports = await getAssemblyExports('WowUI.Platform.Browser');
       statusEl.textContent = host.supportsWebGl2()
         ? 'WowUI Skwasm (WebGL2 GPU Ready)'
         : 'WowUI Skwasm (2D RGBA Raster Ready)';

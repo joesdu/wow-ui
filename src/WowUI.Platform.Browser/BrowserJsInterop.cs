@@ -319,15 +319,96 @@ public sealed class InMemoryBrowserJsHost : IBrowserJsHost
         => JsonSerializer.Serialize(patches, BrowserInteropJsonContext.Default.IReadOnlyListBrowserAriaPatch);
 }
 
+/// <summary>
+/// Token-keyed single-threaded <c>requestAnimationFrame</c> scheduler shared by <c>WasmBrowserJsHost</c>
+/// and deterministic unit tests. Coalesces multiple managed requests onto a single native browser rAF handle,
+/// removes only the cancelled token on <see cref="Cancel"/>, and cancels the native browser rAF only when
+/// zero active callbacks remain.
+/// </summary>
+public sealed class BrowserRafScheduler
+{
+    private readonly Func<int> _scheduleNative;
+    private readonly Action<int> _cancelNative;
+    private readonly Dictionary<int, Action<double>> _callbacks = new();
+    private int _nextToken = 1;
+    private int _nativeRafId;
+
+    /// <summary>Creates a rAF scheduler wrapping native schedule/cancel hooks.</summary>
+    public BrowserRafScheduler(Func<int> scheduleNative, Action<int> cancelNative)
+    {
+        ArgumentNullException.ThrowIfNull(scheduleNative);
+        ArgumentNullException.ThrowIfNull(cancelNative);
+        _scheduleNative = scheduleNative;
+        _cancelNative = cancelNative;
+    }
+
+    /// <summary>Number of active uncancelled callbacks waiting for the next animation frame.</summary>
+    public int PendingCount => _callbacks.Count;
+
+    /// <summary>Current native browser rAF handle, or <c>0</c> when idle.</summary>
+    public int ActiveNativeHandle => _nativeRafId;
+
+    /// <summary>Registers <paramref name="callback"/> under a unique token and ensures one native rAF is scheduled.</summary>
+    public int Schedule(Action<double> callback)
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        var token = _nextToken++;
+        _callbacks[token] = callback;
+        if (_nativeRafId == 0)
+        {
+            _nativeRafId = _scheduleNative();
+        }
+        return token;
+    }
+
+    /// <summary>
+    /// Cancels only the callback registered under <paramref name="token"/>.
+    /// Cancels the underlying native browser rAF only when zero pending callbacks remain.
+    /// </summary>
+    public bool Cancel(int token)
+    {
+        if (!_callbacks.Remove(token))
+        {
+            return false;
+        }
+
+        if (_callbacks.Count == 0 && _nativeRafId != 0)
+        {
+            var handle = _nativeRafId;
+            _nativeRafId = 0;
+            _cancelNative(handle);
+        }
+        return true;
+    }
+
+    /// <summary>Dispatches all currently active callbacks for the arriving native animation frame.</summary>
+    public int DispatchFrame(double timestampMs)
+    {
+        _nativeRafId = 0;
+        if (_callbacks.Count == 0)
+        {
+            return 0;
+        }
+
+        var snapshot = _callbacks.Values.ToArray();
+        _callbacks.Clear();
+        for (var i = 0; i < snapshot.Length; i++)
+        {
+            snapshot[i](timestampMs);
+        }
+        return snapshot.Length;
+    }
+}
+
 #if BROWSER
 /// <summary>
 /// Live WebAssembly [JSImport] / [JSExport] bridge binding managed <see cref="BrowserPlatformHost"/>
 /// directly to the <c>wowuiSkwasm</c> ES module (<c>wwwroot/wowui-skwasm.js</c>).
 /// </summary>
 [SupportedOSPlatform("browser")]
-internal static partial class BrowserWasmJsNative
+public static partial class BrowserWasmJsNative
 {
-    public const string ModuleName = "wowuiSkwasm";
+    internal const string ModuleName = "wowuiSkwasm";
 
     [JSImport("configureCanvas", ModuleName)]
     internal static partial void ConfigureCanvas(double logicalWidth, double logicalHeight, double devicePixelRatio);
@@ -379,44 +460,54 @@ internal static partial class BrowserWasmJsNative
 
     internal static BrowserPlatformHost? ActiveHost { get; set; }
 
+    /// <summary>JS-exported callback invoked by <c>window.requestAnimationFrame</c>.</summary>
     [JSExport]
-    internal static void OnAnimationFrame(double timestampMs)
+    public static void OnAnimationFrame(double timestampMs)
         => ActiveHost?.DispatchAnimationFrameFromJs(timestampMs);
 
+    /// <summary>JS-exported callback invoked on browser viewport or <c>devicePixelRatio</c> resize.</summary>
     [JSExport]
-    internal static void OnViewportResize(double logicalWidth, double logicalHeight, double devicePixelRatio)
+    public static void OnViewportResize(double logicalWidth, double logicalHeight, double devicePixelRatio)
         => ActiveHost?.OnViewportResized((float)logicalWidth, (float)logicalHeight, (float)devicePixelRatio);
 
+    /// <summary>JS-exported callback invoked on normalized DOM pointer events.</summary>
     [JSExport]
-    internal static void OnPointerEvent(int kind, int pointerId, double logicalX, double logicalY, int clickCount, int modifiers)
+    public static void OnPointerEvent(int kind, int pointerId, double logicalX, double logicalY, int clickCount, int modifiers)
         => ActiveHost?.Events.HandlePointerEvent((BrowserPointerEventKind)kind, pointerId, (float)logicalX, (float)logicalY, clickCount, (KeyModifiers)modifiers);
 
+    /// <summary>JS-exported callback invoked on normalized DOM wheel events.</summary>
     [JSExport]
-    internal static void OnWheelEvent(double logicalX, double logicalY, double deltaX, double deltaY)
+    public static void OnWheelEvent(double logicalX, double logicalY, double deltaX, double deltaY)
         => ActiveHost?.Events.HandleWheelEvent((float)logicalX, (float)logicalY, (float)deltaX, (float)deltaY);
 
+    /// <summary>JS-exported callback invoked on normalized DOM keyboard events.</summary>
     [JSExport]
-    internal static void OnKeyEvent(bool isDown, string code, string key, int modifiers)
+    public static void OnKeyEvent(bool isDown, string code, string key, int modifiers)
         => ActiveHost?.Events.HandleKeyEvent(isDown, code, key, (KeyModifiers)modifiers);
 
+    /// <summary>JS-exported callback invoked on hidden &lt;input&gt; <c>compositionstart</c>.</summary>
     [JSExport]
-    internal static void OnImeCompositionStart()
+    public static void OnImeCompositionStart()
         => ActiveHost?.ImeBridge.HandleCompositionStart();
 
+    /// <summary>JS-exported callback invoked on hidden &lt;input&gt; <c>compositionupdate</c>.</summary>
     [JSExport]
-    internal static void OnImeCompositionUpdate(string text, int caretIndex)
+    public static void OnImeCompositionUpdate(string text, int caretIndex)
         => ActiveHost?.ImeBridge.HandleCompositionUpdate(text, caretIndex);
 
+    /// <summary>JS-exported callback invoked on hidden &lt;input&gt; <c>compositionend</c>.</summary>
     [JSExport]
-    internal static void OnImeCompositionEnd(string committedText)
+    public static void OnImeCompositionEnd(string committedText)
         => ActiveHost?.ImeBridge.HandleCompositionEnd(committedText);
 
+    /// <summary>JS-exported callback invoked on non-composing DOM <c>input</c> text insertion.</summary>
     [JSExport]
-    internal static void OnImeDirectInput(string text)
+    public static void OnImeDirectInput(string text)
         => ActiveHost?.ImeBridge.HandleDirectInput(text);
 
+    /// <summary>JS-exported callback invoked when assistive technology activates an ARIA mirror element.</summary>
     [JSExport]
-    internal static bool OnAriaInvoke(int nodeRawId)
+    public static bool OnAriaInvoke(int nodeRawId)
         => ActiveHost?.AriaBridge.TryInvokeNode(unchecked((uint)nodeRawId)) ?? false;
 }
 
@@ -424,7 +515,9 @@ internal static partial class BrowserWasmJsNative
 [SupportedOSPlatform("browser")]
 public sealed class WasmBrowserJsHost : IBrowserJsHost
 {
-    private readonly Queue<Action<double>> _rafQueue = new();
+    private readonly BrowserRafScheduler _rafScheduler = new(
+        BrowserWasmJsNative.ScheduleAnimationFrame,
+        BrowserWasmJsNative.CancelAnimationFrame);
     private byte[] _presentScratch = [];
 
     /// <inheritdoc />
@@ -452,24 +545,14 @@ public sealed class WasmBrowserJsHost : IBrowserJsHost
 
     /// <inheritdoc />
     public int RequestAnimationFrame(Action<double> onFrame)
-    {
-        ArgumentNullException.ThrowIfNull(onFrame);
-        _rafQueue.Enqueue(onFrame);
-        return BrowserWasmJsNative.ScheduleAnimationFrame();
-    }
+        => _rafScheduler.Schedule(onFrame);
 
     /// <inheritdoc />
-    public void CancelAnimationFrame(int requestId) => BrowserWasmJsNative.CancelAnimationFrame(requestId);
+    public void CancelAnimationFrame(int requestId)
+        => _ = _rafScheduler.Cancel(requestId);
 
     internal void DispatchAnimationFrame(double timestampMs)
-    {
-        var count = _rafQueue.Count;
-        for (var i = 0; i < count; i++)
-        {
-            var cb = _rafQueue.Dequeue();
-            cb(timestampMs);
-        }
-    }
+        => _ = _rafScheduler.DispatchFrame(timestampMs);
 
     /// <inheritdoc />
     public void SetCursor(CursorKind cursor) => BrowserWasmJsNative.SetCursor(ToCssCursor(cursor));

@@ -11,6 +11,8 @@ namespace WowUI.Platform.Browser;
 public sealed class BrowserImeBridge : IImeBridge
 {
     private readonly IBrowserJsHost _jsHost;
+    private string? _lastCommittedFromComposition;
+    private bool _suppressNextMatchingDirectInput;
 
     /// <summary>Creates a browser IME bridge backed by <paramref name="jsHost"/>.</summary>
     public BrowserImeBridge(IBrowserJsHost jsHost)
@@ -53,6 +55,8 @@ public sealed class BrowserImeBridge : IImeBridge
     public void BeginTextInput(LayoutRect caretRect)
     {
         IsTextInputActive = true;
+        _suppressNextMatchingDirectInput = false;
+        _lastCommittedFromComposition = null;
         CaretRect = caretRect;
         _jsHost.ShowImeInput(caretRect);
     }
@@ -68,6 +72,8 @@ public sealed class BrowserImeBridge : IImeBridge
             CompositionEnded?.Invoke();
         }
 
+        _suppressNextMatchingDirectInput = false;
+        _lastCommittedFromComposition = null;
         IsTextInputActive = false;
         _jsHost.HideImeInput();
     }
@@ -87,6 +93,8 @@ public sealed class BrowserImeBridge : IImeBridge
     {
         if (IsComposing) return;
         IsComposing = true;
+        _suppressNextMatchingDirectInput = false;
+        _lastCommittedFromComposition = null;
         CurrentPreedit = string.Empty;
         CurrentPreeditCaretIndex = 0;
         if (IsTextInputActive)
@@ -122,7 +130,14 @@ public sealed class BrowserImeBridge : IImeBridge
 
         if (!string.IsNullOrEmpty(committedText))
         {
+            _lastCommittedFromComposition = committedText;
+            _suppressNextMatchingDirectInput = true;
             CompositionCommitted?.Invoke(committedText);
+        }
+        else
+        {
+            _lastCommittedFromComposition = null;
+            _suppressNextMatchingDirectInput = false;
         }
 
         if (wasComposing)
@@ -131,12 +146,26 @@ public sealed class BrowserImeBridge : IImeBridge
         }
     }
 
-    /// <summary>Handles browser DOM <c>input</c> when no IME composition session is active.</summary>
+    /// <summary>
+    /// Handles browser DOM <c>input</c> when no IME composition session is active, automatically deduplicating
+    /// the trailing non-composing <c>input</c> event that Chromium/WebKit emit immediately after <c>compositionend</c>.
+    /// </summary>
     public void HandleDirectInput(string insertedText)
     {
         if (IsComposing || string.IsNullOrEmpty(insertedText))
         {
             return;
+        }
+
+        if (_suppressNextMatchingDirectInput)
+        {
+            _suppressNextMatchingDirectInput = false;
+            var expected = _lastCommittedFromComposition;
+            _lastCommittedFromComposition = null;
+            if (string.Equals(insertedText, expected, StringComparison.Ordinal))
+            {
+                return;
+            }
         }
 
         DirectTextInput?.Invoke(insertedText);

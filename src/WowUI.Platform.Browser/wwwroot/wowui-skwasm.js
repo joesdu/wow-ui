@@ -120,6 +120,14 @@ export function createAriaPatchApplier(container, doc, onInvoke) {
       if (patch.kind === AriaPatchKind.Remove) {
         const existing = nodes.get(id);
         if (existing) {
+          // Defensively rescue any tracked child elements if Remove arrived before a sibling Update reparented them.
+          if (Array.isArray(existing.children) && existing.children.length > 0 && container && typeof container.appendChild === 'function') {
+            for (const child of [...existing.children]) {
+              if (child && child.parentNode === existing) {
+                container.appendChild(child);
+              }
+            }
+          }
           if (existing.parentNode && typeof existing.parentNode.removeChild === 'function') {
             existing.parentNode.removeChild(existing);
           }
@@ -151,13 +159,16 @@ export function createAriaPatchApplier(container, doc, onInvoke) {
         let el = nodes.get(id);
         if (!el) {
           el = doc.createElement('div');
-          nodes.set(id, el);
-          const parent = patch.parentNodeId ? (nodes.get(patch.parentNodeId) ?? container) : container;
-          if (parent && typeof parent.appendChild === 'function') {
-            parent.appendChild(el);
+          if (typeof el.addEventListener === 'function' && typeof onInvoke === 'function') {
+            el.addEventListener('click', () => onInvoke(id));
           }
+          nodes.set(id, el);
         }
         applyAttributes(el, patch);
+        const nextParent = patch.parentNodeId ? (nodes.get(patch.parentNodeId) ?? container) : container;
+        if (nextParent && typeof nextParent.appendChild === 'function' && el.parentNode !== nextParent) {
+          nextParent.appendChild(el);
+        }
         applied++;
       }
     }
@@ -228,7 +239,11 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
   let devicePixelRatio = options.devicePixelRatio ?? (win?.devicePixelRatio || 1);
   let clipboardCache = '';
   let imeComposing = false;
-  let pendingRafId = 0;
+  let suppressTrailingInputText = null;
+  let nextRafToken = 1;
+  let nativeRafId = 0;
+  const pendingRafCallbacks = new Map();
+  let glBlitState = null;
   let disposed = false;
 
   const parentHost = canvas.parentElement ?? doc?.body ?? null;
@@ -306,6 +321,62 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
     return { logicalWidth, logicalHeight, devicePixelRatio, physicalWidth: physW, physicalHeight: physH };
   }
 
+  function ensureWebGl2BlitPipeline(gl) {
+    if (glBlitState) return glBlitState;
+    if (typeof gl.createShader !== 'function'
+      || typeof gl.createProgram !== 'function'
+      || typeof gl.createTexture !== 'function'
+      || typeof gl.texImage2D !== 'function'
+      || typeof gl.drawArrays !== 'function') {
+      return null;
+    }
+
+    const vsSource = `#version 300 es
+      out vec2 vUv;
+      void main() {
+        vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+        vUv = pos * 0.5 + 0.5;
+        gl_Position = vec4(pos, 0.0, 1.0);
+      }`;
+    const fsSource = `#version 300 es
+      precision mediump float;
+      in vec2 vUv;
+      uniform sampler2D uFrame;
+      out vec4 oColor;
+      void main() {
+        oColor = texture(uFrame, vUv);
+      }`;
+
+    const vs = gl.createShader(gl.VERTEX_SHADER ?? 0x8B31);
+    gl.shaderSource?.(vs, vsSource);
+    gl.compileShader?.(vs);
+
+    const fs = gl.createShader(gl.FRAGMENT_SHADER ?? 0x8B30);
+    gl.shaderSource?.(fs, fsSource);
+    gl.compileShader?.(fs);
+
+    const program = gl.createProgram();
+    gl.attachShader?.(program, vs);
+    gl.attachShader?.(program, fs);
+    gl.linkProgram?.(program);
+    gl.deleteShader?.(vs);
+    gl.deleteShader?.(fs);
+
+    const texture = gl.createTexture();
+    const texTarget = gl.TEXTURE_2D ?? 0x0DE1;
+    gl.bindTexture?.(texTarget, texture);
+    gl.texParameteri?.(texTarget, gl.TEXTURE_WRAP_S ?? 0x2802, gl.CLAMP_TO_EDGE ?? 0x812F);
+    gl.texParameteri?.(texTarget, gl.TEXTURE_WRAP_T ?? 0x2803, gl.CLAMP_TO_EDGE ?? 0x812F);
+    gl.texParameteri?.(texTarget, gl.TEXTURE_MIN_FILTER ?? 0x2801, gl.LINEAR ?? 0x2601);
+    gl.texParameteri?.(texTarget, gl.TEXTURE_MAG_FILTER ?? 0x2800, gl.LINEAR ?? 0x2601);
+
+    const vao = typeof gl.createVertexArray === 'function' ? gl.createVertexArray() : null;
+    const samplerLoc = typeof gl.getUniformLocation === 'function' ? gl.getUniformLocation(program, 'uFrame') : null;
+
+    glBlitState = { program, texture, vao, samplerLoc };
+    return glBlitState;
+  }
+
   function presentRgbaPixels(rgbaBytes, physicalWidth, physicalHeight) {
     if (disposed || !rgbaBytes || physicalWidth <= 0 || physicalHeight <= 0) return false;
 
@@ -327,8 +398,33 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
       return true;
     }
 
-    if (glContext && typeof glContext.flush === 'function') {
-      glContext.flush();
+    if (glContext) {
+      const blit = ensureWebGl2BlitPipeline(glContext);
+      if (!blit) return false;
+
+      const gl = glContext;
+      const texTarget = gl.TEXTURE_2D ?? 0x0DE1;
+      const rgbaEnum = gl.RGBA ?? 0x1908;
+      const ubyteEnum = gl.UNSIGNED_BYTE ?? 0x1401;
+      const uploadBytes = new Uint8Array(clamped.buffer, clamped.byteOffset, Math.min(clamped.byteLength, physicalWidth * physicalHeight * 4));
+
+      gl.viewport?.(0, 0, physicalWidth, physicalHeight);
+      gl.disable?.(gl.DEPTH_TEST ?? 0x0B71);
+      gl.disable?.(gl.SCISSOR_TEST ?? 0x0C11);
+      gl.disable?.(gl.BLEND ?? 0x0BE2);
+      gl.useProgram?.(blit.program);
+      if (blit.vao && typeof gl.bindVertexArray === 'function') {
+        gl.bindVertexArray(blit.vao);
+      }
+      gl.activeTexture?.(gl.TEXTURE0 ?? 0x84C0);
+      gl.bindTexture?.(texTarget, blit.texture);
+      gl.pixelStorei?.(gl.UNPACK_FLIP_Y_WEBGL ?? 0x9240, 1);
+      gl.texImage2D(texTarget, 0, rgbaEnum, physicalWidth, physicalHeight, 0, rgbaEnum, ubyteEnum, uploadBytes);
+      if (blit.samplerLoc !== null && typeof gl.uniform1i === 'function') {
+        gl.uniform1i(blit.samplerLoc, 0);
+      }
+      gl.drawArrays(gl.TRIANGLES ?? 0x0004, 0, 3);
+      gl.flush?.();
       return true;
     }
 
@@ -348,28 +444,43 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
 
   function scheduleAnimationFrame(customCallback) {
     if (disposed) return 0;
-    if (pendingRafId !== 0) return pendingRafId;
+    const token = nextRafToken++;
+    pendingRafCallbacks.set(token, typeof customCallback === 'function' ? customCallback : null);
 
-    const raf = win?.requestAnimationFrame ?? ((cb) => setTimeout(() => cb(Date.now()), 16));
-    pendingRafId = raf((ts) => {
-      pendingRafId = 0;
-      if (disposed) return;
-      if (typeof customCallback === 'function') {
-        customCallback(ts);
-      } else {
-        callbacks.onFrame(ts);
-      }
-    });
-    return pendingRafId;
+    if (nativeRafId === 0) {
+      const raf = win?.requestAnimationFrame ?? ((cb) => setTimeout(() => cb(Date.now()), 16));
+      nativeRafId = raf((ts) => {
+        nativeRafId = 0;
+        if (disposed || pendingRafCallbacks.size === 0) return;
+
+        const entries = [...pendingRafCallbacks.values()];
+        pendingRafCallbacks.clear();
+
+        let invokeDefaultFrame = false;
+        for (const cb of entries) {
+          if (typeof cb === 'function') {
+            cb(ts);
+          } else {
+            invokeDefaultFrame = true;
+          }
+        }
+        if (invokeDefaultFrame) {
+          callbacks.onFrame(ts);
+        }
+      });
+    }
+
+    return token;
   }
 
   function cancelAnimationFrame(requestId) {
-    const targetId = requestId || pendingRafId;
-    if (!targetId) return;
-    const cancel = win?.cancelAnimationFrame ?? clearTimeout;
-    cancel(targetId);
-    if (targetId === pendingRafId) {
-      pendingRafId = 0;
+    if (!requestId || !pendingRafCallbacks.has(requestId)) return;
+    pendingRafCallbacks.delete(requestId);
+    if (pendingRafCallbacks.size === 0 && nativeRafId !== 0) {
+      const cancel = win?.cancelAnimationFrame ?? clearTimeout;
+      const handle = nativeRafId;
+      nativeRafId = 0;
+      cancel(handle);
     }
   }
 
@@ -404,6 +515,7 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
   function hideImeInput() {
     if (!imeInput) return;
     imeComposing = false;
+    suppressTrailingInputText = null;
     imeInput.value = '';
     if (imeInput.style) {
       imeInput.style.left = '-9999px';
@@ -477,6 +589,7 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
   const keyTarget = options.keyTarget ?? win;
   listen(keyTarget, 'keydown', (ev) => {
     if (imeComposing) return;
+    suppressTrailingInputText = null;
     callbacks.onKey(normalizeKeyEvent(true, ev));
   });
   listen(keyTarget, 'keyup', (ev) => {
@@ -487,6 +600,7 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
   if (imeInput) {
     listen(imeInput, 'compositionstart', () => {
       imeComposing = true;
+      suppressTrailingInputText = null;
       callbacks.onImeCompositionStart();
     });
     listen(imeInput, 'compositionupdate', (ev) => {
@@ -499,12 +613,23 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
       imeComposing = false;
       const committed = typeof ev.data === 'string' ? ev.data : (imeInput.value ?? '');
       imeInput.value = '';
+      suppressTrailingInputText = committed.length > 0 ? committed : null;
       callbacks.onImeCompositionEnd(committed);
     });
     listen(imeInput, 'input', (ev) => {
-      if (imeComposing || ev?.isComposing) return;
+      if (imeComposing || ev?.isComposing || ev?.inputType === 'insertCompositionText') {
+        imeInput.value = '';
+        return;
+      }
       const inserted = typeof ev?.data === 'string' && ev.data.length > 0 ? ev.data : (imeInput.value ?? '');
       imeInput.value = '';
+      if (suppressTrailingInputText !== null) {
+        const expected = suppressTrailingInputText;
+        suppressTrailingInputText = null;
+        if (inserted === expected) {
+          return;
+        }
+      }
       if (inserted.length > 0) {
         callbacks.onImeDirectInput(inserted);
       }
@@ -523,7 +648,18 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
   function dispose() {
     if (disposed) return;
     disposed = true;
-    cancelAnimationFrame(pendingRafId);
+    pendingRafCallbacks.clear();
+    if (nativeRafId !== 0) {
+      const cancel = win?.cancelAnimationFrame ?? clearTimeout;
+      cancel(nativeRafId);
+      nativeRafId = 0;
+    }
+    if (glBlitState && glContext) {
+      glContext.deleteTexture?.(glBlitState.texture);
+      glContext.deleteProgram?.(glBlitState.program);
+      if (glBlitState.vao) glContext.deleteVertexArray?.(glBlitState.vao);
+      glBlitState = null;
+    }
     for (const cleanup of cleanups) cleanup();
     cleanups.length = 0;
     if (imeInput?.parentNode && typeof imeInput.parentNode.removeChild === 'function') {
