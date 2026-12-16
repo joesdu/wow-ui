@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M2-06`（值与单位与颜色格式）；`M1` 里程碑已全部完成。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M2-07`（Token 体系对齐 AntD v5）；`M1` 里程碑已全部完成。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -24,7 +24,7 @@
 | Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，截屏验收通过，退出码 0 | 原型 |
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02） | 可用 |
-| Design Token + CSS-in-C# | 三层 Token、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联与增量样式重算已就绪 | 可用 |
+| Design Token + CSS-in-C# | 三层 Token、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联、增量样式重算与 CSS 长度/calc/rgb/hsl 值解析已就绪 | 可用 |
 | 布局引擎 | 完整 W3C CSS Flexbox L1（wrap/shrink/basis/align-self/align-content/justify-content/reverse/order/min-max/auto margin/百分比/`LayoutStyleTable`）+ `ITextMeasurer` 已就绪；尚无测量缓存/定位/Grid | 可用 |
 | `.wowui` 编译器 | 共享 `CssSelectorParser` + 确定性 `WowUiCodeEmitter`：支持完整选择器、作用域隔离、`<style token="X">` 强类型生成、真实 `TextSpan` 诊断与增强 `#line` 行列映射；尚无正式词法/语法 AST、`@if`/`@for`/`bind:` | 原型 |
 | LSP 语言服务 | 全量同步、简单补全/悬停/诊断 | 原型 |
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 386 个 xUnit 测试 | 持续扩充 |
+| 测试 | 466 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -135,8 +135,9 @@
 - [x] **M2-05** 增量样式重算：只重算脏节点；状态变化仅影响该节点（存在后代选择器时扩展到子树）。完成于 2026-12-16。
   - 实现：在 `StyleResolver` 新增 `StyleRecalcStats` 与 `ResolveDirtyTree`（支持已注册样式表、单表与多表级联）仅重算 `DirtyFlags.Style` 节点并 O(1) 剪枝干净子树；在 `ArenaStyleState` 增加零分配节点匹配快照（内联打包最多 4 个类原子 + 溢出指纹、状态、脏属性掩码与作用域）及复用的样式表暂存缓冲，并在 `ResolvedStyleSheet` 预提取组合器祖先段与精确子代深度掩码，使状态/类/`data-*`/作用域变更在无匹配组合器时仅重算 1 个节点，命中 `>` 或后代组合器时（含增删双向切换与跨组件插槽）精准扩展至受影响子代或同作用域子树，并同步支持单节点 `ResolveNode`/`ApplyStyleSheet`/`ApplyStyleSheets` 组合器扩展。
   - 验证：新增 `StyleIncrementalRecalcTests` 12 项重算节点计数测试（干净树剪枝、无组合器单节点重算、后代/子代/链式子代增删、跨作用域插槽、继承传播、新增子节点及 mod-64 碰撞防误扩）；主分支合并验证通过（完整重建 0 警告 0 错误、317/317 测试、无头与 GPU 冒烟 45/45 帧、AOT 发布 0 个 IL 警告、AOT 冒烟 45/45 帧、截图验收通过）。
-- [ ] **M2-06** 值与单位：`px`、`%`、`em`/`rem`、`auto`、`calc()` 子集；`rgb()`/`rgba()`/`hsl()` 颜色。
-  - 验收：解析与计算测试。
+- [x] **M2-06** 值与单位：`px`、`%`、`em`/`rem`、`auto`、`calc()` 子集；`rgb()`/`rgba()`/`hsl()` 颜色。完成于 2026-12-16。
+  - 实现：在 `WowUI.Style` 新增强类型零装箱 `CssLength`（`Px`/`Percent`/`Em`/`Rem`/`Auto` 及线性 `calc(a*px+b*%+c*em+d*rem)` 递归下降解析）、`CssEdgeInsets`（1~4 值简写与盒模型百分比解析）与 `CssLengthContext`，扩展 `ColorRgba` 支持 `#RGB`/`#RGBA`/`#RRGGBB`/`#RRGGBBAA`、`rgb()`/`rgba()`、`hsl()`/`hsla()`（CSS Color 3 逗号与 CSS Color 4 空格/斜杠语法及 `deg`/`rad`/`grad`/`turn` 色相单位）和标准命名色；在 `StyleResolver`/`ArenaStyleState` 通过栈上 `PendingLengthValues` 实现零堆分配相对单位解析（`SetRootFontSize`/`SetViewportSize`、`font-size` 优先求值、`width`/`height: auto` 清除显式尺寸及父字号变更自动触发 `em` 增量重算）；在 `WowUI.Compiler.Core` 新增 `netstandard2.0` 兼容 `CssValueParser` 并接入 `WowUiCodeEmitter` 编译期生成强类型长度与颜色表达式。
+  - 验证：新增 `StyleUnitsAndColorsTests` 80 项解析/计算/编译器生成测试；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、466/466 测试含 `PerfZeroAllocTests` 0 B / 0 GC、0 个 IL 警告、AOT 10.9 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过）。
 - [ ] **M2-07** Token 体系对齐 AntD v5：补齐 Seed/Map/Alias 全字段（含 success/warning/error/info 派生色阶）；选取若干 antd 官方算法输出作为对照样本。
   - 验收：对照样本测试（允许约定容差）。
 - [ ] **M2-08** `[DesignToken]` → `TokenPatch` 源生成器，替换手写的 `SeedTokenPatch` / `ButtonTokenPatch`。
