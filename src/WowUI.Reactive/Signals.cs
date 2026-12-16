@@ -10,9 +10,21 @@ public interface IReactiveObserver
     void Recompute();
 }
 
-/// <summary>A node that can be read inside a tracking scope and notifies its subscribers when it changes.</summary>
+/// <summary>
+/// Internal extension for derived observers (<see cref="Computed{T}"/>) that can enter a cheap
+/// "maybe dirty" (<see cref="MarkCheck"/>) state when notified by another derived node instead of
+/// unconditionally recomputing.
+/// </summary>
+internal interface IReactiveCheckObserver : IReactiveObserver
+{
+    void MarkCheck();
+}
+
+/// <summary>A node that can be read inside a tracking scope, exposes a monotonic version, and notifies subscribers.</summary>
 internal interface IReactiveSource
 {
+    long Version { get; }
+    bool TryRefreshForChangeCheck(long seenVersion);
     void AddSubscriber(IReactiveObserver observer);
     void RemoveSubscriber(IReactiveObserver observer);
 }
@@ -21,18 +33,27 @@ internal interface IReactiveSource
 internal interface IDependencyCollector
 {
     ReactiveScheduler Scheduler { get; }
-    void RecordDependency(IReactiveSource source);
+    void RecordDependency(IReactiveSource source, long seenVersion);
+}
+
+internal readonly struct DependencyEntry(IReactiveSource source, long seenVersion)
+{
+    public const long InvalidVersion = -1;
+
+    public readonly IReactiveSource Source = source;
+    public readonly long SeenVersion = seenVersion;
 }
 
 /// <summary>
-/// Observer-side half of the bidirectional dependency graph.
-/// Each run records the sources it reads; <see cref="End"/> diffs that set against the previous run so
-/// dropped sources are unsubscribed, new sources are subscribed and unchanged links are left untouched.
+/// Observer-side half of the bidirectional dependency graph with per-dependency version snapshots.
+/// Each run records the sources (and versions) it reads; <see cref="End"/> diffs that set against the
+/// previous run so dropped sources are unsubscribed, new sources are subscribed (when active), and
+/// unchanged links are left untouched.
 /// </summary>
 internal sealed class DependencySet
 {
-    private List<IReactiveSource> _current = new(4);
-    private List<IReactiveSource> _next = new(4);
+    private List<DependencyEntry> _current = new(4);
+    private List<DependencyEntry> _next = new(4);
     private bool _tracking;
 
     public int Count => _current.Count;
@@ -43,51 +64,110 @@ internal sealed class DependencySet
         _tracking = true;
     }
 
-    public void Record(IReactiveSource source)
+    public void Record(IReactiveSource source, long seenVersion)
     {
-        if (!_tracking || Contains(_next, source)) return;
-        _next.Add(source);
+        if (!_tracking) return;
+        var existingIndex = IndexOf(_next, source);
+        if (existingIndex >= 0)
+        {
+            // Keep InvalidVersion sticky if a previous read in this run faulted; otherwise record latest read version.
+            if (_next[existingIndex].SeenVersion != DependencyEntry.InvalidVersion)
+            {
+                _next[existingIndex] = new DependencyEntry(source, seenVersion);
+            }
+            return;
+        }
+        _next.Add(new DependencyEntry(source, seenVersion));
     }
 
-    public void End(IReactiveObserver owner)
+    public void End(IReactiveObserver owner, bool subscribeToSources, out bool newlyAddedSourceAlreadyChanged)
     {
         _tracking = false;
+        newlyAddedSourceAlreadyChanged = false;
 
-        for (var i = 0; i < _current.Count; i++)
+        if (subscribeToSources)
         {
-            var source = _current[i];
-            if (!Contains(_next, source)) source.RemoveSubscriber(owner);
-        }
+            for (var i = 0; i < _current.Count; i++)
+            {
+                var source = _current[i].Source;
+                if (IndexOf(_next, source) < 0)
+                {
+                    source.RemoveSubscriber(owner);
+                }
+            }
 
-        for (var i = 0; i < _next.Count; i++)
-        {
-            var source = _next[i];
-            if (!Contains(_current, source)) source.AddSubscriber(owner);
+            for (var i = 0; i < _next.Count; i++)
+            {
+                var entry = _next[i];
+                if (IndexOf(_current, entry.Source) < 0)
+                {
+                    entry.Source.AddSubscriber(owner);
+                    if (entry.SeenVersion != DependencyEntry.InvalidVersion &&
+                        entry.Source.Version != entry.SeenVersion)
+                    {
+                        newlyAddedSourceAlreadyChanged = true;
+                    }
+                }
+            }
         }
 
         (_current, _next) = (_next, _current);
         _next.Clear();
     }
 
-    public void Clear(IReactiveObserver owner)
+    public void SubscribeAll(IReactiveObserver owner)
     {
-        _tracking = false;
         for (var i = 0; i < _current.Count; i++)
         {
-            _current[i].RemoveSubscriber(owner);
+            _current[i].Source.AddSubscriber(owner);
+        }
+    }
+
+    public void UnsubscribeAll(IReactiveObserver owner)
+    {
+        for (var i = 0; i < _current.Count; i++)
+        {
+            _current[i].Source.RemoveSubscriber(owner);
+        }
+    }
+
+    public void Clear(IReactiveObserver owner, bool subscribed)
+    {
+        _tracking = false;
+        if (subscribed)
+        {
+            for (var i = 0; i < _current.Count; i++)
+            {
+                _current[i].Source.RemoveSubscriber(owner);
+            }
         }
         _current.Clear();
         _next.Clear();
     }
 
-    // Dependency sets are typically a handful of entries, where a linear scan beats hashing.
-    private static bool Contains(List<IReactiveSource> list, IReactiveSource source)
+    public bool HaveAnyChanged()
+    {
+        for (var i = 0; i < _current.Count; i++)
+        {
+            var entry = _current[i];
+            if (entry.SeenVersion == DependencyEntry.InvalidVersion ||
+                entry.Source.TryRefreshForChangeCheck(entry.SeenVersion))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Dependency sets are typically a handful of entries, where a linear scan beats hashing
+    // and preserves evaluation order so conditional short-circuiting skips stale branches.
+    private static int IndexOf(List<DependencyEntry> list, IReactiveSource source)
     {
         for (var i = 0; i < list.Count; i++)
         {
-            if (ReferenceEquals(list[i], source)) return true;
+            if (ReferenceEquals(list[i].Source, source)) return i;
         }
-        return false;
+        return -1;
     }
 }
 
@@ -111,6 +191,22 @@ internal sealed class SubscriberList
         for (var i = 0; i < _observers.Count; i++)
         {
             _observers[i].MarkDirty();
+        }
+    }
+
+    public void NotifyMaybeDirty()
+    {
+        for (var i = 0; i < _observers.Count; i++)
+        {
+            var observer = _observers[i];
+            if (observer is IReactiveCheckObserver checkObserver)
+            {
+                checkObserver.MarkCheck();
+            }
+            else
+            {
+                observer.MarkDirty();
+            }
         }
     }
 }
@@ -147,6 +243,9 @@ public ref struct ReactiveSchedulerScope : IDisposable
 /// </summary>
 public sealed class ReactiveScheduler
 {
+    /// <summary>Default maximum number of cascading flush passes allowed within a single <see cref="FlushFrame"/>.</summary>
+    public const int DefaultMaxFlushIterations = 100;
+
     [ThreadStatic]
     private static ReactiveScheduler? t_current;
 
@@ -176,8 +275,14 @@ public sealed class ReactiveScheduler
     private int _batchDepth;
     private bool _flushRequestedDuringBatch;
     private bool _isFlushing;
+    private int _maxFlushIterations = DefaultMaxFlushIterations;
+    private long _globalVersion;
     private long _totalNotifications;
     private int _activeEffectsCount;
+
+    internal int EvaluationDepth { get; set; }
+    internal Exception? ActiveCycleException { get; set; }
+    internal long GlobalVersion => _globalVersion;
 
     /// <summary>Managed thread ID that owns this scheduler and may mutate its reactive graph directly.</summary>
     public int OwnerThreadId => _ownerThreadId;
@@ -190,6 +295,21 @@ public sealed class ReactiveScheduler
 
     /// <summary>Returns true while executing inside one or more nested <see cref="Batch(Action)"/> scopes.</summary>
     public bool IsBatching => _batchDepth > 0;
+
+    /// <summary>
+    /// Maximum number of re-entrant flush waves permitted within a single <see cref="FlushFrame"/> call
+    /// before throwing <see cref="InvalidOperationException"/> to break infinite effect self-dirtying loops.
+    /// </summary>
+    public int MaxFlushIterations
+    {
+        get => _maxFlushIterations;
+        set
+        {
+            VerifyAccess(nameof(MaxFlushIterations));
+            ArgumentOutOfRangeException.ThrowIfLessThan(value, 1);
+            _maxFlushIterations = value;
+        }
+    }
 
     /// <summary>Returns true if the current managed thread owns this scheduler.</summary>
     public bool CheckAccess() => Environment.CurrentManagedThreadId == _ownerThreadId;
@@ -333,12 +453,36 @@ public sealed class ReactiveScheduler
                 processed++;
             }
 
+            // Drain in waves so any number of distinct effects can run in a single pass,
+            // while cascading re-dirtying loops (effect -> signal -> effect) trip the iteration cap.
+            var pass = 0;
             while (_dirtyQueue.Count > 0)
             {
-                var observer = _dirtyQueue.Dequeue();
-                _scheduled.Remove(observer);
-                observer.Recompute();
-                processed++;
+                if (++pass > _maxFlushIterations)
+                {
+                    _dirtyQueue.Clear();
+                    _scheduled.Clear();
+                    ThrowFlushIterationLimitExceeded(_maxFlushIterations);
+                }
+
+                var waveCount = _dirtyQueue.Count;
+                for (var i = 0; i < waveCount; i++)
+                {
+                    var observer = _dirtyQueue.Dequeue();
+                    _scheduled.Remove(observer);
+                    if (observer is ReactiveEffect effect)
+                    {
+                        if (effect.FlushRecompute())
+                        {
+                            processed++;
+                        }
+                    }
+                    else
+                    {
+                        observer.Recompute();
+                        processed++;
+                    }
+                }
             }
         }
         finally
@@ -357,6 +501,8 @@ public sealed class ReactiveScheduler
     }
 
     internal static void RestoreAmbientCurrent(ReactiveScheduler? previous) => t_current = previous;
+
+    internal void BumpGlobalVersion() => _globalVersion++;
 
     internal void IncrementActiveEffects()
         => Volatile.Write(ref _activeEffectsCount, _activeEffectsCount + 1);
@@ -381,7 +527,7 @@ public sealed class ReactiveScheduler
         }
     }
 
-    internal void TrackRead(IReactiveSource source)
+    internal void TrackRead(IReactiveSource source, long seenVersion)
     {
         var tracker = t_activeTracker;
         if (tracker is null) return;
@@ -389,7 +535,7 @@ public sealed class ReactiveScheduler
         {
             ThrowCrossSchedulerRead();
         }
-        tracker.RecordDependency(source);
+        tracker.RecordDependency(source, seenVersion);
     }
 
     private void EnqueueDirtyObserver(IReactiveObserver observer)
@@ -437,6 +583,13 @@ public sealed class ReactiveScheduler
             "Cannot track reactive dependency across different ReactiveScheduler instances. " +
             "Create dependent signals, computeds, and effects on the same ReactiveScheduler (or via EnterScope()), " +
             "or use Peek() for an explicit untracked read.");
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowFlushIterationLimitExceeded(int limit)
+        => throw new InvalidOperationException(
+            $"Reactive flush exceeded the maximum re-entrancy iteration limit ({limit}) within a single FlushFrame. " +
+            "An effect is repeatedly writing to its own reactive dependencies without converging.");
 }
 
 /// <summary>Read-only view of a reactive signal value.</summary>
@@ -453,6 +606,7 @@ public sealed class Signal<T> : IReadOnlySignal<T>, IReactiveSource
     private readonly SubscriberList _subscribers = new();
     private readonly ReactiveScheduler _scheduler;
     private T _value;
+    private long _version;
 
     public Signal(T initialValue, ReactiveScheduler? scheduler = null)
     {
@@ -463,11 +617,14 @@ public sealed class Signal<T> : IReadOnlySignal<T>, IReactiveSource
     /// <summary>The scheduler that owns this signal.</summary>
     public ReactiveScheduler Scheduler => _scheduler;
 
+    /// <summary>Monotonically increasing version bumped whenever the signal's value changes.</summary>
+    public long Version => _version;
+
     public T Value
     {
         get
         {
-            _scheduler.TrackRead(this);
+            _scheduler.TrackRead(this, _version);
             return _value;
         }
         set
@@ -475,6 +632,8 @@ public sealed class Signal<T> : IReadOnlySignal<T>, IReactiveSource
             _scheduler.VerifyAccess("Signal.Value");
             if (EqualityComparer<T>.Default.Equals(_value, value)) return;
             _value = value;
+            _version++;
+            _scheduler.BumpGlobalVersion();
             _subscribers.NotifyDirty();
         }
     }
@@ -485,27 +644,42 @@ public sealed class Signal<T> : IReadOnlySignal<T>, IReactiveSource
     /// <summary>Number of observers currently depending on this signal (diagnostics / leak tracking).</summary>
     public int SubscriberCount => _subscribers.Count;
 
+    long IReactiveSource.Version => _version;
+
+    bool IReactiveSource.TryRefreshForChangeCheck(long seenVersion) => _version != seenVersion;
+
     void IReactiveSource.AddSubscriber(IReactiveObserver observer) => _subscribers.Add(observer);
 
     void IReactiveSource.RemoveSubscriber(IReactiveObserver observer) => _subscribers.Remove(observer);
 }
 
+internal enum ComputedState : byte
+{
+    Uninitialized = 0,
+    Dirty = 1,
+    Check = 2,
+    Clean = 3
+}
+
 /// <summary>
-/// Lazily evaluated derived signal. Recomputes only when read after an upstream change, so diamond
-/// dependencies are evaluated once per change and observers never see a mix of old and new inputs.
+/// Lazily evaluated push-pull derived signal with version-validated caching and cycle detection.
+/// Recomputes only when read after an upstream version changes; when unobserved (zero subscribers),
+/// it goes dormant and releases all upstream subscriptions while validating its cache via versions.
 /// </summary>
-/// <remarks>
-/// A computed keeps its upstream subscriptions until it is disposed, even when it has no subscribers.
-/// Owners (components) must dispose it; unobserved computeds releasing upstream links is planned for M1-03.
-/// </remarks>
-public sealed class Computed<T> : IReadOnlySignal<T>, IReactiveObserver, IReactiveSource, IDependencyCollector, IDisposable
+public sealed class Computed<T> : IReadOnlySignal<T>, IReactiveCheckObserver, IReactiveSource, IDependencyCollector, IDisposable
 {
     private readonly Func<T> _compute;
     private readonly ReactiveScheduler _scheduler;
     private readonly SubscriberList _subscribers = new();
     private readonly DependencySet _dependencies = new();
     private T _cached = default!;
-    private bool _dirty = true;
+    private ComputedState _state = ComputedState.Uninitialized;
+    private long _version;
+    private long _lastCheckedGlobalVersion = -1;
+    private bool _hasValue;
+    private bool _faulted;
+    private bool _isEvaluating;
+    private bool _subscribersNotified;
     private bool _disposed;
 
     public Computed(Func<T> compute, ReactiveScheduler? scheduler = null)
@@ -518,28 +692,67 @@ public sealed class Computed<T> : IReadOnlySignal<T>, IReactiveObserver, IReacti
     /// <summary>The scheduler that owns this computed signal.</summary>
     public ReactiveScheduler Scheduler => _scheduler;
 
+    /// <summary>Monotonically increasing version bumped only when the computed output actually changes.</summary>
+    public long Version => _version;
+
+    private bool IsActive => _subscribers.Count > 0;
+
     public T Value
     {
         get
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             _scheduler.VerifyTrackerScheduler();
-            if (_dirty)
+            if (_isEvaluating)
             {
-                Recompute();
+                ThrowCircularDependency();
             }
-            _scheduler.TrackRead(this);
+
+            var wasTopLevel = _scheduler.EvaluationDepth == 0;
+            try
+            {
+                EnsureUpToDate();
+            }
+            catch (Exception ex)
+            {
+                if (!ReferenceEquals(ex, _scheduler.ActiveCycleException))
+                {
+                    _scheduler.TrackRead(this, DependencyEntry.InvalidVersion);
+                }
+                throw;
+            }
+            finally
+            {
+                if (wasTopLevel)
+                {
+                    _scheduler.ActiveCycleException = null;
+                }
+            }
+
+            _scheduler.TrackRead(this, _version);
             return _cached;
         }
     }
 
-    /// <summary>Reads the current computed value (recomputing if dirty) without registering a dependency.</summary>
+    /// <summary>Reads the current computed value (recomputing if stale) without registering a dependency.</summary>
     public T Peek()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_dirty)
+        if (_isEvaluating)
         {
-            Recompute();
+            ThrowCircularDependency();
+        }
+        var wasTopLevel = _scheduler.EvaluationDepth == 0;
+        try
+        {
+            EnsureUpToDate();
+        }
+        finally
+        {
+            if (wasTopLevel)
+            {
+                _scheduler.ActiveCycleException = null;
+            }
         }
         return _cached;
     }
@@ -552,45 +765,248 @@ public sealed class Computed<T> : IReadOnlySignal<T>, IReactiveObserver, IReacti
 
     public void MarkDirty()
     {
-        if (_dirty || _disposed) return;
+        if (_disposed) return;
         _scheduler.VerifyAccess("Computed.MarkDirty");
-        _dirty = true;
-        _subscribers.NotifyDirty();
+        _state = ComputedState.Dirty;
+        if (!_subscribersNotified)
+        {
+            _subscribersNotified = true;
+            _subscribers.NotifyMaybeDirty();
+        }
+    }
+
+    void IReactiveCheckObserver.MarkCheck()
+    {
+        if (_disposed) return;
+        if (_state == ComputedState.Clean)
+        {
+            _state = ComputedState.Check;
+        }
+        if (!_subscribersNotified)
+        {
+            _subscribersNotified = true;
+            _subscribers.NotifyMaybeDirty();
+        }
     }
 
     public void Recompute()
     {
         if (_disposed) return;
+        if (_isEvaluating)
+        {
+            ThrowCircularDependency();
+        }
         _scheduler.VerifyAccess("Computed.Recompute");
+        var wasTopLevel = _scheduler.EvaluationDepth == 0;
+        _isEvaluating = true;
+        _scheduler.EvaluationDepth++;
+        try
+        {
+            RecomputeCore();
+        }
+        finally
+        {
+            _isEvaluating = false;
+            _scheduler.EvaluationDepth--;
+            if (wasTopLevel)
+            {
+                _scheduler.ActiveCycleException = null;
+            }
+        }
+    }
+
+    private void EnsureUpToDate()
+    {
+        if (_disposed) return;
+        if (_isEvaluating)
+        {
+            ThrowCircularDependency();
+        }
+
+        // Fast path 1: actively subscribed and Clean -> guaranteed up to date without walking dependencies.
+        if (_state == ComputedState.Clean && IsActive)
+        {
+            return;
+        }
+
+        // Fast path 2: dormant and Clean, and no signal on this scheduler changed since our last check.
+        if (_state == ComputedState.Clean && _lastCheckedGlobalVersion == _scheduler.GlobalVersion)
+        {
+            return;
+        }
+
+        _scheduler.VerifyAccess("Computed.Recompute");
+        _isEvaluating = true;
+        _scheduler.EvaluationDepth++;
+        try
+        {
+            // Reset notification gate before validating upstream so recovery mutations can re-notify
+            // downstream observers even if a dependency check throws (e.g. a dynamic cycle).
+            _subscribersNotified = false;
+            var needsRecompute = _state is ComputedState.Uninitialized or ComputedState.Dirty
+                || _dependencies.HaveAnyChanged();
+
+            if (!needsRecompute)
+            {
+                _state = ComputedState.Clean;
+                _lastCheckedGlobalVersion = _scheduler.GlobalVersion;
+                return;
+            }
+
+            RecomputeCore();
+        }
+        finally
+        {
+            _isEvaluating = false;
+            _scheduler.EvaluationDepth--;
+        }
+    }
+
+    private void RecomputeCore()
+    {
+        _subscribersNotified = false;
         var previous = ReactiveScheduler.ActiveTracker;
         ReactiveScheduler.ActiveTracker = this;
         _dependencies.Begin();
         try
         {
-            _cached = _compute();
-            _dirty = false;
+            var next = _compute();
+            if (!_hasValue || _faulted || !EqualityComparer<T>.Default.Equals(_cached, next))
+            {
+                _cached = next;
+                _hasValue = true;
+                _faulted = false;
+                _version++;
+            }
+            _state = ComputedState.Clean;
+            _lastCheckedGlobalVersion = _scheduler.GlobalVersion;
+        }
+        catch
+        {
+            _faulted = true;
+            _state = ComputedState.Dirty;
+            throw;
         }
         finally
         {
             ReactiveScheduler.ActiveTracker = previous;
-            _dependencies.End(this);
+            if (_disposed)
+            {
+                _dependencies.Clear(this, subscribed: IsActive);
+            }
+            else
+            {
+                _dependencies.End(this, subscribeToSources: IsActive, out _);
+            }
         }
+    }
+
+    private void Activate()
+    {
+        _dependencies.SubscribeAll(this);
+        if (_state == ComputedState.Clean && _lastCheckedGlobalVersion != _scheduler.GlobalVersion)
+        {
+            // A signal on this scheduler changed while we were dormant after our last read;
+            // mark Check so the next pull verifies dependency versions.
+            _state = ComputedState.Check;
+        }
+    }
+
+    private void Deactivate()
+    {
+        if (_state == ComputedState.Clean)
+        {
+            // While active and clean, every upstream mutation would have pushed to us,
+            // so the cache is valid as of the current global version.
+            _lastCheckedGlobalVersion = _scheduler.GlobalVersion;
+        }
+        _subscribersNotified = false;
+        _dependencies.UnsubscribeAll(this);
+    }
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ThrowCircularDependency()
+    {
+        var ex = new InvalidOperationException(
+            "Circular dependency detected while evaluating Computed<T>. " +
+            "A computed signal cannot directly or indirectly read its own value.");
+        _scheduler.ActiveCycleException = ex;
+        throw ex;
     }
 
     ReactiveScheduler IDependencyCollector.Scheduler => _scheduler;
 
-    void IDependencyCollector.RecordDependency(IReactiveSource source) => _dependencies.Record(source);
+    void IDependencyCollector.RecordDependency(IReactiveSource source, long seenVersion)
+        => _dependencies.Record(source, seenVersion);
 
-    void IReactiveSource.AddSubscriber(IReactiveObserver observer) => _subscribers.Add(observer);
+    long IReactiveSource.Version => _version;
 
-    void IReactiveSource.RemoveSubscriber(IReactiveObserver observer) => _subscribers.Remove(observer);
+    bool IReactiveSource.TryRefreshForChangeCheck(long seenVersion)
+    {
+        if (_disposed) return true;
+        var wasTopLevel = _scheduler.EvaluationDepth == 0;
+        try
+        {
+            EnsureUpToDate();
+        }
+        catch (Exception ex) when (!ReferenceEquals(ex, _scheduler.ActiveCycleException))
+        {
+            // Defer non-cycle exceptions to the observer's own Value read so user try/catch blocks
+            // handle them and unused conditional branches never surface stale exceptions.
+            return true;
+        }
+        finally
+        {
+            if (wasTopLevel)
+            {
+                _scheduler.ActiveCycleException = null;
+            }
+        }
+        return _version != seenVersion;
+    }
+
+    void IReactiveSource.AddSubscriber(IReactiveObserver observer)
+    {
+        if (_disposed) return;
+        var wasDormant = _subscribers.Count == 0;
+        _subscribers.Add(observer);
+        if (wasDormant)
+        {
+            Activate();
+        }
+        if (_state != ComputedState.Clean)
+        {
+            _subscribersNotified = true;
+            if (observer is IReactiveCheckObserver checkObserver)
+            {
+                checkObserver.MarkCheck();
+            }
+            else
+            {
+                observer.MarkDirty();
+            }
+        }
+    }
+
+    void IReactiveSource.RemoveSubscriber(IReactiveObserver observer)
+    {
+        if (_disposed) return;
+        var wasActive = _subscribers.Count > 0;
+        _subscribers.Remove(observer);
+        if (wasActive && _subscribers.Count == 0)
+        {
+            Deactivate();
+        }
+    }
 
     public void Dispose()
     {
         if (_disposed) return;
         _scheduler.VerifyAccess("Computed.Dispose");
+        var wasActive = IsActive;
         _disposed = true;
-        _dependencies.Clear(this);
+        _dependencies.Clear(this, subscribed: wasActive);
         _subscribers.Clear();
     }
 }
@@ -604,6 +1020,7 @@ public sealed class ReactiveEffect : IReactiveObserver, IDependencyCollector, ID
     private readonly Action _effect;
     private readonly ReactiveScheduler _scheduler;
     private readonly DependencySet _dependencies = new();
+    private bool _hasRun;
     private bool _disposed;
 
     public ReactiveEffect(Action effect, ReactiveScheduler? scheduler = null, bool runImmediately = true)
@@ -617,7 +1034,7 @@ public sealed class ReactiveEffect : IReactiveObserver, IDependencyCollector, ID
         {
             try
             {
-                Recompute();
+                RecomputeCore();
             }
             catch
             {
@@ -645,11 +1062,29 @@ public sealed class ReactiveEffect : IReactiveObserver, IDependencyCollector, ID
     {
         if (_disposed) return;
         _scheduler.VerifyAccess("ReactiveEffect.Recompute");
+        RecomputeCore();
+    }
+
+    internal bool FlushRecompute()
+    {
+        if (_disposed) return false;
+        _scheduler.VerifyAccess("ReactiveEffect.Recompute");
+        if (_hasRun && !_dependencies.HaveAnyChanged())
+        {
+            return false;
+        }
+        RecomputeCore();
+        return true;
+    }
+
+    private void RecomputeCore()
+    {
         var previous = ReactiveScheduler.ActiveTracker;
         ReactiveScheduler.ActiveTracker = this;
         _dependencies.Begin();
         try
         {
+            _hasRun = true;
             _effect();
         }
         finally
@@ -658,25 +1093,30 @@ public sealed class ReactiveEffect : IReactiveObserver, IDependencyCollector, ID
             // The effect may dispose itself while running; never re-subscribe in that case.
             if (_disposed)
             {
-                _dependencies.Clear(this);
+                _dependencies.Clear(this, subscribed: true);
             }
             else
             {
-                _dependencies.End(this);
+                _dependencies.End(this, subscribeToSources: true, out var newlyAddedChanged);
+                if (newlyAddedChanged)
+                {
+                    MarkDirty();
+                }
             }
         }
     }
 
     ReactiveScheduler IDependencyCollector.Scheduler => _scheduler;
 
-    void IDependencyCollector.RecordDependency(IReactiveSource source) => _dependencies.Record(source);
+    void IDependencyCollector.RecordDependency(IReactiveSource source, long seenVersion)
+        => _dependencies.Record(source, seenVersion);
 
     public void Dispose()
     {
         if (_disposed) return;
         _scheduler.VerifyAccess("ReactiveEffect.Dispose");
         _disposed = true;
-        _dependencies.Clear(this);
+        _dependencies.Clear(this, subscribed: true);
         _scheduler.DecrementActiveEffects();
     }
 }
