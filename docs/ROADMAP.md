@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M6` 除依赖 `D-06` 的 `M6-08`（MVVM 源生成器）外已全部完成（`M6-01`~`M6-07`、`M6-09`、`M6-10`）；下一步可确认 `D-06` 推进 `M6-08`，或按优先级推进 `M5-06`（无障碍 v0）、`M2-10`（Transition/Animation，需确认 `D-04`）与 `M7`（控件库与 Ant Design 第一批）。`M1`、`M3`、`M4`（100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M6-08`（直接兼容 `CommunityToolkit.Mvvm 8.4.2`，`M6` 收官）与 `M2-10`（Transition/`@keyframes` 动画与可选 `ThemeTransitionOptions` 主题色彩过渡，`M2` 收官）并行推进；后续按优先级推进 `M5-06`（无障碍 v0）与 `M7`（控件库与 Ant Design 第一批）。`M1`、`M3`、`M4`（100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -63,9 +63,9 @@
 | D-01 | WebAssembly 渲染后端 | 自研 WebGPU + WebGL2 回退；Skwasm 作为备选 | M9-05 前 |
 | D-02 | Rx 生态主轴 | R3 为主，`System.Reactive` 为兼容层 | M1-06 前 |
 | D-03 | `.wowui` 语法形态 | **已确认（2026-12-16）**：保留 `<script>` / `<template>` / `<style>` 三段式结构；新增编译期 `<style lang="less">` 预处理器支持；支持类 React `.tsx` 的 PascalCase 自定义组件标签、`@import`、强类型 props、组件 ref 与默认/具名 `<slot>` | M6-01 前（已确认） |
-| D-04 | 主题切换是否内置色彩过渡 | 默认瞬时切换，过渡作为可选能力 | M2-10 前 |
+| D-04 | 主题切换是否内置色彩过渡 | **已确认（2026-12-16）**：主题切换默认瞬时 0 开销，通过 `ThemeTransitionOptions` 提供可选 `PaintOnly` 色彩过渡 | M2-10 前（已确认） |
 | D-05 | macOS / Linux 窗口层 | 纯原生（Cocoa / Wayland+X11），SDL3 作为备选 | M9-01 前 |
-| D-06 | MVVM 源生成器 | 自研 `[ObservableProperty]`，或直接兼容 CommunityToolkit.Mvvm | M6-08 前 |
+| D-06 | MVVM 源生成器 | **已确认（2026-12-16）**：直接兼容 `CommunityToolkit.Mvvm 8.4.2`，不重复造自研 MVVM 源生成器 | M6-08 前（已确认） |
 | D-07 | 图片解码方案 | **已确认（2026-12-16）**：采用纯托管 MIT 跨平台 `Sdcb.SimdCodecs 2.1.0` 模块化 7 分包（`Abstractions` + `Png`/`Jpeg`/`Webp`/`Bmp`/`Gif`/`Qoi`），零原生依赖、全平台与 WASM 统一、Native AOT 0 个 IL 警告且较全量门面节省 5.79 MB | M4-06 前（已确认） |
 | D-08 | 热重载架构与状态保留策略 | **已确认（2026-12-16）**：仅 Debug 双路径热重载 —— (a) `.NET MetadataUpdateHandler` 全组件重挂载 + 零反射显式状态包（`HotReloadStateBag` / `IHotReloadState`）；(b) `FileSystemWatcher` + `WowUI.Compiler.Core` `<style>` 极速路径（< 100 ms、零节点重建、100% 保留状态）；通过静态特性开关（`WowUI.HotReload.IsSupported`）在 Release / Native AOT 中完全裁剪 | HR-01 前（已确认） |
 
@@ -151,7 +151,7 @@
     - 冷切全新主题（5 轮）：中位数 **6.405 ms**，托管分配 **11,547 B/次**（严格 O(K) 仅求值 4 份已挂载样式表，0 次未挂载工厂调用）。
     - 暖切 `Light -> Dark + Compact`（触发布局）：**9.640 ms**，托管分配 **0 B**（`LayoutRequired=True`）。
   - 验证：新增 `StyleThemeSwitchBenchmarkTests` 3 项非并行测试（万节点已挂载/未挂载过滤、万节点延迟与 0 B 分配基准、全局样式表替换与卸载清理）；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、535/535 测试含 `PerfZeroAllocTests` 0 B / 0 GC、0 个 IL 警告、AOT 11.1 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过）。
-- [ ] **M2-10** Transition / Animation：`transition`、`@keyframes` 子集、帧驱动插值；`transform`/`opacity` 走合成快路径。（依赖 D-04）
+- [~] **M2-10** Transition / Animation：`transition`、`@keyframes` 子集、帧驱动插值；`transform`/`opacity` 走合成快路径；主题切换默认瞬时 0 开销，通过 `ThemeTransitionOptions` 提供可选 `PaintOnly` 色彩过渡。（`D-04` 已确认）
   - 验收：使用可控帧时钟的插值测试。
 
 ## M3 布局引擎 v1
@@ -266,7 +266,7 @@
 - [x] **M6-07** CSS 属性全量映射；不支持的属性产生 `WOWxxx` 诊断而非静默忽略。完成于 2026-12-16。
   - 实现：在 `WowUI.Compiler.Core`（保持 `netstandard2.0;net11.0` 双目标零反射）新增统一 CSS/Layout 属性目录与静态校验器 `CssPropertyCatalog`（覆盖全部视觉/盒模型/排版/阴影与 Flex/Grid/Position/Overflow/ZIndex 扩展布局属性，接入 `WowUiParser` 对未知属性或非法静态属性值发射精确 `WowSourceSpan` 的 `WOW011` 警告，并同步为 `WowUI.LanguageServer` 提供全量 CSS/LESS 属性补全）；升级 `WowUiCodeEmitter` 补齐 `border`、`box-shadow`（1~3 层及 `{token.BoxShadow}`）、`background-color`、`margin: auto`、`justify-content`/`align-items` 样式映射，并在组件使用扩展布局属性时按需生成零反射 `ApplyExtendedLayoutTree`/`ApplyExtendedLayoutNode` 直写 `LayoutStyleTable`（强制 `StyleResolver.GetNodeScope(arena, node) == StyleKey.ScopeId` 作用域隔离、每次从默认 `ExtendedLayoutStyle` 重算并在无规则匹配时清除残留条目、随 `class:*`/`data-*` 变化自动同步并在卸载时清理缓存 Token）；新增示例 `samples/WowUI.Demo.Shared/LayoutShowcaseDemo.wowui`。
   - 验证：`CompilerIncrementalCachingTests` 覆盖 `LayoutShowcaseDemo` 端到端 Grid/Flex/Position/Overflow/`box-shadow` 及 `class:grid-mode` 动态往返切换与 `FlexLayoutEngine` 几何断言，以及未知属性与非法静态值在 Parser / LSP / Roslyn 三端输出精确行列 `WOW011` 警告；主分支 `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、646/646 测试含全部 8 项 ZeroAlloc 回归 0 B / 0 GC、无头正常、GPU 冒烟 45/45、AOT 发布 **0 个 IL 警告** / 12.6 MB、AOT 冒烟 45/45）。
-- [ ] **M6-08** MVVM 源生成器 `[ObservableProperty]` / `[RelayCommand]`。（依赖 D-06）
+- [~] **M6-08** 直接兼容 `CommunityToolkit.Mvvm 8.4.2`（`[ObservableProperty]` / `[RelayCommand]` 源生成 ViewModel 与 WowUI 零反射双向绑定及命令桥接，不重复造自研 MVVM 源生成器）。（`D-06` 已确认）
   - 验收：生成代码快照测试；AOT 无警告。
 - [x] **M6-09** 生成代码快照测试体系与增量生成器缓存正确性测试。完成于 2026-12-16。
   - 实现：将 `WowUiSourceGenerator` 与 `DesignTokenSourceGenerator` 升级为带可追踪管线步骤与值语义 `IEquatable<T>` 模型的严格 Roslyn 增量生成器 —— `WowUiSourceGenerator` 拆分 `WowUiSourceInput`（仅基于路径与原文值比较）与 `WowUiEmittedOutput`（含确定性源码与值语义诊断数组，纯注释/空白改动输出相同时在下游截断），`DesignTokenSourceGenerator` 拆分 `DesignTokenExtraction` 与 `DesignTokenEmit`（值语义 `EmittedPatchResult`）；在 `WowUI.Tests` 接入 `Microsoft.CodeAnalysis.CSharp` 与别名引用 `WowUiCompiler` 驱动真实 `CSharpGeneratorDriver`（`trackIncrementalGeneratorSteps: true`）。
