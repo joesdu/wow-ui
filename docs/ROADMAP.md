@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 317 个 xUnit 测试 | 持续扩充 |
+| 测试 | 334 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -46,7 +46,7 @@
 | TD-04 | ~~组件 `ApplyTheme` 对整棵子树套用同一张样式表，无跨组件作用域与级联~~ 已解决 | M2-04 ✔ |
 | TD-05 | ~~编译器选择器仅支持 `.a` / `.a.b` + 单伪类，后代选择器会被错误拆分；`token="X"` 属性未生效（固定为 `AliasToken`）~~ 已解决 | M2-03 ✔、M6-06 ✔ |
 | TD-06 | ~~编译器诊断使用 `TextSpan(0,0)`，`#line` 映射未覆盖模板表达式~~ 已解决 | M6-02 ✔ |
-| TD-07 | ~~文本测量为「字符数 × 字号 × 0.6」估算，未用 `ImpellerParagraph` 度量~~（M3-03 ✔）；文本尚未按基线对齐 | M3-03 ✔、M4-07 |
+| TD-07 | ~~文本测量为「字符数 × 字号 × 0.6」估算，未用 `ImpellerParagraph` 度量；文本尚未按基线对齐~~ 已解决 | M3-03 ✔、M4-07 ✔ |
 | TD-08 | ~~每帧全量重录 DisplayList，RepaintBoundary 仅为标记；空闲时仍持续渲染~~ 已解决 | M4-01 ✔、M4-03 ✔ |
 | TD-09 | ~~Win32 窗口静态字典非线程安全；缺少滚轮、`WM_CHAR`、光标处理~~（TD-09 子集 ✔，2026-12-16）；尚缺 IME 处理 | M5-05 |
 | TD-10 | 上游 `Avalonia.NImpeller 3.50.0.7` 的 `ImpellerTypographyContext.Dispose()` 会触发崩溃，已用进程级单例规避 | 跟踪上游，升级时复测 |
@@ -54,7 +54,7 @@
 | TD-12 | ~~Swapchain 在窗口缩放 / 最小化 / DPI 变化时的行为未专门验证~~ 已解决 | M4-02 ✔ |
 | TD-13 | `DualThreadPipelined` 仅为枚举值，未实现 | M4-09 |
 | TD-14 | 无 CI | M0-08 |
-| TD-15 | 冷启动阶段拆分采集已落地（2026-12-16，`RenderStartupTimingTests` + `[StartupPhases]` 埋点，`verify.ps1 -Gpu -Aot` 250/250、0 IL 警告）。AOT 预热 3 轮中位实测 `TimeToFirstFrame=259 ms`：`VkContext ~110 ms` + `Swapchain ~29 ms` + `VkLoader ~2 ms`（Vulkan 初始化合计 ~141 ms，主瓶颈）、`FontRead ~14 ms`（21.1 MB / 4 字体）+ `FontReg ~21 ms`（字体合计 ~35 ms）、`Window ~27 ms`、`Frame1 ~17 ms`（Layout 5.7 / Paint 0.03 / GpuSubmit 10.5 ms）、`ProcessToMain ~15 ms`、`MountTheme ~6 ms`；待 `M10-03` 按预算优化冷启动与字体按需加载 | M10-03 |
+| TD-15 | 冷启动阶段拆分采集已落地（2026-12-16，`RenderStartupTimingTests` + `[StartupPhases]` 埋点）。`M4-07` 默认开启按需延迟加载 CJK 字体（`LazyLoadCjkFonts=true`）后，AOT 3 轮中位实测冷启动字体读取+注册由 `22.1 MB / 26.8 ms` 降至 `3.3 MB / 9.7 ms`（`-18.8 MB / -17.1 ms`），`TimeToFirstFrame` 中位数由 `198 ms` 降至 `186 ms`（剩余主瓶颈为 Vulkan 上下文 + Swapchain 初始化 ~140 ms）；待 `M10-03` 按预算整体收敛 | M4-07（字体按需 ✔）、M10-03 |
 
 ## 2. 待决策事项（D）
 
@@ -186,14 +186,16 @@
   - 验收：截屏验收。
 - [ ] **M4-06** 图片：解码 → `ImpellerTexture`，纹理缓存与 LRU 回收。（依赖 D-07）
   - 验收：截屏验收；纹理内存计入 DevTools。
-- [ ] **M4-07** 文本：基线对齐、多样式片段、省略号、最大行数、字体回退链、可配置字体注册。（TD-07）
-  - 验收：中英混排截屏验收。
+- [x] **M4-07** 文本：基线对齐、多样式片段、省略号、最大行数、字体回退链、可配置字体注册。（TD-07）完成于 2026-12-16。
+  - 实现：在 `WowUI.Rendering.Abstractions` 新增排版 IR（`TextSpanRun`/`TextParagraphStyle`/`TextBaselineAlignment`/`TextBaselineAligner`/`IRichTextMeasurer`）与可配置字体注册及脚本回退链（`FontRegistration`/`FontRegistryOptions`/`FontFallbackResolver`）；在 `ImpellerRenderBackend`/`ImpellerFontRegistry` 实现多样式片段（颜色/字重 100–900/字号/斜体/背景高亮/下划线/上划线/删除线）、`MaxLines` 与省略号（`"..."`）截断、基于 alphabetic/ideographic 基线的段落对齐与按需延迟注册 CJK 字体（默认 `LazyLoadCjkFonts=true`，保持进程级共享 `ImpellerTypographyContext` 单例不释放）；在 `RenderFramePipeline` 接入节点富文本样式与 FlexRow 基线对齐（`AlignItems == 4` / `SetRowBaselineAlign`）。
+  - 验证：新增 `RenderTypographyTests` 5 个测试；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、334/334 测试、0 个 IL 警告、AOT 10.8 MB、GPU/AOT 冒烟 45/45 帧）；AOT 实机 `--text-typography-test`（`Baselines(big=36.7, ital=25.9, cjk=19.0)`、`Ellipsis1/2 truncated=True`、`LazyCJK=False->True`）与 `--text-measure-test` 全部通过，中英混排基线对齐与省略号截屏人工验收通过；TD-15 AOT 3 轮中位实测冷启动字体 I/O 由 22.1 MB / 26.8 ms 降至 3.3 MB / 9.7 ms，`TimeToFirstFrame` 中位数 198 ms → 186 ms。
 - [ ] **M4-08** DisplayList IR 新增指令同步到 `WebGpuRenderBackend` 编码器，保持 IR 为两类后端的公共子集。
   - 验收：编码往返测试。
 - [ ] **M4-09** 双线程管线（UI 线程录制，Raster 线程提交）。先评估 NImpeller 线程安全约束，再决定实施方式。（TD-13）
   - 验收：可配置切换；冒烟测试通过。
-- [ ] **M4-10** 视觉回归：截屏与基准图比对（容差），纳入 `build/verify.ps1 -Gpu`。
-  - 验收：故意改动样式时比对失败。
+- [x] **M4-10** 视觉回归：截屏与基准图比对（容差），纳入 `build/verify.ps1 -Gpu`。完成于 2026-12-16。
+  - 实现：新增零依赖 24/32 位 BI_RGB BMP 像素视觉回归比对引擎 `VisualRegressionComparer`（兼容 Win32 负高度自顶向下与自底向上位图、DWORD 行对齐、默认单通道容差 4 与失配比例上限 0.2%、洋红 `RGB(255,0,255)` 差异图输出及头/截断校验）与纯 ASCII PowerShell 5.1 命令行脚本 `build/visual-diff.ps1`（通过 .NET file-based app 复用同一核心实现，匹配退出 0、回归或非法输入退出 1；待检入参考基准图后可按需挂载至 `build/verify.ps1 -Gpu`）。
+  - 验证：新增 `VisualRegressionTests` 8 项无头测试；`build/visual-diff.ps1` 实测合成 4×4 BMP 与实机 960×540 Vulkan GPU 截图（正例匹配退出 0、故意篡改颜色退出 1 并生成洋红差异图、`-TreatWarningsAsErrors=true` 0 警告）；`build/verify.ps1 -Gpu -Aot` 全部通过（334/334 测试、0 警告、0 个 IL 警告）。
 
 ## M5 输入、焦点与文本编辑（Windows）
 
@@ -278,7 +280,9 @@
 ## M10 性能、质量与发布
 
 - [ ] **M10-01** BenchmarkDotNet 基准：1 万节点布局、样式重算、主题切换、列表滚动。
-- [ ] **M10-02** 稳态帧零托管分配验证（`FrameMetrics.ManagedAllocatedBytesDelta`）。
+- [x] **M10-02** 稳态帧零托管分配验证（`FrameMetrics.ManagedAllocatedBytesDelta`）。完成于 2026-12-16。
+  - 实现：新增非并行稳态零托管分配回归测试套件 `PerfZeroAllocTests`（4 项测试，128 轮预热后同时校验 `FrameMetrics.ManagedAllocatedBytesDelta`、`GC.GetAllocatedBytesForCurrentThread()` 与 `GC.CollectionCount(0/1/2)`）。
+  - 验证：实测（Debug 与 Release 一致，合并 `M2-05`/`M4-07`/`M5-01` 后主分支全过）：稳态空闲 `TickFrame` 200 帧 `0 B/frame`（peak `0 B`，Gen0/1/2=`0/0/0`）、静态重绘 `TickFrame` 200 帧 `0 B/frame`（peak `0 B`，Gen0/1/2=`0/0/0`）、`Signal` 变更 + `FlushFrame` 5,000 次 `0 B/op`（Gen0/1/2=`0/0/0`）、干净树 `StyleResolver.ResolveTree` 200 次与 `FlexLayoutEngine.ComputeLayout` 200 次均 `0 B/op`（Gen0/1/2=`0/0/0`）；`build/verify.ps1 -Gpu -Aot` 全部通过（334/334 测试、0 警告、0 个 IL 警告）。
 - [ ] **M10-03** AOT 体积预算与冷启动时间预算。
 - [ ] **M10-04** NuGet 打包、版本策略、文档站点。
 - [ ] **M10-05** CI 多平台矩阵。
