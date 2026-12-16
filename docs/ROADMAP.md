@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M7-04`、`M7-06`、`M7-07`（AntD 反馈、ComponentToken 对照与三主题 Gallery 演示应用）。`M1`、`M2`、`M3`、`M4`、`M5`、`M6`（均 100% 完成）与 `HR` 已全部完成，`M7-01`、`M7-02`、`M7-03`、`M7-05` 已完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M7-06`、`M7-07`（Wave/Motion 与 AntD ComponentToken 默认值对照表、三主题 Gallery 示例应用）。`M1`、`M2`、`M3`、`M4`、`M5`、`M6`（均 100% 完成）与 `HR` 已全部完成，`M7-01`~`M7-05` 已完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、GPU 纹理显存与 LRU 遥测、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 736 个 xUnit 测试 | 持续扩充 |
+| 测试 | 742 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -291,7 +291,9 @@
 - [x] **M7-03** 表单：Input、InputNumber、Checkbox、Radio、Switch、Select、Form 校验。完成于 2026-12-16。
   - 实现：在 `src/WowUI.AntDesign/Components/Form/` 新增全套零反射 AntD v5 表单组件与表单校验引擎：`AntFormShared.cs`（`AntControlSize`/`AntFormStatus`/`IAntFormControl`/`AntdFormComponentBase`）、`AntInput`（复用 `TextEditModel`、`IClipboard`、`IImeBridge` 组合预编辑与提交、三尺寸、Status 聚焦光环、`Prefix`/`Suffix`、`AllowClear`、`MaxLength`/`ReadOnly`/`Disabled`）、`AntInputNumber`（精确 `decimal` 步进防浮点漂移、`Min`/`Max`/`Step`/`Precision`、步进按钮与上下键、失焦回滚与范围夹紧）、`AntCheckbox` / `AntCheckboxGroup`（点击/Space、`Indeterminate`、`AntWaveEffect` 与多选组）、`AntRadio` / `AntRadioGroup<TValue>`（互斥单选、`Default`/`Button` 含 `Solid` 变体、方向键跳过禁用项联动 `FocusManager`）、`AntSwitch`（`CompositorOnly` `TranslateX` 滑块动画、零重排、`SeedToken.Motion=false` 瞬时切换、`CheckedText`/`UncheckedText`/`Small`/`Loading`/`Disabled`）、`AntSelect<TValue>`（接入 `PortalOverlayManager` + `OverlayPositioner` 自动翻转/偏移、`ShowSearch` 实时过滤与空态、键盘 `Up`/`Down`/`Enter`/`Escape` 跳过禁用项、`AllowClear` 与外部点击关闭、独立使用自建并卸载回收 `OverlayLayerRoot`）及 `AntForm` / `AntFormItem<TValue>` / `AntFormController` / `FormRules`（零反射泛型校验 `Required`/`MinLength`/`MaxLength`/`Range`/`Predicate`/`Custom`，错误/警告状态自动同步至子控件、`Submit`/`ResetFields` 与卸载零泄漏）；在 `AntdThemeRegistry.cs` 补齐 7 个表单组件 `Use*Style`、`RegisterFormComponents`/`RegisterFoundationComponents`（共 13 类基础+表单组件）与 `ApplyFormTheme`/`ApplyFoundationTheme`。
   - 验证：新增 `AntdFormTests`（9 项确定性测试，覆盖全部 7 类表单组件交互、剪贴板、IME、`CompositorOnly` 零重排滑块、弹层 `AutoFlip` / `ContentHit` vs `Dismissed`、`ShowSearch`、亮/暗/紧凑三主题实时切换与卸载 0 订阅/0 节点泄漏）；主分支 `700ed10` `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、736/736 测试全过含全部 ZeroAlloc 回归、无头正常、GPU 冒烟 45/45、Native AOT 发布 **0 个 IL 警告** / 可部署 13.1 MB、AOT 冒烟 45/45、截屏人工验收通过）。
-- [ ] **M7-04** 反馈：Modal、Message、Notification、Tooltip、Popover、Spin。
+- [x] **M7-04** 反馈：Modal、Message、Notification、Tooltip、Popover、Spin。完成于 2026-12-16。
+  - 实现：在 `src/WowUI.AntDesign/Components/Feedback/` 新增 6 组 AntD v5 `[DesignToken]` 组件 Token（`ModalToken`/`MessageToken`/`NotificationToken`/`TooltipToken`/`PopoverToken`/`SpinToken` 及编译期源生成 `*Patch`、`FeedbackTokenPatches` 与 `FeedbackThemeRegistry`）及 6 类反馈组件：`AntModal`（接入 `PortalOverlayManager` 居中遮罩弹层、Header/Body/Footer 插槽、`Closable`/`MaskClosable`/`Keyboard` Esc/`ConfirmLoading` 与焦点保存恢复）、`AntMessageHost`/`AntMessage`（顶中 Toast 队列、`Info`/`Success`/`Warning`/`Error`/`Loading`、`MaxCount`、可控 `TimeProvider` 自动关闭与 `AntMessageHandle` 手动关闭）、`AntNotificationHost`/`AntNotification`（四角 `TopRight`/`TopLeft`/`BottomRight`/`BottomLeft` 卡片栈、语义图标、关闭按钮与可控 `TimeProvider` 自动关闭）、`AntTooltip`（包裹 `DefaultSlot`、`PointerEnter`/嵌套 `Focus` 捕获触发、`OverlayPositioner` 12 方位自动翻转偏移与可控 `TimeProvider` 延迟）、`AntPopover`（`Click`/`Hover` 双触发、`TitleSlot`/`ContentSlot`、12 方位定位、外部点击 `ContentHit` vs `Dismissed` 与 Esc 关闭）及 `AntSpin`（`@keyframes ant-spin-rotate` 四点旋转指示器接入 `AnimationController` 并遵循 `SeedToken.Motion=false`、三尺寸、`Tip` 与可选 `DefaultSlot` 遮罩模糊层）。
+  - 验证：新增 `AntdFeedbackTests`（6 项可控时钟零真实等待测试，覆盖全部 6 类组件亮/暗/暗紧凑三主题与 `Motion=false`、交互/焦点/自动翻转/点击外部与卸载 0 定时器/0 弹层/0 节点泄漏）；主分支 `71f3931` `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、742/742 测试全过、无头正常、GPU 冒烟 45/45、Native AOT 发布 **0 个 IL 警告** / 可部署 13.1 MB、AOT 冒烟 45/45、截屏人工验收通过）；`-c Release` 全部 10/10 项 ZeroAlloc 回归套件通过（`0 B / 0 GC`）。
 - [x] **M7-05** 数据展示：Table（虚拟化）、List、Tabs、Card、Tag、Badge。完成于 2026-12-16。
   - 实现：在 `src/WowUI.AntDesign/Components/DataDisplay/` 新增 6 组 AntD v5 `[DesignToken]` 组件 Token（`CardToken`/`TagToken`/`BadgeToken`/`TabsToken`/`ListToken`/`TableToken` 及编译期源生成 `*Patch`、`DataDisplayTokenPatches` 与 `DataDisplayThemeRegistry`）及 6 类数据展示组件：`AntCard`（`Title`/`Extra` 插槽/`DefaultSlot` 主体/`Bordered`/`Hoverable` 悬停 `BoxShadow`/`Size`）、`AntTag`（6 组语义色预设 + `CustomColor` 自动对比度/`Bordered`/`Closable` 含 `PreventDefault`）与 `AntCheckableTag`（指针/键盘切换）、`AntBadge`（`Count`/`OverflowCount` 如 `99+`/`ShowZero`/`Dot`/独立 `Status` 状态点与文本/`DefaultSlot` 右上角锚定）、`AntTabs`（`Line`/`Card` 模式、活跃指示条、键盘左右/`Home`/`End` 跳过禁用项并联动 `FocusManager`、`DestroyInactiveTabPane` 惰性销毁与保活双模式）、`AntList<TItem, TKey>`（`Header`/`Footer` 插槽、`Bordered`/`Split`/`Size`/`EmptyText`、键值 LIS/`ObservableCollection` 增量渲染）及 `AntTable<TRow, TKey>`（零反射强类型 `AntTableColumn<TRow>`、固定表头、三态排序 `None`/`Ascend`/`Descend`、列与表级过滤、斑马纹/悬停/选中行、空态并接入 `VirtualListHost<TRow, TKey>` 真虚拟化）。
   - 验证：新增 `AntdDataDisplayTests`（6 项，覆盖全部 6 类组件亮/暗/暗紧凑三主题、10,000 行虚拟化 `AntTable` 顶部/中部/底部滚动恒定 `NodeArena` 节点数、三态排序、列与表级过滤及卸载 0 泄漏）；主分支 `3a7a9fb` `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、727/727 测试全过含全部 ZeroAlloc 回归、无头正常、GPU 冒烟 45/45、Native AOT 发布 **0 个 IL 警告** / 可部署 13.1 MB、AOT 冒烟 45/45、截屏人工验收通过）。
