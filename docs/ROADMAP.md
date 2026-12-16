@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M6-01`（`.wowui` 正式词法/语法 AST + 编译期 LESS）与 `M6-03a`（条件槽 / LIS 键值列表协调器 / 子组件插槽 / 命令绑定运行时原语）并行推进（`M6` 其余子任务及 `M5-06` 无障碍 v0、`M2-10` Transition/Animation 待续，其中 `M2-10` 需确认 `D-04`）；`M1`、`M3`、`M4`（100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M6-03a`（条件槽 / LIS 键值列表协调器 / 子组件插槽 / 命令绑定运行时原语，即将合入）与 `M6-03`~`M6-05`、`M6-07`、`M6-09`、`M6-10`（`M6-01` 已完成；另余 `M5-06` 无障碍 v0、`M2-10` Transition/Animation，其中 `M2-10` 需确认 `D-04`）；`M1`、`M3`、`M4`（100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -26,13 +26,13 @@
 | R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02） | 可用 |
 | Design Token + CSS-in-C# | AntD v5 完整三层 Token（HSV 10 阶语义色板/暗色/紧凑/阴影/字号行高阶梯）、`[DesignToken]` 增量源生成器、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联、增量样式重算、CSS 长度/calc/rgb/hsl 值解析与万节点零分配主题切换协调器已就绪 | 可用 |
 | 布局引擎 | 完整 W3C CSS Flexbox L1（wrap/shrink/basis/align-self/align-content/justify-content/reverse/order/min-max/auto margin/百分比/`LayoutStyleTable`）+ `ITextMeasurer` + 9-slot 测量缓存与 `RelayoutBoundary` 增量重排截止 + CSS Positioned Layout L3（`relative`/`absolute`/`fixed`/`inset`/`z-index` 层叠与命中测试）+ `overflow: hidden \| scroll` 裁剪、滚动偏移与命中测试 + 纯 C# CSS Grid L1 子集（`px`/`%`/`fr`/`auto`/`minmax`/`repeat`、显式与稀疏自动放置、隐式轨道、Flex/Grid 互嵌）已全部就绪（M3 完成） | 可用 |
-| `.wowui` 编译器 | 共享 `CssSelectorParser` + 确定性 `WowUiCodeEmitter`：支持完整选择器、作用域隔离、`<style token="X">` 强类型生成、真实 `TextSpan` 诊断与增强 `#line` 行列映射；尚无正式词法/语法 AST、`@if`/`@for`/`bind:` | 原型 |
+| `.wowui` 编译器 | 正式定位词法分析器 `WowUiLexer` + 完整位置 AST (`WowUiAst`) + 错误恢复递归下降解析器 `WowUiParser` + 零反射编译期 `<style lang="less">` 引擎 `LessCompiler`（变量/插值/嵌套 `&` 笛卡尔展开/算术/Mixin/颜色函数常量折叠与动态 Token 降级）+ `CssSelectorParser` + `WowUiCodeEmitter`（强类型 Token/作用域隔离/真实 `TextSpan` 诊断/增强 `#line`）；控制流/绑定/组件组合代码生成待 `M6-03`~`M6-05` | 可用 |
 | LSP 语言服务 | 全量同步、简单补全/悬停/诊断 | 原型 |
 | VS Code 扩展 | 代码已写，**未实测**（本机无 Node.js, 本机有 Bun 是否可以用bun来开发） | 骨架 |
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、GPU 纹理显存与 LRU 遥测、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 582 个 xUnit 测试 | 持续扩充 |
+| 测试 | 601 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -242,8 +242,9 @@
 
 > 前置：M2-03。`D-03` 已确认（2026-12-16）：保留 `<script>` / `<template>` / `<style>` 三段式，支持编译期 `<style lang="less">`，并采用类 React `.tsx` 的 PascalCase 自定义组件、`@import`、强类型 props、ref 与默认/具名 `<slot>`。
 
-- [ ] **M6-01** 正式词法 / 语法分析器与带位置信息的 AST（替换字符串扫描、支持错误恢复）+ 编译期 `<style lang="less">` 预处理器（变量、插值、嵌套 `&`、运算、Mixin 与颜色函数）。
-  - 验收：解析器与 LESS 单元测试；现有示例全部可编译。
+- [x] **M6-01** 正式词法 / 语法分析器与带位置信息的 AST（替换字符串扫描、支持错误恢复）+ 编译期 `<style lang="less">` 预处理器（变量、插值、嵌套 `&`、运算、Mixin 与颜色函数）。完成于 2026-12-16。
+  - 实现：在 `WowUI.Compiler.Core`（保持 `netstandard2.0;net11.0` 双目标零反射）新增正式定位词法分析器 `WowUiLexer`（覆盖顶层指令、多段 `<script>`/`<template>`/`<style>` 含嵌套 `<template slot>` 及 C# 原始/逐字插值字符串 `@$"`/`$@"`）、完整带精确 UTF-16 `WowSourceSpan` 的 AST 模型 `WowUiAst`（支持 `@import` 命名空间/别名、`@if`/`@else if`/`@else`、`@for (...; key: ...; index: ...)`、`@switch`/`@case`/`@default`、`<slot>` 具名与默认插槽、PascalCase 组件标签、布尔简写及 `bind:*`/`style:*`/`ref`/`command`）、带祖先回退与进展保障的多诊断递归下降错误恢复解析器 `WowUiParser`（安全处理 `@case` 中 `??`/`?.`/`?[` 与三元运算），以及零反射编译期 LESS 引擎 `LessCompiler`（`//` 与 `/* */` 注释及 `url(https://...)` 保留、词法与调用方回退作用域 `@var` 与 `@{var}` 插值、引号感知多 `&` 独立笛卡尔嵌套展开、保单位编译期算术与带括号优先级及单位校验的动态 `{token.*}` 降级、无参/带参/默认值/命名参数与循环守卫 Mixin、`lighten`/`darken`/`fade`/`mix` 单精度浮点常量折叠与动态 `FastColor.Lighten`/`Darken`/`Mix`/`ColorRgba.WithAlpha` 降级，以及精确定位诊断 `WOW012`~`WOW016`）；同步更新 `tooling/grammars/wowui.tmLanguage.json` 与 `tooling/vscode-wowui/syntaxes/wowui.tmLanguage.json`（字节一致）、`WowUI.LanguageServer` 补全/悬停，并新增端到端示例 `samples/WowUI.Demo.Shared/LessCardDemo.wowui`。
+  - 验证：新增 `CompilerAstAndLessTests` 19 项（覆盖 LF/CRLF 精确词法偏移、完整 AST、单文件多错误恢复与畸形 `@switch` 零死循环、`??`/`?.`/`?[`、LESS 变量/调用方回退作用域/多 `&` 笛卡尔与引号 `&`/Mixin/算术与优先级/非兼容相对单位拒收/颜色函数精确数学对齐、`WOW010`/`WOW012`~`WOW016`、Roslyn 端到端编译 `LessCardDemo` 与 LSP/TextMate 同步）；主分支 `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、601/601 测试含全部 8 项 ZeroAlloc 回归 0 B / 0 GC、无头正常、GPU 冒烟 45/45、AOT 发布 **0 个 IL 警告** / 12.6 MB、AOT 冒烟 45/45、截屏人工验收通过）。
 - [x] **M6-02** 诊断精确定位（真实 `TextSpan`），`#line` 覆盖模板表达式。（TD-06）完成于 2026-12-16。
   - 实现：在 `WowUI.Compiler.Core` 新增 `WowSourceSpan` 与基于未改写原文 UTF-16 偏移的 `SourceLineMap`（精确兼容 LF/CRLF）；重构 `WowUiParser` 为全部诊断与模板/参数/样式内嵌 C# 表达式记录精确 `StartOffset`/`Length`/`StartLine`/`StartColumn`/`EndLine`/`EndColumn`；更新 `WowUiSourceGenerator` 使用真实 `TextSpan` + `LinePositionSpan` 上报 Roslyn 诊断、更新 `WowUiLanguageService` 输出精确 0-based `LspRange`；更新 `WowUiCodeEmitter` 为 `@param` 默认值、模板插值文本、`class:*`、`data-*`、`onClick` 与 `<style>` Token 插值输出 C# 10 增强 `#line (L1, C1) - (L2, C2) offset "file"` 行列映射并配对 `#line default`。
   - 验证：新增 `CompilerDiagnosticsAndLineMapTests` 6 项测试（LF/CRLF 跨行诊断 `WOW003`/`WOW004`/`WOW005`/`WOW006`/`WOW007`/`WOW008`/`WOW009`/`WOW010` 精确偏移与行列、LSP 0-based 缩进诊断范围、全模板/参数/样式表达式增强 `#line` 映射校验）并更新 `CompilerTokenCodegenTests`；`build/verify.ps1 -Gpu -Aot` 全部通过（249/249 测试、0 警告、0 个 IL 警告、AOT 10.7 MB、GPU/AOT 45/45）。
