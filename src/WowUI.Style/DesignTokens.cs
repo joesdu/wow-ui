@@ -437,9 +437,13 @@ public static class FastColor
     }
 }
 
-/// <summary>Marks a Design Token record for AOT zero-reflection TokenPatch generation.</summary>
+/// <summary>Marks a Design Token record/struct/class for AOT zero-reflection TokenPatch generation.</summary>
 [AttributeUsage(AttributeTargets.Struct | AttributeTargets.Class)]
 public sealed class DesignTokenAttribute : Attribute;
+
+/// <summary>Excludes a specific member or constructor parameter from the generated <c>&lt;Name&gt;Patch</c> struct.</summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter | AttributeTargets.Field)]
+public sealed class DesignTokenIgnoreAttribute : Attribute;
 
 /// <summary>
 /// Implemented by component Design Token value types that can derive defaults from an <see cref="AliasToken"/>
@@ -498,78 +502,7 @@ public readonly record struct SeedToken(
         ZIndexPopupBase: 1000);
 }
 
-/// <summary>Zero-reflection partial SeedToken override for ConfigProvider.</summary>
-public struct SeedTokenPatch
-{
-    public Optional<ColorRgba> ColorPrimary;
-    public Optional<ColorRgba> ColorSuccess;
-    public Optional<ColorRgba> ColorWarning;
-    public Optional<ColorRgba> ColorError;
-    public Optional<ColorRgba> ColorInfo;
-    public Optional<ColorRgba> ColorLink;
-    public Optional<ColorRgba> ColorBgBase;
-    public Optional<ColorRgba> ColorTextBase;
-    public Optional<float> FontSize;
-    public Optional<float> BorderRadius;
-    public Optional<float> ControlHeight;
-    public Optional<float> SizeUnit;
-    public Optional<float> SizeStep;
-    public Optional<float> LineWidth;
-    public Optional<float> MotionUnit;
-    public Optional<bool> Motion;
-    public Optional<bool> Wireframe;
-    public Optional<float> OpacityImage;
-    public Optional<int> ZIndexBase;
-    public Optional<int> ZIndexPopupBase;
-
-    public SeedToken ApplyTo(in SeedToken baseToken) => new(
-        ColorPrimary.OrElse(baseToken.ColorPrimary),
-        ColorSuccess.OrElse(baseToken.ColorSuccess),
-        ColorWarning.OrElse(baseToken.ColorWarning),
-        ColorError.OrElse(baseToken.ColorError),
-        ColorInfo.OrElse(baseToken.ColorInfo),
-        ColorLink.OrElse(baseToken.ColorLink),
-        ColorBgBase.OrElse(baseToken.ColorBgBase),
-        ColorTextBase.OrElse(baseToken.ColorTextBase),
-        FontSize.OrElse(baseToken.FontSize),
-        BorderRadius.OrElse(baseToken.BorderRadius),
-        ControlHeight.OrElse(baseToken.ControlHeight),
-        SizeUnit.OrElse(baseToken.SizeUnit),
-        SizeStep.OrElse(baseToken.SizeStep),
-        LineWidth.OrElse(baseToken.LineWidth),
-        MotionUnit.OrElse(baseToken.MotionUnit),
-        Motion.OrElse(baseToken.Motion),
-        Wireframe.OrElse(baseToken.Wireframe),
-        OpacityImage.OrElse(baseToken.OpacityImage),
-        ZIndexBase.OrElse(baseToken.ZIndexBase),
-        ZIndexPopupBase.OrElse(baseToken.ZIndexPopupBase));
-
-    public uint GetHash()
-    {
-        var hc = new HashCode();
-        hc.Add(ColorPrimary);
-        hc.Add(ColorSuccess);
-        hc.Add(ColorWarning);
-        hc.Add(ColorError);
-        hc.Add(ColorInfo);
-        hc.Add(ColorLink);
-        hc.Add(ColorBgBase);
-        hc.Add(ColorTextBase);
-        hc.Add(FontSize);
-        hc.Add(BorderRadius);
-        hc.Add(ControlHeight);
-        hc.Add(SizeUnit);
-        hc.Add(SizeStep);
-        hc.Add(LineWidth);
-        hc.Add(MotionUnit);
-        hc.Add(Motion);
-        hc.Add(Wireframe);
-        hc.Add(OpacityImage);
-        hc.Add(ZIndexBase);
-        hc.Add(ZIndexPopupBase);
-        return unchecked((uint)hc.ToHashCode());
-    }
-}
+// SeedTokenPatch is auto-generated at compile time by DesignTokenSourceGenerator from [DesignToken] SeedToken.
 
 /// <summary>Tier 2: Algorithm-derived map tokens (Ant Design v5 MapToken equivalent).</summary>
 public readonly record struct MapToken(

@@ -18,25 +18,20 @@ public readonly record struct ButtonToken(
 {
     static ButtonToken IComponentToken<ButtonToken>.FromAlias(in AliasToken alias) => FromAlias(in alias, default);
 
-    public static ButtonToken FromAlias(in AliasToken alias, in ButtonTokenPatch patch = default) => new(
-        Alias: alias,
-        PrimaryColor: patch.PrimaryColor.OrElse(ColorRgba.FromHex("#FFFFFF")),
-        ContentFontSize: patch.ContentFontSize.OrElse(alias.FontSize),
-        PaddingInline: patch.PaddingInline.OrElse(alias.PaddingMD - 1f),
-        BorderRadius: patch.BorderRadius.OrElse(alias.BorderRadius),
-        ControlHeight: patch.ControlHeight.OrElse(alias.ControlHeight));
+    public static ButtonToken FromAlias(in AliasToken alias, in ButtonTokenPatch patch = default)
+    {
+        var defaults = new ButtonToken(
+            Alias: alias,
+            PrimaryColor: ColorRgba.FromHex("#FFFFFF"),
+            ContentFontSize: alias.FontSize,
+            PaddingInline: alias.PaddingMD - 1f,
+            BorderRadius: alias.BorderRadius,
+            ControlHeight: alias.ControlHeight);
+        return patch.HasAnyOverride ? patch.ApplyTo(in defaults) : defaults;
+    }
 }
 
-public struct ButtonTokenPatch
-{
-    public Optional<ColorRgba> PrimaryColor;
-    public Optional<float> ContentFontSize;
-    public Optional<float> PaddingInline;
-    public Optional<float> BorderRadius;
-    public Optional<float> ControlHeight;
-
-    public uint GetHash() => unchecked((uint)HashCode.Combine(PrimaryColor, ContentFontSize, PaddingInline, BorderRadius, ControlHeight));
-}
+// ButtonTokenPatch is auto-generated at compile time by DesignTokenSourceGenerator from [DesignToken] ButtonToken.
 
 /// <summary>
 /// Ant Design ConfigProvider: supports nested theme scopes, dynamic algorithm switching, and live Token editing.
