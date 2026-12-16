@@ -164,6 +164,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
     private readonly ImpellerGraphicsApi _graphicsApi;
     private readonly ImpellerFontRegistry _fontRegistry;
+    private readonly Lock _lifecycleLock = new();
+    private readonly Lock _metricsCacheLock = new();
+    private readonly Lock _statsLock = new();
     private readonly Dictionary<ParagraphCacheKey, ImpellerParagraph> _nativeParagraphCache = new();
     private readonly Dictionary<RichParagraphCacheKey, ImpellerParagraph> _nativeRichParagraphCache = new();
     private readonly Dictionary<uint, CachedNativeLayer> _nativeLayerCache = new();
@@ -172,6 +175,14 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     private readonly Dictionary<string, int> _headlessParagraphCache = new(StringComparer.Ordinal);
     private readonly List<ScriptFontRun> _scriptRunScratch = new(8);
     private readonly ImpellerTextMeasurer _textMeasurer;
+
+    private RenderExecutionMode _executionMode;
+    private ImpellerRasterThread? _rasterThread;
+    private int _modeSwitchCount;
+    private int _maxObservedQueueDepthHistory;
+    private long _backpressureWaitCountHistory;
+    private int _nativeParagraphCachesDirty;
+    private GpuCacheStats _publishedStats;
 
     private long _displayListCacheHits;
     private long _displayListCacheMisses;
@@ -196,10 +207,14 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     private int _swapchainRecoveryRetries;
 
     private int _submittedFrames;
+    private int _completedFrames;
     private int _gpuPresentedFrames;
     private int _lastCommandCount;
+    private int _lastSubmitThreadId;
+    private int _lastRasterThreadId;
+    private long _lastRasterMsBits;
     private ImpellerStartupTimings _startupTimings;
-    private bool _disposed;
+    private int _disposedFlag;
 
     public ImpellerRenderBackend(
         ImpellerGraphicsApi graphicsApi = ImpellerGraphicsApi.Auto,
@@ -207,10 +222,17 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         FontRegistryOptions? fontOptions = null)
     {
         _graphicsApi = graphicsApi == ImpellerGraphicsApi.Auto ? DetectDefaultApi() : graphicsApi;
-        ExecutionMode = executionMode;
+        _executionMode = executionMode;
         _fontRegistry = new ImpellerFontRegistry(fontOptions);
         _primaryFontFamily = _fontRegistry.PrimaryFamily;
         _textMeasurer = new ImpellerTextMeasurer(this);
+
+        if (_executionMode == RenderExecutionMode.DualThreadPipelined)
+        {
+            _rasterThread = new ImpellerRasterThread(ExecuteFrameCore);
+        }
+
+        PublishCacheStats();
     }
 
     /// <summary>Text measurer backed by NImpeller <see cref="ImpellerParagraph"/> metrics when GPU typography is active, falling back cleanly to <see cref="EstimatedTextMeasurer"/> in headless mode.</summary>
@@ -223,22 +245,35 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     public FontRegistryOptions FontOptions => _fontRegistry.Options;
 
     public string BackendName => IsNativeGpuActive
-        ? $"NImpeller ({_graphicsApi} Live GPU)"
-        : $"NImpeller ({_graphicsApi} Headless)";
+        ? $"NImpeller ({_graphicsApi} Live GPU, {(_executionMode == RenderExecutionMode.DualThreadPipelined ? "DualThread" : "SingleThread")})"
+        : $"NImpeller ({_graphicsApi} Headless, {(_executionMode == RenderExecutionMode.DualThreadPipelined ? "DualThread" : "SingleThread")})";
 
-    public RenderExecutionMode ExecutionMode { get; }
-    public bool IsNativeGpuActive => _context is not null && _hwnd != 0;
-    public bool IsDisposed => _disposed;
-    public bool IsSurfaceMinimized => _isSurfaceMinimized;
-    public int SurfacePhysicalWidth => _surfacePhysicalWidth;
-    public int SurfacePhysicalHeight => _surfacePhysicalHeight;
-    public float SurfaceScaleFactor => _surfaceScaleFactor;
-    public bool SwapchainNeedsRecreate => _swapchainNeedsRecreate;
-    public int SwapchainRecreateCount => _swapchainRecreateCount;
-    public int SwapchainRecoveryRetries => _swapchainRecoveryRetries;
-    public int SubmittedFrames => _submittedFrames;
-    public int GpuPresentedFrames => _gpuPresentedFrames;
-    public int LastCommandCount => _lastCommandCount;
+    public RenderExecutionMode ExecutionMode => _executionMode;
+    public bool IsDualThreadActive => Volatile.Read(ref _rasterThread) is { IsAlive: true };
+    public int RasterThreadId => Volatile.Read(ref _rasterThread)?.ThreadId ?? 0;
+    public int LastSubmitThreadId => Volatile.Read(ref _lastSubmitThreadId);
+    public int LastRasterThreadId => Volatile.Read(ref _lastRasterThreadId);
+    public int CompletedFrames => Volatile.Read(ref _completedFrames);
+    public double LastRasterMs => BitConverter.Int64BitsToDouble(Volatile.Read(ref _lastRasterMsBits));
+    public int ModeSwitchCount => Volatile.Read(ref _modeSwitchCount);
+    public int MaxObservedQueueDepth => Math.Max(_maxObservedQueueDepthHistory, Volatile.Read(ref _rasterThread)?.MaxObservedQueueDepth ?? 0);
+    public long BackpressureWaitCount => _backpressureWaitCountHistory + (Volatile.Read(ref _rasterThread)?.BackpressureWaitCount ?? 0);
+
+    /// <summary>Optional diagnostic callback raised on the frame-executing thread (UI thread in SingleThreaded, Raster thread in DualThreadPipelined).</summary>
+    public event Action<DisplayList>? RasterFrameExecuting;
+
+    public bool IsNativeGpuActive => Volatile.Read(ref _context) is not null && Volatile.Read(ref _hwnd) != 0;
+    public bool IsDisposed => Volatile.Read(ref _disposedFlag) != 0;
+    public bool IsSurfaceMinimized => Volatile.Read(ref _isSurfaceMinimized);
+    public int SurfacePhysicalWidth => Volatile.Read(ref _surfacePhysicalWidth);
+    public int SurfacePhysicalHeight => Volatile.Read(ref _surfacePhysicalHeight);
+    public float SurfaceScaleFactor => Volatile.Read(ref _surfaceScaleFactor);
+    public bool SwapchainNeedsRecreate => Volatile.Read(ref _swapchainNeedsRecreate);
+    public int SwapchainRecreateCount => Volatile.Read(ref _swapchainRecreateCount);
+    public int SwapchainRecoveryRetries => Volatile.Read(ref _swapchainRecoveryRetries);
+    public int SubmittedFrames => Volatile.Read(ref _submittedFrames);
+    public int GpuPresentedFrames => Volatile.Read(ref _gpuPresentedFrames);
+    public int LastCommandCount => Volatile.Read(ref _lastCommandCount);
     public int RegisteredFontCount => _fontRegistry.RegisteredFontCount;
     public int DeferredFontCount => _fontRegistry.DeferredFontCount;
     public bool IsCjkFontLoaded => _fontRegistry.IsCjkLoaded;
@@ -249,10 +284,64 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     /// <summary>Measured startup phase timings captured during the most recent <see cref="AttachWin32VulkanWindow"/> call.</summary>
     public ImpellerStartupTimings StartupTimings => _startupTimings;
 
+    /// <summary>
+    /// Dynamically switches between <see cref="RenderExecutionMode.SingleThreaded"/> and
+    /// <see cref="RenderExecutionMode.DualThreadPipelined"/> with a clean synchronous drain barrier.
+    /// </summary>
+    public void SetExecutionMode(RenderExecutionMode mode)
+    {
+        ThrowIfOnRasterThread(nameof(SetExecutionMode));
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+
+        lock (_lifecycleLock)
+        {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
+            if (_executionMode == mode) return;
+
+            if (mode == RenderExecutionMode.SingleThreaded)
+            {
+                if (_rasterThread is { } existing)
+                {
+                    existing.Flush();
+                    _maxObservedQueueDepthHistory = Math.Max(_maxObservedQueueDepthHistory, existing.MaxObservedQueueDepth);
+                    _backpressureWaitCountHistory += existing.BackpressureWaitCount;
+                    existing.Dispose();
+                    Volatile.Write(ref _rasterThread, null);
+                }
+                _executionMode = RenderExecutionMode.SingleThreaded;
+            }
+            else
+            {
+                var next = new ImpellerRasterThread(ExecuteFrameCore);
+                Volatile.Write(ref _rasterThread, next);
+                _executionMode = RenderExecutionMode.DualThreadPipelined;
+            }
+
+            Interlocked.Increment(ref _modeSwitchCount);
+            PublishCacheStats();
+        }
+    }
+
+    /// <summary>Blocks until all previously submitted frames have completed rasterization and presentation.</summary>
+    public void Flush()
+    {
+        if (IsDisposed) return;
+        Volatile.Read(ref _rasterThread)?.Flush();
+    }
+
+    private void ThrowIfOnRasterThread(string operationName)
+    {
+        var raster = Volatile.Read(ref _rasterThread);
+        if (raster is not null && Environment.CurrentManagedThreadId == raster.ThreadId)
+        {
+            throw new InvalidOperationException($"Cannot invoke {operationName} re-entrantly from the dedicated Raster thread.");
+        }
+    }
+
     /// <summary>Registers a custom font face (file path or in-memory bytes, eager or lazy) and invalidates cached paragraphs.</summary>
     public bool RegisterFont(FontRegistration registration)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         var ok = _fontRegistry.RegisterFont(registration);
         if (ok && !registration.LazyLoad)
         {
@@ -264,7 +353,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     /// <summary>Triggers on-demand registration of deferred CJK fonts immediately (returns true when CJK fonts are loaded).</summary>
     public bool EnsureCjkFontsLoaded()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         var hadCjk = _fontRegistry.IsCjkLoaded;
         var loaded = _fontRegistry.EnsureCjkFontsLoaded();
         if (!hadCjk && loaded)
@@ -303,32 +392,56 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         float initialScaleFactor = 1f,
         bool enableValidation = false)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfOnRasterThread(nameof(AttachWin32VulkanWindow));
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Win32 Vulkan swapchain attachment is only supported on Windows.");
 
-        ReleaseGpuResources();
+        lock (_lifecycleLock)
+        {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
+            if (_rasterThread is { } raster)
+            {
+                raster.InvokeBarrier(() => AttachWin32VulkanWindowCore(hInstance, hwnd, initialPhysicalWidth, initialPhysicalHeight, initialScaleFactor, enableValidation));
+            }
+            else
+            {
+                AttachWin32VulkanWindowCore(hInstance, hwnd, initialPhysicalWidth, initialPhysicalHeight, initialScaleFactor, enableValidation);
+            }
+        }
+    }
+
+    private void AttachWin32VulkanWindowCore(
+        nint hInstance,
+        nint hwnd,
+        int initialPhysicalWidth,
+        int initialPhysicalHeight,
+        float initialScaleFactor,
+        bool enableValidation)
+    {
+        ReleaseGpuResourcesCore();
 
         try
         {
             _hInstance = hInstance;
-            _hwnd = hwnd;
-            _surfacePhysicalWidth = Math.Max(0, initialPhysicalWidth);
-            _surfacePhysicalHeight = Math.Max(0, initialPhysicalHeight);
-            _surfaceScaleFactor = MathF.Max(0.5f, initialScaleFactor);
-            _isSurfaceMinimized = false;
-            _swapchainNeedsRecreate = false;
+            Volatile.Write(ref _hwnd, hwnd);
+            Volatile.Write(ref _surfacePhysicalWidth, Math.Max(0, initialPhysicalWidth));
+            Volatile.Write(ref _surfacePhysicalHeight, Math.Max(0, initialPhysicalHeight));
+            Volatile.Write(ref _surfaceScaleFactor, MathF.Max(0.5f, initialScaleFactor));
+            Volatile.Write(ref _isSurfaceMinimized, false);
+            Volatile.Write(ref _swapchainNeedsRecreate, false);
 
             var t0 = Stopwatch.GetTimestamp();
             _vulkanLoader = new Win32VulkanLoader();
             var tLoader = Stopwatch.GetTimestamp();
 
             Func<nint, nint, nint> procResolver = _vulkanLoader.GetInstanceProcAddr;
-            _context = ImpellerContext.CreateVulkanNew(procResolver, enableValidation);
-            if (_context is null)
+            var ctx = ImpellerContext.CreateVulkanNew(procResolver, enableValidation);
+            if (ctx is null)
                 throw new InvalidOperationException("ImpellerContext.CreateVulkanNew returned null. Verify Vulkan GPU support.");
+            Volatile.Write(ref _context, ctx);
 
-            var vkInfo = _context.GetVulkanInfo()
+            var vkInfo = ctx.GetVulkanInfo()
                 ?? throw new InvalidOperationException("ImpellerContext.GetVulkanInfo() failed after Vulkan context creation.");
             var tContext = Stopwatch.GetTimestamp();
 
@@ -336,7 +449,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             _swapchain = CreateWin32Swapchain(_surfacePhysicalWidth, _surfacePhysicalHeight);
             var tSwapchain = Stopwatch.GetTimestamp();
 
-            (_typography, _primaryFontFamily, var fontReadMs, var fontRegMs, var fontBytes, var fontsLoaded) = _fontRegistry.AttachNative();
+            (var typo, _primaryFontFamily, var fontReadMs, var fontRegMs, var fontBytes, var fontsLoaded) = _fontRegistry.AttachNative();
+            Volatile.Write(ref _typography, typo);
 
             _startupTimings = new ImpellerStartupTimings(
                 VulkanLoaderMs: ElapsedMs(t0, tLoader),
@@ -346,31 +460,50 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
                 FontRegisterMs: fontRegMs,
                 FontBytesLoaded: fontBytes,
                 FontsLoaded: fontsLoaded);
+            PublishCacheStats();
         }
         catch
         {
-            ReleaseGpuResources();
+            ReleaseGpuResourcesCore();
             throw;
         }
     }
 
     /// <summary>
     /// Notifies the backend of a window resize, minimize (0x0), restore, or DPI scale change.
-    /// Minimized windows release the active swapchain immediately; resize/restore defers recreation to the next submitted frame.
+    /// In <see cref="RenderExecutionMode.DualThreadPipelined"/> mode, runs through a clean synchronous Raster barrier
+    /// so swapchain disposal/recreation never races with in-flight Vulkan acquire/draw/present calls.
     /// </summary>
     public void OnSurfaceChanged(int physicalWidth, int physicalHeight, float scaleFactor = 1f)
     {
-        if (_disposed) return;
+        ThrowIfOnRasterThread(nameof(OnSurfaceChanged));
+        if (IsDisposed) return;
 
+        lock (_lifecycleLock)
+        {
+            if (IsDisposed) return;
+            if (_rasterThread is { } raster)
+            {
+                raster.InvokeBarrier(() => OnSurfaceChangedCore(physicalWidth, physicalHeight, scaleFactor));
+            }
+            else
+            {
+                OnSurfaceChangedCore(physicalWidth, physicalHeight, scaleFactor);
+            }
+        }
+    }
+
+    private void OnSurfaceChangedCore(int physicalWidth, int physicalHeight, float scaleFactor)
+    {
         var clampedScale = MathF.Max(0.5f, scaleFactor);
         var scaleChanged = MathF.Abs(clampedScale - _surfaceScaleFactor) > 0.0001f;
-        _surfaceScaleFactor = clampedScale;
+        Volatile.Write(ref _surfaceScaleFactor, clampedScale);
 
         if (physicalWidth <= 0 || physicalHeight <= 0)
         {
-            _isSurfaceMinimized = true;
-            _surfacePhysicalWidth = 0;
-            _surfacePhysicalHeight = 0;
+            Volatile.Write(ref _isSurfaceMinimized, true);
+            Volatile.Write(ref _surfacePhysicalWidth, 0);
+            Volatile.Write(ref _surfacePhysicalHeight, 0);
             if (_swapchain is not null)
             {
                 // Release swapchain images while minimized; Impeller owns and destroys the underlying VkSurfaceKHR.
@@ -379,7 +512,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
                 _swapchainPhysicalWidth = 0;
                 _swapchainPhysicalHeight = 0;
             }
-            _swapchainNeedsRecreate = true;
+            Volatile.Write(ref _swapchainNeedsRecreate, true);
             return;
         }
 
@@ -389,32 +522,68 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             || physicalHeight != _surfacePhysicalHeight
             || (_swapchainPhysicalWidth > 0 && (physicalWidth != _swapchainPhysicalWidth || physicalHeight != _swapchainPhysicalHeight));
 
-        _isSurfaceMinimized = false;
-        _surfacePhysicalWidth = physicalWidth;
-        _surfacePhysicalHeight = physicalHeight;
+        Volatile.Write(ref _isSurfaceMinimized, false);
+        Volatile.Write(ref _surfacePhysicalWidth, physicalWidth);
+        Volatile.Write(ref _surfacePhysicalHeight, physicalHeight);
 
         if (sizeChanged || scaleChanged)
         {
-            _swapchainNeedsRecreate = true;
+            Volatile.Write(ref _swapchainNeedsRecreate, true);
         }
     }
 
     public void SubmitFrame(DisplayList displayList, float viewportWidth, float viewportHeight, float scaleFactor)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfOnRasterThread(nameof(SubmitFrame));
 
-        if (_isSurfaceMinimized || viewportWidth <= 0f || viewportHeight <= 0f)
+        lock (_lifecycleLock)
+        {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
+
+            if (IsSurfaceMinimized || viewportWidth <= 0f || viewportHeight <= 0f)
+                return;
+
+            Volatile.Write(ref _lastSubmitThreadId, Environment.CurrentManagedThreadId);
+            Interlocked.Increment(ref _submittedFrames);
+            Volatile.Write(ref _lastCommandCount, displayList.CommandCount);
+
+            var raster = _rasterThread;
+            if (raster is not null)
+            {
+                // Barrier synchronously on the first frame after resize/restore/DPI change so swapchain recreation commits cleanly;
+                // all steady-state frames pipeline asynchronously across the bounded single-slot frame queue.
+                var waitForSurfaceBarrier = Volatile.Read(ref _swapchainNeedsRecreate);
+                raster.EnqueueFrame(displayList, viewportWidth, viewportHeight, scaleFactor, waitForCompletion: waitForSurfaceBarrier);
+                return;
+            }
+
+            ExecuteFrameCore(displayList, viewportWidth, viewportHeight, scaleFactor);
+        }
+    }
+
+    private void ExecuteFrameCore(DisplayList displayList, float viewportWidth, float viewportHeight, float scaleFactor)
+    {
+        if (IsDisposed || Volatile.Read(ref _isSurfaceMinimized) || viewportWidth <= 0f || viewportHeight <= 0f)
             return;
 
-        _submittedFrames++;
-        _lastCommandCount = displayList.CommandCount;
+        var t0 = Stopwatch.GetTimestamp();
+        Volatile.Write(ref _lastRasterThreadId, Environment.CurrentManagedThreadId);
+
+        if (Interlocked.Exchange(ref _nativeParagraphCachesDirty, 0) != 0)
+        {
+            ClearNativeParagraphCachesCore();
+        }
+
+        RasterFrameExecuting?.Invoke(displayList);
 
         var clampedScale = MathF.Max(0.5f, scaleFactor);
-        var targetPhysWidth = _surfacePhysicalWidth > 0
-            ? _surfacePhysicalWidth
+        var surfW = Volatile.Read(ref _surfacePhysicalWidth);
+        var surfH = Volatile.Read(ref _surfacePhysicalHeight);
+        var targetPhysWidth = surfW > 0
+            ? surfW
             : Math.Max(1, (int)MathF.Ceiling(viewportWidth * clampedScale));
-        var targetPhysHeight = _surfacePhysicalHeight > 0
-            ? _surfacePhysicalHeight
+        var targetPhysHeight = surfH > 0
+            ? surfH
             : Math.Max(1, (int)MathF.Ceiling(viewportHeight * clampedScale));
 
         if (!IsNativeGpuActive || _context is null)
@@ -423,10 +592,13 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             {
                 _swapchainPhysicalWidth = targetPhysWidth;
                 _swapchainPhysicalHeight = targetPhysHeight;
-                _swapchainNeedsRecreate = false;
+                Volatile.Write(ref _swapchainNeedsRecreate, false);
             }
             RetireHeadlessLayers(displayList);
             TrackHeadlessStats(displayList, displayList);
+            PublishCacheStats();
+            Volatile.Write(ref _lastRasterMsBits, BitConverter.DoubleToInt64Bits(ElapsedMs(t0, Stopwatch.GetTimestamp())));
+            Interlocked.Increment(ref _completedFrames);
             return;
         }
 
@@ -437,13 +609,21 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             || (_swapchainPhysicalWidth > 0 && (_swapchainPhysicalWidth != targetPhysWidth || _swapchainPhysicalHeight != targetPhysHeight)))
         {
             if (!TryRecreateSwapchain(targetPhysWidth, targetPhysHeight))
+            {
+                Volatile.Write(ref _lastRasterMsBits, BitConverter.DoubleToInt64Bits(ElapsedMs(t0, Stopwatch.GetTimestamp())));
+                Interlocked.Increment(ref _completedFrames);
                 return;
+            }
         }
 
         var cullRect = new ImpellerRect(0, 0, targetPhysWidth, targetPhysHeight);
 
         using var builder = ImpellerDisplayListBuilder.New(cullRect);
-        if (builder is null) return;
+        if (builder is null)
+        {
+            Interlocked.Increment(ref _completedFrames);
+            return;
+        }
 
         // 1. Clear framebuffer to active AntD theme layout background
         using (var clearPaint = ImpellerPaint.New())
@@ -462,7 +642,11 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
         using var fillPaint = ImpellerPaint.New();
         using var strokePaint = ImpellerPaint.New();
-        if (fillPaint is null || strokePaint is null) return;
+        if (fillPaint is null || strokePaint is null)
+        {
+            Interlocked.Increment(ref _completedFrames);
+            return;
+        }
 
         fillPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
         strokePaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleStroke);
@@ -474,20 +658,29 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
         // 4. Finalize immutable ImpellerDisplayList, draw to Vulkan Swapchain surface, and Present (with 1-shot swapchain recovery).
         using var nativeDisplayList = builder.CreateDisplayListNew();
-        if (nativeDisplayList is null) return;
-
-        if (TryDrawAndPresent(nativeDisplayList))
+        if (nativeDisplayList is null)
         {
-            _gpuPresentedFrames++;
+            Interlocked.Increment(ref _completedFrames);
             return;
         }
 
-        // Recover once from transient VK_ERROR_OUT_OF_DATE_KHR / surface resize race.
-        _swapchainRecoveryRetries++;
-        if (TryRecreateSwapchain(targetPhysWidth, targetPhysHeight) && TryDrawAndPresent(nativeDisplayList))
+        if (TryDrawAndPresent(nativeDisplayList))
         {
-            _gpuPresentedFrames++;
+            Interlocked.Increment(ref _gpuPresentedFrames);
         }
+        else
+        {
+            // Recover once from transient VK_ERROR_OUT_OF_DATE_KHR / surface resize race.
+            Interlocked.Increment(ref _swapchainRecoveryRetries);
+            if (TryRecreateSwapchain(targetPhysWidth, targetPhysHeight) && TryDrawAndPresent(nativeDisplayList))
+            {
+                Interlocked.Increment(ref _gpuPresentedFrames);
+            }
+        }
+
+        PublishCacheStats();
+        Volatile.Write(ref _lastRasterMsBits, BitConverter.DoubleToInt64Bits(ElapsedMs(t0, Stopwatch.GetTimestamp())));
+        Interlocked.Increment(ref _completedFrames);
     }
 
     private void ReplayCommands(
@@ -655,7 +848,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
     private bool TryRecreateSwapchain(int physWidth, int physHeight)
     {
-        if (_disposed || _context is null || _vulkanLoader is null || _vkInstance == 0 || _hwnd == 0 || physWidth <= 0 || physHeight <= 0)
+        if (IsDisposed || _context is null || _vulkanLoader is null || _vkInstance == 0 || _hwnd == 0 || physWidth <= 0 || physHeight <= 0)
             return false;
 
         // Dispose existing swapchain first (Impeller releases the old VkSwapchainKHR and its owned VkSurfaceKHR).
@@ -678,8 +871,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             _swapchain = next;
             _swapchainPhysicalWidth = physWidth;
             _swapchainPhysicalHeight = physHeight;
-            _swapchainNeedsRecreate = false;
-            _swapchainRecreateCount++;
+            Volatile.Write(ref _swapchainNeedsRecreate, false);
+            Interlocked.Increment(ref _swapchainRecreateCount);
             return true;
         }
         catch
@@ -741,7 +934,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     /// </summary>
     public bool TryMeasureParagraphDirect(in TextMeasureRequest request, out TextMetrics metrics)
     {
-        if (_disposed || _typography is null)
+        if (IsDisposed || Volatile.Read(ref _typography) is null)
         {
             metrics = default;
             return false;
@@ -783,7 +976,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         TextParagraphStyle? style,
         out RichTextMetrics metrics)
     {
-        if (_disposed || _typography is null)
+        if (IsDisposed || Volatile.Read(ref _typography) is null)
         {
             metrics = default;
             return false;
@@ -862,7 +1055,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     {
         EnsureFontsLoadedForParagraph(plainText, style);
 
-        if (!_disposed && _typography is not null
+        if (!IsDisposed && Volatile.Read(ref _typography) is not null
             && TryMeasureRichParagraphDirect(plainText, defaultFontSize, maxWidth, style, out var nativeMetrics))
         {
             return nativeMetrics;
@@ -883,7 +1076,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             ClearTypographyCaches();
         }
 
-        if (_disposed || _typography is null)
+        if (IsDisposed || Volatile.Read(ref _typography) is null)
         {
             return EstimatedTextMeasurer.Instance.Measure(in request);
         }
@@ -894,19 +1087,24 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         var family = string.IsNullOrEmpty(request.FontFamily) ? _primaryFontFamily : request.FontFamily;
         var key = new MeasureCacheKey(request.Text ?? string.Empty, fontSize, request.FontWeight, request.LineHeight, family, widthBucket);
 
-        if (_textMetricsCache.TryGetValue(key, out var cached))
+        lock (_metricsCacheLock)
         {
-            return cached;
-        }
-
-        if (_textMetricsCache.Count > 1024)
-        {
-            _textMetricsCache.Clear();
+            if (_textMetricsCache.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
         }
 
         if (TryMeasureParagraphDirect(in request, out var measured))
         {
-            _textMetricsCache[key] = measured;
+            lock (_metricsCacheLock)
+            {
+                if (_textMetricsCache.Count > 1024)
+                {
+                    _textMetricsCache.Clear();
+                }
+                _textMetricsCache[key] = measured;
+            }
             return measured;
         }
 
@@ -954,7 +1152,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         float layoutWidth,
         TextParagraphStyle? style)
     {
-        if (_typography is null) return null;
+        var typo = Volatile.Read(ref _typography);
+        if (typo is null) return null;
 
         EnsureFontsLoadedForParagraph(text, style);
 
@@ -979,98 +1178,102 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             _fontRegistry.GetFamilyCoverage,
             _primaryFontFamily);
 
-        using var fgPaint = ImpellerPaint.New();
-        using var rootStyle = ImpellerParagraphStyle.New();
-        using var pb = _typography.ParagraphBuilderNew();
-        if (fgPaint is null || rootStyle is null || pb is null) return null;
+        // Synchronize process-shared ImpellerTypographyContext across UI thread (layout measurement) and Raster thread (drawing).
+        lock (ImpellerFontRegistry.NativeTypographyLock)
+        {
+            using var fgPaint = ImpellerPaint.New();
+            using var rootStyle = ImpellerParagraphStyle.New();
+            using var pb = typo.ParagraphBuilderNew();
+            if (fgPaint is null || rootStyle is null || pb is null) return null;
 
-        fgPaint.SetColor(ToImpellerColor(colorRgba));
-        fgPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
+            fgPaint.SetColor(ToImpellerColor(colorRgba));
+            fgPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
 
-        rootStyle.SetForeground(fgPaint);
-        rootStyle.SetFontFamily(rootFamily);
-        rootStyle.SetFontSize(baseSize);
-        rootStyle.SetFontWeight(ToImpellerFontWeight(baseWeight));
-        rootStyle.SetFontStyle(ToImpellerFontStyle(baseFontStyle));
-        if (baseLineHeight > 0f)
-        {
-            rootStyle.SetHeight(baseLineHeight);
-        }
-        if (maxLines > 0)
-        {
-            rootStyle.SetMaxLines(maxLines);
-        }
-        if (!string.IsNullOrEmpty(ellipsis))
-        {
-            rootStyle.SetEllipsis(ellipsis);
-        }
-        if (baseDecorations != TextDecorations.None)
-        {
-            rootStyle.SetTextDecoration(ToImpellerDecoration(baseDecorations, baseDecorationColor));
-        }
-        rootStyle.SetTextAlignment(ToImpellerTextAlignment(alignment));
-        rootStyle.SetTextDirection(ImpellerTextDirection.kImpellerTextDirectionLTR);
-
-        pb.PushStyle(rootStyle);
-
-        if (style?.Spans is { Count: > 0 } spans)
-        {
-            for (var i = 0; i < spans.Count; i++)
+            rootStyle.SetForeground(fgPaint);
+            rootStyle.SetFontFamily(rootFamily);
+            rootStyle.SetFontSize(baseSize);
+            rootStyle.SetFontWeight(ToImpellerFontWeight(baseWeight));
+            rootStyle.SetFontStyle(ToImpellerFontStyle(baseFontStyle));
+            if (baseLineHeight > 0f)
             {
-                var span = spans[i];
-                if (string.IsNullOrEmpty(span.Text)) continue;
+                rootStyle.SetHeight(baseLineHeight);
+            }
+            if (maxLines > 0)
+            {
+                rootStyle.SetMaxLines(maxLines);
+            }
+            if (!string.IsNullOrEmpty(ellipsis))
+            {
+                rootStyle.SetEllipsis(ellipsis);
+            }
+            if (baseDecorations != TextDecorations.None)
+            {
+                rootStyle.SetTextDecoration(ToImpellerDecoration(baseDecorations, baseDecorationColor));
+            }
+            rootStyle.SetTextAlignment(ToImpellerTextAlignment(alignment));
+            rootStyle.SetTextDirection(ImpellerTextDirection.kImpellerTextDirectionLTR);
 
-                var runColor = span.ColorRgba != 0u ? span.ColorRgba : colorRgba;
-                var runSize = span.FontSize > 0f ? span.FontSize : baseSize;
-                var runWeight = span.FontWeight > 0 ? span.FontWeight : baseWeight;
-                var runFontStyle = span.FontStyle != TextFontStyle.Normal ? span.FontStyle : baseFontStyle;
-                var runLineHeight = span.LineHeight > 0f ? span.LineHeight : baseLineHeight;
-                var runDeco = span.Decorations != TextDecorations.None ? span.Decorations : baseDecorations;
-                var runDecoColor = span.DecorationColorRgba != 0u
-                    ? span.DecorationColorRgba
-                    : (span.Decorations != TextDecorations.None ? runColor : baseDecorationColor);
-                var runChain = !string.IsNullOrWhiteSpace(span.FontFamily)
-                    ? FontFallbackResolver.BuildFallbackChain(span.FontFamily, style.FontFallbackChain, _fontRegistry.Options.DefaultFallbackChain, _primaryFontFamily)
-                    : defaultChain;
+            pb.PushStyle(rootStyle);
 
+            if (style?.Spans is { Count: > 0 } spans)
+            {
+                for (var i = 0; i < spans.Count; i++)
+                {
+                    var span = spans[i];
+                    if (string.IsNullOrEmpty(span.Text)) continue;
+
+                    var runColor = span.ColorRgba != 0u ? span.ColorRgba : colorRgba;
+                    var runSize = span.FontSize > 0f ? span.FontSize : baseSize;
+                    var runWeight = span.FontWeight > 0 ? span.FontWeight : baseWeight;
+                    var runFontStyle = span.FontStyle != TextFontStyle.Normal ? span.FontStyle : baseFontStyle;
+                    var runLineHeight = span.LineHeight > 0f ? span.LineHeight : baseLineHeight;
+                    var runDeco = span.Decorations != TextDecorations.None ? span.Decorations : baseDecorations;
+                    var runDecoColor = span.DecorationColorRgba != 0u
+                        ? span.DecorationColorRgba
+                        : (span.Decorations != TextDecorations.None ? runColor : baseDecorationColor);
+                    var runChain = !string.IsNullOrWhiteSpace(span.FontFamily)
+                        ? FontFallbackResolver.BuildFallbackChain(span.FontFamily, style.FontFallbackChain, _fontRegistry.Options.DefaultFallbackChain, _primaryFontFamily)
+                        : defaultChain;
+
+                    AppendScriptSegmentedRun(
+                        pb,
+                        span.Text,
+                        runChain,
+                        rootFamily,
+                        runColor,
+                        span.BackgroundRgba,
+                        runSize,
+                        runWeight,
+                        runFontStyle,
+                        runLineHeight,
+                        runDeco,
+                        runDecoColor,
+                        alignment,
+                        forcePushStyle: true);
+                }
+            }
+            else if (!string.IsNullOrEmpty(text))
+            {
                 AppendScriptSegmentedRun(
                     pb,
-                    span.Text,
-                    runChain,
+                    text,
+                    defaultChain,
                     rootFamily,
-                    runColor,
-                    span.BackgroundRgba,
-                    runSize,
-                    runWeight,
-                    runFontStyle,
-                    runLineHeight,
-                    runDeco,
-                    runDecoColor,
+                    colorRgba,
+                    backgroundRgba: 0u,
+                    baseSize,
+                    baseWeight,
+                    baseFontStyle,
+                    baseLineHeight,
+                    baseDecorations,
+                    baseDecorationColor,
                     alignment,
-                    forcePushStyle: true);
+                    forcePushStyle: false);
             }
-        }
-        else if (!string.IsNullOrEmpty(text))
-        {
-            AppendScriptSegmentedRun(
-                pb,
-                text,
-                defaultChain,
-                rootFamily,
-                colorRgba,
-                backgroundRgba: 0u,
-                baseSize,
-                baseWeight,
-                baseFontStyle,
-                baseLineHeight,
-                baseDecorations,
-                baseDecorationColor,
-                alignment,
-                forcePushStyle: false);
-        }
 
-        pb.PopStyle();
-        return pb.BuildParagraphNew(layoutWidth);
+            pb.PopStyle();
+            return pb.BuildParagraphNew(layoutWidth);
+        }
     }
 
     private void AppendScriptSegmentedRun(
@@ -1164,11 +1367,28 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
     private void ClearTypographyCaches()
     {
+        lock (_metricsCacheLock)
+        {
+            _textMetricsCache.Clear();
+        }
+
+        var raster = Volatile.Read(ref _rasterThread);
+        if (raster is null || Environment.CurrentManagedThreadId == raster.ThreadId)
+        {
+            ClearNativeParagraphCachesCore();
+        }
+        else
+        {
+            Volatile.Write(ref _nativeParagraphCachesDirty, 1);
+        }
+    }
+
+    private void ClearNativeParagraphCachesCore()
+    {
         foreach (var p in _nativeParagraphCache.Values) p.Dispose();
         _nativeParagraphCache.Clear();
         foreach (var p in _nativeRichParagraphCache.Values) p.Dispose();
         _nativeRichParagraphCache.Clear();
-        _textMetricsCache.Clear();
     }
 
     private static ImpellerFontWeight ToImpellerFontWeight(int weight) => weight switch
@@ -1228,7 +1448,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             _backend = backend;
         }
 
-        public bool IsNativeBacked => !_backend._disposed && _backend._typography is not null;
+        public bool IsNativeBacked => !_backend.IsDisposed && Volatile.Read(ref _backend._typography) is not null;
 
         public TextMetrics Measure(in TextMeasureRequest request)
             => _backend.MeasureTextCached(in request);
@@ -1270,21 +1490,40 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         }
     }
 
-    public GpuCacheStats GetCacheStats()
+    private void PublishCacheStats()
     {
         var cachedParagraphs = IsNativeGpuActive
             ? (_nativeParagraphCache.Count + _nativeRichParagraphCache.Count)
             : _headlessParagraphCache.Count;
         var cachedLayers = IsNativeGpuActive ? _nativeLayerCache.Count : _headlessLayerVersions.Count;
-        var cachedDisplayLists = cachedLayers > 0 ? cachedLayers : (_submittedFrames > 0 ? 1 : 0);
-        return new GpuCacheStats(
+        var cachedDisplayLists = cachedLayers > 0 ? cachedLayers : (SubmittedFrames > 0 ? 1 : 0);
+        var snapshot = new GpuCacheStats(
             BackendName: BackendName,
             CachedDisplayLists: cachedDisplayLists,
             CachedParagraphs: cachedParagraphs,
             CachedTextures: 0,
-            EstimatedGpuMemoryBytes: cachedParagraphs * 4096L + cachedLayers * 2048L + _lastCommandCount * 64L,
-            DisplayListCacheHits: _displayListCacheHits,
-            DisplayListCacheMisses: _displayListCacheMisses);
+            EstimatedGpuMemoryBytes: cachedParagraphs * 4096L + cachedLayers * 2048L + LastCommandCount * 64L,
+            DisplayListCacheHits: Volatile.Read(ref _displayListCacheHits),
+            DisplayListCacheMisses: Volatile.Read(ref _displayListCacheMisses));
+
+        lock (_statsLock)
+        {
+            _publishedStats = snapshot;
+        }
+    }
+
+    public GpuCacheStats GetCacheStats()
+    {
+        if (!IsDisposed)
+        {
+            // Drain quietly without consuming any pending raster exception so DevTools HTTP polling never hides faults.
+            Volatile.Read(ref _rasterThread)?.WaitForIdleQuiet();
+        }
+
+        lock (_statsLock)
+        {
+            return _publishedStats;
+        }
     }
 
     private static ImpellerColor ToImpellerColor(uint argb)
@@ -1318,45 +1557,65 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         return ImpellerGraphicsApi.Vulkan;
     }
 
-    private void ReleaseGpuResources()
+    private void ReleaseGpuResourcesCore()
     {
         foreach (var layer in _nativeLayerCache.Values) layer.DisplayList.Dispose();
         _nativeLayerCache.Clear();
 
-        foreach (var p in _nativeParagraphCache.Values) p.Dispose();
-        _nativeParagraphCache.Clear();
-        foreach (var p in _nativeRichParagraphCache.Values) p.Dispose();
-        _nativeRichParagraphCache.Clear();
-        _textMetricsCache.Clear();
+        ClearNativeParagraphCachesCore();
+        lock (_metricsCacheLock)
+        {
+            _textMetricsCache.Clear();
+        }
 
         // _typography is process-shared (do not dispose per-window).
-        _typography = null;
+        Volatile.Write(ref _typography, null);
         _fontRegistry.DetachNative();
 
         // ImpellerVulkanSwapchain owns VkSurfaceKHR and calls vkDestroySurfaceKHR internally during Dispose().
         _swapchain?.Dispose();
         _swapchain = null;
 
-        _context?.Dispose();
-        _context = null;
+        var ctx = Interlocked.Exchange(ref _context, null);
+        ctx?.Dispose();
         _vkInstance = 0;
         _hInstance = 0;
-        _hwnd = 0;
+        Volatile.Write(ref _hwnd, 0);
         _swapchainPhysicalWidth = 0;
         _swapchainPhysicalHeight = 0;
-        _isSurfaceMinimized = false;
-        _swapchainNeedsRecreate = false;
+        Volatile.Write(ref _isSurfaceMinimized, false);
+        Volatile.Write(ref _swapchainNeedsRecreate, false);
 
         _vulkanLoader?.Dispose();
         _vulkanLoader = null;
+        PublishCacheStats();
     }
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        ReleaseGpuResources();
-        _headlessParagraphCache.Clear();
-        _headlessLayerVersions.Clear();
+        ThrowIfOnRasterThread(nameof(Dispose));
+
+        lock (_lifecycleLock)
+        {
+            if (Interlocked.Exchange(ref _disposedFlag, 1) != 0) return;
+
+            var raster = Interlocked.Exchange(ref _rasterThread, null);
+            if (raster is not null)
+            {
+                // Execute swapchain + Vulkan context disposal on the owning Raster thread before joining it.
+                raster.InvokeBarrier(ReleaseGpuResourcesCore);
+                _maxObservedQueueDepthHistory = Math.Max(_maxObservedQueueDepthHistory, raster.MaxObservedQueueDepth);
+                _backpressureWaitCountHistory += raster.BackpressureWaitCount;
+                raster.Dispose();
+            }
+            else
+            {
+                ReleaseGpuResourcesCore();
+            }
+
+            _headlessParagraphCache.Clear();
+            _headlessLayerVersions.Clear();
+            PublishCacheStats();
+        }
     }
 }

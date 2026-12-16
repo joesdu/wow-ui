@@ -41,6 +41,8 @@ var inputTest = args.Contains("--input-test", StringComparer.OrdinalIgnoreCase);
 var textMeasureTest = args.Contains("--text-measure-test", StringComparer.OrdinalIgnoreCase);
 var textTypographyTest = args.Contains("--text-typography-test", StringComparer.OrdinalIgnoreCase);
 var repaintBoundaryTest = args.Contains("--repaint-boundary-test", StringComparer.OrdinalIgnoreCase);
+var dualThreadTest = args.Contains("--dual-thread-test", StringComparer.OrdinalIgnoreCase);
+var singleThreadMode = args.Contains("--single-thread", StringComparer.OrdinalIgnoreCase);
 var eagerFonts = args.Contains("--eager-fonts", StringComparer.OrdinalIgnoreCase);
 
 if (headless || !OperatingSystem.IsWindows())
@@ -49,7 +51,7 @@ if (headless || !OperatingSystem.IsWindows())
     return 0;
 }
 
-return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
+return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
 
 static int RunNativeWin32ImpellerDemo(
     int smokeTestFrames,
@@ -59,6 +61,8 @@ static int RunNativeWin32ImpellerDemo(
     bool textMeasureTest,
     bool textTypographyTest,
     bool repaintBoundaryTest,
+    bool dualThreadTest,
+    bool singleThreadMode,
     bool eagerFonts,
     string? screenshotPath,
     long mainEntryTimestamp,
@@ -77,9 +81,11 @@ static int RunNativeWin32ImpellerDemo(
 
     var window = platform.Window!;
     ImpellerRenderBackend backend;
-    if (eagerFonts)
+    var requestedMode = singleThreadMode ? RenderExecutionMode.SingleThreaded : platform.PreferredExecutionMode;
+    if (eagerFonts || singleThreadMode)
     {
-        backend = new ImpellerRenderBackend(ImpellerGraphicsApi.Auto, platform.PreferredExecutionMode, FontRegistryOptions.EagerSystemFonts);
+        var fontOptions = eagerFonts ? FontRegistryOptions.EagerSystemFonts : FontRegistryOptions.Default;
+        backend = new ImpellerRenderBackend(ImpellerGraphicsApi.Auto, requestedMode, fontOptions);
         backend.AttachWin32VulkanWindow(window.HInstance, window.Hwnd, window.PhysicalWidth, window.PhysicalHeight, window.ScaleFactor);
         window.Resized += (physW, physH, scale) =>
         {
@@ -392,6 +398,18 @@ static int RunNativeWin32ImpellerDemo(
         }
     }
 
+    if (dualThreadTest)
+    {
+        try
+        {
+            return RunScriptedDualThreadTest(window, backend, layout, screenshotPath);
+        }
+        finally
+        {
+            remoteServer?.Dispose();
+        }
+    }
+
     var renderedFrames = 0;
     FrameMetrics lastMetrics = default;
 
@@ -444,6 +462,7 @@ static int RunNativeWin32ImpellerDemo(
 
                 if (renderedFrames == 1)
                 {
+                    backend.Flush();
                     // Cold-start metric: OS process creation -> first GPU frame presented + per-phase breakdown (TD-15)
                     var procStartUtc = currentProcess.StartTime.ToUniversalTime();
                     var processToMainMs = Math.Max(0.0, (mainEntryWallUtc - procStartUtc).TotalMilliseconds);
@@ -452,9 +471,9 @@ static int RunNativeWin32ImpellerDemo(
                     var winCreateMs = ElapsedMs(tWin0, tWin1);
                     var sceneMountMs = ElapsedMs(tBackend1, tSceneReady);
                     var mainToFirstFrameMs = ElapsedMs(mainEntryTimestamp, Stopwatch.GetTimestamp());
-                    Console.WriteLine($"[Startup] TimeToFirstFrame={startupMs:F0}ms | Presented={backend.GpuPresentedFrames}");
+                    Console.WriteLine($"[Startup] TimeToFirstFrame={startupMs:F0}ms | Presented={backend.GpuPresentedFrames} | Mode={backend.ExecutionMode}");
                     Console.WriteLine(
-                        $"[StartupPhases] ProcessToMain={processToMainMs:F1}ms | Window={winCreateMs:F1}ms | VkLoader={bt.VulkanLoaderMs:F1}ms | VkContext={bt.VulkanContextMs:F1}ms | Swapchain={bt.SwapchainCreateMs:F1}ms | FontRead={bt.FontFileReadMs:F1}ms ({bt.FontBytesLoaded / (1024.0 * 1024.0):F1}MB) | FontReg={bt.FontRegisterMs:F1}ms | MountTheme={sceneMountMs:F1}ms | Frame1(Layout={lastMetrics.LayoutMs:F2}ms, Paint={lastMetrics.PaintRecordMs:F2}ms, GpuSubmit={lastMetrics.GpuSubmitMs:F2}ms, Total={lastMetrics.TotalFrameMs:F2}ms) | MainToFrame1={mainToFirstFrameMs:F1}ms");
+                        $"[StartupPhases] ProcessToMain={processToMainMs:F1}ms | Window={winCreateMs:F1}ms | VkLoader={bt.VulkanLoaderMs:F1}ms | VkContext={bt.VulkanContextMs:F1}ms | Swapchain={bt.SwapchainCreateMs:F1}ms | FontRead={bt.FontFileReadMs:F1}ms ({bt.FontBytesLoaded / (1024.0 * 1024.0):F1}MB) | FontReg={bt.FontRegisterMs:F1}ms | MountTheme={sceneMountMs:F1}ms | Frame1(Layout={lastMetrics.LayoutMs:F2}ms, Paint={lastMetrics.PaintRecordMs:F2}ms, GpuSubmit={lastMetrics.GpuSubmitMs:F2}ms, Raster={backend.LastRasterMs:F2}ms, Total={lastMetrics.TotalFrameMs:F2}ms) | MainToFrame1={mainToFirstFrameMs:F1}ms");
                 }
 
                 if (renderedFrames == 1 || renderedFrames % 15 == 0)
@@ -467,6 +486,7 @@ static int RunNativeWin32ImpellerDemo(
 
             if (smokeTestFrames > 0 && renderedFrames >= smokeTestFrames)
             {
+                backend.Flush();
                 if (!string.IsNullOrWhiteSpace(screenshotPath))
                 {
                     Win32NativeWindow.WaitForVsync();
@@ -491,6 +511,7 @@ static int RunNativeWin32ImpellerDemo(
                         settleCleanTicks++;
                         if (settleCleanTicks >= 3)
                         {
+                            backend.Flush();
                             currentProcess.Refresh();
                             idleStartCpu = currentProcess.TotalProcessorTime;
                             idleStartPresented = backend.GpuPresentedFrames;
@@ -555,6 +576,7 @@ static int RunNativeWin32ImpellerDemo(
     }
     finally
     {
+        backend.Flush();
         remoteServer?.Dispose();
     }
 
@@ -611,6 +633,7 @@ static int RunScriptedResizeTest(
             Win32NativeWindow.WaitForVsync();
         }
 
+        backend.Flush();
         totalExpectedFrames += count;
         var deltaPresented = backend.GpuPresentedFrames - startPresented;
         if (deltaPresented != count)
@@ -801,6 +824,7 @@ static int RunScriptedInputTest(
     Console.WriteLine("[InputTest] Verifying live Win32 WM_MOUSEWHEEL, WM_MOUSEHWHEEL, WM_SETCURSOR, and WM_CHAR dispatch...");
     pipeline.RequestFrame();
     _ = pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+    backend.Flush();
 
     const uint WM_SETCURSOR = 0x0020;
     const uint WM_CHAR = 0x0102;
@@ -951,6 +975,7 @@ static int RunScriptedTextMeasureTest(
 
     if (!string.IsNullOrWhiteSpace(screenshotPath))
     {
+        backend.Flush();
         Win32NativeWindow.WaitForVsync();
         if (window.CaptureClientAreaBmp(screenshotPath))
         {
@@ -1192,6 +1217,7 @@ static int RunScriptedTextTypographyTest(
 
     if (!string.IsNullOrWhiteSpace(screenshotPath))
     {
+        backend.Flush();
         Win32NativeWindow.WaitForVsync();
         if (window.CaptureClientAreaBmp(screenshotPath))
         {
@@ -1305,6 +1331,7 @@ static int RunScriptedRepaintBoundaryTest(
         Win32NativeWindow.WaitForVsync();
     }
 
+    backend.Flush();
     var snap = testDevTools.CaptureFullSnapshot(root);
     var json = testDevTools.CaptureSnapshotJson(root);
     var gpuAfter = backend.GetCacheStats();
@@ -1347,6 +1374,258 @@ static int RunScriptedRepaintBoundaryTest(
 
     Console.WriteLine(
         $"[RepaintBoundaryTest] PASS | StaticRecords=(1,1,1) | DynamicRecords=21 | PipelineHits=60/84 ({snap.Memory.RepaintBoundaryHitRate * 100.0:F1}%) | NativeImpellerDLHits={deltaGpuHits}/{deltaGpuHits + deltaGpuMisses} | CachedLayers={gpuAfter.CachedDisplayLists} | Presented={backend.GpuPresentedFrames}");
+    return 0;
+}
+
+static int RunScriptedDualThreadTest(
+    Win32NativeWindow window,
+    ImpellerRenderBackend backend,
+    FlexLayoutEngine layout,
+    string? screenshotPath)
+{
+    Console.WriteLine("[DualThreadTest] Verifying real DualThreadPipelined Raster thread, bounded 1-slot queue, resize/minimize barriers & mode switching...");
+    var uiThreadId = Environment.CurrentManagedThreadId;
+
+    if (backend.ExecutionMode != RenderExecutionMode.DualThreadPipelined)
+    {
+        backend.SetExecutionMode(RenderExecutionMode.DualThreadPipelined);
+    }
+
+    var initialRasterTid = backend.RasterThreadId;
+    if (!backend.IsDualThreadActive || initialRasterTid == 0 || initialRasterTid == uiThreadId)
+    {
+        Console.Error.WriteLine($"[DualThreadTest FAIL] Expected active Raster thread != UI thread (ui={uiThreadId}, raster={initialRasterTid}, active={backend.IsDualThreadActive}).");
+        return 1;
+    }
+
+    var testArena = new NodeArena();
+    var testScheduler = new ReactiveScheduler();
+    var testPipeline = new RenderFramePipeline(testArena, testScheduler, layout, backend)
+    {
+        ClearColorRgba = ColorRgba.FromHex("#141414").Packed
+    };
+
+    var root = testArena.CreateNode(ElementTag.Root, "DualThreadRoot");
+    testArena.GetLayoutSpec(root) = new NodeLayoutSpec { Padding = EdgeInsets.All(24f), Gap = 14f };
+
+    var header = testArena.CreateNode(ElementTag.Div, "HeaderCard");
+    testArena.SetBoundaries(header, NodeBoundaryFlags.RepaintBoundary);
+    testArena.GetLayoutSpec(header) = new NodeLayoutSpec
+    {
+        HasExplicitHeight = true,
+        Height = 96f,
+        Padding = EdgeInsets.All(16f),
+        Border = EdgeInsets.All(1f),
+        Gap = 6f
+    };
+    testArena.GetVisualStyle(header).BackgroundRgba = ColorRgba.FromHex("#1F1F1F").Packed;
+    testArena.GetVisualStyle(header).BorderColorRgba = ColorRgba.FromHex("#1677FF").Packed;
+    testArena.GetVisualStyle(header).BorderRadius = 8f;
+    testArena.AppendChild(root, header);
+
+    var title = testArena.CreateNode(ElementTag.Text, "Title");
+    testArena.GetVisualStyle(title).FontSize = 20f;
+    testArena.GetVisualStyle(title).TextColorRgba = ColorRgba.FromHex("#FFFFFF").Packed;
+    testArena.SetText(title, "WowUI M4-09 DualThreadPipelined GPU Verification");
+    testPipeline.SetNodeTextStyle(title, new TextParagraphStyle { FontWeight = 700 });
+    testArena.AppendChild(header, title);
+
+    var subtitle = testArena.CreateNode(ElementTag.Text, "Subtitle");
+    testArena.GetVisualStyle(subtitle).FontSize = 14f;
+    testArena.GetVisualStyle(subtitle).TextColorRgba = ColorRgba.FromHex("#69B1FF").Packed;
+    testArena.SetText(subtitle, "UI thread records immutable DisplayList snapshots; Raster thread owns ImpellerVulkanSwapchain.");
+    testArena.AppendChild(header, subtitle);
+
+    var statusCard = testArena.CreateNode(ElementTag.Div, "StatusCard");
+    testArena.GetLayoutSpec(statusCard) = new NodeLayoutSpec
+    {
+        HasExplicitHeight = true,
+        Height = 160f,
+        Padding = EdgeInsets.All(16f),
+        Border = EdgeInsets.All(1f),
+        Gap = 10f
+    };
+    testArena.GetVisualStyle(statusCard).BackgroundRgba = ColorRgba.FromHex("#1F1F1F").Packed;
+    testArena.GetVisualStyle(statusCard).BorderColorRgba = ColorRgba.FromHex("#303030").Packed;
+    testArena.GetVisualStyle(statusCard).BorderRadius = 8f;
+    testArena.AppendChild(root, statusCard);
+
+    var stageLine = testArena.CreateNode(ElementTag.Text, "StageLine");
+    testArena.GetVisualStyle(stageLine).FontSize = 16f;
+    testArena.GetVisualStyle(stageLine).TextColorRgba = ColorRgba.FromHex("#95DE64").Packed;
+    testArena.SetText(stageLine, "Initializing...");
+    testArena.AppendChild(statusCard, stageLine);
+
+    var threadLine = testArena.CreateNode(ElementTag.Text, "ThreadLine");
+    testArena.GetVisualStyle(threadLine).FontSize = 14f;
+    testArena.GetVisualStyle(threadLine).TextColorRgba = ColorRgba.FromHex("#D9D9D9").Packed;
+    testArena.SetText(threadLine, "Threads...");
+    testArena.AppendChild(statusCard, threadLine);
+
+    var progressTrack = testArena.CreateNode(ElementTag.Div, "ProgressTrack");
+    testArena.GetLayoutSpec(progressTrack) = new NodeLayoutSpec { HasExplicitHeight = true, Height = 20f };
+    testArena.GetVisualStyle(progressTrack).BackgroundRgba = ColorRgba.FromHex("#262626").Packed;
+    testArena.GetVisualStyle(progressTrack).BorderRadius = 6f;
+    testArena.AppendChild(statusCard, progressTrack);
+
+    var progressBar = testArena.CreateNode(ElementTag.Div, "ProgressBar");
+    testArena.GetLayoutSpec(progressBar) = new NodeLayoutSpec { HasExplicitWidth = true, Width = 80f, HasExplicitHeight = true, Height = 20f };
+    testArena.GetVisualStyle(progressBar).BackgroundRgba = ColorRgba.FromHex("#52C41A").Packed;
+    testArena.GetVisualStyle(progressBar).BorderRadius = 6f;
+    testArena.AppendChild(progressTrack, progressBar);
+
+    bool PumpUntil(Func<bool> condition, int timeoutMs)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < timeoutMs)
+        {
+            if (!window.PollEvents()) return false;
+            if (condition()) return true;
+            Win32NativeWindow.WaitForVsync();
+        }
+        return condition();
+    }
+
+    // Stage 1: 15 pipelined frames on DualThreadPipelined (with concurrent UI CJK+Latin text measurement)
+    var s1Start = backend.GpuPresentedFrames;
+    for (var i = 1; i <= 15; i++)
+    {
+        if (!window.PollEvents()) return 1;
+        testArena.SetText(stageLine, $"Stage 1 (DualThreadPipelined): Frame {i}/15 — 双线程并行录制与光栅化");
+        testArena.SetText(threadLine, $"UI Thread #{uiThreadId} -> Raster Thread #{backend.RasterThreadId} | QueueMax={backend.MaxObservedQueueDepth}");
+        testArena.GetLayoutSpec(progressBar).Width = 60f + i * 24f;
+        testArena.MarkDirty(progressBar, DirtyFlags.Layout | DirtyFlags.Paint);
+        var m = testPipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+        if (m.Skipped)
+        {
+            Console.Error.WriteLine($"[DualThreadTest FAIL] Stage 1 frame {i} unexpectedly skipped.");
+            return 1;
+        }
+        // Concurrently measure CJK+Latin text on UI thread while Raster thread presents the frame
+        _ = backend.MeasureRichText($"并发排版测量 #{i} Mixed", 15f, 400f, null);
+    }
+    backend.Flush();
+    var s1Presented = backend.GpuPresentedFrames - s1Start;
+    if (s1Presented != 15 || backend.LastRasterThreadId != initialRasterTid || backend.LastSubmitThreadId != uiThreadId)
+    {
+        Console.Error.WriteLine($"[DualThreadTest FAIL] Stage 1 presented={s1Presented}/15, lastRaster={backend.LastRasterThreadId} (expected {initialRasterTid}), lastSubmit={backend.LastSubmitThreadId} (expected {uiThreadId}).");
+        return 1;
+    }
+
+    // Stage 2: Resize + Minimize + Restore barriers while DualThreadPipelined is active
+    var s2Start = backend.GpuPresentedFrames;
+    if (!window.SetClientSize(1080, 600) || !PumpUntil(() => MathF.Abs(window.LogicalWidth - 1080f) <= 2f, 2000))
+    {
+        Console.Error.WriteLine("[DualThreadTest FAIL] Resize to 1080x600 timed out.");
+        return 1;
+    }
+    for (var i = 1; i <= 5; i++)
+    {
+        _ = window.PollEvents();
+        testArena.SetText(stageLine, $"Stage 2a (DualThread Resize 1080x600): Frame {i}/5");
+        _ = testPipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+    }
+    backend.Flush();
+
+    window.Minimize();
+    if (!PumpUntil(() => window.IsMinimized && backend.IsSurfaceMinimized, 2000))
+    {
+        Console.Error.WriteLine("[DualThreadTest FAIL] Minimize barrier did not take effect.");
+        return 1;
+    }
+    for (var i = 0; i < 3; i++)
+    {
+        _ = window.PollEvents();
+        if (!testPipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor).Skipped)
+        {
+            Console.Error.WriteLine("[DualThreadTest FAIL] Minimized tick was not skipped.");
+            return 1;
+        }
+    }
+
+    window.Restore();
+    if (!PumpUntil(() => !window.IsMinimized && !backend.IsSurfaceMinimized && window.PhysicalWidth > 0, 2000))
+    {
+        Console.Error.WriteLine("[DualThreadTest FAIL] Restore barrier timed out.");
+        return 1;
+    }
+    _ = window.SetClientSize(960, 540);
+    _ = PumpUntil(() => MathF.Abs(window.LogicalWidth - 960f) <= 2f, 2000);
+    for (var i = 1; i <= 5; i++)
+    {
+        _ = window.PollEvents();
+        testArena.SetText(stageLine, $"Stage 2b (DualThread Restored 960x540): Frame {i}/5");
+        _ = testPipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+    }
+    backend.Flush();
+    var s2Presented = backend.GpuPresentedFrames - s2Start;
+    if (s2Presented != 10 || backend.SwapchainRecreateCount < 2)
+    {
+        Console.Error.WriteLine($"[DualThreadTest FAIL] Stage 2 presented={s2Presented}/10, recreates={backend.SwapchainRecreateCount}.");
+        return 1;
+    }
+
+    // Stage 3: Runtime mode switch DualThreadPipelined -> SingleThreaded -> DualThreadPipelined
+    backend.SetExecutionMode(RenderExecutionMode.SingleThreaded);
+    if (backend.ExecutionMode != RenderExecutionMode.SingleThreaded || backend.IsDualThreadActive || backend.RasterThreadId != 0)
+    {
+        Console.Error.WriteLine("[DualThreadTest FAIL] Failed to switch to SingleThreaded mode.");
+        return 1;
+    }
+    var s3Start = backend.GpuPresentedFrames;
+    for (var i = 1; i <= 5; i++)
+    {
+        _ = window.PollEvents();
+        testArena.SetText(stageLine, $"Stage 3 (Runtime Switched -> SingleThreaded): Frame {i}/5");
+        _ = testPipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+    }
+    var s3Presented = backend.GpuPresentedFrames - s3Start;
+    if (s3Presented != 5 || backend.LastRasterThreadId != uiThreadId)
+    {
+        Console.Error.WriteLine($"[DualThreadTest FAIL] Stage 3 SingleThreaded presented={s3Presented}/5, lastRaster={backend.LastRasterThreadId} (expected UI {uiThreadId}).");
+        return 1;
+    }
+
+    backend.SetExecutionMode(RenderExecutionMode.DualThreadPipelined);
+    var resumedRasterTid = backend.RasterThreadId;
+    if (backend.ExecutionMode != RenderExecutionMode.DualThreadPipelined || !backend.IsDualThreadActive || resumedRasterTid == 0 || resumedRasterTid == uiThreadId)
+    {
+        Console.Error.WriteLine("[DualThreadTest FAIL] Failed to switch back to DualThreadPipelined mode.");
+        return 1;
+    }
+    var s4Start = backend.GpuPresentedFrames;
+    for (var i = 1; i <= 5; i++)
+    {
+        _ = window.PollEvents();
+        testArena.SetText(stageLine, $"Stage 4 (Resumed DualThreadPipelined): PASS | Presented={backend.GpuPresentedFrames + 1} | ModeSwitches={backend.ModeSwitchCount}");
+        testArena.SetText(threadLine, $"UI Thread #{uiThreadId} | Raster Thread #{resumedRasterTid} | MaxQueue={backend.MaxObservedQueueDepth} | BackpressureWaits={backend.BackpressureWaitCount} | SwapchainRecreates={backend.SwapchainRecreateCount} | Retries={backend.SwapchainRecoveryRetries}");
+        testArena.GetLayoutSpec(progressBar).Width = 760f;
+        testArena.MarkDirty(progressBar, DirtyFlags.Layout | DirtyFlags.Paint);
+        _ = testPipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+    }
+    backend.Flush();
+    var s4Presented = backend.GpuPresentedFrames - s4Start;
+
+    if (!string.IsNullOrWhiteSpace(screenshotPath))
+    {
+        Win32NativeWindow.WaitForVsync();
+        if (window.CaptureClientAreaBmp(screenshotPath))
+        {
+            Console.WriteLine($"[Screenshot] Saved dual-thread GPU frame to {screenshotPath}");
+        }
+    }
+
+    window.RequestClose();
+    _ = window.PollEvents();
+
+    if (s4Presented != 5 || backend.LastRasterThreadId != resumedRasterTid || backend.MaxObservedQueueDepth > 1 || backend.ModeSwitchCount < 2)
+    {
+        Console.Error.WriteLine($"[DualThreadTest FAIL] Stage 4 presented={s4Presented}/5, lastRaster={backend.LastRasterThreadId}, maxQueue={backend.MaxObservedQueueDepth}, switches={backend.ModeSwitchCount}.");
+        return 1;
+    }
+
+    Console.WriteLine(
+        $"[DualThreadTest] PASS | TotalPresented={backend.GpuPresentedFrames}/35 | UIThread={uiThreadId} | RasterThreads=({initialRasterTid},{resumedRasterTid}) | MaxQueueDepth={backend.MaxObservedQueueDepth} | BackpressureWaits={backend.BackpressureWaitCount} | SwapchainRecreates={backend.SwapchainRecreateCount} | RecoveryRetries={backend.SwapchainRecoveryRetries} | ModeSwitches={backend.ModeSwitchCount}");
     return 0;
 }
 

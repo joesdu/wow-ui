@@ -36,7 +36,9 @@ public sealed class DisplayList
 {
     private readonly List<DisplayListCommand> _commands = new(64);
     private readonly Dictionary<uint, DisplayList> _layers = new();
+    private readonly Stack<DisplayList> _recycledLayers = new();
     private readonly List<uint> _retiredLayerIds = new();
+    private bool _ownsLayerCopies;
 
     public uint ClearColorRgba { get; set; } = 0xFFF5F5F5u;
     public IReadOnlyList<DisplayListCommand> Commands => _commands;
@@ -47,8 +49,77 @@ public sealed class DisplayList
     public void Clear()
     {
         _commands.Clear();
-        _layers.Clear();
+        if (_layers.Count > 0)
+        {
+            if (_ownsLayerCopies)
+            {
+                foreach (var layer in _layers.Values)
+                {
+                    layer.Clear();
+                    if (_recycledLayers.Count < 32)
+                    {
+                        _recycledLayers.Push(layer);
+                    }
+                }
+            }
+            _layers.Clear();
+        }
+        _ownsLayerCopies = false;
         _retiredLayerIds.Clear();
+    }
+
+    /// <summary>
+    /// Copies all commands, retired layer IDs, and nested RepaintBoundary layers from <paramref name="source"/>
+    /// into this buffer so the snapshot can be safely consumed on a dedicated Raster thread while the UI thread
+    /// clears and records the next frame.
+    /// </summary>
+    public void CopyFrom(DisplayList source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (ReferenceEquals(this, source)) return;
+
+        Clear();
+        ClearColorRgba = source.ClearColorRgba;
+
+        var srcCommands = source._commands;
+        if (_commands.Capacity < srcCommands.Count)
+        {
+            _commands.Capacity = srcCommands.Count;
+        }
+        for (var i = 0; i < srcCommands.Count; i++)
+        {
+            var cmd = srcCommands[i];
+            if (cmd.TextStyle is not null)
+            {
+                var frozen = cmd.TextStyle.CreateImmutableSnapshot();
+                if (!ReferenceEquals(frozen, cmd.TextStyle))
+                {
+                    cmd = cmd with { TextStyle = frozen };
+                }
+            }
+            _commands.Add(cmd);
+        }
+
+        var srcRetired = source._retiredLayerIds;
+        if (_retiredLayerIds.Capacity < srcRetired.Count)
+        {
+            _retiredLayerIds.Capacity = srcRetired.Count;
+        }
+        for (var i = 0; i < srcRetired.Count; i++)
+        {
+            _retiredLayerIds.Add(srcRetired[i]);
+        }
+
+        if (source._layers.Count > 0)
+        {
+            _ownsLayerCopies = true;
+            foreach (var kv in source._layers)
+            {
+                var layerCopy = _recycledLayers.Count > 0 ? _recycledLayers.Pop() : new DisplayList();
+                layerCopy.CopyFrom(kv.Value);
+                _layers[kv.Key] = layerCopy;
+            }
+        }
     }
 
     public void RegisterLayer(uint layerId, DisplayList layer) => _layers[layerId] = layer;
@@ -61,13 +132,13 @@ public sealed class DisplayList
     public void DrawText(LayoutRect rect, string text, float fontSize, uint colorRgba)
         => _commands.Add(new(DisplayListCommandKind.DrawText, rect, colorRgba, 0f, 0f, fontSize, text));
     public void DrawText(LayoutRect rect, string text, float fontSize, uint colorRgba, TextParagraphStyle? style)
-        => _commands.Add(new(DisplayListCommandKind.DrawText, rect, colorRgba, 0f, 0f, fontSize, text, TextStyle: style));
+        => _commands.Add(new(DisplayListCommandKind.DrawText, rect, colorRgba, 0f, 0f, fontSize, text, TextStyle: style?.CreateImmutableSnapshot()));
     public void DrawRichText(LayoutRect rect, IReadOnlyList<TextSpanRun> spans, float defaultFontSize, uint defaultColorRgba, TextParagraphStyle? style = null)
     {
-        var effectiveStyle = style is null
+        var effectiveStyle = (style is null
             ? new TextParagraphStyle { Spans = spans }
-            : style.WithSpans(spans);
-        var plainText = TextParagraphStyle.ConcatenateSpans(spans);
+            : style.WithSpans(spans)).CreateImmutableSnapshot();
+        var plainText = TextParagraphStyle.ConcatenateSpans(effectiveStyle.Spans!);
         _commands.Add(new(DisplayListCommandKind.DrawText, rect, defaultColorRgba, 0f, 0f, defaultFontSize, plainText, TextStyle: effectiveStyle));
     }
     public void PushTransform(float tx, float ty) => _commands.Add(new(DisplayListCommandKind.PushTransform, new LayoutRect(tx, ty, 0, 0), 0));
@@ -94,6 +165,9 @@ public interface IRenderBackend : IDisposable
 
     /// <summary>Notifies the backend that the host surface's physical size or DPI scale changed (0x0 indicates minimized).</summary>
     void OnSurfaceChanged(int physicalWidth, int physicalHeight, float scaleFactor) { }
+
+    /// <summary>Blocks until all previously submitted pipelined frames have finished rasterizing and presenting (no-op for synchronous backends).</summary>
+    void Flush() { }
 
     /// <summary>Optional backend-provided text measurer (e.g. NImpeller Paragraph metrics); null falls back to headless estimation.</summary>
     ITextMeasurer? TextMeasurer => null;

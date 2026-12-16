@@ -25,6 +25,7 @@ internal sealed class ImpellerFontRegistry
 {
     // Process-shared native typography singleton (Avalonia.NImpeller 3.50.0.7 workaround; intentionally never disposed).
     private static readonly Lock s_nativeLock = new();
+    internal static Lock NativeTypographyLock => s_nativeLock;
     private static ImpellerTypographyContext? s_sharedTypography;
     private static readonly List<ImpellerUnmanagedMemory> s_sharedFontBuffers = new();
     private static readonly HashSet<string> s_nativeRegisteredKeys = new(StringComparer.OrdinalIgnoreCase);

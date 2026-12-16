@@ -69,6 +69,8 @@ public readonly record struct TextSpanRun(
 /// </summary>
 public sealed class TextParagraphStyle
 {
+    private bool _isFrozen;
+
     public int FontWeight { get; init; } = 500;
     public TextFontStyle FontStyle { get; init; } = TextFontStyle.Normal;
     public float LineHeight { get; init; }
@@ -82,6 +84,48 @@ public sealed class TextParagraphStyle
     public TextDecorations Decorations { get; init; } = TextDecorations.None;
     public uint DecorationColorRgba { get; init; }
     public IReadOnlyList<TextSpanRun>? Spans { get; init; }
+
+    /// <summary>
+    /// Returns an immutable snapshot of this style whose <see cref="Spans"/> and <see cref="FontFallbackChain"/>
+    /// are defensively copied into private arrays so subsequent caller mutations cannot race with a Raster thread.
+    /// Already-frozen instances return <c>this</c> with zero allocation.
+    /// </summary>
+    public TextParagraphStyle CreateImmutableSnapshot()
+    {
+        if (_isFrozen) return this;
+
+        string[]? frozenFallback = null;
+        if (FontFallbackChain is { Count: > 0 } fc)
+        {
+            frozenFallback = new string[fc.Count];
+            for (var i = 0; i < fc.Count; i++) frozenFallback[i] = fc[i];
+        }
+
+        TextSpanRun[]? frozenSpans = null;
+        if (Spans is { Count: > 0 } sp)
+        {
+            frozenSpans = new TextSpanRun[sp.Count];
+            for (var i = 0; i < sp.Count; i++) frozenSpans[i] = sp[i];
+        }
+
+        return new TextParagraphStyle
+        {
+            _isFrozen = true,
+            FontWeight = FontWeight,
+            FontStyle = FontStyle,
+            LineHeight = LineHeight,
+            MaxLines = MaxLines,
+            Ellipsis = Ellipsis,
+            FontFamily = FontFamily,
+            FontFallbackChain = frozenFallback,
+            Alignment = Alignment,
+            BaselineAlignment = BaselineAlignment,
+            TargetBaselineOffset = TargetBaselineOffset,
+            Decorations = Decorations,
+            DecorationColorRgba = DecorationColorRgba,
+            Spans = frozenSpans
+        };
+    }
 
     /// <summary>Creates a shallow copy of this style with the specified baseline alignment and target offset.</summary>
     public TextParagraphStyle WithBaselineAlignment(TextBaselineAlignment alignment, float targetBaselineOffset = float.NaN) => new()

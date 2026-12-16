@@ -190,6 +190,9 @@ public sealed class RenderFramePipeline
     /// <summary>Requests a frame render on the next tick (thread-safe). Used for overlay changes, repaint events, or explicit invalidation.</summary>
     public void RequestFrame() => Interlocked.Exchange(ref _frameRequested, 1);
 
+    /// <summary>Waits for any in-flight pipelined frames on the render backend to finish presenting.</summary>
+    public void Flush() => _backend.Flush();
+
     /// <summary>Returns true if a frame currently has pending reactive updates, dirty nodes, overlay/explicit requests, viewport changes, or active animations.</summary>
     public bool NeedsFrame(NodeId root, float viewportWidth, float viewportHeight, float scaleFactor = 1f)
     {
