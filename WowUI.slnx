@@ -14,6 +14,9 @@
     <File Path="docs/ROADMAP.md" />
     <File Path="docs/ARCHITECTURE.md" />
   </Folder>
+  <Folder Name="/build/">
+    <File Path="build/verify.ps1" />
+  </Folder>
 
   <Folder Name="/src/" />
   <Folder Name="/src/Core/">

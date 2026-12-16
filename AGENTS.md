@@ -70,8 +70,18 @@ WowUI 是基于 **.NET 11 / C# 预览语言版本** 的原生 GPU 声明式 UI �
 
 在仓库根目录 `G:\wow-ui` 执行：
 
+**标准验收入口：`build/verify.ps1`**。执行顺序为：完整重建（警告视为错误）→ 单元测试 → 无头演示；`-Gpu` 追加 GPU 冒烟测试，`-Aot` 追加 Native AOT 发布与产物冒烟测试。任一步失败即停止，并返回退出码 1。
+
 ```powershell
-dotnet build WowUI.slnx                       # 必须 0 错误；不得新增警告
+.\build\verify.ps1                                              # 每个任务完成前必须通过
+.\build\verify.ps1 -Gpu -Screenshot artifacts\verify\gpu.bmp   # 涉及渲染/平台/窗口/布局/样式时
+.\build\verify.ps1 -Gpu -Aot                                   # 涉及原生互操作/序列化/泛型/新依赖时
+```
+
+需要单独执行某一步时，可使用以下命令：
+
+```powershell
+dotnet build WowUI.slnx                       # 必须 0 错误 0 警告（增量构建不会重报已编译项目的警告，以 verify.ps1 结果为准）
 dotnet test WowUI.slnx                        # 必须全部通过
 dotnet run --project samples/WowUI.Demo.Desktop -- --headless          # 无头演示
 dotnet run --project samples/WowUI.Demo.Desktop -- --smoke-test 45     # GPU 冒烟测试（需 Vulkan）
@@ -90,11 +100,11 @@ dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -o artifacts/aot
 
 一个任务只有满足以下全部条件才算完成：
 
-- 构建 0 错误，且未新增警告。
+- `build/verify.ps1` 通过（完整重建 0 错误 0 警告、测试全部通过、无头演示正常）。
 - 全部测试通过；**新增行为必须有对应测试**，修复缺陷必须有能复现该缺陷的测试。
-- 修改渲染、平台、窗口、布局或样式相关代码时，必须运行 GPU 冒烟测试（退出码 0、呈现帧数等于渲染帧数），并截屏人工查看画面。
+- 修改渲染、平台、窗口、布局或样式相关代码时，必须运行 `verify.ps1 -Gpu -Screenshot <路径.bmp>`（退出码 0、呈现帧数等于渲染帧数），并人工查看截图。
 - 修改 `src/WowUI.Compiler*` 时，确认 `samples/` 中所有 `.wowui` 仍可编译。
-- 修改原生互操作、序列化、泛型或新增依赖时，必须执行 Native AOT 发布：0 个 `IL2xxx`/`IL3xxx` 警告，且 AOT 产物通过 GPU 冒烟测试。
+- 修改原生互操作、序列化、泛型或新增依赖时，必须运行 `verify.ps1 -Gpu -Aot`：0 个 `IL2xxx`/`IL3xxx` 警告，且 AOT 产物通过 GPU 冒烟测试。
 - ROADMAP 已更新。
 
 ---

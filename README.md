@@ -23,6 +23,9 @@
 ## 快速开始
 
 ```powershell
+# 0. 一键校验：完整重建（警告视为错误）+ 测试 + 无头演示；-Gpu / -Aot 为可选的 GPU 与 AOT 验证
+.\build\verify.ps1 -Gpu -Aot
+
 # 1. 构建完整解决方案 (.NET 11)
 dotnet build WowUI.slnx
 

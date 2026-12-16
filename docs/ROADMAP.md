@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M0-07`（本地一键校验脚本 `build/verify.ps1`）。**
+**下一个任务：`M1-01`（重写响应式依赖追踪）。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -88,9 +88,10 @@
   - 代码修复：CA1806（`AdjustWindowRectEx` / `GetClientRect` 失败时增加回退，LSP `TryParse` 检查返回值，其余不表示错误的 Win32 返回值显式丢弃并注释原因）；CA1816（`WowComponent` 改为标准 Dispose 模式；删除共享字体对象上多余的 `GC.SuppressFinalize`）；CA1822；CA1852；CA1861；CA1865 / CA1847 / CA2249（新增仅在 netstandard2.0 下编译的 `StringCompat` 兼容扩展）；`StyleDeclaration` 公共字段改为属性。
   - 有理由的豁免（见 `.editorconfig` 与代码注释）：CA1051 对结构体豁免（`exclude_structs`）；CA1716（仅面向 C#）；CA1822 仅检查非公共成员；CA1707 仅对 `tests/` 豁免；CA1711 仅对 3 个 `*Flags` 位掩码枚举用 `[SuppressMessage]` 豁免。
   - 验证：完整重建 0 警告 0 错误；测试 7/7；Debug GPU 冒烟测试 45/45；无头演示正常；AOT 发布 0 个 IL 警告且 AOT 产物冒烟测试 45/45；LSP stdio `initialize` / `shutdown` 往返正常。
-- [ ] **M0-07** 本地一键校验脚本 `build/verify.ps1`：构建 → 测试 → 无头演示 → 可选 GPU 冒烟测试（`-Gpu` 开关）。
-  - 验收：脚本在本机全部通过，失败时返回非零退出码。
-- [ ] **M0-08** CI（可选，需用户提供远程仓库）：Windows runner 执行构建、测试、无头演示；GPU 冒烟测试保留为本地步骤。
+- [x] **M0-07** 本地一键校验脚本 `build/verify.ps1`。完成于 2026-12-16。
+  - 步骤：完整重建（`--no-incremental -warnaserror`，避免增量构建漏报警告）→ 测试 → 无头演示 → 可选 `-Gpu`（支持 `-Screenshot`）→ 可选 `-Aot`（检查 MSVC 工具链、警告视为错误的 AOT 发布、产物冒烟测试）；失败即停止，后续步骤标为 SKIP，返回退出码 1。脚本保持纯 ASCII，兼容 Windows PowerShell 5.1。
+  - 验证：`.\build\verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全部 6 步通过（约 33 s，退出码 0）；反向探针：临时加入只产生 CS0168 警告的文件 → 构建步骤失败、退出码 1；临时加入必失败测试 → 测试步骤失败、退出码 1；探针已删除。
+- [ ] **M0-08** CI（可选，需用户提供远程仓库）：Windows runner 执行 `build/verify.ps1`（不带 `-Gpu`）；GPU 与 AOT 验证保留为本地步骤。
 
 ## M1 核心运行时正确性加固（先修地基）
 
