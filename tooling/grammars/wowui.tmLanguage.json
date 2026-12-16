@@ -7,13 +7,14 @@
     { "include": "#directives" },
     { "include": "#script-block" },
     { "include": "#template-block" },
+    { "include": "#style-less-block" },
     { "include": "#style-block" }
   ],
   "repository": {
     "directives": {
       "patterns": [
         {
-          "match": "^\\s*(@(?:namespace|using|param|inject|viewmodel))\\b(.*)$",
+          "match": "^\\s*(@(?:namespace|using|import|param|inject|viewmodel))\\b(.*)$",
           "captures": {
             "1": { "name": "keyword.control.directive.wowui" },
             "2": { "name": "meta.directive.body.wowui", "patterns": [{ "include": "source.cs" }] }
@@ -54,6 +55,8 @@
       "patterns": [
         { "include": "#template-comments" },
         { "include": "#template-control-flow" },
+        { "include": "#template-slot-tags" },
+        { "include": "#template-component-tags" },
         { "include": "#template-tags" },
         { "include": "#csharp-interpolation" }
       ]
@@ -64,11 +67,35 @@
       "name": "comment.block.html.wowui"
     },
     "template-control-flow": {
-      "match": "(@(?:if|else|for|switch|case))\\b",
+      "match": "(@(?:if|else|for|switch|case|default))\\b",
       "name": "keyword.control.flow.wowui"
     },
+    "template-slot-tags": {
+      "begin": "(</?)(slot)\\b",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.wowui" },
+        "2": { "name": "keyword.other.slot.wowui" }
+      },
+      "end": "(/?>)",
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.tag.end.wowui" }
+      },
+      "patterns": [{ "include": "#template-attributes" }]
+    },
+    "template-component-tags": {
+      "begin": "(</?)((?:[A-Za-z_][A-Za-z0-9_]*\\.)*[A-Z][A-Za-z0-9_]*)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.wowui" },
+        "2": { "name": "support.class.component.wowui" }
+      },
+      "end": "(/?>)",
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.tag.end.wowui" }
+      },
+      "patterns": [{ "include": "#template-attributes" }]
+    },
     "template-tags": {
-      "begin": "(</?)([A-Za-z][A-Za-z0-9\\-]*)",
+      "begin": "(</?)([a-z][a-z0-9\\-]*)",
       "beginCaptures": {
         "1": { "name": "punctuation.definition.tag.begin.wowui" },
         "2": { "name": "entity.name.tag.wowui" }
@@ -77,6 +104,9 @@
       "endCaptures": {
         "1": { "name": "punctuation.definition.tag.end.wowui" }
       },
+      "patterns": [{ "include": "#template-attributes" }]
+    },
+    "template-attributes": {
       "patterns": [
         {
           "match": "\\b(bind|class|style)(:)([A-Za-z0-9_\\-]+)",
@@ -87,6 +117,10 @@
           }
         },
         {
+          "match": "\\b(ref|command|slot)\\b(?=\\s*=)",
+          "name": "keyword.other.directive-attribute.wowui"
+        },
+        {
           "match": "\\b(on[A-Z][A-Za-z0-9]*)\\b",
           "name": "entity.other.attribute-name.event.wowui"
         },
@@ -95,11 +129,53 @@
           "name": "entity.other.attribute-name.wowui"
         },
         {
+          "match": "\\b([A-Z][A-Za-z0-9_]*)\\b(?=\\s|/?>)",
+          "name": "entity.other.attribute-name.boolean.wowui"
+        },
+        {
           "begin": "\"",
           "end": "\"",
           "name": "string.quoted.double.wowui"
         },
+        {
+          "begin": "'",
+          "end": "'",
+          "name": "string.quoted.single.wowui"
+        },
         { "include": "#csharp-interpolation" }
+      ]
+    },
+    "style-header-attributes": {
+      "patterns": [
+        { "match": "\\b(scoped|token|lang)\\b", "name": "entity.other.attribute-name.wowui" },
+        { "begin": "\"", "end": "\"", "name": "string.quoted.double.wowui" },
+        { "begin": "'", "end": "'", "name": "string.quoted.single.wowui" }
+      ]
+    },
+    "style-less-block": {
+      "begin": "(<)(style)\\b(?=[^>]*\\blang\\s*=\\s*[\"']less[\"'])([^>]*)(>)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.wowui" },
+        "2": { "name": "entity.name.tag.style.wowui" },
+        "3": { "patterns": [{ "include": "#style-header-attributes" }] },
+        "4": { "name": "punctuation.definition.tag.end.wowui" }
+      },
+      "end": "(</)(style)(>)",
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.wowui" },
+        "2": { "name": "entity.name.tag.style.wowui" },
+        "3": { "name": "punctuation.definition.tag.end.wowui" }
+      },
+      "contentName": "source.css.less.embedded.wowui",
+      "patterns": [
+        { "include": "#less-comments" },
+        { "include": "#less-interpolation" },
+        { "include": "#token-interpolation" },
+        { "include": "#less-variables" },
+        { "include": "#less-functions" },
+        { "include": "#less-parent-selector" },
+        { "include": "source.css.less" },
+        { "include": "source.css" }
       ]
     },
     "style-block": {
@@ -107,12 +183,7 @@
       "beginCaptures": {
         "1": { "name": "punctuation.definition.tag.begin.wowui" },
         "2": { "name": "entity.name.tag.style.wowui" },
-        "3": {
-          "patterns": [
-            { "match": "\\b(scoped|token)\\b", "name": "entity.other.attribute-name.wowui" },
-            { "begin": "\"", "end": "\"", "name": "string.quoted.double.wowui" }
-          ]
-        },
+        "3": { "patterns": [{ "include": "#style-header-attributes" }] },
         "4": { "name": "punctuation.definition.tag.end.wowui" }
       },
       "end": "(</)(style)(>)",
@@ -126,6 +197,32 @@
         { "include": "#token-interpolation" },
         { "include": "source.css" }
       ]
+    },
+    "less-comments": {
+      "patterns": [
+        { "match": "//.*$", "name": "comment.line.double-slash.less.wowui" },
+        { "begin": "/\\*", "end": "\\*/", "name": "comment.block.less.wowui" }
+      ]
+    },
+    "less-interpolation": {
+      "match": "(@\\{)([A-Za-z_][A-Za-z0-9_\\-]*)(\\})",
+      "captures": {
+        "1": { "name": "punctuation.definition.interpolation.begin.less.wowui" },
+        "2": { "name": "variable.other.less.wowui" },
+        "3": { "name": "punctuation.definition.interpolation.end.less.wowui" }
+      }
+    },
+    "less-variables": {
+      "match": "@[A-Za-z_][A-Za-z0-9_\\-]*",
+      "name": "variable.other.less.wowui"
+    },
+    "less-functions": {
+      "match": "\\b(lighten|darken|fade|mix|calc|rgb|rgba|hsl|hsla)\\b(?=\\s*\\()",
+      "name": "support.function.less.wowui"
+    },
+    "less-parent-selector": {
+      "match": "&",
+      "name": "entity.other.attribute-name.parent-selector.less.wowui"
     },
     "token-interpolation": {
       "begin": "\\{(?=\\s*token\\b)",

@@ -1,0 +1,98 @@
+@namespace WowUI.Demo.Shared
+@using WowUI.Reactive
+
+@param string Heading = "Compile-Time LESS Demo"
+
+<script>
+public Signal<bool> IsActive { get; } = new(false);
+
+public void Toggle()
+{
+    IsActive.Value = !IsActive.Value;
+}
+</script>
+
+<template>
+  <div class="less-card" class:active={IsActive.Value}>
+    <text class="less-title">{Heading}</text>
+    <div class="less-row">
+      <button class="less-btn less-btn-primary" onClick={Toggle}>Primary</button>
+      <span class="less-badge" class:active={IsActive.Value}>LESS</span>
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+// Scoped LESS variables + Design Token bindings
+@prefix: less;
+@pad: 8px;
+@brand: {token.ColorPrimary};
+@radius: {token.BorderRadiusLG};
+@accent: #1677FF;
+
+/* Parameterless and parameterized mixins with default arguments */
+.card-surface() {
+  background: {token.ColorBgContainer};
+  border-width: 1px;
+  border-color: fade(@brand, 40%);
+  border-radius: @radius;
+}
+
+.pill-box(@w, @h: 32px) {
+  width: @w;
+  height: @h;
+  border-radius: @h / 2;
+}
+
+.@{prefix}-card {
+  @inner-pad: @pad * 2;
+  flex-direction: column;
+  padding: @inner-pad;
+  gap: @pad + 4px;
+  .card-surface();
+
+  & > .@{prefix}-title {
+    font-size: {token.FontSizeLG};
+    color: {token.ColorText};
+  }
+
+  &.active {
+    border-color: darken(@brand, 15%);
+  }
+}
+
+.@{prefix}-row {
+  flex-direction: row;
+  gap: @pad;
+}
+
+.@{prefix}-btn {
+  .pill-box(120px, 36px);
+  padding: (@pad / 2) (@pad * 2);
+  color: #FFFFFF;
+
+  &-primary {
+    background: @brand;
+
+    &:hover {
+      background: lighten(@brand, 15%);
+    }
+
+    &:active {
+      background: darken(@brand, 15%);
+    }
+  }
+}
+
+.@{prefix}-tag, .@{prefix}-badge {
+  .pill-box(72px);
+  padding: 4px 10px;
+  background: mix(@accent, #FFFFFF, 25%);
+  color: darken(@accent, 20%);
+
+  &.active {
+    background: lighten(@accent, 10%);
+    color: #FFFFFF;
+  }
+}
+</style>

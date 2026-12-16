@@ -23,9 +23,14 @@ public sealed class WowUiLanguageService
     [
         new("@namespace", 14, "Declare C# namespace for this .wowui component", "@namespace "),
         new("@using", 14, "Import a C# namespace", "@using "),
+        new("@import", 14, "Import a component namespace or alias (@import Button = MyApp.AppButton)", "@import "),
         new("@param", 14, "Declare a strongly-typed component parameter", "@param "),
         new("@if", 14, "Conditional rendering slot", "@if (condition) {\n  \n}"),
-        new("@for", 14, "Keyed list rendering slot", "@for (var item in items; key: item.Id) {\n  \n}")
+        new("@else", 14, "Fallback conditional branch", "@else {\n  \n}"),
+        new("@for", 14, "Keyed list rendering slot", "@for (var item in items; key: item.Id) {\n  \n}"),
+        new("@switch", 14, "Multi-branch switch rendering slot", "@switch (expr) {\n  @case value:\n    \n  @default:\n    \n}"),
+        new("@case", 14, "Switch case arm", "@case value:\n  "),
+        new("@default", 14, "Switch default arm", "@default:\n  ")
     ];
 
     private static readonly LspCompletionItem[] TokenCompletions =
@@ -55,16 +60,39 @@ public sealed class WowUiLanguageService
     private static readonly LspCompletionItem[] TemplateCompletions =
     [
         new("div", 10, "Flex container element"),
+        new("span", 10, "Inline container element"),
         new("text", 10, "Native NImpeller Paragraph text node"),
         new("button", 10, "Interactive button element"),
         new("input", 10, "Native IME-aware text input"),
         new("scroll-view", 10, "RepaintBoundary scroll container"),
         new("virtual-list", 10, "O(visible) virtualized list for 100k+ items"),
         new("portal", 10, "Overlay/Modal portal host"),
+        new("slot", 10, "Default or named child content projection outlet", "<slot />"),
         new("bind:value", 5, "Two-way AOT compiled MVVM/Signal binding"),
         new("class:", 5, "Fine-grained reactive class toggle"),
         new("style:", 5, "Layer-2 zero-cache-invalidation inline style binding"),
-        new("onClick", 23, "Click event handler")
+        new("ref", 5, "Assign mounted NodeId or child component instance to a field", "ref={_field}"),
+        new("command", 5, "Bind an MVVM ICommand (CanExecute -> :disabled, Click -> Execute)", "command={Vm.Command}"),
+        new("slot=\"\"", 5, "Project element into a parent component's named <slot>", "slot=\"header\""),
+        new("onClick", 23, "Click event handler (Action or Action<RoutedEvent>)"),
+        new("onDoubleClick", 23, "Double-click event handler"),
+        new("onPointerDown", 23, "Pointer-down event handler"),
+        new("onPointerUp", 23, "Pointer-up event handler"),
+        new("onPointerEnter", 23, "Pointer-enter event handler"),
+        new("onPointerLeave", 23, "Pointer-leave event handler"),
+        new("onKeyDown", 23, "Key-down event handler")
+    ];
+
+    private static readonly LspCompletionItem[] LessCompletions =
+    [
+        new("lighten", 3, "LESS color function: lighten(color, pct) — compile-time folded or FastColor.Lighten", "lighten($1, 10%)"),
+        new("darken", 3, "LESS color function: darken(color, pct) — compile-time folded or FastColor.Darken", "darken($1, 10%)"),
+        new("fade", 3, "LESS color function: fade(color, pct) — compile-time folded or ColorRgba.WithAlpha", "fade($1, 50%)"),
+        new("mix", 3, "LESS color function: mix(a, b, weight) — compile-time folded or FastColor.Mix", "mix($1, $2, 50%)"),
+        new("&:hover", 14, "LESS nested hover pseudo-class selector", "&:hover {\n  \n}"),
+        new("&:active", 14, "LESS nested active pseudo-class selector", "&:active {\n  \n}"),
+        new("&:focus-visible", 14, "LESS nested focus-visible pseudo-class selector", "&:focus-visible {\n  \n}"),
+        new("lang=\"less\"", 10, "Enable compile-time LESS preprocessing in <style>", "lang=\"less\"")
     ];
 
     public IReadOnlyList<LspDiagnostic> UpdateDocument(string uri, string text)
@@ -107,13 +135,37 @@ public sealed class WowUiLanguageService
         if (prefix.Contains("token.", StringComparison.Ordinal) || prefix.Contains("{token", StringComparison.Ordinal))
             return TokenCompletions;
 
-        if (prefix.TrimStart().StartsWith('@'))
-            return DirectiveCompletions;
-
+        var doc = WowUiParser.Parse(uri, text);
         var styleStart = text.IndexOf("<style", StringComparison.OrdinalIgnoreCase);
         var offset = ComputeOffset(lines, position);
         if (styleStart >= 0 && offset > styleStart)
+        {
+            if (string.Equals(doc.StyleLang, "less", StringComparison.Ordinal))
+            {
+                var combined = new List<LspCompletionItem>(LessCompletions.Length + TokenCompletions.Length);
+                combined.AddRange(LessCompletions);
+                combined.AddRange(TokenCompletions);
+                return combined;
+            }
             return TokenCompletions;
+        }
+
+        if (prefix.TrimStart().StartsWith('@'))
+            return DirectiveCompletions;
+
+        if (doc.Imports.Count > 0)
+        {
+            var combined = new List<LspCompletionItem>(TemplateCompletions.Length + doc.Imports.Count);
+            foreach (var imp in doc.Imports)
+            {
+                if (imp.IsAlias && !string.IsNullOrEmpty(imp.Alias))
+                {
+                    combined.Add(new LspCompletionItem(imp.Alias!, 7, $"Imported WowUI component ({imp.Target})", $"<{imp.Alias} />"));
+                }
+            }
+            combined.AddRange(TemplateCompletions);
+            return combined;
+        }
 
         return TemplateCompletions;
     }
@@ -130,6 +182,13 @@ public sealed class WowUiLanguageService
             if (line.Contains(token.Label, StringComparison.Ordinal))
             {
                 return new LspHover($"**WowUI Design Token** `{token.Label}`\n\n{token.Detail}\n\nResolved dynamically per `<ConfigProvider>` scope with zero CSS string overhead.");
+            }
+        }
+        foreach (var lessFn in LessCompletions)
+        {
+            if (line.Contains(lessFn.Label, StringComparison.Ordinal))
+            {
+                return new LspHover($"**WowUI Compile-Time LESS** `{lessFn.Label}`\n\n{lessFn.Detail}");
             }
         }
         foreach (var dir in DirectiveCompletions)

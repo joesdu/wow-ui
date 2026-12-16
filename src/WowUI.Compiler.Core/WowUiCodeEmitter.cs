@@ -41,6 +41,14 @@ public static class WowUiCodeEmitter
                 sb.Append("using ").Append(u).Append(";\n");
             }
         }
+        foreach (var imp in doc.Imports)
+        {
+            var usingSpec = imp.IsAlias ? $"{imp.Alias} = {imp.Target}" : imp.Target;
+            if (emittedUsings.Add(usingSpec))
+            {
+                sb.Append("using ").Append(usingSpec).Append(";\n");
+            }
+        }
         sb.Append('\n');
         sb.Append("namespace ").Append(doc.Namespace).Append(";\n\n");
         sb.Append("public partial class ").Append(doc.ComponentName).Append(" : WowComponent\n");
@@ -300,7 +308,7 @@ public static class WowUiCodeEmitter
         WowSourceSpan valueSpan)
     {
         sb.Append(methodPrefix);
-        if (rawValue.StartsWith('{') && rawValue.EndsWith('}') && !valueSpan.IsEmpty && !string.IsNullOrEmpty(filePath))
+        if (IsSingleBraceExpression(rawValue) && !valueSpan.IsEmpty && !string.IsNullOrEmpty(filePath))
         {
             AppendMappedExpression(sb, filePath, emittedExpr, valueSpan, indentSpaces: 12, spaceIfUnmapped: false);
         }
@@ -481,7 +489,7 @@ public static class WowUiCodeEmitter
 
     private static string ToFloatExpr(string raw)
     {
-        if (raw.StartsWith('{') && raw.EndsWith('}'))
+        if (IsSingleBraceExpression(raw))
             return UnwrapBraces(raw);
         var stripped = raw.EndsWith("px", StringComparison.OrdinalIgnoreCase) ? raw.Substring(0, raw.Length - 2) : raw;
         return float.TryParse(stripped, NumberStyles.Float, CultureInfo.InvariantCulture, out var f)
@@ -491,7 +499,7 @@ public static class WowUiCodeEmitter
 
     private static string ToLineHeightExpr(string raw)
     {
-        if (raw.StartsWith('{') && raw.EndsWith('}'))
+        if (IsSingleBraceExpression(raw))
             return UnwrapBraces(raw);
         if (CssValueParser.TryParseLength(raw, out var parsed))
         {
@@ -507,7 +515,7 @@ public static class WowUiCodeEmitter
 
     private static string ToLengthExpr(string raw)
     {
-        if (raw.StartsWith('{') && raw.EndsWith('}'))
+        if (IsSingleBraceExpression(raw))
             return UnwrapBraces(raw);
 
         if (CssValueParser.TryParseLength(raw, out var parsed))
@@ -525,7 +533,7 @@ public static class WowUiCodeEmitter
 
     private static string ToBoxSpacingExpr(string raw)
     {
-        if (raw.StartsWith('{') && raw.EndsWith('}'))
+        if (IsSingleBraceExpression(raw))
             return UnwrapBraces(raw);
 
         if (CssValueParser.TrySplitLengthTokens(raw, out var tokens))
@@ -551,6 +559,21 @@ public static class WowUiCodeEmitter
             return $"new CssEdgeInsets({FormatCssLengthCtor(tokens[0])}, {FormatCssLengthCtor(tokens[1])}, {FormatCssLengthCtor(tokens[2])}, {FormatCssLengthCtor(tokens[3])})";
         }
 
+        // Handle space-separated dynamic expressions such as "{token.PaddingXS} {token.PaddingMD}"
+        var parts = SplitTopLevelWhitespace(raw);
+        if (parts.Count == 2)
+        {
+            return $"{ToFloatExpr(parts[0])}, {ToFloatExpr(parts[1])}";
+        }
+        if (parts.Count == 3)
+        {
+            return $"new CssEdgeInsets(CssLength.Px({ToFloatExpr(parts[0])}), CssLength.Px({ToFloatExpr(parts[1])}), CssLength.Px({ToFloatExpr(parts[2])}), CssLength.Px({ToFloatExpr(parts[1])}))";
+        }
+        if (parts.Count == 4)
+        {
+            return $"new CssEdgeInsets(CssLength.Px({ToFloatExpr(parts[0])}), CssLength.Px({ToFloatExpr(parts[1])}), CssLength.Px({ToFloatExpr(parts[2])}), CssLength.Px({ToFloatExpr(parts[3])}))";
+        }
+
         return ToFloatExpr(raw);
     }
 
@@ -573,7 +596,7 @@ public static class WowUiCodeEmitter
 
     private static string ToFontWeightExpr(string raw)
     {
-        if (raw.StartsWith('{') && raw.EndsWith('}'))
+        if (IsSingleBraceExpression(raw))
             return UnwrapBraces(raw);
         if (string.Equals(raw, "normal", StringComparison.OrdinalIgnoreCase)) return "400";
         if (string.Equals(raw, "bold", StringComparison.OrdinalIgnoreCase) ||
@@ -586,13 +609,57 @@ public static class WowUiCodeEmitter
 
     private static string ToColorExpr(string raw)
     {
-        if (raw.StartsWith('{') && raw.EndsWith('}'))
+        if (IsSingleBraceExpression(raw))
             return UnwrapBraces(raw);
         if (raw.StartsWith('#') && (raw.Length == 7 || raw.Length == 9))
             return $"ColorRgba.FromHex(\"{EscapeString(raw)}\")";
         if (CssValueParser.TryParseColor(raw, out var r, out var g, out var b, out var a))
             return $"new ColorRgba({r}, {g}, {b}, {a})";
         return "default(ColorRgba)";
+    }
+
+    private static bool IsSingleBraceExpression(string raw)
+    {
+        var t = raw.Trim();
+        if (t.Length < 2 || t[0] != '{' || t[t.Length - 1] != '}') return false;
+        var pos = 0;
+        return WowUiLexer.TrySkipBalancedBraces(t, ref pos, t.Length) && pos == t.Length;
+    }
+
+    private static List<string> SplitTopLevelWhitespace(string raw)
+    {
+        var parts = new List<string>(4);
+        var pos = 0;
+        var len = raw.Length;
+        while (pos < len)
+        {
+            while (pos < len && char.IsWhiteSpace(raw[pos])) pos++;
+            if (pos >= len) break;
+            var start = pos;
+            var brace = 0;
+            var paren = 0;
+            var quote = '\0';
+            while (pos < len)
+            {
+                var c = raw[pos];
+                if (quote != '\0')
+                {
+                    if (c == '\\' && pos + 1 < len) { pos += 2; continue; }
+                    if (c == quote) quote = '\0';
+                    pos++;
+                    continue;
+                }
+                if (c == '"' || c == '\'') quote = c;
+                else if (c == '{') brace++;
+                else if (c == '}' && brace > 0) brace--;
+                else if (c == '(') paren++;
+                else if (c == ')' && paren > 0) paren--;
+                else if (brace == 0 && paren == 0 && char.IsWhiteSpace(c)) break;
+                pos++;
+            }
+            parts.Add(raw.Substring(start, pos - start));
+        }
+        return parts;
     }
 
     private static string UnwrapBraces(string expr)
