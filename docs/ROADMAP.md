@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、GPU 纹理显存与 LRU 遥测、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 673 个 xUnit 测试 | 持续扩充 |
+| 测试 | 682 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -282,7 +282,9 @@
 > 前置：M5、M6。
 
 - [ ] **M7-01** 原语：ScrollView（惯性滚动）、VirtualList（接入真实布局的虚拟化）、Portal / Overlay 层、弹层定位。
-- [ ] **M7-02** AntD 基础：Button（全变体）、Typography、Space、Divider、Flex、Row/Col。
+- [x] **M7-02** AntD 基础：Button（全变体）、Typography、Space、Divider、Flex、Row/Col。完成于 2026-12-16。
+  - 实现：在 `src/WowUI.AntDesign` 新增 `Wave/AntWaveEffect.cs`（基于 `AnimationController` 的 `MotionDurationSlowMs` + `CssEasing.MotionEaseOut` 点击波纹环，零重排、`z-index: -1` 不拦截命中、`SeedToken.Motion=false`/`Disabled`/`Loading`/`Text`·`Link` 自动抑制）、10 组 AntD v5 `[DesignToken]` 组件 Token（向后兼容扩展 `ButtonToken` + `TypographyToken`/`DividerToken`/`SpaceToken`/`InputToken`/`CheckboxToken`/`RadioToken`/`SwitchToken`/`SelectToken`/`FormToken` 及编译期源生成 `*Patch`、`AntdComponentTokenPatches`/`AntdConfigProviderExtensions`/`AntdThemeRegistry`）及 6 类基础组件 `Components/Basic/`（`AntButton` 全变体/尺寸/形状/`Danger`/`Ghost`/`Block`/`Disabled`/`Loading`/`Command`/键盘/Wave、`AntTypography`(`AntTitle` H1~H5/`AntText`/`AntParagraph` 含 `Ellipsis`/`MaxLines`)、`AntSpace`、`AntDivider`、`AntFlex` 与 24 栅格 `AntRow`/`AntCol` 含百分比 `Span`/`Offset`/`Order`/`Push`/`Pull`/`Gutter`/`Wrap`）。
+  - 验证：新增 `AntdBasicAndWaveTests`（9 项，覆盖 10 组 Token 亮/暗/紧凑三主题与补丁校验、Wave 零重排与抑制规则及 6 类基础组件交互/布局/主题切换与卸载零泄漏）；主分支 `de97e47` `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、682/682 测试全过含全部 ZeroAlloc 回归、无头正常、GPU 冒烟 45/45、Native AOT 发布 **0 个 IL 警告** / 可部署 12.8 MB、AOT 冒烟 45/45、截屏人工验收通过）。
 - [ ] **M7-03** 表单：Input、InputNumber、Checkbox、Radio、Switch、Select、Form 校验。
 - [ ] **M7-04** 反馈：Modal、Message、Notification、Tooltip、Popover、Spin。
 - [ ] **M7-05** 数据展示：Table（虚拟化）、List、Tabs、Card、Tag、Badge。
