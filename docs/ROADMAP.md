@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M6-03a`（条件槽 / LIS 键值列表协调器 / 子组件插槽 / 命令绑定运行时原语，即将合入）与 `M6-03`~`M6-05`、`M6-07`、`M6-09`、`M6-10`（`M6-01` 已完成；另余 `M5-06` 无障碍 v0、`M2-10` Transition/Animation，其中 `M2-10` 需确认 `D-04`）；`M1`、`M3`、`M4`（100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M6-03`（控制流代码生成：`@if`/`@else`、键值 `@for`、`@switch`）与 `M6-10`（纯 C# 声明式 UI API 与 `.wowui` 等价性测试）并行推进（`M6-01` 与 `M6-03a` 已完成；另余 `M6-04`/`M6-05`/`M6-07`/`M6-09` 及 `M5-06` 无障碍 v0、`M2-10` Transition/Animation，其中 `M2-10` 需确认 `D-04`）；`M1`、`M3`、`M4`（100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、GPU 纹理显存与 LRU 遥测、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 601 个 xUnit 测试 | 持续扩充 |
+| 测试 | 620 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -249,7 +249,9 @@
   - 实现：在 `WowUI.Compiler.Core` 新增 `WowSourceSpan` 与基于未改写原文 UTF-16 偏移的 `SourceLineMap`（精确兼容 LF/CRLF）；重构 `WowUiParser` 为全部诊断与模板/参数/样式内嵌 C# 表达式记录精确 `StartOffset`/`Length`/`StartLine`/`StartColumn`/`EndLine`/`EndColumn`；更新 `WowUiSourceGenerator` 使用真实 `TextSpan` + `LinePositionSpan` 上报 Roslyn 诊断、更新 `WowUiLanguageService` 输出精确 0-based `LspRange`；更新 `WowUiCodeEmitter` 为 `@param` 默认值、模板插值文本、`class:*`、`data-*`、`onClick` 与 `<style>` Token 插值输出 C# 10 增强 `#line (L1, C1) - (L2, C2) offset "file"` 行列映射并配对 `#line default`。
   - 验证：新增 `CompilerDiagnosticsAndLineMapTests` 6 项测试（LF/CRLF 跨行诊断 `WOW003`/`WOW004`/`WOW005`/`WOW006`/`WOW007`/`WOW008`/`WOW009`/`WOW010` 精确偏移与行列、LSP 0-based 缩进诊断范围、全模板/参数/样式表达式增强 `#line` 映射校验）并更新 `CompilerTokenCodegenTests`；`build/verify.ps1 -Gpu -Aot` 全部通过（249/249 测试、0 警告、0 个 IL 警告、AOT 10.7 MB、GPU/AOT 45/45）。
 - [ ] **M6-03** 控制流：`@if` / `@else`、带 key 的 `@for`（对接 `ObservableCollection` 增量更新）、`@switch`。
-  - [ ] **M6-03a** 运行时原语：`NodeArena.MoveBefore`、条件槽、LIS 键值列表协调器（`IEnumerable<T>` + `ObservableCollection<T>`）、`WowComponent` 子组件所有权/默认与具名 `<slot>`、`ICommand` 绑定。
+  - [x] **M6-03a** 运行时原语：`NodeArena.MoveBefore`、条件槽、LIS 键值列表协调器（`IEnumerable<T>` + `ObservableCollection<T>`）、`WowComponent` 子组件所有权/默认与具名 `<slot>`、`ICommand` 绑定。完成于 2026-12-16。
+    - 实现：在 `WowUI.Core`（保持零项目依赖）新增 `NodeArena.MoveBefore`（O(1) 双向链表同级移动、保留子树与代数句柄、无操作不标脏）、扩展 `WowComponent` 与 `ComponentMountContext`（`Mount`/`MountTracked` 支持 `insertBefore`、`MountChild<T>`/`MountScopedChild<T>` 带节点追踪失败回滚、`UnmountChild` 严格引用所有权守卫、确定性 LIFO 级联卸载与异常全量排空、`OnParametersUpdated()` 钩子、零反射 `WowSlot` 委托与默认/具名 `<slot>` 及回退、`GetTrailingAnchor`/`RegisterNestedSlot`）与 `TemplateSlots.cs`（零幽灵节点 `ISlotAnchor`/`ISlotAnchorHost`/`SlotAnchor`/`AnchorSlot` 嵌套动态槽分段追踪与尾锚转发、`ConditionalSlot`、O(N log N) Patience-Sorting LIS 最小移动 `KeyedListReconciler<TItem, TKey>` + 物理树序异常恢复 + `INotifyCollectionChanged` 增量 `Add`/`Remove`/`Move`/`Replace`/`Reset` 及跨线程延迟通知合并防重键崩溃）；在 `WowUI.Mvvm` 新增 `CommandBinding.BindCommand`（静态/响应式 `ICommand`、`CanExecute` → `ElementStateFlags.Disabled`、`CanExecuteChanged` 跨线程封送）；在 `WowUI.Controls` 新增 `ReactiveSlotBindings`（`BindConditional`/`BindKeyedList`/`BindObservableList`/`BindCommand`/`BindTextInputValue`，内置依赖隔离与窗口 `ReactiveScheduler.EnterScope()` 作用域维持）。
+    - 验证：新增 `CoreSlotReconcilerTests` 19 项（覆盖 `MoveBefore`、`ConditionalSlot` 100 次切换零泄漏与相邻空槽排序、LIS 逆序/旋转/40 轮随机洗牌与 O(N^2) Oracle 严格最优移动校验、`ObservableCollection` 增量与跨线程 `Clear`+`Add` 合并、键值项嵌套动态 `@if` 重排/物化、LIS 中途异常物理树序恢复、释放异常全量排空、失败 `Build()` 孤儿回滚、跨父 `UnmountChild` 防护、父子级联 LIFO 卸载与具名插槽回退、`CommandBinding` 与 `BindTextInputValue`）；主分支 `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、620/620 测试含全部 8 项 ZeroAlloc 回归 0 B / 0 GC、无头正常、GPU 冒烟 45/45、AOT 发布 **0 个 IL 警告** / 12.6 MB、AOT 冒烟 45/45）。
   - 验收：增量列表更新测试（增、删、移动）。
 - [ ] **M6-04** 绑定：`bind:value` 双向绑定、`style:prop` 内联快车道、事件参数、`command=`。
   - 验收：绑定测试。
