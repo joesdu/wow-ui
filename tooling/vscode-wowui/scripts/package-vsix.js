@@ -116,16 +116,22 @@ function xmlEscape(value) {
     .replace(/"/g, '&quot;');
 }
 
-function buildContentTypesXml(hasExe) {
-  const overrides = hasExe
-    ? '\n  <Default Extension=".exe" ContentType="application/octet-stream"/>'
-    : '';
+function buildContentTypesXml(bundledServerZipPath) {
+  let extra = '';
+  if (bundledServerZipPath) {
+    const ext = path.extname(bundledServerZipPath).replace(/^\./, '');
+    if (ext.length > 0) {
+      extra = `\n  <Default Extension="${xmlEscape(ext)}" ContentType="application/octet-stream"/>`;
+    } else {
+      extra = `\n  <Override PartName="/${xmlEscape(bundledServerZipPath)}" ContentType="application/octet-stream"/>`;
+    }
+  }
   return `<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension=".json" ContentType="application/json"/>
-  <Default Extension=".js" ContentType="application/javascript"/>
-  <Default Extension=".md" ContentType="text/markdown"/>
-  <Default Extension=".vsixmanifest" ContentType="text/xml"/>${overrides}
+  <Default Extension="json" ContentType="application/json"/>
+  <Default Extension="js" ContentType="application/javascript"/>
+  <Default Extension="md" ContentType="text/markdown"/>
+  <Default Extension="vsixmanifest" ContentType="text/xml"/>${extra}
 </Types>
 `;
 }
@@ -235,9 +241,18 @@ function packageVsix(options = {}) {
     'syntaxes/wowui.tmLanguage.json'
   ];
 
-  const hasBundledLsp = Boolean(options.bundleLspPath && fs.existsSync(options.bundleLspPath));
+  let bundledServerZipPath = null;
+  if (options.bundleLspPath !== undefined && options.bundleLspPath !== null && String(options.bundleLspPath).trim().length > 0) {
+    const resolvedLsp = path.resolve(String(options.bundleLspPath));
+    if (!fs.existsSync(resolvedLsp) || !fs.statSync(resolvedLsp).isFile()) {
+      throw new Error(`Bundled LSP executable not found: ${resolvedLsp}`);
+    }
+    bundledServerZipPath = `extension/server/${path.basename(resolvedLsp)}`;
+    options = { ...options, bundleLspPath: resolvedLsp };
+  }
+
   const entries = [
-    { zipPath: '[Content_Types].xml', data: buildContentTypesXml(hasBundledLsp) },
+    { zipPath: '[Content_Types].xml', data: buildContentTypesXml(bundledServerZipPath) },
     { zipPath: 'extension.vsixmanifest', data: buildVsixManifest(pkg) }
   ];
 
@@ -252,9 +267,9 @@ function packageVsix(options = {}) {
     });
   }
 
-  if (hasBundledLsp) {
+  if (bundledServerZipPath) {
     entries.push({
-      zipPath: `extension/server/${path.basename(options.bundleLspPath)}`,
+      zipPath: bundledServerZipPath,
       data: fs.readFileSync(options.bundleLspPath)
     });
   }
@@ -267,7 +282,7 @@ function packageVsix(options = {}) {
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   fs.writeFileSync(outputPath, archiveBuffer);
 
-  // Immediately verify archive structure, CRC-32, and OPC manifest integrity
+  // Immediately verify archive structure, CRC-32, OPC [Content_Types].xml compliance, and manifest integrity
   const unpacked = readZipArchive(fs.readFileSync(outputPath));
   const requiredInArchive = [
     '[Content_Types].xml',
@@ -278,10 +293,17 @@ function packageVsix(options = {}) {
     'extension/language-configuration.json',
     'extension/syntaxes/wowui.tmLanguage.json'
   ];
+  if (bundledServerZipPath) {
+    requiredInArchive.push(bundledServerZipPath);
+  }
   for (const req of requiredInArchive) {
     if (!unpacked.has(req)) {
       throw new Error(`VSIX verification failed: missing entry '${req}'.`);
     }
+  }
+  const contentTypesXml = unpacked.get('[Content_Types].xml').toString('utf8');
+  if (/Extension="\./.test(contentTypesXml)) {
+    throw new Error('VSIX verification failed: [Content_Types].xml Default Extension attributes must not start with a leading period (ECMA-376).');
   }
 
   return {
@@ -296,17 +318,30 @@ if (require.main === module) {
   let outputPath = null;
   let bundleLspPath = null;
   for (let i = 0; i < args.length; i++) {
-    if ((args[i] === '-o' || args[i] === '--out') && args[i + 1]) {
+    if (args[i] === '-o' || args[i] === '--out') {
+      if (!args[i + 1]) {
+        console.error('Error: --out requires a target file path.');
+        process.exit(1);
+      }
       outputPath = args[++i];
-    } else if (args[i] === '--bundle-lsp' && args[i + 1]) {
+    } else if (args[i] === '--bundle-lsp') {
+      if (!args[i + 1]) {
+        console.error('Error: --bundle-lsp requires a path to wowui-lsp executable.');
+        process.exit(1);
+      }
       bundleLspPath = args[++i];
     }
   }
 
-  const result = packageVsix({ outputPath, bundleLspPath });
-  console.log(`Packaged VSIX: ${result.outputPath} (${result.sizeBytes} bytes, ${result.entries.length} entries)`);
-  for (const entry of result.entries) {
-    console.log(`  - ${entry}`);
+  try {
+    const result = packageVsix({ outputPath, bundleLspPath });
+    console.log(`Packaged VSIX: ${result.outputPath} (${result.sizeBytes} bytes, ${result.entries.length} entries)`);
+    for (const entry of result.entries) {
+      console.log(`  - ${entry}`);
+    }
+  } catch (err) {
+    console.error(`VSIX packaging failed: ${err.message}`);
+    process.exit(1);
   }
 }
 

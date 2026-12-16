@@ -19,22 +19,38 @@ function getVscode() {
   return require('vscode');
 }
 
+function settleAllPending(value) {
+  for (const resolve of pendingRequests.values()) {
+    resolve(value);
+  }
+  pendingRequests.clear();
+}
+
 function sendLspMessage(payload) {
-  if (!lspProcess || !lspProcess.stdin || !lspProcess.stdin.writable) return;
+  if (!lspProcess || !lspProcess.stdin || !lspProcess.stdin.writable || lspProcess.stdin.destroyed) return false;
   const body = Buffer.from(JSON.stringify(payload), 'utf8');
   const header = Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, 'ascii');
-  lspProcess.stdin.write(Buffer.concat([header, body]));
+  try {
+    lspProcess.stdin.write(Buffer.concat([header, body]));
+    return true;
+  } catch {
+    settleAllPending(null);
+    return false;
+  }
 }
 
 function sendLspRequest(method, params) {
   return new Promise((resolve) => {
-    if (!lspProcess || !lspProcess.stdin || !lspProcess.stdin.writable) {
+    if (!lspProcess || !lspProcess.stdin || !lspProcess.stdin.writable || lspProcess.stdin.destroyed) {
       resolve(null);
       return;
     }
     const id = nextRequestId++;
     pendingRequests.set(id, resolve);
-    sendLspMessage({ jsonrpc: '2.0', id, method, params });
+    if (!sendLspMessage({ jsonrpc: '2.0', id, method, params })) {
+      pendingRequests.delete(id);
+      resolve(null);
+    }
   });
 }
 
@@ -182,14 +198,33 @@ function startLanguageServer(context) {
 
   const spec = resolveServerLaunchSpec(context.extensionPath, workspaceRoot, configuredPath);
   rxBuffer = Buffer.alloc(0);
-  lspProcess = cp.spawn(spec.command, spec.args, { cwd: workspaceRoot });
-  lspProcess.stdout.on('data', handleLspChunk);
-  lspProcess.on('exit', () => {
-    for (const resolve of pendingRequests.values()) {
-      resolve(null);
+  let child = null;
+  try {
+    child = cp.spawn(spec.command, spec.args, { cwd: workspaceRoot });
+  } catch {
+    lspProcess = null;
+    settleAllPending(null);
+    initializedPromise = Promise.resolve(null);
+    return initializedPromise;
+  }
+
+  lspProcess = child;
+  const handleTransportFailure = () => {
+    if (lspProcess === child) {
+      lspProcess = null;
     }
-    pendingRequests.clear();
-  });
+    settleAllPending(null);
+  };
+
+  child.on('error', handleTransportFailure);
+  child.on('exit', handleTransportFailure);
+  if (child.stdin) {
+    child.stdin.on('error', handleTransportFailure);
+  }
+  if (child.stdout) {
+    child.stdout.on('data', handleLspChunk);
+    child.stdout.on('error', handleTransportFailure);
+  }
 
   initializedPromise = sendLspRequest('initialize', {
     processId: process.pid,
@@ -205,7 +240,9 @@ function startLanguageServer(context) {
       }
     }
   }).then((result) => {
-    sendLspNotification('initialized', {});
+    if (result) {
+      sendLspNotification('initialized', {});
+    }
     return result;
   });
 

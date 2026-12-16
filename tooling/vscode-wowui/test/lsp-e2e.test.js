@@ -220,6 +220,13 @@ describe('WowUI VS Code Extension & Grammar Schema', () => {
       expect(archiveFiles.has('extension/extension.js')).toBe(true);
       expect(archiveFiles.has('extension/syntaxes/wowui.tmLanguage.json')).toBe(true);
 
+      const contentTypesXml = archiveFiles.get('[Content_Types].xml').toString('utf8');
+      expect(contentTypesXml).toContain('Extension="json"');
+      expect(contentTypesXml).toContain('Extension="js"');
+      expect(contentTypesXml).toContain('Extension="md"');
+      expect(contentTypesXml).toContain('Extension="vsixmanifest"');
+      expect(/Extension="\./.test(contentTypesXml)).toBe(false);
+
       const manifestXml = archiveFiles.get('extension.vsixmanifest').toString('utf8');
       expect(manifestXml).toContain('Id="wowui-vscode"');
       expect(manifestXml).toContain('InstallationTarget Id="Microsoft.VisualStudio.Code"');
@@ -230,6 +237,29 @@ describe('WowUI VS Code Extension & Grammar Schema', () => {
       expect(archivedGrammar.equals(canonicalGrammar)).toBe(true);
     } finally {
       if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+    }
+  });
+
+  test('package-vsix.js fails non-zero when --bundle-lsp path is missing and bundles server cleanly when present', () => {
+    const missingPath = path.join(os.tmpdir(), `missing-wowui-lsp-${Date.now()}.exe`);
+    expect(() => packageVsix({ bundleLspPath: missingPath })).toThrow(/not found/i);
+
+    // CLI invocation must also exit non-zero on missing --bundle-lsp target
+    const cliProc = Bun.spawnSync(['bun', 'run', path.join(EXT_DIR, 'scripts', 'package-vsix.js'), '--bundle-lsp', missingPath]);
+    expect(cliProc.exitCode).not.toBe(0);
+
+    // Bundling an existing binary includes extension/server/<name> with ECMA-376 compliant Content_Types
+    const realLsp = findAotLspBinary();
+    const tmpBundled = path.join(os.tmpdir(), `wowui-vscode-bundled-${Date.now()}.vsix`);
+    try {
+      const res = packageVsix({ outputPath: tmpBundled, bundleLspPath: realLsp });
+      const files = readZipArchive(fs.readFileSync(res.outputPath));
+      const expectedEntry = `extension/server/${path.basename(realLsp)}`;
+      expect(files.has(expectedEntry)).toBe(true);
+      const ct = files.get('[Content_Types].xml').toString('utf8');
+      expect(/Extension="\./.test(ct)).toBe(false);
+    } finally {
+      if (fs.existsSync(tmpBundled)) fs.unlinkSync(tmpBundled);
     }
   });
 });
@@ -614,6 +644,63 @@ describe('Live Native AOT wowui-lsp.exe --stdio E2E Checklist', () => {
       await commands['wowui.showProjectedCSharp']();
       expect(shownProjectedDoc?.language).toBe('csharp');
       expect(shownProjectedDoc?.content).toContain('public partial class ExtHostProbe : WowComponent');
+    } finally {
+      await extensionMod.deactivate();
+    }
+  });
+
+  test('extension.js settles pending requests cleanly when configured LSP binary does not exist', async () => {
+    const missingBinary = path.join(os.tmpdir(), `nonexistent-wowui-lsp-${Date.now()}.exe`);
+    const providers = {};
+
+    class MockUri {
+      constructor(str) { this._str = str; this.fsPath = str; }
+      toString() { return this._str; }
+      static parse(s) { return new MockUri(s); }
+    }
+    class MockRange {
+      constructor(sl, sc, el, ec) {
+        this.start = { line: sl, character: sc };
+        this.end = { line: el, character: ec };
+      }
+    }
+
+    const mockVscode = {
+      Range: MockRange,
+      Uri: MockUri,
+      DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2 },
+      CompletionItemKind: { Property: 9 },
+      SymbolKind: { Module: 1 },
+      workspace: {
+        workspaceFolders: [{ uri: MockUri.parse(pathToFileURL(SAMPLES_SHARED_DIR).href), name: 'Demo' }],
+        textDocuments: [],
+        getConfiguration: () => ({ get: (key) => (key === 'lsp.serverPath' ? missingBinary : '') }),
+        onDidOpenTextDocument: () => ({ dispose() {} }),
+        onDidChangeTextDocument: () => ({ dispose() {} }),
+        onDidSaveTextDocument: () => ({ dispose() {} }),
+        onDidCloseTextDocument: () => ({ dispose() {} })
+      },
+      languages: {
+        createDiagnosticCollection: () => ({ set() {}, delete() {}, dispose() {} }),
+        registerCompletionItemProvider: (_lang, p) => { providers.completion = p; return { dispose() {} }; },
+        registerHoverProvider: (_lang, p) => { providers.hover = p; return { dispose() {} }; },
+        registerDefinitionProvider: () => ({ dispose() {} }),
+        registerDocumentSymbolProvider: () => ({ dispose() {} })
+      },
+      commands: { registerCommand: () => ({ dispose() {} }) },
+      env: { openExternal() {} },
+      window: {}
+    };
+
+    try {
+      const initResult = await extensionMod.activate({ extensionPath: EXT_DIR, subscriptions: [] }, mockVscode);
+      expect(initResult).toBeNull();
+
+      const fakeDoc = { uri: MockUri.parse('file:///Missing.wowui'), languageId: 'wowui' };
+      const completions = await providers.completion.provideCompletionItems(fakeDoc, { line: 0, character: 0 });
+      expect(completions).toEqual([]);
+      const hover = await providers.hover.provideHover(fakeDoc, { line: 0, character: 0 });
+      expect(hover).toBeNull();
     } finally {
       await extensionMod.deactivate();
     }
