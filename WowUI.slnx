@@ -8,6 +8,7 @@
     <File Path=".gitattributes" />
     <File Path=".gitignore" />
     <File Path=".githooks/commit-msg" />
+    <File Path=".github/workflows/ci.yml" />
   </Folder>
   <Folder Name="/docs/">
     <File Path="docs/ROADMAP.md" />
@@ -16,11 +17,14 @@
     <File Path="docs/WOWUI_SYNTAX.md" />
     <File Path="docs/COMPONENTS.md" />
     <File Path="docs/VERSIONING.md" />
+    <File Path="docs/BENCHMARKS_AND_AOT.md" />
   </Folder>
   <Folder Name="/build/">
     <File Path="build/verify.ps1" />
     <File Path="build/visual-diff.ps1" />
     <File Path="build/pack.ps1" />
+    <File Path="build/check-aot-budget.ps1" />
+    <File Path="build/aot-budgets.json" />
   </Folder>
 
   <Folder Name="/src/" />
@@ -71,6 +75,8 @@
     <File Path="tooling/vscode-wowui/extension.js" />
     <File Path="tooling/vscode-wowui/language-configuration.json" />
     <File Path="tooling/vscode-wowui/syntaxes/wowui.tmLanguage.json" />
+    <File Path="tooling/vscode-wowui/scripts/package-vsix.js" />
+    <File Path="tooling/vscode-wowui/test/lsp-e2e.test.js" />
     <File Path="tooling/vscode-wowui/README.md" />
   </Folder>
   <Folder Name="/tooling/VisualStudio/">
@@ -78,7 +84,12 @@
     <File Path="tooling/vs-wowui/WowUiLanguageClient.cs" />
     <File Path="tooling/vs-wowui/source.extension.vsixmanifest" />
     <File Path="tooling/vs-wowui/WowUI.VisualStudio.pkgdef" />
+    <File Path="tooling/vs-wowui/stage-lsp.ps1" />
     <File Path="tooling/vs-wowui/README.md" />
+  </Folder>
+
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/WowUI.Benchmarks/WowUI.Benchmarks.csproj" />
   </Folder>
 
   <Folder Name="/samples/">

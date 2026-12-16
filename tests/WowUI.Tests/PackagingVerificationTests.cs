@@ -206,7 +206,8 @@ public sealed partial class PackagingVerificationTests
             "docs/GETTING_STARTED.md",
             "docs/WOWUI_SYNTAX.md",
             "docs/COMPONENTS.md",
-            "docs/VERSIONING.md"
+            "docs/VERSIONING.md",
+            "docs/BENCHMARKS_AND_AOT.md"
         ];
 
         foreach (var relDoc in expectedDocs)
@@ -247,6 +248,9 @@ public sealed partial class PackagingVerificationTests
 
         Assert.Contains("Path=\"build/pack.ps1\"", slnxText, StringComparison.Ordinal);
         Assert.Contains("Path=\"build/visual-diff.ps1\"", slnxText, StringComparison.Ordinal);
+        Assert.Contains("Path=\"build/check-aot-budget.ps1\"", slnxText, StringComparison.Ordinal);
+        Assert.Contains("Path=\"build/aot-budgets.json\"", slnxText, StringComparison.Ordinal);
+        Assert.Contains("Path=\"benchmarks/WowUI.Benchmarks/WowUI.Benchmarks.csproj\"", slnxText, StringComparison.Ordinal);
 
         // Verify docs/COMPONENTS.md covers all 22 M7 AntD ComponentTokens
         var componentsDoc = File.ReadAllText(Path.Combine(root, "docs", "COMPONENTS.md"));
@@ -297,5 +301,122 @@ public sealed partial class PackagingVerificationTests
         Assert.Contains("buildTransitive/WowUI.Compiler.props", entries);
         Assert.Contains("README.md", entries);
         Assert.DoesNotContain(entries, static e => e.StartsWith("lib/", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void CiWorkflow_HasValidYamlStructureRequiredJobsAndSolutionRegistration()
+    {
+        var root = FindRepoRoot();
+        var ciPath = Path.Combine(root, ".github", "workflows", "ci.yml");
+        Assert.True(File.Exists(ciPath), ".github/workflows/ci.yml must exist.");
+
+        var slnxText = File.ReadAllText(Path.Combine(root, "WowUI.slnx"));
+        Assert.Contains("Path=\".github/workflows/ci.yml\"", slnxText, StringComparison.Ordinal);
+
+        var bytes = File.ReadAllBytes(ciPath);
+        var nonAsciiIndex = Array.FindIndex(bytes, static b => b > 127);
+        Assert.True(nonAsciiIndex < 0, $".github/workflows/ci.yml should be pure ASCII, found byte 0x{bytes[Math.Max(0, nonAsciiIndex)]:X2}.");
+
+        var content = Encoding.ASCII.GetString(bytes);
+        var lines = content.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+
+        // YAML structural invariants: no leading tab indentation, balanced GitHub Actions expressions ${{ ... }}
+        var inBlockScalar = false;
+        var blockIndent = 0;
+        var topLevelKeys = new HashSet<string>(StringComparer.Ordinal);
+        var jobKeys = new HashSet<string>(StringComparer.Ordinal);
+        var inJobs = false;
+
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            if (line.Length == 0)
+            {
+                continue;
+            }
+
+            var trimmed = line.TrimStart(' ');
+            var indent = line.Length - trimmed.Length;
+            Assert.False(trimmed.StartsWith('\t'), $"Tab indentation is invalid in YAML (line {i + 1}).");
+
+            if (inBlockScalar)
+            {
+                if (indent > blockIndent)
+                {
+                    continue;
+                }
+                inBlockScalar = false;
+            }
+
+            if (trimmed.StartsWith('#'))
+            {
+                continue;
+            }
+
+            // Verify balanced ${{ ... }} expressions on every YAML metadata line
+            var searchPos = 0;
+            while (true)
+            {
+                var openIdx = line.IndexOf("${{", searchPos, StringComparison.Ordinal);
+                if (openIdx < 0) break;
+                var closeIdx = line.IndexOf("}}", openIdx + 3, StringComparison.Ordinal);
+                Assert.True(closeIdx > openIdx, $"Unclosed GitHub Actions expression on line {i + 1}: {line}");
+                searchPos = closeIdx + 2;
+            }
+
+            if (indent == 0 && trimmed.Contains(':', StringComparison.Ordinal))
+            {
+                var key = trimmed[..trimmed.IndexOf(':', StringComparison.Ordinal)].Trim();
+                topLevelKeys.Add(key);
+                inJobs = string.Equals(key, "jobs", StringComparison.Ordinal);
+            }
+            else if (inJobs && indent == 2 && trimmed.Contains(':', StringComparison.Ordinal))
+            {
+                var jobKey = trimmed[..trimmed.IndexOf(':', StringComparison.Ordinal)].Trim();
+                jobKeys.Add(jobKey);
+            }
+
+            if (trimmed.EndsWith(": |", StringComparison.Ordinal) || trimmed.EndsWith(": >", StringComparison.Ordinal))
+            {
+                inBlockScalar = true;
+                blockIndent = indent;
+            }
+        }
+
+        Assert.Contains("name", topLevelKeys);
+        Assert.Contains("on", topLevelKeys);
+        Assert.Contains("permissions", topLevelKeys);
+        Assert.Contains("concurrency", topLevelKeys);
+        Assert.Contains("jobs", topLevelKeys);
+
+        // Required 4 jobs from M10-05
+        Assert.Contains("commit-attribution-guard", jobKeys);
+        Assert.Contains("windows-x64", jobKeys);
+        Assert.Contains("cross-platform", jobKeys);
+        Assert.Contains("vscode-extension", jobKeys);
+
+        // Verify key job commands and platform matrix coverage
+        Assert.Contains(".githooks/commit-msg", content, StringComparison.Ordinal);
+        Assert.Contains("windows-latest", content, StringComparison.Ordinal);
+        Assert.Contains("ubuntu-latest", content, StringComparison.Ordinal);
+        Assert.Contains("macos-latest", content, StringComparison.Ordinal);
+        Assert.Contains("linux-x64", content, StringComparison.Ordinal);
+        Assert.Contains("osx-arm64", content, StringComparison.Ordinal);
+        Assert.Contains("--no-incremental -warnaserror", content, StringComparison.Ordinal);
+        Assert.Contains("samples/WowUI.Demo.Desktop", content, StringComparison.Ordinal);
+        Assert.Contains("samples/WowUI.Demo.Gallery", content, StringComparison.Ordinal);
+        Assert.Contains("samples/WowUI.Demo.HotReload", content, StringComparison.Ordinal);
+        Assert.Contains("src/WowUI.LanguageServer", content, StringComparison.Ordinal);
+        Assert.Contains("check-aot-budget.ps1 -SkipGpu", content, StringComparison.Ordinal);
+        Assert.Contains("pack.ps1", content, StringComparison.Ordinal);
+        Assert.Contains("actions/upload-artifact@v4", content, StringComparison.Ordinal);
+        Assert.Contains("actions/download-artifact@v4", content, StringComparison.Ordinal);
+        Assert.Contains("dotnet-quality: preview", content, StringComparison.Ordinal);
+        Assert.Contains("wowui-lsp-linux-x64", content, StringComparison.Ordinal);
+        Assert.Contains("WOWUI_LSP_PATH", content, StringComparison.Ordinal);
+        Assert.Contains("bun test", content, StringComparison.Ordinal);
+        Assert.Contains("bun run package", content, StringComparison.Ordinal);
+        Assert.Contains(".vsix", content, StringComparison.Ordinal);
+        Assert.Contains("tooling/vscode-wowui", content, StringComparison.Ordinal);
     }
 }
