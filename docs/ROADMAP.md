@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 379 个 xUnit 测试 | 持续扩充 |
+| 测试 | 386 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -208,8 +208,9 @@
 - [x] **M5-02** 滚轮与触摸板滚动、光标形状（`WM_SETCURSOR`）、双击。（TD-09 子集完成；尚余 IME 见 `M5-05`）完成于 2026-12-16。
   - 实现：此前已在 TD-09 子集完成滚轮 `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL`、线程安全窗口注册表 `NativeWindowRegistry`、光标形状 `WM_SETCURSOR` 与 `WM_CHAR` 管线；本次补齐 Win32 双击与指针捕获支持：窗口类样式纳入 `CS_DBLCLKS`（`0x0008`），`Win32NativeWindow` 处理 `WM_LBUTTONDBLCLK`（`0x0203`）触发 `PointerDown` + `PointerDoubleClick` 并新增 AOT 安全 `[LibraryImport("user32.dll")]` `SetCapture`/`ReleaseCapture` 与 `WM_CAPTURECHANGED` 处理，`Win32InputDecoder` 新增 `TryDecodePointerMessage`/`DecodeLogicalPoint`。
   - 验证：`PlatformWin32InputTests` 扩充至 26 个测试（含 `CS_DBLCLKS` 与多 DPI 双击解码）+ 此前 AOT `--input-test` 实测；主分支合并验证通过（完整重建 0 警告 0 错误、317/317 测试、无头与 GPU 冒烟 45/45 帧、AOT 发布 0 个 IL 警告、AOT 冒烟 45/45 帧）。
-- [ ] **M5-03** 键盘与焦点：`tabindex`、Tab 导航、`:focus-visible`、快捷键路由。
-  - 验收：焦点顺序测试。
+- [x] **M5-03** 键盘与焦点：`tabindex`、Tab 导航、`:focus-visible`、快捷键路由。完成于 2026-12-16。
+  - 实现：在 `NodeArena` 新增 SoA `TabIndex` 存储（`GetTabIndex`/`SetTabIndex`/`IsFocusable`/`IsTabbable`，`Button`/`Input` 天然可聚焦、自动排除 `Disabled` 并在槽位复用时归零）；在 `WowUI.Core` 新增 `VirtualKey`、`FocusOrigin`、零反射 `KeyGesture`（解析/格式化/匹配）与 `FocusManager`，实现符合 HTML 规范的 Tab / Shift+Tab 顺序焦点导航（正 `tabindex` 升序优先、`0`/默认按文档前序、负 `tabindex` 支持手动/指针聚焦但跳过 Tab 并在 Tab 时按文档邻接推进）、自动维护 `:focus` 与 `:focus-visible`（键盘设 `Focus|FocusVisible`，指针仅设 `Focus`）、非冒泡 `Blur`/`Focus` 事件与 `RelatedTarget`，以及按 `KeyDown`(`PreventDefault`) → 节点作用域（由内向外）→ 全局 → 内置 Tab 优先级分发的快捷键路由。
+  - 验证：新增 `InputFocusTests` 7 项测试（含与 `StyleResolver` `:focus`/`:focus-visible` 端到端联动）；`build/verify.ps1 -Gpu -Aot` 全部通过（完整重建 0 警告 0 错误、386/386 测试、0 个 IL 警告、AOT 10.9 MB、GPU/AOT 冒烟 45/45 帧）。
 - [ ] **M5-04** 文本输入框 v1：`WM_CHAR`、光标与选区（Paragraph 字形信息）、剪贴板复制粘贴。
   - 验收：手动验收清单 + 编辑模型单元测试。
 - [ ] **M5-05** IME：IMM32 / TSF 组合字符串，候选框跟随光标。
