@@ -25,14 +25,14 @@
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02） | 可用 |
 | Design Token + CSS-in-C# | AntD v5 完整三层 Token（HSV 10 阶语义色板/暗色/紧凑/阴影/字号行高阶梯）、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联、增量样式重算与 CSS 长度/calc/rgb/hsl 值解析已就绪 | 可用 |
-| 布局引擎 | 完整 W3C CSS Flexbox L1（wrap/shrink/basis/align-self/align-content/justify-content/reverse/order/min-max/auto margin/百分比/`LayoutStyleTable`）+ `ITextMeasurer` + 9-slot 测量缓存与 `RelayoutBoundary` 增量重排截止已就绪；尚无定位/overflow/Grid | 可用 |
+| 布局引擎 | 完整 W3C CSS Flexbox L1（wrap/shrink/basis/align-self/align-content/justify-content/reverse/order/min-max/auto margin/百分比/`LayoutStyleTable`）+ `ITextMeasurer` + 9-slot 测量缓存与 `RelayoutBoundary` 增量重排截止 + CSS Positioned Layout L3（`relative`/`absolute`/`fixed`/`inset`/`z-index` 层叠与命中测试）已就绪；尚无 overflow/Grid | 可用 |
 | `.wowui` 编译器 | 共享 `CssSelectorParser` + 确定性 `WowUiCodeEmitter`：支持完整选择器、作用域隔离、`<style token="X">` 强类型生成、真实 `TextSpan` 诊断与增强 `#line` 行列映射；尚无正式词法/语法 AST、`@if`/`@for`/`bind:` | 原型 |
 | LSP 语言服务 | 全量同步、简单补全/悬停/诊断 | 原型 |
 | VS Code 扩展 | 代码已写，**未实测**（本机无 Node.js） | 骨架 |
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 498 个 xUnit 测试 | 持续扩充 |
+| 测试 | 518 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -165,8 +165,9 @@
 - [x] **M3-04** 测量缓存与 RelayoutBoundary 生效：边界内变化不触发外部重排。完成于 2026-12-16。
   - 实现：在 `WowUI.Layout` 新增按 `NodeArena` 代数校验的 Taffy 风格 9 槽 `[InlineArray(9)]` 测量缓存 `LayoutCache`（1 个最终布局槽 + 8 个按约束模式/维度桶映射的测量槽，含百分比基准键归一化、脏状态与文本测量器纪元/槽位代数自动失效，热路径零托管堆分配）；在 `FlexLayoutEngine` 接入测量缓存（支持 `MeasureCacheEnabled` 基准对比开关与缓存命中/未命中统计）与 `RelayoutBoundary` 增量重排截止（`TryVisitDirtySubtree`/`CanCutoffAtRelayoutBoundary` 仅在无外部尺寸变化且子树约束有效时跳过边界外重排，节点自身尺寸或约束改变时自动向上逃逸）。
   - 验证：新增 `LayoutCacheTests` 6 项测试（缓存跨帧复用与脏/测量器变更/槽位代数失效、深层嵌套 Flex 指数退化消除与无缓存几何零误差、嵌套与多边界截止及自身尺寸变化逃逸、1,001 节点大树增量重排基准）；Release 实测深度 14 嵌套 Flex 重排加速约 778×（84.037 ms → 0.108 ms），深度 50 仅 0.658 ms，1,001 节点树边界内变更仅重排 20/1,001 节点（21.1 µs，加速 47.5×）；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、480/480 测试含 `PerfZeroAllocTests` 0 B / 0 GC、0 个 IL 警告、AOT 10.9 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过）。
-- [ ] **M3-05** 定位：`position: relative | absolute | fixed`、`inset`、`z-index` 层叠顺序。
-  - 验收：夹具测试；HitTest 遵循层叠顺序。
+- [x] **M3-05** 定位：`position: relative | absolute | fixed`、`inset`、`z-index` 层叠顺序。完成于 2026-12-16。
+  - 实现：在 `WowUI.Layout` 扩展 `LayoutStyleTable`（`PositionType` `Static`/`Relative`/`Absolute`/`Fixed`、`InsetTop`/`InsetRight`/`InsetBottom`/`InsetLeft` px/%/auto 及区分 `z-index: auto` 与 `0` 的 `HasZIndex`/`ZIndex`）并在 `FlexLayoutEngine` 实现 CSS Positioned Layout L3（`relative` 视觉偏移不破坏文档流、`absolute` 脱离 Flex 流且锚定最近定位祖先的 padding-box 或视口、四边 `inset` 拉伸、`inset + margin: auto` 居中、shrink-to-fit 固有尺寸、W3C Flexbox §4.1 静态位置、`fixed` 视口锚定，以及与 `RelayoutBoundary` 增量重排截止协同——在 `FinalLayoutEntry` 记录 `AbsContainingBlock`/`AutoMargins`/4 位 `InsetPresenceMask` 并在拉伸边尺寸或 inset 清除为 `Auto` 时正确逃逸）；新增基于 `ArrayPool` 的零稳态分配 `LayoutStacking`（`CreatesStackingContext`/`CollectPaintOrder`/`HitTest`/`HitTestAll` 及 `FlexLayoutEngine.HitTest`），完整遵循 CSS 2.2 Appendix E 与 Flexbox §5.4 层叠上下文规则（负 `z-index` → 正常流 → 定位 `auto`/`z=0` → 正 `z-index`、嵌套层叠上下文隔离、`flex order` 与文档序平局裁决及跨父边界溢出的 `absolute`/`fixed` 后代命中测试）。
+  - 验证：新增 `LayoutPositioningTests` 20 项测试（15 项定位夹具 + 5 项层叠/命中与定位 `RelayoutBoundary` 拉伸/清空逃逸回归测试）；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、518/518 测试含 `PerfZeroAllocTests` 0 B / 0 GC、0 个 IL 警告、AOT 11.0 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过）。
 - [ ] **M3-06** `overflow: hidden | scroll`、滚动偏移与裁剪区域（渲染部分见 M4-04）。
   - 验收：布局与 HitTest 测试。
 - [ ] **M3-07** CSS Grid 子集：`grid-template-rows/columns`（`px`、`fr`、`auto`、`repeat()`）、`gap`、显式放置。
