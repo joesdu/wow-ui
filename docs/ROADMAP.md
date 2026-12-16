@@ -28,7 +28,7 @@
 | 布局引擎 | 完整 W3C CSS Flexbox L1（wrap/shrink/basis/align-self/align-content/justify-content/reverse/order/min-max/auto margin/百分比/`LayoutStyleTable`）+ `ITextMeasurer` + 9-slot 测量缓存与 `RelayoutBoundary` 增量重排截止 + CSS Positioned Layout L3（`relative`/`absolute`/`fixed`/`inset`/`z-index` 层叠与命中测试）+ `overflow: hidden \| scroll` 裁剪、滚动偏移与命中测试 + 纯 C# CSS Grid L1 子集（`px`/`%`/`fr`/`auto`/`minmax`/`repeat`、显式与稀疏自动放置、隐式轨道、Flex/Grid 互嵌）已全部就绪（M3 完成） | 可用 |
 | `.wowui` 编译器 | 共享 `CssSelectorParser` + 确定性 `WowUiCodeEmitter`：支持完整选择器、作用域隔离、`<style token="X">` 强类型生成、真实 `TextSpan` 诊断与增强 `#line` 行列映射；尚无正式词法/语法 AST、`@if`/`@for`/`bind:` | 原型 |
 | LSP 语言服务 | 全量同步、简单补全/悬停/诊断 | 原型 |
-| VS Code 扩展 | 代码已写，**未实测**（本机无 Node.js） | 骨架 |
+| VS Code 扩展 | 代码已写，**未实测**（本机无 Node.js, 本机有 Bun 是否可以用bun来开发） | 骨架 |
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、GPU 纹理显存与 LRU 遥测、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
