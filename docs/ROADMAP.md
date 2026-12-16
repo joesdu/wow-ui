@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：里程碑 `M9` 跨平台（`M9-01`~`M9-05`，其中 `M9-01`/`M9-02` 前需先确认 `D-05`，`M9-05` 前需先确认 `D-01`）；以及可选 `M0-08`（接入远程仓库激活云端 CI）与 `M8-02`（需 Visual Studio 扩展开发工作负载完成完整 `.vsix` 构建）。当前 `M0-01`~`M0-07`、`M1`~`M7`（均 100%）、`HR`（100%）、`M8` 核心项（`M8-01`/`M8-03`/`M8-05`/`M8-06`；`M8-04` 由 `HR-02` 替代，`M8-02` 保持 `[~]` 部分完成）与 `M10`（100%）已全部完成；`TD-01`~`TD-09`、`TD-11`~`TD-13`、`TD-15` 已关闭，`TD-14` CI 工作流已落地待远程仓库实跑；`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。**
+**下一个任务：里程碑 `M9` 跨平台（`M9-01`~`M9-05`，`D-01`/`D-02`/`D-05` 均已确认）；以及可选 `M0-08`（接入远程仓库激活云端 CI）与 `M8-02`（需 Visual Studio 扩展开发工作负载完成完整 `.vsix` 构建）。当前 `M0-01`~`M0-07`、`M1`~`M7`（均 100%）、`HR`（100%）、`M8` 核心项（`M8-01`/`M8-03`/`M8-05`/`M8-06`；`M8-04` 由 `HR-02` 替代，`M8-02` 保持 `[~]` 部分完成）与 `M10`（100%）已全部完成；`TD-01`~`TD-09`、`TD-11`~`TD-13`、`TD-15` 已关闭，`TD-14` CI 工作流已落地待远程仓库实跑；全部决策项 `D-01`~`D-08` 均已确认。**
 
 ---
 
@@ -23,7 +23,7 @@
 | 工程结构 | 28 个项目、`WowUI.slnx`、中央包管理、.NET SDK 11.0.101 | 可用 |
 | Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，支持按需渲染、缩放/最小化/DPI 重建、RepaintBoundary 原生缓存、裁剪/`SaveLayer`/2D 变换矩阵、`box-shadow` 阴影与线性/径向渐变背景、`Sdcb.SimdCodecs 2.1.0` 图片解码与 `ImpellerTexture` LRU 纹理缓存、富文本基线/省略号/按需 CJK 字体、`DualThreadPipelined` 双线程流水线、视觉回归比对与 WebGPU v2 二进制同步，以及完整输入/焦点/文本编辑/IME/Windows UI Automation 无障碍提供程序（M4、M5 全部完成），截屏验收通过，退出码 0 | 可用 |
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
-| R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02）；直接兼容 `CommunityToolkit.Mvvm 8.4.2`（`[ObservableProperty]`/`[RelayCommand]`/`IAsyncRelayCommand`、`CompiledBinding.ToSignal`/`BindPropertyPath` 与 `CommandBinding` `:loading`/`:disabled` 同步，Native AOT 实根化 0 IL 警告） | 可用 |
+| R3 / Rx.NET / MVVM 适配 | R3 (`WowUI.Reactive.R3` / `WowUiR3FrameProvider`) 为官方主轴（零分配 / Native AOT 优先），Rx.NET (`WowUI.Reactive.Rx` / `WowUiRxFrameScheduler`) 作为官方兼容包持续支持（`D-02` 已确认），均支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订；直接兼容 `CommunityToolkit.Mvvm 8.4.2`（`[ObservableProperty]`/`[RelayCommand]`/`IAsyncRelayCommand`、`CompiledBinding.ToSignal`/`BindPropertyPath` 与 `CommandBinding` `:loading`/`:disabled` 同步，Native AOT 实根化 0 IL 警告） | 可用 |
 | Design Token + CSS-in-C# | AntD v5 完整三层 Token（HSV 10 阶语义色板/暗色/紧凑/阴影/字号行高阶梯）、`[DesignToken]` 增量源生成器、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联、增量样式重算、CSS 长度/calc/rgb/hsl 值解析、万节点零分配主题切换协调器、以及 `transition`/`@keyframes` 帧驱动动画、合成快路径与 `D-04` 可选 `PaintOnly` 主题过渡已全部就绪（M2 完成） | 可用 |
 | 布局引擎 | 完整 W3C CSS Flexbox L1（wrap/shrink/basis/align-self/align-content/justify-content/reverse/order/min-max/auto margin/百分比/`LayoutStyleTable`）+ `ITextMeasurer` + 9-slot 测量缓存与 `RelayoutBoundary` 增量重排截止 + CSS Positioned Layout L3（`relative`/`absolute`/`fixed`/`inset`/`z-index` 层叠与命中测试）+ `overflow: hidden \| scroll` 裁剪、滚动偏移与命中测试 + 纯 C# CSS Grid L1 子集（`px`/`%`/`fr`/`auto`/`minmax`/`repeat`、显式与稀疏自动放置、隐式轨道、Flex/Grid 互嵌）已全部就绪（M3 完成） | 可用 |
 | `.wowui` 编译器 | 正式定位词法分析器 `WowUiLexer` + 完整位置 AST (`WowUiAst`) + 错误恢复递归下降解析器 `WowUiParser` + 零反射编译期 `<style lang="less">` 引擎 `LessCompiler` + 全量 CSS/Layout 属性表与 `WOW011` 诊断 (`CssPropertyCatalog`) + `CssSelectorParser` + `WowUiCodeEmitter`（强类型 Token/作用域隔离/真实 `TextSpan` 诊断/增强 `#line`/`@if`·`@for`·`@switch` 控制流/`bind:value`·`style:*`·事件参数·`command=`/类 React `.tsx` PascalCase 组件组合·`@import`·响应式 `@param`·`ref`·默认与具名 `<slot>`/Flex·Grid·Position·Overflow 扩展布局映射/零反射 `__InpcObserver` 与 `CommunityToolkit.Mvvm` 源生成器协同）+ 纯 C# 声明式 API (`DeclarativeUi`) + Roslyn 增量源生成器缓存验证（M6 完成） | 可用 |
@@ -61,13 +61,13 @@
 
 ## 2. 待决策事项（D）
 
-| 编号 | 问题 | 当前默认（未经用户确认） | 需在何时前确认 |
+| 编号 | 问题 | 决议状态 | 需在何时前确认 |
 | :--- | :--- | :--- | :--- |
-| D-01 | WebAssembly 渲染后端 | 自研 WebGPU + WebGL2 回退；Skwasm 作为备选 | M9-05 前 |
-| D-02 | Rx 生态主轴 | R3 为主，`System.Reactive` 为兼容层 | M1-06 前 |
+| D-01 | WebAssembly 渲染后端 | **已确认（2026-12-16）**：采用 Skwasm / Skia WASM 后端（`SkiaSharp 3.119.4` + `SkiaSharp.NativeAssets.WebAssembly 3.119.4`）在 `WowUI.Rendering.Web` 实现与桌面端一致的 Skia 渲染能力；保留既有 `WebGpuRenderBackend` 二进制协议兼容不破坏 M4-08 测试 | M9-05 前（已确认） |
+| D-02 | Rx 生态主轴 | **已确认（2026-12-16）**：`R3`（`WowUI.Reactive.R3`）作为官方主轴响应式流适配层（零分配 / Native AOT 优先）；`System.Reactive`（`WowUI.Reactive.Rx`）作为官方兼容包继续支持 | M1-06 前（已确认） |
 | D-03 | `.wowui` 语法形态 | **已确认（2026-12-16）**：保留 `<script>` / `<template>` / `<style>` 三段式结构；新增编译期 `<style lang="less">` 预处理器支持；支持类 React `.tsx` 的 PascalCase 自定义组件标签、`@import`、强类型 props、组件 ref 与默认/具名 `<slot>` | M6-01 前（已确认） |
 | D-04 | 主题切换是否内置色彩过渡 | **已确认（2026-12-16）**：主题切换默认瞬时 0 开销，通过 `ThemeTransitionOptions` 提供可选 `PaintOnly` 色彩过渡 | M2-10 前（已确认） |
-| D-05 | macOS / Linux 窗口层 | 纯原生（Cocoa / Wayland+X11），SDL3 作为备选 | M9-01 前 |
+| D-05 | macOS / Linux 窗口层 | **已确认（2026-12-16）**：纯原生 `[LibraryImport]` 实现（macOS Cocoa/ObjC + `CAMetalLayer` + Metal；Linux Wayland + X11/Xlib + Vulkan），零第三方外部原生库（如 SDL3），与 Win32 Native AOT 架构保持一致 | M9-01 前（已确认） |
 | D-06 | MVVM 源生成器 | **已确认（2026-12-16）**：直接兼容 `CommunityToolkit.Mvvm 8.4.2`，不重复造自研 MVVM 源生成器 | M6-08 前（已确认） |
 | D-07 | 图片解码方案 | **已确认（2026-12-16）**：采用纯托管 MIT 跨平台 `Sdcb.SimdCodecs 2.1.0` 模块化 7 分包（`Abstractions` + `Png`/`Jpeg`/`Webp`/`Bmp`/`Gif`/`Qoi`），零原生依赖、全平台与 WASM 统一、Native AOT 0 个 IL 警告且较全量门面节省 5.79 MB | M4-06 前（已确认） |
 | D-08 | 热重载架构与状态保留策略 | **已确认（2026-12-16）**：仅 Debug 双路径热重载 —— (a) `.NET MetadataUpdateHandler` 全组件重挂载 + 零反射显式状态包（`HotReloadStateBag` / `IHotReloadState`）；(b) `FileSystemWatcher` + `WowUI.Compiler.Core` `<style>` 极速路径（< 100 ms、零节点重建、100% 保留状态）；通过静态特性开关（`WowUI.HotReload.IsSupported`）在 Release / Native AOT 中完全裁剪 | HR-01 前（已确认） |
@@ -333,11 +333,11 @@
 
 > 每个平台的验收：在目标设备运行 Showcase 冒烟测试并截屏。无目标设备时只能标记「已实现、未验证」。
 
-- [ ] **M9-01** macOS：Cocoa + CAMetalLayer + Metal 上下文。（依赖 D-05，需要 Mac）
-- [ ] **M9-02** Linux：Wayland / X11 + Vulkan。（依赖 D-05）
-- [ ] **M9-03** Android：SurfaceView + Vulkan/GLES，生命周期中的 Surface 重建。（需 `android` 工作负载）
-- [ ] **M9-04** iOS：UIView + Metal，静态链接 `impeller.framework`。（需 `ios` 工作负载与 Mac）
-- [ ] **M9-05** WebAssembly：WebGPU / WebGL2 渲染器（JS 端）+ `[JSImport]` 批量提交 + 字体加载 + IME 代理。（依赖 D-01，需 `wasm-tools` 工作负载）
+- [ ] **M9-01** macOS：纯原生 `[LibraryImport]` Cocoa/ObjC + `CAMetalLayer` + Metal 上下文。（`D-05` 已确认；需要 Mac 实机验收）
+- [ ] **M9-02** Linux：纯原生 `[LibraryImport]` Wayland / X11 + Vulkan。（`D-05` 已确认；需要 Linux 实机验收）
+- [ ] **M9-03** Android：SurfaceView + Vulkan/GLES，生命周期中的 Surface 重建。（需 `android` 工作负载与真机/模拟器验收）
+- [ ] **M9-04** iOS：UIView + Metal，静态链接 `impeller.framework`。（需 `ios` 工作负载与 Mac 验收）
+- [ ] **M9-05** WebAssembly：Skwasm / Skia WASM 渲染后端（`SkiaSharp 3.119.4` + `SkiaSharp.NativeAssets.WebAssembly`）+ 浏览器宿主桥接 + 字体加载 + IME 代理，保留既有 `WebGpuRenderBackend` 兼容。（`D-01` 已确认；完整 `.wasm` 产物与浏览器实跑需 `wasm-tools` 工作负载）
 
 ## M10 性能、质量与发布
 
