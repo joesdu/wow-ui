@@ -233,6 +233,96 @@ public sealed class NodeArena
         MarkDirty(parent, DirtyFlags.Layout | DirtyFlags.Paint);
     }
 
+    /// <summary>
+    /// Moves an existing direct child <paramref name="node"/> of <paramref name="parent"/> immediately before
+    /// <paramref name="beforeChild"/> (or to the end when <paramref name="beforeChild"/> is <see cref="NodeId.None"/>)
+    /// in O(1) time without destroying or recreating <paramref name="node"/> or its subtree.
+    /// </summary>
+    public void MoveBefore(NodeId parent, NodeId node, NodeId beforeChild)
+    {
+        EnsureAlive(parent);
+        EnsureAlive(node);
+
+        ref var nTop = ref _topology[node.Index];
+        if (nTop.Parent != parent)
+        {
+            throw new InvalidOperationException($"Node {node} is not a direct child of {parent}.");
+        }
+
+        if (!beforeChild.IsNone)
+        {
+            EnsureAlive(beforeChild);
+            if (_topology[beforeChild.Index].Parent != parent)
+            {
+                throw new InvalidOperationException($"Reference node {beforeChild} is not a direct child of {parent}.");
+            }
+        }
+
+        // No-op when already positioned immediately before beforeChild (or already at tail when beforeChild is None).
+        if (node == beforeChild || nTop.NextSibling == beforeChild)
+        {
+            return;
+        }
+
+        ref var pTop = ref _topology[parent.Index];
+
+        // Unlink node from its current sibling neighbors without modifying ChildCount or its descendant subtree.
+        var oldPrev = nTop.PrevSibling;
+        var oldNext = nTop.NextSibling;
+        if (!oldPrev.IsNone)
+        {
+            _topology[oldPrev.Index].NextSibling = oldNext;
+        }
+        else
+        {
+            pTop.FirstChild = oldNext;
+        }
+
+        if (!oldNext.IsNone)
+        {
+            _topology[oldNext.Index].PrevSibling = oldPrev;
+        }
+        else
+        {
+            pTop.LastChild = oldPrev;
+        }
+
+        // Re-link node before beforeChild (or at tail when beforeChild is NodeId.None).
+        if (beforeChild.IsNone)
+        {
+            var last = pTop.LastChild;
+            nTop.PrevSibling = last;
+            nTop.NextSibling = NodeId.None;
+            if (last.IsNone)
+            {
+                pTop.FirstChild = node;
+            }
+            else
+            {
+                _topology[last.Index].NextSibling = node;
+            }
+            pTop.LastChild = node;
+        }
+        else
+        {
+            ref var bTop = ref _topology[beforeChild.Index];
+            var prev = bTop.PrevSibling;
+            nTop.PrevSibling = prev;
+            nTop.NextSibling = beforeChild;
+            bTop.PrevSibling = node;
+            if (prev.IsNone)
+            {
+                pTop.FirstChild = node;
+            }
+            else
+            {
+                _topology[prev.Index].NextSibling = node;
+            }
+        }
+
+        MarkDirty(parent, DirtyFlags.Layout | DirtyFlags.Paint);
+    }
+
     public void DestroySubtree(NodeId root)
     {
         if (!IsAlive(root)) return;

@@ -1,0 +1,414 @@
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.Windows.Input;
+using WowUI.Core;
+using WowUI.Mvvm;
+using WowUI.Reactive;
+
+namespace WowUI.Controls;
+
+/// <summary>
+/// ReactiveEffect-wired binding helpers bridging <see cref="ConditionalSlot"/>,
+/// <see cref="KeyedListReconciler{TItem, TKey}"/>, <see cref="CommandBinding"/>, and two-way input bindings
+/// for both Roslyn-compiled <c>.wowui</c> components and pure C# declarative UI.
+/// </summary>
+public static class ReactiveSlotBindings
+{
+    /// <summary>
+    /// Binds a reactive boolean condition (<c>@if</c> / <c>@else</c>) to an anchored <see cref="ConditionalSlot"/>.
+    /// Automatically disposes the previous branch's effects and nodes when the condition changes, and tears down
+    /// everything when <paramref name="disposables"/> is disposed.
+    /// </summary>
+    public static ConditionalSlot BindConditional(
+        NodeArena arena,
+        NodeId parent,
+        ref DisposableBag disposables,
+        Func<bool> condition,
+        WowSlot? whenTrue,
+        WowSlot? whenFalse = null,
+        SlotAnchor trailingAnchor = default,
+        ReactiveScheduler? scheduler = null)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(condition);
+
+        var targetScheduler = scheduler ?? ReactiveScheduler.Current;
+        var slot = new ConditionalSlot(arena, parent, trailingAnchor);
+        ReactiveEffect? effect = null;
+        var initialized = false;
+        try
+        {
+            effect = new ReactiveEffect(() =>
+            {
+                var isTrue = condition();
+                RunUntrackedInScope(targetScheduler, () => slot.Update(isTrue, whenTrue, whenFalse));
+            }, targetScheduler);
+            initialized = true;
+        }
+        finally
+        {
+            if (!initialized)
+            {
+                effect?.Dispose();
+                slot.Dispose();
+            }
+        }
+
+        // Register slot before effect so LIFO disposal tears down the effect before destroying the slot.
+        disposables.Add(slot);
+        disposables.Add(effect);
+        return slot;
+    }
+
+    /// <summary>
+    /// Binds a reactive multi-branch selector (<c>@if</c> / <c>@else if</c> / <c>@else</c> / <c>@switch</c>)
+    /// to an anchored <see cref="ConditionalSlot"/>.
+    /// </summary>
+    public static ConditionalSlot BindConditional(
+        NodeArena arena,
+        NodeId parent,
+        ref DisposableBag disposables,
+        Func<int> branchSelector,
+        Func<int, WowSlot?> branchFactory,
+        SlotAnchor trailingAnchor = default,
+        ReactiveScheduler? scheduler = null)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(branchSelector);
+        ArgumentNullException.ThrowIfNull(branchFactory);
+
+        var targetScheduler = scheduler ?? ReactiveScheduler.Current;
+        var slot = new ConditionalSlot(arena, parent, trailingAnchor);
+        ReactiveEffect? effect = null;
+        var initialized = false;
+        try
+        {
+            effect = new ReactiveEffect(() =>
+            {
+                var branch = branchSelector();
+                if (branch == slot.ActiveBranch)
+                {
+                    return;
+                }
+                RunUntrackedInScope(targetScheduler, () =>
+                {
+                    var renderer = branch == ConditionalSlot.NoBranch ? null : branchFactory(branch);
+                    slot.Update(branch, renderer);
+                });
+            }, targetScheduler);
+            initialized = true;
+        }
+        finally
+        {
+            if (!initialized)
+            {
+                effect?.Dispose();
+                slot.Dispose();
+            }
+        }
+
+        disposables.Add(slot);
+        disposables.Add(effect);
+        return slot;
+    }
+
+    /// <summary>
+    /// Binds a reactive sequence (<c>@for</c>) to an anchored <see cref="KeyedListReconciler{TItem, TKey}"/>.
+    /// When the sequence returned by <paramref name="itemsGetter"/> implements <see cref="INotifyCollectionChanged"/>
+    /// (such as <see cref="System.Collections.ObjectModel.ObservableCollection{T}"/>), incremental
+    /// <c>Add</c>/<c>Remove</c>/<c>Move</c>/<c>Replace</c> mutations apply directly without re-scanning unaffected items.
+    /// </summary>
+    public static KeyedListReconciler<TItem, TKey> BindKeyedList<TItem, TKey>(
+        NodeArena arena,
+        NodeId parent,
+        ref DisposableBag disposables,
+        Func<IEnumerable<TItem>?> itemsGetter,
+        Func<TItem, TKey> keySelector,
+        KeyedItemMount<TItem> mountItem,
+        KeyedItemUpdate<TItem>? updateItem = null,
+        SlotAnchor trailingAnchor = default,
+        IEqualityComparer<TKey>? keyComparer = null,
+        ReactiveScheduler? scheduler = null)
+        where TKey : notnull
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(itemsGetter);
+        ArgumentNullException.ThrowIfNull(keySelector);
+        ArgumentNullException.ThrowIfNull(mountItem);
+
+        var targetScheduler = scheduler ?? ReactiveScheduler.Current;
+        var reconciler = new KeyedListReconciler<TItem, TKey>(
+            arena, parent, keySelector, mountItem, updateItem, trailingAnchor, keyComparer);
+
+        INotifyCollectionChanged? activeNotifySource = null;
+        IDisposable? activeSubscription = null;
+        ReactiveEffect? effect = null;
+        var initialized = false;
+
+        try
+        {
+            effect = new ReactiveEffect(() =>
+            {
+                var currentItems = itemsGetter();
+                RunUntrackedInScope(targetScheduler, () =>
+                {
+                    if (currentItems is INotifyCollectionChanged nextNotify)
+                    {
+                        if (!ReferenceEquals(activeNotifySource, nextNotify))
+                        {
+                            activeSubscription?.Dispose();
+                            activeNotifySource = nextNotify;
+                            activeSubscription = AttachScopedCollection(reconciler, currentItems, targetScheduler);
+                        }
+                        else
+                        {
+                            reconciler.Reconcile(currentItems);
+                        }
+                    }
+                    else
+                    {
+                        if (activeSubscription is not null)
+                        {
+                            activeSubscription.Dispose();
+                            activeSubscription = null;
+                            activeNotifySource = null;
+                        }
+                        reconciler.Reconcile(currentItems);
+                    }
+                });
+            }, targetScheduler);
+            initialized = true;
+        }
+        finally
+        {
+            if (!initialized)
+            {
+                effect?.Dispose();
+                activeSubscription?.Dispose();
+                reconciler.Dispose();
+            }
+        }
+
+        disposables.Add(reconciler);
+        disposables.Add(new ActionDisposable(() =>
+        {
+            activeSubscription?.Dispose();
+            activeSubscription = null;
+            activeNotifySource = null;
+        }));
+        disposables.Add(effect);
+        return reconciler;
+    }
+
+    /// <summary>
+    /// Binds a fixed <see cref="ObservableCollection{T}"/> directly to a <see cref="KeyedListReconciler{TItem, TKey}"/>
+    /// without allocating an outer <see cref="ReactiveEffect"/>.
+    /// </summary>
+    public static KeyedListReconciler<TItem, TKey> BindObservableList<TItem, TKey>(
+        NodeArena arena,
+        NodeId parent,
+        ref DisposableBag disposables,
+        ObservableCollection<TItem> collection,
+        Func<TItem, TKey> keySelector,
+        KeyedItemMount<TItem> mountItem,
+        KeyedItemUpdate<TItem>? updateItem = null,
+        SlotAnchor trailingAnchor = default,
+        IEqualityComparer<TKey>? keyComparer = null,
+        ReactiveScheduler? scheduler = null)
+        where TKey : notnull
+        => BindCollectionCore(arena, parent, ref disposables, collection, keySelector, mountItem, updateItem, trailingAnchor, keyComparer, scheduler);
+
+    /// <summary>
+    /// Binds a fixed <see cref="ReadOnlyObservableCollection{T}"/> directly to a <see cref="KeyedListReconciler{TItem, TKey}"/>
+    /// without allocating an outer <see cref="ReactiveEffect"/>.
+    /// </summary>
+    public static KeyedListReconciler<TItem, TKey> BindObservableList<TItem, TKey>(
+        NodeArena arena,
+        NodeId parent,
+        ref DisposableBag disposables,
+        ReadOnlyObservableCollection<TItem> collection,
+        Func<TItem, TKey> keySelector,
+        KeyedItemMount<TItem> mountItem,
+        KeyedItemUpdate<TItem>? updateItem = null,
+        SlotAnchor trailingAnchor = default,
+        IEqualityComparer<TKey>? keyComparer = null,
+        ReactiveScheduler? scheduler = null)
+        where TKey : notnull
+        => BindCollectionCore(arena, parent, ref disposables, collection, keySelector, mountItem, updateItem, trailingAnchor, keyComparer, scheduler);
+
+    private static KeyedListReconciler<TItem, TKey> BindCollectionCore<TItem, TKey>(
+        NodeArena arena,
+        NodeId parent,
+        ref DisposableBag disposables,
+        IEnumerable<TItem> collection,
+        Func<TItem, TKey> keySelector,
+        KeyedItemMount<TItem> mountItem,
+        KeyedItemUpdate<TItem>? updateItem,
+        SlotAnchor trailingAnchor,
+        IEqualityComparer<TKey>? keyComparer,
+        ReactiveScheduler? scheduler)
+        where TKey : notnull
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(collection);
+        ArgumentNullException.ThrowIfNull(keySelector);
+        ArgumentNullException.ThrowIfNull(mountItem);
+
+        var targetScheduler = scheduler ?? ReactiveScheduler.Current;
+        var reconciler = new KeyedListReconciler<TItem, TKey>(
+            arena, parent, keySelector, mountItem, updateItem, trailingAnchor, keyComparer);
+
+        IDisposable? subscription = null;
+        var initialized = false;
+        try
+        {
+            RunUntrackedInScope(targetScheduler, () =>
+            {
+                subscription = AttachScopedCollection(reconciler, collection, targetScheduler);
+            });
+            initialized = true;
+        }
+        finally
+        {
+            if (!initialized)
+            {
+                subscription?.Dispose();
+                reconciler.Dispose();
+            }
+        }
+
+        disposables.Add(reconciler);
+        if (subscription is not null)
+        {
+            disposables.Add(subscription);
+        }
+        return reconciler;
+    }
+
+    /// <summary>Binds a static <see cref="ICommand"/> to <paramref name="node"/> and adds its subscription to <paramref name="disposables"/>.</summary>
+    public static void BindCommand(
+        NodeArena arena,
+        NodeId node,
+        ref DisposableBag disposables,
+        ICommand? command,
+        object? parameter = null,
+        ReactiveScheduler? scheduler = null)
+        => disposables.Add(CommandBinding.BindCommand(arena, node, command, parameter, scheduler));
+
+    /// <summary>Binds a reactive <see cref="ICommand"/> and optional reactive parameter to <paramref name="node"/> and adds its subscription to <paramref name="disposables"/>.</summary>
+    public static void BindCommand(
+        NodeArena arena,
+        NodeId node,
+        ref DisposableBag disposables,
+        Func<ICommand?> commandGetter,
+        Func<object?>? parameterGetter = null,
+        ReactiveScheduler? scheduler = null)
+        => disposables.Add(CommandBinding.BindCommand(arena, node, commandGetter, parameterGetter, scheduler));
+
+    /// <summary>
+    /// Binds a reactive string value two-way (<c>bind:value</c>) between <paramref name="getter"/>/<paramref name="setter"/>
+    /// and an input node's text content and <see cref="EventKind.TextInput"/> events.
+    /// </summary>
+    public static void BindTextInputValue(
+        NodeArena arena,
+        NodeId inputNode,
+        ref DisposableBag disposables,
+        Func<string?> getter,
+        Action<string> setter,
+        ReactiveScheduler? scheduler = null)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(getter);
+        ArgumentNullException.ThrowIfNull(setter);
+        _ = arena.GetDirty(inputNode);
+
+        var targetScheduler = scheduler ?? ReactiveScheduler.Current;
+        var disposed = false;
+
+        void OnTextInput(RoutedEvent evt)
+        {
+            if (disposed || !arena.IsAlive(inputNode))
+            {
+                return;
+            }
+            var incoming = evt.Text ?? string.Empty;
+            if (!string.Equals(arena.GetText(inputNode), incoming, StringComparison.Ordinal))
+            {
+                arena.SetText(inputNode, incoming);
+            }
+            setter(incoming);
+        }
+
+        arena.AddEventListener(inputNode, EventKind.TextInput, OnTextInput);
+
+        ReactiveEffect? effect = null;
+        var initialized = false;
+        try
+        {
+            effect = new ReactiveEffect(() =>
+            {
+                var value = getter() ?? string.Empty;
+                if (!disposed && arena.IsAlive(inputNode))
+                {
+                    arena.SetText(inputNode, value);
+                }
+            }, targetScheduler);
+            initialized = true;
+        }
+        finally
+        {
+            if (!initialized)
+            {
+                effect?.Dispose();
+                if (arena.IsAlive(inputNode))
+                {
+                    arena.RemoveEventListener(inputNode, EventKind.TextInput, OnTextInput);
+                }
+            }
+        }
+
+        disposables.Add(new ActionDisposable(() =>
+        {
+            disposed = true;
+            if (arena.IsAlive(inputNode))
+            {
+                arena.RemoveEventListener(inputNode, EventKind.TextInput, OnTextInput);
+            }
+        }));
+        disposables.Add(effect);
+    }
+
+    private static IDisposable AttachScopedCollection<TItem, TKey>(
+        KeyedListReconciler<TItem, TKey> reconciler,
+        IEnumerable<TItem> source,
+        ReactiveScheduler scheduler)
+        where TKey : notnull
+    {
+        return reconciler.AttachCollection(source, action =>
+        {
+            if (scheduler.CheckAccess())
+            {
+                RunUntrackedInScope(scheduler, action);
+            }
+            else
+            {
+                scheduler.PostToFrame(() => RunUntrackedInScope(scheduler, action));
+            }
+        });
+    }
+
+    /// <summary>
+    /// Isolates structural DOM mounting from any enclosing <see cref="ReactiveEffect"/> dependency tracker while
+    /// activating <paramref name="scheduler"/> as the ambient scope so nested effects bind to the owning window scheduler.
+    /// </summary>
+    private static void RunUntrackedInScope(ReactiveScheduler scheduler, Action action)
+    {
+        using var scope = scheduler.EnterScope();
+        using var shield = new Computed<byte>(() =>
+        {
+            action();
+            return 0;
+        }, scheduler);
+        _ = shield.Peek();
+    }
+}

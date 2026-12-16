@@ -6,6 +6,7 @@
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Core\WowUI.Core.csproj" />
     <ProjectReference Include="..\WowUI.Reactive\WowUI.Reactive.csproj" />
+    <ProjectReference Include="..\WowUI.Mvvm\WowUI.Mvvm.csproj" />
     <ProjectReference Include="..\WowUI.Style\WowUI.Style.csproj" />
     <ProjectReference Include="..\WowUI.Layout\WowUI.Layout.csproj" />
     <ProjectReference Include="..\WowUI.Platform.Abstractions\WowUI.Platform.Abstractions.csproj" />

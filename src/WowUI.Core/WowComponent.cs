@@ -32,21 +32,49 @@ public readonly record struct ActionDisposable(Action OnDispose) : IDisposable
 }
 
 /// <summary>
+/// Zero-reflection slot content delegate used for React-style component children, named <c>&lt;slot&gt;</c>
+/// projection, and conditional template branches.
+/// </summary>
+public delegate void WowSlot(
+    ref ComponentMountContext ctx,
+    NodeId parent,
+    NodeId insertBefore,
+    ref DisposableBag disposables);
+
+/// <summary>
 /// Base class for both .wowui compiled components and pure C# declarative components.
 /// </summary>
 public abstract class WowComponent : IDisposable
 {
     private DisposableBag _disposables;
+    private List<WowComponent>? _mountedChildren;
+    private Dictionary<string, WowSlot>? _namedSlots;
+
+    /// <summary>Root node owned by this component in the active <see cref="NodeArena"/>, or <see cref="NodeId.None"/> when unmounted.</summary>
     public NodeId RootNode { get; private set; } = NodeId.None;
 
+    /// <summary>Default (unnamed) slot content supplied by a parent component (equivalent to React <c>children</c> / <c>&lt;slot /&gt;</c>).</summary>
+    public WowSlot? DefaultSlot { get; set; }
+
+    /// <summary>Direct child components currently owned by this component via <see cref="MountChild{T}"/>.</summary>
+    public IReadOnlyList<WowComponent> MountedChildren => _mountedChildren is not null ? _mountedChildren : Array.Empty<WowComponent>();
+
+    /// <summary>Mounts this component as the last child of <paramref name="parent"/> (or detached when <paramref name="parent"/> is <see cref="NodeId.None"/>).</summary>
     public NodeId Mount(NodeArena arena, NodeId parent)
+        => Mount(arena, parent, NodeId.None);
+
+    /// <summary>
+    /// Mounts this component under <paramref name="parent"/> immediately before <paramref name="insertBefore"/>
+    /// (or at the end when <paramref name="insertBefore"/> is <see cref="NodeId.None"/>).
+    /// </summary>
+    public NodeId Mount(NodeArena arena, NodeId parent, NodeId insertBefore)
     {
         ArgumentNullException.ThrowIfNull(arena);
         var ctx = new ComponentMountContext(arena);
         RootNode = Build(ref ctx, ref _disposables);
         if (!parent.IsNone && !RootNode.IsNone)
         {
-            arena.AppendChild(parent, RootNode);
+            arena.InsertBefore(parent, RootNode, insertBefore);
         }
         OnMounted();
         return RootNode;
@@ -58,6 +86,13 @@ public abstract class WowComponent : IDisposable
     /// <see cref="Build"/> throws before returning a root node.
     /// </summary>
     public NodeId MountTracked(NodeArena arena, NodeId parent, List<NodeId> createdNodes)
+        => MountTracked(arena, parent, createdNodes, NodeId.None);
+
+    /// <summary>
+    /// Mounts this component before <paramref name="insertBefore"/> while recording all nodes allocated through
+    /// <see cref="ComponentMountContext"/> into <paramref name="createdNodes"/>.
+    /// </summary>
+    public NodeId MountTracked(NodeArena arena, NodeId parent, List<NodeId> createdNodes, NodeId insertBefore)
     {
         ArgumentNullException.ThrowIfNull(arena);
         ArgumentNullException.ThrowIfNull(createdNodes);
@@ -66,15 +101,194 @@ public abstract class WowComponent : IDisposable
         RootNode = Build(ref ctx, ref _disposables);
         if (!parent.IsNone && !RootNode.IsNone)
         {
-            arena.AppendChild(parent, RootNode);
+            arena.InsertBefore(parent, RootNode, insertBefore);
         }
         OnMounted();
         return RootNode;
     }
 
     /// <summary>
+    /// Mounts <paramref name="child"/> under <paramref name="parent"/> immediately before <paramref name="insertBefore"/>
+    /// and transfers ownership to this parent component so <see cref="Unmount"/> cascades deterministically in LIFO order.
+    /// </summary>
+    public T MountChild<T>(T child, NodeArena arena, NodeId parent, NodeId insertBefore = default)
+        where T : WowComponent
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        ArgumentNullException.ThrowIfNull(arena);
+
+        var mounted = false;
+        try
+        {
+            child.Mount(arena, parent, insertBefore);
+            mounted = true;
+        }
+        finally
+        {
+            if (!mounted)
+            {
+                try
+                {
+                    child.Unmount(arena);
+                }
+                finally
+                {
+                    child.Dispose();
+                }
+            }
+        }
+
+        _mountedChildren ??= new List<WowComponent>(4);
+        _mountedChildren.Add(child);
+        return child;
+    }
+
+    /// <summary>
+    /// Unmounts and disposes a previously mounted child component, removing it from this parent's ownership list.
+    /// </summary>
+    public bool UnmountChild(WowComponent child, NodeArena arena)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        ArgumentNullException.ThrowIfNull(arena);
+
+        var removed = _mountedChildren is not null && _mountedChildren.Remove(child);
+        try
+        {
+            child.Unmount(arena);
+        }
+        finally
+        {
+            child.Dispose();
+        }
+        return removed;
+    }
+
+    /// <summary>
+    /// Mounts <paramref name="child"/> under <paramref name="parent"/> before <paramref name="insertBefore"/> and binds
+    /// its unmount/dispose lifecycle to <paramref name="disposables"/> (for conditional branches, list items, and slots).
+    /// </summary>
+    public static T MountScopedChild<T>(
+        T child,
+        NodeArena arena,
+        NodeId parent,
+        ref DisposableBag disposables,
+        NodeId insertBefore = default)
+        where T : WowComponent
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        ArgumentNullException.ThrowIfNull(arena);
+
+        var mounted = false;
+        try
+        {
+            child.Mount(arena, parent, insertBefore);
+            mounted = true;
+        }
+        finally
+        {
+            if (!mounted)
+            {
+                try
+                {
+                    child.Unmount(arena);
+                }
+                finally
+                {
+                    child.Dispose();
+                }
+            }
+        }
+
+        disposables.Add(new ActionDisposable(() =>
+        {
+            try
+            {
+                child.Unmount(arena);
+            }
+            finally
+            {
+                child.Dispose();
+            }
+        }));
+        return child;
+    }
+
+    /// <summary>Gets the slot delegate registered under <paramref name="name"/> (<see langword="null"/>, empty, or <c>"default"</c> returns <see cref="DefaultSlot"/>).</summary>
+    public WowSlot? GetSlot(string? name = null)
+    {
+        if (IsDefaultSlotName(name))
+        {
+            return DefaultSlot;
+        }
+        return _namedSlots is not null && _namedSlots.TryGetValue(name!, out var slot) ? slot : null;
+    }
+
+    /// <summary>Assigns or clears a named slot delegate (<see langword="null"/>, empty, or <c>"default"</c> assigns <see cref="DefaultSlot"/>).</summary>
+    public void SetSlot(string name, WowSlot? slot)
+    {
+        if (IsDefaultSlotName(name))
+        {
+            DefaultSlot = slot;
+            return;
+        }
+
+        if (slot is null)
+        {
+            _namedSlots?.Remove(name);
+            return;
+        }
+
+        _namedSlots ??= new Dictionary<string, WowSlot>(StringComparer.Ordinal);
+        _namedSlots[name] = slot;
+    }
+
+    /// <summary>Returns <see langword="true"/> when a slot delegate is registered for <paramref name="name"/>.</summary>
+    public bool HasSlot(string? name = null) => GetSlot(name) is not null;
+
+    /// <summary>
+    /// Mounts the default slot into <paramref name="parent"/> before <paramref name="insertBefore"/>, or renders
+    /// <paramref name="fallback"/> when no default slot was provided. Returns <see langword="true"/> if caller-supplied
+    /// slot content was rendered, or <see langword="false"/> otherwise.
+    /// </summary>
+    public bool MountSlot(
+        ref ComponentMountContext ctx,
+        NodeId parent,
+        ref DisposableBag disposables,
+        NodeId insertBefore = default,
+        WowSlot? fallback = null)
+        => MountSlot(null, ref ctx, parent, ref disposables, insertBefore, fallback);
+
+    /// <summary>
+    /// Mounts the slot identified by <paramref name="name"/> into <paramref name="parent"/> before
+    /// <paramref name="insertBefore"/>, or renders <paramref name="fallback"/> when absent. Returns
+    /// <see langword="true"/> if caller-supplied slot content was rendered, or <see langword="false"/> otherwise.
+    /// </summary>
+    public bool MountSlot(
+        string? name,
+        ref ComponentMountContext ctx,
+        NodeId parent,
+        ref DisposableBag disposables,
+        NodeId insertBefore = default,
+        WowSlot? fallback = null)
+    {
+        var slot = GetSlot(name);
+        if (slot is not null)
+        {
+            slot(ref ctx, parent, insertBefore, ref disposables);
+            return true;
+        }
+
+        if (fallback is not null)
+        {
+            fallback(ref ctx, parent, insertBefore, ref disposables);
+        }
+        return false;
+    }
+
+    /// <summary>
     /// Unmounts this component from <paramref name="arena"/>, invoking <see cref="OnUnmounting"/>,
-    /// releasing component-scoped subscriptions, and destroying its retained node subtree.
+    /// cascading LIFO unmount/dispose to all owned child components, releasing component-scoped subscriptions,
+    /// and destroying its retained node subtree.
     /// </summary>
     public void Unmount(NodeArena arena)
     {
@@ -82,7 +296,14 @@ public abstract class WowComponent : IDisposable
         var root = RootNode;
         if (root.IsNone)
         {
-            _disposables.Dispose();
+            try
+            {
+                UnmountChildrenLifo(arena);
+            }
+            finally
+            {
+                _disposables.Dispose();
+            }
             return;
         }
 
@@ -92,9 +313,22 @@ public abstract class WowComponent : IDisposable
         }
         finally
         {
-            _disposables.Dispose();
-            RootNode = NodeId.None;
-            arena.DestroySubtree(root);
+            try
+            {
+                UnmountChildrenLifo(arena);
+            }
+            finally
+            {
+                try
+                {
+                    _disposables.Dispose();
+                }
+                finally
+                {
+                    RootNode = NodeId.None;
+                    arena.DestroySubtree(root);
+                }
+            }
         }
     }
 
@@ -102,6 +336,11 @@ public abstract class WowComponent : IDisposable
 
     /// <summary>Lifecycle hook invoked immediately after this component mounts its subtree.</summary>
     protected virtual void OnMounted()
+    {
+    }
+
+    /// <summary>Lifecycle hook invoked after a parent pushes updated parameter values into a mounted component.</summary>
+    public virtual void OnParametersUpdated()
     {
     }
 
@@ -116,12 +355,85 @@ public abstract class WowComponent : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    /// <summary>Releases component-scoped subscriptions. Derived components override this to release their own resources.</summary>
+    /// <summary>Releases component-scoped subscriptions and disposes any remaining owned child components.</summary>
     protected virtual void Dispose(bool disposing)
     {
         if (disposing)
         {
-            _disposables.Dispose();
+            try
+            {
+                DisposeChildrenLifo();
+            }
+            finally
+            {
+                _disposables.Dispose();
+            }
+        }
+    }
+
+    private static bool IsDefaultSlotName(string? name)
+        => string.IsNullOrEmpty(name) || string.Equals(name, "default", StringComparison.Ordinal);
+
+    private void UnmountChildrenLifo(NodeArena arena)
+    {
+        if (_mountedChildren is null || _mountedChildren.Count == 0)
+        {
+            return;
+        }
+
+        var succeeded = false;
+        try
+        {
+            while (_mountedChildren.Count > 0)
+            {
+                var lastIndex = _mountedChildren.Count - 1;
+                var child = _mountedChildren[lastIndex];
+                _mountedChildren.RemoveAt(lastIndex);
+                try
+                {
+                    child.Unmount(arena);
+                }
+                finally
+                {
+                    child.Dispose();
+                }
+            }
+            succeeded = true;
+        }
+        finally
+        {
+            if (!succeeded && _mountedChildren.Count > 0)
+            {
+                UnmountChildrenLifo(arena);
+            }
+        }
+    }
+
+    private void DisposeChildrenLifo()
+    {
+        if (_mountedChildren is null || _mountedChildren.Count == 0)
+        {
+            return;
+        }
+
+        var succeeded = false;
+        try
+        {
+            while (_mountedChildren.Count > 0)
+            {
+                var lastIndex = _mountedChildren.Count - 1;
+                var child = _mountedChildren[lastIndex];
+                _mountedChildren.RemoveAt(lastIndex);
+                child.Dispose();
+            }
+            succeeded = true;
+        }
+        finally
+        {
+            if (!succeeded && _mountedChildren.Count > 0)
+            {
+                DisposeChildrenLifo();
+            }
         }
     }
 }
@@ -129,18 +441,20 @@ public abstract class WowComponent : IDisposable
 public ref struct ComponentMountContext
 {
     private readonly List<NodeId>? _trackedNodes;
+    internal AnchorSlot? ActiveSlot { get; }
 
     public NodeArena Arena { get; }
 
     public ComponentMountContext(NodeArena arena)
-        : this(arena, trackedNodes: null)
+        : this(arena, trackedNodes: null, activeSlot: null)
     {
     }
 
-    internal ComponentMountContext(NodeArena arena, List<NodeId>? trackedNodes)
+    internal ComponentMountContext(NodeArena arena, List<NodeId>? trackedNodes, AnchorSlot? activeSlot = null)
     {
         Arena = arena;
         _trackedNodes = trackedNodes;
+        ActiveSlot = activeSlot;
     }
 
     public NodeId CreateElement(ElementTag tag, string? debugName = null)
@@ -151,11 +465,77 @@ public ref struct ComponentMountContext
     }
 
     public NodeId CreateText(NodeId parent, string? initialText = null, string? debugName = null)
+        => CreateTextBefore(parent, NodeId.None, initialText, debugName);
+
+    /// <summary>Creates a text node and inserts it under <paramref name="parent"/> before <paramref name="insertBefore"/>.</summary>
+    public NodeId CreateTextBefore(NodeId parent, NodeId insertBefore, string? initialText = null, string? debugName = null)
     {
         var node = Arena.CreateNode(ElementTag.Text, debugName ?? "Text");
         _trackedNodes?.Add(node);
         Arena.SetText(node, initialText);
-        if (!parent.IsNone) Arena.AppendChild(parent, node);
+        if (!parent.IsNone)
+        {
+            Arena.InsertBefore(parent, node, insertBefore);
+        }
         return node;
+    }
+
+    /// <summary>Attaches <paramref name="child"/> under <paramref name="parent"/> before <paramref name="insertBefore"/> (or appends when <see cref="NodeId.None"/>).</summary>
+    public void AttachChild(NodeId parent, NodeId child, NodeId insertBefore = default)
+        => Arena.InsertBefore(parent, child, insertBefore);
+
+    /// <summary>Registers a nested dynamic slot with the enclosing <see cref="AnchorSlot"/>, if any, so sibling anchor resolution stays accurate.</summary>
+    public void RegisterNestedSlot(ISlotAnchor slot)
+    {
+        ArgumentNullException.ThrowIfNull(slot);
+        ActiveSlot?.RegisterChildAnchor(slot);
+    }
+
+    /// <summary>Mounts a scoped child component using this context's arena/tracking list and binds its teardown to <paramref name="disposables"/>.</summary>
+    public T MountChild<T>(T child, NodeId parent, ref DisposableBag disposables, NodeId insertBefore = default)
+        where T : WowComponent
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        var arena = Arena;
+        var mounted = false;
+        try
+        {
+            if (_trackedNodes is not null)
+            {
+                child.MountTracked(arena, parent, _trackedNodes, insertBefore);
+            }
+            else
+            {
+                child.Mount(arena, parent, insertBefore);
+            }
+            mounted = true;
+        }
+        finally
+        {
+            if (!mounted)
+            {
+                try
+                {
+                    child.Unmount(arena);
+                }
+                finally
+                {
+                    child.Dispose();
+                }
+            }
+        }
+
+        disposables.Add(new ActionDisposable(() =>
+        {
+            try
+            {
+                child.Unmount(arena);
+            }
+            finally
+            {
+                child.Dispose();
+            }
+        }));
+        return child;
     }
 }
