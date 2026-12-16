@@ -31,11 +31,35 @@ public sealed class NativeWindowRegistry<TWindow> where TWindow : class
         => handle != 0 && _entries.TryRemove(handle, out _);
 }
 
+/// <summary>Decoded Win32 mouse pointer message kind.</summary>
+public enum Win32PointerMessageKind : byte
+{
+    None = 0,
+    Move = 1,
+    LeftDown = 2,
+    LeftUp = 3,
+    LeftDoubleClick = 4
+}
+
 /// <summary>Pure C# Win32 input message decoding helpers (unit-testable without OS windows).</summary>
 public static class Win32InputDecoder
 {
     public const int WheelDelta = 120;
     public const int HitTestClient = 1;
+
+    public const uint CsVRedraw = 0x0001;
+    public const uint CsHRedraw = 0x0002;
+    public const uint CsDblClks = 0x0008;
+    public const uint CsOwnDc = 0x0020;
+
+    /// <summary>Window class style flags used by <see cref="Win32NativeWindow"/> (includes <c>CS_DBLCLKS</c>).</summary>
+    public const uint DefaultWindowClassStyle = CsHRedraw | CsVRedraw | CsDblClks | CsOwnDc;
+
+    public const uint WmMouseMove = 0x0200;
+    public const uint WmLeftButtonDown = 0x0201;
+    public const uint WmLeftButtonUp = 0x0202;
+    public const uint WmLeftButtonDoubleClick = 0x0203;
+    public const uint WmCaptureChanged = 0x0215;
 
     public const int IdcArrow = 32512;
     public const int IdcIBeam = 32513;
@@ -56,6 +80,43 @@ public static class Win32InputDecoder
         var x = unchecked((short)(raw & 0xFFFF));
         var y = unchecked((short)((raw >> 16) & 0xFFFF));
         return (x, y);
+    }
+
+    /// <summary>Converts a Win32 pointer message <c>lParam</c> to logical window coordinates using <paramref name="scaleFactor"/>.</summary>
+    public static (float LogicalX, float LogicalY) DecodeLogicalPoint(nint lParam, float scaleFactor)
+    {
+        var (px, py) = DecodeSignedPoint(lParam);
+        var invScale = 1f / MathF.Max(0.5f, scaleFactor);
+        return (px * invScale, py * invScale);
+    }
+
+    /// <summary>Decodes Win32 client-area pointer messages (<c>WM_MOUSEMOVE</c>, <c>WM_LBUTTONDOWN</c>, <c>WM_LBUTTONUP</c>, <c>WM_LBUTTONDBLCLK</c>).</summary>
+    public static bool TryDecodePointerMessage(
+        uint msg,
+        nint lParam,
+        float scaleFactor,
+        out Win32PointerMessageKind kind,
+        out float logicalX,
+        out float logicalY)
+    {
+        kind = msg switch
+        {
+            WmMouseMove => Win32PointerMessageKind.Move,
+            WmLeftButtonDown => Win32PointerMessageKind.LeftDown,
+            WmLeftButtonUp => Win32PointerMessageKind.LeftUp,
+            WmLeftButtonDoubleClick => Win32PointerMessageKind.LeftDoubleClick,
+            _ => Win32PointerMessageKind.None
+        };
+
+        if (kind == Win32PointerMessageKind.None)
+        {
+            logicalX = 0f;
+            logicalY = 0f;
+            return false;
+        }
+
+        (logicalX, logicalY) = DecodeLogicalPoint(lParam, scaleFactor);
+        return true;
     }
 
     /// <summary>Extracts signed wheel delta and normalized notch count (<c>raw / 120f</c>) from <c>WM_MOUSEWHEEL</c> / <c>WM_MOUSEHWHEEL</c> <c>wParam</c>.</summary>
@@ -148,9 +209,6 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 {
     private const uint WS_OVERLAPPEDWINDOW = 0x00CF0000;
     private const uint WS_VISIBLE = 0x10000000;
-    private const uint CS_HREDRAW = 0x0002;
-    private const uint CS_VREDRAW = 0x0001;
-    private const uint CS_OWNDC = 0x0020;
     private const int CW_USEDEFAULT = unchecked((int)0x80000000);
     private const int SW_SHOW = 5;
     private const int SW_MINIMIZE = 6;
@@ -172,11 +230,13 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint WM_SETCURSOR = 0x0020;
     private const uint WM_KEYDOWN = 0x0100;
     private const uint WM_CHAR = 0x0102;
-    private const uint WM_MOUSEMOVE = 0x0200;
-    private const uint WM_LBUTTONDOWN = 0x0201;
-    private const uint WM_LBUTTONUP = 0x0202;
+    private const uint WM_MOUSEMOVE = Win32InputDecoder.WmMouseMove;
+    private const uint WM_LBUTTONDOWN = Win32InputDecoder.WmLeftButtonDown;
+    private const uint WM_LBUTTONUP = Win32InputDecoder.WmLeftButtonUp;
+    private const uint WM_LBUTTONDBLCLK = Win32InputDecoder.WmLeftButtonDoubleClick;
     private const uint WM_MOUSEWHEEL = 0x020A;
     private const uint WM_MOUSEHWHEEL = 0x020E;
+    private const uint WM_CAPTURECHANGED = Win32InputDecoder.WmCaptureChanged;
     private const uint WM_DPICHANGED = 0x02E0;
     private const uint WM_APP_WAKE = 0x8001;
 
@@ -221,6 +281,8 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     public event Action<float, float>? PointerMoved;
     public event Action<float, float>? PointerDown;
     public event Action<float, float>? PointerUp;
+    public event Action<float, float>? PointerDoubleClick;
+    public event Action? PointerCaptureLost;
     public event Action<MouseWheelEvent>? MouseWheel;
     public event Action<DesktopKey>? KeyDown;
     public event Action<string>? TextInput;
@@ -324,6 +386,24 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             {
                 _ = SetCursorNative(handle);
             }
+        }
+    }
+
+    /// <summary>Captures mouse input to this Win32 window so drag gestures keep receiving pointer events outside the client area.</summary>
+    public void CapturePointer()
+    {
+        if (Hwnd != 0 && !IsClosing)
+        {
+            _ = SetCapture(Hwnd);
+        }
+    }
+
+    /// <summary>Releases Win32 mouse capture previously acquired by this window.</summary>
+    public void ReleasePointer()
+    {
+        if (Hwnd != 0)
+        {
+            _ = ReleaseCapture();
         }
     }
 
@@ -648,18 +728,33 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 break;
 
             case WM_MOUSEMOVE:
-                ExtractLogicalPoint(lParam, out var mx, out var my);
-                PointerMoved?.Invoke(mx, my);
-                return 0;
-
             case WM_LBUTTONDOWN:
-                ExtractLogicalPoint(lParam, out var dx, out var dy);
-                PointerDown?.Invoke(dx, dy);
+            case WM_LBUTTONUP:
+            case WM_LBUTTONDBLCLK:
+                if (Win32InputDecoder.TryDecodePointerMessage(msg, lParam, ScaleFactor, out var ptrKind, out var lx, out var ly))
+                {
+                    switch (ptrKind)
+                    {
+                        case Win32PointerMessageKind.Move:
+                            PointerMoved?.Invoke(lx, ly);
+                            break;
+                        case Win32PointerMessageKind.LeftDown:
+                            PointerDown?.Invoke(lx, ly);
+                            break;
+                        case Win32PointerMessageKind.LeftUp:
+                            PointerUp?.Invoke(lx, ly);
+                            break;
+                        case Win32PointerMessageKind.LeftDoubleClick:
+                            // Win32 replaces the second WM_LBUTTONDOWN with WM_LBUTTONDBLCLK; preserve press/release pairing before raising double-click.
+                            PointerDown?.Invoke(lx, ly);
+                            PointerDoubleClick?.Invoke(lx, ly);
+                            break;
+                    }
+                }
                 return 0;
 
-            case WM_LBUTTONUP:
-                ExtractLogicalPoint(lParam, out var ux, out var uy);
-                PointerUp?.Invoke(ux, uy);
+            case WM_CAPTURECHANGED:
+                PointerCaptureLost?.Invoke();
                 return 0;
 
             case WM_MOUSEWHEEL:
@@ -696,14 +791,6 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         }
 
         return DefWindowProcW(Hwnd, msg, wParam, lParam);
-    }
-
-    private void ExtractLogicalPoint(nint lParam, out float x, out float y)
-    {
-        var (px, py) = Win32InputDecoder.DecodeSignedPoint(lParam);
-        var invScale = 1f / MathF.Max(0.5f, ScaleFactor);
-        x = px * invScale;
-        y = py * invScale;
     }
 
     private void HandleMouseWheel(nuint wParam, nint lParam, bool isHorizontal)
@@ -745,7 +832,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 var wc = new WNDCLASSEXW
                 {
                     cbSize = (uint)sizeof(WNDCLASSEXW),
-                    style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC,
+                    style = Win32InputDecoder.DefaultWindowClassStyle,
                     lpfnWndProc = &StaticWndProc,
                     hInstance = hInstance,
                     hCursor = LoadCursorW(0, (nint)IDC_ARROW),
@@ -878,6 +965,12 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     [LibraryImport("user32.dll", EntryPoint = "SetCursor")]
     private static partial nint SetCursorNative(nint hCursor);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint SetCapture(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    private static partial int ReleaseCapture();
 
     [LibraryImport("user32.dll")]
     private static partial int ScreenToClient(nint hWnd, POINT* lpPoint);

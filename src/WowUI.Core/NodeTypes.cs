@@ -85,7 +85,36 @@ public enum EventKind : byte
     Blur = 7,
     TextInput = 8,
     KeyDown = 9,
-    Scroll = 10
+    Scroll = 10,
+    PointerMove = 11,
+    DoubleClick = 12,
+    KeyUp = 13,
+    PointerCancel = 14,
+    GotPointerCapture = 15,
+    LostPointerCapture = 16,
+    CompositionStart = 17,
+    CompositionUpdate = 18,
+    CompositionEnd = 19
+}
+
+/// <summary>Phase of a 3-phase routed event dispatch (Capture -> Target -> Bubble).</summary>
+public enum EventPhase : byte
+{
+    None = 0,
+    Capture = 1,
+    Target = 2,
+    Bubble = 3
+}
+
+/// <summary>Keyboard modifier bitmask attached to keyboard and pointer input events.</summary>
+[Flags]
+public enum KeyModifiers : byte
+{
+    None = 0,
+    Shift = 1 << 0,
+    Control = 1 << 1,
+    Alt = 1 << 2,
+    Meta = 1 << 3
 }
 
 public enum RenderExecutionMode : byte

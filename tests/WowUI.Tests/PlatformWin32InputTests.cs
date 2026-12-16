@@ -148,4 +148,50 @@ public sealed class PlatformWin32InputTests
             Assert.Null(text);
         }
     }
+
+    [Fact]
+    public void DefaultWindowClassStyle_IncludesCsDblClksForWin32DoubleClickDelivery()
+    {
+        const uint expected = Win32InputDecoder.CsHRedraw
+            | Win32InputDecoder.CsVRedraw
+            | Win32InputDecoder.CsDblClks
+            | Win32InputDecoder.CsOwnDc;
+
+        Assert.Equal(expected, Win32InputDecoder.DefaultWindowClassStyle);
+        Assert.NotEqual(0u, Win32InputDecoder.DefaultWindowClassStyle & Win32InputDecoder.CsDblClks);
+        Assert.Equal(0x0008u, Win32InputDecoder.CsDblClks);
+        Assert.Equal(0x0203u, Win32InputDecoder.WmLeftButtonDoubleClick);
+    }
+
+    [Theory]
+    [InlineData(Win32InputDecoder.WmMouseMove, Win32PointerMessageKind.Move, 300, 150, 1.5f, 200f, 100f)]
+    [InlineData(Win32InputDecoder.WmLeftButtonDown, Win32PointerMessageKind.LeftDown, 240, 120, 2.0f, 120f, 60f)]
+    [InlineData(Win32InputDecoder.WmLeftButtonUp, Win32PointerMessageKind.LeftUp, 100, 50, 1.0f, 100f, 50f)]
+    [InlineData(Win32InputDecoder.WmLeftButtonDoubleClick, Win32PointerMessageKind.LeftDoubleClick, 450, 300, 1.5f, 300f, 200f)]
+    [InlineData(Win32InputDecoder.WmLeftButtonDoubleClick, Win32PointerMessageKind.LeftDoubleClick, -40, 80, 2.0f, -20f, 40f)]
+    public void TryDecodePointerMessage_DecodesDoubleClickAndDpiScaledCoordinates(
+        uint msg,
+        Win32PointerMessageKind expectedKind,
+        short px,
+        short py,
+        float scaleFactor,
+        float expectedX,
+        float expectedY)
+    {
+        var lParam = (nint)(((uint)unchecked((ushort)py) << 16) | unchecked((ushort)px));
+
+        Assert.True(Win32InputDecoder.TryDecodePointerMessage(msg, lParam, scaleFactor, out var kind, out var lx, out var ly));
+        Assert.Equal(expectedKind, kind);
+        Assert.Equal(expectedX, lx, precision: 3);
+        Assert.Equal(expectedY, ly, precision: 3);
+    }
+
+    [Fact]
+    public void TryDecodePointerMessage_ReturnsFalseForNonPointerMessages()
+    {
+        Assert.False(Win32InputDecoder.TryDecodePointerMessage(0x0100u, 0, 1.0f, out var kind, out var lx, out var ly));
+        Assert.Equal(Win32PointerMessageKind.None, kind);
+        Assert.Equal(0f, lx);
+        Assert.Equal(0f, ly);
+    }
 }
