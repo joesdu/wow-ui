@@ -1,7 +1,7 @@
 {
   "name": "wowui-vscode",
   "displayName": "WowUI (.wowui) Language & DevTools",
-  "description": "Syntax highlighting, Token-CSS & C# IntelliSense (via shared wowui-lsp), and F12 DevTools integration for WowUI .wowui files.",
+  "description": "Syntax highlighting, incremental LSP v2 Token-CSS/LESS/C# IntelliSense, Go-to-Definition, Document Outline, virtual C# projection (via shared Native AOT wowui-lsp), and F12 DevTools integration for WowUI .wowui files.",
   "version": "0.1.0",
   "publisher": "wowui",
   "engines": {
@@ -10,9 +10,14 @@
   "categories": ["Programming Languages", "Debuggers"],
   "activationEvents": [
     "onLanguage:wowui",
-    "onCommand:wowui.openDevTools"
+    "onCommand:wowui.openDevTools",
+    "onCommand:wowui.showProjectedCSharp"
   ],
   "main": "./extension.js",
+  "scripts": {
+    "test": "bun test",
+    "package": "bun run scripts/package-vsix.js"
+  },
   "contributes": {
     "languages": [
       {
@@ -29,7 +34,8 @@
         "path": "./syntaxes/wowui.tmLanguage.json",
         "embeddedLanguages": {
           "source.cs.embedded.wowui": "csharp",
-          "source.css.embedded.wowui": "css"
+          "source.css.embedded.wowui": "css",
+          "source.css.less.embedded.wowui": "less"
         }
       }
     ],
@@ -37,6 +43,10 @@
       {
         "command": "wowui.openDevTools",
         "title": "WowUI: Open F12 DevTools Inspector"
+      },
+      {
+        "command": "wowui.showProjectedCSharp",
+        "title": "WowUI: Show Virtual Projected C# (.g.cs)"
       }
     ],
     "configuration": {
@@ -45,7 +55,7 @@
         "wowui.lsp.serverPath": {
           "type": "string",
           "default": "",
-          "description": "Path to compiled wowui-lsp executable. Leave empty to launch via 'dotnet run --project src/WowUI.LanguageServer'."
+          "description": "Path to compiled Native AOT wowui-lsp executable. Leave empty to auto-detect bundled/published wowui-lsp.exe or fall back to 'dotnet run --project src/WowUI.LanguageServer'."
         },
         "wowui.devtools.url": {
           "type": "string",
