@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M1-04`（`NodeArena` 测试补全）。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M1-05`（组件生命周期）。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 213 个 xUnit 测试 | 持续扩充 |
+| 测试 | 229 个 xUnit 测试 | 持续扩充 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
@@ -107,8 +107,8 @@
 - [x] **M1-03** `Computed` 采用 push-pull + 版本号；检测循环依赖并抛出明确异常。完成于 2026-12-16。
   - 实现：为 `Signal<T>` 与 `Computed<T>` 增加单调递增版本号（`Version`）与调度器全局纪元，实现 `Uninitialized`/`Dirty`/`Check`/`Clean` 状态机 push-pull 惰性求值（上游输出不变时跳过下游 `Computed` 与 `ReactiveEffect` 重算，按依赖读取顺序短路）；实现循环依赖检测（直接自环、多节点环、`Peek` 环与动态成环并支持解环后恢复，抛明确 `InvalidOperationException` 且不记录环边）；实现未观察 `Computed` 自动休眠与活跃切换（零订阅时释放上游订阅、通过版本号校验缓存，丢弃未释放 `Computed` 零泄漏）；在 `ReactiveScheduler.FlushFrame` 中实现按波次计数的 Effect 重入迭代上限（`MaxFlushIterations` 默认 100，支持单帧大量独立 Effect，拦截自写/互写死循环并保持调度器可恢复）。
   - 验证：新增 `ReactiveComputedTests` 25 个测试（旧实现上 5 个缺陷复现测试失败，新实现全过；含 10,000 个未释放 `Computed` 0 订阅增长、深链/菱形短路、循环检测与异常恢复、500 独立 Effect 与重入超限）；`build/verify.ps1 -Gpu -Aot` 全部通过（102/102 测试、0 警告、0 个 IL 警告、AOT 10.5 MB、GPU/AOT 冒烟 45/45 帧）。
-- [ ] **M1-04** `NodeArena` 测试补全：代数句柄复用、`DestroySubtree`、`MarkDirty` 在 RelayoutBoundary 处截止、`HitTest` 顺序。
-  - 验收：新增测试覆盖上述行为。
+- [x] **M1-04** `NodeArena` 测试补全：代数句柄复用、`DestroySubtree`、`MarkDirty` 在 RelayoutBoundary 处截止、`HitTest` 顺序。完成于 2026-12-16。
+  - 验证：新增 `CoreNodeArenaTests` 16 个测试（代数句柄槽位复用与旧句柄全接口拒绝、复用后 SoA 字段归零、260 次销毁重建跨 `255 -> 1` 回绕跳过 0、容量翻倍扩容、`DestroySubtree` 释放后代槽位与兄弟链修复、`InsertBefore` 头/中/尾与跨父节点校验、`MarkDirty` 在 `RelayoutBoundary` 处截断 `Layout` 同时传播 `SubtreeDirty`、`HitTest` 逆绘制序与边界/越界/死节点处理、事件冒泡分发）；`build/verify.ps1 -Gpu -Aot` 全部通过（229/229 测试、0 警告、0 个 IL 警告、AOT 10.7 MB、GPU/AOT 45/45）。
 - [ ] **M1-05** 组件生命周期：挂载 / 卸载 / 释放顺序，子组件树，`OnMounted` / `OnUnmounting` 钩子，`DisposableBag` 释放验证。
   - 验收：生命周期顺序测试；卸载后无残留订阅。
 - [x] **M1-06** R3 / Rx 适配层：组件卸载自动退订；基于 `FrameProvider` / `TimeProvider` 的 Throttle、Debounce 测试（使用可控时间源）。（依赖 D-02；保留 R3 与 Rx.NET 双轨支持，未擅自拍板 D-02）完成于 2026-12-16。
