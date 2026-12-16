@@ -83,18 +83,18 @@ flowchart BT
 | :--- | :--- | :--- | :-: | :--- | :--- |
 | **核心与响应式** | `WowUI.Core` | `net11.0` | 是 | 无 | `NodeArena`（SoA）、`NodeId`、`WowComponent`、路由事件、`FocusManager`、`SemanticsTree` |
 | | `WowUI.Reactive` | `net11.0` | 是 | 无 | Glitch-Free `Signal<T>`、`Computed<T>`、`ReactiveEffect`、`ReactiveScheduler` |
-| | `WowUI.Reactive.R3` | `net11.0` | 是 | `R3` | AOT/WASM 友好 R3 帧调度器与 `ToSignal` 适配 |
-| | `WowUI.Reactive.Rx` | `net11.0` | 是 | `System.Reactive` | Rx.NET 帧调度器与 `ToSignal` 适配 |
+| | `WowUI.Reactive.R3` | `net11.0` | 是 | `R3` | **官方首选响应式流适配（`D-02`）**：零分配、Native AOT / WASM 优先，`WowUiR3FrameProvider`、`ToSignal`、`BindToSignal`、`DebounceFrame`、`SubscribeWith` |
+| | `WowUI.Reactive.Rx` | `net11.0` | 是 | `System.Reactive` | **官方 Rx.NET 兼容包（`D-02`）**：面向既有 `System.Reactive` / ReactiveUI 代码库的帧调度器与 `ToSignal` 适配（零警告、完整支持） |
 | | `WowUI.Mvvm` | `net11.0` | 是 | `CommunityToolkit.Mvvm`（透传源生成器） | 零反射多段属性路径绑定与异步命令桥接 |
 | **样式与布局** | `WowUI.Style` | `net11.0` | 是 | 无 | AntD v5 三层 Design Token、`FastColor`、CSS-in-C#、位掩码选择器、动画引擎 |
 | | `WowUI.Layout` | `net11.0` | 是 | 无 | 纯 C# W3C Flexbox L1、CSS Grid L1、Positioned L3、Overflow/Scroll、`LayoutCache` |
 | **渲染层** | `WowUI.Rendering.Abstractions` | `net11.0` | 是 | `Sdcb.SimdCodecs.*`（7 模块化包） | `DisplayList` IR、6 阶段 `RenderFramePipeline`、富文本 IR、SIMD 图片解码 |
-| | `WowUI.Rendering.Impeller` | `net11.0` | 是 | `Avalonia.NImpeller` | 原生 Vulkan/Metal/GLES 后端、RepaintBoundary 缓存、LRU 纹理与双线程光栅化 |
-| | `WowUI.Rendering.Web` | `net11.0` | 是 | 无 | WebGPU / WebGL2 二进制 `DisplayList` v2（`WOW2`）编解码器 |
-| **平台宿主层** | `WowUI.Platform.Abstractions` | `net11.0` | 是 | 无 | 窗口、剪贴板（`IClipboard`）、IME（`IImeBridge`）、无障碍（`IAccessibilityBridge`）契约 |
-| | `WowUI.Platform.Desktop` | `net11.0` | 是 | 无（传递 Impeller） | Win32 HWND/Vulkan、IMM32 IME、Win32 剪贴板、源生成 COM UI Automation |
-| | `WowUI.Platform.Mobile` | `net11.0` | 是 | 无（传递 Impeller） | Android / iOS 平台宿主契约与条件目标（`EnableMobileTargets=true`） |
-| | `WowUI.Platform.Browser` | `net11.0` | 是 | 无（传递 Web） | Browser / WebAssembly 平台宿主契约与条件目标（`EnableWasmTarget=true`） |
+| | `WowUI.Rendering.Impeller` | `net11.0` | 是 | `Avalonia.NImpeller` | 五端原生 Vulkan/Metal/GLES 后端（`IVulkanSurfaceProvider` / `IMetalDrawableSource` / `IOpenGlesFramebufferProvider`）、RepaintBoundary 缓存、LRU 纹理与双线程光栅化 |
+| | `WowUI.Rendering.Web` | `net11.0` | 是 | `SkiaSharp`（`net11.0-browser` 追加 `SkiaSharp.NativeAssets.WebAssembly`） | **WebAssembly 首选后端（`D-01`）**：`SkiaWasmRenderBackend` 消费全部 17 类 `DisplayList` 指令，保留 `WebGpuRenderBackend`（`WOW2`）二进制编解码向后兼容（严禁桌面包引用） |
+| **平台宿主层** | `WowUI.Platform.Abstractions` | `net11.0` | 是 | 无 | 窗口、移动生命周期/触摸、剪贴板（`IClipboard`）、IME（`IImeBridge`）、无障碍（`IAccessibilityBridge`）契约 |
+| | `WowUI.Platform.Desktop` | `net11.0` | 是 | 无（传递 Impeller） | **纯原生桌面宿主（`D-05`）**：Win32 HWND/Vulkan + macOS Cocoa/Metal + Linux Wayland/X11/Vulkan（零 SDL3 外部封装） |
+| | `WowUI.Platform.Mobile` | `net11.0` | 是 | 无（传递 Impeller） | Android（`SurfaceView`/`ANativeWindow` + Vulkan/GLES 生命周期恢复）与 iOS（`UIView`/`CAMetalLayer` + 静态 `impeller.framework`），通过 `EnableMobileTargets=true` 开启条件目标 |
+| | `WowUI.Platform.Browser` | `net11.0` | 是 | 无（传递 Web） | Browser / WebAssembly 宿主（`SkiaWasmRenderBackend`、`[JSImport]`/`wowui-skwasm.js`、隐藏 `<input>` IME、字体加载与 ARIA 投影），通过 `EnableWasmTarget=true` 开启条件目标 |
 | **控件与组件库** | `WowUI.Controls` | `net11.0` | 是 | 无 | `ScrollView`、`VirtualListHost`、`OverlayPositioner`、`PortalOverlayManager`、`TextEditModel`、`DeclarativeUi` |
 | | `WowUI.AntDesign` | `net11.0` | 是 | 无（传递 `WowUI.Controls`） | Ant Design v5 25 套样式表、全量 Basic/Form/Feedback/Data Display 组件与 22 组组件 Token |
 | **编译器与工具** | `WowUI.Compiler.Core` | `netstandard2.0;net11.0` | 是 | 无 | `.wowui` 词法/语法/AST/LESS/CSS 属性目录与代码发射器 |
@@ -108,9 +108,12 @@ flowchart BT
 ### 2.2 推荐消费者安装组合
 
 - **跨平台共享 UI 组件库**：`WowUI.AntDesign` + `WowUI.Compiler`
-- **Windows 原生 GPU 桌面应用**：`WowUI.AntDesign` + `WowUI.Platform.Desktop` + `WowUI.Compiler`
+- **原生桌面应用（Windows / macOS / Linux，`D-05`）**：`WowUI.AntDesign` + `WowUI.Platform.Desktop` + `WowUI.Compiler`
+- **移动端应用（Android / iOS）**：`WowUI.AntDesign` + `WowUI.Platform.Mobile` + `WowUI.Compiler`（见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)）
+- **WebAssembly 浏览器应用（Skwasm / Skia WASM，`D-01`）**：`WowUI.AntDesign` + `WowUI.Platform.Browser` + `WowUI.Compiler`（见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)）
+- **响应式流生态（`D-02`）**：新项目推荐追加 `WowUI.Reactive.R3`；已有 Rx.NET / ReactiveUI 代码库追加官方兼容包 `WowUI.Reactive.Rx`
 - **完整研发体验（+ 热重载与 F12 调试）**：在上述基础上追加 `WowUI.HotReload` + `WowUI.DevTools`
-- **仅使用纯 C# 声明式 API（无 `.wowui`）**：`WowUI.AntDesign` + `WowUI.Platform.Desktop`（若需自定义 `[DesignToken]`，追加 `WowUI.Compiler`）
+- **仅使用纯 C# 声明式 API（无 `.wowui`）**：`WowUI.AntDesign` + 对应平台包（若需自定义 `[DesignToken]`，追加 `WowUI.Compiler`）
 
 ---
 
@@ -144,7 +147,8 @@ WowUI.Compiler.<version>.nupkg
 1. **全库启用 AOT/Trim/SingleFile 分析器**：`Directory.Build.props` 对所有 `net11.0` 目标统一开启 `IsAotCompatible=true`、`EnableTrimAnalyzer=true`、`EnableSingleFileAnalyzer=true`，并在 `AnalysisLevel=latest-recommended` 下要求 **0 错误、0 警告**。
 2. **零 `IL2xxx` / `IL3xxx` 警告红线**：禁止运行时反射（`GetType().GetProperty`、`Activator.CreateInstance`）、`Reflection.Emit`、`Expression.Compile()` 与 `dynamic`；JSON 统一走 `System.Text.Json` 源生成上下文；原生互操作统一采用 `[LibraryImport]`、`[UnmanagedCallersOnly]` 与 `[GeneratedComInterface]`。
 3. **热重载零生产开销**：通过 `WowUI.HotReload.IsSupported` 特性开关（`<RuntimeHostConfigurationOption Include="WowUI.HotReload.IsSupported" Value="false" Trim="true" />`）在 Release / Native AOT 构建中彻底裁剪热重载与编译期解析依赖。
-4. **实机验证范围声明**：截至 `0.1.0-alpha.1`，Windows `win-x64`（Vulkan + Native AOT）已完成全量实机验证；Linux / macOS / Android / iOS / WebAssembly 目标在取得对应真机环境前保持诚实标注（见 [ROADMAP.md](ROADMAP.md)）。
+4. **实机验证范围声明**：截至 `0.1.0-alpha.1`，Windows `win-x64`（Vulkan + Native AOT 全部 4 目标）已完成全量实机验证；WebAssembly 后端已完成本机 `SkiaSharp` 全指令光栅化截屏与 Bun JS 宿主单测；macOS / Linux / Android / iOS 真机 GPU 与 `wasm-tools` `.wasm` 浏览器实跑在取得对应真机/工作负载前保持诚实标注（详见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md) 与 [ROADMAP.md](ROADMAP.md)）。
+5. **桌面 AOT 零 SkiaSharp 污染**：`SkiaSharp` 依赖仅存在于 `WowUI.Rendering.Web` 及传递引用它的浏览器宿主，所有桌面包与原生 AOT 产物均保持纯 `Avalonia.NImpeller` 依赖与严格体积预算。
 
 ---
 

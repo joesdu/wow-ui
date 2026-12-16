@@ -116,6 +116,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet run --project samples/WowUI.Demo.HotReload -c Debug --no-build -- --headless
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --project samples/WowUI.Demo.Mobile -c Debug --no-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --project samples/WowUI.Demo.Browser -c Debug --no-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Publish all 4 Native AOT targets and enforce size/LSP budgets (0 IL warnings)
         shell: powershell
@@ -177,13 +181,13 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
           dotnet-quality: preview
 
-      - name: Install Native AOT prerequisites (Linux)
+      - name: Install Native AOT and SkiaSharp prerequisites (Linux)
         if: matrix.rid == 'linux-x64'
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y clang zlib1g-dev
+          sudo apt-get install -y clang zlib1g-dev libfontconfig1
 
       - name: Build solution (0 warnings, 0 errors)
         shell: bash
@@ -191,11 +195,12 @@ jobs:
           set -euo pipefail
           dotnet build WowUI.slnx -c Release --no-incremental -warnaserror -nologo
 
-      - name: Run cross-platform unit tests (skip Win32 GPU smoke gracefully)
+      - name: Run cross-platform unit tests (full suite + explicit M9 platform suites)
         shell: bash
         run: |
           set -euo pipefail
           dotnet test WowUI.slnx -c Release --no-build -nologo
+          dotnet test WowUI.slnx -c Release --no-build -nologo --filter "FullyQualifiedName~CrossPlatformDesktopTests|FullyQualifiedName~MobilePlatformTests|FullyQualifiedName~SkiaWasmBackendTests"
 
       - name: Verify headless demos on non-Windows platform
         shell: bash
@@ -203,6 +208,8 @@ jobs:
           set -euo pipefail
           dotnet run --project samples/WowUI.Demo.Desktop -c Release --no-build -- --headless
           dotnet run --project samples/WowUI.Demo.Gallery -c Release --no-build -- --headless
+          dotnet run --project samples/WowUI.Demo.Mobile -c Release --no-build
+          dotnet run --project samples/WowUI.Demo.Browser -c Release --no-build
 
       - name: Publish Native AOT wowui-lsp (${{ matrix.rid }}) and verify stdio round-trip
         shell: bash
@@ -271,6 +278,12 @@ jobs:
         run: |
           set -euo pipefail
           bun test
+
+      - name: Run bun test (Browser Skwasm JS host runtime tests)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun test samples/WowUI.Demo.Browser/test/skwasm-host.test.js
 
       - name: Package and verify .vsix archive
         working-directory: tooling/vscode-wowui

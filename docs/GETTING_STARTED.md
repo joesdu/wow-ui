@@ -4,6 +4,7 @@
 
 - 完整 `.wowui` 语法与 LESS/Token/MVVM 参考：[WOWUI_SYNTAX.md](WOWUI_SYNTAX.md)
 - 基础控件原语与 Ant Design v5 22 组组件与 Token 目录：[COMPONENTS.md](COMPONENTS.md)
+- 六端跨平台架构与条件构建指南（Win / Mac / Linux / Android / iOS / WASM）：[CROSS_PLATFORM.md](CROSS_PLATFORM.md)
 - SemVer 2.0 版本策略、包分层与 AOT 兼容性保证：[VERSIONING.md](VERSIONING.md)
 - 框架架构设计：[ARCHITECTURE.md](ARCHITECTURE.md)
 
@@ -18,7 +19,7 @@
 | **Visual Studio Build Tools (C++ 桌面)** | 可选（Native AOT 链接所需） | Windows `PublishAot=true` 发布 |
 | **移动端 / WASM 工作负载** | 可选（`android`、`ios`、`wasm-tools`） | 仅启用条件目标时需要 |
 
-> 仅安装 `.NET 11` 桌面 SDK 即可完成全部 27 个工程的构建、无头运行、单元测试与 NuGet 打包；无 GPU 环境下可直接运行无头模式（`--headless`）。
+> 仅安装 `.NET 11` 桌面 SDK 即可完成解决方案全部默认工程的构建、无头运行、单元测试与 NuGet 打包；无 GPU 环境下可直接运行无头模式（`--headless`）。六端（macOS / Linux / Android / iOS / WebAssembly）条件构建与工作负载详见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)。
 
 ---
 
@@ -52,9 +53,15 @@ WowUI 按清晰的分层发布 21 个库包（详见 [VERSIONING.md](VERSIONING.
 
 按需追加的可选功能包：
 
+- **响应式流适配（`D-02` 已确认）**：
+  - **首选推荐**：`WowUI.Reactive.R3`（零分配、Native AOT 与单线程 WebAssembly 优先，提供 `WowUiR3FrameProvider`、`ToSignal`、`BindToSignal`、`DebounceFrame`、`SubscribeWith`）
+  - **官方兼容包**：`WowUI.Reactive.Rx`（面向已有 `System.Reactive` / ReactiveUI 代码库的完整兼容适配，零编译警告）
+- **多平台宿主包（`D-01` / `D-05` 已确认，详见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)）**：
+  - 桌面（Windows / macOS Cocoa+Metal / Linux Wayland+X11+Vulkan，纯原生 `[LibraryImport]`）：`WowUI.Platform.Desktop`
+  - 移动端（Android Vulkan/GLES / iOS Metal 静态 `impeller.framework`）：`WowUI.Platform.Mobile`
+  - 浏览器 WebAssembly（Skwasm / Skia WASM `SkiaWasmRenderBackend`）：`WowUI.Platform.Browser`
 - **Debug 热重载**：`WowUI.HotReload`
 - **F12 运行时调试器**：`WowUI.DevTools`
-- **响应式生态适配**：`WowUI.Reactive.R3`（AOT/WASM 优先）或 `WowUI.Reactive.Rx`
 
 ### 本地打包与离线验证（仓库内开发）
 
@@ -195,6 +202,37 @@ dotnet run --project samples/WowUI.Demo.Gallery
 # Debug 双路径热重载演示
 dotnet watch --project samples/WowUI.Demo.HotReload
 ```
+
+### 3.4 响应式流接入（`D-02`：R3 首选 / Rx.NET 兼容）
+
+对于输入防抖、异步搜索、定时采样等流式场景，推荐引用 `WowUI.Reactive.R3`，为每个窗口实例化独立的 `WowUiR3FrameProvider`（零 `ThreadPool` 依赖，在桌面 Native AOT 与单线程 WebAssembly 上行为一致），并通过 `ref disposables` 自动随组件卸载释放：
+
+```csharp
+using R3;
+using WowUI.Core;
+using WowUI.Reactive;
+using WowUI.Reactive.R3;
+
+var frameProvider = new WowUiR3FrameProvider(scheduler);
+var querySignal = new Signal<string>("", scheduler);
+
+// 1. 直接将 R3 流绑定到现有 Signal，组件卸载时自动退订并丢弃在途写入
+searchStream
+    .DebounceFrame(3, frameProvider)
+    .BindToSignal(querySignal, ref disposables);
+
+// 2. 或创建只读 Signal / 挂载组件生命周期感知回调
+IReadOnlySignal<int> throttledCount = counterStream
+    .ThrottleFirstFrame(2, frameProvider)
+    .ToSignal(0, ref disposables, scheduler);
+
+statusStream.SubscribeWith(
+    status => arena.SetText(statusNode, status),
+    ref disposables,
+    scheduler);
+```
+
+> 若项目已重度使用 `System.Reactive`（Rx.NET / ReactiveUI），可无缝引用官方兼容包 `WowUI.Reactive.Rx`，通过 `new WowUiRxFrameScheduler(scheduler, timeProvider)` 与 `IObservable<T>.ToSignal(...)` 接入同一套每窗口帧调度管线。
 
 ---
 

@@ -1,6 +1,6 @@
 # WowUI 框架架构规划与技术设计蓝图
 
-> **目标定位**：基于 **.NET 11 / C# 15**、**Native AOT / WASM-AOT 优先**、原生端以 **NImpeller（Flutter Impeller）** 为核心 GPU 渲染引擎、WebAssembly 端以统一 `DisplayList` 指令流对接 **WebGPU / WebGL2** 的全平台（**Windows / macOS / Linux / Android / iOS / WebAssembly**）高性能声明式 UI 框架。提供 **React 风格声明式组件（`.wowui`）+ 对标 Ant Design 的 Design Token 驱动 CSS-in-C# / Token 化 CSS 样式系统 + 编译期零反射 MVVM / Rx 响应式数据绑定**。
+> **目标定位**：基于 **.NET 11 / C# 15**、**Native AOT / WASM-AOT 优先**、原生五端以 **NImpeller（Flutter Impeller）** 为核心 GPU 渲染引擎（macOS / Linux 桌面窗口采用纯原生 `[LibraryImport]`，`D-05`）、WebAssembly 端以统一 `DisplayList` 指令流对接 **Skwasm / Skia WASM（`SkiaSharp` + `SkiaSharp.NativeAssets.WebAssembly`，`D-01`；保留 `WebGpuRenderBackend` 二进制协议兼容）** 的全平台（**Windows / macOS / Linux / Android / iOS / WebAssembly**）高性能声明式 UI 框架。提供 **React 风格声明式组件（`.wowui`）+ 对标 Ant Design 的 Design Token 驱动 CSS-in-C# / Token 化 CSS 样式系统 + 编译期零反射 MVVM / R3 首选（Rx.NET 兼容，`D-02`）响应式数据绑定**。六端实现与构建细则另见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)。
 
 ---
 
@@ -52,7 +52,7 @@ flowchart TD
     subgraph RENDER["渲染抽象层与全平台后端 (6 Targets)"]
         PIPELINE["帧渲染管线 (Layer Tree + DisplayList IR + 单/双线程模式)"]
         NIMPELLER["WowUI.Rendering.Impeller (NImpeller / impeller.h)"]
-        WEBRENDER["WowUI.Rendering.Web (WebGPU / WebGL2 / Skwasm 可选)"]
+        WEBRENDER["WowUI.Rendering.Web (Skwasm / Skia WASM 首选, 保留 WebGPU 二进制兼容)"]
         PAL["平台抽象层 PAL (Win / Mac / Linux / Android / iOS / Browser)"]
         GPU["原生 GPU (Metal / Vulkan / GLES) & 浏览器 GPU (WebGPU / WebGL2)"]
     end
@@ -309,16 +309,16 @@ flowchart LR
 - **编译期绑定路径**：对于 `{vm.Order.Customer.Name}`，生成器会静态展开每一层 `INotifyPropertyChanged` 订阅，当 `Order` 替换时自动解绑旧 `Order` 并重绑新 `Order`，**完全不依赖反射**；
 - **集合增量同步**：针对 `ObservableCollection<T>` 与 `DynamicData` 的 `IChangeSet<T>`，直接响应 `Add / Remove / Move / Replace` 事件操作 Keyed 节点槽，无需全量 Diff。
 
-### 4.3 Rx.NET 与 R3 的 Native AOT 关键选型建议
+### 4.3 Rx.NET 与 R3 的已确认双轨选型（`D-02` 已确认）
 
 > [!IMPORTANT]
-> **关于 Rx.NET（`System.Reactive`）与 Native AOT 的关键工程权衡**：
-> 传统的 `System.Reactive` 设计早于 Native AOT 时代，其内部大量依赖 `IScheduler`、泛型深层展开以及部分历史动态代码路径，在严格 Native AOT 裁剪下容易带来**二进制体积膨胀、较高堆分配与 AOT 警告**。
-> 而现代 .NET 生态中的 **R3（Cysharp 出品的第三代 Rx）** 是专为 Native AOT 与高性能帧循环打造的零分配响应式库，使用 `TimeProvider` 与 `FrameProvider` 替代了笨重的 `IScheduler`。
+> **关于 `R3` 与 `System.Reactive`（Rx.NET）的工程权衡与最终决策（`D-02`）**：
+> 传统的 `System.Reactive` 设计早于 Native AOT 时代，其内部大量依赖 `IScheduler`、泛型深层展开以及部分历史动态代码路径，在严格 Native AOT 裁剪下更容易引入体积与堆分配负担。
+> 而现代 .NET 生态中的 **R3** 是专为 Native AOT 与高性能帧循环打造的零分配响应式库，使用 `TimeProvider` 与 `FrameProvider` 替代了笨重的 `IScheduler`，且无 `ThreadPool` 依赖，天然适配单线程 WebAssembly。
 
-因此，WowUI 建议采取 **双轨兼容策略**：
-1. **核心层原生适配 `R3`（强烈推荐首选）**：将 WowUI 的 Vsync 主循环直接实现为 R3 的 `FrameProvider`，提供 `WowUi.Reactive.R3` 包，实现全链路零分配、完全 AOT-Safe 的 Rx 编程（支持 `Debounce`、`Throttle`、`CombineLatest`、`Switch` 等完整操作符）。
-2. **标准 `Rx.NET` 兼容包（`WowUi.Reactive.Rx`）**：提供对标准 `System.IObservable<T>` 的一等绑定支持（`UseObservable(IObservable<T>)`）及定制的 AOT 友好 `WowUiFrameScheduler`（将 `ObserveOn` 封送至 UI 线程的每帧合批队列），方便无缝接入现有基于 Rx.NET / ReactiveUI 的业务代码库。
+WowUI 已正式确认 **双轨策略（`D-02`）**：
+1. **`WowUI.Reactive.R3`（官方首选推荐主轴）**：将每个 WowUI 窗口的 Vsync / `requestAnimationFrame` 循环封装为独立的 `WowUiR3FrameProvider`（绑定到窗口级 `ReactiveScheduler`），并提供 `ToSignal`、`BindToSignal`、`DebounceFrame`、`ThrottleFirstFrame`、`ThrottleLastFrame` 及组件生命周期绑定的 `SubscribeWith` 扩展，实现全六端零分配、AOT-Safe 且无 `ThreadPool` 依赖的流式编程。
+2. **`WowUI.Reactive.Rx`（官方兼容包）**：为已有基于 `System.Reactive`（Rx.NET / ReactiveUI）的业务代码库提供零编译警告、100% 完整可用的兼容适配，内置支持可控 `TimeProvider` 与每窗口作用域的 `WowUiRxFrameScheduler` 与 `IObservable<T>.ToSignal` 桥接。
 
 ---
 
@@ -495,28 +495,28 @@ sequenceDiagram
 
 | 目标平台 | .NET 11 运行时与编译模式 | 图形渲染后端 | 窗口与 Surface 承载 | 帧同步信号（Vsync） | 原生互操作与打包约束 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Windows** | CoreCLR + **Native AOT** | **NImpeller**（Vulkan / GLES） | Win32 `HWND` + `VkSurfaceKHR` | `DwmFlush` / Vulkan FIFO | `impeller.dll` + `[LibraryImport]` |
-| **macOS** | CoreCLR + **Native AOT** | **NImpeller**（Metal） | Cocoa `NSView` + `CAMetalLayer` | `CADisplayLink` | `libimpeller.dylib` / `.xcframework` |
-| **Linux** | CoreCLR + **Native AOT** | **NImpeller**（Vulkan / GLES） | Wayland / X11 + `VkSurfaceKHR` | Wayland Frame Callback | `libimpeller.so`（需兼顾 X11/Wayland） |
-| **Android** | **CoreCLR（.NET 11 默认）** + Native AOT / R2R | **NImpeller**（Vulkan API 29+ / GLES 回退） | `SurfaceView` + `ANativeWindow` | `Choreographer` | `libimpeller.so`（`arm64-v8a` / `x86_64`）；需处理 Surface 重建 |
-| **iOS** | **CoreCLR（.NET 11 默认）** + **强制 Native AOT** | **NImpeller**（Metal，强制原生） | `UIView` + `CAMetalLayer` | `CADisplayLink`（支持 ProMotion 120Hz） | **禁止 JIT**；`libimpeller.a` 静态链接（`[LibraryImport("__Internal")]`） |
-| **WebAssembly** | **Mono WASM**（Interp / **WASM-AOT**） | **`WowUI.Rendering.Web`**（WebGPU / WebGL2，非 DOM 桥接） | HTML `<canvas>`（Offscreen 可选） | `requestAnimationFrame` | `[JSImport]` / `[JSExport]` 零反射互操作；默认**单线程** |
+| **Windows** | CoreCLR + **Native AOT** | **NImpeller**（Vulkan） | Win32 `HWND` + `VkSurfaceKHR` | `DwmFlush` / Vulkan FIFO | `impeller.dll` + `[LibraryImport]`（已实机验证） |
+| **macOS** | CoreCLR + **Native AOT** | **NImpeller**（Metal） | 纯原生 `[LibraryImport]` Cocoa `NSView` + `CAMetalLayer`（`D-05`，无 SDL3） | `CADisplayLink` | `libimpeller.dylib` + `/usr/lib/libobjc.A.dylib` |
+| **Linux** | CoreCLR + **Native AOT** | **NImpeller**（Vulkan 主路径 / GLES 回退） | 纯原生 `[LibraryImport]` Wayland / X11 + `VkSurfaceKHR`（`D-05`，无 SDL3） | Wayland Frame Callback / X11 | `libimpeller.so` + `libwayland-client.so.0` / `libX11.so.6` |
+| **Android** | **CoreCLR（.NET 11 默认）** + Native AOT / R2R | **NImpeller**（Vulkan 主路径 / GLES 3.0 回退） | `SurfaceView` + `ANativeWindow`（支持 `DetachSurfaceKeepContext` / `ReattachVulkanSurface`） | `Choreographer` | `libimpeller.so`（`arm64-v8a` / `x86_64`）；切后台无损重建 Surface |
+| **iOS** | **CoreCLR（.NET 11 默认）** + **强制 Native AOT** | **NImpeller**（Metal，强制原生） | 纯原生 `[LibraryImport]` `UIView` + `CAMetalLayer` | `CADisplayLink`（支持 ProMotion 120Hz） | **禁止 JIT**；静态链接 `impeller.framework`（`Avalonia.NImpeller.Native.ios`） |
+| **WebAssembly** | **Mono WASM**（Interp / **WASM-AOT**） | **`WowUI.Rendering.Web`：`SkiaWasmRenderBackend`（Skwasm / Skia WASM，`D-01`）**，保留 `WebGpuRenderBackend` 二进制兼容 | HTML `<canvas>` + `wwwroot/wowui-skwasm.js` | `requestAnimationFrame` | `[JSImport]` / `[JSExport]` 零反射互操作；默认**单线程**；`SkiaSharp` 隔离于 Web 后端不污染桌面 AOT |
 
-### 7.2 破解关键难题：WebAssembly 如何与 NImpeller 保持架构统一？
+### 7.2 破解关键难题：WebAssembly 如何与 NImpeller 保持架构统一？（`D-01` 已确认）
 
 > [!IMPORTANT]
-> **核心现实约束**：Flutter **Impeller** 是面向底层原生图形 API（Metal / Vulkan / OpenGL ES）设计的引擎，**官方目前并未提供生产级的 Impeller WebAssembly 后端**（Flutter Web 本身使用的是编译为 WASM 的 Skia，即 CanvasKit / Skwasm）。
+> **核心现实约束与 `D-01` 最终结论**：Flutter **Impeller** 是面向底层原生图形 API（Metal / Vulkan / OpenGL ES）设计的引擎，**官方目前并未提供生产级的 Impeller WebAssembly 后端**（Flutter Web 本身使用编译为 WASM 的 Skia，即 CanvasKit / Skwasm）。WowUI 已正式确认 **`D-01` 采用 Skwasm / Skia WASM（`SkiaSharp 3.119.4` + `SkiaSharp.NativeAssets.WebAssembly 3.119.4`）作为 WebAssembly 主渲染后端**，详情见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)。
 
-为了保证「**桌面与移动端享受 NImpeller 的零卡顿原生 GPU 渲染**，同时 **WebAssembly 端也不退化为低性能 HTML/DOM 桥接**」，WowUI 在架构上严格隔离 **`DisplayList` 渲染指令中间层（`WowUI.Rendering.Abstractions`）**：
+为了保证「**桌面与移动端享受 NImpeller 的零卡顿原生 GPU 渲染**，同时 **WebAssembly 端也不退化为低性能 HTML/DOM 桥接且达成桌面级像素一致性**」，WowUI 在架构上严格隔离 **`DisplayList` 渲染指令中间层（`WowUI.Rendering.Abstractions`）**：
 
-- **5 个原生平台（Win / Mac / Linux / Android / iOS）**：直接将 `DisplayList` 指令映射至 `NImpeller`（`ImpellerDisplayListBuilder` + `ImpellerParagraph`）。
-- **WebAssembly 平台（`WowUI.Rendering.Web`）**：直接消费完全相同的 `DisplayList` 指令流绘制到 `<canvas>`，不生成任何业务 HTML DOM 节点！具体提供两条演进路径：
-  1. **路线 W1（推荐长期核心路线）：轻量 WebGPU 2D 渲染器 + WebGL2 回退**
-     - WebGPU 的显式管线与预编译 WGSL 着色器模型与 Impeller（Metal/Vulkan）高度同构；
-     - 通过 .NET `[JSImport]` 批量提交紧凑二进制顶点/指令缓冲区（`Span<byte>` 共享 WASM Linear Memory，单帧仅 1~2 次 JS 跨越，彻底规避逐指令 JS 互操作开销）；
-     - **最大优势**：WASM 下载体积极小（相比 Skia WASM 可节省 3~6 MB），首屏加载飞快。
-  2. **路线 W2（可选高一致性路线）：Skwasm / Skia WASM 后端**
-     - 如业务早期要求 Web 端与原生端在复杂路径布尔运算、滤镜与高斯模糊上达成 100% 像素级一致，可作为可插拔后端接入 Skia WASM，后期平滑切向 WebGPU。
+- **5 个原生平台（Win / Mac / Linux / Android / iOS）**：通过 `ImpellerRenderBackend` 及统一多平台 Surface 契约（`IVulkanSurfaceProvider` / `IMetalDrawableSource` / `IOpenGlesFramebufferProvider`）直接将 `DisplayList` 指令映射至 `NImpeller`。
+- **WebAssembly 平台（`WowUI.Rendering.Web`）**：直接消费完全相同的 17 类 `DisplayList` 指令流绘制到 `<canvas>`，不生成任何业务 HTML DOM 节点：
+  1. **正式主后端（`D-01` 已确认）：`SkiaWasmRenderBackend`（Skwasm / Skia WASM）**
+     - 基于 `SkiaSharp 3.119.4` + `SkiaSharp.NativeAssets.WebAssembly 3.119.4`，在浏览器端支持 Skwasm WebGL2 `GRContext` GPU 表面，同时提供零拷贝 CPU 光栅 `SKSurface` 回退与本机 PNG/BMP 视觉回归能力；
+     - 完整覆盖全部 17 类 `DisplayListCommandKind` 指令（高斯模糊内外阴影、线性/径向渐变、`ClipOperation.Difference` 差集裁剪、`SaveLayer`、`RepaintBoundary` `SKPicture` 缓存、接入 `Sdcb.SimdCodecs` 的 `SkiaTextureCache` 与富文本 `IRichTextMeasurer`）；
+     - 严格隔离在 `WowUI.Rendering.Web` / `WowUI.Platform.Browser` / `samples/WowUI.Demo.Browser`，**绝不被桌面应用引用**，确保桌面 Native AOT 零体积增长。
+  2. **保留兼容路径：`WebGpuRenderBackend`（`WOW2` 二进制指令编码）**
+     - 完整保留既有紧凑二进制 `DisplayList` v2（`WOW2`）编解码与 M4-08 协议测试向后兼容，可作为未来极致轻量 WebGPU 渲染器的演进基础。
 
 ### 7.3 适应六端的线程与调度模型（单线程 WASM vs 双线程原生）
 
@@ -654,21 +654,22 @@ WowUI/
 ├── WowUI.slnx                       # 现代 XML 解决方案文件
 ├── src/
 │   ├── WowUI.Core/                  # NodeArena、组件基类、生命周期、事件系统、DirtyFlags (net11.0)
+│   ├── WowUI.HotReload/             # Debug 双路径热重载（Release/AOT 静态裁剪）
 │   ├── WowUI.Reactive/              # Glitch-Free Signal 内核、FrameScheduler、DisposableBag
-│   ├── WowUI.Reactive.R3/           # R3 零分配 AOT 响应式适配 (六端首选，WASM 友好)
-│   ├── WowUI.Reactive.Rx/           # System.Reactive (Rx.NET) 兼容适配 (自定义 FrameScheduler)
+│   ├── WowUI.Reactive.R3/           # R3 零分配 AOT 响应式适配（D-02 官方首选，六端与 WASM 优先）
+│   ├── WowUI.Reactive.Rx/           # System.Reactive (Rx.NET) 官方兼容适配（D-02，自定义 FrameScheduler）
 │   ├── WowUI.Mvvm/                  # ICommand、ObservableCollection 增量桥接、编译期属性通知
 │   ├── WowUI.Style/                 # Design Token 派生引擎、FastColor、ThemeHash 缓存池、CSS-in-C#、InlineStyle
 │   ├── WowUI.Layout/                # 纯 C# 15 高性能 Flexbox + CSS Grid 布局引擎 (六端通用)
 │   ├── WowUI.Rendering.Abstractions/# DisplayList IR、LayerTree、IRenderBackend、RenderFramePipeline
-│   ├── WowUI.Rendering.Impeller/    # NImpeller 后端 (Win/Mac/Linux/Android/iOS 共用)
-│   ├── WowUI.Rendering.Web/         # WebGPU / WebGL2 二进制指令编码后端 (net11.0 / net11.0-browser)
-│   ├── WowUI.Platform.Abstractions/ # IPlatformHost、IFrameLoop、IImeBridge、IAccessibilityBridge
-│   ├── WowUI.Platform.Desktop/      # Windows / macOS / Linux 桌面平台宿主骨架
-│   ├── WowUI.Platform.Mobile/       # Android / iOS 平台宿主骨架 (需安装对应工作负载启用)
-│   ├── WowUI.Platform.Browser/      # WebAssembly [JSImport] Canvas/IME/ARIA 宿主骨架
+│   ├── WowUI.Rendering.Impeller/    # NImpeller 五端原生后端 (Vulkan / Metal / GLES 多平台 Surface 契约)
+│   ├── WowUI.Rendering.Web/         # D-01 Skwasm/Skia WASM 渲染后端 + WebGPU WOW2 二进制编码兼容
+│   ├── WowUI.Platform.Abstractions/ # IPlatformHost、ISurfaceLifecycleHost、Touch、IImeBridge、IAccessibilityBridge
+│   ├── WowUI.Platform.Desktop/      # D-05 纯原生桌面宿主（Win32 Vulkan + macOS Cocoa/Metal + Linux Wayland/X11/Vulkan）
+│   ├── WowUI.Platform.Mobile/       # Android (Vulkan/GLES + 生命周期恢复) & iOS (Metal + 静态 impeller.framework)
+│   ├── WowUI.Platform.Browser/      # WebAssembly [JSImport] Skwasm Canvas / 隐藏 input IME / Font / ARIA 宿主
 │   ├── WowUI.Controls/              # 无样式原生原语控件 (Input, ScrollView, VirtualList, Portal, Overlay)
-│   ├── WowUI.AntDesign/             # Ant Design Token 与组件库迁移承载项目 (ConfigProvider + Button 样例)
+│   ├── WowUI.AntDesign/             # Ant Design v5 22 组组件 Token 与全量组件库
 │   ├── WowUI.Compiler.Core/         # 共享 .wowui 词法/语法/Token-CSS 解析与诊断内核 (netstandard2.0;net11.0)
 │   ├── WowUI.Compiler/              # Roslyn Incremental Source Generator (.wowui / Token-CSS / TokenPatch)
 │   ├── WowUI.LanguageServer/        # 统一 LSP (--stdio) 语言服务器，供 VS Code 与 Visual Studio 共享
@@ -678,11 +679,17 @@ WowUI/
 │   ├── grammars/                    # VS Code 与 Visual Studio 共享的 TextMate 语法与语言配置
 │   ├── vscode-wowui/                # VS Code 语法高亮 + LSP 客户端 + DevTools 集成扩展
 │   └── vs-wowui/                    # Visual Studio VSIX 扩展 (ILanguageClient + .pkgdef TextMate 注册)
+├── benchmarks/
+│   └── WowUI.Benchmarks/            # BenchmarkDotNet 微基准套件（10k 布局/样式/换肤、100k 虚拟列表）
 ├── samples/
 │   ├── WowUI.Demo.Shared/           # 跨六端共享的 .wowui 业务组件、ViewModel 与主题示例
-│   └── WowUI.Demo.Desktop/          # 可运行的 .NET 11 Native AOT 演示宿主 (含实时 F12 调试遥测输出)
+│   ├── WowUI.Demo.Desktop/          # 桌面 Native AOT 演示宿主（含 F12 DevTools 遥测与面板）
+│   ├── WowUI.Demo.Gallery/          # Ant Design v5 全量组件 + 在线主题编辑器演示
+│   ├── WowUI.Demo.HotReload/        # Debug 双路径热重载演示宿主
+│   ├── WowUI.Demo.Mobile/           # Android / iOS 跨平台移动端 Showcase 宿主
+│   └── WowUI.Demo.Browser/          # WebAssembly (Skwasm) 浏览器 Showcase 宿主与 Bun JS 测试
 └── tests/
-    └── WowUI.Tests/                 # 覆盖 Compiler / Reactive / Style / Layout / DevTools / LSP 的单元测试
+    └── WowUI.Tests/                 # 覆盖 Compiler / Reactive / Style / Layout / Platforms / DevTools / LSP 的单元测试
 ```
 
 ---

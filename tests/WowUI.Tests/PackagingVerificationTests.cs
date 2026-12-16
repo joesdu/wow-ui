@@ -2,7 +2,11 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using R3;
+using WowUI.Reactive;
+using WowUI.Reactive.R3;
 using Xunit;
+using DisposableBag = WowUI.Core.DisposableBag;
 
 namespace WowUI.Tests;
 
@@ -207,7 +211,8 @@ public sealed partial class PackagingVerificationTests
             "docs/WOWUI_SYNTAX.md",
             "docs/COMPONENTS.md",
             "docs/VERSIONING.md",
-            "docs/BENCHMARKS_AND_AOT.md"
+            "docs/BENCHMARKS_AND_AOT.md",
+            "docs/CROSS_PLATFORM.md"
         ];
 
         foreach (var relDoc in expectedDocs)
@@ -251,6 +256,24 @@ public sealed partial class PackagingVerificationTests
         Assert.Contains("Path=\"build/check-aot-budget.ps1\"", slnxText, StringComparison.Ordinal);
         Assert.Contains("Path=\"build/aot-budgets.json\"", slnxText, StringComparison.Ordinal);
         Assert.Contains("Path=\"benchmarks/WowUI.Benchmarks/WowUI.Benchmarks.csproj\"", slnxText, StringComparison.Ordinal);
+        Assert.Contains("Path=\"samples/WowUI.Demo.Mobile/WowUI.Demo.Mobile.csproj\"", slnxText, StringComparison.Ordinal);
+        Assert.Contains("Path=\"samples/WowUI.Demo.Browser/WowUI.Demo.Browser.csproj\"", slnxText, StringComparison.Ordinal);
+
+        // Confirm Demo.Mobile and Demo.Browser stay non-packable (still strictly 21 packable src/ libraries)
+        foreach (var sampleProj in new[]
+        {
+            Path.Combine(root, "samples", "WowUI.Demo.Mobile", "WowUI.Demo.Mobile.csproj"),
+            Path.Combine(root, "samples", "WowUI.Demo.Browser", "WowUI.Demo.Browser.csproj")
+        })
+        {
+            var sampleDoc = XDocument.Load(sampleProj);
+            var isPackable = sampleDoc.Descendants().FirstOrDefault(static e => e.Name.LocalName == "IsPackable")?.Value.Trim();
+            Assert.Equal("false", isPackable);
+        }
+
+        var packableSrcCount = Directory.GetFiles(Path.Combine(root, "src"), "*.csproj", SearchOption.AllDirectories)
+            .Count(static p => !string.Equals(Path.GetFileNameWithoutExtension(p), "WowUI.LanguageServer", StringComparison.Ordinal));
+        Assert.Equal(21, packableSrcCount);
 
         // Verify docs/COMPONENTS.md covers all 22 M7 AntD ComponentTokens
         var componentsDoc = File.ReadAllText(Path.Combine(root, "docs", "COMPONENTS.md"));
@@ -277,6 +300,151 @@ public sealed partial class PackagingVerificationTests
         {
             Assert.Contains(code, syntaxDoc, StringComparison.Ordinal);
         }
+
+        // Verify docs/CROSS_PLATFORM.md documents all 6 platforms and confirmed D-01/D-02/D-05 decisions
+        var crossPlatformDoc = File.ReadAllText(Path.Combine(root, "docs", "CROSS_PLATFORM.md"));
+        foreach (var marker in new[] { "Windows", "macOS", "Linux", "Android", "iOS", "WebAssembly", "D-01", "D-02", "D-05" })
+        {
+            Assert.Contains(marker, crossPlatformDoc, StringComparison.Ordinal);
+        }
+
+        // Verify every <File> and <Project> path declared in WowUI.slnx exists on disk
+        var slnxDoc = XDocument.Load(Path.Combine(root, "WowUI.slnx"));
+        var slnxPaths = slnxDoc.Descendants()
+            .Where(static e => e.Name.LocalName is "File" or "Project")
+            .Select(static e => e.Attribute("Path")?.Value)
+            .Where(static p => !string.IsNullOrWhiteSpace(p))
+            .ToList();
+        Assert.NotEmpty(slnxPaths);
+        foreach (var relPath in slnxPaths)
+        {
+            var fullPath = Path.Combine(root, relPath!.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(File.Exists(fullPath), $"WowUI.slnx references missing file: {relPath}");
+        }
+    }
+
+    [Fact]
+    public void ReactivePackages_D02Metadata_MarksR3PrimaryAndRxOfficialCompatibility()
+    {
+        var root = FindRepoRoot();
+        var r3Doc = XDocument.Load(Path.Combine(root, "src", "WowUI.Reactive.R3", "WowUI.Reactive.R3.csproj"));
+        var rxDoc = XDocument.Load(Path.Combine(root, "src", "WowUI.Reactive.Rx", "WowUI.Reactive.Rx.csproj"));
+
+        var r3Desc = r3Doc.Descendants().First(static e => e.Name.LocalName == "Description").Value;
+        var rxDesc = rxDoc.Descendants().First(static e => e.Name.LocalName == "Description").Value;
+
+        Assert.Contains("Primary", r3Desc, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Native AOT", r3Desc, StringComparison.Ordinal);
+        Assert.Contains("WebAssembly", r3Desc, StringComparison.Ordinal);
+
+        Assert.Contains("compatibility", rxDesc, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("System.Reactive", rxDesc, StringComparison.Ordinal);
+        Assert.Contains("WowUI.Reactive.R3", rxDesc, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WowUiR3Extensions_BindToSignal_DebounceFrame_And_SubscribeWith_WorkDeterministicallyWithZeroLeaks()
+    {
+        var scheduler = new ReactiveScheduler();
+        var frameProvider = new WowUiR3FrameProvider(scheduler);
+        var disposables = new DisposableBag();
+
+        using var bindSubject = new R3.Subject<string>();
+        var existingSignal = new Signal<string>("start", scheduler);
+        var bound = bindSubject
+            .DebounceFrame(2, frameProvider)
+            .BindToSignal(existingSignal, ref disposables);
+        Assert.Same(existingSignal, bound);
+
+        using var throttleFirstSubject = new R3.Subject<int>();
+        var firstSig = throttleFirstSubject
+            .ThrottleFirstFrame(2, frameProvider)
+            .ToSignal(0, ref disposables, scheduler);
+
+        using var throttleLastSubject = new R3.Subject<int>();
+        var lastSig = throttleLastSubject
+            .ThrottleLastFrame(2, frameProvider)
+            .ToSignal(0, ref disposables, scheduler);
+
+        using var callbackSubject = new R3.Subject<string>();
+        var callbackLog = new List<string>();
+        ReactiveScheduler? seenAmbient = null;
+        callbackSubject.SubscribeWith(
+            v =>
+            {
+                seenAmbient = ReactiveScheduler.Current;
+                callbackLog.Add(v);
+            },
+            ref disposables,
+            scheduler);
+
+        using var statefulSubject = new R3.Subject<int>();
+        var statefulLog = new List<int>();
+        statefulSubject.SubscribeWith(
+            statefulLog,
+            static (value, target) => target.Add(value * 10),
+            ref disposables,
+            scheduler);
+
+        // DebounceFrame(2) waits for 2 quiet frames before updating existingSignal
+        bindSubject.OnNext("a");
+        frameProvider.AdvanceFrame();
+        bindSubject.OnNext("ab");
+        frameProvider.AdvanceFrame();
+        scheduler.FlushFrame();
+        Assert.Equal("start", existingSignal.Value);
+
+        frameProvider.AdvanceFrame();
+        scheduler.FlushFrame();
+        Assert.Equal("ab", existingSignal.Value);
+
+        // ThrottleFirstFrame(2) emits leading value, suppresses within 2-frame window
+        throttleFirstSubject.OnNext(1);
+        throttleFirstSubject.OnNext(2);
+        scheduler.FlushFrame();
+        Assert.Equal(1, firstSig.Value);
+        frameProvider.AdvanceFrames(2);
+        throttleFirstSubject.OnNext(3);
+        scheduler.FlushFrame();
+        Assert.Equal(3, firstSig.Value);
+
+        // ThrottleLastFrame(2) emits latest value after 2-frame window
+        throttleLastSubject.OnNext(10);
+        throttleLastSubject.OnNext(20);
+        frameProvider.AdvanceFrames(2);
+        scheduler.FlushFrame();
+        Assert.Equal(20, lastSig.Value);
+
+        // SubscribeWith marshals cross-thread emissions onto scheduler inside its ambient scope
+        var bgThread = new Thread(() =>
+        {
+            callbackSubject.OnNext("from-bg");
+            statefulSubject.OnNext(7);
+        })
+        { IsBackground = true };
+        bgThread.Start();
+        bgThread.Join();
+
+        Assert.Empty(callbackLog);
+        Assert.Empty(statefulLog);
+
+        scheduler.FlushFrame();
+        Assert.Equal(["from-bg"], callbackLog);
+        Assert.Equal([70], statefulLog);
+        Assert.Same(scheduler, seenAmbient);
+
+        // Queue values right before component unmount/dispose -> must be dropped cleanly
+        callbackSubject.OnNext("stale");
+        statefulSubject.OnNext(99);
+        bindSubject.OnNext("stale-bind");
+        disposables.Dispose();
+
+        frameProvider.AdvanceFrames(3);
+        scheduler.FlushFrame();
+        Assert.Equal(["from-bg"], callbackLog);
+        Assert.Equal([70], statefulLog);
+        Assert.Equal("ab", existingSignal.Value);
+        Assert.Equal(0, frameProvider.ActiveWorkItemCount);
     }
 
     [Fact]
@@ -406,6 +574,11 @@ public sealed partial class PackagingVerificationTests
         Assert.Contains("samples/WowUI.Demo.Desktop", content, StringComparison.Ordinal);
         Assert.Contains("samples/WowUI.Demo.Gallery", content, StringComparison.Ordinal);
         Assert.Contains("samples/WowUI.Demo.HotReload", content, StringComparison.Ordinal);
+        Assert.Contains("samples/WowUI.Demo.Mobile", content, StringComparison.Ordinal);
+        Assert.Contains("samples/WowUI.Demo.Browser", content, StringComparison.Ordinal);
+        Assert.Contains("CrossPlatformDesktopTests", content, StringComparison.Ordinal);
+        Assert.Contains("MobilePlatformTests", content, StringComparison.Ordinal);
+        Assert.Contains("SkiaWasmBackendTests", content, StringComparison.Ordinal);
         Assert.Contains("src/WowUI.LanguageServer", content, StringComparison.Ordinal);
         Assert.Contains("check-aot-budget.ps1 -SkipGpu", content, StringComparison.Ordinal);
         Assert.Contains("pack.ps1", content, StringComparison.Ordinal);
@@ -415,6 +588,7 @@ public sealed partial class PackagingVerificationTests
         Assert.Contains("wowui-lsp-linux-x64", content, StringComparison.Ordinal);
         Assert.Contains("WOWUI_LSP_PATH", content, StringComparison.Ordinal);
         Assert.Contains("bun test", content, StringComparison.Ordinal);
+        Assert.Contains("bun test samples/WowUI.Demo.Browser/test/skwasm-host.test.js", content, StringComparison.Ordinal);
         Assert.Contains("bun run package", content, StringComparison.Ordinal);
         Assert.Contains(".vsix", content, StringComparison.Ordinal);
         Assert.Contains("tooling/vscode-wowui", content, StringComparison.Ordinal);

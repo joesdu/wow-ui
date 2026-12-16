@@ -5,10 +5,21 @@ using WowUI.Core;
 namespace WowUI.Reactive.Rx;
 
 /// <summary>
-/// AOT-safe Rx.NET <see cref="IScheduler"/> marshalling work onto a per-window WowUI
+/// AOT-friendly Rx.NET <see cref="IScheduler"/> marshalling work onto a per-window WowUI
 /// <see cref="ReactiveScheduler"/> with a pluggable <see cref="System.TimeProvider"/> for
 /// deterministic testing and platform-appropriate timing.
 /// </summary>
+/// <remarks>
+/// <para>
+/// <c>WowUI.Reactive.Rx</c> is WowUI's <b>official compatibility package</b> for existing
+/// <c>System.Reactive</c> (Rx.NET) and ReactiveUI codebases (confirmed decision D-02).
+/// It remains fully supported with zero compiler warnings and clean per-window scheduler scoping.
+/// </para>
+/// <para>
+/// For greenfield WowUI applications targeting Native AOT or single-threaded WebAssembly,
+/// prefer <c>WowUI.Reactive.R3</c> as the primary zero-allocation reactive stream adapter.
+/// </para>
+/// </remarks>
 public sealed class WowUiRxFrameScheduler : LocalScheduler, ISchedulerPeriodic
 {
     private readonly ReactiveScheduler _scheduler;
@@ -208,7 +219,15 @@ public sealed class WowUiRxFrameScheduler : LocalScheduler, ISchedulerPeriodic
     }
 }
 
-/// <summary>Extensions bridging Rx.NET <see cref="IObservable{T}"/> streams into WowUI reactive signals.</summary>
+/// <summary>
+/// Compatibility extensions bridging Rx.NET (<c>System.Reactive</c>) <see cref="IObservable{T}"/>
+/// streams into WowUI reactive signals.
+/// </summary>
+/// <remarks>
+/// Part of <c>WowUI.Reactive.Rx</c>, WowUI's official compatibility package for existing Rx.NET / ReactiveUI
+/// codebases (confirmed decision D-02). Remains fully supported with zero compiler warnings; new Native AOT
+/// and WebAssembly applications should prefer <c>WowUI.Reactive.R3</c>.
+/// </remarks>
 public static class RxSignalExtensions
 {
     /// <summary>
@@ -216,6 +235,12 @@ public static class RxSignalExtensions
     /// (or the ambient <see cref="ReactiveScheduler.Current"/>), and registers automatic unsubscription
     /// in <paramref name="disposables"/> so component unmount releases the subscription and drops queued writes.
     /// </summary>
+    /// <typeparam name="T">The element type emitted by <paramref name="source"/>.</typeparam>
+    /// <param name="source">The upstream Rx.NET observable stream.</param>
+    /// <param name="initialValue">The initial value stored in the returned signal before the first emission.</param>
+    /// <param name="disposables">The component or scope <see cref="DisposableBag"/> that owns unsubscription.</param>
+    /// <param name="scheduler">Optional owning <see cref="ReactiveScheduler"/>; defaults to <see cref="ReactiveScheduler.Current"/>.</param>
+    /// <returns>A read-only reactive signal updated on the owning UI scheduler thread.</returns>
     public static IReadOnlySignal<T> ToSignal<T>(
         this IObservable<T> source,
         T initialValue,

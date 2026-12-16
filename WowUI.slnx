@@ -18,6 +18,7 @@
     <File Path="docs/COMPONENTS.md" />
     <File Path="docs/VERSIONING.md" />
     <File Path="docs/BENCHMARKS_AND_AOT.md" />
+    <File Path="docs/CROSS_PLATFORM.md" />
   </Folder>
   <Folder Name="/build/">
     <File Path="build/verify.ps1" />
@@ -97,6 +98,8 @@
     <Project Path="samples/WowUI.Demo.Desktop/WowUI.Demo.Desktop.csproj" />
     <Project Path="samples/WowUI.Demo.Gallery/WowUI.Demo.Gallery.csproj" />
     <Project Path="samples/WowUI.Demo.HotReload/WowUI.Demo.HotReload.csproj" />
+    <Project Path="samples/WowUI.Demo.Mobile/WowUI.Demo.Mobile.csproj" />
+    <Project Path="samples/WowUI.Demo.Browser/WowUI.Demo.Browser.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/WowUI.Tests/WowUI.Tests.csproj" />
