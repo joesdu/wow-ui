@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：Wave 8 进行中 —— `M8` 工具链（`M8-01`/`M8-02` 预备/`M8-03`/`M8-05`/`M8-06`，其中 `M8-04` 已由 `HR-02` 替代）与 `M10` 剩余项（`M10-01`/`M10-03`/`M10-05`；`M10-02` 与 `M10-04` 已完成）。`M1`~`M7`（均 100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：Wave 8 进行中 —— `M8` 工具链（`M8-01`/`M8-02` 预备/`M8-03`/`M8-06`；`M8-05` 已完成，`M8-04` 已由 `HR-02` 替代）与 `M10` 剩余项（`M10-01`/`M10-03`/`M10-05`；`M10-02` 与 `M10-04` 已完成）。`M1`~`M7`（均 100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -30,13 +30,13 @@
 | LSP 语言服务 | 全量同步、简单补全/悬停/诊断 | 原型 |
 | VS Code 扩展 | 代码已写，**未实测**（本机无 Node.js, 本机有 Bun 是否可以用bun来开发） | 骨架 |
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
-| F12 DevTools | Agent、盒模型叠加层、GPU 纹理显存与 LRU 遥测、HTTP 快照页 | 原型 |
+| F12 DevTools | Agent、盒模型叠加层、GPU 纹理显存与 LRU 遥测、WebSocket (`/ws`) 实时推送、在线样式/Token 编辑、6 阶段帧耗时火焰图与内存趋势图（M8-05 完成；应用内 F12 面板见 M8-06） | 可用 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
 | 控件库与 Ant Design v5 | `ScrollView`（三平台物理滚动）/`VirtualListHost`（定高+变高 Fenwick 树）/`OverlayPositioner`（12 方位自动翻转偏移）/`PortalOverlayManager` 原语 + 22 组 AntD v5 `[DesignToken]` 组件 Token 及源生成 `*Patch` + 25 份作用域样式表 + Basic/Form/Feedback/Data Display 全量组件 + `AntWaveEffect` 与全局 `Motion` 开关 + `samples/WowUI.Demo.Gallery` 实时主题编辑器三主题演示（M7 全部完成） | 可用 |
-| 测试 | 753 个 xUnit 测试（含 10 项 Release ZeroAlloc `0 B / 0 GC` 回归） | 持续扩充 |
+| 测试 | 757 个 xUnit 测试（含 11 项 Release ZeroAlloc `0 B / 0 GC` 回归） | 持续扩充 |
 | NuGet 打包与文档 | 21 个库包（SemVer `0.1.0-alpha.1`、MIT、`.snupkg`、`WowUI.Compiler` 分析器 + `buildTransitive/WowUI.Compiler.props`）+ 外部消费者烟雾脚本 `build/pack.ps1` + 4 份开发者文档 | 可用 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
-| Native AOT 发布 | `Demo.Desktop`（13.1 MB）与 `Demo.Gallery`（10.54 MB）Win32 Native AOT 发布均 0 个 IL 警告，Vulkan GPU 冒烟与三主题截屏验收通过（仅 win-x64 已验证） | 可用 |
+| Native AOT 发布 | `Demo.Desktop`（14.0 MB，含 DevTools v2 WebSocket）与 `Demo.Gallery`（10.54 MB）Win32 Native AOT 发布均 0 个 IL 警告，Vulkan GPU 冒烟与三主题截屏验收通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
 
@@ -315,7 +315,9 @@
 - [ ] **M8-02** Visual Studio VSIX 构建（需「Visual Studio 扩展开发」工作负载），打包 AOT 版 `wowui-lsp`。
 - [ ] **M8-03** LSP v2：增量同步；通过投影文档接入 Roslyn 提供 C# 补全与跳转；CSS 属性与 Token 补全由编译器元数据生成（不使用运行时反射）。
 - [-] **M8-04** ~~样式热重载（Debug）：监视 `.wowui` 的 `<style>` 变化，运行时替换样式表并保留组件状态。~~ 由 `HR-02` 替代（见下方「HR 热重载」里程碑）。
-- [ ] **M8-05** DevTools v2：WebSocket 推送、元素树交互选择、样式在线编辑、Token 编辑器、帧耗时火焰图、内存趋势图。
+- [x] **M8-05** DevTools v2：WebSocket 推送、元素树交互选择、样式在线编辑、Token 编辑器、帧耗时火焰图、内存趋势图。完成于 2026-12-16。
+  - 实现：在 `src/WowUI.DevTools.Protocol/DevToolsModels.cs` 新增 100% 源生成 JSON（`DevToolsJsonContext`，零反射）DTO（`MemorySampleDto`/`DevToolsCommandDto`/`DevToolsCommandResultDto`/`DevToolsWsMessageDto`，扩展 `DevToolsFullSnapshotDto` 与 `ThemeTokenSnapshotDto.Motion`）；在 `src/WowUI.DevTools/MemoryTrendRingBuffer.cs` 与 `DevToolsAgent.cs` 新增定长稳态零分配环形趋势缓冲 `MemoryTrendRingBuffer`、`ExcludedSubtreeRoot` 过滤（覆盖 `SnapshotNode`/`Overlay`/`selectNode`/`pickAt`/`setInlineStyle`/`clearInlineStyle`）、`LayoutStacking.HitTest` 拾取与经 `ReactiveScheduler.PostToFrame` 严格封送至 UI 线程的 `CaptureFullSnapshotAsync` / `ExecuteCommand` / `ExecuteCommandAsync`（零反射 `switch` 覆盖全部 12 项内联属性与负值/零值守卫、`clearInlineStyle`、`updateTheme`、`setOverlayFlags`）；在 `src/WowUI.DevTools/DevToolsRemoteServer.cs` 基于纯 BCL `HttpListenerContext.AcceptWebSocketAsync` 实现 `/ws` WebSocket 实时推送与双向命令（无锁引用计数 `WsClientSession` + 2 s 每客户端发送超时 + 临时端口 `port: 0` + HTTP `POST /api/command` 回退 + `426`/`405` 状态校验），升级内嵌远程 F12 页面（可点击 Elements 树、4 层盒模型图、在线样式与 Token/主题编辑器、6 阶段 `<canvas>` 帧火焰图与内存/GC/GPU 趋势图）并接入 `samples/WowUI.Demo.Desktop/Program.cs`。
+  - 验证：新增 `tests/WowUI.Tests/DevToolsV2Tests.cs`（4 项确定性测试，覆盖 `MemoryTrendRingBuffer` 稳态 `0 B / 0 GC` 推入、12 项样式编辑/负值拒收/排除子树/主题/叠加层与可控时钟、本地临时端口真实 WebSocket 推送+双向命令 UI 线程封送+HTTP 426/405/400 回退）；主分支 `b466f65` `.\build\verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、757/757 测试全过、无头通过、GPU 45/45、Native AOT 发布 **0 个 IL 警告** / 可部署 14.0 MB、AOT 冒烟 45/45）；`-c Release` 全部 11/11 ZeroAlloc 回归套件通过（`0 B / 0 GC`）。
 - [ ] **M8-06** 应用内 F12 面板（由 WowUI 自身绘制）。
 
 ## M9 跨平台
