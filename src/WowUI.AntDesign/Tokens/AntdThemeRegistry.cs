@@ -175,6 +175,76 @@ public static class AntdConfigProviderExtensions
         resolvedToken = SpaceToken.FromAlias(theme.Alias, in patch);
         return config.StyleCache.GetOrCreate(in theme, AntSpaceStyles.StyleKey, in resolvedToken, patch.GetHash(), AntSpaceStyles.Generate);
     }
+
+    /// <summary>Retrieves or builds the cached Input stylesheet for the active theme.</summary>
+    public static StyleSheetHandle UseInputStyle(this ConfigProvider config, out InputToken resolvedToken)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var theme = config.Theme.Value;
+        var patch = config.ComponentOverrides.Input;
+        resolvedToken = InputToken.FromAlias(theme.Alias, in patch);
+        return config.StyleCache.GetOrCreate(in theme, AntInputStyles.StyleKey, in resolvedToken, patch.GetHash(), AntInputStyles.Generate);
+    }
+
+    /// <summary>Retrieves or builds the cached InputNumber stylesheet for the active theme.</summary>
+    public static StyleSheetHandle UseInputNumberStyle(this ConfigProvider config, out InputToken resolvedToken)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var theme = config.Theme.Value;
+        var patch = config.ComponentOverrides.Input;
+        resolvedToken = InputToken.FromAlias(theme.Alias, in patch);
+        return config.StyleCache.GetOrCreate(in theme, AntInputNumberStyles.StyleKey, in resolvedToken, patch.GetHash(), AntInputNumberStyles.Generate);
+    }
+
+    /// <summary>Retrieves or builds the cached Checkbox stylesheet for the active theme.</summary>
+    public static StyleSheetHandle UseCheckboxStyle(this ConfigProvider config, out CheckboxToken resolvedToken)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var theme = config.Theme.Value;
+        var patch = config.ComponentOverrides.Checkbox;
+        resolvedToken = CheckboxToken.FromAlias(theme.Alias, in patch);
+        return config.StyleCache.GetOrCreate(in theme, AntCheckboxStyles.StyleKey, in resolvedToken, patch.GetHash(), AntCheckboxStyles.Generate);
+    }
+
+    /// <summary>Retrieves or builds the cached Radio stylesheet for the active theme.</summary>
+    public static StyleSheetHandle UseRadioStyle(this ConfigProvider config, out RadioToken resolvedToken)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var theme = config.Theme.Value;
+        var patch = config.ComponentOverrides.Radio;
+        resolvedToken = RadioToken.FromAlias(theme.Alias, in patch);
+        return config.StyleCache.GetOrCreate(in theme, AntRadioStyles.StyleKey, in resolvedToken, patch.GetHash(), AntRadioStyles.Generate);
+    }
+
+    /// <summary>Retrieves or builds the cached Switch stylesheet for the active theme.</summary>
+    public static StyleSheetHandle UseSwitchStyle(this ConfigProvider config, out SwitchToken resolvedToken)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var theme = config.Theme.Value;
+        var patch = config.ComponentOverrides.Switch;
+        resolvedToken = SwitchToken.FromAlias(theme.Alias, in patch);
+        return config.StyleCache.GetOrCreate(in theme, AntSwitchStyles.StyleKey, in resolvedToken, patch.GetHash(), AntSwitchStyles.Generate);
+    }
+
+    /// <summary>Retrieves or builds the cached Select stylesheet for the active theme.</summary>
+    public static StyleSheetHandle UseSelectStyle(this ConfigProvider config, out SelectToken resolvedToken)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var theme = config.Theme.Value;
+        var patch = config.ComponentOverrides.Select;
+        resolvedToken = SelectToken.FromAlias(theme.Alias, in patch);
+        return config.StyleCache.GetOrCreate(in theme, AntSelectStyles.StyleKey, in resolvedToken, patch.GetHash(), AntSelectStyles.Generate);
+    }
+
+    /// <summary>Retrieves or builds the cached Form stylesheet for the active theme.</summary>
+    public static StyleSheetHandle UseFormStyle(this ConfigProvider config, out FormToken resolvedToken)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var theme = config.Theme.Value;
+        var patch = config.ComponentOverrides.Form;
+        resolvedToken = FormToken.FromAlias(theme.Alias, in patch);
+        return config.StyleCache.GetOrCreate(in theme, AntFormStyles.StyleKey, in resolvedToken, patch.GetHash(), AntFormStyles.Generate);
+    }
 }
 
 /// <summary>
@@ -252,6 +322,98 @@ public static class AntdThemeRegistry
     }
 
     /// <summary>
+    /// Registers all Ant Design Form component stylesheets (<see cref="AntInput"/>, <see cref="AntInputNumber"/>,
+    /// <see cref="AntCheckbox"/>, <see cref="AntRadio"/>, <see cref="AntSwitch"/>, <see cref="AntSelect{TValue}"/>,
+    /// <see cref="AntForm"/>) into <paramref name="coordinator"/>.
+    /// </summary>
+    public static void RegisterFormComponents(ThemeSwitchCoordinator coordinator, ConfigProvider? config = null)
+    {
+        ArgumentNullException.ThrowIfNull(coordinator);
+
+        if (config is null)
+        {
+            coordinator.RegisterComponentType<InputToken>(AntInputStyles.StyleKey, AntInputStyles.Generate);
+            coordinator.RegisterComponentType<InputToken>(AntInputNumberStyles.StyleKey, AntInputNumberStyles.Generate);
+            coordinator.RegisterComponentType<CheckboxToken>(AntCheckboxStyles.StyleKey, AntCheckboxStyles.Generate);
+            coordinator.RegisterComponentType<RadioToken>(AntRadioStyles.StyleKey, AntRadioStyles.Generate);
+            coordinator.RegisterComponentType<SwitchToken>(AntSwitchStyles.StyleKey, AntSwitchStyles.Generate);
+            coordinator.RegisterComponentType<SelectToken>(AntSelectStyles.StyleKey, AntSelectStyles.Generate);
+            coordinator.RegisterComponentType<FormToken>(AntFormStyles.StyleKey, AntFormStyles.Generate);
+            return;
+        }
+
+        coordinator.RegisterComponentType<InputToken>(
+            AntInputStyles.StyleKey,
+            AntInputStyles.Generate,
+            theme =>
+            {
+                var p = config.ComponentOverrides.Input;
+                return (InputToken.FromAlias(theme.Alias, in p), p.GetHash());
+            });
+
+        coordinator.RegisterComponentType<InputToken>(
+            AntInputNumberStyles.StyleKey,
+            AntInputNumberStyles.Generate,
+            theme =>
+            {
+                var p = config.ComponentOverrides.Input;
+                return (InputToken.FromAlias(theme.Alias, in p), p.GetHash());
+            });
+
+        coordinator.RegisterComponentType<CheckboxToken>(
+            AntCheckboxStyles.StyleKey,
+            AntCheckboxStyles.Generate,
+            theme =>
+            {
+                var p = config.ComponentOverrides.Checkbox;
+                return (CheckboxToken.FromAlias(theme.Alias, in p), p.GetHash());
+            });
+
+        coordinator.RegisterComponentType<RadioToken>(
+            AntRadioStyles.StyleKey,
+            AntRadioStyles.Generate,
+            theme =>
+            {
+                var p = config.ComponentOverrides.Radio;
+                return (RadioToken.FromAlias(theme.Alias, in p), p.GetHash());
+            });
+
+        coordinator.RegisterComponentType<SwitchToken>(
+            AntSwitchStyles.StyleKey,
+            AntSwitchStyles.Generate,
+            theme =>
+            {
+                var p = config.ComponentOverrides.Switch;
+                return (SwitchToken.FromAlias(theme.Alias, in p), p.GetHash());
+            });
+
+        coordinator.RegisterComponentType<SelectToken>(
+            AntSelectStyles.StyleKey,
+            AntSelectStyles.Generate,
+            theme =>
+            {
+                var p = config.ComponentOverrides.Select;
+                return (SelectToken.FromAlias(theme.Alias, in p), p.GetHash());
+            });
+
+        coordinator.RegisterComponentType<FormToken>(
+            AntFormStyles.StyleKey,
+            AntFormStyles.Generate,
+            theme =>
+            {
+                var p = config.ComponentOverrides.Form;
+                return (FormToken.FromAlias(theme.Alias, in p), p.GetHash());
+            });
+    }
+
+    /// <summary>Registers both Basic and Form Ant Design component stylesheets into <paramref name="coordinator"/>.</summary>
+    public static void RegisterFoundationComponents(ThemeSwitchCoordinator coordinator, ConfigProvider? config = null)
+    {
+        RegisterBasicComponents(coordinator, config);
+        RegisterFormComponents(coordinator, config);
+    }
+
+    /// <summary>
     /// Registers and resolves all Basic Ant Design stylesheets directly on <paramref name="arena"/>
     /// for trees containing mixed Basic components.
     /// </summary>
@@ -265,6 +427,47 @@ public static class AntdThemeRegistry
         ArgumentNullException.ThrowIfNull(arena);
         ArgumentNullException.ThrowIfNull(cache);
 
+        RegisterBasicSheets(arena, in theme, cache, in patches);
+        return StyleResolver.ResolveTree(arena, root);
+    }
+
+    /// <summary>Registers and resolves all Form Ant Design stylesheets directly on <paramref name="arena"/>.</summary>
+    public static StyleChangeImpact ApplyFormTheme(
+        NodeArena arena,
+        NodeId root,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        in AntdComponentTokenPatches patches = default)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(cache);
+
+        RegisterFormSheets(arena, in theme, cache, in patches);
+        return StyleResolver.ResolveTree(arena, root);
+    }
+
+    /// <summary>Registers and resolves both Basic and Form Ant Design stylesheets directly on <paramref name="arena"/>.</summary>
+    public static StyleChangeImpact ApplyFoundationTheme(
+        NodeArena arena,
+        NodeId root,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        in AntdComponentTokenPatches patches = default)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(cache);
+
+        RegisterBasicSheets(arena, in theme, cache, in patches);
+        RegisterFormSheets(arena, in theme, cache, in patches);
+        return StyleResolver.ResolveTree(arena, root);
+    }
+
+    private static void RegisterBasicSheets(
+        NodeArena arena,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        in AntdComponentTokenPatches patches)
+    {
         RegisterSheet(arena, cache, cache.GetOrCreate(in theme, ButtonStyles.StyleKey, ButtonToken.FromAlias(theme.Alias, in patches.Button), patches.Button.GetHash(), ButtonStyles.Generate));
         RegisterSheet(arena, cache, cache.GetOrCreate(in theme, AntTypographyStyles.StyleKey, TypographyToken.FromAlias(theme.Alias, in patches.Typography), patches.Typography.GetHash(), AntTypographyStyles.Generate));
         RegisterSheet(arena, cache, cache.GetOrCreate(in theme, AntDividerStyles.StyleKey, DividerToken.FromAlias(theme.Alias, in patches.Divider), patches.Divider.GetHash(), AntDividerStyles.Generate));
@@ -272,8 +475,21 @@ public static class AntdThemeRegistry
         RegisterSheet(arena, cache, cache.GetOrCreate(in theme, AntFlexStyles.StyleKey, SpaceToken.FromAlias(theme.Alias, in patches.Space), patches.Space.GetHash(), AntFlexStyles.Generate));
         var alias = theme.Alias;
         RegisterSheet(arena, cache, cache.GetOrCreate(in theme, AntGridStyles.StyleKey, in alias, 0u, AntGridStyles.Generate));
+    }
 
-        return StyleResolver.ResolveTree(arena, root);
+    private static void RegisterFormSheets(
+        NodeArena arena,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        in AntdComponentTokenPatches patches)
+    {
+        RegisterSheet(arena, cache, cache.GetOrCreate(in theme, AntInputStyles.StyleKey, InputToken.FromAlias(theme.Alias, in patches.Input), patches.Input.GetHash(), AntInputStyles.Generate));
+        RegisterSheet(arena, cache, cache.GetOrCreate(in theme, AntInputNumberStyles.StyleKey, InputToken.FromAlias(theme.Alias, in patches.Input), patches.Input.GetHash(), AntInputNumberStyles.Generate));
+        RegisterSheet(arena, cache, cache.GetOrCreate(in theme, AntCheckboxStyles.StyleKey, CheckboxToken.FromAlias(theme.Alias, in patches.Checkbox), patches.Checkbox.GetHash(), AntCheckboxStyles.Generate));
+        RegisterSheet(arena, cache, cache.GetOrCreate(in theme, AntRadioStyles.StyleKey, RadioToken.FromAlias(theme.Alias, in patches.Radio), patches.Radio.GetHash(), AntRadioStyles.Generate));
+        RegisterSheet(arena, cache, cache.GetOrCreate(in theme, AntSwitchStyles.StyleKey, SwitchToken.FromAlias(theme.Alias, in patches.Switch), patches.Switch.GetHash(), AntSwitchStyles.Generate));
+        RegisterSheet(arena, cache, cache.GetOrCreate(in theme, AntSelectStyles.StyleKey, SelectToken.FromAlias(theme.Alias, in patches.Select), patches.Select.GetHash(), AntSelectStyles.Generate));
+        RegisterSheet(arena, cache, cache.GetOrCreate(in theme, AntFormStyles.StyleKey, FormToken.FromAlias(theme.Alias, in patches.Form), patches.Form.GetHash(), AntFormStyles.Generate));
     }
 
     private static void RegisterSheet(NodeArena arena, StyleSheetCache cache, StyleSheetHandle handle)
