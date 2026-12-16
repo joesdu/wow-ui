@@ -35,10 +35,58 @@ public readonly record struct SelectorSpecificity(ushort IdCount, ushort ClassLi
 }
 
 /// <summary>
-/// Full computed style snapshot resolved from defaults, cascaded stylesheet rules, and Layer-2 inline overrides.
+/// Tracks which CSS inherited properties were explicitly specified on a node (by rules or inline overrides).
+/// </summary>
+[Flags]
+internal enum InheritedPropertyFlags : byte
+{
+    None = 0,
+    Color = 1 << 0,
+    FontSize = 1 << 1,
+    FontWeight = 1 << 2,
+    LineHeight = 1 << 3,
+    All = Color | FontSize | FontWeight | LineHeight
+}
+
+/// <summary>
+/// Inheritable CSS typography/color values propagated from parent to descendant nodes.
+/// </summary>
+internal struct InheritedStyle
+{
+    public uint TextColorRgba;
+    public float FontSize;
+    public int FontWeight;
+    public float LineHeight;
+
+    public static InheritedStyle Default => new()
+    {
+        TextColorRgba = NodeVisualStyle.Default.TextColorRgba,
+        FontSize = NodeVisualStyle.Default.FontSize,
+        FontWeight = ComputedStyle.DefaultFontWeight,
+        LineHeight = ComputedStyle.DefaultLineHeight
+    };
+
+    public static InheritedStyle FromComputed(in ComputedStyle style) => new()
+    {
+        TextColorRgba = style.TextColorRgba,
+        FontSize = style.FontSize,
+        FontWeight = style.FontWeight,
+        LineHeight = style.LineHeight
+    };
+}
+
+/// <summary>
+/// Full computed style snapshot resolved from defaults, inherited parent values, cascaded stylesheet rules,
+/// and Layer-2 inline overrides.
 /// </summary>
 public struct ComputedStyle
 {
+    /// <summary>Default CSS font-weight (normal = 400).</summary>
+    public const int DefaultFontWeight = 400;
+
+    /// <summary>Default CSS line-height multiplier (1.5).</summary>
+    public const float DefaultLineHeight = 1.5f;
+
     public bool IsFlexRow;
     public bool HasExplicitWidth;
     public bool HasExplicitHeight;
@@ -57,17 +105,36 @@ public struct ComputedStyle
     public uint TextColorRgba;
     public float BorderRadius;
     public float FontSize;
+
+    /// <summary>Inherited CSS font weight (100..900, default 400).</summary>
+    public int FontWeight;
+
+    /// <summary>Inherited CSS line-height value (default 1.5).</summary>
+    public float LineHeight;
+
     public float Opacity;
     public float TranslateX;
     public float TranslateY;
     public uint ThemeHash;
 
-    /// <summary>Initial CSS default values before any stylesheet rule or inline override is applied.</summary>
+    /// <summary>Initial CSS default values before any inheritance, stylesheet rule, or inline override is applied.</summary>
     public static ComputedStyle Default => new()
     {
         TextColorRgba = NodeVisualStyle.Default.TextColorRgba,
         FontSize = NodeVisualStyle.Default.FontSize,
+        FontWeight = DefaultFontWeight,
+        LineHeight = DefaultLineHeight,
         Opacity = NodeVisualStyle.Default.Opacity
+    };
+
+    internal static ComputedStyle FromInherited(in InheritedStyle inherited, uint themeHash) => new()
+    {
+        TextColorRgba = inherited.TextColorRgba,
+        FontSize = inherited.FontSize,
+        FontWeight = inherited.FontWeight,
+        LineHeight = inherited.LineHeight,
+        Opacity = NodeVisualStyle.Default.Opacity,
+        ThemeHash = themeHash
     };
 
     internal static ComputedStyle FromArena(NodeArena arena, NodeId node)
@@ -93,6 +160,8 @@ public struct ComputedStyle
             TextColorRgba = visual.TextColorRgba,
             BorderRadius = visual.BorderRadius,
             FontSize = visual.FontSize,
+            FontWeight = DefaultFontWeight,
+            LineHeight = DefaultLineHeight,
             Opacity = visual.Opacity,
             TranslateX = visual.TranslateX,
             TranslateY = visual.TranslateY,
@@ -102,8 +171,8 @@ public struct ComputedStyle
 }
 
 /// <summary>
-/// Per-arena SoA side table storing generation-validated computed styles and Layer-2 inline overrides
-/// without adding style-layer dependencies into WowUI.Core.
+/// Per-arena SoA side table storing generation-validated computed styles, inheritance tracking,
+/// and Layer-2 inline overrides without adding style-layer dependencies into WowUI.Core.
 /// </summary>
 internal sealed class ArenaStyleState
 {
@@ -114,6 +183,8 @@ internal sealed class ArenaStyleState
     private bool[] _hasComputed;
     private ComputedStyle[] _ruleComputed;
     private bool[] _hasRuleComputed;
+    private InheritedPropertyFlags[] _ruleExplicitInherited;
+    private InheritedPropertyFlags[] _explicitInherited;
     private StyleDeclaration?[] _inlineStyles;
 
     private ArenaStyleState(int initialCapacity)
@@ -124,6 +195,8 @@ internal sealed class ArenaStyleState
         _hasComputed = new bool[cap];
         _ruleComputed = new ComputedStyle[cap];
         _hasRuleComputed = new bool[cap];
+        _ruleExplicitInherited = new InheritedPropertyFlags[cap];
+        _explicitInherited = new InheritedPropertyFlags[cap];
         _inlineStyles = new StyleDeclaration?[cap];
     }
 
@@ -151,6 +224,8 @@ internal sealed class ArenaStyleState
             _hasComputed[idx] = false;
             _ruleComputed[idx] = ComputedStyle.Default;
             _hasRuleComputed[idx] = false;
+            _ruleExplicitInherited[idx] = InheritedPropertyFlags.None;
+            _explicitInherited[idx] = InheritedPropertyFlags.None;
             _inlineStyles[idx] = null;
         }
 
@@ -163,12 +238,46 @@ internal sealed class ArenaStyleState
         return _hasComputed[idx] ? _computed[idx] : ComputedStyle.FromArena(arena, node);
     }
 
-    public void SetRuleAndComputed(int slot, in ComputedStyle ruleComputed, in ComputedStyle finalComputed)
+    public ComputedStyle GetPreviousComputedOrArena(NodeArena arena, NodeId node, int slot)
+        => _hasComputed[slot] ? _computed[slot] : ComputedStyle.FromArena(arena, node);
+
+    public InheritedStyle GetInheritedFromParent(NodeArena arena, NodeId node)
+    {
+        var parent = arena.GetTopology(node).Parent;
+        if (parent.IsNone || !arena.IsAlive(parent))
+        {
+            return InheritedStyle.Default;
+        }
+
+        var parentIdx = parent.Index;
+        if (parentIdx < _generations.Length && _generations[parentIdx] == parent.Generation && _hasComputed[parentIdx])
+        {
+            return InheritedStyle.FromComputed(in _computed[parentIdx]);
+        }
+
+        ref var parentVisual = ref arena.GetVisualStyle(parent);
+        return new InheritedStyle
+        {
+            TextColorRgba = parentVisual.TextColorRgba,
+            FontSize = parentVisual.FontSize > 0f ? parentVisual.FontSize : NodeVisualStyle.Default.FontSize,
+            FontWeight = ComputedStyle.DefaultFontWeight,
+            LineHeight = ComputedStyle.DefaultLineHeight
+        };
+    }
+
+    public void SetRuleAndComputed(
+        int slot,
+        in ComputedStyle ruleComputed,
+        InheritedPropertyFlags ruleExplicit,
+        in ComputedStyle finalComputed,
+        InheritedPropertyFlags finalExplicit)
     {
         _ruleComputed[slot] = ruleComputed;
         _hasRuleComputed[slot] = true;
+        _ruleExplicitInherited[slot] = ruleExplicit;
         _computed[slot] = finalComputed;
         _hasComputed[slot] = true;
+        _explicitInherited[slot] = finalExplicit;
     }
 
     public StyleDeclaration? GetInlineRaw(int slot) => _inlineStyles[slot];
@@ -184,13 +293,34 @@ internal sealed class ArenaStyleState
         return copy;
     }
 
-    public ComputedStyle SetInlineAndRecompute(NodeArena arena, NodeId node, StyleDeclaration? inlineStyle)
+    public ComputedStyle SetInlineAndRecompute(
+        NodeArena arena,
+        NodeId node,
+        StyleDeclaration? inlineStyle,
+        out ComputedStyle previous,
+        out InheritedPropertyFlags changedInherited)
     {
         var idx = EnsureSlot(arena, node);
+        previous = GetPreviousComputedOrArena(arena, node, idx);
+
         if (!_hasRuleComputed[idx])
         {
-            _ruleComputed[idx] = ComputedStyle.FromArena(arena, node);
+            var baseStyle = ComputedStyle.FromArena(arena, node);
+            _ruleComputed[idx] = baseStyle;
             _hasRuleComputed[idx] = true;
+            _ruleExplicitInherited[idx] = InheritedPropertyFlags.None;
+        }
+
+        // Always refresh non-explicitly-ruled inherited properties from the parent's current computed style
+        // so clearing an inline override reveals any parent changes that occurred while the override was active.
+        var ruleExplicit = _ruleExplicitInherited[idx];
+        if (ruleExplicit != InheritedPropertyFlags.All)
+        {
+            var inherited = GetInheritedFromParent(arena, node);
+            if ((ruleExplicit & InheritedPropertyFlags.Color) == 0) _ruleComputed[idx].TextColorRgba = inherited.TextColorRgba;
+            if ((ruleExplicit & InheritedPropertyFlags.FontSize) == 0) _ruleComputed[idx].FontSize = inherited.FontSize;
+            if ((ruleExplicit & InheritedPropertyFlags.FontWeight) == 0) _ruleComputed[idx].FontWeight = inherited.FontWeight;
+            if ((ruleExplicit & InheritedPropertyFlags.LineHeight) == 0) _ruleComputed[idx].LineHeight = inherited.LineHeight;
         }
 
         if (inlineStyle is null)
@@ -204,9 +334,16 @@ internal sealed class ArenaStyleState
         }
 
         var next = _ruleComputed[idx];
-        _inlineStyles[idx]?.ApplyTo(ref next);
+        var finalExplicit = _ruleExplicitInherited[idx];
+        if (_inlineStyles[idx] is { } activeInline)
+        {
+            activeInline.ApplyTo(ref next, ref finalExplicit);
+        }
+
         _computed[idx] = next;
         _hasComputed[idx] = true;
+        _explicitInherited[idx] = finalExplicit;
+        changedInherited = DiffInherited(in previous, in next);
         return next;
     }
 
@@ -217,6 +354,7 @@ internal sealed class ArenaStyleState
         {
             _ruleComputed[idx] = ComputedStyle.FromArena(arena, node);
             _hasRuleComputed[idx] = true;
+            _ruleExplicitInherited[idx] = InheritedPropertyFlags.None;
         }
 
         var slotDecl = _inlineStyles[idx] ??= new StyleDeclaration();
@@ -232,6 +370,126 @@ internal sealed class ArenaStyleState
         _hasComputed[idx] = true;
     }
 
+    public void PropagateInheritedToChildren(
+        NodeArena arena,
+        NodeId parent,
+        in ComputedStyle parentStyle,
+        InheritedPropertyFlags changedMask)
+    {
+        if (changedMask == InheritedPropertyFlags.None) return;
+
+        var child = arena.GetTopology(parent).FirstChild;
+        while (!child.IsNone)
+        {
+            if (arena.IsAlive(child))
+            {
+                PropagateInheritedToSubtree(arena, child, in parentStyle, changedMask);
+            }
+            child = arena.GetTopology(child).NextSibling;
+        }
+    }
+
+    private void PropagateInheritedToSubtree(
+        NodeArena arena,
+        NodeId node,
+        in ComputedStyle sourceStyle,
+        InheritedPropertyFlags incomingMask)
+    {
+        var idx = EnsureSlot(arena, node);
+        var passMask = incomingMask & ~_explicitInherited[idx];
+        if (passMask == InheritedPropertyFlags.None)
+        {
+            return;
+        }
+
+        var next = _hasComputed[idx] ? _computed[idx] : ComputedStyle.FromArena(arena, node);
+        var ruleUpdateMask = _hasRuleComputed[idx] ? (passMask & ~_ruleExplicitInherited[idx]) : InheritedPropertyFlags.None;
+        var dirty = DirtyFlags.None;
+        ref var visual = ref arena.GetVisualStyle(node);
+
+        if ((passMask & InheritedPropertyFlags.Color) != 0)
+        {
+            if (next.TextColorRgba != sourceStyle.TextColorRgba || visual.TextColorRgba != sourceStyle.TextColorRgba)
+            {
+                next.TextColorRgba = sourceStyle.TextColorRgba;
+                visual.TextColorRgba = sourceStyle.TextColorRgba;
+                dirty |= DirtyFlags.Paint;
+            }
+            if ((ruleUpdateMask & InheritedPropertyFlags.Color) != 0)
+            {
+                _ruleComputed[idx].TextColorRgba = sourceStyle.TextColorRgba;
+            }
+        }
+
+        if ((passMask & InheritedPropertyFlags.FontSize) != 0)
+        {
+            if (next.FontSize != sourceStyle.FontSize || visual.FontSize != sourceStyle.FontSize)
+            {
+                next.FontSize = sourceStyle.FontSize;
+                visual.FontSize = sourceStyle.FontSize;
+                dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+            }
+            if ((ruleUpdateMask & InheritedPropertyFlags.FontSize) != 0)
+            {
+                _ruleComputed[idx].FontSize = sourceStyle.FontSize;
+            }
+        }
+
+        if ((passMask & InheritedPropertyFlags.FontWeight) != 0)
+        {
+            if (next.FontWeight != sourceStyle.FontWeight)
+            {
+                next.FontWeight = sourceStyle.FontWeight;
+                dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+            }
+            if ((ruleUpdateMask & InheritedPropertyFlags.FontWeight) != 0)
+            {
+                _ruleComputed[idx].FontWeight = sourceStyle.FontWeight;
+            }
+        }
+
+        if ((passMask & InheritedPropertyFlags.LineHeight) != 0)
+        {
+            if (next.LineHeight != sourceStyle.LineHeight)
+            {
+                next.LineHeight = sourceStyle.LineHeight;
+                dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+            }
+            if ((ruleUpdateMask & InheritedPropertyFlags.LineHeight) != 0)
+            {
+                _ruleComputed[idx].LineHeight = sourceStyle.LineHeight;
+            }
+        }
+
+        _computed[idx] = next;
+        _hasComputed[idx] = true;
+
+        if (dirty != DirtyFlags.None)
+        {
+            arena.MarkDirty(node, dirty);
+        }
+
+        var child = arena.GetTopology(node).FirstChild;
+        while (!child.IsNone)
+        {
+            if (arena.IsAlive(child))
+            {
+                PropagateInheritedToSubtree(arena, child, in sourceStyle, passMask);
+            }
+            child = arena.GetTopology(child).NextSibling;
+        }
+    }
+
+    public static InheritedPropertyFlags DiffInherited(in ComputedStyle previous, in ComputedStyle next)
+    {
+        var changed = InheritedPropertyFlags.None;
+        if (previous.TextColorRgba != next.TextColorRgba) changed |= InheritedPropertyFlags.Color;
+        if (previous.FontSize != next.FontSize) changed |= InheritedPropertyFlags.FontSize;
+        if (previous.FontWeight != next.FontWeight) changed |= InheritedPropertyFlags.FontWeight;
+        if (previous.LineHeight != next.LineHeight) changed |= InheritedPropertyFlags.LineHeight;
+        return changed;
+    }
+
     private void Grow(int requiredCapacity)
     {
         var newCap = _generations.Length;
@@ -245,6 +503,8 @@ internal sealed class ArenaStyleState
         Array.Resize(ref _hasComputed, newCap);
         Array.Resize(ref _ruleComputed, newCap);
         Array.Resize(ref _hasRuleComputed, newCap);
+        Array.Resize(ref _ruleExplicitInherited, newCap);
+        Array.Resize(ref _explicitInherited, newCap);
         Array.Resize(ref _inlineStyles, newCap);
     }
 }

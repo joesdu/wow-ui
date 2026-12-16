@@ -61,6 +61,8 @@ public sealed class StyleDeclaration
     public Optional<ColorRgba> Color { get; set; }
     public Optional<float> BorderRadius { get; set; }
     public Optional<float> FontSize { get; set; }
+    public Optional<int> FontWeight { get; set; }
+    public Optional<float> LineHeight { get; set; }
     public Optional<float> Opacity { get; set; }
     public Optional<float> TranslateX { get; set; }
     public Optional<float> TranslateY { get; set; }
@@ -82,6 +84,8 @@ public sealed class StyleDeclaration
         Color = source.Color;
         BorderRadius = source.BorderRadius;
         FontSize = source.FontSize;
+        FontWeight = source.FontWeight;
+        LineHeight = source.LineHeight;
         Opacity = source.Opacity;
         TranslateX = source.TranslateX;
         TranslateY = source.TranslateY;
@@ -89,7 +93,7 @@ public sealed class StyleDeclaration
         AlignItems = source.AlignItems;
     }
 
-    internal void ApplyTo(ref ComputedStyle target)
+    internal void ApplyTo(ref ComputedStyle target, ref InheritedPropertyFlags explicitInherited)
     {
         if (IsFlexRow.HasValue) target.IsFlexRow = IsFlexRow.Value;
         if (Width.HasValue) { target.HasExplicitWidth = true; target.Width = Width.Value; }
@@ -104,9 +108,27 @@ public sealed class StyleDeclaration
 
         if (Background.HasValue) target.BackgroundRgba = Background.Value.Packed;
         if (BorderColor.HasValue) target.BorderColorRgba = BorderColor.Value.Packed;
-        if (Color.HasValue) target.TextColorRgba = Color.Value.Packed;
+        if (Color.HasValue)
+        {
+            target.TextColorRgba = Color.Value.Packed;
+            explicitInherited |= InheritedPropertyFlags.Color;
+        }
         if (BorderRadius.HasValue) target.BorderRadius = BorderRadius.Value;
-        if (FontSize.HasValue) target.FontSize = FontSize.Value;
+        if (FontSize.HasValue)
+        {
+            target.FontSize = FontSize.Value;
+            explicitInherited |= InheritedPropertyFlags.FontSize;
+        }
+        if (FontWeight.HasValue)
+        {
+            target.FontWeight = FontWeight.Value;
+            explicitInherited |= InheritedPropertyFlags.FontWeight;
+        }
+        if (LineHeight.HasValue)
+        {
+            target.LineHeight = LineHeight.Value;
+            explicitInherited |= InheritedPropertyFlags.LineHeight;
+        }
 
         if (Opacity.HasValue) target.Opacity = Opacity.Value;
         if (TranslateX.HasValue) target.TranslateX = TranslateX.Value;
@@ -215,6 +237,8 @@ public sealed class StyleSheetBuilder(ushort scopeId, uint themeHash = 0)
         public RuleBuilder Color(ColorRgba color) { decl.Color = color; return this; }
         public RuleBuilder BorderRadius(float px) { decl.BorderRadius = px; return this; }
         public RuleBuilder FontSize(float px) { decl.FontSize = px; return this; }
+        public RuleBuilder FontWeight(int weight) { decl.FontWeight = weight; return this; }
+        public RuleBuilder LineHeight(float lineHeight) { decl.LineHeight = lineHeight; return this; }
         public RuleBuilder Opacity(float alpha) { decl.Opacity = alpha; return this; }
         public RuleBuilder Translate(float x, float y) { decl.TranslateX = x; decl.TranslateY = y; return this; }
         public RuleBuilder JustifyCenter() { decl.JustifyContent = 1; return this; }
@@ -313,18 +337,63 @@ public sealed class StyleSheetCache
 public static class StyleResolver
 {
     /// <summary>
-    /// Recomputes a node's full style from defaults -> matched stylesheet rules (ordered by specificity and source order) -> inline overrides.
+    /// Recomputes a node's full style from defaults and parent-inherited properties, overlays matched stylesheet rules
+    /// (ordered by specificity and source order), applies inline overrides last, and propagates changed inherited
+    /// properties down to descendants that do not explicitly override them.
     /// </summary>
     public static StyleChangeImpact ApplyStyleSheet(NodeArena arena, NodeId node, ResolvedStyleSheet sheet)
     {
         var arenaState = ArenaStyleState.GetOrCreate(arena);
+        return ApplyStyleSheetCore(arena, arenaState, node, sheet, propagateToChildren: true);
+    }
+
+    /// <summary>
+    /// Resolves a stylesheet across a subtree in top-down pre-order so inherited properties (<c>color</c>,
+    /// <c>font-size</c>, <c>font-weight</c>, <c>line-height</c>) flow naturally from parents to descendants in one pass.
+    /// </summary>
+    public static StyleChangeImpact ApplyStyleTree(NodeArena arena, NodeId root, ResolvedStyleSheet sheet)
+    {
+        if (!arena.IsAlive(root)) return StyleChangeImpact.None;
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        return ApplyStyleTreeCore(arena, arenaState, root, sheet);
+    }
+
+    private static StyleChangeImpact ApplyStyleTreeCore(
+        NodeArena arena,
+        ArenaStyleState arenaState,
+        NodeId node,
+        ResolvedStyleSheet sheet)
+    {
+        if (!arena.IsAlive(node)) return StyleChangeImpact.None;
+
+        var impact = ApplyStyleSheetCore(arena, arenaState, node, sheet, propagateToChildren: false);
+
+        var child = arena.GetTopology(node).FirstChild;
+        while (!child.IsNone)
+        {
+            impact |= ApplyStyleTreeCore(arena, arenaState, child, sheet);
+            child = arena.GetTopology(child).NextSibling;
+        }
+
+        return impact;
+    }
+
+    private static StyleChangeImpact ApplyStyleSheetCore(
+        NodeArena arena,
+        ArenaStyleState arenaState,
+        NodeId node,
+        ResolvedStyleSheet sheet,
+        bool propagateToChildren)
+    {
         var slot = arenaState.EnsureSlot(arena, node);
+        var previous = arenaState.GetPreviousComputedOrArena(arena, node, slot);
+        var inherited = arenaState.GetInheritedFromParent(arena, node);
 
         var classes = arena.GetClassAtoms(node);
         var state = arena.GetState(node);
 
-        var ruleComputed = ComputedStyle.Default;
-        ruleComputed.ThemeHash = sheet.ThemeHash;
+        var ruleComputed = ComputedStyle.FromInherited(in inherited, sheet.ThemeHash);
+        var ruleExplicit = InheritedPropertyFlags.None;
 
         var sortedRules = sheet.SortedRules;
         for (var i = 0; i < sortedRules.Length; i++)
@@ -334,17 +403,28 @@ public static class StyleResolver
             if (rule.PrimaryClassAtom != 0 && !HasClassAtom(classes, rule.PrimaryClassAtom)) continue;
             if (rule.ExtraClassAtom != 0 && !HasClassAtom(classes, rule.ExtraClassAtom)) continue;
 
-            rule.Declarations.ApplyTo(ref ruleComputed);
+            rule.Declarations.ApplyTo(ref ruleComputed, ref ruleExplicit);
         }
 
         var finalComputed = ruleComputed;
+        var finalExplicit = ruleExplicit;
         var inlineDecl = arenaState.GetInlineRaw(slot);
-        inlineDecl?.ApplyTo(ref finalComputed);
+        inlineDecl?.ApplyTo(ref finalComputed, ref finalExplicit);
 
-        arenaState.SetRuleAndComputed(slot, in ruleComputed, in finalComputed);
+        arenaState.SetRuleAndComputed(slot, in ruleComputed, ruleExplicit, in finalComputed, finalExplicit);
 
-        var impact = CommitComputedStyle(arena, node, in finalComputed, updateThemeHash: true);
+        var impact = CommitComputedStyle(arena, node, in previous, in finalComputed, updateThemeHash: true);
         arena.ClearDirty(node, DirtyFlags.Style);
+
+        if (propagateToChildren)
+        {
+            var changedInherited = ArenaStyleState.DiffInherited(in previous, in finalComputed);
+            if (changedInherited != InheritedPropertyFlags.None)
+            {
+                arenaState.PropagateInheritedToChildren(arena, node, in finalComputed, changedInherited);
+            }
+        }
+
         return impact;
     }
 
@@ -373,8 +453,15 @@ public static class StyleResolver
     public static StyleChangeImpact SetInlineStyle(NodeArena arena, NodeId node, StyleDeclaration? inlineStyle)
     {
         var arenaState = ArenaStyleState.GetOrCreate(arena);
-        var next = arenaState.SetInlineAndRecompute(arena, node, inlineStyle);
-        return CommitComputedStyle(arena, node, in next, updateThemeHash: false);
+        var next = arenaState.SetInlineAndRecompute(arena, node, inlineStyle, out var previous, out var changedInherited);
+        var impact = CommitComputedStyle(arena, node, in previous, in next, updateThemeHash: false);
+
+        if (changedInherited != InheritedPropertyFlags.None)
+        {
+            arenaState.PropagateInheritedToChildren(arena, node, in next, changedInherited);
+        }
+
+        return impact;
     }
 
     /// <summary>Clears all Layer-2 inline overrides on the node and restores the underlying stylesheet or default values.</summary>
@@ -393,7 +480,12 @@ public static class StyleResolver
         arena.MarkDirty(node, DirtyFlags.Compositor);
     }
 
-    private static StyleChangeImpact CommitComputedStyle(NodeArena arena, NodeId node, in ComputedStyle next, bool updateThemeHash)
+    private static StyleChangeImpact CommitComputedStyle(
+        NodeArena arena,
+        NodeId node,
+        in ComputedStyle previous,
+        in ComputedStyle next,
+        bool updateThemeHash)
     {
         ref var layout = ref arena.GetLayoutSpec(node);
         ref var visual = ref arena.GetVisualStyle(node);
@@ -480,6 +572,14 @@ public static class StyleResolver
         if (visual.FontSize != next.FontSize)
         {
             visual.FontSize = next.FontSize;
+            impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+        }
+        if (previous.FontWeight != next.FontWeight)
+        {
+            impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+        }
+        if (previous.LineHeight != next.LineHeight)
+        {
             impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
         }
 

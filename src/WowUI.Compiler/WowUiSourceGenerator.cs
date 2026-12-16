@@ -137,14 +137,7 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
         sb.AppendLine();
         sb.AppendLine("    private static void ApplySheetRecursive(NodeArena arena, NodeId node, ResolvedStyleSheet sheet)");
         sb.AppendLine("    {");
-        sb.AppendLine("        if (!arena.IsAlive(node)) return;");
-        sb.AppendLine("        StyleResolver.ApplyStyleSheet(arena, node, sheet);");
-        sb.AppendLine("        var child = arena.GetTopology(node).FirstChild;");
-        sb.AppendLine("        while (!child.IsNone)");
-        sb.AppendLine("        {");
-        sb.AppendLine("            ApplySheetRecursive(arena, child, sheet);");
-        sb.AppendLine("            child = arena.GetTopology(child).NextSibling;");
-        sb.AppendLine("        }");
+        sb.AppendLine("        StyleResolver.ApplyStyleTree(arena, node, sheet);");
         sb.AppendLine("    }");
         sb.AppendLine();
 
@@ -247,6 +240,8 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
             else if (p == "margin") sb.Append(".Margin(").Append(ToFloatExpr(v)).Append(')');
             else if (p == "border-radius") sb.Append(".BorderRadius(").Append(ToFloatExpr(v)).Append(')');
             else if (p == "font-size") sb.Append(".FontSize(").Append(ToFloatExpr(v)).Append(')');
+            else if (p == "font-weight") sb.Append(".FontWeight(").Append(ToFontWeightExpr(v)).Append(')');
+            else if (p == "line-height") sb.Append(".LineHeight(").Append(ToFloatExpr(v)).Append(')');
             else if (p == "opacity") sb.Append(".Opacity(").Append(ToFloatExpr(v)).Append(')');
             else if (p == "background") sb.Append(".Background(").Append(ToColorExpr(v)).Append(')');
             else if (p == "border-color") sb.Append(".BorderColor(").Append(ToColorExpr(v)).Append(')');
@@ -264,6 +259,19 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
         return float.TryParse(stripped, NumberStyles.Float, CultureInfo.InvariantCulture, out var f)
             ? f.ToString(CultureInfo.InvariantCulture) + "f"
             : "0f";
+    }
+
+    private static string ToFontWeightExpr(string raw)
+    {
+        if (raw.StartsWith("{", StringComparison.Ordinal) && raw.EndsWith("}", StringComparison.Ordinal))
+            return UnwrapBraces(raw);
+        if (string.Equals(raw, "normal", StringComparison.OrdinalIgnoreCase)) return "400";
+        if (string.Equals(raw, "bold", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(raw, "bolder", StringComparison.OrdinalIgnoreCase)) return "700";
+        if (string.Equals(raw, "lighter", StringComparison.OrdinalIgnoreCase)) return "300";
+        return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var w)
+            ? w.ToString(CultureInfo.InvariantCulture)
+            : "400";
     }
 
     private static string ToColorExpr(string raw)
