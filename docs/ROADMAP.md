@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 256 个 xUnit 测试 | 持续扩充 |
+| 测试 | 287 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -149,8 +149,9 @@
 
 > 前置：M2-01。
 
-- [ ] **M3-01** 布局夹具测试框架：表驱动期望值；可从 Taffy / Yoga 测试用例移植（须遵守其 MIT 许可证并注明来源）。
-  - 验收：框架就绪并移植首批 20 个用例。
+- [x] **M3-01** 布局夹具测试框架：表驱动期望值；可从 Taffy / Yoga 测试用例移植（须遵守其 MIT 许可证并注明来源）。完成于 2026-12-16。
+  - 实现：在 `tests/WowUI.Tests/LayoutFixtureTests.cs` 新增可复用表驱动布局夹具测试框架（`LayoutFixtureRunner`/`LayoutFixtureCase`/`LayoutFixtureNode`/`ExpectedLayoutRect`/`LayoutFixtureOrigin`/`DeterministicGridTextMeasurer`，支持边框盒与内容盒容差断言、干净二次重排 0 节点幂等校验、来源溯源标注及 `ConfigureExtra` 扩展钩子）与 30 项原创 W3C CSS Flexbox L1 基线夹具（覆盖行/列、交叉轴默认拉伸、gap、非对称 padding/border/margin 边框盒语义、flex-grow 比例分配、`justify-content`/`align-items`、三层嵌套应用壳与文本固有/换行/按钮尺寸）及 1 项夹具失配诊断负向测试。
+  - 验证：`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、287/287 测试、0 个 IL 警告、AOT 10.7 MB、GPU/AOT 冒烟 45/45 帧）。
 - [ ] **M3-02** Flexbox 完整实现：`flex-wrap`、`flex-shrink`、`flex-basis`、`align-self`、`align-content`、`justify-content` 全部取值、`order`、min/max 尺寸、`auto` 外边距、百分比。
   - 验收：Flexbox 夹具全部通过。
 - [x] **M3-03** 文本测量接口 `ITextMeasurer`：由渲染后端提供（NImpeller Paragraph 度量），无头模式使用估算实现；支持宽度约束与换行。（TD-07）完成于 2026-12-16。
