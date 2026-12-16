@@ -171,8 +171,34 @@ public struct ComputedStyle
 }
 
 /// <summary>
+/// Snapshot of a node's selector-matching inputs captured during its previous style resolution,
+/// used for precise combinator invalidation on incremental recalculation without heap allocation.
+/// </summary>
+internal readonly struct NodeMatchSnapshot(
+    bool hasSnapshot,
+    ElementStateFlags state,
+    ulong classMask,
+    ulong packedClasses,
+    bool classesExact,
+    int classCount,
+    ulong classFingerprint,
+    ulong attrMask,
+    ushort scope)
+{
+    public bool HasSnapshot { get; } = hasSnapshot;
+    public ElementStateFlags State { get; } = state;
+    public ulong ClassMask { get; } = classMask;
+    public ulong PackedClasses { get; } = packedClasses;
+    public bool ClassesExact { get; } = classesExact;
+    public int ClassCount { get; } = classCount;
+    public ulong ClassFingerprint { get; } = classFingerprint;
+    public ulong AttrMask { get; } = attrMask;
+    public ushort Scope { get; } = scope;
+}
+
+/// <summary>
 /// Per-arena SoA side table storing generation-validated computed styles, inheritance tracking,
-/// and Layer-2 inline overrides without adding style-layer dependencies into WowUI.Core.
+/// incremental match snapshots, and Layer-2 inline overrides without adding style-layer dependencies into WowUI.Core.
 /// </summary>
 internal sealed class ArenaStyleState
 {
@@ -189,6 +215,18 @@ internal sealed class ArenaStyleState
     private Dictionary<ushort, string>?[] _dataAttrs;
     private ulong[] _attrMasks;
     private ushort[] _scopeIds;
+    private bool[] _hasMatchSnapshot;
+    private ElementStateFlags[] _lastStates;
+    private ulong[] _lastClassMasks;
+    private ulong[] _lastPackedClasses;
+    private bool[] _lastClassesExact;
+    private int[] _lastClassCounts;
+    private ulong[] _lastClassFingerprints;
+    private ulong[] _lastAttrMasks;
+    private ushort[] _lastScopes;
+    private ulong[] _dirtyAttrMasks;
+    private bool[] _hasDirtyAttr;
+    private ResolvedStyleSheet[]? _combinedSheetsScratch;
     private readonly Dictionary<ushort, ResolvedStyleSheet> _scopedSheets = new();
     private readonly List<ResolvedStyleSheet> _globalSheets = new();
 
@@ -206,6 +244,17 @@ internal sealed class ArenaStyleState
         _dataAttrs = new Dictionary<ushort, string>?[cap];
         _attrMasks = new ulong[cap];
         _scopeIds = new ushort[cap];
+        _hasMatchSnapshot = new bool[cap];
+        _lastStates = new ElementStateFlags[cap];
+        _lastClassMasks = new ulong[cap];
+        _lastPackedClasses = new ulong[cap];
+        _lastClassesExact = new bool[cap];
+        _lastClassCounts = new int[cap];
+        _lastClassFingerprints = new ulong[cap];
+        _lastAttrMasks = new ulong[cap];
+        _lastScopes = new ushort[cap];
+        _dirtyAttrMasks = new ulong[cap];
+        _hasDirtyAttr = new bool[cap];
     }
 
     public static ArenaStyleState GetOrCreate(NodeArena arena)
@@ -238,9 +287,178 @@ internal sealed class ArenaStyleState
             _dataAttrs[idx] = null;
             _attrMasks[idx] = 0UL;
             _scopeIds[idx] = 0;
+            _hasMatchSnapshot[idx] = false;
+            _lastStates[idx] = ElementStateFlags.None;
+            _lastClassMasks[idx] = 0UL;
+            _lastPackedClasses[idx] = 0UL;
+            _lastClassesExact[idx] = false;
+            _lastClassCounts[idx] = 0;
+            _lastClassFingerprints[idx] = 0UL;
+            _lastAttrMasks[idx] = 0UL;
+            _lastScopes[idx] = 0;
+            _dirtyAttrMasks[idx] = 0UL;
+            _hasDirtyAttr[idx] = false;
         }
 
         return idx;
+    }
+
+    public NodeMatchSnapshot GetMatchSnapshot(int slot) => new(
+        _hasMatchSnapshot[slot],
+        _lastStates[slot],
+        _lastClassMasks[slot],
+        _lastPackedClasses[slot],
+        _lastClassesExact[slot],
+        _lastClassCounts[slot],
+        _lastClassFingerprints[slot],
+        _lastAttrMasks[slot],
+        _lastScopes[slot]);
+
+    public void GetDirtyAttrState(int slot, out bool hasDirtyAttr, out ulong dirtyAttrMask)
+    {
+        hasDirtyAttr = _hasDirtyAttr[slot];
+        dirtyAttrMask = _dirtyAttrMasks[slot];
+    }
+
+    public void RecordMatchSnapshot(
+        int slot,
+        ElementStateFlags state,
+        IReadOnlyCollection<ushort> classes,
+        ulong classMask,
+        ulong attrMask,
+        ushort scope)
+    {
+        _hasMatchSnapshot[slot] = true;
+        _lastStates[slot] = state;
+        _lastClassMasks[slot] = classMask;
+        _lastClassesExact[slot] = TryPackClassAtoms(classes, out var packed);
+        _lastPackedClasses[slot] = packed;
+        _lastClassCounts[slot] = classes.Count;
+        _lastClassFingerprints[slot] = _lastClassesExact[slot] ? 0UL : ComputeClassFingerprint(classes);
+        _lastAttrMasks[slot] = attrMask;
+        _lastScopes[slot] = scope;
+        _dirtyAttrMasks[slot] = 0UL;
+        _hasDirtyAttr[slot] = false;
+    }
+
+    public ReadOnlySpan<ResolvedStyleSheet> GetCombinedSheetsSpan(ResolvedStyleSheet? scopedSheet)
+    {
+        var globalCount = _globalSheets.Count;
+        var total = globalCount + (scopedSheet is not null ? 1 : 0);
+        if (_combinedSheetsScratch is null || _combinedSheetsScratch.Length < total)
+        {
+            _combinedSheetsScratch = new ResolvedStyleSheet[Math.Max(4, total)];
+        }
+        for (var i = 0; i < globalCount; i++)
+        {
+            _combinedSheetsScratch[i] = _globalSheets[i];
+        }
+        if (scopedSheet is not null)
+        {
+            _combinedSheetsScratch[globalCount] = scopedSheet;
+        }
+        return _combinedSheetsScratch.AsSpan(0, total);
+    }
+
+    public static bool TryPackClassAtoms(IReadOnlyCollection<ushort> classes, out ulong packed)
+    {
+        var count = classes.Count;
+        if (count == 0)
+        {
+            packed = 0UL;
+            return true;
+        }
+        if (count > 4)
+        {
+            packed = 0UL;
+            return false;
+        }
+
+        ulong result = 0UL;
+        var shift = 0;
+        if (classes is HashSet<ushort> set)
+        {
+            foreach (var atom in set)
+            {
+                result |= (ulong)atom << shift;
+                shift += 16;
+            }
+        }
+        else if (classes is ushort[] arr)
+        {
+            for (var i = 0; i < arr.Length; i++)
+            {
+                result |= (ulong)arr[i] << shift;
+                shift += 16;
+            }
+        }
+        else
+        {
+            foreach (var atom in classes)
+            {
+                result |= (ulong)atom << shift;
+                shift += 16;
+            }
+        }
+
+        packed = result;
+        return true;
+    }
+
+    public static bool PackedContainsAtom(ulong packed, ushort atom)
+    {
+        if (atom == 0) return false;
+        return (ushort)(packed & 0xFFFFUL) == atom
+            || (ushort)((packed >> 16) & 0xFFFFUL) == atom
+            || (ushort)((packed >> 32) & 0xFFFFUL) == atom
+            || (ushort)((packed >> 48) & 0xFFFFUL) == atom;
+    }
+
+    public static ulong ComputeClassFingerprint(IReadOnlyCollection<ushort> classes)
+    {
+        ulong sum = 0UL;
+        ulong xor = 0UL;
+        ulong count = 0UL;
+
+        if (classes is HashSet<ushort> set)
+        {
+            foreach (var atom in set)
+            {
+                var h = MixAtom(atom);
+                sum += h;
+                xor ^= h;
+                count++;
+            }
+        }
+        else if (classes is ushort[] arr)
+        {
+            for (var i = 0; i < arr.Length; i++)
+            {
+                var h = MixAtom(arr[i]);
+                sum += h;
+                xor ^= h;
+                count++;
+            }
+        }
+        else
+        {
+            foreach (var atom in classes)
+            {
+                var h = MixAtom(atom);
+                sum += h;
+                xor ^= h;
+                count++;
+            }
+        }
+
+        return sum ^ (xor * 0xBF58476D1CE4E5B9UL) ^ (count << 48);
+    }
+
+    private static ulong MixAtom(ushort atom)
+    {
+        var h = (ulong)atom * 0x9E3779B97F4A7C15UL;
+        h ^= h >> 30;
+        return h;
     }
 
     public ushort GetNodeScope(NodeId node)
@@ -368,7 +586,10 @@ internal sealed class ArenaStyleState
         }
 
         map[nameAtom] = value;
-        _attrMasks[idx] |= 1UL << (nameAtom & 63);
+        var bit = 1UL << (nameAtom & 63);
+        _attrMasks[idx] |= bit;
+        _dirtyAttrMasks[idx] |= bit;
+        _hasDirtyAttr[idx] = true;
         return true;
     }
 
@@ -392,6 +613,8 @@ internal sealed class ArenaStyleState
             mask |= 1UL << (key & 63);
         }
         _attrMasks[idx] = mask;
+        _dirtyAttrMasks[idx] |= 1UL << (nameAtom & 63);
+        _hasDirtyAttr[idx] = true;
         return true;
     }
 
@@ -552,12 +775,21 @@ internal sealed class ArenaStyleState
         }
     }
 
-    private InheritedPropertyFlags ApplyInheritedValuesToNode(
+    public InheritedPropertyFlags ApplyInheritedValuesToNode(
         NodeArena arena,
         NodeId node,
         in ComputedStyle sourceStyle,
         InheritedPropertyFlags incomingMask)
+        => ApplyInheritedValuesToNode(arena, node, in sourceStyle, incomingMask, out _);
+
+    public InheritedPropertyFlags ApplyInheritedValuesToNode(
+        NodeArena arena,
+        NodeId node,
+        in ComputedStyle sourceStyle,
+        InheritedPropertyFlags incomingMask,
+        out StyleChangeImpact impact)
     {
+        impact = StyleChangeImpact.None;
         var idx = EnsureSlot(arena, node);
         var passMask = incomingMask & ~_explicitInherited[idx];
         if (passMask == InheritedPropertyFlags.None)
@@ -577,6 +809,7 @@ internal sealed class ArenaStyleState
                 next.TextColorRgba = sourceStyle.TextColorRgba;
                 visual.TextColorRgba = sourceStyle.TextColorRgba;
                 dirty |= DirtyFlags.Paint;
+                impact |= StyleChangeImpact.PaintOnly;
             }
             if ((ruleUpdateMask & InheritedPropertyFlags.Color) != 0)
             {
@@ -591,6 +824,7 @@ internal sealed class ArenaStyleState
                 next.FontSize = sourceStyle.FontSize;
                 visual.FontSize = sourceStyle.FontSize;
                 dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+                impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
             }
             if ((ruleUpdateMask & InheritedPropertyFlags.FontSize) != 0)
             {
@@ -604,6 +838,7 @@ internal sealed class ArenaStyleState
             {
                 next.FontWeight = sourceStyle.FontWeight;
                 dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+                impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
             }
             if ((ruleUpdateMask & InheritedPropertyFlags.FontWeight) != 0)
             {
@@ -617,6 +852,7 @@ internal sealed class ArenaStyleState
             {
                 next.LineHeight = sourceStyle.LineHeight;
                 dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+                impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
             }
             if ((ruleUpdateMask & InheritedPropertyFlags.LineHeight) != 0)
             {
@@ -687,5 +923,16 @@ internal sealed class ArenaStyleState
         Array.Resize(ref _dataAttrs, newCap);
         Array.Resize(ref _attrMasks, newCap);
         Array.Resize(ref _scopeIds, newCap);
+        Array.Resize(ref _hasMatchSnapshot, newCap);
+        Array.Resize(ref _lastStates, newCap);
+        Array.Resize(ref _lastClassMasks, newCap);
+        Array.Resize(ref _lastPackedClasses, newCap);
+        Array.Resize(ref _lastClassesExact, newCap);
+        Array.Resize(ref _lastClassCounts, newCap);
+        Array.Resize(ref _lastClassFingerprints, newCap);
+        Array.Resize(ref _lastAttrMasks, newCap);
+        Array.Resize(ref _lastScopes, newCap);
+        Array.Resize(ref _dirtyAttrMasks, newCap);
+        Array.Resize(ref _hasDirtyAttr, newCap);
     }
 }

@@ -176,9 +176,29 @@ public sealed class StyleRule
     public SelectorSpecificity Specificity => Selector.Specificity;
 }
 
+/// <summary>
+/// Telemetry returned by incremental style recalculation passes (<see cref="StyleResolver.ResolveDirtyTree(NodeArena, NodeId)"/>).
+/// </summary>
+public readonly record struct StyleRecalcStats(
+    StyleChangeImpact Impact,
+    int NodesRecomputed,
+    int NodesVisited,
+    int SubtreeExpansions);
+
+internal readonly struct CombinatorAncestorEntry(
+    CompoundSelector ancestorSegment,
+    bool isFullSubtree,
+    ulong relativeDepthMask)
+{
+    public CompoundSelector AncestorSegment { get; } = ancestorSegment;
+    public bool IsFullSubtree { get; } = isFullSubtree;
+    public ulong RelativeDepthMask { get; } = relativeDepthMask;
+}
+
 public sealed class ResolvedStyleSheet
 {
     private readonly StyleRule[] _sortedRules;
+    private readonly CombinatorAncestorEntry[] _combinatorAncestors;
 
     public ResolvedStyleSheet(ushort scopeId, uint themeHash, IReadOnlyList<StyleRule> rules)
     {
@@ -187,16 +207,48 @@ public sealed class ResolvedStyleSheet
         Rules = rules;
         _sortedRules = SortByCascadeOrder(rules);
 
-        var hasCombinators = false;
+        List<CombinatorAncestorEntry>? combinatorEntries = null;
         for (var i = 0; i < _sortedRules.Length; i++)
         {
-            if (_sortedRules[i].Selector.HasAncestors)
+            var selector = _sortedRules[i].Selector;
+            if (!selector.HasAncestors) continue;
+
+            var segments = selector.Segments;
+            var segCount = segments.Count;
+            for (var k = 0; k < segCount - 1; k++)
             {
-                hasCombinators = true;
-                break;
+                var ancSeg = segments[k];
+                var isFullSubtree = false;
+                for (var j = k + 1; j < segCount; j++)
+                {
+                    if (segments[j].CombinatorFromLeft == SelectorCombinator.Descendant)
+                    {
+                        isFullSubtree = true;
+                        break;
+                    }
+                }
+
+                var depth = (segCount - 1) - k;
+                ulong depthMask = 0UL;
+                if (!isFullSubtree)
+                {
+                    if (depth >= 1 && depth < 64)
+                    {
+                        depthMask = 1UL << depth;
+                    }
+                    else
+                    {
+                        isFullSubtree = true;
+                    }
+                }
+
+                combinatorEntries ??= new List<CombinatorAncestorEntry>();
+                combinatorEntries.Add(new CombinatorAncestorEntry(ancSeg, isFullSubtree, depthMask));
             }
         }
-        HasCombinatorRules = hasCombinators;
+
+        _combinatorAncestors = combinatorEntries is not null ? combinatorEntries.ToArray() : Array.Empty<CombinatorAncestorEntry>();
+        HasCombinatorRules = _combinatorAncestors.Length > 0;
     }
 
     public ushort ScopeId { get; }
@@ -210,6 +262,142 @@ public sealed class ResolvedStyleSheet
     public bool HasCombinatorRules { get; }
 
     internal ReadOnlySpan<StyleRule> SortedRules => _sortedRules;
+
+    internal void EvaluateCombinatorInvalidation(
+        NodeArena arena,
+        ArenaStyleState arenaState,
+        NodeId node,
+        ElementTag nodeTag,
+        in NodeMatchSnapshot prev,
+        IReadOnlyCollection<ushort> currClasses,
+        ulong currClassMask,
+        ulong currAttrMask,
+        ElementStateFlags currState,
+        ushort currScope,
+        bool hasDirtyAttr,
+        ulong dirtyAttrMask,
+        ref bool forceFullSubtree,
+        ref ulong forceDepthMask)
+    {
+        if (_combinatorAncestors.Length == 0) return;
+        if (ScopeId != 0 && prev.Scope != ScopeId && currScope != ScopeId) return;
+
+        for (var i = 0; i < _combinatorAncestors.Length; i++)
+        {
+            if (forceFullSubtree) return;
+
+            var entry = _combinatorAncestors[i];
+            if (!DidAncestorSegmentChange(
+                    arena, arenaState, node, nodeTag, entry.AncestorSegment, ScopeId,
+                    in prev, currClasses, currClassMask, currAttrMask, currState, currScope,
+                    hasDirtyAttr, dirtyAttrMask))
+            {
+                continue;
+            }
+
+            if (entry.IsFullSubtree)
+            {
+                forceFullSubtree = true;
+                return;
+            }
+
+            forceDepthMask |= entry.RelativeDepthMask;
+        }
+    }
+
+    private static bool DidAncestorSegmentChange(
+        NodeArena arena,
+        ArenaStyleState arenaState,
+        NodeId node,
+        ElementTag nodeTag,
+        CompoundSelector seg,
+        ushort sheetScopeId,
+        in NodeMatchSnapshot prev,
+        IReadOnlyCollection<ushort> currClasses,
+        ulong currClassMask,
+        ulong currAttrMask,
+        ElementStateFlags currState,
+        ushort currScope,
+        bool hasDirtyAttr,
+        ulong dirtyAttrMask)
+    {
+        if (seg.Tag.HasValue && nodeTag != seg.Tag.Value)
+        {
+            return false;
+        }
+
+        if (!prev.HasSnapshot)
+        {
+            if (sheetScopeId != 0 && currScope != sheetScopeId) return false;
+            return seg.MatchesNode(arena, arenaState, node, currClasses, currClassMask, currAttrMask, currState);
+        }
+
+        var scopeFlipped = sheetScopeId != 0 && prev.Scope != currScope;
+        var stateRelevant = ((prev.State ^ currState) & seg.RequiredState) != 0;
+        var attrRelevant = hasDirtyAttr && (dirtyAttrMask & seg.RequiredAttributeMask) != 0;
+        var classRelevant = false;
+
+        var reqClasses = seg.ClassAtoms;
+        if (reqClasses.Count > 0)
+        {
+            if (prev.ClassesExact)
+            {
+                for (var i = 0; i < reqClasses.Count; i++)
+                {
+                    var atom = reqClasses[i];
+                    if (atom == 0) continue;
+                    var hadBefore = ArenaStyleState.PackedContainsAtom(prev.PackedClasses, atom);
+                    var hasNow = StyleSelector.HasClassAtom(currClasses, atom);
+                    if (hadBefore != hasNow)
+                    {
+                        classRelevant = true;
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                classRelevant = ((prev.ClassMask ^ currClassMask) & seg.RequiredClassMask) != 0
+                    || prev.ClassCount != currClasses.Count
+                    || prev.ClassFingerprint != ArenaStyleState.ComputeClassFingerprint(currClasses);
+            }
+        }
+
+        if (!scopeFlipped && !stateRelevant && !attrRelevant && !classRelevant)
+        {
+            return false;
+        }
+
+        var couldMatchPrev = (sheetScopeId == 0 || prev.Scope == sheetScopeId)
+            && (prev.State & seg.RequiredState) == seg.RequiredState
+            && (prev.AttrMask & seg.RequiredAttributeMask) == seg.RequiredAttributeMask
+            && (prev.ClassMask & seg.RequiredClassMask) == seg.RequiredClassMask;
+
+        if (couldMatchPrev && prev.ClassesExact && reqClasses.Count > 0)
+        {
+            for (var i = 0; i < reqClasses.Count; i++)
+            {
+                var atom = reqClasses[i];
+                if (atom != 0 && !ArenaStyleState.PackedContainsAtom(prev.PackedClasses, atom))
+                {
+                    couldMatchPrev = false;
+                    break;
+                }
+            }
+        }
+
+        if (couldMatchPrev)
+        {
+            return true;
+        }
+
+        if (sheetScopeId != 0 && currScope != sheetScopeId)
+        {
+            return false;
+        }
+
+        return seg.MatchesNode(arena, arenaState, node, currClasses, currClassMask, currAttrMask, currState);
+    }
 
     private static StyleRule[] SortByCascadeOrder(IReadOnlyList<StyleRule> rules)
     {
@@ -489,21 +677,122 @@ public static class StyleResolver
         }
     }
 
+    private struct CombinatorExpansionState
+    {
+        public bool ForceGlobalSubtree;
+        public ulong ForceGlobalDepthMask;
+        public ushort ScopedId;
+        public bool ForceScopedSubtree;
+        public ulong ForceScopedDepthMask;
+
+        public readonly bool IsActive
+            => ForceGlobalSubtree
+            || ForceGlobalDepthMask != 0UL
+            || (ScopedId != 0 && (ForceScopedSubtree || ForceScopedDepthMask != 0UL));
+
+        public readonly bool ShouldForceNode(ushort nodeScope)
+        {
+            if (ForceGlobalSubtree || (ForceGlobalDepthMask & 1UL) != 0) return true;
+            if (ScopedId != 0 && nodeScope == ScopedId && (ForceScopedSubtree || (ForceScopedDepthMask & 1UL) != 0)) return true;
+            return false;
+        }
+
+        public readonly CombinatorExpansionState StepToChildren() => new()
+        {
+            ForceGlobalSubtree = ForceGlobalSubtree,
+            ForceGlobalDepthMask = ForceGlobalDepthMask >> 1,
+            ScopedId = ScopedId,
+            ForceScopedSubtree = ForceScopedSubtree,
+            ForceScopedDepthMask = ForceScopedDepthMask >> 1
+        };
+
+        public bool Merge(ushort sheetScopeId, bool fullSubtree, ulong depthMask)
+        {
+            if (!fullSubtree && depthMask == 0UL) return false;
+
+            if (sheetScopeId == 0)
+            {
+                ForceGlobalSubtree |= fullSubtree;
+                ForceGlobalDepthMask |= depthMask;
+            }
+            else if (ScopedId == 0 || ScopedId == sheetScopeId)
+            {
+                ScopedId = sheetScopeId;
+                ForceScopedSubtree |= fullSubtree;
+                ForceScopedDepthMask |= depthMask;
+            }
+            else
+            {
+                // Two distinct non-zero scopes simultaneously forcing expansion on the same ancestor chain:
+                // promote conservatively so neither scope's slotted descendants are missed.
+                ForceGlobalSubtree |= ForceScopedSubtree | fullSubtree;
+                ForceGlobalDepthMask |= ForceScopedDepthMask | depthMask;
+                ScopedId = 0;
+                ForceScopedSubtree = false;
+                ForceScopedDepthMask = 0UL;
+            }
+
+            return true;
+        }
+    }
+
     /// <summary>
     /// Resolves a single node against all applicable sheets registered in this arena (global sheets followed by the
     /// node's own component-scoped sheet), respecting scope isolation, specificity cascade, inheritance, and inline overrides.
+    /// Automatically expands precisely to affected children/subtree when an active combinator selector matches this node's change.
     /// </summary>
     public static StyleChangeImpact ResolveNode(NodeArena arena, NodeId node)
     {
+        if (!arena.IsAlive(node)) return StyleChangeImpact.None;
         var arenaState = ArenaStyleState.GetOrCreate(arena);
-        return ResolveRegisteredNodeCore(
+        var slot = arenaState.EnsureSlot(arena, node);
+        var prevSnapshot = arenaState.GetMatchSnapshot(slot);
+        arenaState.GetDirtyAttrState(slot, out var hasDirtyAttr, out var dirtyAttrMask);
+
+        var impact = ResolveRegisteredNodeCore(
             arena, arenaState, node,
-            propagateToChildren: true,
+            propagateToChildren: false,
             hasAncestorBloom: false,
             ancestorClassMask: 0UL,
             ancestorAttrMask: 0UL,
             ancestorStateMask: ElementStateFlags.None,
-            out _, out _, out _);
+            out var nodeClassMask, out var nodeAttrMask, out var nodeState,
+            out var finalComputed, out var changedInherited, out _);
+
+        var expansion = EvaluateRegisteredCombinators(
+            arena, arenaState, node, slot, in prevSnapshot,
+            nodeClassMask, nodeAttrMask, nodeState, hasDirtyAttr, dirtyAttrMask);
+        var childExpansion = expansion.StepToChildren();
+
+        if (childExpansion.IsActive)
+        {
+            SeedAncestorBloom(arena, arenaState, node, out var ancClass, out var ancAttr, out var ancState);
+            ancClass |= nodeClassMask;
+            ancAttr |= nodeAttrMask;
+            ancState |= nodeState;
+
+            var recomputed = 0;
+            var visited = 0;
+            var expansions = 0;
+            var child = arena.GetTopology(node).FirstChild;
+            while (!child.IsNone)
+            {
+                impact |= ResolveDirtyRegisteredTreeCore(
+                    arena, arenaState, child,
+                    hasAnyCombinators: true,
+                    resolveDirtyNodes: false,
+                    ancClass, ancAttr, ancState,
+                    childExpansion, changedInherited, in finalComputed,
+                    ref recomputed, ref visited, ref expansions);
+                child = arena.GetTopology(child).NextSibling;
+            }
+        }
+        else if (changedInherited != InheritedPropertyFlags.None)
+        {
+            arenaState.PropagateInheritedToChildren(arena, node, in finalComputed, changedInherited);
+        }
+
+        return impact;
     }
 
     /// <summary>
@@ -527,43 +816,255 @@ public static class StyleResolver
     }
 
     /// <summary>
+    /// Incrementally recalculates only <see cref="DirtyFlags.Style"/> nodes in the subtree rooted at <paramref name="root"/>
+    /// using registered global sheets and each node's component-scoped stylesheet. Clean subtrees are pruned in O(1);
+    /// state, class, data-attribute, or scope changes recompute only the mutated node unless active stylesheets contain
+    /// descendant or child combinators whose ancestor segment matches that node, in which case expansion is restricted
+    /// precisely to the affected direct children or subtree.
+    /// </summary>
+    public static StyleRecalcStats ResolveDirtyTree(NodeArena arena, NodeId root)
+    {
+        if (!arena.IsAlive(root)) return new StyleRecalcStats(StyleChangeImpact.None, 0, 0, 0);
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+
+        var hasCombinators = arenaState.HasAnyCombinatorRules();
+        ulong initialClassMask = 0UL;
+        ulong initialAttrMask = 0UL;
+        var initialStateMask = ElementStateFlags.None;
+        if (hasCombinators)
+        {
+            SeedAncestorBloom(arena, arenaState, root, out initialClassMask, out initialAttrMask, out initialStateMask);
+        }
+
+        var recomputed = 0;
+        var visited = 0;
+        var expansions = 0;
+        var dummyParentStyle = ComputedStyle.Default;
+        var impact = ResolveDirtyRegisteredTreeCore(
+            arena, arenaState, root,
+            hasCombinators,
+            resolveDirtyNodes: true,
+            initialClassMask, initialAttrMask, initialStateMask,
+            expansion: default,
+            incomingInherited: InheritedPropertyFlags.None,
+            in dummyParentStyle,
+            ref recomputed, ref visited, ref expansions);
+
+        return new StyleRecalcStats(impact, recomputed, visited, expansions);
+    }
+
+    /// <summary>
+    /// Incrementally recalculates only <see cref="DirtyFlags.Style"/> nodes in the subtree rooted at <paramref name="root"/>
+    /// against an explicit stylesheet, expanding to affected children/subtree only when a combinator rule in
+    /// <paramref name="sheet"/> matches a mutated node.
+    /// </summary>
+    public static StyleRecalcStats ResolveDirtyTree(NodeArena arena, NodeId root, ResolvedStyleSheet sheet)
+    {
+        ArgumentNullException.ThrowIfNull(sheet);
+        if (!arena.IsAlive(root)) return new StyleRecalcStats(StyleChangeImpact.None, 0, 0, 0);
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+
+        var hasCombinators = sheet.HasCombinatorRules;
+        ulong initialClassMask = 0UL;
+        ulong initialAttrMask = 0UL;
+        var initialStateMask = ElementStateFlags.None;
+        if (hasCombinators)
+        {
+            SeedAncestorBloom(arena, arenaState, root, out initialClassMask, out initialAttrMask, out initialStateMask);
+        }
+
+        var recomputed = 0;
+        var visited = 0;
+        var expansions = 0;
+        var dummyParentStyle = ComputedStyle.Default;
+        var impact = ResolveDirtySingleSheetTreeCore(
+            arena, arenaState, root, sheet,
+            hasCombinators,
+            resolveDirtyNodes: true,
+            initialClassMask, initialAttrMask, initialStateMask,
+            expansion: default,
+            incomingInherited: InheritedPropertyFlags.None,
+            in dummyParentStyle,
+            ref recomputed, ref visited, ref expansions);
+
+        return new StyleRecalcStats(impact, recomputed, visited, expansions);
+    }
+
+    /// <summary>
+    /// Incrementally recalculates only <see cref="DirtyFlags.Style"/> nodes in the subtree rooted at <paramref name="root"/>
+    /// against an explicit cascade of stylesheets, expanding precisely to affected children/subtree only when a
+    /// combinator rule matches a mutated node.
+    /// </summary>
+    public static StyleRecalcStats ResolveDirtyTree(NodeArena arena, NodeId root, ReadOnlySpan<ResolvedStyleSheet> sheets)
+    {
+        if (sheets.Length == 0 || !arena.IsAlive(root)) return new StyleRecalcStats(StyleChangeImpact.None, 0, 0, 0);
+        if (sheets.Length == 1) return ResolveDirtyTree(arena, root, sheets[0]);
+
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+
+        var hasCombinators = false;
+        for (var i = 0; i < sheets.Length; i++)
+        {
+            if (sheets[i].HasCombinatorRules) { hasCombinators = true; break; }
+        }
+
+        ulong initialClassMask = 0UL;
+        ulong initialAttrMask = 0UL;
+        var initialStateMask = ElementStateFlags.None;
+        if (hasCombinators)
+        {
+            SeedAncestorBloom(arena, arenaState, root, out initialClassMask, out initialAttrMask, out initialStateMask);
+        }
+
+        var recomputed = 0;
+        var visited = 0;
+        var expansions = 0;
+        var dummyParentStyle = ComputedStyle.Default;
+        var impact = ResolveDirtyMultiSheetTreeCore(
+            arena, arenaState, root, sheets,
+            hasCombinators,
+            resolveDirtyNodes: true,
+            initialClassMask, initialAttrMask, initialStateMask,
+            expansion: default,
+            incomingInherited: InheritedPropertyFlags.None,
+            in dummyParentStyle,
+            ref recomputed, ref visited, ref expansions);
+
+        return new StyleRecalcStats(impact, recomputed, visited, expansions);
+    }
+
+    /// <summary>
     /// Recomputes a node's full style from defaults and parent-inherited properties, overlays matched stylesheet rules
-    /// (ordered by specificity and source order), applies inline overrides last, and propagates changed inherited
-    /// properties down to descendants that do not explicitly override them.
+    /// (ordered by specificity and source order), applies inline overrides last, propagates changed inherited
+    /// properties down to descendants, and expands precisely to affected children/subtree when a combinator rule matches.
     /// If <paramref name="sheet"/> is component-scoped (<see cref="ResolvedStyleSheet.IsScoped"/>) and does not match
     /// the node's scope, the node is left untouched.
     /// </summary>
     public static StyleChangeImpact ApplyStyleSheet(NodeArena arena, NodeId node, ResolvedStyleSheet sheet)
     {
+        ArgumentNullException.ThrowIfNull(sheet);
+        if (!arena.IsAlive(node)) return StyleChangeImpact.None;
         var arenaState = ArenaStyleState.GetOrCreate(arena);
-        return ApplySingleSheetCore(
+        var slot = arenaState.EnsureSlot(arena, node);
+        var prevSnapshot = arenaState.GetMatchSnapshot(slot);
+        arenaState.GetDirtyAttrState(slot, out var hasDirtyAttr, out var dirtyAttrMask);
+
+        var impact = ApplySingleSheetCore(
             arena, arenaState, node, sheet,
-            propagateToChildren: true,
+            propagateToChildren: false,
             syncInheritedWhenSkipped: false,
             hasAncestorBloom: false,
             ancestorClassMask: 0UL,
             ancestorAttrMask: 0UL,
             ancestorStateMask: ElementStateFlags.None,
-            out _, out _, out _);
+            out var nodeClassMask, out var nodeAttrMask, out var nodeState,
+            out var finalComputed, out var changedInherited, out var wasApplied);
+
+        CombinatorExpansionState expansion = default;
+        if (sheet.HasCombinatorRules)
+        {
+            var fullSubtree = false;
+            var depthMask = 0UL;
+            sheet.EvaluateCombinatorInvalidation(
+                arena, arenaState, node, arena.GetTag(node), in prevSnapshot,
+                arena.GetClassAtoms(node), nodeClassMask, nodeAttrMask, nodeState,
+                arenaState.GetNodeScopeUnchecked(slot), hasDirtyAttr, dirtyAttrMask,
+                ref fullSubtree, ref depthMask);
+            expansion.Merge(sheet.ScopeId, fullSubtree, depthMask);
+        }
+
+        var childExpansion = expansion.StepToChildren();
+        if (childExpansion.IsActive)
+        {
+            SeedAncestorBloom(arena, arenaState, node, out var ancClass, out var ancAttr, out var ancState);
+            ancClass |= nodeClassMask;
+            ancAttr |= nodeAttrMask;
+            ancState |= nodeState;
+
+            var recomputed = 0;
+            var visited = 0;
+            var expansions = 0;
+            var child = arena.GetTopology(node).FirstChild;
+            while (!child.IsNone)
+            {
+                impact |= ResolveDirtySingleSheetTreeCore(
+                    arena, arenaState, child, sheet,
+                    hasAnyCombinators: true,
+                    resolveDirtyNodes: false,
+                    ancClass, ancAttr, ancState,
+                    childExpansion, wasApplied ? changedInherited : InheritedPropertyFlags.None, in finalComputed,
+                    ref recomputed, ref visited, ref expansions);
+                child = arena.GetTopology(child).NextSibling;
+            }
+        }
+        else if (wasApplied && changedInherited != InheritedPropertyFlags.None)
+        {
+            arenaState.PropagateInheritedToChildren(arena, node, in finalComputed, changedInherited);
+        }
+
+        return impact;
     }
 
     /// <summary>
     /// Cascades multiple stylesheets onto a single node in CSS order (<c>Specificity</c>, then sheet order, then rule
     /// source order). Scoped sheets only match nodes in their own scope; unscoped sheets (<c>ScopeId == 0</c>) match all nodes.
+    /// Automatically expands precisely to affected children/subtree when a combinator rule matches.
     /// </summary>
     public static StyleChangeImpact ApplyStyleSheets(NodeArena arena, NodeId node, ReadOnlySpan<ResolvedStyleSheet> sheets)
     {
-        if (sheets.Length == 0) return StyleChangeImpact.None;
+        if (sheets.Length == 0 || !arena.IsAlive(node)) return StyleChangeImpact.None;
+        if (sheets.Length == 1) return ApplyStyleSheet(arena, node, sheets[0]);
+
         var arenaState = ArenaStyleState.GetOrCreate(arena);
-        return ApplyMultiSheetCore(
+        var slot = arenaState.EnsureSlot(arena, node);
+        var prevSnapshot = arenaState.GetMatchSnapshot(slot);
+        arenaState.GetDirtyAttrState(slot, out var hasDirtyAttr, out var dirtyAttrMask);
+
+        var impact = ApplyMultiSheetCore(
             arena, arenaState, node, sheets,
-            propagateToChildren: true,
+            propagateToChildren: false,
             syncInheritedWhenSkipped: false,
             hasAncestorBloom: false,
             ancestorClassMask: 0UL,
             ancestorAttrMask: 0UL,
             ancestorStateMask: ElementStateFlags.None,
-            out _, out _, out _);
+            out var nodeClassMask, out var nodeAttrMask, out var nodeState,
+            out var finalComputed, out var changedInherited, out var wasApplied);
+
+        var expansion = EvaluateMultiSheetCombinators(
+            arena, arenaState, node, slot, sheets, in prevSnapshot,
+            nodeClassMask, nodeAttrMask, nodeState, hasDirtyAttr, dirtyAttrMask);
+        var childExpansion = expansion.StepToChildren();
+
+        if (childExpansion.IsActive)
+        {
+            SeedAncestorBloom(arena, arenaState, node, out var ancClass, out var ancAttr, out var ancState);
+            ancClass |= nodeClassMask;
+            ancAttr |= nodeAttrMask;
+            ancState |= nodeState;
+
+            var recomputed = 0;
+            var visited = 0;
+            var expansions = 0;
+            var child = arena.GetTopology(node).FirstChild;
+            while (!child.IsNone)
+            {
+                impact |= ResolveDirtyMultiSheetTreeCore(
+                    arena, arenaState, child, sheets,
+                    hasAnyCombinators: true,
+                    resolveDirtyNodes: false,
+                    ancClass, ancAttr, ancState,
+                    childExpansion, wasApplied ? changedInherited : InheritedPropertyFlags.None, in finalComputed,
+                    ref recomputed, ref visited, ref expansions);
+                child = arena.GetTopology(child).NextSibling;
+            }
+        }
+        else if (wasApplied && changedInherited != InheritedPropertyFlags.None)
+        {
+            arenaState.PropagateInheritedToChildren(arena, node, in finalComputed, changedInherited);
+        }
+
+        return impact;
     }
 
     /// <summary>
@@ -640,6 +1141,491 @@ public static class StyleResolver
         }
     }
 
+    private static CombinatorExpansionState EvaluateRegisteredCombinators(
+        NodeArena arena,
+        ArenaStyleState arenaState,
+        NodeId node,
+        int slot,
+        in NodeMatchSnapshot prevSnapshot,
+        ulong currClassMask,
+        ulong currAttrMask,
+        ElementStateFlags currState,
+        bool hasDirtyAttr,
+        ulong dirtyAttrMask)
+    {
+        CombinatorExpansionState expansion = default;
+        var globalSheets = arenaState.GlobalSheets;
+        var currScope = arenaState.GetNodeScopeUnchecked(slot);
+        var hasCurrScoped = arenaState.TryGetScopedSheet(currScope, out var currScopedSheet) && currScopedSheet is not null && currScopedSheet.HasCombinatorRules;
+        ResolvedStyleSheet? prevScopedSheet = null;
+        var hasPrevScoped = prevSnapshot.HasSnapshot && prevSnapshot.Scope != currScope
+            && arenaState.TryGetScopedSheet(prevSnapshot.Scope, out prevScopedSheet)
+            && prevScopedSheet is not null && prevScopedSheet.HasCombinatorRules;
+
+        var anyGlobalCombinator = false;
+        for (var i = 0; i < globalSheets.Count; i++)
+        {
+            if (globalSheets[i].HasCombinatorRules)
+            {
+                anyGlobalCombinator = true;
+                break;
+            }
+        }
+
+        if (!anyGlobalCombinator && !hasCurrScoped && !hasPrevScoped)
+        {
+            return expansion;
+        }
+
+        var nodeTag = arena.GetTag(node);
+        var currClasses = arena.GetClassAtoms(node);
+
+        if (anyGlobalCombinator)
+        {
+            var fullSubtree = false;
+            var depthMask = 0UL;
+            for (var i = 0; i < globalSheets.Count; i++)
+            {
+                var sh = globalSheets[i];
+                if (!sh.HasCombinatorRules) continue;
+                sh.EvaluateCombinatorInvalidation(
+                    arena, arenaState, node, nodeTag, in prevSnapshot,
+                    currClasses, currClassMask, currAttrMask, currState, currScope,
+                    hasDirtyAttr, dirtyAttrMask, ref fullSubtree, ref depthMask);
+            }
+            expansion.Merge(0, fullSubtree, depthMask);
+        }
+
+        if (hasCurrScoped)
+        {
+            var fullSubtree = false;
+            var depthMask = 0UL;
+            currScopedSheet!.EvaluateCombinatorInvalidation(
+                arena, arenaState, node, nodeTag, in prevSnapshot,
+                currClasses, currClassMask, currAttrMask, currState, currScope,
+                hasDirtyAttr, dirtyAttrMask, ref fullSubtree, ref depthMask);
+            expansion.Merge(currScopedSheet.ScopeId, fullSubtree, depthMask);
+        }
+
+        if (hasPrevScoped)
+        {
+            var fullSubtree = false;
+            var depthMask = 0UL;
+            prevScopedSheet!.EvaluateCombinatorInvalidation(
+                arena, arenaState, node, nodeTag, in prevSnapshot,
+                currClasses, currClassMask, currAttrMask, currState, currScope,
+                hasDirtyAttr, dirtyAttrMask, ref fullSubtree, ref depthMask);
+            expansion.Merge(prevScopedSheet.ScopeId, fullSubtree, depthMask);
+        }
+
+        return expansion;
+    }
+
+    private static CombinatorExpansionState EvaluateMultiSheetCombinators(
+        NodeArena arena,
+        ArenaStyleState arenaState,
+        NodeId node,
+        int slot,
+        ReadOnlySpan<ResolvedStyleSheet> sheets,
+        in NodeMatchSnapshot prevSnapshot,
+        ulong currClassMask,
+        ulong currAttrMask,
+        ElementStateFlags currState,
+        bool hasDirtyAttr,
+        ulong dirtyAttrMask)
+    {
+        CombinatorExpansionState expansion = default;
+        var currScope = arenaState.GetNodeScopeUnchecked(slot);
+        var nodeTag = arena.GetTag(node);
+        var currClasses = arena.GetClassAtoms(node);
+
+        for (var i = 0; i < sheets.Length; i++)
+        {
+            var sh = sheets[i];
+            if (!sh.HasCombinatorRules) continue;
+
+            var fullSubtree = false;
+            var depthMask = 0UL;
+            sh.EvaluateCombinatorInvalidation(
+                arena, arenaState, node, nodeTag, in prevSnapshot,
+                currClasses, currClassMask, currAttrMask, currState, currScope,
+                hasDirtyAttr, dirtyAttrMask, ref fullSubtree, ref depthMask);
+            expansion.Merge(sh.ScopeId, fullSubtree, depthMask);
+        }
+
+        return expansion;
+    }
+
+    private static StyleChangeImpact ResolveDirtyRegisteredTreeCore(
+        NodeArena arena,
+        ArenaStyleState arenaState,
+        NodeId node,
+        bool hasAnyCombinators,
+        bool resolveDirtyNodes,
+        ulong ancestorClassMask,
+        ulong ancestorAttrMask,
+        ElementStateFlags ancestorStateMask,
+        CombinatorExpansionState expansion,
+        InheritedPropertyFlags incomingInherited,
+        in ComputedStyle parentComputed,
+        ref int recomputed,
+        ref int visited,
+        ref int expansions)
+    {
+        if (!arena.IsAlive(node)) return StyleChangeImpact.None;
+        visited++;
+
+        var dirty = arena.GetDirty(node);
+        var slot = arenaState.EnsureSlot(arena, node);
+        var nodeScope = arenaState.GetNodeScopeUnchecked(slot);
+
+        var isStyleDirty = resolveDirtyNodes && (dirty & DirtyFlags.Style) != 0;
+        var isForced = expansion.ShouldForceNode(nodeScope);
+        var shouldRecompute = isStyleDirty || isForced;
+
+        var impact = StyleChangeImpact.None;
+        var nextInherited = InheritedPropertyFlags.None;
+        ComputedStyle nextParentStyle = parentComputed;
+        ulong nodeClassMask = 0UL;
+        ulong nodeAttrMask = 0UL;
+        var nodeState = ElementStateFlags.None;
+        var combinedExpansion = expansion;
+
+        if (shouldRecompute)
+        {
+            var prevSnapshot = arenaState.GetMatchSnapshot(slot);
+            arenaState.GetDirtyAttrState(slot, out var hasDirtyAttr, out var dirtyAttrMask);
+
+            impact |= ResolveRegisteredNodeCore(
+                arena, arenaState, node,
+                propagateToChildren: false,
+                hasAncestorBloom: hasAnyCombinators,
+                ancestorClassMask, ancestorAttrMask, ancestorStateMask,
+                out nodeClassMask, out nodeAttrMask, out nodeState,
+                out var finalComputed, out var changedInherited, out var wasApplied);
+
+            if (wasApplied)
+            {
+                recomputed++;
+            }
+
+            nextParentStyle = finalComputed;
+            nextInherited = changedInherited;
+
+            if (hasAnyCombinators && isStyleDirty)
+            {
+                var localExpansion = EvaluateRegisteredCombinators(
+                    arena, arenaState, node, slot, in prevSnapshot,
+                    nodeClassMask, nodeAttrMask, nodeState, hasDirtyAttr, dirtyAttrMask);
+                if (localExpansion.IsActive)
+                {
+                    expansions++;
+                    if (localExpansion.ForceGlobalSubtree || localExpansion.ForceGlobalDepthMask != 0UL)
+                    {
+                        combinedExpansion.Merge(0, localExpansion.ForceGlobalSubtree, localExpansion.ForceGlobalDepthMask);
+                    }
+                    if (localExpansion.ScopedId != 0 && (localExpansion.ForceScopedSubtree || localExpansion.ForceScopedDepthMask != 0UL))
+                    {
+                        combinedExpansion.Merge(localExpansion.ScopedId, localExpansion.ForceScopedSubtree, localExpansion.ForceScopedDepthMask);
+                    }
+                }
+            }
+        }
+        else if (incomingInherited != InheritedPropertyFlags.None)
+        {
+            nextInherited = arenaState.ApplyInheritedValuesToNode(arena, node, in parentComputed, incomingInherited, out var inhImpact);
+            impact |= inhImpact;
+            nextParentStyle = parentComputed;
+        }
+
+        var childExpansion = combinedExpansion.StepToChildren();
+        var mayHaveDirtyDescendants = resolveDirtyNodes && (dirty & (DirtyFlags.SubtreeDirty | DirtyFlags.Layout)) != 0;
+        if (!mayHaveDirtyDescendants && !childExpansion.IsActive && nextInherited == InheritedPropertyFlags.None)
+        {
+            return impact;
+        }
+
+        ulong nextClassMask = ancestorClassMask;
+        ulong nextAttrMask = ancestorAttrMask;
+        var nextStateMask = ancestorStateMask;
+        if (hasAnyCombinators)
+        {
+            if (!shouldRecompute)
+            {
+                nodeClassMask = StyleSelector.ComputeClassBitmask(arena.GetClassAtoms(node));
+                nodeAttrMask = arenaState.GetAttributeBitmaskUnchecked(slot);
+                nodeState = arena.GetState(node);
+            }
+            nextClassMask |= nodeClassMask;
+            nextAttrMask |= nodeAttrMask;
+            nextStateMask |= nodeState;
+        }
+
+        var child = arena.GetTopology(node).FirstChild;
+        while (!child.IsNone)
+        {
+            impact |= ResolveDirtyRegisteredTreeCore(
+                arena, arenaState, child,
+                hasAnyCombinators, resolveDirtyNodes,
+                nextClassMask, nextAttrMask, nextStateMask,
+                childExpansion, nextInherited, in nextParentStyle,
+                ref recomputed, ref visited, ref expansions);
+            child = arena.GetTopology(child).NextSibling;
+        }
+
+        return impact;
+    }
+
+    private static StyleChangeImpact ResolveDirtySingleSheetTreeCore(
+        NodeArena arena,
+        ArenaStyleState arenaState,
+        NodeId node,
+        ResolvedStyleSheet sheet,
+        bool hasAnyCombinators,
+        bool resolveDirtyNodes,
+        ulong ancestorClassMask,
+        ulong ancestorAttrMask,
+        ElementStateFlags ancestorStateMask,
+        CombinatorExpansionState expansion,
+        InheritedPropertyFlags incomingInherited,
+        in ComputedStyle parentComputed,
+        ref int recomputed,
+        ref int visited,
+        ref int expansions)
+    {
+        if (!arena.IsAlive(node)) return StyleChangeImpact.None;
+        visited++;
+
+        var dirty = arena.GetDirty(node);
+        var slot = arenaState.EnsureSlot(arena, node);
+        var nodeScope = arenaState.GetNodeScopeUnchecked(slot);
+
+        var isStyleDirty = resolveDirtyNodes && (dirty & DirtyFlags.Style) != 0;
+        var isForced = expansion.ShouldForceNode(nodeScope);
+        var shouldRecompute = isStyleDirty || isForced;
+
+        var impact = StyleChangeImpact.None;
+        var nextInherited = InheritedPropertyFlags.None;
+        ComputedStyle nextParentStyle = parentComputed;
+        ulong nodeClassMask = 0UL;
+        ulong nodeAttrMask = 0UL;
+        var nodeState = ElementStateFlags.None;
+        var combinedExpansion = expansion;
+
+        if (shouldRecompute)
+        {
+            var prevSnapshot = arenaState.GetMatchSnapshot(slot);
+            arenaState.GetDirtyAttrState(slot, out var hasDirtyAttr, out var dirtyAttrMask);
+
+            impact |= ApplySingleSheetCore(
+                arena, arenaState, node, sheet,
+                propagateToChildren: false,
+                syncInheritedWhenSkipped: false,
+                hasAncestorBloom: hasAnyCombinators,
+                ancestorClassMask, ancestorAttrMask, ancestorStateMask,
+                out nodeClassMask, out nodeAttrMask, out nodeState,
+                out var finalComputed, out var changedInherited, out var wasApplied);
+
+            if (wasApplied)
+            {
+                recomputed++;
+                nextParentStyle = finalComputed;
+                nextInherited = changedInherited;
+            }
+            else if (incomingInherited != InheritedPropertyFlags.None)
+            {
+                nextInherited = arenaState.ApplyInheritedValuesToNode(arena, node, in parentComputed, incomingInherited, out var inhImpact);
+                impact |= inhImpact;
+                nextParentStyle = parentComputed;
+            }
+
+            if (hasAnyCombinators && isStyleDirty)
+            {
+                var fullSubtree = false;
+                var depthMask = 0UL;
+                sheet.EvaluateCombinatorInvalidation(
+                    arena, arenaState, node, arena.GetTag(node), in prevSnapshot,
+                    arena.GetClassAtoms(node), nodeClassMask, nodeAttrMask, nodeState,
+                    nodeScope, hasDirtyAttr, dirtyAttrMask,
+                    ref fullSubtree, ref depthMask);
+                if (combinedExpansion.Merge(sheet.ScopeId, fullSubtree, depthMask))
+                {
+                    expansions++;
+                }
+            }
+        }
+        else if (incomingInherited != InheritedPropertyFlags.None)
+        {
+            nextInherited = arenaState.ApplyInheritedValuesToNode(arena, node, in parentComputed, incomingInherited, out var inhImpact);
+            impact |= inhImpact;
+            nextParentStyle = parentComputed;
+        }
+
+        var childExpansion = combinedExpansion.StepToChildren();
+        var mayHaveDirtyDescendants = resolveDirtyNodes && (dirty & (DirtyFlags.SubtreeDirty | DirtyFlags.Layout)) != 0;
+        if (!mayHaveDirtyDescendants && !childExpansion.IsActive && nextInherited == InheritedPropertyFlags.None)
+        {
+            return impact;
+        }
+
+        ulong nextClassMask = ancestorClassMask;
+        ulong nextAttrMask = ancestorAttrMask;
+        var nextStateMask = ancestorStateMask;
+        if (hasAnyCombinators)
+        {
+            if (!shouldRecompute)
+            {
+                nodeClassMask = StyleSelector.ComputeClassBitmask(arena.GetClassAtoms(node));
+                nodeAttrMask = arenaState.GetAttributeBitmaskUnchecked(slot);
+                nodeState = arena.GetState(node);
+            }
+            nextClassMask |= nodeClassMask;
+            nextAttrMask |= nodeAttrMask;
+            nextStateMask |= nodeState;
+        }
+
+        var child = arena.GetTopology(node).FirstChild;
+        while (!child.IsNone)
+        {
+            impact |= ResolveDirtySingleSheetTreeCore(
+                arena, arenaState, child, sheet,
+                hasAnyCombinators, resolveDirtyNodes,
+                nextClassMask, nextAttrMask, nextStateMask,
+                childExpansion, nextInherited, in nextParentStyle,
+                ref recomputed, ref visited, ref expansions);
+            child = arena.GetTopology(child).NextSibling;
+        }
+
+        return impact;
+    }
+
+    private static StyleChangeImpact ResolveDirtyMultiSheetTreeCore(
+        NodeArena arena,
+        ArenaStyleState arenaState,
+        NodeId node,
+        ReadOnlySpan<ResolvedStyleSheet> sheets,
+        bool hasAnyCombinators,
+        bool resolveDirtyNodes,
+        ulong ancestorClassMask,
+        ulong ancestorAttrMask,
+        ElementStateFlags ancestorStateMask,
+        CombinatorExpansionState expansion,
+        InheritedPropertyFlags incomingInherited,
+        in ComputedStyle parentComputed,
+        ref int recomputed,
+        ref int visited,
+        ref int expansions)
+    {
+        if (!arena.IsAlive(node)) return StyleChangeImpact.None;
+        visited++;
+
+        var dirty = arena.GetDirty(node);
+        var slot = arenaState.EnsureSlot(arena, node);
+        var nodeScope = arenaState.GetNodeScopeUnchecked(slot);
+
+        var isStyleDirty = resolveDirtyNodes && (dirty & DirtyFlags.Style) != 0;
+        var isForced = expansion.ShouldForceNode(nodeScope);
+        var shouldRecompute = isStyleDirty || isForced;
+
+        var impact = StyleChangeImpact.None;
+        var nextInherited = InheritedPropertyFlags.None;
+        ComputedStyle nextParentStyle = parentComputed;
+        ulong nodeClassMask = 0UL;
+        ulong nodeAttrMask = 0UL;
+        var nodeState = ElementStateFlags.None;
+        var combinedExpansion = expansion;
+
+        if (shouldRecompute)
+        {
+            var prevSnapshot = arenaState.GetMatchSnapshot(slot);
+            arenaState.GetDirtyAttrState(slot, out var hasDirtyAttr, out var dirtyAttrMask);
+
+            impact |= ApplyMultiSheetCore(
+                arena, arenaState, node, sheets,
+                propagateToChildren: false,
+                syncInheritedWhenSkipped: false,
+                hasAncestorBloom: hasAnyCombinators,
+                ancestorClassMask, ancestorAttrMask, ancestorStateMask,
+                out nodeClassMask, out nodeAttrMask, out nodeState,
+                out var finalComputed, out var changedInherited, out var wasApplied);
+
+            if (wasApplied)
+            {
+                recomputed++;
+                nextParentStyle = finalComputed;
+                nextInherited = changedInherited;
+            }
+            else if (incomingInherited != InheritedPropertyFlags.None)
+            {
+                nextInherited = arenaState.ApplyInheritedValuesToNode(arena, node, in parentComputed, incomingInherited, out var inhImpact);
+                impact |= inhImpact;
+                nextParentStyle = parentComputed;
+            }
+
+            if (hasAnyCombinators && isStyleDirty)
+            {
+                var localExpansion = EvaluateMultiSheetCombinators(
+                    arena, arenaState, node, slot, sheets, in prevSnapshot,
+                    nodeClassMask, nodeAttrMask, nodeState, hasDirtyAttr, dirtyAttrMask);
+                if (localExpansion.IsActive)
+                {
+                    expansions++;
+                    if (localExpansion.ForceGlobalSubtree || localExpansion.ForceGlobalDepthMask != 0UL)
+                    {
+                        combinedExpansion.Merge(0, localExpansion.ForceGlobalSubtree, localExpansion.ForceGlobalDepthMask);
+                    }
+                    if (localExpansion.ScopedId != 0 && (localExpansion.ForceScopedSubtree || localExpansion.ForceScopedDepthMask != 0UL))
+                    {
+                        combinedExpansion.Merge(localExpansion.ScopedId, localExpansion.ForceScopedSubtree, localExpansion.ForceScopedDepthMask);
+                    }
+                }
+            }
+        }
+        else if (incomingInherited != InheritedPropertyFlags.None)
+        {
+            nextInherited = arenaState.ApplyInheritedValuesToNode(arena, node, in parentComputed, incomingInherited, out var inhImpact);
+            impact |= inhImpact;
+            nextParentStyle = parentComputed;
+        }
+
+        var childExpansion = combinedExpansion.StepToChildren();
+        var mayHaveDirtyDescendants = resolveDirtyNodes && (dirty & (DirtyFlags.SubtreeDirty | DirtyFlags.Layout)) != 0;
+        if (!mayHaveDirtyDescendants && !childExpansion.IsActive && nextInherited == InheritedPropertyFlags.None)
+        {
+            return impact;
+        }
+
+        ulong nextClassMask = ancestorClassMask;
+        ulong nextAttrMask = ancestorAttrMask;
+        var nextStateMask = ancestorStateMask;
+        if (hasAnyCombinators)
+        {
+            if (!shouldRecompute)
+            {
+                nodeClassMask = StyleSelector.ComputeClassBitmask(arena.GetClassAtoms(node));
+                nodeAttrMask = arenaState.GetAttributeBitmaskUnchecked(slot);
+                nodeState = arena.GetState(node);
+            }
+            nextClassMask |= nodeClassMask;
+            nextAttrMask |= nodeAttrMask;
+            nextStateMask |= nodeState;
+        }
+
+        var child = arena.GetTopology(node).FirstChild;
+        while (!child.IsNone)
+        {
+            impact |= ResolveDirtyMultiSheetTreeCore(
+                arena, arenaState, child, sheets,
+                hasAnyCombinators, resolveDirtyNodes,
+                nextClassMask, nextAttrMask, nextStateMask,
+                childExpansion, nextInherited, in nextParentStyle,
+                ref recomputed, ref visited, ref expansions);
+            child = arena.GetTopology(child).NextSibling;
+        }
+
+        return impact;
+    }
+
     private static StyleChangeImpact ResolveRegisteredTreeCore(
         NodeArena arena,
         ArenaStyleState arenaState,
@@ -655,7 +1641,8 @@ public static class StyleResolver
             propagateToChildren: false,
             hasAncestorBloom: true,
             ancestorClassMask, ancestorAttrMask, ancestorStateMask,
-            out var nodeClassMask, out var nodeAttrMask, out var nodeState);
+            out var nodeClassMask, out var nodeAttrMask, out var nodeState,
+            out _, out _, out _);
 
         var nextClassMask = ancestorClassMask | nodeClassMask;
         var nextAttrMask = ancestorAttrMask | nodeAttrMask;
@@ -682,7 +1669,10 @@ public static class StyleResolver
         ElementStateFlags ancestorStateMask,
         out ulong nodeClassMask,
         out ulong nodeAttrMask,
-        out ElementStateFlags nodeState)
+        out ElementStateFlags nodeState,
+        out ComputedStyle finalComputed,
+        out InheritedPropertyFlags changedInherited,
+        out bool wasApplied)
     {
         var slot = arenaState.EnsureSlot(arena, node);
         var nodeScope = arenaState.GetNodeScopeUnchecked(slot);
@@ -691,10 +1681,17 @@ public static class StyleResolver
 
         if (globalSheets.Count == 0 && !hasScoped)
         {
-            nodeClassMask = StyleSelector.ComputeClassBitmask(arena.GetClassAtoms(node));
+            var classes = arena.GetClassAtoms(node);
+            nodeClassMask = StyleSelector.ComputeClassBitmask(classes);
             nodeAttrMask = arenaState.GetAttributeBitmaskUnchecked(slot);
             nodeState = arena.GetState(node);
+            var previous = arenaState.GetPreviousComputedOrArena(arena, node, slot);
             SyncForeignNodeInherited(arena, arenaState, node);
+            finalComputed = arenaState.GetComputed(arena, node);
+            changedInherited = ArenaStyleState.DiffInherited(in previous, in finalComputed);
+            arenaState.RecordMatchSnapshot(slot, nodeState, classes, nodeClassMask, nodeAttrMask, nodeScope);
+            arena.ClearDirty(node, DirtyFlags.Style);
+            wasApplied = false;
             return StyleChangeImpact.None;
         }
 
@@ -704,7 +1701,8 @@ public static class StyleResolver
                 arena, arenaState, node, scopedSheet!,
                 propagateToChildren, syncInheritedWhenSkipped: true,
                 hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
-                out nodeClassMask, out nodeAttrMask, out nodeState);
+                out nodeClassMask, out nodeAttrMask, out nodeState,
+                out finalComputed, out changedInherited, out wasApplied);
         }
 
         if (globalSheets.Count == 1 && !hasScoped)
@@ -713,25 +1711,17 @@ public static class StyleResolver
                 arena, arenaState, node, globalSheets[0],
                 propagateToChildren, syncInheritedWhenSkipped: true,
                 hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
-                out nodeClassMask, out nodeAttrMask, out nodeState);
+                out nodeClassMask, out nodeAttrMask, out nodeState,
+                out finalComputed, out changedInherited, out wasApplied);
         }
 
-        var count = globalSheets.Count + (hasScoped ? 1 : 0);
-        var combined = new ResolvedStyleSheet[count];
-        for (var i = 0; i < globalSheets.Count; i++)
-        {
-            combined[i] = globalSheets[i];
-        }
-        if (hasScoped)
-        {
-            combined[globalSheets.Count] = scopedSheet!;
-        }
-
+        var combined = arenaState.GetCombinedSheetsSpan(hasScoped ? scopedSheet : null);
         return ApplyMultiSheetCore(
             arena, arenaState, node, combined,
             propagateToChildren, syncInheritedWhenSkipped: true,
             hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
-            out nodeClassMask, out nodeAttrMask, out nodeState);
+            out nodeClassMask, out nodeAttrMask, out nodeState,
+            out finalComputed, out changedInherited, out wasApplied);
     }
 
     private static StyleChangeImpact ApplyStyleTreeCore(
@@ -751,7 +1741,8 @@ public static class StyleResolver
             syncInheritedWhenSkipped: true,
             hasAncestorBloom: true,
             ancestorClassMask, ancestorAttrMask, ancestorStateMask,
-            out var nodeClassMask, out var nodeAttrMask, out var nodeState);
+            out var nodeClassMask, out var nodeAttrMask, out var nodeState,
+            out _, out _, out _);
 
         var nextAncestorClassMask = ancestorClassMask | nodeClassMask;
         var nextAncestorAttrMask = ancestorAttrMask | nodeAttrMask;
@@ -786,7 +1777,8 @@ public static class StyleResolver
             syncInheritedWhenSkipped: true,
             hasAncestorBloom: true,
             ancestorClassMask, ancestorAttrMask, ancestorStateMask,
-            out var nodeClassMask, out var nodeAttrMask, out var nodeState);
+            out var nodeClassMask, out var nodeAttrMask, out var nodeState,
+            out _, out _, out _);
 
         var nextClassMask = ancestorClassMask | nodeClassMask;
         var nextAttrMask = ancestorAttrMask | nodeAttrMask;
@@ -817,7 +1809,10 @@ public static class StyleResolver
         ElementStateFlags ancestorStateMask,
         out ulong nodeClassMask,
         out ulong nodeAttrMask,
-        out ElementStateFlags nodeState)
+        out ElementStateFlags nodeState,
+        out ComputedStyle finalComputed,
+        out InheritedPropertyFlags changedInherited,
+        out bool wasApplied)
     {
         var slot = arenaState.EnsureSlot(arena, node);
         var classes = arena.GetClassAtoms(node);
@@ -832,6 +1827,9 @@ public static class StyleResolver
             {
                 SyncForeignNodeInherited(arena, arenaState, node);
             }
+            finalComputed = arenaState.GetComputed(arena, node);
+            changedInherited = InheritedPropertyFlags.None;
+            wasApplied = false;
             return StyleChangeImpact.None;
         }
 
@@ -856,7 +1854,11 @@ public static class StyleResolver
             rule.Declarations.ApplyTo(ref ruleComputed, ref ruleExplicit);
         }
 
-        return FinalizeAndCommit(arena, arenaState, node, slot, in previous, in ruleComputed, ruleExplicit, propagateToChildren);
+        wasApplied = true;
+        return FinalizeAndCommit(
+            arena, arenaState, node, slot, in previous, in ruleComputed, ruleExplicit,
+            nodeState, classes, nodeClassMask, nodeAttrMask, nodeScope,
+            propagateToChildren, out finalComputed, out changedInherited);
     }
 
     private static StyleChangeImpact ApplyMultiSheetCore(
@@ -872,7 +1874,10 @@ public static class StyleResolver
         ElementStateFlags ancestorStateMask,
         out ulong nodeClassMask,
         out ulong nodeAttrMask,
-        out ElementStateFlags nodeState)
+        out ElementStateFlags nodeState,
+        out ComputedStyle finalComputed,
+        out InheritedPropertyFlags changedInherited,
+        out bool wasApplied)
     {
         var slot = arenaState.EnsureSlot(arena, node);
         var classes = arena.GetClassAtoms(node);
@@ -903,6 +1908,9 @@ public static class StyleResolver
             {
                 SyncForeignNodeInherited(arena, arenaState, node);
             }
+            finalComputed = arenaState.GetComputed(arena, node);
+            changedInherited = InheritedPropertyFlags.None;
+            wasApplied = false;
             return StyleChangeImpact.None;
         }
 
@@ -912,7 +1920,8 @@ public static class StyleResolver
                 arena, arenaState, node, sheets[singleApplicableIndex],
                 propagateToChildren, syncInheritedWhenSkipped,
                 hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
-                out nodeClassMask, out nodeAttrMask, out nodeState);
+                out nodeClassMask, out nodeAttrMask, out nodeState,
+                out finalComputed, out changedInherited, out wasApplied);
         }
 
         var previous = arenaState.GetPreviousComputedOrArena(arena, node, slot);
@@ -962,7 +1971,11 @@ public static class StyleResolver
                 sheets[bestSheet], startIndex: cursors[bestSheet] + 1);
         }
 
-        return FinalizeAndCommit(arena, arenaState, node, slot, in previous, in ruleComputed, ruleExplicit, propagateToChildren);
+        wasApplied = true;
+        return FinalizeAndCommit(
+            arena, arenaState, node, slot, in previous, in ruleComputed, ruleExplicit,
+            nodeState, classes, nodeClassMask, nodeAttrMask, nodeScope,
+            propagateToChildren, out finalComputed, out changedInherited);
     }
 
     private static int FindNextMatchingRule(
@@ -1020,25 +2033,30 @@ public static class StyleResolver
         in ComputedStyle previous,
         in ComputedStyle ruleComputed,
         InheritedPropertyFlags ruleExplicit,
-        bool propagateToChildren)
+        ElementStateFlags nodeState,
+        IReadOnlyCollection<ushort> classes,
+        ulong nodeClassMask,
+        ulong nodeAttrMask,
+        ushort nodeScope,
+        bool propagateToChildren,
+        out ComputedStyle finalComputed,
+        out InheritedPropertyFlags changedInherited)
     {
-        var finalComputed = ruleComputed;
+        finalComputed = ruleComputed;
         var finalExplicit = ruleExplicit;
         var inlineDecl = arenaState.GetInlineRaw(slot);
         inlineDecl?.ApplyTo(ref finalComputed, ref finalExplicit);
 
         arenaState.SetRuleAndComputed(slot, in ruleComputed, ruleExplicit, in finalComputed, finalExplicit);
+        arenaState.RecordMatchSnapshot(slot, nodeState, classes, nodeClassMask, nodeAttrMask, nodeScope);
 
         var impact = CommitComputedStyle(arena, node, in previous, in finalComputed, updateThemeHash: true);
         arena.ClearDirty(node, DirtyFlags.Style);
 
-        if (propagateToChildren)
+        changedInherited = ArenaStyleState.DiffInherited(in previous, in finalComputed);
+        if (propagateToChildren && changedInherited != InheritedPropertyFlags.None)
         {
-            var changedInherited = ArenaStyleState.DiffInherited(in previous, in finalComputed);
-            if (changedInherited != InheritedPropertyFlags.None)
-            {
-                arenaState.PropagateInheritedToChildren(arena, node, in finalComputed, changedInherited);
-            }
+            arenaState.PropagateInheritedToChildren(arena, node, in finalComputed, changedInherited);
         }
 
         return impact;
