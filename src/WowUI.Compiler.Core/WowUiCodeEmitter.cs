@@ -138,7 +138,7 @@ public static class WowUiCodeEmitter
 
         AppendLf(sb, "    protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)");
         AppendLf(sb, "    {");
-        var emitCtx = new EmitContext(doc.FilePath);
+        var emitCtx = new EmitContext(doc.FilePath, CollectDeclaredSignalNames(doc));
         var rootScope = new EmitScope("ctx", "disposables", parentVar: null, insertBeforeVar: null, isDirectSlotChild: false, indent: "        ");
         var rootVar = EmitTemplateElement(sb, emitCtx, rootScope, doc.TemplateRoot);
         sb.Append("        return ").Append(rootVar).Append(";\n");
@@ -166,16 +166,25 @@ public static class WowUiCodeEmitter
     private sealed class EmitContext
     {
         public string FilePath { get; }
+        public HashSet<string> DeclaredSignalNames { get; }
         public int NodeCounter { get; set; }
         public int SlotCounter { get; set; }
         public int LoopCounter { get; set; }
         public int LambdaCounter { get; set; }
+        public int StyleDeclCounter { get; set; }
         public bool NeedsForHelper { get; set; }
         public bool NeedsSwitchHelper { get; set; }
-        public bool NeedsLoopClickHelper { get; set; }
+        public bool NeedsEventHelper { get; set; }
+        public bool NeedsLoopEventHelper { get; set; }
+        public bool NeedsBindValueHelper { get; set; }
+        public bool NeedsStyleHelper { get; set; }
         public List<LoopBinding> LoopScopes { get; } = new List<LoopBinding>();
 
-        public EmitContext(string filePath) => FilePath = filePath;
+        public EmitContext(string filePath, HashSet<string> declaredSignalNames)
+        {
+            FilePath = filePath;
+            DeclaredSignalNames = declaredSignalNames;
+        }
 
         public string FormatLoopLocals(bool peek)
         {
@@ -274,11 +283,138 @@ public static class WowUiCodeEmitter
             AppendLf(sb, "        => global::System.Collections.Generic.EqualityComparer<T>.Default.Equals(left, right);");
         }
 
-        if (emitCtx.NeedsLoopClickHelper)
+        if (emitCtx.NeedsEventHelper)
         {
             sb.Append('\n');
-            AppendLf(sb, "    private static void __BindLoopClick(NodeArena arena, NodeId node, Func<Action> handlerFactory)");
-            AppendLf(sb, "        => arena.BindEvent(node, EventKind.Click, () => handlerFactory()?.Invoke());");
+            AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Action? handler)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        if (handler is null) return;");
+            AppendLf(sb, "        Action<RoutedEvent> wrapper = _ => handler();");
+            AppendLf(sb, "        arena.AddEventListener(node, kind, wrapper);");
+            AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { if (arena.IsAlive(node)) arena.RemoveEventListener(node, kind, wrapper); }));");
+            AppendLf(sb, "    }");
+            sb.Append('\n');
+            AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Action<RoutedEvent>? handler)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        if (handler is null) return;");
+            AppendLf(sb, "        arena.AddEventListener(node, kind, handler);");
+            AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { if (arena.IsAlive(node)) arena.RemoveEventListener(node, kind, handler); }));");
+            AppendLf(sb, "    }");
+        }
+
+        if (emitCtx.NeedsLoopEventHelper)
+        {
+            sb.Append('\n');
+            AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<Action?> handlerFactory)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        Action<RoutedEvent> wrapper = _ => handlerFactory()?.Invoke();");
+            AppendLf(sb, "        arena.AddEventListener(node, kind, wrapper);");
+            AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { if (arena.IsAlive(node)) arena.RemoveEventListener(node, kind, wrapper); }));");
+            AppendLf(sb, "    }");
+            sb.Append('\n');
+            AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<Action<RoutedEvent>?> handlerFactory)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        Action<RoutedEvent> wrapper = e => handlerFactory()?.Invoke(e);");
+            AppendLf(sb, "        arena.AddEventListener(node, kind, wrapper);");
+            AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { if (arena.IsAlive(node)) arena.RemoveEventListener(node, kind, wrapper); }));");
+            AppendLf(sb, "    }");
+        }
+
+        if (emitCtx.NeedsBindValueHelper)
+        {
+            sb.Append('\n');
+            AppendLf(sb, "    private static void __BindTwoWayCore(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<string> readText, Action<string> writeText, Func<object?>? notifySourceGetter, string? propertyName)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        var scheduler = ReactiveScheduler.Current;");
+            AppendLf(sb, "        var disposed = false;");
+            AppendLf(sb, "        var updatingFromInput = false;");
+            AppendLf(sb, "        global::System.ComponentModel.INotifyPropertyChanged? activeNpc = null;");
+            AppendLf(sb, "        void PushToNode()");
+            AppendLf(sb, "        {");
+            AppendLf(sb, "            if (disposed || updatingFromInput || !arena.IsAlive(node)) return;");
+            AppendLf(sb, "            var text = readText() ?? string.Empty;");
+            AppendLf(sb, "            if (!string.Equals(arena.GetText(node), text, StringComparison.Ordinal)) arena.SetText(node, text);");
+            AppendLf(sb, "        }");
+            AppendLf(sb, "        void OnPropChanged(object? sender, global::System.ComponentModel.PropertyChangedEventArgs e)");
+            AppendLf(sb, "        {");
+            AppendLf(sb, "            if (disposed || (!string.IsNullOrEmpty(e.PropertyName) && !string.Equals(e.PropertyName, propertyName, StringComparison.Ordinal))) return;");
+            AppendLf(sb, "            if (scheduler.CheckAccess()) PushToNode();");
+            AppendLf(sb, "            else scheduler.PostToFrame(PushToNode);");
+            AppendLf(sb, "        }");
+            AppendLf(sb, "        void OnTextInput(RoutedEvent evt)");
+            AppendLf(sb, "        {");
+            AppendLf(sb, "            if (disposed || !arena.IsAlive(node)) return;");
+            AppendLf(sb, "            var incoming = evt.Text ?? string.Empty;");
+            AppendLf(sb, "            if (!string.Equals(arena.GetText(node), incoming, StringComparison.Ordinal)) arena.SetText(node, incoming);");
+            AppendLf(sb, "            updatingFromInput = true;");
+            AppendLf(sb, "            try { writeText(incoming); } finally { updatingFromInput = false; }");
+            AppendLf(sb, "        }");
+            AppendLf(sb, "        arena.AddEventListener(node, EventKind.TextInput, OnTextInput);");
+            AppendLf(sb, "        ReactiveEffect? effect = null;");
+            AppendLf(sb, "        var initialized = false;");
+            AppendLf(sb, "        try");
+            AppendLf(sb, "        {");
+            AppendLf(sb, "            effect = new ReactiveEffect(() =>");
+            AppendLf(sb, "            {");
+            AppendLf(sb, "                var nextNpc = notifySourceGetter is not null ? notifySourceGetter() as global::System.ComponentModel.INotifyPropertyChanged : null;");
+            AppendLf(sb, "                if (!ReferenceEquals(activeNpc, nextNpc))");
+            AppendLf(sb, "                {");
+            AppendLf(sb, "                    if (activeNpc is not null) activeNpc.PropertyChanged -= OnPropChanged;");
+            AppendLf(sb, "                    activeNpc = nextNpc;");
+            AppendLf(sb, "                    if (activeNpc is not null) activeNpc.PropertyChanged += OnPropChanged;");
+            AppendLf(sb, "                }");
+            AppendLf(sb, "                PushToNode();");
+            AppendLf(sb, "            }, scheduler);");
+            AppendLf(sb, "            initialized = true;");
+            AppendLf(sb, "        }");
+            AppendLf(sb, "        finally");
+            AppendLf(sb, "        {");
+            AppendLf(sb, "            if (!initialized)");
+            AppendLf(sb, "            {");
+            AppendLf(sb, "                disposed = true;");
+            AppendLf(sb, "                effect?.Dispose();");
+            AppendLf(sb, "                if (activeNpc is not null) { activeNpc.PropertyChanged -= OnPropChanged; activeNpc = null; }");
+            AppendLf(sb, "                if (arena.IsAlive(node)) arena.RemoveEventListener(node, EventKind.TextInput, OnTextInput);");
+            AppendLf(sb, "            }");
+            AppendLf(sb, "        }");
+            AppendLf(sb, "        disposables.Add(new ActionDisposable(() =>");
+            AppendLf(sb, "        {");
+            AppendLf(sb, "            disposed = true;");
+            AppendLf(sb, "            if (activeNpc is not null) { activeNpc.PropertyChanged -= OnPropChanged; activeNpc = null; }");
+            AppendLf(sb, "            if (arena.IsAlive(node)) arena.RemoveEventListener(node, EventKind.TextInput, OnTextInput);");
+            AppendLf(sb, "        }));");
+            AppendLf(sb, "        disposables.Add(effect);");
+            AppendLf(sb, "    }");
+            sb.Append('\n');
+            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<string?> getter, Action<string> setter, Func<object?>? notifySourceGetter = null, string? propertyName = null)");
+            AppendLf(sb, "        => __BindTwoWayCore(arena, node, ref disposables, () => getter() ?? string.Empty, setter, notifySourceGetter, propertyName);");
+            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<int> getter, Action<int> setter, Func<object?>? notifySourceGetter = null, string? propertyName = null)");
+            AppendLf(sb, "        => __BindTwoWayCore(arena, node, ref disposables, () => getter().ToString(global::System.Globalization.CultureInfo.InvariantCulture), s => { if (int.TryParse(s, global::System.Globalization.NumberStyles.Integer, global::System.Globalization.CultureInfo.InvariantCulture, out var v)) setter(v); }, notifySourceGetter, propertyName);");
+            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<float> getter, Action<float> setter, Func<object?>? notifySourceGetter = null, string? propertyName = null)");
+            AppendLf(sb, "        => __BindTwoWayCore(arena, node, ref disposables, () => getter().ToString(global::System.Globalization.CultureInfo.InvariantCulture), s => { if (float.TryParse(s, global::System.Globalization.NumberStyles.Float, global::System.Globalization.CultureInfo.InvariantCulture, out var v)) setter(v); }, notifySourceGetter, propertyName);");
+            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<double> getter, Action<double> setter, Func<object?>? notifySourceGetter = null, string? propertyName = null)");
+            AppendLf(sb, "        => __BindTwoWayCore(arena, node, ref disposables, () => getter().ToString(global::System.Globalization.CultureInfo.InvariantCulture), s => { if (double.TryParse(s, global::System.Globalization.NumberStyles.Float, global::System.Globalization.CultureInfo.InvariantCulture, out var v)) setter(v); }, notifySourceGetter, propertyName);");
+            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<decimal> getter, Action<decimal> setter, Func<object?>? notifySourceGetter = null, string? propertyName = null)");
+            AppendLf(sb, "        => __BindTwoWayCore(arena, node, ref disposables, () => getter().ToString(global::System.Globalization.CultureInfo.InvariantCulture), s => { if (decimal.TryParse(s, global::System.Globalization.NumberStyles.Number, global::System.Globalization.CultureInfo.InvariantCulture, out var v)) setter(v); }, notifySourceGetter, propertyName);");
+            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<bool> getter, Action<bool> setter, Func<object?>? notifySourceGetter = null, string? propertyName = null)");
+            AppendLf(sb, "        => __BindTwoWayCore(arena, node, ref disposables, () => getter() ? \"true\" : \"false\", s => { if (bool.TryParse(s, out var v)) setter(v); }, notifySourceGetter, propertyName);");
+        }
+
+        if (emitCtx.NeedsStyleHelper)
+        {
+            sb.Append('\n');
+            AppendLf(sb, "    private static void __SetStyleWidth(StyleDeclaration d, float px) { d.Width = px; d.WidthLength = Optional<CssLength>.None; }");
+            AppendLf(sb, "    private static void __SetStyleWidth(StyleDeclaration d, CssLength len) { d.WidthLength = len; d.Width = Optional<float>.None; }");
+            AppendLf(sb, "    private static void __SetStyleHeight(StyleDeclaration d, float px) { d.Height = px; d.HeightLength = Optional<CssLength>.None; }");
+            AppendLf(sb, "    private static void __SetStyleHeight(StyleDeclaration d, CssLength len) { d.HeightLength = len; d.Height = Optional<float>.None; }");
+            AppendLf(sb, "    private static void __SetStyleBorderRadius(StyleDeclaration d, float px) { d.BorderRadius = px; d.BorderRadiusLength = Optional<CssLength>.None; }");
+            AppendLf(sb, "    private static void __SetStyleBorderRadius(StyleDeclaration d, CssLength len) { d.BorderRadiusLength = len; d.BorderRadius = Optional<float>.None; }");
+            AppendLf(sb, "    private static void __SetStyleFontSize(StyleDeclaration d, float px) { d.FontSize = px; d.FontSizeLength = Optional<CssLength>.None; }");
+            AppendLf(sb, "    private static void __SetStyleFontSize(StyleDeclaration d, CssLength len) { d.FontSizeLength = len; d.FontSize = Optional<float>.None; }");
+            AppendLf(sb, "    private static void __SetStyleBackground(StyleDeclaration d, ColorRgba c) { d.Background = c; }");
+            AppendLf(sb, "    private static void __SetStyleBackground(StyleDeclaration d, string? s) { if (s is not null && ColorRgba.TryParse(s, out var c)) d.Background = c; }");
+            AppendLf(sb, "    private static void __SetStyleColor(StyleDeclaration d, ColorRgba c) { d.Color = c; }");
+            AppendLf(sb, "    private static void __SetStyleColor(StyleDeclaration d, string? s) { if (s is not null && ColorRgba.TryParse(s, out var c)) d.Color = c; }");
         }
     }
 
@@ -334,6 +470,12 @@ public static class WowUiCodeEmitter
             }
         }
 
+        var styleBindings = new List<(string PropKey, string RawVal, WowSourceSpan Span)>();
+        string? commandExpr = null;
+        var commandSpan = WowSourceSpan.Empty;
+        string? commandParamExpr = null;
+        var commandParamSpan = WowSourceSpan.Empty;
+
         foreach (var kv in elem.Attributes)
         {
             elem.AttributeValueSpans.TryGetValue(kv.Key, out var valueSpan);
@@ -369,20 +511,47 @@ public static class WowUiCodeEmitter
                     sb.Append("))); }\n");
                 }
             }
-            else if (kv.Key.Equals("onClick", StringComparison.OrdinalIgnoreCase))
+            else if (kv.Key.StartsWith("bind:", StringComparison.Ordinal))
+            {
+                var targetProp = kv.Key.Substring("bind:".Length);
+                if (string.Equals(targetProp, "value", StringComparison.OrdinalIgnoreCase))
+                {
+                    EmitBindValue(sb, emitCtx, scope, varName, UnwrapBraces(kv.Value), valueSpan, loopLocalsReactive);
+                }
+            }
+            else if (kv.Key.StartsWith("style:", StringComparison.Ordinal))
+            {
+                var styleProp = kv.Key.Substring("style:".Length);
+                styleBindings.Add((styleProp, kv.Value, valueSpan));
+            }
+            else if (kv.Key.Equals("command", StringComparison.OrdinalIgnoreCase))
+            {
+                commandExpr = UnwrapBraces(kv.Value);
+                commandSpan = valueSpan;
+            }
+            else if (kv.Key.Equals("commandParameter", StringComparison.OrdinalIgnoreCase) ||
+                     kv.Key.Equals("command-parameter", StringComparison.OrdinalIgnoreCase))
+            {
+                commandParamExpr = UnwrapBraces(kv.Value);
+                commandParamSpan = valueSpan;
+            }
+            else if (TryMapEventAttribute(kv.Key, out var eventKindName))
             {
                 var expr = UnwrapBraces(kv.Value);
                 if (loopLocalsPeek.Length > 0)
                 {
-                    emitCtx.NeedsLoopClickHelper = true;
-                    sb.Append(indent).Append("__BindLoopClick(").Append(ctxVar).Append(".Arena, ").Append(varName)
+                    emitCtx.NeedsLoopEventHelper = true;
+                    sb.Append(indent).Append("__BindLoopEvent(").Append(ctxVar).Append(".Arena, ").Append(varName)
+                      .Append(", EventKind.").Append(eventKindName).Append(", ref ").Append(dispVar)
                       .Append(", () => { ").Append(loopLocalsPeek).Append("return");
                     AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
                     sb.Append("; });\n");
                 }
                 else
                 {
-                    sb.Append(indent).Append(ctxVar).Append(".Arena.BindEvent(").Append(varName).Append(", EventKind.Click,");
+                    emitCtx.NeedsEventHelper = true;
+                    sb.Append(indent).Append("__BindEvent(").Append(ctxVar).Append(".Arena, ").Append(varName)
+                      .Append(", EventKind.").Append(eventKindName).Append(", ref ").Append(dispVar).Append(',');
                     AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
                     sb.Append(");\n");
                 }
@@ -407,6 +576,16 @@ public static class WowUiCodeEmitter
                       .Append(EscapeString(kv.Value)).Append("\");\n");
                 }
             }
+        }
+
+        if (commandExpr != null)
+        {
+            EmitCommandBinding(sb, emitCtx, scope, varName, commandExpr, commandSpan, commandParamExpr, commandParamSpan, loopLocalsReactive);
+        }
+
+        if (styleBindings.Count > 0)
+        {
+            EmitInlineStyleBindings(sb, emitCtx, scope, varName, styleBindings, loopLocalsReactive);
         }
 
         // Partition child nodes into inline text/interpolations vs structural children (elements & control-flow)
@@ -435,6 +614,371 @@ public static class WowUiCodeEmitter
         }
 
         return varName;
+    }
+
+    private static HashSet<string> CollectDeclaredSignalNames(WowUiDocument doc)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < doc.Params.Count; i++)
+        {
+            var t = doc.Params[i].TypeName.Trim();
+            if (t.StartsWith("Signal<", StringComparison.Ordinal) ||
+                t.StartsWith("WowUI.Reactive.Signal<", StringComparison.Ordinal))
+            {
+                names.Add(doc.Params[i].PropertyName);
+            }
+        }
+
+        var script = doc.ScriptCode;
+        if (string.IsNullOrWhiteSpace(script)) return names;
+
+        var pos = 0;
+        var len = script.Length;
+        while (pos < len)
+        {
+            var idx = script.IndexOf("Signal<", pos, StringComparison.Ordinal);
+            if (idx < 0) break;
+
+            // Ensure word boundary before "Signal<" (allow '.' for WowUI.Reactive.Signal<)
+            if (idx > 0 && (char.IsLetterOrDigit(script[idx - 1]) || script[idx - 1] == '_'))
+            {
+                pos = idx + 7;
+                continue;
+            }
+
+            // Skip balanced generic type arguments '<...>'
+            var cursor = idx + 6;
+            var depth = 0;
+            while (cursor < len)
+            {
+                if (script[cursor] == '<') depth++;
+                else if (script[cursor] == '>')
+                {
+                    depth--;
+                    if (depth == 0) { cursor++; break; }
+                }
+                cursor++;
+            }
+            if (depth != 0) break;
+
+            // Optional nullable '?' after Signal<T>
+            if (cursor < len && script[cursor] == '?') cursor++;
+
+            var wsStart = cursor;
+            while (cursor < len && (script[cursor] == ' ' || script[cursor] == '\t')) cursor++;
+            if (cursor > wsStart && cursor < len && (char.IsLetter(script[cursor]) || script[cursor] == '_'))
+            {
+                var idStart = cursor++;
+                while (cursor < len && (char.IsLetterOrDigit(script[cursor]) || script[cursor] == '_')) cursor++;
+                var ident = script.Substring(idStart, cursor - idStart);
+                if (ident != "new" && ident != "where" && ident != "return")
+                {
+                    names.Add(ident);
+                }
+            }
+
+            pos = cursor;
+        }
+
+        return names;
+    }
+
+    private static bool TryMapEventAttribute(string attrName, out string eventKindName)
+    {
+        if (attrName.Equals("onClick", StringComparison.OrdinalIgnoreCase)) { eventKindName = "Click"; return true; }
+        if (attrName.Equals("onDoubleClick", StringComparison.OrdinalIgnoreCase)) { eventKindName = "DoubleClick"; return true; }
+        if (attrName.Equals("onPointerDown", StringComparison.OrdinalIgnoreCase)) { eventKindName = "PointerDown"; return true; }
+        if (attrName.Equals("onPointerUp", StringComparison.OrdinalIgnoreCase)) { eventKindName = "PointerUp"; return true; }
+        if (attrName.Equals("onPointerEnter", StringComparison.OrdinalIgnoreCase)) { eventKindName = "PointerEnter"; return true; }
+        if (attrName.Equals("onPointerLeave", StringComparison.OrdinalIgnoreCase)) { eventKindName = "PointerLeave"; return true; }
+        if (attrName.Equals("onPointerMove", StringComparison.OrdinalIgnoreCase)) { eventKindName = "PointerMove"; return true; }
+        if (attrName.Equals("onKeyDown", StringComparison.OrdinalIgnoreCase)) { eventKindName = "KeyDown"; return true; }
+        if (attrName.Equals("onKeyUp", StringComparison.OrdinalIgnoreCase)) { eventKindName = "KeyUp"; return true; }
+        if (attrName.Equals("onFocus", StringComparison.OrdinalIgnoreCase)) { eventKindName = "Focus"; return true; }
+        if (attrName.Equals("onBlur", StringComparison.OrdinalIgnoreCase)) { eventKindName = "Blur"; return true; }
+        eventKindName = string.Empty;
+        return false;
+    }
+
+    private static void EmitBindValue(
+        StringBuilder sb,
+        EmitContext emitCtx,
+        EmitScope scope,
+        string varName,
+        string rawExpr,
+        WowSourceSpan valueSpan,
+        string loopLocalsReactive)
+    {
+        emitCtx.NeedsBindValueHelper = true;
+        var indent = scope.Indent;
+        var ctxVar = scope.CtxVar;
+        var dispVar = scope.DispVar;
+        var loopLocalsPeek = emitCtx.FormatLoopLocals(peek: true);
+
+        var targetExpr = rawExpr.Trim();
+        var isDeclaredSignal = IsSimpleIdent(targetExpr) && emitCtx.DeclaredSignalNames.Contains(targetExpr);
+        var boundTarget = isDeclaredSignal ? targetExpr + ".Value" : targetExpr;
+
+        string? notifyReceiver = null;
+        string? notifyPropName = null;
+        if (!boundTarget.EndsWith(".Value", StringComparison.Ordinal))
+        {
+            var lastDot = FindLastTopLevelDot(boundTarget);
+            if (lastDot > 0)
+            {
+                var candidateProp = boundTarget.Substring(lastDot + 1).Trim();
+                if (IsSimpleIdent(candidateProp))
+                {
+                    notifyReceiver = boundTarget.Substring(0, lastDot).Trim();
+                    notifyPropName = candidateProp;
+                }
+            }
+            else if (IsSimpleIdent(boundTarget))
+            {
+                notifyReceiver = "this";
+                notifyPropName = boundTarget;
+            }
+        }
+
+        sb.Append(indent).Append("__BindValue(\n");
+        sb.Append(indent).Append("    ").Append(ctxVar).Append(".Arena, ").Append(varName).Append(", ref ").Append(dispVar).Append(",\n");
+        sb.Append(indent).Append("    () => { ").Append(loopLocalsReactive).Append("return");
+        if (isDeclaredSignal)
+        {
+            sb.Append(' ').Append(boundTarget);
+        }
+        else
+        {
+            AppendMappedExpression(sb, emitCtx.FilePath, boundTarget, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
+        }
+        sb.Append("; },\n");
+
+        sb.Append(indent).Append("    (__bv) => { ").Append(loopLocalsPeek).Append(boundTarget).Append(" = __bv; }");
+        if (notifyReceiver != null && notifyPropName != null)
+        {
+            sb.Append(",\n");
+            sb.Append(indent).Append("    notifySourceGetter: () => { ").Append(loopLocalsReactive)
+              .Append("return ").Append(notifyReceiver).Append("; },\n");
+            sb.Append(indent).Append("    propertyName: \"").Append(EscapeString(notifyPropName)).Append('"');
+        }
+        sb.Append(");\n");
+    }
+
+    private static void EmitCommandBinding(
+        StringBuilder sb,
+        EmitContext emitCtx,
+        EmitScope scope,
+        string varName,
+        string commandExpr,
+        WowSourceSpan commandSpan,
+        string? paramExpr,
+        WowSourceSpan paramSpan,
+        string loopLocalsReactive)
+    {
+        var indent = scope.Indent;
+        var ctxVar = scope.CtxVar;
+        var dispVar = scope.DispVar;
+
+        sb.Append(indent).Append("global::WowUI.Controls.ReactiveSlotBindings.BindCommand(\n");
+        sb.Append(indent).Append("    ").Append(ctxVar).Append(".Arena, ").Append(varName).Append(", ref ").Append(dispVar).Append(",\n");
+        sb.Append(indent).Append("    () => { ").Append(loopLocalsReactive).Append("return");
+        AppendMappedExpression(sb, emitCtx.FilePath, commandExpr, commandSpan, indentSpaces: 12, spaceIfUnmapped: true);
+        sb.Append("; }");
+        if (paramExpr != null)
+        {
+            sb.Append(",\n");
+            sb.Append(indent).Append("    parameterGetter: () => { ").Append(loopLocalsReactive).Append("return (object?)(");
+            AppendMappedExpression(sb, emitCtx.FilePath, paramExpr, paramSpan, indentSpaces: 12, spaceIfUnmapped: false);
+            sb.Append("); }");
+        }
+        sb.Append(");\n");
+    }
+
+    private static void EmitInlineStyleBindings(
+        StringBuilder sb,
+        EmitContext emitCtx,
+        EmitScope scope,
+        string varName,
+        List<(string PropKey, string RawVal, WowSourceSpan Span)> bindings,
+        string loopLocalsReactive)
+    {
+        var indent = scope.Indent;
+        var ctxVar = scope.CtxVar;
+        var dispVar = scope.DispVar;
+
+        var layoutOrPaint = new List<(string Normalized, string RawVal, WowSourceSpan Span)>();
+        (string RawVal, WowSourceSpan Span)? tx = null;
+        (string RawVal, WowSourceSpan Span)? ty = null;
+        (string RawVal, WowSourceSpan Span)? op = null;
+
+        for (var i = 0; i < bindings.Count; i++)
+        {
+            var b = bindings[i];
+            var norm = NormalizeStyleBindingKey(b.PropKey);
+            if (norm == "translatex") tx = (b.RawVal, b.Span);
+            else if (norm == "translatey") ty = (b.RawVal, b.Span);
+            else if (norm == "opacity") op = (b.RawVal, b.Span);
+            else if (norm == "width" || norm == "height" || norm == "background" ||
+                     norm == "color" || norm == "borderradius" || norm == "fontsize")
+            {
+                layoutOrPaint.Add((norm, b.RawVal, b.Span));
+            }
+        }
+
+        var hasCompositor = tx.HasValue || ty.HasValue || op.HasValue;
+
+        // Fast path: compositor-only style:* bindings (translateX / translateY / opacity) -> StyleResolver.SetInlineTransform
+        if (layoutOrPaint.Count == 0 && hasCompositor)
+        {
+            sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
+              .Append(".Add(new ReactiveEffect(() => { ").Append(loopLocalsReactive);
+            sb.Append("StyleResolver.SetInlineTransform(__arena, ").Append(varName).Append(", ");
+            AppendInlineFloatArg(sb, emitCtx.FilePath, tx, defaultExpr: "0f");
+            sb.Append(", ");
+            AppendInlineFloatArg(sb, emitCtx.FilePath, ty, defaultExpr: "0f");
+            sb.Append(", ");
+            AppendInlineFloatArg(sb, emitCtx.FilePath, op, defaultExpr: "1f");
+            sb.Append("); })); }\n");
+            return;
+        }
+
+        if (layoutOrPaint.Count == 0) return;
+
+        emitCtx.NeedsStyleHelper = true;
+        var stVar = $"__st{emitCtx.StyleDeclCounter++}";
+        sb.Append(indent).Append("var ").Append(stVar).Append(" = new StyleDeclaration();\n");
+        var hasStaticOnly = false;
+
+        for (var i = 0; i < layoutOrPaint.Count; i++)
+        {
+            var (norm, rawVal, span) = layoutOrPaint[i];
+            var helperMethod = norm switch
+            {
+                "width" => "__SetStyleWidth",
+                "height" => "__SetStyleHeight",
+                "background" => "__SetStyleBackground",
+                "color" => "__SetStyleColor",
+                "borderradius" => "__SetStyleBorderRadius",
+                _ => "__SetStyleFontSize"
+            };
+
+            var trimmed = rawVal.Trim();
+            if (IsSingleBraceExpression(trimmed))
+            {
+                var expr = UnwrapBraces(trimmed);
+                sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
+                  .Append(".Add(new ReactiveEffect(() => { ").Append(loopLocalsReactive)
+                  .Append(helperMethod).Append('(').Append(stVar).Append(',');
+                AppendMappedExpression(sb, emitCtx.FilePath, expr, span, indentSpaces: 12, spaceIfUnmapped: true);
+                sb.Append("); StyleResolver.SetInlineStyle(__arena, ").Append(varName).Append(", ").Append(stVar).Append("); })); }\n");
+            }
+            else
+            {
+                var literalExpr = (norm == "background" || norm == "color")
+                    ? ToColorExpr(trimmed)
+                    : ToLengthExpr(trimmed);
+                sb.Append(indent).Append(helperMethod).Append('(').Append(stVar).Append(", ").Append(literalExpr).Append(");\n");
+                hasStaticOnly = true;
+            }
+        }
+
+        if (hasStaticOnly)
+        {
+            sb.Append(indent).Append("StyleResolver.SetInlineStyle(").Append(ctxVar).Append(".Arena, ")
+              .Append(varName).Append(", ").Append(stVar).Append(");\n");
+        }
+
+        // If compositor properties coexist on the same node, keep __stN synchronized AND still use SetInlineTransform fast path!
+        if (hasCompositor)
+        {
+            sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
+              .Append(".Add(new ReactiveEffect(() => { ").Append(loopLocalsReactive);
+            sb.Append("var __tx = ");
+            AppendInlineFloatArg(sb, emitCtx.FilePath, tx, defaultExpr: "0f");
+            sb.Append("; var __ty = ");
+            AppendInlineFloatArg(sb, emitCtx.FilePath, ty, defaultExpr: "0f");
+            sb.Append("; var __op = ");
+            AppendInlineFloatArg(sb, emitCtx.FilePath, op, defaultExpr: "1f");
+            sb.Append("; ").Append(stVar).Append(".TranslateX = __tx; ").Append(stVar).Append(".TranslateY = __ty; ")
+              .Append(stVar).Append(".Opacity = __op; StyleResolver.SetInlineTransform(__arena, ")
+              .Append(varName).Append(", __tx, __ty, __op); })); }\n");
+        }
+    }
+
+    private static void AppendInlineFloatArg(
+        StringBuilder sb,
+        string filePath,
+        (string RawVal, WowSourceSpan Span)? binding,
+        string defaultExpr)
+    {
+        if (!binding.HasValue)
+        {
+            sb.Append(defaultExpr);
+            return;
+        }
+
+        var trimmed = binding.Value.RawVal.Trim();
+        if (IsSingleBraceExpression(trimmed))
+        {
+            var expr = UnwrapBraces(trimmed);
+            sb.Append("(float)(");
+            AppendMappedExpression(sb, filePath, expr, binding.Value.Span, indentSpaces: 12, spaceIfUnmapped: false);
+            sb.Append(')');
+        }
+        else
+        {
+            sb.Append(ToFloatExpr(trimmed));
+        }
+    }
+
+    private static string NormalizeStyleBindingKey(string key)
+    {
+        var lower = key.Trim().ToLowerInvariant();
+        if (lower == "background-color" || lower == "backgroundcolor") return "background";
+        if (lower == "translate-x") return "translatex";
+        if (lower == "translate-y") return "translatey";
+        if (lower == "border-radius") return "borderradius";
+        if (lower == "font-size") return "fontsize";
+        return lower;
+    }
+
+    private static bool IsSimpleIdent(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        if (!(char.IsLetter(text[0]) || text[0] == '_')) return false;
+        for (var i = 1; i < text.Length; i++)
+        {
+            if (!(char.IsLetterOrDigit(text[i]) || text[i] == '_')) return false;
+        }
+        return true;
+    }
+
+    private static int FindLastTopLevelDot(string expr)
+    {
+        var paren = 0;
+        var bracket = 0;
+        var angle = 0;
+        var quote = '\0';
+        var lastDot = -1;
+        for (var i = 0; i < expr.Length; i++)
+        {
+            var c = expr[i];
+            if (quote != '\0')
+            {
+                if (c == '\\' && i + 1 < expr.Length) { i++; continue; }
+                if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '"' || c == '\'') quote = c;
+            else if (c == '(') paren++;
+            else if (c == ')' && paren > 0) paren--;
+            else if (c == '[') bracket++;
+            else if (c == ']' && bracket > 0) bracket--;
+            else if (c == '<') angle++;
+            else if (c == '>' && angle > 0) angle--;
+            else if (c == '.' && paren == 0 && bracket == 0 && angle == 0) lastDot = i;
+        }
+        return lastDot;
     }
 
     private static void EmitElementTextContent(
