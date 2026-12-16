@@ -142,6 +142,10 @@ static int RunNativeWin32ImpellerDemo(
     };
 
     var themeIndex = 0;
+    var activeThemeLabel = themePresets[0].Label;
+    var activePresetName = "light";
+    var activePrimary = ColorRgba.FromHex("#1677FF");
+    var activeMotion = true;
     var configProvider = new ConfigProvider(themePresets[0].Config);
 
     var root = arena.CreateNode(ElementTag.Root, "AppRoot");
@@ -167,19 +171,86 @@ static int RunNativeWin32ImpellerDemo(
     {
         var theme = configProvider.Theme.Value;
         pipeline.ClearColorRgba = theme.Alias.ColorBgLayout.Packed;
-        app.LiveThemeText.Value = themePresets[themeIndex].Label;
+        app.LiveThemeText.Value = activeThemeLabel;
         app.ApplyTheme(arena, theme, configProvider.StyleCache);
         arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
+    }
+
+    void ApplyThemeUpdate(DevToolsThemeUpdateRequest request)
+    {
+        if (!string.IsNullOrWhiteSpace(request.Preset))
+        {
+            activePresetName = request.Preset;
+            themeIndex = activePresetName switch
+            {
+                "dark" => 1,
+                "compact" => 2,
+                _ => 0
+            };
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.PrimaryHex) && ColorRgba.TryParse(request.PrimaryHex, out var parsedPrimary))
+        {
+            activePrimary = parsedPrimary;
+        }
+
+        if (request.Motion.HasValue)
+        {
+            activeMotion = request.Motion.Value;
+        }
+
+        IReadOnlyList<IThemeAlgorithm> algorithms = activePresetName switch
+        {
+            "dark" => [ThemeAlgorithm.Dark],
+            "compact" => [ThemeAlgorithm.Dark, ThemeAlgorithm.Compact],
+            _ => [ThemeAlgorithm.Default]
+        };
+        var presetLabel = activePresetName switch
+        {
+            "dark" => "AntD Dark",
+            "compact" => "AntD Dark + Compact",
+            _ => "AntD Light"
+        };
+        activeThemeLabel = $"Theme: {presetLabel} ({activePrimary.ToHex()})";
+
+        configProvider.UpdateTheme(new ThemeConfig
+        {
+            Algorithms = algorithms,
+            Token = new SeedTokenPatch
+            {
+                ColorPrimary = activePrimary,
+                Motion = activeMotion
+            }
+        });
+        ApplyCurrentTheme();
     }
 
     void CycleTheme()
     {
         themeIndex = (themeIndex + 1) % themePresets.Length;
-        configProvider.UpdateTheme(themePresets[themeIndex].Config);
+        activeThemeLabel = themePresets[themeIndex].Label;
+        activePresetName = themeIndex switch
+        {
+            1 => "dark",
+            2 => "compact",
+            _ => "light"
+        };
+        activePrimary = themeIndex == 2 ? ColorRgba.FromHex("#722ED1") : ColorRgba.FromHex("#1677FF");
+        configProvider.UpdateTheme(new ThemeConfig
+        {
+            Algorithms = themePresets[themeIndex].Config.Algorithms,
+            Token = new SeedTokenPatch
+            {
+                ColorPrimary = activePrimary,
+                Motion = activeMotion
+            }
+        });
         ApplyCurrentTheme();
     }
 
     var devTools = new DevToolsAgent(arena, pipeline, backend, reactive, configProvider.StyleCache, () => configProvider.Theme.Value);
+    devTools.OnWakeRequested = window.PostWakeUp;
+    devTools.OnThemeUpdateRequested = ApplyThemeUpdate;
     devTools.AttachOverlay(root);
 
     var f12Enabled = false;
@@ -209,13 +280,13 @@ static int RunNativeWin32ImpellerDemo(
         app.ApplyTheme(arena, configProvider.Theme.Value, configProvider.StyleCache);
     };
 
-    // Start optional remote F12 DevTools HTTP server at http://127.0.0.1:9229/
+    // Start optional remote F12 DevTools HTTP + WebSocket server at http://127.0.0.1:9229/
     DevToolsRemoteServer? remoteServer = null;
     try
     {
         remoteServer = new DevToolsRemoteServer(devTools, () => root, port: 9229);
         remoteServer.Start();
-        Console.WriteLine($"[F12 Remote DevTools] Listening on {remoteServer.EndpointUrl}");
+        Console.WriteLine($"[F12 Remote DevTools] Listening on {remoteServer.EndpointUrl} (WS: {remoteServer.WebSocketUrl})");
     }
     catch
     {

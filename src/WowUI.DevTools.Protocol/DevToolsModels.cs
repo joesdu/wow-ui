@@ -2,9 +2,13 @@ using System.Text.Json.Serialization;
 
 namespace WowUI.DevTools.Protocol;
 
+/// <summary>Axis-aligned rectangle in logical pixels.</summary>
 public sealed record RectDto(float X, float Y, float Width, float Height);
+
+/// <summary>Four-edge CSS spacing insets in logical pixels.</summary>
 public sealed record InsetsDto(float Top, float Right, float Bottom, float Left);
 
+/// <summary>Computed CSS box model for an inspected element node.</summary>
 public sealed record BoxModelDto(
     RectDto BorderBox,
     RectDto ContentBox,
@@ -12,6 +16,7 @@ public sealed record BoxModelDto(
     InsetsDto Border,
     InsetsDto Padding);
 
+/// <summary>Computed visual style summary for an inspected element node.</summary>
 public sealed record ComputedStyleDto(
     string BackgroundHex,
     string BorderColorHex,
@@ -23,6 +28,7 @@ public sealed record ComputedStyleDto(
     float TranslateY,
     uint ThemeHash);
 
+/// <summary>Serialized retained-tree element node for DevTools inspection.</summary>
 public sealed record ElementNodeDto(
     uint NodeId,
     string Tag,
@@ -35,6 +41,7 @@ public sealed record ElementNodeDto(
     ComputedStyleDto ComputedStyle,
     ElementNodeDto[] Children);
 
+/// <summary>Active resolved Design Token theme snapshot.</summary>
 public sealed record ThemeTokenSnapshotDto(
     uint ThemeHash,
     string[] Algorithms,
@@ -47,8 +54,10 @@ public sealed record ThemeTokenSnapshotDto(
     string ColorBorder,
     float BorderRadius,
     float ControlHeight,
-    float PaddingMD);
+    float PaddingMD,
+    bool Motion = true);
 
+/// <summary>Per-frame 6-stage pipeline timing and allocation telemetry.</summary>
 public sealed record FrameTelemetryDto(
     long FrameNumber,
     double TotalFrameMs,
@@ -99,18 +108,78 @@ public sealed record MemoryTelemetryDto(
     long GpuTextureCacheMisses = 0,
     long GpuTextureCacheEvictions = 0);
 
+/// <summary>Single time-series sample for DevTools Memory, GC, Arena, and GPU texture trend charts.</summary>
+public sealed record MemorySampleDto(
+    DateTimeOffset TimestampUtc,
+    long ManagedHeapBytes,
+    int Gen0Collections,
+    int Gen1Collections,
+    int Gen2Collections,
+    int ArenaActiveNodes,
+    long GpuTextureMemoryBytes,
+    long EstimatedGpuMemoryBytes);
+
+/// <summary>Complete DevTools telemetry and element-tree snapshot pushed over HTTP or WebSocket.</summary>
 public sealed record DevToolsFullSnapshotDto(
     DateTimeOffset CapturedAtUtc,
     double AverageFps,
     ElementNodeDto? RootElement,
     ThemeTokenSnapshotDto Theme,
     MemoryTelemetryDto Memory,
-    FrameTelemetryDto[] RecentFrames);
+    FrameTelemetryDto[] RecentFrames,
+    MemorySampleDto[]? MemoryTrend = null,
+    uint SelectedNodeId = 0,
+    bool ShowLayoutBounds = false,
+    bool ShowRepaintBoundaries = false);
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]
+/// <summary>
+/// Interactive DevTools command sent from a remote client over WebSocket (<c>/ws</c>) or HTTP (<c>POST /api/command</c>).
+/// Supported commands: <c>selectNode</c>, <c>pickAt</c>, <c>setInlineStyle</c>, <c>clearInlineStyle</c>,
+/// <c>updateTheme</c>, <c>setOverlayFlags</c>, and <c>getSnapshot</c>.
+/// </summary>
+public sealed record DevToolsCommandDto(
+    string Command,
+    string? RequestId = null,
+    uint? NodeId = null,
+    float? X = null,
+    float? Y = null,
+    string? Property = null,
+    string? Value = null,
+    string? Preset = null,
+    string? PrimaryHex = null,
+    bool? Motion = null,
+    bool? ShowLayoutBounds = null,
+    bool? ShowRepaintBoundaries = null,
+    bool? ClearSelection = null);
+
+/// <summary>Execution result returned for a <see cref="DevToolsCommandDto"/>.</summary>
+public sealed record DevToolsCommandResultDto(
+    bool Success,
+    string Command,
+    string? Message = null,
+    string? RequestId = null,
+    uint? SelectedNodeId = null);
+
+/// <summary>
+/// Typed WebSocket message envelope pushed by <c>DevToolsRemoteServer</c> (<c>Type</c> is <c>"snapshot"</c> or <c>"commandResult"</c>).
+/// </summary>
+public sealed record DevToolsWsMessageDto(
+    string Type,
+    DevToolsFullSnapshotDto? Snapshot = null,
+    DevToolsCommandResultDto? Result = null);
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true,
+    WriteIndented = true)]
 [JsonSerializable(typeof(DevToolsFullSnapshotDto))]
 [JsonSerializable(typeof(ElementNodeDto))]
 [JsonSerializable(typeof(ThemeTokenSnapshotDto))]
 [JsonSerializable(typeof(MemoryTelemetryDto))]
+[JsonSerializable(typeof(MemorySampleDto))]
+[JsonSerializable(typeof(MemorySampleDto[]))]
 [JsonSerializable(typeof(FrameTelemetryDto[]))]
+[JsonSerializable(typeof(DevToolsCommandDto))]
+[JsonSerializable(typeof(DevToolsCommandResultDto))]
+[JsonSerializable(typeof(DevToolsWsMessageDto))]
 public partial class DevToolsJsonContext : JsonSerializerContext;
