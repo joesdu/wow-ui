@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 210 个 xUnit 测试 | 持续扩充 |
+| 测试 | 213 个 xUnit 测试 | 持续扩充 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
@@ -46,7 +46,7 @@
 | TD-05 | ~~编译器选择器仅支持 `.a` / `.a.b` + 单伪类，后代选择器会被错误拆分；`token="X"` 属性未生效（固定为 `AliasToken`）~~ 已解决 | M2-03 ✔、M6-06 ✔ |
 | TD-06 | 编译器诊断使用 `TextSpan(0,0)`，`#line` 映射未覆盖模板表达式 | M6-02 |
 | TD-07 | ~~文本测量为「字符数 × 字号 × 0.6」估算，未用 `ImpellerParagraph` 度量~~（M3-03 ✔）；文本尚未按基线对齐 | M3-03 ✔、M4-07 |
-| TD-08 | 每帧全量重录 DisplayList，RepaintBoundary 仅为标记；~~空闲时仍持续渲染~~（M4-01 ✔） | M4-01 ✔、M4-03 |
+| TD-08 | ~~每帧全量重录 DisplayList，RepaintBoundary 仅为标记；空闲时仍持续渲染~~ 已解决 | M4-01 ✔、M4-03 ✔ |
 | TD-09 | ~~Win32 窗口静态字典非线程安全；缺少滚轮、`WM_CHAR`、光标处理~~（TD-09 子集 ✔，2026-12-16）；尚缺 IME 处理 | M5-05 |
 | TD-10 | 上游 `Avalonia.NImpeller 3.50.0.7` 的 `ImpellerTypographyContext.Dispose()` 会触发崩溃，已用进程级单例规避 | 跟踪上游，升级时复测 |
 | TD-11 | ~~为压制 87 条 CA 警告，`AnalysisLevel` 由 `latest-recommended` 降为 `latest`~~ 已解决 | M0-06 ✔ |
@@ -174,8 +174,9 @@
 - [x] **M4-02** 窗口缩放、最小化、DPI 变化下的 Swapchain 处理。（TD-12）完成于 2026-12-16。
   - 实现：`Win32NativeWindow` 处理 `WM_SIZE` 最小化（`SIZE_MINIMIZED`/0x0）与恢复、`WM_DPICHANGED` 建议矩形 `SetWindowPos` 缩放及 `IsMinimized`/`MinimizedStateChanged`/`DpiChanged` 事件（提供 `SetClientSize`/`Minimize`/`Restore`/`SimulateDpiChange` 辅助）；`ImpellerRenderBackend` 新增 `OnSurfaceChanged`、最小化时按 §4.5 安全释放 Swapchain、缩放/恢复/DPI 变化时重建 Swapchain（含单次错误恢复重试）；修复 `FlexLayoutEngine` 父约束变化时未向干净子节点传播重排的问题；`WowUI.Demo.Desktop` 新增自动化 `--resize-test`。
   - 验证：新增 `RenderSwapchainResilienceTests` 3 个测试；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（67/67 测试、0 警告、0 个 IL 警告、AOT 10.5 MB、GPU/AOT 冒烟 45/45 帧）；AOT 产物实机 `--resize-test` 通过（放大 1160x660 → 缩小 680x420 → 最小化 0x0 挂起 0 帧 → 恢复 → 真实 `WM_DPICHANGED` 1.50x → 1040x580 全流程 30/30 帧呈现、5 次 Swapchain 重建、0 次重试、非黑像素 92.6%、退出码 0、截屏人工验收通过）。
-- [ ] **M4-03** RepaintBoundary：子树 `ImpellerDisplayList` 缓存与复用，仅脏时重录；输出命中率指标。（TD-08）
-  - 验收：静态子树重录次数测试；DevTools 显示命中率。
+- [x] **M4-03** RepaintBoundary：子树 `ImpellerDisplayList` 缓存与复用，仅脏时重录；输出命中率指标。（TD-08）完成于 2026-12-16。
+  - 实现：`DisplayList` IR 新增 `DrawLayer` 指令、图层表与失效图层回收列表；`RenderFramePipeline` 实现 `RepaintBoundary` 子树局部坐标 DisplayList 缓存与按脏标记/尺寸/子节点数精准失效（平移与仅合成器 transform/opacity 变更零重录复用，销毁或取消标记自动回收）；`ImpellerRenderBackend` 按 `(LayerId, Version)` 缓存原生 `ImpellerDisplayList` 并通过 `ImpellerDisplayListBuilder.DrawDisplayList` 合成（销毁时安全释放）；`WebGpuRenderBackend` 兼容展开 `DrawLayer` 编码；`DevTools` Protocol/Agent/RemoteServer 与 Demo 遥测条暴露 `RepaintBoundaryCount`、`CacheHits`/`Misses`、`HitRate` 与 `GpuDisplayListCacheHits`（全量走源生成 JSON）。
+  - 验证：新增 `RenderRepaintBoundaryTests` 3 个测试；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（213/213 测试、0 警告、0 个 IL 警告、AOT 10.7 MB、GPU/AOT 冒烟 45/45 帧）；AOT 产物实机 `--repaint-boundary-test` 通过（3 个静态层各仅录制 1 次、原生 `ImpellerDisplayList` 命中 60/84 即 `71.4%`、4 缓存层、21 帧呈现，带洋红 RepaintBoundary 轮廓截屏人工验收通过）。
 - [ ] **M4-04** 裁剪（ClipRect / ClipRoundedRect）、`SaveLayer` 透明度层、任意变换矩阵。
   - 验收：截屏验收。
 - [ ] **M4-05** `box-shadow`（DrawShadow / 模糊遮罩）、线性/径向渐变背景。
