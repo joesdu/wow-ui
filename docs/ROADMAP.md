@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M6-03`（控制流代码生成：`@if`/`@else`、键值 `@for`、`@switch`）与 `M6-10`（纯 C# 声明式 UI API 与 `.wowui` 等价性测试）并行推进（`M6-01` 与 `M6-03a` 已完成；另余 `M6-04`/`M6-05`/`M6-07`/`M6-09` 及 `M5-06` 无障碍 v0、`M2-10` Transition/Animation，其中 `M2-10` 需确认 `D-04`）；`M1`、`M3`、`M4`（100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M6-03`（控制流代码生成：`@if`/`@else`、键值 `@for`、`@switch`）→ `M6-04`（绑定）→ `M6-05`（React 风格组件组合与插槽）→ `M6-07`/`M6-09`（CSS 全量映射与增量缓存测试）（`M6-01`、`M6-02`、`M6-03a`、`M6-06`、`M6-10` 已完成；另余 `M6-08` MVVM 源生成器需确认 `D-06`、`M5-06` 无障碍 v0、`M2-10` Transition/Animation 需确认 `D-04`）；`M1`、`M3`、`M4`（100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、GPU 纹理显存与 LRU 遥测、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 620 个 xUnit 测试 | 持续扩充 |
+| 测试 | 626 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -266,8 +266,9 @@
   - 验收：生成代码快照测试；AOT 无警告。
 - [ ] **M6-09** 生成代码快照测试体系与增量生成器缓存正确性测试。
   - 验收：修改无关文件时生成器不重复执行。
-- [ ] **M6-10** 纯 C# 声明式 API（不使用 `.wowui`）与生成代码能力对等。
-  - 验收：同一界面两种写法的等价性测试。
+- [x] **M6-10** 纯 C# 声明式 API（不使用 `.wowui`）与生成代码能力对等。完成于 2026-12-16。
+  - 实现：在 `src/WowUI.Controls/DeclarativeUi.cs` 新增零反射、Native AOT 友好、支持 C# 集合表达式的纯 C# 声明式 UI 构建 API（`UiNode`、`UiElement`、`UiComponentNode<T>`、`UiFragment`、`UiSlotOutlet`、`InlineStyleBuilder`、`NodeRef`、`DeclarativeComponent` 与静态入口 `Ui.Div`/`Text`/`Button`/`Span`/`Input`/`Image`/`ScrollView`/`Element`/`Fragment`/`Component<T>`/`If`/`Switch`/`For`/`Slot`/`CreateComponent`），支持 `.Class`/`.ClassWhen`/`.Style`/`.StyleWhen`/`.Transform`/`.Layout`/`.Data`/`.BindValue`/`.OnClick`/`.On`/`.Command`/`.Ref`/`.Children`/`.Boundary`/`.TabIndex`/`.State`/`.StateWhen` 链式修饰；直接复用 `NodeArena` 保留树、`ISlotAnchorHost`/`ConditionalSlot`/`KeyedListReconciler` 零幽灵节点锚链、`StyleSheetCache`/`ComponentStyleKey` 词法作用域样式隔离与卸载自动清零 `NodeRef`；并在 `ComponentMountContext` 新增 `ForChildContainer()` 与父容器守卫 `GetTrailingAnchor(targetParent, fallback)` / `ISlotAnchorHost.Parent` 杜绝嵌套子容器内 `ActiveSlot` 跨层泄漏。
+  - 验证：新增 `tests/WowUI.Tests/DeclarativeApiTests.cs` 6 项测试（覆盖纯 C# `DeclarativeCounterCard` 与 Roslyn 编译 `.wowui` `CounterCard` 在亮色与暗色紧凑主题、点击计数、`class:active`、`:hover` 下逐节点 `NodeArena` 拓扑 / `ComputedStyle` 全字段 / `LayoutBox` 矩形完全等价与零泄漏卸载；`Ui.If`/`Ui.Switch`/`Ui.For`(`ObservableCollection` + `Signal`) 与相邻空槽链；嵌套 `Ui.For`→`Ui.Div`→`Ui.If`（带尾随 `Footer`）切换与重排；子组件 `Ui.Component<T>` + 默认/具名 `<slot>` + 回退 + 跨作用域样式隔离；`data-*`/`StyleWhen`/`Transform`/`BindValue`/`Command`/`Layout`/`NodeRef`）；主分支 `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、626/626 测试含全部 8 项 ZeroAlloc 回归 0 B / 0 GC、无头正常、GPU 冒烟 45/45、AOT 发布 **0 个 IL 警告** / 12.6 MB、AOT 冒烟 45/45）。
 
 ## M7 控件库与 Ant Design 第一批
 
