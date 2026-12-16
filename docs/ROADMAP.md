@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M1-02`（调度器实例化与批处理）。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M1-03`（`Computed` push-pull + 版本号 + 循环检测）。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -22,7 +22,7 @@
 | :--- | :--- | :--- |
 | 工程结构 | 24 个项目、`WowUI.slnx`、中央包管理、.NET SDK 11.0.101 | 可用 |
 | Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，截屏验收通过，退出码 0 | 原型 |
-| 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、按次重建依赖、Dispose 释放订阅；仍为全局调度器且非线程安全 | 原型 |
+| 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、按次重建依赖、Dispose 释放订阅、每应用/窗口独立调度器、线程亲和性与 `Batch()` 批处理、跨调度器读取守卫已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | 基础桥接可用，测试覆盖少 | 原型 |
 | Design Token + CSS-in-C# | 三层 Token、Builder、哈希缓存、计算样式重置与特异性级联、内联样式覆盖可用；尚无继承属性与跨组件作用域 | 原型 |
 | 布局引擎 | 简化 Flexbox（无 wrap/shrink/min/max/百分比/定位/Grid） | 原型 |
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 26 个 xUnit 测试 | 持续扩充 |
+| 测试 | 49 个 xUnit 测试 | 持续扩充 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
@@ -40,7 +40,7 @@
 | 编号 | 描述 | 处理任务 |
 | :--- | :--- | :--- |
 | TD-01 | ~~`Signal` 订阅者只增不减，重算时不重建依赖，存在泄漏与过度通知~~ 已解决 | M1-01 ✔ |
-| TD-02 | `ReactiveScheduler.Current` 全局静态单例，且非线程安全 | M1-02 |
+| TD-02 | ~~`ReactiveScheduler.Current` 全局静态单例，且非线程安全~~ 已解决 | M1-02 ✔ |
 | TD-03 | ~~`StyleResolver` 无计算样式重置：仅由状态规则设置的属性在状态取消后残留~~（M2-01 ✔）；尚无继承属性 | M2-01 ✔、M2-02 |
 | TD-04 | 组件 `ApplyTheme` 对整棵子树套用同一张样式表，无跨组件作用域与级联 | M2-04 |
 | TD-05 | 编译器选择器仅支持 `.a` / `.a.b` + 单伪类，后代选择器会被错误拆分；`token="X"` 属性未生效（固定为 `AliasToken`） | M2-03、M6-06 |
@@ -101,9 +101,9 @@
 - [x] **M1-01** 重写依赖追踪：每次重算前清除旧依赖，信号与观察者双向链接，`Effect.Dispose()` 解除全部订阅。（TD-01）完成于 2026-12-16。
   - 实现：观察者侧 `DependencySet` 记录每次运行读取的源，与上次结果做差集，只增删变化的订阅；源侧 `SubscriberList`；异常路径仍保留异常前已读取的依赖；Effect 在运行中释放自身时不再重新订阅；`Computed` 实现 `IDisposable`，释放后读取抛 `ObjectDisposedException`；新增 `SubscriberCount` / `DependencyCount` 诊断属性；移除未使用的公共方法 `Signal.Unsubscribe`。
   - 验证：新增 `ReactiveTrackingTests` 11 个测试（条件依赖切换、菱形无毛刺且每节点每次变更只重算一次、Dispose 后不再通知、10 万次更新订阅不增长、10 万次创建释放无残留等）；在旧实现上 7 个失败（复现 TD-01），新实现全部通过；`verify.ps1 -Gpu -Aot` 全部通过（测试 18/18，AOT 0 个 IL 警告），截图中编译生成组件的计数器正常更新。
-- [ ] **M1-02** 调度器实例化与批处理：每个应用/窗口持有自己的 `ReactiveScheduler`；提供 `Batch()`；非 UI 线程写入必须经 `PostToFrame` 封送，Debug 下断言线程。（TD-02）
-  - 补充范围（M1-01 中发现）：依赖追踪按调度器隔离，跨调度器读取目前会静默不追踪，需改为明确报错或合并为同一上下文。
-  - 验收：跨线程写入测试；批处理内多次写入仅触发一次 Effect。
+- [x] **M1-02** 调度器实例化与批处理：每个应用/窗口持有自己的 `ReactiveScheduler`；提供 `Batch()`；非 UI 线程写入必须经 `PostToFrame` 封送，Debug 下断言线程。（TD-02）完成于 2026-12-16。
+  - 实现：按线程隔离与词法作用域（`ReactiveScheduler.EnterScope()` → `ReactiveSchedulerScope`）支持每应用/每窗口独立 `ReactiveScheduler`（保留 `Current` 线程局部默认兼容，使编译生成的 `new ReactiveEffect(() => ...)` 自动绑定作用域调度器）；实现支持嵌套与异常安全的 `Batch()` 批处理（合并观察者通知并在最外层批处理结束前阻止 `FlushFrame` 提前暴露中间态）；实现所有权线程亲和性校验（`OwnerThreadId` / `CheckAccess` / `VerifyAccess`，非拥有线程直接写入/刷帧/批处理/释放抛 `InvalidOperationException`，强制经 `PostToFrame` 封送）；将依赖追踪上下文改为线程局部并增加跨调度器读取守卫（禁止静默漏追踪，明确抛 `InvalidOperationException`，保留 `Peek()` 作为显式非追踪读取）。
+  - 验证：新增 `ReactiveSchedulerTests` 23 个测试（旧实现上 6 个缺陷复现测试失败，新实现全过；含多线程 `PostToFrame` 并发、双窗口 `CounterCard` 隔离、R3/Rx/MVVM 跨线程封送、嵌套与异常 `Batch`）；`build/verify.ps1 -Gpu -Aot` 全部通过（49/49 测试、0 警告、0 个 IL 警告、AOT 10.5 MB、GPU/AOT 冒烟 45/45 帧）。
 - [ ] **M1-03** `Computed` 采用 push-pull + 版本号；检测循环依赖并抛出明确异常。
   - 补充范围（M1-01 中发现）：未被观察的 `Computed` 不应长期持有上游订阅（可休眠并用版本号校验缓存）；Effect 在运行中写入自身依赖导致同一帧无限重跑时需有迭代上限与明确异常。
   - 验收：惰性求值计数测试；循环依赖测试；丢弃未释放的 Computed 不导致上游订阅者增长。
