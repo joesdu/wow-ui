@@ -178,6 +178,50 @@ public sealed class NodeArena
         MarkDirty(parent, DirtyFlags.Layout | DirtyFlags.Paint);
     }
 
+    /// <summary>
+    /// Inserts a detached <paramref name="child"/> under <paramref name="parent"/> immediately before
+    /// <paramref name="beforeChild"/> (or at the end when <paramref name="beforeChild"/> is <see cref="NodeId.None"/>).
+    /// </summary>
+    public void InsertBefore(NodeId parent, NodeId child, NodeId beforeChild)
+    {
+        if (beforeChild.IsNone)
+        {
+            AppendChild(parent, child);
+            return;
+        }
+
+        EnsureAlive(parent);
+        EnsureAlive(child);
+        EnsureAlive(beforeChild);
+
+        ref var bTop = ref _topology[beforeChild.Index];
+        if (bTop.Parent != parent)
+        {
+            throw new InvalidOperationException($"Reference node {beforeChild} is not a direct child of {parent}.");
+        }
+
+        ref var pTop = ref _topology[parent.Index];
+        ref var cTop = ref _topology[child.Index];
+        var prev = bTop.PrevSibling;
+
+        cTop.Parent = parent;
+        cTop.PrevSibling = prev;
+        cTop.NextSibling = beforeChild;
+        bTop.PrevSibling = child;
+
+        if (prev.IsNone)
+        {
+            pTop.FirstChild = child;
+        }
+        else
+        {
+            _topology[prev.Index].NextSibling = child;
+        }
+
+        pTop.ChildCount++;
+        MarkDirty(parent, DirtyFlags.Layout | DirtyFlags.Paint);
+    }
+
     public void DestroySubtree(NodeId root)
     {
         if (!IsAlive(root)) return;

@@ -12,6 +12,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\WowUI.Core\WowUI.Core.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.HotReload\WowUI.HotReload.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Reactive\WowUI.Reactive.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Reactive.R3\WowUI.Reactive.R3.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Reactive.Rx\WowUI.Reactive.Rx.csproj" />

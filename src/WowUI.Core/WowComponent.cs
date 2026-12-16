@@ -41,16 +41,54 @@ public abstract class WowComponent : IDisposable
 
     public NodeId Mount(NodeArena arena, NodeId parent)
     {
+        ArgumentNullException.ThrowIfNull(arena);
         var ctx = new ComponentMountContext(arena);
         RootNode = Build(ref ctx, ref _disposables);
         if (!parent.IsNone && !RootNode.IsNone)
         {
             arena.AppendChild(parent, RootNode);
         }
+        OnMounted();
         return RootNode;
     }
 
+    /// <summary>
+    /// Unmounts this component from <paramref name="arena"/>, invoking <see cref="OnUnmounting"/>,
+    /// releasing component-scoped subscriptions, and destroying its retained node subtree.
+    /// </summary>
+    public void Unmount(NodeArena arena)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        var root = RootNode;
+        if (root.IsNone)
+        {
+            _disposables.Dispose();
+            return;
+        }
+
+        try
+        {
+            OnUnmounting();
+        }
+        finally
+        {
+            _disposables.Dispose();
+            RootNode = NodeId.None;
+            arena.DestroySubtree(root);
+        }
+    }
+
     protected abstract NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables);
+
+    /// <summary>Lifecycle hook invoked immediately after this component mounts its subtree.</summary>
+    protected virtual void OnMounted()
+    {
+    }
+
+    /// <summary>Lifecycle hook invoked immediately before this component unmounts its subtree.</summary>
+    protected virtual void OnUnmounting()
+    {
+    }
 
     public void Dispose()
     {

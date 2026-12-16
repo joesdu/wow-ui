@@ -20,6 +20,7 @@
   <Folder Name="/src/" />
   <Folder Name="/src/Core/">
     <Project Path="src/WowUI.Core/WowUI.Core.csproj" />
+    <Project Path="src/WowUI.HotReload/WowUI.HotReload.csproj" />
     <Project Path="src/WowUI.Reactive/WowUI.Reactive.csproj" />
     <Project Path="src/WowUI.Reactive.R3/WowUI.Reactive.R3.csproj" />
     <Project Path="src/WowUI.Reactive.Rx/WowUI.Reactive.Rx.csproj" />
@@ -77,6 +78,7 @@
   <Folder Name="/samples/">
     <Project Path="samples/WowUI.Demo.Shared/WowUI.Demo.Shared.csproj" />
     <Project Path="samples/WowUI.Demo.Desktop/WowUI.Demo.Desktop.csproj" />
+    <Project Path="samples/WowUI.Demo.HotReload/WowUI.Demo.HotReload.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/WowUI.Tests/WowUI.Tests.csproj" />
