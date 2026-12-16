@@ -57,8 +57,37 @@ var a11yTest = args.Contains("--a11y-test", StringComparer.OrdinalIgnoreCase);
 var devtoolsTest = args.Contains("--devtools-test", StringComparer.OrdinalIgnoreCase);
 var singleThreadMode = args.Contains("--single-thread", StringComparer.OrdinalIgnoreCase);
 var eagerFonts = args.Contains("--eager-fonts", StringComparer.OrdinalIgnoreCase);
+var holdMsIdx = Array.FindIndex(args, a => string.Equals(a, "--hold-ms", StringComparison.OrdinalIgnoreCase));
+var holdMs = holdMsIdx >= 0 && holdMsIdx + 1 < args.Length && int.TryParse(args[holdMsIdx + 1], out var parsedHold)
+    ? Math.Max(0, parsedHold)
+    : 0;
+var linuxThemeDark = args.Contains("--dark", StringComparer.OrdinalIgnoreCase);
 
-if (headless || !OperatingSystem.IsWindows())
+if (headless)
+{
+    RunHeadlessDemo();
+    return 0;
+}
+
+if (OperatingSystem.IsLinux())
+{
+    var linuxSession = WowUI.Platform.Desktop.Linux.LinuxSessionDetector.Detect();
+    if (linuxSession.Backend != WowUI.Platform.Desktop.Linux.LinuxDisplayServer.Unknown)
+    {
+        return RunNativeLinuxImpellerDemo(
+            linuxSession,
+            smokeTestFrames > 0 ? smokeTestFrames : 30,
+            singleThreadMode,
+            linuxThemeDark,
+            holdMs,
+            mainEntryTimestamp);
+    }
+
+    RunHeadlessDemo();
+    return 0;
+}
+
+if (!OperatingSystem.IsWindows())
 {
     RunHeadlessDemo();
     return 0;
@@ -3554,4 +3583,110 @@ static void RunHeadlessDemo()
     var frame1 = pipeline.TickFrame(root, 1280, 720, 2f);
     var mvvmSmoke = ToolkitMvvmAotSmoke.Run();
     Console.WriteLine($"[Headless Frame #1] Backend={backend.BackendName} | DrawCmds={frame1.DrawCommands} | Time={frame1.TotalFrameMs:F3}ms | {mvvmSmoke}");
+}
+
+static int RunNativeLinuxImpellerDemo(
+    WowUI.Platform.Desktop.Linux.LinuxSessionInfo session,
+    int smokeTestFrames,
+    bool singleThreadMode,
+    bool startDark,
+    int holdMs,
+    long mainEntryTimestamp)
+{
+    static double ElapsedMs(long start, long end) => (end - start) * 1000.0 / Stopwatch.Frequency;
+
+    Console.WriteLine($"=== WowUI Native GPU Window (Linux {session.Backend} + Avalonia.NImpeller Vulkan + .NET 11) ===");
+    using var platform = DesktopPlatformHost.CreateNativeWindow(
+        $"WowUI — .NET 11 + Avalonia.NImpeller (Linux {session.Backend} Vulkan)",
+        logicalWidth: 960,
+        logicalHeight: 540);
+    var window = platform.NativeWindow!;
+
+    using var backend = (ImpellerRenderBackend)platform.CreateRenderBackend();
+    if (singleThreadMode)
+    {
+        backend.SetExecutionMode(RenderExecutionMode.SingleThreaded);
+    }
+
+    var arena = new NodeArena();
+    var reactive = ReactiveScheduler.Current;
+    var layout = new FlexLayoutEngine(backend.TextMeasurer);
+    var pipeline = new RenderFramePipeline(arena, reactive, layout, backend);
+
+    var isDark = startDark;
+    var configProvider = new ConfigProvider(new ThemeConfig
+    {
+        Algorithms = isDark ? [ThemeAlgorithm.Dark] : [ThemeAlgorithm.Default],
+        Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex("#1677FF") }
+    });
+
+    var root = arena.CreateNode(ElementTag.Root, "AppRoot");
+    using var app = new ShowcaseApp();
+    app.Mount(arena, root);
+
+    void ApplyTheme(bool dark)
+    {
+        isDark = dark;
+        configProvider.UpdateTheme(new ThemeConfig
+        {
+            Algorithms = dark ? [ThemeAlgorithm.Dark] : [ThemeAlgorithm.Default],
+            Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex("#1677FF") }
+        });
+        var theme = configProvider.Theme.Value;
+        pipeline.ClearColorRgba = theme.Alias.ColorBgLayout.Packed;
+        app.LiveThemeText.Value = dark
+            ? $"Theme: AntD Dark (#1677FF) | Linux {session.Backend} + Vulkan"
+            : $"Theme: AntD Light (#1677FF) | Linux {session.Backend} + Vulkan";
+        app.ApplyTheme(arena, theme, configProvider.StyleCache);
+        arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
+        pipeline.RequestFrame();
+    }
+
+    app.OnToggleTheme = () => ApplyTheme(!isDark);
+    ApplyTheme(startDark);
+
+    var firstFrameMs = 0.0;
+    for (var i = 0; i < smokeTestFrames && !window.IsClosing; i++)
+    {
+        window.PollEvents();
+
+        if (i == 5 || i == 10 || i == 15)
+        {
+            app.HandleIncrement();
+        }
+        if (i == 20)
+        {
+            ApplyTheme(!isDark);
+        }
+
+        app.TelemetryLine.Value = $"Backend: {backend.BackendName} | Display: {session.Backend} | Viewport: {window.LogicalWidth:F0}x{window.LogicalHeight:F0} @{window.ScaleFactor:F1}x | Fonts: {backend.RegisteredFontCount} | Frame: {i + 1}/{smokeTestFrames}";
+        pipeline.RequestFrame();
+        _ = pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+        backend.Flush();
+
+        if (i == 0)
+        {
+            firstFrameMs = ElapsedMs(mainEntryTimestamp, Stopwatch.GetTimestamp());
+        }
+    }
+
+    backend.Flush();
+
+    if (holdMs > 0)
+    {
+        var holdSw = Stopwatch.StartNew();
+        while (holdSw.ElapsedMilliseconds < holdMs && !window.IsClosing)
+        {
+            window.PollEvents();
+            Thread.Sleep(16);
+        }
+    }
+
+    var presented = backend.GpuPresentedFrames;
+    var ok = backend.IsNativeGpuActive && presented >= smokeTestFrames;
+    var themeTag = isDark ? "Dark" : "Light";
+    Console.WriteLine(
+        $"[LinuxSmoke] {(ok ? "PASS" : "FAIL")} | DisplayServer={session.Backend} | NativeGpu={backend.IsNativeGpuActive} | Backend={backend.BackendName} | Presented={presented}/{smokeTestFrames} | FirstFrameMs={firstFrameMs:F1} | Fonts={backend.RegisteredFontCount} | Clicks={app.ClickCount.Peek()} | Theme={themeTag}");
+    window.RequestClose();
+    return ok ? 0 : 1;
 }

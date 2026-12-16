@@ -374,6 +374,8 @@ public sealed class AccessibilityUiaTests
     [Fact]
     public void Win32UiaProvider_SourceGeneratedComVtables_NavigatePropertiesBoundsFocusAndInvoke()
     {
+        if (!OperatingSystem.IsWindows()) return;
+
         var arena = new NodeArena();
         var focusManager = new FocusManager(arena);
         var root = arena.CreateNode(ElementTag.Root, "Root");
@@ -543,6 +545,8 @@ public sealed class AccessibilityUiaTests
     [Fact]
     public void Win32UiaProvider_OffThreadQueries_UsePrecomputedBoundsAndRejectStandaloneMutations()
     {
+        if (!OperatingSystem.IsWindows()) return;
+
         var uiThreadId = Environment.CurrentManagedThreadId;
         var arena = new NodeArena();
         var root = arena.CreateNode(ElementTag.Root, "Root");
@@ -665,6 +669,8 @@ public sealed class AccessibilityUiaTests
     [Fact]
     public void Win32UiaProvider_ReAttach_RetiresPreviousGenerationFragmentsAndPreventsStaleAccess()
     {
+        if (!OperatingSystem.IsWindows()) return;
+
         var arena1 = new NodeArena();
         var root1 = arena1.CreateNode(ElementTag.Root, "Root1");
         var btn1 = arena1.CreateNode(ElementTag.Button, "Btn1");
