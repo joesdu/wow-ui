@@ -34,7 +34,7 @@
 | **Linux** (`linux-x64` / `linux-arm64`) | `M9-02`（`D-05`） | 纯原生 `[LibraryImport]`：`LinuxSessionDetector` 自动选择 Wayland（`libwayland-client.so.0` + `xdg_wm_base`）或 X11（`libX11.so.6`），支持 `WOWUI_LINUX_BACKEND=wayland\|x11`、XIM/`zwp_text_input_v3`、AT-SPI2 | `Avalonia.NImpeller` (**Vulkan** `libvulkan.so.1` 主路径 + **OpenGL ES** `libEGL.so.1` 回退) | CoreCLR + Native AOT（`libimpeller.so`） | `DualThreadPipelined` | **已实现、跨平台编译与确定性单测通过；目标 Linux 实机 GPU 未验证** |
 | **Android** (`android-arm64` / `android-x64`) | `M9-03` | `AndroidSurfaceHost`（`SurfaceView`/`ANativeWindow` 生命周期状态机、`AndroidChoreographerPacer`、`InputConnection` IME + 软键盘高度、`AccessibilityNodeInfo`、`TouchInputRouter`） | `Avalonia.NImpeller` (**Vulkan** `vkCreateAndroidSurfaceKHR` 主路径 + **OpenGL ES 3.0** `EGLSurface`/`SurfaceCreateWrappedFBONew` 回退) | .NET 11 CoreCLR + R2R / Native AOT（`libimpeller.so`） | `DualThreadPipelined` / `SingleThreaded` | **已实现并在 `net11.0` 通过生命周期/触摸/无头单测；`android` 工作负载与真机 GPU 未验证** |
 | **iOS** (`ios-arm64` / `iossimulator`) | `M9-04` | `IosSurfaceHost`（纯原生 `[LibraryImport("/usr/lib/libobjc.A.dylib")]` `UIView`/`CAMetalLayer`、`CADisplayLink` ProMotion 60/120Hz、`IosSafeAreaObserver`、`UITextInput`、`UIPasteboard`、`UIAccessibility`） | `Avalonia.NImpeller` (**Metal** + 静态链接 `impeller.framework`） | .NET 11 **强制 Native AOT**（禁止 JIT） | `DualThreadPipelined` / `SingleThreaded` | **已实现并在 `net11.0` 通过契约/Retina/SafeArea/资产单测；`ios` 工作负载与 Mac/真机 GPU 未验证** |
-| **WebAssembly** (`browser-wasm`) | `M9-05`（`D-01`） | `BrowserPlatformHost` + `wwwroot/wowui-skwasm.js`（`[JSImport]`/`[JSExport]` + 可测 `IBrowserJsHost`、`<canvas>` DPR、隐藏 `<input>` CJK IME、`BrowserFontLoader`、`BrowserAriaBridge` 语义镜像） | `SkiaWasmRenderBackend`（`SkiaSharp 3.119.4` + `SkiaSharp.NativeAssets.WebAssembly 3.119.4`：WebGL2 `GRContext` / CPU 光栅；保留 `WebGpuRenderBackend` `WOW2` 兼容） | Mono WASM / WASM-AOT | **`SingleThreaded`**（`requestAnimationFrame`） | **本机 SkiaSharp 全指令光栅化 + Showcase PNG 截屏 + Bun JS 宿主单测已验证；`wasm-tools` `.wasm` 打包与浏览器实机运行未验证** |
+| **WebAssembly** (`browser-wasm`) | `M9-05`（`D-01`） | `BrowserPlatformHost` + `wwwroot/wowui-skwasm.js`（`[JSImport]`/`[JSExport]` + 可测 `IBrowserJsHost`、`<canvas>` DPR、隐藏 `<input>` CJK IME、`BrowserFontLoader`、`BrowserAriaBridge` 语义镜像） | `SkiaWasmRenderBackend`（`SkiaSharp 3.119.4` + `SkiaSharp.NativeAssets.WebAssembly 3.119.4` + SIMD `libSkiaSharp.a`：RGBA8888 → WebGL2 全屏四边形 / 2D Blit 与原生 WebGL2 `GRContext`；保留 `WebGpuRenderBackend` `WOW2` 兼容） | Mono WASM（SIMD + Wasm EH） | **`SingleThreaded`**（`requestAnimationFrame`） | **已实机验证（`[x]`）**：`wasm-tools 11.0.101` 发布 `dotnet.native.wasm`（7.63 MB / `.br` 2.21 MB，0 警告），真浏览器加载 `CascadiaCode.ttf`、WebGL2 Blit 渲染、点击计数 `0→3`、Light↔Dark 换肤、0 控制台错误与截屏目检全过 |
 
 ---
 
@@ -177,9 +177,9 @@ flowchart TD
   # 2. 本机 Bun 验证浏览器 JS 宿主（Canvas / DPR / rAF / 指针键鼠 / CJK IME / ARIA 差量）
   bun test samples/WowUI.Demo.Browser/test/skwasm-host.test.js
 
-  # 3. 安装 wasm-tools 工作负载后编译真实 net11.0-browser .wasm 产物
+  # 3. 安装 wasm-tools 工作负载后编译真实 browser-wasm .wasm 产物（0 警告，自动链接 SIMD libSkiaSharp.a 与 emscripten_sjlj_compat.c）
   dotnet workload install wasm-tools
-  dotnet publish samples/WowUI.Demo.Browser/WowUI.Demo.Browser.csproj -p:EnableWasmTarget=true -f net11.0-browser -c Release -o artifacts/wasm
+  dotnet publish samples/WowUI.Demo.Browser/WowUI.Demo.Browser.csproj -c Release -p:EnableWasmTarget=true -o artifacts/wasm/demo-browser -warnaserror
   ```
 
 ---
@@ -205,12 +205,11 @@ flowchart TD
   - 全解决方案 Debug/Release 完整重建（`--no-incremental -warnaserror`，0 警告 0 错误）；
   - 全量 xUnit 测试（含 `CrossPlatformDesktopTests`、`MobilePlatformTests`、`SkiaWasmBackendTests`、`ReactiveAdaptersTests`、`PackagingVerificationTests` 与 12 项 Release `ZeroAlloc` `0 B / 0 GC` 回归）；
   - Windows x64 实机 Vulkan GPU 冒烟与全 4 目标 Native AOT 发布（0 个 `IL2xxx`/`IL3xxx` 警告，`build/check-aot-budget.ps1` 门禁通过）；
-  - WebAssembly 后端本机 `SkiaSharp` 真实光栅化渲染 Showcase PNG 截屏校验与 Bun `skwasm-host.test.js` 宿主单测；
+  - WebAssembly 后端（`M9-05` `[x]`）：本机 `SkiaSharp` 真实光栅化渲染 Showcase PNG 截屏、Bun `skwasm-host.test.js` 宿主单测、`wasm-tools` `browser-wasm` `.wasm` 发布（`dotnet.native.wasm` 7.63 MB / Brotli 2.21 MB，0 警告）以及真实浏览器实机点击、换肤、字体加载、0 控制台错误与截屏验收；
   - 全部 21 个 NuGet 包打包与仓库外独立消费者烟雾测试（`build/pack.ps1`）。
 - **待目标设备 / 工作负载实机验收（诚实标注未验证）**：
   - `M9-01` macOS 真机 Cocoa/Metal GPU 窗口冒烟与截屏；
   - `M9-02` Linux 真机 Wayland/X11 Vulkan GPU 窗口冒烟与截屏；
   - `M9-03` Android 工作负载编译、真机/模拟器 Vulkan 与 GLES 切后台重建 Surface 验收；
   - `M9-04` iOS 工作负载编译、Mac/真机 `impeller.framework` 静态链接 Metal 验收；
-  - `M9-05` `wasm-tools` 工作负载构建 `net11.0-browser` `.wasm` 包并在真实浏览器中验证 WebGL2 / IME / 字体加载；
   - `.github/workflows/ci.yml` 在云端 GitHub Actions（`windows-latest` / `ubuntu-latest` / `macos-latest`）的实际运行（待 `M0-08` 接入远程仓库）。
