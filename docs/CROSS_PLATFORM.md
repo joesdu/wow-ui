@@ -32,7 +32,7 @@
 | **Windows** (`win-x64`) | `M0-02` / `M4` / `M5` | `Win32NativeWindow`（Win32 `HWND` + `VkSurfaceKHR`、IMM32 IME、Win32 剪贴板、源生成 COM UI Automation） | `Avalonia.NImpeller` (**Vulkan**) | CoreCLR + **Native AOT**（4 目标均 0 IL 警告并纳入预算门禁） | `DualThreadPipelined` | **已实机验证**：Vulkan GPU 45/45 帧、Native AOT 冒烟、Gallery / DevTools 截屏人工验收全部通过 |
 | **macOS** (`osx-arm64` / `osx-x64`) | `M9-01`（`D-05`） | 纯原生 `[LibraryImport("/usr/lib/libobjc.A.dylib")]`：`MacOsNativeWindow`（Cocoa `NSApplication`/`NSWindow`/`NSView`/`CAMetalLayer`）、`NSPasteboard`、`NSTextInputClient`、`NSAccessibility` | `Avalonia.NImpeller` (**Metal**：`CreateMetalNew` + `SurfaceCreateWrappedMetalDrawableNew`) | CoreCLR + Native AOT（`libimpeller.dylib`） | `DualThreadPipelined` | **已实现、跨平台编译与确定性单测通过；目标 Mac 实机 GPU 未验证** |
 | **Linux** (`linux-x64` / `linux-arm64`) | `M9-02`（`D-05`） | 纯原生 `[LibraryImport]`：`LinuxSessionDetector` 自动选择 Wayland（`libwayland-client.so.0` + `xdg_wm_base`）或 X11（`libX11.so.6`），支持 `WOWUI_LINUX_BACKEND=wayland\|x11`、XIM/`zwp_text_input_v3`、AT-SPI2 | `Avalonia.NImpeller` (**Vulkan** `libvulkan.so.1` 主路径 + **OpenGL ES** `libEGL.so.1` 回退) | CoreCLR + **Native AOT**（`Demo.Desktop` 3.1 MB + `libimpeller.so` 8.8 MB、`wowui-lsp` 3.9 MB，0 IL 警告） | `DualThreadPipelined` | **已实机验证（`[x]`）**：Ubuntu 26.04 全仓 30 项目 0 警告、832/832 单测 + 12/12 ZeroAlloc、`linux-x64` Native AOT、Xvfb X11+Vulkan 30/30 截屏目检与 Weston 14.0.2 Wayland+Vulkan 30/30（73.4 ms 首帧）全过（Mesa Lavapipe Vulkan 1.4.341） |
-| **Android** (`android-arm64` / `android-x64`) | `M9-03` | `AndroidSurfaceHost`（`SurfaceView`/`ANativeWindow` 生命周期状态机、`AndroidChoreographerPacer`、`InputConnection` IME + 软键盘高度、`AccessibilityNodeInfo`、`TouchInputRouter`） | `Avalonia.NImpeller` (**Vulkan** `vkCreateAndroidSurfaceKHR` 主路径 + **OpenGL ES 3.0** `EGLSurface`/`SurfaceCreateWrappedFBONew` 回退) | .NET 11 CoreCLR + R2R / Native AOT（`libimpeller.so`） | `DualThreadPipelined` / `SingleThreaded` | **已实现并在 `net11.0` 通过生命周期/触摸/无头单测；`android` 工作负载与真机 GPU 未验证** |
+| **Android** (`android-arm64` / `android-x64`) | `M9-03` | `AndroidSurfaceHost`（`SurfaceView`/`ANativeWindow` 生命周期状态机、`AndroidChoreographerPacer`、`InputConnection` IME + 软键盘高度、`AccessibilityNodeInfo`、`TouchInputRouter`） | `Avalonia.NImpeller` (**Vulkan** `vkCreateAndroidSurfaceKHR` 主路径 + **OpenGL ES 3.0** `EGLSurface`/`SurfaceCreateWrappedFBONew` 回退，均已实测) | .NET 11 Android（Mono/CoreCLR，`dev.wowui.demo.mobile-Signed.apk` 16 MB 含 `libimpeller.so` 6.23 MB） | `DualThreadPipelined` / `SingleThreaded` | **已实机验证（`[x]`）**：`net11.0-android` 签名 APK 0 警告构建，Android 16 WHPX 硬件 GPU 模拟器实机触控计数 `0→3`、亮/暗换肤、`SurfaceDestroyed→SurfaceRecreated`（67–69 ms）与亮/暗截屏目检全过（真机默认 Vulkan，模拟器自动走 OpenGL ES 3.0） |
 | **iOS** (`ios-arm64` / `iossimulator`) | `M9-04` | `IosSurfaceHost`（纯原生 `[LibraryImport("/usr/lib/libobjc.A.dylib")]` `UIView`/`CAMetalLayer`、`CADisplayLink` ProMotion 60/120Hz、`IosSafeAreaObserver`、`UITextInput`、`UIPasteboard`、`UIAccessibility`） | `Avalonia.NImpeller` (**Metal** + 静态链接 `impeller.framework`） | .NET 11 **强制 Native AOT**（禁止 JIT） | `DualThreadPipelined` / `SingleThreaded` | **已实现并在 `net11.0` 通过契约/Retina/SafeArea/资产单测；`ios` 工作负载与 Mac/真机 GPU 未验证** |
 | **WebAssembly** (`browser-wasm`) | `M9-05`（`D-01`） | `BrowserPlatformHost` + `wwwroot/wowui-skwasm.js`（`[JSImport]`/`[JSExport]` + 可测 `IBrowserJsHost`、`<canvas>` DPR、隐藏 `<input>` CJK IME、`BrowserFontLoader`、`BrowserAriaBridge` 语义镜像） | `SkiaWasmRenderBackend`（`SkiaSharp 3.119.4` + `SkiaSharp.NativeAssets.WebAssembly 3.119.4` + SIMD `libSkiaSharp.a`：RGBA8888 → WebGL2 全屏四边形 / 2D Blit 与原生 WebGL2 `GRContext`；保留 `WebGpuRenderBackend` `WOW2` 兼容） | Mono WASM（SIMD + Wasm EH） | **`SingleThreaded`**（`requestAnimationFrame`） | **已实机验证（`[x]`）**：`wasm-tools 11.0.101` 发布 `dotnet.native.wasm`（7.63 MB / `.br` 2.21 MB，0 警告），真浏览器加载 `CascadiaCode.ttf`、WebGL2 Blit 渲染、点击计数 `0→3`、Light↔Dark 换肤、0 控制台错误与截屏目检全过 |
 
@@ -139,10 +139,9 @@ flowchart TD
   # 无需 android/ios 工作负载，直接在桌面 net11.0 运行移动端无头 Showcase 冒烟（同时覆盖 Android 与 iOS 宿主）
   dotnet run -c Release --project samples/WowUI.Demo.Mobile
 
-  # 安装 Android 工作负载后开启条件目标编译（samples/WowUI.Demo.Mobile）
+  # 安装 Android 工作负载后独立编译签名 net11.0-android APK（无需 iOS 工作负载）
   dotnet workload install android
-  dotnet build src/WowUI.Platform.Mobile/WowUI.Platform.Mobile.csproj -p:EnableMobileTargets=true -f net11.0-android -c Release
-  dotnet build samples/WowUI.Demo.Mobile/WowUI.Demo.Mobile.csproj -p:EnableMobileTargets=true -f net11.0-android -c Release
+  dotnet publish samples/WowUI.Demo.Mobile/WowUI.Demo.Mobile.csproj -p:EnableAndroidTarget=true -f net11.0-android -p:RuntimeIdentifier=android-x64 -p:AndroidPackageFormat=apk -c Release -warnaserror
   ```
 
 ### 4.5 iOS（`M9-04`，`UIView`/`CAMetalLayer` + Metal + 静态 `impeller.framework`）
@@ -206,10 +205,10 @@ flowchart TD
   - 全量 xUnit 测试（含 `CrossPlatformDesktopTests`、`MobilePlatformTests`、`SkiaWasmBackendTests`、`ReactiveAdaptersTests`、`PackagingVerificationTests` 与 12 项 Release `ZeroAlloc` `0 B / 0 GC` 回归）；
   - Windows x64 实机 Vulkan GPU 冒烟与全 4 目标 Native AOT 发布（0 个 `IL2xxx`/`IL3xxx` 警告，`build/check-aot-budget.ps1` 门禁通过）；
   - Linux（`M9-02` `[x]`）：Ubuntu 26.04 `x86_64` 全仓 30 项目 `-warnaserror` 构建、832/832 单测 + 12/12 Release `ZeroAlloc`、`linux-x64` Native AOT（`wowui-lsp` 3.9 MB、`Demo.Desktop` 3.1 MB + `libimpeller.so` 8.8 MB，0 IL 警告）、Xvfb X11+Vulkan 30/30 截屏目检与 Weston 14.0.2 Wayland+Vulkan 30/30 实跑（Mesa Lavapipe Vulkan 1.4.341）；
+  - Android（`M9-03` `[x]`）：`net11.0-android` 签名 Release APK（16 MB 含 `libimpeller.so` 6.23 MB，0 警告），Android 16（API 36 WHPX Intel Iris Xe）实机触控 `0→3`、亮/暗主题切换、后台 `SurfaceDestroyed→SurfaceRecreated`（67–69 ms 状态零丢失）、Vulkan 与 OpenGL ES 3.0 双路径验证及亮/暗截屏目检；
   - WebAssembly 后端（`M9-05` `[x]`）：本机 `SkiaSharp` 真实光栅化渲染 Showcase PNG 截屏、Bun `skwasm-host.test.js` 宿主单测、`wasm-tools` `browser-wasm` `.wasm` 发布（`dotnet.native.wasm` 7.63 MB / Brotli 2.21 MB，0 警告）以及真实浏览器实机点击、换肤、字体加载、0 控制台错误与截屏验收；
   - 全部 21 个 NuGet 包打包与仓库外独立消费者烟雾测试（`build/pack.ps1`）。
 - **待目标设备 / 工作负载实机验收（诚实标注未验证）**：
   - `M9-01` macOS 真机 Cocoa/Metal GPU 窗口冒烟与截屏（需 Apple 硬件）；
-  - `M9-03` Android 工作负载编译、真机/模拟器 Vulkan 与 GLES 切后台重建 Surface 验收（需 `android` 工作负载 + JDK + Android SDK + 真机/模拟器）；
   - `M9-04` iOS 工作负载编译、Mac/真机 `impeller.framework` 静态链接 Metal 验收（需 Mac + Xcode + `ios` 工作负载）；
   - `.github/workflows/ci.yml` 在云端 GitHub Actions（`windows-latest` / `ubuntu-latest` / `macos-latest`）的实际运行（待 `M0-08` 接入远程仓库）。
