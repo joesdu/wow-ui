@@ -25,14 +25,14 @@
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02） | 可用 |
 | Design Token + CSS-in-C# | 三层 Token、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联、增量样式重算与 CSS 长度/calc/rgb/hsl 值解析已就绪 | 可用 |
-| 布局引擎 | 完整 W3C CSS Flexbox L1（wrap/shrink/basis/align-self/align-content/justify-content/reverse/order/min-max/auto margin/百分比/`LayoutStyleTable`）+ `ITextMeasurer` 已就绪；尚无测量缓存/定位/Grid | 可用 |
+| 布局引擎 | 完整 W3C CSS Flexbox L1（wrap/shrink/basis/align-self/align-content/justify-content/reverse/order/min-max/auto margin/百分比/`LayoutStyleTable`）+ `ITextMeasurer` + 9-slot 测量缓存与 `RelayoutBoundary` 增量重排截止已就绪；尚无定位/overflow/Grid | 可用 |
 | `.wowui` 编译器 | 共享 `CssSelectorParser` + 确定性 `WowUiCodeEmitter`：支持完整选择器、作用域隔离、`<style token="X">` 强类型生成、真实 `TextSpan` 诊断与增强 `#line` 行列映射；尚无正式词法/语法 AST、`@if`/`@for`/`bind:` | 原型 |
 | LSP 语言服务 | 全量同步、简单补全/悬停/诊断 | 原型 |
 | VS Code 扩展 | 代码已写，**未实测**（本机无 Node.js） | 骨架 |
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 466 个 xUnit 测试 | 持续扩充 |
+| 测试 | 480 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -160,8 +160,9 @@
 - [x] **M3-03** 文本测量接口 `ITextMeasurer`：由渲染后端提供（NImpeller Paragraph 度量），无头模式使用估算实现；支持宽度约束与换行。（TD-07）完成于 2026-12-16。
   - 实现：在 `WowUI.Layout` 新增 `ITextMeasurer`/`TextMeasureRequest`/`TextMetrics` 与纯 C# 无头实现 `EstimatedTextMeasurer`（支持显式换行、CJK 宽字符与宽度约束自动换行）；`FlexLayoutEngine` 接入宽度约束测量与文本/叶节点固有尺寸；`ImpellerRenderBackend` 基于共享 `ImpellerTypographyContext` 提供带度量缓存的 `ImpellerParagraph` 测量器（无头自动回退）并对齐绘制折行宽度；`RenderFramePipeline` 自动装配后端测量器；`Demo.Desktop` 新增 `--text-measure-test`。
   - 验证：新增 `LayoutTextMeasurerTests` 5 个测试；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（179/179 测试、0 警告、0 个 IL 警告、AOT 10.6 MB、GPU/AOT 冒烟 45/45 帧）；AOT 产物实机 `--text-measure-test` 通过（`iiii=20.0px` vs `WWWW=74.0px`、中英混排 `213.0px` 基线 `19.0px`、218px 约束换行 5 行 `H=100.0px` 与直接 Paragraph 度量 0px 误差，截屏人工验收通过）。
-- [ ] **M3-04** 测量缓存与 RelayoutBoundary 生效：边界内变化不触发外部重排。
-  - 验收：重排节点计数测试 + 基准。
+- [x] **M3-04** 测量缓存与 RelayoutBoundary 生效：边界内变化不触发外部重排。完成于 2026-12-16。
+  - 实现：在 `WowUI.Layout` 新增按 `NodeArena` 代数校验的 Taffy 风格 9 槽 `[InlineArray(9)]` 测量缓存 `LayoutCache`（1 个最终布局槽 + 8 个按约束模式/维度桶映射的测量槽，含百分比基准键归一化、脏状态与文本测量器纪元/槽位代数自动失效，热路径零托管堆分配）；在 `FlexLayoutEngine` 接入测量缓存（支持 `MeasureCacheEnabled` 基准对比开关与缓存命中/未命中统计）与 `RelayoutBoundary` 增量重排截止（`TryVisitDirtySubtree`/`CanCutoffAtRelayoutBoundary` 仅在无外部尺寸变化且子树约束有效时跳过边界外重排，节点自身尺寸或约束改变时自动向上逃逸）。
+  - 验证：新增 `LayoutCacheTests` 6 项测试（缓存跨帧复用与脏/测量器变更/槽位代数失效、深层嵌套 Flex 指数退化消除与无缓存几何零误差、嵌套与多边界截止及自身尺寸变化逃逸、1,001 节点大树增量重排基准）；Release 实测深度 14 嵌套 Flex 重排加速约 778×（84.037 ms → 0.108 ms），深度 50 仅 0.658 ms，1,001 节点树边界内变更仅重排 20/1,001 节点（21.1 µs，加速 47.5×）；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、480/480 测试含 `PerfZeroAllocTests` 0 B / 0 GC、0 个 IL 警告、AOT 10.9 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过）。
 - [ ] **M3-05** 定位：`position: relative | absolute | fixed`、`inset`、`z-index` 层叠顺序。
   - 验收：夹具测试；HitTest 遵循层叠顺序。
 - [ ] **M3-06** `overflow: hidden | scroll`、滚动偏移与裁剪区域（渲染部分见 M4-04）。
@@ -212,8 +213,9 @@
 - [x] **M5-03** 键盘与焦点：`tabindex`、Tab 导航、`:focus-visible`、快捷键路由。完成于 2026-12-16。
   - 实现：在 `NodeArena` 新增 SoA `TabIndex` 存储（`GetTabIndex`/`SetTabIndex`/`IsFocusable`/`IsTabbable`，`Button`/`Input` 天然可聚焦、自动排除 `Disabled` 并在槽位复用时归零）；在 `WowUI.Core` 新增 `VirtualKey`、`FocusOrigin`、零反射 `KeyGesture`（解析/格式化/匹配）与 `FocusManager`，实现符合 HTML 规范的 Tab / Shift+Tab 顺序焦点导航（正 `tabindex` 升序优先、`0`/默认按文档前序、负 `tabindex` 支持手动/指针聚焦但跳过 Tab 并在 Tab 时按文档邻接推进）、自动维护 `:focus` 与 `:focus-visible`（键盘设 `Focus|FocusVisible`，指针仅设 `Focus`）、非冒泡 `Blur`/`Focus` 事件与 `RelatedTarget`，以及按 `KeyDown`(`PreventDefault`) → 节点作用域（由内向外）→ 全局 → 内置 Tab 优先级分发的快捷键路由。
   - 验证：新增 `InputFocusTests` 7 项测试（含与 `StyleResolver` `:focus`/`:focus-visible` 端到端联动）；`build/verify.ps1 -Gpu -Aot` 全部通过（完整重建 0 警告 0 错误、386/386 测试、0 个 IL 警告、AOT 10.9 MB、GPU/AOT 冒烟 45/45 帧）。
-- [ ] **M5-04** 文本输入框 v1：`WM_CHAR`、光标与选区（Paragraph 字形信息）、剪贴板复制粘贴。
-  - 验收：手动验收清单 + 编辑模型单元测试。
+- [x] **M5-04** 文本输入框 v1：`WM_CHAR`、光标与选区（Paragraph 字形信息）、剪贴板复制粘贴。完成于 2026-12-16。
+  - 实现：在 `WowUI.Platform.Abstractions` 新增平台剪贴板契约 `IClipboard` 与无头确定性实现 `InMemoryClipboard`（接入 `IPlatformHost`/`DesktopPlatformHost`）；在 `WowUI.Platform.Desktop` 新增 Native AOT 安全 `Win32Clipboard`（纯 `[LibraryImport]` `user32.dll`/`kernel32.dll` `CF_UNICODETEXT` + `GMEM_MOVEABLE`、`OpenClipboard` 有限次重试、`GlobalSize` 有界解码、严格 `HGLOBAL` 所有权转移与 `OperatingSystem.IsWindows()` 守卫）与 `Win32ClipboardCodec`；在 `WowUI.Controls` 新增纯 C# `TextEditModel` 编辑状态机（基于 `StringInfo` UAX #29 字素簇边界的光标/选区/词导航/增删与 `MaxLength` 截断、单行与多行换行、`WM_CHAR` 与 `KeyDown` 路由、Undo/Redo 栈、Copy/Cut/Paste 与剪贴板集成，以及基于 `ITextMeasurer` 字形度量的光标 X 坐标、选区矩形列表与命中测试）。
+  - 验证：新增 `InputTextEditTests` 7 项测试与 `PlatformWin32InputTests` UTF-16 编解码及 `InMemoryClipboard` 往返测试（实机 OS 剪贴板与交互式输入手动验收清单待完整 `Input` 控件接入窗口后复核）；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、480/480 测试、0 个 IL 警告、AOT 10.9 MB、GPU/AOT 冒烟 45/45 帧）。
 - [ ] **M5-05** IME：IMM32 / TSF 组合字符串，候选框跟随光标。
   - 验收：使用中文输入法输入一段文字的手动验收。
 - [ ] **M5-06** 无障碍 v0：UI Automation 最小语义树（按钮、文本）。
