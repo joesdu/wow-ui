@@ -24,7 +24,7 @@
 | Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，截屏验收通过，退出码 0 | 原型 |
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、按次重建依赖、Dispose 释放订阅、每应用/窗口独立调度器、线程亲和性与 `Batch()` 批处理、跨调度器读取守卫已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | 基础桥接可用，测试覆盖少 | 原型 |
-| Design Token + CSS-in-C# | 三层 Token、Builder、哈希缓存、计算样式重置与特异性级联、内联样式覆盖可用；尚无继承属性与跨组件作用域 | 原型 |
+| Design Token + CSS-in-C# | 三层 Token、Builder、哈希缓存、计算样式重置、特异性级联、内联样式覆盖与 `color`/`font-size`/`font-weight`/`line-height` 沿树继承可用；尚无完整选择器引擎与跨组件作用域 | 原型 |
 | 布局引擎 | 简化 Flexbox（无 wrap/shrink/min/max/百分比/定位/Grid） | 原型 |
 | `.wowui` 编译器 | 字符串扫描式解析；仅类选择器 + 单伪类；无 `@if`/`@for`/`bind:` | 原型 |
 | LSP 语言服务 | 全量同步、简单补全/悬停/诊断 | 原型 |
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 57 个 xUnit 测试 | 持续扩充 |
+| 测试 | 64 个 xUnit 测试 | 持续扩充 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
@@ -41,7 +41,7 @@
 | :--- | :--- | :--- |
 | TD-01 | ~~`Signal` 订阅者只增不减，重算时不重建依赖，存在泄漏与过度通知~~ 已解决 | M1-01 ✔ |
 | TD-02 | ~~`ReactiveScheduler.Current` 全局静态单例，且非线程安全~~ 已解决 | M1-02 ✔ |
-| TD-03 | ~~`StyleResolver` 无计算样式重置：仅由状态规则设置的属性在状态取消后残留~~（M2-01 ✔）；尚无继承属性 | M2-01 ✔、M2-02 |
+| TD-03 | ~~`StyleResolver` 无计算样式重置：仅由状态规则设置的属性在状态取消后残留；无继承属性~~ 已解决 | M2-01 ✔、M2-02 ✔ |
 | TD-04 | 组件 `ApplyTheme` 对整棵子树套用同一张样式表，无跨组件作用域与级联 | M2-04 |
 | TD-05 | 编译器选择器仅支持 `.a` / `.a.b` + 单伪类，后代选择器会被错误拆分；`token="X"` 属性未生效（固定为 `AliasToken`） | M2-03、M6-06 |
 | TD-06 | 编译器诊断使用 `TextSpan(0,0)`，`#line` 映射未覆盖模板表达式 | M6-02 |
@@ -121,8 +121,9 @@
 - [x] **M2-01** 计算样式模型：`默认值 → 按特异性与顺序叠加匹配规则 → 内联样式`，每次重算从默认值开始，消除状态残留。（TD-03）完成于 2026-12-16。
   - 实现：新增 `ComputedStyle`、`SelectorSpecificity` 与按 `NodeArena` 代数校验的 `ArenaStyleState`；每次 `ApplyStyleSheet` 从默认值出发按 `(Specificity, SourceOrder)` 叠加预排序规则再覆盖 Layer-2 内联样式（新增 `SetInlineStyle`/`ClearInlineStyle`/`GetInlineStyle`/`GetComputedStyle` 与 `StyleSheetCache.Clear`/`InvalidateScope`），消除 hover/active 状态残留并去除热路径 LINQ 装箱。
   - 验证：新增 `StyleComputedResetTests` 8 个测试（旧实现上复现 TD-03 失败，新实现全过）；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（26/26 测试、0 警告、0 个 IL 警告、AOT 10.5 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过）。
-- [ ] **M2-02** 继承属性：`color`、`font-size`、`font-weight`、`line-height` 等沿树继承。（TD-03）
-  - 验收：父节点设置颜色、子文本节点继承的测试。
+- [x] **M2-02** 继承属性：`color`、`font-size`、`font-weight`、`line-height` 等沿树继承。（TD-03）完成于 2026-12-16。
+  - 实现：为 `ComputedStyle`、`StyleDeclaration`、`RuleBuilder` 与 `.wowui` 源生成器补齐 `font-weight`/`line-height`；实现 `color`/`font-size`/`font-weight`/`line-height` 沿树继承（非继承属性不泄漏）、`StyleResolver.ApplyStyleTree` 自顶向下单遍解析，以及单节点状态/内联变更对未显式覆写后代的增量继承传播。
+  - 验证：新增 `StyleInheritanceTests` 7 个测试；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（64/64 测试、0 警告、0 个 IL 警告、AOT 10.5 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过）。
 - [ ] **M2-03** 选择器引擎：类、复合类、后代、子代、伪类组合（`:hover`、`:active`、`:focus`、`:focus-visible`、`:disabled`、`:checked`）、`[data-*]` 属性选择器；特异性排序；编译为位掩码匹配。（TD-05）
   - 验收：选择器匹配表驱动测试；后代选择器不再被错误拆分。
 - [ ] **M2-04** 组件作用域与多样式表级联：每个组件独立 scope，父子组件样式互不污染。（TD-04）
