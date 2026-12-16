@@ -186,6 +186,8 @@ internal sealed class ArenaStyleState
     private InheritedPropertyFlags[] _ruleExplicitInherited;
     private InheritedPropertyFlags[] _explicitInherited;
     private StyleDeclaration?[] _inlineStyles;
+    private Dictionary<ushort, string>?[] _dataAttrs;
+    private ulong[] _attrMasks;
 
     private ArenaStyleState(int initialCapacity)
     {
@@ -198,6 +200,8 @@ internal sealed class ArenaStyleState
         _ruleExplicitInherited = new InheritedPropertyFlags[cap];
         _explicitInherited = new InheritedPropertyFlags[cap];
         _inlineStyles = new StyleDeclaration?[cap];
+        _dataAttrs = new Dictionary<ushort, string>?[cap];
+        _attrMasks = new ulong[cap];
     }
 
     public static ArenaStyleState GetOrCreate(NodeArena arena)
@@ -227,9 +231,82 @@ internal sealed class ArenaStyleState
             _ruleExplicitInherited[idx] = InheritedPropertyFlags.None;
             _explicitInherited[idx] = InheritedPropertyFlags.None;
             _inlineStyles[idx] = null;
+            _dataAttrs[idx] = null;
+            _attrMasks[idx] = 0UL;
         }
 
         return idx;
+    }
+
+    public ulong GetAttributeBitmask(NodeId node)
+    {
+        var idx = node.Index;
+        if (idx >= _generations.Length || _generations[idx] != node.Generation)
+        {
+            return 0UL;
+        }
+        return _attrMasks[idx];
+    }
+
+    public ulong GetAttributeBitmaskUnchecked(int slot) => _attrMasks[slot];
+
+    public bool TryGetDataAttribute(NodeId node, ushort nameAtom, out string? value)
+    {
+        var idx = node.Index;
+        if (idx >= _generations.Length || _generations[idx] != node.Generation)
+        {
+            value = null;
+            return false;
+        }
+        var map = _dataAttrs[idx];
+        if (map is null)
+        {
+            value = null;
+            return false;
+        }
+        return map.TryGetValue(nameAtom, out value);
+    }
+
+    public bool SetDataAttribute(NodeArena arena, NodeId node, ushort nameAtom, string? value)
+    {
+        var idx = EnsureSlot(arena, node);
+        if (value is null)
+        {
+            return RemoveDataAttributeAtSlot(idx, nameAtom);
+        }
+
+        var map = _dataAttrs[idx] ??= new Dictionary<ushort, string>(2);
+        if (map.TryGetValue(nameAtom, out var existing) && string.Equals(existing, value, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        map[nameAtom] = value;
+        _attrMasks[idx] |= 1UL << (nameAtom & 63);
+        return true;
+    }
+
+    public bool RemoveDataAttribute(NodeArena arena, NodeId node, ushort nameAtom)
+    {
+        var idx = EnsureSlot(arena, node);
+        return RemoveDataAttributeAtSlot(idx, nameAtom);
+    }
+
+    private bool RemoveDataAttributeAtSlot(int idx, ushort nameAtom)
+    {
+        var map = _dataAttrs[idx];
+        if (map is null || !map.Remove(nameAtom))
+        {
+            return false;
+        }
+
+        ulong mask = 0UL;
+        foreach (var key in map.Keys)
+        {
+            mask |= 1UL << (key & 63);
+        }
+        _attrMasks[idx] = mask;
+        return true;
     }
 
     public ComputedStyle GetComputed(NodeArena arena, NodeId node)
@@ -506,5 +583,7 @@ internal sealed class ArenaStyleState
         Array.Resize(ref _ruleExplicitInherited, newCap);
         Array.Resize(ref _explicitInherited, newCap);
         Array.Resize(ref _inlineStyles, newCap);
+        Array.Resize(ref _dataAttrs, newCap);
+        Array.Resize(ref _attrMasks, newCap);
     }
 }

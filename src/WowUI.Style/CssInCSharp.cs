@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Numerics;
 using WowUI.Core;
 
 namespace WowUI.Style;
@@ -136,20 +135,45 @@ public sealed class StyleDeclaration
     }
 }
 
-public sealed record StyleRule(
-    ushort PrimaryClassAtom,
-    ushort ExtraClassAtom,
-    ElementStateFlags RequiredState,
-    StyleDeclaration Declarations,
-    int SourceOrder = 0)
+public sealed class StyleRule
 {
+    public StyleRule(
+        ushort primaryClassAtom,
+        ushort extraClassAtom,
+        ElementStateFlags requiredState,
+        StyleDeclaration declarations,
+        int sourceOrder = 0)
+        : this(StyleSelector.ForClass(primaryClassAtom, extraClassAtom, requiredState), declarations, sourceOrder)
+    {
+    }
+
+    public StyleRule(StyleSelector selector, StyleDeclaration declarations, int sourceOrder = 0)
+    {
+        Selector = selector ?? throw new ArgumentNullException(nameof(selector));
+        Declarations = declarations ?? throw new ArgumentNullException(nameof(declarations));
+        SourceOrder = sourceOrder;
+    }
+
+    /// <summary>Compiled CSS selector (supports compound classes, descendant/child combinators, multi pseudo-classes, and [data-*]).</summary>
+    public StyleSelector Selector { get; }
+
+    /// <summary>Style declarations applied when <see cref="Selector"/> matches.</summary>
+    public StyleDeclaration Declarations { get; }
+
+    /// <summary>Declaration order index within the stylesheet used to break specificity ties.</summary>
+    public int SourceOrder { get; }
+
+    /// <summary>Primary class atom of the subject compound selector (0 if none).</summary>
+    public ushort PrimaryClassAtom => Selector.Subject.PrimaryClassAtom;
+
+    /// <summary>Second class atom of the subject compound selector (0 if none).</summary>
+    public ushort ExtraClassAtom => Selector.Subject.ExtraClassAtom;
+
+    /// <summary>Pseudo-class bitmask required on the subject element.</summary>
+    public ElementStateFlags RequiredState => Selector.Subject.RequiredState;
+
     /// <summary>CSS selector specificity for cascade ordering.</summary>
-    public SelectorSpecificity Specificity => SelectorSpecificity.FromCounts(
-        idCount: 0,
-        classLikeCount: (PrimaryClassAtom != 0 ? 1 : 0)
-            + (ExtraClassAtom != 0 ? 1 : 0)
-            + BitOperations.PopCount((uint)RequiredState),
-        typeCount: 0);
+    public SelectorSpecificity Specificity => Selector.Specificity;
 }
 
 public sealed class ResolvedStyleSheet
@@ -162,11 +186,26 @@ public sealed class ResolvedStyleSheet
         ThemeHash = themeHash;
         Rules = rules;
         _sortedRules = SortByCascadeOrder(rules);
+
+        var hasCombinators = false;
+        for (var i = 0; i < _sortedRules.Length; i++)
+        {
+            if (_sortedRules[i].Selector.HasAncestors)
+            {
+                hasCombinators = true;
+                break;
+            }
+        }
+        HasCombinatorRules = hasCombinators;
     }
 
     public ushort ScopeId { get; }
     public uint ThemeHash { get; }
     public IReadOnlyList<StyleRule> Rules { get; }
+
+    /// <summary>True when any rule in this stylesheet uses descendant or child combinators.</summary>
+    public bool HasCombinatorRules { get; }
+
     internal ReadOnlySpan<StyleRule> SortedRules => _sortedRules;
 
     private static StyleRule[] SortByCascadeOrder(IReadOnlyList<StyleRule> rules)
@@ -205,21 +244,27 @@ public sealed class StyleSheetBuilder(ushort scopeId, uint themeHash = 0)
 {
     private readonly List<StyleRule> _rules = new();
 
+    /// <summary>Adds a rule matching a simple or two-class compound selector with optional pseudo-class state.</summary>
     public RuleBuilder Rule(ushort primaryClassAtom, ushort extraClassAtom = 0, ElementStateFlags state = ElementStateFlags.None)
+        => Rule(StyleSelector.ForClass(primaryClassAtom, extraClassAtom, state));
+
+    /// <summary>Adds a rule matching a precompiled <see cref="StyleSelector"/>.</summary>
+    public RuleBuilder Rule(StyleSelector selector)
     {
         var decl = new StyleDeclaration();
-        var rule = new StyleRule(primaryClassAtom, extraClassAtom, state, decl, _rules.Count);
+        var rule = new StyleRule(selector, decl, _rules.Count);
         _rules.Add(rule);
-        return new RuleBuilder(this, primaryClassAtom, extraClassAtom, state, decl);
+        return new RuleBuilder(this, selector, decl);
     }
+
+    /// <summary>Parses a CSS selector string (e.g. <c>.card &gt; .title[data-active]:hover</c>) and adds a matching rule.</summary>
+    public RuleBuilder Rule(string selectorText) => Rule(StyleSelector.Parse(selectorText));
 
     public ResolvedStyleSheet Build() => new(scopeId, themeHash, _rules.ToArray());
 
     public readonly struct RuleBuilder(
         StyleSheetBuilder owner,
-        ushort primaryClass,
-        ushort extraClass,
-        ElementStateFlags state,
+        StyleSelector selector,
         StyleDeclaration decl)
     {
         public RuleBuilder FlexRow() { decl.IsFlexRow = true; return this; }
@@ -232,6 +277,7 @@ public sealed class StyleSheetBuilder(ushort scopeId, uint themeHash = 0)
         public RuleBuilder Padding(float vertical, float horizontal) { decl.Padding = EdgeInsets.Symmetric(vertical, horizontal); return this; }
         public RuleBuilder Margin(float all) { decl.Margin = EdgeInsets.All(all); return this; }
         public RuleBuilder Border(float width, ColorRgba color) { decl.Border = EdgeInsets.All(width); decl.BorderColor = color; return this; }
+        public RuleBuilder BorderWidth(float width) { decl.Border = EdgeInsets.All(width); return this; }
         public RuleBuilder Background(ColorRgba color) { decl.Background = color; return this; }
         public RuleBuilder BorderColor(ColorRgba color) { decl.BorderColor = color; return this; }
         public RuleBuilder Color(ColorRgba color) { decl.Color = color; return this; }
@@ -246,7 +292,7 @@ public sealed class StyleSheetBuilder(ushort scopeId, uint themeHash = 0)
 
         public RuleBuilder When(ElementStateFlags nestedState, Action<RuleBuilder> configure)
         {
-            var nested = owner.Rule(primaryClass, extraClass, state | nestedState);
+            var nested = owner.Rule(selector.WithAddedState(nestedState));
             configure(nested);
             return this;
         }
@@ -344,34 +390,75 @@ public static class StyleResolver
     public static StyleChangeImpact ApplyStyleSheet(NodeArena arena, NodeId node, ResolvedStyleSheet sheet)
     {
         var arenaState = ArenaStyleState.GetOrCreate(arena);
-        return ApplyStyleSheetCore(arena, arenaState, node, sheet, propagateToChildren: true);
+        return ApplyStyleSheetCore(
+            arena, arenaState, node, sheet,
+            propagateToChildren: true,
+            hasAncestorBloom: false,
+            ancestorClassMask: 0UL,
+            ancestorAttrMask: 0UL,
+            ancestorStateMask: ElementStateFlags.None,
+            out _, out _, out _);
     }
 
     /// <summary>
     /// Resolves a stylesheet across a subtree in top-down pre-order so inherited properties (<c>color</c>,
-    /// <c>font-size</c>, <c>font-weight</c>, <c>line-height</c>) flow naturally from parents to descendants in one pass.
+    /// <c>font-size</c>, <c>font-weight</c>, <c>line-height</c>) flow naturally from parents to descendants in one pass
+    /// while propagating 64-bit ancestor Bloom bitmasks for O(1) combinator rejection.
     /// </summary>
     public static StyleChangeImpact ApplyStyleTree(NodeArena arena, NodeId root, ResolvedStyleSheet sheet)
     {
         if (!arena.IsAlive(root)) return StyleChangeImpact.None;
         var arenaState = ArenaStyleState.GetOrCreate(arena);
-        return ApplyStyleTreeCore(arena, arenaState, root, sheet);
+
+        ulong initialAncestorClassMask = 0UL;
+        ulong initialAncestorAttrMask = 0UL;
+        var initialAncestorStateMask = ElementStateFlags.None;
+
+        if (sheet.HasCombinatorRules)
+        {
+            var ancestor = arena.GetTopology(root).Parent;
+            while (!ancestor.IsNone && arena.IsAlive(ancestor))
+            {
+                initialAncestorClassMask |= StyleSelector.ComputeClassBitmask(arena.GetClassAtoms(ancestor));
+                initialAncestorAttrMask |= arenaState.GetAttributeBitmask(ancestor);
+                initialAncestorStateMask |= arena.GetState(ancestor);
+                ancestor = arena.GetTopology(ancestor).Parent;
+            }
+        }
+
+        return ApplyStyleTreeCore(
+            arena, arenaState, root, sheet,
+            initialAncestorClassMask, initialAncestorAttrMask, initialAncestorStateMask);
     }
 
     private static StyleChangeImpact ApplyStyleTreeCore(
         NodeArena arena,
         ArenaStyleState arenaState,
         NodeId node,
-        ResolvedStyleSheet sheet)
+        ResolvedStyleSheet sheet,
+        ulong ancestorClassMask,
+        ulong ancestorAttrMask,
+        ElementStateFlags ancestorStateMask)
     {
         if (!arena.IsAlive(node)) return StyleChangeImpact.None;
 
-        var impact = ApplyStyleSheetCore(arena, arenaState, node, sheet, propagateToChildren: false);
+        var impact = ApplyStyleSheetCore(
+            arena, arenaState, node, sheet,
+            propagateToChildren: false,
+            hasAncestorBloom: true,
+            ancestorClassMask, ancestorAttrMask, ancestorStateMask,
+            out var nodeClassMask, out var nodeAttrMask, out var nodeState);
+
+        var nextAncestorClassMask = ancestorClassMask | nodeClassMask;
+        var nextAncestorAttrMask = ancestorAttrMask | nodeAttrMask;
+        var nextAncestorStateMask = ancestorStateMask | nodeState;
 
         var child = arena.GetTopology(node).FirstChild;
         while (!child.IsNone)
         {
-            impact |= ApplyStyleTreeCore(arena, arenaState, child, sheet);
+            impact |= ApplyStyleTreeCore(
+                arena, arenaState, child, sheet,
+                nextAncestorClassMask, nextAncestorAttrMask, nextAncestorStateMask);
             child = arena.GetTopology(child).NextSibling;
         }
 
@@ -383,14 +470,23 @@ public static class StyleResolver
         ArenaStyleState arenaState,
         NodeId node,
         ResolvedStyleSheet sheet,
-        bool propagateToChildren)
+        bool propagateToChildren,
+        bool hasAncestorBloom,
+        ulong ancestorClassMask,
+        ulong ancestorAttrMask,
+        ElementStateFlags ancestorStateMask,
+        out ulong nodeClassMask,
+        out ulong nodeAttrMask,
+        out ElementStateFlags nodeState)
     {
         var slot = arenaState.EnsureSlot(arena, node);
         var previous = arenaState.GetPreviousComputedOrArena(arena, node, slot);
         var inherited = arenaState.GetInheritedFromParent(arena, node);
 
         var classes = arena.GetClassAtoms(node);
-        var state = arena.GetState(node);
+        nodeClassMask = StyleSelector.ComputeClassBitmask(classes);
+        nodeAttrMask = arenaState.GetAttributeBitmaskUnchecked(slot);
+        nodeState = arena.GetState(node);
 
         var ruleComputed = ComputedStyle.FromInherited(in inherited, sheet.ThemeHash);
         var ruleExplicit = InheritedPropertyFlags.None;
@@ -399,9 +495,12 @@ public static class StyleResolver
         for (var i = 0; i < sortedRules.Length; i++)
         {
             var rule = sortedRules[i];
-            if ((state & rule.RequiredState) != rule.RequiredState) continue;
-            if (rule.PrimaryClassAtom != 0 && !HasClassAtom(classes, rule.PrimaryClassAtom)) continue;
-            if (rule.ExtraClassAtom != 0 && !HasClassAtom(classes, rule.ExtraClassAtom)) continue;
+            if (!rule.Selector.Matches(
+                    arena, arenaState, node, classes, nodeClassMask, nodeAttrMask, nodeState,
+                    hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask))
+            {
+                continue;
+            }
 
             rule.Declarations.ApplyTo(ref ruleComputed, ref ruleExplicit);
         }
@@ -427,6 +526,47 @@ public static class StyleResolver
 
         return impact;
     }
+
+    /// <summary>
+    /// Sets or updates a <c>data-*</c> attribute on a node (pass <see langword="null"/> to remove it)
+    /// and marks the node style-dirty when the value changes.
+    /// </summary>
+    public static void SetDataAttribute(NodeArena arena, NodeId node, string name, string? value)
+    {
+        var nameAtom = StyleSelector.InternAttributeName(name);
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        if (arenaState.SetDataAttribute(arena, node, nameAtom, value))
+        {
+            arena.MarkDirty(node, DirtyFlags.Style | DirtyFlags.Paint);
+        }
+    }
+
+    /// <summary>Removes a <c>data-*</c> attribute from a node and marks the node style-dirty if it was present.</summary>
+    public static void RemoveDataAttribute(NodeArena arena, NodeId node, string name)
+    {
+        var nameAtom = StyleSelector.InternAttributeName(name);
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        if (arenaState.RemoveDataAttribute(arena, node, nameAtom))
+        {
+            arena.MarkDirty(node, DirtyFlags.Style | DirtyFlags.Paint);
+        }
+    }
+
+    /// <summary>Gets the value of a <c>data-*</c> attribute on a node, or <see langword="null"/> if absent.</summary>
+    public static string? GetDataAttribute(NodeArena arena, NodeId node, string name)
+    {
+        _ = arena.GetDirty(node);
+        if (!ArenaStyleState.TryGet(arena, out var arenaState) || arenaState is null)
+        {
+            return null;
+        }
+        var nameAtom = StyleSelector.InternAttributeName(name);
+        return arenaState.TryGetDataAttribute(node, nameAtom, out var value) ? value : null;
+    }
+
+    /// <summary>Returns whether the specified <c>data-*</c> attribute is present on the node.</summary>
+    public static bool HasDataAttribute(NodeArena arena, NodeId node, string name)
+        => GetDataAttribute(arena, node, name) is not null;
 
     /// <summary>Returns the node's current computed style snapshot.</summary>
     public static ComputedStyle GetComputedStyle(NodeArena arena, NodeId node)
@@ -615,26 +755,5 @@ public static class StyleResolver
         }
 
         return impact;
-    }
-
-    private static bool HasClassAtom(IReadOnlyCollection<ushort> classes, ushort atom)
-    {
-        if (classes is HashSet<ushort> set)
-        {
-            return set.Contains(atom);
-        }
-        if (classes is ushort[] arr)
-        {
-            return Array.IndexOf(arr, atom) >= 0;
-        }
-        if (classes.Count == 0)
-        {
-            return false;
-        }
-        foreach (var existing in classes)
-        {
-            if (existing == atom) return true;
-        }
-        return false;
     }
 }

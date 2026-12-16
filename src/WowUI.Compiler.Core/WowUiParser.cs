@@ -157,6 +157,7 @@ public static class WowUiParser
             doc.StyleScoped = styleHeader.Contains("scoped", StringComparison.OrdinalIgnoreCase);
             doc.StyleTokenType = ExtractAttributeValue(styleHeader, "token") ?? "AliasToken";
             ParseCssRules(styleRaw, styleStartLine, doc.CssRules, doc.Diagnostics);
+            ValidateCssSelectors(doc.CssRules, doc.Diagnostics);
         }
 
         return doc;
@@ -427,6 +428,73 @@ public static class WowUiParser
         return elem;
     }
 
+    private static void ValidateCssSelectors(List<WowCssRule> rules, List<WowDiagnostic> diagnostics)
+    {
+        for (var i = 0; i < rules.Count; i++)
+        {
+            var rule = rules[i];
+            if (rule.Declarations.Count == 0) continue;
+
+            if (!CssSelectorParser.TryParseSelectorList(rule.Selector, out var parsed, out var err))
+            {
+                diagnostics.Add(new WowDiagnostic(
+                    "WOW009",
+                    $"Invalid CSS selector '{rule.Selector}': {err}",
+                    WowDiagnosticSeverity.Error,
+                    rule.Line,
+                    1,
+                    Math.Max(1, rule.Selector.Length)));
+                continue;
+            }
+
+            for (var s = 0; s < parsed.Count; s++)
+            {
+                var segments = parsed[s].Segments;
+                for (var j = 0; j < segments.Count; j++)
+                {
+                    var seg = segments[j];
+                    for (var p = 0; p < seg.PseudoClasses.Count; p++)
+                    {
+                        var pseudo = seg.PseudoClasses[p];
+                        if (!IsSupportedPseudoClass(pseudo))
+                        {
+                            diagnostics.Add(new WowDiagnostic(
+                                "WOW009",
+                                $"Unsupported pseudo-class ':{pseudo}' in selector '{rule.Selector}'.",
+                                WowDiagnosticSeverity.Warning,
+                                rule.Line,
+                                1,
+                                Math.Max(1, rule.Selector.Length)));
+                        }
+                    }
+
+                    for (var a = 0; a < seg.Attributes.Count; a++)
+                    {
+                        var attrName = seg.Attributes[a].Name;
+                        if (!attrName.StartsWith("data-", StringComparison.Ordinal))
+                        {
+                            diagnostics.Add(new WowDiagnostic(
+                                "WOW009",
+                                $"Only [data-*] attribute selectors are supported; found '[{attrName}]' in '{rule.Selector}'.",
+                                WowDiagnosticSeverity.Warning,
+                                rule.Line,
+                                1,
+                                Math.Max(1, rule.Selector.Length)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static bool IsSupportedPseudoClass(string pseudo)
+        => pseudo == "hover" ||
+           pseudo == "active" ||
+           pseudo == "focus" ||
+           pseudo == "focus-visible" ||
+           pseudo == "disabled" ||
+           pseudo == "checked";
+
     private static void ParseCssRules(string css, int baseLine, List<WowCssRule> rules, List<WowDiagnostic> diagnostics)
     {
         var pos = 0;
@@ -455,15 +523,30 @@ public static class WowUiParser
             var start = pos;
             var line = baseLine + CountLines(css, start) - 1;
             var braceDepth = 0;
+            var quote = '\0';
             while (pos < css.Length)
             {
                 var c = css[pos];
+                if (quote != '\0')
+                {
+                    if (c == '\\' && pos + 1 < css.Length) { pos += 2; continue; }
+                    if (c == quote) quote = '\0';
+                    pos++;
+                    continue;
+                }
+
+                if (c == '"' || c == '\'')
+                {
+                    quote = c;
+                    pos++;
+                    continue;
+                }
+
                 if (c == '{' && braceDepth == 0)
                 {
                     var prefix = css.Substring(start, pos - start).Trim();
-                    // Check if '{' is actually a {token.*} interpolation inside a property value!
-                    var colonIdx = prefix.IndexOf(':');
-                    if (colonIdx > 0 && !prefix.Contains('&') && !prefix.StartsWith('.'))
+                    // Distinguish '{token.*}' value interpolation inside a CSS declaration from a selector block opening.
+                    if (IsDeclarationTokenInterpolation(prefix, currentRule != null))
                     {
                         braceDepth++;
                         pos++;
@@ -503,11 +586,57 @@ public static class WowUiParser
         }
     }
 
+    private static bool IsDeclarationTokenInterpolation(string prefix, bool insideRule)
+    {
+        if (!insideRule) return false;
+        var colonIdx = prefix.IndexOf(':');
+        if (colonIdx <= 0) return false;
+
+        // Property name before ':' must contain only identifier characters (no '.', '&', '>', '[', spaces, etc.).
+        for (var i = 0; i < colonIdx; i++)
+        {
+            var ch = prefix[i];
+            var isIdent = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                          (ch >= '0' && ch <= '9') || ch == '-' || ch == '_';
+            if (!isIdent) return false;
+        }
+
+        // 'color: {token.X}' has trimmed prefix ending in ':'; 'border: 1px solid {token.X}' has whitespace right after ':'.
+        // Selector pseudo-classes such as 'button:hover' have a non-whitespace identifier immediately after ':'.
+        if (colonIdx == prefix.Length - 1) return true;
+        return char.IsWhiteSpace(prefix[colonIdx + 1]);
+    }
+
     private static string ResolveSelector(string parent, string child)
     {
         if (string.IsNullOrEmpty(parent)) return child;
-        if (child.Contains('&')) return child.Replace("&", parent);
-        return parent + " " + child;
+
+        var parentParts = CssSelectorParser.SplitTopLevelComma(parent);
+        var childParts = CssSelectorParser.SplitTopLevelComma(child);
+        var combined = new List<string>(parentParts.Count * childParts.Count);
+
+        for (var i = 0; i < parentParts.Count; i++)
+        {
+            var p = parentParts[i].Trim();
+            if (p.Length == 0) continue;
+
+            for (var j = 0; j < childParts.Count; j++)
+            {
+                var c = childParts[j].Trim();
+                if (c.Length == 0) continue;
+
+                if (c.Contains('&'))
+                {
+                    combined.Add(c.Replace("&", p));
+                }
+                else
+                {
+                    combined.Add(p + " " + c);
+                }
+            }
+        }
+
+        return string.Join(", ", combined);
     }
 
     private static void SkipCssWhitespaceAndComments(string css, ref int pos)

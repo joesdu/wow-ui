@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Text;
@@ -17,7 +16,6 @@ namespace WowUI.Compiler;
 public sealed class WowUiSourceGenerator : IIncrementalGenerator
 {
     private static readonly char[] SpaceSeparator = { ' ' };
-    private static readonly char[] DotSeparator = { '.' };
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         var wowuiFiles = context.AdditionalTextsProvider
@@ -187,6 +185,24 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
                 var expr = UnwrapBraces(kv.Value);
                 sb.Append("        ctx.Arena.BindEvent(").Append(varName).Append(", EventKind.Click, ").Append(expr).AppendLine(");");
             }
+            else if (kv.Key.StartsWith("data-", StringComparison.OrdinalIgnoreCase))
+            {
+                var attrName = kv.Key.ToLowerInvariant();
+                var rawVal = kv.Value.Trim();
+                if (rawVal.StartsWith("{", StringComparison.Ordinal) && rawVal.EndsWith("}", StringComparison.Ordinal))
+                {
+                    var expr = UnwrapBraces(rawVal);
+                    sb.Append("        { var __arena = ctx.Arena; disposables.Add(new ReactiveEffect(() => StyleResolver.SetDataAttribute(__arena, ")
+                      .Append(varName).Append(", \"").Append(EscapeString(attrName)).Append("\", $\"{(")
+                      .Append(expr).AppendLine(")}\"))); }");
+                }
+                else
+                {
+                    sb.Append("        StyleResolver.SetDataAttribute(ctx.Arena, ").Append(varName)
+                      .Append(", \"").Append(EscapeString(attrName)).Append("\", \"")
+                      .Append(EscapeString(kv.Value)).AppendLine("\");");
+                }
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(elem.TextContent))
@@ -214,42 +230,182 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
 
     private static void EmitCssRule(StringBuilder sb, WowCssRule rule)
     {
-        var sel = rule.Selector.Trim();
-        var state = "ElementStateFlags.None";
-        if (sel.Contains(":hover")) { state = "ElementStateFlags.Hover"; sel = sel.Replace(":hover", ""); }
-        else if (sel.Contains(":active")) { state = "ElementStateFlags.Active"; sel = sel.Replace(":active", ""); }
-        else if (sel.Contains(":disabled")) { state = "ElementStateFlags.Disabled"; sel = sel.Replace(":disabled", ""); }
-
-        var classParts = sel.Split(DotSeparator, StringSplitOptions.RemoveEmptyEntries)
-            .Select(s => s.Trim()).Where(s => s.Length > 0).ToArray();
-        var primary = classParts.Length > 0 ? $"CssAtomRegistry.Intern(\"{EscapeString(classParts[0])}\")" : "(ushort)0";
-        var extra = classParts.Length > 1 ? $"CssAtomRegistry.Intern(\"{EscapeString(classParts[1])}\")" : "(ushort)0";
-
-        sb.Append("        css.Rule(").Append(primary).Append(", ").Append(extra).Append(", ").Append(state).Append(')');
-        foreach (var d in rule.Declarations)
+        if (!CssSelectorParser.TryParseSelectorList(rule.Selector, out var selectors, out _))
         {
-            var p = d.Property.ToLowerInvariant();
-            var v = d.RawValue.Trim();
-            if (p == "flex-direction" && v == "row") sb.Append(".FlexRow()");
-            else if (p == "flex-direction" && v == "column") sb.Append(".FlexColumn()");
-            else if (p == "width") sb.Append(".Width(").Append(ToFloatExpr(v)).Append(')');
-            else if (p == "height") sb.Append(".Height(").Append(ToFloatExpr(v)).Append(')');
-            else if (p == "gap") sb.Append(".Gap(").Append(ToFloatExpr(v)).Append(')');
-            else if (p == "flex-grow") sb.Append(".FlexGrow(").Append(ToFloatExpr(v)).Append(')');
-            else if (p == "padding") sb.Append(".Padding(").Append(ToFloatExpr(v)).Append(')');
-            else if (p == "margin") sb.Append(".Margin(").Append(ToFloatExpr(v)).Append(')');
-            else if (p == "border-radius") sb.Append(".BorderRadius(").Append(ToFloatExpr(v)).Append(')');
-            else if (p == "font-size") sb.Append(".FontSize(").Append(ToFloatExpr(v)).Append(')');
-            else if (p == "font-weight") sb.Append(".FontWeight(").Append(ToFontWeightExpr(v)).Append(')');
-            else if (p == "line-height") sb.Append(".LineHeight(").Append(ToFloatExpr(v)).Append(')');
-            else if (p == "opacity") sb.Append(".Opacity(").Append(ToFloatExpr(v)).Append(')');
-            else if (p == "background") sb.Append(".Background(").Append(ToColorExpr(v)).Append(')');
-            else if (p == "border-color") sb.Append(".BorderColor(").Append(ToColorExpr(v)).Append(')');
-            else if (p == "border-width") sb.Append(".Border(").Append(ToFloatExpr(v)).Append(", token.ColorBorder)");
-            else if (p == "color") sb.Append(".Color(").Append(ToColorExpr(v)).Append(')');
+            return;
         }
-        sb.AppendLine(";");
+
+        for (var i = 0; i < selectors.Count; i++)
+        {
+            var complex = selectors[i];
+            if (!TryFormatSelectorCall(complex, out var ruleCall))
+            {
+                continue;
+            }
+
+            sb.Append("        ").Append(ruleCall);
+            foreach (var d in rule.Declarations)
+            {
+                var p = d.Property.ToLowerInvariant();
+                var v = d.RawValue.Trim();
+                if (p == "flex-direction" && v == "row") sb.Append(".FlexRow()");
+                else if (p == "flex-direction" && v == "column") sb.Append(".FlexColumn()");
+                else if (p == "width") sb.Append(".Width(").Append(ToFloatExpr(v)).Append(')');
+                else if (p == "height") sb.Append(".Height(").Append(ToFloatExpr(v)).Append(')');
+                else if (p == "gap") sb.Append(".Gap(").Append(ToFloatExpr(v)).Append(')');
+                else if (p == "flex-grow") sb.Append(".FlexGrow(").Append(ToFloatExpr(v)).Append(')');
+                else if (p == "padding") sb.Append(".Padding(").Append(ToFloatExpr(v)).Append(')');
+                else if (p == "margin") sb.Append(".Margin(").Append(ToFloatExpr(v)).Append(')');
+                else if (p == "border-radius") sb.Append(".BorderRadius(").Append(ToFloatExpr(v)).Append(')');
+                else if (p == "font-size") sb.Append(".FontSize(").Append(ToFloatExpr(v)).Append(')');
+                else if (p == "font-weight") sb.Append(".FontWeight(").Append(ToFontWeightExpr(v)).Append(')');
+                else if (p == "line-height") sb.Append(".LineHeight(").Append(ToFloatExpr(v)).Append(')');
+                else if (p == "opacity") sb.Append(".Opacity(").Append(ToFloatExpr(v)).Append(')');
+                else if (p == "background") sb.Append(".Background(").Append(ToColorExpr(v)).Append(')');
+                else if (p == "border-color") sb.Append(".BorderColor(").Append(ToColorExpr(v)).Append(')');
+                else if (p == "border-width") sb.Append(".Border(").Append(ToFloatExpr(v)).Append(", token.ColorBorder)");
+                else if (p == "color") sb.Append(".Color(").Append(ToColorExpr(v)).Append(')');
+            }
+            sb.AppendLine(";");
+        }
     }
+
+    private static bool TryFormatSelectorCall(ParsedComplexSelector complex, out string ruleCall)
+    {
+        ruleCall = string.Empty;
+        if (complex.Segments.Count == 0) return false;
+
+        // Compact overload for simple 0..2 class selectors without tag, attributes, or combinators
+        if (complex.Segments.Count == 1)
+        {
+            var only = complex.Segments[0];
+            if (only.TagName == null && only.Attributes.Count == 0 && only.Classes.Count <= 2)
+            {
+                if (!TryFormatStateFlags(only.PseudoClasses, out var stateExpr)) return false;
+                var primary = only.Classes.Count > 0 ? $"CssAtomRegistry.Intern(\"{EscapeString(only.Classes[0])}\")" : "(ushort)0";
+                var extra = only.Classes.Count > 1 ? $"CssAtomRegistry.Intern(\"{EscapeString(only.Classes[1])}\")" : "(ushort)0";
+                ruleCall = $"css.Rule({primary}, {extra}, {stateExpr})";
+                return true;
+            }
+        }
+
+        var sb = new StringBuilder();
+        sb.Append("css.Rule(new StyleSelector(");
+        for (var i = 0; i < complex.Segments.Count; i++)
+        {
+            if (i > 0) sb.Append(", ");
+            var seg = complex.Segments[i];
+            if (!TryFormatStateFlags(seg.PseudoClasses, out var stateExpr)) return false;
+
+            var tagExpr = seg.TagName != null ? $"ElementTag.{MapTagEnum(seg.TagName)}" : "null";
+
+            string classesExpr;
+            if (seg.Classes.Count == 0)
+            {
+                classesExpr = "null";
+            }
+            else
+            {
+                var csb = new StringBuilder("new ushort[] { ");
+                for (var c = 0; c < seg.Classes.Count; c++)
+                {
+                    if (c > 0) csb.Append(", ");
+                    csb.Append("CssAtomRegistry.Intern(\"").Append(EscapeString(seg.Classes[c])).Append("\")");
+                }
+                csb.Append(" }");
+                classesExpr = csb.ToString();
+            }
+
+            string attrsExpr;
+            if (seg.Attributes.Count == 0)
+            {
+                attrsExpr = "null";
+            }
+            else
+            {
+                var asb = new StringBuilder("new AttributeSelector[] { ");
+                for (var a = 0; a < seg.Attributes.Count; a++)
+                {
+                    var attr = seg.Attributes[a];
+                    if (!attr.Name.StartsWith("data-", StringComparison.Ordinal)) return false;
+                    if (a > 0) asb.Append(", ");
+                    var matchKind = FormatAttributeMatchKind(attr.MatchKind);
+                    var valExpr = attr.Value != null ? $"\"{EscapeString(attr.Value)}\"" : "null";
+                    asb.Append("new AttributeSelector(CssAtomRegistry.Intern(\"")
+                       .Append(EscapeString(attr.Name))
+                       .Append("\"), ")
+                       .Append(matchKind)
+                       .Append(", ")
+                       .Append(valExpr)
+                       .Append(')');
+                }
+                asb.Append(" }");
+                attrsExpr = asb.ToString();
+            }
+
+            var combExpr = seg.CombinatorFromLeft switch
+            {
+                ParsedSelectorCombinator.Descendant => "SelectorCombinator.Descendant",
+                ParsedSelectorCombinator.Child => "SelectorCombinator.Child",
+                _ => "SelectorCombinator.None"
+            };
+
+            sb.Append("new CompoundSelector(")
+              .Append(tagExpr).Append(", ")
+              .Append(classesExpr).Append(", ")
+              .Append(stateExpr).Append(", ")
+              .Append(attrsExpr).Append(", ")
+              .Append(combExpr).Append(')');
+        }
+        sb.Append("))");
+        ruleCall = sb.ToString();
+        return true;
+    }
+
+    private static bool TryFormatStateFlags(IReadOnlyList<string> pseudos, out string expr)
+    {
+        if (pseudos.Count == 0)
+        {
+            expr = "ElementStateFlags.None";
+            return true;
+        }
+
+        var parts = new List<string>(pseudos.Count);
+        for (var i = 0; i < pseudos.Count; i++)
+        {
+            string mapped;
+            switch (pseudos[i])
+            {
+                case "hover": mapped = "ElementStateFlags.Hover"; break;
+                case "active": mapped = "ElementStateFlags.Active"; break;
+                case "focus": mapped = "ElementStateFlags.Focus"; break;
+                case "focus-visible": mapped = "ElementStateFlags.FocusVisible"; break;
+                case "disabled": mapped = "ElementStateFlags.Disabled"; break;
+                case "checked": mapped = "ElementStateFlags.Checked"; break;
+                default:
+                    expr = "ElementStateFlags.None";
+                    return false;
+            }
+            if (!parts.Contains(mapped))
+            {
+                parts.Add(mapped);
+            }
+        }
+
+        expr = string.Join(" | ", parts);
+        return true;
+    }
+
+    private static string FormatAttributeMatchKind(ParsedAttributeMatchKind kind) => kind switch
+    {
+        ParsedAttributeMatchKind.Equals => "AttributeMatchKind.Equals",
+        ParsedAttributeMatchKind.Prefix => "AttributeMatchKind.Prefix",
+        ParsedAttributeMatchKind.Suffix => "AttributeMatchKind.Suffix",
+        ParsedAttributeMatchKind.Substring => "AttributeMatchKind.Substring",
+        ParsedAttributeMatchKind.IncludesWord => "AttributeMatchKind.IncludesWord",
+        ParsedAttributeMatchKind.DashMatch => "AttributeMatchKind.DashMatch",
+        _ => "AttributeMatchKind.Exists"
+    };
 
     private static string ToFloatExpr(string raw)
     {

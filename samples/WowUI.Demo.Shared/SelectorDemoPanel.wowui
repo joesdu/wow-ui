@@ -1,0 +1,69 @@
+@namespace WowUI.Demo.Shared
+@using WowUI.Reactive
+
+<script>
+public Signal<string> Variant { get; } = new("default");
+</script>
+
+<template>
+  <div class="panel title" data-panel="root" data-variant={Variant.Value}>
+    <text class="direct-item title">Direct Title</text>
+    <div class="nested-box">
+      <text class="direct-item title">Nested Title</text>
+      <button class="chip primary solid" data-size="lg" data-flags="alpha beta">Action</button>
+    </div>
+  </div>
+</template>
+
+<style scoped token="AliasToken">
+.panel {
+  flex-direction: column;
+  padding: {token.PaddingMD};
+  background: {token.ColorBgContainer};
+
+  > .direct-item {
+    font-size: 22px;
+  }
+
+  &:hover .nested-box > .chip {
+    opacity: 0.75;
+  }
+}
+
+.panel .title {
+  color: #1677FF;
+}
+
+.title {
+  color: #111111;
+}
+
+.direct-item {
+  font-size: 14px;
+}
+
+.chip.primary.solid {
+  background: #52C41A;
+  color: #FFFFFF;
+}
+
+.chip[data-size="lg"][data-flags~="beta"] {
+  border-radius: 10px;
+}
+
+button.chip:hover:active {
+  background: #0958D9;
+}
+
+button.chip:focus:focus-visible {
+  border-color: #FAAD14;
+}
+
+button.chip:disabled:checked {
+  opacity: 0.4;
+}
+
+.panel[data-variant="danger"] {
+  background: #FF4D4F;
+}
+</style>

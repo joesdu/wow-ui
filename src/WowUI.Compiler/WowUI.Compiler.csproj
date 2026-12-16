@@ -12,6 +12,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
     <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" PrivateAssets="all" />
-    <ProjectReference Include="..\WowUI.Compiler.Core\WowUI.Compiler.Core.csproj" PrivateAssets="all" />
+    <!-- Compile WowUI.Compiler.Core sources directly into the generator assembly so shared VBCSCompiler
+         never collides with a stale cached WowUI.Compiler.Core.dll across branches or worktrees. -->
+    <Compile Include="..\WowUI.Compiler.Core\*.cs" Link="Core\%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
