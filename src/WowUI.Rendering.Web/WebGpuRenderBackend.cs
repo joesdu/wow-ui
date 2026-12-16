@@ -38,34 +38,76 @@ public sealed class WebGpuRenderBackend : IRenderBackend
         BinaryPrimitives.WriteSingleLittleEndian(_commandBuffer.AsSpan(offset), viewportWidth); offset += 4;
         BinaryPrimitives.WriteSingleLittleEndian(_commandBuffer.AsSpan(offset), viewportHeight); offset += 4;
         BinaryPrimitives.WriteSingleLittleEndian(_commandBuffer.AsSpan(offset), scaleFactor); offset += 4;
-        BinaryPrimitives.WriteInt32LittleEndian(_commandBuffer.AsSpan(offset), displayList.CommandCount); offset += 4;
+        var totalCmds = CountExpandedCommands(displayList, displayList);
+        BinaryPrimitives.WriteInt32LittleEndian(_commandBuffer.AsSpan(offset), totalCmds); offset += 4;
 
-        var commands = displayList.Commands;
+        EncodeCommandList(displayList, displayList, ref offset);
+
+        return offset;
+    }
+
+    private static int CountExpandedCommands(DisplayList rootFrameList, DisplayList current)
+    {
+        var total = 0;
+        var commands = current.Commands;
         for (var i = 0; i < commands.Count; i++)
         {
             var cmd = commands[i];
-            var textBytesLen = cmd.Text is not null ? Encoding.UTF8.GetByteCount(cmd.Text) : 0;
-            EnsureCapacity(offset + 37 + textBytesLen);
-
-            _commandBuffer[offset++] = (byte)cmd.Kind;
-            BinaryPrimitives.WriteSingleLittleEndian(_commandBuffer.AsSpan(offset), cmd.Rect.X); offset += 4;
-            BinaryPrimitives.WriteSingleLittleEndian(_commandBuffer.AsSpan(offset), cmd.Rect.Y); offset += 4;
-            BinaryPrimitives.WriteSingleLittleEndian(_commandBuffer.AsSpan(offset), cmd.Rect.Width); offset += 4;
-            BinaryPrimitives.WriteSingleLittleEndian(_commandBuffer.AsSpan(offset), cmd.Rect.Height); offset += 4;
-            BinaryPrimitives.WriteUInt32LittleEndian(_commandBuffer.AsSpan(offset), cmd.ColorRgba); offset += 4;
-            BinaryPrimitives.WriteSingleLittleEndian(_commandBuffer.AsSpan(offset), cmd.Radius); offset += 4;
-            BinaryPrimitives.WriteSingleLittleEndian(_commandBuffer.AsSpan(offset), cmd.StrokeWidth); offset += 4;
-            BinaryPrimitives.WriteSingleLittleEndian(_commandBuffer.AsSpan(offset), cmd.FontSize); offset += 4;
-            BinaryPrimitives.WriteInt32LittleEndian(_commandBuffer.AsSpan(offset), textBytesLen); offset += 4;
-
-            if (textBytesLen > 0 && cmd.Text is not null)
+            if (cmd.Kind == DisplayListCommandKind.DrawLayer
+                && rootFrameList.TryGetLayer(cmd.LayerId, out var layer)
+                && layer is not null)
             {
-                Encoding.UTF8.GetBytes(cmd.Text, _commandBuffer.AsSpan(offset, textBytesLen));
-                offset += textBytesLen;
+                total += 2 + CountExpandedCommands(rootFrameList, layer);
+            }
+            else
+            {
+                total++;
             }
         }
+        return total;
+    }
 
-        return offset;
+    private void EncodeCommandList(DisplayList rootFrameList, DisplayList current, ref int offset)
+    {
+        var commands = current.Commands;
+        for (var i = 0; i < commands.Count; i++)
+        {
+            var cmd = commands[i];
+            if (cmd.Kind == DisplayListCommandKind.DrawLayer
+                && rootFrameList.TryGetLayer(cmd.LayerId, out var layer)
+                && layer is not null)
+            {
+                WriteCommand(new DisplayListCommand(DisplayListCommandKind.PushTransform, new LayoutRect(cmd.Rect.X, cmd.Rect.Y, 0, 0), 0), ref offset);
+                EncodeCommandList(rootFrameList, layer, ref offset);
+                WriteCommand(new DisplayListCommand(DisplayListCommandKind.PopTransform, default, 0), ref offset);
+                continue;
+            }
+
+            WriteCommand(in cmd, ref offset);
+        }
+    }
+
+    private void WriteCommand(in DisplayListCommand cmd, ref int offset)
+    {
+        var textBytesLen = cmd.Text is not null ? Encoding.UTF8.GetByteCount(cmd.Text) : 0;
+        EnsureCapacity(offset + 37 + textBytesLen);
+
+        _commandBuffer[offset++] = (byte)cmd.Kind;
+        BinaryPrimitives.WriteSingleLittleEndian(_commandBuffer.AsSpan(offset), cmd.Rect.X); offset += 4;
+        BinaryPrimitives.WriteSingleLittleEndian(_commandBuffer.AsSpan(offset), cmd.Rect.Y); offset += 4;
+        BinaryPrimitives.WriteSingleLittleEndian(_commandBuffer.AsSpan(offset), cmd.Rect.Width); offset += 4;
+        BinaryPrimitives.WriteSingleLittleEndian(_commandBuffer.AsSpan(offset), cmd.Rect.Height); offset += 4;
+        BinaryPrimitives.WriteUInt32LittleEndian(_commandBuffer.AsSpan(offset), cmd.ColorRgba); offset += 4;
+        BinaryPrimitives.WriteSingleLittleEndian(_commandBuffer.AsSpan(offset), cmd.Radius); offset += 4;
+        BinaryPrimitives.WriteSingleLittleEndian(_commandBuffer.AsSpan(offset), cmd.StrokeWidth); offset += 4;
+        BinaryPrimitives.WriteSingleLittleEndian(_commandBuffer.AsSpan(offset), cmd.FontSize); offset += 4;
+        BinaryPrimitives.WriteInt32LittleEndian(_commandBuffer.AsSpan(offset), textBytesLen); offset += 4;
+
+        if (textBytesLen > 0 && cmd.Text is not null)
+        {
+            Encoding.UTF8.GetBytes(cmd.Text, _commandBuffer.AsSpan(offset, textBytesLen));
+            offset += textBytesLen;
+        }
     }
 
     public GpuCacheStats GetCacheStats() => new(

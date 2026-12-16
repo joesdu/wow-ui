@@ -36,6 +36,7 @@ if (idleTestIdx >= 0)
 var resizeTest = args.Contains("--resize-test", StringComparer.OrdinalIgnoreCase);
 var inputTest = args.Contains("--input-test", StringComparer.OrdinalIgnoreCase);
 var textMeasureTest = args.Contains("--text-measure-test", StringComparer.OrdinalIgnoreCase);
+var repaintBoundaryTest = args.Contains("--repaint-boundary-test", StringComparer.OrdinalIgnoreCase);
 
 if (headless || !OperatingSystem.IsWindows())
 {
@@ -43,9 +44,9 @@ if (headless || !OperatingSystem.IsWindows())
     return 0;
 }
 
-return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, screenshotPath);
+return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, repaintBoundaryTest, screenshotPath);
 
-static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, bool resizeTest, bool inputTest, bool textMeasureTest, string? screenshotPath)
+static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, bool resizeTest, bool inputTest, bool textMeasureTest, bool repaintBoundaryTest, string? screenshotPath)
 {
     Console.WriteLine("=== WowUI Native GPU Window (Win32 + Avalonia.NImpeller Vulkan + .NET 11) ===");
 
@@ -86,6 +87,18 @@ static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, bool 
     var root = arena.CreateNode(ElementTag.Root, "AppRoot");
     using var app = new ShowcaseApp();
     app.Mount(arena, root);
+
+    // Promote ShowcaseApp's top-level cards (.header-card, .toolbar, .content-card, .telemetry-bar) to RepaintBoundaries
+    // so static cards reuse their cached ImpellerDisplayList while interactive cards update.
+    if (!app.RootNode.IsNone && arena.IsAlive(app.RootNode))
+    {
+        var section = arena.GetTopology(app.RootNode).FirstChild;
+        while (!section.IsNone)
+        {
+            arena.SetBoundaries(section, arena.GetBoundaries(section) | NodeBoundaryFlags.RepaintBoundary);
+            section = arena.GetTopology(section).NextSibling;
+        }
+    }
 
     void ApplyCurrentTheme()
     {
@@ -318,6 +331,18 @@ static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, bool 
         }
     }
 
+    if (repaintBoundaryTest)
+    {
+        try
+        {
+            return RunScriptedRepaintBoundaryTest(window, backend, layout, screenshotPath);
+        }
+        finally
+        {
+            remoteServer?.Dispose();
+        }
+    }
+
     var renderedFrames = 0;
     FrameMetrics lastMetrics = default;
 
@@ -379,7 +404,7 @@ static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, bool 
                 {
                     var snap = devTools.CaptureFullSnapshot(root);
                     app.TelemetryLine.Value =
-                        $"FPS: {snap.AverageFps:F1} | Frame: {lastMetrics.TotalFrameMs:F2}ms | {backend.BackendName} | Presented: {backend.GpuPresentedFrames} | Heap: {snap.Memory.ManagedHeapBytes / 1024.0:F0}KB | GC: {snap.Memory.Gen0Collections}/{snap.Memory.Gen1Collections}/{snap.Memory.Gen2Collections}";
+                        $"FPS: {snap.AverageFps:F1} | Frame: {lastMetrics.TotalFrameMs:F2}ms | RB Hit: {snap.Memory.RepaintBoundaryHitRate * 100.0:F0}% ({snap.Memory.RepaintBoundaryCacheHits}/{snap.Memory.RepaintBoundaryCacheHits + snap.Memory.RepaintBoundaryCacheMisses}) | Presented: {backend.GpuPresentedFrames} | Heap: {snap.Memory.ManagedHeapBytes / 1024.0:F0}KB";
                 }
             }
 
@@ -478,7 +503,7 @@ static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, bool 
 
     var finalSnap = devTools.CaptureFullSnapshot(root);
     Console.WriteLine($"[Verified] NativeGpuActive={backend.IsNativeGpuActive} | GpuPresentedFrames={backend.GpuPresentedFrames}/{renderedFrames} | SkippedTicks={pipeline.SkippedFrames} | AvgFps={finalSnap.AverageFps:F1} | LastFrame={lastMetrics.TotalFrameMs:F2}ms | DrawCmds={lastMetrics.DrawCommands}");
-    Console.WriteLine($"[F12 Memory] Heap={finalSnap.Memory.ManagedHeapBytes / 1024.0:F1}KB | Gen0/1/2={finalSnap.Memory.Gen0Collections}/{finalSnap.Memory.Gen1Collections}/{finalSnap.Memory.Gen2Collections} | Arena={finalSnap.Memory.ArenaActiveNodes}/{finalSnap.Memory.ArenaCapacity} | CachedSheets={finalSnap.Memory.CachedStyleSheets} | Paragraphs={finalSnap.Memory.GpuCachedParagraphs}");
+    Console.WriteLine($"[F12 Memory] Heap={finalSnap.Memory.ManagedHeapBytes / 1024.0:F1}KB | Gen0/1/2={finalSnap.Memory.Gen0Collections}/{finalSnap.Memory.Gen1Collections}/{finalSnap.Memory.Gen2Collections} | Arena={finalSnap.Memory.ArenaActiveNodes}/{finalSnap.Memory.ArenaCapacity} | CachedSheets={finalSnap.Memory.CachedStyleSheets} | Paragraphs={finalSnap.Memory.GpuCachedParagraphs} | RepaintBoundaries={finalSnap.Memory.RepaintBoundaryCount} (HitRate={finalSnap.Memory.RepaintBoundaryHitRate * 100.0:F1}%, Hits={finalSnap.Memory.RepaintBoundaryCacheHits}, Misses={finalSnap.Memory.RepaintBoundaryCacheMisses}, GpuDLHits={finalSnap.Memory.GpuDisplayListCacheHits})");
 
     if (smokeTestFrames > 0 && (!backend.IsNativeGpuActive || backend.GpuPresentedFrames == 0))
     {
@@ -888,6 +913,132 @@ static int RunScriptedTextMeasureTest(
 
     Console.WriteLine(
         $"[TextMeasureTest] PASS | iiii={narrowBox.Width:F1}px vs WWWW={wideBox.Width:F1}px | Mixed={mixedBox.Width:F1}px (baseline={mixedDirect.AlphabeticBaseline:F1}px) | Wrapped({wrapInnerW:F0}px): {wrapDirect.LineCount} lines, H={wrappedBox.Height:F1}px (direct={wrapDirect.Height:F1}px vs single={singleWrapDirect.Height:F1}px)");
+    return 0;
+}
+
+static int RunScriptedRepaintBoundaryTest(
+    Win32NativeWindow window,
+    ImpellerRenderBackend backend,
+    FlexLayoutEngine layout,
+    string? screenshotPath)
+{
+    Console.WriteLine("[RepaintBoundaryTest] Verifying live GPU ImpellerDisplayList caching & DevTools hit-rate metrics...");
+
+    var testArena = new NodeArena();
+    var testScheduler = new ReactiveScheduler();
+    var testConfig = new ConfigProvider(new ThemeConfig
+    {
+        Algorithms = [ThemeAlgorithm.Dark],
+        Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex("#1677FF") }
+    });
+    var testPipeline = new RenderFramePipeline(testArena, testScheduler, layout, backend)
+    {
+        ClearColorRgba = ColorRgba.FromHex("#141414").Packed
+    };
+    var testDevTools = new DevToolsAgent(testArena, testPipeline, backend, testScheduler, testConfig.StyleCache, () => testConfig.Theme.Value);
+
+    var root = testArena.CreateNode(ElementTag.Root, "RBRoot");
+    testArena.GetLayoutSpec(root) = new NodeLayoutSpec { Padding = EdgeInsets.All(24f), Gap = 14f };
+    testDevTools.AttachOverlay(root);
+    testDevTools.Overlay.ShowRepaintBoundaries = true;
+
+    NodeId CreateCard(string name, string title, string subtitle, string bgHex, string borderHex, out NodeId subNode)
+    {
+        var card = testArena.CreateNode(ElementTag.Div, name);
+        testArena.SetBoundaries(card, NodeBoundaryFlags.RepaintBoundary);
+        testArena.GetLayoutSpec(card) = new NodeLayoutSpec
+        {
+            HasExplicitHeight = true,
+            Height = 84f,
+            Padding = EdgeInsets.All(14f),
+            Border = EdgeInsets.All(1f),
+            Gap = 6f
+        };
+        testArena.GetVisualStyle(card).BackgroundRgba = ColorRgba.FromHex(bgHex).Packed;
+        testArena.GetVisualStyle(card).BorderColorRgba = ColorRgba.FromHex(borderHex).Packed;
+        testArena.GetVisualStyle(card).BorderRadius = 8f;
+        testArena.AppendChild(root, card);
+
+        var t = testArena.CreateNode(ElementTag.Text, $"{name}_Title");
+        testArena.GetVisualStyle(t).FontSize = 16f;
+        testArena.GetVisualStyle(t).TextColorRgba = ColorRgba.FromHex("#FFFFFF").Packed;
+        testArena.SetText(t, title);
+        testArena.AppendChild(card, t);
+
+        subNode = testArena.CreateNode(ElementTag.Text, $"{name}_Sub");
+        testArena.GetVisualStyle(subNode).FontSize = 13f;
+        testArena.GetVisualStyle(subNode).TextColorRgba = ColorRgba.FromHex("#A6A6A6").Packed;
+        testArena.SetText(subNode, subtitle);
+        testArena.AppendChild(card, subNode);
+
+        return card;
+    }
+
+    var static1 = CreateCard("StaticHeader", "RepaintBoundary Layer #1 (Static)", "Cached ImpellerDisplayList — recorded once and reused every frame", "#1F1F1F", "#303030", out _);
+    var static2 = CreateCard("StaticPanel", "RepaintBoundary Layer #2 (Static)", "Unaffected by sibling dynamic updates (magenta outline = RepaintBoundary)", "#1F1F1F", "#303030", out _);
+    var static3 = CreateCard("StaticFooter", "RepaintBoundary Layer #3 (Static)", "Composited via ImpellerDisplayListBuilder.DrawDisplayList()", "#1F1F1F", "#303030", out _);
+    var dynamicCard = CreateCard("DynamicCounter", "RepaintBoundary Layer #4 (Dynamic)", "Frame 0", "#112A45", "#1677FF", out var dynamicSub);
+
+    var gpuBefore = backend.GetCacheStats();
+    var startHits = gpuBefore.DisplayListCacheHits;
+    var startMisses = gpuBefore.DisplayListCacheMisses;
+
+    // Frame 1: initial build of all 4 boundaries
+    _ = window.PollEvents();
+    _ = testPipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+    Win32NativeWindow.WaitForVsync();
+
+    // Frames 2..21: mutate ONLY dynamicCard 20 times -> 3 static layers must stay at RecordCount == 1
+    for (var i = 1; i <= 20; i++)
+    {
+        _ = window.PollEvents();
+        testArena.SetText(dynamicSub, $"Live Update #{i} | Static Layers Cached: 3 | HitRate: {testPipeline.RepaintBoundaryHitRate * 100.0:F1}%");
+        _ = testPipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+        Win32NativeWindow.WaitForVsync();
+    }
+
+    var snap = testDevTools.CaptureFullSnapshot(root);
+    var json = testDevTools.CaptureSnapshotJson(root);
+    var gpuAfter = backend.GetCacheStats();
+    var deltaGpuHits = gpuAfter.DisplayListCacheHits - startHits;
+    var deltaGpuMisses = gpuAfter.DisplayListCacheMisses - startMisses;
+
+    if (!string.IsNullOrWhiteSpace(screenshotPath))
+    {
+        Win32NativeWindow.WaitForVsync();
+        if (window.CaptureClientAreaBmp(screenshotPath))
+        {
+            Console.WriteLine($"[Screenshot] Saved repaint-boundary GPU frame to {screenshotPath}");
+        }
+    }
+
+    window.RequestClose();
+    _ = window.PollEvents();
+
+    var passed = testPipeline.GetBoundaryRecordCount(static1) == 1
+        && testPipeline.GetBoundaryRecordCount(static2) == 1
+        && testPipeline.GetBoundaryRecordCount(static3) == 1
+        && testPipeline.GetBoundaryRecordCount(dynamicCard) == 21
+        && testPipeline.RepaintBoundaryCacheHits == 60
+        && testPipeline.RepaintBoundaryCacheMisses == 24
+        && deltaGpuHits == 60
+        && deltaGpuMisses == 24
+        && snap.Memory.RepaintBoundaryCount == 4
+        && snap.Memory.RepaintBoundaryCacheHits == 60
+        && snap.Memory.RepaintBoundaryCacheMisses == 24
+        && Math.Abs(snap.Memory.RepaintBoundaryHitRate - (60.0 / 84.0)) < 0.0001
+        && json.Contains("\"repaintBoundaryHitRate\":", StringComparison.Ordinal)
+        && backend.GpuPresentedFrames >= 21;
+
+    if (!passed)
+    {
+        Console.Error.WriteLine(
+            $"[RepaintBoundaryTest FAIL] records=({testPipeline.GetBoundaryRecordCount(static1)},{testPipeline.GetBoundaryRecordCount(static2)},{testPipeline.GetBoundaryRecordCount(static3)},{testPipeline.GetBoundaryRecordCount(dynamicCard)}), pipelineHits={testPipeline.RepaintBoundaryCacheHits}/{testPipeline.RepaintBoundaryCacheMisses}, gpuHits={deltaGpuHits}/{deltaGpuMisses}, presented={backend.GpuPresentedFrames}");
+        return 1;
+    }
+
+    Console.WriteLine(
+        $"[RepaintBoundaryTest] PASS | StaticRecords=(1,1,1) | DynamicRecords=21 | PipelineHits=60/84 ({snap.Memory.RepaintBoundaryHitRate * 100.0:F1}%) | NativeImpellerDLHits={deltaGpuHits}/{deltaGpuHits + deltaGpuMisses} | CachedLayers={gpuAfter.CachedDisplayLists} | Presented={backend.GpuPresentedFrames}");
     return 0;
 }
 

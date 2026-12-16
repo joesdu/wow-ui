@@ -21,6 +21,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend
 {
     private readonly record struct ParagraphCacheKey(string Text, float FontSize, uint ColorRgba, int LayoutWidthPx);
     private readonly record struct MeasureCacheKey(string Text, float FontSize, int FontWeight, float LineHeight, string Family, int MaxWidthQuarterPx);
+    private readonly record struct CachedNativeLayer(uint Version, ImpellerDisplayList DisplayList, int CommandCount);
 
     private const float UnconstrainedParagraphWidth = 100_000f;
 
@@ -36,9 +37,14 @@ public sealed class ImpellerRenderBackend : IRenderBackend
 
     private readonly ImpellerGraphicsApi _graphicsApi;
     private readonly Dictionary<ParagraphCacheKey, ImpellerParagraph> _nativeParagraphCache = new();
+    private readonly Dictionary<uint, CachedNativeLayer> _nativeLayerCache = new();
+    private readonly Dictionary<uint, uint> _headlessLayerVersions = new();
     private readonly Dictionary<MeasureCacheKey, TextMetrics> _textMetricsCache = new();
     private readonly Dictionary<string, int> _headlessParagraphCache = new(StringComparer.Ordinal);
     private readonly ImpellerTextMeasurer _textMeasurer;
+
+    private long _displayListCacheHits;
+    private long _displayListCacheMisses;
 
     private Win32VulkanLoader? _vulkanLoader;
     private ImpellerContext? _context;
@@ -219,9 +225,12 @@ public sealed class ImpellerRenderBackend : IRenderBackend
                 _swapchainPhysicalHeight = targetPhysHeight;
                 _swapchainNeedsRecreate = false;
             }
-            TrackHeadlessStats(displayList);
+            RetireHeadlessLayers(displayList);
+            TrackHeadlessStats(displayList, displayList);
             return;
         }
+
+        RetireNativeLayers(displayList);
 
         if (_swapchain is null
             || _swapchainNeedsRecreate
@@ -258,8 +267,37 @@ public sealed class ImpellerRenderBackend : IRenderBackend
         fillPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
         strokePaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleStroke);
 
-        // 3. Replay platform-agnostic WowUI DisplayList IR onto Impeller GPU commands
-        var commands = displayList.Commands;
+        // 3. Replay platform-agnostic WowUI DisplayList IR onto Impeller GPU commands (with cached RepaintBoundary layers)
+        ReplayCommands(displayList, displayList, builder, fillPaint, strokePaint);
+
+        builder.Restore();
+
+        // 4. Finalize immutable ImpellerDisplayList, draw to Vulkan Swapchain surface, and Present (with 1-shot swapchain recovery).
+        using var nativeDisplayList = builder.CreateDisplayListNew();
+        if (nativeDisplayList is null) return;
+
+        if (TryDrawAndPresent(nativeDisplayList))
+        {
+            _gpuPresentedFrames++;
+            return;
+        }
+
+        // Recover once from transient VK_ERROR_OUT_OF_DATE_KHR / surface resize race.
+        _swapchainRecoveryRetries++;
+        if (TryRecreateSwapchain(targetPhysWidth, targetPhysHeight) && TryDrawAndPresent(nativeDisplayList))
+        {
+            _gpuPresentedFrames++;
+        }
+    }
+
+    private void ReplayCommands(
+        DisplayList rootFrameList,
+        DisplayList currentList,
+        ImpellerDisplayListBuilder builder,
+        ImpellerPaint fillPaint,
+        ImpellerPaint strokePaint)
+    {
+        var commands = currentList.Commands;
         for (var i = 0; i < commands.Count; i++)
         {
             var cmd = commands[i];
@@ -302,26 +340,73 @@ public sealed class ImpellerRenderBackend : IRenderBackend
                         }
                     }
                     break;
+
+                case DisplayListCommandKind.DrawLayer:
+                    var cachedNative = GetOrBuildNativeLayer(rootFrameList, cmd.LayerId, cmd.LayerVersion, fillPaint, strokePaint);
+                    if (cachedNative is not null)
+                    {
+                        builder.Save();
+                        builder.Translate(cmd.Rect.X, cmd.Rect.Y);
+                        builder.DrawDisplayList(cachedNative, Math.Clamp(cmd.Opacity, 0f, 1f));
+                        builder.Restore();
+                    }
+                    break;
             }
         }
+    }
 
-        builder.Restore();
-
-        // 4. Finalize immutable ImpellerDisplayList, draw to Vulkan Swapchain surface, and Present (with 1-shot swapchain recovery).
-        using var nativeDisplayList = builder.CreateDisplayListNew();
-        if (nativeDisplayList is null) return;
-
-        if (TryDrawAndPresent(nativeDisplayList))
+    private ImpellerDisplayList? GetOrBuildNativeLayer(
+        DisplayList rootFrameList,
+        uint layerId,
+        uint layerVersion,
+        ImpellerPaint fillPaint,
+        ImpellerPaint strokePaint)
+    {
+        if (_nativeLayerCache.TryGetValue(layerId, out var cached) && cached.Version == layerVersion)
         {
-            _gpuPresentedFrames++;
-            return;
+            _displayListCacheHits++;
+            return cached.DisplayList;
         }
 
-        // Recover once from transient VK_ERROR_OUT_OF_DATE_KHR / surface resize race.
-        _swapchainRecoveryRetries++;
-        if (TryRecreateSwapchain(targetPhysWidth, targetPhysHeight) && TryDrawAndPresent(nativeDisplayList))
+        if (!rootFrameList.TryGetLayer(layerId, out var layerIr) || layerIr is null)
         {
-            _gpuPresentedFrames++;
+            return cached.DisplayList;
+        }
+
+        _displayListCacheMisses++;
+        using var layerBuilder = ImpellerDisplayListBuilder.New(null);
+        if (layerBuilder is null) return null;
+
+        ReplayCommands(rootFrameList, layerIr, layerBuilder, fillPaint, strokePaint);
+        var built = layerBuilder.CreateDisplayListNew();
+        if (built is null) return null;
+
+        if (_nativeLayerCache.TryGetValue(layerId, out var stale))
+        {
+            stale.DisplayList.Dispose();
+        }
+        _nativeLayerCache[layerId] = new CachedNativeLayer(layerVersion, built, layerIr.CommandCount);
+        return built;
+    }
+
+    private void RetireNativeLayers(DisplayList frameDisplayList)
+    {
+        var retired = frameDisplayList.RetiredLayerIds;
+        for (var i = 0; i < retired.Count; i++)
+        {
+            if (_nativeLayerCache.Remove(retired[i], out var removed))
+            {
+                removed.DisplayList.Dispose();
+            }
+        }
+    }
+
+    private void RetireHeadlessLayers(DisplayList frameDisplayList)
+    {
+        var retired = frameDisplayList.RetiredLayerIds;
+        for (var i = 0; i < retired.Count; i++)
+        {
+            _headlessLayerVersions.Remove(retired[i]);
         }
     }
 
@@ -628,9 +713,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend
         }
     }
 
-    private void TrackHeadlessStats(DisplayList displayList)
+    private void TrackHeadlessStats(DisplayList rootFrameList, DisplayList currentList)
     {
-        var commands = displayList.Commands;
+        var commands = currentList.Commands;
         for (var i = 0; i < commands.Count; i++)
         {
             var cmd = commands[i];
@@ -638,18 +723,38 @@ public sealed class ImpellerRenderBackend : IRenderBackend
             {
                 _headlessParagraphCache.TryAdd($"{cmd.Text}|{cmd.FontSize:F1}", cmd.Text.Length);
             }
+            else if (cmd.Kind == DisplayListCommandKind.DrawLayer)
+            {
+                if (_headlessLayerVersions.TryGetValue(cmd.LayerId, out var cachedVersion) && cachedVersion == cmd.LayerVersion)
+                {
+                    _displayListCacheHits++;
+                }
+                else
+                {
+                    _displayListCacheMisses++;
+                    _headlessLayerVersions[cmd.LayerId] = cmd.LayerVersion;
+                    if (rootFrameList.TryGetLayer(cmd.LayerId, out var layerIr) && layerIr is not null)
+                    {
+                        TrackHeadlessStats(rootFrameList, layerIr);
+                    }
+                }
+            }
         }
     }
 
     public GpuCacheStats GetCacheStats()
     {
         var cachedParagraphs = IsNativeGpuActive ? _nativeParagraphCache.Count : _headlessParagraphCache.Count;
+        var cachedLayers = IsNativeGpuActive ? _nativeLayerCache.Count : _headlessLayerVersions.Count;
+        var cachedDisplayLists = cachedLayers > 0 ? cachedLayers : (_submittedFrames > 0 ? 1 : 0);
         return new GpuCacheStats(
             BackendName: BackendName,
-            CachedDisplayLists: _submittedFrames > 0 ? 1 : 0,
+            CachedDisplayLists: cachedDisplayLists,
             CachedParagraphs: cachedParagraphs,
             CachedTextures: 0,
-            EstimatedGpuMemoryBytes: cachedParagraphs * 4096L + _lastCommandCount * 64L);
+            EstimatedGpuMemoryBytes: cachedParagraphs * 4096L + cachedLayers * 2048L + _lastCommandCount * 64L,
+            DisplayListCacheHits: _displayListCacheHits,
+            DisplayListCacheMisses: _displayListCacheMisses);
     }
 
     private static ImpellerColor ToImpellerColor(uint argb)
@@ -685,6 +790,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend
 
     private void ReleaseGpuResources()
     {
+        foreach (var layer in _nativeLayerCache.Values) layer.DisplayList.Dispose();
+        _nativeLayerCache.Clear();
+
         foreach (var p in _nativeParagraphCache.Values) p.Dispose();
         _nativeParagraphCache.Clear();
         _textMetricsCache.Clear();
@@ -716,5 +824,6 @@ public sealed class ImpellerRenderBackend : IRenderBackend
         _disposed = true;
         ReleaseGpuResources();
         _headlessParagraphCache.Clear();
+        _headlessLayerVersions.Clear();
     }
 }

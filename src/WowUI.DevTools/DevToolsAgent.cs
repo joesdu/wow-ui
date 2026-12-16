@@ -241,7 +241,13 @@ public sealed class DevToolsAgent
             GpuBackendName: gpu.BackendName,
             GpuCachedDisplayLists: gpu.CachedDisplayLists,
             GpuCachedParagraphs: gpu.CachedParagraphs,
-            EstimatedGpuMemoryBytes: gpu.EstimatedGpuMemoryBytes);
+            EstimatedGpuMemoryBytes: gpu.EstimatedGpuMemoryBytes,
+            RepaintBoundaryCount: _pipeline.RepaintBoundaryCount,
+            RepaintBoundaryCacheHits: _pipeline.RepaintBoundaryCacheHits,
+            RepaintBoundaryCacheMisses: _pipeline.RepaintBoundaryCacheMisses,
+            RepaintBoundaryHitRate: _pipeline.RepaintBoundaryHitRate,
+            GpuDisplayListCacheHits: gpu.DisplayListCacheHits,
+            GpuDisplayListCacheMisses: gpu.DisplayListCacheMisses);
 
         var rawFrames = _pipeline.MetricsHistory.Snapshot();
         var frameDtos = new FrameTelemetryDto[rawFrames.Length];
@@ -410,7 +416,9 @@ public sealed class DevToolsRemoteServer : IDisposable
     async function refresh() {
       const res = await fetch('/api/snapshot');
       const d = await res.json();
-      document.getElementById('fps').textContent = 'Avg FPS: ' + d.averageFps.toFixed(1);
+      document.getElementById('fps').textContent =
+        'Avg FPS: ' + d.averageFps.toFixed(1) +
+        ' | RB Hit Rate: ' + (d.memory.repaintBoundaryHitRate * 100).toFixed(1) + '%';
       document.getElementById('elements').textContent = JSON.stringify(d.rootElement, null, 2);
       document.getElementById('theme').textContent = JSON.stringify(d.theme, null, 2);
       document.getElementById('perf').textContent = JSON.stringify(d.recentFrames.slice(-5), null, 2);

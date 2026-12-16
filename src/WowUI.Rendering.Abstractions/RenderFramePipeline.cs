@@ -12,14 +12,34 @@ namespace WowUI.Rendering.Abstractions;
 public sealed class RenderFramePipeline
 {
     private const DirtyFlags ClearAfterRenderMask = DirtyFlags.Style | DirtyFlags.Paint | DirtyFlags.Compositor | DirtyFlags.SubtreeDirty;
+    private const DirtyFlags BoundaryInvalidateMask = DirtyFlags.Style | DirtyFlags.Layout | DirtyFlags.Paint | DirtyFlags.SubtreeDirty;
+
+    private sealed class BoundaryCacheEntry
+    {
+        public NodeId NodeId;
+        public DisplayList DisplayList { get; } = new();
+        public uint Version;
+        public int RecordCount;
+        public float LastWidth;
+        public float LastHeight;
+        public EdgeInsets LastPadding;
+        public EdgeInsets LastBorder;
+        public int LastSubtreeNodeCount;
+        public bool IsDirty = true;
+    }
 
     private readonly NodeArena _arena;
     private readonly ReactiveScheduler _reactive;
     private readonly FlexLayoutEngine _layout;
     private readonly IRenderBackend _backend;
     private readonly DisplayList _displayList = new();
+    private readonly Dictionary<uint, BoundaryCacheEntry> _boundaryCache = new();
+    private readonly List<uint> _retiredBoundaryIds = new();
+    private readonly List<uint> _pruneScratch = new();
     private long _frameNumber;
     private long _skippedFrames;
+    private long _repaintBoundaryHits;
+    private long _repaintBoundaryMisses;
     private int _frameRequested;
     private uint _clearColorRgba = 0xFFF5F5F5u;
     private Action<DisplayList>? _overlayPaintHook;
@@ -73,6 +93,29 @@ public sealed class RenderFramePipeline
 
     /// <summary>Total number of ticks skipped because the scene was completely clean (or viewport was empty).</summary>
     public long SkippedFrames => _skippedFrames;
+
+    /// <summary>Number of live <see cref="NodeBoundaryFlags.RepaintBoundary"/> subtrees currently cached.</summary>
+    public int RepaintBoundaryCount => _boundaryCache.Count;
+
+    /// <summary>Total number of cached RepaintBoundary subtree reuses (cache hits) across frames.</summary>
+    public long RepaintBoundaryCacheHits => _repaintBoundaryHits;
+
+    /// <summary>Total number of RepaintBoundary subtree recordings (initial builds + dirty re-recordings).</summary>
+    public long RepaintBoundaryCacheMisses => _repaintBoundaryMisses;
+
+    /// <summary>Ratio of RepaintBoundary cache hits to total boundary lookups (0.0 when none recorded yet).</summary>
+    public double RepaintBoundaryHitRate
+    {
+        get
+        {
+            var total = _repaintBoundaryHits + _repaintBoundaryMisses;
+            return total == 0 ? 0.0 : (double)_repaintBoundaryHits / total;
+        }
+    }
+
+    /// <summary>Returns how many times the specified RepaintBoundary node's subtree has been recorded.</summary>
+    public int GetBoundaryRecordCount(NodeId node)
+        => _boundaryCache.TryGetValue(node.RawValue, out var entry) ? entry.RecordCount : 0;
 
     public RenderFramePipeline(
         NodeArena arena,
@@ -191,14 +234,26 @@ public sealed class RenderFramePipeline
         StyleRecalcHook?.Invoke();
         var tStyle = Stopwatch.GetTimestamp();
 
+        // Snapshot RepaintBoundary dirtiness BEFORE layout clears Layout/SubtreeDirty flags.
+        PrepareRepaintBoundariesBeforeLayout();
+
         // 4. Incremental Pure C# Flexbox Layout
         var layoutStats = _layout.ComputeLayout(_arena, root, viewportWidth, viewportHeight);
         var tLayout = Stopwatch.GetTimestamp();
 
-        // 5. Paint -> Record platform-agnostic DisplayList IR
+        // Invalidate any RepaintBoundary whose size, box insets, or subtree node count changed during layout/mutation.
+        ValidateRepaintBoundariesAfterLayout(treeCountChanged);
+
+        // 5. Paint -> Record platform-agnostic DisplayList IR (reusing clean RepaintBoundary subtrees)
         _displayList.Clear();
         _displayList.ClearColorRgba = _clearColorRgba;
-        RecordSubtree(root);
+        for (var i = 0; i < _retiredBoundaryIds.Count; i++)
+        {
+            _displayList.RetireLayer(_retiredBoundaryIds[i]);
+        }
+        _retiredBoundaryIds.Clear();
+
+        RecordSubtree(root, _displayList, originOffsetX: 0f, originOffsetY: 0f, allowBoundaryCache: true);
         _overlayPaintHook?.Invoke(_displayList);
         var tPaint = Stopwatch.GetTimestamp();
 
@@ -233,41 +288,172 @@ public sealed class RenderFramePipeline
         return metrics;
     }
 
-    private void RecordSubtree(NodeId node)
+    private void PrepareRepaintBoundariesBeforeLayout()
+    {
+        if (_boundaryCache.Count == 0) return;
+
+        _pruneScratch.Clear();
+        foreach (var kv in _boundaryCache)
+        {
+            var entry = kv.Value;
+            if (!_arena.IsAlive(entry.NodeId)
+                || (_arena.GetBoundaries(entry.NodeId) & NodeBoundaryFlags.RepaintBoundary) == 0)
+            {
+                _pruneScratch.Add(kv.Key);
+                continue;
+            }
+
+            if ((_arena.GetDirty(entry.NodeId) & BoundaryInvalidateMask) != 0)
+            {
+                entry.IsDirty = true;
+            }
+        }
+
+        for (var i = 0; i < _pruneScratch.Count; i++)
+        {
+            var deadId = _pruneScratch[i];
+            _boundaryCache.Remove(deadId);
+            _retiredBoundaryIds.Add(deadId);
+        }
+    }
+
+    private void ValidateRepaintBoundariesAfterLayout(bool treeCountChanged)
+    {
+        if (_boundaryCache.Count == 0) return;
+
+        foreach (var entry in _boundaryCache.Values)
+        {
+            if (entry.IsDirty) continue;
+
+            ref var box = ref _arena.GetBoxModel(entry.NodeId);
+            if (box.BorderBox.Width != entry.LastWidth
+                || box.BorderBox.Height != entry.LastHeight
+                || box.Padding != entry.LastPadding
+                || box.Border != entry.LastBorder)
+            {
+                entry.IsDirty = true;
+                continue;
+            }
+
+            if (treeCountChanged && CountSubtreeNodes(entry.NodeId) != entry.LastSubtreeNodeCount)
+            {
+                entry.IsDirty = true;
+            }
+        }
+    }
+
+    private int CountSubtreeNodes(NodeId node)
+    {
+        if (!_arena.IsAlive(node)) return 0;
+        var count = 1;
+        var child = _arena.GetTopology(node).FirstChild;
+        while (!child.IsNone)
+        {
+            count += CountSubtreeNodes(child);
+            child = _arena.GetTopology(child).NextSibling;
+        }
+        return count;
+    }
+
+    private void RecordSubtree(NodeId node, DisplayList target, float originOffsetX, float originOffsetY, bool allowBoundaryCache)
     {
         if (!_arena.IsAlive(node)) return;
         ref var box = ref _arena.GetBoxModel(node);
         ref var visual = ref _arena.GetVisualStyle(node);
         var hasTransform = visual.TranslateX != 0f || visual.TranslateY != 0f;
 
-        if (hasTransform) _displayList.PushTransform(visual.TranslateX, visual.TranslateY);
+        if (allowBoundaryCache && (_arena.GetBoundaries(node) & NodeBoundaryFlags.RepaintBoundary) != 0)
+        {
+            var layerId = node.RawValue;
+            if (!_boundaryCache.TryGetValue(layerId, out var entry))
+            {
+                entry = new BoundaryCacheEntry { NodeId = node, IsDirty = true };
+                _boundaryCache[layerId] = entry;
+            }
+
+            if (entry.IsDirty)
+            {
+                _repaintBoundaryMisses++;
+                entry.Version++;
+                entry.RecordCount++;
+                entry.DisplayList.Clear();
+                RecordNodeContent(node, entry.DisplayList, originOffsetX: box.BorderBox.X, originOffsetY: box.BorderBox.Y, includeSelfTransform: false);
+                entry.LastWidth = box.BorderBox.Width;
+                entry.LastHeight = box.BorderBox.Height;
+                entry.LastPadding = box.Padding;
+                entry.LastBorder = box.Border;
+                entry.LastSubtreeNodeCount = CountSubtreeNodes(node);
+                entry.IsDirty = false;
+            }
+            else
+            {
+                _repaintBoundaryHits++;
+                _arena.ClearDirty(node, ClearAfterRenderMask);
+            }
+
+            // Always register the cached layer IR on the root frame DisplayList so any backend can build/composite it.
+            _displayList.RegisterLayer(layerId, entry.DisplayList);
+
+            if (hasTransform) target.PushTransform(visual.TranslateX, visual.TranslateY);
+            var localRect = new LayoutRect(
+                box.BorderBox.X - originOffsetX,
+                box.BorderBox.Y - originOffsetY,
+                box.BorderBox.Width,
+                box.BorderBox.Height);
+            target.DrawLayer(localRect, layerId, entry.Version, visual.Opacity);
+            if (hasTransform) target.PopTransform();
+            return;
+        }
+
+        RecordNodeContent(node, target, originOffsetX, originOffsetY, includeSelfTransform: true);
+    }
+
+    private void RecordNodeContent(NodeId node, DisplayList target, float originOffsetX, float originOffsetY, bool includeSelfTransform)
+    {
+        ref var box = ref _arena.GetBoxModel(node);
+        ref var visual = ref _arena.GetVisualStyle(node);
+        var hasTransform = includeSelfTransform && (visual.TranslateX != 0f || visual.TranslateY != 0f);
+
+        if (hasTransform) target.PushTransform(visual.TranslateX, visual.TranslateY);
+
+        var borderBox = new LayoutRect(
+            box.BorderBox.X - originOffsetX,
+            box.BorderBox.Y - originOffsetY,
+            box.BorderBox.Width,
+            box.BorderBox.Height);
 
         if ((visual.BackgroundRgba >> 24) != 0)
         {
             if (visual.BorderRadius > 0f)
-                _displayList.DrawRRect(box.BorderBox, visual.BorderRadius, visual.BackgroundRgba);
+                target.DrawRRect(borderBox, visual.BorderRadius, visual.BackgroundRgba);
             else
-                _displayList.DrawRect(box.BorderBox, visual.BackgroundRgba);
+                target.DrawRect(borderBox, visual.BackgroundRgba);
         }
 
         if ((visual.BorderColorRgba >> 24) != 0 && box.Border.Top > 0f)
         {
-            _displayList.DrawBorderRRect(box.BorderBox, visual.BorderRadius, box.Border.Top, visual.BorderColorRgba);
+            target.DrawBorderRRect(borderBox, visual.BorderRadius, box.Border.Top, visual.BorderColorRgba);
         }
 
         if (_arena.GetText(node) is { Length: > 0 } text)
         {
-            _displayList.DrawText(box.ContentBox, text, visual.FontSize, visual.TextColorRgba);
+            var content = box.ContentBox;
+            var contentBox = new LayoutRect(
+                content.X - originOffsetX,
+                content.Y - originOffsetY,
+                content.Width,
+                content.Height);
+            target.DrawText(contentBox, text, visual.FontSize, visual.TextColorRgba);
         }
 
         var child = _arena.GetTopology(node).FirstChild;
         while (!child.IsNone)
         {
-            RecordSubtree(child);
+            RecordSubtree(child, target, originOffsetX, originOffsetY, allowBoundaryCache: true);
             child = _arena.GetTopology(child).NextSibling;
         }
 
-        if (hasTransform) _displayList.PopTransform();
+        if (hasTransform) target.PopTransform();
         _arena.ClearDirty(node, ClearAfterRenderMask);
     }
 

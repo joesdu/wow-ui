@@ -80,7 +80,13 @@ public sealed record MemoryTelemetryDto(
     string GpuBackendName,
     int GpuCachedDisplayLists,
     int GpuCachedParagraphs,
-    long EstimatedGpuMemoryBytes);
+    long EstimatedGpuMemoryBytes,
+    int RepaintBoundaryCount = 0,
+    long RepaintBoundaryCacheHits = 0,
+    long RepaintBoundaryCacheMisses = 0,
+    double RepaintBoundaryHitRate = 0.0,
+    long GpuDisplayListCacheHits = 0,
+    long GpuDisplayListCacheMisses = 0);
 
 public sealed record DevToolsFullSnapshotDto(
     DateTimeOffset CapturedAtUtc,
