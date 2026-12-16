@@ -472,6 +472,91 @@ public sealed class DeclarativeApiTests
         Assert.Equal(0, bVisible.SubscriberCount);
     }
 
+    [Fact]
+    public void DeclarativeNestedElementContainerInsideForWithTrailingFooter_IsolatesActiveSlotAndReordersCleanly()
+    {
+        var scheduler = new ReactiveScheduler();
+        var arena = new NodeArena();
+        var host = arena.CreateNode(ElementTag.Root, "Host");
+
+        var aBadge = new Signal<bool>(false, scheduler);
+        var bBadge = new Signal<bool>(true, scheduler);
+        var cBadge = new Signal<bool>(false, scheduler);
+        var items = new ObservableCollection<ToggleTodo>
+        {
+            new(1, "A", aBadge),
+            new(2, "B", bBadge),
+            new(3, "C", cBadge)
+        };
+
+        // Regression for P0 child-container ActiveSlot leak:
+        // Outer Ui.For has a trailing sibling Footer, while each item mounts a wrapper Ui.Div containing
+        // an inner Ui.If + static Tail sibling (different parent container from the outer list!).
+        var comp = Ui.CreateComponent(() =>
+            Ui.Div("outer-list", [
+                Ui.For(items, static item => item.Id, item =>
+                    Ui.Div("row")
+                      .DebugName($"Row-{item.Label}")
+                      .Children([
+                          Ui.If(item.Visible, () => Ui.Span("badge").DebugName($"Badge-{item.Label}")),
+                          Ui.Text($"Tail-{item.Label}").DebugName($"Tail-{item.Label}")
+                      ])),
+                Ui.Text("Footer").DebugName("Footer")
+            ]));
+
+        using (scheduler.EnterScope())
+        {
+            comp.Mount(arena, host);
+        }
+
+        Assert.Equal(["Row-A", "Row-B", "Row-C", "Footer"], CollectChildNames(arena, comp.RootNode));
+
+        var initialRows = CollectChildren(arena, comp.RootNode);
+        var rowA = initialRows[0];
+        var rowB = initialRows[1];
+        var rowC = initialRows[2];
+
+        Assert.Equal(["Tail-A"], CollectChildNames(arena, rowA));
+        Assert.Equal(["Badge-B", "Tail-B"], CollectChildNames(arena, rowB));
+        Assert.Equal(["Tail-C"], CollectChildNames(arena, rowC));
+
+        // 1. Toggle inner Ui.If inside Row-A (initially empty) -> MUST insert before Tail-A inside Row-A (NOT before Footer!).
+        aBadge.Value = true;
+        scheduler.FlushFrame();
+        Assert.Equal(["Badge-A", "Tail-A"], CollectChildNames(arena, rowA));
+        Assert.Equal(["Row-A", "Row-B", "Row-C", "Footer"], CollectChildNames(arena, comp.RootNode));
+
+        // 2. Reorder outer Ui.For -> Move Row-C before Row-A, then Move Row-B to end (before Footer).
+        // Must move ONLY Row-* nodes without trying to MoveBefore Badge-* under outer-list!
+        items.Move(2, 0); // [C, A, B]
+        items.Move(1, 2); // [C, B, A]
+        Assert.Equal(["Row-C", "Row-B", "Row-A", "Footer"], CollectChildNames(arena, comp.RootNode));
+
+        // Exact Row NodeIds preserved and inner subtrees intact!
+        var reorderedRows = CollectChildren(arena, comp.RootNode);
+        Assert.Equal(rowC, reorderedRows[0]);
+        Assert.Equal(rowB, reorderedRows[1]);
+        Assert.Equal(rowA, reorderedRows[2]);
+        Assert.Equal(["Badge-A", "Tail-A"], CollectChildNames(arena, rowA));
+        Assert.Equal(["Badge-B", "Tail-B"], CollectChildNames(arena, rowB));
+
+        // 3. Toggle inner Ui.If inside moved Row-C and Row-B -> still anchored cleanly inside their own rows!
+        cBadge.Value = true;
+        bBadge.Value = false;
+        scheduler.FlushFrame();
+        Assert.Equal(["Badge-C", "Tail-C"], CollectChildNames(arena, rowC));
+        Assert.Equal(["Tail-B"], CollectChildNames(arena, rowB));
+        Assert.Equal(["Row-C", "Row-B", "Row-A", "Footer"], CollectChildNames(arena, comp.RootNode));
+
+        comp.Unmount(arena);
+        comp.Dispose();
+        Assert.Equal(1, arena.ActiveCount);
+        Assert.Equal(0, scheduler.ActiveEffectsCount);
+        Assert.Equal(0, aBadge.SubscriberCount);
+        Assert.Equal(0, bBadge.SubscriberCount);
+        Assert.Equal(0, cBadge.SubscriberCount);
+    }
+
     private readonly record struct ToggleTodo(int Id, string Label, Signal<bool> Visible);
 
     private readonly record struct TodoEntry(int Id, string Title);

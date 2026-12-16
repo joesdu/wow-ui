@@ -557,17 +557,40 @@ public ref struct ComponentMountContext
         => Arena.InsertBefore(parent, child, insertBefore);
 
     /// <summary>
-    /// Returns the enclosing <see cref="AnchorSlot"/>'s dynamic trailing anchor when mounting inside a slot/list item,
-    /// or a static <see cref="SlotAnchor.BeforeNode"/> for <paramref name="fallbackInsertBefore"/> otherwise.
+    /// Creates a child <see cref="ComponentMountContext"/> that preserves arena and tracked-node rollback state
+    /// while clearing <see cref="ActiveSlot"/> when descending into a child container element's children.
+    /// </summary>
+    public ComponentMountContext ForChildContainer() => new(Arena, _trackedNodes, activeSlot: null);
+
+    /// <summary>
+    /// Returns the enclosing <see cref="AnchorSlot"/>'s dynamic trailing anchor when mounting directly inside that
+    /// slot's parent, or a static <see cref="SlotAnchor.BeforeNode"/> for <paramref name="fallbackInsertBefore"/> otherwise.
     /// </summary>
     public SlotAnchor GetTrailingAnchor(NodeId fallbackInsertBefore = default)
         => ActiveSlot is not null ? ActiveSlot.TrailingAnchor : SlotAnchor.BeforeNode(fallbackInsertBefore);
 
-    /// <summary>Registers a nested dynamic slot with the enclosing <see cref="AnchorSlot"/>, if any, so sibling anchor resolution and keyed moves stay accurate.</summary>
+    /// <summary>
+    /// Returns the enclosing <see cref="AnchorSlot"/>'s dynamic trailing anchor only when <paramref name="targetParent"/>
+    /// matches the active slot's parent container; otherwise falls back safely to <see cref="SlotAnchor.BeforeNode"/>.
+    /// </summary>
+    public SlotAnchor GetTrailingAnchor(NodeId targetParent, NodeId fallbackInsertBefore)
+        => ActiveSlot is not null && ActiveSlot.Parent == targetParent
+            ? ActiveSlot.TrailingAnchor
+            : SlotAnchor.BeforeNode(fallbackInsertBefore);
+
+    /// <summary>Registers a nested dynamic slot with the enclosing <see cref="AnchorSlot"/> when sharing the same parent container.</summary>
     public void RegisterNestedSlot(ISlotAnchor slot)
     {
         ArgumentNullException.ThrowIfNull(slot);
-        ActiveSlot?.RegisterChildAnchor(slot);
+        if (ActiveSlot is null)
+        {
+            return;
+        }
+        if (slot is ISlotAnchorHost host && host.Parent != ActiveSlot.Parent)
+        {
+            return;
+        }
+        ActiveSlot.RegisterChildAnchor(slot);
     }
 
     /// <summary>Mounts a scoped child component using this context's arena/tracking list and binds its teardown to <paramref name="disposables"/>.</summary>

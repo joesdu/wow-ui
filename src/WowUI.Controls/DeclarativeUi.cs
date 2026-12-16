@@ -734,8 +734,9 @@ public sealed class UiElement : UiNode
 
         if (_children is not null && _children.Count > 0)
         {
+            var childCtx = ctx.ForChildContainer();
             ISlotAnchor? childPendingSlot = null;
-            MountNodeSequence(_children, ref ctx, node, NodeId.None, ref disposables, in scope, ref childPendingSlot);
+            MountNodeSequence(_children, ref childCtx, node, NodeId.None, ref disposables, in scope, ref childPendingSlot);
         }
 
         if (_nodeRefs is not null)
@@ -1018,7 +1019,7 @@ public sealed class UiSlotOutlet : UiNode
             ? CreateSlotDelegate(_fallback, scope)
             : null;
 
-        var slotAnchor = new AnchorSlot(ctx.Arena, parent, ctx.GetTrailingAnchor(insertBefore));
+        var slotAnchor = new AnchorSlot(ctx.Arena, parent, ctx.GetTrailingAnchor(parent, insertBefore));
         var mounted = false;
         try
         {
@@ -1066,7 +1067,7 @@ internal sealed class UiConditionalNode(
                 var branchNode = branchFactory(branch);
                 return branchNode is null ? null : CreateSlotDelegate(branchNode, capturedScope);
             },
-            trailingAnchor: ctx.GetTrailingAnchor(insertBefore),
+            trailingAnchor: ctx.GetTrailingAnchor(parent, insertBefore),
             scheduler: scope.Scheduler);
 
         ctx.RegisterNestedSlot(slot);
@@ -1110,7 +1111,7 @@ internal sealed class UiKeyedListNode<TItem, TKey>(
             _ = ui.Mount(ref itemCtx, itemParent, itemBefore, ref itemDisposables, in capturedScope, ref itemPending);
         }
 
-        var anchor = ctx.GetTrailingAnchor(insertBefore);
+        var anchor = ctx.GetTrailingAnchor(parent, insertBefore);
         KeyedListReconciler<TItem, TKey> reconciler = fixedObservable is not null
             ? ReactiveSlotBindings.BindObservableList(
                 ctx.Arena, parent, ref disposables, fixedObservable, keySelector, MountItem,

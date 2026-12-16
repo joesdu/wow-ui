@@ -32,6 +32,9 @@ public interface ISlotAnchor
 /// </summary>
 public interface ISlotAnchorHost : ISlotAnchor
 {
+    /// <summary>Direct parent container into which this slot mounts its nodes.</summary>
+    NodeId Parent { get; }
+
     /// <summary>Anchor identifying the sibling or slot immediately following this slot.</summary>
     SlotAnchor TrailingAnchor { get; set; }
 }
@@ -188,6 +191,12 @@ public sealed class AnchorSlot : ISlotAnchorHost, IDisposable
     {
         ArgumentNullException.ThrowIfNull(childAnchor);
         if (!_isMounting)
+        {
+            return;
+        }
+
+        // Defense-in-depth: never register a slot belonging to a different parent container (e.g. a descendant element).
+        if (childAnchor is ISlotAnchorHost host && host.Parent != Parent)
         {
             return;
         }
