@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 102 个 xUnit 测试 | 持续扩充 |
+| 测试 | 121 个 xUnit 测试 | 持续扩充 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
@@ -47,7 +47,7 @@
 | TD-06 | 编译器诊断使用 `TextSpan(0,0)`，`#line` 映射未覆盖模板表达式 | M6-02 |
 | TD-07 | 文本测量为「字符数 × 字号 × 0.6」估算，未用 `ImpellerParagraph` 度量；文本未按基线对齐 | M3-03、M4-07 |
 | TD-08 | 每帧全量重录 DisplayList，RepaintBoundary 仅为标记；~~空闲时仍持续渲染~~（M4-01 ✔） | M4-01 ✔、M4-03 |
-| TD-09 | Win32 窗口静态字典非线程安全；缺少滚轮、`WM_CHAR`、IME、光标处理 | M5-02 ~ M5-05 |
+| TD-09 | ~~Win32 窗口静态字典非线程安全；缺少滚轮、`WM_CHAR`、光标处理~~（TD-09 子集 ✔，2026-12-16）；尚缺 IME 处理 | M5-05 |
 | TD-10 | 上游 `Avalonia.NImpeller 3.50.0.7` 的 `ImpellerTypographyContext.Dispose()` 会触发崩溃，已用进程级单例规避 | 跟踪上游，升级时复测 |
 | TD-11 | ~~为压制 87 条 CA 警告，`AnalysisLevel` 由 `latest-recommended` 降为 `latest`~~ 已解决 | M0-06 ✔ |
 | TD-12 | ~~Swapchain 在窗口缩放 / 最小化 / DPI 变化时的行为未专门验证~~ 已解决 | M4-02 ✔ |
@@ -193,7 +193,7 @@
 
 - [ ] **M5-01** 事件系统：捕获 / 目标 / 冒泡三阶段、`stopPropagation`、PointerEnter/Leave、指针捕获。
   - 验收：事件顺序测试。
-- [ ] **M5-02** 滚轮与触摸板滚动、光标形状（`WM_SETCURSOR`）、双击。（TD-09）
+- [~] **M5-02** 滚轮与触摸板滚动、光标形状（`WM_SETCURSOR`）、双击。（TD-09；滚轮 `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL`、线程安全窗口注册表 `NativeWindowRegistry`、光标形状 `WM_SETCURSOR` 与 `WM_CHAR` 管线已于 2026-12-16 在 TD-09 子集完成，验证：`PlatformWin32InputTests` 19 个用例、`verify.ps1 -Gpu -Aot` 121/121 通过、0 IL 警告、AOT `--input-test` 实测通过；尚余双击与手势验收）
   - 验收：手动验收清单。
 - [ ] **M5-03** 键盘与焦点：`tabindex`、Tab 导航、`:focus-visible`、快捷键路由。
   - 验收：焦点顺序测试。
