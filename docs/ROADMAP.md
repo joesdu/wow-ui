@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M7-06`、`M7-07`（Wave/Motion 与 AntD ComponentToken 默认值对照表、三主题 Gallery 示例应用）。`M1`、`M2`、`M3`、`M4`、`M5`、`M6`（均 100% 完成）与 `HR` 已全部完成，`M7-01`~`M7-05` 已完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M8` 工具链（`M8-01`~`M8-06`，其中 `M8-04` 已由 `HR-02` 替代）或 `M10` 性能与发布基线。`M1`、`M2`、`M3`、`M4`、`M5`、`M6`、`M7`（均 100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -20,7 +20,7 @@
 
 | 模块 | 现状 | 成熟度 |
 | :--- | :--- | :--- |
-| 工程结构 | 26 个项目、`WowUI.slnx`、中央包管理、.NET SDK 11.0.101 | 可用 |
+| 工程结构 | 27 个项目、`WowUI.slnx`、中央包管理、.NET SDK 11.0.101 | 可用 |
 | Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，支持按需渲染、缩放/最小化/DPI 重建、RepaintBoundary 原生缓存、裁剪/`SaveLayer`/2D 变换矩阵、`box-shadow` 阴影与线性/径向渐变背景、`Sdcb.SimdCodecs 2.1.0` 图片解码与 `ImpellerTexture` LRU 纹理缓存、富文本基线/省略号/按需 CJK 字体、`DualThreadPipelined` 双线程流水线、视觉回归比对与 WebGPU v2 二进制同步，以及完整输入/焦点/文本编辑/IME/Windows UI Automation 无障碍提供程序（M4、M5 全部完成），截屏验收通过，退出码 0 | 可用 |
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02）；直接兼容 `CommunityToolkit.Mvvm 8.4.2`（`[ObservableProperty]`/`[RelayCommand]`/`IAsyncRelayCommand`、`CompiledBinding.ToSignal`/`BindPropertyPath` 与 `CommandBinding` `:loading`/`:disabled` 同步，Native AOT 实根化 0 IL 警告） | 可用 |
@@ -32,9 +32,10 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、GPU 纹理显存与 LRU 遥测、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 742 个 xUnit 测试 | 持续扩充 |
+| 控件库与 Ant Design v5 | `ScrollView`（三平台物理滚动）/`VirtualListHost`（定高+变高 Fenwick 树）/`OverlayPositioner`（12 方位自动翻转偏移）/`PortalOverlayManager` 原语 + 22 组 AntD v5 `[DesignToken]` 组件 Token 及源生成 `*Patch` + 25 份作用域样式表 + Basic/Form/Feedback/Data Display 全量组件 + `AntWaveEffect` 与全局 `Motion` 开关 + `samples/WowUI.Demo.Gallery` 实时主题编辑器三主题演示（M7 全部完成） | 可用 |
+| 测试 | 747 个 xUnit 测试（含 10 项 Release ZeroAlloc `0 B / 0 GC` 回归） | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
-| Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
+| Native AOT 发布 | `Demo.Desktop`（13.1 MB）与 `Demo.Gallery`（10.54 MB）Win32 Native AOT 发布均 0 个 IL 警告，Vulkan GPU 冒烟与三主题截屏验收通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
 
@@ -297,9 +298,13 @@
 - [x] **M7-05** 数据展示：Table（虚拟化）、List、Tabs、Card、Tag、Badge。完成于 2026-12-16。
   - 实现：在 `src/WowUI.AntDesign/Components/DataDisplay/` 新增 6 组 AntD v5 `[DesignToken]` 组件 Token（`CardToken`/`TagToken`/`BadgeToken`/`TabsToken`/`ListToken`/`TableToken` 及编译期源生成 `*Patch`、`DataDisplayTokenPatches` 与 `DataDisplayThemeRegistry`）及 6 类数据展示组件：`AntCard`（`Title`/`Extra` 插槽/`DefaultSlot` 主体/`Bordered`/`Hoverable` 悬停 `BoxShadow`/`Size`）、`AntTag`（6 组语义色预设 + `CustomColor` 自动对比度/`Bordered`/`Closable` 含 `PreventDefault`）与 `AntCheckableTag`（指针/键盘切换）、`AntBadge`（`Count`/`OverflowCount` 如 `99+`/`ShowZero`/`Dot`/独立 `Status` 状态点与文本/`DefaultSlot` 右上角锚定）、`AntTabs`（`Line`/`Card` 模式、活跃指示条、键盘左右/`Home`/`End` 跳过禁用项并联动 `FocusManager`、`DestroyInactiveTabPane` 惰性销毁与保活双模式）、`AntList<TItem, TKey>`（`Header`/`Footer` 插槽、`Bordered`/`Split`/`Size`/`EmptyText`、键值 LIS/`ObservableCollection` 增量渲染）及 `AntTable<TRow, TKey>`（零反射强类型 `AntTableColumn<TRow>`、固定表头、三态排序 `None`/`Ascend`/`Descend`、列与表级过滤、斑马纹/悬停/选中行、空态并接入 `VirtualListHost<TRow, TKey>` 真虚拟化）。
   - 验证：新增 `AntdDataDisplayTests`（6 项，覆盖全部 6 类组件亮/暗/暗紧凑三主题、10,000 行虚拟化 `AntTable` 顶部/中部/底部滚动恒定 `NodeArena` 节点数、三态排序、列与表级过滤及卸载 0 泄漏）；主分支 `3a7a9fb` `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、727/727 测试全过含全部 ZeroAlloc 回归、无头正常、GPU 冒烟 45/45、Native AOT 发布 **0 个 IL 警告** / 可部署 13.1 MB、AOT 冒烟 45/45、截屏人工验收通过）。
-- [ ] **M7-06** Wave 动效与全局 motion 开关；每个组件的 ComponentToken 与 AntD 默认值对照表。
-- [ ] **M7-07** Gallery 示例应用：全部组件 + 在线主题编辑器。
-- 每个组件的验收：交互测试 + 亮/暗/紧凑三套主题截屏验收。
+- [x] **M7-06** Wave 动效与全局 motion 开关；每个组件的 ComponentToken 与 AntD 默认值对照表。完成于 2026-12-16。
+  - 实现：`AntWaveEffect` 点击波纹环（`M7-02`）与全套 22 组 AntD v5 `[DesignToken]` 组件 Token（Basic 4 组 + Form 6 组 + Data Display 6 组 + Feedback 6 组，含编译期源生成 `*TokenPatch` 与 25 份作用域样式表注册）完整接入 `SeedToken.Motion` 全局开关与 `AnimationController.ApplyThemeMotion`；新增 `tests/WowUI.Tests/AntdTokenParityTests.cs` 补齐全部 22 组 ComponentToken 默认推导值、`*TokenPatch` 覆写/哈希/透传在亮/暗/暗紧凑/自定义主色（`#722ED1`）/`Motion=false` 下的对照校验与 25 样式表协调器一致性测试。
+  - 验证：`AntdTokenParityTests` 5 项测试全过；主分支 `70a229d` `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、747/747 测试全过、无头正常、GPU 冒烟 45/45、Native AOT 发布 **0 个 IL 警告** / 13.1 MB、AOT 冒烟 45/45）；`-c Release` 全部 10/10 项 ZeroAlloc 回归套件通过（`0 B / 0 GC`）。
+- [x] **M7-07** Gallery 示例应用：全部组件 + 在线主题编辑器。完成于 2026-12-16（至此里程碑 **M7 100% 完成**）。
+  - 实现：新增 `samples/WowUI.Demo.Gallery/`（`WowUI.Demo.Gallery.csproj`/`Program.cs`/`GalleryApp.cs`，纳入 `WowUI.slnx` 构成 27 个项目），同屏展示 Basic（`AntButton`/`AntTypography`/`AntSpace`/`AntDivider`/`AntRow`·`AntCol`）、Form（`AntInput`/`AntInputNumber`/`AntCheckbox`/`AntRadioGroup`/`AntSwitch`/`AntSelect`/`AntForm`）、Feedback（`AntModal`/`AntMessage`/`AntNotification`/`AntTooltip`/`AntPopover`/`AntSpin` `@keyframes` 四点旋转与内容遮罩）与 Data Display（`AntCard`/`AntTag`/`AntCheckableTag`/`AntBadge`/`AntTabs`/`AntList` 与 10,000 行虚拟化 `AntTable`）全量组件及实时 Theme Editor Bar（Light/Dark/Dark+Compact 切换、`#1677FF`/`#722ED1`/`#13C2C2` 主色预设、Motion 开关与实时遥测），提供 `--headless`/`--gallery-smoke`/`--theme light|dark|compact`/`--primary`/`--motion`/`--screenshot` 命令行验收参数；同步修复 `AntTabs` `.ant-tabs-ink-bar` 弹性拉伸宽度使活跃下划线铺满标签页宽。
+  - 验证：主分支 `70a229d` `dotnet publish samples/WowUI.Demo.Gallery -c Release -r win-x64 -o artifacts/aot-gallery/win-x64 -warnaserror` 发布成功，**0 个 `IL2xxx`/`IL3xxx` 警告**，可部署体积 **10.54 MB**（`WowUI.Demo.Gallery.exe 3.98 MB + impeller.dll 6.56 MB`）；Native AOT 产物实跑 `--headless` 通过（`TableRows=10000 | MountedVirtualRows=11 | ActiveArenaNodes=386`）、`--gallery-smoke` 实机 Vulkan GPU 连续切换三主题 24/24 帧通过（首帧 294 ms、退出码 0）；Native AOT 实机分别采集 Light（`#1677FF`，首帧 167 ms）、Dark（`#1677FF`，首帧 183 ms）与 Dark+Compact（`#722ED1`，首帧 174 ms）三套主题 Vulkan GPU 截屏并全部人工目检通过（零重叠/裁切、对比度清晰、虚拟表恒定 11 行挂载）。
+- 每个组件的验收：交互测试 + 亮/暗/紧凑三套主题截屏验收。（全部完成）
 
 ## M8 工具链
 
