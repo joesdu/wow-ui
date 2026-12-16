@@ -2,6 +2,8 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.Platform.Abstractions</RootNamespace>
+    <Description>Cross-platform windowing, clipboard, IME, and accessibility host abstractions for WowUI.</Description>
+    <PackageTags>wowui;platform;windowing;ime;clipboard;accessibility;aot;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Core\WowUI.Core.csproj" />

@@ -4,6 +4,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true' or '$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <Authors>WowUI Team</Authors>
@@ -15,4 +16,38 @@
     <EnableTrimAnalyzer Condition="'$(TargetFramework)' == 'net11.0'">true</EnableTrimAnalyzer>
     <EnableSingleFileAnalyzer Condition="'$(TargetFramework)' == 'net11.0'">true</EnableSingleFileAnalyzer>
   </PropertyGroup>
+
+  <!-- Shared NuGet packaging policy: packable by default for src/ libraries only;
+       samples/, tests/, benchmarks/, tooling/, and WowUI.LanguageServer (AOT CLI) are non-packable.
+       Anchored to $(MSBuildThisFileDirectory) so an ancestor folder named 'src' never false-matches. -->
+  <PropertyGroup>
+    <_WowUiNormalizedRoot>$([System.String]::Copy('$(MSBuildThisFileDirectory)').Replace('\', '/'))</_WowUiNormalizedRoot>
+    <_WowUiNormalizedProjectDir>$([System.String]::Copy('$(MSBuildProjectDirectory)').Replace('\', '/'))/</_WowUiNormalizedProjectDir>
+    <_WowUiIsPackableLibrary>false</_WowUiIsPackableLibrary>
+    <_WowUiIsPackableLibrary Condition="$(_WowUiNormalizedProjectDir.StartsWith('$(_WowUiNormalizedRoot)src/', System.StringComparison.OrdinalIgnoreCase)) and '$(MSBuildProjectName)' != 'WowUI.LanguageServer'">true</_WowUiIsPackableLibrary>
+    <IsPackable>$(_WowUiIsPackableLibrary)</IsPackable>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(_WowUiIsPackableLibrary)' == 'true'">
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageTags>wowui;ui;gpu;impeller;declarative;aot;dotnet</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+  </PropertyGroup>
+
+  <!-- Package descriptions for DevTools libraries (kept in Directory.Build.props to avoid editing DevTools .csproj directly) -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'WowUI.DevTools.Protocol'">
+    <Description>Source-generated Native AOT DTOs and JSON protocol contracts for WowUI F12 DevTools.</Description>
+    <PackageTags>wowui;devtools;protocol;aot;dotnet</PackageTags>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'WowUI.DevTools'">
+    <Description>F12 runtime inspector, box-model overlay, frame and memory telemetry, and remote DevTools server for WowUI.</Description>
+    <PackageTags>wowui;devtools;inspector;profiler;aot;dotnet</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(_WowUiIsPackableLibrary)' == 'true'">
+    <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="\" Visible="false" />
+  </ItemGroup>
 </Project>

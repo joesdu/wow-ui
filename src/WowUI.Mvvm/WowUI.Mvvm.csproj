@@ -2,6 +2,8 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.Mvvm</RootNamespace>
+    <Description>Zero-reflection MVVM property-path bindings, async command bindings, and CommunityToolkit.Mvvm integration for WowUI.</Description>
+    <PackageTags>wowui;mvvm;communitytoolkit;bindings;aot;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" PrivateAssets="none" />

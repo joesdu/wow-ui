@@ -1,0 +1,301 @@
+using System.IO.Compression;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using Xunit;
+
+namespace WowUI.Tests;
+
+/// <summary>
+/// Verifies NuGet packaging metadata invariants, <c>WowUI.Compiler</c> analyzer and
+/// <c>buildTransitive</c> layout, <c>build/pack.ps1</c> PowerShell 5.1 pure-ASCII compliance,
+/// solution registration, and developer documentation links (M10-04).
+/// </summary>
+public sealed partial class PackagingVerificationTests
+{
+    [GeneratedRegex(@"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$", RegexOptions.CultureInvariant)]
+    private static partial Regex SemVer2Regex();
+
+    [GeneratedRegex(@"\[[^\]]+\]\(([^)\s]+)\)", RegexOptions.CultureInvariant)]
+    private static partial Regex MarkdownLinkRegex();
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "WowUI.slnx")))
+            {
+                return dir.FullName;
+            }
+            dir = dir.Parent;
+        }
+
+        throw new InvalidOperationException("Could not locate WowUI.slnx above AppContext.BaseDirectory.");
+    }
+
+    [Fact]
+    public void DirectoryBuildProps_ConfiguresSemVerAotAndNuGetPackagingDefaults()
+    {
+        var root = FindRepoRoot();
+        var propsPath = Path.Combine(root, "Directory.Build.props");
+        var doc = XDocument.Load(propsPath);
+        var props = doc.Descendants().Where(static e => e.Parent?.Name.LocalName == "PropertyGroup").ToList();
+
+        string? GetProp(string name) => props.FirstOrDefault(e => e.Name.LocalName == name)?.Value.Trim();
+
+        var version = GetProp("Version");
+        Assert.False(string.IsNullOrWhiteSpace(version));
+        Assert.Matches(SemVer2Regex(), version!);
+
+        Assert.Equal("MIT", GetProp("PackageLicenseExpression"));
+        Assert.Equal("README.md", GetProp("PackageReadmeFile"));
+        Assert.Equal("git", GetProp("RepositoryType"));
+        Assert.Equal("true", GetProp("IncludeSymbols"));
+        Assert.Equal("snupkg", GetProp("SymbolPackageFormat"));
+        Assert.Equal("latest-recommended", GetProp("AnalysisLevel"));
+
+        var ciBuild = props.FirstOrDefault(static e => e.Name.LocalName == "ContinuousIntegrationBuild");
+        Assert.NotNull(ciBuild);
+        Assert.Contains("GITHUB_ACTIONS", ciBuild!.Attribute("Condition")?.Value ?? string.Empty, StringComparison.Ordinal);
+
+        Assert.Contains(props, static e => e.Name.LocalName == "IsAotCompatible" && e.Value == "true");
+        Assert.Contains(props, static e => e.Name.LocalName == "EnableTrimAnalyzer" && e.Value == "true");
+        Assert.Contains(props, static e => e.Name.LocalName == "EnableSingleFileAnalyzer" && e.Value == "true");
+        Assert.Contains(props, static e => e.Name.LocalName == "IsPackable");
+
+        // Ensure packable library detection is anchored to repo root (not unanchored .Contains('/src/'))
+        var packableCond = props
+            .Where(static e => e.Name.LocalName == "_WowUiIsPackableLibrary" && e.Attribute("Condition") is not null)
+            .Select(static e => e.Attribute("Condition")!.Value)
+            .Single();
+        Assert.Contains("StartsWith('$(_WowUiNormalizedRoot)src/'", packableCond, StringComparison.Ordinal);
+        Assert.DoesNotContain(".Contains('/src/')", packableCond, StringComparison.Ordinal);
+
+        var readmePackItem = doc.Descendants()
+            .FirstOrDefault(static e =>
+                e.Name.LocalName == "None"
+                && (e.Attribute("Include")?.Value ?? string.Empty).EndsWith("README.md", StringComparison.Ordinal)
+                && string.Equals(e.Attribute("Pack")?.Value, "true", StringComparison.OrdinalIgnoreCase));
+        Assert.NotNull(readmePackItem);
+    }
+
+    [Fact]
+    public void AllPackableSrcProjects_HaveDescriptionsCentralPackageVersionsAndCleanAnalyzerRefs()
+    {
+        var root = FindRepoRoot();
+        var propsDoc = XDocument.Load(Path.Combine(root, "Directory.Build.props"));
+        var propsDescriptions = propsDoc.Descendants()
+            .Where(static e => e.Name.LocalName == "PropertyGroup")
+            .Where(static pg => pg.Elements().Any(static c => c.Name.LocalName == "Description"))
+            .Select(static pg => pg.Attribute("Condition")?.Value ?? string.Empty)
+            .ToList();
+
+        var srcDir = Path.Combine(root, "src");
+        var csprojFiles = Directory.GetFiles(srcDir, "*.csproj", SearchOption.AllDirectories);
+        Assert.True(csprojFiles.Length >= 20, $"Expected at least 20 src/ projects, found {csprojFiles.Length}.");
+
+        foreach (var csprojPath in csprojFiles)
+        {
+            var projectName = Path.GetFileNameWithoutExtension(csprojPath);
+            var doc = XDocument.Load(csprojPath);
+
+            // Central Package Management invariant: never hardcode Version on PackageReference in src/
+            foreach (var pkgRef in doc.Descendants().Where(static e => e.Name.LocalName == "PackageReference"))
+            {
+                Assert.Null(pkgRef.Attribute("Version"));
+            }
+
+            if (string.Equals(projectName, "WowUI.LanguageServer", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var hasLocalDescription = doc.Descendants()
+                .Any(static e => e.Name.LocalName == "Description" && !string.IsNullOrWhiteSpace(e.Value));
+            var hasSharedDescription = propsDescriptions.Any(c => c.Contains(projectName, StringComparison.Ordinal));
+            Assert.True(
+                hasLocalDescription || hasSharedDescription,
+                $"Packable library '{projectName}' must declare a NuGet <Description>.");
+
+            // Analyzer references inside packable libraries must use PrivateAssets="all" to avoid bogus nuspec deps
+            foreach (var projRef in doc.Descendants().Where(static e => e.Name.LocalName == "ProjectReference"))
+            {
+                var outputItemType = projRef.Attribute("OutputItemType")?.Value
+                    ?? projRef.Elements().FirstOrDefault(static c => c.Name.LocalName == "OutputItemType")?.Value;
+                if (string.Equals(outputItemType, "Analyzer", StringComparison.OrdinalIgnoreCase))
+                {
+                    var privateAssets = projRef.Attribute("PrivateAssets")?.Value
+                        ?? projRef.Elements().FirstOrDefault(static c => c.Name.LocalName == "PrivateAssets")?.Value;
+                    Assert.Equal("all", privateAssets);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void WowUiCompiler_ConfiguresAnalyzerAndTransitivePropsLayout()
+    {
+        var root = FindRepoRoot();
+        var compilerCsprojPath = Path.Combine(root, "src", "WowUI.Compiler", "WowUI.Compiler.csproj");
+        var compilerDoc = XDocument.Load(compilerCsprojPath);
+
+        string? GetProp(string name) => compilerDoc.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == name)?.Value.Trim();
+
+        Assert.Equal("netstandard2.0", GetProp("TargetFramework"));
+        Assert.Equal("false", GetProp("IncludeBuildOutput"));
+        Assert.Equal("false", GetProp("IncludeSymbols"));
+        Assert.Equal("true", GetProp("SuppressDependenciesWhenPacking"));
+        Assert.Contains("_AddWowUiCompilerAnalyzerToPackage", GetProp("TargetsForTfmSpecificContentInPackage") ?? string.Empty, StringComparison.Ordinal);
+
+        var analyzerTarget = compilerDoc.Descendants()
+            .FirstOrDefault(static e =>
+                e.Name.LocalName == "TfmSpecificPackageFile"
+                && string.Equals(e.Attribute("PackagePath")?.Value, "analyzers/dotnet/cs", StringComparison.Ordinal));
+        Assert.NotNull(analyzerTarget);
+
+        var packedPropsItem = compilerDoc.Descendants()
+            .FirstOrDefault(static e =>
+                e.Name.LocalName == "None"
+                && string.Equals(e.Attribute("Pack")?.Value, "true", StringComparison.OrdinalIgnoreCase)
+                && (e.Attribute("PackagePath")?.Value ?? string.Empty).Replace('\\', '/') == "buildTransitive/WowUI.Compiler.props");
+        Assert.NotNull(packedPropsItem);
+
+        var transitivePropsPath = Path.Combine(root, "src", "WowUI.Compiler", "buildTransitive", "WowUI.Compiler.props");
+        Assert.True(File.Exists(transitivePropsPath), "buildTransitive/WowUI.Compiler.props must exist.");
+
+        var propsDoc = XDocument.Load(transitivePropsPath);
+        var additionalFiles = propsDoc.Descendants().FirstOrDefault(static e => e.Name.LocalName == "AdditionalFiles");
+        var watchItem = propsDoc.Descendants().FirstOrDefault(static e => e.Name.LocalName == "Watch");
+        Assert.NotNull(additionalFiles);
+        Assert.NotNull(watchItem);
+        Assert.Equal(@"**\*.wowui", additionalFiles!.Attribute("Include")?.Value);
+        Assert.Equal(@"**\*.wowui", watchItem!.Attribute("Include")?.Value);
+        Assert.Contains("bin", additionalFiles.Attribute("Exclude")?.Value ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("obj", additionalFiles.Attribute("Exclude")?.Value ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void BuildPackScript_IsPureAsciiAndValidatesAnalyzerAndConsumerSmoke()
+    {
+        var root = FindRepoRoot();
+        var packScriptPath = Path.Combine(root, "build", "pack.ps1");
+        Assert.True(File.Exists(packScriptPath), "build/pack.ps1 must exist.");
+
+        var bytes = File.ReadAllBytes(packScriptPath);
+        var nonAsciiIndex = Array.FindIndex(bytes, static b => b > 127);
+        Assert.True(nonAsciiIndex < 0, $"build/pack.ps1 must be pure ASCII, found byte 0x{bytes[Math.Max(0, nonAsciiIndex)]:X2} at offset {nonAsciiIndex}.");
+
+        var text = Encoding.ASCII.GetString(bytes);
+        Assert.Contains("#Requires -Version 5.1", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(" && ", text, StringComparison.Ordinal);
+        Assert.Contains("analyzers/dotnet/cs/WowUI.Compiler.dll", text, StringComparison.Ordinal);
+        Assert.Contains("buildTransitive/WowUI.Compiler.props", text, StringComparison.Ordinal);
+        Assert.Contains("[NuGetSmoke] PASS", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void DeveloperDocs_ExistAreRegisteredInSolutionAndHaveValidLinksAndCoverage()
+    {
+        var root = FindRepoRoot();
+        var slnxText = File.ReadAllText(Path.Combine(root, "WowUI.slnx"));
+
+        string[] expectedDocs =
+        [
+            "docs/GETTING_STARTED.md",
+            "docs/WOWUI_SYNTAX.md",
+            "docs/COMPONENTS.md",
+            "docs/VERSIONING.md"
+        ];
+
+        foreach (var relDoc in expectedDocs)
+        {
+            Assert.Contains($"Path=\"{relDoc}\"", slnxText, StringComparison.Ordinal);
+
+            var fullPath = Path.Combine(root, relDoc.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(File.Exists(fullPath), $"Missing developer doc: {relDoc}");
+
+            var content = File.ReadAllText(fullPath);
+            Assert.True(content.Length > 500, $"Developer doc '{relDoc}' appears unexpectedly short.");
+
+            var docDir = Path.GetDirectoryName(fullPath)!;
+            foreach (Match match in MarkdownLinkRegex().Matches(content))
+            {
+                var target = match.Groups[1].Value;
+                if (target.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                    || target.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                    || target.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)
+                    || target.StartsWith('#'))
+                {
+                    continue;
+                }
+
+                var hashIdx = target.IndexOf('#', StringComparison.Ordinal);
+                var filePart = hashIdx >= 0 ? target[..hashIdx] : target;
+                if (string.IsNullOrWhiteSpace(filePart))
+                {
+                    continue;
+                }
+
+                var resolved = Path.GetFullPath(Path.Combine(docDir, filePart.Replace('/', Path.DirectorySeparatorChar)));
+                Assert.True(
+                    File.Exists(resolved) || Directory.Exists(resolved),
+                    $"Broken relative link '{target}' in {relDoc} (resolved to '{resolved}').");
+            }
+        }
+
+        Assert.Contains("Path=\"build/pack.ps1\"", slnxText, StringComparison.Ordinal);
+        Assert.Contains("Path=\"build/visual-diff.ps1\"", slnxText, StringComparison.Ordinal);
+
+        // Verify docs/COMPONENTS.md covers all 22 M7 AntD ComponentTokens
+        var componentsDoc = File.ReadAllText(Path.Combine(root, "docs", "COMPONENTS.md"));
+        string[] all22Tokens =
+        [
+            "ButtonToken", "TypographyToken", "DividerToken", "SpaceToken",
+            "InputToken", "CheckboxToken", "RadioToken", "SwitchToken", "SelectToken", "FormToken",
+            "CardToken", "TagToken", "BadgeToken", "TabsToken", "ListToken", "TableToken",
+            "ModalToken", "MessageToken", "NotificationToken", "TooltipToken", "PopoverToken", "SpinToken"
+        ];
+        foreach (var token in all22Tokens)
+        {
+            Assert.Contains(token, componentsDoc, StringComparison.Ordinal);
+        }
+
+        // Verify docs/WOWUI_SYNTAX.md documents all 17 compiler diagnostic codes
+        var syntaxDoc = File.ReadAllText(Path.Combine(root, "docs", "WOWUI_SYNTAX.md"));
+        string[] allDiagnostics =
+        [
+            "WOW001", "WOW002", "WOW003", "WOW004", "WOW005", "WOW006", "WOW007", "WOW008",
+            "WOW009", "WOW010", "WOW011", "WOW012", "WOW013", "WOW014", "WOW015", "WOW016", "WOW020"
+        ];
+        foreach (var code in allDiagnostics)
+        {
+            Assert.Contains(code, syntaxDoc, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void PackedCompilerNupkg_WhenPresentInArtifacts_MatchesAnalyzerContract()
+    {
+        var root = FindRepoRoot();
+        var propsDoc = XDocument.Load(Path.Combine(root, "Directory.Build.props"));
+        var version = propsDoc.Descendants().First(static e => e.Name.LocalName == "Version").Value.Trim();
+        var compilerNupkg = Path.Combine(root, "artifacts", "nupkgs", $"WowUI.Compiler.{version}.nupkg");
+
+        if (!File.Exists(compilerNupkg))
+        {
+            return;
+        }
+
+        using var archive = ZipFile.OpenRead(compilerNupkg);
+        var entries = archive.Entries
+            .Select(static e => e.FullName.Replace('\\', '/'))
+            .ToHashSet(StringComparer.Ordinal);
+
+        Assert.Contains("analyzers/dotnet/cs/WowUI.Compiler.dll", entries);
+        Assert.Contains("buildTransitive/WowUI.Compiler.props", entries);
+        Assert.Contains("README.md", entries);
+        Assert.DoesNotContain(entries, static e => e.StartsWith("lib/", StringComparison.Ordinal));
+    }
+}

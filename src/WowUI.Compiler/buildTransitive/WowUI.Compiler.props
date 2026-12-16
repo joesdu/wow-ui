@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <EnableDefaultWowUiItems Condition="'$(EnableDefaultWowUiItems)' == ''">true</EnableDefaultWowUiItems>
+    <EnableDefaultWowUiWatchItems Condition="'$(EnableDefaultWowUiWatchItems)' == ''">true</EnableDefaultWowUiWatchItems>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(EnableDefaultWowUiItems)' == 'true'">
+    <AdditionalFiles Include="**\*.wowui"
+                     Exclude="bin\**\*.wowui;obj\**\*.wowui;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(EnableDefaultWowUiWatchItems)' == 'true'">
+    <Watch Include="**\*.wowui"
+           Exclude="bin\**\*.wowui;obj\**\*.wowui;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+  </ItemGroup>
+</Project>

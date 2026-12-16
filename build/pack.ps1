@@ -1,0 +1,565 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    Packs all packable WowUI libraries into NuGet packages and runs an end-to-end
+    out-of-repo consumer smoke test against the generated .nupkg artifacts.
+
+.DESCRIPTION
+    Steps executed in order (stops on first failure, returns exit code 0 on pass / 1 on fail):
+      1. Pack         - runs dotnet pack across WowUI.slnx (-warnaserror) into artifacts/nupkgs/.
+      2. Verify nupkg - checks every packable src/ library produced a .nupkg (and .snupkg where
+                        applicable), no sample/test/CLI project was packed, and WowUI.Compiler
+                        contains analyzers/dotnet/cs/WowUI.Compiler.dll plus
+                        buildTransitive/WowUI.Compiler.props.
+      3. Smoke test   - creates an isolated .NET 11 console project in a temp directory outside
+                        the repository referencing ONLY local WowUI .nupkg packages, compiles a
+                        real .wowui component (<style scoped lang="less" token="AliasToken"> +
+                        <AntButton> + ConfigProvider) without manual <AdditionalFiles>, builds
+                        with -warnaserror, runs it, and verifies layout, events, theming, and
+                        [DesignToken] source generation.
+
+    This file is intentionally ASCII-only for Windows PowerShell 5.1 compatibility.
+
+.PARAMETER Configuration
+    Build configuration for dotnet pack and the smoke test. Default Release.
+
+.PARAMETER OutputDir
+    Output directory relative to repository root (or absolute path). Default artifacts/nupkgs.
+
+.PARAMETER SkipSmokeTest
+    Skip the external NuGet consumer smoke test (only pack and inspect .nupkg layout).
+
+.PARAMETER KeepTempDir
+    Preserve the temporary consumer smoke-test directory for diagnostics.
+
+.EXAMPLE
+    .\build\pack.ps1
+
+.EXAMPLE
+    .\build\pack.ps1 -Configuration Release -OutputDir artifacts\nupkgs
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet('Debug', 'Release')]
+    [string]$Configuration = 'Release',
+    [string]$OutputDir = 'artifacts/nupkgs',
+    [switch]$SkipSmokeTest,
+    [switch]$KeepTempDir
+)
+
+$ErrorActionPreference = 'Continue'
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$outputFullPath = if ([System.IO.Path]::IsPathRooted($OutputDir)) {
+    [System.IO.Path]::GetFullPath($OutputDir)
+} else {
+    [System.IO.Path]::GetFullPath((Join-Path $repoRoot $OutputDir))
+}
+
+$results = New-Object System.Collections.Generic.List[object]
+
+function Invoke-Native {
+    param([string]$File, [string[]]$Arguments)
+    $output = & $File @Arguments 2>&1 | ForEach-Object { "$_" }
+    return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = @($output) }
+}
+
+function Write-Tail {
+    param([string[]]$Lines, [int]$Count = 45)
+    Write-Host '    ---- last output lines ----' -ForegroundColor DarkGray
+    $Lines | Select-Object -Last $Count | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+}
+
+function New-StepResult {
+    param([bool]$Ok, [string]$Detail, [string[]]$Output)
+    if (-not $Ok -and $Output) { Write-Tail -Lines $Output }
+    return [pscustomobject]@{ Ok = $Ok; Detail = $Detail }
+}
+
+function Get-RepoPackageVersion {
+    param([string]$Root)
+    $propsPath = Join-Path $Root 'Directory.Build.props'
+    [xml]$xml = Get-Content -Path $propsPath -Raw
+    $node = $xml.SelectSingleNode('/Project/PropertyGroup/Version')
+    if (-not $node -or [string]::IsNullOrWhiteSpace($node.InnerText)) {
+        throw "Could not read <Version> from $propsPath"
+    }
+    return $node.InnerText.Trim()
+}
+
+function Get-ExpectedPackableIds {
+    param([string]$Root)
+    $srcDir = Join-Path $Root 'src'
+    $projects = Get-ChildItem -Path $srcDir -Recurse -Filter '*.csproj' |
+        Where-Object { $_.BaseName -ne 'WowUI.LanguageServer' } |
+        Sort-Object BaseName
+    return @($projects | ForEach-Object { $_.BaseName })
+}
+
+$version = Get-RepoPackageVersion -Root $repoRoot
+$expectedIds = Get-ExpectedPackableIds -Root $repoRoot
+
+$steps = New-Object System.Collections.Generic.List[object]
+
+$steps.Add(@{ Name = 'Pack'; Action = {
+    if (Test-Path $outputFullPath) {
+        Remove-Item -Path $outputFullPath -Recurse -Force
+    }
+    New-Item -Path $outputFullPath -ItemType Directory -Force | Out-Null
+
+    $run = Invoke-Native 'dotnet' @(
+        'pack', 'WowUI.slnx',
+        '-c', $Configuration,
+        '-o', $outputFullPath,
+        '-warnaserror',
+        '-nologo',
+        '-v', 'q'
+    )
+    if ($run.ExitCode -ne 0) {
+        return New-StepResult $false "dotnet pack failed (exit $($run.ExitCode))" $run.Output
+    }
+
+    $nupkgs = @(Get-ChildItem -Path $outputFullPath -Filter '*.nupkg')
+    $snupkgs = @(Get-ChildItem -Path $outputFullPath -Filter '*.snupkg')
+    return New-StepResult $true "$($nupkgs.Count) .nupkg, $($snupkgs.Count) .snupkg ($Configuration, v$version)" $null
+} })
+
+$steps.Add(@{ Name = 'Verify nupkg layout'; Action = {
+    $actualNupkgs = @(Get-ChildItem -Path $outputFullPath -Filter '*.nupkg' | Select-Object -ExpandProperty Name)
+    $expectedNupkgs = @($expectedIds | ForEach-Object { "$($_).$version.nupkg" })
+
+    $missing = @($expectedNupkgs | Where-Object { $actualNupkgs -notcontains $_ })
+    if ($missing.Count -gt 0) {
+        return New-StepResult $false ("Missing expected .nupkg(s): " + ($missing -join ', ')) $actualNupkgs
+    }
+
+    $unexpected = @($actualNupkgs | Where-Object { $expectedNupkgs -notcontains $_ })
+    if ($unexpected.Count -gt 0) {
+        return New-StepResult $false ("Unexpected non-library .nupkg(s): " + ($unexpected -join ', ')) $actualNupkgs
+    }
+
+    foreach ($id in $expectedIds) {
+        $nupkgPath = Join-Path $outputFullPath "$id.$version.nupkg"
+        $snupkgPath = Join-Path $outputFullPath "$id.$version.snupkg"
+
+        if ($id -ne 'WowUI.Compiler' -and -not (Test-Path $snupkgPath)) {
+            return New-StepResult $false "Missing symbol package: $id.$version.snupkg" $null
+        }
+
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($nupkgPath)
+        try {
+            $entries = @($zip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
+            if ($entries -notcontains 'README.md') {
+                return New-StepResult $false "$id.$version.nupkg is missing README.md" $entries
+            }
+
+            $nuspecEntry = $zip.Entries | Where-Object { $_.FullName -like '*.nuspec' } | Select-Object -First 1
+            if (-not $nuspecEntry) {
+                return New-StepResult $false "$id.$version.nupkg is missing .nuspec" $entries
+            }
+
+            $sr = New-Object System.IO.StreamReader($nuspecEntry.Open())
+            try { $nuspecText = $sr.ReadToEnd() } finally { $sr.Dispose() }
+
+            if ($nuspecText -notmatch '<license type="expression">MIT</license>') {
+                return New-StepResult $false "$id.$version.nupkg missing MIT license expression in nuspec" @($nuspecText)
+            }
+            if ($nuspecText -notmatch '<readme>README\.md</readme>') {
+                return New-StepResult $false "$id.$version.nupkg missing <readme>README.md</readme> in nuspec" @($nuspecText)
+            }
+
+            if ($id -eq 'WowUI.Compiler') {
+                $analyzerPath = 'analyzers/dotnet/cs/WowUI.Compiler.dll'
+                $propsEntryPath = 'buildTransitive/WowUI.Compiler.props'
+                if ($entries -notcontains $analyzerPath) {
+                    return New-StepResult $false "WowUI.Compiler.$version.nupkg missing $analyzerPath" $entries
+                }
+                if ($entries -notcontains $propsEntryPath) {
+                    return New-StepResult $false "WowUI.Compiler.$version.nupkg missing $propsEntryPath" $entries
+                }
+                $hasLib = @($entries | Where-Object { $_ -like 'lib/*' }).Count -gt 0
+                if ($hasLib) {
+                    return New-StepResult $false "WowUI.Compiler.$version.nupkg should not ship lib/ assemblies" $entries
+                }
+
+                $propsEntry = $zip.Entries | Where-Object { ($_.FullName -replace '\\', '/') -eq $propsEntryPath } | Select-Object -First 1
+                $psr = New-Object System.IO.StreamReader($propsEntry.Open())
+                try { $propsText = $psr.ReadToEnd() } finally { $psr.Dispose() }
+                if ($propsText -notmatch 'AdditionalFiles' -or $propsText -notmatch 'Watch' -or $propsText -notmatch '\*\.wowui') {
+                    return New-StepResult $false 'buildTransitive/WowUI.Compiler.props missing AdditionalFiles/Watch globs for *.wowui' @($propsText)
+                }
+            }
+        }
+        finally {
+            $zip.Dispose()
+        }
+    }
+
+    return New-StepResult $true "all $($expectedIds.Count) packages verified (analyzer + buildTransitive props + MIT + README + snupkg)" $null
+} })
+
+if (-not $SkipSmokeTest) {
+    $steps.Add(@{ Name = 'Consumer smoke test'; Action = {
+        $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('wowui-nuget-smoke-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+        $projectDir = Join-Path $tempRoot 'ConsumerSmoke'
+        $packagesDir = Join-Path $tempRoot 'packages'
+        New-Item -Path $projectDir -ItemType Directory -Force | Out-Null
+        New-Item -Path $packagesDir -ItemType Directory -Force | Out-Null
+
+        try {
+            # Seed cached third-party transitive dependencies (never WowUI.*) from the host global cache
+            # into our isolated package folder so the smoke test runs in seconds and works offline,
+            # while still resolving every WowUI.* package strictly from artifacts/nupkgs.
+            $globalCacheRun = Invoke-Native 'dotnet' @('nuget', 'locals', 'global-packages', '--list')
+            $globalCacheDir = $null
+            if ($globalCacheRun.ExitCode -eq 0) {
+                $cacheLine = ($globalCacheRun.Output | Select-Object -First 1)
+                if ($cacheLine -match 'global-packages:\s*(.+)$') {
+                    $candidateDir = $Matches[1].Trim()
+                    if (Test-Path $candidateDir) { $globalCacheDir = $candidateDir }
+                }
+            }
+            if ($globalCacheDir) {
+                $seedPrefixes = @('communitytoolkit.mvvm', 'sdcb.simdcodecs.')
+                Get-ChildItem -Path $globalCacheDir -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+                    $dirName = $_.Name.ToLowerInvariant()
+                    foreach ($prefix in $seedPrefixes) {
+                        if ($dirName -eq $prefix -or $dirName.StartsWith($prefix, [System.StringComparison]::Ordinal)) {
+                            Copy-Item -Path $_.FullName -Destination (Join-Path $packagesDir $_.Name) -Recurse -Force
+                            break
+                        }
+                    }
+                }
+            }
+
+            $nugetConfig = @"
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="local-wowui" value="$outputFullPath" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="local-wowui">
+      <package pattern="WowUI.*" />
+    </packageSource>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+  </packageSourceMapping>
+</configuration>
+"@
+            [System.IO.File]::WriteAllText((Join-Path $tempRoot 'nuget.config'), $nugetConfig, [System.Text.UTF8Encoding]::new($false))
+
+            # Intentionally omits <AdditionalFiles Include="**\*.wowui" /> to verify buildTransitive/WowUI.Compiler.props.
+            $csproj = @"
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>preview</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WowUI.AntDesign" Version="$version" />
+    <PackageReference Include="WowUI.Compiler" Version="$version" />
+  </ItemGroup>
+</Project>
+"@
+            $csprojPath = Join-Path $projectDir 'ConsumerSmoke.csproj'
+            [System.IO.File]::WriteAllText($csprojPath, $csproj, [System.Text.UTF8Encoding]::new($false))
+
+            $wowui = @'
+@namespace ConsumerSmoke
+@using WowUI.AntDesign
+@using WowUI.Reactive
+
+@param ConfigProvider? ThemeConfig
+
+<script>
+public Signal<int> ClickCount { get; } = new(0);
+public AntButton? ActionButtonRef { get; private set; }
+
+public void Increment()
+{
+    ClickCount.Value++;
+}
+</script>
+
+<template>
+  <div class="smoke-card">
+    <text class="smoke-title">Clicks: {ClickCount.Value}</text>
+    <AntButton ref={ActionButtonRef}
+               Config={ThemeConfig}
+               Type={AntButtonType.Primary}
+               Text="Boost"
+               OnClick={Increment} />
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+@pad: 12px;
+
+.smoke-card {
+  flex-direction: column;
+  width: 320px;
+  padding: @pad;
+  gap: @pad / 2;
+  background: {token.ColorBgContainer};
+  border: 1px solid {token.ColorBorder};
+  border-radius: {token.BorderRadiusLG};
+}
+
+.smoke-title {
+  font-size: {token.FontSizeLG};
+  color: {token.ColorText};
+}
+</style>
+'@
+            [System.IO.File]::WriteAllText((Join-Path $projectDir 'SmokeCard.wowui'), $wowui, [System.Text.UTF8Encoding]::new($false))
+
+            $tokenCs = @'
+using WowUI.Style;
+
+namespace ConsumerSmoke;
+
+[DesignToken]
+public readonly record struct ConsumerBadgeToken(
+    AliasToken Alias,
+    float PillHeight) : IComponentToken<ConsumerBadgeToken>
+{
+    static ConsumerBadgeToken IComponentToken<ConsumerBadgeToken>.FromAlias(in AliasToken alias)
+        => FromAlias(in alias, default);
+
+    public static ConsumerBadgeToken FromAlias(in AliasToken alias, in ConsumerBadgeTokenPatch patch = default)
+    {
+        var defaults = new ConsumerBadgeToken(alias, alias.ControlHeightSM);
+        return patch.HasAnyOverride ? patch.ApplyTo(in defaults) : defaults;
+    }
+}
+'@
+            [System.IO.File]::WriteAllText((Join-Path $projectDir 'ConsumerBadgeToken.cs'), $tokenCs, [System.Text.UTF8Encoding]::new($false))
+
+            $programCs = @'
+using System;
+using System.Globalization;
+using WowUI.AntDesign;
+using WowUI.Core;
+using WowUI.Layout;
+using WowUI.Reactive;
+using WowUI.Style;
+using ConsumerSmoke;
+
+var arena = new NodeArena();
+var scheduler = new ReactiveScheduler();
+var layout = new FlexLayoutEngine();
+
+using var scope = scheduler.EnterScope();
+
+var config = new ConfigProvider(new ThemeConfig
+{
+    Algorithms = [ThemeAlgorithm.Default],
+    Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex("#1677FF") }
+});
+
+var root = arena.CreateNode(ElementTag.Root, "SmokeRoot");
+using var card = new SmokeCard { ThemeConfig = config };
+card.Mount(arena, root);
+card.ApplyTheme(arena, config.Theme.Value, config.StyleCache);
+scheduler.FlushFrame();
+
+if (card.ActionButtonRef is null || card.ActionButtonRef.RootNode.IsNone)
+{
+    Console.Error.WriteLine("AntButton ref was not mounted.");
+    return 1;
+}
+
+var lightBg = ColorRgba.FromPacked(StyleResolver.GetComputedStyle(arena, card.RootNode).BackgroundRgba);
+var lightBtnBg = ColorRgba.FromPacked(StyleResolver.GetComputedStyle(arena, card.ActionButtonRef.RootNode).BackgroundRgba);
+if (lightBtnBg != config.Theme.Value.Alias.ColorPrimary)
+{
+    Console.Error.WriteLine($"Expected AntButton primary bg {config.Theme.Value.Alias.ColorPrimary.ToHex()}, got {lightBtnBg.ToHex()}.");
+    return 1;
+}
+
+layout.ComputeLayout(arena, root, 640f, 480f);
+var cardBox = arena.GetBoxModel(card.RootNode).BorderBox;
+if (cardBox.Width < 319f || cardBox.Height <= 0f)
+{
+    Console.Error.WriteLine($"Unexpected card layout box: {cardBox.Width}x{cardBox.Height}.");
+    return 1;
+}
+
+arena.DispatchEvent(card.ActionButtonRef.RootNode, EventKind.Click);
+scheduler.FlushFrame();
+
+if (card.ClickCount.Peek() != 1)
+{
+    Console.Error.WriteLine($"Expected ClickCount=1 after AntButton click, got {card.ClickCount.Peek()}.");
+    return 1;
+}
+
+var titleNode = arena.GetTopology(card.RootNode).FirstChild;
+var titleText = arena.GetText(titleNode);
+if (!string.Equals(titleText, "Clicks: 1", StringComparison.Ordinal))
+{
+    Console.Error.WriteLine($"Expected reactive text 'Clicks: 1', got '{titleText}'.");
+    return 1;
+}
+
+config.UpdateTheme(new ThemeConfig
+{
+    Algorithms = [ThemeAlgorithm.Dark],
+    Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex("#722ED1") }
+});
+card.ApplyTheme(arena, config.Theme.Value, config.StyleCache);
+scheduler.FlushFrame();
+
+var darkBg = ColorRgba.FromPacked(StyleResolver.GetComputedStyle(arena, card.RootNode).BackgroundRgba);
+if (darkBg == lightBg)
+{
+    Console.Error.WriteLine("Dark theme did not update scoped LESS component background.");
+    return 1;
+}
+
+var badgePatch = new ConsumerBadgeTokenPatch { PillHeight = 28f };
+var badgeToken = ConsumerBadgeToken.FromAlias(config.Theme.Value.Alias, in badgePatch);
+if (MathF.Abs(badgeToken.PillHeight - 28f) > 0.01f)
+{
+    Console.Error.WriteLine($"Expected generated ConsumerBadgeTokenPatch PillHeight=28, got {badgeToken.PillHeight}.");
+    return 1;
+}
+
+card.Unmount(arena);
+if (arena.ActiveCount != 1)
+{
+    Console.Error.WriteLine($"Expected clean unmount leaving only root node (ActiveCount=1), got {arena.ActiveCount}.");
+    return 1;
+}
+
+Console.WriteLine(string.Format(
+    CultureInfo.InvariantCulture,
+    "[NuGetSmoke] PASS | Clicks={0} | LightBg={1} | DarkBg={2} | Layout={3:F0}x{4:F0} | PatchHeight={5:F0}",
+    card.ClickCount.Peek(),
+    lightBg.ToHex(),
+    darkBg.ToHex(),
+    cardBox.Width,
+    cardBox.Height,
+    badgeToken.PillHeight));
+return 0;
+'@
+            [System.IO.File]::WriteAllText((Join-Path $projectDir 'Program.cs'), $programCs, [System.Text.UTF8Encoding]::new($false))
+
+            Push-Location $projectDir
+            try {
+                $buildRun = Invoke-Native 'dotnet' @(
+                    'build', $csprojPath,
+                    '-c', $Configuration,
+                    "-p:RestorePackagesPath=$packagesDir",
+                    '-warnaserror',
+                    '-nologo',
+                    '-v', 'q'
+                )
+                if ($buildRun.ExitCode -ne 0) {
+                    return New-StepResult $false "consumer dotnet build failed (exit $($buildRun.ExitCode))" $buildRun.Output
+                }
+
+                # Confirm buildTransitive/WowUI.Compiler.props populated Watch items for *.wowui too.
+                $watchRun = Invoke-Native 'dotnet' @(
+                    'msbuild', $csprojPath,
+                    '-nologo',
+                    '-getItem:Watch',
+                    "-p:RestorePackagesPath=$packagesDir"
+                )
+                if ($watchRun.ExitCode -ne 0 -or (($watchRun.Output -join "`n") -notmatch 'SmokeCard\.wowui')) {
+                    return New-StepResult $false 'buildTransitive/WowUI.Compiler.props did not inject Watch item for SmokeCard.wowui' $watchRun.Output
+                }
+
+                $execRun = Invoke-Native 'dotnet' @(
+                    'run', '--project', $csprojPath,
+                    '-c', $Configuration,
+                    '--no-build'
+                )
+                if ($execRun.ExitCode -ne 0) {
+                    return New-StepResult $false "consumer app exited with code $($execRun.ExitCode)" $execRun.Output
+                }
+
+                $passLine = ($execRun.Output | Where-Object { $_ -match '^\[NuGetSmoke\] PASS' } | Select-Object -Last 1)
+                if (-not $passLine) {
+                    return New-StepResult $false 'missing [NuGetSmoke] PASS marker in consumer output' $execRun.Output
+                }
+
+                return New-StepResult $true $passLine.Trim() $null
+            }
+            finally {
+                Pop-Location
+            }
+        }
+        finally {
+            if (-not $KeepTempDir -and (Test-Path $tempRoot)) {
+                Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    } })
+}
+
+Push-Location $repoRoot
+$failed = $false
+try {
+    Write-Host "WowUI pack | repo: $repoRoot | version: $version | configuration: $Configuration | out: $outputFullPath" -ForegroundColor Cyan
+    Write-Host ('dotnet SDK ' + (& dotnet --version))
+
+    foreach ($step in $steps) {
+        if ($failed) {
+            $results.Add([pscustomobject]@{ Step = $step.Name; Result = 'SKIP'; Seconds = 0; Detail = 'previous step failed' })
+            continue
+        }
+
+        Write-Host ''
+        Write-Host "==> $($step.Name)" -ForegroundColor Cyan
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        try {
+            $outcome = & $step.Action
+        }
+        catch {
+            $outcome = [pscustomobject]@{ Ok = $false; Detail = $_.Exception.Message }
+        }
+        $sw.Stop()
+
+        $ok = [bool]$outcome.Ok
+        $results.Add([pscustomobject]@{
+            Step    = $step.Name
+            Result  = $(if ($ok) { 'PASS' } else { 'FAIL' })
+            Seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1)
+            Detail  = $outcome.Detail
+        })
+
+        if ($ok) {
+            Write-Host "    PASS - $($outcome.Detail)" -ForegroundColor Green
+        }
+        else {
+            Write-Host "    FAIL - $($outcome.Detail)" -ForegroundColor Red
+            $failed = $true
+        }
+    }
+}
+finally {
+    Pop-Location
+}
+
+Write-Host ''
+Write-Host '==== Summary ====' -ForegroundColor Cyan
+$results | Format-Table -AutoSize -Wrap | Out-String -Width 200 | Write-Host
+
+if ($failed) {
+    Write-Host 'PACK FAILED' -ForegroundColor Red
+    exit 1
+}
+
+Write-Host 'PACK PASSED' -ForegroundColor Green
+exit 0

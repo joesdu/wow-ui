@@ -2,6 +2,8 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.Controls</RootNamespace>
+    <Description>Foundational UI primitives (ScrollView, VirtualListHost, OverlayPositioner, PortalOverlayManager, TextEditModel, and DeclarativeUi) for WowUI.</Description>
+    <PackageTags>wowui;controls;primitives;virtual-list;scrollview;declarative;aot;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Core\WowUI.Core.csproj" />

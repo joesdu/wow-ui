@@ -3,6 +3,8 @@
     <!-- Shared by Roslyn Source Generator (netstandard2.0) AND Native AOT LSP Server (net11.0) -->
     <TargetFrameworks>netstandard2.0;net11.0</TargetFrameworks>
     <RootNamespace>WowUI.Compiler.Core</RootNamespace>
+    <Description>Zero-reflection .wowui lexer, error-recovering parser, AST, compile-time LESS preprocessor, CSS property catalog, and code emitter.</Description>
+    <PackageTags>wowui;compiler;parser;less;css;ast;aot;dotnet</PackageTags>
     <IsAotCompatible Condition="'$(TargetFramework)' == 'net11.0'">true</IsAotCompatible>
     <EnableTrimAnalyzer Condition="'$(TargetFramework)' == 'net11.0'">true</EnableTrimAnalyzer>
   </PropertyGroup>

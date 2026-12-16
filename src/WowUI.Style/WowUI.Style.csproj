@@ -2,11 +2,14 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.Style</RootNamespace>
+    <Description>Ant Design v5 three-tier Design Tokens, FastColor, CSS-in-C#, bitmask selectors, scoped stylesheets, theme switching, and animations for WowUI.</Description>
+    <PackageTags>wowui;style;design-tokens;css-in-csharp;theme;animations;aot;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Core\WowUI.Core.csproj" />
     <ProjectReference Include="..\WowUI.Compiler\WowUI.Compiler.csproj"
                       OutputItemType="Analyzer"
-                      ReferenceOutputAssembly="false" />
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all" />
   </ItemGroup>
 </Project>

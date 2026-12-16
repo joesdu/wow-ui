@@ -2,11 +2,14 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.AntDesign</RootNamespace>
+    <Description>Ant Design v5 component library (Basic, Form, Feedback, Data Display), 22 component Design Tokens, wave motion, and ConfigProvider for WowUI.</Description>
+    <PackageTags>wowui;antd;ant-design;components;design-tokens;ui;aot;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Controls\WowUI.Controls.csproj" />
     <ProjectReference Include="..\WowUI.Compiler\WowUI.Compiler.csproj"
                       OutputItemType="Analyzer"
-                      ReferenceOutputAssembly="false" />
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all" />
   </ItemGroup>
 </Project>

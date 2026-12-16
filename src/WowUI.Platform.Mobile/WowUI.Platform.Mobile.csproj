@@ -4,6 +4,8 @@
     <TargetFrameworks Condition="'$(EnableMobileTargets)' == 'true'">net11.0;net11.0-android;net11.0-ios</TargetFrameworks>
     <TargetFramework Condition="'$(EnableMobileTargets)' != 'true'">net11.0</TargetFramework>
     <RootNamespace>WowUI.Platform.Mobile</RootNamespace>
+    <Description>Mobile platform host abstractions and Android/iOS target scaffolding for WowUI.</Description>
+    <PackageTags>wowui;platform;mobile;android;ios;aot;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Platform.Abstractions\WowUI.Platform.Abstractions.csproj" />

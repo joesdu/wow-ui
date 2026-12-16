@@ -2,6 +2,8 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.Layout</RootNamespace>
+    <Description>Pure C# W3C CSS Flexbox L1, CSS Grid L1, Positioned Layout L3, Overflow/Scroll, and 9-slot LayoutCache engine for WowUI.</Description>
+    <PackageTags>wowui;layout;flexbox;css-grid;aot;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Core\WowUI.Core.csproj" />

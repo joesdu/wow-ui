@@ -4,6 +4,8 @@
     <TargetFrameworks Condition="'$(EnableWasmTarget)' == 'true'">net11.0;net11.0-browser</TargetFrameworks>
     <TargetFramework Condition="'$(EnableWasmTarget)' != 'true'">net11.0</TargetFramework>
     <RootNamespace>WowUI.Platform.Browser</RootNamespace>
+    <Description>Browser and WebAssembly platform host abstractions and target scaffolding for WowUI.</Description>
+    <PackageTags>wowui;platform;browser;wasm;webgpu;aot;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Platform.Abstractions\WowUI.Platform.Abstractions.csproj" />

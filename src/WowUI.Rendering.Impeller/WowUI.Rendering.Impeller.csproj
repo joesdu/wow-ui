@@ -2,6 +2,8 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.Rendering.Impeller</RootNamespace>
+    <Description>Native GPU rendering backend powered by Avalonia.NImpeller (Vulkan/Metal/GLES) with RepaintBoundary caching, LRU textures, and dual-thread rasterization.</Description>
+    <PackageTags>wowui;rendering;impeller;vulkan;metal;gpu;aot;dotnet</PackageTags>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- Enable Avalonia.NImpeller native bindings when ready for GPU surface integration -->
     <UseAvaloniaNImpeller Condition="'$(UseAvaloniaNImpeller)' == ''">true</UseAvaloniaNImpeller>

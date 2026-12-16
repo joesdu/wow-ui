@@ -2,6 +2,8 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.HotReload</RootNamespace>
+    <Description>Debug-only dual-path Hot Reload (.NET MetadataUpdateHandler remount + sub-100ms .wowui style fast path), statically trimmed in Release/AOT.</Description>
+    <PackageTags>wowui;hot-reload;dx;aot;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Compiler.Core\WowUI.Compiler.Core.csproj" />

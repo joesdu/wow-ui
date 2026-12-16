@@ -2,6 +2,8 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.Reactive.Rx</RootNamespace>
+    <Description>Rx.NET (System.Reactive) frame scheduler adapter (WowUiRxFrameScheduler and ToSignal) for WowUI.</Description>
+    <PackageTags>wowui;reactive;rx;system-reactive;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.Reactive" />

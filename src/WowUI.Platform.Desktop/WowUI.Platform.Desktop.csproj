@@ -2,6 +2,8 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.Platform.Desktop</RootNamespace>
+    <Description>Native desktop platform host (Win32 HWND/Vulkan, IMM32 IME, Win32 Clipboard, source-generated COM UI Automation) for WowUI.</Description>
+    <PackageTags>wowui;platform;desktop;win32;vulkan;uiautomation;aot;dotnet</PackageTags>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>

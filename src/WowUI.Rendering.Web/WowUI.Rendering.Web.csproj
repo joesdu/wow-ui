@@ -2,6 +2,8 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.Rendering.Web</RootNamespace>
+    <Description>Binary DisplayList IR v2 (WOW2) encoder and decoder for WebGPU and WebGL2 browser rendering in WowUI.</Description>
+    <PackageTags>wowui;rendering;webgpu;webgl2;wasm;aot;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Rendering.Abstractions\WowUI.Rendering.Abstractions.csproj" />

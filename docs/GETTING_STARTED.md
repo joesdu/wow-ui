@@ -1,0 +1,304 @@
+# WowUI 快速上手指南（Getting Started）
+
+本文介绍如何安装 WowUI NuGet 包（或基于本仓库开发）、编写第一个 `.wowui` 单文件组件应用、启用 Debug 双路径热重载、进行 Native AOT 发布以及使用 F12 DevTools 调试器。
+
+- 完整 `.wowui` 语法与 LESS/Token/MVVM 参考：[WOWUI_SYNTAX.md](WOWUI_SYNTAX.md)
+- 基础控件原语与 Ant Design v5 22 组组件与 Token 目录：[COMPONENTS.md](COMPONENTS.md)
+- SemVer 2.0 版本策略、包分层与 AOT 兼容性保证：[VERSIONING.md](VERSIONING.md)
+- 框架架构设计：[ARCHITECTURE.md](ARCHITECTURE.md)
+
+---
+
+## 1. 环境准备
+
+| 依赖 | 要求 | 用途 |
+| :--- | :--- | :--- |
+| **.NET 11 SDK** | `11.0.100+`（当前基线 `11.0.101`，`LangVersion=preview`） | 构建、测试与运行 |
+| **Vulkan 运行时** | Windows 桌面 `vulkan-1.dll` | NImpeller 原生 GPU 渲染 |
+| **Visual Studio Build Tools (C++ 桌面)** | 可选（Native AOT 链接所需） | Windows `PublishAot=true` 发布 |
+| **移动端 / WASM 工作负载** | 可选（`android`、`ios`、`wasm-tools`） | 仅启用条件目标时需要 |
+
+> 仅安装 `.NET 11` 桌面 SDK 即可完成全部 27 个工程的构建、无头运行、单元测试与 NuGet 打包；无 GPU 环境下可直接运行无头模式（`--headless`）。
+
+---
+
+## 2. 安装 NuGet 包
+
+WowUI 按清晰的分层发布 21 个库包（详见 [VERSIONING.md](VERSIONING.md)）。一个标准 Windows 桌面 `.wowui` + Ant Design 应用只需引用 3 个包：
+
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>preview</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Ant Design v5 组件库（自动传递 WowUI.Controls / Core / Reactive / Mvvm / Style / Layout） -->
+    <PackageReference Include="WowUI.AntDesign" Version="0.1.0-alpha.1" />
+    <!-- 桌面原生窗口与 Avalonia.NImpeller Vulkan 渲染后端 -->
+    <PackageReference Include="WowUI.Platform.Desktop" Version="0.1.0-alpha.1" />
+    <!-- Roslyn 增量源生成器（含 buildTransitive/WowUI.Compiler.props，自动收集 **/*.wowui） -->
+    <PackageReference Include="WowUI.Compiler" Version="0.1.0-alpha.1" />
+  </ItemGroup>
+</Project>
+```
+
+> [!NOTE]
+> 安装 `WowUI.Compiler` 后，其内置的 `buildTransitive/WowUI.Compiler.props` 会自动将 `**\*.wowui` 注册为 `<AdditionalFiles>` 与 `<Watch>`，**无需**在 `.csproj` 中手写 `<AdditionalFiles Include="**\*.wowui" />`。如需手动接管，可在 `.csproj` 中设置 `<EnableDefaultWowUiItems>false</EnableDefaultWowUiItems>`。
+
+按需追加的可选功能包：
+
+- **Debug 热重载**：`WowUI.HotReload`
+- **F12 运行时调试器**：`WowUI.DevTools`
+- **响应式生态适配**：`WowUI.Reactive.R3`（AOT/WASM 优先）或 `WowUI.Reactive.Rx`
+
+### 本地打包与离线验证（仓库内开发）
+
+```powershell
+# 打包全部 21 个库到 artifacts/nupkgs/ 并自动执行独立外部消费者烟雾测试
+.\build\pack.ps1
+```
+
+---
+
+## 3. 创建第一个 `.wowui` 应用
+
+### 3.1 编写组件 `HelloCard.wowui`
+
+```xml
+@namespace MyWowApp
+@using WowUI.AntDesign
+@using WowUI.Reactive
+
+@param ConfigProvider? ThemeConfig
+
+<script>
+public Signal<int> ClickCount { get; } = new(0);
+public AntButton? ActionButtonRef { get; private set; }
+
+public void Increment()
+{
+    ClickCount.Value++;
+}
+</script>
+
+<template>
+  <div class="hello-card">
+    <text class="hello-title">Hello WowUI — Clicks: {ClickCount.Value}</text>
+    <AntButton ref={ActionButtonRef}
+               Config={ThemeConfig}
+               Type={AntButtonType.Primary}
+               Text="+1 Reactive Click"
+               OnClick={Increment} />
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+@pad: 16px;
+
+.hello-card {
+  flex-direction: column;
+  width: 420px;
+  padding: @pad;
+  gap: @pad / 2;
+  background: {token.ColorBgContainer};
+  border: 1px solid {token.ColorBorderSecondary};
+  border-radius: {token.BorderRadiusLG};
+}
+
+.hello-title {
+  font-size: {token.FontSizeLG};
+  font-weight: 600;
+  color: {token.ColorText};
+}
+</style>
+```
+
+### 3.2 启动原生 GPU 窗口（`Program.cs`）
+
+```csharp
+using WowUI.AntDesign;
+using WowUI.Core;
+using WowUI.Layout;
+using WowUI.Platform.Desktop;
+using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
+using WowUI.Rendering.Impeller;
+using WowUI.Style;
+using MyWowApp;
+
+using var platform = DesktopPlatformHost.CreateNativeWindow(
+    title: "My WowUI App",
+    logicalWidth: 960,
+    logicalHeight: 540);
+
+var window = platform.Window!;
+using var backend = (ImpellerRenderBackend)platform.CreateRenderBackend();
+var arena = new NodeArena();
+var scheduler = new ReactiveScheduler();
+var layout = new FlexLayoutEngine();
+var pipeline = new RenderFramePipeline(arena, scheduler, layout, backend);
+
+using var scope = scheduler.EnterScope();
+
+var config = new ConfigProvider(new ThemeConfig
+{
+    Algorithms = [ThemeAlgorithm.Default],
+    Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex("#1677FF") }
+});
+
+var root = arena.CreateNode(ElementTag.Root, "AppRoot");
+using var card = new HelloCard { ThemeConfig = config };
+card.Mount(arena, root);
+card.ApplyTheme(arena, config.Theme.Value, config.StyleCache);
+pipeline.ClearColorRgba = config.Theme.Value.Alias.ColorBgLayout.Packed;
+
+window.Resized += (_, _, _) => arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
+window.PaintRequested += pipeline.RequestFrame;
+window.PointerDown += (x, y) =>
+{
+    var hit = layout.HitTest(arena, root, x, y);
+    if (!hit.IsNone && arena.IsAlive(hit))
+    {
+        arena.DispatchEvent(hit, EventKind.Click);
+        StyleResolver.ResolveDirtyTree(arena, root);
+    }
+};
+
+while (window.PollEvents())
+{
+    pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+    if (pipeline.NeedsFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor))
+    {
+        Win32NativeWindow.WaitForVsync();
+    }
+    else
+    {
+        window.WaitForEvents();
+    }
+}
+```
+
+### 3.3 体验仓库内置示例
+
+```powershell
+# 完整桌面演示（支持 --headless / --smoke-test 45 / --screenshot）
+dotnet run --project samples/WowUI.Demo.Desktop
+
+# Ant Design v5 全量组件 + 实时主题编辑器 Gallery（支持 --headless / --theme dark / --primary #722ED1）
+dotnet run --project samples/WowUI.Demo.Gallery
+
+# Debug 双路径热重载演示
+dotnet watch --project samples/WowUI.Demo.HotReload
+```
+
+---
+
+## 4. Debug 双路径热重载（Hot Reload）
+
+WowUI 提供零反射的 **Debug 双路径热重载**（`WowUI.HotReload`）：
+
+1. **结构/逻辑路径（`.NET MetadataUpdateHandler`）**：通过 `HotReloadHost.Mount` 挂载根组件，修改 C# 或 `.wowui` 模板触发 `dotnet watch` 增量编译后，自动在同一个原生 HWND 内原位重挂载，并通过零反射 `HotReloadStateBag` / `IHotReloadState` 保留 `Signal<T>` 与主题状态。
+2. **亚 100ms 样式极速路径**：通过 `HotReloadHost.AttachStyleWatcher` 监听 `.wowui` 文件；若仅修改 `<style>` 区块，跳过重建与节点销毁，直接重新求值作用域样式表并刷新视觉属性（实测端到端 ~33 ms、0 节点重建）。
+
+```csharp
+using var bannerHandle = HotReloadHost.Mount(new HotReloadMountOptions<HotReloadBanner>
+{
+    Key = "HotReloadBanner",
+    Arena = arena,
+    ParentNode = root,
+    Scheduler = scheduler,
+    Factory = static () => new HotReloadBanner(),
+    WakeUiLoop = window.PostWakeUp,
+    ConfigureAndApplyTheme = (c, a, cache) => c.ApplyTheme(a, config.Theme.Value, cache)
+});
+
+using var styleSub = HotReloadFeature.IsSupported
+    ? HotReloadHost.AttachStyleWatcher(bannerHandle, new WowUiStyleWatcherOptions
+    {
+        FilePath = "HotReloadBanner.wowui",
+        ScopeId = HotReloadBanner.StyleKey.ScopeId,
+        ThemeProvider = () => config.Theme.Value
+    })
+    : null;
+```
+
+### Release / Native AOT 彻底零开销裁剪
+
+在应用 `.csproj` 中配置静态特性开关，Release 与 Native AOT 发布将完全裁剪 `WowUI.HotReload` 与 `WowUI.Compiler.Core` 解析逻辑（0 个 `IL2xxx`/`IL3xxx` 警告）：
+
+```xml
+<ItemGroup Condition="'$(Configuration)' != 'Debug'">
+  <RuntimeHostConfigurationOption Include="WowUI.HotReload.IsSupported" Value="false" Trim="true" />
+</ItemGroup>
+```
+
+---
+
+## 5. Native AOT 发布与裁剪验证
+
+在应用 `.csproj` 中开启 `<PublishAot>true</PublishAot>` 即可发布独立原生二进制：
+
+```powershell
+# Windows x64 Native AOT 发布（需要 MSVC C++ 生成工具与 Windows SDK）
+dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -o artifacts/aot/win-x64 -warnaserror
+.\artifacts\aot\win-x64\WowUI.Demo.Desktop.exe --smoke-test 45
+
+# AntD v5 Gallery Native AOT 发布（约 10.5 MB = exe + impeller.dll，0 IL 警告）
+dotnet publish samples/WowUI.Demo.Gallery -c Release -r win-x64 -o artifacts/aot-gallery/win-x64 -warnaserror
+```
+
+若本机未安装 MSVC 链接器，可使用项目级完全裁剪验证开关（切勿使用全局 `-p:PublishTrimmed=true`，避免影响 `netstandard2.0` 源生成器还原）：
+
+```powershell
+dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -p:WowUIVerifyTrimmed=true -o artifacts/trimmed/win-x64
+```
+
+---
+
+## 6. F12 DevTools 调试器
+
+引用 `WowUI.DevTools` 后，可在应用中挂载 `DevToolsAgent` 与可选的本地 HTTP 调试服务 `DevToolsRemoteServer`：
+
+```csharp
+var devTools = new DevToolsAgent(
+    arena,
+    pipeline,
+    backend,
+    scheduler,
+    config.StyleCache,
+    () => config.Theme.Value);
+
+devTools.AttachOverlay(root);
+
+// 按 F12 切换布局边界与悬停/选中盒模型叠加层
+devTools.Overlay.ShowLayoutBounds = true;
+devTools.Overlay.ShowRepaintBoundaries = true;
+
+// 采集零反射 JSON 快照（元素树、盒模型、Design Token、6 阶段帧耗时、GPU 纹理 LRU 显存遥测）
+string json = devTools.CaptureSnapshotJson(root);
+
+// 可选：暴露本地远程检查器（默认端口 9229，测试中请传入 port: 0 使用系统临时端口）
+using var remote = new DevToolsRemoteServer(devTools, () => root, port: 9229);
+remote.Start();
+```
+
+---
+
+## 7. IDE 工具链（LSP / VS Code / Visual Studio）
+
+- **共享语言服务器（`src/WowUI.LanguageServer`）**：Native AOT 编译为独立 `wowui-lsp` 可执行文件，使用 `--stdio` 提供 `.wowui` 诊断、补全与悬停：
+  ```powershell
+  dotnet run --project src/WowUI.LanguageServer -- --stdio
+  ```
+- **VS Code 扩展（`tooling/vscode-wowui`）**：共享 `tooling/grammars/wowui.tmLanguage.json` 语法高亮并自动拉起 `wowui-lsp`。
+- **Visual Studio 扩展（`tooling/vs-wowui`）**：复用同一套 TextMate 语法与 `wowui-lsp` 客户端。
+- **一键本地全量校验**：
+  ```powershell
+  .\build\verify.ps1                                              # 重建（-warnaserror）+ 全量单测 + 无头演示
+  .\build\verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp
+  ```

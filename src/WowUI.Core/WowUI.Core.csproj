@@ -2,6 +2,8 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.Core</RootNamespace>
+    <Description>Core SoA NodeArena, algebraic NodeId handles, WowComponent lifecycle, routed events, FocusManager, and SemanticsTree for WowUI.</Description>
+    <PackageTags>wowui;core;arena;ui;aot;dotnet</PackageTags>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 </Project>
