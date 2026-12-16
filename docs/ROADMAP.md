@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：Wave 8 收尾中 —— `M8` 工具链核心项（`M8-01`/`M8-03`/`M8-05`/`M8-06`）已全部完成（`M8-04` 由 `HR-02` 替代，`M8-02` VS VSIX 因本机缺 VS 扩展开发工作负载保持 `[~]` 部分完成）；剩余 `M10` 项为 `M10-01`（BenchmarkDotNet）、`M10-03`（AOT 体积与冷启动预算）与 `M10-05`（CI 多平台矩阵，待 `M10-01`/`M10-03` 合入后同步收口）。`M1`~`M7`（均 100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：Wave 8 收尾中 —— `M8` 工具链核心项（`M8-01`/`M8-03`/`M8-05`/`M8-06`）已全部完成（`M8-04` 由 `HR-02` 替代，`M8-02` VS VSIX 因本机缺 VS 扩展开发工作负载保持 `[~]` 部分完成）；`M10` 已完成 `M10-01`/`M10-02`/`M10-04`，仅余 `M10-03`（AOT 体积与冷启动预算）与 `M10-05`（CI 多平台矩阵，待 `M10-03` 合入后同步更新 `WowUI.slnx` 收口）。`M1`~`M7`（均 100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -340,7 +340,14 @@
 
 ## M10 性能、质量与发布
 
-- [ ] **M10-01** BenchmarkDotNet 基准：1 万节点布局、样式重算、主题切换、列表滚动。
+- [x] **M10-01** BenchmarkDotNet 基准：1 万节点布局、样式重算、主题切换、列表滚动。完成于 2026-12-16。
+  - 实现：在 `Directory.Packages.props` 中央包管理新增 `BenchmarkDotNet 0.14.0`；新建 `benchmarks/WowUI.Benchmarks/`（`WowUI.Benchmarks.csproj` 设 `IsPackable=false`/`IsAotCompatible=false`，`Program.cs` 默认报告输出至 gitignored `artifacts/benchmarks/`），覆盖全部 4 套 `[MemoryDiagnoser]` 基准（共 9 项，均在 `[GlobalSetup]` 断言节点数/重排截止/样式缓存复用不变量）：`Layout10kBenchmarks`（10,000 节点全量 Flexbox、10,000 节点 `RelayoutBoundary` 增量重排、1,000 单元格 CSS Grid）、`StyleRecalc10kBenchmarks`（10,000 节点全量 `ResolveTree` vs 单节点 `:hover` 增量 `ResolveDirtyTree`）、`ThemeSwitch10kBenchmarks`（10,000 节点暖切 `Light<->Dark` `PaintOnly` vs `Light<->Dark+Compact` `LayoutAffecting`）与 `VirtualListScrollBenchmarks`（100,000 项 `VirtualListHost` 定高 O(1) 与变高 Fenwick 树 120 px 增量滚动）。
+  - 实测结果（`BenchmarkDotNet v0.14.0`，`.NET 11.0.1 X64 RyuJIT AVX2`，`--job short --filter *`）：
+    - `Layout10kBenchmarks`：Flex 全量 10k 节点 **1,614.00 μs / 0 B**；Flex `RelayoutBoundary` 增量 **10.11 μs / 0 B**（约 160× 加速）；CSS Grid 1,000 单元格 **140.30 μs / 0 B**。
+    - `StyleRecalc10kBenchmarks`：全量 `ResolveTree` 10k 节点 **1,336.30 μs / 0 B**；单脏节点 `ResolveDirtyTree` **2.935 μs / 0 B**（约 455× 加速）。
+    - `ThemeSwitch10kBenchmarks`：暖切 `Light<->Dark` (`PaintOnly`) **1.153 ms / 0 B**；暖切 `Light<->Dark+Compact` (`LayoutAffecting`) **1.216 ms / 0 B**。
+    - `VirtualListScrollBenchmarks`：100k 项定高滚动步进 **6.769 μs / 2.14 KB**；100k 项变高 Fenwick 树滚动步进 **6.588 μs / 1.81 KB**。
+  - 验证：主分支 `1e5b781` `dotnet build benchmarks/WowUI.Benchmarks -c Release --no-incremental -warnaserror` **0 警告 0 错误**，主分支 `--job dry --filter *` 全部 9/9 项基准运行与 `[GlobalSetup]` 不变量通过；主分支 `.\build\verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（0 警告 0 错误、773/773 测试全过、无头通过、GPU 45/45、AOT 0 IL 警告 / 14.1 MB、AOT 45/45）。
 - [x] **M10-02** 稳态帧零托管分配验证（`FrameMetrics.ManagedAllocatedBytesDelta`）。完成于 2026-12-16。
   - 实现：新增非并行稳态零托管分配回归测试套件 `PerfZeroAllocTests`（4 项测试，128 轮预热后同时校验 `FrameMetrics.ManagedAllocatedBytesDelta`、`GC.GetAllocatedBytesForCurrentThread()` 与 `GC.CollectionCount(0/1/2)`）。
   - 验证：实测（Debug 与 Release 一致，合并 `M2-05`/`M4-07`/`M5-01` 后主分支全过）：稳态空闲 `TickFrame` 200 帧 `0 B/frame`（peak `0 B`，Gen0/1/2=`0/0/0`）、静态重绘 `TickFrame` 200 帧 `0 B/frame`（peak `0 B`，Gen0/1/2=`0/0/0`）、`Signal` 变更 + `FlushFrame` 5,000 次 `0 B/op`（Gen0/1/2=`0/0/0`）、干净树 `StyleResolver.ResolveTree` 200 次与 `FlexLayoutEngine.ComputeLayout` 200 次均 `0 B/op`（Gen0/1/2=`0/0/0`）；`build/verify.ps1 -Gpu -Aot` 全部通过（334/334 测试、0 警告、0 个 IL 警告）。
