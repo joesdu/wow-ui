@@ -26,13 +26,13 @@
 | R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02） | 可用 |
 | Design Token + CSS-in-C# | 三层 Token、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎与组件作用域隔离/多样式表级联已就绪 | 可用 |
 | 布局引擎 | 简化 Flexbox（无 wrap/shrink/min/max/百分比/定位/Grid） | 原型 |
-| `.wowui` 编译器 | 字符串扫描式解析；仅类选择器 + 单伪类；无 `@if`/`@for`/`bind:` | 原型 |
+| `.wowui` 编译器 | 共享 `CssSelectorParser` + 确定性 `WowUiCodeEmitter`：支持完整选择器、作用域隔离与 `<style token="X">` 强类型生成；尚无正式词法/语法 AST、`@if`/`@for`/`bind:` | 原型 |
 | LSP 语言服务 | 全量同步、简单补全/悬停/诊断 | 原型 |
 | VS Code 扩展 | 代码已写，**未实测**（本机无 Node.js） | 骨架 |
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 200 个 xUnit 测试 | 持续扩充 |
+| 测试 | 210 个 xUnit 测试 | 持续扩充 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
@@ -43,7 +43,7 @@
 | TD-02 | ~~`ReactiveScheduler.Current` 全局静态单例，且非线程安全~~ 已解决 | M1-02 ✔ |
 | TD-03 | ~~`StyleResolver` 无计算样式重置：仅由状态规则设置的属性在状态取消后残留；无继承属性~~ 已解决 | M2-01 ✔、M2-02 ✔ |
 | TD-04 | ~~组件 `ApplyTheme` 对整棵子树套用同一张样式表，无跨组件作用域与级联~~ 已解决 | M2-04 ✔ |
-| TD-05 | ~~编译器选择器仅支持 `.a` / `.a.b` + 单伪类，后代选择器会被错误拆分~~（M2-03 ✔）；`token="X"` 属性未生效（固定为 `AliasToken`） | M2-03 ✔、M6-06 |
+| TD-05 | ~~编译器选择器仅支持 `.a` / `.a.b` + 单伪类，后代选择器会被错误拆分；`token="X"` 属性未生效（固定为 `AliasToken`）~~ 已解决 | M2-03 ✔、M6-06 ✔ |
 | TD-06 | 编译器诊断使用 `TextSpan(0,0)`，`#line` 映射未覆盖模板表达式 | M6-02 |
 | TD-07 | ~~文本测量为「字符数 × 字号 × 0.6」估算，未用 `ImpellerParagraph` 度量~~（M3-03 ✔）；文本尚未按基线对齐 | M3-03 ✔、M4-07 |
 | TD-08 | 每帧全量重录 DisplayList，RepaintBoundary 仅为标记；~~空闲时仍持续渲染~~（M4-01 ✔） | M4-01 ✔、M4-03 |
@@ -222,8 +222,9 @@
   - 验收：绑定测试。
 - [ ] **M6-05** 组件组合：子组件标签与属性传递、children / 具名插槽、组件引用。
   - 验收：嵌套组件示例与测试。
-- [ ] **M6-06** `<style token="X">` 按指定 Token 类型生成（含组件 Token）。（TD-05）
-  - 验收：生成代码快照测试。
+- [x] **M6-06** `<style token="X">` 按指定 Token 类型生成（含组件 Token）。（TD-05）完成于 2026-12-16。
+  - 实现：在 `WowUI.Compiler.Core` 抽取确定性零反射代码生成器 `WowUiCodeEmitter`，支持 `<style token="X">` 按声明类型生成 `GenerateStyles(in X token)` 与带 `componentTokenHash` 的 `ApplyTheme` 重载（内置 `AliasToken`/`MapToken`/`SeedToken` 保留 3 参便捷重载，组件 Token 支持 `ButtonToken` 及任意自定义 Token）；去除 `border-width` 与颜色回退对 `AliasToken` 字段的硬编码假设；新增零反射静态抽象接口 `IComponentToken<TSelf>`（`ButtonToken` 已实现）与 `ThemeEngine.ResolveComponentToken`；修复 `WowUiParser` 引号感知属性提取并新增 `WOW010` 非法 Token 类型诊断。
+  - 验证：新增生成代码快照测试与端到端编译组件（`TokenButtonDemo`/`CustomTokenCard`）共 10 项测试（`CompilerTokenCodegenTests`）；`build/verify.ps1 -Gpu -Aot` 全部通过（210/210 测试、0 警告、0 个 IL 警告、AOT 10.6 MB、GPU/AOT 冒烟 45/45 帧）。
 - [ ] **M6-07** CSS 属性全量映射；不支持的属性产生 `WOWxxx` 诊断而非静默忽略。
   - 验收：诊断测试。
 - [ ] **M6-08** MVVM 源生成器 `[ObservableProperty]` / `[RelayCommand]`。（依赖 D-06）
