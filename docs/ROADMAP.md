@@ -24,7 +24,7 @@
 | Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，截屏验收通过，退出码 0 | 原型 |
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | 基础桥接可用，测试覆盖少 | 原型 |
-| Design Token + CSS-in-C# | 三层 Token、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承与完整位掩码选择器引擎可用；尚无跨组件作用域 | 可用 |
+| Design Token + CSS-in-C# | 三层 Token、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎与组件作用域隔离/多样式表级联已就绪 | 可用 |
 | 布局引擎 | 简化 Flexbox（无 wrap/shrink/min/max/百分比/定位/Grid） | 原型 |
 | `.wowui` 编译器 | 字符串扫描式解析；仅类选择器 + 单伪类；无 `@if`/`@for`/`bind:` | 原型 |
 | LSP 语言服务 | 全量同步、简单补全/悬停/诊断 | 原型 |
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 179 个 xUnit 测试 | 持续扩充 |
+| 测试 | 185 个 xUnit 测试 | 持续扩充 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
@@ -42,7 +42,7 @@
 | TD-01 | ~~`Signal` 订阅者只增不减，重算时不重建依赖，存在泄漏与过度通知~~ 已解决 | M1-01 ✔ |
 | TD-02 | ~~`ReactiveScheduler.Current` 全局静态单例，且非线程安全~~ 已解决 | M1-02 ✔ |
 | TD-03 | ~~`StyleResolver` 无计算样式重置：仅由状态规则设置的属性在状态取消后残留；无继承属性~~ 已解决 | M2-01 ✔、M2-02 ✔ |
-| TD-04 | 组件 `ApplyTheme` 对整棵子树套用同一张样式表，无跨组件作用域与级联 | M2-04 |
+| TD-04 | ~~组件 `ApplyTheme` 对整棵子树套用同一张样式表，无跨组件作用域与级联~~ 已解决 | M2-04 ✔ |
 | TD-05 | ~~编译器选择器仅支持 `.a` / `.a.b` + 单伪类，后代选择器会被错误拆分~~（M2-03 ✔）；`token="X"` 属性未生效（固定为 `AliasToken`） | M2-03 ✔、M6-06 |
 | TD-06 | 编译器诊断使用 `TextSpan(0,0)`，`#line` 映射未覆盖模板表达式 | M6-02 |
 | TD-07 | ~~文本测量为「字符数 × 字号 × 0.6」估算，未用 `ImpellerParagraph` 度量~~（M3-03 ✔）；文本尚未按基线对齐 | M3-03 ✔、M4-07 |
@@ -127,8 +127,9 @@
 - [x] **M2-03** 选择器引擎：类、复合类、后代、子代、伪类组合（`:hover`、`:active`、`:focus`、`:focus-visible`、`:disabled`、`:checked`）、`[data-*]` 属性选择器；特异性排序；编译为位掩码匹配。（TD-05）完成于 2026-12-16。
   - 实现：在 `WowUI.Compiler.Core` 新增共享选择器解析器 `CssSelectorParser`；在 `WowUI.Style` 新增位掩码选择器引擎 `StyleSelector`/`CompoundSelector`/`AttributeSelector`（支持类、复合类、后代 `' '`、子代 `'>'` 含混合组合器回溯、6 种伪类及组合、`[data-*]` 全部 7 种算子、标签/通配符、CSS 特异性排序与 64 位类/属性/祖先 Bloom 位掩码快路径）；修复 `WowUiParser` 声明插值与伪类/嵌套子代冲突并新增 `WOW009` 诊断；`WowUiSourceGenerator` 停止按点拆分后代选择器改为生成零字符串解析的 `StyleSelector` 与 `data-*` 模板属性绑定，并将 `Compiler.Core` 源码直接编入 `WowUI.Compiler` 避免 `VBCSCompiler` 跨分支缓存旧依赖。
   - 验证：新增 `StyleSelectorTests` 46 项（表驱动匹配、特异性排序、混合组合器回溯、mod-64 碰撞防误匹配、祖先 Bloom 种子与编译产物 `SelectorDemoPanel` 端到端）与 `CompilerSelectorTests` 7 项；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（174/174 测试、0 警告、0 个 IL 警告、AOT 10.6 MB、GPU/AOT 冒烟 45/45 帧、截图验收通过）。
-- [ ] **M2-04** 组件作用域与多样式表级联：每个组件独立 scope，父子组件样式互不污染。（TD-04）
-  - 验收：嵌套组件同名 class 隔离测试。
+- [x] **M2-04** 组件作用域与多样式表级联：每个组件独立 scope，父子组件样式互不污染。（TD-04）完成于 2026-12-16。
+  - 实现：在 `ArenaStyleState` 与 `StyleResolver` 中实现节点级组件作用域（`SetNodeScope`/`GetNodeScope`/`SetSubtreeScope`）、Arena 级全局与作用域样式表注册（`RegisterScopedStyleSheet`/`AddGlobalStyleSheet`/`ResolveNode`/`ResolveTree`）及零分配 K 路归并多样式表级联（`ApplyStyleSheets`/`ApplyStyleTree`，按 `Specificity` → `SheetOrder` → `SourceOrder` 排序）；`StyleSelector` 组合器强制祖先作用域隔离，外国作用域节点不被父样式表覆写但仍接收跨组件 CSS 继承并支持投影插槽子节点；`WowUiSourceGenerator` 改为按完全限定名注册 `StyleKey`、为生成节点打上 `ScopeId`、区分 `<style scoped>` 与全局 `<style>` 并在 `ApplyTheme` 中注册与解析。
+  - 验证：新增嵌套同名类 `.wowui` 组件（`ScopedParentCard`/`ScopedChildBadge`）与 `StyleScopeIsolationTests` 6 个测试；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（185/185 测试、0 警告、0 个 IL 警告、AOT 10.6 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过）。
 - [ ] **M2-05** 增量样式重算：只重算脏节点；状态变化仅影响该节点（存在后代选择器时扩展到子树）。
   - 验收：重算节点计数测试。
 - [ ] **M2-06** 值与单位：`px`、`%`、`em`/`rem`、`auto`、`calc()` 子集；`rgb()`/`rgba()`/`hsl()` 颜色。
