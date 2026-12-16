@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M4-06`（图片解码与 `ImpellerTexture` 纹理缓存/LRU 回收，实施前先分析 `Sdcb.SimdCodecs` 并确认 `D-07`）、`M5-06`（无障碍 v0）或 `M2-10`（Transition / Animation，执行前需向用户确认 `D-04`）；`M1`、`M3` 与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M5-06`（无障碍 v0：UI Automation 最小语义树）、`M2-10`（Transition / Animation，执行前需向用户确认 `D-04`）或 `M6-01`（`.wowui` 正式词法/语法 AST，执行前需向用户确认 `D-03`）；`M1`、`M3`、`M4`（100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -21,7 +21,7 @@
 | 模块 | 现状 | 成熟度 |
 | :--- | :--- | :--- |
 | 工程结构 | 26 个项目、`WowUI.slnx`、中央包管理、.NET SDK 11.0.101 | 可用 |
-| Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，支持按需渲染、缩放/最小化/DPI 重建、RepaintBoundary 原生缓存、裁剪/`SaveLayer`/2D 变换矩阵、`box-shadow` 阴影与线性/径向渐变背景、富文本基线/省略号/按需 CJK 字体、`DualThreadPipelined` 双线程流水线与 WebGPU v2 二进制同步，截屏验收通过，退出码 0 | 可用 |
+| Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，支持按需渲染、缩放/最小化/DPI 重建、RepaintBoundary 原生缓存、裁剪/`SaveLayer`/2D 变换矩阵、`box-shadow` 阴影与线性/径向渐变背景、`Sdcb.SimdCodecs 2.1.0` 图片解码与 `ImpellerTexture` LRU 纹理缓存、富文本基线/省略号/按需 CJK 字体、`DualThreadPipelined` 双线程流水线、视觉回归比对与 WebGPU v2 二进制同步，截屏验收通过，退出码 0（M4 全部完成） | 可用 |
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02） | 可用 |
 | Design Token + CSS-in-C# | AntD v5 完整三层 Token（HSV 10 阶语义色板/暗色/紧凑/阴影/字号行高阶梯）、`[DesignToken]` 增量源生成器、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联、增量样式重算、CSS 长度/calc/rgb/hsl 值解析与万节点零分配主题切换协调器已就绪 | 可用 |
@@ -30,9 +30,9 @@
 | LSP 语言服务 | 全量同步、简单补全/悬停/诊断 | 原型 |
 | VS Code 扩展 | 代码已写，**未实测**（本机无 Node.js） | 骨架 |
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
-| F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
+| F12 DevTools | Agent、盒模型叠加层、GPU 纹理显存与 LRU 遥测、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 572 个 xUnit 测试 | 持续扩充 |
+| 测试 | 582 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -66,7 +66,7 @@
 | D-04 | 主题切换是否内置色彩过渡 | 默认瞬时切换，过渡作为可选能力 | M2-10 前 |
 | D-05 | macOS / Linux 窗口层 | 纯原生（Cocoa / Wayland+X11），SDL3 作为备选 | M9-01 前 |
 | D-06 | MVVM 源生成器 | 自研 `[ObservableProperty]`，或直接兼容 CommunityToolkit.Mvvm | M6-08 前 |
-| D-07 | 图片解码方案 | Windows 用 WIC，其他平台待定 | M4-06 前 |
+| D-07 | 图片解码方案 | **已确认（2026-12-16）**：采用纯托管 MIT 跨平台 `Sdcb.SimdCodecs 2.1.0` 模块化 7 分包（`Abstractions` + `Png`/`Jpeg`/`Webp`/`Bmp`/`Gif`/`Qoi`），零原生依赖、全平台与 WASM 统一、Native AOT 0 个 IL 警告且较全量门面节省 5.79 MB | M4-06 前（已确认） |
 | D-08 | 热重载架构与状态保留策略 | **已确认（2026-12-16）**：仅 Debug 双路径热重载 —— (a) `.NET MetadataUpdateHandler` 全组件重挂载 + 零反射显式状态包（`HotReloadStateBag` / `IHotReloadState`）；(b) `FileSystemWatcher` + `WowUI.Compiler.Core` `<style>` 极速路径（< 100 ms、零节点重建、100% 保留状态）；通过静态特性开关（`WowUI.HotReload.IsSupported`）在 Release / Native AOT 中完全裁剪 | HR-01 前（已确认） |
 
 ---
@@ -199,8 +199,10 @@
 - [x] **M4-05** `box-shadow`（DrawShadow / 模糊遮罩）、线性/径向渐变背景。完成于 2026-12-16。
   - 实现：在 `WowUI.Rendering.Abstractions` 新增零反射冻结阴影/渐变 IR 与 CSS 解析器（`GradientStop`/`GradientTileMode`/`GradientBrush`/`LinearGradientBrush`/`RadialGradientBrush`/`BoxShadowEffect`/`CssGradientParser`/`CssBoxShadowParser`，支持角度/方向关键词/多停靠点/repeating 渐变与 `BoxShadowToken` 零分配转换）；在 `WowUI.Style` 补充 `StyleDeclaration.BoxShadow`/`RuleBuilder.BoxShadow`/`ComputedStyle.BoxShadow` 与零分配 `StyleResolver.TryGetComputedBoxShadow`；扩展 `DisplayList`（`DrawBoxShadow`/`DrawLinearGradientRRect`/`DrawRadialGradientRRect`，快照隔离 `CopyFrom` 零分配）与 `RenderFramePipeline`（`SetNodeBoxShadows`/`SetNodeBackgroundGradient`、W3C CSS 外阴影→背景→渐变→内阴影→边框绘制序、死节点清理与稳态零分配）；在 `ImpellerRenderBackend` 接入 `ImpellerMaskFilter.CreateBlurNew` + `ClipRoundedRect(Difference)`（外阴影）/`DrawRoundedRectDifference`（内阴影）与 `ImpellerColorSource.CreateLinearGradientNew`/`CreateRadialGradientNew`（严格释放全部原生句柄）；同步 `WebGpuRenderBackend` v2（`WOW2`）无损编解码与畸形流校验；在 `Demo.Desktop` 新增 `--effects-test`。
   - 验证：新增 `RenderShadowGradientTests` + `RenderShadowGradientZeroAllocTests` 共 7 项（含阴影+线性/径向渐变稳态 200 帧实测 `0 B / 0 GC`）；主分支 `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、572/572 测试含 `PerfZeroAllocTests`/`LayoutOverflowZeroAllocTests`/`LayoutGridZeroAllocTests`/`RenderShadowGradientZeroAllocTests` 均 0 B / 0 GC、无头正常、GPU 冒烟 45/45、AOT 发布 0 个 IL 警告 / 11.3 MB、AOT 冒烟 45/45、截屏人工验收通过）；主分支 AOT 实机 `--effects-test` 像素校验通过（`OuterShadow=(156,164,175)` vs `LightBg=(245,245,245)`、`InsetEdge=(149,149,149)` vs `Center=(255,255,255)`、`NeonGlow=(21,53,103)` vs `DarkBg=(20,20,20)`、`LinearGrad L=(249,96,26)->R=(103,192,24)`、`RadialOrb Focal=(251,253,255)->Rim=(14,92,210)`、`WebGPU WOW2=3457B (58 cmds)`），4 象限实机截屏人工验收通过。
-- [ ] **M4-06** 图片：解码 → `ImpellerTexture`，纹理缓存与 LRU 回收。（依赖 D-07）实施前先分析(https://github.com/sdcb/SimdCodecs)解码库是否符合要求.
-  - 验收：截屏验收；纹理内存计入 DevTools。
+- [x] **M4-06** 图片：解码 → `ImpellerTexture`，纹理缓存与 LRU 回收。（依赖 D-07）完成于 2026-12-16（至此里程碑 **M4 100% 完成**）。
+  - `Sdcb.SimdCodecs 2.1.0` 前置评估（`D-07` 已确认）：MIT 许可、纯托管 C# SIMD（AVX2/SSE/AdvSimd + 标量回退）、零原生依赖、全平台与 WASM 统一且不含专利受限 HEIF/HEVC；独立 `net11.0`/`win-x64` AOT 探针对比全量门面 `Sdcb.SimdCodecs`（7.90 MB，拉入 TIFF/JBIG2/JPEG2000/PNM/ICO/GainMap 与全套编码器）与按需模块化 7 分包（`Abstractions` + `Png`/`Jpeg`/`Webp`/`Bmp`/`Gif`/`Qoi` `2.1.0`，2.11 MB、**节省 5.79 MB**），均 **0 个 `IL2xxx`/`IL3xxx` 警告**；`TryDecodeInto` 原生直出 `Rgba32Premultiplied`（支持 EXIF `ApplyOrientation=true`），实机 Vulkan Impeller 验证 `kImpellerPixelFormatRGBA8888` 预乘 SourceOver 混合零黑边。
+  - 实现：在 `Directory.Packages.props` 集中接入 `Sdcb.SimdCodecs.* 2.1.0` 7 包；在 `WowUI.Rendering.Abstractions` 新增严格不可变 `DecodedImage`（私有像素缓冲 + 进程唯一单调 `ContentId` + `ReadOnlySpan<byte>`/`ReadOnlyMemory<byte>`）、`ImageFit`/`ImageSampling`/`ImageKey`/`IImageDecoder`/`SimdCodecsImageDecoder`/`ImageFitCalculator`、线程安全带单调 `MutationVersion` 与原子防碰撞自增键的 `ImageSourceRegistry`、`DisplayList.DrawImage`（`CopyFrom` 在提交线程递归冻结顶层与嵌套图层中的 key-only 图片并清空快照 `ImageRegistry`）及 `RenderFramePipeline.Images`/`SetNodeImage`/`ClearNodeImage`（监听 `MutationVersion` 自动唤醒并失效 `RepaintBoundary`，稳态零分配）；在 `WowUI.Rendering.Impeller` 新增 Raster 线程独占 O(1) 侵入式双链表 LRU 纹理缓存 `ImpellerTextureCache`（经 IL 核验 `ImpellerMapping.Marshal` 置 `on_release=0` 同步拷贝，`TextureCreateWithContentsNew` 后即时释放 `ImpellerUnmanagedMemory`；校验 `ContentId`/`Version`/尺寸杜绝同键复用陈旧命中；超大单图瞬态上传不清空健康 LRU 缓存；销毁与上下文重建前严格按 `_nativeLayerCache` → `_textureCache.Clear()` → `_swapchain` → `_context` 顺序释放，且禁止 Raster 线程回查实时注册表）；同步 `WebGpuRenderBackend` v2 `DrawImage` 无损编解码与畸形枚举校验；将真实 LRU 纹理数/字节/上限/命中/未命中/淘汰数接入 `GpuCacheStats` 与 `WowUI.DevTools`（`MemoryTelemetryDto` + 源生成 `DevToolsJsonContext` + `DevToolsRemoteServer`）；在 `Demo.Desktop` 新增 `--image-test`。
+  - 验证：新增 `RenderImageTextureTests` + `RenderImageTextureZeroAllocTests` 共 10 项（覆盖 PNG/JPEG/WebP/BMP/GIF/QOI 解码、Alpha 预乘精度、`ImageFit` 四模式、LRU 预算淘汰与超大瞬态保护、`DecodedImage` 不可变与 `ContentId` 防陈旧命中、`ImageSourceRegistry` 变更失效 `RepaintBoundary`、`DualThreadPipelined` 严格快照隔离、自动键防碰撞、DevTools 显存遥测 JSON、WebGPU 往返与畸形流拒绝、稳态 `SetNodeImage` 200 帧实测 `0 B / 0 GC`）；主分支 `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、582/582 测试含全部 8 项 ZeroAlloc 测试均 0 B / 0 GC、无头正常、GPU 冒烟 45/45、AOT 发布 **0 个 IL 警告** / 可部署 **12.6 MB** = `exe 6.01 MB + impeller.dll 6.56 MB`、AOT 冒烟 45/45、截屏人工验收通过）；主分支 AOT 实机 `--image-test` 像素与遥测校验通过（`Png50%RedOver#141414=(138,10,10)`、`Trans=(20,20,20)`、`JpegContainLetterbox=(20,20,20)` vs `CoverTop=(235,210,120)`、`Bmp Blue=(22,119,255) Green=(82,196,26)`、`WebpCenter=(19,194,194)`、`DevTools(GpuCachedTextures=5, GpuTextureMemoryBytes=481536, EstimatedGpuMemoryBytes=522176, Hits=9, Misses=11, Evictions=4)`、`WebGPU WOW2=2074B`），4 象限实机截屏人工验收通过。
 - [x] **M4-07** 文本：基线对齐、多样式片段、省略号、最大行数、字体回退链、可配置字体注册。（TD-07）完成于 2026-12-16。
   - 实现：在 `WowUI.Rendering.Abstractions` 新增排版 IR（`TextSpanRun`/`TextParagraphStyle`/`TextBaselineAlignment`/`TextBaselineAligner`/`IRichTextMeasurer`）与可配置字体注册及脚本回退链（`FontRegistration`/`FontRegistryOptions`/`FontFallbackResolver`）；在 `ImpellerRenderBackend`/`ImpellerFontRegistry` 实现多样式片段（颜色/字重 100–900/字号/斜体/背景高亮/下划线/上划线/删除线）、`MaxLines` 与省略号（`"..."`）截断、基于 alphabetic/ideographic 基线的段落对齐与按需延迟注册 CJK 字体（默认 `LazyLoadCjkFonts=true`，保持进程级共享 `ImpellerTypographyContext` 单例不释放）；在 `RenderFramePipeline` 接入节点富文本样式与 FlexRow 基线对齐（`AlignItems == 4` / `SetRowBaselineAlign`）。
   - 验证：新增 `RenderTypographyTests` 5 个测试；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、334/334 测试、0 个 IL 警告、AOT 10.8 MB、GPU/AOT 冒烟 45/45 帧）；AOT 实机 `--text-typography-test`（`Baselines(big=36.7, ital=25.9, cjk=19.0)`、`Ellipsis1/2 truncated=True`、`LazyCJK=False->True`）与 `--text-measure-test` 全部通过，中英混排基线对齐与省略号截屏人工验收通过；TD-15 AOT 3 轮中位实测冷启动字体 I/O 由 22.1 MB / 26.8 ms 降至 3.3 MB / 9.7 ms，`TimeToFirstFrame` 中位数 198 ms → 186 ms。
