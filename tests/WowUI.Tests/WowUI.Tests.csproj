@@ -27,6 +27,7 @@
     <ProjectReference Include="..\..\src\WowUI.Platform.Abstractions\WowUI.Platform.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Platform.Desktop\WowUI.Platform.Desktop.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Platform.Browser\WowUI.Platform.Browser.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Platform.Mobile\WowUI.Platform.Mobile.csproj" />
     <ProjectReference Include="..\..\src\WowUI.AntDesign\WowUI.AntDesign.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Compiler.Core\WowUI.Compiler.Core.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Compiler\WowUI.Compiler.csproj">
@@ -36,5 +37,6 @@
     <ProjectReference Include="..\..\src\WowUI.DevTools\WowUI.DevTools.csproj" />
     <ProjectReference Include="..\..\samples\WowUI.Demo.Shared\WowUI.Demo.Shared.csproj" />
     <ProjectReference Include="..\..\samples\WowUI.Demo.Browser\WowUI.Demo.Browser.csproj" />
+    <ProjectReference Include="..\..\samples\WowUI.Demo.Mobile\WowUI.Demo.Mobile.csproj" />
   </ItemGroup>
 </Project>

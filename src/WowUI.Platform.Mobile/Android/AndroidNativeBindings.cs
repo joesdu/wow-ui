@@ -1,0 +1,691 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using Avalonia.NImpeller;
+using WowUI.Rendering.Impeller;
+
+namespace WowUI.Platform.Mobile.Android;
+
+/// <summary>Khronos EGL 1.4/1.5 constants used by Android OpenGL ES 3.0 fallback.</summary>
+public static class AndroidEglConstants
+{
+    public const int EglFalse = 0;
+    public const int EglTrue = 1;
+    public const nint EglDefaultDisplay = 0;
+    public const nint EglNoDisplay = 0;
+    public const nint EglNoContext = 0;
+    public const nint EglNoSurface = 0;
+
+    public const int EglBufferSize = 0x3020;
+    public const int EglAlphaSize = 0x3021;
+    public const int EglBlueSize = 0x3022;
+    public const int EglGreenSize = 0x3023;
+    public const int EglRedSize = 0x3024;
+    public const int EglDepthSize = 0x3025;
+    public const int EglStencilSize = 0x3026;
+    public const int EglSurfaceType = 0x3033;
+    public const int EglNone = 0x3038;
+    public const int EglRenderableType = 0x3040;
+    public const int EglWidth = 0x3057;
+    public const int EglHeight = 0x3056;
+    public const int EglContextClientVersion = 0x3098;
+
+    public const int EglWindowBit = 0x0004;
+    public const int EglOpenglEs2Bit = 0x0004;
+    public const int EglOpenglEs3Bit = 0x0040;
+
+    /// <summary>Default RGBA8888 + D24S8 + OpenGL ES 3.0 EGL configuration attribute list.</summary>
+    public static ReadOnlySpan<int> DefaultConfigAttributes =>
+    [
+        EglSurfaceType, EglWindowBit,
+        EglRenderableType, EglOpenglEs3Bit,
+        EglRedSize, 8,
+        EglGreenSize, 8,
+        EglBlueSize, 8,
+        EglAlphaSize, 8,
+        EglDepthSize, 24,
+        EglStencilSize, 8,
+        EglNone
+    ];
+
+    /// <summary>EGL context attribute list requesting an OpenGL ES 3.0 context.</summary>
+    public static ReadOnlySpan<int> OpenGles3ContextAttributes =>
+    [
+        EglContextClientVersion, 3,
+        EglNone
+    ];
+}
+
+/// <summary>
+/// Abstraction over Android NDK native window, Vulkan (<c>libvulkan.so</c>), and EGL (<c>libEGL.so</c>) calls,
+/// enabling live Android execution via <see cref="LiveAndroidNativeDriver"/> and deterministic unit tests off-device.
+/// </summary>
+public interface IAndroidNativeDriver
+{
+    /// <summary>True when <c>libvulkan.so</c> and <c>vkGetInstanceProcAddr</c> are available on the host.</summary>
+    bool IsVulkanAvailable { get; }
+
+    /// <summary>True when <c>libEGL.so</c> and OpenGL ES 3.0 are available on the host.</summary>
+    bool IsOpenGlesAvailable { get; }
+
+    void AcquireNativeWindow(nint nativeWindow);
+    void ReleaseNativeWindow(nint nativeWindow);
+
+    nint GetVulkanInstanceProcAddr(nint vkInstance, nint procNameUtf8);
+    nint CreateAndroidVulkanSurface(nint vkInstance, nint nativeWindow);
+    void DestroyVulkanSurface(nint vkInstance, nint vkSurface);
+
+    bool InitializeEglContext(out nint display, out nint config, out nint context);
+    nint CreateEglWindowSurface(nint display, nint config, nint nativeWindow);
+    void DestroyEglWindowSurface(nint display, nint surface);
+    void DestroyEglContext(nint display, nint context);
+    bool MakeEglCurrent(nint display, nint surface, nint context);
+    void ReleaseEglCurrent(nint display) { }
+    bool SwapEglBuffers(nint display, nint surface);
+    nint GetEglProcAddress(string procName);
+}
+
+/// <summary>
+/// Pure-native Android <c>ANativeWindow</c> JNI conversion helpers (<c>libandroid.so</c>),
+/// converting a Java <c>android.view.Surface</c> <c>jobject</c> into a native <c>ANativeWindow*</c>.
+/// </summary>
+public static class AndroidNativeWindowInterop
+{
+    /// <summary>
+    /// Acquires an <c>ANativeWindow*</c> from a Java <c>android.view.Surface</c> <c>jobject</c> via
+    /// <c>ANativeWindow_fromSurface</c>. Caller must balance with <see cref="Release"/>.
+    /// Returns 0 off-Android or when either handle is 0.
+    /// </summary>
+    public static nint FromJavaSurface(nint jniEnv, nint javaSurface)
+    {
+        if (!OperatingSystem.IsAndroid() || jniEnv == 0 || javaSurface == 0)
+        {
+            return 0;
+        }
+
+        return AndroidNativeInterop.ANativeWindowFromSurface(jniEnv, javaSurface);
+    }
+
+    /// <summary>Decrements the reference count on an <c>ANativeWindow*</c> via <c>ANativeWindow_release</c>.</summary>
+    public static void Release(nint nativeWindow)
+    {
+        if (OperatingSystem.IsAndroid() && nativeWindow != 0)
+        {
+            AndroidNativeInterop.ANativeWindowRelease(nativeWindow);
+        }
+    }
+}
+
+/// <summary>
+/// Pure-native Android NDK <c>[LibraryImport]</c> interop bindings for <c>libandroid.so</c>, <c>libvulkan.so</c>,
+/// and <c>libEGL.so</c>. Zero <c>[DllImport]</c>, zero reflection, 100% Native AOT compatible.
+/// All entry points are guarded by <see cref="OperatingSystem.IsAndroid"/> at call sites.
+/// </summary>
+internal static unsafe partial class AndroidNativeInterop
+{
+    // ---- libandroid.so (ANativeWindow + AChoreographer) ----
+
+    [LibraryImport("libandroid.so", EntryPoint = "ANativeWindow_fromSurface")]
+    internal static partial nint ANativeWindowFromSurface(nint jniEnv, nint javaSurface);
+
+    [LibraryImport("libandroid.so", EntryPoint = "ANativeWindow_acquire")]
+    internal static partial void ANativeWindowAcquire(nint window);
+
+    [LibraryImport("libandroid.so", EntryPoint = "ANativeWindow_release")]
+    internal static partial void ANativeWindowRelease(nint window);
+
+    [LibraryImport("libandroid.so", EntryPoint = "ANativeWindow_getWidth")]
+    internal static partial int ANativeWindowGetWidth(nint window);
+
+    [LibraryImport("libandroid.so", EntryPoint = "ANativeWindow_getHeight")]
+    internal static partial int ANativeWindowGetHeight(nint window);
+
+    [LibraryImport("libandroid.so", EntryPoint = "AChoreographer_getInstance")]
+    internal static partial nint AChoreographerGetInstance();
+
+    [LibraryImport("libandroid.so", EntryPoint = "AChoreographer_postFrameCallback64")]
+    internal static partial void AChoreographerPostFrameCallback64(
+        nint choreographer,
+        delegate* unmanaged[Cdecl]<long, nint, void> callback,
+        nint data);
+
+    // ---- libvulkan.so ----
+
+    [LibraryImport("libvulkan.so", EntryPoint = "vkGetInstanceProcAddr")]
+    internal static partial nint VkGetInstanceProcAddr(nint instance, nint nameUtf8);
+
+    // ---- libEGL.so ----
+
+    [LibraryImport("libEGL.so", EntryPoint = "eglGetDisplay")]
+    internal static partial nint EglGetDisplay(nint displayId);
+
+    [LibraryImport("libEGL.so", EntryPoint = "eglInitialize")]
+    internal static partial int EglInitialize(nint display, out int major, out int minor);
+
+    [LibraryImport("libEGL.so", EntryPoint = "eglChooseConfig")]
+    internal static partial int EglChooseConfig(
+        nint display,
+        int* attribList,
+        nint* configs,
+        int configSize,
+        out int numConfig);
+
+    [LibraryImport("libEGL.so", EntryPoint = "eglCreateContext")]
+    internal static partial nint EglCreateContext(
+        nint display,
+        nint config,
+        nint shareContext,
+        int* attribList);
+
+    [LibraryImport("libEGL.so", EntryPoint = "eglCreateWindowSurface")]
+    internal static partial nint EglCreateWindowSurface(
+        nint display,
+        nint config,
+        nint nativeWindow,
+        int* attribList);
+
+    [LibraryImport("libEGL.so", EntryPoint = "eglMakeCurrent")]
+    internal static partial int EglMakeCurrent(nint display, nint draw, nint read, nint context);
+
+    [LibraryImport("libEGL.so", EntryPoint = "eglSwapBuffers")]
+    internal static partial int EglSwapBuffers(nint display, nint surface);
+
+    [LibraryImport("libEGL.so", EntryPoint = "eglDestroySurface")]
+    internal static partial int EglDestroySurface(nint display, nint surface);
+
+    [LibraryImport("libEGL.so", EntryPoint = "eglDestroyContext")]
+    internal static partial int EglDestroyContext(nint display, nint context);
+
+    [LibraryImport("libEGL.so", EntryPoint = "eglTerminate")]
+    internal static partial int EglTerminate(nint display);
+
+    [LibraryImport("libEGL.so", EntryPoint = "eglGetProcAddress", StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial nint EglGetProcAddress(string procName);
+}
+
+/// <summary>
+/// Live Android NDK driver invoking <c>libandroid.so</c>, <c>libvulkan.so</c>, and <c>libEGL.so</c>
+/// strictly when <see cref="OperatingSystem.IsAndroid"/> is true.
+/// </summary>
+public sealed unsafe class LiveAndroidNativeDriver : IAndroidNativeDriver
+{
+    public static LiveAndroidNativeDriver Shared { get; } = new();
+
+    private readonly Lazy<bool> _vulkanAvailable;
+    private readonly Lazy<bool> _eglAvailable;
+
+    private LiveAndroidNativeDriver()
+    {
+        _vulkanAvailable = new Lazy<bool>(ProbeVulkan);
+        _eglAvailable = new Lazy<bool>(ProbeEgl);
+    }
+
+    public bool IsVulkanAvailable => _vulkanAvailable.Value;
+    public bool IsOpenGlesAvailable => _eglAvailable.Value;
+
+    public void AcquireNativeWindow(nint nativeWindow)
+    {
+        if (OperatingSystem.IsAndroid() && nativeWindow != 0)
+        {
+            AndroidNativeInterop.ANativeWindowAcquire(nativeWindow);
+        }
+    }
+
+    public void ReleaseNativeWindow(nint nativeWindow)
+    {
+        if (OperatingSystem.IsAndroid() && nativeWindow != 0)
+        {
+            AndroidNativeInterop.ANativeWindowRelease(nativeWindow);
+        }
+    }
+
+    public nint GetVulkanInstanceProcAddr(nint vkInstance, nint procNameUtf8)
+    {
+        if (!OperatingSystem.IsAndroid() || procNameUtf8 == 0)
+        {
+            return 0;
+        }
+
+        return AndroidNativeInterop.VkGetInstanceProcAddr(vkInstance, procNameUtf8);
+    }
+
+    public nint CreateAndroidVulkanSurface(nint vkInstance, nint nativeWindow)
+    {
+        if (!OperatingSystem.IsAndroid())
+        {
+            throw new PlatformNotSupportedException("vkCreateAndroidSurfaceKHR is only supported on Android.");
+        }
+
+        if (vkInstance == 0 || nativeWindow == 0)
+        {
+            throw new ArgumentException("Both VkInstance and ANativeWindow handles must be non-zero.");
+        }
+
+        var fnPtr = GetInstanceProcAddrByName(vkInstance, "vkCreateAndroidSurfaceKHR");
+        if (fnPtr == 0)
+        {
+            throw new InvalidOperationException("vkCreateAndroidSurfaceKHR could not be resolved from libvulkan.so.");
+        }
+
+        // VkSurfaceKHR is ALWAYS a 64-bit Vulkan non-dispatchable handle (uint64_t), even on 32-bit android-arm.
+        var createFn = (delegate* unmanaged[Cdecl]<nint, VkAndroidSurfaceCreateInfoKHR*, nint, ulong*, int>)fnPtr;
+        var createInfo = UnixVulkanLoader.BuildAndroidCreateInfo(nativeWindow);
+        ulong surface = 0;
+        var vkResult = createFn(vkInstance, &createInfo, 0, &surface);
+        if (vkResult != 0 || surface == 0)
+        {
+            throw new InvalidOperationException($"vkCreateAndroidSurfaceKHR failed with VkResult={vkResult}.");
+        }
+
+        if (nint.Size < sizeof(ulong) && surface > nuint.MaxValue)
+        {
+            DestroyVulkanSurfaceRaw(vkInstance, surface);
+            throw new OverflowException(
+                $"VkSurfaceKHR handle 0x{surface:X16} exceeds 32-bit nint width expected by Avalonia.NImpeller.");
+        }
+
+        return unchecked((nint)surface);
+    }
+
+    public void DestroyVulkanSurface(nint vkInstance, nint vkSurface)
+    {
+        if (vkSurface == 0)
+        {
+            return;
+        }
+
+        DestroyVulkanSurfaceRaw(vkInstance, unchecked((ulong)(nuint)vkSurface));
+    }
+
+    private void DestroyVulkanSurfaceRaw(nint vkInstance, ulong vkSurface)
+    {
+        if (!OperatingSystem.IsAndroid() || vkInstance == 0 || vkSurface == 0)
+        {
+            return;
+        }
+
+        var fnPtr = GetInstanceProcAddrByName(vkInstance, "vkDestroySurfaceKHR");
+        if (fnPtr == 0)
+        {
+            return;
+        }
+
+        var destroyFn = (delegate* unmanaged[Cdecl]<nint, ulong, nint, void>)fnPtr;
+        destroyFn(vkInstance, vkSurface, 0);
+    }
+
+    public bool InitializeEglContext(out nint display, out nint config, out nint context)
+    {
+        display = AndroidEglConstants.EglNoDisplay;
+        config = 0;
+        context = AndroidEglConstants.EglNoContext;
+        if (!OperatingSystem.IsAndroid())
+        {
+            return false;
+        }
+
+        display = AndroidNativeInterop.EglGetDisplay(AndroidEglConstants.EglDefaultDisplay);
+        if (display == AndroidEglConstants.EglNoDisplay)
+        {
+            return false;
+        }
+
+        if (AndroidNativeInterop.EglInitialize(display, out _, out _) == AndroidEglConstants.EglFalse)
+        {
+            display = AndroidEglConstants.EglNoDisplay;
+            return false;
+        }
+
+        var configAttrs = AndroidEglConstants.DefaultConfigAttributes;
+        nint chosenConfig = 0;
+        fixed (int* pConfigAttrs = configAttrs)
+        {
+            if (AndroidNativeInterop.EglChooseConfig(display, pConfigAttrs, &chosenConfig, 1, out var numConfigs) == AndroidEglConstants.EglFalse
+                || numConfigs <= 0
+                || chosenConfig == 0)
+            {
+                _ = AndroidNativeInterop.EglTerminate(display);
+                display = AndroidEglConstants.EglNoDisplay;
+                return false;
+            }
+        }
+
+        var contextAttrs = AndroidEglConstants.OpenGles3ContextAttributes;
+        fixed (int* pContextAttrs = contextAttrs)
+        {
+            context = AndroidNativeInterop.EglCreateContext(display, chosenConfig, AndroidEglConstants.EglNoContext, pContextAttrs);
+        }
+
+        if (context == AndroidEglConstants.EglNoContext)
+        {
+            _ = AndroidNativeInterop.EglTerminate(display);
+            display = AndroidEglConstants.EglNoDisplay;
+            return false;
+        }
+
+        config = chosenConfig;
+        return true;
+    }
+
+    public nint CreateEglWindowSurface(nint display, nint config, nint nativeWindow)
+    {
+        if (!OperatingSystem.IsAndroid() || display == 0 || config == 0 || nativeWindow == 0)
+        {
+            return AndroidEglConstants.EglNoSurface;
+        }
+
+        int terminator = AndroidEglConstants.EglNone;
+        return AndroidNativeInterop.EglCreateWindowSurface(display, config, nativeWindow, &terminator);
+    }
+
+    public void DestroyEglWindowSurface(nint display, nint surface)
+    {
+        if (!OperatingSystem.IsAndroid() || display == 0 || surface == 0)
+        {
+            return;
+        }
+
+        _ = AndroidNativeInterop.EglMakeCurrent(display, AndroidEglConstants.EglNoSurface, AndroidEglConstants.EglNoSurface, AndroidEglConstants.EglNoContext);
+        _ = AndroidNativeInterop.EglDestroySurface(display, surface);
+    }
+
+    public void DestroyEglContext(nint display, nint context)
+    {
+        if (!OperatingSystem.IsAndroid() || display == 0)
+        {
+            return;
+        }
+
+        if (context != 0)
+        {
+            _ = AndroidNativeInterop.EglDestroyContext(display, context);
+        }
+
+        _ = AndroidNativeInterop.EglTerminate(display);
+    }
+
+    public bool MakeEglCurrent(nint display, nint surface, nint context)
+    {
+        if (!OperatingSystem.IsAndroid() || display == 0 || surface == 0 || context == 0)
+        {
+            return false;
+        }
+
+        return AndroidNativeInterop.EglMakeCurrent(display, surface, surface, context) != AndroidEglConstants.EglFalse;
+    }
+
+    public void ReleaseEglCurrent(nint display)
+    {
+        if (!OperatingSystem.IsAndroid() || display == 0)
+        {
+            return;
+        }
+
+        _ = AndroidNativeInterop.EglMakeCurrent(
+            display,
+            AndroidEglConstants.EglNoSurface,
+            AndroidEglConstants.EglNoSurface,
+            AndroidEglConstants.EglNoContext);
+    }
+
+    public bool SwapEglBuffers(nint display, nint surface)
+    {
+        if (!OperatingSystem.IsAndroid() || display == 0 || surface == 0)
+        {
+            return false;
+        }
+
+        return AndroidNativeInterop.EglSwapBuffers(display, surface) != AndroidEglConstants.EglFalse;
+    }
+
+    public nint GetEglProcAddress(string procName)
+    {
+        ArgumentNullException.ThrowIfNull(procName);
+        if (!OperatingSystem.IsAndroid())
+        {
+            return 0;
+        }
+
+        return AndroidNativeInterop.EglGetProcAddress(procName);
+    }
+
+    private nint GetInstanceProcAddrByName(nint vkInstance, string procName)
+    {
+        var bytes = Encoding.ASCII.GetBytes(procName + "\0");
+        fixed (byte* p = bytes)
+        {
+            return GetVulkanInstanceProcAddr(vkInstance, (nint)p);
+        }
+    }
+
+    private static bool ProbeVulkan()
+    {
+        if (!OperatingSystem.IsAndroid())
+        {
+            return false;
+        }
+
+        if (!NativeLibrary.TryLoad("libvulkan.so", out var handle))
+        {
+            return false;
+        }
+
+        try
+        {
+            return NativeLibrary.TryGetExport(handle, "vkGetInstanceProcAddr", out _);
+        }
+        finally
+        {
+            NativeLibrary.Free(handle);
+        }
+    }
+
+    private static bool ProbeEgl()
+    {
+        if (!OperatingSystem.IsAndroid())
+        {
+            return false;
+        }
+
+        if (!NativeLibrary.TryLoad("libEGL.so", out var handle))
+        {
+            return false;
+        }
+
+        try
+        {
+            return NativeLibrary.TryGetExport(handle, "eglGetProcAddress", out _);
+        }
+        finally
+        {
+            NativeLibrary.Free(handle);
+        }
+    }
+}
+
+/// <summary>
+/// Android Vulkan surface provider implementing <see cref="IVulkanSurfaceProvider"/> by binding an
+/// <c>ANativeWindow</c> handle to <c>vkCreateAndroidSurfaceKHR</c> (<c>libvulkan.so</c>).
+/// Ownership of the created <c>VkSurfaceKHR</c> transfers to Impeller upon successful swapchain creation.
+/// </summary>
+public sealed class AndroidVulkanSurfaceProvider : IVulkanSurfaceProvider
+{
+    private readonly IAndroidNativeDriver _driver;
+    private nint _nativeWindow;
+    private bool _disposed;
+
+    public AndroidVulkanSurfaceProvider(nint nativeWindow, IAndroidNativeDriver? driver = null)
+    {
+        if (nativeWindow == 0)
+        {
+            throw new ArgumentException("ANativeWindow handle must be non-zero.", nameof(nativeWindow));
+        }
+
+        _driver = driver ?? LiveAndroidNativeDriver.Shared;
+        _nativeWindow = nativeWindow;
+    }
+
+    /// <summary>Human-readable backend surface label.</summary>
+    public string PlatformLabel => "Android/ANativeWindow (Vulkan)";
+
+    /// <summary>Bound <c>ANativeWindow</c> handle (0 after disposal).</summary>
+    public nint NativeWindowHandle => _nativeWindow;
+
+    /// <summary>
+    /// Zero-allocation Vulkan proc address resolver passed to <c>ImpellerContext.CreateVulkanNew</c>.
+    /// Intentionally remains valid even after this surface provider is disposed on <c>OnSurfaceDestroyed</c>,
+    /// because the live <see cref="ImpellerContext"/> retains the delegate across swapchain reattachment and teardown.
+    /// </summary>
+    public nint GetInstanceProcAddr(nint instance, nint namePtr)
+        => _driver.GetVulkanInstanceProcAddr(instance, namePtr);
+
+    /// <summary>Creates an Android <c>VkSurfaceKHR</c> for the bound <c>ANativeWindow</c>.</summary>
+    public nint CreateVulkanSurface(nint vkInstance)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _driver.CreateAndroidVulkanSurface(vkInstance, _nativeWindow);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _nativeWindow = 0;
+    }
+}
+
+/// <summary>
+/// Android OpenGL ES 3.0 fallback surface provider implementing <see cref="IOpenGlesFramebufferProvider"/>,
+/// managing an <c>EGLDisplay</c>/<c>EGLContext</c>/<c>EGLSurface</c> lifecycle and exposing default framebuffer
+/// FBO 0 for <c>ImpellerContext.SurfaceCreateWrappedFBONew</c>.
+/// Supports detaching and recreating only the <c>EGLSurface</c> across Android background/foreground transitions
+/// while keeping the <c>EGLContext</c> alive.
+/// </summary>
+public sealed class AndroidOpenGlesSurfaceProvider : IOpenGlesFramebufferProvider
+{
+    private readonly IAndroidNativeDriver _driver;
+    private nint _display;
+    private nint _config;
+    private nint _context;
+    private nint _surface;
+    private bool _disposed;
+
+    public AndroidOpenGlesSurfaceProvider(IAndroidNativeDriver? driver = null)
+    {
+        _driver = driver ?? LiveAndroidNativeDriver.Shared;
+    }
+
+    /// <summary>Default window-system framebuffer object handle (FBO 0).</summary>
+    public ulong FramebufferHandle => 0UL;
+
+    /// <summary>Pixel format expected by Impeller's wrapped FBO surface.</summary>
+    public ImpellerPixelFormat PixelFormat => ImpellerPixelFormat.kImpellerPixelFormatRGBA8888;
+
+    /// <summary>True once an <c>EGLContext</c> has been created and not yet torn down.</summary>
+    public bool HasEglContext => _display != 0 && _context != 0;
+
+    /// <summary>True when an <c>EGLSurface</c> is currently bound to an <c>ANativeWindow</c>.</summary>
+    public bool HasWindowSurface => _surface != 0;
+
+    /// <summary>Current <c>EGLSurface</c> handle (0 when detached).</summary>
+    public nint EglSurfaceHandle => _surface;
+
+    /// <summary>Initializes the <c>EGLDisplay</c>/<c>EGLContext</c> (if not already initialized) and creates an <c>EGLSurface</c>.</summary>
+    public bool AttachWindowSurface(nint nativeWindow)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (nativeWindow == 0)
+        {
+            return false;
+        }
+
+        if (!HasEglContext)
+        {
+            if (!_driver.InitializeEglContext(out _display, out _config, out _context))
+            {
+                return false;
+            }
+        }
+
+        DetachWindowSurfaceKeepContext();
+        _surface = _driver.CreateEglWindowSurface(_display, _config, nativeWindow);
+        if (_surface == AndroidEglConstants.EglNoSurface)
+        {
+            return false;
+        }
+
+        // Validate that the EGLSurface binds cleanly with the EGLContext, then immediately release it
+        // from the calling (UI) thread so ImpellerRenderBackend's Raster thread can call MakeCurrent()
+        // without hitting EGL_BAD_ACCESS in DualThreadPipelined mode.
+        if (!MakeCurrent())
+        {
+            return false;
+        }
+
+        ReleaseCurrent();
+        return true;
+    }
+
+    /// <summary>Destroys only the <c>EGLSurface</c> while preserving the <c>EGLContext</c> across background transitions.</summary>
+    public void DetachWindowSurfaceKeepContext()
+    {
+        if (_display != 0 && _surface != 0)
+        {
+            _driver.DestroyEglWindowSurface(_display, _surface);
+            _surface = AndroidEglConstants.EglNoSurface;
+        }
+    }
+
+    public nint GetProcAddress(string procName)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _driver.GetEglProcAddress(procName);
+    }
+
+    public bool MakeCurrent()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return HasEglContext && HasWindowSurface && _driver.MakeEglCurrent(_display, _surface, _context);
+    }
+
+    /// <summary>
+    /// Releases the EGL context from the calling thread (<c>eglMakeCurrent(..., EGL_NO_SURFACE, EGL_NO_CONTEXT)</c>)
+    /// so <see cref="ImpellerRenderBackend"/> can safely migrate rendering between UI and Raster threads.
+    /// </summary>
+    public void ReleaseCurrent()
+    {
+        if (!_disposed && _display != 0)
+        {
+            _driver.ReleaseEglCurrent(_display);
+        }
+    }
+
+    public void SwapBuffers()
+    {
+        if (!_disposed && HasEglContext && HasWindowSurface)
+        {
+            _ = _driver.SwapEglBuffers(_display, _surface);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        DetachWindowSurfaceKeepContext();
+        if (_display != 0)
+        {
+            _driver.DestroyEglContext(_display, _context);
+            _display = AndroidEglConstants.EglNoDisplay;
+            _config = 0;
+            _context = AndroidEglConstants.EglNoContext;
+        }
+    }
+}

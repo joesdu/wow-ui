@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Default builds on net11.0 without mobile workloads; pass -p:EnableMobileTargets=true with android/ios workloads installed -->
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' == 'true'">net11.0;net11.0-android;net11.0-ios</TargetFrameworks>
+    <TargetFramework Condition="'$(EnableMobileTargets)' != 'true'">net11.0</TargetFramework>
+    <RootNamespace>WowUI.Demo.Mobile</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-android'">
+    <ApplicationId>dev.wowui.demo.mobile</ApplicationId>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
+    <SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
+    <DefineConstants>$(DefineConstants);ANDROID</DefineConstants>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-ios'">
+    <ApplicationId>dev.wowui.demo.mobile</ApplicationId>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <DefineConstants>$(DefineConstants);IOS</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Demo.Shared\WowUI.Demo.Shared.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Platform.Mobile\WowUI.Platform.Mobile.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Platform.Abstractions\WowUI.Platform.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Rendering.Impeller\WowUI.Rendering.Impeller.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Rendering.Abstractions\WowUI.Rendering.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Core\WowUI.Core.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Layout\WowUI.Layout.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Style\WowUI.Style.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Reactive\WowUI.Reactive.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.AntDesign\WowUI.AntDesign.csproj" />
+  </ItemGroup>
+</Project>

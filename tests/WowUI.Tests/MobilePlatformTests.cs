@@ -1,0 +1,1351 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Xml.Linq;
+using Avalonia.NImpeller;
+using WowUI.Core;
+using WowUI.Demo.Mobile;
+using WowUI.Platform.Abstractions;
+using WowUI.Platform.Mobile;
+using WowUI.Platform.Mobile.Android;
+using WowUI.Platform.Mobile.Ios;
+using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
+using WowUI.Rendering.Impeller;
+using Xunit;
+
+namespace WowUI.Tests;
+
+/// <summary>
+/// Deterministic cross-platform unit tests for M9-03 (Android SurfaceView + Vulkan/GLES + Surface Lifecycle)
+/// and M9-04 (iOS UIView/CAMetalLayer + Metal + static impeller.framework + CADisplayLink + SafeArea).
+/// All tests execute deterministically without mobile workloads, emulators, or real-time sleeps.
+/// </summary>
+public sealed class MobilePlatformTests
+{
+    private sealed class FakeTimeProvider : TimeProvider
+    {
+        private long _timestampTicks = 1_000_000;
+
+        public override long TimestampFrequency => 1_000_000; // 1 tick == 1 microsecond
+        public override long GetTimestamp() => _timestampTicks;
+
+        public void AdvanceMilliseconds(double ms)
+            => _timestampTicks += (long)(ms * 1000.0);
+    }
+
+    private sealed class FakeAndroidNativeDriver : IAndroidNativeDriver
+    {
+        private nint _nextHandle = 0x5000;
+        private int _currentEglThreadId;
+        private int _eglMakeCurrentCount;
+        private int _eglReleaseCurrentCount;
+        private int _eglSwapCount;
+
+        public bool IsVulkanAvailable { get; set; } = true;
+        public bool IsOpenGlesAvailable { get; set; } = true;
+        public bool ThrowOnVulkanSurfaceCreate { get; set; }
+        public bool EnforceStrictEglThreadOwnership { get; set; }
+
+        public int AcquiredWindows { get; private set; }
+        public int ReleasedWindows { get; private set; }
+        public int LiveWindowRefCount => AcquiredWindows - ReleasedWindows;
+        public int VulkanSurfaceCreations { get; private set; }
+        public int EglContextCreations { get; private set; }
+        public int EglContextDestructions { get; private set; }
+        public int EglSurfaceCreations { get; private set; }
+        public int EglSurfaceDestructions { get; private set; }
+        public int LiveEglSurfaceCount => EglSurfaceCreations - EglSurfaceDestructions;
+        public int EglSwapCount => Volatile.Read(ref _eglSwapCount);
+        public int EglMakeCurrentCount => Volatile.Read(ref _eglMakeCurrentCount);
+        public int EglReleaseCurrentCount => Volatile.Read(ref _eglReleaseCurrentCount);
+        public int CurrentEglThreadId => Volatile.Read(ref _currentEglThreadId);
+
+        public void AcquireNativeWindow(nint nativeWindow) => AcquiredWindows++;
+        public void ReleaseNativeWindow(nint nativeWindow) => ReleasedWindows++;
+
+        public nint GetVulkanInstanceProcAddr(nint vkInstance, nint procNameUtf8) => 0x7777;
+
+        public nint CreateAndroidVulkanSurface(nint vkInstance, nint nativeWindow)
+        {
+            if (ThrowOnVulkanSurfaceCreate)
+            {
+                throw new InvalidOperationException("Simulated vkCreateAndroidSurfaceKHR failure.");
+            }
+
+            VulkanSurfaceCreations++;
+            return ++_nextHandle;
+        }
+
+        public void DestroyVulkanSurface(nint vkInstance, nint vkSurface) { }
+
+        public bool InitializeEglContext(out nint display, out nint config, out nint context)
+        {
+            if (!IsOpenGlesAvailable)
+            {
+                display = 0;
+                config = 0;
+                context = 0;
+                return false;
+            }
+
+            EglContextCreations++;
+            display = 0xE100;
+            config = 0xE200;
+            context = 0xE300;
+            return true;
+        }
+
+        public nint CreateEglWindowSurface(nint display, nint config, nint nativeWindow)
+        {
+            EglSurfaceCreations++;
+            return ++_nextHandle;
+        }
+
+        public void DestroyEglWindowSurface(nint display, nint surface)
+        {
+            Volatile.Write(ref _currentEglThreadId, 0);
+            EglSurfaceDestructions++;
+        }
+
+        public void DestroyEglContext(nint display, nint context)
+        {
+            Volatile.Write(ref _currentEglThreadId, 0);
+            EglContextDestructions++;
+        }
+
+        public bool MakeEglCurrent(nint display, nint surface, nint context)
+        {
+            if (display == 0 || surface == 0 || context == 0)
+            {
+                return false;
+            }
+
+            var tid = Environment.CurrentManagedThreadId;
+            if (EnforceStrictEglThreadOwnership)
+            {
+                var owner = Volatile.Read(ref _currentEglThreadId);
+                if (owner != 0 && owner != tid)
+                {
+                    // Simulates EGL_BAD_ACCESS when another thread still holds the EGLContext current.
+                    return false;
+                }
+            }
+
+            Volatile.Write(ref _currentEglThreadId, tid);
+            Interlocked.Increment(ref _eglMakeCurrentCount);
+            return true;
+        }
+
+        public void ReleaseEglCurrent(nint display)
+        {
+            Volatile.Write(ref _currentEglThreadId, 0);
+            Interlocked.Increment(ref _eglReleaseCurrentCount);
+        }
+
+        public bool SwapEglBuffers(nint display, nint surface)
+        {
+            Interlocked.Increment(ref _eglSwapCount);
+            return true;
+        }
+
+        public nint GetEglProcAddress(string procName) => 0x8888;
+    }
+
+    private sealed class FakeIosMetalLayerDriver : IIosMetalLayerDriver
+    {
+        private long _nextDrawable = 0x9000;
+        private int _configureCalls;
+        private int _resizeCalls;
+        private int _acquiredDrawables;
+        private int _releasedDrawables;
+
+        public int ConfigureCalls => Volatile.Read(ref _configureCalls);
+        public int ResizeCalls => Volatile.Read(ref _resizeCalls);
+        public int LastWidth { get; private set; }
+        public int LastHeight { get; private set; }
+        public float LastScale { get; private set; }
+        public int AcquiredDrawables => Volatile.Read(ref _acquiredDrawables);
+        public int ReleasedDrawables => Volatile.Read(ref _releasedDrawables);
+        public bool ReturnNullDrawable { get; set; }
+
+        public void ConfigureMetalLayer(nint metalLayerHandle, int physicalWidth, int physicalHeight, float scaleFactor)
+        {
+            Interlocked.Increment(ref _configureCalls);
+            LastWidth = physicalWidth;
+            LastHeight = physicalHeight;
+            LastScale = scaleFactor;
+        }
+
+        public void ResizeMetalLayer(nint metalLayerHandle, int physicalWidth, int physicalHeight, float scaleFactor)
+        {
+            Interlocked.Increment(ref _resizeCalls);
+            LastWidth = physicalWidth;
+            LastHeight = physicalHeight;
+            LastScale = scaleFactor;
+        }
+
+        public nint AcquireNextDrawable(nint metalLayerHandle)
+        {
+            if (ReturnNullDrawable)
+            {
+                return 0;
+            }
+
+            Interlocked.Increment(ref _acquiredDrawables);
+            return unchecked((nint)Interlocked.Increment(ref _nextDrawable));
+        }
+
+        public void ReleaseDrawable(nint metalDrawable) => Interlocked.Increment(ref _releasedDrawables);
+    }
+
+    private sealed class FailingVulkanBackendBridge : IAndroidSurfaceBackendBridge
+    {
+        public bool IsContextInitialized { get; private set; }
+        public bool IsSurfaceAttached { get; private set; }
+        public int ContextCreationCount { get; private set; }
+        public int SwapchainAttachCount { get; private set; }
+        public int SurfaceDetachCount { get; private set; }
+        public int SwapchainReattachCount { get; private set; }
+        public AndroidGraphicsBackendKind AttachedBackendKind { get; private set; }
+
+        public void AttachVulkan(ImpellerRenderBackend backend, AndroidVulkanSurfaceProvider provider, int physicalWidth, int physicalHeight, float scaleFactor, bool enableValidation)
+            => throw new InvalidOperationException("Simulated Vulkan driver init error.");
+
+        public void ReattachVulkan(ImpellerRenderBackend backend, AndroidVulkanSurfaceProvider provider, int physicalWidth, int physicalHeight, float scaleFactor)
+            => throw new InvalidOperationException("Simulated Vulkan reattach error.");
+
+        public void AttachOpenGles(ImpellerRenderBackend backend, AndroidOpenGlesSurfaceProvider provider, int physicalWidth, int physicalHeight, float scaleFactor)
+        {
+            IsContextInitialized = true;
+            IsSurfaceAttached = true;
+            ContextCreationCount++;
+            SwapchainAttachCount++;
+            AttachedBackendKind = AndroidGraphicsBackendKind.OpenGles3;
+            backend.OnSurfaceChanged(physicalWidth, physicalHeight, scaleFactor);
+        }
+
+        public void DetachSurfaceKeepContext(ImpellerRenderBackend backend)
+        {
+            IsSurfaceAttached = false;
+            SurfaceDetachCount++;
+        }
+
+        public void OnSurfaceChanged(ImpellerRenderBackend backend, int physicalWidth, int physicalHeight, float scaleFactor)
+            => backend.OnSurfaceChanged(physicalWidth, physicalHeight, scaleFactor);
+
+        public void Dispose() { }
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "WowUI.slnx")))
+            {
+                return dir.FullName;
+            }
+            dir = dir.Parent;
+        }
+
+        throw new InvalidOperationException("Could not locate WowUI.slnx above AppContext.BaseDirectory.");
+    }
+
+    // =========================================================================
+    // 1. Native Struct Layout & ABI Contracts (Android Vulkan + iOS ObjC/CG)
+    // =========================================================================
+
+    [Fact]
+    public void NativeStructLayouts_MatchVulkanAndroidAndIosCoreGraphicsAbi()
+    {
+        Assert.Equal(1000008000u, VkAndroidSurfaceCreateInfoKHR.StructureType);
+        var vkInfo = UnixVulkanLoader.BuildAndroidCreateInfo(0x1234);
+        Assert.Equal(VkAndroidSurfaceCreateInfoKHR.StructureType, vkInfo.sType);
+        Assert.Equal((nint)0, vkInfo.pNext);
+        Assert.Equal(0u, vkInfo.flags);
+        Assert.Equal((nint)0x1234, vkInfo.window);
+
+        var expectedVkSize = nint.Size == 8 ? 32 : 16;
+        Assert.Equal(expectedVkSize, Unsafe.SizeOf<VkAndroidSurfaceCreateInfoKHR>());
+        Assert.Equal(0, Marshal.OffsetOf<VkAndroidSurfaceCreateInfoKHR>(nameof(VkAndroidSurfaceCreateInfoKHR.sType)).ToInt32());
+        Assert.Equal(nint.Size, Marshal.OffsetOf<VkAndroidSurfaceCreateInfoKHR>(nameof(VkAndroidSurfaceCreateInfoKHR.pNext)).ToInt32());
+        Assert.Equal(nint.Size * 2, Marshal.OffsetOf<VkAndroidSurfaceCreateInfoKHR>(nameof(VkAndroidSurfaceCreateInfoKHR.flags)).ToInt32());
+        Assert.Equal(nint.Size * 3, Marshal.OffsetOf<VkAndroidSurfaceCreateInfoKHR>(nameof(VkAndroidSurfaceCreateInfoKHR.window)).ToInt32());
+
+        // iOS 64-bit CoreGraphics / UIKit / QuartzCore blittable structs
+        Assert.Equal(16, Unsafe.SizeOf<IosCgPoint>());
+        Assert.Equal(16, Unsafe.SizeOf<IosCgSize>());
+        Assert.Equal(32, Unsafe.SizeOf<IosCgRect>());
+        Assert.Equal(32, Unsafe.SizeOf<IosUiEdgeInsets>());
+        Assert.Equal(12, Unsafe.SizeOf<IosCaFrameRateRange>());
+    }
+
+    // =========================================================================
+    // 2. Android Surface Lifecycle: Multi-Cycle 0-Leak + Preserved Signal State
+    // =========================================================================
+
+    [Fact]
+    public void AndroidSurfaceHost_MultiCycleDestroyRecreate_ZeroLeaksAndPreservesContextAndSignals()
+    {
+        var driver = new FakeAndroidNativeDriver { IsVulkanAvailable = true };
+        var clock = new FakeTimeProvider();
+        using var host = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
+        {
+            NativeDriver = driver,
+            TimeProvider = clock,
+            RefreshRateHz = 120f
+        });
+        using var backend = host.CreateRenderBackend();
+
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var counter = new Signal<int>(42);
+        var stateTransitions = new List<SurfaceState>();
+        host.SurfaceStateChanged += stateTransitions.Add;
+
+        host.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+
+        for (var cycle = 1; cycle <= 5; cycle++)
+        {
+            var handle = (nint)(0xA000 + cycle);
+            host.OnSurfaceCreated(handle, physicalWidth: 1080, physicalHeight: 2400, scaleFactor: 3f);
+            Assert.Equal(SurfaceState.Active, host.SurfaceState);
+            Assert.Equal(AndroidGraphicsBackendKind.Vulkan, host.ActiveBackendKind);
+            Assert.Equal(1, host.LiveNativeWindowLeaseCount);
+            Assert.Equal(1, driver.LiveWindowRefCount);
+            Assert.Equal(360f, host.CurrentMetrics.LogicalWidth, precision: 2);
+            Assert.Equal(800f, host.CurrentMetrics.LogicalHeight, precision: 2);
+
+            // Resize / orientation change
+            host.OnSurfaceChanged(physicalWidth: 2400, physicalHeight: 1080, scaleFactor: 3f);
+            Assert.Equal(800f, host.CurrentMetrics.LogicalWidth, precision: 2);
+            Assert.Equal(360f, host.CurrentMetrics.LogicalHeight, precision: 2);
+
+            // Mutate retained reactive state while active
+            counter.Value += 10;
+
+            // Simulate backgrounding / lock screen -> SurfaceDestroyed
+            host.OnSurfaceDestroyed();
+            Assert.Equal(SurfaceState.Lost, host.SurfaceState);
+            Assert.Equal((nint)0, host.NativeWindowHandle);
+            Assert.Equal(0, host.LiveNativeWindowLeaseCount);
+            Assert.Equal(0, driver.LiveWindowRefCount);
+            Assert.True(host.Choreographer.IsPaused);
+
+            // Background VSync ticks must be suppressed completely
+            var backgroundExecuted = host.Choreographer.OnVsyncTick();
+            Assert.Equal(0, backgroundExecuted);
+            Assert.Equal(cycle, host.Choreographer.SuppressedTickCount);
+
+            // NodeArena & Signal state remain 100% preserved across surface loss
+            Assert.True(arena.IsAlive(root));
+            Assert.Equal(42 + (cycle * 10), counter.Value);
+        }
+
+        // GPU context created once, swapchain detached 5 times, reattached 4 times without recreating context
+        Assert.Equal(1, host.BackendBridge.ContextCreationCount);
+        Assert.Equal(5, host.BackendBridge.SurfaceDetachCount);
+        Assert.Equal(4, host.BackendBridge.SwapchainReattachCount);
+        Assert.Equal(5, host.SurfaceCreationCount);
+        Assert.Equal(4, host.SurfaceRecreationCount);
+        Assert.Equal(5, host.SurfaceDestructionCount);
+        Assert.Equal(0, driver.LiveWindowRefCount);
+        Assert.True(stateTransitions.Count >= 10);
+    }
+
+    // =========================================================================
+    // 3. Android Vulkan -> OpenGL ES 3.0 Automatic Fallback
+    // =========================================================================
+
+    [Fact]
+    public void AndroidSurfaceHost_FallsBackToOpenGles3_WhenVulkanUnavailableOrPreferredOrAttachFails()
+    {
+        // Case A: Vulkan unavailable -> automatic fallback to OpenGL ES 3.0
+        var noVkDriver = new FakeAndroidNativeDriver { IsVulkanAvailable = false, IsOpenGlesAvailable = true };
+        using (var host = new AndroidSurfaceHost(new AndroidSurfaceHostOptions { NativeDriver = noVkDriver }))
+        using (var backend = host.CreateRenderBackend())
+        {
+            host.OnSurfaceCreated(0xB001, 1080, 1920, 3f);
+            Assert.Equal(AndroidGraphicsBackendKind.OpenGles3, host.ActiveBackendKind);
+            Assert.Contains("libvulkan.so unavailable", host.FallbackReason ?? string.Empty, StringComparison.Ordinal);
+            Assert.Equal(1, noVkDriver.EglContextCreations);
+            Assert.Equal(1, noVkDriver.LiveEglSurfaceCount);
+
+            // Destroy + recreate must keep EGLContext alive and replace only EGLSurface
+            host.OnSurfaceDestroyed();
+            Assert.Equal(0, noVkDriver.LiveEglSurfaceCount);
+            Assert.Equal(0, noVkDriver.EglContextDestructions);
+
+            host.OnSurfaceCreated(0xB002, 1080, 1920, 3f);
+            Assert.Equal(1, noVkDriver.EglContextCreations);
+            Assert.Equal(1, noVkDriver.LiveEglSurfaceCount);
+        }
+
+        Assert.Equal(0, noVkDriver.LiveEglSurfaceCount);
+        Assert.Equal(1, noVkDriver.EglContextDestructions);
+        Assert.Equal(0, noVkDriver.LiveWindowRefCount);
+
+        // Case B: PreferOpenGles = true even when Vulkan is available
+        var vkAvailableDriver = new FakeAndroidNativeDriver { IsVulkanAvailable = true, IsOpenGlesAvailable = true };
+        using (var host = new AndroidSurfaceHost(new AndroidSurfaceHostOptions { PreferOpenGles = true, NativeDriver = vkAvailableDriver }))
+        using (var backend = host.CreateRenderBackend())
+        {
+            host.OnSurfaceCreated(0xB003, 720, 1280, 2f);
+            Assert.Equal(AndroidGraphicsBackendKind.OpenGles3, host.ActiveBackendKind);
+            Assert.Contains("PreferOpenGles", host.FallbackReason ?? string.Empty, StringComparison.Ordinal);
+            Assert.Equal(0, vkAvailableDriver.VulkanSurfaceCreations);
+            Assert.Equal(1, vkAvailableDriver.EglContextCreations);
+        }
+
+        // Case C: Vulkan attach throws -> graceful fallback to OpenGL ES 3.0 with 0 leaked leases
+        var failingBridge = new FailingVulkanBackendBridge();
+        var fallbackDriver = new FakeAndroidNativeDriver { IsVulkanAvailable = true, IsOpenGlesAvailable = true };
+        using (var host = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
+        {
+            NativeDriver = fallbackDriver,
+            BackendBridge = failingBridge
+        }))
+        using (var backend = host.CreateRenderBackend())
+        {
+            host.OnSurfaceCreated(0xB004, 1080, 2340, 3f);
+            Assert.Equal(AndroidGraphicsBackendKind.OpenGles3, host.ActiveBackendKind);
+            Assert.Contains("Vulkan attach failed", host.FallbackReason ?? string.Empty, StringComparison.Ordinal);
+            Assert.Equal(1, fallbackDriver.EglContextCreations);
+        }
+
+        Assert.Equal(0, fallbackDriver.LiveWindowRefCount);
+    }
+
+    // =========================================================================
+    // 4. Choreographer & CADisplayLink Background Pause / Resume
+    // =========================================================================
+
+    [Fact]
+    public void ChoreographerAndDisplayLink_PauseAutomaticallyInBackgroundAndResumeCleanly()
+    {
+        var clock = new FakeTimeProvider();
+
+        // Android Choreographer
+        using var choreographer = new AndroidChoreographerPacer(refreshRateHz: 90f, timeProvider: clock);
+        var androidFrames = 0;
+        choreographer.UpdateLifecycleState(MobileAppLifecycleState.Resumed);
+        choreographer.UpdateSurfaceState(SurfaceState.Active);
+        Assert.False(choreographer.IsPaused);
+
+        choreographer.RequestNextFrame(() => androidFrames++);
+        Assert.Equal(1, choreographer.OnVsyncTick());
+        Assert.Equal(1, androidFrames);
+
+        // Background pause -> zero wasted frames
+        choreographer.UpdateLifecycleState(MobileAppLifecycleState.Paused);
+        Assert.True(choreographer.IsPaused);
+        choreographer.RequestNextFrame(() => androidFrames++);
+        Assert.Equal(0, choreographer.OnVsyncTick());
+        Assert.Equal(0, choreographer.OnVsyncTick());
+        Assert.Equal(1, androidFrames);
+        Assert.Equal(2, choreographer.SuppressedTickCount);
+
+        // Resume delivers queued callback
+        choreographer.UpdateLifecycleState(MobileAppLifecycleState.Resumed);
+        Assert.False(choreographer.IsPaused);
+        clock.AdvanceMilliseconds(11.1);
+        Assert.Equal(1, choreographer.OnVsyncTick());
+        Assert.Equal(2, androidFrames);
+
+        // iOS CADisplayLink 120Hz ProMotion
+        using var displayLink = new IosDisplayLinkPacer(enableProMotion: true, timeProvider: clock);
+        Assert.True(displayLink.IsProMotionEnabled);
+        Assert.Equal(120f, displayLink.PreferredFrameRateHz);
+        Assert.InRange(displayLink.TargetFrameIntervalMs, 8.3, 8.4);
+
+        var iosFrames = 0;
+        displayLink.UpdateLifecycleState(MobileAppLifecycleState.Resumed);
+        displayLink.UpdateSurfaceState(SurfaceState.Active);
+        displayLink.RequestNextFrame(() => iosFrames++);
+        Assert.Equal(1, displayLink.OnDisplayLinkTick(timestampSeconds: 1.0, targetTimestampSeconds: 1.008333));
+        Assert.Equal(1, iosFrames);
+
+        // Background stop suppresses all ticks
+        displayLink.UpdateLifecycleState(MobileAppLifecycleState.Stopped);
+        Assert.True(displayLink.IsPaused);
+        displayLink.RequestNextFrame(() => iosFrames++);
+        Assert.Equal(0, displayLink.OnDisplayLinkTick());
+        Assert.Equal(1, iosFrames);
+        Assert.Equal(1, displayLink.SuppressedTickCount);
+
+        // Switch to 60Hz and resume
+        displayLink.SetPreferredFrameRateRange(30f, 60f, 60f);
+        Assert.False(displayLink.IsProMotionEnabled);
+        displayLink.UpdateLifecycleState(MobileAppLifecycleState.Resumed);
+        Assert.Equal(1, displayLink.OnDisplayLinkTick(timestampSeconds: 2.0));
+        Assert.Equal(2, iosFrames);
+    }
+
+    // =========================================================================
+    // 5. TouchInputRouter: Tap, DoubleTap, Drag/Scroll/Fling, Pinch, Cancel
+    // =========================================================================
+
+    [Fact]
+    public void TouchInputRouter_HandlesTapDoubleTapScrollFlingPinchAndCancellation()
+    {
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var button = arena.CreateNode(ElementTag.Button, "Btn");
+        arena.AppendChild(root, button);
+
+        arena.GetBoxModel(root).BorderBox = new LayoutRect(0, 0, 400, 800);
+        arena.GetBoxModel(button).BorderBox = new LayoutRect(20, 40, 200, 60);
+
+        var events = new List<EventKind>();
+        var clickCount = 0;
+        var doubleClickCount = 0;
+        var scrollEvents = new List<MouseWheelEvent>();
+        var impulses = new List<TouchScrollImpulse>();
+        var pinches = new List<PinchGestureDelta>();
+        var cancelNotifies = 0;
+
+        arena.AddEventListener(button, EventKind.PointerDown, e => events.Add(e.Kind));
+        arena.AddEventListener(button, EventKind.PointerMove, e => events.Add(e.Kind));
+        arena.AddEventListener(button, EventKind.PointerUp, e => events.Add(e.Kind));
+        arena.AddEventListener(button, EventKind.PointerCancel, e => events.Add(e.Kind));
+        arena.AddEventListener(button, EventKind.Click, _ => clickCount++);
+        arena.AddEventListener(button, EventKind.DoubleClick, _ => doubleClickCount++);
+        arena.AddEventListener(root, EventKind.Scroll, e => events.Add(e.Kind));
+
+        var router = new TouchInputRouter(arena, root);
+        router.ScrollWheelGenerated += scrollEvents.Add;
+        router.ScrollImpulseGenerated += impulses.Add;
+        router.PinchZoomChanged += pinches.Add;
+        router.GestureCancelled += () => cancelNotifies++;
+
+        // 1. Single tap -> PointerDown, PointerUp, Click + Active flag cleared
+        router.ProcessTouch(new TouchPoint(1, 50f, 60f, 1f, TouchPhase.Began), timestampMs: 100);
+        Assert.True((arena.GetState(button) & ElementStateFlags.Active) != 0);
+        router.ProcessTouch(new TouchPoint(1, 52f, 61f, 1f, TouchPhase.Ended), timestampMs: 140);
+        Assert.True((arena.GetState(button) & ElementStateFlags.Active) == 0);
+        Assert.Equal(1, clickCount);
+        Assert.Equal(0, doubleClickCount);
+
+        // 2. Second quick tap -> DoubleClick
+        router.ProcessTouch(new TouchPoint(1, 51f, 60f, 1f, TouchPhase.Began), timestampMs: 220);
+        router.ProcessTouch(new TouchPoint(1, 51f, 60f, 1f, TouchPhase.Ended), timestampMs: 260);
+        Assert.Equal(2, clickCount);
+        Assert.Equal(1, doubleClickCount);
+
+        // 3. Vertical pan drag beyond slop -> MouseWheelEvent + EventKind.Scroll + fling (no spurious click!)
+        router.ProcessTouch(new TouchPoint(2, 100f, 300f, 1f, TouchPhase.Began), timestampMs: 1000);
+        router.ProcessTouch(new TouchPoint(2, 100f, 260f, 1f, TouchPhase.Moved), timestampMs: 1020);
+        router.ProcessTouch(new TouchPoint(2, 100f, 210f, 1f, TouchPhase.Moved), timestampMs: 1040);
+        router.ProcessTouch(new TouchPoint(2, 100f, 210f, 1f, TouchPhase.Ended), timestampMs: 1050);
+
+        Assert.Equal(2, clickCount); // drag did NOT trigger click
+        Assert.Equal(2, scrollEvents.Count);
+        Assert.Equal(-40f, scrollEvents[0].DeltaY, precision: 2);
+        Assert.False(scrollEvents[0].IsHorizontal);
+        Assert.Contains(events, k => k == EventKind.Scroll);
+        Assert.Contains(impulses, imp => imp.IsFling && MathF.Abs(imp.VelocityY) > 1000f);
+
+        // 4. Two-finger pinch-zoom out (scale > 1) and back in (scale < 1)
+        router.ProcessTouches(
+        [
+            new TouchPoint(10, 150f, 400f, 1f, TouchPhase.Began),
+            new TouchPoint(11, 250f, 400f, 1f, TouchPhase.Began)
+        ], timestampMs: 2000);
+        Assert.Equal(TouchGestureState.Pinching, router.GestureState);
+
+        router.ProcessTouches(
+        [
+            new TouchPoint(10, 100f, 400f, 1f, TouchPhase.Moved),
+            new TouchPoint(11, 300f, 400f, 1f, TouchPhase.Moved)
+        ], timestampMs: 2016);
+
+        Assert.NotEmpty(pinches);
+        var lastPinch = pinches[^1];
+        Assert.Equal(200f, lastPinch.CenterX, precision: 1);
+        Assert.Equal(400f, lastPinch.CenterY, precision: 1);
+        Assert.Equal(2.0f, lastPinch.CumulativeScale, precision: 2);
+
+        // 5. SurfaceDestroyed automatically cancels all active pointers
+        using var androidHost = new AndroidSurfaceHost(new AndroidSurfaceHostOptions { NativeDriver = new FakeAndroidNativeDriver() });
+        androidHost.AttachTouchRouter(router);
+        androidHost.OnSurfaceCreated(0xC001, 1200, 2400, 3f);
+        androidHost.OnSurfaceDestroyed();
+
+        Assert.Equal(0, router.ActiveTouchCount);
+        Assert.Equal(TouchGestureState.Idle, router.GestureState);
+        Assert.True(cancelNotifies >= 1);
+        Assert.True(router.CancelledTouchCount >= 2);
+
+        // 6. Explicit TouchPhase.Cancelled clears Active flag and dispatches PointerCancel
+        router.ProcessTouch(new TouchPoint(20, 50f, 60f, 1f, TouchPhase.Began), timestampMs: 3000);
+        Assert.True((arena.GetState(button) & ElementStateFlags.Active) != 0);
+        router.ProcessTouch(new TouchPoint(20, 50f, 60f, 1f, TouchPhase.Cancelled), timestampMs: 3020);
+        Assert.True((arena.GetState(button) & ElementStateFlags.Active) == 0);
+        Assert.Contains(events, k => k == EventKind.PointerCancel);
+    }
+
+    // =========================================================================
+    // 6. iOS CAMetalLayer 3x Retina + SafeArea + Virtual Keyboard Insets
+    // =========================================================================
+
+    [Fact]
+    public void IosSurfaceHost_RetinaScaleSafeAreaKeyboardAndBackgroundMetalSuspension_WorkCleanly()
+    {
+        var metalDriver = new FakeIosMetalLayerDriver();
+        using var host = new IosSurfaceHost(new IosSurfaceHostOptions
+        {
+            InitialLogicalWidth = 390f,
+            InitialLogicalHeight = 844f,
+            InitialScaleFactor = 2f,
+            InitialSafeArea = IosSafeAreaObserver.DynamicIslandPortrait,
+            MetalLayerDriver = metalDriver
+        });
+        using var backend = host.CreateRenderBackend();
+
+        host.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        host.AttachMetalView(uiViewHandle: 0xD001, caMetalLayerHandle: 0xD002, logicalWidth: 390f, logicalHeight: 844f, contentScaleFactor: 2f);
+
+        Assert.Equal(SurfaceState.Active, host.SurfaceState);
+        Assert.Equal(780, host.PhysicalWidth);
+        Assert.Equal(1688, host.PhysicalHeight);
+        Assert.Equal(2f, host.CurrentMetrics.ScaleFactor);
+        Assert.Equal(1, metalDriver.ConfigureCalls);
+
+        // Upgrade Retina contentScaleFactor 2x -> 3x (1170x2532)
+        host.OnRetinaScaleChanged(3f);
+        Assert.Equal(3f, host.CurrentMetrics.ScaleFactor);
+        Assert.Equal(1170, host.PhysicalWidth);
+        Assert.Equal(2532, host.PhysicalHeight);
+        Assert.Equal(1170, metalDriver.LastWidth);
+        Assert.Equal(2532, metalDriver.LastHeight);
+        Assert.Equal(3f, metalDriver.LastScale);
+
+        // Drawable acquire & release -> zero outstanding drawables
+        Assert.NotNull(host.DrawableSource);
+        Assert.True(host.DrawableSource!.TryAcquireNextDrawable(out var drawable, out var dw, out var dh));
+        Assert.NotEqual((nint)0, drawable);
+        Assert.Equal(1170, dw);
+        Assert.Equal(2532, dh);
+        Assert.Equal(1, host.DrawableSource.OutstandingDrawableCount);
+        host.DrawableSource.ReleaseDrawable(drawable);
+        Assert.Equal(0, host.DrawableSource.OutstandingDrawableCount);
+
+        // Backgrounding suspends Metal drawable acquisition & pauses CADisplayLink
+        host.OnAppLifecycleChanged(MobileAppLifecycleState.Stopped);
+        Assert.True(host.DrawableSource.IsBackgroundSuspended);
+        Assert.False(host.DrawableSource.TryAcquireNextDrawable(out _, out _, out _));
+        Assert.True(host.DisplayLink.IsPaused);
+
+        // SafeArea + UIKeyboardWillShow / Hide update WindowMetrics.SafeArea.KeyboardHeight
+        var observedKeyboardHeights = new List<float>();
+        host.ImeBridge.KeyboardInsetChanged += observedKeyboardHeights.Add;
+
+        host.SafeAreaObserver.OnKeyboardWillShow(336f, animationDurationMs: 250.0);
+        Assert.Equal(59f, host.CurrentMetrics.SafeArea.Top);
+        Assert.Equal(34f, host.CurrentMetrics.SafeArea.Bottom);
+        Assert.Equal(336f, host.CurrentMetrics.SafeArea.KeyboardHeight);
+        Assert.True(host.ImeBridge.IsKeyboardVisible);
+        Assert.Equal(250.0, host.SafeAreaObserver.LastKeyboardAnimationDurationMs);
+
+        host.SafeAreaObserver.OnKeyboardWillHide(animationDurationMs: 200.0);
+        Assert.Equal(0f, host.CurrentMetrics.SafeArea.KeyboardHeight);
+        Assert.False(host.ImeBridge.IsKeyboardVisible);
+        Assert.Equal([336f, 0f], observedKeyboardHeights);
+
+        // Orientation switch to landscape Dynamic Island
+        host.SetOrientation(MobileOrientation.LandscapeLeft, IosSafeAreaObserver.DynamicIslandLandscape);
+        Assert.Equal(MobileOrientation.LandscapeLeft, host.Orientation);
+        Assert.Equal(59f, host.CurrentMetrics.SafeArea.Left);
+        Assert.Equal(59f, host.CurrentMetrics.SafeArea.Right);
+        Assert.Equal(21f, host.CurrentMetrics.SafeArea.Bottom);
+    }
+
+    // =========================================================================
+    // 7. Avalonia.NImpeller.Native.ios impeller.framework NuGet Contract
+    // =========================================================================
+
+    [Fact]
+    public void ImpellerIosFrameworkContract_VerifiesNuGetAssetsAndMobileCsprojConfiguration()
+    {
+        // Verify local NuGet cache contains valid ios + iossimulator impeller.framework slices
+        var nugetRoot = ImpellerIosFrameworkContract.FindDefaultNuGetPackagesRoot();
+        var result = ImpellerIosFrameworkContract.VerifyNuGetPackageLayout(nugetRoot);
+
+        Assert.True(result.DeviceSlice.Exists, $"Missing iOS device impeller.framework at '{result.DeviceSlice.BinaryPath}'.");
+        Assert.True(result.DeviceSlice.BinarySizeBytes > 1_000_000, "Device impeller binary unexpectedly small.");
+        Assert.True(result.DeviceSlice.HasValidMachOMagic, "Device impeller binary does not have valid Mach-O header.");
+        Assert.Equal(ImpellerIosFrameworkContract.ExpectedBundleIdentifier, result.DeviceSlice.BundleIdentifier);
+        Assert.Equal(ImpellerIosFrameworkContract.ExpectedMinimumOsVersion, result.DeviceSlice.MinimumOsVersion);
+
+        Assert.True(result.SimulatorSlice.Exists, $"Missing iOS simulator impeller.framework at '{result.SimulatorSlice.BinaryPath}'.");
+        Assert.True(result.SimulatorSlice.BinarySizeBytes > 1_000_000, "Simulator impeller binary unexpectedly small.");
+        Assert.True(result.SimulatorSlice.HasValidMachOMagic, "Simulator impeller binary does not have valid Mach-O header.");
+        Assert.Equal(ImpellerIosFrameworkContract.ExpectedBundleIdentifier, result.SimulatorSlice.BundleIdentifier);
+        Assert.True(result.IsValid);
+
+        // Verify WowUI.Platform.Mobile.csproj conditional targets & impeller.framework NativeReference
+        var repoRoot = FindRepoRoot();
+        var mobileCsprojPath = Path.Combine(repoRoot, "src", "WowUI.Platform.Mobile", "WowUI.Platform.Mobile.csproj");
+        var doc = XDocument.Load(mobileCsprojPath);
+        var xmlText = File.ReadAllText(mobileCsprojPath);
+
+        Assert.Contains("net11.0-android", xmlText, StringComparison.Ordinal);
+        Assert.Contains("net11.0-ios", xmlText, StringComparison.Ordinal);
+        Assert.Contains("EnableMobileTargets", xmlText, StringComparison.Ordinal);
+        Assert.Contains("impeller.framework", xmlText, StringComparison.Ordinal);
+        Assert.Contains("-framework Metal", xmlText, StringComparison.Ordinal);
+        Assert.NotNull(doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "NativeReference"));
+
+        // Verify Demo.Mobile is non-packable
+        var demoCsprojPath = Path.Combine(repoRoot, "samples", "WowUI.Demo.Mobile", "WowUI.Demo.Mobile.csproj");
+        var demoDoc = XDocument.Load(demoCsprojPath);
+        var isPackable = demoDoc.Descendants().FirstOrDefault(e => e.Name.LocalName == "IsPackable")?.Value.Trim();
+        Assert.Equal("false", isPackable);
+    }
+
+    // =========================================================================
+    // 8. IME, Clipboard & Accessibility Bridges (Android & iOS)
+    // =========================================================================
+
+    [Fact]
+    public void MobileImeClipboardAndAccessibilityBridges_FunctionDeterministicallyOnAndroidAndIos()
+    {
+        // Android IME + virtual keyboard -> WindowMetrics.SafeArea.KeyboardHeight
+        using var androidHost = new AndroidSurfaceHost();
+        var androidUpdates = new List<ImeCompositionUpdate>();
+        var androidCommits = new List<string>();
+        var androidEnded = 0;
+
+        androidHost.ImeBridge.CompositionUpdated += androidUpdates.Add;
+        androidHost.ImeBridge.CompositionCommitted += androidCommits.Add;
+        androidHost.ImeBridge.CompositionEnded += () => androidEnded++;
+
+        androidHost.ImeBridge.BeginTextInput(new LayoutRect(16, 120, 2, 22));
+        Assert.True(androidHost.ImeBridge.IsTextInputActive);
+        Assert.True(androidHost.ImeBridge.IsKeyboardVisible);
+
+        androidHost.ImeBridge.OnWindowInsetsKeyboardHeightChanged(296f);
+        Assert.Equal(296f, androidHost.CurrentMetrics.SafeArea.KeyboardHeight);
+
+        androidHost.ImeBridge.SetComposingText("nihao", newCursorPosition: 1);
+        Assert.True(androidHost.ImeBridge.IsComposing);
+        Assert.Single(androidUpdates);
+        Assert.Equal("nihao", androidUpdates[0].Text);
+
+        androidHost.ImeBridge.CommitText("你好", newCursorPosition: 1);
+        Assert.False(androidHost.ImeBridge.IsComposing);
+        Assert.Equal(["你好"], androidCommits);
+        Assert.Equal(1, androidEnded);
+
+        androidHost.ImeBridge.EndTextInput();
+        Assert.Equal(0f, androidHost.CurrentMetrics.SafeArea.KeyboardHeight);
+
+        // iOS IME (UITextInput)
+        using var iosHost = new IosSurfaceHost();
+        var iosCommits = new List<string>();
+        iosHost.ImeBridge.CompositionCommitted += iosCommits.Add;
+        iosHost.ImeBridge.BeginTextInput(new LayoutRect(24, 200, 2, 24));
+        var caretCgRect = iosHost.ImeBridge.GetFirstRectForCaret();
+        Assert.Equal(24.0, caretCgRect.Origin.X);
+        Assert.Equal(200.0, caretCgRect.Origin.Y);
+
+        iosHost.ImeBridge.SetMarkedText("wo", selectedLocation: 2);
+        Assert.True(iosHost.ImeBridge.IsComposing);
+        iosHost.ImeBridge.InsertText("我");
+        Assert.False(iosHost.ImeBridge.IsComposing);
+        Assert.Equal(["我"], iosCommits);
+
+        // Android & iOS Clipboard round-trips
+        Assert.True(androidHost.Clipboard.SetText("WowUI-Android"));
+        Assert.True(androidHost.Clipboard.TryGetText(out var androidClip));
+        Assert.Equal("WowUI-Android", androidClip);
+        Assert.True(androidHost.Clipboard.Clear());
+        Assert.False(androidHost.Clipboard.TryGetText(out _));
+
+        Assert.True(iosHost.Clipboard.SetText("WowUI-iOS"));
+        Assert.True(iosHost.Clipboard.TryGetText(out var iosClip));
+        Assert.Equal("WowUI-iOS", iosClip);
+        Assert.True(iosHost.Clipboard.Clear());
+        Assert.False(iosHost.Clipboard.TryGetText(out _));
+
+        // Android TalkBack & iOS VoiceOver Accessibility projection over SemanticsTree
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var btn = arena.CreateNode(ElementTag.Button, "SubmitBtn");
+        var disabledBtn = arena.CreateNode(ElementTag.Button, "DisabledBtn");
+        arena.SetText(btn, "Submit");
+        arena.SetText(disabledBtn, "Locked");
+        arena.SetStateFlag(disabledBtn, ElementStateFlags.Disabled, true);
+        arena.AppendChild(root, btn);
+        arena.AppendChild(root, disabledBtn);
+        arena.GetBoxModel(btn).BorderBox = new LayoutRect(10, 20, 100, 40);
+
+        var buttonClicks = 0;
+        arena.BindEvent(btn, EventKind.Click, () => buttonClicks++);
+
+        androidHost.AccessibilityBridge.Attach(arena, root);
+        // Inactive client performs zero work on notifications
+        androidHost.AccessibilityBridge.NotifyTreeChanged();
+        Assert.Equal(0, androidHost.AccessibilityBridge.SnapshotBuildCount);
+
+        androidHost.AccessibilityBridge.SetClientActive(true);
+        var androidNodes = androidHost.AccessibilityBridge.BuildNodeInfos("Mobile App");
+        var projectedBtn = Assert.Single(androidNodes, n => n.NodeId == btn);
+        Assert.Equal("android.widget.Button", projectedBtn.ClassName);
+        Assert.Equal("Submit", projectedBtn.Text);
+        Assert.Equal(30f, projectedBtn.BoundsInScreenPx.X); // 10 * 3x density
+        Assert.Equal(60f, projectedBtn.BoundsInScreenPx.Y); // 20 * 3x density
+        Assert.True(androidHost.AccessibilityBridge.PerformAction(projectedBtn.VirtualViewId, AndroidAccessibilityAction.Click));
+        Assert.False(androidHost.AccessibilityBridge.PerformAction(AndroidAccessibilityBridge.ToVirtualViewId(disabledBtn), AndroidAccessibilityAction.Click));
+        Assert.Equal(1, buttonClicks);
+
+        iosHost.AccessibilityBridge.Attach(arena, root);
+        iosHost.AccessibilityBridge.SetClientActive(true);
+        var iosElements = iosHost.AccessibilityBridge.BuildAccessibilityElements("Mobile App");
+        var iosBtn = Assert.Single(iosElements, e => e.NodeId == btn);
+        var iosDisabled = Assert.Single(iosElements, e => e.NodeId == disabledBtn);
+        Assert.True((iosBtn.Traits & IosAccessibilityTraits.Button) != 0);
+        Assert.True((iosDisabled.Traits & IosAccessibilityTraits.NotEnabled) != 0);
+        Assert.True(iosHost.AccessibilityBridge.AccessibilityActivate(btn));
+        Assert.False(iosHost.AccessibilityBridge.AccessibilityActivate(disabledBtn));
+        Assert.Equal(2, buttonClicks);
+    }
+
+    // =========================================================================
+    // 9. MobileShowcaseHost Headless Rendering (Android & iOS)
+    // =========================================================================
+
+    [Fact]
+    public void MobileShowcaseHost_RendersShowcaseAppAcrossAndroidAndIosWithSafeAreaTouchAndLifecycle()
+    {
+        // Android Showcase: safe area, keyboard inset, touch tap -> Signal increment, destroy -> recreate preserves state
+        var androidDriver = new FakeAndroidNativeDriver { IsVulkanAvailable = true };
+        var androidHost = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
+        {
+            NativeDriver = androidDriver,
+            InitialSafeArea = new SafeAreaInsets(Top: 32f, Right: 0f, Bottom: 24f, Left: 0f)
+        });
+        using var androidPlatform = new MobilePlatformHost(androidHost);
+        using var androidShowcase = new MobileShowcaseHost(androidPlatform);
+
+        androidPlatform.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        androidPlatform.OnSurfaceCreated(0xF001, physicalWidth: 1236, physicalHeight: 2745, scaleFactor: 3f);
+
+        var frame1 = androidShowcase.RenderFrame(forceRender: true);
+        Assert.True(frame1.DrawCommands > 10, $"Expected rich ShowcaseApp draw commands, got {frame1.DrawCommands}.");
+        Assert.Equal(32f, androidShowcase.RootPadding.Top);
+        Assert.Equal(24f, androidShowcase.RootPadding.Bottom);
+
+        // Locate "+1 Reactive Click" button and tap via TouchInputRouter
+        var plusButton = FindNodeByText(androidShowcase.Arena, androidShowcase.RootNode, "+1 Reactive Click");
+        Assert.False(plusButton.IsNone, "Could not find '+1 Reactive Click' button in ShowcaseApp.");
+        var btnBox = androidShowcase.Arena.GetBoxModel(plusButton).BorderBox;
+        var tapX = btnBox.X + (btnBox.Width * 0.5f);
+        var tapY = btnBox.Y + (btnBox.Height * 0.5f);
+
+        androidShowcase.DispatchTouch(new TouchPoint(1, tapX, tapY, 1f, TouchPhase.Began), timestampMs: 100);
+        androidShowcase.DispatchTouch(new TouchPoint(1, tapX, tapY, 1f, TouchPhase.Ended), timestampMs: 130);
+        Assert.Equal(1, androidShowcase.App.ClickCount.Value);
+
+        // Virtual keyboard inset grows bottom padding
+        androidHost.ImeBridge.OnWindowInsetsKeyboardHeightChanged(280f);
+        Assert.Equal(304f, androidShowcase.RootPadding.Bottom); // 24 + 280
+
+        // SurfaceDestroyed skips rendering cleanly & preserves Signal state; SurfaceRecreated renders cleanly
+        androidPlatform.OnSurfaceDestroyed();
+        Assert.Equal(0, androidShowcase.RenderFrame().DrawCommands);
+        Assert.Equal(1, androidShowcase.App.ClickCount.Value);
+
+        androidPlatform.OnSurfaceCreated(0xF002, physicalWidth: 1236, physicalHeight: 2745, scaleFactor: 3f);
+        var frameAfterRecreate = androidShowcase.RenderFrame(forceRender: true);
+        Assert.True(frameAfterRecreate.DrawCommands > 10);
+        Assert.Equal(1, androidShowcase.App.ClickCount.Value);
+
+        // iOS Showcase: Dynamic Island safe area + Dark theme switch
+        using var iosShowcase = new MobileShowcaseHost(TargetPlatformKind.IOS);
+        iosShowcase.PlatformHost.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        iosShowcase.PlatformHost.OnSurfaceCreated(0xF010, physicalWidth: 1179, physicalHeight: 2556, scaleFactor: 3f);
+
+        var iosFrameLight = iosShowcase.RenderFrame(forceRender: true);
+        Assert.True(iosFrameLight.DrawCommands > 10);
+        Assert.Equal(59f, iosShowcase.RootPadding.Top);
+        Assert.False(iosShowcase.IsDarkTheme);
+
+        iosShowcase.ToggleTheme();
+        var iosFrameDark = iosShowcase.RenderFrame(forceRender: true);
+        Assert.True(iosFrameDark.DrawCommands > 10);
+        Assert.True(iosShowcase.IsDarkTheme);
+
+        var summary = iosShowcase.GetSummary();
+        Assert.Equal(TargetPlatformKind.IOS, summary.Platform);
+        Assert.True(summary.RenderedFrames >= 2);
+        Assert.True(summary.ActiveNodeCount > 10);
+    }
+
+    [Fact]
+    public void TouchRouterHorizontalPan_ImeEdgeCasesAndUnifiedMobilePlatformHost_WorkCleanly()
+    {
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        arena.GetBoxModel(root).BorderBox = new LayoutRect(0, 0, 400, 800);
+
+        var wheels = new List<MouseWheelEvent>();
+        var router = new TouchInputRouter(arena, root);
+        router.ScrollWheelGenerated += wheels.Add;
+
+        // Horizontal swipe -> IsHorizontal == true
+        router.ProcessTouch(new TouchPoint(1, 300f, 200f, 1f, TouchPhase.Began), timestampMs: 10);
+        router.ProcessTouch(new TouchPoint(1, 240f, 202f, 1f, TouchPhase.Moved), timestampMs: 26);
+        router.ProcessTouch(new TouchPoint(1, 240f, 202f, 1f, TouchPhase.Ended), timestampMs: 42);
+
+        Assert.Single(wheels);
+        Assert.True(wheels[0].IsHorizontal);
+        Assert.Equal(-60f, wheels[0].DeltaX, precision: 2);
+
+        // Android IME FinishComposingText + SetSelection + DeleteSurroundingText
+        using var androidIme = new AndroidImeBridge();
+        var androidCommits = new List<string>();
+        var deletedBefore = 0;
+        var deletedAfter = 0;
+        androidIme.CompositionCommitted += androidCommits.Add;
+        androidIme.SurroundingTextDeleteRequested += (b, a) => { deletedBefore = b; deletedAfter = a; };
+        androidIme.SetComposingText("wow", 1);
+        androidIme.FinishComposingText();
+        androidIme.SetSelection(1, 3);
+        androidIme.DeleteSurroundingText(2, 1);
+
+        Assert.Equal(["wow"], androidCommits);
+        Assert.Equal(1, androidIme.SelectionStart);
+        Assert.Equal(3, androidIme.SelectionEnd);
+        Assert.Equal(2, deletedBefore);
+        Assert.Equal(1, deletedAfter);
+
+        // iOS IME UnmarkText + DeleteBackward + OnKeyboardWillChangeFrame
+        var observer = new IosSafeAreaObserver(IosSafeAreaObserver.NotchPortrait);
+        using var iosIme = new IosImeBridge(observer);
+        var iosCommits = new List<string>();
+        var backDeletes = 0;
+        iosIme.CompositionCommitted += iosCommits.Add;
+        iosIme.BackwardDeleteRequested += () => backDeletes++;
+        iosIme.SetMarkedText("ui", 2);
+        iosIme.UnmarkText();
+        iosIme.DeleteBackward();
+        observer.OnKeyboardWillChangeFrame(new IosCgRect(0, 540, 390, 304), windowLogicalHeight: 844);
+
+        Assert.Equal(["ui"], iosCommits);
+        Assert.Equal(1, backDeletes);
+        Assert.Equal(304f, observer.KeyboardHeight, precision: 1);
+
+        // Unified MobilePlatformHost legacy & ISurfaceLifecycleHost notifications
+        using var mobileHost = new MobilePlatformHost(TargetPlatformKind.Android);
+        var destroyedEvents = 0;
+        var recreatedEvents = 0;
+        mobileHost.SurfaceDestroyed += () => destroyedEvents++;
+        mobileHost.SurfaceRecreated += () => recreatedEvents++;
+        mobileHost.NotifyAndroidSurfaceCreated(0x1111);
+        mobileHost.NotifyAndroidSurfaceLost();
+        mobileHost.NotifyAndroidSurfaceCreated(0x2222);
+
+        Assert.Equal(1, destroyedEvents);
+        Assert.Equal(2, recreatedEvents);
+        Assert.Equal(SurfaceState.Active, mobileHost.SurfaceState);
+    }
+
+    private sealed class FakeMobileImpellerRuntime : IImpellerSurfaceTestRuntime
+    {
+        private long _nextContextId = 0x100;
+        private long _nextSwapchainId = 0x2000;
+        private Func<nint, nint, nint>? _retainedVulkanProcResolver;
+        private int _vulkanContextCreates;
+        private int _vulkanSwapchainCreates;
+        private int _vulkanSwapchainDisposes;
+        private int _vulkanPresents;
+        private int _metalContextCreates;
+        private int _metalPresents;
+        private int _glesContextCreates;
+        private int _glesPresents;
+        private int _contextDisposes;
+
+        public int VulkanContextCreates => Volatile.Read(ref _vulkanContextCreates);
+        public int VulkanSwapchainCreates => Volatile.Read(ref _vulkanSwapchainCreates);
+        public int VulkanSwapchainDisposes => Volatile.Read(ref _vulkanSwapchainDisposes);
+        public int VulkanPresents => Volatile.Read(ref _vulkanPresents);
+        public int MetalContextCreates => Volatile.Read(ref _metalContextCreates);
+        public int MetalPresents => Volatile.Read(ref _metalPresents);
+        public int GlesContextCreates => Volatile.Read(ref _glesContextCreates);
+        public int GlesPresents => Volatile.Read(ref _glesPresents);
+        public int ContextDisposes => Volatile.Read(ref _contextDisposes);
+        public ulong LastGlesFbo { get; private set; }
+        public ImpellerPixelFormat LastGlesFormat { get; private set; }
+        public int LastPhysWidth { get; private set; }
+        public int LastPhysHeight { get; private set; }
+
+        public bool TryCreateVulkanContext(Func<nint, nint, nint> procResolver, bool enableValidation, out nint contextHandle, out nint vkInstance)
+        {
+            _retainedVulkanProcResolver = procResolver;
+            _ = procResolver(0, 0);
+            var count = Interlocked.Increment(ref _vulkanContextCreates);
+            contextHandle = unchecked((nint)Interlocked.Increment(ref _nextContextId));
+            vkInstance = 0x9000 + count;
+            return true;
+        }
+
+        public bool TryCreateVulkanSwapchain(nint contextHandle, nint vkSurfaceKhr, out nint swapchainHandle)
+        {
+            // Simulate Impeller calling its retained procResolver during swapchain recreation after SurfaceDestroyed.
+            _ = _retainedVulkanProcResolver?.Invoke(contextHandle, 0);
+            Interlocked.Increment(ref _vulkanSwapchainCreates);
+            swapchainHandle = vkSurfaceKhr != 0 ? unchecked((nint)Interlocked.Increment(ref _nextSwapchainId)) : 0;
+            return swapchainHandle != 0;
+        }
+
+        public void DisposeVulkanSwapchain(nint swapchainHandle)
+        {
+            if (swapchainHandle != 0)
+            {
+                Interlocked.Increment(ref _vulkanSwapchainDisposes);
+            }
+        }
+
+        public bool TryDrawAndPresentVulkanSwapchain(nint swapchainHandle, int commandCount, int physicalWidth, int physicalHeight)
+        {
+            LastPhysWidth = physicalWidth;
+            LastPhysHeight = physicalHeight;
+            Interlocked.Increment(ref _vulkanPresents);
+            return swapchainHandle != 0;
+        }
+
+        public void DestroyVulkanSurfaceOnFailure(IVulkanSurfaceProvider provider, nint vkInstance, nint vkSurfaceKhr) { }
+
+        public bool TryCreateMetalContext(out nint contextHandle)
+        {
+            Interlocked.Increment(ref _metalContextCreates);
+            contextHandle = unchecked((nint)Interlocked.Increment(ref _nextContextId));
+            return true;
+        }
+
+        public bool TryWrapDrawAndPresentMetalDrawable(nint contextHandle, nint metalDrawable, int commandCount, int physicalWidth, int physicalHeight)
+        {
+            LastPhysWidth = physicalWidth;
+            LastPhysHeight = physicalHeight;
+            Interlocked.Increment(ref _metalPresents);
+            return contextHandle != 0 && metalDrawable != 0;
+        }
+
+        public bool TryCreateOpenGlesContext(Func<string, nint> glProcResolver, out nint contextHandle)
+        {
+            _ = glProcResolver("glGetString");
+            Interlocked.Increment(ref _glesContextCreates);
+            contextHandle = unchecked((nint)Interlocked.Increment(ref _nextContextId));
+            return true;
+        }
+
+        public bool TryWrapDrawAndPresentOpenGlesFbo(
+            nint contextHandle,
+            ulong fboHandle,
+            ImpellerPixelFormat pixelFormat,
+            int physicalWidth,
+            int physicalHeight,
+            int commandCount)
+        {
+            LastGlesFbo = fboHandle;
+            LastGlesFormat = pixelFormat;
+            LastPhysWidth = physicalWidth;
+            LastPhysHeight = physicalHeight;
+            Interlocked.Increment(ref _glesPresents);
+            return contextHandle != 0;
+        }
+
+        public void DisposeContext(nint contextHandle)
+        {
+            if (contextHandle != 0)
+            {
+                // Simulate Impeller calling its retained procResolver during context teardown.
+                _ = _retainedVulkanProcResolver?.Invoke(contextHandle, 0);
+                Interlocked.Increment(ref _contextDisposes);
+            }
+        }
+    }
+
+    private static DisplayList CreateSimpleFrameDisplayList()
+    {
+        var dl = new DisplayList { ClearColorRgba = 0xFFF5F5F5u };
+        dl.DrawRect(new LayoutRect(0, 0, 200, 100), 0xFF1677FFu);
+        return dl;
+    }
+
+    // =========================================================================
+    // 10. Direct ImpellerRenderBackend Multi-Platform Wiring (Android & iOS)
+    // =========================================================================
+
+    [Fact]
+    public void AndroidSurfaceHost_WiresDirectlyToImpellerRenderBackend_VulkanAndOpenGlesLifecycle()
+    {
+        // A. Android Vulkan direct attach -> present -> DetachSurfaceKeepContext -> ReattachVulkanSurface -> present
+        var vkRuntime = new FakeMobileImpellerRuntime();
+        var vkDriver = new FakeAndroidNativeDriver { IsVulkanAvailable = true, IsOpenGlesAvailable = true };
+        using (var backend = new ImpellerRenderBackend(vkRuntime, ImpellerGraphicsApi.Vulkan, RenderExecutionMode.SingleThreaded))
+        using (var host = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
+        {
+            NativeDriver = vkDriver,
+            AttachNativeImpeller = true
+        }))
+        {
+            host.AttachRenderBackend(backend);
+            host.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+            host.OnSurfaceCreated(0xAA01, physicalWidth: 1080, physicalHeight: 2400, scaleFactor: 3f);
+
+            Assert.True(backend.IsNativeGpuActive);
+            Assert.Equal(ImpellerSurfaceKind.Vulkan, backend.ActiveSurfaceKind);
+            Assert.Equal("Android/ANativeWindow (Vulkan)", backend.ActivePlatformLabel);
+            Assert.Equal(1, vkRuntime.VulkanContextCreates);
+            Assert.Equal(1, vkRuntime.VulkanSwapchainCreates);
+
+            var frame = CreateSimpleFrameDisplayList();
+            backend.SubmitFrame(frame, 360f, 800f, 3f);
+            Assert.Equal(1, backend.GpuPresentedFrames);
+            Assert.Equal(1, vkRuntime.VulkanPresents);
+
+            // SurfaceDestroyed detaches swapchain via DetachSurfaceKeepContext while keeping ImpellerContext alive
+            host.OnSurfaceDestroyed();
+            Assert.True(backend.IsContextAlive);
+            Assert.False(backend.HasAttachedSurface);
+            Assert.False(backend.IsNativeGpuActive);
+            Assert.Equal(1, backend.SurfaceDetachCount);
+            Assert.Equal(1, vkRuntime.VulkanSwapchainDisposes);
+            Assert.Equal(0, vkRuntime.ContextDisposes);
+
+            // SurfaceRecreated invokes ReattachVulkanSurface without recreating VkInstance/ImpellerContext
+            host.OnSurfaceCreated(0xAA02, physicalWidth: 1080, physicalHeight: 2400, scaleFactor: 3f);
+            Assert.True(backend.IsNativeGpuActive);
+            Assert.Equal(1, vkRuntime.VulkanContextCreates);
+            Assert.Equal(2, vkRuntime.VulkanSwapchainCreates);
+            Assert.Equal(1, backend.SurfaceReattachCount);
+
+            backend.SubmitFrame(frame, 360f, 800f, 3f);
+            Assert.Equal(2, backend.GpuPresentedFrames);
+            Assert.Equal(2, vkRuntime.VulkanPresents);
+        }
+
+        Assert.Equal(1, vkRuntime.ContextDisposes);
+        Assert.Equal(0, vkDriver.LiveWindowRefCount);
+
+        // B. Android OpenGL ES 3.0 fallback direct attach -> present -> detach -> reattach -> present
+        var glesRuntime = new FakeMobileImpellerRuntime();
+        var glesDriver = new FakeAndroidNativeDriver { IsVulkanAvailable = false, IsOpenGlesAvailable = true };
+        using (var backend = new ImpellerRenderBackend(glesRuntime, ImpellerGraphicsApi.OpenGLES, RenderExecutionMode.SingleThreaded))
+        using (var host = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
+        {
+            NativeDriver = glesDriver,
+            AttachNativeImpeller = true
+        }))
+        {
+            host.AttachRenderBackend(backend);
+            host.OnSurfaceCreated(0xBB01, physicalWidth: 720, physicalHeight: 1280, scaleFactor: 2f);
+
+            Assert.Equal(AndroidGraphicsBackendKind.OpenGles3, host.ActiveBackendKind);
+            Assert.Equal(ImpellerSurfaceKind.OpenGLES, backend.ActiveSurfaceKind);
+            Assert.True(backend.IsNativeGpuActive);
+            Assert.Equal(1, glesRuntime.GlesContextCreates);
+
+            var frame = CreateSimpleFrameDisplayList();
+            backend.SubmitFrame(frame, 360f, 640f, 2f);
+            Assert.Equal(1, glesRuntime.GlesPresents);
+            Assert.Equal(0UL, glesRuntime.LastGlesFbo);
+            Assert.Equal(ImpellerPixelFormat.kImpellerPixelFormatRGBA8888, glesRuntime.LastGlesFormat);
+            Assert.Equal(1, glesDriver.EglSwapCount);
+
+            // Background destroy -> foreground recreate preserves GLES context & EGLContext
+            host.OnSurfaceDestroyed();
+            Assert.True(backend.IsContextAlive);
+            Assert.False(backend.HasAttachedSurface);
+            Assert.Equal(1, backend.SurfaceDetachCount);
+
+            host.OnSurfaceCreated(0xBB02, physicalWidth: 720, physicalHeight: 1280, scaleFactor: 2f);
+            Assert.True(backend.IsNativeGpuActive);
+            Assert.Equal(1, glesRuntime.GlesContextCreates);
+            Assert.Equal(1, backend.SurfaceReattachCount);
+
+            backend.SubmitFrame(frame, 360f, 640f, 2f);
+            Assert.Equal(2, glesRuntime.GlesPresents);
+            Assert.Equal(2, glesDriver.EglSwapCount);
+        }
+
+        Assert.Equal(1, glesRuntime.ContextDisposes);
+        Assert.Equal(0, glesDriver.LiveWindowRefCount);
+
+        // Regression 1: AndroidVulkanSurfaceProvider.GetInstanceProcAddr stays callable after Dispose()
+        // (ImpellerContext retains the proc resolver across SurfaceDestroyed -> SurfaceRecreated -> Dispose),
+        // while CreateVulkanSurface still throws ObjectDisposedException.
+        var disposedVkProvider = new AndroidVulkanSurfaceProvider(0xAA99, vkDriver);
+        disposedVkProvider.Dispose();
+        Assert.Equal((nint)0x7777, disposedVkProvider.GetInstanceProcAddr(0x100, 0x200));
+        Assert.Throws<ObjectDisposedException>(() => disposedVkProvider.CreateVulkanSurface(0x100));
+
+        // Regression 2: AndroidOpenGlesSurfaceProvider releases EGL from UI thread after AttachWindowSurface
+        // so DualThreadPipelined Raster thread acquires EGL cleanly without EGL_BAD_ACCESS!
+        var strictEglDriver = new FakeAndroidNativeDriver
+        {
+            IsVulkanAvailable = false,
+            IsOpenGlesAvailable = true,
+            EnforceStrictEglThreadOwnership = true
+        };
+        var dualGlesRuntime = new FakeMobileImpellerRuntime();
+        using (var dualBackend = new ImpellerRenderBackend(dualGlesRuntime, ImpellerGraphicsApi.OpenGLES, RenderExecutionMode.DualThreadPipelined))
+        using (var dualHost = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
+        {
+            NativeDriver = strictEglDriver,
+            PreferredExecutionMode = RenderExecutionMode.DualThreadPipelined,
+            AttachNativeImpeller = true
+        }))
+        {
+            dualHost.AttachRenderBackend(dualBackend);
+            dualHost.OnSurfaceCreated(0xBB77, physicalWidth: 720, physicalHeight: 1280, scaleFactor: 2f);
+            Assert.True(dualBackend.IsNativeGpuActive);
+            Assert.True(strictEglDriver.EglReleaseCurrentCount >= 1);
+
+            dualBackend.SubmitFrame(CreateSimpleFrameDisplayList(), 360f, 640f, 2f);
+            dualBackend.Flush();
+            Assert.Equal(1, dualGlesRuntime.GlesPresents);
+            Assert.Equal(1, strictEglDriver.EglSwapCount);
+            Assert.Equal(dualBackend.RasterThreadId, strictEglDriver.CurrentEglThreadId);
+            Assert.NotEqual(Environment.CurrentManagedThreadId, strictEglDriver.CurrentEglThreadId);
+        }
+
+        Assert.Equal((nint)0, AndroidNativeWindowInterop.FromJavaSurface(0x1234, 0x5678));
+    }
+
+    [Fact]
+    public void IosSurfaceHost_WiresDirectlyToImpellerRenderBackend_MetalDrawableAndBackgroundSuspension()
+    {
+        var metalRuntime = new FakeMobileImpellerRuntime();
+        var metalDriver = new FakeIosMetalLayerDriver();
+
+        using (var backend = new ImpellerRenderBackend(metalRuntime, ImpellerGraphicsApi.Metal, RenderExecutionMode.SingleThreaded))
+        using (var host = new IosSurfaceHost(new IosSurfaceHostOptions
+        {
+            InitialLogicalWidth = 390f,
+            InitialLogicalHeight = 844f,
+            InitialScaleFactor = 2f,
+            MetalLayerDriver = metalDriver,
+            AttachNativeImpeller = true
+        }))
+        {
+            host.AttachRenderBackend(backend);
+            host.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+            host.AttachMetalView(0xCC01, 0xCC02, logicalWidth: 390f, logicalHeight: 844f, contentScaleFactor: 2f);
+
+            Assert.True(backend.IsNativeGpuActive);
+            Assert.Equal(ImpellerSurfaceKind.Metal, backend.ActiveSurfaceKind);
+            Assert.Equal(1, metalRuntime.MetalContextCreates);
+
+            var frame = CreateSimpleFrameDisplayList();
+            backend.SubmitFrame(frame, 390f, 844f, 2f);
+            Assert.Equal(1, metalRuntime.MetalPresents);
+            Assert.Equal(780, metalRuntime.LastPhysWidth);
+            Assert.Equal(1688, metalRuntime.LastPhysHeight);
+            Assert.Equal(0, host.DrawableSource!.OutstandingDrawableCount);
+
+            // 3x Retina scale resize -> Metal drawableSize updates cleanly
+            host.OnRetinaScaleChanged(3f);
+            backend.SubmitFrame(frame, 390f, 844f, 3f);
+            Assert.Equal(2, metalRuntime.MetalPresents);
+            Assert.Equal(1170, metalRuntime.LastPhysWidth);
+            Assert.Equal(2532, metalRuntime.LastPhysHeight);
+            Assert.Equal(0, host.DrawableSource.OutstandingDrawableCount);
+
+            // Background suspension blocks Metal drawable acquisition (0 background GPU presents!)
+            host.OnAppLifecycleChanged(MobileAppLifecycleState.Stopped);
+            backend.SubmitFrame(frame, 390f, 844f, 3f);
+            Assert.Equal(2, metalRuntime.MetalPresents);
+            Assert.Equal(1, backend.DrawableAcquireFailureCount);
+
+            // Surface loss -> DetachSurfaceKeepContext -> recreate -> ReattachMetalDrawableSource
+            host.OnSurfaceDestroyed();
+            Assert.True(backend.IsContextAlive);
+            Assert.False(backend.HasAttachedSurface);
+            Assert.Equal(1, backend.SurfaceDetachCount);
+
+            host.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+            host.OnSurfaceCreated(0xCC03, physicalWidth: 1170, physicalHeight: 2532, scaleFactor: 3f);
+            Assert.True(backend.IsNativeGpuActive);
+            Assert.Equal(1, metalRuntime.MetalContextCreates);
+            Assert.Equal(1, backend.SurfaceReattachCount);
+
+            backend.SubmitFrame(frame, 390f, 844f, 3f);
+            Assert.Equal(3, metalRuntime.MetalPresents);
+            Assert.Equal(0, host.DrawableSource!.OutstandingDrawableCount);
+        }
+
+        Assert.Equal(1, metalRuntime.ContextDisposes);
+
+        // Regression 3: DualThreadPipelined iOS Metal concurrent UI-thread resize/suspend + Raster-thread present
+        var dualMetalRuntime = new FakeMobileImpellerRuntime();
+        var dualMetalDriver = new FakeIosMetalLayerDriver();
+        using (var dualBackend = new ImpellerRenderBackend(dualMetalRuntime, ImpellerGraphicsApi.Metal, RenderExecutionMode.DualThreadPipelined))
+        using (var dualHost = new IosSurfaceHost(new IosSurfaceHostOptions
+        {
+            InitialLogicalWidth = 393f,
+            InitialLogicalHeight = 852f,
+            InitialScaleFactor = 3f,
+            MetalLayerDriver = dualMetalDriver,
+            PreferredExecutionMode = RenderExecutionMode.DualThreadPipelined,
+            AttachNativeImpeller = true
+        }))
+        {
+            dualHost.AttachRenderBackend(dualBackend);
+            dualHost.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+            dualHost.AttachMetalView(0xDD01, 0xDD02, logicalWidth: 393f, logicalHeight: 852f, contentScaleFactor: 3f);
+
+            var frame = CreateSimpleFrameDisplayList();
+            for (var i = 0; i < 6; i++)
+            {
+                dualBackend.SubmitFrame(frame, 393f, 852f, 3f);
+                dualHost.OnRetinaScaleChanged(i % 2 == 0 ? 2f : 3f);
+            }
+
+            dualBackend.Flush();
+            Assert.True(dualMetalRuntime.MetalPresents >= 1);
+            Assert.Equal(0, dualHost.DrawableSource!.OutstandingDrawableCount);
+
+            dualHost.OnAppLifecycleChanged(MobileAppLifecycleState.Stopped);
+            var presentsBeforeBg = dualMetalRuntime.MetalPresents;
+            dualBackend.SubmitFrame(frame, 393f, 852f, 3f);
+            dualBackend.Flush();
+            Assert.Equal(presentsBeforeBg, dualMetalRuntime.MetalPresents);
+            Assert.Equal(0, dualHost.DrawableSource.OutstandingDrawableCount);
+        }
+
+        // Verify IosObjcRuntime binds MTLCreateSystemDefaultDevice for nil CAMetalLayer.device
+        var iosObjcPath = Path.Combine(FindRepoRoot(), "src", "WowUI.Platform.Mobile", "Ios", "IosObjcRuntime.cs");
+        var iosObjcSource = File.ReadAllText(iosObjcPath);
+        Assert.Contains("MTLCreateSystemDefaultDevice", iosObjcSource, StringComparison.Ordinal);
+        Assert.Contains("setDevice:", iosObjcSource, StringComparison.Ordinal);
+    }
+
+    private static NodeId FindNodeByText(NodeArena arena, NodeId current, string expectedText)
+    {
+        if (current.IsNone || !arena.IsAlive(current))
+        {
+            return NodeId.None;
+        }
+
+        if (string.Equals(arena.GetText(current), expectedText, StringComparison.Ordinal))
+        {
+            return current;
+        }
+
+        var child = arena.GetTopology(current).FirstChild;
+        while (!child.IsNone)
+        {
+            var found = FindNodeByText(arena, child, expectedText);
+            if (!found.IsNone)
+            {
+                return found;
+            }
+            child = arena.GetTopology(child).NextSibling;
+        }
+
+        return NodeId.None;
+    }
+}

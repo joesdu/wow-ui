@@ -1,37 +1,257 @@
 using WowUI.Core;
 using WowUI.Platform.Abstractions;
+using WowUI.Platform.Mobile.Android;
+using WowUI.Platform.Mobile.Ios;
 using WowUI.Rendering.Abstractions;
 using WowUI.Rendering.Impeller;
 
 namespace WowUI.Platform.Mobile;
 
 /// <summary>
-/// Mobile platform host scaffold for Android (SurfaceView/ANativeWindow + Choreographer + Vulkan/GLES)
-/// and iOS (UIView/CAMetalLayer + CADisplayLink + Metal static libimpeller.a).
+/// Unified mobile platform host composing <see cref="AndroidSurfaceHost"/> (SurfaceView/ANativeWindow + Vulkan/GLES + Choreographer)
+/// and <see cref="IosSurfaceHost"/> (UIView/CAMetalLayer + Metal + CADisplayLink + ProMotion).
 /// </summary>
-public sealed class MobilePlatformHost(
-    TargetPlatformKind platform = TargetPlatformKind.Android,
-    SafeAreaInsets? safeArea = null) : IPlatformHost
+public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
 {
-    public TargetPlatformKind Platform { get; } = platform;
+    private readonly AndroidSurfaceHost? _androidHost;
+    private readonly IosSurfaceHost? _iosHost;
+    private readonly ISurfaceLifecycleHost _lifecycleHost;
+    private bool _disposed;
+
+    public MobilePlatformHost(
+        TargetPlatformKind platform = TargetPlatformKind.Android,
+        SafeAreaInsets? safeArea = null)
+    {
+        if (platform is not (TargetPlatformKind.Android or TargetPlatformKind.IOS))
+        {
+            throw new ArgumentOutOfRangeException(nameof(platform), platform, "MobilePlatformHost supports only Android or IOS.");
+        }
+
+        Platform = platform;
+        if (platform == TargetPlatformKind.IOS)
+        {
+            _iosHost = new IosSurfaceHost(new IosSurfaceHostOptions
+            {
+                InitialSafeArea = safeArea ?? IosSafeAreaObserver.DynamicIslandPortrait
+            });
+            _lifecycleHost = _iosHost;
+            ImeBridge = _iosHost.ImeBridge;
+            VirtualKeyboard = _iosHost.ImeBridge;
+            Clipboard = _iosHost.Clipboard;
+            AccessibilityBridge = _iosHost.AccessibilityBridge;
+        }
+        else
+        {
+            _androidHost = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
+            {
+                InitialSafeArea = safeArea ?? new SafeAreaInsets(Top: 28f, Right: 0f, Bottom: 24f, Left: 0f)
+            });
+            _lifecycleHost = _androidHost;
+            ImeBridge = _androidHost.ImeBridge;
+            VirtualKeyboard = _androidHost.ImeBridge;
+            Clipboard = _androidHost.Clipboard;
+            AccessibilityBridge = _androidHost.AccessibilityBridge;
+
+            _androidHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
+            _androidHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
+            _androidHost.SurfaceRecreated += () => SurfaceRecreated?.Invoke();
+        }
+
+        _lifecycleHost.SurfaceStateChanged += state => SurfaceStateChanged?.Invoke(state);
+        _lifecycleHost.AppLifecycleChanged += state => AppLifecycleChanged?.Invoke(state);
+        _lifecycleHost.SafeAreaChanged += insets => SafeAreaChanged?.Invoke(insets);
+    }
+
+    public MobilePlatformHost(AndroidSurfaceHost androidHost)
+    {
+        ArgumentNullException.ThrowIfNull(androidHost);
+        Platform = TargetPlatformKind.Android;
+        _androidHost = androidHost;
+        _lifecycleHost = androidHost;
+        ImeBridge = androidHost.ImeBridge;
+        VirtualKeyboard = androidHost.ImeBridge;
+        Clipboard = androidHost.Clipboard;
+        AccessibilityBridge = androidHost.AccessibilityBridge;
+
+        androidHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
+        androidHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
+        androidHost.SurfaceRecreated += () => SurfaceRecreated?.Invoke();
+        androidHost.SurfaceStateChanged += state => SurfaceStateChanged?.Invoke(state);
+        androidHost.AppLifecycleChanged += state => AppLifecycleChanged?.Invoke(state);
+        androidHost.SafeAreaChanged += insets => SafeAreaChanged?.Invoke(insets);
+    }
+
+    public MobilePlatformHost(IosSurfaceHost iosHost)
+    {
+        ArgumentNullException.ThrowIfNull(iosHost);
+        Platform = TargetPlatformKind.IOS;
+        _iosHost = iosHost;
+        _lifecycleHost = iosHost;
+        ImeBridge = iosHost.ImeBridge;
+        VirtualKeyboard = iosHost.ImeBridge;
+        Clipboard = iosHost.Clipboard;
+        AccessibilityBridge = iosHost.AccessibilityBridge;
+
+        iosHost.SurfaceStateChanged += state => SurfaceStateChanged?.Invoke(state);
+        iosHost.AppLifecycleChanged += state => AppLifecycleChanged?.Invoke(state);
+        iosHost.SafeAreaChanged += insets => SafeAreaChanged?.Invoke(insets);
+    }
+
+    /// <inheritdoc />
+    public TargetPlatformKind Platform { get; }
+
+    /// <inheritdoc />
     public RenderExecutionMode PreferredExecutionMode => RenderExecutionMode.DualThreadPipelined;
 
-    public WindowMetrics CurrentMetrics { get; private set; } = new(
-        390f, 844f, 3f,
-        safeArea ?? new SafeAreaInsets(Top: 47f, Right: 0f, Bottom: 34f, Left: 0f));
+    /// <summary>Underlying Android host when <see cref="Platform"/> is <see cref="TargetPlatformKind.Android"/>.</summary>
+    public AndroidSurfaceHost? AndroidHost => _androidHost;
 
+    /// <summary>Underlying iOS host when <see cref="Platform"/> is <see cref="TargetPlatformKind.IOS"/>.</summary>
+    public IosSurfaceHost? IosHost => _iosHost;
+
+    /// <summary>Active mobile IME bridge (<see cref="AndroidImeBridge"/> or <see cref="IosImeBridge"/>).</summary>
+    public IImeBridge ImeBridge { get; }
+
+    /// <summary>Active virtual keyboard controller.</summary>
+    public IVirtualKeyboardController VirtualKeyboard { get; }
+
+    /// <summary>Active mobile clipboard bridge (<see cref="AndroidClipboard"/> or <see cref="IosClipboard"/>).</summary>
+    public IClipboard Clipboard { get; }
+
+    /// <summary>Active mobile accessibility bridge (<see cref="AndroidAccessibilityBridge"/> or <see cref="IosAccessibilityBridge"/>).</summary>
+    public IAccessibilityBridge AccessibilityBridge { get; }
+
+    /// <inheritdoc />
+    public SurfaceState SurfaceState => _lifecycleHost.SurfaceState;
+
+    /// <inheritdoc />
+    public MobileAppLifecycleState AppLifecycleState => _lifecycleHost.AppLifecycleState;
+
+    /// <inheritdoc />
+    public MobileOrientation Orientation => _lifecycleHost.Orientation;
+
+    /// <inheritdoc />
+    public WindowMetrics CurrentMetrics => _lifecycleHost.CurrentMetrics;
+
+    /// <summary>Raised when the underlying mobile surface is destroyed (Android <c>surfaceDestroyed</c>).</summary>
     public event Action? SurfaceDestroyed;
+
+    /// <summary>Raised when the underlying mobile surface is created or recreated.</summary>
     public event Action? SurfaceRecreated;
 
+    /// <inheritdoc />
+    public event Action<SurfaceState>? SurfaceStateChanged;
+
+    /// <inheritdoc />
+    public event Action<MobileAppLifecycleState>? AppLifecycleChanged;
+
+    /// <inheritdoc />
+    public event Action<SafeAreaInsets>? SafeAreaChanged;
+
+    /// <summary>Links a <see cref="TouchInputRouter"/> to the underlying host for automatic cancellation on surface loss.</summary>
+    public void AttachTouchRouter(TouchInputRouter? router)
+    {
+        _androidHost?.AttachTouchRouter(router);
+        _iosHost?.AttachTouchRouter(router);
+    }
+
+    /// <inheritdoc />
     public IRenderBackend CreateRenderBackend()
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_iosHost is not null)
+        {
+            return _iosHost.CreateRenderBackend();
+        }
+
+        if (_androidHost is not null)
+        {
+            return _androidHost.CreateRenderBackend();
+        }
+
         var api = Platform == TargetPlatformKind.IOS ? ImpellerGraphicsApi.Metal : ImpellerGraphicsApi.Vulkan;
         return new ImpellerRenderBackend(api, PreferredExecutionMode);
     }
 
-    public void NotifyAndroidSurfaceLost() => SurfaceDestroyed?.Invoke();
-    public void NotifyAndroidSurfaceCreated() => SurfaceRecreated?.Invoke();
+    /// <inheritdoc />
+    public void OnSurfaceCreated(nint nativeSurfaceHandle, int physicalWidth, int physicalHeight, float scaleFactor)
+        => _lifecycleHost.OnSurfaceCreated(nativeSurfaceHandle, physicalWidth, physicalHeight, scaleFactor);
 
-    public void RequestAnimationFrame(Action onFrame) => onFrame();
-    public void Dispose() { }
+    /// <inheritdoc />
+    public void OnSurfaceChanged(int physicalWidth, int physicalHeight, float scaleFactor)
+        => _lifecycleHost.OnSurfaceChanged(physicalWidth, physicalHeight, scaleFactor);
+
+    /// <inheritdoc />
+    public void OnSurfaceDestroyed()
+        => _lifecycleHost.OnSurfaceDestroyed();
+
+    /// <inheritdoc />
+    public void OnAppLifecycleChanged(MobileAppLifecycleState state)
+        => _lifecycleHost.OnAppLifecycleChanged(state);
+
+    /// <inheritdoc />
+    public void OnSafeAreaChanged(SafeAreaInsets safeArea)
+        => _lifecycleHost.OnSafeAreaChanged(safeArea);
+
+    /// <summary>Backward-compatible convenience helper triggering Android surface loss.</summary>
+    public void NotifyAndroidSurfaceLost()
+    {
+        if (_androidHost is not null && _androidHost.SurfaceState != SurfaceState.Lost)
+        {
+            _androidHost.OnSurfaceDestroyed();
+            return;
+        }
+
+        SurfaceDestroyed?.Invoke();
+    }
+
+    /// <summary>Backward-compatible convenience helper triggering Android surface creation/recreation.</summary>
+    public void NotifyAndroidSurfaceCreated(nint nativeWindowHandle = 0x1001)
+    {
+        if (_androidHost is not null)
+        {
+            var m = _androidHost.CurrentMetrics;
+            var physW = Math.Max(1, (int)MathF.Round(m.LogicalWidth * m.ScaleFactor));
+            var physH = Math.Max(1, (int)MathF.Round(m.LogicalHeight * m.ScaleFactor));
+            _androidHost.OnSurfaceCreated(nativeWindowHandle, physW, physH, m.ScaleFactor);
+            return;
+        }
+
+        SurfaceRecreated?.Invoke();
+    }
+
+    /// <inheritdoc />
+    public void RequestAnimationFrame(Action onFrame)
+    {
+        ArgumentNullException.ThrowIfNull(onFrame);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (_androidHost is not null && !_androidHost.Choreographer.IsPaused)
+        {
+            _androidHost.Choreographer.RequestNextFrame(onFrame);
+            _ = _androidHost.Choreographer.OnVsyncTick();
+            return;
+        }
+
+        if (_iosHost is not null && !_iosHost.DisplayLink.IsPaused)
+        {
+            _iosHost.DisplayLink.RequestNextFrame(onFrame);
+            _ = _iosHost.DisplayLink.OnDisplayLinkTick();
+            return;
+        }
+
+        onFrame();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _androidHost?.Dispose();
+        _iosHost?.Dispose();
+    }
 }

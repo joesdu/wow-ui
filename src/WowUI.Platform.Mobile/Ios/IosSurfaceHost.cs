@@ -1,0 +1,520 @@
+using WowUI.Core;
+using WowUI.Platform.Abstractions;
+using WowUI.Rendering.Impeller;
+
+namespace WowUI.Platform.Mobile.Ios;
+
+/// <summary>Configuration options for <see cref="IosSurfaceHost"/>.</summary>
+public sealed class IosSurfaceHostOptions
+{
+    /// <summary>Initial logical display width in UIKit points (default 393pt — iPhone 15 Pro).</summary>
+    public float InitialLogicalWidth { get; init; } = 393f;
+
+    /// <summary>Initial logical display height in UIKit points (default 852pt — iPhone 15 Pro).</summary>
+    public float InitialLogicalHeight { get; init; } = 852f;
+
+    /// <summary>Initial Retina <c>contentScaleFactor</c> (2.0 for 2x displays, 3.0 for 3x Super Retina).</summary>
+    public float InitialScaleFactor { get; init; } = 3f;
+
+    /// <summary>Initial safe-area insets (defaults to Dynamic Island portrait).</summary>
+    public SafeAreaInsets InitialSafeArea { get; init; } = IosSafeAreaObserver.DynamicIslandPortrait;
+
+    /// <summary>Enables 120Hz ProMotion frame rate range on <see cref="IosDisplayLinkPacer"/>.</summary>
+    public bool EnableProMotion { get; init; } = true;
+
+    /// <summary>Preferred rendering execution mode (defaults to dual-thread pipelined).</summary>
+    public RenderExecutionMode PreferredExecutionMode { get; init; } = RenderExecutionMode.DualThreadPipelined;
+
+    /// <summary>Optional <c>CAMetalLayer</c> driver override for deterministic headless unit tests.</summary>
+    public IIosMetalLayerDriver? MetalLayerDriver { get; init; }
+
+    /// <summary>Optional controllable time source for <c>CADisplayLink</c> and touch gesture tests.</summary>
+    public TimeProvider? TimeProvider { get; init; }
+
+    /// <summary>Optional render backend surface bridge override for deterministic verification.</summary>
+    public IIosSurfaceBackendBridge? BackendBridge { get; init; }
+
+    /// <summary>
+    /// Controls whether <see cref="ImpellerIosSurfaceBridge"/> invokes <see cref="ImpellerRenderBackend"/>'s
+    /// live multi-platform Metal attach/detach/reattach APIs directly. Defaults to <see cref="OperatingSystem.IsIOS"/>;
+    /// tests using <c>IImpellerSurfaceTestRuntime</c> can set this to <see langword="true"/> to exercise the full backend path off-device.
+    /// </summary>
+    public bool? AttachNativeImpeller { get; init; }
+}
+
+/// <summary>
+/// Adapter bridging <see cref="IosSurfaceHost"/> Metal layer lifecycle onto <see cref="ImpellerRenderBackend"/>'s
+/// multi-platform Metal attachment APIs.
+/// </summary>
+public interface IIosSurfaceBackendBridge : IDisposable
+{
+    bool IsMetalAttached { get; }
+    int MetalAttachCount { get; }
+    int SurfaceDetachCount { get; }
+
+    void AttachMetal(
+        ImpellerRenderBackend backend,
+        IosMetalDrawableSource drawableSource,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor);
+
+    void DetachSurfaceKeepContext(ImpellerRenderBackend backend);
+    void OnSurfaceChanged(ImpellerRenderBackend backend, int physicalWidth, int physicalHeight, float scaleFactor);
+}
+
+/// <summary>
+/// Default <see cref="IIosSurfaceBackendBridge"/> wired directly onto <see cref="ImpellerRenderBackend"/>'s
+/// multi-platform <see cref="ImpellerRenderBackend.AttachMetalDrawableSource"/>,
+/// <see cref="ImpellerRenderBackend.ReattachMetalDrawableSource"/>, and
+/// <see cref="ImpellerRenderBackend.DetachSurfaceKeepContext"/> APIs.
+/// On non-iOS headless hosts (when <see cref="AttachNativeImpeller"/> is false), safely preserves headless
+/// frame submission without invoking absent Metal runtime entry points.
+/// </summary>
+public sealed class ImpellerIosSurfaceBridge : IIosSurfaceBackendBridge
+{
+    public ImpellerIosSurfaceBridge(bool? attachNativeImpeller = null)
+    {
+        AttachNativeImpeller = attachNativeImpeller ?? OperatingSystem.IsIOS();
+    }
+
+    /// <summary>When true, invokes <see cref="ImpellerRenderBackend"/>'s native Metal attach/detach/reattach methods directly.</summary>
+    public bool AttachNativeImpeller { get; }
+
+    public bool IsMetalAttached { get; private set; }
+    public int MetalAttachCount { get; private set; }
+    public int MetalReattachCount { get; private set; }
+    public int SurfaceDetachCount { get; private set; }
+
+    public void AttachMetal(
+        ImpellerRenderBackend backend,
+        IosMetalDrawableSource drawableSource,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor)
+    {
+        ArgumentNullException.ThrowIfNull(backend);
+        ArgumentNullException.ThrowIfNull(drawableSource);
+
+        if (AttachNativeImpeller)
+        {
+            if (backend.IsContextAlive && backend.ActiveSurfaceKind == ImpellerSurfaceKind.Metal)
+            {
+                backend.ReattachMetalDrawableSource(drawableSource, physicalWidth, physicalHeight, scaleFactor);
+                MetalReattachCount++;
+            }
+            else
+            {
+                backend.AttachMetalDrawableSource(drawableSource, physicalWidth, physicalHeight, scaleFactor);
+            }
+        }
+        else
+        {
+            backend.OnSurfaceChanged(physicalWidth, physicalHeight, scaleFactor);
+        }
+
+        IsMetalAttached = true;
+        MetalAttachCount++;
+    }
+
+    public void DetachSurfaceKeepContext(ImpellerRenderBackend backend)
+    {
+        ArgumentNullException.ThrowIfNull(backend);
+        if (!IsMetalAttached)
+        {
+            return;
+        }
+
+        if (AttachNativeImpeller)
+        {
+            backend.DetachSurfaceKeepContext();
+        }
+        else
+        {
+            backend.OnSurfaceChanged(0, 0, backend.SurfaceScaleFactor);
+        }
+
+        IsMetalAttached = false;
+        SurfaceDetachCount++;
+    }
+
+    public void OnSurfaceChanged(ImpellerRenderBackend backend, int physicalWidth, int physicalHeight, float scaleFactor)
+    {
+        ArgumentNullException.ThrowIfNull(backend);
+        backend.OnSurfaceChanged(physicalWidth, physicalHeight, scaleFactor);
+    }
+
+    public void Dispose()
+    {
+        IsMetalAttached = false;
+    }
+}
+
+/// <summary>
+/// iOS <c>UIView</c> / <c>CAMetalLayer</c> platform host implementing:
+/// <list type="bullet">
+///   <item>Pure-native Objective-C runtime (<c>/usr/lib/libobjc.A.dylib</c>) <c>CAMetalLayer</c> binding with Retina 2x/3x <c>contentScaleFactor</c> scaling.</item>
+///   <item><see cref="IosDisplayLinkPacer"/> (<c>CADisplayLink</c> 60/120Hz ProMotion + background pause preventing Metal GPU kills).</item>
+///   <item><see cref="IosSafeAreaObserver"/> (Dynamic Island / notch / home indicator + <c>UIKeyboardWillShow</c>/<c>Hide</c> into <see cref="WindowMetrics.SafeArea"/>).</item>
+///   <item><see cref="IosImeBridge"/> (<c>UITextInput</c>), <see cref="IosClipboard"/> (<c>UIPasteboard</c>), and <see cref="IosAccessibilityBridge"/> (<c>UIAccessibility</c>).</item>
+/// </list>
+/// </summary>
+public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
+{
+    private readonly IosSurfaceHostOptions _options;
+    private readonly IIosMetalLayerDriver _metalDriver;
+    private readonly IIosSurfaceBackendBridge _backendBridge;
+    private readonly bool _ownsBackendBridge;
+    private ImpellerRenderBackend? _backend;
+    private IosMetalDrawableSource? _drawableSource;
+    private TouchInputRouter? _touchRouter;
+    private nint _viewHandle;
+    private nint _metalLayerHandle;
+    private int _physicalWidth;
+    private int _physicalHeight;
+    private bool _disposed;
+
+    public IosSurfaceHost(IosSurfaceHostOptions? options = null)
+    {
+        _options = options ?? new IosSurfaceHostOptions();
+        _metalDriver = _options.MetalLayerDriver ?? LiveIosMetalLayerDriver.Shared;
+        _ownsBackendBridge = _options.BackendBridge is null;
+        _backendBridge = _options.BackendBridge ?? new ImpellerIosSurfaceBridge(_options.AttachNativeImpeller);
+
+        SafeAreaObserver = new IosSafeAreaObserver(_options.InitialSafeArea);
+        DisplayLink = new IosDisplayLinkPacer(_options.EnableProMotion, _options.TimeProvider);
+        ImeBridge = new IosImeBridge(SafeAreaObserver);
+        Clipboard = new IosClipboard();
+        AccessibilityBridge = new IosAccessibilityBridge();
+
+        var scale = MathF.Max(1f, _options.InitialScaleFactor);
+        _physicalWidth = Math.Max(1, (int)MathF.Round(_options.InitialLogicalWidth * scale));
+        _physicalHeight = Math.Max(1, (int)MathF.Round(_options.InitialLogicalHeight * scale));
+        CurrentMetrics = new WindowMetrics(
+            _options.InitialLogicalWidth,
+            _options.InitialLogicalHeight,
+            scale,
+            SafeAreaObserver.CurrentSafeArea);
+
+        SafeAreaObserver.SafeAreaChanged += OnObserverSafeAreaChanged;
+    }
+
+    /// <summary>QuartzCore <c>CADisplayLink</c> 60/120Hz ProMotion frame pacer.</summary>
+    public IosDisplayLinkPacer DisplayLink { get; }
+
+    /// <summary>Hardware safe-area and virtual keyboard inset observer.</summary>
+    public IosSafeAreaObserver SafeAreaObserver { get; }
+
+    /// <summary>UIKit <c>UITextInput</c> IME and virtual keyboard controller.</summary>
+    public IosImeBridge ImeBridge { get; }
+
+    /// <summary>UIKit <c>UIPasteboard</c> clipboard bridge.</summary>
+    public IosClipboard Clipboard { get; }
+
+    /// <summary>UIKit <c>UIAccessibility</c> / VoiceOver bridge over <c>SemanticsTree</c>.</summary>
+    public IosAccessibilityBridge AccessibilityBridge { get; }
+
+    /// <summary>Bound <c>UIView</c> native pointer (optional diagnostic handle).</summary>
+    public nint ViewHandle => _viewHandle;
+
+    /// <summary>Bound <c>CAMetalLayer</c> native pointer (0 when no layer is attached).</summary>
+    public nint MetalLayerHandle => _metalLayerHandle;
+
+    /// <summary>Active Metal drawable source wrapping <see cref="MetalLayerHandle"/>, or null when detached.</summary>
+    public IosMetalDrawableSource? DrawableSource => _drawableSource;
+
+    /// <summary>Current physical drawable width in pixels.</summary>
+    public int PhysicalWidth => _physicalWidth;
+
+    /// <summary>Current physical drawable height in pixels.</summary>
+    public int PhysicalHeight => _physicalHeight;
+
+    /// <summary>Attached <see cref="ImpellerRenderBackend"/>, if any.</summary>
+    public ImpellerRenderBackend? RenderBackend => _backend;
+
+    /// <summary>Exposes the active surface backend bridge for lifecycle diagnostics and tests.</summary>
+    public IIosSurfaceBackendBridge BackendBridge => _backendBridge;
+
+    /// <summary>Number of redraw requests triggered by layer creation, Retina resize, or foreground resume.</summary>
+    public int RedrawRequestCount { get; private set; }
+
+    /// <inheritdoc />
+    public SurfaceState SurfaceState { get; private set; } = SurfaceState.None;
+
+    /// <inheritdoc />
+    public MobileAppLifecycleState AppLifecycleState { get; private set; } = MobileAppLifecycleState.Created;
+
+    /// <inheritdoc />
+    public MobileOrientation Orientation { get; private set; } = MobileOrientation.Portrait;
+
+    /// <inheritdoc />
+    public WindowMetrics CurrentMetrics { get; private set; }
+
+    /// <inheritdoc />
+    public event Action<SurfaceState>? SurfaceStateChanged;
+
+    /// <inheritdoc />
+    public event Action<MobileAppLifecycleState>? AppLifecycleChanged;
+
+    /// <inheritdoc />
+    public event Action<SafeAreaInsets>? SafeAreaChanged;
+
+    /// <summary>Raised whenever <see cref="CurrentMetrics"/> changes.</summary>
+    public event Action<WindowMetrics>? MetricsChanged;
+
+    /// <summary>Raised whenever a new Metal frame should be rendered.</summary>
+    public event Action? RedrawRequested;
+
+    /// <summary>Links a <see cref="TouchInputRouter"/> so active gestures cancel on backgrounding or surface loss.</summary>
+    public void AttachTouchRouter(TouchInputRouter? router) => _touchRouter = router;
+
+    /// <summary>Creates and attaches an <see cref="ImpellerRenderBackend"/> configured for Metal.</summary>
+    public ImpellerRenderBackend CreateRenderBackend()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var backend = new ImpellerRenderBackend(ImpellerGraphicsApi.Metal, _options.PreferredExecutionMode);
+        AttachRenderBackend(backend);
+        return backend;
+    }
+
+    /// <summary>Attaches an externally constructed <see cref="ImpellerRenderBackend"/> to this iOS Metal host.</summary>
+    public void AttachRenderBackend(ImpellerRenderBackend backend)
+    {
+        ArgumentNullException.ThrowIfNull(backend);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        _backend = backend;
+        if (SurfaceState == SurfaceState.Active && _drawableSource is not null)
+        {
+            _backendBridge.AttachMetal(backend, _drawableSource, _physicalWidth, _physicalHeight, CurrentMetrics.ScaleFactor);
+        }
+    }
+
+    /// <summary>
+    /// Attaches a UIKit <c>UIView</c> and its backing <c>CAMetalLayer</c> using logical points and Retina <paramref name="contentScaleFactor"/>.
+    /// </summary>
+    public void AttachMetalView(
+        nint uiViewHandle,
+        nint caMetalLayerHandle,
+        float logicalWidth,
+        float logicalHeight,
+        float contentScaleFactor)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _viewHandle = uiViewHandle;
+        var scale = MathF.Max(1f, contentScaleFactor);
+        var physW = Math.Max(1, (int)MathF.Round(MathF.Max(1f, logicalWidth) * scale));
+        var physH = Math.Max(1, (int)MathF.Round(MathF.Max(1f, logicalHeight) * scale));
+        OnSurfaceCreated(caMetalLayerHandle, physW, physH, scale);
+    }
+
+    /// <inheritdoc />
+    public void OnSurfaceCreated(nint nativeSurfaceHandle, int physicalWidth, int physicalHeight, float scaleFactor)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (nativeSurfaceHandle == 0)
+        {
+            throw new ArgumentException("CAMetalLayer handle must be non-zero.", nameof(nativeSurfaceHandle));
+        }
+
+        _drawableSource?.Dispose();
+        _metalLayerHandle = nativeSurfaceHandle;
+
+        var clampedScale = MathF.Max(1f, scaleFactor);
+        UpdateMetricsCore(physicalWidth, physicalHeight, clampedScale);
+
+        _drawableSource = new IosMetalDrawableSource(
+            nativeSurfaceHandle,
+            _physicalWidth,
+            _physicalHeight,
+            clampedScale,
+            _metalDriver);
+
+        var isBackground = AppLifecycleState is MobileAppLifecycleState.Paused or MobileAppLifecycleState.Stopped or MobileAppLifecycleState.Destroyed;
+        _drawableSource.SetBackgroundSuspended(isBackground);
+
+        if (_backend is { IsDisposed: false } backend)
+        {
+            _backendBridge.AttachMetal(backend, _drawableSource, _physicalWidth, _physicalHeight, clampedScale);
+        }
+
+        TransitionSurfaceState(SurfaceState.Active);
+        DisplayLink.UpdateSurfaceState(SurfaceState.Active);
+        RequestRedraw();
+    }
+
+    /// <inheritdoc />
+    public void OnSurfaceChanged(int physicalWidth, int physicalHeight, float scaleFactor)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var clampedScale = MathF.Max(1f, scaleFactor);
+        UpdateMetricsCore(physicalWidth, physicalHeight, clampedScale);
+
+        _drawableSource?.OnDrawableResize(_physicalWidth, _physicalHeight, clampedScale);
+        if (_backend is { IsDisposed: false } backend)
+        {
+            _backendBridge.OnSurfaceChanged(backend, _physicalWidth, _physicalHeight, clampedScale);
+        }
+
+        if (SurfaceState == SurfaceState.Active && _physicalWidth > 0 && _physicalHeight > 0)
+        {
+            RequestRedraw();
+        }
+    }
+
+    /// <summary>
+    /// Handles a UIKit Retina <c>contentScaleFactor</c> change (e.g. 2x -> 3x or external AirPlay/display move),
+    /// preserving logical point dimensions while recomputing physical <c>CAMetalLayer.drawableSize</c>.
+    /// </summary>
+    public void OnRetinaScaleChanged(float newContentScaleFactor)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var clampedScale = MathF.Max(1f, newContentScaleFactor);
+        var physW = Math.Max(1, (int)MathF.Round(CurrentMetrics.LogicalWidth * clampedScale));
+        var physH = Math.Max(1, (int)MathF.Round(CurrentMetrics.LogicalHeight * clampedScale));
+        OnSurfaceChanged(physW, physH, clampedScale);
+    }
+
+    /// <inheritdoc />
+    public void OnSurfaceDestroyed()
+    {
+        if (_disposed || SurfaceState == SurfaceState.Lost)
+        {
+            return;
+        }
+
+        _touchRouter?.CancelAllActiveTouches();
+        DisplayLink.UpdateSurfaceState(SurfaceState.Lost);
+
+        if (_backend is { IsDisposed: false } backend)
+        {
+            _backendBridge.DetachSurfaceKeepContext(backend);
+        }
+
+        _drawableSource?.Dispose();
+        _drawableSource = null;
+        _metalLayerHandle = 0;
+
+        TransitionSurfaceState(SurfaceState.Lost);
+    }
+
+    /// <inheritdoc />
+    public void OnAppLifecycleChanged(MobileAppLifecycleState state)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        AppLifecycleState = state;
+        var isBackground = state is MobileAppLifecycleState.Paused or MobileAppLifecycleState.Stopped or MobileAppLifecycleState.Destroyed;
+        DisplayLink.UpdateLifecycleState(state);
+        _drawableSource?.SetBackgroundSuspended(isBackground);
+        AppLifecycleChanged?.Invoke(state);
+
+        if (isBackground)
+        {
+            _touchRouter?.CancelAllActiveTouches();
+        }
+        else if (state == MobileAppLifecycleState.Resumed && SurfaceState == SurfaceState.Active)
+        {
+            RequestRedraw();
+        }
+    }
+
+    /// <inheritdoc />
+    public void OnSafeAreaChanged(SafeAreaInsets safeArea)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        SafeAreaObserver.UpdateHardwareSafeArea(safeArea);
+    }
+
+    /// <summary>Updates device orientation and optionally switches hardware safe-area insets.</summary>
+    public void SetOrientation(MobileOrientation orientation, SafeAreaInsets? updatedSafeArea = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        Orientation = orientation;
+        if (updatedSafeArea.HasValue)
+        {
+            SafeAreaObserver.UpdateHardwareSafeArea(updatedSafeArea.Value);
+        }
+    }
+
+    /// <summary>Triggers a redraw request for the next active <c>CADisplayLink</c> tick.</summary>
+    public void RequestRedraw()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        RedrawRequestCount++;
+        RedrawRequested?.Invoke();
+    }
+
+    private void OnObserverSafeAreaChanged(SafeAreaInsets merged)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        CurrentMetrics = CurrentMetrics with { SafeArea = merged };
+        SafeAreaChanged?.Invoke(merged);
+        MetricsChanged?.Invoke(CurrentMetrics);
+    }
+
+    private void UpdateMetricsCore(int physicalWidth, int physicalHeight, float scaleFactor)
+    {
+        _physicalWidth = Math.Max(0, physicalWidth);
+        _physicalHeight = Math.Max(0, physicalHeight);
+
+        var logicalWidth = _physicalWidth > 0 ? _physicalWidth / scaleFactor : 0f;
+        var logicalHeight = _physicalHeight > 0 ? _physicalHeight / scaleFactor : 0f;
+        CurrentMetrics = new WindowMetrics(logicalWidth, logicalHeight, scaleFactor, SafeAreaObserver.CurrentSafeArea);
+        MetricsChanged?.Invoke(CurrentMetrics);
+    }
+
+    private void TransitionSurfaceState(SurfaceState next)
+    {
+        if (SurfaceState == next)
+        {
+            return;
+        }
+
+        SurfaceState = next;
+        SurfaceStateChanged?.Invoke(next);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (SurfaceState == SurfaceState.Active)
+        {
+            OnSurfaceDestroyed();
+        }
+
+        _disposed = true;
+        SafeAreaObserver.SafeAreaChanged -= OnObserverSafeAreaChanged;
+
+        _drawableSource?.Dispose();
+        _drawableSource = null;
+
+        if (_ownsBackendBridge)
+        {
+            _backendBridge.Dispose();
+        }
+
+        DisplayLink.Dispose();
+        ImeBridge.Dispose();
+        AccessibilityBridge.Dispose();
+        _backend = null;
+        _touchRouter = null;
+        _viewHandle = 0;
+        _metalLayerHandle = 0;
+    }
+}
