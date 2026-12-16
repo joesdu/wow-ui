@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M0-05c`（阻塞：需用户同意安装 MSVC C++ 生成工具）。阻塞期间可先做 `M0-06`。**
+**下一个任务：`M0-06`（恢复 `latest-recommended` 分析级别并清零警告）。**
 
 ---
 
@@ -33,7 +33,7 @@
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
 | 测试 | 7 个 xUnit 测试 | 不足 |
-| Native AOT 发布 | ILC 全程序编译 0 个 AOT/裁剪警告；完全裁剪版运行通过；**最终链接因本机缺少 MSVC 未完成** | 部分验证 |
+| Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
 
@@ -53,7 +53,7 @@
 | TD-12 | Swapchain 在窗口缩放 / 最小化 / DPI 变化时的行为未专门验证 | M4-02 |
 | TD-13 | `DualThreadPipelined` 仅为枚举值，未实现 | M4-09 |
 | TD-14 | 无 CI | M0-08 |
-| TD-15 | 启动到首帧耗时波动大（同一机器实测 285 ~ 2343 ms），尚未拆分各阶段耗时；可能因素包括冷磁盘缓存、Vulkan 驱动初始化、同步加载约 22 MB 系统字体（未证实） | M10-03 |
+| TD-15 | 冷启动稳定性未知：预热后首帧时间稳定（AOT 中位数 176 ms、裁剪 JIT 中位数 396 ms），但新产物首次运行曾出现 2343 ms；尚未拆分各阶段耗时（磁盘缓存、Vulkan 驱动初始化、同步加载约 22 MB 系统字体均未证实） | M10-03 |
 
 ## 2. 待决策事项（D）
 
@@ -75,11 +75,14 @@
 - [x] **M0-02** Win32 + Avalonia.NImpeller（Vulkan）首个原生 GPU 窗口。完成于 2026-12-16；验证：`--smoke-test 45 --screenshot` 呈现 45/45 帧、退出码 0、截屏人工验收。
 - [x] **M0-03** 编写 `AGENTS.md`、本路线图，加入提交署名拦截钩子。完成于 2026-12-16；验证：`git hook run commit-msg` 正反例测试通过。
 - [x] **M0-04** 首次提交，并将解决方案虚拟目录重组为 `src/{Core,Rendering,Platforms,Controls,Compiler}`、`tooling/{DevTools,LanguageServer,Grammars,VSCode,VisualStudio}`、`samples`、`tests`、`Solution Items`、`docs`（仅修改 `WowUI.slnx`，磁盘目录不变）。完成于 2026-12-16；验证：提交 `3507d5d`，作者与提交者均为用户 git 身份，`git log --format=%(trailers)` 为空，commit-msg 钩子通过；重组后构建 0 警告 0 错误、测试 7/7。
-- [~] **M0-05** Native AOT 发布验证（拆分为 a/b/c）。
+- [x] **M0-05** Native AOT 发布验证（拆分为 a/b/c）。完成于 2026-12-16。
   - [x] **M0-05a** AOT 编译分析。完成于 2026-12-16；验证：`dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -p:IlcUseEnvironmentalTools=true`（跳过 vswhere 检查），ILC 完成全程序编译生成 19.4 MB 目标文件，**0 个 `IL2xxx` / `IL3xxx` 警告**（含 `Avalonia.NImpeller`），仅最终 `link` 步骤因找不到链接器失败（退出码 9009）。
   - [x] **M0-05b** 完全裁剪运行时验证。完成于 2026-12-16；验证：`dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -p:WowUIVerifyTrimmed=true -o artifacts/trimmed/win-x64`（`TrimMode=full`、自包含、JIT），0 个 IL 警告；产物 29.0 MB / 77 个文件，`impeller.dll`（6.9 MB）正确输出；`--smoke-test 45` 呈现 45/45 帧、退出码 0。
-  - [ ] **M0-05c** 链接并运行 Native AOT 可执行文件。**阻塞**：本机未安装 MSVC C++ 生成工具与 Windows SDK（vswhere 未找到任何 Visual Studio 实例）。需用户同意安装「Visual Studio Build Tools」的「使用 C++ 的桌面开发」工作负载。
-    - 验收：`dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -o artifacts/aot/win-x64` 成功；AOT 产物 `--smoke-test 45` 退出码 0；在此记录产物体积，以及多次运行的 `TimeToFirstFrame`（取中位数）。
+  - [x] **M0-05c** 链接并运行 Native AOT 可执行文件。完成于 2026-12-16；前置：经用户同意安装 Visual Studio Build Tools 2026（18.13.1，`VCTools` 工作负载 + 推荐组件）。验证：
+    - `dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -o artifacts/aot/win-x64` 成功（约 16 s），0 个 IL 警告。
+    - 产物体积：`WowUI.Demo.Desktop.exe` 3.99 MB + `impeller.dll` 6.56 MB = **可部署合计约 10.6 MB**（不含 `.pdb`；对比完全裁剪的自包含 JIT 版 29.0 MB）。
+    - 预热后与裁剪 JIT 版交替各运行 5 次 `--smoke-test 45`：全部退出码 0、呈现 45/45；`TimeToFirstFrame` **AOT 中位数 176 ms**（171 ~ 199），裁剪 JIT 中位数 396 ms（388 ~ 404）。
+    - AOT 产物截屏与 JIT 版画面一致（人工验收）。
 - [ ] **M0-06** 恢复 `AnalysisLevel=latest-recommended`，清零警告；确需豁免的规则在 `.editorconfig` 中逐条降级并注明理由。（TD-11）
   - 验收：完整构建 0 警告。
 - [ ] **M0-07** 本地一键校验脚本 `build/verify.ps1`：构建 → 测试 → 无头演示 → 可选 GPU 冒烟测试（`-Gpu` 开关）。

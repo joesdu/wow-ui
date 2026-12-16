@@ -81,8 +81,9 @@ dotnet run --project samples/WowUI.Demo.Desktop -- --smoke-test 45 --screenshot 
 dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -p:WowUIVerifyTrimmed=true -o artifacts/trimmed/win-x64
 .\artifacts\trimmed\win-x64\WowUI.Demo.Desktop.exe --smoke-test 45
 
-# Native AOT 发布（需要 MSVC C++ 生成工具与 Windows SDK）
+# Native AOT 发布（需要 MSVC C++ 生成工具与 Windows SDK，本机已具备）
 dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -o artifacts/aot/win-x64
+.\artifacts\aot\win-x64\WowUI.Demo.Desktop.exe --smoke-test 45
 ```
 
 > 不要用全局 `-p:PublishTrimmed=true` 发布示例：该属性会在还原阶段作用到 netstandard2.0 源生成器项目并报 NETSDK1124。请使用项目级开关 `WowUIVerifyTrimmed`。
@@ -93,6 +94,7 @@ dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -o artifacts/aot
 - 全部测试通过；**新增行为必须有对应测试**，修复缺陷必须有能复现该缺陷的测试。
 - 修改渲染、平台、窗口、布局或样式相关代码时，必须运行 GPU 冒烟测试（退出码 0、呈现帧数等于渲染帧数），并截屏人工查看画面。
 - 修改 `src/WowUI.Compiler*` 时，确认 `samples/` 中所有 `.wowui` 仍可编译。
+- 修改原生互操作、序列化、泛型或新增依赖时，必须执行 Native AOT 发布：0 个 `IL2xxx`/`IL3xxx` 警告，且 AOT 产物通过 GPU 冒烟测试。
 - ROADMAP 已更新。
 
 ---
@@ -168,7 +170,7 @@ dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -o artifacts/aot
 - 已安装 .NET SDK 11.0.101（`global.json` 锁定 11.0.100 + latestFeature）。
 - 未安装 android / ios / wasm-tools 工作负载；未安装 Node.js。安装任何工具前须征得用户同意。
 - 具备 Vulkan（`vulkan-1.dll`），可运行 GPU 冒烟测试。
-- **未安装** Visual Studio / MSVC C++ 生成工具与 Windows SDK：Native AOT 只能完成 ILC 编译分析，无法链接出可执行文件（见 ROADMAP M0-05c）。
+- **已安装** Visual Studio Build Tools 2026（18.13.1，C++ 桌面开发工作负载）：可完整执行 Native AOT 发布。安装程序提示「重启以完成安装」，目前未重启亦可正常链接。
 
 ---
 
