@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：Wave 8 进行中 —— `M8` 工具链（`M8-01`/`M8-02` 预备/`M8-03`/`M8-06`；`M8-05` 已完成，`M8-04` 已由 `HR-02` 替代）与 `M10` 剩余项（`M10-01`/`M10-03`/`M10-05`；`M10-02` 与 `M10-04` 已完成）。`M1`~`M7`（均 100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：Wave 8 进行中 —— `M8` 工具链（`M8-01`/`M8-02` 预备/`M8-03` 待合入；`M8-05` 与 `M8-06` 已完成，`M8-04` 已由 `HR-02` 替代）与 `M10` 剩余项（`M10-01`/`M10-03`/`M10-05`；`M10-02` 与 `M10-04` 已完成）。`M1`~`M7`（均 100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -30,13 +30,13 @@
 | LSP 语言服务 | 全量同步、简单补全/悬停/诊断 | 原型 |
 | VS Code 扩展 | 代码已写，**未实测**（本机无 Node.js, 本机有 Bun 是否可以用bun来开发） | 骨架 |
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
-| F12 DevTools | Agent、盒模型叠加层、GPU 纹理显存与 LRU 遥测、WebSocket (`/ws`) 实时推送、在线样式/Token 编辑、6 阶段帧耗时火焰图与内存趋势图（M8-05 完成；应用内 F12 面板见 M8-06） | 可用 |
+| F12 DevTools | Agent、盒模型叠加层（含 `ClipOperation.Difference` 排除裁剪）、GPU 纹理显存与 LRU 遥测、WebSocket (`/ws`) 实时推送、在线样式/Token 编辑、6 阶段帧火焰图与内存趋势图、以及 100% 由 WowUI 自身绘制的 Vulkan 原生应用内 F12 面板 `InAppDevToolsPanel`（M8-05、M8-06 完成） | 可用 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
 | 控件库与 Ant Design v5 | `ScrollView`（三平台物理滚动）/`VirtualListHost`（定高+变高 Fenwick 树）/`OverlayPositioner`（12 方位自动翻转偏移）/`PortalOverlayManager` 原语 + 22 组 AntD v5 `[DesignToken]` 组件 Token 及源生成 `*Patch` + 25 份作用域样式表 + Basic/Form/Feedback/Data Display 全量组件 + `AntWaveEffect` 与全局 `Motion` 开关 + `samples/WowUI.Demo.Gallery` 实时主题编辑器三主题演示（M7 全部完成） | 可用 |
-| 测试 | 757 个 xUnit 测试（含 11 项 Release ZeroAlloc `0 B / 0 GC` 回归） | 持续扩充 |
+| 测试 | 759 个 xUnit 测试（含 12 项 Release ZeroAlloc `0 B / 0 GC` 回归） | 持续扩充 |
 | NuGet 打包与文档 | 21 个库包（SemVer `0.1.0-alpha.1`、MIT、`.snupkg`、`WowUI.Compiler` 分析器 + `buildTransitive/WowUI.Compiler.props`）+ 外部消费者烟雾脚本 `build/pack.ps1` + 4 份开发者文档 | 可用 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
-| Native AOT 发布 | `Demo.Desktop`（14.0 MB，含 DevTools v2 WebSocket）与 `Demo.Gallery`（10.54 MB）Win32 Native AOT 发布均 0 个 IL 警告，Vulkan GPU 冒烟与三主题截屏验收通过（仅 win-x64 已验证） | 可用 |
+| Native AOT 发布 | `Demo.Desktop`（14.1 MB，含 DevTools v2 WebSocket + 原生应用内 F12 面板）与 `Demo.Gallery`（10.54 MB）Win32 Native AOT 发布均 0 个 IL 警告，Vulkan GPU 冒烟与截屏验收通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
 
@@ -318,7 +318,9 @@
 - [x] **M8-05** DevTools v2：WebSocket 推送、元素树交互选择、样式在线编辑、Token 编辑器、帧耗时火焰图、内存趋势图。完成于 2026-12-16。
   - 实现：在 `src/WowUI.DevTools.Protocol/DevToolsModels.cs` 新增 100% 源生成 JSON（`DevToolsJsonContext`，零反射）DTO（`MemorySampleDto`/`DevToolsCommandDto`/`DevToolsCommandResultDto`/`DevToolsWsMessageDto`，扩展 `DevToolsFullSnapshotDto` 与 `ThemeTokenSnapshotDto.Motion`）；在 `src/WowUI.DevTools/MemoryTrendRingBuffer.cs` 与 `DevToolsAgent.cs` 新增定长稳态零分配环形趋势缓冲 `MemoryTrendRingBuffer`、`ExcludedSubtreeRoot` 过滤（覆盖 `SnapshotNode`/`Overlay`/`selectNode`/`pickAt`/`setInlineStyle`/`clearInlineStyle`）、`LayoutStacking.HitTest` 拾取与经 `ReactiveScheduler.PostToFrame` 严格封送至 UI 线程的 `CaptureFullSnapshotAsync` / `ExecuteCommand` / `ExecuteCommandAsync`（零反射 `switch` 覆盖全部 12 项内联属性与负值/零值守卫、`clearInlineStyle`、`updateTheme`、`setOverlayFlags`）；在 `src/WowUI.DevTools/DevToolsRemoteServer.cs` 基于纯 BCL `HttpListenerContext.AcceptWebSocketAsync` 实现 `/ws` WebSocket 实时推送与双向命令（无锁引用计数 `WsClientSession` + 2 s 每客户端发送超时 + 临时端口 `port: 0` + HTTP `POST /api/command` 回退 + `426`/`405` 状态校验），升级内嵌远程 F12 页面（可点击 Elements 树、4 层盒模型图、在线样式与 Token/主题编辑器、6 阶段 `<canvas>` 帧火焰图与内存/GC/GPU 趋势图）并接入 `samples/WowUI.Demo.Desktop/Program.cs`。
   - 验证：新增 `tests/WowUI.Tests/DevToolsV2Tests.cs`（4 项确定性测试，覆盖 `MemoryTrendRingBuffer` 稳态 `0 B / 0 GC` 推入、12 项样式编辑/负值拒收/排除子树/主题/叠加层与可控时钟、本地临时端口真实 WebSocket 推送+双向命令 UI 线程封送+HTTP 426/405/400 回退）；主分支 `b466f65` `.\build\verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、757/757 测试全过、无头通过、GPU 45/45、Native AOT 发布 **0 个 IL 警告** / 可部署 14.0 MB、AOT 冒烟 45/45）；`-c Release` 全部 11/11 ZeroAlloc 回归套件通过（`0 B / 0 GC`）。
-- [ ] **M8-06** 应用内 F12 面板（由 WowUI 自身绘制）。
+- [x] **M8-06** 应用内 F12 面板（由 WowUI 自身绘制）。完成于 2026-12-16。
+  - 实现：在 `src/WowUI.DevTools/WowUI.DevTools.csproj` 新增无环 `WowUI.Controls` 引用；新增 `src/WowUI.DevTools/InAppDevToolsPanel.cs`（100% 由 WowUI 自身通过 Vulkan/Impeller 原生绘制，零 HTML/浏览器），以 `RepaintBoundary | RelayoutBoundary` + `PositionType.Fixed` + `z-index: 9000` 独立作用域样式停靠右侧/底部，提供 `Elements`（自动排除面板自身子树、可滚动节点树、4 层彩色盒模型胶囊、`-Opacity`/`+Opacity`/`Radius 14`/`Reset` 快速在线样式按钮与实时盒模型高亮联动）、`Tokens`（主题哈希/算法/5 组语义色块与一键 `Light`/`Dark`/`Dark+Compact` 切换）、`Perf`（FPS/帧耗时/RepaintBoundary 命中率与 6 阶段堆叠+分项比例条）与 `Memory`（Heap/GC/NodeArena/StyleSheetCache/GPU 纹理缓存与趋势柱图）4 个交互标签页，以及 `Bounds`/`RB`/`×` 顶栏控件；关闭与释放时彻底卸载全部节点并清理 `ExcludedSubtreeRoot` 与事件订阅；在 `DevToolsOverlayRenderer.PaintOverlay` 对 `ExcludedSubtreeRoot` 施加 `ClipOperation.Difference` 差集裁剪防止底层边界描边越界绘到面板上方；接入 `samples/WowUI.Demo.Desktop/Program.cs`（F12 键/按钮一键开关、指针与滚轮路由）并新增 `--devtools-test --screenshot` 自动化实机验收。
+  - 验证：在 `tests/WowUI.Tests/DevToolsV2Tests.cs` 新增 2 项测试（5 轮开关 0 节点/0 Effect 泄漏、自身排除、4 标签切换、点击选中与主题按钮回调；关闭后稳态 200 帧 `0 B / 0 GC`）；主分支 `105abdf` `.\build\verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、759/759 测试全过、无头通过、GPU 45/45、Native AOT 发布 **0 个 IL 警告** / 可部署 14.1 MB、AOT 冒烟 45/45）；主分支 Native AOT 实机 `--devtools-test --screenshot` 通过（`PanelRect=(584,0,376x540) | SelfExcluded=True | TreeRows=15 | Selected='+1 Reactive Click' | TabsVerified=Elements/Tokens/Perf/Memory | DarkThemeSwitched=True | ZeroLeakUnmount=True (Nodes 15->15) | Presented=27`），主分支 AOT 实机截屏人工目检通过（零重叠/裁切/越界描边）；`-c Release` 全部 12/12 ZeroAlloc 回归套件通过（`0 B / 0 GC`）。
 
 ## M9 跨平台
 
