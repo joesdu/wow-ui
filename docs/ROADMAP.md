@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：Wave 8 最终收口 —— 仅余 `M10-05`（CI 多平台矩阵，同步更新 `WowUI.slnx` 注册 `WowUI.Benchmarks`、`check-aot-budget.ps1` 与 `aot-budgets.json`）。`M8` 核心项（`M8-01`/`M8-03`/`M8-05`/`M8-06`；`M8-04` 由 `HR-02` 替代，`M8-02` VS VSIX 保持 `[~]` 部分完成）与 `M10-01`~`M10-04` 均已完成；`M1`~`M7`（均 100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13`、`TD-15` 已关闭，`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。`M0-08` CI 待提供远程仓库后接入。**
+**下一个任务：里程碑 `M9` 跨平台（`M9-01`~`M9-05`，其中 `M9-01`/`M9-02` 前需先确认 `D-05`，`M9-05` 前需先确认 `D-01`）；以及可选 `M0-08`（接入远程仓库激活云端 CI）与 `M8-02`（需 Visual Studio 扩展开发工作负载完成完整 `.vsix` 构建）。当前 `M0-01`~`M0-07`、`M1`~`M7`（均 100%）、`HR`（100%）、`M8` 核心项（`M8-01`/`M8-03`/`M8-05`/`M8-06`；`M8-04` 由 `HR-02` 替代，`M8-02` 保持 `[~]` 部分完成）与 `M10`（100%）已全部完成；`TD-01`~`TD-09`、`TD-11`~`TD-13`、`TD-15` 已关闭，`TD-14` CI 工作流已落地待远程仓库实跑；`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。**
 
 ---
 
@@ -20,7 +20,7 @@
 
 | 模块 | 现状 | 成熟度 |
 | :--- | :--- | :--- |
-| 工程结构 | 27 个项目、`WowUI.slnx`、中央包管理、.NET SDK 11.0.101 | 可用 |
+| 工程结构 | 28 个项目、`WowUI.slnx`、中央包管理、.NET SDK 11.0.101 | 可用 |
 | Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，支持按需渲染、缩放/最小化/DPI 重建、RepaintBoundary 原生缓存、裁剪/`SaveLayer`/2D 变换矩阵、`box-shadow` 阴影与线性/径向渐变背景、`Sdcb.SimdCodecs 2.1.0` 图片解码与 `ImpellerTexture` LRU 纹理缓存、富文本基线/省略号/按需 CJK 字体、`DualThreadPipelined` 双线程流水线、视觉回归比对与 WebGPU v2 二进制同步，以及完整输入/焦点/文本编辑/IME/Windows UI Automation 无障碍提供程序（M4、M5 全部完成），截屏验收通过，退出码 0 | 可用 |
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02）；直接兼容 `CommunityToolkit.Mvvm 8.4.2`（`[ObservableProperty]`/`[RelayCommand]`/`IAsyncRelayCommand`、`CompiledBinding.ToSignal`/`BindPropertyPath` 与 `CommandBinding` `:loading`/`:disabled` 同步，Native AOT 实根化 0 IL 警告） | 可用 |
@@ -33,10 +33,11 @@
 | F12 DevTools | Agent、盒模型叠加层（含 `ClipOperation.Difference` 排除裁剪）、GPU 纹理显存与 LRU 遥测、WebSocket (`/ws`) 实时推送、在线样式/Token 编辑、6 阶段帧火焰图与内存趋势图、以及 100% 由 WowUI 自身绘制的 Vulkan 原生应用内 F12 面板 `InAppDevToolsPanel`（M8-05、M8-06 完成） | 可用 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
 | 控件库与 Ant Design v5 | `ScrollView`（三平台物理滚动）/`VirtualListHost`（定高+变高 Fenwick 树）/`OverlayPositioner`（12 方位自动翻转偏移）/`PortalOverlayManager` 原语 + 22 组 AntD v5 `[DesignToken]` 组件 Token 及源生成 `*Patch` + 25 份作用域样式表 + Basic/Form/Feedback/Data Display 全量组件 + `AntWaveEffect` 与全局 `Motion` 开关 + `samples/WowUI.Demo.Gallery` 实时主题编辑器三主题演示（M7 全部完成） | 可用 |
-| 测试 | 777 个 xUnit 测试（含 12 项 Release ZeroAlloc `0 B / 0 GC` 回归）+ 7 项 Bun VS Code / AOT LSP E2E 测试 + 9 项 BenchmarkDotNet 套件 | 持续扩充 |
-| NuGet 打包与文档 | 21 个库包（SemVer `0.1.0-alpha.1`、MIT、`.snupkg`、`WowUI.Compiler` 分析器 + `buildTransitive/WowUI.Compiler.props`）+ 外部消费者烟雾脚本 `build/pack.ps1` + 4 份开发者文档 | 可用 |
+| 测试 | 778 个 xUnit 测试（含 12 项 Release ZeroAlloc `0 B / 0 GC` 回归）+ 7 项 Bun VS Code / AOT LSP E2E 测试 + 9 项 BenchmarkDotNet 套件 | 持续扩充 |
+| NuGet 打包与文档 | 21 个库包（SemVer `0.1.0-alpha.1`、MIT、`.snupkg`、`WowUI.Compiler` 分析器 + `buildTransitive/WowUI.Compiler.props`）+ 外部消费者烟雾脚本 `build/pack.ps1` + 5 份开发者文档（含 `docs/BENCHMARKS_AND_AOT.md`） | 可用 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | 全 4 目标 Win32 Native AOT 0 IL 警告并纳入 `build/check-aot-budget.ps1` 门禁：`Demo.Desktop`（14.15/16.00 MB，205 ms）、`Demo.Gallery`（10.54/12.50 MB，193 ms）、`Demo.HotReload`（9.69/11.50 MB，185 ms）、`wowui-lsp`（3.86/5.50 MB，27.0 ms）（仅 win-x64 已验证） | 可用 |
+| CI 工作流 | 已落地 `.github/workflows/ci.yml`（4 作业：零署名校验、`windows-x64` 构建/测试/ZeroAlloc/AOT 预算/NuGet 打包、`ubuntu`/`macos` 跨平台无头验证、`vscode-extension` Bun E2E + `.vsix`；本地 YAML/脚本校验通过，云端 GitHub Actions 运行待 `M0-08` 接入远程仓库后实测，未验证） | 已编写（云端未验证） |
 
 ## 1. 已知技术债（TD）
 
@@ -55,7 +56,7 @@
 | TD-11 | ~~为压制 87 条 CA 警告，`AnalysisLevel` 由 `latest-recommended` 降为 `latest`~~ 已解决 | M0-06 ✔ |
 | TD-12 | ~~Swapchain 在窗口缩放 / 最小化 / DPI 变化时的行为未专门验证~~ 已解决 | M4-02 ✔ |
 | TD-13 | ~~`DualThreadPipelined` 仅为枚举值，未实现~~ 已解决 | M4-09 ✔ |
-| TD-14 | 无 CI | M0-08 |
+| TD-14 | CI 工作流 `.github/workflows/ci.yml` 已于 `M10-05` 落地并完成本地校验，尚待用户提供远程仓库以在云端实际触发运行（云端执行未验证） | M10-05 ✔（工作流）、M0-08（远程仓库） |
 | TD-15 | ~~冷启动阶段拆分采集与 AOT 预算待收敛~~ 已解决：`M4-07` 按需加载 CJK 字体将字体 I/O 由 `22.1 MB / 26.8 ms` 降至 `3.3 MB / 9.7 ms`；`M10-03` 建立全 4 个 AOT 目标的显式体积与 5 轮中位冷启动预算（`build/aot-budgets.json`）及自动化门禁 `build/check-aot-budget.ps1`（含 `Speed` vs `Size` 评估，剩余主耗时为 Vulkan 上下文初始化 ~97 ms + Swapchain ~25 ms，实测全部远低于 300 ms 预算） | M4-07 ✔、M10-03 ✔ |
 
 ## 2. 待决策事项（D）
@@ -363,7 +364,9 @@
 - [x] **M10-04** NuGet 打包、版本策略、文档站点。完成于 2026-12-16。
   - 实现：在 `Directory.Build.props` 集中配置 SemVer 2.0 `Version=0.1.0-alpha.1`、`PackageLicenseExpression=MIT`、`RepositoryType=git`、`PackageReadmeFile=README.md`、`IncludeSymbols=true`/`SymbolPackageFormat=snupkg`、`ContinuousIntegrationBuild`（CI/`GITHUB_ACTIONS` 条件）及基于仓库根路径锚定（`StartsWith('$(_WowUiNormalizedRoot)src/')`）的打包策略（`src/` 下 21 个库包 `<IsPackable>true</IsPackable>`，`samples/`/`tests/`/`benchmarks/`/`tooling/` 与独立 AOT CLI `WowUI.LanguageServer` 设为 `false`）；配置 `src/WowUI.Compiler/WowUI.Compiler.csproj` 将内置 `WowUI.Compiler.Core` 源码的 `WowUI.Compiler.dll` 打包至 `analyzers/dotnet/cs/` 并随包提供 `buildTransitive/WowUI.Compiler.props`（自动为直接/传递消费者注入 `**\*.wowui` 的 `<AdditionalFiles>` 与 `<Watch>`），补齐全部 `src/` 库包描述并在 `WowUI.Style`/`WowUI.AntDesign` 分析器引用标注 `PrivateAssets="all"`；新增纯 ASCII PowerShell 5.1 打包与外部消费者实测脚本 `build/pack.ps1`；新增 4 份经源码 API 核验的开发者文档（`docs/GETTING_STARTED.md`、`docs/WOWUI_SYNTAX.md`、`docs/COMPONENTS.md`、`docs/VERSIONING.md`）并连同 `build/pack.ps1`/`build/visual-diff.ps1` 注册至 `WowUI.slnx`。
   - 验证：新增 `tests/WowUI.Tests/PackagingVerificationTests.cs`（6 项）；主分支 `ebcabf4` 实跑 `.\build\pack.ps1` 全 3 步通过（`21 .nupkg, 20 .snupkg (Release, v0.1.0-alpha.1)`，`analyzers/dotnet/cs/WowUI.Compiler.dll` + `buildTransitive/WowUI.Compiler.props` 校验通过，仓库外独立 `.NET 11` 消费者无手写 `<AdditionalFiles>` 编跑通过：`[NuGetSmoke] PASS | Clicks=1 | LightBg=#FFFFFF | DarkBg=#141414 | Layout=320x86 | PatchHeight=28`）；`build/pack.ps1` 非 ASCII 字节数 = `0`；主分支 `.\build\verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（0 警告 0 错误、753/753 测试全过、无头通过、GPU 45/45、AOT 0 个 IL 警告 / 13.1 MB、AOT 45/45），`-c Release` 全部 10/10 ZeroAlloc 回归通过（`0 B / 0 GC`）。
-- [ ] **M10-05** CI 多平台矩阵。
+- [x] **M10-05** CI 多平台矩阵。完成于 2026-12-16（至此里程碑 **M10 100% 完成**；注：本地已完成 YAML 语法、纯 ASCII、契约测试与 Windows 端全部门禁脚本实测，云端 GitHub Actions `windows-latest` / `ubuntu-latest` / `macos-latest` 实机执行待用户提供远程仓库完成 `M0-08` 后验证，标注为**云端未验证**）。
+  - 实现：新增纯 ASCII GitHub Actions 多平台工作流 `.github/workflows/ci.yml`（`permissions: contents: read`、`concurrency` 防重复、`.NET 11.x` 配 `dotnet-quality: preview`），定义 4 个作业 —— (1) `commit-attribution-guard`（`ubuntu-latest`，复用 POSIX `sh .githooks/commit-msg` 对推送/PR 提交区间执行零署名校验）；(2) `windows-x64`（`windows-latest`，执行 `build/verify.ps1` 无 GPU 校验、`Release ZeroAlloc` 回归、`build/check-aot-budget.ps1 -SkipGpu` 全 4 目标 AOT 体积与无头/LSP 启动预算门禁及 `build/pack.ps1` NuGet 打包与消费者烟雾测试并上传 `.nupkg`/`.snupkg` 产物）；(3) `cross-platform`（`ubuntu-latest` / `macos-latest` 矩阵，执行 `WowUI.slnx` `-warnaserror` 构建、xUnit 过滤跨平台无头测试、Release `ZeroAlloc` 回归，并在 Linux 额外发布 Native AOT `wowui-lsp` 产物 `wowui-lsp-linux-x64` 供下游使用）；(4) `vscode-extension`（`ubuntu-latest`，安装 Bun 1.4.5 并下载 `wowui-lsp-linux-x64`，以 `WOWUI_LSP_PATH` 实跑 `bun test` E2E 与 `bun run package` 打包上传 `.vsix`）；更新 `WowUI.slnx` 注册 `benchmarks/WowUI.Benchmarks/WowUI.Benchmarks.csproj`（使解决方案共 28 个项目）、`.github/workflows/ci.yml`、`build/check-aot-budget.ps1`、`build/aot-budgets.json`、`docs/BENCHMARKS_AND_AOT.md` 及工具链脚本/测试文件；新增汇总性能与 AOT 预算实测基线的开发者文档 `docs/BENCHMARKS_AND_AOT.md`；在 `tests/WowUI.Tests/PackagingVerificationTests.cs` 新增 `CiWorkflow_HasValidYamlStructureRequiredJobsAndSolutionRegistration` 契约测试（第 7 项，校验纯 ASCII、4 作业结构、`dotnet-quality: preview`、`check-aot-budget.ps1 -SkipGpu`、`WOWUI_LSP_PATH` 及 `WowUI.slnx` 注册完整性）。
+  - 验证：主分支 `6c52379` 实测 `.github/workflows/ci.yml` 非 ASCII 字节数 = `0`、`Bun.YAML.parse` 解析通过（4 作业：`commit-attribution-guard, windows-x64, cross-platform, vscode-extension`）；`.\build\verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（28 个项目完整重建 0 警告 0 错误、**778/778** 测试全过、无头通过、GPU 冒烟 45/45、Native AOT 发布 **0 个 IL 警告** / 可部署 **14.1 MB**、AOT 冒烟 45/45）；`dotnet test WowUI.slnx -c Release --filter "FullyQualifiedName~ZeroAlloc"` 全部 **12/12 PASS（`0 B / 0 GC`）**；`.\build\pack.ps1` 全 3 步通过（验证纳入 `WowUI.slnx` 后的 `WowUI.Benchmarks` 仍保持 `IsPackable=false`，稳定产出 `21 .nupkg, 20 .snupkg`，消费者烟雾 `[NuGetSmoke] PASS`）。云端 GitHub Actions 运行待推送至远程仓库后验证（未验证）。
 
 ## HR 热重载（Debug 双路径热重载）
 
