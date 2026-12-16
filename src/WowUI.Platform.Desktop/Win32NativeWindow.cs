@@ -1,7 +1,9 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using WowUI.Core;
 using WowUI.Platform.Abstractions;
 
 namespace WowUI.Platform.Desktop;
@@ -230,6 +232,10 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint WM_SETCURSOR = 0x0020;
     private const uint WM_KEYDOWN = 0x0100;
     private const uint WM_CHAR = 0x0102;
+    private const uint WM_IME_STARTCOMPOSITION = Win32ImeDecoder.WmImeStartComposition;
+    private const uint WM_IME_ENDCOMPOSITION = Win32ImeDecoder.WmImeEndComposition;
+    private const uint WM_IME_COMPOSITION = Win32ImeDecoder.WmImeComposition;
+    private const uint WM_IME_SETCONTEXT = Win32ImeDecoder.WmImeSetContext;
     private const uint WM_MOUSEMOVE = Win32InputDecoder.WmMouseMove;
     private const uint WM_LBUTTONDOWN = Win32InputDecoder.WmLeftButtonDown;
     private const uint WM_LBUTTONUP = Win32InputDecoder.WmLeftButtonUp;
@@ -251,7 +257,10 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private static ushort _registeredClassAtom;
 
     private readonly string _className = "WowUI_Win32_NativeWindow";
+    private readonly Win32CallbackExceptionTrap _callbackExceptions = new();
     private CursorKind _cursor = CursorKind.Default;
+    private LayoutRect _lastImeCaretRect;
+    private bool _hasImeCaretRect;
     private char _pendingHighSurrogate;
     private bool _disposed;
 
@@ -287,6 +296,11 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     public event Action<DesktopKey>? KeyDown;
     public event Action<string>? TextInput;
     public event Action<char>? CharReceived;
+    public event Action? ImeCompositionStarted;
+    public event Action<ImeCompositionUpdate>? ImeCompositionUpdated;
+    public event Action<string>? ImeCompositionCommitted;
+    public event Action? ImeCompositionCanceled;
+    public event Action? ImeCompositionEnded;
     public event Action? PaintRequested;
 
     public Win32NativeWindow(string title, int logicalWidth = 960, int logicalHeight = 640)
@@ -407,9 +421,74 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         }
     }
 
+    /// <summary>
+    /// Updates Win32 IMM32 composition and candidate window coordinates to track <paramref name="logicalCaretRect"/>
+    /// (scaled to physical client pixels using <see cref="ScaleFactor"/>).
+    /// </summary>
+    public bool UpdateImeWindowPosition(LayoutRect logicalCaretRect)
+    {
+        _lastImeCaretRect = logicalCaretRect;
+        _hasImeCaretRect = true;
+
+        var hwnd = Hwnd;
+        if (!OperatingSystem.IsWindows() || hwnd == 0 || IsClosing)
+        {
+            return false;
+        }
+
+        var himc = ImmGetContext(hwnd);
+        if (himc == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            Win32ImeDecoder.CreateImeForms(logicalCaretRect, ScaleFactor, out var compForm, out var candForm);
+            var compOk = ImmSetCompositionWindow(himc, &compForm) != 0;
+            var candOk = ImmSetCandidateWindow(himc, &candForm) != 0;
+            return compOk || candOk;
+        }
+        finally
+        {
+            _ = ImmReleaseContext(hwnd, himc);
+        }
+    }
+
+    /// <summary>Cancels any active IMM32 composition session on this window.</summary>
+    public bool CancelImeComposition()
+    {
+        var hwnd = Hwnd;
+        if (!OperatingSystem.IsWindows() || hwnd == 0 || IsClosing)
+        {
+            return false;
+        }
+
+        var himc = ImmGetContext(hwnd);
+        if (himc == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            return ImmNotifyIME(himc, Win32ImeDecoder.NiCompositionStr, Win32ImeDecoder.CpsCancel, 0) != 0;
+        }
+        finally
+        {
+            _ = ImmReleaseContext(hwnd, himc);
+        }
+    }
+
     /// <summary>Sends a raw Win32 message directly to this window's HWND (intended for automated platform verification).</summary>
     public nint SendNativeMessage(uint msg, nuint wParam, nint lParam)
-        => Hwnd != 0 ? SendMessageW(Hwnd, msg, wParam, lParam) : 0;
+    {
+        var hwnd = Hwnd;
+        if (hwnd == 0) return 0;
+        var res = SendMessageW(hwnd, msg, wParam, lParam);
+        _callbackExceptions.ThrowIfCaptured();
+        return res;
+    }
 
     /// <summary>Captures the DWM-composited client region of this window to a 24-bit BMP file for visual verification.</summary>
     public bool CaptureClientAreaBmp(string filePath)
@@ -491,6 +570,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     /// <summary>Processes all pending Win32 messages without blocking. Returns false when window is closing.</summary>
     public bool PollEvents()
     {
+        _callbackExceptions.ThrowIfCaptured();
         MSG msg;
         while (PeekMessageW(&msg, 0, 0, 0, PM_REMOVE) != 0)
         {
@@ -502,6 +582,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             // TranslateMessage returns whether a WM_CHAR was produced, not an error code.
             _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
+            _callbackExceptions.ThrowIfCaptured();
         }
         return !IsClosing;
     }
@@ -641,7 +722,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         return true;
     }
 
-    private nint HandleMessage(uint msg, nuint wParam, nint lParam)
+    private nint HandleMessage(nint hwnd, uint msg, nuint wParam, nint lParam)
     {
         switch (msg)
         {
@@ -649,7 +730,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 return 1; // Impeller clears and draws the entire client area on GPU
 
             case WM_PAINT:
-                _ = ValidateRect(Hwnd, null);
+                _ = ValidateRect(hwnd, null);
                 PaintRequested?.Invoke();
                 return 0;
 
@@ -776,21 +857,205 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 }
                 return 0;
 
+            case WM_IME_SETCONTEXT:
+                var filteredSetContext = Win32ImeDecoder.FilterSetContextLParam(lParam, HasInlinePreeditRenderer);
+                return DefWindowProcW(hwnd, msg, wParam, filteredSetContext);
+
+            case WM_IME_STARTCOMPOSITION:
+                var suppressStartUi = HasInlinePreeditRenderer;
+                if (_hasImeCaretRect)
+                {
+                    _ = UpdateImeWindowPosition(_lastImeCaretRect);
+                }
+                ImeCompositionStarted?.Invoke();
+                if (suppressStartUi)
+                {
+                    return 0;
+                }
+                break;
+
+            case WM_IME_COMPOSITION:
+                if (HandleImeComposition(hwnd, wParam, lParam, out var imeResult))
+                {
+                    return imeResult;
+                }
+                break;
+
+            case WM_IME_ENDCOMPOSITION:
+                var suppressEndUi = HasInlinePreeditRenderer;
+                ImeCompositionEnded?.Invoke();
+                if (suppressEndUi)
+                {
+                    return 0;
+                }
+                break;
+
             case WM_CLOSE:
                 IsClosing = true;
                 // Failure leaves the window alive but IsClosing already ends the frame loop.
-                _ = DestroyWindow(Hwnd);
+                _ = DestroyWindow(hwnd);
                 return 0;
 
             case WM_DESTROY:
                 IsClosing = true;
-                _ = _windows.TryUnregister(Hwnd);
+                _ = _windows.TryUnregister(hwnd);
                 Hwnd = 0;
                 PostQuitMessage(0);
                 return 0;
         }
 
-        return DefWindowProcW(Hwnd, msg, wParam, lParam);
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    /// <summary>True only when an inline preedit renderer (<see cref="ImeCompositionUpdated"/>) is attached.</summary>
+    private bool HasInlinePreeditRenderer => ImeCompositionUpdated is not null;
+
+    private bool HandleImeComposition(nint hwnd, nuint wParam, nint lParam, out nint result)
+    {
+        result = 0;
+        var flags = Win32ImeDecoder.ClassifyCompositionFlags(lParam);
+
+        // Snapshot listeners BEFORE reading/invoking so delivery accounting cannot drift if callbacks unsubscribe.
+        var commitHandler = ImeCompositionCommitted;
+        var updateHandler = ImeCompositionUpdated;
+        var cancelHandler = ImeCompositionCanceled;
+        var hasInlinePreedit = updateHandler is not null;
+
+        string? committedText = null;
+        string? preeditText = null;
+        var preeditCursor = 0;
+        var hasPreeditPayload = false;
+
+        if (!flags.IsCancelOrClear
+            && (flags.HasResultString || flags.HasCompositionString || flags.HasCursorPosition))
+        {
+            var himc = ImmGetContext(hwnd);
+            if (himc != 0)
+            {
+                try
+                {
+                    // Process GCS_RESULTSTR before GCS_COMPSTR/GCS_CURSORPOS for multi-clause commit+continue messages.
+                    if (flags.HasResultString && commitHandler is not null)
+                    {
+                        committedText = ReadImmCompositionString(himc, Win32ImeDecoder.GcsResultStr);
+                    }
+
+                    if ((flags.HasCompositionString || flags.HasCursorPosition) && updateHandler is not null)
+                    {
+                        preeditText = ReadImmCompositionString(himc, Win32ImeDecoder.GcsCompStr);
+                        if (preeditText is not null)
+                        {
+                            var rawCursor = ImmGetCompositionStringW(himc, Win32ImeDecoder.GcsCursorPos, null, 0);
+                            preeditCursor = Win32ImeDecoder.DecodeCompositionCursor(rawCursor, preeditText.Length);
+                            hasPreeditPayload = true;
+                        }
+                    }
+                }
+                finally
+                {
+                    // Always release HIMC before invoking managed callbacks so callbacks can safely update caret coordinates.
+                    _ = ImmReleaseContext(hwnd, himc);
+                }
+            }
+        }
+
+        var deliveredResult = false;
+        var deliveredComposition = false;
+        var deliveredCancel = false;
+
+        if (flags.IsCancelOrClear)
+        {
+            if (cancelHandler is not null)
+            {
+                cancelHandler();
+                deliveredCancel = true;
+            }
+        }
+        else
+        {
+            if (commitHandler is not null && committedText is not null)
+            {
+                if (committedText.Length > 0)
+                {
+                    commitHandler(committedText);
+                }
+                deliveredResult = true;
+            }
+
+            if (updateHandler is not null && hasPreeditPayload && preeditText is not null)
+            {
+                updateHandler(new ImeCompositionUpdate(preeditText, preeditCursor));
+                deliveredComposition = true;
+            }
+        }
+
+        Win32ImeDecoder.ComputeCompositionForwardFlags(
+            lParam,
+            hasInlinePreedit,
+            deliveredResult,
+            deliveredComposition,
+            deliveredCancel,
+            out var shouldForward,
+            out var forwardLParam);
+
+        if (!shouldForward)
+        {
+            result = 0;
+            return true;
+        }
+
+        if (forwardLParam == lParam)
+        {
+            return false;
+        }
+
+        result = DefWindowProcW(hwnd, WM_IME_COMPOSITION, wParam, forwardLParam);
+        return true;
+    }
+
+    private static string? ReadImmCompositionString(nint himc, uint index)
+    {
+        var byteLen = ImmGetCompositionStringW(himc, index, null, 0);
+        if (byteLen < 0 || byteLen > Win32ImeDecoder.MaxImeStringBytes)
+        {
+            return null;
+        }
+        if (byteLen == 0)
+        {
+            return string.Empty;
+        }
+
+        if (byteLen <= 512)
+        {
+            Span<byte> stackBuf = stackalloc byte[byteLen];
+            fixed (byte* pBuf = stackBuf)
+            {
+                var actualBytes = ImmGetCompositionStringW(himc, index, pBuf, (uint)byteLen);
+                if (actualBytes < 0 || actualBytes > byteLen)
+                {
+                    return null;
+                }
+                return Win32ImeDecoder.DecodeCompositionString(stackBuf[..actualBytes]);
+            }
+        }
+
+        var rented = ArrayPool<byte>.Shared.Rent(byteLen);
+        try
+        {
+            fixed (byte* pBuf = rented)
+            {
+                var actualBytes = ImmGetCompositionStringW(himc, index, pBuf, (uint)byteLen);
+                if (actualBytes < 0 || actualBytes > byteLen)
+                {
+                    return null;
+                }
+                return Win32ImeDecoder.DecodeCompositionString(rented.AsSpan(0, actualBytes));
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
     }
 
     private void HandleMouseWheel(nuint wParam, nint lParam, bool isHorizontal)
@@ -851,7 +1116,16 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     {
         if (_windows.TryGet(hwnd, out var window) && window is not null)
         {
-            return window.HandleMessage(msg, wParam, lParam);
+            try
+            {
+                return window.HandleMessage(hwnd, msg, wParam, lParam);
+            }
+            catch (Exception ex)
+            {
+                // Never allow managed exceptions to cross an [UnmanagedCallersOnly] reverse P/Invoke boundary in Native AOT.
+                window._callbackExceptions.Capture(ex);
+                return 0;
+            }
         }
         return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
@@ -971,6 +1245,24 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     [LibraryImport("user32.dll")]
     private static partial int ReleaseCapture();
+
+    [LibraryImport("imm32.dll")]
+    private static partial nint ImmGetContext(nint hWnd);
+
+    [LibraryImport("imm32.dll")]
+    private static partial int ImmReleaseContext(nint hWnd, nint hIMC);
+
+    [LibraryImport("imm32.dll")]
+    private static partial int ImmGetCompositionStringW(nint hIMC, uint dwIndex, void* lpBuf, uint dwBufLen);
+
+    [LibraryImport("imm32.dll")]
+    private static partial int ImmSetCompositionWindow(nint hIMC, Win32CompositionForm* lpCompForm);
+
+    [LibraryImport("imm32.dll")]
+    private static partial int ImmSetCandidateWindow(nint hIMC, Win32CandidateForm* lpCandidate);
+
+    [LibraryImport("imm32.dll")]
+    private static partial int ImmNotifyIME(nint hIMC, uint dwAction, uint dwIndex, uint dwValue);
 
     [LibraryImport("user32.dll")]
     private static partial int ScreenToClient(nint hWnd, POINT* lpPoint);

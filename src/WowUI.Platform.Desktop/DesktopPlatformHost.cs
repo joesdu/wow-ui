@@ -12,11 +12,14 @@ public sealed class DesktopPlatformHost : IPlatformHost
 {
     private readonly Win32NativeWindow? _window;
     private readonly IClipboard _clipboard;
+    private readonly IImeBridge _imeBridge;
+    private readonly Win32ImeBridge? _win32ImeBridge;
     private ImpellerRenderBackend? _attachedBackend;
 
     public DesktopPlatformHost(float width = 1280f, float height = 720f, float scaleFactor = 1f)
     {
         _clipboard = new InMemoryClipboard();
+        _imeBridge = new InMemoryImeBridge();
         CurrentMetrics = new WindowMetrics(width, height, scaleFactor, new SafeAreaInsets(0, 0, 0, 0));
     }
 
@@ -24,6 +27,16 @@ public sealed class DesktopPlatformHost : IPlatformHost
     {
         _window = window;
         _clipboard = OperatingSystem.IsWindows() ? new Win32Clipboard(window.Hwnd) : new InMemoryClipboard();
+        if (OperatingSystem.IsWindows())
+        {
+            var bridge = new Win32ImeBridge(window);
+            _imeBridge = bridge;
+            _win32ImeBridge = bridge;
+        }
+        else
+        {
+            _imeBridge = new InMemoryImeBridge();
+        }
         CurrentMetrics = new WindowMetrics(window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, new SafeAreaInsets(0, 0, 0, 0));
         window.Resized += (physW, physH, scale) =>
         {
@@ -43,6 +56,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
 
     public Win32NativeWindow? Window => _window;
     public IClipboard Clipboard => _clipboard;
+    public IImeBridge ImeBridge => _imeBridge;
 
     public TargetPlatformKind Platform =>
         OperatingSystem.IsMacOS() ? TargetPlatformKind.MacOS :
@@ -68,6 +82,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
     public void Dispose()
     {
         _attachedBackend = null;
+        _win32ImeBridge?.Dispose();
         _window?.Dispose();
     }
 }

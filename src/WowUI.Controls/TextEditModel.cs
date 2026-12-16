@@ -20,6 +20,11 @@ public sealed class TextEditModel
     private int _caretIndex;
     private int _selectionAnchor;
     private int _maxUndoDepth = 128;
+    private bool _isComposing;
+    private string _compositionText = string.Empty;
+    private int _compositionStart = -1;
+    private int _compositionReplaceEnd = -1;
+    private int _compositionCaretIndex;
 
     public TextEditModel(string? initialText = null, bool isMultiline = false)
     {
@@ -81,15 +86,42 @@ public sealed class TextEditModel
     /// <summary>Number of stored redo snapshots.</summary>
     public int RedoCount => _redoStack.Count;
 
+    /// <summary>True while an IME preedit composition session is active.</summary>
+    public bool IsComposing => _isComposing;
+
+    /// <summary>Live uncommitted IME preedit text, or <see cref="string.Empty"/> when not composing.</summary>
+    public string CompositionText => _compositionText;
+
+    /// <summary>UTF-16 start offset in <see cref="Text"/> where <see cref="CompositionText"/> is previewed, or <c>-1</c> when inactive.</summary>
+    public int CompositionStart => _compositionStart;
+
+    /// <summary>UTF-16 caret offset within <see cref="CompositionText"/> (always grapheme-cluster aligned).</summary>
+    public int CompositionCaretIndex => _compositionCaretIndex;
+
+    /// <summary>
+    /// Effective text to render: equals <see cref="Text"/> when idle, or <see cref="Text"/> with
+    /// <see cref="CompositionText"/> spliced inline at the active composition span without mutating committed <see cref="Text"/>.
+    /// </summary>
+    public string DisplayText => _isComposing
+        ? string.Concat(_text.AsSpan(0, _compositionStart), _compositionText.AsSpan(), _text.AsSpan(_compositionReplaceEnd))
+        : _text;
+
+    /// <summary>Effective UTF-16 caret offset in <see cref="DisplayText"/> (tracks live preedit cursor while composing).</summary>
+    public int DisplayCaretIndex => _isComposing ? _compositionStart + _compositionCaretIndex : _caretIndex;
+
     /// <summary>Raised whenever <see cref="Text"/> changes.</summary>
     public event Action? TextChanged;
 
     /// <summary>Raised whenever <see cref="CaretIndex"/> or <see cref="SelectionAnchor"/> changes.</summary>
     public event Action? SelectionChanged;
 
+    /// <summary>Raised whenever IME composition starts, updates, commits, cancels, or ends.</summary>
+    public event Action? CompositionChanged;
+
     /// <summary>Replaces the entire text programmatically, snapping the caret to the end.</summary>
     public void SetText(string? text, bool recordUndo = false)
     {
+        var compositionCleared = ClearCompositionSilently();
         var normalized = NormalizeText(text ?? string.Empty, IsMultiline);
         if (MaxLength is int maxLen && normalized.Length > maxLen)
         {
@@ -98,6 +130,10 @@ public sealed class TextEditModel
 
         if (string.Equals(_text, normalized, StringComparison.Ordinal))
         {
+            if (compositionCleared)
+            {
+                CompositionChanged?.Invoke();
+            }
             return;
         }
 
@@ -116,6 +152,10 @@ public sealed class TextEditModel
         _selectionAnchor = _caretIndex;
         TextChanged?.Invoke();
         SelectionChanged?.Invoke();
+        if (compositionCleared)
+        {
+            CompositionChanged?.Invoke();
+        }
     }
 
     /// <summary>Moves the caret to <paramref name="index"/> (snapped to a grapheme boundary) and clears any selection.</summary>
@@ -279,6 +319,7 @@ public sealed class TextEditModel
             }
         }
 
+        var compositionCleared = ClearCompositionSilently();
         PushUndoSnapshot();
         _text = string.Concat(_text.AsSpan(0, start), normalized.AsSpan(), _text.AsSpan(end));
         var nextCaret = start + normalized.Length;
@@ -286,6 +327,10 @@ public sealed class TextEditModel
         _selectionAnchor = nextCaret;
         TextChanged?.Invoke();
         SelectionChanged?.Invoke();
+        if (compositionCleared)
+        {
+            CompositionChanged?.Invoke();
+        }
         return true;
     }
 
@@ -341,10 +386,15 @@ public sealed class TextEditModel
             return false;
         }
 
+        var compositionCleared = ClearCompositionSilently();
         _redoStack.Add(new EditSnapshot(_text, _caretIndex, _selectionAnchor));
         var snapshot = _undoStack[^1];
         _undoStack.RemoveAt(_undoStack.Count - 1);
         RestoreSnapshot(snapshot);
+        if (compositionCleared)
+        {
+            CompositionChanged?.Invoke();
+        }
         return true;
     }
 
@@ -356,10 +406,15 @@ public sealed class TextEditModel
             return false;
         }
 
+        var compositionCleared = ClearCompositionSilently();
         _undoStack.Add(new EditSnapshot(_text, _caretIndex, _selectionAnchor));
         var snapshot = _redoStack[^1];
         _redoStack.RemoveAt(_redoStack.Count - 1);
         RestoreSnapshot(snapshot);
+        if (compositionCleared)
+        {
+            CompositionChanged?.Invoke();
+        }
         return true;
     }
 
@@ -411,6 +466,172 @@ public sealed class TextEditModel
 
     /// <summary>Handles a text input string delivered from <c>WM_CHAR</c> or platform text events.</summary>
     public bool HandleTextInput(string text) => InsertText(text);
+
+    /// <summary>Begins an IME composition session anchored at the current selection/caret without mutating <see cref="Text"/>.</summary>
+    public bool BeginComposition()
+    {
+        if (IsReadOnly)
+        {
+            return false;
+        }
+
+        if (_isComposing)
+        {
+            return true;
+        }
+
+        _isComposing = true;
+        _compositionStart = SelectionStart;
+        _compositionReplaceEnd = SelectionEnd;
+        _compositionText = string.Empty;
+        _compositionCaretIndex = 0;
+        CompositionChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>
+    /// Updates the live IME preedit string and preedit cursor offset (auto-starting composition when needed
+    /// for non-empty preedit updates, e.g. multi-clause CJK commit+continue messages).
+    /// </summary>
+    public bool UpdateComposition(string preeditText, int caretIndex = -1)
+    {
+        ArgumentNullException.ThrowIfNull(preeditText);
+        if (IsReadOnly)
+        {
+            return false;
+        }
+
+        var normalized = NormalizeText(preeditText, IsMultiline);
+        if (!_isComposing)
+        {
+            if (normalized.Length == 0)
+            {
+                return false;
+            }
+            _isComposing = true;
+            _compositionStart = SelectionStart;
+            _compositionReplaceEnd = SelectionEnd;
+        }
+
+        var snappedCaret = caretIndex < 0
+            ? normalized.Length
+            : SnapToGraphemeBoundary(normalized, caretIndex, roundUp: false);
+
+        _compositionText = normalized;
+        _compositionCaretIndex = snappedCaret;
+        CompositionChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>
+    /// Commits finalized IME text (replacing the composition anchor range as a single undoable edit)
+    /// and exits composition mode.
+    /// </summary>
+    public bool CommitComposition(string committedText)
+    {
+        ArgumentNullException.ThrowIfNull(committedText);
+        if (IsReadOnly)
+        {
+            return false;
+        }
+
+        var wasComposing = ClearCompositionSilently();
+        var inserted = !string.IsNullOrEmpty(committedText) && InsertText(committedText);
+        if (wasComposing)
+        {
+            CompositionChanged?.Invoke();
+        }
+        return inserted;
+    }
+
+    /// <summary>Cancels an active IME composition, restoring the original uncommitted text and selection untouched.</summary>
+    public bool CancelComposition()
+    {
+        if (!ClearCompositionSilently())
+        {
+            return false;
+        }
+
+        CompositionChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>Ends any active uncommitted IME composition (idempotent after <see cref="CommitComposition"/>).</summary>
+    public void EndComposition() => _ = CancelComposition();
+
+    /// <summary>
+    /// Wires this edit model to an <see cref="IImeBridge"/> for live preedit/commit/cancel delivery and
+    /// automatic caret-rectangle synchronization so the OS candidate window follows the caret.
+    /// Dispose the returned handle to detach cleanly.
+    /// </summary>
+    public IDisposable AttachImeBridge(IImeBridge bridge, Func<LayoutRect>? caretRectProvider = null)
+    {
+        ArgumentNullException.ThrowIfNull(bridge);
+
+        var hasLastRect = false;
+        var lastRect = default(LayoutRect);
+
+        void PushCaretRect(bool force)
+        {
+            if (caretRectProvider is null || (!bridge.IsTextInputActive && !bridge.IsComposing))
+            {
+                return;
+            }
+
+            var next = caretRectProvider();
+            if (force || !hasLastRect || next != lastRect)
+            {
+                hasLastRect = true;
+                lastRect = next;
+                bridge.UpdateCaretRect(next);
+            }
+        }
+
+        void OnStart()
+        {
+            _ = BeginComposition();
+            PushCaretRect(force: true);
+        }
+
+        void OnUpdate(ImeCompositionUpdate update)
+        {
+            _ = UpdateComposition(update.Text, update.CaretIndex);
+            PushCaretRect(force: false);
+        }
+
+        void OnCommit(string committed)
+        {
+            _ = CommitComposition(committed);
+            PushCaretRect(force: false);
+        }
+
+        void OnEnd()
+        {
+            EndComposition();
+            PushCaretRect(force: false);
+        }
+
+        void OnModelChanged() => PushCaretRect(force: false);
+
+        bridge.CompositionStarted += OnStart;
+        bridge.CompositionUpdated += OnUpdate;
+        bridge.CompositionCommitted += OnCommit;
+        bridge.CompositionEnded += OnEnd;
+        SelectionChanged += OnModelChanged;
+        TextChanged += OnModelChanged;
+        CompositionChanged += OnModelChanged;
+
+        return new ActionDisposable(() =>
+        {
+            bridge.CompositionStarted -= OnStart;
+            bridge.CompositionUpdated -= OnUpdate;
+            bridge.CompositionCommitted -= OnCommit;
+            bridge.CompositionEnded -= OnEnd;
+            SelectionChanged -= OnModelChanged;
+            TextChanged -= OnModelChanged;
+            CompositionChanged -= OnModelChanged;
+        });
+    }
 
     /// <summary>Processes standard keyboard editing and clipboard shortcuts.</summary>
     public bool HandleKeyDown(VirtualKey key, KeyModifiers modifiers = KeyModifiers.None, IClipboard? clipboard = null)
@@ -497,6 +718,17 @@ public sealed class TextEditModel
     {
         ArgumentNullException.ThrowIfNull(measurer);
         return MeasurePrefixWidth(measurer, _text, _caretIndex, fontSize);
+    }
+
+    /// <summary>
+    /// Computes the logical X coordinate of <see cref="DisplayCaretIndex"/> within <see cref="DisplayText"/>
+    /// (tracks live IME preedit caret during composition so candidate windows follow the active cursor).
+    /// </summary>
+    public float GetDisplayCaretX(ITextMeasurer measurer, float fontSize = 14f)
+    {
+        ArgumentNullException.ThrowIfNull(measurer);
+        var display = DisplayText;
+        return MeasurePrefixWidth(measurer, display, DisplayCaretIndex, fontSize);
     }
 
     /// <summary>Computes the logical horizontal <c>(StartX, EndX)</c> range of the active selection using <paramref name="measurer"/>.</summary>
@@ -630,12 +862,17 @@ public sealed class TextEditModel
             return false;
         }
 
+        var compositionCleared = ClearCompositionSilently();
         PushUndoSnapshot();
         _text = string.Concat(_text.AsSpan(0, start), _text.AsSpan(end));
         _caretIndex = start;
         _selectionAnchor = start;
         TextChanged?.Invoke();
         SelectionChanged?.Invoke();
+        if (compositionCleared)
+        {
+            CompositionChanged?.Invoke();
+        }
         return true;
     }
 
@@ -663,14 +900,39 @@ public sealed class TextEditModel
 
     private void UpdateSelection(int anchor, int caret)
     {
-        if (_selectionAnchor == anchor && _caretIndex == caret)
-        {
-            return;
-        }
-
+        var compositionCleared = ClearCompositionSilently();
+        var selectionChanged = _selectionAnchor != anchor || _caretIndex != caret;
         _selectionAnchor = anchor;
         _caretIndex = caret;
-        SelectionChanged?.Invoke();
+
+        if (selectionChanged)
+        {
+            SelectionChanged?.Invoke();
+        }
+        if (compositionCleared)
+        {
+            CompositionChanged?.Invoke();
+        }
+    }
+
+    private bool ClearCompositionSilently()
+    {
+        if (!_isComposing)
+        {
+            return false;
+        }
+
+        ClearCompositionFields();
+        return true;
+    }
+
+    private void ClearCompositionFields()
+    {
+        _isComposing = false;
+        _compositionText = string.Empty;
+        _compositionStart = -1;
+        _compositionReplaceEnd = -1;
+        _compositionCaretIndex = 0;
     }
 
     private static float MeasurePrefixWidth(ITextMeasurer measurer, string text, int length, float fontSize)

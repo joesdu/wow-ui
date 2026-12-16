@@ -42,11 +42,107 @@ public readonly record struct MouseWheelEvent(
     short RawDelta,
     bool IsHorizontal);
 
+/// <summary>Live IME composition (preedit) update payload containing the preedit string and UTF-16 caret offset within it.</summary>
+public readonly record struct ImeCompositionUpdate(string Text, int CaretIndex);
+
+/// <summary>Platform-neutral IME bridge managing text-input focus, caret/candidate positioning, and composition events.</summary>
 public interface IImeBridge
 {
+    /// <summary>True while a text input control has active IME input focus.</summary>
+    bool IsTextInputActive { get; }
+
+    /// <summary>True while an IME composition session is in progress.</summary>
+    bool IsComposing { get; }
+
+    /// <summary>Most recently reported logical caret rectangle in window client coordinates.</summary>
+    LayoutRect CaretRect { get; }
+
+    /// <summary>Raised when the platform IME begins a composition session.</summary>
+    event Action? CompositionStarted;
+
+    /// <summary>Raised whenever the live preedit string or preedit cursor changes.</summary>
+    event Action<ImeCompositionUpdate>? CompositionUpdated;
+
+    /// <summary>Raised when the IME commits finalized text (e.g. CJK phrase).</summary>
+    event Action<string>? CompositionCommitted;
+
+    /// <summary>Raised when the platform IME ends or cancels the current composition session.</summary>
+    event Action? CompositionEnded;
+
     void BeginTextInput(LayoutRect caretRect);
     void EndTextInput();
     void UpdateCaretRect(LayoutRect caretRect);
+}
+
+/// <summary>Deterministic headless <see cref="IImeBridge"/> for unit testing IME composition flows without an OS window.</summary>
+public sealed class InMemoryImeBridge : IImeBridge
+{
+    public bool IsTextInputActive { get; private set; }
+    public bool IsComposing { get; private set; }
+    public LayoutRect CaretRect { get; private set; }
+
+    /// <summary>Number of times <see cref="UpdateCaretRect"/> or <see cref="BeginTextInput"/> positioned the IME caret.</summary>
+    public int CaretRectUpdateCount { get; private set; }
+
+    public event Action? CompositionStarted;
+    public event Action<ImeCompositionUpdate>? CompositionUpdated;
+    public event Action<string>? CompositionCommitted;
+    public event Action? CompositionEnded;
+
+    public void BeginTextInput(LayoutRect caretRect)
+    {
+        IsTextInputActive = true;
+        CaretRect = caretRect;
+        CaretRectUpdateCount++;
+    }
+
+    public void EndTextInput()
+    {
+        if (IsComposing)
+        {
+            IsComposing = false;
+            CompositionEnded?.Invoke();
+        }
+        IsTextInputActive = false;
+    }
+
+    public void UpdateCaretRect(LayoutRect caretRect)
+    {
+        CaretRect = caretRect;
+        CaretRectUpdateCount++;
+    }
+
+    public void SimulateCompositionStart()
+    {
+        IsComposing = true;
+        CompositionStarted?.Invoke();
+    }
+
+    public void SimulateCompositionUpdate(string text, int caretIndex)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (!IsComposing)
+        {
+            IsComposing = true;
+            CompositionStarted?.Invoke();
+        }
+        CompositionUpdated?.Invoke(new ImeCompositionUpdate(text, Math.Clamp(caretIndex, 0, text.Length)));
+    }
+
+    public void SimulateCompositionCommit(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        CompositionCommitted?.Invoke(text);
+    }
+
+    public void SimulateCompositionEnd()
+    {
+        if (IsComposing)
+        {
+            IsComposing = false;
+        }
+        CompositionEnded?.Invoke();
+    }
 }
 
 /// <summary>Platform-neutral plain Unicode text clipboard contract (Native AOT safe).</summary>
