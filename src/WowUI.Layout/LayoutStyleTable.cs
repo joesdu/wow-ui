@@ -219,6 +219,71 @@ public enum PositionType : byte
     Fixed = 3
 }
 
+/// <summary>CSS <c>overflow</c> behavior controlling clipping and scrollability along an axis.</summary>
+public enum OverflowMode : byte
+{
+    /// <summary>Content is not clipped and may render outside the element's padding box (default).</summary>
+    Visible = 0,
+
+    /// <summary>Content is clipped to the element's padding box with no scrolling.</summary>
+    Hidden = 1,
+
+    /// <summary>Content is clipped to the element's padding box and may be scrolled via scroll offsets.</summary>
+    Scroll = 2
+}
+
+/// <summary>
+/// Per-node computed overflow scroll bounds and active scroll offset stored in <see cref="LayoutStyleTable"/>.
+/// Coordinates are in logical pixels relative to the container's padding box (scrollport).
+/// </summary>
+public struct NodeScrollState
+{
+    /// <summary>Current horizontal scroll offset in logical pixels (clamped to <c>[0, MaxScrollX]</c>).</summary>
+    public float ScrollOffsetX;
+
+    /// <summary>Current vertical scroll offset in logical pixels (clamped to <c>[0, MaxScrollY]</c>).</summary>
+    public float ScrollOffsetY;
+
+    /// <summary>Total scrollable content width in logical pixels (at least <see cref="ViewportWidth"/>).</summary>
+    public float ScrollContentWidth;
+
+    /// <summary>Total scrollable content height in logical pixels (at least <see cref="ViewportHeight"/>).</summary>
+    public float ScrollContentHeight;
+
+    /// <summary>Visible scrollport (padding-box) width computed during layout.</summary>
+    public float ViewportWidth;
+
+    /// <summary>Visible scrollport (padding-box) height computed during layout.</summary>
+    public float ViewportHeight;
+
+    /// <summary>Maximum valid horizontal scroll offset (<c>0</c> when <c>OverflowX != Scroll</c>).</summary>
+    public float MaxScrollX;
+
+    /// <summary>Maximum valid vertical scroll offset (<c>0</c> when <c>OverflowY != Scroll</c>).</summary>
+    public float MaxScrollY;
+
+    /// <summary>True once layout has computed scrollable content extents for this node.</summary>
+    public bool HasComputedBounds;
+}
+
+/// <summary>Read-only snapshot of a container's scrollport, scrollable content extent, and active scroll offset.</summary>
+public readonly record struct ScrollBounds(
+    float ViewportWidth,
+    float ViewportHeight,
+    float ScrollContentWidth,
+    float ScrollContentHeight,
+    float MaxScrollX,
+    float MaxScrollY,
+    float ScrollOffsetX,
+    float ScrollOffsetY)
+{
+    /// <summary>True when horizontal content exceeds the scrollport and horizontal scrolling is enabled.</summary>
+    public bool CanScrollX => MaxScrollX > 0f;
+
+    /// <summary>True when vertical content exceeds the scrollport and vertical scrolling is enabled.</summary>
+    public bool CanScrollY => MaxScrollY > 0f;
+}
+
 /// <summary>
 /// Extended CSS Flexbox &amp; positioning properties stored per node in <see cref="LayoutStyleTable"/>.
 /// All fields default to zero-initialized CSS defaults so <c>default(ExtendedLayoutStyle)</c> is valid
@@ -322,6 +387,12 @@ public struct ExtendedLayoutStyle
     /// <summary>Explicit CSS <c>z-index</c> stacking level when <see cref="HasZIndex"/> is true.</summary>
     public int ZIndex;
 
+    /// <summary>Horizontal CSS <c>overflow-x</c> mode (default <see cref="OverflowMode.Visible"/>).</summary>
+    public OverflowMode OverflowX;
+
+    /// <summary>Vertical CSS <c>overflow-y</c> mode (default <see cref="OverflowMode.Visible"/>).</summary>
+    public OverflowMode OverflowY;
+
     /// <summary>Sets all four CSS <c>inset</c> edges to <paramref name="all"/>.</summary>
     public void SetInset(LayoutLength all)
     {
@@ -356,6 +427,32 @@ public struct ExtendedLayoutStyle
         ZIndex = zIndex;
     }
 
+    /// <summary>Sets both <see cref="OverflowX"/> and <see cref="OverflowY"/> to <paramref name="mode"/>.</summary>
+    public void SetOverflow(OverflowMode mode)
+    {
+        OverflowX = mode;
+        OverflowY = mode;
+    }
+
+    /// <summary>Sets <see cref="OverflowX"/> and <see cref="OverflowY"/> independently.</summary>
+    public void SetOverflow(OverflowMode overflowX, OverflowMode overflowY)
+    {
+        OverflowX = overflowX;
+        OverflowY = overflowY;
+    }
+
+    /// <summary>True when either axis clips overflowing descendants to the padding box (<c>hidden</c> or <c>scroll</c>).</summary>
+    public readonly bool ClipsOverflow => OverflowX != OverflowMode.Visible || OverflowY != OverflowMode.Visible;
+
+    /// <summary>True when horizontal scrolling is enabled (<c>overflow-x: scroll</c>).</summary>
+    public readonly bool IsScrollableX => OverflowX == OverflowMode.Scroll;
+
+    /// <summary>True when vertical scrolling is enabled (<c>overflow-y: scroll</c>).</summary>
+    public readonly bool IsScrollableY => OverflowY == OverflowMode.Scroll;
+
+    /// <summary>True when scrolling is enabled on at least one axis.</summary>
+    public readonly bool IsScrollContainer => OverflowX == OverflowMode.Scroll || OverflowY == OverflowMode.Scroll;
+
     /// <summary>Default CSS initial values.</summary>
     public static ExtendedLayoutStyle Default => default;
 }
@@ -367,11 +464,13 @@ public struct ExtendedLayoutStyle
 /// </summary>
 public sealed class LayoutStyleTable
 {
+    private const float ScrollChangeEpsilon = 0.0001f;
     private static readonly ConditionalWeakTable<NodeArena, LayoutStyleTable> Tables = new();
 
     private byte[] _generations;
     private bool[] _hasStyle;
     private ExtendedLayoutStyle[] _styles;
+    private NodeScrollState[] _scrollStates;
 
     private LayoutStyleTable(int initialCapacity)
     {
@@ -379,6 +478,7 @@ public sealed class LayoutStyleTable
         _generations = new byte[cap];
         _hasStyle = new bool[cap];
         _styles = new ExtendedLayoutStyle[cap];
+        _scrollStates = new NodeScrollState[cap];
     }
 
     /// <summary>Returns the <see cref="LayoutStyleTable"/> associated with <paramref name="arena"/>, creating one if needed.</summary>
@@ -409,6 +509,90 @@ public sealed class LayoutStyleTable
         ArgumentNullException.ThrowIfNull(arena);
         _ = arena.GetDirty(node);
         return Tables.TryGetValue(arena, out var table) ? table.GetUnchecked(node) : default;
+    }
+
+    /// <summary>
+    /// Sets <paramref name="node"/>'s scroll offset with automatic clamping to <c>[0, MaxScrollX]</c> and <c>[0, MaxScrollY]</c>.
+    /// Non-scrollable axes (<c>Overflow != Scroll</c>) always clamp to <c>0</c>.
+    /// Marks <see cref="DirtyFlags.Paint"/> without triggering relayout when the offset changes.
+    /// </summary>
+    /// <returns><see langword="true"/> if the clamped scroll offset changed.</returns>
+    public static bool SetScrollOffset(NodeArena arena, NodeId node, float offsetX, float offsetY)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        return For(arena).SetScrollOffsetCore(arena, node, offsetX, offsetY);
+    }
+
+    /// <summary>
+    /// Adjusts <paramref name="node"/>'s scroll offset by (<paramref name="deltaX"/>, <paramref name="deltaY"/>)
+    /// with automatic clamping to <c>[0, MaxScrollX]</c> and <c>[0, MaxScrollY]</c>.
+    /// Marks <see cref="DirtyFlags.Paint"/> without triggering relayout when the offset changes.
+    /// </summary>
+    /// <returns><see langword="true"/> if the clamped scroll offset changed.</returns>
+    public static bool ScrollBy(NodeArena arena, NodeId node, float deltaX, float deltaY)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        return For(arena).ScrollByCore(arena, node, deltaX, deltaY);
+    }
+
+    /// <summary>Returns the generation-validated <see cref="NodeScrollState"/> for <paramref name="node"/> (default if unset).</summary>
+    public static NodeScrollState GetScrollState(NodeArena arena, NodeId node)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        _ = arena.GetDirty(node);
+        return Tables.TryGetValue(arena, out var table) ? table.GetEffectiveScrollUnchecked(node) : default;
+    }
+
+    /// <summary>Returns a read-only <see cref="ScrollBounds"/> snapshot for <paramref name="node"/>.</summary>
+    public static ScrollBounds GetScrollBounds(NodeArena arena, NodeId node)
+    {
+        var state = GetScrollState(arena, node);
+        return new ScrollBounds(
+            state.ViewportWidth,
+            state.ViewportHeight,
+            state.ScrollContentWidth,
+            state.ScrollContentHeight,
+            state.MaxScrollX,
+            state.MaxScrollY,
+            state.ScrollOffsetX,
+            state.ScrollOffsetY);
+    }
+
+    /// <summary>
+    /// Computes the padding-box clip rectangle and inner border radius for <paramref name="node"/> if it clips overflow
+    /// (<c>overflow-x</c> or <c>overflow-y</c> is <see cref="OverflowMode.Hidden"/> or <see cref="OverflowMode.Scroll"/>).
+    /// </summary>
+    public static bool TryGetClipRect(NodeArena arena, NodeId node, out LayoutRect clipRect, out float innerBorderRadius)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        _ = arena.GetDirty(node);
+        if (Tables.TryGetValue(arena, out var table))
+        {
+            return table.TryGetClipRectUnchecked(arena, node, out clipRect, out innerBorderRadius);
+        }
+
+        clipRect = default;
+        innerBorderRadius = 0f;
+        return false;
+    }
+
+    /// <summary>
+    /// Returns the padding-box clip rectangle for <paramref name="node"/> when it clips overflow,
+    /// or <see langword="null"/> when both axes are <see cref="OverflowMode.Visible"/>.
+    /// </summary>
+    public static LayoutRect? GetClipRect(NodeArena arena, NodeId node)
+        => TryGetClipRect(arena, node, out var rect, out _) ? rect : null;
+
+    /// <summary>
+    /// Computes the inner padding-edge border radius (<c>max(0, borderRadius - maxBorderWidth)</c>)
+    /// so overflow clips align cleanly inside rounded borders.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float ComputeInnerClipRadius(float borderRadius, in EdgeInsets border)
+    {
+        if (borderRadius <= 0f) return 0f;
+        var maxBorder = MathF.Max(MathF.Max(border.Left, border.Right), MathF.Max(border.Top, border.Bottom));
+        return MathF.Max(0f, borderRadius - maxBorder);
     }
 
     /// <summary>Gets a mutable reference to <paramref name="node"/>'s extended layout style and marks it <see cref="DirtyFlags.Layout"/>.</summary>
@@ -450,18 +634,52 @@ public sealed class LayoutStyleTable
             && _hasStyle[idx];
     }
 
-    /// <summary>Clears <paramref name="node"/>'s extended style back to defaults and marks it <see cref="DirtyFlags.Layout"/>.</summary>
+    /// <summary>Clears <paramref name="node"/>'s extended style and scroll state back to defaults and marks it <see cref="DirtyFlags.Layout"/>.</summary>
     public void Clear(NodeArena arena, NodeId node)
     {
         ArgumentNullException.ThrowIfNull(arena);
         _ = arena.GetDirty(node);
         var idx = node.Index;
-        if ((uint)idx < (uint)_generations.Length && _generations[idx] == node.Generation && _hasStyle[idx])
+        if ((uint)idx < (uint)_generations.Length && _generations[idx] == node.Generation && (_hasStyle[idx] || _scrollStates[idx].HasComputedBounds || _scrollStates[idx].ScrollOffsetX != 0f || _scrollStates[idx].ScrollOffsetY != 0f))
         {
             _hasStyle[idx] = false;
             _styles[idx] = default;
-            arena.MarkDirty(node, DirtyFlags.Layout);
+            _scrollStates[idx] = default;
+            arena.MarkDirty(node, DirtyFlags.Layout | DirtyFlags.Paint);
         }
+    }
+
+    /// <summary>
+    /// Retrieves overflow modes, effective clamped scroll offsets, and positioning scheme for <paramref name="node"/>
+    /// in a single zero-allocation generation-validated lookup (for rendering and compositor hot paths).
+    /// </summary>
+    public bool TryGetOverflowAndScroll(
+        NodeId node,
+        out OverflowMode overflowX,
+        out OverflowMode overflowY,
+        out float scrollOffsetX,
+        out float scrollOffsetY,
+        out PositionType position)
+    {
+        var idx = node.Index;
+        if ((uint)idx < (uint)_generations.Length && _generations[idx] == node.Generation && _hasStyle[idx])
+        {
+            ref var ext = ref _styles[idx];
+            overflowX = ext.OverflowX;
+            overflowY = ext.OverflowY;
+            position = ext.Position;
+            ref var state = ref _scrollStates[idx];
+            scrollOffsetX = ext.IsScrollableX ? state.ScrollOffsetX : 0f;
+            scrollOffsetY = ext.IsScrollableY ? state.ScrollOffsetY : 0f;
+            return true;
+        }
+
+        overflowX = OverflowMode.Visible;
+        overflowY = OverflowMode.Visible;
+        scrollOffsetX = 0f;
+        scrollOffsetY = 0f;
+        position = PositionType.Static;
+        return false;
     }
 
     internal ExtendedLayoutStyle GetUnchecked(NodeId node)
@@ -474,6 +692,150 @@ public sealed class LayoutStyleTable
             return _styles[idx];
         }
         return default;
+    }
+
+    internal NodeScrollState GetEffectiveScrollUnchecked(NodeId node)
+    {
+        var idx = node.Index;
+        if ((uint)idx < (uint)_generations.Length && _generations[idx] == node.Generation)
+        {
+            var ext = _hasStyle[idx] ? _styles[idx] : default;
+            var state = _scrollStates[idx];
+            if (!ext.IsScrollableX)
+            {
+                state.ScrollOffsetX = 0f;
+                state.MaxScrollX = 0f;
+            }
+            if (!ext.IsScrollableY)
+            {
+                state.ScrollOffsetY = 0f;
+                state.MaxScrollY = 0f;
+            }
+            return state;
+        }
+        return default;
+    }
+
+    internal bool TryGetClipRectUnchecked(NodeArena arena, NodeId node, out LayoutRect clipRect, out float innerBorderRadius)
+    {
+        var ext = GetUnchecked(node);
+        if (!ext.ClipsOverflow)
+        {
+            clipRect = default;
+            innerBorderRadius = 0f;
+            return false;
+        }
+
+        ref var box = ref arena.GetBoxModel(node);
+        ref var visual = ref arena.GetVisualStyle(node);
+        clipRect = new LayoutRect(
+            box.BorderBox.X + box.Border.Left,
+            box.BorderBox.Y + box.Border.Top,
+            MathF.Max(0f, box.BorderBox.Width - box.Border.Horizontal),
+            MathF.Max(0f, box.BorderBox.Height - box.Border.Vertical));
+        innerBorderRadius = ComputeInnerClipRadius(visual.BorderRadius, in box.Border);
+        return true;
+    }
+
+    internal void UpdateScrollBoundsUnchecked(
+        NodeArena arena,
+        NodeId node,
+        in ExtendedLayoutStyle ext,
+        float viewportWidth,
+        float viewportHeight,
+        float contentWidth,
+        float contentHeight)
+    {
+        var idx = EnsureSlot(arena, node);
+        ref var state = ref _scrollStates[idx];
+        state.ViewportWidth = MathF.Max(0f, viewportWidth);
+        state.ViewportHeight = MathF.Max(0f, viewportHeight);
+        state.ScrollContentWidth = MathF.Max(state.ViewportWidth, contentWidth);
+        state.ScrollContentHeight = MathF.Max(state.ViewportHeight, contentHeight);
+        state.MaxScrollX = ext.IsScrollableX ? MathF.Max(0f, state.ScrollContentWidth - state.ViewportWidth) : 0f;
+        state.MaxScrollY = ext.IsScrollableY ? MathF.Max(0f, state.ScrollContentHeight - state.ViewportHeight) : 0f;
+        state.HasComputedBounds = true;
+
+        var clampedX = ext.IsScrollableX ? Math.Clamp(state.ScrollOffsetX, 0f, state.MaxScrollX) : 0f;
+        var clampedY = ext.IsScrollableY ? Math.Clamp(state.ScrollOffsetY, 0f, state.MaxScrollY) : 0f;
+        if (MathF.Abs(clampedX - state.ScrollOffsetX) > ScrollChangeEpsilon
+            || MathF.Abs(clampedY - state.ScrollOffsetY) > ScrollChangeEpsilon)
+        {
+            state.ScrollOffsetX = clampedX;
+            state.ScrollOffsetY = clampedY;
+            arena.MarkDirty(node, DirtyFlags.Paint);
+        }
+        else
+        {
+            state.ScrollOffsetX = clampedX;
+            state.ScrollOffsetY = clampedY;
+        }
+    }
+
+    internal void ResetScrollStateIfPresent(NodeId node)
+    {
+        var idx = node.Index;
+        if ((uint)idx < (uint)_generations.Length && _generations[idx] == node.Generation)
+        {
+            _scrollStates[idx] = default;
+        }
+    }
+
+    private bool SetScrollOffsetCore(NodeArena arena, NodeId node, float offsetX, float offsetY)
+    {
+        var idx = EnsureSlot(arena, node);
+        var ext = _hasStyle[idx] ? _styles[idx] : default;
+        ref var state = ref _scrollStates[idx];
+
+        float nextX;
+        if (!ext.IsScrollableX || float.IsNaN(offsetX))
+        {
+            nextX = 0f;
+        }
+        else if (state.HasComputedBounds)
+        {
+            nextX = Math.Clamp(offsetX, 0f, state.MaxScrollX);
+        }
+        else
+        {
+            nextX = float.IsFinite(offsetX) ? MathF.Max(0f, offsetX) : 0f;
+        }
+
+        float nextY;
+        if (!ext.IsScrollableY || float.IsNaN(offsetY))
+        {
+            nextY = 0f;
+        }
+        else if (state.HasComputedBounds)
+        {
+            nextY = Math.Clamp(offsetY, 0f, state.MaxScrollY);
+        }
+        else
+        {
+            nextY = float.IsFinite(offsetY) ? MathF.Max(0f, offsetY) : 0f;
+        }
+
+        var changed = MathF.Abs(nextX - state.ScrollOffsetX) > ScrollChangeEpsilon
+            || MathF.Abs(nextY - state.ScrollOffsetY) > ScrollChangeEpsilon;
+
+        state.ScrollOffsetX = nextX;
+        state.ScrollOffsetY = nextY;
+
+        if (changed)
+        {
+            arena.MarkDirty(node, DirtyFlags.Paint);
+        }
+
+        return changed;
+    }
+
+    private bool ScrollByCore(NodeArena arena, NodeId node, float deltaX, float deltaY)
+    {
+        var idx = EnsureSlot(arena, node);
+        var dx = float.IsFinite(deltaX) ? deltaX : 0f;
+        var dy = float.IsFinite(deltaY) ? deltaY : 0f;
+        ref var state = ref _scrollStates[idx];
+        return SetScrollOffsetCore(arena, node, state.ScrollOffsetX + dx, state.ScrollOffsetY + dy);
     }
 
     private int EnsureSlot(NodeArena arena, NodeId node)
@@ -492,6 +854,7 @@ public sealed class LayoutStyleTable
             _generations[idx] = node.Generation;
             _hasStyle[idx] = false;
             _styles[idx] = default;
+            _scrollStates[idx] = default;
         }
 
         return idx;
@@ -508,5 +871,6 @@ public sealed class LayoutStyleTable
         Array.Resize(ref _generations, newCap);
         Array.Resize(ref _hasStyle, newCap);
         Array.Resize(ref _styles, newCap);
+        Array.Resize(ref _scrollStates, newCap);
     }
 }

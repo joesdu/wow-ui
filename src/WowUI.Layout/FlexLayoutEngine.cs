@@ -149,10 +149,31 @@ public sealed class FlexLayoutEngine
 
     /// <summary>
     /// Performs CSS stacking-order-aware hit-testing (honoring <c>z-index</c>, stacking contexts,
-    /// positioned layers, flex <c>order</c>, and overflowing <c>absolute</c>/<c>fixed</c> subtrees).
+    /// positioned layers, flex <c>order</c>, <c>overflow: hidden | scroll</c> clip rects, ancestor scroll offsets,
+    /// and overflowing <c>absolute</c>/<c>fixed</c> subtrees).
     /// </summary>
     public NodeId HitTest(NodeArena arena, NodeId root, float x, float y)
         => LayoutStacking.HitTest(arena, root, x, y);
+
+    /// <summary>Returns the padding-box clip rectangle for <paramref name="node"/> if it clips overflow, or <see langword="null"/>.</summary>
+    public LayoutRect? GetClipRect(NodeArena arena, NodeId node)
+        => LayoutStyleTable.GetClipRect(arena, node);
+
+    /// <summary>Computes the padding-box clip rectangle and inner border radius for <paramref name="node"/> if it clips overflow.</summary>
+    public bool TryGetClipRect(NodeArena arena, NodeId node, out LayoutRect clipRect, out float innerBorderRadius)
+        => LayoutStyleTable.TryGetClipRect(arena, node, out clipRect, out innerBorderRadius);
+
+    /// <summary>Returns the computed scrollport, scrollable content extent, and active scroll offsets for <paramref name="node"/>.</summary>
+    public ScrollBounds GetScrollBounds(NodeArena arena, NodeId node)
+        => LayoutStyleTable.GetScrollBounds(arena, node);
+
+    /// <summary>Sets <paramref name="node"/>'s scroll offset with automatic clamping to <c>[0, MaxScroll]</c>.</summary>
+    public bool SetScrollOffset(NodeArena arena, NodeId node, float offsetX, float offsetY)
+        => LayoutStyleTable.SetScrollOffset(arena, node, offsetX, offsetY);
+
+    /// <summary>Adjusts <paramref name="node"/>'s scroll offset by (<paramref name="deltaX"/>, <paramref name="deltaY"/>) with automatic clamping.</summary>
+    public bool ScrollBy(NodeArena arena, NodeId node, float deltaX, float deltaY)
+        => LayoutStyleTable.ScrollBy(arena, node, deltaX, deltaY);
 
     /// <summary>Runs a CSS Flexbox + Positioned layout pass rooted at <paramref name="root"/> within the given viewport.</summary>
     public LayoutPassStats ComputeLayout(NodeArena arena, NodeId root, float viewportWidth, float viewportHeight)
@@ -329,6 +350,14 @@ public sealed class FlexLayoutEngine
             // so descend directly to dirty descendant RelayoutBoundaries without laying out this node or siblings.
             if (TryVisitDirtySubtree(arena, extTable, cache, node, viewportRect, ref laidOut, ref boundariesHit, ref cacheStats))
             {
+                if (extTable is not null)
+                {
+                    var cutoffExt = extTable.GetUnchecked(node);
+                    if (cutoffExt.ClipsOverflow)
+                    {
+                        UpdateNodeScrollBounds(arena, extTable, node, in spec, in cutoffExt, in box.BorderBox);
+                    }
+                }
                 arena.ClearDirty(node, DirtyFlags.SubtreeDirty);
                 return;
             }
@@ -378,6 +407,18 @@ public sealed class FlexLayoutEngine
                 ref laidOut,
                 ref boundariesHit,
                 ref cacheStats);
+        }
+
+        if (extTable is not null)
+        {
+            if (ext.ClipsOverflow)
+            {
+                UpdateNodeScrollBounds(arena, extTable, node, in spec, in ext, in nextBorderBox);
+            }
+            else
+            {
+                extTable.ResetScrollStateIfPresent(node);
+            }
         }
 
         var insetMask = ComputeInsetPresenceMask(in ext, parentContentWidth, parentContentHeight);
@@ -509,6 +550,16 @@ public sealed class FlexLayoutEngine
                 }
                 else
                 {
+                    if (extTable is not null)
+                    {
+                        var childExt = extTable.GetUnchecked(child);
+                        if (childExt.ClipsOverflow)
+                        {
+                            ref var childSpec = ref arena.GetLayoutSpec(child);
+                            ref var childBox = ref arena.GetBoxModel(child);
+                            UpdateNodeScrollBounds(arena, extTable, child, in childSpec, in childExt, in childBox.BorderBox);
+                        }
+                    }
                     arena.ClearDirty(child, DirtyFlags.SubtreeDirty);
                 }
             }
@@ -2053,6 +2104,119 @@ public sealed class FlexLayoutEngine
             {
                 break;
             }
+        }
+    }
+
+    private void UpdateNodeScrollBounds(
+        NodeArena arena,
+        LayoutStyleTable extTable,
+        NodeId container,
+        in NodeLayoutSpec spec,
+        in ExtendedLayoutStyle ext,
+        in LayoutRect borderBox)
+    {
+        var padOriginX = borderBox.X + spec.Border.Left;
+        var padOriginY = borderBox.Y + spec.Border.Top;
+        var viewportW = MathF.Max(0f, borderBox.Width - spec.Border.Horizontal);
+        var viewportH = MathF.Max(0f, borderBox.Height - spec.Border.Vertical);
+
+        var maxInFlowRight = padOriginX + spec.Padding.Left;
+        var maxInFlowBottom = padOriginY + spec.Padding.Top;
+        var maxOverflowRight = padOriginX + viewportW;
+        var maxOverflowBottom = padOriginY + viewportH;
+
+        var topology = arena.GetTopology(container);
+        if (topology.ChildCount > 0)
+        {
+            var child = topology.FirstChild;
+            while (!child.IsNone)
+            {
+                AccumulateOverflowBounds(
+                    arena,
+                    extTable,
+                    child,
+                    isDirectChild: true,
+                    ref maxInFlowRight,
+                    ref maxInFlowBottom,
+                    ref maxOverflowRight,
+                    ref maxOverflowBottom);
+                child = arena.GetTopology(child).NextSibling;
+            }
+        }
+        else if (arena.GetTag(container) == ElementTag.Text || arena.GetText(container) is { Length: > 0 })
+        {
+            var contentW = MathF.Max(0f, viewportW - spec.Padding.Horizontal);
+            var maxTextW = ext.IsScrollableX ? float.PositiveInfinity : contentW;
+            var metrics = MeasureNodeText(arena, container, maxTextW);
+            var textRight = padOriginX + spec.Padding.Left + MathF.Ceiling(metrics.Width);
+            var textBottom = padOriginY + spec.Padding.Top + metrics.Height;
+            if (textRight > maxInFlowRight) maxInFlowRight = textRight;
+            if (textBottom > maxInFlowBottom) maxInFlowBottom = textBottom;
+        }
+
+        var finalRight = MathF.Max(maxOverflowRight, maxInFlowRight + spec.Padding.Right);
+        var finalBottom = MathF.Max(maxOverflowBottom, maxInFlowBottom + spec.Padding.Bottom);
+
+        var contentWidth = MathF.Max(viewportW, finalRight - padOriginX);
+        var contentHeight = MathF.Max(viewportH, finalBottom - padOriginY);
+
+        extTable.UpdateScrollBoundsUnchecked(arena, container, in ext, viewportW, viewportH, contentWidth, contentHeight);
+    }
+
+    private static void AccumulateOverflowBounds(
+        NodeArena arena,
+        LayoutStyleTable extTable,
+        NodeId node,
+        bool isDirectChild,
+        ref float maxInFlowRight,
+        ref float maxInFlowBottom,
+        ref float maxOverflowRight,
+        ref float maxOverflowBottom)
+    {
+        if (!arena.IsAlive(node)) return;
+
+        var ext = extTable.GetUnchecked(node);
+
+        // position: fixed escapes scroll containers (anchored to viewport) and never inflates scroll bounds.
+        if (ext.Position == PositionType.Fixed)
+        {
+            return;
+        }
+
+        ref var box = ref arena.GetBoxModel(node);
+        var rightWithMargin = box.BorderBox.Right + MathF.Max(0f, box.Margin.Right);
+        var bottomWithMargin = box.BorderBox.Bottom + MathF.Max(0f, box.Margin.Bottom);
+
+        if (isDirectChild && ext.Position is PositionType.Static or PositionType.Relative)
+        {
+            if (rightWithMargin > maxInFlowRight) maxInFlowRight = rightWithMargin;
+            if (bottomWithMargin > maxInFlowBottom) maxInFlowBottom = bottomWithMargin;
+        }
+        else
+        {
+            if (rightWithMargin > maxOverflowRight) maxOverflowRight = rightWithMargin;
+            if (bottomWithMargin > maxOverflowBottom) maxOverflowBottom = bottomWithMargin;
+        }
+
+        // Descendants inside a nested clipping/scrolling container do not expand outer scrollable overflow.
+        if (ext.ClipsOverflow)
+        {
+            return;
+        }
+
+        var grandChild = arena.GetTopology(node).FirstChild;
+        while (!grandChild.IsNone)
+        {
+            AccumulateOverflowBounds(
+                arena,
+                extTable,
+                grandChild,
+                isDirectChild: false,
+                ref maxInFlowRight,
+                ref maxInFlowBottom,
+                ref maxOverflowRight,
+                ref maxOverflowBottom);
+            grandChild = arena.GetTopology(grandChild).NextSibling;
         }
     }
 

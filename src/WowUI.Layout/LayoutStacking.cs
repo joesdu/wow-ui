@@ -96,9 +96,10 @@ public static class LayoutStacking
 
         LayoutStyleTable.TryGetTable(arena, out var extTable);
         var paintOrder = new PooledBuffer<NodeId>();
+        var anyClipOrScroll = false;
         try
         {
-            CollectStackingContext(arena, extTable, root, ref paintOrder);
+            CollectStackingContext(arena, extTable, root, ref paintOrder, ref anyClipOrScroll);
             for (var i = 0; i < paintOrder.Count; i++)
             {
                 destination.Add(paintOrder[i]);
@@ -113,28 +114,36 @@ public static class LayoutStacking
     /// <summary>
     /// Performs CSS stacking-order-aware hit-testing at logical coordinates (<paramref name="x"/>, <paramref name="y"/>),
     /// returning the topmost alive node (reverse CSS paint order) whose <see cref="NodeBoxModel.BorderBox"/> contains
-    /// the point. Unlike simple bounding-box pruning, this accurately hits <c>position: absolute</c> and
-    /// <c>position: fixed</c> descendants located outside their parent's bounds.
+    /// the point. Honors ancestor <c>overflow: hidden | scroll</c> padding-box clip rects (including inner border radius),
+    /// ancestor scroll offsets (including nested scroll containers), and <c>position: fixed</c> subtrees escaping scroll.
     /// </summary>
     public static NodeId HitTest(NodeArena arena, NodeId root, float x, float y)
     {
         ArgumentNullException.ThrowIfNull(arena);
         if (!arena.IsAlive(root)) return NodeId.None;
 
-        // Zero-allocation fast path when no extended positioning, z-index, or flex order exists in this arena.
+        // Zero-allocation fast path when no extended positioning, z-index, overflow, or flex order exists in this arena.
         if (!LayoutStyleTable.TryGetTable(arena, out var extTable) || extTable is null)
         {
             return arena.HitTest(root, x, y);
         }
 
         var paintOrder = new PooledBuffer<NodeId>();
+        var anyClipOrScroll = false;
         try
         {
-            CollectStackingContext(arena, extTable, root, ref paintOrder);
+            CollectStackingContext(arena, extTable, root, ref paintOrder, ref anyClipOrScroll);
             for (var i = paintOrder.Count - 1; i >= 0; i--)
             {
                 var candidate = paintOrder[i];
-                if (arena.GetBoxModel(candidate).BorderBox.Contains(x, y))
+                if (!anyClipOrScroll)
+                {
+                    if (arena.GetBoxModel(candidate).BorderBox.Contains(x, y))
+                    {
+                        return candidate;
+                    }
+                }
+                else if (TestPointHitsNode(arena, extTable, root, candidate, x, y))
                 {
                     return candidate;
                 }
@@ -148,8 +157,9 @@ public static class LayoutStacking
     }
 
     /// <summary>
-    /// Collects every alive node under <paramref name="root"/> whose <see cref="NodeBoxModel.BorderBox"/> contains
-    /// (<paramref name="x"/>, <paramref name="y"/>), ordered from topmost to bottommost (reverse CSS paint order).
+    /// Collects every alive node under <paramref name="root"/> hit at logical coordinates (<paramref name="x"/>, <paramref name="y"/>),
+    /// respecting ancestor overflow clip rects, scroll offsets, and <c>position: fixed</c> scroll escape,
+    /// ordered from topmost to bottommost (reverse CSS paint order).
     /// </summary>
     public static void HitTestAll(NodeArena arena, NodeId root, float x, float y, List<NodeId> destination)
     {
@@ -159,13 +169,21 @@ public static class LayoutStacking
 
         LayoutStyleTable.TryGetTable(arena, out var extTable);
         var paintOrder = new PooledBuffer<NodeId>();
+        var anyClipOrScroll = false;
         try
         {
-            CollectStackingContext(arena, extTable, root, ref paintOrder);
+            CollectStackingContext(arena, extTable, root, ref paintOrder, ref anyClipOrScroll);
             for (var i = paintOrder.Count - 1; i >= 0; i--)
             {
                 var candidate = paintOrder[i];
-                if (arena.GetBoxModel(candidate).BorderBox.Contains(x, y))
+                if (!anyClipOrScroll || extTable is null)
+                {
+                    if (arena.GetBoxModel(candidate).BorderBox.Contains(x, y))
+                    {
+                        destination.Add(candidate);
+                    }
+                }
+                else if (TestPointHitsNode(arena, extTable, root, candidate, x, y))
                 {
                     destination.Add(candidate);
                 }
@@ -177,13 +195,139 @@ public static class LayoutStacking
         }
     }
 
+    private static bool TestPointHitsNode(
+        NodeArena arena,
+        LayoutStyleTable extTable,
+        NodeId root,
+        NodeId candidate,
+        float x,
+        float y)
+    {
+        Span<NodeId> stackChain = stackalloc NodeId[64];
+        NodeId[]? rentedChain = null;
+        try
+        {
+            var count = 0;
+            var current = candidate;
+            while (!current.IsNone && arena.IsAlive(current))
+            {
+                if (rentedChain is null)
+                {
+                    if (count < stackChain.Length)
+                    {
+                        stackChain[count++] = current;
+                    }
+                    else
+                    {
+                        rentedChain = ArrayPool<NodeId>.Shared.Rent(stackChain.Length * 2);
+                        stackChain.CopyTo(rentedChain);
+                        rentedChain[count++] = current;
+                    }
+                }
+                else
+                {
+                    if (count >= rentedChain.Length)
+                    {
+                        var next = ArrayPool<NodeId>.Shared.Rent(rentedChain.Length * 2);
+                        rentedChain.AsSpan(0, count).CopyTo(next);
+                        ArrayPool<NodeId>.Shared.Return(rentedChain, clearArray: false);
+                        rentedChain = next;
+                    }
+                    rentedChain[count++] = current;
+                }
+
+                // position: fixed anchors to the viewport, escaping all ancestor clip rects and scroll offsets
+                // for both the fixed element itself and its entire descendant subtree.
+                if (extTable.GetUnchecked(current).Position == PositionType.Fixed)
+                {
+                    break;
+                }
+
+                if (current == root)
+                {
+                    break;
+                }
+
+                current = arena.GetTopology(current).Parent;
+            }
+
+            var chain = rentedChain is not null ? rentedChain.AsSpan(0, count) : stackChain[..count];
+            var localX = x;
+            var localY = y;
+
+            // Walk top-down across strict ancestors, checking each clipping container in its own layout space
+            // and translating into its scrolled content space for its descendants.
+            for (var i = count - 1; i >= 1; i--)
+            {
+                var ancestor = chain[i];
+                var ancExt = extTable.GetUnchecked(ancestor);
+                if (ancExt.ClipsOverflow)
+                {
+                    if (extTable.TryGetClipRectUnchecked(arena, ancestor, out var clipRect, out var innerRadius)
+                        && !ContainsRoundedRect(clipRect, innerRadius, localX, localY))
+                    {
+                        return false;
+                    }
+                }
+
+                if (ancExt.IsScrollContainer)
+                {
+                    var scroll = extTable.GetEffectiveScrollUnchecked(ancestor);
+                    localX += scroll.ScrollOffsetX;
+                    localY += scroll.ScrollOffsetY;
+                }
+            }
+
+            return arena.GetBoxModel(candidate).BorderBox.Contains(localX, localY);
+        }
+        finally
+        {
+            if (rentedChain is not null)
+            {
+                ArrayPool<NodeId>.Shared.Return(rentedChain, clearArray: false);
+            }
+        }
+    }
+
+    private static bool ContainsRoundedRect(LayoutRect rect, float radius, float x, float y)
+    {
+        if (!rect.Contains(x, y)) return false;
+        if (radius <= 0f) return true;
+
+        var r = MathF.Min(radius, MathF.Min(rect.Width, rect.Height) * 0.5f);
+        var innerLeft = rect.X + r;
+        var innerRight = rect.Right - r;
+        var innerTop = rect.Y + r;
+        var innerBottom = rect.Bottom - r;
+
+        float cx;
+        if (x < innerLeft) cx = innerLeft;
+        else if (x > innerRight) cx = innerRight;
+        else return true;
+
+        float cy;
+        if (y < innerTop) cy = innerTop;
+        else if (y > innerBottom) cy = innerBottom;
+        else return true;
+
+        var dx = x - cx;
+        var dy = y - cy;
+        return (dx * dx) + (dy * dy) <= (r * r) + 0.001f;
+    }
+
     private static void CollectStackingContext(
         NodeArena arena,
         LayoutStyleTable? extTable,
         NodeId contextRoot,
-        ref PooledBuffer<NodeId> output)
+        ref PooledBuffer<NodeId> output,
+        ref bool anyClipOrScroll)
     {
         if (!arena.IsAlive(contextRoot)) return;
+
+        if (extTable is not null && extTable.GetUnchecked(contextRoot).ClipsOverflow)
+        {
+            anyClipOrScroll = true;
+        }
 
         // Layer 1: Background & borders of the stacking context root itself.
         output.Add(contextRoot);
@@ -211,7 +355,8 @@ public static class LayoutStacking
                 ref negativeContexts,
                 ref normalFlow,
                 ref positionedAndZero,
-                ref positiveContexts);
+                ref positiveContexts,
+                ref anyClipOrScroll);
 
             // Layer 2: Child stacking contexts with negative z-index (sorted ascending, ties by tree order).
             if (negativeContexts.Count > 1)
@@ -220,7 +365,7 @@ public static class LayoutStacking
             }
             for (var i = 0; i < negativeContexts.Count; i++)
             {
-                CollectStackingContext(arena, extTable, negativeContexts[i].Node, ref output);
+                CollectStackingContext(arena, extTable, negativeContexts[i].Node, ref output, ref anyClipOrScroll);
             }
 
             // Layer 3: In-flow non-positioned descendants in tree / flex-order order.
@@ -235,7 +380,7 @@ public static class LayoutStacking
                 var entry = positionedAndZero[i];
                 if (entry.IsStackingContext)
                 {
-                    CollectStackingContext(arena, extTable, entry.Node, ref output);
+                    CollectStackingContext(arena, extTable, entry.Node, ref output, ref anyClipOrScroll);
                 }
                 else
                 {
@@ -250,7 +395,7 @@ public static class LayoutStacking
             }
             for (var i = 0; i < positiveContexts.Count; i++)
             {
-                CollectStackingContext(arena, extTable, positiveContexts[i].Node, ref output);
+                CollectStackingContext(arena, extTable, positiveContexts[i].Node, ref output, ref anyClipOrScroll);
             }
         }
         finally
@@ -271,7 +416,8 @@ public static class LayoutStacking
         ref PooledBuffer<ZContextEntry> negativeContexts,
         ref PooledBuffer<NodeId> normalFlow,
         ref PooledBuffer<PositionedEntry> positionedAndZero,
-        ref PooledBuffer<ZContextEntry> positiveContexts)
+        ref PooledBuffer<ZContextEntry> positiveContexts,
+        ref bool anyClipOrScroll)
     {
         var top = arena.GetTopology(parent);
         if (top.ChildCount == 0)
@@ -314,7 +460,8 @@ public static class LayoutStacking
                     ref negativeContexts,
                     ref normalFlow,
                     ref positionedAndZero,
-                    ref positiveContexts);
+                    ref positiveContexts,
+                    ref anyClipOrScroll);
                 child = arena.GetTopology(child).NextSibling;
             }
             return;
@@ -346,7 +493,8 @@ public static class LayoutStacking
                     ref negativeContexts,
                     ref normalFlow,
                     ref positionedAndZero,
-                    ref positiveContexts);
+                    ref positiveContexts,
+                    ref anyClipOrScroll);
             }
         }
         finally
@@ -364,11 +512,16 @@ public static class LayoutStacking
         ref PooledBuffer<ZContextEntry> negativeContexts,
         ref PooledBuffer<NodeId> normalFlow,
         ref PooledBuffer<PositionedEntry> positionedAndZero,
-        ref PooledBuffer<ZContextEntry> positiveContexts)
+        ref PooledBuffer<ZContextEntry> positiveContexts,
+        ref bool anyClipOrScroll)
     {
         if (!arena.IsAlive(child)) return;
 
         var ext = extTable is not null ? extTable.GetUnchecked(child) : default;
+        if (ext.ClipsOverflow)
+        {
+            anyClipOrScroll = true;
+        }
 
         if (ext.HasZIndex)
         {
@@ -403,7 +556,8 @@ public static class LayoutStacking
                 ref negativeContexts,
                 ref normalFlow,
                 ref positionedAndZero,
-                ref positiveContexts);
+                ref positiveContexts,
+                ref anyClipOrScroll);
             return;
         }
 
@@ -427,6 +581,7 @@ public static class LayoutStacking
             ref negativeContexts,
             ref normalFlow,
             ref positionedAndZero,
-            ref positiveContexts);
+            ref positiveContexts,
+            ref anyClipOrScroll);
     }
 }

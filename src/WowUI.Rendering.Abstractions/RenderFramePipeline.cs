@@ -38,6 +38,12 @@ public sealed class RenderFramePipeline
         public EdgeInsets LastPadding;
         public EdgeInsets LastBorder;
         public int LastSubtreeNodeCount;
+        public OverflowMode LastOverflowX;
+        public OverflowMode LastOverflowY;
+        public float LastScrollOffsetX;
+        public float LastScrollOffsetY;
+        public bool LastInOverflowClip;
+        public List<NodeId> DeferredFixedNodes { get; } = new();
         public bool IsDirty = true;
     }
 
@@ -53,6 +59,7 @@ public sealed class RenderFramePipeline
     private readonly HashSet<uint> _baselineAlignedRows = new();
     private readonly List<uint> _retiredBoundaryIds = new();
     private readonly List<uint> _pruneScratch = new();
+    private readonly List<NodeId> _deferredFixedNodes = new();
     private long _frameNumber;
     private long _skippedFrames;
     private long _repaintBoundaryHits;
@@ -369,8 +376,10 @@ public sealed class RenderFramePipeline
         var layoutStats = _layout.ComputeLayout(_arena, root, viewportWidth, viewportHeight);
         var tLayout = Stopwatch.GetTimestamp();
 
-        // Invalidate any RepaintBoundary whose size, box insets, or subtree node count changed during layout/mutation.
-        ValidateRepaintBoundariesAfterLayout(treeCountChanged);
+        LayoutStyleTable.TryGetTable(_arena, out var layoutExtTable);
+
+        // Invalidate any RepaintBoundary whose size, box insets, scroll state, or subtree node count changed during layout/mutation.
+        ValidateRepaintBoundariesAfterLayout(treeCountChanged, layoutExtTable);
 
         // 5. Paint -> Record platform-agnostic DisplayList IR (reusing clean RepaintBoundary subtrees)
         _displayList.Clear();
@@ -380,8 +389,36 @@ public sealed class RenderFramePipeline
             _displayList.RetireLayer(_retiredBoundaryIds[i]);
         }
         _retiredBoundaryIds.Clear();
+        _deferredFixedNodes.Clear();
 
-        RecordSubtree(root, _displayList, originOffsetX: 0f, originOffsetY: 0f, allowBoundaryCache: true, inheritedBaselineTarget: float.NaN);
+        RecordSubtree(
+            root,
+            _displayList,
+            layoutExtTable,
+            _deferredFixedNodes,
+            originOffsetX: 0f,
+            originOffsetY: 0f,
+            allowBoundaryCache: true,
+            inheritedBaselineTarget: float.NaN,
+            overflowClipDepth: 0);
+
+        // Record any position: fixed subtrees encountered inside overflow: hidden|scroll containers
+        // (including through RepaintBoundaries) outside ancestor clip rects and scroll translations.
+        for (var i = 0; i < _deferredFixedNodes.Count; i++)
+        {
+            RecordSubtree(
+                _deferredFixedNodes[i],
+                _displayList,
+                layoutExtTable,
+                _deferredFixedNodes,
+                originOffsetX: 0f,
+                originOffsetY: 0f,
+                allowBoundaryCache: true,
+                inheritedBaselineTarget: float.NaN,
+                overflowClipDepth: 0);
+        }
+        _deferredFixedNodes.Clear();
+
         _overlayPaintHook?.Invoke(_displayList);
         var tPaint = Stopwatch.GetTimestamp();
 
@@ -445,7 +482,7 @@ public sealed class RenderFramePipeline
         }
     }
 
-    private void ValidateRepaintBoundariesAfterLayout(bool treeCountChanged)
+    private void ValidateRepaintBoundariesAfterLayout(bool treeCountChanged, LayoutStyleTable? layoutExtTable)
     {
         if (_boundaryCache.Count == 0) return;
 
@@ -461,6 +498,19 @@ public sealed class RenderFramePipeline
             {
                 entry.IsDirty = true;
                 continue;
+            }
+
+            if (layoutExtTable is not null)
+            {
+                layoutExtTable.TryGetOverflowAndScroll(entry.NodeId, out var ovX, out var ovY, out var sx, out var sy, out _);
+                if (ovX != entry.LastOverflowX
+                    || ovY != entry.LastOverflowY
+                    || sx != entry.LastScrollOffsetX
+                    || sy != entry.LastScrollOffsetY)
+                {
+                    entry.IsDirty = true;
+                    continue;
+                }
             }
 
             if (treeCountChanged && CountSubtreeNodes(entry.NodeId) != entry.LastSubtreeNodeCount)
@@ -568,9 +618,28 @@ public sealed class RenderFramePipeline
         return centered;
     }
 
-    private void RecordSubtree(NodeId node, DisplayList target, float originOffsetX, float originOffsetY, bool allowBoundaryCache, float inheritedBaselineTarget)
+    private void RecordSubtree(
+        NodeId node,
+        DisplayList target,
+        LayoutStyleTable? layoutExtTable,
+        List<NodeId> deferredFixedSink,
+        float originOffsetX,
+        float originOffsetY,
+        bool allowBoundaryCache,
+        float inheritedBaselineTarget,
+        int overflowClipDepth)
     {
         if (!_arena.IsAlive(node)) return;
+
+        if (overflowClipDepth > 0
+            && layoutExtTable is not null
+            && layoutExtTable.TryGetOverflowAndScroll(node, out _, out _, out _, out _, out var nodePosition)
+            && nodePosition == PositionType.Fixed)
+        {
+            deferredFixedSink.Add(node);
+            return;
+        }
+
         ref var box = ref _arena.GetBoxModel(node);
         ref var visual = ref _arena.GetVisualStyle(node);
         var hasTranslate = visual.TranslateX != 0f || visual.TranslateY != 0f;
@@ -586,24 +655,69 @@ public sealed class RenderFramePipeline
                 _boundaryCache[layerId] = entry;
             }
 
+            var inOverflowClip = overflowClipDepth > 0;
+            if (entry.LastInOverflowClip != inOverflowClip)
+            {
+                entry.IsDirty = true;
+            }
+
             if (entry.IsDirty)
             {
                 _repaintBoundaryMisses++;
                 entry.Version++;
                 entry.RecordCount++;
                 entry.DisplayList.Clear();
-                RecordNodeContent(node, entry.DisplayList, originOffsetX: box.BorderBox.X, originOffsetY: box.BorderBox.Y, includeSelfCompositorState: false, inheritedBaselineTarget: float.NaN);
+                entry.DeferredFixedNodes.Clear();
+                RecordNodeContent(
+                    node,
+                    entry.DisplayList,
+                    layoutExtTable,
+                    entry.DeferredFixedNodes,
+                    originOffsetX: box.BorderBox.X,
+                    originOffsetY: box.BorderBox.Y,
+                    includeSelfCompositorState: false,
+                    inheritedBaselineTarget: float.NaN,
+                    overflowClipDepth: overflowClipDepth);
                 entry.LastWidth = box.BorderBox.Width;
                 entry.LastHeight = box.BorderBox.Height;
                 entry.LastPadding = box.Padding;
                 entry.LastBorder = box.Border;
                 entry.LastSubtreeNodeCount = CountSubtreeNodes(node);
+                entry.LastInOverflowClip = inOverflowClip;
+                if (layoutExtTable is not null)
+                {
+                    layoutExtTable.TryGetOverflowAndScroll(
+                        node,
+                        out entry.LastOverflowX,
+                        out entry.LastOverflowY,
+                        out entry.LastScrollOffsetX,
+                        out entry.LastScrollOffsetY,
+                        out _);
+                }
+                else
+                {
+                    entry.LastOverflowX = OverflowMode.Visible;
+                    entry.LastOverflowY = OverflowMode.Visible;
+                    entry.LastScrollOffsetX = 0f;
+                    entry.LastScrollOffsetY = 0f;
+                }
                 entry.IsDirty = false;
             }
             else
             {
                 _repaintBoundaryHits++;
                 _arena.ClearDirty(node, ClearAfterRenderMask);
+            }
+
+            // Forward any deferred position: fixed descendants captured inside this RepaintBoundary
+            // on both cache misses and cache hits so they remain unclipped and viewport-anchored.
+            for (var i = 0; i < entry.DeferredFixedNodes.Count; i++)
+            {
+                var fixedNode = entry.DeferredFixedNodes[i];
+                if (_arena.IsAlive(fixedNode))
+                {
+                    deferredFixedSink.Add(fixedNode);
+                }
             }
 
             // Always register the cached layer IR on the root frame DisplayList so any backend can build/composite it.
@@ -631,10 +745,28 @@ public sealed class RenderFramePipeline
             return;
         }
 
-        RecordNodeContent(node, target, originOffsetX, originOffsetY, includeSelfCompositorState: true, inheritedBaselineTarget);
+        RecordNodeContent(
+            node,
+            target,
+            layoutExtTable,
+            deferredFixedSink,
+            originOffsetX,
+            originOffsetY,
+            includeSelfCompositorState: true,
+            inheritedBaselineTarget,
+            overflowClipDepth);
     }
 
-    private void RecordNodeContent(NodeId node, DisplayList target, float originOffsetX, float originOffsetY, bool includeSelfCompositorState, float inheritedBaselineTarget)
+    private void RecordNodeContent(
+        NodeId node,
+        DisplayList target,
+        LayoutStyleTable? layoutExtTable,
+        List<NodeId> deferredFixedSink,
+        float originOffsetX,
+        float originOffsetY,
+        bool includeSelfCompositorState,
+        float inheritedBaselineTarget,
+        int overflowClipDepth)
     {
         ref var box = ref _arena.GetBoxModel(node);
         ref var visual = ref _arena.GetVisualStyle(node);
@@ -694,6 +826,37 @@ public sealed class RenderFramePipeline
             pushedClip = true;
         }
 
+        var pushedOverflowClip = false;
+        var pushedScrollTransform = false;
+        var childOverflowClipDepth = overflowClipDepth;
+        if (layoutExtTable is not null
+            && layoutExtTable.TryGetOverflowAndScroll(node, out var overflowX, out var overflowY, out var scrollX, out var scrollY, out _)
+            && (overflowX != OverflowMode.Visible || overflowY != OverflowMode.Visible))
+        {
+            var paddingBox = new LayoutRect(
+                borderBox.X + box.Border.Left,
+                borderBox.Y + box.Border.Top,
+                MathF.Max(0f, borderBox.Width - box.Border.Horizontal),
+                MathF.Max(0f, borderBox.Height - box.Border.Vertical));
+            var innerRadius = LayoutStyleTable.ComputeInnerClipRadius(visual.BorderRadius, in box.Border);
+            if (innerRadius > 0f)
+            {
+                target.PushClipRRect(paddingBox, innerRadius, ClipOperation.Intersect);
+            }
+            else
+            {
+                target.PushClipRect(paddingBox, ClipOperation.Intersect);
+            }
+            pushedOverflowClip = true;
+            childOverflowClipDepth++;
+
+            if (scrollX != 0f || scrollY != 0f)
+            {
+                target.PushTransform(-scrollX, -scrollY);
+                pushedScrollTransform = true;
+            }
+        }
+
         var text = _arena.GetText(node);
         TextParagraphStyle? nodeTextStyle = null;
         if (_nodeTextStyles.Count > 0)
@@ -744,25 +907,35 @@ public sealed class RenderFramePipeline
 
         if (alignChildrenByBaseline)
         {
-            RecordBaselineAlignedRowChildren(node, box.ContentBox.Y, target, originOffsetX, originOffsetY);
+            RecordBaselineAlignedRowChildren(node, box.ContentBox.Y, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, childOverflowClipDepth);
         }
         else
         {
             var child = _arena.GetTopology(node).FirstChild;
             while (!child.IsNone)
             {
-                RecordSubtree(child, target, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: float.NaN);
+                RecordSubtree(child, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: float.NaN, childOverflowClipDepth);
                 child = _arena.GetTopology(child).NextSibling;
             }
         }
 
+        if (pushedScrollTransform) target.PopTransform();
+        if (pushedOverflowClip) target.PopClip();
         if (pushedClip) target.PopClip();
         if (pushedSaveLayer) target.PopSaveLayer();
         if (pushedTransform) target.PopTransform();
         _arena.ClearDirty(node, ClearAfterRenderMask);
     }
 
-    private void RecordBaselineAlignedRowChildren(NodeId rowNode, float rowContentY, DisplayList target, float originOffsetX, float originOffsetY)
+    private void RecordBaselineAlignedRowChildren(
+        NodeId rowNode,
+        float rowContentY,
+        DisplayList target,
+        LayoutStyleTable? layoutExtTable,
+        List<NodeId> deferredFixedSink,
+        float originOffsetX,
+        float originOffsetY,
+        int overflowClipDepth)
     {
         var sharedBaseline = 0f;
         var hasTextChild = false;
@@ -789,17 +962,17 @@ public sealed class RenderFramePipeline
                 if (shiftY > 0.001f)
                 {
                     target.PushTransform(0f, shiftY);
-                    RecordSubtree(child, target, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: itemBaseline);
+                    RecordSubtree(child, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: itemBaseline, overflowClipDepth);
                     target.PopTransform();
                 }
                 else
                 {
-                    RecordSubtree(child, target, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: itemBaseline);
+                    RecordSubtree(child, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: itemBaseline, overflowClipDepth);
                 }
             }
             else
             {
-                RecordSubtree(child, target, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: float.NaN);
+                RecordSubtree(child, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: float.NaN, overflowClipDepth);
             }
             child = _arena.GetTopology(child).NextSibling;
         }
