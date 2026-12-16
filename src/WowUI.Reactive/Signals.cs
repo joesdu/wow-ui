@@ -296,6 +296,9 @@ public sealed class ReactiveScheduler
     /// <summary>Returns true while executing inside one or more nested <see cref="Batch(Action)"/> scopes.</summary>
     public bool IsBatching => _batchDepth > 0;
 
+    /// <summary>Returns true while <see cref="FlushFrame"/> is actively draining frame actions and dirty observers.</summary>
+    public bool IsFlushing => _isFlushing;
+
     /// <summary>
     /// Maximum number of re-entrant flush waves permitted within a single <see cref="FlushFrame"/> call
     /// before throwing <see cref="InvalidOperationException"/> to break infinite effect self-dirtying loops.
