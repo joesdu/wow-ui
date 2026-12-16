@@ -4,6 +4,7 @@ using WowUI.Core;
 using WowUI.Demo.Shared;
 using WowUI.DevTools;
 using WowUI.Layout;
+using WowUI.Platform.Abstractions;
 using WowUI.Platform.Desktop;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
@@ -33,6 +34,7 @@ if (idleTestIdx >= 0)
 }
 
 var resizeTest = args.Contains("--resize-test", StringComparer.OrdinalIgnoreCase);
+var inputTest = args.Contains("--input-test", StringComparer.OrdinalIgnoreCase);
 
 if (headless || !OperatingSystem.IsWindows())
 {
@@ -40,9 +42,9 @@ if (headless || !OperatingSystem.IsWindows())
     return 0;
 }
 
-return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, screenshotPath);
+return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, screenshotPath);
 
-static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, bool resizeTest, string? screenshotPath)
+static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, bool resizeTest, bool inputTest, string? screenshotPath)
 {
     Console.WriteLine("=== WowUI Native GPU Window (Win32 + Avalonia.NImpeller Vulkan + .NET 11) ===");
 
@@ -176,6 +178,16 @@ static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, bool 
             {
                 arena.SetStateFlag(hoveredNode, ElementStateFlags.Hover, true);
                 RefreshNodeStyle(hoveredNode);
+                var hoverTag = arena.GetTag(hoveredNode);
+                window.SetCursor(hoverTag == ElementTag.Button
+                    ? CursorKind.Hand
+                    : hoverTag == ElementTag.Input
+                        ? CursorKind.Text
+                        : CursorKind.Default);
+            }
+            else
+            {
+                window.SetCursor(CursorKind.Default);
             }
         }
         if (f12Enabled)
@@ -210,6 +222,22 @@ static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, bool 
             }
         }
         pressedNode = NodeId.None;
+    };
+
+    window.MouseWheel += wheel =>
+    {
+        var hit = arena.HitTest(root, wheel.LogicalX, wheel.LogicalY);
+        if (!hit.IsNone && arena.IsAlive(hit))
+        {
+            _ = arena.DispatchEvent(hit, EventKind.Scroll);
+        }
+    };
+
+    window.TextInput += text =>
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        var target = !hoveredNode.IsNone && arena.IsAlive(hoveredNode) ? hoveredNode : root;
+        _ = arena.DispatchEvent(target, EventKind.TextInput);
     };
 
     window.KeyDown += key =>
@@ -258,6 +286,18 @@ static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, bool 
         try
         {
             return RunScriptedResizeTest(window, backend, arena, pipeline, app, devTools, root, CycleTheme, ToggleF12, screenshotPath);
+        }
+        finally
+        {
+            remoteServer?.Dispose();
+        }
+    }
+
+    if (inputTest)
+    {
+        try
+        {
+            return RunScriptedInputTest(window, backend, pipeline, root);
         }
         finally
         {
@@ -655,6 +695,67 @@ static double MeasureNonBlackPixelPercent(string bmpPath)
     }
 
     return total == 0 ? 0.0 : (nonBlack * 100.0) / total;
+}
+
+static int RunScriptedInputTest(
+    Win32NativeWindow window,
+    ImpellerRenderBackend backend,
+    RenderFramePipeline pipeline,
+    NodeId root)
+{
+    Console.WriteLine("[InputTest] Verifying live Win32 WM_MOUSEWHEEL, WM_MOUSEHWHEEL, WM_SETCURSOR, and WM_CHAR dispatch...");
+    pipeline.RequestFrame();
+    _ = pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+
+    const uint WM_SETCURSOR = 0x0020;
+    const uint WM_CHAR = 0x0102;
+    const uint WM_MOUSEWHEEL = 0x020A;
+    const uint WM_MOUSEHWHEEL = 0x020E;
+
+    var wheelEvents = new List<MouseWheelEvent>();
+    var textInputs = new List<string>();
+    var rawChars = new List<char>();
+
+    window.MouseWheel += wheelEvents.Add;
+    window.TextInput += textInputs.Add;
+    window.CharReceived += rawChars.Add;
+
+    // 1. WM_MOUSEWHEEL (+120 = +1.0 vertical) & WM_MOUSEHWHEEL (-60 = -0.5 horizontal)
+    _ = window.SendNativeMessage(WM_MOUSEWHEEL, ((nuint)unchecked((ushort)120)) << 16, (nint)((120 << 16) | 80));
+    _ = window.SendNativeMessage(WM_MOUSEHWHEEL, ((nuint)unchecked((ushort)(short)-60)) << 16, (nint)((120 << 16) | 80));
+
+    // 2. WM_SETCURSOR in client area (HTCLIENT=1 -> handled=1) vs non-client border (HTRIGHT=11 -> DefWindowProc)
+    window.SetCursor(CursorKind.Hand);
+    var clientCursorResult = window.SendNativeMessage(WM_SETCURSOR, (nuint)window.Hwnd, 1);
+    var borderCursorResult = window.SendNativeMessage(WM_SETCURSOR, (nuint)window.Hwnd, 11);
+    window.SetCursor(CursorKind.Default);
+
+    // 3. WM_CHAR: ASCII 'W', CJK '字', UTF-16 surrogate pair 😀 (0xD83D + 0xDE00), and control '\r' (filtered from TextInput)
+    _ = window.SendNativeMessage(WM_CHAR, 'W', 0);
+    _ = window.SendNativeMessage(WM_CHAR, '字', 0);
+    _ = window.SendNativeMessage(WM_CHAR, 0xD83Du, 0);
+    _ = window.SendNativeMessage(WM_CHAR, 0xDE00u, 0);
+    _ = window.SendNativeMessage(WM_CHAR, '\r', 0);
+
+    var ok = wheelEvents.Count == 2
+        && !wheelEvents[0].IsHorizontal && MathF.Abs(wheelEvents[0].DeltaY - 1.0f) < 0.001f && wheelEvents[0].RawDelta == 120
+        && wheelEvents[1].IsHorizontal && MathF.Abs(wheelEvents[1].DeltaX - (-0.5f)) < 0.001f && wheelEvents[1].RawDelta == -60
+        && clientCursorResult == 1
+        && textInputs.Count == 3 && textInputs[0] == "W" && textInputs[1] == "字" && textInputs[2] == "😀"
+        && rawChars.Count == 5 && rawChars[4] == '\r'
+        && backend.GpuPresentedFrames >= 1;
+
+    window.RequestClose();
+    _ = window.PollEvents();
+
+    if (!ok)
+    {
+        Console.Error.WriteLine($"[InputTest FAIL] wheels={wheelEvents.Count}, clientCursor={clientCursorResult}, borderCursor={borderCursorResult}, texts=[{string.Join(",", textInputs)}], rawChars={rawChars.Count}");
+        return 1;
+    }
+
+    Console.WriteLine($"[InputTest] PASS | WheelEvents={wheelEvents.Count} | ClientCursorHandled={clientCursorResult} | BorderCursorResult={borderCursorResult} | TextInputs=[{string.Join(", ", textInputs)}] | RawChars={rawChars.Count} | GpuPresented={backend.GpuPresentedFrames}");
+    return 0;
 }
 
 static void RunHeadlessDemo()

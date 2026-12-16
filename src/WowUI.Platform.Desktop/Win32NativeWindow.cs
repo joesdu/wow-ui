@@ -1,7 +1,134 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text;
+using WowUI.Platform.Abstractions;
 
 namespace WowUI.Platform.Desktop;
+
+/// <summary>Thread-safe handle-to-window registry backed by <see cref="ConcurrentDictionary{TKey, TValue}"/>.</summary>
+public sealed class NativeWindowRegistry<TWindow> where TWindow : class
+{
+    private readonly ConcurrentDictionary<nint, TWindow> _entries = new();
+
+    public int Count => _entries.Count;
+
+    public bool TryRegister(nint handle, TWindow window)
+        => handle != 0 && _entries.TryAdd(handle, window);
+
+    public void RegisterOrReplace(nint handle, TWindow window)
+    {
+        if (handle != 0)
+        {
+            _entries[handle] = window;
+        }
+    }
+
+    public bool TryGet(nint handle, out TWindow? window)
+        => _entries.TryGetValue(handle, out window);
+
+    public bool TryUnregister(nint handle)
+        => handle != 0 && _entries.TryRemove(handle, out _);
+}
+
+/// <summary>Pure C# Win32 input message decoding helpers (unit-testable without OS windows).</summary>
+public static class Win32InputDecoder
+{
+    public const int WheelDelta = 120;
+    public const int HitTestClient = 1;
+
+    public const int IdcArrow = 32512;
+    public const int IdcIBeam = 32513;
+    public const int IdcWait = 32514;
+    public const int IdcCross = 32515;
+    public const int IdcSizeNwSe = 32642;
+    public const int IdcSizeNeSw = 32643;
+    public const int IdcSizeWe = 32644;
+    public const int IdcSizeNs = 32645;
+    public const int IdcSizeAll = 32646;
+    public const int IdcNo = 32648;
+    public const int IdcHand = 32649;
+
+    /// <summary>Extracts signed 16-bit (X, Y) coordinates from a Win32 <c>lParam</c> (preserving negative multi-monitor coords).</summary>
+    public static (int X, int Y) DecodeSignedPoint(nint lParam)
+    {
+        var raw = unchecked((long)lParam);
+        var x = unchecked((short)(raw & 0xFFFF));
+        var y = unchecked((short)((raw >> 16) & 0xFFFF));
+        return (x, y);
+    }
+
+    /// <summary>Extracts signed wheel delta and normalized notch count (<c>raw / 120f</c>) from <c>WM_MOUSEWHEEL</c> / <c>WM_MOUSEHWHEEL</c> <c>wParam</c>.</summary>
+    public static (short RawDelta, float Notches) DecodeWheelDelta(nuint wParam)
+    {
+        var rawDelta = unchecked((short)((wParam >> 16) & 0xFFFF));
+        return (rawDelta, rawDelta / (float)WheelDelta);
+    }
+
+    /// <summary>Returns true when <c>WM_SETCURSOR</c> hit-test code targets the client area (<c>HTCLIENT</c>).</summary>
+    public static bool IsClientAreaHitTest(nint lParam)
+        => unchecked((short)(lParam & 0xFFFF)) == HitTestClient;
+
+    /// <summary>Maps a platform-neutral <see cref="CursorKind"/> to its Win32 <c>IDC_*</c> system cursor resource identifier.</summary>
+    public static nint MapCursorResourceId(CursorKind kind) => kind switch
+    {
+        CursorKind.Hand => IdcHand,
+        CursorKind.Text => IdcIBeam,
+        CursorKind.Crosshair => IdcCross,
+        CursorKind.Wait => IdcWait,
+        CursorKind.NotAllowed => IdcNo,
+        CursorKind.ResizeNS => IdcSizeNs,
+        CursorKind.ResizeEW => IdcSizeWe,
+        CursorKind.ResizeNESW => IdcSizeNeSw,
+        CursorKind.ResizeNWSE => IdcSizeNwSe,
+        CursorKind.Move => IdcSizeAll,
+        _ => IdcArrow
+    };
+
+    /// <summary>
+    /// Decodes a UTF-16 <c>WM_CHAR</c> code unit, combining UTF-16 surrogate pairs into a single string
+    /// and filtering non-printable control characters (<c>&lt; 0x20</c>, <c>0x7F</c>).
+    /// </summary>
+    public static bool TryDecodeWmChar(nuint wParam, ref char pendingHighSurrogate, out string? text)
+    {
+        var codeUnit = unchecked((char)(wParam & 0xFFFF));
+        text = null;
+
+        if (char.IsHighSurrogate(codeUnit))
+        {
+            pendingHighSurrogate = codeUnit;
+            return false;
+        }
+
+        if (char.IsLowSurrogate(codeUnit))
+        {
+            if (pendingHighSurrogate != '\0')
+            {
+                var high = pendingHighSurrogate;
+                pendingHighSurrogate = '\0';
+                if (Rune.TryCreate(high, codeUnit, out _))
+                {
+                    text = string.Create(2, (high, codeUnit), static (span, pair) =>
+                    {
+                        span[0] = pair.high;
+                        span[1] = pair.codeUnit;
+                    });
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        pendingHighSurrogate = '\0';
+        if (char.IsControl(codeUnit))
+        {
+            return false;
+        }
+
+        text = codeUnit.ToString();
+        return true;
+    }
+}
 
 public enum DesktopKey : ushort
 {
@@ -42,10 +169,14 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint WM_CLOSE = 0x0010;
     private const uint WM_QUIT = 0x0012;
     private const uint WM_ERASEBKGND = 0x0014;
+    private const uint WM_SETCURSOR = 0x0020;
     private const uint WM_KEYDOWN = 0x0100;
+    private const uint WM_CHAR = 0x0102;
     private const uint WM_MOUSEMOVE = 0x0200;
     private const uint WM_LBUTTONDOWN = 0x0201;
     private const uint WM_LBUTTONUP = 0x0202;
+    private const uint WM_MOUSEWHEEL = 0x020A;
+    private const uint WM_MOUSEHWHEEL = 0x020E;
     private const uint WM_DPICHANGED = 0x02E0;
     private const uint WM_APP_WAKE = 0x8001;
 
@@ -54,10 +185,14 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint WAIT_TIMEOUT = 0x00000102;
     private const uint INFINITE = 0xFFFF_FFFFu;
 
-    private static readonly Dictionary<nint, Win32NativeWindow> _windows = new();
+    private static readonly NativeWindowRegistry<Win32NativeWindow> _windows = new();
+    private static readonly ConcurrentDictionary<CursorKind, nint> _systemCursors = new();
+    private static readonly Lock _classRegistrationLock = new();
     private static ushort _registeredClassAtom;
 
     private readonly string _className = "WowUI_Win32_NativeWindow";
+    private CursorKind _cursor = CursorKind.Default;
+    private char _pendingHighSurrogate;
     private bool _disposed;
 
     public nint HInstance { get; }
@@ -70,13 +205,26 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     public bool IsMinimized { get; private set; }
     public bool IsClosing { get; private set; }
 
+    /// <summary>Current cursor shape used for the client area during <c>WM_SETCURSOR</c>.</summary>
+    public CursorKind Cursor
+    {
+        get => _cursor;
+        set => SetCursor(value);
+    }
+
+    /// <summary>Optional dynamic resolver invoked on <c>WM_SETCURSOR</c> (client area) to determine cursor shape.</summary>
+    public Func<CursorKind>? CursorResolver { get; set; }
+
     public event Action<int, int, float>? Resized;
     public event Action<bool>? MinimizedStateChanged;
     public event Action<float>? DpiChanged;
     public event Action<float, float>? PointerMoved;
     public event Action<float, float>? PointerDown;
     public event Action<float, float>? PointerUp;
+    public event Action<MouseWheelEvent>? MouseWheel;
     public event Action<DesktopKey>? KeyDown;
+    public event Action<string>? TextInput;
+    public event Action<char>? CharReceived;
     public event Action? PaintRequested;
 
     public Win32NativeWindow(string title, int logicalWidth = 960, int logicalHeight = 640)
@@ -131,7 +279,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         if (Hwnd == 0)
             throw new InvalidOperationException($"CreateWindowExW failed with Win32 error {Marshal.GetLastPInvokeError()}.");
 
-        _windows[Hwnd] = this;
+        _windows.RegisterOrReplace(Hwnd, this);
 
         var dpi = GetDpiForWindow(Hwnd);
         if (dpi > 0) ScaleFactor = dpi / 96f;
@@ -163,6 +311,25 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             _ = SetWindowTextW(Hwnd, pTitle);
         }
     }
+
+    /// <summary>Updates the active client-area cursor shape and applies it immediately via Win32 <c>SetCursor</c>.</summary>
+    public void SetCursor(CursorKind cursor)
+    {
+        if (_cursor == cursor) return;
+        _cursor = cursor;
+        if (Hwnd != 0 && !IsClosing)
+        {
+            var handle = GetSystemCursorHandle(cursor);
+            if (handle != 0)
+            {
+                _ = SetCursorNative(handle);
+            }
+        }
+    }
+
+    /// <summary>Sends a raw Win32 message directly to this window's HWND (intended for automated platform verification).</summary>
+    public nint SendNativeMessage(uint msg, nuint wParam, nint lParam)
+        => Hwnd != 0 ? SendMessageW(Hwnd, msg, wParam, lParam) : 0;
 
     /// <summary>Captures the DWM-composited client region of this window to a 24-bit BMP file for visual verification.</summary>
     public bool CaptureClientAreaBmp(string filePath)
@@ -467,6 +634,19 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 }
                 return 0;
 
+            case WM_SETCURSOR:
+                if (Win32InputDecoder.IsClientAreaHitTest(lParam))
+                {
+                    var kind = CursorResolver?.Invoke() ?? _cursor;
+                    var handle = GetSystemCursorHandle(kind);
+                    if (handle != 0)
+                    {
+                        _ = SetCursorNative(handle);
+                        return 1;
+                    }
+                }
+                break;
+
             case WM_MOUSEMOVE:
                 ExtractLogicalPoint(lParam, out var mx, out var my);
                 PointerMoved?.Invoke(mx, my);
@@ -482,9 +662,23 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 PointerUp?.Invoke(ux, uy);
                 return 0;
 
+            case WM_MOUSEWHEEL:
+            case WM_MOUSEHWHEEL:
+                HandleMouseWheel(wParam, lParam, isHorizontal: msg == WM_MOUSEHWHEEL);
+                return 0;
+
             case WM_KEYDOWN:
                 var vk = (DesktopKey)(ushort)(wParam & 0xFFFF);
                 KeyDown?.Invoke(vk);
+                return 0;
+
+            case WM_CHAR:
+                var rawChar = unchecked((char)(wParam & 0xFFFF));
+                CharReceived?.Invoke(rawChar);
+                if (Win32InputDecoder.TryDecodeWmChar(wParam, ref _pendingHighSurrogate, out var text) && text is not null)
+                {
+                    TextInput?.Invoke(text);
+                }
                 return 0;
 
             case WM_CLOSE:
@@ -495,7 +689,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
             case WM_DESTROY:
                 IsClosing = true;
-                _windows.Remove(Hwnd);
+                _ = _windows.TryUnregister(Hwnd);
                 Hwnd = 0;
                 PostQuitMessage(0);
                 return 0;
@@ -506,38 +700,69 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     private void ExtractLogicalPoint(nint lParam, out float x, out float y)
     {
-        var px = (short)(lParam & 0xFFFF);
-        var py = (short)((lParam >> 16) & 0xFFFF);
+        var (px, py) = Win32InputDecoder.DecodeSignedPoint(lParam);
         var invScale = 1f / MathF.Max(0.5f, ScaleFactor);
         x = px * invScale;
         y = py * invScale;
     }
 
+    private void HandleMouseWheel(nuint wParam, nint lParam, bool isHorizontal)
+    {
+        // WM_MOUSEWHEEL / WM_MOUSEHWHEEL carry screen coordinates in lParam; convert to client space before DPI scaling.
+        var (sx, sy) = Win32InputDecoder.DecodeSignedPoint(lParam);
+        var pt = new POINT { X = sx, Y = sy };
+        _ = ScreenToClient(Hwnd, &pt);
+
+        var invScale = 1f / MathF.Max(0.5f, ScaleFactor);
+        var lx = pt.X * invScale;
+        var ly = pt.Y * invScale;
+        var (rawDelta, notches) = Win32InputDecoder.DecodeWheelDelta(wParam);
+        var evt = isHorizontal
+            ? new MouseWheelEvent(lx, ly, DeltaX: notches, DeltaY: 0f, rawDelta, IsHorizontal: true)
+            : new MouseWheelEvent(lx, ly, DeltaX: 0f, DeltaY: notches, rawDelta, IsHorizontal: false);
+        MouseWheel?.Invoke(evt);
+    }
+
+    private static nint GetSystemCursorHandle(CursorKind kind)
+    {
+        return _systemCursors.GetOrAdd(kind, static k =>
+        {
+            var resId = Win32InputDecoder.MapCursorResourceId(k);
+            return LoadCursorW(0, resId);
+        });
+    }
+
     private static void EnsureWindowClassRegistered(nint hInstance, string className)
     {
-        if (_registeredClassAtom != 0) return;
+        if (Volatile.Read(ref _registeredClassAtom) != 0) return;
 
-        fixed (char* pClass = className)
+        lock (_classRegistrationLock)
         {
-            var wc = new WNDCLASSEXW
+            if (_registeredClassAtom != 0) return;
+
+            fixed (char* pClass = className)
             {
-                cbSize = (uint)sizeof(WNDCLASSEXW),
-                style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC,
-                lpfnWndProc = &StaticWndProc,
-                hInstance = hInstance,
-                hCursor = LoadCursorW(0, (nint)IDC_ARROW),
-                lpszClassName = pClass
-            };
-            _registeredClassAtom = RegisterClassExW(&wc);
-            if (_registeredClassAtom == 0)
-                throw new InvalidOperationException($"RegisterClassExW failed with error {Marshal.GetLastPInvokeError()}.");
+                var wc = new WNDCLASSEXW
+                {
+                    cbSize = (uint)sizeof(WNDCLASSEXW),
+                    style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC,
+                    lpfnWndProc = &StaticWndProc,
+                    hInstance = hInstance,
+                    hCursor = LoadCursorW(0, (nint)IDC_ARROW),
+                    lpszClassName = pClass
+                };
+                var atom = RegisterClassExW(&wc);
+                if (atom == 0)
+                    throw new InvalidOperationException($"RegisterClassExW failed with error {Marshal.GetLastPInvokeError()}.");
+                Volatile.Write(ref _registeredClassAtom, atom);
+            }
         }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static nint StaticWndProc(nint hwnd, uint msg, nuint wParam, nint lParam)
     {
-        if (_windows.TryGetValue(hwnd, out var window))
+        if (_windows.TryGet(hwnd, out var window) && window is not null)
         {
             return window.HandleMessage(msg, wParam, lParam);
         }
@@ -550,7 +775,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         _disposed = true;
         if (Hwnd != 0)
         {
-            _windows.Remove(Hwnd);
+            _ = _windows.TryUnregister(Hwnd);
             // Best effort during teardown; the OS reclaims the window when the owning thread exits.
             _ = DestroyWindow(Hwnd);
             Hwnd = 0;
@@ -650,6 +875,12 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     [LibraryImport("user32.dll")]
     private static partial nint LoadCursorW(nint hInstance, nint lpCursorName);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetCursor")]
+    private static partial nint SetCursorNative(nint hCursor);
+
+    [LibraryImport("user32.dll")]
+    private static partial int ScreenToClient(nint hWnd, POINT* lpPoint);
 
     [LibraryImport("user32.dll")]
     private static partial int GetClientRect(nint hWnd, RECT* lpRect);
