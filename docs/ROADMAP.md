@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M6-07`（CSS/LESS 属性全量映射 + 未知属性 `WOW011` 诊断）与 `M6-09`（生成代码快照与增量源生成器缓存正确性测试）（`M6-01`~`M6-06`、`M6-10` 已全部完成；另余 `M6-08` MVVM 源生成器需确认 `D-06`、`M5-06` 无障碍 v0、`M2-10` Transition/Animation 需确认 `D-04`）；`M1`、`M3`、`M4`（100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M6` 除依赖 `D-06` 的 `M6-08`（MVVM 源生成器）外已全部完成（`M6-01`~`M6-07`、`M6-09`、`M6-10`）；下一步可确认 `D-06` 推进 `M6-08`，或按优先级推进 `M5-06`（无障碍 v0）、`M2-10`（Transition/Animation，需确认 `D-04`）与 `M7`（控件库与 Ant Design 第一批）。`M1`、`M3`、`M4`（100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -26,13 +26,13 @@
 | R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02） | 可用 |
 | Design Token + CSS-in-C# | AntD v5 完整三层 Token（HSV 10 阶语义色板/暗色/紧凑/阴影/字号行高阶梯）、`[DesignToken]` 增量源生成器、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联、增量样式重算、CSS 长度/calc/rgb/hsl 值解析与万节点零分配主题切换协调器已就绪 | 可用 |
 | 布局引擎 | 完整 W3C CSS Flexbox L1（wrap/shrink/basis/align-self/align-content/justify-content/reverse/order/min-max/auto margin/百分比/`LayoutStyleTable`）+ `ITextMeasurer` + 9-slot 测量缓存与 `RelayoutBoundary` 增量重排截止 + CSS Positioned Layout L3（`relative`/`absolute`/`fixed`/`inset`/`z-index` 层叠与命中测试）+ `overflow: hidden \| scroll` 裁剪、滚动偏移与命中测试 + 纯 C# CSS Grid L1 子集（`px`/`%`/`fr`/`auto`/`minmax`/`repeat`、显式与稀疏自动放置、隐式轨道、Flex/Grid 互嵌）已全部就绪（M3 完成） | 可用 |
-| `.wowui` 编译器 | 正式定位词法分析器 `WowUiLexer` + 完整位置 AST (`WowUiAst`) + 错误恢复递归下降解析器 `WowUiParser` + 零反射编译期 `<style lang="less">` 引擎 `LessCompiler` + `CssSelectorParser` + `WowUiCodeEmitter`（强类型 Token/作用域隔离/真实 `TextSpan` 诊断/增强 `#line`/`@if`·`@for`·`@switch` 控制流/`bind:value`·`style:*`·事件参数·`command=`/类 React `.tsx` PascalCase 组件组合·`@import`·响应式 `@param`·`ref`·默认与具名 `<slot>`） | 可用 |
+| `.wowui` 编译器 | 正式定位词法分析器 `WowUiLexer` + 完整位置 AST (`WowUiAst`) + 错误恢复递归下降解析器 `WowUiParser` + 零反射编译期 `<style lang="less">` 引擎 `LessCompiler` + 全量 CSS/Layout 属性表与 `WOW011` 诊断 (`CssPropertyCatalog`) + `CssSelectorParser` + `WowUiCodeEmitter`（强类型 Token/作用域隔离/真实 `TextSpan` 诊断/增强 `#line`/`@if`·`@for`·`@switch` 控制流/`bind:value`·`style:*`·事件参数·`command=`/类 React `.tsx` PascalCase 组件组合·`@import`·响应式 `@param`·`ref`·默认与具名 `<slot>`/Flex·Grid·Position·Overflow 扩展布局映射）+ Roslyn 增量源生成器缓存验证 | 可用 |
 | LSP 语言服务 | 全量同步、简单补全/悬停/诊断 | 原型 |
 | VS Code 扩展 | 代码已写，**未实测**（本机无 Node.js, 本机有 Bun 是否可以用bun来开发） | 骨架 |
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、GPU 纹理显存与 LRU 遥测、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 641 个 xUnit 测试 | 持续扩充 |
+| 测试 | 646 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -263,12 +263,14 @@
 - [x] **M6-06** `<style token="X">` 按指定 Token 类型生成（含组件 Token）。（TD-05）完成于 2026-12-16。
   - 实现：在 `WowUI.Compiler.Core` 抽取确定性零反射代码生成器 `WowUiCodeEmitter`，支持 `<style token="X">` 按声明类型生成 `GenerateStyles(in X token)` 与带 `componentTokenHash` 的 `ApplyTheme` 重载（内置 `AliasToken`/`MapToken`/`SeedToken` 保留 3 参便捷重载，组件 Token 支持 `ButtonToken` 及任意自定义 Token）；去除 `border-width` 与颜色回退对 `AliasToken` 字段的硬编码假设；新增零反射静态抽象接口 `IComponentToken<TSelf>`（`ButtonToken` 已实现）与 `ThemeEngine.ResolveComponentToken`；修复 `WowUiParser` 引号感知属性提取并新增 `WOW010` 非法 Token 类型诊断。
   - 验证：新增生成代码快照测试与端到端编译组件（`TokenButtonDemo`/`CustomTokenCard`）共 10 项测试（`CompilerTokenCodegenTests`）；`build/verify.ps1 -Gpu -Aot` 全部通过（210/210 测试、0 警告、0 个 IL 警告、AOT 10.6 MB、GPU/AOT 冒烟 45/45 帧）。
-- [ ] **M6-07** CSS 属性全量映射；不支持的属性产生 `WOWxxx` 诊断而非静默忽略。
-  - 验收：诊断测试。
+- [x] **M6-07** CSS 属性全量映射；不支持的属性产生 `WOWxxx` 诊断而非静默忽略。完成于 2026-12-16。
+  - 实现：在 `WowUI.Compiler.Core`（保持 `netstandard2.0;net11.0` 双目标零反射）新增统一 CSS/Layout 属性目录与静态校验器 `CssPropertyCatalog`（覆盖全部视觉/盒模型/排版/阴影与 Flex/Grid/Position/Overflow/ZIndex 扩展布局属性，接入 `WowUiParser` 对未知属性或非法静态属性值发射精确 `WowSourceSpan` 的 `WOW011` 警告，并同步为 `WowUI.LanguageServer` 提供全量 CSS/LESS 属性补全）；升级 `WowUiCodeEmitter` 补齐 `border`、`box-shadow`（1~3 层及 `{token.BoxShadow}`）、`background-color`、`margin: auto`、`justify-content`/`align-items` 样式映射，并在组件使用扩展布局属性时按需生成零反射 `ApplyExtendedLayoutTree`/`ApplyExtendedLayoutNode` 直写 `LayoutStyleTable`（强制 `StyleResolver.GetNodeScope(arena, node) == StyleKey.ScopeId` 作用域隔离、每次从默认 `ExtendedLayoutStyle` 重算并在无规则匹配时清除残留条目、随 `class:*`/`data-*` 变化自动同步并在卸载时清理缓存 Token）；新增示例 `samples/WowUI.Demo.Shared/LayoutShowcaseDemo.wowui`。
+  - 验证：`CompilerIncrementalCachingTests` 覆盖 `LayoutShowcaseDemo` 端到端 Grid/Flex/Position/Overflow/`box-shadow` 及 `class:grid-mode` 动态往返切换与 `FlexLayoutEngine` 几何断言，以及未知属性与非法静态值在 Parser / LSP / Roslyn 三端输出精确行列 `WOW011` 警告；主分支 `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、646/646 测试含全部 8 项 ZeroAlloc 回归 0 B / 0 GC、无头正常、GPU 冒烟 45/45、AOT 发布 **0 个 IL 警告** / 12.6 MB、AOT 冒烟 45/45）。
 - [ ] **M6-08** MVVM 源生成器 `[ObservableProperty]` / `[RelayCommand]`。（依赖 D-06）
   - 验收：生成代码快照测试；AOT 无警告。
-- [ ] **M6-09** 生成代码快照测试体系与增量生成器缓存正确性测试。
-  - 验收：修改无关文件时生成器不重复执行。
+- [x] **M6-09** 生成代码快照测试体系与增量生成器缓存正确性测试。完成于 2026-12-16。
+  - 实现：将 `WowUiSourceGenerator` 与 `DesignTokenSourceGenerator` 升级为带可追踪管线步骤与值语义 `IEquatable<T>` 模型的严格 Roslyn 增量生成器 —— `WowUiSourceGenerator` 拆分 `WowUiSourceInput`（仅基于路径与原文值比较）与 `WowUiEmittedOutput`（含确定性源码与值语义诊断数组，纯注释/空白改动输出相同时在下游截断），`DesignTokenSourceGenerator` 拆分 `DesignTokenExtraction` 与 `DesignTokenEmit`（值语义 `EmittedPatchResult`）；在 `WowUI.Tests` 接入 `Microsoft.CodeAnalysis.CSharp` 与别名引用 `WowUiCompiler` 驱动真实 `CSharpGeneratorDriver`（`trackIncrementalGeneratorSteps: true`）。
+  - 验证：新增 `CompilerIncrementalCachingTests` 5 项测试（覆盖 `WowUiSourceGenerator` 修改无关 `.cs` 命中 `IncrementalStepRunReason.Cached`、仅改空白/注释下游命中 `Unchanged`、真实模板改动触发 `Modified`；`DesignTokenSourceGenerator` 修改无关 `.cs` 命中 `Cached`、修改 `[DesignToken]` 成员触发重生成；以及双生成器跨轮次与 LF/CRLF 换行符输出字节完全一致的确定性快照校验）；主分支 `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、646/646 测试、0 个 IL 警告、AOT 12.6 MB、GPU/AOT 冒烟 45/45）。
 - [x] **M6-10** 纯 C# 声明式 API（不使用 `.wowui`）与生成代码能力对等。完成于 2026-12-16。
   - 实现：在 `src/WowUI.Controls/DeclarativeUi.cs` 新增零反射、Native AOT 友好、支持 C# 集合表达式的纯 C# 声明式 UI 构建 API（`UiNode`、`UiElement`、`UiComponentNode<T>`、`UiFragment`、`UiSlotOutlet`、`InlineStyleBuilder`、`NodeRef`、`DeclarativeComponent` 与静态入口 `Ui.Div`/`Text`/`Button`/`Span`/`Input`/`Image`/`ScrollView`/`Element`/`Fragment`/`Component<T>`/`If`/`Switch`/`For`/`Slot`/`CreateComponent`），支持 `.Class`/`.ClassWhen`/`.Style`/`.StyleWhen`/`.Transform`/`.Layout`/`.Data`/`.BindValue`/`.OnClick`/`.On`/`.Command`/`.Ref`/`.Children`/`.Boundary`/`.TabIndex`/`.State`/`.StateWhen` 链式修饰；直接复用 `NodeArena` 保留树、`ISlotAnchorHost`/`ConditionalSlot`/`KeyedListReconciler` 零幽灵节点锚链、`StyleSheetCache`/`ComponentStyleKey` 词法作用域样式隔离与卸载自动清零 `NodeRef`；并在 `ComponentMountContext` 新增 `ForChildContainer()` 与父容器守卫 `GetTrailingAnchor(targetParent, fallback)` / `ISlotAnchorHost.Parent` 杜绝嵌套子容器内 `ActiveSlot` 跨层泄漏。
   - 验证：新增 `tests/WowUI.Tests/DeclarativeApiTests.cs` 6 项测试（覆盖纯 C# `DeclarativeCounterCard` 与 Roslyn 编译 `.wowui` `CounterCard` 在亮色与暗色紧凑主题、点击计数、`class:active`、`:hover` 下逐节点 `NodeArena` 拓扑 / `ComputedStyle` 全字段 / `LayoutBox` 矩形完全等价与零泄漏卸载；`Ui.If`/`Ui.Switch`/`Ui.For`(`ObservableCollection` + `Signal`) 与相邻空槽链；嵌套 `Ui.For`→`Ui.Div`→`Ui.If`（带尾随 `Footer`）切换与重排；子组件 `Ui.Component<T>` + 默认/具名 `<slot>` + 回退 + 跨作用域样式隔离；`data-*`/`StyleWhen`/`Transform`/`BindValue`/`Command`/`Layout`/`NodeRef`）；主分支 `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、626/626 测试含全部 8 项 ZeroAlloc 回归 0 B / 0 GC、无头正常、GPU 冒烟 45/45、AOT 发布 **0 个 IL 警告** / 12.6 MB、AOT 冒烟 45/45）。
