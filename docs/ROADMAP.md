@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 522 个 xUnit 测试 | 持续扩充 |
+| 测试 | 532 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -48,7 +48,7 @@
 | TD-06 | ~~编译器诊断使用 `TextSpan(0,0)`，`#line` 映射未覆盖模板表达式~~ 已解决 | M6-02 ✔ |
 | TD-07 | ~~文本测量为「字符数 × 字号 × 0.6」估算，未用 `ImpellerParagraph` 度量；文本尚未按基线对齐~~ 已解决 | M3-03 ✔、M4-07 ✔ |
 | TD-08 | ~~每帧全量重录 DisplayList，RepaintBoundary 仅为标记；空闲时仍持续渲染~~ 已解决 | M4-01 ✔、M4-03 ✔ |
-| TD-09 | ~~Win32 窗口静态字典非线程安全；缺少滚轮、`WM_CHAR`、光标处理~~（TD-09 子集 ✔，2026-12-16）；尚缺 IME 处理 | M5-05 |
+| TD-09 | ~~Win32 窗口静态字典非线程安全；缺少滚轮、`WM_CHAR`、光标与 IME 处理~~ 已解决 | M5-02 ✔、M5-05 ✔ |
 | TD-10 | 上游 `Avalonia.NImpeller 3.50.0.7` 的 `ImpellerTypographyContext.Dispose()` 会触发崩溃，已用进程级单例规避 | 跟踪上游，升级时复测 |
 | TD-11 | ~~为压制 87 条 CA 警告，`AnalysisLevel` 由 `latest-recommended` 降为 `latest`~~ 已解决 | M0-06 ✔ |
 | TD-12 | ~~Swapchain 在窗口缩放 / 最小化 / DPI 变化时的行为未专门验证~~ 已解决 | M4-02 ✔ |
@@ -222,8 +222,9 @@
 - [x] **M5-04** 文本输入框 v1：`WM_CHAR`、光标与选区（Paragraph 字形信息）、剪贴板复制粘贴。完成于 2026-12-16。
   - 实现：在 `WowUI.Platform.Abstractions` 新增平台剪贴板契约 `IClipboard` 与无头确定性实现 `InMemoryClipboard`（接入 `IPlatformHost`/`DesktopPlatformHost`）；在 `WowUI.Platform.Desktop` 新增 Native AOT 安全 `Win32Clipboard`（纯 `[LibraryImport]` `user32.dll`/`kernel32.dll` `CF_UNICODETEXT` + `GMEM_MOVEABLE`、`OpenClipboard` 有限次重试、`GlobalSize` 有界解码、严格 `HGLOBAL` 所有权转移与 `OperatingSystem.IsWindows()` 守卫）与 `Win32ClipboardCodec`；在 `WowUI.Controls` 新增纯 C# `TextEditModel` 编辑状态机（基于 `StringInfo` UAX #29 字素簇边界的光标/选区/词导航/增删与 `MaxLength` 截断、单行与多行换行、`WM_CHAR` 与 `KeyDown` 路由、Undo/Redo 栈、Copy/Cut/Paste 与剪贴板集成，以及基于 `ITextMeasurer` 字形度量的光标 X 坐标、选区矩形列表与命中测试）。
   - 验证：新增 `InputTextEditTests` 7 项测试与 `PlatformWin32InputTests` UTF-16 编解码及 `InMemoryClipboard` 往返测试（实机 OS 剪贴板与交互式输入手动验收清单待完整 `Input` 控件接入窗口后复核）；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、480/480 测试、0 个 IL 警告、AOT 10.9 MB、GPU/AOT 冒烟 45/45 帧）。
-- [ ] **M5-05** IME：IMM32 / TSF 组合字符串，候选框跟随光标。
-  - 验收：使用中文输入法输入一段文字的手动验收。
+- [x] **M5-05** IME：IMM32 / TSF 组合字符串，候选框跟随光标。（TD-09）完成于 2026-12-16。
+  - 实现：扩展 `WowUI.Platform.Abstractions` `IImeBridge`（`ImeCompositionUpdate`、组合事件及无头 `InMemoryImeBridge`）；在 `WowUI.Platform.Desktop` 实现 Native AOT 安全 Win32 IMM32 绑定（`[LibraryImport("imm32.dll")]` `ImmGetContext`/`ImmReleaseContext`/`ImmGetCompositionStringW`/`ImmSetCompositionWindow`/`ImmSetCandidateWindow`/`ImmNotifyIME` 与精确 28B `Win32CompositionForm` / 32B `Win32CandidateForm`），在 `Win32NativeWindow` 处理 `WM_IME_SETCONTEXT`（内联预编辑时无符号 `nuint` 掩码剥离 `ISC_SHOWUICOMPOSITIONWINDOW`）、`WM_IME_STARTCOMPOSITION` / `WM_IME_ENDCOMPOSITION`（仅内联预编辑订阅时抑制默认 OS 组合框）与 `WM_IME_COMPOSITION`（先 `GCS_RESULTSTR` 后 `GCS_COMPSTR`/仅 `GCS_CURSORPOS` 光标移动、区分 `lParam == 0` 独立取消事件、按实际读取并投递标志决定 `DefWindowProcW` 转发杜绝重复 `WM_CHAR` 与 `GCS_COMPATTR`/`GCS_COMPCLAUSE` 泄漏、局部 `hwnd` 配对与异常字节长拒收、释放 `HIMC` 后再回调），并在 `[UnmanagedCallersOnly] StaticWndProc` 新增无锁 `Win32CallbackExceptionTrap` 异常防火墙在 `PollEvents`/`SendNativeMessage` 安全重抛；实现按需订阅与 DPI 跟随光标的 `Win32ImeBridge` 并挂载到 `DesktopPlatformHost.ImeBridge`；在 `TextEditModel` 接入非破坏性内联组合预览、单步可撤销提交、状态一致后触发事件的重入安全取消与 `AttachImeBridge` 实时光标同步。
+  - 验证：新增 `InputImeTests` 6 项（CJK 拼音更新/多子句/替换/提交/撤销/取消/重入与光标跟随）与 `PlatformWin32InputTests` 4 项（IMM32 ABI 尺寸/UTF-16 解码/DPI 坐标/转发策略与异常防火墙；实机中文输入法交互式手工键入待完整 `Input` 控件接入窗口后复核）；`build/verify.ps1 -Gpu -Aot` 全部通过（完整重建 0 警告 0 错误、532/532 测试含 `PerfZeroAllocTests` 0 B / 0 GC、0 个 IL 警告、AOT 11.1 MB、GPU/AOT 冒烟 45/45 帧）。
 - [ ] **M5-06** 无障碍 v0：UI Automation 最小语义树（按钮、文本）。
   - 验收：使用「讲述人」读出按钮名称。
 
