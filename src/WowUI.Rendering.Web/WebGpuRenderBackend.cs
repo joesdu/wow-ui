@@ -293,6 +293,16 @@ public sealed class WebGpuRenderBackend : IRenderBackend
                 WriteGradientStops(radialGrad.StopsSpan, ref offset);
                 break;
 
+            case DisplayListCommandKind.DrawImage:
+                WriteRect(cmd.Rect, ref offset);
+                WriteSingle(cmd.Radius, ref offset);
+                WriteSingle(Math.Clamp(cmd.Opacity, 0f, 1f), ref offset);
+                WriteUInt64(cmd.ImageKey.Value, ref offset);
+                WriteUInt32(cmd.ImageVersion, ref offset);
+                WriteByte((byte)cmd.ImageFit, ref offset);
+                WriteByte((byte)cmd.ImageSampling, ref offset);
+                break;
+
             default:
                 throw new InvalidDataException($"Unsupported DisplayListCommandKind '{cmd.Kind}'.");
         }
@@ -476,6 +486,30 @@ public sealed class WebGpuRenderBackend : IRenderBackend
                 var brush = new RadialGradientBrush(cx, cy, radiusRatio, stops, tileMode);
                 return new DisplayListCommand(kind, rect, 0u, Radius: radius, Gradient: brush);
             }
+            case DisplayListCommandKind.DrawImage:
+            {
+                var rect = ReadRect(buffer, ref offset);
+                var radius = ReadSingle(buffer, ref offset);
+                var opacity = ReadSingle(buffer, ref offset);
+                var keyVal = ReadUInt64(buffer, ref offset);
+                var version = ReadUInt32(buffer, ref offset);
+                var fitRaw = ReadByte(buffer, ref offset);
+                if (fitRaw > (byte)ImageFit.None)
+                    throw new InvalidDataException($"Invalid ImageFit value ({fitRaw}).");
+                var samplingRaw = ReadByte(buffer, ref offset);
+                if (samplingRaw > (byte)ImageSampling.Linear)
+                    throw new InvalidDataException($"Invalid ImageSampling value ({samplingRaw}).");
+                return new DisplayListCommand(
+                    kind,
+                    rect,
+                    0u,
+                    Radius: radius,
+                    Opacity: opacity,
+                    ImageKey: new ImageKey(keyVal),
+                    ImageVersion: version,
+                    ImageFit: (ImageFit)fitRaw,
+                    ImageSampling: (ImageSampling)samplingRaw);
+            }
             default:
                 throw new InvalidDataException($"Unknown DisplayListCommandKind opcode {rawKind}.");
         }
@@ -601,6 +635,13 @@ public sealed class WebGpuRenderBackend : IRenderBackend
         offset += 4;
     }
 
+    private void WriteUInt64(ulong value, ref int offset)
+    {
+        EnsureCapacity(offset + 8);
+        BinaryPrimitives.WriteUInt64LittleEndian(_commandBuffer.AsSpan(offset), value);
+        offset += 8;
+    }
+
     private void WriteSingle(float value, ref int offset)
     {
         EnsureCapacity(offset + 4);
@@ -661,6 +702,14 @@ public sealed class WebGpuRenderBackend : IRenderBackend
         RequireBytes(buffer, offset, 4);
         var v = BinaryPrimitives.ReadUInt32LittleEndian(buffer.Slice(offset, 4));
         offset += 4;
+        return v;
+    }
+
+    private static ulong ReadUInt64(ReadOnlySpan<byte> buffer, ref int offset)
+    {
+        RequireBytes(buffer, offset, 8);
+        var v = BinaryPrimitives.ReadUInt64LittleEndian(buffer.Slice(offset, 8));
+        offset += 8;
         return v;
     }
 

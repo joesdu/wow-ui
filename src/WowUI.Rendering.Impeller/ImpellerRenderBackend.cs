@@ -176,6 +176,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     private readonly Dictionary<MeasureCacheKey, TextMetrics> _textMetricsCache = new();
     private readonly Dictionary<string, int> _headlessParagraphCache = new(StringComparer.Ordinal);
     private readonly List<ScriptFontRun> _scriptRunScratch = new(8);
+    private readonly ImpellerTextureCache _textureCache;
     private readonly ImpellerTextMeasurer _textMeasurer;
 
     private RenderExecutionMode _executionMode;
@@ -221,12 +222,14 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     public ImpellerRenderBackend(
         ImpellerGraphicsApi graphicsApi = ImpellerGraphicsApi.Auto,
         RenderExecutionMode executionMode = RenderExecutionMode.DualThreadPipelined,
-        FontRegistryOptions? fontOptions = null)
+        FontRegistryOptions? fontOptions = null,
+        long maxTextureCacheBytes = ImpellerTextureCache.DefaultMaxBytes)
     {
         _graphicsApi = graphicsApi == ImpellerGraphicsApi.Auto ? DetectDefaultApi() : graphicsApi;
         _executionMode = executionMode;
         _fontRegistry = new ImpellerFontRegistry(fontOptions);
         _primaryFontFamily = _fontRegistry.PrimaryFamily;
+        _textureCache = new ImpellerTextureCache(maxTextureCacheBytes);
         _textMeasurer = new ImpellerTextMeasurer(this);
 
         if (_executionMode == RenderExecutionMode.DualThreadPipelined)
@@ -285,6 +288,84 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
     /// <summary>Measured startup phase timings captured during the most recent <see cref="AttachWin32VulkanWindow"/> call.</summary>
     public ImpellerStartupTimings StartupTimings => _startupTimings;
+
+    /// <summary>Configured maximum byte budget for the Raster-thread-owned LRU GPU texture cache.</summary>
+    public long MaxTextureCacheBytes => GetCacheStats().TextureCacheMaxBytes;
+
+    /// <summary>Updates the GPU texture LRU cache byte budget and immediately evicts excess entries on the owning Raster thread.</summary>
+    public void SetMaxTextureCacheBytes(long maxBytes)
+    {
+        ThrowIfOnRasterThread(nameof(SetMaxTextureCacheBytes));
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+
+        lock (_lifecycleLock)
+        {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
+            if (_rasterThread is { } raster)
+            {
+                raster.InvokeBarrier(() =>
+                {
+                    _textureCache.SetMaxBytes(maxBytes);
+                    PublishCacheStats();
+                });
+            }
+            else
+            {
+                _textureCache.SetMaxBytes(maxBytes);
+                PublishCacheStats();
+            }
+        }
+    }
+
+    /// <summary>Explicitly removes and disposes a cached GPU texture by <paramref name="key"/> on the owning Raster thread.</summary>
+    public void EvictTexture(ImageKey key)
+    {
+        ThrowIfOnRasterThread(nameof(EvictTexture));
+        if (IsDisposed || key.IsNone) return;
+
+        lock (_lifecycleLock)
+        {
+            if (IsDisposed) return;
+            if (_rasterThread is { } raster)
+            {
+                raster.InvokeBarrier(() =>
+                {
+                    _textureCache.Remove(key);
+                    PublishCacheStats();
+                });
+            }
+            else
+            {
+                _textureCache.Remove(key);
+                PublishCacheStats();
+            }
+        }
+    }
+
+    /// <summary>Disposes all cached GPU textures on the owning Raster thread.</summary>
+    public void ClearTextureCache()
+    {
+        ThrowIfOnRasterThread(nameof(ClearTextureCache));
+        if (IsDisposed) return;
+
+        lock (_lifecycleLock)
+        {
+            if (IsDisposed) return;
+            if (_rasterThread is { } raster)
+            {
+                raster.InvokeBarrier(() =>
+                {
+                    _textureCache.Clear();
+                    PublishCacheStats();
+                });
+            }
+            else
+            {
+                _textureCache.Clear();
+                PublishCacheStats();
+            }
+        }
+    }
 
     /// <summary>
     /// Dynamically switches between <see cref="RenderExecutionMode.SingleThreaded"/> and
@@ -781,6 +862,10 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
                     {
                         DrawRadialGradientCommand(builder, in cmd, radialGrad);
                     }
+                    break;
+
+                case DisplayListCommandKind.DrawImage:
+                    DrawImageCommand(rootFrameList, builder, in cmd);
                     break;
 
                 case DisplayListCommandKind.DrawText:
@@ -1533,6 +1618,14 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
                     _headlessParagraphCache.TryAdd($"{cmd.Text}|{cmd.FontSize:F1}", cmd.Text.Length);
                 }
             }
+            else if (cmd.Kind == DisplayListCommandKind.DrawImage)
+            {
+                var img = ResolveCommandImage(rootFrameList, in cmd, out var ver);
+                if (img is not null)
+                {
+                    _ = _textureCache.GetOrUpload(context: null, cmd.ImageKey, ver, img, out _);
+                }
+            }
             else if (cmd.Kind == DisplayListCommandKind.DrawLayer)
             {
                 if (_headlessLayerVersions.TryGetValue(cmd.LayerId, out var cachedVersion) && cachedVersion == cmd.LayerVersion)
@@ -1559,14 +1652,21 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             : _headlessParagraphCache.Count;
         var cachedLayers = IsNativeGpuActive ? _nativeLayerCache.Count : _headlessLayerVersions.Count;
         var cachedDisplayLists = cachedLayers > 0 ? cachedLayers : (SubmittedFrames > 0 ? 1 : 0);
+        var cachedTextures = _textureCache.Count;
+        var textureBytes = _textureCache.CurrentBytes;
         var snapshot = new GpuCacheStats(
             BackendName: BackendName,
             CachedDisplayLists: cachedDisplayLists,
             CachedParagraphs: cachedParagraphs,
-            CachedTextures: 0,
-            EstimatedGpuMemoryBytes: cachedParagraphs * 4096L + cachedLayers * 2048L + LastCommandCount * 64L,
+            CachedTextures: cachedTextures,
+            EstimatedGpuMemoryBytes: textureBytes + cachedParagraphs * 4096L + cachedLayers * 2048L + LastCommandCount * 64L,
             DisplayListCacheHits: Volatile.Read(ref _displayListCacheHits),
-            DisplayListCacheMisses: Volatile.Read(ref _displayListCacheMisses));
+            DisplayListCacheMisses: Volatile.Read(ref _displayListCacheMisses),
+            TextureCacheBytes: textureBytes,
+            TextureCacheMaxBytes: _textureCache.MaxBytes,
+            TextureCacheHits: _textureCache.Hits,
+            TextureCacheMisses: _textureCache.Misses,
+            TextureCacheEvictions: _textureCache.Evictions);
 
         lock (_statsLock)
         {
@@ -1876,6 +1976,107 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         }
     }
 
+    private void DrawImageCommand(DisplayList rootFrameList, ImpellerDisplayListBuilder builder, in DisplayListCommand cmd)
+    {
+        if (_context is null || cmd.Rect.Width <= 0f || cmd.Rect.Height <= 0f)
+        {
+            return;
+        }
+
+        var image = ResolveCommandImage(rootFrameList, in cmd, out var version);
+        if (image is null || image.Width <= 0 || image.Height <= 0)
+        {
+            return;
+        }
+
+        ImageFitCalculator.ComputeSourceAndDestRects(
+            image.Width,
+            image.Height,
+            cmd.Rect,
+            cmd.ImageFit,
+            out var srcRect,
+            out var dstRect);
+        if (srcRect.Width <= 0f || srcRect.Height <= 0f || dstRect.Width <= 0f || dstRect.Height <= 0f)
+        {
+            return;
+        }
+
+        var texture = _textureCache.GetOrUpload(_context, cmd.ImageKey, version, image, out var isTransient);
+        if (texture is null) return;
+
+        try
+        {
+            using var imgPaint = ImpellerPaint.New();
+            if (imgPaint is null) return;
+
+            var alpha = (int)MathF.Round(Math.Clamp(cmd.Opacity, 0f, 1f) * 255f);
+            imgPaint.SetColor(ImpellerColor.FromArgb(alpha, 255, 255, 255));
+            imgPaint.SetBlendMode(ImpellerBlendMode.kImpellerBlendModeSourceOver);
+
+            var sampling = cmd.ImageSampling == ImageSampling.Nearest
+                ? ImpellerTextureSampling.kImpellerTextureSamplingNearestNeighbor
+                : ImpellerTextureSampling.kImpellerTextureSamplingLinear;
+
+            var clipRadius = MathF.Max(0f, cmd.Radius);
+            if (clipRadius > 0f)
+            {
+                builder.Save();
+                builder.ClipRoundedRect(
+                    ToImpellerRect(cmd.Rect),
+                    ToUniformRadii(clipRadius),
+                    ImpellerClipOperation.kImpellerClipOperationIntersect);
+            }
+
+            builder.DrawTextureRect(
+                texture,
+                ToImpellerRect(srcRect),
+                ToImpellerRect(dstRect),
+                sampling,
+                imgPaint);
+
+            if (clipRadius > 0f)
+            {
+                builder.Restore();
+            }
+        }
+        finally
+        {
+            if (isTransient)
+            {
+                texture.Dispose();
+            }
+        }
+    }
+
+    private DecodedImage? ResolveCommandImage(DisplayList rootFrameList, in DisplayListCommand cmd, out uint version)
+    {
+        if (cmd.Image is not null)
+        {
+            version = cmd.ImageVersion == 0u ? 1u : cmd.ImageVersion;
+            return cmd.Image;
+        }
+
+        // Never consult a live ImageSourceRegistry from the dedicated Raster thread:
+        // DualThreadPipelined snapshots resolve all key-only DrawImage commands on the submission thread in DisplayList.CopyFrom.
+        var raster = Volatile.Read(ref _rasterThread);
+        if (raster is not null && Environment.CurrentManagedThreadId == raster.ThreadId)
+        {
+            version = cmd.ImageVersion;
+            return null;
+        }
+
+        if (rootFrameList.ImageRegistry is not null
+            && rootFrameList.ImageRegistry.TryGet(cmd.ImageKey, out var registered, out var regVersion)
+            && registered is not null)
+        {
+            version = cmd.ImageVersion != 0u ? cmd.ImageVersion : regVersion;
+            return registered;
+        }
+
+        version = cmd.ImageVersion;
+        return null;
+    }
+
     private static ImpellerTileMode ToImpellerTileMode(GradientTileMode tileMode) => tileMode switch
     {
         GradientTileMode.Repeat => ImpellerTileMode.kImpellerTileModeRepeat,
@@ -1909,6 +2110,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     {
         foreach (var layer in _nativeLayerCache.Values) layer.DisplayList.Dispose();
         _nativeLayerCache.Clear();
+
+        // Dispose all ImpellerTexture handles before tearing down their owning ImpellerContext.
+        _textureCache.Clear();
 
         ClearNativeParagraphCachesCore();
         lock (_metricsCacheLock)

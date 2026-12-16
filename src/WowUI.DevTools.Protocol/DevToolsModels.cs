@@ -63,6 +63,11 @@ public sealed record FrameTelemetryDto(
     int DrawCommands,
     long ManagedAllocatedBytesDelta);
 
+/// <summary>
+/// Runtime memory, GC, NodeArena, style cache, and GPU cache telemetry snapshot.
+/// <paramref name="GpuTextureMemoryBytes"/> tracks exact RGBA8888 bytes of LRU-cached GPU textures
+/// (excluding uncached transient oversized uploads or retired handles still retained by an in-flight display list).
+/// </summary>
 public sealed record MemoryTelemetryDto(
     long ManagedHeapBytes,
     int Gen0Collections,
@@ -86,7 +91,13 @@ public sealed record MemoryTelemetryDto(
     long RepaintBoundaryCacheMisses = 0,
     double RepaintBoundaryHitRate = 0.0,
     long GpuDisplayListCacheHits = 0,
-    long GpuDisplayListCacheMisses = 0);
+    long GpuDisplayListCacheMisses = 0,
+    int GpuCachedTextures = 0,
+    long GpuTextureMemoryBytes = 0,
+    long GpuTextureCacheMaxBytes = 0,
+    long GpuTextureCacheHits = 0,
+    long GpuTextureCacheMisses = 0,
+    long GpuTextureCacheEvictions = 0);
 
 public sealed record DevToolsFullSnapshotDto(
     DateTimeOffset CapturedAtUtc,

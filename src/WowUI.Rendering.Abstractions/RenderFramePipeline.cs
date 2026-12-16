@@ -19,6 +19,12 @@ public readonly record struct NodeTransformSpec(
     float OriginXRatio = 0.5f,
     float OriginYRatio = 0.5f);
 
+/// <summary>Per-node image presentation specification attached to a <see cref="RenderFramePipeline"/>.</summary>
+public readonly record struct NodeImageSpec(
+    ImageKey Key,
+    ImageFit Fit = ImageFit.Contain,
+    ImageSampling Sampling = ImageSampling.Linear);
+
 /// <summary>
 /// 6-stage 120fps on-demand frame pipeline: Input -> ReactiveFlush -> Style -> Layout -> Paint(DisplayList) -> GPU Submit.
 /// When no node, overlay, viewport, or animation is dirty, recording and GPU submission are skipped completely.
@@ -59,6 +65,7 @@ public sealed class RenderFramePipeline
     private readonly Dictionary<uint, NodeTransformSpec> _nodeTransforms = new();
     private readonly Dictionary<uint, BoxShadowEffect[]> _nodeBoxShadows = new();
     private readonly Dictionary<uint, GradientBrush> _nodeGradients = new();
+    private readonly Dictionary<uint, NodeImageSpec> _nodeImages = new();
     private readonly HashSet<uint> _baselineAlignedRows = new();
     private readonly List<uint> _retiredBoundaryIds = new();
     private readonly List<uint> _pruneScratch = new();
@@ -78,8 +85,12 @@ public sealed class RenderFramePipeline
     private float _lastScaleFactor;
     private int _lastActiveNodes;
     private long _lastSeenReactiveNotifications;
+    private long _lastSeenImageRegistryVersion;
 
     public FrameMetricsRingBuffer MetricsHistory { get; } = new(240);
+
+    /// <summary>Thread-safe decoded image source registry shared with frame <see cref="DisplayList"/> snapshots.</summary>
+    public ImageSourceRegistry Images { get; }
 
     public uint ClearColorRgba
     {
@@ -361,17 +372,54 @@ public sealed class RenderFramePipeline
     public GradientBrush? GetNodeBackgroundGradient(NodeId node)
         => !node.IsNone && _arena.IsAlive(node) && _nodeGradients.TryGetValue(node.RawValue, out var grad) ? grad : null;
 
+    /// <summary>Attaches or clears an image source reference for <paramref name="node"/> (resolved via <see cref="Images"/>).</summary>
+    public void SetNodeImage(NodeId node, ImageKey key, ImageFit fit = ImageFit.Contain, ImageSampling sampling = ImageSampling.Linear)
+    {
+        if (node.IsNone) return;
+        if (key.IsNone)
+        {
+            _nodeImages.Remove(node.RawValue);
+        }
+        else
+        {
+            _nodeImages[node.RawValue] = new NodeImageSpec(key, fit, sampling);
+        }
+
+        if (_arena.IsAlive(node))
+        {
+            _arena.MarkDirty(node, DirtyFlags.Paint);
+        }
+        RequestFrame();
+    }
+
+    /// <summary>Registers <paramref name="image"/> in <see cref="Images"/> under <paramref name="key"/> and attaches it to <paramref name="node"/>.</summary>
+    public void SetNodeImage(NodeId node, ImageKey key, DecodedImage image, ImageFit fit = ImageFit.Contain, ImageSampling sampling = ImageSampling.Linear)
+    {
+        Images.Register(key, image);
+        SetNodeImage(node, key, fit, sampling);
+    }
+
+    /// <summary>Clears any image source attached to <paramref name="node"/>.</summary>
+    public void ClearNodeImage(NodeId node) => SetNodeImage(node, ImageKey.None);
+
+    /// <summary>Gets the image specification attached to <paramref name="node"/>, if any.</summary>
+    public NodeImageSpec? GetNodeImage(NodeId node)
+        => !node.IsNone && _arena.IsAlive(node) && _nodeImages.TryGetValue(node.RawValue, out var spec) ? spec : null;
+
     public RenderFramePipeline(
         NodeArena arena,
         ReactiveScheduler reactive,
         FlexLayoutEngine layout,
-        IRenderBackend backend)
+        IRenderBackend backend,
+        ImageSourceRegistry? imageRegistry = null)
     {
         _arena = arena;
         _reactive = reactive;
         _layout = layout;
         _backend = backend;
+        Images = imageRegistry ?? new ImageSourceRegistry();
         _lastSeenReactiveNotifications = reactive.TotalNotifications;
+        _lastSeenImageRegistryVersion = Images.MutationVersion;
 
         if (_layout.TextMeasurer is EstimatedTextMeasurer && _backend.TextMeasurer is { } backendMeasurer)
         {
@@ -396,6 +444,7 @@ public sealed class RenderFramePipeline
         if (Volatile.Read(ref _frameRequested) != 0) return true;
         if (HasActiveAnimations || (AnimationActivePredicate?.Invoke() ?? false)) return true;
         if (_reactive.TotalNotifications != _lastSeenReactiveNotifications) return true;
+        if (Images.MutationVersion != _lastSeenImageRegistryVersion) return true;
         if (!_hasRenderedFrame || root != _lastRoot) return true;
         if (viewportWidth != _lastViewportWidth || viewportHeight != _lastViewportHeight || scaleFactor != _lastScaleFactor) return true;
         if (_arena.ActiveCount != _lastActiveNodes) return true;
@@ -444,11 +493,13 @@ public sealed class RenderFramePipeline
             || viewportHeight != _lastViewportHeight
             || scaleFactor != _lastScaleFactor;
         var treeCountChanged = !_hasRenderedFrame || _arena.ActiveCount != _lastActiveNodes;
+        var currentImageVersion = Images.MutationVersion;
+        var imageRegistryChanged = !_hasRenderedFrame || currentImageVersion != _lastSeenImageRegistryVersion;
         var animationActive = HasActiveAnimations || (AnimationActivePredicate?.Invoke() ?? false);
         var frameRequested = Volatile.Read(ref _frameRequested) != 0;
         var rootDirty = _arena.GetDirty(root);
 
-        if (!viewportChanged && !treeCountChanged && !animationActive && !frameRequested && rootDirty == DirtyFlags.None)
+        if (!viewportChanged && !treeCountChanged && !imageRegistryChanged && !animationActive && !frameRequested && rootDirty == DirtyFlags.None)
         {
             _skippedFrames++;
             var tSkip = Stopwatch.GetTimestamp();
@@ -482,7 +533,7 @@ public sealed class RenderFramePipeline
         var tStyle = Stopwatch.GetTimestamp();
 
         // Snapshot RepaintBoundary dirtiness BEFORE layout clears Layout/SubtreeDirty flags.
-        PrepareRepaintBoundariesBeforeLayout();
+        PrepareRepaintBoundariesBeforeLayout(invalidateAllForImageMutation: imageRegistryChanged);
         if (treeCountChanged)
         {
             PruneDeadNodeMetadata();
@@ -500,6 +551,7 @@ public sealed class RenderFramePipeline
         // 5. Paint -> Record platform-agnostic DisplayList IR (reusing clean RepaintBoundary subtrees)
         _displayList.Clear();
         _displayList.ClearColorRgba = _clearColorRgba;
+        _displayList.ImageRegistry = Images;
         for (var i = 0; i < _retiredBoundaryIds.Count; i++)
         {
             _displayList.RetireLayer(_retiredBoundaryIds[i]);
@@ -548,6 +600,7 @@ public sealed class RenderFramePipeline
         _lastViewportHeight = viewportHeight;
         _lastScaleFactor = scaleFactor;
         _lastActiveNodes = _arena.ActiveCount;
+        _lastSeenImageRegistryVersion = currentImageVersion;
 
         var allocAfter = GC.GetAllocatedBytesForCurrentThread();
         var metrics = new FrameMetrics(
@@ -569,7 +622,7 @@ public sealed class RenderFramePipeline
         return metrics;
     }
 
-    private void PrepareRepaintBoundariesBeforeLayout()
+    private void PrepareRepaintBoundariesBeforeLayout(bool invalidateAllForImageMutation)
     {
         if (_boundaryCache.Count == 0) return;
 
@@ -584,7 +637,8 @@ public sealed class RenderFramePipeline
                 continue;
             }
 
-            if ((_arena.GetDirty(entry.NodeId) & BoundaryInvalidateMask) != 0)
+            if (invalidateAllForImageMutation
+                || (_arena.GetDirty(entry.NodeId) & BoundaryInvalidateMask) != 0)
             {
                 entry.IsDirty = true;
             }
@@ -744,6 +798,22 @@ public sealed class RenderFramePipeline
             for (var i = 0; i < _pruneScratch.Count; i++)
             {
                 _nodeGradients.Remove(_pruneScratch[i]);
+            }
+        }
+
+        if (_nodeImages.Count > 0)
+        {
+            _pruneScratch.Clear();
+            foreach (var rawId in _nodeImages.Keys)
+            {
+                if (!_arena.IsAlive(new NodeId(rawId)))
+                {
+                    _pruneScratch.Add(rawId);
+                }
+            }
+            for (var i = 0; i < _pruneScratch.Count; i++)
+            {
+                _nodeImages.Remove(_pruneScratch[i]);
             }
         }
     }
@@ -991,6 +1061,30 @@ public sealed class RenderFramePipeline
         if (_nodeGradients.Count > 0 && _nodeGradients.TryGetValue(node.RawValue, out var nodeGradient))
         {
             target.DrawGradientRRect(borderBox, visual.BorderRadius, nodeGradient);
+        }
+
+        // 3b. Image texture content (drawn inside padding-box / border-box with optional rounded clip)
+        if (_nodeImages.Count > 0 && _nodeImages.TryGetValue(node.RawValue, out var nodeImageSpec) && !nodeImageSpec.Key.IsNone)
+        {
+            var imgRect = box.Border.Horizontal > 0f || box.Border.Vertical > 0f
+                ? new LayoutRect(
+                    borderBox.X + box.Border.Left,
+                    borderBox.Y + box.Border.Top,
+                    MathF.Max(0f, borderBox.Width - box.Border.Horizontal),
+                    MathF.Max(0f, borderBox.Height - box.Border.Vertical))
+                : borderBox;
+            var imgRadius = box.Border.Horizontal > 0f || box.Border.Vertical > 0f
+                ? LayoutStyleTable.ComputeInnerClipRadius(visual.BorderRadius, in box.Border)
+                : visual.BorderRadius;
+
+            if (Images.TryGet(nodeImageSpec.Key, out var decodedImg, out var imgVersion) && decodedImg is not null)
+            {
+                target.DrawImage(imgRect, nodeImageSpec.Key, decodedImg, nodeImageSpec.Fit, nodeImageSpec.Sampling, imgRadius, opacity: 1f, imageVersion: imgVersion);
+            }
+            else
+            {
+                target.DrawImage(imgRect, nodeImageSpec.Key, nodeImageSpec.Fit, nodeImageSpec.Sampling, imgRadius, opacity: 1f);
+            }
         }
 
         // 4. Inset box-shadows (painted over background inside padding-box, beneath border and children)

@@ -22,7 +22,8 @@ public enum DisplayListCommandKind : byte
     PushTransformMatrix = 13,
     DrawBoxShadow = 14,
     DrawLinearGradientRRect = 15,
-    DrawRadialGradientRRect = 16
+    DrawRadialGradientRRect = 16,
+    DrawImage = 17
 }
 
 /// <summary>Boolean clipping combination mode shared by NImpeller and WebGPU/WebGL2 backends.</summary>
@@ -50,7 +51,12 @@ public readonly record struct DisplayListCommand(
     Matrix3x2 Transform = default,
     ClipOperation ClipOp = ClipOperation.Intersect,
     BoxShadowEffect BoxShadow = default,
-    GradientBrush? Gradient = null);
+    GradientBrush? Gradient = null,
+    ImageKey ImageKey = default,
+    uint ImageVersion = 0,
+    ImageFit ImageFit = ImageFit.Contain,
+    ImageSampling ImageSampling = ImageSampling.Linear,
+    DecodedImage? Image = null);
 
 public sealed class DisplayList
 {
@@ -61,6 +67,8 @@ public sealed class DisplayList
     private bool _ownsLayerCopies;
 
     public uint ClearColorRgba { get; set; } = 0xFFF5F5F5u;
+    /// <summary>Optional thread-safe image source registry consulted when resolving key-only <c>DrawImage</c> commands.</summary>
+    public ImageSourceRegistry? ImageRegistry { get; set; }
     public IReadOnlyList<DisplayListCommand> Commands => _commands;
     public int CommandCount => _commands.Count;
     public int RegisteredLayerCount => _layers.Count;
@@ -86,20 +94,31 @@ public sealed class DisplayList
         }
         _ownsLayerCopies = false;
         _retiredLayerIds.Clear();
+        ImageRegistry = null;
     }
 
     /// <summary>
     /// Copies all commands, retired layer IDs, and nested RepaintBoundary layers from <paramref name="source"/>
     /// into this buffer so the snapshot can be safely consumed on a dedicated Raster thread while the UI thread
-    /// clears and records the next frame.
+    /// clears and records the next frame. Any unresolved key-only <c>DrawImage</c> commands (including inside nested
+    /// layers) are frozen on the calling thread against <paramref name="source"/>'s <see cref="ImageRegistry"/>, and
+    /// <see cref="ImageRegistry"/> is intentionally cleared on the snapshot so the Raster thread never reads a live registry.
     /// </summary>
     public void CopyFrom(DisplayList source)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (ReferenceEquals(this, source)) return;
 
+        CopyFromCore(source, inheritedRegistry: null);
+    }
+
+    private void CopyFromCore(DisplayList source, ImageSourceRegistry? inheritedRegistry)
+    {
         Clear();
         ClearColorRgba = source.ClearColorRgba;
+
+        var effectiveRegistry = source.ImageRegistry ?? inheritedRegistry;
+        // Snapshot intentionally holds ImageRegistry = null so Raster replay strictly consumes frozen DecodedImage snapshots.
 
         var srcCommands = source._commands;
         if (_commands.Capacity < srcCommands.Count)
@@ -125,6 +144,18 @@ public sealed class DisplayList
                     cmd = cmd with { Gradient = frozenGrad };
                 }
             }
+            if (cmd.Kind == DisplayListCommandKind.DrawImage
+                && cmd.Image is null
+                && effectiveRegistry is not null
+                && effectiveRegistry.TryGet(cmd.ImageKey, out var resolvedImg, out var resolvedVer)
+                && resolvedImg is not null)
+            {
+                cmd = cmd with
+                {
+                    Image = resolvedImg,
+                    ImageVersion = cmd.ImageVersion != 0u ? cmd.ImageVersion : resolvedVer
+                };
+            }
             _commands.Add(cmd);
         }
 
@@ -144,7 +175,7 @@ public sealed class DisplayList
             foreach (var kv in source._layers)
             {
                 var layerCopy = _recycledLayers.Count > 0 ? _recycledLayers.Pop() : new DisplayList();
-                layerCopy.CopyFrom(kv.Value);
+                layerCopy.CopyFromCore(kv.Value, effectiveRegistry);
                 _layers[kv.Key] = layerCopy;
             }
         }
@@ -257,8 +288,75 @@ public sealed class DisplayList
                 throw new NotSupportedException($"Unsupported gradient brush type '{gradient.GetType().Name}'.");
         }
     }
+
+    /// <summary>
+    /// Records an image texture draw command carrying an immutable <see cref="DecodedImage"/> payload keyed by <paramref name="key"/>
+    /// so Raster-thread GPU caches can upload, reuse, and seamlessly re-upload after LRU eviction.
+    /// </summary>
+    public void DrawImage(
+        LayoutRect rect,
+        ImageKey key,
+        DecodedImage image,
+        ImageFit fit = ImageFit.Contain,
+        ImageSampling sampling = ImageSampling.Linear,
+        float radius = 0f,
+        float opacity = 1f,
+        uint imageVersion = 1u)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        _commands.Add(new(
+            DisplayListCommandKind.DrawImage,
+            rect,
+            0u,
+            Radius: MathF.Max(0f, radius),
+            Opacity: Math.Clamp(opacity, 0f, 1f),
+            ImageKey: key,
+            ImageVersion: imageVersion,
+            ImageFit: fit,
+            ImageSampling: sampling,
+            Image: image));
+    }
+
+    /// <summary>
+    /// Records an image draw command by <see cref="ImageKey"/>, automatically attaching the current decoded bitmap and version
+    /// from <see cref="ImageRegistry"/> when registered.
+    /// </summary>
+    public void DrawImage(
+        LayoutRect rect,
+        ImageKey key,
+        ImageFit fit = ImageFit.Contain,
+        ImageSampling sampling = ImageSampling.Linear,
+        float radius = 0f,
+        float opacity = 1f,
+        uint imageVersion = 0u)
+    {
+        DecodedImage? resolved = null;
+        var resolvedVersion = imageVersion;
+        if (ImageRegistry is not null && ImageRegistry.TryGet(key, out var regImg, out var regVer))
+        {
+            resolved = regImg;
+            if (resolvedVersion == 0u) resolvedVersion = regVer;
+        }
+
+        _commands.Add(new(
+            DisplayListCommandKind.DrawImage,
+            rect,
+            0u,
+            Radius: MathF.Max(0f, radius),
+            Opacity: Math.Clamp(opacity, 0f, 1f),
+            ImageKey: key,
+            ImageVersion: resolvedVersion,
+            ImageFit: fit,
+            ImageSampling: sampling,
+            Image: resolved));
+    }
 }
 
+/// <summary>
+/// GPU backend cache telemetry snapshot. <see cref="TextureCacheBytes"/> reports the exact RGBA8888 footprint
+/// of textures currently owned by the LRU cache (excluding transient oversized uploads or retired handles still
+/// retained internally by an in-flight native display list).
+/// </summary>
 public readonly record struct GpuCacheStats(
     string BackendName,
     int CachedDisplayLists,
@@ -266,7 +364,12 @@ public readonly record struct GpuCacheStats(
     int CachedTextures,
     long EstimatedGpuMemoryBytes,
     long DisplayListCacheHits = 0,
-    long DisplayListCacheMisses = 0);
+    long DisplayListCacheMisses = 0,
+    long TextureCacheBytes = 0,
+    long TextureCacheMaxBytes = 0,
+    long TextureCacheHits = 0,
+    long TextureCacheMisses = 0,
+    long TextureCacheEvictions = 0);
 
 public interface IRenderBackend : IDisposable
 {

@@ -247,7 +247,13 @@ public sealed class DevToolsAgent
             RepaintBoundaryCacheMisses: _pipeline.RepaintBoundaryCacheMisses,
             RepaintBoundaryHitRate: _pipeline.RepaintBoundaryHitRate,
             GpuDisplayListCacheHits: gpu.DisplayListCacheHits,
-            GpuDisplayListCacheMisses: gpu.DisplayListCacheMisses);
+            GpuDisplayListCacheMisses: gpu.DisplayListCacheMisses,
+            GpuCachedTextures: gpu.CachedTextures,
+            GpuTextureMemoryBytes: gpu.TextureCacheBytes,
+            GpuTextureCacheMaxBytes: gpu.TextureCacheMaxBytes,
+            GpuTextureCacheHits: gpu.TextureCacheHits,
+            GpuTextureCacheMisses: gpu.TextureCacheMisses,
+            GpuTextureCacheEvictions: gpu.TextureCacheEvictions);
 
         var rawFrames = _pipeline.MetricsHistory.Snapshot();
         var frameDtos = new FrameTelemetryDto[rawFrames.Length];
@@ -418,7 +424,8 @@ public sealed class DevToolsRemoteServer : IDisposable
       const d = await res.json();
       document.getElementById('fps').textContent =
         'Avg FPS: ' + d.averageFps.toFixed(1) +
-        ' | RB Hit Rate: ' + (d.memory.repaintBoundaryHitRate * 100).toFixed(1) + '%';
+        ' | RB Hit Rate: ' + (d.memory.repaintBoundaryHitRate * 100).toFixed(1) + '%' +
+        ' | GPU Textures: ' + d.memory.gpuCachedTextures + ' (' + (d.memory.gpuTextureMemoryBytes / 1024).toFixed(1) + ' KB)';
       document.getElementById('elements').textContent = JSON.stringify(d.rootElement, null, 2);
       document.getElementById('theme').textContent = JSON.stringify(d.theme, null, 2);
       document.getElementById('perf').textContent = JSON.stringify(d.recentFrames.slice(-5), null, 2);

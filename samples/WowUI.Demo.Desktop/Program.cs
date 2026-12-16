@@ -1,5 +1,11 @@
 using System.Diagnostics;
 using System.Numerics;
+using Sdcb.SimdCodecs.Abstractions;
+using Sdcb.SimdCodecs.Bmp;
+using Sdcb.SimdCodecs.Jpeg;
+using Sdcb.SimdCodecs.Png;
+using Sdcb.SimdCodecs.Qoi;
+using Sdcb.SimdCodecs.Webp;
 using WowUI.AntDesign;
 using WowUI.Core;
 using WowUI.Demo.Shared;
@@ -46,6 +52,7 @@ var repaintBoundaryTest = args.Contains("--repaint-boundary-test", StringCompare
 var dualThreadTest = args.Contains("--dual-thread-test", StringComparer.OrdinalIgnoreCase);
 var compositorTest = args.Contains("--compositor-test", StringComparer.OrdinalIgnoreCase);
 var effectsTest = args.Contains("--effects-test", StringComparer.OrdinalIgnoreCase);
+var imageTest = args.Contains("--image-test", StringComparer.OrdinalIgnoreCase);
 var singleThreadMode = args.Contains("--single-thread", StringComparer.OrdinalIgnoreCase);
 var eagerFonts = args.Contains("--eager-fonts", StringComparer.OrdinalIgnoreCase);
 
@@ -55,7 +62,7 @@ if (headless || !OperatingSystem.IsWindows())
     return 0;
 }
 
-return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
+return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
 
 static int RunNativeWin32ImpellerDemo(
     int smokeTestFrames,
@@ -68,6 +75,7 @@ static int RunNativeWin32ImpellerDemo(
     bool dualThreadTest,
     bool compositorTest,
     bool effectsTest,
+    bool imageTest,
     bool singleThreadMode,
     bool eagerFonts,
     string? screenshotPath,
@@ -433,6 +441,18 @@ static int RunNativeWin32ImpellerDemo(
         try
         {
             return RunScriptedEffectsTest(window, backend, layout, screenshotPath);
+        }
+        finally
+        {
+            remoteServer?.Dispose();
+        }
+    }
+
+    if (imageTest)
+    {
+        try
+        {
+            return RunScriptedImageTest(window, backend, layout, configProvider, screenshotPath);
         }
         finally
         {
@@ -2112,6 +2132,413 @@ static int RunScriptedEffectsTest(
 
     Console.WriteLine(
         $"[EffectsTest] PASS | OuterShadow={outerShadowRgb} vs LightBg={lightBgRgb} | InsetEdge={insetEdgeRgb} vs Center={insetCenterRgb} | NeonGlow={neonGlowRgb} vs DarkBg={darkBgRgb} | LinearGrad(L={linLeftRgb}->R={linRightRgb}) | RadialOrb(Focal={radFocalRgb}->Rim={radRimRgb}) | WebGPU WOW2={encodedBytes}B ({decoded.Commands.Length} cmds)");
+    return 0;
+}
+
+static int RunScriptedImageTest(
+    Win32NativeWindow window,
+    ImpellerRenderBackend backend,
+    FlexLayoutEngine layout,
+    ConfigProvider configProvider,
+    string? screenshotPath)
+{
+    Console.WriteLine("[ImageTest] Verifying M4-06 Sdcb.SimdCodecs decode (PNG/JPEG/WebP/BMP/QOI), premultiplied alpha, ImpellerTexture LRU cache & DevTools telemetry...");
+
+    // 1. Synthesize real PNG (with smooth alpha + 50% red test swatch), JPEG, WebP (lossless alpha), BMP, and QOI streams
+    static byte[] CreateAlphaPngBytes(int w, int h)
+    {
+        var rgba = new byte[w * h * 4];
+        var cx = (w - 1) * 0.5f;
+        var cy = (h - 1) * 0.5f;
+        var rOuter = MathF.Min(w, h) * 0.44f;
+        var rInner = rOuter * 0.56f;
+        for (var y = 0; y < h; y++)
+        {
+            for (var x = 0; x < w; x++)
+            {
+                var idx = (y * w + x) * 4;
+                // Left-bottom swatch block (x in [12..56], y in [104..148]): exact 50% red (255,0,0,128) for premultiplied alpha math verification
+                if (x >= 12 && x <= 56 && y >= 104 && y <= 148)
+                {
+                    rgba[idx] = 255;
+                    rgba[idx + 1] = 0;
+                    rgba[idx + 2] = 0;
+                    rgba[idx + 3] = 128;
+                    continue;
+                }
+
+                var dx = x - cx;
+                var dy = y - cy;
+                var d = MathF.Sqrt(dx * dx + dy * dy);
+                if (d > rOuter + 1.5f)
+                {
+                    // Transparent corners
+                    continue;
+                }
+
+                // Smooth anti-aliased edge alpha to verify zero dark fringes
+                var edgeAlpha = Math.Clamp((rOuter - d) / 4f, 0f, 1f);
+                if (d < rInner)
+                {
+                    var t = d / rInner;
+                    rgba[idx] = (byte)(22 + 92 * t);
+                    rgba[idx + 1] = (byte)(194 - 75 * t);
+                    rgba[idx + 2] = 255;
+                    rgba[idx + 3] = (byte)MathF.Round(215f * (1f - 0.25f * t));
+                }
+                else
+                {
+                    var angle = (MathF.Atan2(dy, dx) + MathF.PI) / (2f * MathF.PI);
+                    rgba[idx] = (byte)MathF.Round(64 + 191 * angle);
+                    rgba[idx + 1] = (byte)MathF.Round(150 * (1f - angle) + 47 * angle);
+                    rgba[idx + 2] = (byte)MathF.Round(255 * (1f - angle) + 150 * angle);
+                    rgba[idx + 3] = (byte)MathF.Round(255f * edgeAlpha);
+                }
+            }
+        }
+        return PngWriter.Encode(rgba, w, h);
+    }
+
+    static byte[] CreateSunsetJpegBytes(int w, int h)
+    {
+        var rgb = new byte[w * h * 3];
+        for (var y = 0; y < h; y++)
+        {
+            var ty = (float)y / (h - 1);
+            for (var x = 0; x < w; x++)
+            {
+                var tx = (float)x / (w - 1);
+                var idx = (y * w + x) * 3;
+                var ridge = 0.62f + 0.12f * MathF.Sin(tx * MathF.PI * 3f) + 0.05f * MathF.Cos(tx * MathF.PI * 7f);
+                if (ty > ridge)
+                {
+                    // Deep indigo mountain silhouette
+                    rgb[idx] = (byte)(28 + 24 * tx);
+                    rgb[idx + 1] = (byte)(36 + 30 * (1f - ty));
+                    rgb[idx + 2] = (byte)(96 + 60 * tx);
+                }
+                else
+                {
+                    // Warm golden-orange sunset sky with bright sun
+                    var sdx = (tx - 0.5f) * (w / (float)h);
+                    var sdy = ty - 0.36f;
+                    var sd = MathF.Sqrt(sdx * sdx + sdy * sdy);
+                    var sun = Math.Clamp(1f - sd / 0.24f, 0f, 1f);
+                    rgb[idx] = (byte)Math.Clamp(235 + 20 * sun, 0, 255);
+                    rgb[idx + 1] = (byte)Math.Clamp(92 + 125 * (1f - ty) + 60 * sun, 0, 255);
+                    rgb[idx + 2] = (byte)Math.Clamp(36 + 90 * (1f - ty) + 140 * sun, 0, 255);
+                }
+            }
+        }
+        return JpegEncoder.Encode(rgb, w, h, channels: 3, new JpegEncodeOptions { Quality = 92 });
+    }
+
+    static byte[] CreateAlphaWebpBytes(int w, int h)
+    {
+        var rgba = new byte[w * h * 4];
+        var cx = (w - 1) * 0.5f;
+        var cy = (h - 1) * 0.5f;
+        var rad = MathF.Min(w, h) * 0.45f;
+        for (var y = 0; y < h; y++)
+        {
+            for (var x = 0; x < w; x++)
+            {
+                var dx = x - cx;
+                var dy = y - cy;
+                var d = MathF.Sqrt(dx * dx + dy * dy);
+                if (d > rad) continue;
+                var idx = (y * w + x) * 4;
+                var a = Math.Clamp((rad - d) / 3f, 0f, 1f);
+                var stripes = ((x + y) / 14) % 2 == 0;
+                rgba[idx] = stripes ? (byte)82 : (byte)19;
+                rgba[idx + 1] = stripes ? (byte)196 : (byte)194;
+                rgba[idx + 2] = stripes ? (byte)26 : (byte)194;
+                rgba[idx + 3] = (byte)MathF.Round(255f * a);
+            }
+        }
+        return WebpEncoder.EncodeLossless(rgba, w, h, PixelFormat.Rgba32);
+    }
+
+    static byte[] CreatePatternBmpBytes(int w, int h)
+    {
+        var rgba = new byte[w * h * 4];
+        for (var y = 0; y < h; y++)
+        {
+            for (var x = 0; x < w; x++)
+            {
+                var idx = (y * w + x) * 4;
+                var right = x >= w / 2;
+                var bottom = y >= h / 2;
+                (byte r, byte g, byte b) = (right, bottom) switch
+                {
+                    (false, false) => ((byte)22, (byte)119, (byte)255),   // AntD Blue
+                    (true, false) => ((byte)114, (byte)46, (byte)209),    // Purple
+                    (false, true) => ((byte)250, (byte)173, (byte)20),    // Gold
+                    _ => ((byte)82, (byte)196, (byte)26)                  // Green
+                };
+                rgba[idx] = r;
+                rgba[idx + 1] = g;
+                rgba[idx + 2] = b;
+                rgba[idx + 3] = 255;
+            }
+        }
+        return BmpEncoder.Encode(rgba, w, h, PixelFormat.Rgba32);
+    }
+
+    static byte[] CreateBadgeQoiBytes(int w, int h)
+    {
+        var rgba = new byte[w * h * 4];
+        for (var y = 0; y < h; y++)
+        {
+            for (var x = 0; x < w; x++)
+            {
+                var idx = (y * w + x) * 4;
+                rgba[idx] = (byte)(40 + x * 200 / w);
+                rgba[idx + 1] = (byte)(200 - y * 140 / h);
+                rgba[idx + 2] = 220;
+                rgba[idx + 3] = 255;
+            }
+        }
+        return QoiEncoder.Encode(rgba, w, h, PixelFormat.Rgba32);
+    }
+
+    var decoder = SimdCodecsImageDecoder.Default;
+    var pngBytes = CreateAlphaPngBytes(160, 160);
+    var jpegBytes = CreateSunsetJpegBytes(240, 140);
+    var webpBytes = CreateAlphaWebpBytes(160, 160);
+    var bmpBytes = CreatePatternBmpBytes(160, 120);
+    var qoiBytes = CreateBadgeQoiBytes(128, 128);
+
+    var pngImg = decoder.Decode(pngBytes, premultiplyAlpha: true);   // 160*160*4 = 102,400 B
+    var jpegImg = decoder.Decode(jpegBytes, premultiplyAlpha: true); // 240*140*4 = 134,400 B
+    var webpImg = decoder.Decode(webpBytes, premultiplyAlpha: true); // 160*160*4 = 102,400 B
+    var bmpImg = decoder.Decode(bmpBytes, premultiplyAlpha: true);   // 160*120*4 =  76,800 B
+    var qoiImg = decoder.Decode(qoiBytes, premultiplyAlpha: true);   // 128*128*4 =  65,536 B
+
+    var keyPng = ImageKey.FromUri("demo://badge.png");
+    var keyJpeg = ImageKey.FromUri("demo://sunset.jpg");
+    var keyWebp = ImageKey.FromUri("demo://emblem.webp");
+    var keyBmp = ImageKey.FromUri("demo://quad.bmp");
+    var keyQoi = ImageKey.FromUri("demo://tile.qoi");
+
+    // 2. Stage A: Exercise real GPU LRU texture eviction & seamless re-upload under a tight 240 KB budget!
+    backend.ClearTextureCache();
+    backend.SetMaxTextureCacheBytes(240_000L);
+    var stressDl = new DisplayList { ClearColorRgba = ColorRgba.FromHex("#141414").Packed };
+    stressDl.DrawImage(new LayoutRect(20, 20, 120, 120), keyPng, pngImg);    // +102.4 KB (102.4 KB)
+    stressDl.DrawImage(new LayoutRect(160, 20, 120, 120), keyJpeg, jpegImg); // +134.4 KB (236.8 KB)
+    stressDl.DrawImage(new LayoutRect(300, 20, 120, 120), keyWebp, webpImg); // evicts PNG -> 236.8 KB
+    stressDl.DrawImage(new LayoutRect(440, 20, 120, 120), keyBmp, bmpImg);   // evicts JPEG -> 179.2 KB
+    stressDl.DrawImage(new LayoutRect(580, 20, 120, 120), keyQoi, qoiImg);   // evicts WebP -> 142.3 KB
+    backend.SubmitFrame(stressDl, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+    backend.Flush();
+
+    var midStats = backend.GetCacheStats();
+    var lruEvictionOk = midStats.TextureCacheEvictions >= 3 && midStats.TextureCacheBytes <= 240_000L;
+
+    // Re-upload previously evicted PNG cleanly!
+    var reuploadDl = new DisplayList { ClearColorRgba = ColorRgba.FromHex("#141414").Packed };
+    reuploadDl.DrawImage(new LayoutRect(20, 20, 120, 120), keyPng, pngImg);
+    backend.SubmitFrame(reuploadDl, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+    backend.Flush();
+
+    // 3. Stage B: Restore 64 MiB budget, render the 4-quadrant visual showcase & verify DevTools telemetry
+    backend.SetMaxTextureCacheBytes(64L * 1024 * 1024);
+    backend.ClearTextureCache();
+
+    var dl = new DisplayList { ClearColorRgba = ColorRgba.FromHex("#141414").Packed };
+    var panelBg = ColorRgba.FromHex("#1F1F1F").Packed;
+    var panelBorder = ColorRgba.FromHex("#303030").Packed;
+    var white = ColorRgba.FromHex("#FFFFFF").Packed;
+    var muted = ColorRgba.FromHex("#A6A6A6").Packed;
+    var boldStyle = new TextParagraphStyle { FontWeight = 600 };
+
+    var q1 = new LayoutRect(20, 16, 452, 246);
+    var q2 = new LayoutRect(488, 16, 452, 246);
+    var q3 = new LayoutRect(20, 278, 452, 246);
+    var q4 = new LayoutRect(488, 278, 452, 246);
+
+    void DrawPanel(LayoutRect r, string title)
+    {
+        dl.DrawRRect(r, 10f, panelBg);
+        dl.DrawBorderRRect(r, 10f, 1f, panelBorder);
+        dl.DrawText(new LayoutRect(r.X + 14, r.Y + 10, r.Width - 28, 22), title, 13.5f, white, boldStyle);
+    }
+
+    // ---- Q1: PNG with Premultiplied Alpha Transparency ----
+    DrawPanel(q1, "1. PNG Alpha (Premultiplied RGBA8888, Zero Dark Fringes)");
+    // Dark solid backdrop (#141414) for exact 50% red alpha blend measurement + checkerboard pattern
+    var pngBox = new LayoutRect(36, 48, 160, 160);
+    dl.DrawRect(pngBox, ColorRgba.FromHex("#141414").Packed);
+    for (var row = 0; row < 8; row++)
+    {
+        for (var col = 0; col < 8; col++)
+        {
+            // Keep bottom-left swatch region solid #141414 for deterministic pixel verification
+            if (col <= 3 && row >= 5) continue;
+            if (((row + col) & 1) == 0)
+            {
+                dl.DrawRect(new LayoutRect(pngBox.X + col * 20f, pngBox.Y + row * 20f, 20f, 20f), ColorRgba.FromHex("#2A2A2A").Packed);
+            }
+        }
+    }
+    dl.DrawImage(pngBox, keyPng, pngImg, ImageFit.Fill, ImageSampling.Linear);
+    dl.DrawBorderRRect(pngBox, 0f, 1f, panelBorder);
+
+    // Same PNG clipped into a glowing rounded avatar card
+    var pngAvatar = new LayoutRect(224, 54, 136, 136);
+    dl.DrawBoxShadow(pngAvatar, 68f, new BoxShadowEffect(0f, 0f, 20f, 0f, new ColorRgba(22, 119, 255, 160).Packed));
+    dl.DrawRRect(pngAvatar, 68f, ColorRgba.FromHex("#0F1A2E").Packed);
+    dl.DrawImage(pngAvatar, keyPng, pngImg, ImageFit.Contain, ImageSampling.Linear, radius: 68f);
+    dl.DrawText(new LayoutRect(36, 218, 420, 32), $"PNG {pngImg.Width}x{pngImg.Height} ({pngBytes.Length}B -> {pngImg.ByteSize / 1024}KB GPU) | 50% Red Swatch over #141414", 11.5f, muted);
+
+    // ---- Q2: JPEG Decode + ImageFit (Contain vs Cover + Rounded Clip) ----
+    DrawPanel(q2, "2. JPEG (240x140) — ImageFit.Contain vs ImageFit.Cover + Clip");
+    var containBox = new LayoutRect(504, 48, 186, 160);
+    dl.DrawRRect(containBox, 10f, ColorRgba.FromHex("#141414").Packed);
+    dl.DrawImage(containBox, keyJpeg, jpegImg, ImageFit.Contain, ImageSampling.Linear, radius: 10f);
+    dl.DrawBorderRRect(containBox, 10f, 1.5f, ColorRgba.FromHex("#1677FF").Packed);
+    dl.DrawText(new LayoutRect(504, 216, 186, 20), "ImageFit.Contain (Letterbox)", 11.5f, ColorRgba.FromHex("#69B1FF").Packed);
+
+    var coverBox = new LayoutRect(712, 48, 212, 160);
+    dl.DrawRRect(coverBox, 20f, ColorRgba.FromHex("#141414").Packed);
+    dl.DrawImage(coverBox, keyJpeg, jpegImg, ImageFit.Cover, ImageSampling.Linear, radius: 20f);
+    dl.DrawBorderRRect(coverBox, 20f, 1.5f, ColorRgba.FromHex("#FAAD14").Packed);
+    dl.DrawText(new LayoutRect(712, 216, 212, 20), "ImageFit.Cover + Rounded r=20", 11.5f, ColorRgba.FromHex("#FFD666").Packed);
+
+    // ---- Q3: WebP (Lossless Alpha) + BMP + QOI ----
+    DrawPanel(q3, "3. WebP (Alpha) + BMP + QOI via Modular Sdcb.SimdCodecs 2.1.0");
+    var webpBox = new LayoutRect(36, 314, 130, 130);
+    dl.DrawRRect(webpBox, 14f, ColorRgba.FromHex("#141414").Packed);
+    dl.DrawImage(webpBox, keyWebp, webpImg, ImageFit.Contain, ImageSampling.Linear, radius: 14f);
+    dl.DrawText(new LayoutRect(36, 454, 130, 36), $"WebP Alpha\n{webpBytes.Length}B -> {webpImg.ByteSize / 1024}KB", 11.5f, ColorRgba.FromHex("#95DE64").Packed);
+
+    var bmpBox = new LayoutRect(182, 314, 136, 130);
+    dl.DrawImage(bmpBox, keyBmp, bmpImg, ImageFit.Fill, ImageSampling.Nearest, radius: 10f);
+    dl.DrawBorderRRect(bmpBox, 10f, 1f, panelBorder);
+    dl.DrawText(new LayoutRect(182, 454, 136, 36), $"BMP (Nearest)\n{bmpBytes.Length}B -> {bmpImg.ByteSize / 1024}KB", 11.5f, ColorRgba.FromHex("#69B1FF").Packed);
+
+    var qoiBox = new LayoutRect(334, 314, 122, 130);
+    dl.DrawImage(qoiBox, keyQoi, qoiImg, ImageFit.Cover, ImageSampling.Linear, radius: 12f);
+    dl.DrawBorderRRect(qoiBox, 12f, 1f, panelBorder);
+    dl.DrawText(new LayoutRect(334, 454, 122, 36), $"QOI\n{qoiBytes.Length}B -> {qoiImg.ByteSize / 1024}KB", 11.5f, ColorRgba.FromHex("#5CDBD3").Packed);
+
+    // Present showcase twice so frame 2 hits 100% GPU texture cache!
+    for (var i = 0; i < 2; i++)
+    {
+        _ = window.PollEvents();
+        backend.SubmitFrame(dl, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+        Win32NativeWindow.WaitForVsync();
+    }
+    backend.Flush();
+
+    // Capture DevTools MemoryTelemetryDto & source-generated JSON!
+    var diagArena = new NodeArena();
+    var diagRoot = diagArena.CreateNode(ElementTag.Root, "ImageDiagRoot");
+    var diagPipeline = new RenderFramePipeline(diagArena, new ReactiveScheduler(), layout, backend);
+    var diagDevTools = new DevToolsAgent(diagArena, diagPipeline, backend, new ReactiveScheduler(), configProvider.StyleCache, () => configProvider.Theme.Value);
+    var snap = diagDevTools.CaptureFullSnapshot(diagRoot);
+    var snapJson = diagDevTools.CaptureSnapshotJson(diagRoot);
+
+    // Verify WebGPU DrawImage round-trip
+    using var webBackend = new WebGpuRenderBackend();
+    var encodedBytes = webBackend.EncodeDisplayList(dl, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, expandLayers: false);
+    var decoded = WebGpuRenderBackend.DecodeDisplayList(webBackend.LastEncodedFrame);
+    var webGpuOk = decoded.Commands.Length == dl.CommandCount
+        && decoded.Commands.Count(c => c.Kind == DisplayListCommandKind.DrawImage) >= 6;
+
+    // ---- Q4: Live DevTools GPU Texture Memory & LRU Telemetry ----
+    DrawPanel(q4, "4. DevTools GPU Texture Memory & LRU Cache Telemetry");
+    var expectedExactTexBytes = pngImg.ByteSize + jpegImg.ByteSize + webpImg.ByteSize + bmpImg.ByteSize + qoiImg.ByteSize;
+    var telemetryOk = snap.Memory.GpuCachedTextures == 5
+        && snap.Memory.GpuTextureMemoryBytes == expectedExactTexBytes
+        && snap.Memory.EstimatedGpuMemoryBytes >= expectedExactTexBytes
+        && snap.Memory.GpuTextureCacheHits >= 5
+        && snap.Memory.GpuTextureCacheEvictions >= 3
+        && snapJson.Contains("\"gpuCachedTextures\": 5", StringComparison.Ordinal)
+        && snapJson.Contains($"\"gpuTextureMemoryBytes\": {expectedExactTexBytes}", StringComparison.Ordinal);
+
+    dl.DrawRichText(
+        new LayoutRect(504, 318, 420, 192),
+        [
+            new TextSpanRun($"GpuCachedTextures: {snap.Memory.GpuCachedTextures} (PNG, JPEG, WebP, BMP, QOI)\n", ColorRgba.FromHex("#69B1FF").Packed, 13.5f, 700),
+            new TextSpanRun($"GpuTextureMemoryBytes: {snap.Memory.GpuTextureMemoryBytes:N0} B ({snap.Memory.GpuTextureMemoryBytes / 1024.0:F1} KB)\n", ColorRgba.FromHex("#95DE64").Packed, 13.5f, 600),
+            new TextSpanRun($"EstimatedGpuMemoryBytes: {snap.Memory.EstimatedGpuMemoryBytes:N0} B\n", ColorRgba.FromHex("#D9D9D9").Packed, 13f),
+            new TextSpanRun($"Cache Hits / Misses / Evictions: {snap.Memory.GpuTextureCacheHits} / {snap.Memory.GpuTextureCacheMisses} / {snap.Memory.GpuTextureCacheEvictions}\n", ColorRgba.FromHex("#FAAD14").Packed, 13f),
+            new TextSpanRun($"LRU Tight-Budget (240 KB) Stress: {(lruEvictionOk ? "PASS" : "FAIL")} (Evicted={midStats.TextureCacheEvictions})\n", ColorRgba.FromHex(lruEvictionOk ? "#52C41A" : "#FF4D4F").Packed, 13f, 600),
+            new TextSpanRun($"WebGPU WOW2 DrawImage: {encodedBytes}B ({decoded.Commands.Count(c => c.Kind == DisplayListCommandKind.DrawImage)} imgs) | {(webGpuOk && telemetryOk ? "PASS" : "FAIL")}", ColorRgba.FromHex(webGpuOk && telemetryOk ? "#52C41A" : "#FF4D4F").Packed, 13f, 700)
+        ],
+        defaultFontSize: 13f,
+        defaultColorRgba: white);
+
+    // Final render including Q4 telemetry panel
+    for (var i = 0; i < 2; i++)
+    {
+        _ = window.PollEvents();
+        backend.SubmitFrame(dl, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+        Win32NativeWindow.WaitForVsync();
+    }
+    backend.Flush();
+
+    var capturePath = string.IsNullOrWhiteSpace(screenshotPath)
+        ? Path.Combine(Path.GetTempPath(), $"wowui_image_test_{Environment.ProcessId}.bmp")
+        : screenshotPath;
+    var deleteTempCapture = string.IsNullOrWhiteSpace(screenshotPath);
+
+    Win32NativeWindow.WaitForVsync();
+    if (!window.CaptureClientAreaBmp(capturePath))
+    {
+        Console.Error.WriteLine("[ImageTest FAIL] Failed to capture image-test BMP.");
+        return 1;
+    }
+
+    var scale = MathF.Max(1f, window.ScaleFactor);
+    (byte R, byte G, byte B) Sample(float lx, float ly)
+        => SampleBmpPixelRgb(capturePath, (int)MathF.Round(lx * scale), (int)MathF.Round(ly * scale));
+
+    // 1. PNG 50% red premultiplied swatch over #141414 (x=36+34=70, y=48+126=174): expected R≈138, G≈10, B≈10!
+    var pngAlphaRgb = Sample(70, 174);
+    // Transparent corner inside pngBox (x=36+4=40, y=48+154=202): expected #141414 (20,20,20)
+    var pngTransRgb = Sample(40, 202);
+    // 2. JPEG Contain letterbox top strip (x=597, y=56) is dark #141414 vs Cover top strip (x=818, y=56) is bright sunset sky!
+    var containLetterboxRgb = Sample(597, 56);
+    var coverTopRgb = Sample(818, 56);
+    // 3. BMP 4-quadrant top-left blue (x=216, y=344) and bottom-right green (x=284, y=414)
+    var bmpBlueRgb = Sample(216, 344);
+    var bmpGreenRgb = Sample(284, 414);
+    // 4. WebP center (x=101, y=379) is vivid green/teal
+    var webpCenterRgb = Sample(101, 379);
+
+    if (deleteTempCapture && File.Exists(capturePath))
+    {
+        File.Delete(capturePath);
+    }
+    else if (!deleteTempCapture)
+    {
+        Console.WriteLine($"[Screenshot] Saved image-test GPU frame to {capturePath}");
+    }
+
+    window.RequestClose();
+    _ = window.PollEvents();
+
+    // Exact premultiplied alpha blending check: 50% red (128,0,0,128) over (20,20,20) => R≈138 (must NOT blow out to 255 or darken to 74!)
+    var pngPremulOk = pngAlphaRgb.R is >= 115 and <= 165 && pngAlphaRgb.G < 30 && pngAlphaRgb.B < 30
+        && pngTransRgb.R < 35 && pngTransRgb.G < 35 && pngTransRgb.B < 35;
+    var jpegFitOk = containLetterboxRgb.R < 35 && containLetterboxRgb.G < 35 && containLetterboxRgb.B < 35
+        && coverTopRgb.R > 180;
+    var bmpOk = bmpBlueRgb.B > bmpBlueRgb.R + 140 && bmpGreenRgb.G > bmpGreenRgb.R + 70;
+    var webpOk = webpCenterRgb.G > 140;
+
+    var passed = lruEvictionOk && telemetryOk && webGpuOk && pngPremulOk && jpegFitOk && bmpOk && webpOk;
+    if (!passed)
+    {
+        Console.Error.WriteLine(
+            $"[ImageTest FAIL] lru={lruEvictionOk} telemetry={telemetryOk}(tex={snap.Memory.GpuCachedTextures},bytes={snap.Memory.GpuTextureMemoryBytes}/{expectedExactTexBytes},evict={snap.Memory.GpuTextureCacheEvictions}) webGpu={webGpuOk} pngPremul={pngPremulOk}(swatch={pngAlphaRgb},trans={pngTransRgb}) jpegFit={jpegFitOk}(letterbox={containLetterboxRgb},coverTop={coverTopRgb}) bmp={bmpOk}(blue={bmpBlueRgb},green={bmpGreenRgb}) webp={webpOk}(center={webpCenterRgb})");
+        return 1;
+    }
+
+    Console.WriteLine(
+        $"[ImageTest] PASS | Png50%RedOver#141414={pngAlphaRgb} (Trans={pngTransRgb}) | JpegContainLetterbox={containLetterboxRgb} vs CoverTop={coverTopRgb} | Bmp(Blue={bmpBlueRgb},Green={bmpGreenRgb}) | WebpCenter={webpCenterRgb} | DevTools(GpuCachedTextures={snap.Memory.GpuCachedTextures}, GpuTextureMemoryBytes={snap.Memory.GpuTextureMemoryBytes}, EstimatedGpuMemoryBytes={snap.Memory.EstimatedGpuMemoryBytes}, Hits={snap.Memory.GpuTextureCacheHits}, Misses={snap.Memory.GpuTextureCacheMisses}, Evictions={snap.Memory.GpuTextureCacheEvictions}) | WebGPU WOW2={encodedBytes}B");
     return 0;
 }
 

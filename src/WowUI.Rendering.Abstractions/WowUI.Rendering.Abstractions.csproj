@@ -9,4 +9,13 @@
     <ProjectReference Include="..\WowUI.Layout\WowUI.Layout.csproj" />
     <ProjectReference Include="..\WowUI.Reactive\WowUI.Reactive.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Sdcb.SimdCodecs.Abstractions" />
+    <PackageReference Include="Sdcb.SimdCodecs.Png" />
+    <PackageReference Include="Sdcb.SimdCodecs.Jpeg" />
+    <PackageReference Include="Sdcb.SimdCodecs.Webp" />
+    <PackageReference Include="Sdcb.SimdCodecs.Bmp" />
+    <PackageReference Include="Sdcb.SimdCodecs.Gif" />
+    <PackageReference Include="Sdcb.SimdCodecs.Qoi" />
+  </ItemGroup>
 </Project>
