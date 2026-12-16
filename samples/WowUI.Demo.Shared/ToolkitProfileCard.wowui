@@ -1,0 +1,127 @@
+@namespace WowUI.Demo.Shared
+@using WowUI.Style
+
+@param ToolkitProfileViewModel ViewModel = new()
+
+<script>
+public NodeId CardRef { get; private set; }
+public NodeId FullNameRef { get; private set; }
+public NodeId ProfileNameRef { get; private set; }
+public NodeId StatusRef { get; private set; }
+public NodeId FirstNameInputRef { get; private set; }
+public NodeId ProfileNameInputRef { get; private set; }
+public NodeId SaveBtnRef { get; private set; }
+public NodeId TagBtnRef { get; private set; }
+public NodeId SyncBtnRef { get; private set; }
+public NodeId CancelBtnRef { get; private set; }
+</script>
+
+<template>
+  <div class="profile-card" class:loading={ViewModel.SyncAsyncCommand.IsRunning} ref={CardRef}>
+    <text class="full-name" ref={FullNameRef}>{ViewModel.FullName}</text>
+    <text class="profile-name" ref={ProfileNameRef}>{ViewModel.Profile?.DisplayName ?? "(no profile)"}</text>
+    <text class="status-text" ref={StatusRef}>{ViewModel.StatusText} (saves: {ViewModel.SaveCount}, syncs: {ViewModel.SyncCount})</text>
+
+    <input class="first-name-input" bind:value={ViewModel.FirstName} ref={FirstNameInputRef} />
+    <input class="profile-name-input" bind:value={ViewModel.Profile.DisplayName} ref={ProfileNameInputRef} />
+
+    <div class="actions">
+      <button class="save-btn" command={ViewModel.SaveCommand} ref={SaveBtnRef}>Save Profile</button>
+      <button class="tag-btn" command={ViewModel.ApplyTagCommand} commandParameter={ViewModel.SelectedTag} ref={TagBtnRef}>Apply Tag</button>
+      <button class="sync-btn" command={ViewModel.SyncAsyncCommand} ref={SyncBtnRef}>Sync Cloud</button>
+      <button class="cancel-btn" command={ViewModel.SyncAsyncCancelCommand} ref={CancelBtnRef}>Cancel Sync</button>
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+.profile-card {
+  flex-direction: column;
+  padding: {token.PaddingMD};
+  gap: {token.MarginSM};
+  background: {token.ColorBgContainer};
+  border: 1px solid {token.ColorBorderSecondary};
+  border-radius: {token.BorderRadiusLG};
+
+  &.loading {
+    border-color: {token.ColorPrimary};
+  }
+}
+
+.full-name {
+  font-size: {token.FontSizeLG};
+  font-weight: 600;
+  color: {token.ColorText};
+}
+
+.profile-name {
+  font-size: {token.FontSize};
+  color: {token.ColorTextSecondary};
+}
+
+.status-text {
+  font-size: {token.FontSizeSM};
+  color: {token.ColorPrimary};
+}
+
+.actions {
+  flex-direction: row;
+  gap: {token.MarginSM};
+}
+
+.save-btn {
+  height: {token.ControlHeight};
+  padding: 6px 14px;
+  background: {token.ColorPrimary};
+  color: #FFFFFF;
+  border-radius: {token.BorderRadius};
+
+  &:disabled {
+    background: {token.ColorBgContainerDisabled};
+    color: {token.ColorTextDisabled};
+  }
+}
+
+.tag-btn {
+  height: {token.ControlHeight};
+  padding: 6px 12px;
+  background: {token.ColorBgContainer};
+  border: 1px solid {token.ColorBorder};
+  color: {token.ColorText};
+  border-radius: {token.BorderRadius};
+
+  &:disabled {
+    color: {token.ColorTextDisabled};
+  }
+}
+
+.sync-btn {
+  height: {token.ControlHeight};
+  padding: 6px 14px;
+  background: {token.ColorPrimary};
+  color: #FFFFFF;
+  border-radius: {token.BorderRadius};
+
+  &:loading {
+    opacity: {token.OpacityLoading};
+    background: {token.ColorPrimaryHover};
+  }
+
+  &:disabled {
+    color: {token.ColorTextDisabled};
+  }
+}
+
+.cancel-btn {
+  height: {token.ControlHeight};
+  padding: 6px 12px;
+  background: {token.ColorBgContainer};
+  border: 1px solid {token.ColorBorder};
+  color: {token.ColorText};
+  border-radius: {token.BorderRadius};
+
+  &:disabled {
+    opacity: 0.4;
+  }
+}
+</style>

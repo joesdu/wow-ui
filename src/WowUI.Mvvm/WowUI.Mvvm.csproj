@@ -4,6 +4,7 @@
     <RootNamespace>WowUI.Mvvm</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" PrivateAssets="none" />
     <ProjectReference Include="..\WowUI.Reactive\WowUI.Reactive.csproj" />
   </ItemGroup>
 </Project>

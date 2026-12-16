@@ -502,7 +502,9 @@ public static class WowUiParser
            pseudo == "focus" ||
            pseudo == "focus-visible" ||
            pseudo == "disabled" ||
-           pseudo == "checked";
+           pseudo == "checked" ||
+           pseudo == "selected" ||
+           pseudo == "loading";
 
     // =========================================================================
     // 3. Recursive-Descent Template AST Parser with Ancestor-Unwind Recovery

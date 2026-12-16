@@ -1,0 +1,49 @@
+@namespace WowUI.Demo.Shared
+@using WowUI.Style
+
+@param ToolkitProfileViewModel ViewModel = new()
+
+<script>
+private ToolkitUserProfile _a = new() { DisplayName = "InitA" }, _b = new() { DisplayName = "InitB" };
+
+public ToolkitUserProfile FieldA => _a;
+public ToolkitUserProfile FieldB => _b;
+
+public NodeId UnderTenRef { get; private set; }
+public NodeId TenPlusRef { get; private set; }
+public NodeId AgeBadgeRef { get; private set; }
+public NodeId CountLabelRef { get; private set; }
+public NodeId VmValueInputRef { get; private set; }
+public NodeId NestedValueInputRef { get; private set; }
+public NodeId ProfileAgeInputRef { get; private set; }
+public NodeId NameOfRef { get; private set; }
+public NodeId FieldBRef { get; private set; }
+</script>
+
+<template>
+  <div class="edge-card">
+    @if (ViewModel.Count < 10) {
+      <text class="under-ten" ref={UnderTenRef}>Under10:{ViewModel.Count}</text>
+    } @else {
+      <text class="ten-plus" ref={TenPlusRef}>TenPlus:{ViewModel.Count}</text>
+    }
+
+    <div class="age-badge" class:low={ViewModel.Profile != null && ViewModel.Profile.Age <= 18} ref={AgeBadgeRef} />
+    <text class="count-label" ref={CountLabelRef}>{ViewModel.Count < 1 ? "Empty" : "Items"}</text>
+
+    <input class="vm-value-input" bind:value={ViewModel.Value} ref={VmValueInputRef} />
+    <input class="nested-value-input" bind:value={ViewModel.Profile.Value} ref={NestedValueInputRef} />
+    <input class="profile-age-input" bind:value={ViewModel.Profile.Age} ref={ProfileAgeInputRef} />
+
+    <text class="nameof-label" ref={NameOfRef}>{nameof(ViewModel.Profile.DisplayName)}</text>
+    <text class="field-b-label" ref={FieldBRef}>{_b.DisplayName}</text>
+  </div>
+</template>
+
+<style scoped token="AliasToken">
+.edge-card {
+  flex-direction: column;
+  padding: {token.PaddingSM};
+  gap: 6px;
+}
+</style>

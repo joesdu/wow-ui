@@ -3036,5 +3036,6 @@ static void RunHeadlessDemo()
     card.ApplyTheme(arena, configProvider.Theme.Value, configProvider.StyleCache);
 
     var frame1 = pipeline.TickFrame(root, 1280, 720, 2f);
-    Console.WriteLine($"[Headless Frame #1] Backend={backend.BackendName} | DrawCmds={frame1.DrawCommands} | Time={frame1.TotalFrameMs:F3}ms");
+    var mvvmSmoke = ToolkitMvvmAotSmoke.Run();
+    Console.WriteLine($"[Headless Frame #1] Backend={backend.BackendName} | DrawCmds={frame1.DrawCommands} | Time={frame1.TotalFrameMs:F3}ms | {mvvmSmoke}");
 }
