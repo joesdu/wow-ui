@@ -38,7 +38,7 @@ WowUI 是基于 **.NET 11 / C# 预览语言版本** 的原生 GPU 声明式 UI �
 - `.wowui` 单文件组件（类 React 模板 + C# 脚本 + 基于 Design Token 的 CSS），由 Roslyn 增量源生成器编译。
 - 对标 Ant Design 的三层 Design Token + CSS-in-C# 样式系统。
 - 细粒度 Signal 响应式内核，兼容 MVVM、R3、Rx.NET。
-- 纯 C# 布局引擎；原生端通过 **Avalonia.NImpeller（Flutter Impeller）** 渲染，WebAssembly 端规划为 WebGPU/WebGL2。
+- 纯 C# 布局引擎；原生端通过 **Avalonia.NImpeller（Flutter Impeller）** 渲染，WebAssembly 端采用 **Skwasm / SkiaSharp**（`D-01`，保留 `WebGpuRenderBackend` 二进制兼容，桌面 AOT 严禁引用 `SkiaSharp`）。
 - 目标平台：Windows、macOS、Linux、Android、iOS、WebAssembly；Native AOT 优先。
 
 关键文档：
@@ -164,7 +164,7 @@ dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -o artifacts/aot
 | `src/WowUI.Layout` | 纯 C# 布局 | 不得引用渲染后端 |
 | `src/WowUI.Rendering.Abstractions` | DisplayList IR、帧管线 | 不得引用 NImpeller |
 | `src/WowUI.Rendering.Impeller` | NImpeller 后端 | 唯一允许直接引用 `Avalonia.NImpeller` 的项目 |
-| `src/WowUI.Rendering.Web` | WebGPU 指令编码 | |
+| `src/WowUI.Rendering.Web` | Skwasm / SkiaSharp 渲染后端与 WebGPU v2 编解码 | 严禁桌面应用直接/传递引用 `SkiaSharp` |
 | `src/WowUI.Platform.*` | 平台宿主 | 平台 API 必须有 `OperatingSystem.IsXxx()` 守卫 |
 | `src/WowUI.Compiler*` | 解析器与源生成器 | 见 4.1 |
 | `src/WowUI.LanguageServer` | LSP 服务 | VS Code 与 VS 共用 |
