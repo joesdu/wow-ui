@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、GPU 纹理显存与 LRU 遥测、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 721 个 xUnit 测试 | 持续扩充 |
+| 测试 | 727 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -290,7 +290,9 @@
   - 验证：新增 `AntdBasicAndWaveTests`（9 项，覆盖 10 组 Token 亮/暗/紧凑三主题与补丁校验、Wave 零重排与抑制规则及 6 类基础组件交互/布局/主题切换与卸载零泄漏）；主分支 `de97e47` `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、682/682 测试全过含全部 ZeroAlloc 回归、无头正常、GPU 冒烟 45/45、Native AOT 发布 **0 个 IL 警告** / 可部署 12.8 MB、AOT 冒烟 45/45、截屏人工验收通过）。
 - [ ] **M7-03** 表单：Input、InputNumber、Checkbox、Radio、Switch、Select、Form 校验。
 - [ ] **M7-04** 反馈：Modal、Message、Notification、Tooltip、Popover、Spin。
-- [ ] **M7-05** 数据展示：Table（虚拟化）、List、Tabs、Card、Tag、Badge。
+- [x] **M7-05** 数据展示：Table（虚拟化）、List、Tabs、Card、Tag、Badge。完成于 2026-12-16。
+  - 实现：在 `src/WowUI.AntDesign/Components/DataDisplay/` 新增 6 组 AntD v5 `[DesignToken]` 组件 Token（`CardToken`/`TagToken`/`BadgeToken`/`TabsToken`/`ListToken`/`TableToken` 及编译期源生成 `*Patch`、`DataDisplayTokenPatches` 与 `DataDisplayThemeRegistry`）及 6 类数据展示组件：`AntCard`（`Title`/`Extra` 插槽/`DefaultSlot` 主体/`Bordered`/`Hoverable` 悬停 `BoxShadow`/`Size`）、`AntTag`（6 组语义色预设 + `CustomColor` 自动对比度/`Bordered`/`Closable` 含 `PreventDefault`）与 `AntCheckableTag`（指针/键盘切换）、`AntBadge`（`Count`/`OverflowCount` 如 `99+`/`ShowZero`/`Dot`/独立 `Status` 状态点与文本/`DefaultSlot` 右上角锚定）、`AntTabs`（`Line`/`Card` 模式、活跃指示条、键盘左右/`Home`/`End` 跳过禁用项并联动 `FocusManager`、`DestroyInactiveTabPane` 惰性销毁与保活双模式）、`AntList<TItem, TKey>`（`Header`/`Footer` 插槽、`Bordered`/`Split`/`Size`/`EmptyText`、键值 LIS/`ObservableCollection` 增量渲染）及 `AntTable<TRow, TKey>`（零反射强类型 `AntTableColumn<TRow>`、固定表头、三态排序 `None`/`Ascend`/`Descend`、列与表级过滤、斑马纹/悬停/选中行、空态并接入 `VirtualListHost<TRow, TKey>` 真虚拟化）。
+  - 验证：新增 `AntdDataDisplayTests`（6 项，覆盖全部 6 类组件亮/暗/暗紧凑三主题、10,000 行虚拟化 `AntTable` 顶部/中部/底部滚动恒定 `NodeArena` 节点数、三态排序、列与表级过滤及卸载 0 泄漏）；主分支 `3a7a9fb` `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、727/727 测试全过含全部 ZeroAlloc 回归、无头正常、GPU 冒烟 45/45、Native AOT 发布 **0 个 IL 警告** / 可部署 13.1 MB、AOT 冒烟 45/45、截屏人工验收通过）。
 - [ ] **M7-06** Wave 动效与全局 motion 开关；每个组件的 ComponentToken 与 AntD 默认值对照表。
 - [ ] **M7-07** Gallery 示例应用：全部组件 + 在线主题编辑器。
 - 每个组件的验收：交互测试 + 亮/暗/紧凑三套主题截屏验收。
