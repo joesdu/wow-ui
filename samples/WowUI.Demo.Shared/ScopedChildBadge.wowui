@@ -1,0 +1,21 @@
+@namespace WowUI.Demo.Shared
+
+<template>
+  <div class="card">
+    <text class="title">Child Title</text>
+    <text class="inherited-text">Inherits From Parent</text>
+  </div>
+</template>
+
+<style scoped token="AliasToken">
+.card {
+  flex-direction: row;
+  padding: 8px;
+  background: #52C41A;
+}
+
+.title {
+  color: #1677FF;
+  font-size: 13px;
+}
+</style>

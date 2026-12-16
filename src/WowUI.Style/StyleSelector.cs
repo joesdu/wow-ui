@@ -338,17 +338,25 @@ public sealed class StyleSelector
         return new StyleSelector(next);
     }
 
-    /// <summary>Tests whether this selector matches <paramref name="node"/> inside <paramref name="arena"/>.</summary>
-    public bool Matches(NodeArena arena, NodeId node)
+    /// <summary>
+    /// Tests whether this selector matches <paramref name="node"/> inside <paramref name="arena"/>.
+    /// When <paramref name="requiredScopeId"/> is non-zero, both the target node and all matched ancestors must belong to that scope.
+    /// </summary>
+    public bool Matches(NodeArena arena, NodeId node, ushort requiredScopeId = 0)
     {
         if (!arena.IsAlive(node)) return false;
         ArenaStyleState.TryGet(arena, out var arenaState);
+        if (requiredScopeId != 0 && (arenaState?.GetNodeScope(node) ?? 0) != requiredScopeId)
+        {
+            return false;
+        }
         var classes = arena.GetClassAtoms(node);
         var nodeClassMask = ComputeClassBitmask(classes);
         var nodeAttrMask = arenaState?.GetAttributeBitmask(node) ?? 0UL;
         var nodeState = arena.GetState(node);
         return Matches(
             arena, arenaState, node, classes, nodeClassMask, nodeAttrMask, nodeState,
+            requiredScopeId: requiredScopeId,
             hasAncestorBloom: false, ancestorClassMask: 0UL, ancestorAttrMask: 0UL, ancestorStateMask: ElementStateFlags.None);
     }
 
@@ -360,6 +368,7 @@ public sealed class StyleSelector
         ulong nodeClassMask,
         ulong nodeAttrMask,
         ElementStateFlags nodeState,
+        ushort requiredScopeId,
         bool hasAncestorBloom,
         ulong ancestorClassMask,
         ulong ancestorAttrMask,
@@ -384,10 +393,15 @@ public sealed class StyleSelector
             if ((ancestorStateMask & RequiredAncestorStateMask) != RequiredAncestorStateMask) return false;
         }
 
-        return MatchLeft(arena, arenaState, _segments.Length - 1, node);
+        return MatchLeft(arena, arenaState, _segments.Length - 1, node, requiredScopeId);
     }
 
-    private bool MatchLeft(NodeArena arena, ArenaStyleState? arenaState, int rightSegIndex, NodeId rightNode)
+    private bool MatchLeft(
+        NodeArena arena,
+        ArenaStyleState? arenaState,
+        int rightSegIndex,
+        NodeId rightNode,
+        ushort requiredScopeId)
     {
         var combinator = _segments[rightSegIndex].CombinatorFromLeft;
         var leftSegIndex = rightSegIndex - 1;
@@ -397,17 +411,17 @@ public sealed class StyleSelector
         if (combinator == SelectorCombinator.Child)
         {
             if (parent.IsNone || !arena.IsAlive(parent)) return false;
-            if (!MatchAncestorNode(arena, arenaState, leftSeg, parent)) return false;
-            return leftSegIndex == 0 || MatchLeft(arena, arenaState, leftSegIndex, parent);
+            if (!MatchAncestorNode(arena, arenaState, leftSeg, parent, requiredScopeId)) return false;
+            return leftSegIndex == 0 || MatchLeft(arena, arenaState, leftSegIndex, parent, requiredScopeId);
         }
 
         // Descendant combinator: walk ancestors upward with full backtracking for mixed combinator chains (e.g. '.a > .b .c')
         var ancestor = parent;
         while (!ancestor.IsNone && arena.IsAlive(ancestor))
         {
-            if (MatchAncestorNode(arena, arenaState, leftSeg, ancestor))
+            if (MatchAncestorNode(arena, arenaState, leftSeg, ancestor, requiredScopeId))
             {
-                if (leftSegIndex == 0 || MatchLeft(arena, arenaState, leftSegIndex, ancestor))
+                if (leftSegIndex == 0 || MatchLeft(arena, arenaState, leftSegIndex, ancestor, requiredScopeId))
                 {
                     return true;
                 }
@@ -422,8 +436,14 @@ public sealed class StyleSelector
         NodeArena arena,
         ArenaStyleState? arenaState,
         CompoundSelector segment,
-        NodeId candidate)
+        NodeId candidate,
+        ushort requiredScopeId)
     {
+        if (requiredScopeId != 0 && (arenaState?.GetNodeScope(candidate) ?? 0) != requiredScopeId)
+        {
+            return false;
+        }
+
         var state = arena.GetState(candidate);
         if ((state & segment.RequiredState) != segment.RequiredState) return false;
 

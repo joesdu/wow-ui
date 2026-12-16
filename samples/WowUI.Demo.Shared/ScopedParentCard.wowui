@@ -1,0 +1,27 @@
+@namespace WowUI.Demo.Shared
+
+<template>
+  <div class="card">
+    <text class="title">Parent Title</text>
+    <div class="slot-host"></div>
+  </div>
+</template>
+
+<style scoped token="AliasToken">
+.card {
+  flex-direction: column;
+  padding: 24px;
+  background: #FF4D4F;
+  color: #FFFFFF;
+  font-size: 20px;
+}
+
+.card .title {
+  color: #FAAD14;
+  font-size: 24px;
+}
+
+.card > .badge {
+  background: #000000;
+}
+</style>

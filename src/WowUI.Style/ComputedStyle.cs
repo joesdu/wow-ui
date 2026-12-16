@@ -188,6 +188,9 @@ internal sealed class ArenaStyleState
     private StyleDeclaration?[] _inlineStyles;
     private Dictionary<ushort, string>?[] _dataAttrs;
     private ulong[] _attrMasks;
+    private ushort[] _scopeIds;
+    private readonly Dictionary<ushort, ResolvedStyleSheet> _scopedSheets = new();
+    private readonly List<ResolvedStyleSheet> _globalSheets = new();
 
     private ArenaStyleState(int initialCapacity)
     {
@@ -202,6 +205,7 @@ internal sealed class ArenaStyleState
         _inlineStyles = new StyleDeclaration?[cap];
         _dataAttrs = new Dictionary<ushort, string>?[cap];
         _attrMasks = new ulong[cap];
+        _scopeIds = new ushort[cap];
     }
 
     public static ArenaStyleState GetOrCreate(NodeArena arena)
@@ -233,9 +237,91 @@ internal sealed class ArenaStyleState
             _inlineStyles[idx] = null;
             _dataAttrs[idx] = null;
             _attrMasks[idx] = 0UL;
+            _scopeIds[idx] = 0;
         }
 
         return idx;
+    }
+
+    public ushort GetNodeScope(NodeId node)
+    {
+        var idx = node.Index;
+        if (idx >= _generations.Length || _generations[idx] != node.Generation)
+        {
+            return 0;
+        }
+        return _scopeIds[idx];
+    }
+
+    public ushort GetNodeScopeUnchecked(int slot) => _scopeIds[slot];
+
+    public bool SetNodeScope(NodeArena arena, NodeId node, ushort scopeId)
+    {
+        var idx = EnsureSlot(arena, node);
+        if (_scopeIds[idx] == scopeId)
+        {
+            return false;
+        }
+        _scopeIds[idx] = scopeId;
+        return true;
+    }
+
+    public IReadOnlyList<ResolvedStyleSheet> GlobalSheets => _globalSheets;
+
+    public void RegisterScopedSheet(ResolvedStyleSheet sheet)
+    {
+        if (sheet.ScopeId == 0)
+        {
+            throw new ArgumentException("Scoped stylesheet must have a non-zero ScopeId. Use AddGlobalStyleSheet for unscoped sheets.", nameof(sheet));
+        }
+        _scopedSheets[sheet.ScopeId] = sheet;
+    }
+
+    public bool UnregisterScopedSheet(ushort scopeId) => _scopedSheets.Remove(scopeId);
+
+    public bool TryGetScopedSheet(ushort scopeId, out ResolvedStyleSheet? sheet)
+    {
+        if (scopeId == 0)
+        {
+            sheet = null;
+            return false;
+        }
+        return _scopedSheets.TryGetValue(scopeId, out sheet);
+    }
+
+    public void AddGlobalSheet(ResolvedStyleSheet sheet)
+    {
+        if (sheet.ScopeId != 0)
+        {
+            throw new ArgumentException("Global stylesheet must have ScopeId == 0. Use RegisterScopedStyleSheet for component-scoped sheets.", nameof(sheet));
+        }
+        if (!_globalSheets.Contains(sheet))
+        {
+            _globalSheets.Add(sheet);
+        }
+    }
+
+    public bool RemoveGlobalSheet(ResolvedStyleSheet sheet) => _globalSheets.Remove(sheet);
+
+    public void ClearGlobalSheets() => _globalSheets.Clear();
+
+    public bool HasAnyCombinatorRules()
+    {
+        for (var i = 0; i < _globalSheets.Count; i++)
+        {
+            if (_globalSheets[i].HasCombinatorRules) return true;
+        }
+        foreach (var sheet in _scopedSheets.Values)
+        {
+            if (sheet.HasCombinatorRules) return true;
+        }
+        return false;
+    }
+
+    public void SyncInheritedFromParent(NodeArena arena, NodeId node, in ComputedStyle parentStyle, InheritedPropertyFlags changedMask)
+    {
+        if (changedMask == InheritedPropertyFlags.None) return;
+        ApplyInheritedValuesToNode(arena, node, in parentStyle, changedMask);
     }
 
     public ulong GetAttributeBitmask(NodeId node)
@@ -466,7 +552,7 @@ internal sealed class ArenaStyleState
         }
     }
 
-    private void PropagateInheritedToSubtree(
+    private InheritedPropertyFlags ApplyInheritedValuesToNode(
         NodeArena arena,
         NodeId node,
         in ComputedStyle sourceStyle,
@@ -476,7 +562,7 @@ internal sealed class ArenaStyleState
         var passMask = incomingMask & ~_explicitInherited[idx];
         if (passMask == InheritedPropertyFlags.None)
         {
-            return;
+            return InheritedPropertyFlags.None;
         }
 
         var next = _hasComputed[idx] ? _computed[idx] : ComputedStyle.FromArena(arena, node);
@@ -546,6 +632,21 @@ internal sealed class ArenaStyleState
             arena.MarkDirty(node, dirty);
         }
 
+        return passMask;
+    }
+
+    private void PropagateInheritedToSubtree(
+        NodeArena arena,
+        NodeId node,
+        in ComputedStyle sourceStyle,
+        InheritedPropertyFlags incomingMask)
+    {
+        var passMask = ApplyInheritedValuesToNode(arena, node, in sourceStyle, incomingMask);
+        if (passMask == InheritedPropertyFlags.None)
+        {
+            return;
+        }
+
         var child = arena.GetTopology(node).FirstChild;
         while (!child.IsNone)
         {
@@ -585,5 +686,6 @@ internal sealed class ArenaStyleState
         Array.Resize(ref _inlineStyles, newCap);
         Array.Resize(ref _dataAttrs, newCap);
         Array.Resize(ref _attrMasks, newCap);
+        Array.Resize(ref _scopeIds, newCap);
     }
 }

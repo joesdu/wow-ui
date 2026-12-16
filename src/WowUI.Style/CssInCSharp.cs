@@ -203,6 +203,9 @@ public sealed class ResolvedStyleSheet
     public uint ThemeHash { get; }
     public IReadOnlyList<StyleRule> Rules { get; }
 
+    /// <summary>True when this stylesheet is isolated to a single component scope (<see cref="ScopeId"/> != 0).</summary>
+    public bool IsScoped => ScopeId != 0;
+
     /// <summary>True when any rule in this stylesheet uses descendant or child combinators.</summary>
     public bool HasCombinatorRules { get; }
 
@@ -382,17 +385,180 @@ public sealed class StyleSheetCache
 /// </summary>
 public static class StyleResolver
 {
+    /// <summary>Assigns a component scope identifier to a node (0 = unscoped/global).</summary>
+    public static void SetNodeScope(NodeArena arena, NodeId node, ushort scopeId)
+    {
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        if (arenaState.SetNodeScope(arena, node, scopeId))
+        {
+            arena.MarkDirty(node, DirtyFlags.Style | DirtyFlags.Paint);
+        }
+    }
+
+    /// <summary>Returns the component scope identifier assigned to a node (0 if unscoped).</summary>
+    public static ushort GetNodeScope(NodeArena arena, NodeId node)
+    {
+        _ = arena.GetDirty(node);
+        if (!ArenaStyleState.TryGet(arena, out var arenaState) || arenaState is null)
+        {
+            return 0;
+        }
+        return arenaState.GetNodeScope(node);
+    }
+
+    /// <summary>
+    /// Stamps <paramref name="scopeId"/> onto <paramref name="root"/> and any unscoped descendants (scope == 0),
+    /// stopping at child subtrees that already belong to a different component scope.
+    /// </summary>
+    public static void SetSubtreeScope(NodeArena arena, NodeId root, ushort scopeId)
+    {
+        if (!arena.IsAlive(root)) return;
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        SetSubtreeScopeCore(arena, arenaState, root, scopeId, isRoot: true);
+    }
+
+    private static void SetSubtreeScopeCore(
+        NodeArena arena,
+        ArenaStyleState arenaState,
+        NodeId node,
+        ushort scopeId,
+        bool isRoot)
+    {
+        if (!arena.IsAlive(node)) return;
+        var existing = arenaState.GetNodeScope(node);
+        if (!isRoot && existing != 0 && existing != scopeId)
+        {
+            return;
+        }
+
+        if (arenaState.SetNodeScope(arena, node, scopeId))
+        {
+            arena.MarkDirty(node, DirtyFlags.Style | DirtyFlags.Paint);
+        }
+
+        var child = arena.GetTopology(node).FirstChild;
+        while (!child.IsNone)
+        {
+            SetSubtreeScopeCore(arena, arenaState, child, scopeId, isRoot: false);
+            child = arena.GetTopology(child).NextSibling;
+        }
+    }
+
+    /// <summary>Registers (or replaces) the active component-scoped stylesheet for <c>sheet.ScopeId</c> in this arena.</summary>
+    public static void RegisterScopedStyleSheet(NodeArena arena, ResolvedStyleSheet sheet)
+    {
+        ArgumentNullException.ThrowIfNull(sheet);
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        arenaState.RegisterScopedSheet(sheet);
+    }
+
+    /// <summary>Unregisters the scoped stylesheet for the specified component scope from this arena.</summary>
+    public static bool UnregisterScopedStyleSheet(NodeArena arena, ushort scopeId)
+    {
+        if (!ArenaStyleState.TryGet(arena, out var arenaState) || arenaState is null)
+        {
+            return false;
+        }
+        return arenaState.UnregisterScopedSheet(scopeId);
+    }
+
+    /// <summary>Registers an unscoped global stylesheet (<c>ScopeId == 0</c>) that cascades before component-scoped sheets.</summary>
+    public static void AddGlobalStyleSheet(NodeArena arena, ResolvedStyleSheet sheet)
+    {
+        ArgumentNullException.ThrowIfNull(sheet);
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        arenaState.AddGlobalSheet(sheet);
+    }
+
+    /// <summary>Removes a previously registered global stylesheet from this arena.</summary>
+    public static bool RemoveGlobalStyleSheet(NodeArena arena, ResolvedStyleSheet sheet)
+    {
+        if (!ArenaStyleState.TryGet(arena, out var arenaState) || arenaState is null)
+        {
+            return false;
+        }
+        return arenaState.RemoveGlobalSheet(sheet);
+    }
+
+    /// <summary>Clears all registered global stylesheets from this arena.</summary>
+    public static void ClearGlobalStyleSheets(NodeArena arena)
+    {
+        if (ArenaStyleState.TryGet(arena, out var arenaState) && arenaState is not null)
+        {
+            arenaState.ClearGlobalSheets();
+        }
+    }
+
+    /// <summary>
+    /// Resolves a single node against all applicable sheets registered in this arena (global sheets followed by the
+    /// node's own component-scoped sheet), respecting scope isolation, specificity cascade, inheritance, and inline overrides.
+    /// </summary>
+    public static StyleChangeImpact ResolveNode(NodeArena arena, NodeId node)
+    {
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        return ResolveRegisteredNodeCore(
+            arena, arenaState, node,
+            propagateToChildren: true,
+            hasAncestorBloom: false,
+            ancestorClassMask: 0UL,
+            ancestorAttrMask: 0UL,
+            ancestorStateMask: ElementStateFlags.None,
+            out _, out _, out _);
+    }
+
+    /// <summary>
+    /// Resolves a multi-component subtree in a single top-down pass using registered global sheets and each node's own
+    /// component-scoped stylesheet, preserving strict scope isolation while propagating CSS inheritance across boundaries.
+    /// </summary>
+    public static StyleChangeImpact ResolveTree(NodeArena arena, NodeId root)
+    {
+        if (!arena.IsAlive(root)) return StyleChangeImpact.None;
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+
+        ulong initialClassMask = 0UL;
+        ulong initialAttrMask = 0UL;
+        var initialStateMask = ElementStateFlags.None;
+        if (arenaState.HasAnyCombinatorRules())
+        {
+            SeedAncestorBloom(arena, arenaState, root, out initialClassMask, out initialAttrMask, out initialStateMask);
+        }
+
+        return ResolveRegisteredTreeCore(arena, arenaState, root, initialClassMask, initialAttrMask, initialStateMask);
+    }
+
     /// <summary>
     /// Recomputes a node's full style from defaults and parent-inherited properties, overlays matched stylesheet rules
     /// (ordered by specificity and source order), applies inline overrides last, and propagates changed inherited
     /// properties down to descendants that do not explicitly override them.
+    /// If <paramref name="sheet"/> is component-scoped (<see cref="ResolvedStyleSheet.IsScoped"/>) and does not match
+    /// the node's scope, the node is left untouched.
     /// </summary>
     public static StyleChangeImpact ApplyStyleSheet(NodeArena arena, NodeId node, ResolvedStyleSheet sheet)
     {
         var arenaState = ArenaStyleState.GetOrCreate(arena);
-        return ApplyStyleSheetCore(
+        return ApplySingleSheetCore(
             arena, arenaState, node, sheet,
             propagateToChildren: true,
+            syncInheritedWhenSkipped: false,
+            hasAncestorBloom: false,
+            ancestorClassMask: 0UL,
+            ancestorAttrMask: 0UL,
+            ancestorStateMask: ElementStateFlags.None,
+            out _, out _, out _);
+    }
+
+    /// <summary>
+    /// Cascades multiple stylesheets onto a single node in CSS order (<c>Specificity</c>, then sheet order, then rule
+    /// source order). Scoped sheets only match nodes in their own scope; unscoped sheets (<c>ScopeId == 0</c>) match all nodes.
+    /// </summary>
+    public static StyleChangeImpact ApplyStyleSheets(NodeArena arena, NodeId node, ReadOnlySpan<ResolvedStyleSheet> sheets)
+    {
+        if (sheets.Length == 0) return StyleChangeImpact.None;
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        return ApplyMultiSheetCore(
+            arena, arenaState, node, sheets,
+            propagateToChildren: true,
+            syncInheritedWhenSkipped: false,
             hasAncestorBloom: false,
             ancestorClassMask: 0UL,
             ancestorAttrMask: 0UL,
@@ -403,7 +569,7 @@ public static class StyleResolver
     /// <summary>
     /// Resolves a stylesheet across a subtree in top-down pre-order so inherited properties (<c>color</c>,
     /// <c>font-size</c>, <c>font-weight</c>, <c>line-height</c>) flow naturally from parents to descendants in one pass
-    /// while propagating 64-bit ancestor Bloom bitmasks for O(1) combinator rejection.
+    /// while isolating foreign-scoped child components from parent-scoped rules.
     /// </summary>
     public static StyleChangeImpact ApplyStyleTree(NodeArena arena, NodeId root, ResolvedStyleSheet sheet)
     {
@@ -416,19 +582,156 @@ public static class StyleResolver
 
         if (sheet.HasCombinatorRules)
         {
-            var ancestor = arena.GetTopology(root).Parent;
-            while (!ancestor.IsNone && arena.IsAlive(ancestor))
-            {
-                initialAncestorClassMask |= StyleSelector.ComputeClassBitmask(arena.GetClassAtoms(ancestor));
-                initialAncestorAttrMask |= arenaState.GetAttributeBitmask(ancestor);
-                initialAncestorStateMask |= arena.GetState(ancestor);
-                ancestor = arena.GetTopology(ancestor).Parent;
-            }
+            SeedAncestorBloom(arena, arenaState, root, out initialAncestorClassMask, out initialAncestorAttrMask, out initialAncestorStateMask);
         }
 
         return ApplyStyleTreeCore(
             arena, arenaState, root, sheet,
             initialAncestorClassMask, initialAncestorAttrMask, initialAncestorStateMask);
+    }
+
+    /// <summary>
+    /// Resolves multiple stylesheets across a subtree in top-down pre-order with full scope isolation,
+    /// multi-sheet specificity cascade, and CSS inheritance propagation.
+    /// </summary>
+    public static StyleChangeImpact ApplyStyleTree(NodeArena arena, NodeId root, ReadOnlySpan<ResolvedStyleSheet> sheets)
+    {
+        if (sheets.Length == 0 || !arena.IsAlive(root)) return StyleChangeImpact.None;
+        if (sheets.Length == 1) return ApplyStyleTree(arena, root, sheets[0]);
+
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+
+        var anyCombinators = false;
+        for (var i = 0; i < sheets.Length; i++)
+        {
+            if (sheets[i].HasCombinatorRules) { anyCombinators = true; break; }
+        }
+
+        ulong initialClassMask = 0UL;
+        ulong initialAttrMask = 0UL;
+        var initialStateMask = ElementStateFlags.None;
+        if (anyCombinators)
+        {
+            SeedAncestorBloom(arena, arenaState, root, out initialClassMask, out initialAttrMask, out initialStateMask);
+        }
+
+        return ApplyMultiSheetTreeCore(arena, arenaState, root, sheets, initialClassMask, initialAttrMask, initialStateMask);
+    }
+
+    private static void SeedAncestorBloom(
+        NodeArena arena,
+        ArenaStyleState arenaState,
+        NodeId root,
+        out ulong classMask,
+        out ulong attrMask,
+        out ElementStateFlags stateMask)
+    {
+        classMask = 0UL;
+        attrMask = 0UL;
+        stateMask = ElementStateFlags.None;
+
+        var ancestor = arena.GetTopology(root).Parent;
+        while (!ancestor.IsNone && arena.IsAlive(ancestor))
+        {
+            classMask |= StyleSelector.ComputeClassBitmask(arena.GetClassAtoms(ancestor));
+            attrMask |= arenaState.GetAttributeBitmask(ancestor);
+            stateMask |= arena.GetState(ancestor);
+            ancestor = arena.GetTopology(ancestor).Parent;
+        }
+    }
+
+    private static StyleChangeImpact ResolveRegisteredTreeCore(
+        NodeArena arena,
+        ArenaStyleState arenaState,
+        NodeId node,
+        ulong ancestorClassMask,
+        ulong ancestorAttrMask,
+        ElementStateFlags ancestorStateMask)
+    {
+        if (!arena.IsAlive(node)) return StyleChangeImpact.None;
+
+        var impact = ResolveRegisteredNodeCore(
+            arena, arenaState, node,
+            propagateToChildren: false,
+            hasAncestorBloom: true,
+            ancestorClassMask, ancestorAttrMask, ancestorStateMask,
+            out var nodeClassMask, out var nodeAttrMask, out var nodeState);
+
+        var nextClassMask = ancestorClassMask | nodeClassMask;
+        var nextAttrMask = ancestorAttrMask | nodeAttrMask;
+        var nextStateMask = ancestorStateMask | nodeState;
+
+        var child = arena.GetTopology(node).FirstChild;
+        while (!child.IsNone)
+        {
+            impact |= ResolveRegisteredTreeCore(arena, arenaState, child, nextClassMask, nextAttrMask, nextStateMask);
+            child = arena.GetTopology(child).NextSibling;
+        }
+
+        return impact;
+    }
+
+    private static StyleChangeImpact ResolveRegisteredNodeCore(
+        NodeArena arena,
+        ArenaStyleState arenaState,
+        NodeId node,
+        bool propagateToChildren,
+        bool hasAncestorBloom,
+        ulong ancestorClassMask,
+        ulong ancestorAttrMask,
+        ElementStateFlags ancestorStateMask,
+        out ulong nodeClassMask,
+        out ulong nodeAttrMask,
+        out ElementStateFlags nodeState)
+    {
+        var slot = arenaState.EnsureSlot(arena, node);
+        var nodeScope = arenaState.GetNodeScopeUnchecked(slot);
+        var globalSheets = arenaState.GlobalSheets;
+        var hasScoped = arenaState.TryGetScopedSheet(nodeScope, out var scopedSheet) && scopedSheet is not null;
+
+        if (globalSheets.Count == 0 && !hasScoped)
+        {
+            nodeClassMask = StyleSelector.ComputeClassBitmask(arena.GetClassAtoms(node));
+            nodeAttrMask = arenaState.GetAttributeBitmaskUnchecked(slot);
+            nodeState = arena.GetState(node);
+            SyncForeignNodeInherited(arena, arenaState, node);
+            return StyleChangeImpact.None;
+        }
+
+        if (globalSheets.Count == 0 && hasScoped)
+        {
+            return ApplySingleSheetCore(
+                arena, arenaState, node, scopedSheet!,
+                propagateToChildren, syncInheritedWhenSkipped: true,
+                hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
+                out nodeClassMask, out nodeAttrMask, out nodeState);
+        }
+
+        if (globalSheets.Count == 1 && !hasScoped)
+        {
+            return ApplySingleSheetCore(
+                arena, arenaState, node, globalSheets[0],
+                propagateToChildren, syncInheritedWhenSkipped: true,
+                hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
+                out nodeClassMask, out nodeAttrMask, out nodeState);
+        }
+
+        var count = globalSheets.Count + (hasScoped ? 1 : 0);
+        var combined = new ResolvedStyleSheet[count];
+        for (var i = 0; i < globalSheets.Count; i++)
+        {
+            combined[i] = globalSheets[i];
+        }
+        if (hasScoped)
+        {
+            combined[globalSheets.Count] = scopedSheet!;
+        }
+
+        return ApplyMultiSheetCore(
+            arena, arenaState, node, combined,
+            propagateToChildren, syncInheritedWhenSkipped: true,
+            hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
+            out nodeClassMask, out nodeAttrMask, out nodeState);
     }
 
     private static StyleChangeImpact ApplyStyleTreeCore(
@@ -442,9 +745,10 @@ public static class StyleResolver
     {
         if (!arena.IsAlive(node)) return StyleChangeImpact.None;
 
-        var impact = ApplyStyleSheetCore(
+        var impact = ApplySingleSheetCore(
             arena, arenaState, node, sheet,
             propagateToChildren: false,
+            syncInheritedWhenSkipped: true,
             hasAncestorBloom: true,
             ancestorClassMask, ancestorAttrMask, ancestorStateMask,
             out var nodeClassMask, out var nodeAttrMask, out var nodeState);
@@ -465,12 +769,48 @@ public static class StyleResolver
         return impact;
     }
 
-    private static StyleChangeImpact ApplyStyleSheetCore(
+    private static StyleChangeImpact ApplyMultiSheetTreeCore(
+        NodeArena arena,
+        ArenaStyleState arenaState,
+        NodeId node,
+        ReadOnlySpan<ResolvedStyleSheet> sheets,
+        ulong ancestorClassMask,
+        ulong ancestorAttrMask,
+        ElementStateFlags ancestorStateMask)
+    {
+        if (!arena.IsAlive(node)) return StyleChangeImpact.None;
+
+        var impact = ApplyMultiSheetCore(
+            arena, arenaState, node, sheets,
+            propagateToChildren: false,
+            syncInheritedWhenSkipped: true,
+            hasAncestorBloom: true,
+            ancestorClassMask, ancestorAttrMask, ancestorStateMask,
+            out var nodeClassMask, out var nodeAttrMask, out var nodeState);
+
+        var nextClassMask = ancestorClassMask | nodeClassMask;
+        var nextAttrMask = ancestorAttrMask | nodeAttrMask;
+        var nextStateMask = ancestorStateMask | nodeState;
+
+        var child = arena.GetTopology(node).FirstChild;
+        while (!child.IsNone)
+        {
+            impact |= ApplyMultiSheetTreeCore(
+                arena, arenaState, child, sheets,
+                nextClassMask, nextAttrMask, nextStateMask);
+            child = arena.GetTopology(child).NextSibling;
+        }
+
+        return impact;
+    }
+
+    private static StyleChangeImpact ApplySingleSheetCore(
         NodeArena arena,
         ArenaStyleState arenaState,
         NodeId node,
         ResolvedStyleSheet sheet,
         bool propagateToChildren,
+        bool syncInheritedWhenSkipped,
         bool hasAncestorBloom,
         ulong ancestorClassMask,
         ulong ancestorAttrMask,
@@ -480,13 +820,23 @@ public static class StyleResolver
         out ElementStateFlags nodeState)
     {
         var slot = arenaState.EnsureSlot(arena, node);
-        var previous = arenaState.GetPreviousComputedOrArena(arena, node, slot);
-        var inherited = arenaState.GetInheritedFromParent(arena, node);
-
         var classes = arena.GetClassAtoms(node);
         nodeClassMask = StyleSelector.ComputeClassBitmask(classes);
         nodeAttrMask = arenaState.GetAttributeBitmaskUnchecked(slot);
         nodeState = arena.GetState(node);
+
+        var nodeScope = arenaState.GetNodeScopeUnchecked(slot);
+        if (sheet.ScopeId != 0 && nodeScope != sheet.ScopeId)
+        {
+            if (syncInheritedWhenSkipped)
+            {
+                SyncForeignNodeInherited(arena, arenaState, node);
+            }
+            return StyleChangeImpact.None;
+        }
+
+        var previous = arenaState.GetPreviousComputedOrArena(arena, node, slot);
+        var inherited = arenaState.GetInheritedFromParent(arena, node);
 
         var ruleComputed = ComputedStyle.FromInherited(in inherited, sheet.ThemeHash);
         var ruleExplicit = InheritedPropertyFlags.None;
@@ -497,6 +847,7 @@ public static class StyleResolver
             var rule = sortedRules[i];
             if (!rule.Selector.Matches(
                     arena, arenaState, node, classes, nodeClassMask, nodeAttrMask, nodeState,
+                    requiredScopeId: sheet.ScopeId,
                     hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask))
             {
                 continue;
@@ -505,6 +856,172 @@ public static class StyleResolver
             rule.Declarations.ApplyTo(ref ruleComputed, ref ruleExplicit);
         }
 
+        return FinalizeAndCommit(arena, arenaState, node, slot, in previous, in ruleComputed, ruleExplicit, propagateToChildren);
+    }
+
+    private static StyleChangeImpact ApplyMultiSheetCore(
+        NodeArena arena,
+        ArenaStyleState arenaState,
+        NodeId node,
+        ReadOnlySpan<ResolvedStyleSheet> sheets,
+        bool propagateToChildren,
+        bool syncInheritedWhenSkipped,
+        bool hasAncestorBloom,
+        ulong ancestorClassMask,
+        ulong ancestorAttrMask,
+        ElementStateFlags ancestorStateMask,
+        out ulong nodeClassMask,
+        out ulong nodeAttrMask,
+        out ElementStateFlags nodeState)
+    {
+        var slot = arenaState.EnsureSlot(arena, node);
+        var classes = arena.GetClassAtoms(node);
+        nodeClassMask = StyleSelector.ComputeClassBitmask(classes);
+        nodeAttrMask = arenaState.GetAttributeBitmaskUnchecked(slot);
+        nodeState = arena.GetState(node);
+
+        var nodeScope = arenaState.GetNodeScopeUnchecked(slot);
+
+        // Identify applicable sheets for this node's scope without heap allocation
+        var applicableCount = 0;
+        var singleApplicableIndex = -1;
+        uint themeHash = 0;
+        for (var s = 0; s < sheets.Length; s++)
+        {
+            var sh = sheets[s];
+            if (sh.ScopeId == 0 || sh.ScopeId == nodeScope)
+            {
+                applicableCount++;
+                singleApplicableIndex = s;
+                if (sh.ThemeHash != 0) themeHash = sh.ThemeHash;
+            }
+        }
+
+        if (applicableCount == 0)
+        {
+            if (syncInheritedWhenSkipped)
+            {
+                SyncForeignNodeInherited(arena, arenaState, node);
+            }
+            return StyleChangeImpact.None;
+        }
+
+        if (applicableCount == 1)
+        {
+            return ApplySingleSheetCore(
+                arena, arenaState, node, sheets[singleApplicableIndex],
+                propagateToChildren, syncInheritedWhenSkipped,
+                hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
+                out nodeClassMask, out nodeAttrMask, out nodeState);
+        }
+
+        var previous = arenaState.GetPreviousComputedOrArena(arena, node, slot);
+        var inherited = arenaState.GetInheritedFromParent(arena, node);
+        var ruleComputed = ComputedStyle.FromInherited(in inherited, themeHash);
+        var ruleExplicit = InheritedPropertyFlags.None;
+
+        // Zero-allocation K-way merge over pre-sorted sheet rule spans ordered by (Specificity, SheetOrder, SourceOrder)
+        Span<int> cursors = sheets.Length <= 16 ? stackalloc int[sheets.Length] : new int[sheets.Length];
+        for (var s = 0; s < sheets.Length; s++)
+        {
+            var sh = sheets[s];
+            if (sh.ScopeId != 0 && sh.ScopeId != nodeScope)
+            {
+                cursors[s] = -1;
+                continue;
+            }
+            cursors[s] = FindNextMatchingRule(
+                arena, arenaState, node, classes, nodeClassMask, nodeAttrMask, nodeState,
+                hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
+                sh, startIndex: 0);
+        }
+
+        while (true)
+        {
+            var bestSheet = -1;
+            StyleRule? bestRule = null;
+
+            for (var s = 0; s < sheets.Length; s++)
+            {
+                var idx = cursors[s];
+                if (idx < 0) continue;
+                var candidate = sheets[s].SortedRules[idx];
+                if (bestRule is null || CompareForCascade(candidate, s, bestRule, bestSheet) < 0)
+                {
+                    bestRule = candidate;
+                    bestSheet = s;
+                }
+            }
+
+            if (bestRule is null) break;
+
+            bestRule.Declarations.ApplyTo(ref ruleComputed, ref ruleExplicit);
+            cursors[bestSheet] = FindNextMatchingRule(
+                arena, arenaState, node, classes, nodeClassMask, nodeAttrMask, nodeState,
+                hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
+                sheets[bestSheet], startIndex: cursors[bestSheet] + 1);
+        }
+
+        return FinalizeAndCommit(arena, arenaState, node, slot, in previous, in ruleComputed, ruleExplicit, propagateToChildren);
+    }
+
+    private static int FindNextMatchingRule(
+        NodeArena arena,
+        ArenaStyleState arenaState,
+        NodeId node,
+        IReadOnlyCollection<ushort> classes,
+        ulong nodeClassMask,
+        ulong nodeAttrMask,
+        ElementStateFlags nodeState,
+        bool hasAncestorBloom,
+        ulong ancestorClassMask,
+        ulong ancestorAttrMask,
+        ElementStateFlags ancestorStateMask,
+        ResolvedStyleSheet sheet,
+        int startIndex)
+    {
+        var rules = sheet.SortedRules;
+        for (var i = startIndex; i < rules.Length; i++)
+        {
+            if (rules[i].Selector.Matches(
+                    arena, arenaState, node, classes, nodeClassMask, nodeAttrMask, nodeState,
+                    requiredScopeId: sheet.ScopeId,
+                    hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask))
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int CompareForCascade(StyleRule a, int sheetA, StyleRule b, int sheetB)
+    {
+        var cmp = a.Specificity.CompareTo(b.Specificity);
+        if (cmp != 0) return cmp;
+        cmp = sheetA.CompareTo(sheetB);
+        if (cmp != 0) return cmp;
+        return a.SourceOrder.CompareTo(b.SourceOrder);
+    }
+
+    private static void SyncForeignNodeInherited(NodeArena arena, ArenaStyleState arenaState, NodeId node)
+    {
+        var parent = arena.GetTopology(node).Parent;
+        if (parent.IsNone || !arena.IsAlive(parent)) return;
+        var parentInherited = arenaState.GetInheritedFromParent(arena, node);
+        var syntheticParent = ComputedStyle.FromInherited(in parentInherited, 0u);
+        arenaState.SyncInheritedFromParent(arena, node, in syntheticParent, InheritedPropertyFlags.All);
+    }
+
+    private static StyleChangeImpact FinalizeAndCommit(
+        NodeArena arena,
+        ArenaStyleState arenaState,
+        NodeId node,
+        int slot,
+        in ComputedStyle previous,
+        in ComputedStyle ruleComputed,
+        InheritedPropertyFlags ruleExplicit,
+        bool propagateToChildren)
+    {
         var finalComputed = ruleComputed;
         var finalExplicit = ruleExplicit;
         var inlineDecl = arenaState.GetInlineRaw(slot);

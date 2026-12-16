@@ -84,7 +84,7 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
         sb.Append("public partial class ").Append(doc.ComponentName).AppendLine(" : WowComponent");
         sb.AppendLine("{");
         sb.Append("    public static readonly ComponentStyleKey StyleKey = ComponentStyleKey.Register(\"")
-          .Append(doc.ComponentName).AppendLine("\");");
+          .Append(EscapeString(doc.Namespace)).Append('.').Append(EscapeString(doc.ComponentName)).AppendLine("\");");
 
         // Emit @param properties
         foreach (var p in doc.Params)
@@ -108,9 +108,10 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
         }
 
         // Emit compiled Token-CSS StyleSheet factory (CSS-in-C# IR)
+        var builderScopeExpr = doc.StyleScoped ? "StyleKey.ScopeId" : "(ushort)0";
         sb.AppendLine("    public static ResolvedStyleSheet GenerateStyles(in AliasToken token)");
         sb.AppendLine("    {");
-        sb.AppendLine("        var css = new StyleSheetBuilder(StyleKey.ScopeId);");
+        sb.Append("        var css = new StyleSheetBuilder(").Append(builderScopeExpr).AppendLine(");");
         foreach (var rule in doc.CssRules)
         {
             if (rule.Declarations.Count == 0) continue;
@@ -129,7 +130,15 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
         sb.AppendLine("        if (cache.TryGetSheet(handle, out var sheet) && sheet is not null)");
         sb.AppendLine("        {");
         sb.AppendLine("            ActiveStyleSheet = sheet;");
-        sb.AppendLine("            ApplySheetRecursive(arena, RootNode, sheet);");
+        if (doc.StyleScoped)
+        {
+            sb.AppendLine("            StyleResolver.RegisterScopedStyleSheet(arena, sheet);");
+            sb.AppendLine("            StyleResolver.ResolveTree(arena, RootNode);");
+        }
+        else
+        {
+            sb.AppendLine("            ApplySheetRecursive(arena, RootNode, sheet);");
+        }
         sb.AppendLine("        }");
         sb.AppendLine("    }");
         sb.AppendLine();
@@ -155,6 +164,7 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
         var tagEnum = MapTagEnum(elem.Tag);
         sb.Append("        var ").Append(varName).Append(" = ctx.CreateElement(ElementTag.").Append(tagEnum)
           .Append(", \"").Append(elem.Tag).AppendLine("\");");
+        sb.Append("        StyleResolver.SetNodeScope(ctx.Arena, ").Append(varName).AppendLine(", StyleKey.ScopeId);");
 
         if (parentVar != null)
         {
