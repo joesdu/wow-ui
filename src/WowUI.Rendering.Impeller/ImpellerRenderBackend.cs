@@ -23,6 +23,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend
     // Process-shared typography context: avoids re-loading ~20MB system fonts across windows AND works around
     // an upstream Avalonia.NImpeller 3.50.0.7 bug where ImpellerTypographyContext.Dispose() triggers an
     // UnmanagedCallersOnly invalid-call fault in FreeFontData after RegisterFont().
+    // These objects are rooted by static fields for the whole process lifetime and are intentionally never
+    // disposed; .NET does not run finalizers at process exit, so no explicit SuppressFinalize is needed.
     private static readonly Lock _sharedTypographyLock = new();
     private static ImpellerTypographyContext? _sharedTypography;
     private static readonly List<ImpellerUnmanagedMemory> _sharedFontBuffers = new();
@@ -61,7 +63,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend
     public int SubmittedFrames => _submittedFrames;
     public int GpuPresentedFrames => _gpuPresentedFrames;
     public int LastCommandCount => _lastCommandCount;
-    public int RegisteredFontCount => _sharedFontBuffers.Count;
+    public int RegisteredFontCount => _typography is null ? 0 : _sharedFontBuffers.Count;
 
     /// <summary>
     /// Attaches a real Win32 window (HWND + HINSTANCE) to Flutter Impeller's Vulkan Swapchain.
@@ -259,7 +261,6 @@ public sealed class ImpellerRenderBackend : IRenderBackend
 
             var typo = ImpellerTypographyContext.New()
                 ?? throw new InvalidOperationException("ImpellerTypographyContext.New() returned null.");
-            GC.SuppressFinalize(typo);
 
             var fontsDir = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
             if (!string.IsNullOrEmpty(fontsDir) && Directory.Exists(fontsDir))
@@ -284,7 +285,6 @@ public sealed class ImpellerRenderBackend : IRenderBackend
             var mem = new ImpellerUnmanagedMemory(bytes);
             if (typo.RegisterFont(mem, familyAlias))
             {
-                GC.SuppressFinalize(mem);
                 _sharedFontBuffers.Add(mem);
                 if (setPrimary) _sharedPrimaryFontFamily = familyAlias;
             }

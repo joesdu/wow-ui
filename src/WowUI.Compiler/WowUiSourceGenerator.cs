@@ -16,6 +16,8 @@ namespace WowUI.Compiler;
 [Generator(LanguageNames.CSharp)]
 public sealed class WowUiSourceGenerator : IIncrementalGenerator
 {
+    private static readonly char[] SpaceSeparator = { ' ' };
+    private static readonly char[] DotSeparator = { '.' };
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         var wowuiFiles = context.AdditionalTextsProvider
@@ -172,7 +174,7 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
         {
             if (kv.Key == "class")
             {
-                var classes = kv.Value.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                var classes = kv.Value.Split(SpaceSeparator, StringSplitOptions.RemoveEmptyEntries);
                 foreach (var cls in classes)
                 {
                     sb.Append("        ctx.Arena.ToggleClass(").Append(varName)
@@ -225,7 +227,7 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
         else if (sel.Contains(":active")) { state = "ElementStateFlags.Active"; sel = sel.Replace(":active", ""); }
         else if (sel.Contains(":disabled")) { state = "ElementStateFlags.Disabled"; sel = sel.Replace(":disabled", ""); }
 
-        var classParts = sel.Split(new[] { '.' }, StringSplitOptions.RemoveEmptyEntries)
+        var classParts = sel.Split(DotSeparator, StringSplitOptions.RemoveEmptyEntries)
             .Select(s => s.Trim()).Where(s => s.Length > 0).ToArray();
         var primary = classParts.Length > 0 ? $"CssAtomRegistry.Intern(\"{EscapeString(classParts[0])}\")" : "(ushort)0";
         var extra = classParts.Length > 1 ? $"CssAtomRegistry.Intern(\"{EscapeString(classParts[1])}\")" : "(ushort)0";

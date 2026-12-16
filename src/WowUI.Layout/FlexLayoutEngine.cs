@@ -18,7 +18,7 @@ public sealed class FlexLayoutEngine
         return new LayoutPassStats(laidOut, boundariesHit);
     }
 
-    private void LayoutNode(
+    private static void LayoutNode(
         NodeArena arena,
         NodeId node,
         float originX,

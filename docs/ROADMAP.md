@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M0-06`（恢复 `latest-recommended` 分析级别并清零警告）。**
+**下一个任务：`M0-07`（本地一键校验脚本 `build/verify.ps1`）。**
 
 ---
 
@@ -49,7 +49,7 @@
 | TD-08 | 每帧全量重录 DisplayList，RepaintBoundary 仅为标记；空闲时仍持续渲染 | M4-01、M4-03 |
 | TD-09 | Win32 窗口静态字典非线程安全；缺少滚轮、`WM_CHAR`、IME、光标处理 | M5-02 ~ M5-05 |
 | TD-10 | 上游 `Avalonia.NImpeller 3.50.0.7` 的 `ImpellerTypographyContext.Dispose()` 会触发崩溃，已用进程级单例规避 | 跟踪上游，升级时复测 |
-| TD-11 | 为压制 87 条 CA 警告，`AnalysisLevel` 由 `latest-recommended` 降为 `latest` | M0-06 |
+| TD-11 | ~~为压制 87 条 CA 警告，`AnalysisLevel` 由 `latest-recommended` 降为 `latest`~~ 已解决 | M0-06 ✔ |
 | TD-12 | Swapchain 在窗口缩放 / 最小化 / DPI 变化时的行为未专门验证 | M4-02 |
 | TD-13 | `DualThreadPipelined` 仅为枚举值，未实现 | M4-09 |
 | TD-14 | 无 CI | M0-08 |
@@ -83,8 +83,11 @@
     - 产物体积：`WowUI.Demo.Desktop.exe` 3.99 MB + `impeller.dll` 6.56 MB = **可部署合计约 10.6 MB**（不含 `.pdb`；对比完全裁剪的自包含 JIT 版 29.0 MB）。
     - 预热后与裁剪 JIT 版交替各运行 5 次 `--smoke-test 45`：全部退出码 0、呈现 45/45；`TimeToFirstFrame` **AOT 中位数 176 ms**（171 ~ 199），裁剪 JIT 中位数 396 ms（388 ~ 404）。
     - AOT 产物截屏与 JIT 版画面一致（人工验收）。
-- [ ] **M0-06** 恢复 `AnalysisLevel=latest-recommended`，清零警告；确需豁免的规则在 `.editorconfig` 中逐条降级并注明理由。（TD-11）
-  - 验收：完整构建 0 警告。
+- [x] **M0-06** 恢复 `AnalysisLevel=latest-recommended`，清零警告。（TD-11）完成于 2026-12-16。
+  - 初始：111 条去重警告，分布于 12 条规则。
+  - 代码修复：CA1806（`AdjustWindowRectEx` / `GetClientRect` 失败时增加回退，LSP `TryParse` 检查返回值，其余不表示错误的 Win32 返回值显式丢弃并注释原因）；CA1816（`WowComponent` 改为标准 Dispose 模式；删除共享字体对象上多余的 `GC.SuppressFinalize`）；CA1822；CA1852；CA1861；CA1865 / CA1847 / CA2249（新增仅在 netstandard2.0 下编译的 `StringCompat` 兼容扩展）；`StyleDeclaration` 公共字段改为属性。
+  - 有理由的豁免（见 `.editorconfig` 与代码注释）：CA1051 对结构体豁免（`exclude_structs`）；CA1716（仅面向 C#）；CA1822 仅检查非公共成员；CA1707 仅对 `tests/` 豁免；CA1711 仅对 3 个 `*Flags` 位掩码枚举用 `[SuppressMessage]` 豁免。
+  - 验证：完整重建 0 警告 0 错误；测试 7/7；Debug GPU 冒烟测试 45/45；无头演示正常；AOT 发布 0 个 IL 警告且 AOT 产物冒烟测试 45/45；LSP stdio `initialize` / `shutdown` 往返正常。
 - [ ] **M0-07** 本地一键校验脚本 `build/verify.ps1`：构建 → 测试 → 无头演示 → 可选 GPU 冒烟测试（`-Gpu` 开关）。
   - 验收：脚本在本机全部通过，失败时返回非零退出码。
 - [ ] **M0-08** CI（可选，需用户提供远程仓库）：Windows runner 执行构建、测试、无头演示；GPU 冒烟测试保留为本地步骤。

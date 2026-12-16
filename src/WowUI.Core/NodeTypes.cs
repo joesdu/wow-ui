@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace WowUI.Core;
 
 /// <summary>
@@ -36,6 +38,7 @@ public enum ElementTag : ushort
 }
 
 [Flags]
+[SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix", Justification = "Bitmask enum name is part of the documented architecture and emitted by WowUI.Compiler generated code.")]
 public enum ElementStateFlags : uint
 {
     None = 0,
@@ -50,6 +53,7 @@ public enum ElementStateFlags : uint
 }
 
 [Flags]
+[SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix", Justification = "Bitmask enum name is part of the documented architecture (dirty-flag propagation).")]
 public enum DirtyFlags : byte
 {
     None = 0,
@@ -62,6 +66,7 @@ public enum DirtyFlags : byte
 }
 
 [Flags]
+[SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix", Justification = "Bitmask enum name is part of the documented architecture (relayout/repaint boundaries).")]
 public enum NodeBoundaryFlags : byte
 {
     None = 0,

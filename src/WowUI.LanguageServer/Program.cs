@@ -155,7 +155,7 @@ public sealed class WowUiLanguageService
 [JsonSerializable(typeof(LspHover))]
 [JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(JsonElement))]
-internal partial class LspJsonContext : JsonSerializerContext;
+internal sealed partial class LspJsonContext : JsonSerializerContext;
 
 public static class Program
 {
@@ -280,7 +280,10 @@ public static class Program
         {
             if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
             {
-                int.TryParse(line.Substring("Content-Length:".Length).Trim(), out contentLength);
+                if (int.TryParse(line.Substring("Content-Length:".Length).Trim(), out var parsedLength))
+                {
+                    contentLength = parsedLength;
+                }
             }
         }
 

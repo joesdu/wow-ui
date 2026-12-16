@@ -52,9 +52,19 @@ public abstract class WowComponent : IDisposable
 
     protected abstract NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables);
 
-    public virtual void Dispose()
+    public void Dispose()
     {
-        _disposables.Dispose();
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    /// <summary>Releases component-scoped subscriptions. Derived components override this to release their own resources.</summary>
+    protected virtual void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _disposables.Dispose();
+        }
     }
 }
 

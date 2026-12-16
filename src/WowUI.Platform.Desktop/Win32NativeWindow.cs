@@ -83,7 +83,12 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             Right = (int)MathF.Round(logicalWidth * ScaleFactor),
             Bottom = (int)MathF.Round(logicalHeight * ScaleFactor)
         };
-        AdjustWindowRectEx(&clientRect, WS_OVERLAPPEDWINDOW, 0, 0);
+        var requestedClient = clientRect;
+        if (AdjustWindowRectEx(&clientRect, WS_OVERLAPPEDWINDOW, 0, 0) == 0)
+        {
+            // Frame size unknown: create the window with the client size; the client area ends up slightly smaller.
+            clientRect = requestedClient;
+        }
 
         var winWidth = clientRect.Right - clientRect.Left;
         var winHeight = clientRect.Bottom - clientRect.Top;
@@ -115,12 +120,21 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         if (dpi > 0) ScaleFactor = dpi / 96f;
 
         RECT actualClient;
-        GetClientRect(Hwnd, &actualClient);
-        PhysicalWidth = Math.Max(1, actualClient.Right - actualClient.Left);
-        PhysicalHeight = Math.Max(1, actualClient.Bottom - actualClient.Top);
+        if (GetClientRect(Hwnd, &actualClient) != 0)
+        {
+            PhysicalWidth = Math.Max(1, actualClient.Right - actualClient.Left);
+            PhysicalHeight = Math.Max(1, actualClient.Bottom - actualClient.Top);
+        }
+        else
+        {
+            PhysicalWidth = Math.Max(1, requestedClient.Right);
+            PhysicalHeight = Math.Max(1, requestedClient.Bottom);
+        }
 
-        ShowWindow(Hwnd, SW_SHOW);
-        UpdateWindow(Hwnd);
+        // ShowWindow returns the previous visibility state and UpdateWindow only forces an initial WM_PAINT;
+        // neither result indicates a failure that needs handling.
+        _ = ShowWindow(Hwnd, SW_SHOW);
+        _ = UpdateWindow(Hwnd);
     }
 
     public void SetTitle(string title)
@@ -128,7 +142,8 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         if (Hwnd == 0) return;
         fixed (char* pTitle = title)
         {
-            SetWindowTextW(Hwnd, pTitle);
+            // Best effort: a failed title update is cosmetic only.
+            _ = SetWindowTextW(Hwnd, pTitle);
         }
     }
 
@@ -201,10 +216,11 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         }
         finally
         {
-            if (oldObj != 0 && memDc != 0) SelectObject(memDc, oldObj);
-            if (dib != 0) DeleteObject(dib);
-            if (memDc != 0) DeleteDC(memDc);
-            ReleaseDC(0, screenDc);
+            // Best-effort GDI cleanup; nothing actionable if a release call fails.
+            if (oldObj != 0 && memDc != 0) _ = SelectObject(memDc, oldObj);
+            if (dib != 0) _ = DeleteObject(dib);
+            if (memDc != 0) _ = DeleteDC(memDc);
+            _ = ReleaseDC(0, screenDc);
         }
     }
 
@@ -219,7 +235,8 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 IsClosing = true;
                 return false;
             }
-            TranslateMessage(&msg);
+            // TranslateMessage returns whether a WM_CHAR was produced, not an error code.
+            _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
         return !IsClosing;
@@ -240,7 +257,8 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         if (Hwnd != 0 && !IsClosing)
         {
             IsClosing = true;
-            PostMessageW(Hwnd, WM_CLOSE, 0, 0);
+            // PostMessageW only fails when the queue is full; IsClosing already stops the frame loop in that case.
+            _ = PostMessageW(Hwnd, WM_CLOSE, 0, 0);
         }
     }
 
@@ -297,7 +315,8 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
             case WM_CLOSE:
                 IsClosing = true;
-                DestroyWindow(Hwnd);
+                // Failure leaves the window alive but IsClosing already ends the frame loop.
+                _ = DestroyWindow(Hwnd);
                 return 0;
 
             case WM_DESTROY:
@@ -358,7 +377,8 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         if (Hwnd != 0)
         {
             _windows.Remove(Hwnd);
-            DestroyWindow(Hwnd);
+            // Best effort during teardown; the OS reclaims the window when the owning thread exits.
+            _ = DestroyWindow(Hwnd);
             Hwnd = 0;
         }
     }

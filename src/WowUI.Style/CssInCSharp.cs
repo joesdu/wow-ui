@@ -47,24 +47,24 @@ public readonly record struct StyleSheetHandle(uint Value)
 
 public sealed class StyleDeclaration
 {
-    public Optional<bool> IsFlexRow;
-    public Optional<float> Width;
-    public Optional<float> Height;
-    public Optional<float> Gap;
-    public Optional<float> FlexGrow;
-    public Optional<EdgeInsets> Padding;
-    public Optional<EdgeInsets> Margin;
-    public Optional<EdgeInsets> Border;
-    public Optional<ColorRgba> Background;
-    public Optional<ColorRgba> BorderColor;
-    public Optional<ColorRgba> Color;
-    public Optional<float> BorderRadius;
-    public Optional<float> FontSize;
-    public Optional<float> Opacity;
-    public Optional<float> TranslateX;
-    public Optional<float> TranslateY;
-    public Optional<byte> JustifyContent;
-    public Optional<byte> AlignItems;
+    public Optional<bool> IsFlexRow { get; set; }
+    public Optional<float> Width { get; set; }
+    public Optional<float> Height { get; set; }
+    public Optional<float> Gap { get; set; }
+    public Optional<float> FlexGrow { get; set; }
+    public Optional<EdgeInsets> Padding { get; set; }
+    public Optional<EdgeInsets> Margin { get; set; }
+    public Optional<EdgeInsets> Border { get; set; }
+    public Optional<ColorRgba> Background { get; set; }
+    public Optional<ColorRgba> BorderColor { get; set; }
+    public Optional<ColorRgba> Color { get; set; }
+    public Optional<float> BorderRadius { get; set; }
+    public Optional<float> FontSize { get; set; }
+    public Optional<float> Opacity { get; set; }
+    public Optional<float> TranslateX { get; set; }
+    public Optional<float> TranslateY { get; set; }
+    public Optional<byte> JustifyContent { get; set; }
+    public Optional<byte> AlignItems { get; set; }
 }
 
 public sealed record StyleRule(

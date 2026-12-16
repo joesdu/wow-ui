@@ -120,6 +120,7 @@ public sealed class WowUiDocument
 /// </summary>
 public static class WowUiParser
 {
+    private static readonly char[] DirectiveSeparators = { ' ', '\t' };
     public static WowUiDocument Parse(string filePath, string source)
     {
         var componentName = ExtractComponentName(filePath);
@@ -153,7 +154,7 @@ public static class WowUiParser
         {
             doc.StyleRaw = styleRaw;
             doc.StyleStartLine = styleStartLine;
-            doc.StyleScoped = styleHeader.IndexOf("scoped", StringComparison.OrdinalIgnoreCase) >= 0;
+            doc.StyleScoped = styleHeader.Contains("scoped", StringComparison.OrdinalIgnoreCase);
             doc.StyleTokenType = ExtractAttributeValue(styleHeader, "token") ?? "AliasToken";
             ParseCssRules(styleRaw, styleStartLine, doc.CssRules, doc.Diagnostics);
         }
@@ -209,7 +210,7 @@ public static class WowUiParser
                     body = body.Substring(0, eq).Trim();
                 }
 
-                var parts = body.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                var parts = body.Split(DirectiveSeparators, StringSplitOptions.RemoveEmptyEntries);
                 if (parts.Length >= 2)
                 {
                     doc.Params.Add(new WowParamDirective(parts[0], parts[1], defaultExpr, i + 1));
@@ -325,7 +326,7 @@ public static class WowUiParser
                 continue;
             }
 
-            var selfClosing = inside.EndsWith("/", StringComparison.Ordinal);
+            var selfClosing = inside.EndsWith('/');
             if (selfClosing) inside = inside.Substring(0, inside.Length - 1).Trim();
 
             var elem = ParseOpenTag(inside, line);
@@ -462,7 +463,7 @@ public static class WowUiParser
                     var prefix = css.Substring(start, pos - start).Trim();
                     // Check if '{' is actually a {token.*} interpolation inside a property value!
                     var colonIdx = prefix.IndexOf(':');
-                    if (colonIdx > 0 && prefix.IndexOf('&') < 0 && !prefix.StartsWith(".", StringComparison.Ordinal))
+                    if (colonIdx > 0 && !prefix.Contains('&') && !prefix.StartsWith('.'))
                     {
                         braceDepth++;
                         pos++;
@@ -505,7 +506,7 @@ public static class WowUiParser
     private static string ResolveSelector(string parent, string child)
     {
         if (string.IsNullOrEmpty(parent)) return child;
-        if (child.Contains("&")) return child.Replace("&", parent);
+        if (child.Contains('&')) return child.Replace("&", parent);
         return parent + " " + child;
     }
 

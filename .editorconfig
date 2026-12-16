@@ -18,3 +18,21 @@ trim_trailing_whitespace = false
 csharp_style_namespace_declarations = file_scoped:suggestion
 csharp_prefer_braces = true:silent
 dotnet_sort_system_directives_first = true
+
+# ---- Analyzer exemptions (AnalysisLevel = latest-recommended). Each entry must state a reason. ----
+
+# CA1051: public fields on value types are intentional. NodeArena's SoA structs and Token patch structs are
+# plain data accessed in place via `ref` on hot paths; reference types must still use properties.
+dotnet_code_quality.CA1051.exclude_structs = true
+
+# CA1716: names such as `Shared` / `Optional` collide only with VB keywords. WowUI targets C# only
+# (the source generator and .wowui files emit C#), so cross-language naming does not apply.
+dotnet_diagnostic.CA1716.severity = none
+
+# CA1822: only suggest `static` for non-public members. Making a public member static is an API design
+# decision (e.g. FlexLayoutEngine will gain instance state for text measurement and layout caching).
+dotnet_code_quality.CA1822.api_surface = private, internal
+
+[tests/**.cs]
+# CA1707: underscores in test method names follow the Subject_Condition_Expectation naming convention.
+dotnet_diagnostic.CA1707.severity = none
