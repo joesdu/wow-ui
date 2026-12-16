@@ -1,5 +1,6 @@
 using Avalonia.NImpeller;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Rendering.Abstractions;
 
 namespace WowUI.Rendering.Impeller;
@@ -18,7 +19,10 @@ public enum ImpellerGraphicsApi : byte
 /// </summary>
 public sealed class ImpellerRenderBackend : IRenderBackend
 {
-    private readonly record struct ParagraphCacheKey(string Text, float FontSize, uint ColorRgba, int BucketWidth);
+    private readonly record struct ParagraphCacheKey(string Text, float FontSize, uint ColorRgba, int LayoutWidthPx);
+    private readonly record struct MeasureCacheKey(string Text, float FontSize, int FontWeight, float LineHeight, string Family, int MaxWidthQuarterPx);
+
+    private const float UnconstrainedParagraphWidth = 100_000f;
 
     // Process-shared typography context: avoids re-loading ~20MB system fonts across windows AND works around
     // an upstream Avalonia.NImpeller 3.50.0.7 bug where ImpellerTypographyContext.Dispose() triggers an
@@ -32,7 +36,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend
 
     private readonly ImpellerGraphicsApi _graphicsApi;
     private readonly Dictionary<ParagraphCacheKey, ImpellerParagraph> _nativeParagraphCache = new();
+    private readonly Dictionary<MeasureCacheKey, TextMetrics> _textMetricsCache = new();
     private readonly Dictionary<string, int> _headlessParagraphCache = new(StringComparer.Ordinal);
+    private readonly ImpellerTextMeasurer _textMeasurer;
 
     private Win32VulkanLoader? _vulkanLoader;
     private ImpellerContext? _context;
@@ -64,7 +70,11 @@ public sealed class ImpellerRenderBackend : IRenderBackend
     {
         _graphicsApi = graphicsApi == ImpellerGraphicsApi.Auto ? DetectDefaultApi() : graphicsApi;
         ExecutionMode = executionMode;
+        _textMeasurer = new ImpellerTextMeasurer(this);
     }
+
+    /// <summary>Text measurer backed by NImpeller <see cref="ImpellerParagraph"/> metrics when GPU typography is active, falling back cleanly to <see cref="EstimatedTextMeasurer"/> in headless mode.</summary>
+    public ITextMeasurer TextMeasurer => _textMeasurer;
 
     public string BackendName => IsNativeGpuActive
         ? $"NImpeller ({_graphicsApi} Live GPU)"
@@ -283,7 +293,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend
                 case DisplayListCommandKind.DrawText:
                     if (!string.IsNullOrEmpty(cmd.Text))
                     {
-                        var paragraph = GetOrCreateParagraph(cmd.Text, cmd.FontSize, cmd.ColorRgba, MathF.Max(40f, cmd.Rect.Width));
+                        var layoutWidth = cmd.Rect.Width > 0f ? MathF.Ceiling(cmd.Rect.Width) : UnconstrainedParagraphWidth;
+                        var paragraph = GetOrCreateParagraph(cmd.Text, cmd.FontSize, cmd.ColorRgba, layoutWidth);
                         if (paragraph is not null)
                         {
                             var origin = new ImpellerPoint { X = cmd.Rect.X, Y = cmd.Rect.Y };
@@ -389,8 +400,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend
     {
         if (_typography is null) return null;
 
-        var bucketWidth = Math.Max(64, ((int)MathF.Ceiling(maxWidth) + 15) & ~15);
-        var key = new ParagraphCacheKey(text, fontSize, colorRgba, bucketWidth);
+        var layoutWidthPx = Math.Max(1, (int)MathF.Ceiling(maxWidth));
+        var key = new ParagraphCacheKey(text, fontSize, colorRgba, layoutWidthPx);
         if (_nativeParagraphCache.TryGetValue(key, out var cached))
             return cached;
 
@@ -401,6 +412,118 @@ public sealed class ImpellerRenderBackend : IRenderBackend
             _nativeParagraphCache.Clear();
         }
 
+        var paragraph = BuildNativeParagraph(text, fontSize, colorRgba, layoutWidthPx, fontWeight: 500, lineHeight: 0f, fontFamily: null);
+        if (paragraph is not null)
+        {
+            _nativeParagraphCache[key] = paragraph;
+        }
+        return paragraph;
+    }
+
+    /// <summary>
+    /// Measures a text request directly against a freshly built native <see cref="ImpellerParagraph"/> (bypassing the metrics cache).
+    /// Returns false when native GPU typography is unavailable (headless mode).
+    /// </summary>
+    public bool TryMeasureParagraphDirect(in TextMeasureRequest request, out TextMetrics metrics)
+    {
+        if (_disposed || _typography is null)
+        {
+            metrics = default;
+            return false;
+        }
+
+        var fontSize = request.FontSize > 0f ? request.FontSize : 14f;
+        var hasConstraint = float.IsFinite(request.MaxWidth) && request.MaxWidth > 0f;
+        var layoutWidth = hasConstraint ? request.MaxWidth : UnconstrainedParagraphWidth;
+        var isEmpty = string.IsNullOrEmpty(request.Text);
+        var measureText = isEmpty ? " " : request.Text;
+
+        using var paragraph = BuildNativeParagraph(
+            measureText,
+            fontSize,
+            colorRgba: 0xFF000000u,
+            layoutWidth,
+            request.FontWeight,
+            request.LineHeight,
+            request.FontFamily);
+
+        if (paragraph is null)
+        {
+            metrics = default;
+            return false;
+        }
+
+        var rawHeight = SanitizeNonNegative(paragraph.GetHeight());
+        var rawBaseline = SanitizeNonNegative(paragraph.GetAlphabeticBaseline());
+        if (isEmpty)
+        {
+            metrics = new TextMetrics(
+                Width: 0f,
+                Height: rawHeight > 0f ? rawHeight : fontSize * 1.4f,
+                AlphabeticBaseline: rawBaseline > 0f ? rawBaseline : fontSize * 0.8f,
+                LineCount: 1,
+                MinIntrinsicWidth: 0f,
+                MaxIntrinsicWidth: 0f);
+            return true;
+        }
+
+        var rawWidth = SanitizeNonNegative(paragraph.GetLongestLineWidth());
+        var minIntrinsic = SanitizeNonNegative(paragraph.GetMinIntrinsicWidth());
+        var maxIntrinsic = SanitizeNonNegative(paragraph.GetMaxIntrinsicWidth());
+        var lineCount = Math.Max(1, (int)paragraph.GetLineCount());
+        metrics = new TextMetrics(
+            Width: hasConstraint ? MathF.Min(layoutWidth, rawWidth) : rawWidth,
+            Height: rawHeight,
+            AlphabeticBaseline: rawBaseline,
+            LineCount: lineCount,
+            MinIntrinsicWidth: minIntrinsic,
+            MaxIntrinsicWidth: maxIntrinsic);
+        return true;
+    }
+
+    internal TextMetrics MeasureTextCached(in TextMeasureRequest request)
+    {
+        if (_disposed || _typography is null)
+        {
+            return EstimatedTextMeasurer.Instance.Measure(in request);
+        }
+
+        var fontSize = request.FontSize > 0f ? request.FontSize : 14f;
+        var hasConstraint = float.IsFinite(request.MaxWidth) && request.MaxWidth > 0f;
+        var widthBucket = hasConstraint ? Math.Max(1, (int)MathF.Ceiling(request.MaxWidth * 4f)) : -1;
+        var family = string.IsNullOrEmpty(request.FontFamily) ? _primaryFontFamily : request.FontFamily;
+        var key = new MeasureCacheKey(request.Text ?? string.Empty, fontSize, request.FontWeight, request.LineHeight, family, widthBucket);
+
+        if (_textMetricsCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        if (_textMetricsCache.Count > 1024)
+        {
+            _textMetricsCache.Clear();
+        }
+
+        if (TryMeasureParagraphDirect(in request, out var measured))
+        {
+            _textMetricsCache[key] = measured;
+            return measured;
+        }
+
+        return EstimatedTextMeasurer.Instance.Measure(in request);
+    }
+
+    private ImpellerParagraph? BuildNativeParagraph(
+        string text,
+        float fontSize,
+        uint colorRgba,
+        float layoutWidth,
+        int fontWeight,
+        float lineHeight,
+        string? fontFamily)
+    {
+        if (_typography is null) return null;
+
         using var fgPaint = ImpellerPaint.New();
         using var style = ImpellerParagraphStyle.New();
         using var pb = _typography.ParagraphBuilderNew();
@@ -410,9 +533,13 @@ public sealed class ImpellerRenderBackend : IRenderBackend
         fgPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
 
         style.SetForeground(fgPaint);
-        style.SetFontFamily(_primaryFontFamily);
-        style.SetFontSize(fontSize);
-        style.SetFontWeight(ImpellerFontWeight.kImpellerFontWeight500);
+        style.SetFontFamily(string.IsNullOrEmpty(fontFamily) ? _primaryFontFamily : fontFamily);
+        style.SetFontSize(fontSize > 0f ? fontSize : 14f);
+        style.SetFontWeight(ToImpellerFontWeight(fontWeight));
+        if (lineHeight > 0f)
+        {
+            style.SetHeight(lineHeight);
+        }
         style.SetTextAlignment(ImpellerTextAlignment.kImpellerTextAlignmentLeft);
         style.SetTextDirection(ImpellerTextDirection.kImpellerTextDirectionLTR);
 
@@ -420,12 +547,38 @@ public sealed class ImpellerRenderBackend : IRenderBackend
         pb.AddText(text);
         pb.PopStyle();
 
-        var paragraph = pb.BuildParagraphNew(bucketWidth);
-        if (paragraph is not null)
+        return pb.BuildParagraphNew(layoutWidth);
+    }
+
+    private static ImpellerFontWeight ToImpellerFontWeight(int weight) => weight switch
+    {
+        <= 150 => ImpellerFontWeight.kImpellerFontWeight100,
+        <= 250 => ImpellerFontWeight.kImpellerFontWeight200,
+        <= 350 => ImpellerFontWeight.kImpellerFontWeight300,
+        <= 450 => ImpellerFontWeight.kImpellerFontWeight400,
+        <= 550 => ImpellerFontWeight.kImpellerFontWeight500,
+        <= 650 => ImpellerFontWeight.kImpellerFontWeight600,
+        <= 750 => ImpellerFontWeight.kImpellerFontWeight700,
+        <= 850 => ImpellerFontWeight.kImpellerFontWeight800,
+        _ => ImpellerFontWeight.kImpellerFontWeight900
+    };
+
+    private static float SanitizeNonNegative(float value)
+        => float.IsFinite(value) && value > 0f ? value : 0f;
+
+    private sealed class ImpellerTextMeasurer : ITextMeasurer
+    {
+        private readonly ImpellerRenderBackend _backend;
+
+        public ImpellerTextMeasurer(ImpellerRenderBackend backend)
         {
-            _nativeParagraphCache[key] = paragraph;
+            _backend = backend;
         }
-        return paragraph;
+
+        public bool IsNativeBacked => !_backend._disposed && _backend._typography is not null;
+
+        public TextMetrics Measure(in TextMeasureRequest request)
+            => _backend.MeasureTextCached(in request);
     }
 
     private static (ImpellerTypographyContext Typography, string PrimaryFamily) GetOrInitializeSharedTypography()
@@ -534,6 +687,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend
     {
         foreach (var p in _nativeParagraphCache.Values) p.Dispose();
         _nativeParagraphCache.Clear();
+        _textMetricsCache.Clear();
 
         // _typography is process-shared (do not dispose per-window).
         _typography = null;

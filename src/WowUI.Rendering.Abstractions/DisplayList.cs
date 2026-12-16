@@ -1,4 +1,5 @@
 using WowUI.Core;
+using WowUI.Layout;
 
 namespace WowUI.Rendering.Abstractions;
 
@@ -58,6 +59,9 @@ public interface IRenderBackend : IDisposable
 
     /// <summary>Notifies the backend that the host surface's physical size or DPI scale changed (0x0 indicates minimized).</summary>
     void OnSurfaceChanged(int physicalWidth, int physicalHeight, float scaleFactor) { }
+
+    /// <summary>Optional backend-provided text measurer (e.g. NImpeller Paragraph metrics); null falls back to headless estimation.</summary>
+    ITextMeasurer? TextMeasurer => null;
 }
 
 /// <summary>Zero-allocation per-frame telemetry struct feeding F12 DevTools Performance Profiler.</summary>

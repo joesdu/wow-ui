@@ -10,6 +10,20 @@ public readonly record struct LayoutPassStats(int NodesLaidOut, int RelayoutBoun
 /// </summary>
 public sealed class FlexLayoutEngine
 {
+    private ITextMeasurer _textMeasurer;
+
+    public FlexLayoutEngine(ITextMeasurer? textMeasurer = null)
+    {
+        _textMeasurer = textMeasurer ?? EstimatedTextMeasurer.Instance;
+    }
+
+    /// <summary>Text measurer used for intrinsic text sizing and width-constrained wrapping.</summary>
+    public ITextMeasurer TextMeasurer
+    {
+        get => _textMeasurer;
+        set => _textMeasurer = value ?? EstimatedTextMeasurer.Instance;
+    }
+
     public LayoutPassStats ComputeLayout(NodeArena arena, NodeId root, float viewportWidth, float viewportHeight)
     {
         var laidOut = 0;
@@ -18,7 +32,7 @@ public sealed class FlexLayoutEngine
         return new LayoutPassStats(laidOut, boundariesHit);
     }
 
-    private static void LayoutNode(
+    private void LayoutNode(
         NodeArena arena,
         NodeId node,
         float originX,
@@ -79,13 +93,19 @@ public sealed class FlexLayoutEngine
                 {
                     if (cs.HasExplicitWidth) fixedMain += cs.Width + cs.Margin.Horizontal;
                     else if (cs.FlexGrow > 0f) totalGrow += cs.FlexGrow;
-                    else fixedMain += MeasureIntrinsicWidth(arena, child) + cs.Margin.Horizontal;
+                    else fixedMain += MeasureIntrinsicWidth(arena, child, float.PositiveInfinity) + cs.Margin.Horizontal;
                 }
                 else
                 {
                     if (cs.HasExplicitHeight) fixedMain += cs.Height + cs.Margin.Vertical;
                     else if (cs.FlexGrow > 0f) totalGrow += cs.FlexGrow;
-                    else fixedMain += MeasureIntrinsicHeight(arena, child) + cs.Margin.Vertical;
+                    else
+                    {
+                        var childAvailW = cs.HasExplicitWidth
+                            ? cs.Width
+                            : MathF.Max(0f, content.Width - cs.Margin.Horizontal);
+                        fixedMain += MeasureIntrinsicHeight(arena, child, childAvailW) + cs.Margin.Vertical;
+                    }
                 }
                 child = arena.GetTopology(child).NextSibling;
             }
@@ -112,7 +132,7 @@ public sealed class FlexLayoutEngine
                         ? cs.Width
                         : (cs.FlexGrow > 0f && totalGrow > 0f
                             ? MathF.Max(0, mainAvail * (cs.FlexGrow / totalGrow) - cs.Margin.Horizontal)
-                            : MeasureIntrinsicWidth(arena, child));
+                            : MeasureIntrinsicWidth(arena, child, float.PositiveInfinity));
                     childH = cs.HasExplicitHeight ? cs.Height : MathF.Max(0, content.Height - cs.Margin.Vertical);
 
                     var crossOffset = spec.AlignItems == 2 ? (content.Height - childH) * 0.5f
@@ -124,12 +144,12 @@ public sealed class FlexLayoutEngine
                 }
                 else
                 {
+                    childW = cs.HasExplicitWidth ? cs.Width : MathF.Max(0, content.Width - cs.Margin.Horizontal);
                     childH = cs.HasExplicitHeight
                         ? cs.Height
                         : (cs.FlexGrow > 0f && totalGrow > 0f
                             ? MathF.Max(0, mainAvail * (cs.FlexGrow / totalGrow) - cs.Margin.Vertical)
-                            : MeasureIntrinsicHeight(arena, child));
-                    childW = cs.HasExplicitWidth ? cs.Width : MathF.Max(0, content.Width - cs.Margin.Horizontal);
+                            : MeasureIntrinsicHeight(arena, child, childW));
 
                     var crossOffset = spec.AlignItems == 2 ? (content.Width - childW) * 0.5f
                         : spec.AlignItems == 3 ? (content.Width - childW)
@@ -146,17 +166,28 @@ public sealed class FlexLayoutEngine
         arena.ClearDirty(node, DirtyFlags.Layout | DirtyFlags.SubtreeDirty);
     }
 
-    private static float MeasureIntrinsicWidth(NodeArena arena, NodeId node)
+    private TextMetrics MeasureNodeText(NodeArena arena, NodeId node, float maxWidth)
     {
-        if (arena.GetTag(node) == ElementTag.Text)
-        {
-            var text = arena.GetText(node);
-            var fontSize = arena.GetVisualStyle(node).FontSize;
-            return string.IsNullOrEmpty(text) ? 0f : text.Length * fontSize * 0.6f;
-        }
+        var text = arena.GetText(node) ?? string.Empty;
+        var fontSize = arena.GetVisualStyle(node).FontSize;
+        var req = new TextMeasureRequest(text, fontSize, maxWidth);
+        return _textMeasurer.Measure(in req);
+    }
 
+    private float MeasureIntrinsicWidth(NodeArena arena, NodeId node, float maxWidth)
+    {
         ref var spec = ref arena.GetLayoutSpec(node);
         if (spec.HasExplicitWidth) return spec.Width;
+
+        var insetsH = spec.Padding.Horizontal + spec.Border.Horizontal;
+        var innerMaxW = float.IsFinite(maxWidth) ? MathF.Max(0f, maxWidth - insetsH) : float.PositiveInfinity;
+
+        if (arena.GetTag(node) == ElementTag.Text)
+        {
+            var metrics = MeasureNodeText(arena, node, innerMaxW);
+            var measured = MathF.Ceiling(metrics.Width) + insetsH;
+            return MathF.Max(spec.MinWidth, measured);
+        }
 
         var top = arena.GetTopology(node);
         if (top.ChildCount > 0)
@@ -166,27 +197,40 @@ public sealed class FlexLayoutEngine
             while (!child.IsNone)
             {
                 ref var cs = ref arena.GetLayoutSpec(child);
-                var cw = MeasureIntrinsicWidth(arena, child) + cs.Margin.Horizontal;
+                var cw = MeasureIntrinsicWidth(arena, child, innerMaxW) + cs.Margin.Horizontal;
                 contentW = spec.IsFlexRow ? (contentW + cw) : MathF.Max(contentW, cw);
                 child = arena.GetTopology(child).NextSibling;
             }
             if (spec.IsFlexRow) contentW += spec.Gap * Math.Max(0, top.ChildCount - 1);
-            return MathF.Max(spec.MinWidth, contentW + spec.Padding.Horizontal + spec.Border.Horizontal);
+            return MathF.Max(spec.MinWidth, contentW + insetsH);
+        }
+
+        if (arena.GetText(node) is { Length: > 0 })
+        {
+            var metrics = MeasureNodeText(arena, node, innerMaxW);
+            return MathF.Max(spec.MinWidth, MathF.Ceiling(metrics.Width) + insetsH);
         }
 
         return spec.MinWidth > 0 ? spec.MinWidth : 100f;
     }
 
-    private static float MeasureIntrinsicHeight(NodeArena arena, NodeId node)
+    private float MeasureIntrinsicHeight(NodeArena arena, NodeId node, float availableWidth)
     {
-        if (arena.GetTag(node) == ElementTag.Text)
-        {
-            var fontSize = arena.GetVisualStyle(node).FontSize;
-            return fontSize * 1.6f;
-        }
-
         ref var spec = ref arena.GetLayoutSpec(node);
         if (spec.HasExplicitHeight) return spec.Height;
+
+        var effectiveW = spec.HasExplicitWidth ? spec.Width : availableWidth;
+        var insetsH = spec.Padding.Horizontal + spec.Border.Horizontal;
+        var insetsV = spec.Padding.Vertical + spec.Border.Vertical;
+        var innerWidth = float.IsFinite(effectiveW) && effectiveW > 0f
+            ? MathF.Max(1f, effectiveW - insetsH)
+            : float.PositiveInfinity;
+
+        if (arena.GetTag(node) == ElementTag.Text)
+        {
+            var metrics = MeasureNodeText(arena, node, innerWidth);
+            return MathF.Max(spec.MinHeight, metrics.Height + insetsV);
+        }
 
         var top = arena.GetTopology(node);
         if (top.ChildCount > 0)
@@ -196,12 +240,21 @@ public sealed class FlexLayoutEngine
             while (!child.IsNone)
             {
                 ref var cs = ref arena.GetLayoutSpec(child);
-                var ch = MeasureIntrinsicHeight(arena, child) + cs.Margin.Vertical;
+                var childAvailW = spec.IsFlexRow
+                    ? (cs.HasExplicitWidth ? cs.Width : float.PositiveInfinity)
+                    : (cs.HasExplicitWidth ? cs.Width : (float.IsFinite(innerWidth) ? MathF.Max(0f, innerWidth - cs.Margin.Horizontal) : float.PositiveInfinity));
+                var ch = MeasureIntrinsicHeight(arena, child, childAvailW) + cs.Margin.Vertical;
                 contentH = spec.IsFlexRow ? MathF.Max(contentH, ch) : (contentH + ch);
                 child = arena.GetTopology(child).NextSibling;
             }
             if (!spec.IsFlexRow) contentH += spec.Gap * Math.Max(0, top.ChildCount - 1);
-            return MathF.Max(spec.MinHeight, contentH + spec.Padding.Vertical + spec.Border.Vertical);
+            return MathF.Max(spec.MinHeight, contentH + insetsV);
+        }
+
+        if (arena.GetText(node) is { Length: > 0 })
+        {
+            var metrics = MeasureNodeText(arena, node, innerWidth);
+            return MathF.Max(spec.MinHeight, metrics.Height + insetsV);
         }
 
         return spec.MinHeight > 0 ? spec.MinHeight : 32f;

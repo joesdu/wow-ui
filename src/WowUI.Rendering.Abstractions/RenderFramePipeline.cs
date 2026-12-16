@@ -85,6 +85,11 @@ public sealed class RenderFramePipeline
         _layout = layout;
         _backend = backend;
         _lastSeenReactiveNotifications = reactive.TotalNotifications;
+
+        if (_layout.TextMeasurer is EstimatedTextMeasurer && _backend.TextMeasurer is { } backendMeasurer)
+        {
+            _layout.TextMeasurer = backendMeasurer;
+        }
     }
 
     /// <summary>Requests a frame render on the next tick (thread-safe). Used for overlay changes, repaint events, or explicit invalidation.</summary>

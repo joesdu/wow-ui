@@ -35,6 +35,7 @@ if (idleTestIdx >= 0)
 
 var resizeTest = args.Contains("--resize-test", StringComparer.OrdinalIgnoreCase);
 var inputTest = args.Contains("--input-test", StringComparer.OrdinalIgnoreCase);
+var textMeasureTest = args.Contains("--text-measure-test", StringComparer.OrdinalIgnoreCase);
 
 if (headless || !OperatingSystem.IsWindows())
 {
@@ -42,9 +43,9 @@ if (headless || !OperatingSystem.IsWindows())
     return 0;
 }
 
-return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, screenshotPath);
+return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, screenshotPath);
 
-static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, bool resizeTest, bool inputTest, string? screenshotPath)
+static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, bool resizeTest, bool inputTest, bool textMeasureTest, string? screenshotPath)
 {
     Console.WriteLine("=== WowUI Native GPU Window (Win32 + Avalonia.NImpeller Vulkan + .NET 11) ===");
 
@@ -298,6 +299,18 @@ static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, bool 
         try
         {
             return RunScriptedInputTest(window, backend, pipeline, root);
+        }
+        finally
+        {
+            remoteServer?.Dispose();
+        }
+    }
+
+    if (textMeasureTest)
+    {
+        try
+        {
+            return RunScriptedTextMeasureTest(window, backend, layout, screenshotPath);
         }
         finally
         {
@@ -755,6 +768,126 @@ static int RunScriptedInputTest(
     }
 
     Console.WriteLine($"[InputTest] PASS | WheelEvents={wheelEvents.Count} | ClientCursorHandled={clientCursorResult} | BorderCursorResult={borderCursorResult} | TextInputs=[{string.Join(", ", textInputs)}] | RawChars={rawChars.Count} | GpuPresented={backend.GpuPresentedFrames}");
+    return 0;
+}
+
+static int RunScriptedTextMeasureTest(
+    Win32NativeWindow window,
+    ImpellerRenderBackend backend,
+    FlexLayoutEngine layout,
+    string? screenshotPath)
+{
+    Console.WriteLine("[TextMeasureTest] Verifying GPU ImpellerParagraph metrics parity with FlexLayoutEngine...");
+
+    if (!backend.TextMeasurer.IsNativeBacked || !ReferenceEquals(layout.TextMeasurer, backend.TextMeasurer))
+    {
+        Console.Error.WriteLine($"[TextMeasureTest FAIL] Expected native ImpellerTextMeasurer wired into FlexLayoutEngine (IsNativeBacked={backend.TextMeasurer.IsNativeBacked}).");
+        return 1;
+    }
+
+    var testArena = new NodeArena();
+    var testScheduler = new ReactiveScheduler();
+    var testPipeline = new RenderFramePipeline(testArena, testScheduler, layout, backend)
+    {
+        ClearColorRgba = ColorRgba.FromHex("#141414").Packed
+    };
+
+    var root = testArena.CreateNode(ElementTag.Root, "TextTestRoot");
+    testArena.GetLayoutSpec(root) = new NodeLayoutSpec { Padding = EdgeInsets.All(24f), Gap = 16f };
+
+    // 1. Row with proportional narrow ("iiii") vs wide ("WWWW") vs CJK+EN mixed text
+    var row = testArena.CreateNode(ElementTag.Div, "ProportionalRow");
+    testArena.GetLayoutSpec(row) = new NodeLayoutSpec { IsFlexRow = true, HasExplicitHeight = true, Height = 44f, Gap = 16f };
+    testArena.AppendChild(root, row);
+
+    NodeId AddTextBox(NodeId parent, string name, string content, float fontSize, string bgHex)
+    {
+        var node = testArena.CreateNode(ElementTag.Text, name);
+        testArena.GetVisualStyle(node).FontSize = fontSize;
+        testArena.GetVisualStyle(node).TextColorRgba = ColorRgba.FromHex("#FFFFFF").Packed;
+        testArena.GetVisualStyle(node).BackgroundRgba = ColorRgba.FromHex(bgHex).Packed;
+        testArena.SetText(node, content);
+        testArena.AppendChild(parent, node);
+        return node;
+    }
+
+    var narrowNode = AddTextBox(row, "Narrow", "iiii", 18f, "#1677FF");
+    var wideNode = AddTextBox(row, "Wide", "WWWW", 18f, "#722ED1");
+    var mixedNode = AddTextBox(row, "Mixed", "WowUI 中文排版度量 123", 18f, "#13C2C2");
+
+    // 2. Width-constrained column (220px content width) wrapping a multi-line paragraph
+    const string wrapSample = "WowUI uses Flutter Impeller ImpellerParagraph metrics for real proportional text layout and automatic multi-line wrapping in GPU mode.";
+    var wrapCard = testArena.CreateNode(ElementTag.Div, "WrapCard");
+    testArena.GetLayoutSpec(wrapCard) = new NodeLayoutSpec
+    {
+        HasExplicitWidth = true,
+        Width = 252f, // 252 - 2*16 padding = 220px content width
+        Padding = EdgeInsets.All(16f),
+        Gap = 8f
+    };
+    testArena.GetVisualStyle(wrapCard).BackgroundRgba = ColorRgba.FromHex("#1F1F1F").Packed;
+    testArena.GetVisualStyle(wrapCard).BorderColorRgba = ColorRgba.FromHex("#4096FF").Packed;
+    testArena.GetVisualStyle(wrapCard).BorderRadius = 8f;
+    testArena.GetLayoutSpec(wrapCard).Border = EdgeInsets.All(1f);
+    testArena.AppendChild(root, wrapCard);
+
+    var wrappedNode = AddTextBox(wrapCard, "WrappedParagraph", wrapSample, 15f, "#262626");
+    var afterWrapped = AddTextBox(wrapCard, "AfterWrapped", "Positioned cleanly below wrapped paragraph.", 13f, "#389E0D");
+
+    // Render 3 frames so the GPU output is presented and inspectable
+    for (var i = 0; i < 3; i++)
+    {
+        _ = window.PollEvents();
+        testPipeline.RequestFrame();
+        _ = testPipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+        Win32NativeWindow.WaitForVsync();
+    }
+
+    // Compare FlexLayoutEngine laid-out boxes directly against fresh native ImpellerParagraph metrics
+    var narrowOk = backend.TryMeasureParagraphDirect(new TextMeasureRequest("iiii", 18f), out var narrowDirect);
+    var wideOk = backend.TryMeasureParagraphDirect(new TextMeasureRequest("WWWW", 18f), out var wideDirect);
+    var mixedOk = backend.TryMeasureParagraphDirect(new TextMeasureRequest("WowUI 中文排版度量 123", 18f), out var mixedDirect);
+    var wrapInnerW = testArena.GetBoxModel(wrapCard).ContentBox.Width;
+    var wrapOk = backend.TryMeasureParagraphDirect(new TextMeasureRequest(wrapSample, 15f, wrapInnerW), out var wrapDirect);
+    var singleWrapOk = backend.TryMeasureParagraphDirect(new TextMeasureRequest(wrapSample, 15f), out var singleWrapDirect);
+
+    var narrowBox = testArena.GetBoxModel(narrowNode).BorderBox;
+    var wideBox = testArena.GetBoxModel(wideNode).BorderBox;
+    var mixedBox = testArena.GetBoxModel(mixedNode).BorderBox;
+    var wrappedBox = testArena.GetBoxModel(wrappedNode).BorderBox;
+    var afterBox = testArena.GetBoxModel(afterWrapped).BorderBox;
+
+    var passed = narrowOk && wideOk && mixedOk && wrapOk && singleWrapOk
+        && MathF.Abs(narrowBox.Width - MathF.Ceiling(narrowDirect.Width)) < 0.5f
+        && MathF.Abs(wideBox.Width - MathF.Ceiling(wideDirect.Width)) < 0.5f
+        && MathF.Abs(mixedBox.Width - MathF.Ceiling(mixedDirect.Width)) < 0.5f
+        && wideBox.Width > narrowBox.Width * 2.0f
+        && MathF.Abs(wrappedBox.Height - wrapDirect.Height) < 0.5f
+        && wrapDirect.LineCount >= 3
+        && wrapDirect.Height > singleWrapDirect.Height * 2.5f
+        && afterBox.Y >= wrappedBox.Bottom + 7.5f;
+
+    if (!string.IsNullOrWhiteSpace(screenshotPath))
+    {
+        Win32NativeWindow.WaitForVsync();
+        if (window.CaptureClientAreaBmp(screenshotPath))
+        {
+            Console.WriteLine($"[Screenshot] Saved text-measure GPU frame to {screenshotPath}");
+        }
+    }
+
+    window.RequestClose();
+    _ = window.PollEvents();
+
+    if (!passed)
+    {
+        Console.Error.WriteLine(
+            $"[TextMeasureTest FAIL] narrow={narrowBox.Width:F1}/{narrowDirect.Width:F1}, wide={wideBox.Width:F1}/{wideDirect.Width:F1}, mixed={mixedBox.Width:F1}/{mixedDirect.Width:F1}, wrappedH={wrappedBox.Height:F1}/{wrapDirect.Height:F1} (lines={wrapDirect.LineCount}, singleH={singleWrapDirect.Height:F1})");
+        return 1;
+    }
+
+    Console.WriteLine(
+        $"[TextMeasureTest] PASS | iiii={narrowBox.Width:F1}px vs WWWW={wideBox.Width:F1}px | Mixed={mixedBox.Width:F1}px (baseline={mixedDirect.AlphabeticBaseline:F1}px) | Wrapped({wrapInnerW:F0}px): {wrapDirect.LineCount} lines, H={wrappedBox.Height:F1}px (direct={wrapDirect.Height:F1}px vs single={singleWrapDirect.Height:F1}px)");
     return 0;
 }
 
