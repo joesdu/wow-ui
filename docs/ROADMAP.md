@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M4-05`（`box-shadow` 与渐变背景）、`M5-06`（无障碍 v0）或 `M2-10`（Transition / Animation，执行前需向用户确认 `D-04`）；`M1`、`M3` 与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M4-06`（图片解码与 `ImpellerTexture` 纹理缓存/LRU 回收，实施前先分析 `Sdcb.SimdCodecs` 并确认 `D-07`）、`M5-06`（无障碍 v0）或 `M2-10`（Transition / Animation，执行前需向用户确认 `D-04`）；`M1`、`M3` 与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -21,7 +21,7 @@
 | 模块 | 现状 | 成熟度 |
 | :--- | :--- | :--- |
 | 工程结构 | 26 个项目、`WowUI.slnx`、中央包管理、.NET SDK 11.0.101 | 可用 |
-| Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，支持按需渲染、缩放/最小化/DPI 重建、RepaintBoundary 原生缓存、裁剪/`SaveLayer`/2D 变换矩阵、富文本基线/省略号/按需 CJK 字体、`DualThreadPipelined` 双线程流水线与 WebGPU v2 二进制同步，截屏验收通过，退出码 0 | 可用 |
+| Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，支持按需渲染、缩放/最小化/DPI 重建、RepaintBoundary 原生缓存、裁剪/`SaveLayer`/2D 变换矩阵、`box-shadow` 阴影与线性/径向渐变背景、富文本基线/省略号/按需 CJK 字体、`DualThreadPipelined` 双线程流水线与 WebGPU v2 二进制同步，截屏验收通过，退出码 0 | 可用 |
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02） | 可用 |
 | Design Token + CSS-in-C# | AntD v5 完整三层 Token（HSV 10 阶语义色板/暗色/紧凑/阴影/字号行高阶梯）、`[DesignToken]` 增量源生成器、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联、增量样式重算、CSS 长度/calc/rgb/hsl 值解析与万节点零分配主题切换协调器已就绪 | 可用 |
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 565 个 xUnit 测试 | 持续扩充 |
+| 测试 | 572 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -196,8 +196,9 @@
 - [x] **M4-04** 裁剪（ClipRect / ClipRoundedRect）、`SaveLayer` 透明度层、任意变换矩阵。完成于 2026-12-16。
   - 实现：在 `DisplayList` IR 新增 `PushClipRRect`、`PushSaveLayer`、`PopSaveLayer`、`PushTransformMatrix`、`ClipOperation`（`Intersect`/`Difference`）与 `Matrix3x2` 变换字段；在 `RenderFramePipeline` 接入节点组透明度（`visual.Opacity < 1` 走 `SaveLayer`）、`SetNodeClip`（矩形/圆角继承 `BorderRadius`/差集裁剪）与绕归一化枢轴 2D `Matrix3x2` 变换（`RepaintBoundary` 旋转/缩放 100% 命中缓存、节点销毁自动清理且稳态零分配）；在 `ImpellerRenderBackend` 实现 `ClipRect`、`ClipRoundedRect`、离屏 `SaveLayer` 透明度组与 `Matrix3x2 -> Matrix4x4` `Transform`；在 `Demo.Desktop` 新增 `--compositor-test` 实机像素校验与 4 象限视觉验收场景。
   - 验证：新增 `RenderClipTransformWebGpuTests`；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、522/522 测试含 `PerfZeroAllocTests` 0 B / 0 GC、0 个 IL 警告、AOT 11.1 MB、GPU/AOT 冒烟 45/45 帧、截图验收通过）；主分支 AOT 实机 `--compositor-test` 像素校验通过（`SaveLayer` 交叠区 `RGB(26,75,143)` 无红色穿透对比单元素透明 `RGB(82,87,155)`，差集镂空孔洞 `RGB(31,31,31)` 位于金环 `RGB(250,173,20)` 内，`RepaintBoundary` 矩阵缓存命中 100%，4 象限实机截屏人工验收通过）。
-- [ ] **M4-05** `box-shadow`（DrawShadow / 模糊遮罩）、线性/径向渐变背景。
-  - 验收：截屏验收。
+- [x] **M4-05** `box-shadow`（DrawShadow / 模糊遮罩）、线性/径向渐变背景。完成于 2026-12-16。
+  - 实现：在 `WowUI.Rendering.Abstractions` 新增零反射冻结阴影/渐变 IR 与 CSS 解析器（`GradientStop`/`GradientTileMode`/`GradientBrush`/`LinearGradientBrush`/`RadialGradientBrush`/`BoxShadowEffect`/`CssGradientParser`/`CssBoxShadowParser`，支持角度/方向关键词/多停靠点/repeating 渐变与 `BoxShadowToken` 零分配转换）；在 `WowUI.Style` 补充 `StyleDeclaration.BoxShadow`/`RuleBuilder.BoxShadow`/`ComputedStyle.BoxShadow` 与零分配 `StyleResolver.TryGetComputedBoxShadow`；扩展 `DisplayList`（`DrawBoxShadow`/`DrawLinearGradientRRect`/`DrawRadialGradientRRect`，快照隔离 `CopyFrom` 零分配）与 `RenderFramePipeline`（`SetNodeBoxShadows`/`SetNodeBackgroundGradient`、W3C CSS 外阴影→背景→渐变→内阴影→边框绘制序、死节点清理与稳态零分配）；在 `ImpellerRenderBackend` 接入 `ImpellerMaskFilter.CreateBlurNew` + `ClipRoundedRect(Difference)`（外阴影）/`DrawRoundedRectDifference`（内阴影）与 `ImpellerColorSource.CreateLinearGradientNew`/`CreateRadialGradientNew`（严格释放全部原生句柄）；同步 `WebGpuRenderBackend` v2（`WOW2`）无损编解码与畸形流校验；在 `Demo.Desktop` 新增 `--effects-test`。
+  - 验证：新增 `RenderShadowGradientTests` + `RenderShadowGradientZeroAllocTests` 共 7 项（含阴影+线性/径向渐变稳态 200 帧实测 `0 B / 0 GC`）；主分支 `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、572/572 测试含 `PerfZeroAllocTests`/`LayoutOverflowZeroAllocTests`/`LayoutGridZeroAllocTests`/`RenderShadowGradientZeroAllocTests` 均 0 B / 0 GC、无头正常、GPU 冒烟 45/45、AOT 发布 0 个 IL 警告 / 11.3 MB、AOT 冒烟 45/45、截屏人工验收通过）；主分支 AOT 实机 `--effects-test` 像素校验通过（`OuterShadow=(156,164,175)` vs `LightBg=(245,245,245)`、`InsetEdge=(149,149,149)` vs `Center=(255,255,255)`、`NeonGlow=(21,53,103)` vs `DarkBg=(20,20,20)`、`LinearGrad L=(249,96,26)->R=(103,192,24)`、`RadialOrb Focal=(251,253,255)->Rim=(14,92,210)`、`WebGPU WOW2=3457B (58 cmds)`），4 象限实机截屏人工验收通过。
 - [ ] **M4-06** 图片：解码 → `ImpellerTexture`，纹理缓存与 LRU 回收。（依赖 D-07）实施前先分析(https://github.com/sdcb/SimdCodecs)解码库是否符合要求.
   - 验收：截屏验收；纹理内存计入 DevTools。
 - [x] **M4-07** 文本：基线对齐、多样式片段、省略号、最大行数、字体回退链、可配置字体注册。（TD-07）完成于 2026-12-16。
