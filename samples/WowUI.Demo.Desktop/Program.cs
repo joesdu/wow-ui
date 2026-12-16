@@ -260,6 +260,13 @@ static int RunNativeWin32ImpellerDemo(int smokeTestFrames, string? screenshotPat
             lastMetrics = pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
             renderedFrames++;
 
+            if (renderedFrames == 1)
+            {
+                // Cold-start metric: OS process creation -> first GPU frame presented
+                var startupMs = (DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds;
+                Console.WriteLine($"[Startup] TimeToFirstFrame={startupMs:F0}ms | Presented={backend.GpuPresentedFrames}");
+            }
+
             if (renderedFrames == 1 || renderedFrames % 15 == 0)
             {
                 var snap = devTools.CaptureFullSnapshot(root);

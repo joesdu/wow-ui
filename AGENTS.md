@@ -76,7 +76,16 @@ dotnet test WowUI.slnx                        # 必须全部通过
 dotnet run --project samples/WowUI.Demo.Desktop -- --headless          # 无头演示
 dotnet run --project samples/WowUI.Demo.Desktop -- --smoke-test 45     # GPU 冒烟测试（需 Vulkan）
 dotnet run --project samples/WowUI.Demo.Desktop -- --smoke-test 45 --screenshot <路径.bmp>
+
+# 裁剪安全性验证（无需 MSVC）：完全裁剪的自包含版本
+dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -p:WowUIVerifyTrimmed=true -o artifacts/trimmed/win-x64
+.\artifacts\trimmed\win-x64\WowUI.Demo.Desktop.exe --smoke-test 45
+
+# Native AOT 发布（需要 MSVC C++ 生成工具与 Windows SDK）
+dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -o artifacts/aot/win-x64
 ```
+
+> 不要用全局 `-p:PublishTrimmed=true` 发布示例：该属性会在还原阶段作用到 netstandard2.0 源生成器项目并报 NETSDK1124。请使用项目级开关 `WowUIVerifyTrimmed`。
 
 一个任务只有满足以下全部条件才算完成：
 
@@ -159,6 +168,7 @@ dotnet run --project samples/WowUI.Demo.Desktop -- --smoke-test 45 --screenshot 
 - 已安装 .NET SDK 11.0.101（`global.json` 锁定 11.0.100 + latestFeature）。
 - 未安装 android / ios / wasm-tools 工作负载；未安装 Node.js。安装任何工具前须征得用户同意。
 - 具备 Vulkan（`vulkan-1.dll`），可运行 GPU 冒烟测试。
+- **未安装** Visual Studio / MSVC C++ 生成工具与 Windows SDK：Native AOT 只能完成 ILC 编译分析，无法链接出可执行文件（见 ROADMAP M0-05c）。
 
 ---
 

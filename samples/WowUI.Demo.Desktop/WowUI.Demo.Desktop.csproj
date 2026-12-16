@@ -5,6 +5,16 @@
     <RootNamespace>WowUI.Demo.Desktop</RootNamespace>
     <PublishAot>true</PublishAot>
   </PropertyGroup>
+  <!-- Verification mode (-p:WowUIVerifyTrimmed=true): fully trimmed, self-contained JIT build.
+       Used to validate trim safety at runtime when the MSVC linker required by Native AOT is unavailable.
+       A project-local switch is used because a global -p:PublishTrimmed=true would also apply to the
+       netstandard2.0 source-generator projects during restore and fail with NETSDK1124. -->
+  <PropertyGroup Condition="'$(WowUIVerifyTrimmed)' == 'true'">
+    <PublishAot>false</PublishAot>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>full</TrimMode>
+    <SelfContained>true</SelfContained>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Demo.Shared\WowUI.Demo.Shared.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Platform.Desktop\WowUI.Platform.Desktop.csproj" />
