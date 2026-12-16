@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M3-07`（CSS Grid 子集）或 `M2-10`（Transition / Animation，执行前需向用户确认 `D-04`）；`M1` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M4-05`（`box-shadow` 与渐变背景）、`M5-06`（无障碍 v0）或 `M2-10`（Transition / Animation，执行前需向用户确认 `D-04`）；`M1`、`M3` 与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -25,14 +25,14 @@
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02） | 可用 |
 | Design Token + CSS-in-C# | AntD v5 完整三层 Token（HSV 10 阶语义色板/暗色/紧凑/阴影/字号行高阶梯）、`[DesignToken]` 增量源生成器、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联、增量样式重算、CSS 长度/calc/rgb/hsl 值解析与万节点零分配主题切换协调器已就绪 | 可用 |
-| 布局引擎 | 完整 W3C CSS Flexbox L1（wrap/shrink/basis/align-self/align-content/justify-content/reverse/order/min-max/auto margin/百分比/`LayoutStyleTable`）+ `ITextMeasurer` + 9-slot 测量缓存与 `RelayoutBoundary` 增量重排截止 + CSS Positioned Layout L3（`relative`/`absolute`/`fixed`/`inset`/`z-index` 层叠与命中测试）+ `overflow: hidden \| scroll` 裁剪、滚动偏移与命中测试已就绪；尚无 Grid | 可用 |
+| 布局引擎 | 完整 W3C CSS Flexbox L1（wrap/shrink/basis/align-self/align-content/justify-content/reverse/order/min-max/auto margin/百分比/`LayoutStyleTable`）+ `ITextMeasurer` + 9-slot 测量缓存与 `RelayoutBoundary` 增量重排截止 + CSS Positioned Layout L3（`relative`/`absolute`/`fixed`/`inset`/`z-index` 层叠与命中测试）+ `overflow: hidden \| scroll` 裁剪、滚动偏移与命中测试 + 纯 C# CSS Grid L1 子集（`px`/`%`/`fr`/`auto`/`minmax`/`repeat`、显式与稀疏自动放置、隐式轨道、Flex/Grid 互嵌）已全部就绪（M3 完成） | 可用 |
 | `.wowui` 编译器 | 共享 `CssSelectorParser` + 确定性 `WowUiCodeEmitter`：支持完整选择器、作用域隔离、`<style token="X">` 强类型生成、真实 `TextSpan` 诊断与增强 `#line` 行列映射；尚无正式词法/语法 AST、`@if`/`@for`/`bind:` | 原型 |
 | LSP 语言服务 | 全量同步、简单补全/悬停/诊断 | 原型 |
 | VS Code 扩展 | 代码已写，**未实测**（本机无 Node.js） | 骨架 |
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 546 个 xUnit 测试 | 持续扩充 |
+| 测试 | 565 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -176,8 +176,9 @@
 - [x] **M3-06** `overflow: hidden | scroll`、滚动偏移与裁剪区域（渲染部分见 M4-04）。完成于 2026-12-16。
   - 实现：在 `WowUI.Layout` 扩展 `LayoutStyleTable`/`ExtendedLayoutStyle`（`OverflowMode` `Visible`/`Hidden`/`Scroll`、独立 `OverflowX`/`OverflowY` + `SetOverflow`、按代数校验的每节点滚动状态 `NodeScrollState`/`ScrollBounds`、`SetScrollOffset` 自动夹紧、`ScrollBy` 变更检测与仅标脏 `DirtyFlags.Paint` 零重排滚动、以及 `GetClipRect`/`TryGetClipRect`/`ComputeInnerClipRadius`）；在 `FlexLayoutEngine` 实现符合 W3C CSS Overflow L3 的滚动内容边界计算（计入子元素外边距、容器内边距、`relative`/`absolute` 定位后代、跨 `overflow: visible` 溢出孙节点与可滚动文本叶节点，自动排除 `position: fixed` 与嵌套裁剪容器，并与 `RelayoutBoundary` 增量截止协同及内容缩小时自动回夹）；升级 `LayoutStacking.HitTest`/`HitTestAll` 与 `FlexLayoutEngine.HitTest` 支持祖先 padding-box 与圆角内半径裁剪拦截、嵌套滚动容器偏移累加及 `position: fixed` 子树逃逸裁剪与滚动；在 `RenderFramePipeline` 接入 `PushClipRect`/`PushClipRRect`（内圆角）+ `PushTransform(-scrollX, -scrollY)` 与跨 `RepaintBoundary` 缓存层（含缓存命中/未命中）的 `position: fixed` 延迟根层转发，并保持 `RepaintBoundary` 缓存命中与稳态零分配。
   - 验证：新增 `LayoutOverflowTests` + `LayoutOverflowZeroAllocTests` 共 11 项测试（含稳态滚动 `TickFrame` + 嵌套滚动 `HitTest` 与 `RepaintBoundary` 内 `position: fixed` 实测 `0 B / 0 GC`）；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、546/546 测试含 `PerfZeroAllocTests` 0 B / 0 GC、无头正常、0 个 IL 警告 / AOT 11.1 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过）。
-- [ ] **M3-07** CSS Grid 子集：`grid-template-rows/columns`（`px`、`fr`、`auto`、`repeat()`）、`gap`、显式放置。
-  - 验收：Grid 夹具测试。
+- [x] **M3-07** CSS Grid 子集：`grid-template-rows/columns`（`px`、`fr`、`auto`、`repeat()`）、`gap`、显式放置。完成于 2026-12-16。
+  - 实现：在 `WowUI.Layout` 新增零装箱 CSS Grid 数据模型与零反射 AOT 安全解析器 `GridTypes.cs`（`LayoutDisplayMode` `Flex`/`Grid`、`GridTrackSize`/`GridTrackBreadth` 支持 `px`/`%`/`fr`/`auto`/`minmax(min, max)`、`GridTemplateTracks` 支持单轨与多轨 `repeat(count, ...)` 展开及 `TryParseTrackList`/`Parse`、`GridLinePlacement`/`GridPlacement` 支持正/负 1-based 线号与 `span N` 及 `TryParseAxisShorthand`、`GridAutoFlow` `Row`/`Column`），并扩展 `LayoutStyleTable`/`ExtendedLayoutStyle`（`Display`/`GridTemplateColumns`/`GridTemplateRows`/`GridAutoRows`/`GridAutoColumns`/`GridAutoFlow`/`JustifyItems`/`JustifySelf`/`GridPlacement`）与 `LayoutCache`（`RelayoutBoundary` 追踪 `GridPlacement`/`AlignSelf`/`JustifySelf`/`Order` 变更自动逃逸）；新增纯 C# 零 LINQ、`ArrayPool` 驱动的 `GridLayoutEngine`（池化 2D `OccupancyGrid`、W3C CSS Grid L1 §8 显式放置/负线号/跨轨/行列稀疏自动放置与隐式轨道生成、§11 轨道尺寸求解含 `auto` 内容测量/跨轨分配/`minmax()`/`fr` 比例分配与 `<1fr` 规则及 min-content 保护、行轨基于最终列宽复用 `ITextMeasurer` 折行测量、区域内 `JustifyItems`/`AlignItems`/`JustifySelf`/`AlignSelf`/`margin: auto` 对齐与 `JustifyContent`/`AlignContent` 轨道分布），无缝挂载至 `FlexLayoutEngine` 支持 Flex-in-Grid / Grid-in-Flex / Grid-in-Grid 嵌套及 `RelayoutBoundary`、`LayoutCache`、`LayoutStacking`、`overflow: hidden | scroll` 与 `position: relative | absolute | fixed`（含定位 Grid 区域锚定）。
+  - 验证：新增 `LayoutGridTests` + `LayoutGridZeroAllocTests` 共 19 项测试（15 项 W3C CSS Grid 表驱动夹具 + 解析器正反例 + 滚动与命中测试 + `RelayoutBoundary`/缓存一致性校验 + 洁净与 100 帧动态脏重排 Grid `TickFrame` 实测 `0 B / 0 GC`）；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、565/565 测试含 `PerfZeroAllocTests`/`LayoutOverflowZeroAllocTests`/`LayoutGridZeroAllocTests` 均 0 B / 0 GC、无头正常、0 个 IL 警告 / AOT 11.2 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过）。
 
 ## M4 渲染管线 v1（Windows / NImpeller）
 
