@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 174 个 xUnit 测试 | 持续扩充 |
+| 测试 | 179 个 xUnit 测试 | 持续扩充 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
@@ -45,7 +45,7 @@
 | TD-04 | 组件 `ApplyTheme` 对整棵子树套用同一张样式表，无跨组件作用域与级联 | M2-04 |
 | TD-05 | ~~编译器选择器仅支持 `.a` / `.a.b` + 单伪类，后代选择器会被错误拆分~~（M2-03 ✔）；`token="X"` 属性未生效（固定为 `AliasToken`） | M2-03 ✔、M6-06 |
 | TD-06 | 编译器诊断使用 `TextSpan(0,0)`，`#line` 映射未覆盖模板表达式 | M6-02 |
-| TD-07 | 文本测量为「字符数 × 字号 × 0.6」估算，未用 `ImpellerParagraph` 度量；文本未按基线对齐 | M3-03、M4-07 |
+| TD-07 | ~~文本测量为「字符数 × 字号 × 0.6」估算，未用 `ImpellerParagraph` 度量~~（M3-03 ✔）；文本尚未按基线对齐 | M3-03 ✔、M4-07 |
 | TD-08 | 每帧全量重录 DisplayList，RepaintBoundary 仅为标记；~~空闲时仍持续渲染~~（M4-01 ✔） | M4-01 ✔、M4-03 |
 | TD-09 | ~~Win32 窗口静态字典非线程安全；缺少滚轮、`WM_CHAR`、光标处理~~（TD-09 子集 ✔，2026-12-16）；尚缺 IME 处理 | M5-05 |
 | TD-10 | 上游 `Avalonia.NImpeller 3.50.0.7` 的 `ImpellerTypographyContext.Dispose()` 会触发崩溃，已用进程级单例规避 | 跟踪上游，升级时复测 |
@@ -150,8 +150,9 @@
   - 验收：框架就绪并移植首批 20 个用例。
 - [ ] **M3-02** Flexbox 完整实现：`flex-wrap`、`flex-shrink`、`flex-basis`、`align-self`、`align-content`、`justify-content` 全部取值、`order`、min/max 尺寸、`auto` 外边距、百分比。
   - 验收：Flexbox 夹具全部通过。
-- [ ] **M3-03** 文本测量接口 `ITextMeasurer`：由渲染后端提供（NImpeller Paragraph 度量），无头模式使用估算实现；支持宽度约束与换行。（TD-07）
-  - 验收：GPU 模式下文本尺寸与 Paragraph 度量一致的测试。
+- [x] **M3-03** 文本测量接口 `ITextMeasurer`：由渲染后端提供（NImpeller Paragraph 度量），无头模式使用估算实现；支持宽度约束与换行。（TD-07）完成于 2026-12-16。
+  - 实现：在 `WowUI.Layout` 新增 `ITextMeasurer`/`TextMeasureRequest`/`TextMetrics` 与纯 C# 无头实现 `EstimatedTextMeasurer`（支持显式换行、CJK 宽字符与宽度约束自动换行）；`FlexLayoutEngine` 接入宽度约束测量与文本/叶节点固有尺寸；`ImpellerRenderBackend` 基于共享 `ImpellerTypographyContext` 提供带度量缓存的 `ImpellerParagraph` 测量器（无头自动回退）并对齐绘制折行宽度；`RenderFramePipeline` 自动装配后端测量器；`Demo.Desktop` 新增 `--text-measure-test`。
+  - 验证：新增 `LayoutTextMeasurerTests` 5 个测试；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（179/179 测试、0 警告、0 个 IL 警告、AOT 10.6 MB、GPU/AOT 冒烟 45/45 帧）；AOT 产物实机 `--text-measure-test` 通过（`iiii=20.0px` vs `WWWW=74.0px`、中英混排 `213.0px` 基线 `19.0px`、218px 约束换行 5 行 `H=100.0px` 与直接 Paragraph 度量 0px 误差，截屏人工验收通过）。
 - [ ] **M3-04** 测量缓存与 RelayoutBoundary 生效：边界内变化不触发外部重排。
   - 验收：重排节点计数测试 + 基准。
 - [ ] **M3-05** 定位：`position: relative | absolute | fixed`、`inset`、`z-index` 层叠顺序。
