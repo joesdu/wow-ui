@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using WowUI.Core;
 
 namespace WowUI.Layout;
@@ -8,7 +9,8 @@ public readonly record struct LayoutPassStats(int NodesLaidOut, int RelayoutBoun
 
 /// <summary>
 /// Pure C# zero-FFI CSS Flexbox Level 1 layout engine operating directly on <see cref="NodeArena"/>'s
-/// contiguous SoA arrays and optional generation-validated <see cref="LayoutStyleTable"/>.
+/// contiguous SoA arrays, generation-validated <see cref="LayoutStyleTable"/>, Taffy-style 9-slot
+/// per-node measurement cache, and true <see cref="NodeBoundaryFlags.RelayoutBoundary"/> incremental cutoff.
 /// Compiles cleanly across all 6 platforms (Win/Mac/Linux/Android/iOS/WebAssembly) without native FFI ping-pong.
 /// </summary>
 public sealed class FlexLayoutEngine
@@ -98,7 +100,10 @@ public sealed class FlexLayoutEngine
         }
     }
 
+    private readonly ConditionalWeakTable<NodeArena, ArenaLayoutCache> _caches = new();
     private ITextMeasurer _textMeasurer;
+    private uint _passId;
+    private uint _measurerEpoch = 1;
 
     public FlexLayoutEngine(ITextMeasurer? textMeasurer = null)
     {
@@ -109,7 +114,34 @@ public sealed class FlexLayoutEngine
     public ITextMeasurer TextMeasurer
     {
         get => _textMeasurer;
-        set => _textMeasurer = value ?? EstimatedTextMeasurer.Instance;
+        set
+        {
+            var next = value ?? EstimatedTextMeasurer.Instance;
+            if (!ReferenceEquals(_textMeasurer, next))
+            {
+                _textMeasurer = next;
+                if (++_measurerEpoch == 0) _measurerEpoch = 1;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Enables or disables the per-node 9-slot measurement cache (enabled by default).
+    /// Disabling is primarily intended for parity testing and uncached vs cached benchmarking.
+    /// </summary>
+    public bool EnableMeasureCache { get; set; } = true;
+
+    /// <summary>Cache hit/miss and <see cref="NodeBoundaryFlags.RelayoutBoundary"/> cutoff telemetry from the most recent <see cref="ComputeLayout"/> call.</summary>
+    public LayoutCacheStats LastPassCacheStats { get; private set; }
+
+    /// <summary>Clears all cached layout measurements and final layout snapshots associated with <paramref name="arena"/>.</summary>
+    public void ClearCache(NodeArena arena)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        if (_caches.TryGetValue(arena, out var cache))
+        {
+            cache.ClearAll();
+        }
     }
 
     /// <summary>Runs a CSS Flexbox layout pass rooted at <paramref name="root"/> within the given viewport.</summary>
@@ -117,9 +149,18 @@ public sealed class FlexLayoutEngine
     {
         ArgumentNullException.ThrowIfNull(arena);
 
+        if (++_passId == 0) _passId = 1;
+
         var laidOut = 0;
         var boundariesHit = 0;
+        var cacheStats = default(LayoutCacheStatsAccumulator);
+
         LayoutStyleTable.TryGetTable(arena, out var extTable);
+        if (!_caches.TryGetValue(arena, out var cache))
+        {
+            cache = new ArenaLayoutCache(arena.Capacity);
+            _caches.Add(arena, cache);
+        }
 
         ref var spec = ref arena.GetLayoutSpec(root);
         var ext = extTable is not null ? extTable.GetUnchecked(root) : default;
@@ -192,33 +233,42 @@ public sealed class FlexLayoutEngine
         PerformNodeLayout(
             arena,
             extTable,
+            cache,
             root,
             borderX: marginL,
             borderY: marginT,
             borderWidth: rootW,
             borderHeight: rootH,
+            parentContentWidth: viewportWidth,
+            parentContentHeight: viewportHeight,
             hasDefiniteWidthForPercent: true,
             hasDefiniteHeightForPercent: true,
             resolvedMargin: resolvedMargin,
             ref laidOut,
-            ref boundariesHit);
+            ref boundariesHit,
+            ref cacheStats);
 
+        LastPassCacheStats = cacheStats.ToStats();
         return new LayoutPassStats(laidOut, boundariesHit);
     }
 
     private void PerformNodeLayout(
         NodeArena arena,
         LayoutStyleTable? extTable,
+        ArenaLayoutCache cache,
         NodeId node,
         float borderX,
         float borderY,
         float borderWidth,
         float borderHeight,
+        float parentContentWidth,
+        float parentContentHeight,
         bool hasDefiniteWidthForPercent,
         bool hasDefiniteHeightForPercent,
         EdgeInsets resolvedMargin,
         ref int laidOut,
-        ref int boundariesHit)
+        ref int boundariesHit,
+        ref LayoutCacheStatsAccumulator cacheStats)
     {
         ref var spec = ref arena.GetLayoutSpec(node);
         ref var box = ref arena.GetBoxModel(node);
@@ -235,15 +285,35 @@ public sealed class FlexLayoutEngine
             || box.Border != spec.Border
             || box.Padding != spec.Padding;
 
-        if ((dirty & (DirtyFlags.Layout | DirtyFlags.SubtreeDirty)) == 0 && !boxChanged)
+        var selfNeedsLayout = (dirty & DirtyFlags.Layout) != 0 || boxChanged;
+        var subtreeDirty = (dirty & DirtyFlags.SubtreeDirty) != 0;
+
+        if (!selfNeedsLayout && !subtreeDirty)
         {
+            cacheStats.CleanSubtreesSkipped++;
             return;
+        }
+
+        if (!selfNeedsLayout && subtreeDirty)
+        {
+            // True RelayoutBoundary incremental cutoff: this container's own layout is clean and unchanged,
+            // so descend directly to dirty descendant RelayoutBoundaries without laying out this node or siblings.
+            if (TryVisitDirtySubtree(arena, extTable, cache, node, ref laidOut, ref boundariesHit, ref cacheStats))
+            {
+                arena.ClearDirty(node, DirtyFlags.SubtreeDirty);
+                return;
+            }
+            // A RelayoutBoundary child changed its own outer dimensions or topology changed -> fall through and relayout.
         }
 
         if ((arena.GetBoundaries(node) & NodeBoundaryFlags.RelayoutBoundary) != 0)
         {
             boundariesHit++;
         }
+
+        var ext = extTable is not null ? extTable.GetUnchecked(node) : default;
+        var hadExplicitW = float.IsFinite(ResolveDimension(ext.Width, spec.HasExplicitWidth, spec.Width, parentContentWidth));
+        var hadExplicitH = float.IsFinite(ResolveDimension(ext.Height, spec.HasExplicitHeight, spec.Height, parentContentHeight));
 
         box.Margin = resolvedMargin;
         box.Border = spec.Border;
@@ -254,10 +324,10 @@ public sealed class FlexLayoutEngine
         var topology = arena.GetTopology(node);
         if (topology.ChildCount > 0)
         {
-            var ext = extTable is not null ? extTable.GetUnchecked(node) : default;
             _ = ComputeFlexContainer(
                 arena,
                 extTable,
+                cache,
                 node,
                 in spec,
                 in ext,
@@ -275,15 +345,198 @@ public sealed class FlexLayoutEngine
                 originX: nextBorderBox.X,
                 originY: nextBorderBox.Y,
                 ref laidOut,
-                ref boundariesHit);
+                ref boundariesHit,
+                ref cacheStats);
         }
 
+        cache.StoreFinalLayout(
+            arena,
+            node,
+            _measurerEpoch,
+            nextBorderBox.X,
+            nextBorderBox.Y,
+            nextBorderBox.Width,
+            nextBorderBox.Height,
+            parentContentWidth,
+            parentContentHeight,
+            hasDefiniteWidthForPercent,
+            hasDefiniteHeightForPercent,
+            hadExplicitW,
+            hadExplicitH,
+            resolvedMargin);
+
         arena.ClearDirty(node, DirtyFlags.Layout | DirtyFlags.SubtreeDirty);
+    }
+
+    private bool TryVisitDirtySubtree(
+        NodeArena arena,
+        LayoutStyleTable? extTable,
+        ArenaLayoutCache cache,
+        NodeId parent,
+        ref int laidOut,
+        ref int boundariesHit,
+        ref LayoutCacheStatsAccumulator cacheStats)
+    {
+        var top = arena.GetTopology(parent);
+        if (cache.HasTopologyChanged(parent, _measurerEpoch, in top))
+        {
+            return false;
+        }
+
+        var child = top.FirstChild;
+        while (!child.IsNone)
+        {
+            var childDirty = arena.GetDirty(child);
+            if ((childDirty & (DirtyFlags.Layout | DirtyFlags.SubtreeDirty)) == 0)
+            {
+                cacheStats.CleanSubtreesSkipped++;
+                child = arena.GetTopology(child).NextSibling;
+                continue;
+            }
+
+            if ((childDirty & DirtyFlags.Layout) != 0)
+            {
+                // Only a RelayoutBoundary can have DirtyFlags.Layout while its parent does not.
+                if ((arena.GetBoundaries(child) & NodeBoundaryFlags.RelayoutBoundary) == 0)
+                {
+                    return false;
+                }
+
+                if (!CanCutoffAtRelayoutBoundary(arena, extTable, cache, child, out var final))
+                {
+                    return false;
+                }
+
+                cacheStats.RelayoutBoundaryCutoffs++;
+                PerformNodeLayout(
+                    arena,
+                    extTable,
+                    cache,
+                    child,
+                    borderX: final.BorderX,
+                    borderY: final.BorderY,
+                    borderWidth: final.BorderWidth,
+                    borderHeight: final.BorderHeight,
+                    parentContentWidth: final.ParentContentWidth,
+                    parentContentHeight: final.ParentContentHeight,
+                    hasDefiniteWidthForPercent: (final.Flags & FinalLayoutEntry.FlagDefiniteW) != 0,
+                    hasDefiniteHeightForPercent: (final.Flags & FinalLayoutEntry.FlagDefiniteH) != 0,
+                    resolvedMargin: final.ResolvedMargin,
+                    ref laidOut,
+                    ref boundariesHit,
+                    ref cacheStats);
+            }
+            else
+            {
+                if (!TryVisitDirtySubtree(arena, extTable, cache, child, ref laidOut, ref boundariesHit, ref cacheStats))
+                {
+                    // A descendant boundary escaped its outer bounds: if child itself is a RelayoutBoundary
+                    // whose outer box is still unchanged, contain the relayout at child; otherwise bubble up.
+                    if ((arena.GetBoundaries(child) & NodeBoundaryFlags.RelayoutBoundary) != 0
+                        && CanCutoffAtRelayoutBoundary(arena, extTable, cache, child, out var childFinal))
+                    {
+                        cacheStats.RelayoutBoundaryCutoffs++;
+                        arena.MarkDirty(child, DirtyFlags.Layout);
+                        PerformNodeLayout(
+                            arena,
+                            extTable,
+                            cache,
+                            child,
+                            borderX: childFinal.BorderX,
+                            borderY: childFinal.BorderY,
+                            borderWidth: childFinal.BorderWidth,
+                            borderHeight: childFinal.BorderHeight,
+                            parentContentWidth: childFinal.ParentContentWidth,
+                            parentContentHeight: childFinal.ParentContentHeight,
+                            hasDefiniteWidthForPercent: (childFinal.Flags & FinalLayoutEntry.FlagDefiniteW) != 0,
+                            hasDefiniteHeightForPercent: (childFinal.Flags & FinalLayoutEntry.FlagDefiniteH) != 0,
+                            resolvedMargin: childFinal.ResolvedMargin,
+                            ref laidOut,
+                            ref boundariesHit,
+                            ref cacheStats);
+                    }
+                    else
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    arena.ClearDirty(child, DirtyFlags.SubtreeDirty);
+                }
+            }
+
+            child = arena.GetTopology(child).NextSibling;
+        }
+
+        return true;
+    }
+
+    private bool CanCutoffAtRelayoutBoundary(
+        NodeArena arena,
+        LayoutStyleTable? extTable,
+        ArenaLayoutCache cache,
+        NodeId node,
+        out FinalLayoutEntry final)
+    {
+        if (!cache.TryGetFinal(node, _measurerEpoch, out final))
+        {
+            return false;
+        }
+
+        ref var spec = ref arena.GetLayoutSpec(node);
+        var ext = extTable is not null ? extTable.GetUnchecked(node) : default;
+
+        // If non-auto margins changed on the boundary itself, parent positioning needs relayout.
+        if (ext.AutoMargins == AutoMarginEdges.None && spec.Margin != final.ResolvedMargin)
+        {
+            return false;
+        }
+
+        var insetsH = spec.Padding.Horizontal + spec.Border.Horizontal;
+        var insetsV = spec.Padding.Vertical + spec.Border.Vertical;
+
+        var explicitW = ResolveDimension(ext.Width, spec.HasExplicitWidth, spec.Width, final.ParentContentWidth);
+        var hadExplicitW = (final.Flags & FinalLayoutEntry.FlagHadExplicitW) != 0;
+        if (float.IsFinite(explicitW) != hadExplicitW)
+        {
+            return false;
+        }
+        if (float.IsFinite(explicitW))
+        {
+            var minW = MathF.Max(insetsH, ResolveMin(ext.MinWidth, spec.MinWidth, final.ParentContentWidth));
+            var maxW = ResolveMax(ext.MaxWidth, final.ParentContentWidth);
+            var expectedW = ClampMinMax(explicitW, minW, maxW);
+            if (MathF.Abs(expectedW - final.BorderWidth) > FloatEpsilon)
+            {
+                return false;
+            }
+        }
+
+        var explicitH = ResolveDimension(ext.Height, spec.HasExplicitHeight, spec.Height, final.ParentContentHeight);
+        var hadExplicitH = (final.Flags & FinalLayoutEntry.FlagHadExplicitH) != 0;
+        if (float.IsFinite(explicitH) != hadExplicitH)
+        {
+            return false;
+        }
+        if (float.IsFinite(explicitH))
+        {
+            var minH = MathF.Max(insetsV, ResolveMin(ext.MinHeight, spec.MinHeight, final.ParentContentHeight));
+            var maxH = ResolveMax(ext.MaxHeight, final.ParentContentHeight);
+            var expectedH = ClampMinMax(explicitH, minH, maxH);
+            if (MathF.Abs(expectedH - final.BorderHeight) > FloatEpsilon)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private Size2F ComputeNodeSize(
         NodeArena arena,
         LayoutStyleTable? extTable,
+        ArenaLayoutCache cache,
         NodeId node,
         float knownWidth,
         float knownHeight,
@@ -291,6 +544,7 @@ public sealed class FlexLayoutEngine
         float parentContentHeight,
         AvailableSpace availWidth,
         AvailableSpace availHeight,
+        ref LayoutCacheStatsAccumulator cacheStats,
         bool clampWidth = true,
         bool clampHeight = true)
     {
@@ -300,10 +554,15 @@ public sealed class FlexLayoutEngine
         var insetsH = spec.Padding.Horizontal + spec.Border.Horizontal;
         var insetsV = spec.Padding.Vertical + spec.Border.Vertical;
 
-        var minW = clampWidth ? MathF.Max(insetsH, ResolveMin(ext.MinWidth, spec.MinWidth, parentContentWidth)) : insetsH;
-        var maxW = clampWidth ? ResolveMax(ext.MaxWidth, parentContentWidth) : float.PositiveInfinity;
-        var minH = clampHeight ? MathF.Max(insetsV, ResolveMin(ext.MinHeight, spec.MinHeight, parentContentHeight)) : insetsV;
-        var maxH = clampHeight ? ResolveMax(ext.MaxHeight, parentContentHeight) : float.PositiveInfinity;
+        var resolvedMinW = MathF.Max(insetsH, ResolveMin(ext.MinWidth, spec.MinWidth, parentContentWidth));
+        var resolvedMaxW = ResolveMax(ext.MaxWidth, parentContentWidth);
+        var resolvedMinH = MathF.Max(insetsV, ResolveMin(ext.MinHeight, spec.MinHeight, parentContentHeight));
+        var resolvedMaxH = ResolveMax(ext.MaxHeight, parentContentHeight);
+
+        var minW = clampWidth ? resolvedMinW : insetsH;
+        var maxW = clampWidth ? resolvedMaxW : float.PositiveInfinity;
+        var minH = clampHeight ? resolvedMinH : insetsV;
+        var maxH = clampHeight ? resolvedMaxH : float.PositiveInfinity;
 
         if (!float.IsFinite(knownWidth))
         {
@@ -328,14 +587,55 @@ public sealed class FlexLayoutEngine
             return new Size2F(MathF.Max(0f, knownWidth), MathF.Max(0f, knownHeight));
         }
 
+        // Normalize percentage parent keys: nodes without % dimensions are independent of parentContentW/H,
+        // preventing spurious cache misses across deep nested auto-sized flex trees (O(2^n) -> O(n)).
+        var usesPercentW = ext.Width.IsPercent || ext.MinWidth.IsPercent || ext.MaxWidth.IsPercent;
+        var usesPercentH = ext.Height.IsPercent || ext.MinHeight.IsPercent || ext.MaxHeight.IsPercent;
+        var keyParentW = usesPercentW ? parentContentWidth : float.NaN;
+        var keyParentH = usesPercentH ? parentContentHeight : float.NaN;
+
+        var effectiveClampW = clampWidth && (resolvedMinW > insetsH || float.IsFinite(resolvedMaxW));
+        var effectiveClampH = clampHeight && (resolvedMinH > insetsV || float.IsFinite(resolvedMaxH));
+        var availWKind = (byte)availWidth.Kind;
+        var availHKind = (byte)availHeight.Kind;
+        var slotIndex = ArenaLayoutCache.ComputeMeasureSlot(knownWidth, knownHeight, availWKind, availHKind);
+
+        if (EnableMeasureCache
+            && cache.TryGetMeasure(
+                arena,
+                node,
+                _passId,
+                _measurerEpoch,
+                slotIndex,
+                knownWidth,
+                knownHeight,
+                keyParentW,
+                keyParentH,
+                availWKind,
+                availWidth.Value,
+                availHKind,
+                availHeight.Value,
+                effectiveClampW,
+                effectiveClampH,
+                out var cachedW,
+                out var cachedH))
+        {
+            cacheStats.MeasureHits++;
+            return new Size2F(cachedW, cachedH);
+        }
+
+        cacheStats.MeasureMisses++;
+
+        Size2F result;
         var topology = arena.GetTopology(node);
         if (topology.ChildCount > 0)
         {
             var dummyLaidOut = 0;
             var dummyBoundaries = 0;
-            return ComputeFlexContainer(
+            result = ComputeFlexContainer(
                 arena,
                 extTable,
+                cache,
                 node,
                 in spec,
                 in ext,
@@ -353,10 +653,37 @@ public sealed class FlexLayoutEngine
                 originX: 0f,
                 originY: 0f,
                 ref dummyLaidOut,
-                ref dummyBoundaries);
+                ref dummyBoundaries,
+                ref cacheStats);
+        }
+        else
+        {
+            result = MeasureLeafNode(arena, node, knownWidth, knownHeight, availWidth, availHeight, insetsH, insetsV, minW, maxW, minH, maxH);
         }
 
-        return MeasureLeafNode(arena, node, knownWidth, knownHeight, availWidth, availHeight, insetsH, insetsV, minW, maxW, minH, maxH);
+        if (EnableMeasureCache)
+        {
+            cache.StoreMeasure(
+                arena,
+                node,
+                _passId,
+                _measurerEpoch,
+                slotIndex,
+                knownWidth,
+                knownHeight,
+                keyParentW,
+                keyParentH,
+                availWKind,
+                availWidth.Value,
+                availHKind,
+                availHeight.Value,
+                effectiveClampW,
+                effectiveClampH,
+                result.Width,
+                result.Height);
+        }
+
+        return result;
     }
 
     private Size2F MeasureLeafNode(
@@ -429,6 +756,7 @@ public sealed class FlexLayoutEngine
     private Size2F ComputeFlexContainer(
         NodeArena arena,
         LayoutStyleTable? extTable,
+        ArenaLayoutCache cache,
         NodeId node,
         in NodeLayoutSpec spec,
         in ExtendedLayoutStyle ext,
@@ -446,7 +774,8 @@ public sealed class FlexLayoutEngine
         float originX,
         float originY,
         ref int laidOut,
-        ref int boundariesHit)
+        ref int boundariesHit,
+        ref LayoutCacheStatsAccumulator cacheStats)
     {
         var direction = ext.HasFlexDirection
             ? ext.FlexDirection
@@ -580,7 +909,7 @@ public sealed class FlexLayoutEngine
                 else
                 {
                     item.HasDefiniteMain = false;
-                    // Measure intrinsic main size via ComputeNodeSize.
+                    // Measure intrinsic main size via ComputeNodeSize (backed by 9-slot cache).
                     var childKnownCross = float.NaN;
                     if (item.HasDefiniteCross)
                     {
@@ -603,23 +932,25 @@ public sealed class FlexLayoutEngine
 
                     var measured = isRow
                         ? ComputeNodeSize(
-                            arena, extTable, child,
+                            arena, extTable, cache, child,
                             knownWidth: float.NaN,
                             knownHeight: childKnownCross,
                             parentContentWidth: percentBasisW,
                             parentContentHeight: percentBasisH,
                             availWidth: childAvailMain,
                             availHeight: childAvailCross,
+                            ref cacheStats,
                             clampWidth: false,
                             clampHeight: true)
                         : ComputeNodeSize(
-                            arena, extTable, child,
+                            arena, extTable, cache, child,
                             knownWidth: childKnownCross,
                             knownHeight: float.NaN,
                             parentContentWidth: percentBasisW,
                             parentContentHeight: percentBasisH,
                             availWidth: childAvailCross,
                             availHeight: childAvailMain,
+                            ref cacheStats,
                             clampWidth: true,
                             clampHeight: false);
 
@@ -751,21 +1082,23 @@ public sealed class FlexLayoutEngine
 
                         var measured = isRow
                             ? ComputeNodeSize(
-                                arena, extTable, item.Node,
+                                arena, extTable, cache, item.Node,
                                 knownWidth: item.TargetMainSize,
                                 knownHeight: float.NaN,
                                 parentContentWidth: percentBasisW,
                                 parentContentHeight: percentBasisH,
                                 availWidth: AvailableSpace.Definite(item.TargetMainSize),
-                                availHeight: childAvailCross)
+                                availHeight: childAvailCross,
+                                ref cacheStats)
                             : ComputeNodeSize(
-                                arena, extTable, item.Node,
+                                arena, extTable, cache, item.Node,
                                 knownWidth: float.NaN,
                                 knownHeight: item.TargetMainSize,
                                 parentContentWidth: percentBasisW,
                                 parentContentHeight: percentBasisH,
                                 availWidth: childAvailCross,
-                                availHeight: AvailableSpace.Definite(item.TargetMainSize));
+                                availHeight: AvailableSpace.Definite(item.TargetMainSize),
+                                ref cacheStats);
 
                         var rawCross = isRow ? measured.Height : measured.Width;
                         item.HypotheticalCrossSize = ClampMinMax(rawCross, item.MinCross, item.MaxCross);
@@ -980,7 +1313,6 @@ public sealed class FlexLayoutEngine
                             AlignItems.End => !isWrapReverse
                                 ? (line.CrossSize - item.MarginCrossAfter - item.UsedCrossSize)
                                 : item.MarginCrossBefore,
-                            // Start and Stretch (when clamped below line cross size) pack toward cross-start.
                             _ => !isWrapReverse
                                 ? item.MarginCrossBefore
                                 : (line.CrossSize - item.MarginCrossAfter - item.UsedCrossSize)
@@ -1020,16 +1352,20 @@ public sealed class FlexLayoutEngine
                 PerformNodeLayout(
                     arena,
                     extTable,
+                    cache,
                     item.Node,
                     borderX: childX,
                     borderY: childY,
                     borderWidth: childW,
                     borderHeight: childH,
+                    parentContentWidth: percentBasisW,
+                    parentContentHeight: percentBasisH,
                     hasDefiniteWidthForPercent: childDefiniteW,
                     hasDefiniteHeightForPercent: childDefiniteH,
                     resolvedMargin: childMargin,
                     ref laidOut,
-                    ref boundariesHit);
+                    ref boundariesHit,
+                    ref cacheStats);
             }
 
             return new Size2F(knownWidth, knownHeight);
