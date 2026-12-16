@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M5-06`（无障碍 v0：UI Automation 最小语义树）、`M2-10`（Transition / Animation，执行前需向用户确认 `D-04`）或 `M6-01`（`.wowui` 正式词法/语法 AST，执行前需向用户确认 `D-03`）；`M1`、`M3`、`M4`（100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M6-01`（`.wowui` 正式词法/语法 AST + 编译期 LESS）与 `M6-03a`（条件槽 / LIS 键值列表协调器 / 子组件插槽 / 命令绑定运行时原语）并行推进（`M6` 其余子任务及 `M5-06` 无障碍 v0、`M2-10` Transition/Animation 待续，其中 `M2-10` 需确认 `D-04`）；`M1`、`M3`、`M4`（100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -62,7 +62,7 @@
 | :--- | :--- | :--- | :--- |
 | D-01 | WebAssembly 渲染后端 | 自研 WebGPU + WebGL2 回退；Skwasm 作为备选 | M9-05 前 |
 | D-02 | Rx 生态主轴 | R3 为主，`System.Reactive` 为兼容层 | M1-06 前 |
-| D-03 | `.wowui` 语法形态 | `<script>` / `<template>` / `<style>` 三段式 | M6-01 前 |
+| D-03 | `.wowui` 语法形态 | **已确认（2026-12-16）**：保留 `<script>` / `<template>` / `<style>` 三段式结构；新增编译期 `<style lang="less">` 预处理器支持；支持类 React `.tsx` 的 PascalCase 自定义组件标签、`@import`、强类型 props、组件 ref 与默认/具名 `<slot>` | M6-01 前（已确认） |
 | D-04 | 主题切换是否内置色彩过渡 | 默认瞬时切换，过渡作为可选能力 | M2-10 前 |
 | D-05 | macOS / Linux 窗口层 | 纯原生（Cocoa / Wayland+X11），SDL3 作为备选 | M9-01 前 |
 | D-06 | MVVM 源生成器 | 自研 `[ObservableProperty]`，或直接兼容 CommunityToolkit.Mvvm | M6-08 前 |
@@ -240,14 +240,15 @@
 
 ## M6 `.wowui` 编译器 v1
 
-> 前置：M2-03。M6-01 前确认 D-03。
+> 前置：M2-03。`D-03` 已确认（2026-12-16）：保留 `<script>` / `<template>` / `<style>` 三段式，支持编译期 `<style lang="less">`，并采用类 React `.tsx` 的 PascalCase 自定义组件、`@import`、强类型 props、ref 与默认/具名 `<slot>`。
 
-- [ ] **M6-01** 正式词法 / 语法分析器与带位置信息的 AST，替换字符串扫描；支持错误恢复。
-  - 验收：解析器单元测试；现有示例全部可编译。
+- [ ] **M6-01** 正式词法 / 语法分析器与带位置信息的 AST（替换字符串扫描、支持错误恢复）+ 编译期 `<style lang="less">` 预处理器（变量、插值、嵌套 `&`、运算、Mixin 与颜色函数）。
+  - 验收：解析器与 LESS 单元测试；现有示例全部可编译。
 - [x] **M6-02** 诊断精确定位（真实 `TextSpan`），`#line` 覆盖模板表达式。（TD-06）完成于 2026-12-16。
   - 实现：在 `WowUI.Compiler.Core` 新增 `WowSourceSpan` 与基于未改写原文 UTF-16 偏移的 `SourceLineMap`（精确兼容 LF/CRLF）；重构 `WowUiParser` 为全部诊断与模板/参数/样式内嵌 C# 表达式记录精确 `StartOffset`/`Length`/`StartLine`/`StartColumn`/`EndLine`/`EndColumn`；更新 `WowUiSourceGenerator` 使用真实 `TextSpan` + `LinePositionSpan` 上报 Roslyn 诊断、更新 `WowUiLanguageService` 输出精确 0-based `LspRange`；更新 `WowUiCodeEmitter` 为 `@param` 默认值、模板插值文本、`class:*`、`data-*`、`onClick` 与 `<style>` Token 插值输出 C# 10 增强 `#line (L1, C1) - (L2, C2) offset "file"` 行列映射并配对 `#line default`。
   - 验证：新增 `CompilerDiagnosticsAndLineMapTests` 6 项测试（LF/CRLF 跨行诊断 `WOW003`/`WOW004`/`WOW005`/`WOW006`/`WOW007`/`WOW008`/`WOW009`/`WOW010` 精确偏移与行列、LSP 0-based 缩进诊断范围、全模板/参数/样式表达式增强 `#line` 映射校验）并更新 `CompilerTokenCodegenTests`；`build/verify.ps1 -Gpu -Aot` 全部通过（249/249 测试、0 警告、0 个 IL 警告、AOT 10.7 MB、GPU/AOT 45/45）。
 - [ ] **M6-03** 控制流：`@if` / `@else`、带 key 的 `@for`（对接 `ObservableCollection` 增量更新）、`@switch`。
+  - [ ] **M6-03a** 运行时原语：`NodeArena.MoveBefore`、条件槽、LIS 键值列表协调器（`IEnumerable<T>` + `ObservableCollection<T>`）、`WowComponent` 子组件所有权/默认与具名 `<slot>`、`ICommand` 绑定。
   - 验收：增量列表更新测试（增、删、移动）。
 - [ ] **M6-04** 绑定：`bind:value` 双向绑定、`style:prop` 内联快车道、事件参数、`command=`。
   - 验收：绑定测试。
