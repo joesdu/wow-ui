@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Numerics;
 using WowUI.Core;
 
 namespace WowUI.Style;
@@ -65,19 +66,114 @@ public sealed class StyleDeclaration
     public Optional<float> TranslateY { get; set; }
     public Optional<byte> JustifyContent { get; set; }
     public Optional<byte> AlignItems { get; set; }
+
+    internal void CopyFrom(StyleDeclaration source)
+    {
+        IsFlexRow = source.IsFlexRow;
+        Width = source.Width;
+        Height = source.Height;
+        Gap = source.Gap;
+        FlexGrow = source.FlexGrow;
+        Padding = source.Padding;
+        Margin = source.Margin;
+        Border = source.Border;
+        Background = source.Background;
+        BorderColor = source.BorderColor;
+        Color = source.Color;
+        BorderRadius = source.BorderRadius;
+        FontSize = source.FontSize;
+        Opacity = source.Opacity;
+        TranslateX = source.TranslateX;
+        TranslateY = source.TranslateY;
+        JustifyContent = source.JustifyContent;
+        AlignItems = source.AlignItems;
+    }
+
+    internal void ApplyTo(ref ComputedStyle target)
+    {
+        if (IsFlexRow.HasValue) target.IsFlexRow = IsFlexRow.Value;
+        if (Width.HasValue) { target.HasExplicitWidth = true; target.Width = Width.Value; }
+        if (Height.HasValue) { target.HasExplicitHeight = true; target.Height = Height.Value; }
+        if (Gap.HasValue) target.Gap = Gap.Value;
+        if (FlexGrow.HasValue) target.FlexGrow = FlexGrow.Value;
+        if (Padding.HasValue) target.Padding = Padding.Value;
+        if (Margin.HasValue) target.Margin = Margin.Value;
+        if (Border.HasValue) target.Border = Border.Value;
+        if (JustifyContent.HasValue) target.JustifyContent = JustifyContent.Value;
+        if (AlignItems.HasValue) target.AlignItems = AlignItems.Value;
+
+        if (Background.HasValue) target.BackgroundRgba = Background.Value.Packed;
+        if (BorderColor.HasValue) target.BorderColorRgba = BorderColor.Value.Packed;
+        if (Color.HasValue) target.TextColorRgba = Color.Value.Packed;
+        if (BorderRadius.HasValue) target.BorderRadius = BorderRadius.Value;
+        if (FontSize.HasValue) target.FontSize = FontSize.Value;
+
+        if (Opacity.HasValue) target.Opacity = Opacity.Value;
+        if (TranslateX.HasValue) target.TranslateX = TranslateX.Value;
+        if (TranslateY.HasValue) target.TranslateY = TranslateY.Value;
+    }
 }
 
 public sealed record StyleRule(
     ushort PrimaryClassAtom,
     ushort ExtraClassAtom,
     ElementStateFlags RequiredState,
-    StyleDeclaration Declarations);
-
-public sealed class ResolvedStyleSheet(ushort scopeId, uint themeHash, IReadOnlyList<StyleRule> rules)
+    StyleDeclaration Declarations,
+    int SourceOrder = 0)
 {
-    public ushort ScopeId { get; } = scopeId;
-    public uint ThemeHash { get; } = themeHash;
-    public IReadOnlyList<StyleRule> Rules { get; } = rules;
+    /// <summary>CSS selector specificity for cascade ordering.</summary>
+    public SelectorSpecificity Specificity => SelectorSpecificity.FromCounts(
+        idCount: 0,
+        classLikeCount: (PrimaryClassAtom != 0 ? 1 : 0)
+            + (ExtraClassAtom != 0 ? 1 : 0)
+            + BitOperations.PopCount((uint)RequiredState),
+        typeCount: 0);
+}
+
+public sealed class ResolvedStyleSheet
+{
+    private readonly StyleRule[] _sortedRules;
+
+    public ResolvedStyleSheet(ushort scopeId, uint themeHash, IReadOnlyList<StyleRule> rules)
+    {
+        ScopeId = scopeId;
+        ThemeHash = themeHash;
+        Rules = rules;
+        _sortedRules = SortByCascadeOrder(rules);
+    }
+
+    public ushort ScopeId { get; }
+    public uint ThemeHash { get; }
+    public IReadOnlyList<StyleRule> Rules { get; }
+    internal ReadOnlySpan<StyleRule> SortedRules => _sortedRules;
+
+    private static StyleRule[] SortByCascadeOrder(IReadOnlyList<StyleRule> rules)
+    {
+        var count = rules.Count;
+        if (count == 0) return Array.Empty<StyleRule>();
+
+        var indexed = new (StyleRule Rule, int OriginalIndex)[count];
+        for (var i = 0; i < count; i++)
+        {
+            indexed[i] = (rules[i], i);
+        }
+
+        Array.Sort(indexed, static (a, b) =>
+        {
+            var cmp = a.Rule.Specificity.CompareTo(b.Rule.Specificity);
+            if (cmp != 0) return cmp;
+            cmp = a.Rule.SourceOrder.CompareTo(b.Rule.SourceOrder);
+            if (cmp != 0) return cmp;
+            return a.OriginalIndex.CompareTo(b.OriginalIndex);
+        });
+
+        var sorted = new StyleRule[count];
+        for (var i = 0; i < count; i++)
+        {
+            sorted[i] = indexed[i].Rule;
+        }
+        return sorted;
+    }
 }
 
 /// <summary>
@@ -90,7 +186,7 @@ public sealed class StyleSheetBuilder(ushort scopeId, uint themeHash = 0)
     public RuleBuilder Rule(ushort primaryClassAtom, ushort extraClassAtom = 0, ElementStateFlags state = ElementStateFlags.None)
     {
         var decl = new StyleDeclaration();
-        var rule = new StyleRule(primaryClassAtom, extraClassAtom, state, decl);
+        var rule = new StyleRule(primaryClassAtom, extraClassAtom, state, decl, _rules.Count);
         _rules.Add(rule);
         return new RuleBuilder(this, primaryClassAtom, extraClassAtom, state, decl);
     }
@@ -174,70 +270,271 @@ public sealed class StyleSheetCache
 
     public bool TryGetSheet(StyleSheetHandle handle, out ResolvedStyleSheet? sheet)
         => _sheets.TryGetValue(handle, out sheet);
+
+    /// <summary>Clears all cached stylesheets (e.g. during Debug Hot Reload).</summary>
+    public void Clear()
+    {
+        _keyToHandle.Clear();
+        _sheets.Clear();
+    }
+
+    /// <summary>Invalidates all cached stylesheets for the specified component scope and returns the number removed.</summary>
+    public int InvalidateScope(ushort scopeId)
+    {
+        List<CacheKey>? toRemove = null;
+        foreach (var kv in _keyToHandle)
+        {
+            if (kv.Key.ScopeId == scopeId)
+            {
+                toRemove ??= new List<CacheKey>();
+                toRemove.Add(kv.Key);
+            }
+        }
+
+        if (toRemove is null) return 0;
+
+        foreach (var key in toRemove)
+        {
+            if (_keyToHandle.Remove(key, out var handle))
+            {
+                _sheets.Remove(handle);
+            }
+        }
+
+        return toRemove.Count;
+    }
 }
 
 /// <summary>
 /// Applies Layer-1 Token StyleSheets and Layer-2 high-frequency Inline overrides to NodeArena with impact classification.
+/// Every resolution recomputes from CSS defaults, overlays matched rules by specificity and source order,
+/// and applies inline overrides last so cleared state properties never linger.
 /// </summary>
 public static class StyleResolver
 {
+    /// <summary>
+    /// Recomputes a node's full style from defaults -> matched stylesheet rules (ordered by specificity and source order) -> inline overrides.
+    /// </summary>
     public static StyleChangeImpact ApplyStyleSheet(NodeArena arena, NodeId node, ResolvedStyleSheet sheet)
     {
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        var slot = arenaState.EnsureSlot(arena, node);
+
         var classes = arena.GetClassAtoms(node);
         var state = arena.GetState(node);
+
+        var ruleComputed = ComputedStyle.Default;
+        ruleComputed.ThemeHash = sheet.ThemeHash;
+
+        var sortedRules = sheet.SortedRules;
+        for (var i = 0; i < sortedRules.Length; i++)
+        {
+            var rule = sortedRules[i];
+            if ((state & rule.RequiredState) != rule.RequiredState) continue;
+            if (rule.PrimaryClassAtom != 0 && !HasClassAtom(classes, rule.PrimaryClassAtom)) continue;
+            if (rule.ExtraClassAtom != 0 && !HasClassAtom(classes, rule.ExtraClassAtom)) continue;
+
+            rule.Declarations.ApplyTo(ref ruleComputed);
+        }
+
+        var finalComputed = ruleComputed;
+        var inlineDecl = arenaState.GetInlineRaw(slot);
+        inlineDecl?.ApplyTo(ref finalComputed);
+
+        arenaState.SetRuleAndComputed(slot, in ruleComputed, in finalComputed);
+
+        var impact = CommitComputedStyle(arena, node, in finalComputed, updateThemeHash: true);
+        arena.ClearDirty(node, DirtyFlags.Style);
+        return impact;
+    }
+
+    /// <summary>Returns the node's current computed style snapshot.</summary>
+    public static ComputedStyle GetComputedStyle(NodeArena arena, NodeId node)
+    {
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        return arenaState.GetComputed(arena, node);
+    }
+
+    /// <summary>Returns a copy of the node's Layer-2 inline overrides, or <see langword="null"/> if none are set.</summary>
+    public static StyleDeclaration? GetInlineStyle(NodeArena arena, NodeId node)
+    {
+        if (!ArenaStyleState.TryGet(arena, out var arenaState) || arenaState is null)
+        {
+            _ = arena.GetDirty(node);
+            return null;
+        }
+        return arenaState.CloneInline(arena, node);
+    }
+
+    /// <summary>
+    /// Sets or replaces the node's Layer-2 inline overrides (pass <see langword="null"/> to clear) and commits the resulting style immediately.
+    /// Inline overrides always take precedence over stylesheet rules and persist across subsequent <see cref="ApplyStyleSheet"/> calls.
+    /// </summary>
+    public static StyleChangeImpact SetInlineStyle(NodeArena arena, NodeId node, StyleDeclaration? inlineStyle)
+    {
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        var next = arenaState.SetInlineAndRecompute(arena, node, inlineStyle);
+        return CommitComputedStyle(arena, node, in next, updateThemeHash: false);
+    }
+
+    /// <summary>Clears all Layer-2 inline overrides on the node and restores the underlying stylesheet or default values.</summary>
+    public static StyleChangeImpact ClearInlineStyle(NodeArena arena, NodeId node)
+        => SetInlineStyle(arena, node, inlineStyle: null);
+
+    /// <summary>Layer-2 fast path: applies high-frequency dynamic transforms/opacity without touching StyleSheet cache.</summary>
+    public static void SetInlineTransform(NodeArena arena, NodeId node, float translateX, float translateY, float opacity = 1f)
+    {
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        arenaState.RecordInlineTransform(arena, node, translateX, translateY, opacity);
+        ref var visual = ref arena.GetVisualStyle(node);
+        visual.TranslateX = translateX;
+        visual.TranslateY = translateY;
+        visual.Opacity = opacity;
+        arena.MarkDirty(node, DirtyFlags.Compositor);
+    }
+
+    private static StyleChangeImpact CommitComputedStyle(NodeArena arena, NodeId node, in ComputedStyle next, bool updateThemeHash)
+    {
         ref var layout = ref arena.GetLayoutSpec(node);
         ref var visual = ref arena.GetVisualStyle(node);
         ref var box = ref arena.GetBoxModel(node);
 
         var impact = StyleChangeImpact.None;
 
-        foreach (var rule in sheet.Rules)
+        if (layout.IsFlexRow != next.IsFlexRow)
         {
-            if (rule.PrimaryClassAtom != 0 && !classes.Contains(rule.PrimaryClassAtom)) continue;
-            if (rule.ExtraClassAtom != 0 && !classes.Contains(rule.ExtraClassAtom)) continue;
-            if ((state & rule.RequiredState) != rule.RequiredState) continue;
-
-            var d = rule.Declarations;
-            if (d.IsFlexRow.HasValue && layout.IsFlexRow != d.IsFlexRow.Value) { layout.IsFlexRow = d.IsFlexRow.Value; impact |= StyleChangeImpact.LayoutAffecting; }
-            if (d.Width.HasValue) { layout.HasExplicitWidth = true; if (layout.Width != d.Width.Value) { layout.Width = d.Width.Value; impact |= StyleChangeImpact.LayoutAffecting; } }
-            if (d.Height.HasValue) { layout.HasExplicitHeight = true; if (layout.Height != d.Height.Value) { layout.Height = d.Height.Value; impact |= StyleChangeImpact.LayoutAffecting; } }
-            if (d.Gap.HasValue && layout.Gap != d.Gap.Value) { layout.Gap = d.Gap.Value; impact |= StyleChangeImpact.LayoutAffecting; }
-            if (d.FlexGrow.HasValue && layout.FlexGrow != d.FlexGrow.Value) { layout.FlexGrow = d.FlexGrow.Value; impact |= StyleChangeImpact.LayoutAffecting; }
-            if (d.Padding.HasValue && layout.Padding != d.Padding.Value) { layout.Padding = d.Padding.Value; box.Padding = d.Padding.Value; impact |= StyleChangeImpact.LayoutAffecting; }
-            if (d.Margin.HasValue && layout.Margin != d.Margin.Value) { layout.Margin = d.Margin.Value; box.Margin = d.Margin.Value; impact |= StyleChangeImpact.LayoutAffecting; }
-            if (d.Border.HasValue && layout.Border != d.Border.Value) { layout.Border = d.Border.Value; box.Border = d.Border.Value; impact |= StyleChangeImpact.LayoutAffecting; }
-            if (d.JustifyContent.HasValue && layout.JustifyContent != d.JustifyContent.Value) { layout.JustifyContent = d.JustifyContent.Value; impact |= StyleChangeImpact.LayoutAffecting; }
-            if (d.AlignItems.HasValue && layout.AlignItems != d.AlignItems.Value) { layout.AlignItems = d.AlignItems.Value; impact |= StyleChangeImpact.LayoutAffecting; }
-
-            if (d.Background.HasValue && visual.BackgroundRgba != d.Background.Value.Packed) { visual.BackgroundRgba = d.Background.Value.Packed; impact |= StyleChangeImpact.PaintOnly; }
-            if (d.BorderColor.HasValue && visual.BorderColorRgba != d.BorderColor.Value.Packed) { visual.BorderColorRgba = d.BorderColor.Value.Packed; impact |= StyleChangeImpact.PaintOnly; }
-            if (d.Color.HasValue && visual.TextColorRgba != d.Color.Value.Packed) { visual.TextColorRgba = d.Color.Value.Packed; impact |= StyleChangeImpact.PaintOnly; }
-            if (d.BorderRadius.HasValue && visual.BorderRadius != d.BorderRadius.Value) { visual.BorderRadius = d.BorderRadius.Value; impact |= StyleChangeImpact.PaintOnly; }
-            if (d.FontSize.HasValue && visual.FontSize != d.FontSize.Value) { visual.FontSize = d.FontSize.Value; impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly; }
-
-            if (d.Opacity.HasValue && visual.Opacity != d.Opacity.Value) { visual.Opacity = d.Opacity.Value; impact |= StyleChangeImpact.CompositorOnly; }
-            if (d.TranslateX.HasValue && visual.TranslateX != d.TranslateX.Value) { visual.TranslateX = d.TranslateX.Value; impact |= StyleChangeImpact.CompositorOnly; }
-            if (d.TranslateY.HasValue && visual.TranslateY != d.TranslateY.Value) { visual.TranslateY = d.TranslateY.Value; impact |= StyleChangeImpact.CompositorOnly; }
+            layout.IsFlexRow = next.IsFlexRow;
+            impact |= StyleChangeImpact.LayoutAffecting;
+        }
+        if (layout.HasExplicitWidth != next.HasExplicitWidth || (next.HasExplicitWidth && layout.Width != next.Width))
+        {
+            layout.HasExplicitWidth = next.HasExplicitWidth;
+            layout.Width = next.HasExplicitWidth ? next.Width : 0f;
+            impact |= StyleChangeImpact.LayoutAffecting;
+        }
+        if (layout.HasExplicitHeight != next.HasExplicitHeight || (next.HasExplicitHeight && layout.Height != next.Height))
+        {
+            layout.HasExplicitHeight = next.HasExplicitHeight;
+            layout.Height = next.HasExplicitHeight ? next.Height : 0f;
+            impact |= StyleChangeImpact.LayoutAffecting;
+        }
+        if (layout.Gap != next.Gap)
+        {
+            layout.Gap = next.Gap;
+            impact |= StyleChangeImpact.LayoutAffecting;
+        }
+        if (layout.FlexGrow != next.FlexGrow)
+        {
+            layout.FlexGrow = next.FlexGrow;
+            impact |= StyleChangeImpact.LayoutAffecting;
+        }
+        if (layout.Padding != next.Padding || box.Padding != next.Padding)
+        {
+            layout.Padding = next.Padding;
+            box.Padding = next.Padding;
+            impact |= StyleChangeImpact.LayoutAffecting;
+        }
+        if (layout.Margin != next.Margin || box.Margin != next.Margin)
+        {
+            layout.Margin = next.Margin;
+            box.Margin = next.Margin;
+            impact |= StyleChangeImpact.LayoutAffecting;
+        }
+        if (layout.Border != next.Border || box.Border != next.Border)
+        {
+            layout.Border = next.Border;
+            box.Border = next.Border;
+            impact |= StyleChangeImpact.LayoutAffecting;
+        }
+        if (layout.JustifyContent != next.JustifyContent)
+        {
+            layout.JustifyContent = next.JustifyContent;
+            impact |= StyleChangeImpact.LayoutAffecting;
+        }
+        if (layout.AlignItems != next.AlignItems)
+        {
+            layout.AlignItems = next.AlignItems;
+            impact |= StyleChangeImpact.LayoutAffecting;
         }
 
-        visual.ThemeHash = sheet.ThemeHash;
+        if (visual.BackgroundRgba != next.BackgroundRgba)
+        {
+            visual.BackgroundRgba = next.BackgroundRgba;
+            impact |= StyleChangeImpact.PaintOnly;
+        }
+        if (visual.BorderColorRgba != next.BorderColorRgba)
+        {
+            visual.BorderColorRgba = next.BorderColorRgba;
+            impact |= StyleChangeImpact.PaintOnly;
+        }
+        if (visual.TextColorRgba != next.TextColorRgba)
+        {
+            visual.TextColorRgba = next.TextColorRgba;
+            impact |= StyleChangeImpact.PaintOnly;
+        }
+        if (visual.BorderRadius != next.BorderRadius)
+        {
+            visual.BorderRadius = next.BorderRadius;
+            impact |= StyleChangeImpact.PaintOnly;
+        }
+        if (visual.FontSize != next.FontSize)
+        {
+            visual.FontSize = next.FontSize;
+            impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+        }
+
+        if (visual.Opacity != next.Opacity)
+        {
+            visual.Opacity = next.Opacity;
+            impact |= StyleChangeImpact.CompositorOnly;
+        }
+        if (visual.TranslateX != next.TranslateX)
+        {
+            visual.TranslateX = next.TranslateX;
+            impact |= StyleChangeImpact.CompositorOnly;
+        }
+        if (visual.TranslateY != next.TranslateY)
+        {
+            visual.TranslateY = next.TranslateY;
+            impact |= StyleChangeImpact.CompositorOnly;
+        }
+
+        if (updateThemeHash)
+        {
+            visual.ThemeHash = next.ThemeHash;
+        }
+
         var dirty = DirtyFlags.None;
         if ((impact & StyleChangeImpact.LayoutAffecting) != 0) dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
-        else if ((impact & StyleChangeImpact.PaintOnly) != 0) dirty |= DirtyFlags.Paint;
-        else if ((impact & StyleChangeImpact.CompositorOnly) != 0) dirty |= DirtyFlags.Compositor;
+        if ((impact & StyleChangeImpact.PaintOnly) != 0) dirty |= DirtyFlags.Paint;
+        if ((impact & StyleChangeImpact.CompositorOnly) != 0) dirty |= DirtyFlags.Compositor;
 
-        if (dirty != DirtyFlags.None) arena.MarkDirty(node, dirty);
-        arena.ClearDirty(node, DirtyFlags.Style);
+        if (dirty != DirtyFlags.None)
+        {
+            arena.MarkDirty(node, dirty);
+        }
+
         return impact;
     }
 
-    /// <summary>Layer-2 fast path: applies high-frequency dynamic transforms/opacity without touching StyleSheet cache.</summary>
-    public static void SetInlineTransform(NodeArena arena, NodeId node, float translateX, float translateY, float opacity = 1f)
+    private static bool HasClassAtom(IReadOnlyCollection<ushort> classes, ushort atom)
     {
-        ref var visual = ref arena.GetVisualStyle(node);
-        visual.TranslateX = translateX;
-        visual.TranslateY = translateY;
-        visual.Opacity = opacity;
-        arena.MarkDirty(node, DirtyFlags.Compositor);
+        if (classes is HashSet<ushort> set)
+        {
+            return set.Contains(atom);
+        }
+        if (classes is ushort[] arr)
+        {
+            return Array.IndexOf(arr, atom) >= 0;
+        }
+        if (classes.Count == 0)
+        {
+            return false;
+        }
+        foreach (var existing in classes)
+        {
+            if (existing == atom) return true;
+        }
+        return false;
     }
 }
