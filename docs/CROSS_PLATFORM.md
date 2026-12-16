@@ -207,8 +207,8 @@ flowchart TD
   - Linux（`M9-02` `[x]`）：Ubuntu 26.04 `x86_64` 全仓 30 项目 `-warnaserror` 构建、832/832 单测 + 12/12 Release `ZeroAlloc`、`linux-x64` Native AOT（`wowui-lsp` 3.9 MB、`Demo.Desktop` 3.1 MB + `libimpeller.so` 8.8 MB，0 IL 警告）、Xvfb X11+Vulkan 30/30 截屏目检与 Weston 14.0.2 Wayland+Vulkan 30/30 实跑（Mesa Lavapipe Vulkan 1.4.341）；
   - Android（`M9-03` `[x]`）：`net11.0-android` 签名 Release APK（16 MB 含 `libimpeller.so` 6.23 MB，0 警告），Android 16（API 36 WHPX Intel Iris Xe）实机触控 `0→3`、亮/暗主题切换、后台 `SurfaceDestroyed→SurfaceRecreated`（67–69 ms 状态零丢失）、Vulkan 与 OpenGL ES 3.0 双路径验证及亮/暗截屏目检；
   - WebAssembly 后端（`M9-05` `[x]`）：本机 `SkiaSharp` 真实光栅化渲染 Showcase PNG 截屏、Bun `skwasm-host.test.js` 宿主单测、`wasm-tools` `browser-wasm` `.wasm` 发布（`dotnet.native.wasm` 7.63 MB / Brotli 2.21 MB，0 警告）以及真实浏览器实机点击、换肤、字体加载、0 控制台错误与截屏验收；
-  - 全部 21 个 NuGet 包打包与仓库外独立消费者烟雾测试（`build/pack.ps1`）。
+  - 全部 21 个 NuGet 包打包与仓库外独立消费者烟雾测试（`build/pack.ps1`）；
+  - `.github/workflows/ci.yml` 云端 GitHub Actions 全 5 作业实跑（`joesdu/wow-ui` Run `49878629309`：`windows-latest`、`ubuntu-latest`、真 Apple Silicon `macos-latest` 与 `vscode-extension` 全绿，产出全部 5 份构建产物）。
 - **待目标设备 / 工作负载实机验收（诚实标注未验证）**：
-  - `M9-01` macOS 真机 Cocoa/Metal GPU 窗口冒烟与截屏（需 Apple 硬件）；
-  - `M9-04` iOS 工作负载编译、Mac/真机 `impeller.framework` 静态链接 Metal 验收（需 Mac + Xcode + `ios` 工作负载）；
-  - `.github/workflows/ci.yml` 在云端 GitHub Actions（`windows-latest` / `ubuntu-latest` / `macos-latest`）的实际运行（待 `M0-08` 接入远程仓库）。
+  - `M9-01` macOS 真机 Cocoa/Metal GPU 窗口冒烟与截屏（需 Apple 硬件；云端 `macos-latest` 已通过无头构建、单测与 `osx-arm64` AOT `wowui-lsp` 验证）；
+  - `M9-04` iOS 工作负载编译、Mac/真机 `impeller.framework` 静态链接 Metal 验收（需 Mac + Xcode + `ios` 工作负载）。

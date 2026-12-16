@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：在取得 Apple 硬件后完成剩余 2 端 `M9-01`（macOS，需 Mac）与 `M9-04`（iOS，需 Mac + Xcode）的目标设备实机 GPU 验收（当前 `M9-02` Linux X11/Wayland+Vulkan、`M9-03` Android 16 实机 APK/触控/表面重建 与 `M9-05` WebAssembly 均已完成实机验收并标为 `[x]`，`M9-01`/`M9-04` 保持诚实 `[~]`）；以及可选 `M0-08`（接入远程仓库激活云端 CI）。当前 `M0-01`~`M0-07`、`M1`~`M8`（均 100%，其中 `M8-04` 由 `HR-02` 替代）、`HR`（100%）、`M9-02`/`M9-03`/`M9-05` 与 `M10`（100%）已全部完成；`TD-01`~`TD-09`、`TD-11`~`TD-13`、`TD-15` 已关闭，`TD-14` CI 工作流已落地待远程仓库实跑；全部决策项 `D-01`~`D-08` 均已确认。**
+**下一个任务：在取得 Apple 硬件后完成剩余 2 端 `M9-01`（macOS 实机 Metal GPU 窗口与截屏；注：云端 `macos-latest` Apple Silicon 已通过全仓 30 项目编译、833 单测与 `osx-arm64` Native AOT `wowui-lsp` 验证）与 `M9-04`（iOS，需 Mac + Xcode）。当前 `M0`~`M8`（均 100%，含 `M0-08` 云端 CI 激活与 `M8-04` 由 `HR-02` 替代）、`HR`（100%）、`M9-02`/`M9-03`/`M9-05` 与 `M10`（100%）已全部完成；全部自研技术债 `TD-01`~`TD-09`、`TD-11`~`TD-15` 已关闭（仅保留上游 `TD-10` 跟踪）；全部决策项 `D-01`~`D-08` 均已确认。**
 
 ---
 
@@ -37,7 +37,7 @@
 | NuGet 打包与文档 | 21 个库包（SemVer `0.1.0-alpha.1`、MIT、`.snupkg`、`WowUI.Compiler` 分析器 + `buildTransitive/WowUI.Compiler.props`）+ 外部消费者烟雾脚本 `build/pack.ps1` + 6 份开发者文档（含 `docs/BENCHMARKS_AND_AOT.md` 与 `docs/CROSS_PLATFORM.md`） | 可用 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | 全 4 目标 Win32 Native AOT 0 IL 警告且零 `SkiaSharp` 污染，纳入 `build/check-aot-budget.ps1` 门禁：`Demo.Desktop`（14.13/16.00 MB，213.0 ms）、`Demo.Gallery`（10.55/12.50 MB，173.0 ms）、`Demo.HotReload`（9.71/11.50 MB，184.0 ms）、`wowui-lsp`（3.86/5.50 MB，28.3 ms）（仅 win-x64 已验证） | 可用 |
-| CI 工作流 | 已落地 `.github/workflows/ci.yml`（4 作业：零署名校验、`windows-x64` 构建/测试/ZeroAlloc/AOT 预算/NuGet 打包、`ubuntu`/`macos` 跨平台无头验证含 M9 跨平台单测、`vscode-extension` Bun E2E + Browser Skwasm JS 单测 + `.vsix`；本地 YAML/脚本校验通过，云端 GitHub Actions 运行待 `M0-08` 接入远程仓库后实测，未验证） | 已编写（云端未验证） |
+| CI 工作流 | 已接入私有远程仓库 `joesdu/wow-ui` 并在 GitHub Actions 首次推送即 5/5 作业全绿通过（Run `49878629309`：`Commit Attribution Guard` 6s、`Windows x64` 5m52s、`Cross-Platform linux-x64` 3m49s、`Cross-Platform macos-arm64` 2m26s、`VS Code Extension` 11s，产出全部 5 份产物：`wowui-nupkgs`、`wowui-lsp-{win-x64,linux-x64,osx-arm64}`、`wowui-vscode-vsix`）（`M0-08`、`M10-05` 完成） | 可用 |
 
 ## 1. 已知技术债（TD）
 
@@ -56,7 +56,7 @@
 | TD-11 | ~~为压制 87 条 CA 警告，`AnalysisLevel` 由 `latest-recommended` 降为 `latest`~~ 已解决 | M0-06 ✔ |
 | TD-12 | ~~Swapchain 在窗口缩放 / 最小化 / DPI 变化时的行为未专门验证~~ 已解决 | M4-02 ✔ |
 | TD-13 | ~~`DualThreadPipelined` 仅为枚举值，未实现~~ 已解决 | M4-09 ✔ |
-| TD-14 | CI 工作流 `.github/workflows/ci.yml` 已于 `M10-05` 落地并完成本地校验，尚待用户提供远程仓库以在云端实际触发运行（云端执行未验证） | M10-05 ✔（工作流）、M0-08（远程仓库） |
+| TD-14 | ~~CI 工作流云端实跑待接入远程仓库验证~~ 已解决：经用户确认创建私有仓库 `joesdu/wow-ui` 并推送 `main`，GitHub Actions Run `49878629309` 全部 5 个作业（含 `windows-latest`、`ubuntu-latest`、`macos-latest` 与 `vscode-extension`）首次即全绿通过 | M10-05 ✔、M0-08 ✔ |
 | TD-15 | ~~冷启动阶段拆分采集与 AOT 预算待收敛~~ 已解决：`M4-07` 按需加载 CJK 字体将字体 I/O 由 `22.1 MB / 26.8 ms` 降至 `3.3 MB / 9.7 ms`；`M10-03` 建立全 4 个 AOT 目标的显式体积与 5 轮中位冷启动预算（`build/aot-budgets.json`）及自动化门禁 `build/check-aot-budget.ps1`（含 `Speed` vs `Size` 评估，剩余主耗时为 Vulkan 上下文初始化 ~97 ms + Swapchain ~25 ms，实测全部远低于 300 ms 预算） | M4-07 ✔、M10-03 ✔ |
 
 ## 2. 待决策事项（D）
@@ -96,7 +96,14 @@
 - [x] **M0-07** 本地一键校验脚本 `build/verify.ps1`。完成于 2026-12-16。
   - 步骤：完整重建（`--no-incremental -warnaserror`，避免增量构建漏报警告）→ 测试 → 无头演示 → 可选 `-Gpu`（支持 `-Screenshot`）→ 可选 `-Aot`（检查 MSVC 工具链、警告视为错误的 AOT 发布、产物冒烟测试）；失败即停止，后续步骤标为 SKIP，返回退出码 1。脚本保持纯 ASCII，兼容 Windows PowerShell 5.1。
   - 验证：`.\build\verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全部 6 步通过（约 33 s，退出码 0）；反向探针：临时加入只产生 CS0168 警告的文件 → 构建步骤失败、退出码 1；临时加入必失败测试 → 测试步骤失败、退出码 1；探针已删除。
-- [ ] **M0-08** CI（可选，需用户提供远程仓库）：Windows runner 执行 `build/verify.ps1`（不带 `-Gpu`）；GPU 与 AOT 验证保留为本地步骤。
+- [x] **M0-08** CI：接入 GitHub 私有远程仓库 `joesdu/wow-ui` 并激活云端多平台 GitHub Actions 工作流。（TD-14；至此里程碑 **M0 100% 完成**）完成于 2026-12-17。
+  - 实现：经用户确认创建私有仓库 `https://github.com/joesdu/wow-ui`，关联 `origin`（SSH `git@github.com:joesdu/wow-ui.git`）并将 `main` 全部 164 个严格零署名提交推送至远端，自动触发 `.github/workflows/ci.yml`。
+  - 验证：GitHub Actions Run `49878629309`（`https://github.com/joesdu/wow-ui/actions/runs/49878629309`）首次运行即 **5/5 作业全绿通过**：
+    - `Commit Attribution Guard`（`ubuntu-latest`，6s）：全量提交通过 `.githooks/commit-msg` 零署名校验；
+    - `Windows x64 (Build, Test, AOT Budget & Pack)`（`windows-latest`，5m52s）：Debug/Release `--no-incremental -warnaserror` 0 警告、全量单测 + Release `ZeroAlloc` 回归、5 个无头演示、`build/check-aot-budget.ps1 -SkipGpu` 4/4 Native AOT 0 IL 警告、`build/pack.ps1` 21 包打包与外部消费者烟雾通过，上传 `wowui-nupkgs` 与 `wowui-lsp-win-x64`；
+    - `Cross-Platform (linux-x64)`（`ubuntu-latest`，3m49s）：全仓 0 警告、全量单测 + M9 跨平台套件、无头演示、`linux-x64` Native AOT `wowui-lsp` 0 IL 警告与 `--stdio` 往返通过，上传 `wowui-lsp-linux-x64`；
+    - `Cross-Platform (macos-arm64)`（`macos-latest` Apple Silicon，2m26s）：全仓 30 项目 0 警告、全量单测 + M9 跨平台套件、无头演示、`osx-arm64` Native AOT `wowui-lsp` 0 IL 警告与 `--stdio` 往返通过，上传 `wowui-lsp-osx-arm64`；
+    - `VS Code Extension (Bun Test & VSIX Package)`（`ubuntu-latest`，11s）：拉取 `wowui-lsp-linux-x64` 实跑 Bun E2E（真实 Linux AOT LSP）+ Browser Skwasm JS 单测 + 语法字节一致校验 + OPC `.vsix` 打包，上传 `wowui-vscode-vsix`。
 
 ## M1 核心运行时正确性加固（先修地基）
 
