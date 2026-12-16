@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M1-03`（`Computed` push-pull + 版本号 + 循环检测）。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M1-04`（`NodeArena` 测试补全）。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -22,7 +22,7 @@
 | :--- | :--- | :--- |
 | 工程结构 | 26 个项目、`WowUI.slnx`、中央包管理、.NET SDK 11.0.101 | 可用 |
 | Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，截屏验收通过，退出码 0 | 原型 |
-| 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、按次重建依赖、Dispose 释放订阅、每应用/窗口独立调度器、线程亲和性与 `Batch()` 批处理、跨调度器读取守卫已就绪 | 可用 |
+| 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | 基础桥接可用，测试覆盖少 | 原型 |
 | Design Token + CSS-in-C# | 三层 Token、Builder、哈希缓存、计算样式重置、特异性级联、内联样式覆盖与 `color`/`font-size`/`font-weight`/`line-height` 沿树继承可用；尚无完整选择器引擎与跨组件作用域 | 原型 |
 | 布局引擎 | 简化 Flexbox（无 wrap/shrink/min/max/百分比/定位/Grid） | 原型 |
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 77 个 xUnit 测试 | 持续扩充 |
+| 测试 | 102 个 xUnit 测试 | 持续扩充 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
@@ -104,9 +104,9 @@
 - [x] **M1-02** 调度器实例化与批处理：每个应用/窗口持有自己的 `ReactiveScheduler`；提供 `Batch()`；非 UI 线程写入必须经 `PostToFrame` 封送，Debug 下断言线程。（TD-02）完成于 2026-12-16。
   - 实现：按线程隔离与词法作用域（`ReactiveScheduler.EnterScope()` → `ReactiveSchedulerScope`）支持每应用/每窗口独立 `ReactiveScheduler`（保留 `Current` 线程局部默认兼容，使编译生成的 `new ReactiveEffect(() => ...)` 自动绑定作用域调度器）；实现支持嵌套与异常安全的 `Batch()` 批处理（合并观察者通知并在最外层批处理结束前阻止 `FlushFrame` 提前暴露中间态）；实现所有权线程亲和性校验（`OwnerThreadId` / `CheckAccess` / `VerifyAccess`，非拥有线程直接写入/刷帧/批处理/释放抛 `InvalidOperationException`，强制经 `PostToFrame` 封送）；将依赖追踪上下文改为线程局部并增加跨调度器读取守卫（禁止静默漏追踪，明确抛 `InvalidOperationException`，保留 `Peek()` 作为显式非追踪读取）。
   - 验证：新增 `ReactiveSchedulerTests` 23 个测试（旧实现上 6 个缺陷复现测试失败，新实现全过；含多线程 `PostToFrame` 并发、双窗口 `CounterCard` 隔离、R3/Rx/MVVM 跨线程封送、嵌套与异常 `Batch`）；`build/verify.ps1 -Gpu -Aot` 全部通过（49/49 测试、0 警告、0 个 IL 警告、AOT 10.5 MB、GPU/AOT 冒烟 45/45 帧）。
-- [ ] **M1-03** `Computed` 采用 push-pull + 版本号；检测循环依赖并抛出明确异常。
-  - 补充范围（M1-01 中发现）：未被观察的 `Computed` 不应长期持有上游订阅（可休眠并用版本号校验缓存）；Effect 在运行中写入自身依赖导致同一帧无限重跑时需有迭代上限与明确异常。
-  - 验收：惰性求值计数测试；循环依赖测试；丢弃未释放的 Computed 不导致上游订阅者增长。
+- [x] **M1-03** `Computed` 采用 push-pull + 版本号；检测循环依赖并抛出明确异常。完成于 2026-12-16。
+  - 实现：为 `Signal<T>` 与 `Computed<T>` 增加单调递增版本号（`Version`）与调度器全局纪元，实现 `Uninitialized`/`Dirty`/`Check`/`Clean` 状态机 push-pull 惰性求值（上游输出不变时跳过下游 `Computed` 与 `ReactiveEffect` 重算，按依赖读取顺序短路）；实现循环依赖检测（直接自环、多节点环、`Peek` 环与动态成环并支持解环后恢复，抛明确 `InvalidOperationException` 且不记录环边）；实现未观察 `Computed` 自动休眠与活跃切换（零订阅时释放上游订阅、通过版本号校验缓存，丢弃未释放 `Computed` 零泄漏）；在 `ReactiveScheduler.FlushFrame` 中实现按波次计数的 Effect 重入迭代上限（`MaxFlushIterations` 默认 100，支持单帧大量独立 Effect，拦截自写/互写死循环并保持调度器可恢复）。
+  - 验证：新增 `ReactiveComputedTests` 25 个测试（旧实现上 5 个缺陷复现测试失败，新实现全过；含 10,000 个未释放 `Computed` 0 订阅增长、深链/菱形短路、循环检测与异常恢复、500 独立 Effect 与重入超限）；`build/verify.ps1 -Gpu -Aot` 全部通过（102/102 测试、0 警告、0 个 IL 警告、AOT 10.5 MB、GPU/AOT 冒烟 45/45 帧）。
 - [ ] **M1-04** `NodeArena` 测试补全：代数句柄复用、`DestroySubtree`、`MarkDirty` 在 RelayoutBoundary 处截止、`HitTest` 顺序。
   - 验收：新增测试覆盖上述行为。
 - [ ] **M1-05** 组件生命周期：挂载 / 卸载 / 释放顺序，子组件树，`OnMounted` / `OnUnmounting` 钩子，`DisposableBag` 释放验证。
