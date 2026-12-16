@@ -429,6 +429,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
                 if (_rasterThread is { } existing)
                 {
                     existing.Flush();
+                    // Unbind any OpenGL ES context from the dedicated Raster thread before handing execution back to the UI thread
+                    // so subsequent eglMakeCurrent on the UI thread never fails with EGL_BAD_ACCESS.
+                    existing.InvokeBarrier(ReleaseOpenGlesCurrentCore);
                     _maxObservedQueueDepthHistory = Math.Max(_maxObservedQueueDepthHistory, existing.MaxObservedQueueDepth);
                     _backpressureWaitCountHistory += existing.BackpressureWaitCount;
                     existing.Dispose();
@@ -438,6 +441,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             }
             else
             {
+                // Unbind any OpenGL ES context from the current UI thread before the new Raster thread claims it.
+                ReleaseOpenGlesCurrentCore();
                 var next = new ImpellerRasterThread(ExecuteFrameCore);
                 Volatile.Write(ref _rasterThread, next);
                 _executionMode = RenderExecutionMode.DualThreadPipelined;
@@ -767,6 +772,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         _swapchainPhysicalWidth = 0;
         _swapchainPhysicalHeight = 0;
         Volatile.Write(ref _swapchainNeedsRecreate, false);
+        ReleaseOpenGlesCurrentCore();
         _activeVulkanProvider = null;
         _metalDrawableSource = null;
         _glesProvider = null;
@@ -1859,18 +1865,29 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             throw new InvalidOperationException("Vulkan context is not attached to a Win32 window.");
 
         var rawSurface = _vulkanLoader.CreateWin32Surface(_vkInstance, _hInstance, _hwnd);
-        var swapchain = _context.VulkanSwapchainCreateNew(rawSurface);
-        if (swapchain is null)
+        var ownershipTransferred = false;
+        try
         {
-            // Only destroy VkSurfaceKHR manually if swapchain creation failed; on success, Impeller takes ownership.
-            _vulkanLoader.DestroySurface(_vkInstance, rawSurface);
-            throw new InvalidOperationException("ImpellerContext.VulkanSwapchainCreateNew returned null.");
-        }
+            var swapchain = _context.VulkanSwapchainCreateNew(rawSurface);
+            if (swapchain is null)
+            {
+                throw new InvalidOperationException("ImpellerContext.VulkanSwapchainCreateNew returned null.");
+            }
 
-        _swapchainPhysicalWidth = physWidth;
-        _swapchainPhysicalHeight = physHeight;
-        _swapchainNeedsRecreate = false;
-        return swapchain;
+            ownershipTransferred = true;
+            _swapchainPhysicalWidth = physWidth;
+            _swapchainPhysicalHeight = physHeight;
+            _swapchainNeedsRecreate = false;
+            return swapchain;
+        }
+        finally
+        {
+            // Only destroy VkSurfaceKHR manually if swapchain creation failed or threw; on success, Impeller takes ownership.
+            if (!ownershipTransferred && rawSurface != 0)
+            {
+                _vulkanLoader.DestroySurface(_vkInstance, rawSurface);
+            }
+        }
     }
 
     private void CreateProviderSwapchain(IVulkanSurfaceProvider provider, int physWidth, int physHeight)
@@ -1886,39 +1903,61 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             throw new InvalidOperationException($"IVulkanSurfaceProvider ({provider.PlatformLabel}) returned a null VkSurfaceKHR.");
         }
 
-        if (_testRuntime is not null)
+        var ownershipTransferred = false;
+        try
         {
-            if (!_testRuntime.TryCreateVulkanSwapchain(_testContextHandle, rawSurface, out var swapHandle) || swapHandle == 0)
+            if (_testRuntime is not null)
             {
-                _testRuntime.DestroyVulkanSurfaceOnFailure(provider, _vkInstance, rawSurface);
+                if (!_testRuntime.TryCreateVulkanSwapchain(_testContextHandle, rawSurface, out var swapHandle) || swapHandle == 0)
+                {
+                    throw new InvalidOperationException("ImpellerContext.VulkanSwapchainCreateNew returned null.");
+                }
+
+                ownershipTransferred = true;
+                _testSwapchainHandle = swapHandle;
+                _swapchainPhysicalWidth = physWidth;
+                _swapchainPhysicalHeight = physHeight;
+                Volatile.Write(ref _swapchainNeedsRecreate, false);
+                return;
+            }
+
+            if (_context is null)
+            {
+                throw new InvalidOperationException("Vulkan ImpellerContext is null.");
+            }
+
+            var swapchain = _context.VulkanSwapchainCreateNew(rawSurface);
+            if (swapchain is null)
+            {
                 throw new InvalidOperationException("ImpellerContext.VulkanSwapchainCreateNew returned null.");
             }
 
-            _testSwapchainHandle = swapHandle;
+            ownershipTransferred = true;
+            _swapchain = swapchain;
             _swapchainPhysicalWidth = physWidth;
             _swapchainPhysicalHeight = physHeight;
             Volatile.Write(ref _swapchainNeedsRecreate, false);
-            return;
         }
-
-        if (_context is null)
+        finally
         {
-            DestroyVulkanSurfaceWithProvider(provider, _vkInstance, rawSurface);
-            throw new InvalidOperationException("Vulkan ImpellerContext is null.");
+            // Only destroy VkSurfaceKHR manually if swapchain creation failed or threw; on success, Impeller takes ownership.
+            if (!ownershipTransferred && rawSurface != 0)
+            {
+                if (_testRuntime is not null)
+                {
+                    _testRuntime.DestroyVulkanSurfaceOnFailure(provider, _vkInstance, rawSurface);
+                }
+                else
+                {
+                    DestroyVulkanSurfaceWithProvider(provider, _vkInstance, rawSurface);
+                }
+            }
         }
+    }
 
-        var swapchain = _context.VulkanSwapchainCreateNew(rawSurface);
-        if (swapchain is null)
-        {
-            // Only destroy VkSurfaceKHR manually if swapchain creation failed; on success, Impeller takes ownership.
-            DestroyVulkanSurfaceWithProvider(provider, _vkInstance, rawSurface);
-            throw new InvalidOperationException("ImpellerContext.VulkanSwapchainCreateNew returned null.");
-        }
-
-        _swapchain = swapchain;
-        _swapchainPhysicalWidth = physWidth;
-        _swapchainPhysicalHeight = physHeight;
-        Volatile.Write(ref _swapchainNeedsRecreate, false);
+    private void ReleaseOpenGlesCurrentCore()
+    {
+        _glesProvider?.ReleaseCurrent();
     }
 
     private static unsafe void DestroyVulkanSurfaceWithProvider(IVulkanSurfaceProvider provider, nint vkInstance, nint vkSurface)
@@ -1934,15 +1973,17 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
         if (destroyFnPtr == 0) return;
 
+        // VkSurfaceKHR is always a 64-bit Vulkan non-dispatchable handle (uint64_t), even on 32-bit platforms.
+        var surfaceHandle = unchecked((ulong)(nuint)vkSurface);
         if (OperatingSystem.IsWindows())
         {
-            var destroyFn = (delegate* unmanaged[Stdcall]<nint, nint, nint, void>)destroyFnPtr;
-            destroyFn(vkInstance, vkSurface, 0);
+            var destroyFn = (delegate* unmanaged[Stdcall]<nint, ulong, nint, void>)destroyFnPtr;
+            destroyFn(vkInstance, surfaceHandle, 0);
         }
         else
         {
-            var destroyFn = (delegate* unmanaged[Cdecl]<nint, nint, nint, void>)destroyFnPtr;
-            destroyFn(vkInstance, vkSurface, 0);
+            var destroyFn = (delegate* unmanaged[Cdecl]<nint, ulong, nint, void>)destroyFnPtr;
+            destroyFn(vkInstance, surfaceHandle, 0);
         }
     }
 
@@ -3189,6 +3230,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         _vkInstance = 0;
         _hInstance = 0;
         Volatile.Write(ref _hwnd, 0);
+        ReleaseOpenGlesCurrentCore();
         _activeVulkanProvider = null;
         _contextVulkanProvider = null;
         _metalDrawableSource = null;
@@ -3215,14 +3257,22 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         {
             if (Interlocked.Exchange(ref _disposedFlag, 1) != 0) return;
 
-            var raster = Interlocked.Exchange(ref _rasterThread, null);
+            var raster = _rasterThread;
             if (raster is not null)
             {
-                // Execute swapchain + Vulkan context disposal on the owning Raster thread before joining it.
-                raster.InvokeBarrier(ReleaseGpuResourcesCore);
-                _maxObservedQueueDepthHistory = Math.Max(_maxObservedQueueDepthHistory, raster.MaxObservedQueueDepth);
-                _backpressureWaitCountHistory += raster.BackpressureWaitCount;
-                raster.Dispose();
+                // Keep _rasterThread published until after the shutdown barrier and thread join complete so any
+                // re-entrant call from RasterFrameExecuting still trips ThrowIfOnRasterThread instead of deadlocking on _lifecycleLock.
+                try
+                {
+                    raster.InvokeBarrier(ReleaseGpuResourcesCore);
+                    _maxObservedQueueDepthHistory = Math.Max(_maxObservedQueueDepthHistory, raster.MaxObservedQueueDepth);
+                    _backpressureWaitCountHistory += raster.BackpressureWaitCount;
+                }
+                finally
+                {
+                    raster.Dispose();
+                    Volatile.Write(ref _rasterThread, null);
+                }
             }
             else
             {

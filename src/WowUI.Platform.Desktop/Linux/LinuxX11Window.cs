@@ -39,6 +39,7 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
     private const int ClientMessageEventType = 33;
 
     private const uint DoubleClickThresholdMs = 450u;
+    private static int s_xlibThreadsInitialized;
 
     private readonly int _screen;
     private readonly nuint _wmProtocolsAtom;
@@ -114,6 +115,10 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
             _wakeWriteFd = pipeFds[1];
         }
 
+        // Xlib requires XInitThreads() before any other X11 call (including XOpenDisplay) when multiple threads
+        // (UI event thread + dedicated Impeller Vulkan Raster thread) share Display*.
+        _ = EnsureXlibThreadsInitialized(ref s_xlibThreadsInitialized, XInitThreads);
+
         _display = XOpenDisplay(null);
         if (_display == 0)
         {
@@ -154,6 +159,20 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
             Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// Ensures Xlib thread-safety initialization (<c>XInitThreads</c>) is invoked exactly once prior to <c>XOpenDisplay</c>.
+    /// </summary>
+    public static bool EnsureXlibThreadsInitialized(ref int initializedFlag, Func<int> initThreads)
+    {
+        ArgumentNullException.ThrowIfNull(initThreads);
+        if (Interlocked.Exchange(ref initializedFlag, 1) != 0)
+        {
+            return true;
+        }
+
+        return initThreads() != 0;
     }
 
     /// <summary>Creates a <see cref="LinuxVulkanSurfaceProvider"/> targeting this X11 display and window.</summary>
@@ -625,6 +644,9 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
         [FieldOffset(0)] public XConfigureEvent Configure;
         [FieldOffset(0)] public XClientMessageEvent ClientMessage;
     }
+
+    [LibraryImport(LibX11)]
+    private static partial int XInitThreads();
 
     [LibraryImport(LibX11)]
     private static partial nint XOpenDisplay(byte* displayName);

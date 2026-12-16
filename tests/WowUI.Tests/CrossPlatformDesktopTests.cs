@@ -49,12 +49,18 @@ public sealed class CrossPlatformDesktopTests
 
     private sealed class FakeOpenGlesFramebufferProvider : IOpenGlesFramebufferProvider
     {
+        private int _boundThreadId;
+
         public ulong FramebufferHandle { get; set; } = 42UL;
         public ImpellerPixelFormat PixelFormat { get; set; } = ImpellerPixelFormat.kImpellerPixelFormatRGBA8888;
         public bool MakeCurrentSucceeds { get; set; } = true;
+        public bool EnforceSingleThreadAffinity { get; set; }
         public int MakeCurrentCalls { get; private set; }
+        public int ReleaseCurrentCalls { get; private set; }
         public int SwapBuffersCalls { get; private set; }
         public int ProcLookupCalls { get; private set; }
+        public int BadAccessFailures { get; private set; }
+        public int BoundThreadId => Volatile.Read(ref _boundThreadId);
         public bool IsDisposed { get; private set; }
 
         public nint GetProcAddress(string procName)
@@ -66,7 +72,32 @@ public sealed class CrossPlatformDesktopTests
         public bool MakeCurrent()
         {
             MakeCurrentCalls++;
-            return MakeCurrentSucceeds;
+            if (!MakeCurrentSucceeds) return false;
+
+            var tid = Environment.CurrentManagedThreadId;
+            if (EnforceSingleThreadAffinity)
+            {
+                var current = Volatile.Read(ref _boundThreadId);
+                if (current != 0 && current != tid)
+                {
+                    // Simulates EGL_BAD_ACCESS when context is still current on another thread.
+                    BadAccessFailures++;
+                    return false;
+                }
+            }
+
+            Volatile.Write(ref _boundThreadId, tid);
+            return true;
+        }
+
+        public void ReleaseCurrent()
+        {
+            ReleaseCurrentCalls++;
+            var tid = Environment.CurrentManagedThreadId;
+            if (!EnforceSingleThreadAffinity || Volatile.Read(ref _boundThreadId) == tid)
+            {
+                Volatile.Write(ref _boundThreadId, 0);
+            }
         }
 
         public void SwapBuffers() => SwapBuffersCalls++;
@@ -98,6 +129,7 @@ public sealed class CrossPlatformDesktopTests
         public int LastPhysHeight { get; private set; }
 
         public bool FailNextSwapchainCreate { get; set; }
+        public bool ThrowOnNextSwapchainCreate { get; set; }
         public bool FailNextVulkanPresent { get; set; }
         public bool FailNextMetalContext { get; set; }
 
@@ -113,6 +145,12 @@ public sealed class CrossPlatformDesktopTests
 
         public bool TryCreateVulkanSwapchain(nint contextHandle, nint vkSurfaceKhr, out nint swapchainHandle)
         {
+            if (ThrowOnNextSwapchainCreate)
+            {
+                ThrowOnNextSwapchainCreate = false;
+                throw new InvalidOperationException("Simulated native exception inside VulkanSwapchainCreateNew.");
+            }
+
             if (FailNextSwapchainCreate)
             {
                 FailNextSwapchainCreate = false;
@@ -1068,5 +1106,245 @@ public sealed class CrossPlatformDesktopTests
             Assert.False(linuxClip.SetText("hello"));
             Assert.False(linuxClip.Clear());
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // 10. Astra Audit Regression Tests (P0 & P1 ABI / Lifecycle / Thread Safety)
+    // -------------------------------------------------------------------------
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int VkCreateWaylandSurfaceDelegate(nint vkInstance, in VkWaylandSurfaceCreateInfoKHR info, nint alloc, out ulong surface);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int VkCreateXlibSurfaceDelegate(nint vkInstance, in VkXlibSurfaceCreateInfoKHR info, nint alloc, out ulong surface);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int VkCreateAndroidSurfaceDelegate(nint vkInstance, in VkAndroidSurfaceCreateInfoKHR info, nint alloc, out ulong surface);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void VkDestroySurfaceDelegate(nint vkInstance, ulong surface, nint alloc);
+
+    [Fact]
+    public void UnixVulkanLoader_Uses64BitSurfaceHandles_AndGuards32BitTruncation()
+    {
+        const ulong HighBitHandle = 0xDEAD_BEEF_1234_5678UL;
+        nint capturedWlDisplay = 0;
+        nuint capturedX11Window = 0;
+        nint capturedAndroidWindow = 0;
+        ulong destroyedSurface = 0;
+
+        VkCreateWaylandSurfaceDelegate createWl = (_, in info, _, out surface) =>
+        {
+            capturedWlDisplay = info.display;
+            surface = HighBitHandle;
+            return 0;
+        };
+        VkCreateXlibSurfaceDelegate createXlib = (_, in info, _, out surface) =>
+        {
+            capturedX11Window = info.window;
+            surface = HighBitHandle + 1UL;
+            return 0;
+        };
+        VkCreateAndroidSurfaceDelegate createAndroid = (_, in info, _, out surface) =>
+        {
+            capturedAndroidWindow = info.window;
+            surface = HighBitHandle + 2UL;
+            return 0;
+        };
+        VkDestroySurfaceDelegate destroySurface = (_, surface, _) => destroyedSurface = surface;
+
+        var createWlPtr = Marshal.GetFunctionPointerForDelegate(createWl);
+        var createXlibPtr = Marshal.GetFunctionPointerForDelegate(createXlib);
+        var createAndroidPtr = Marshal.GetFunctionPointerForDelegate(createAndroid);
+        var destroyPtr = Marshal.GetFunctionPointerForDelegate(destroySurface);
+
+        using var loader = UnixVulkanLoader.FromProcResolver((_, namePtr) =>
+        {
+            var name = Marshal.PtrToStringUTF8(namePtr);
+            return name switch
+            {
+                "vkCreateWaylandSurfaceKHR" => createWlPtr,
+                "vkCreateXlibSurfaceKHR" => createXlibPtr,
+                "vkCreateAndroidSurfaceKHR" => createAndroidPtr,
+                "vkDestroySurfaceKHR" => destroyPtr,
+                _ => 0
+            };
+        });
+
+        // Full 64-bit non-dispatchable handles round-trip with zero stack corruption or high-bit truncation
+        var wlHandle = loader.CreateWaylandSurfaceHandle(0x100, 0x200, 0x300);
+        Assert.Equal(HighBitHandle, wlHandle);
+        Assert.Equal((nint)0x200, capturedWlDisplay);
+
+        var xlibHandle = loader.CreateXlibSurfaceHandle(0x100, 0x400, 0x500u);
+        Assert.Equal(HighBitHandle + 1UL, xlibHandle);
+        Assert.Equal((nuint)0x500u, capturedX11Window);
+
+        var androidHandle = loader.CreateAndroidSurfaceHandle(0x100, 0x600);
+        Assert.Equal(HighBitHandle + 2UL, androidHandle);
+        Assert.Equal((nint)0x600, capturedAndroidWindow);
+
+        loader.DestroySurface(0x100, HighBitHandle);
+        Assert.Equal(HighBitHandle, destroyedSurface);
+
+        // Keep unmanaged delegate thunks alive across all native calls
+        GC.KeepAlive(createWl);
+        GC.KeepAlive(createXlib);
+        GC.KeepAlive(createAndroid);
+        GC.KeepAlive(destroySurface);
+
+        // 32-bit IntPtr conversion guard prevents silent truncation of >32-bit VkSurfaceKHR handles
+        Assert.Equal(unchecked((nint)HighBitHandle), UnixVulkanLoader.ConvertSurfaceHandleToIntPtr(HighBitHandle, pointerByteSize: 8));
+        Assert.Equal((nint)0x12345678, UnixVulkanLoader.ConvertSurfaceHandleToIntPtr(0x12345678UL, pointerByteSize: 4));
+        Assert.Throws<OverflowException>(() => UnixVulkanLoader.ConvertSurfaceHandleToIntPtr(HighBitHandle, pointerByteSize: 4));
+    }
+
+    [Fact]
+    public void LinuxWaylandWindow_SeatV5ListenerTablesCapabilitiesAndInitialConfigureLoop()
+    {
+        // Complete v5 listener slot counts prevent out-of-bounds vtable dispatch for wl_pointer.frame/axis_* & wl_keyboard.repeat_info
+        Assert.Equal(5u, LinuxWaylandWindow.MaxSupportedWlSeatVersion);
+        Assert.Equal(2, LinuxWaylandWindow.WlSeatListenerSlotCount);
+        Assert.Equal(9, LinuxWaylandWindow.WlPointerListenerSlotCount);
+        Assert.Equal(6, LinuxWaylandWindow.WlKeyboardListenerSlotCount);
+        Assert.Equal(4, LinuxWaylandWindow.WlOutputListenerSlotCount);
+
+        // wl_seat.capabilities state machine avoids missing_capability errors and cleans up removed devices
+        var none = LinuxWaylandWindow.EvaluateSeatCapabilities(0u, hasPointer: false, hasKeyboard: false);
+        Assert.Equal((false, false, false, false), none);
+
+        var ptrOnly = LinuxWaylandWindow.EvaluateSeatCapabilities(LinuxWaylandWindow.WlSeatCapabilityPointer, hasPointer: false, hasKeyboard: false);
+        Assert.Equal((true, false, false, false), ptrOnly);
+
+        var bothAdded = LinuxWaylandWindow.EvaluateSeatCapabilities(
+            LinuxWaylandWindow.WlSeatCapabilityPointer | LinuxWaylandWindow.WlSeatCapabilityKeyboard,
+            hasPointer: true,
+            hasKeyboard: false);
+        Assert.Equal((false, false, true, false), bothAdded);
+
+        var ptrRemoved = LinuxWaylandWindow.EvaluateSeatCapabilities(
+            LinuxWaylandWindow.WlSeatCapabilityKeyboard,
+            hasPointer: true,
+            hasKeyboard: true);
+        Assert.Equal((false, true, false, false), ptrRemoved);
+
+        // Initial xdg_surface.configure loop dispatches until acked (avoiding unconfigured_buffer disconnect)
+        var acked = false;
+        var dispatches = 0;
+        var ok = LinuxWaylandWindow.WaitForInitialConfigureLoop(
+            isInitialConfigureAcked: () => acked,
+            isClosing: () => false,
+            dispatchNextEvents: () =>
+            {
+                dispatches++;
+                if (dispatches == 3) acked = true;
+                return 1;
+            });
+        Assert.True(ok);
+        Assert.Equal(3, dispatches);
+
+        // Compositor error (<0) or close before initial configure fails cleanly
+        Assert.False(LinuxWaylandWindow.WaitForInitialConfigureLoop(() => false, () => false, () => -1));
+        Assert.False(LinuxWaylandWindow.WaitForInitialConfigureLoop(() => false, () => true, () => 1));
+    }
+
+    [Fact]
+    public void LinuxX11Window_EnsureXlibThreadsInitialized_RunsOnceIdempotently()
+    {
+        var flag = 0;
+        var calls = 0;
+        Assert.True(LinuxX11Window.EnsureXlibThreadsInitialized(ref flag, () => { calls++; return 1; }));
+        Assert.True(LinuxX11Window.EnsureXlibThreadsInitialized(ref flag, () => { calls++; return 1; }));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public void VulkanSurface_SwapchainException_DestroysRawSurfaceWithoutLeak()
+    {
+        var runtime = new FakeSurfaceTestRuntime { ThrowOnNextSwapchainCreate = true };
+        using var backend = new ImpellerRenderBackend(runtime, ImpellerGraphicsApi.Vulkan, RenderExecutionMode.SingleThreaded);
+        using var provider = new FakeVulkanSurfaceProvider("Linux-Wayland");
+
+        Assert.Throws<InvalidOperationException>(() => backend.AttachVulkanSurface(provider, 1280, 720, 1f));
+        Assert.Equal(1, runtime.DestroySurfaceOnFailureCount);
+        Assert.False(backend.IsContextAlive);
+        Assert.Equal(1, runtime.ContextDisposeCount);
+    }
+
+    [Fact]
+    public void OpenGlesFramebuffer_ModeSwitch_ReleasesCurrentContextBeforeTransferringThreads()
+    {
+        var runtime = new FakeSurfaceTestRuntime();
+        using var backend = new ImpellerRenderBackend(runtime, ImpellerGraphicsApi.OpenGLES, RenderExecutionMode.SingleThreaded);
+        using var glesProvider = new FakeOpenGlesFramebufferProvider
+        {
+            FramebufferHandle = 9UL,
+            EnforceSingleThreadAffinity = true
+        };
+
+        var dl = CreateSampleDisplayList();
+
+        // Start in SingleThreaded mode: GLES context is bound to the UI thread
+        backend.AttachOpenGlesFramebuffer(glesProvider, 1080, 1920, 2f);
+        backend.SubmitFrame(dl, 540f, 960f, 2f);
+        Assert.Equal(1, backend.GpuPresentedFrames);
+        Assert.Equal(Environment.CurrentManagedThreadId, glesProvider.BoundThreadId);
+        Assert.Equal(0, glesProvider.BadAccessFailures);
+
+        // Switch SingleThreaded -> DualThreadPipelined: ReleaseCurrent() MUST unbind UI thread before Raster thread calls MakeCurrent()
+        backend.SetExecutionMode(RenderExecutionMode.DualThreadPipelined);
+        Assert.Equal(1, glesProvider.ReleaseCurrentCalls);
+        backend.SubmitFrame(dl, 540f, 960f, 2f);
+        backend.Flush();
+        Assert.Equal(2, backend.GpuPresentedFrames);
+        Assert.Equal(0, glesProvider.BadAccessFailures);
+        Assert.Equal(backend.RasterThreadId, glesProvider.BoundThreadId);
+
+        // Switch DualThreadPipelined -> SingleThreaded: ReleaseCurrent() MUST run on Raster thread before UI thread calls MakeCurrent()
+        backend.SetExecutionMode(RenderExecutionMode.SingleThreaded);
+        Assert.Equal(2, glesProvider.ReleaseCurrentCalls);
+        backend.SubmitFrame(dl, 540f, 960f, 2f);
+        Assert.Equal(3, backend.GpuPresentedFrames);
+        Assert.Equal(0, glesProvider.BadAccessFailures);
+        Assert.Equal(Environment.CurrentManagedThreadId, glesProvider.BoundThreadId);
+
+        // Detach unbinds current thread cleanly
+        backend.DetachSurfaceKeepContext();
+        Assert.Equal(0, glesProvider.BoundThreadId);
+    }
+
+    [Fact]
+    public async Task ImpellerRenderBackend_Dispose_ReEntrantCallFromRasterCallback_ThrowsInsteadOfDeadlocking()
+    {
+        var backend = new ImpellerRenderBackend(ImpellerGraphicsApi.Vulkan, RenderExecutionMode.DualThreadPipelined);
+        using var inCallback = new ManualResetEventSlim(false);
+        using var disposeEntered = new ManualResetEventSlim(false);
+        Exception? reEntrantDisposeError = null;
+        Exception? reEntrantResizeError = null;
+
+        backend.RasterFrameExecuting += _frame =>
+        {
+            inCallback.Set();
+            disposeEntered.Wait(TimeSpan.FromSeconds(5));
+            // Wait deterministically until Dispose() acquires _lifecycleLock and sets IsDisposed before entering InvokeBarrier.
+            _ = SpinWait.SpinUntil(() => backend.IsDisposed, TimeSpan.FromSeconds(5));
+            try { backend.Dispose(); } catch (Exception ex) { reEntrantDisposeError = ex; }
+            try { backend.OnSurfaceChanged(640, 480, 1f); } catch (Exception ex) { reEntrantResizeError = ex; }
+        };
+
+        var dl = CreateSampleDisplayList();
+        backend.SubmitFrame(dl, 800f, 600f, 1f);
+        Assert.True(inCallback.Wait(TimeSpan.FromSeconds(5)));
+
+        var disposeTask = Task.Run(() =>
+        {
+            disposeEntered.Set();
+            backend.Dispose();
+        });
+
+        await disposeTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.IsType<InvalidOperationException>(reEntrantDisposeError);
+        Assert.IsType<InvalidOperationException>(reEntrantResizeError);
+        Assert.True(backend.IsDisposed);
     }
 }

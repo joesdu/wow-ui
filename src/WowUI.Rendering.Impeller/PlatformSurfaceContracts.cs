@@ -73,6 +73,14 @@ public interface IOpenGlesFramebufferProvider : IDisposable
     /// <summary>Makes the backing EGL/OpenGL ES context current on the calling Raster thread.</summary>
     bool MakeCurrent();
 
+    /// <summary>
+    /// Releases the backing EGL/OpenGL ES context from the calling thread
+    /// (e.g. <c>eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT)</c>)
+    /// before migrating execution between threads (such as <see cref="ImpellerRenderBackend.SetExecutionMode"/>)
+    /// so the destination thread never encounters <c>EGL_BAD_ACCESS</c>.
+    /// </summary>
+    void ReleaseCurrent() { }
+
     /// <summary>Swaps the backing EGL/OpenGL ES window surface buffers after Impeller draws and presents.</summary>
     void SwapBuffers();
 }

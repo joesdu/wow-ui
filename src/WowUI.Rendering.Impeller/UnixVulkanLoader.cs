@@ -203,8 +203,28 @@ public sealed unsafe class UnixVulkanLoader : IDisposable
         window = aNativeWindow
     };
 
-    /// <summary>Creates a Wayland <c>VkSurfaceKHR</c> via <c>vkCreateWaylandSurfaceKHR</c>.</summary>
-    public nint CreateWaylandSurface(nint vkInstance, nint wlDisplay, nint wlSurface)
+    /// <summary>
+    /// Converts a 64-bit Vulkan non-dispatchable <c>VkSurfaceKHR</c> handle (<see cref="ulong"/>) into <see cref="nint"/>
+    /// for <c>Avalonia.NImpeller.ImpellerContext.VulkanSwapchainCreateNew(nint)</c>, verifying no high-bit truncation occurs on 32-bit targets.
+    /// </summary>
+    public static nint ConvertSurfaceHandleToIntPtr(ulong surfaceHandle, int pointerByteSize)
+    {
+        if (pointerByteSize >= sizeof(ulong))
+        {
+            return unchecked((nint)surfaceHandle);
+        }
+
+        if (surfaceHandle > uint.MaxValue)
+        {
+            throw new OverflowException(
+                $"64-bit VkSurfaceKHR handle 0x{surfaceHandle:X16} exceeds 32-bit IntPtr range and cannot be passed to VulkanSwapchainCreateNew(nint) without truncation.");
+        }
+
+        return unchecked((nint)(uint)surfaceHandle);
+    }
+
+    /// <summary>Creates a Wayland <c>VkSurfaceKHR</c> as a 64-bit non-dispatchable handle via <c>vkCreateWaylandSurfaceKHR</c>.</summary>
+    public ulong CreateWaylandSurfaceHandle(nint vkInstance, nint wlDisplay, nint wlSurface)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (vkInstance == 0) throw new ArgumentException("VkInstance handle cannot be zero.", nameof(vkInstance));
@@ -217,9 +237,10 @@ public sealed unsafe class UnixVulkanLoader : IDisposable
             throw new InvalidOperationException("vkCreateWaylandSurfaceKHR could not be resolved from the Impeller VkInstance.");
         }
 
-        var createFn = (delegate* unmanaged[Cdecl]<nint, VkWaylandSurfaceCreateInfoKHR*, nint, nint*, int>)createFnPtr;
+        // VkSurfaceKHR is always a 64-bit non-dispatchable Vulkan handle (uint64_t), even on 32-bit architectures.
+        var createFn = (delegate* unmanaged[Cdecl]<nint, VkWaylandSurfaceCreateInfoKHR*, nint, ulong*, int>)createFnPtr;
         var createInfo = BuildWaylandCreateInfo(wlDisplay, wlSurface);
-        nint surface = 0;
+        ulong surface = 0;
         var result = createFn(vkInstance, &createInfo, 0, &surface);
         if (result != 0 || surface == 0)
         {
@@ -229,8 +250,23 @@ public sealed unsafe class UnixVulkanLoader : IDisposable
         return surface;
     }
 
-    /// <summary>Creates an Xlib <c>VkSurfaceKHR</c> via <c>vkCreateXlibSurfaceKHR</c>.</summary>
-    public nint CreateXlibSurface(nint vkInstance, nint xDisplay, nuint xWindow)
+    /// <summary>Creates a Wayland <c>VkSurfaceKHR</c> via <c>vkCreateWaylandSurfaceKHR</c> and validates conversion to <see cref="nint"/>.</summary>
+    public nint CreateWaylandSurface(nint vkInstance, nint wlDisplay, nint wlSurface)
+    {
+        var surface = CreateWaylandSurfaceHandle(vkInstance, wlDisplay, wlSurface);
+        try
+        {
+            return ConvertSurfaceHandleToIntPtr(surface, IntPtr.Size);
+        }
+        catch
+        {
+            DestroySurface(vkInstance, surface);
+            throw;
+        }
+    }
+
+    /// <summary>Creates an Xlib <c>VkSurfaceKHR</c> as a 64-bit non-dispatchable handle via <c>vkCreateXlibSurfaceKHR</c>.</summary>
+    public ulong CreateXlibSurfaceHandle(nint vkInstance, nint xDisplay, nuint xWindow)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (vkInstance == 0) throw new ArgumentException("VkInstance handle cannot be zero.", nameof(vkInstance));
@@ -243,9 +279,10 @@ public sealed unsafe class UnixVulkanLoader : IDisposable
             throw new InvalidOperationException("vkCreateXlibSurfaceKHR could not be resolved from the Impeller VkInstance.");
         }
 
-        var createFn = (delegate* unmanaged[Cdecl]<nint, VkXlibSurfaceCreateInfoKHR*, nint, nint*, int>)createFnPtr;
+        // VkSurfaceKHR is always a 64-bit non-dispatchable Vulkan handle (uint64_t), even on 32-bit architectures.
+        var createFn = (delegate* unmanaged[Cdecl]<nint, VkXlibSurfaceCreateInfoKHR*, nint, ulong*, int>)createFnPtr;
         var createInfo = BuildXlibCreateInfo(xDisplay, xWindow);
-        nint surface = 0;
+        ulong surface = 0;
         var result = createFn(vkInstance, &createInfo, 0, &surface);
         if (result != 0 || surface == 0)
         {
@@ -255,8 +292,23 @@ public sealed unsafe class UnixVulkanLoader : IDisposable
         return surface;
     }
 
-    /// <summary>Creates an Android <c>VkSurfaceKHR</c> via <c>vkCreateAndroidSurfaceKHR</c>.</summary>
-    public nint CreateAndroidSurface(nint vkInstance, nint aNativeWindow)
+    /// <summary>Creates an Xlib <c>VkSurfaceKHR</c> via <c>vkCreateXlibSurfaceKHR</c> and validates conversion to <see cref="nint"/>.</summary>
+    public nint CreateXlibSurface(nint vkInstance, nint xDisplay, nuint xWindow)
+    {
+        var surface = CreateXlibSurfaceHandle(vkInstance, xDisplay, xWindow);
+        try
+        {
+            return ConvertSurfaceHandleToIntPtr(surface, IntPtr.Size);
+        }
+        catch
+        {
+            DestroySurface(vkInstance, surface);
+            throw;
+        }
+    }
+
+    /// <summary>Creates an Android <c>VkSurfaceKHR</c> as a 64-bit non-dispatchable handle via <c>vkCreateAndroidSurfaceKHR</c>.</summary>
+    public ulong CreateAndroidSurfaceHandle(nint vkInstance, nint aNativeWindow)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (vkInstance == 0) throw new ArgumentException("VkInstance handle cannot be zero.", nameof(vkInstance));
@@ -268,9 +320,10 @@ public sealed unsafe class UnixVulkanLoader : IDisposable
             throw new InvalidOperationException("vkCreateAndroidSurfaceKHR could not be resolved from the Impeller VkInstance.");
         }
 
-        var createFn = (delegate* unmanaged[Cdecl]<nint, VkAndroidSurfaceCreateInfoKHR*, nint, nint*, int>)createFnPtr;
+        // VkSurfaceKHR is always a 64-bit non-dispatchable Vulkan handle (uint64_t), even on 32-bit Android ARM.
+        var createFn = (delegate* unmanaged[Cdecl]<nint, VkAndroidSurfaceCreateInfoKHR*, nint, ulong*, int>)createFnPtr;
         var createInfo = BuildAndroidCreateInfo(aNativeWindow);
-        nint surface = 0;
+        ulong surface = 0;
         var result = createFn(vkInstance, &createInfo, 0, &surface);
         if (result != 0 || surface == 0)
         {
@@ -280,20 +333,42 @@ public sealed unsafe class UnixVulkanLoader : IDisposable
         return surface;
     }
 
+    /// <summary>Creates an Android <c>VkSurfaceKHR</c> via <c>vkCreateAndroidSurfaceKHR</c> and validates conversion to <see cref="nint"/>.</summary>
+    public nint CreateAndroidSurface(nint vkInstance, nint aNativeWindow)
+    {
+        var surface = CreateAndroidSurfaceHandle(vkInstance, aNativeWindow);
+        try
+        {
+            return ConvertSurfaceHandleToIntPtr(surface, IntPtr.Size);
+        }
+        catch
+        {
+            DestroySurface(vkInstance, surface);
+            throw;
+        }
+    }
+
     /// <summary>
-    /// Destroys a <c>VkSurfaceKHR</c> via <c>vkDestroySurfaceKHR</c>.
+    /// Destroys a 64-bit <c>VkSurfaceKHR</c> via <c>vkDestroySurfaceKHR</c>.
     /// IMPORTANT: Never call after <c>ImpellerContext.VulkanSwapchainCreateNew</c> succeeds — Impeller takes ownership of the surface.
     /// </summary>
-    public void DestroySurface(nint vkInstance, nint vkSurface)
+    public void DestroySurface(nint vkInstance, ulong vkSurface)
     {
         if (_disposed || vkInstance == 0 || vkSurface == 0) return;
 
         var destroyFnPtr = GetInstanceProcAddr(vkInstance, "vkDestroySurfaceKHR");
         if (destroyFnPtr == 0) return;
 
-        var destroyFn = (delegate* unmanaged[Cdecl]<nint, nint, nint, void>)destroyFnPtr;
+        var destroyFn = (delegate* unmanaged[Cdecl]<nint, ulong, nint, void>)destroyFnPtr;
         destroyFn(vkInstance, vkSurface, 0);
     }
+
+    /// <summary>
+    /// Destroys a <c>VkSurfaceKHR</c> via <c>vkDestroySurfaceKHR</c>.
+    /// IMPORTANT: Never call after <c>ImpellerContext.VulkanSwapchainCreateNew</c> succeeds — Impeller takes ownership of the surface.
+    /// </summary>
+    public void DestroySurface(nint vkInstance, nint vkSurface)
+        => DestroySurface(vkInstance, unchecked((ulong)(nuint)vkSurface));
 
     public void Dispose()
     {

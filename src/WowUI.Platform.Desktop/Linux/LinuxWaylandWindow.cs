@@ -47,6 +47,8 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     private const uint WlSurfaceCommitOpcode = 6u;
     private const uint WlSeatGetPointerOpcode = 0u;
     private const uint WlSeatGetKeyboardOpcode = 1u;
+    private const uint WlPointerReleaseOpcode = 1u;
+    private const uint WlKeyboardReleaseOpcode = 0u;
     private const uint XdgWmBaseDestroyOpcode = 0u;
     private const uint XdgWmBaseGetXdgSurfaceOpcode = 2u;
     private const uint XdgWmBasePongOpcode = 3u;
@@ -56,6 +58,18 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     private const uint XdgToplevelDestroyOpcode = 0u;
     private const uint XdgToplevelSetTitleOpcode = 2u;
     private const uint XdgToplevelSetMinimizedOpcode = 13u;
+
+    // wl_seat capability bitmasks (wayland-client-protocol.h)
+    public const uint WlSeatCapabilityPointer = 1u;
+    public const uint WlSeatCapabilityKeyboard = 2u;
+
+    // Protocol binding version ceilings and exact required listener vtable slot counts.
+    public const uint MaxSupportedWlSeatVersion = 5u;
+    public const int WlSeatListenerSlotCount = 2;      // capabilities, name (v1..v5)
+    public const int WlPointerListenerSlotCount = 9;   // enter, leave, motion, button, axis, frame, axis_source, axis_stop, axis_discrete (v1..v5)
+    public const int WlKeyboardListenerSlotCount = 6;  // keymap, enter, leave, key, modifiers, repeat_info (v1..v5)
+    public const int WlOutputListenerSlotCount = 4;    // geometry, mode, done, scale (v1..v2)
+    private const int MaxInitialConfigureDispatches = 128;
 
     // wl_pointer button codes (<linux/input-event-codes.h>)
     private const uint BtnLeft = 0x110u;
@@ -89,12 +103,15 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     private nint _xdgToplevel;
 
     private nint _registryListener;
+    private nint _seatListener;
     private nint _xdgWmBaseListener;
     private nint _xdgSurfaceListener;
     private nint _xdgToplevelListener;
     private nint _pointerListener;
     private nint _keyboardListener;
     private nint _outputListener;
+    private uint _wlSeatVersion = 1u;
+    private int _initialConfigureAcked;
 
     private int _logicalWidth;
     private int _logicalHeight;
@@ -113,6 +130,7 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     public nint NativeWindowHandle => _wlSurface;
     public nint WlDisplay => _wlDisplay;
     public nint WlSurface => _wlSurface;
+    public bool HasInitialConfigureAcked => Volatile.Read(ref _initialConfigureAcked) != 0;
     public int UiThreadId { get; }
     public int PhysicalWidth { get; private set; }
     public int PhysicalHeight { get; private set; }
@@ -248,13 +266,67 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
 
             SetTitle(title);
             CommitSurface();
-            _ = wl_display_roundtrip(_wlDisplay);
+            _ = wl_display_flush(_wlDisplay);
+
+            // Per xdg-shell protocol, the client must wait for and acknowledge the initial xdg_surface.configure
+            // before attaching/presenting a buffer (otherwise the compositor disconnects with unconfigured_buffer).
+            if (!WaitForInitialConfigureLoop(
+                    () => Volatile.Read(ref _initialConfigureAcked) != 0,
+                    () => IsClosing,
+                    () => wl_display_dispatch(_wlDisplay),
+                    MaxInitialConfigureDispatches))
+            {
+                throw new InvalidOperationException(
+                    "Wayland compositor closed or failed before delivering the initial xdg_surface.configure event.");
+            }
         }
         catch
         {
             Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// Computes which Wayland seat child devices must be created or released in response to a
+    /// <c>wl_seat.capabilities</c> bitmask (pure C# helper verified by cross-platform unit tests).
+    /// </summary>
+    public static (bool CreatePointer, bool DestroyPointer, bool CreateKeyboard, bool DestroyKeyboard)
+        EvaluateSeatCapabilities(uint capabilities, bool hasPointer, bool hasKeyboard)
+    {
+        var wantsPointer = (capabilities & WlSeatCapabilityPointer) != 0;
+        var wantsKeyboard = (capabilities & WlSeatCapabilityKeyboard) != 0;
+        return (
+            CreatePointer: wantsPointer && !hasPointer,
+            DestroyPointer: !wantsPointer && hasPointer,
+            CreateKeyboard: wantsKeyboard && !hasKeyboard,
+            DestroyKeyboard: !wantsKeyboard && hasKeyboard);
+    }
+
+    /// <summary>
+    /// Pumps Wayland event dispatch until the initial <c>xdg_surface.configure</c> is acknowledged,
+    /// returning <see langword="false"/> if the display closes, errors, or exceeds <paramref name="maxIterations"/>.
+    /// </summary>
+    public static bool WaitForInitialConfigureLoop(
+        Func<bool> isInitialConfigureAcked,
+        Func<bool> isClosing,
+        Func<int> dispatchNextEvents,
+        int maxIterations = MaxInitialConfigureDispatches)
+    {
+        ArgumentNullException.ThrowIfNull(isInitialConfigureAcked);
+        ArgumentNullException.ThrowIfNull(isClosing);
+        ArgumentNullException.ThrowIfNull(dispatchNextEvents);
+
+        var limit = Math.Max(1, maxIterations);
+        for (var i = 0; i < limit && !isInitialConfigureAcked() && !isClosing(); i++)
+        {
+            if (dispatchNextEvents() < 0)
+            {
+                return false;
+            }
+        }
+
+        return isInitialConfigureAcked() && !isClosing();
     }
 
     /// <summary>Creates a <see cref="LinuxVulkanSurfaceProvider"/> targeting this Wayland display and surface.</summary>
@@ -463,38 +535,16 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
         else if (iface == "wl_seat" && _wlSeat == 0)
         {
             var seatIface = GetRequiredWaylandInterface("wl_seat_interface");
-            _wlSeat = BindRegistryGlobal(name, "wl_seat", Math.Min(version, 5u), seatIface);
+            _wlSeatVersion = Math.Min(version, MaxSupportedWlSeatVersion);
+            _wlSeat = BindRegistryGlobal(name, "wl_seat", _wlSeatVersion, seatIface);
             if (_wlSeat != 0)
             {
-                var ptrIface = GetRequiredWaylandInterface("wl_pointer_interface");
-                var ptrArgs = stackalloc WlArgument[1];
-                ptrArgs[0] = default;
-                _wlPointer = wl_proxy_marshal_array_flags(_wlSeat, WlSeatGetPointerOpcode, ptrIface, 1, 0, ptrArgs);
-                if (_wlPointer != 0)
-                {
-                    _pointerListener = AllocateListenerTable(
-                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, nint, int, int, void>)&OnPointerEnter,
-                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, nint, void>)&OnPointerLeave,
-                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, int, int, void>)&OnPointerMotion,
-                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, uint, uint, uint, void>)&OnPointerButton,
-                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, uint, int, void>)&OnPointerAxis);
-                    _ = wl_proxy_add_listener(_wlPointer, _pointerListener, _windowToken);
-                }
-
-                var kbIface = GetRequiredWaylandInterface("wl_keyboard_interface");
-                var kbArgs = stackalloc WlArgument[1];
-                kbArgs[0] = default;
-                _wlKeyboard = wl_proxy_marshal_array_flags(_wlSeat, WlSeatGetKeyboardOpcode, kbIface, 1, 0, kbArgs);
-                if (_wlKeyboard != 0)
-                {
-                    _keyboardListener = AllocateListenerTable(
-                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, int, uint, void>)&OnKeyboardKeymap,
-                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, nint, nint, void>)&OnKeyboardEnter,
-                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, nint, void>)&OnKeyboardLeave,
-                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, uint, uint, uint, void>)&OnKeyboardKey,
-                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, uint, uint, uint, uint, void>)&OnKeyboardModifiers);
-                    _ = wl_proxy_add_listener(_wlKeyboard, _keyboardListener, _windowToken);
-                }
+                // Subscribe to wl_seat.capabilities before requesting wl_pointer/wl_keyboard so we never
+                // trigger a missing_capability protocol error on seats without a pointer or keyboard.
+                _seatListener = AllocateListenerTable(
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, void>)&OnSeatCapabilities,
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, byte*, void>)&OnSeatName);
+                _ = wl_proxy_add_listener(_wlSeat, _seatListener, _windowToken);
             }
         }
         else if (iface == "wl_output" && _wlOutput == 0)
@@ -676,6 +726,99 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
         return ptr;
     }
 
+    private void ApplySeatCapabilities(uint capabilities)
+    {
+        if (_wlSeat == 0) return;
+
+        var (createPointer, destroyPointer, createKeyboard, destroyKeyboard) =
+            EvaluateSeatCapabilities(capabilities, _wlPointer != 0, _wlKeyboard != 0);
+
+        if (createPointer)
+        {
+            var ptrIface = GetRequiredWaylandInterface("wl_pointer_interface");
+            var ptrArgs = stackalloc WlArgument[1];
+            ptrArgs[0] = default;
+            _wlPointer = wl_proxy_marshal_array_flags(_wlSeat, WlSeatGetPointerOpcode, ptrIface, _wlSeatVersion, 0, ptrArgs);
+            if (_wlPointer != 0)
+            {
+                // Complete wl_pointer v5 listener table (all 9 slots: enter..axis_discrete) to prevent OOB vtable calls.
+                _pointerListener = AllocateListenerTable(
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, nint, int, int, void>)&OnPointerEnter,
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, nint, void>)&OnPointerLeave,
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, int, int, void>)&OnPointerMotion,
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, uint, uint, uint, void>)&OnPointerButton,
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, uint, int, void>)&OnPointerAxis,
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, void>)&OnPointerFrame,
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, void>)&OnPointerAxisSource,
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, uint, void>)&OnPointerAxisStop,
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, int, void>)&OnPointerAxisDiscrete);
+                _ = wl_proxy_add_listener(_wlPointer, _pointerListener, _windowToken);
+            }
+        }
+        else if (destroyPointer)
+        {
+            ReleasePointerProxy();
+        }
+
+        if (createKeyboard)
+        {
+            var kbIface = GetRequiredWaylandInterface("wl_keyboard_interface");
+            var kbArgs = stackalloc WlArgument[1];
+            kbArgs[0] = default;
+            _wlKeyboard = wl_proxy_marshal_array_flags(_wlSeat, WlSeatGetKeyboardOpcode, kbIface, _wlSeatVersion, 0, kbArgs);
+            if (_wlKeyboard != 0)
+            {
+                // Complete wl_keyboard v5 listener table (all 6 slots: keymap..repeat_info) to prevent OOB vtable calls.
+                _keyboardListener = AllocateListenerTable(
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, int, uint, void>)&OnKeyboardKeymap,
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, nint, nint, void>)&OnKeyboardEnter,
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, nint, void>)&OnKeyboardLeave,
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, uint, uint, uint, void>)&OnKeyboardKey,
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, uint, uint, uint, uint, void>)&OnKeyboardModifiers,
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, int, int, void>)&OnKeyboardRepeatInfo);
+                _ = wl_proxy_add_listener(_wlKeyboard, _keyboardListener, _windowToken);
+            }
+        }
+        else if (destroyKeyboard)
+        {
+            ReleaseKeyboardProxy();
+        }
+    }
+
+    private void ReleasePointerProxy()
+    {
+        if (_wlPointer != 0)
+        {
+            if (_wlSeatVersion >= 3u)
+            {
+                _ = wl_proxy_marshal_array_flags(_wlPointer, WlPointerReleaseOpcode, 0, _wlSeatVersion, WlMarshalFlagDestroy, null);
+            }
+            else
+            {
+                wl_proxy_destroy(_wlPointer);
+            }
+            _wlPointer = 0;
+        }
+        FreeListenerTable(ref _pointerListener);
+    }
+
+    private void ReleaseKeyboardProxy()
+    {
+        if (_wlKeyboard != 0)
+        {
+            if (_wlSeatVersion >= 3u)
+            {
+                _ = wl_proxy_marshal_array_flags(_wlKeyboard, WlKeyboardReleaseOpcode, 0, _wlSeatVersion, WlMarshalFlagDestroy, null);
+            }
+            else
+            {
+                wl_proxy_destroy(_wlKeyboard);
+            }
+            _wlKeyboard = 0;
+        }
+        FreeListenerTable(ref _keyboardListener);
+    }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnRegistryGlobal(nint data, nint registry, uint name, byte* ifacePtr, uint version)
     {
@@ -689,6 +832,18 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnRegistryGlobalRemove(nint data, nint registry, uint name) { }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnSeatCapabilities(nint data, nint seat, uint capabilities)
+    {
+        if (s_windows.TryGet(data, out var win) && win is not null)
+        {
+            win.ApplySeatCapabilities(capabilities);
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnSeatName(nint data, nint seat, byte* name) { }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnXdgWmBasePing(nint data, nint wmBase, uint serial)
@@ -707,6 +862,7 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
         if (s_windows.TryGet(data, out var win) && win is not null)
         {
             win.CommitSurface();
+            Volatile.Write(ref win._initialConfigureAcked, 1);
             win.PaintRequested?.Invoke();
         }
     }
@@ -795,6 +951,18 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnPointerFrame(nint data, nint pointer) { }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnPointerAxisSource(nint data, nint pointer, uint axisSource) { }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnPointerAxisStop(nint data, nint pointer, uint time, uint axis) { }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnPointerAxisDiscrete(nint data, nint pointer, uint axis, int discrete) { }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnKeyboardKeymap(nint data, nint keyboard, uint format, int fd, uint size)
     {
         if (fd >= 0) _ = close(fd);
@@ -830,6 +998,9 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
             win._activeModifiers = LinuxKeyMap.MapXkbModifiers(modsDepressed);
         }
     }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnKeyboardRepeatInfo(nint data, nint keyboard, int rate, int delay) { }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnOutputGeometry(nint data, nint output, int x, int y, int physW, int physH, int subpixel, byte* make, byte* model, int transform) { }
@@ -883,8 +1054,8 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
                 _ = wl_proxy_marshal_array_flags(_wlSurface, WlSurfaceDestroyOpcode, 0, 1, WlMarshalFlagDestroy, null);
                 _wlSurface = 0;
             }
-            if (_wlPointer != 0) { wl_proxy_destroy(_wlPointer); _wlPointer = 0; }
-            if (_wlKeyboard != 0) { wl_proxy_destroy(_wlKeyboard); _wlKeyboard = 0; }
+            ReleasePointerProxy();
+            ReleaseKeyboardProxy();
             if (_wlSeat != 0) { wl_proxy_destroy(_wlSeat); _wlSeat = 0; }
             if (_wlOutput != 0) { wl_proxy_destroy(_wlOutput); _wlOutput = 0; }
             if (_xdgWmBase != 0)
@@ -900,6 +1071,7 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
         }
 
         FreeListenerTable(ref _registryListener);
+        FreeListenerTable(ref _seatListener);
         FreeListenerTable(ref _xdgWmBaseListener);
         FreeListenerTable(ref _xdgSurfaceListener);
         FreeListenerTable(ref _xdgToplevelListener);
@@ -937,6 +1109,9 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
 
     [LibraryImport(LibWaylandClient)]
     private static partial void wl_display_disconnect(nint display);
+
+    [LibraryImport(LibWaylandClient)]
+    private static partial int wl_display_dispatch(nint display);
 
     [LibraryImport(LibWaylandClient)]
     private static partial int wl_display_dispatch_pending(nint display);
