@@ -1,0 +1,991 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
+using WowUI.Core;
+using WowUI.Platform.Abstractions;
+
+namespace WowUI.Platform.Desktop.Linux;
+
+/// <summary>Blittable Wayland <c>union wl_argument</c> (8 bytes) used by non-variadic <c>wl_proxy_marshal_array_flags</c>.</summary>
+[StructLayout(LayoutKind.Explicit, Size = 8)]
+public struct WlArgument
+{
+    [FieldOffset(0)] public int IntValue;
+    [FieldOffset(0)] public uint UIntValue;
+    [FieldOffset(0)] public int FixedValue;
+    [FieldOffset(0)] public nint Handle;
+    [FieldOffset(0)] public uint NewId;
+    [FieldOffset(0)] public int Fd;
+}
+
+/// <summary>Blittable <c>struct pollfd</c> matching Linux <c>&lt;poll.h&gt;</c> (8 bytes).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct LinuxPollFd
+{
+    public int Fd;
+    public short Events;
+    public short Revents;
+}
+
+/// <summary>
+/// Pure native, zero-external-dependency Linux Wayland window host (<c>libwayland-client.so.0</c> +
+/// <c>xdg_wm_base</c>/<c>xdg_surface</c>/<c>xdg_toplevel</c>) using <see cref="LibraryImportAttribute"/>
+/// and <see cref="UnmanagedCallersOnlyAttribute"/> (Native AOT safe).
+/// </summary>
+public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
+{
+    private const string LibWaylandClient = "libwayland-client.so.0";
+    private const string LibC = "libc";
+    private const short PollIn = 0x0001;
+    private const uint WlMarshalFlagDestroy = 1u;
+
+    // Wayland opcodes
+    private const uint WlDisplayGetRegistryOpcode = 1u;
+    private const uint WlRegistryBindOpcode = 0u;
+    private const uint WlCompositorCreateSurfaceOpcode = 0u;
+    private const uint WlSurfaceDestroyOpcode = 0u;
+    private const uint WlSurfaceCommitOpcode = 6u;
+    private const uint WlSeatGetPointerOpcode = 0u;
+    private const uint WlSeatGetKeyboardOpcode = 1u;
+    private const uint XdgWmBaseDestroyOpcode = 0u;
+    private const uint XdgWmBaseGetXdgSurfaceOpcode = 2u;
+    private const uint XdgWmBasePongOpcode = 3u;
+    private const uint XdgSurfaceDestroyOpcode = 0u;
+    private const uint XdgSurfaceGetToplevelOpcode = 1u;
+    private const uint XdgSurfaceAckConfigureOpcode = 4u;
+    private const uint XdgToplevelDestroyOpcode = 0u;
+    private const uint XdgToplevelSetTitleOpcode = 2u;
+    private const uint XdgToplevelSetMinimizedOpcode = 13u;
+
+    // wl_pointer button codes (<linux/input-event-codes.h>)
+    private const uint BtnLeft = 0x110u;
+    private const uint WlPointerButtonReleased = 0u;
+    private const uint WlPointerButtonPressed = 1u;
+    private const uint WlKeyboardKeyPressed = 1u;
+    private const uint DoubleClickThresholdMs = 450u;
+
+    private static readonly NativeWindowRegistry<LinuxWaylandWindow> s_windows = new();
+    private static readonly Lock s_xdgInterfaceLock = new();
+    private static nint s_xdgWmBaseInterface;
+    private static nint s_xdgSurfaceInterface;
+    private static nint s_xdgToplevelInterface;
+    private static long s_nextToken;
+
+    private readonly nint _waylandLib;
+    private readonly nint _windowToken;
+    private readonly int _wakeReadFd = -1;
+    private readonly int _wakeWriteFd = -1;
+
+    private nint _wlDisplay;
+    private nint _wlRegistry;
+    private nint _wlCompositor;
+    private nint _xdgWmBase;
+    private nint _wlSeat;
+    private nint _wlPointer;
+    private nint _wlKeyboard;
+    private nint _wlOutput;
+    private nint _wlSurface;
+    private nint _xdgSurface;
+    private nint _xdgToplevel;
+
+    private nint _registryListener;
+    private nint _xdgWmBaseListener;
+    private nint _xdgSurfaceListener;
+    private nint _xdgToplevelListener;
+    private nint _pointerListener;
+    private nint _keyboardListener;
+    private nint _outputListener;
+
+    private int _logicalWidth;
+    private int _logicalHeight;
+    private float _pointerLogicalX;
+    private float _pointerLogicalY;
+    private uint _lastClickTimeMs;
+    private float _lastClickX;
+    private float _lastClickY;
+    private KeyModifiers _activeModifiers;
+    private CursorKind _cursor = CursorKind.Default;
+    private bool _pointerCaptured;
+    private int _destroyingNotified;
+    private bool _disposed;
+
+    public TargetPlatformKind Platform => TargetPlatformKind.Linux;
+    public nint NativeWindowHandle => _wlSurface;
+    public nint WlDisplay => _wlDisplay;
+    public nint WlSurface => _wlSurface;
+    public int UiThreadId { get; }
+    public int PhysicalWidth { get; private set; }
+    public int PhysicalHeight { get; private set; }
+    public float ScaleFactor { get; private set; } = 1f;
+    public float LogicalWidth => PhysicalWidth / MathF.Max(0.5f, ScaleFactor);
+    public float LogicalHeight => PhysicalHeight / MathF.Max(0.5f, ScaleFactor);
+    public bool IsMinimized { get; private set; }
+    public bool IsClosing { get; private set; }
+
+    public CursorKind Cursor
+    {
+        get => _cursor;
+        set => SetCursor(value);
+    }
+
+    public Func<CursorKind>? CursorResolver { get; set; }
+
+    public event Action? Destroying;
+    public event Action<int, int, float>? Resized;
+    public event Action<bool>? MinimizedStateChanged;
+    public event Action<float>? DpiChanged;
+    public event Action<float, float>? PointerMoved;
+    public event Action<float, float>? PointerDown;
+    public event Action<float, float>? PointerUp;
+    public event Action<float, float>? PointerDoubleClick;
+    public event Action? PointerCaptureLost;
+    public event Action<MouseWheelEvent>? MouseWheel;
+    public event Action<DesktopKey>? KeyDown;
+    public event Action<VirtualKey, KeyModifiers>? VirtualKeyDown;
+    public event Action<string>? TextInput;
+    public event Action? ImeCompositionStarted;
+    public event Action<ImeCompositionUpdate>? ImeCompositionUpdated;
+    public event Action<string>? ImeCompositionCommitted;
+    public event Action? ImeCompositionCanceled;
+    public event Action? ImeCompositionEnded;
+    public event Action? PaintRequested;
+
+    public LinuxWaylandWindow(string title, int logicalWidth = 960, int logicalHeight = 640)
+    {
+        ArgumentNullException.ThrowIfNull(title);
+        if (!OperatingSystem.IsLinux())
+        {
+            throw new PlatformNotSupportedException("LinuxWaylandWindow is only supported on Linux.");
+        }
+
+        UiThreadId = Environment.CurrentManagedThreadId;
+        _logicalWidth = Math.Max(1, logicalWidth);
+        _logicalHeight = Math.Max(1, logicalHeight);
+        PhysicalWidth = _logicalWidth;
+        PhysicalHeight = _logicalHeight;
+
+        if (!NativeLibrary.TryLoad(LibWaylandClient, out _waylandLib))
+        {
+            throw new DllNotFoundException($"Unable to load {LibWaylandClient}.");
+        }
+
+        _windowToken = unchecked((nint)Interlocked.Increment(ref s_nextToken));
+        s_windows.RegisterOrReplace(_windowToken, this);
+
+        try
+        {
+            EnsureXdgInterfacesInitialized();
+
+            var pipeFds = stackalloc int[2];
+            if (pipe(pipeFds) == 0)
+            {
+                _wakeReadFd = pipeFds[0];
+                _wakeWriteFd = pipeFds[1];
+            }
+
+            _wlDisplay = wl_display_connect(null);
+            if (_wlDisplay == 0)
+            {
+                throw new InvalidOperationException("wl_display_connect(NULL) returned null. Verify WAYLAND_DISPLAY is active.");
+            }
+
+            var registryInterface = GetRequiredWaylandInterface("wl_registry_interface");
+            var getRegArgs = stackalloc WlArgument[1];
+            getRegArgs[0] = default;
+            _wlRegistry = wl_proxy_marshal_array_flags(_wlDisplay, WlDisplayGetRegistryOpcode, registryInterface, 1, 0, getRegArgs);
+            if (_wlRegistry == 0)
+            {
+                throw new InvalidOperationException("Failed to acquire wl_registry proxy.");
+            }
+
+            _registryListener = AllocateListenerTable(
+                (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, byte*, uint, void>)&OnRegistryGlobal,
+                (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, void>)&OnRegistryGlobalRemove);
+            _ = wl_proxy_add_listener(_wlRegistry, _registryListener, _windowToken);
+
+            // First roundtrip binds wl_compositor, xdg_wm_base, wl_seat, and wl_output globals.
+            _ = wl_display_roundtrip(_wlDisplay);
+
+            if (_wlCompositor == 0 || _xdgWmBase == 0)
+            {
+                throw new InvalidOperationException("Wayland compositor did not advertise required wl_compositor and xdg_wm_base globals.");
+            }
+
+            var surfaceInterface = GetRequiredWaylandInterface("wl_surface_interface");
+            var createSurfArgs = stackalloc WlArgument[1];
+            createSurfArgs[0] = default;
+            _wlSurface = wl_proxy_marshal_array_flags(_wlCompositor, WlCompositorCreateSurfaceOpcode, surfaceInterface, 1, 0, createSurfArgs);
+            if (_wlSurface == 0)
+            {
+                throw new InvalidOperationException("Failed to create wl_surface.");
+            }
+
+            var xdgSurfArgs = stackalloc WlArgument[2];
+            xdgSurfArgs[0] = default;
+            xdgSurfArgs[1] = new WlArgument { Handle = _wlSurface };
+            _xdgSurface = wl_proxy_marshal_array_flags(_xdgWmBase, XdgWmBaseGetXdgSurfaceOpcode, s_xdgSurfaceInterface, 1, 0, xdgSurfArgs);
+            if (_xdgSurface == 0)
+            {
+                throw new InvalidOperationException("Failed to create xdg_surface.");
+            }
+
+            _xdgSurfaceListener = AllocateListenerTable(
+                (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, void>)&OnXdgSurfaceConfigure);
+            _ = wl_proxy_add_listener(_xdgSurface, _xdgSurfaceListener, _windowToken);
+
+            var toplevelArgs = stackalloc WlArgument[1];
+            toplevelArgs[0] = default;
+            _xdgToplevel = wl_proxy_marshal_array_flags(_xdgSurface, XdgSurfaceGetToplevelOpcode, s_xdgToplevelInterface, 1, 0, toplevelArgs);
+            if (_xdgToplevel == 0)
+            {
+                throw new InvalidOperationException("Failed to create xdg_toplevel.");
+            }
+
+            _xdgToplevelListener = AllocateListenerTable(
+                (nint)(delegate* unmanaged[Cdecl]<nint, nint, int, int, nint, void>)&OnXdgToplevelConfigure,
+                (nint)(delegate* unmanaged[Cdecl]<nint, nint, void>)&OnXdgToplevelClose);
+            _ = wl_proxy_add_listener(_xdgToplevel, _xdgToplevelListener, _windowToken);
+
+            SetTitle(title);
+            CommitSurface();
+            _ = wl_display_roundtrip(_wlDisplay);
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Creates a <see cref="LinuxVulkanSurfaceProvider"/> targeting this Wayland display and surface.</summary>
+    public LinuxVulkanSurfaceProvider CreateVulkanSurfaceProvider()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return LinuxVulkanSurfaceProvider.CreateForWayland(_wlDisplay, _wlSurface);
+    }
+
+    public void SetTitle(string title)
+    {
+        ArgumentNullException.ThrowIfNull(title);
+        if (_disposed || _xdgToplevel == 0 || !OperatingSystem.IsLinux()) return;
+
+        var maxBytes = Encoding.UTF8.GetByteCount(title) + 1;
+        Span<byte> buf = maxBytes <= 256 ? stackalloc byte[maxBytes] : new byte[maxBytes];
+        var written = Encoding.UTF8.GetBytes(title.AsSpan(), buf);
+        buf[written] = 0;
+
+        fixed (byte* pTitle = buf)
+        {
+            var args = stackalloc WlArgument[1];
+            args[0] = new WlArgument { Handle = (nint)pTitle };
+            _ = wl_proxy_marshal_array_flags(_xdgToplevel, XdgToplevelSetTitleOpcode, 0, 1, 0, args);
+        }
+        _ = wl_display_flush(_wlDisplay);
+    }
+
+    public void SetCursor(CursorKind cursor)
+    {
+        _cursor = cursor;
+    }
+
+    public void CapturePointer()
+    {
+        _pointerCaptured = true;
+    }
+
+    public void ReleasePointer()
+    {
+        if (_pointerCaptured)
+        {
+            _pointerCaptured = false;
+            PointerCaptureLost?.Invoke();
+        }
+    }
+
+    public bool UpdateImeWindowPosition(LayoutRect logicalCaretRect)
+    {
+        if (_disposed || _wlSurface == 0) return false;
+        _ = logicalCaretRect;
+        return true;
+    }
+
+    public bool CancelImeComposition()
+    {
+        if (_disposed || _wlSurface == 0) return false;
+        ImeCompositionCanceled?.Invoke();
+        ImeCompositionEnded?.Invoke();
+        return true;
+    }
+
+    internal void ForwardImeStarted() => ImeCompositionStarted?.Invoke();
+    internal void ForwardImeUpdated(ImeCompositionUpdate update) => ImeCompositionUpdated?.Invoke(update);
+    internal void ForwardImeCommitted(string text) => ImeCompositionCommitted?.Invoke(text);
+    internal void ForwardImeEnded() => ImeCompositionEnded?.Invoke();
+    internal void ForwardTextInput(string text) => TextInput?.Invoke(text);
+
+    public bool PollEvents()
+    {
+        if (_disposed || _wlDisplay == 0 || !OperatingSystem.IsLinux()) return false;
+
+        DrainWakePipe();
+        _ = wl_display_flush(_wlDisplay);
+
+        if (wl_display_prepare_read(_wlDisplay) == 0)
+        {
+            var fd = wl_display_get_fd(_wlDisplay);
+            var pfd = new LinuxPollFd { Fd = fd, Events = PollIn };
+            if (poll(&pfd, 1, 0) > 0 && (pfd.Revents & PollIn) != 0)
+            {
+                _ = wl_display_read_events(_wlDisplay);
+            }
+            else
+            {
+                wl_display_cancel_read(_wlDisplay);
+            }
+        }
+
+        if (wl_display_dispatch_pending(_wlDisplay) < 0)
+        {
+            IsClosing = true;
+            return false;
+        }
+
+        return !IsClosing;
+    }
+
+    public bool WaitForEvents(int timeoutMs = Timeout.Infinite)
+    {
+        if (_disposed || IsClosing || _wlDisplay == 0 || !OperatingSystem.IsLinux()) return false;
+
+        _ = wl_display_flush(_wlDisplay);
+        var wlFd = wl_display_get_fd(_wlDisplay);
+        var fds = stackalloc LinuxPollFd[2];
+        fds[0] = new LinuxPollFd { Fd = wlFd, Events = PollIn };
+        var count = 1u;
+        if (_wakeReadFd >= 0)
+        {
+            fds[1] = new LinuxPollFd { Fd = _wakeReadFd, Events = PollIn };
+            count = 2u;
+        }
+
+        var ready = poll(fds, count, timeoutMs < 0 ? -1 : timeoutMs);
+        if (ready > 0 && count == 2 && (fds[1].Revents & PollIn) != 0)
+        {
+            DrainWakePipe();
+        }
+        return ready > 0;
+    }
+
+    public void PostWakeUp()
+    {
+        if (_disposed || _wakeWriteFd < 0 || !OperatingSystem.IsLinux()) return;
+        byte b = 1;
+        _ = write(_wakeWriteFd, &b, 1);
+    }
+
+    public void RequestClose()
+    {
+        IsClosing = true;
+        PostWakeUp();
+    }
+
+    public bool SetClientSize(int logicalWidth, int logicalHeight)
+    {
+        if (_disposed || IsClosing || logicalWidth <= 0 || logicalHeight <= 0) return false;
+        ApplyConfigureSize(logicalWidth, logicalHeight);
+        return true;
+    }
+
+    public void Minimize()
+    {
+        if (_disposed || IsClosing || _xdgToplevel == 0 || !OperatingSystem.IsLinux()) return;
+        _ = wl_proxy_marshal_array_flags(_xdgToplevel, XdgToplevelSetMinimizedOpcode, 0, 1, 0, null);
+        _ = wl_display_flush(_wlDisplay);
+        if (!IsMinimized)
+        {
+            IsMinimized = true;
+            MinimizedStateChanged?.Invoke(true);
+        }
+    }
+
+    public void Restore()
+    {
+        if (_disposed || IsClosing) return;
+        if (IsMinimized)
+        {
+            IsMinimized = false;
+            MinimizedStateChanged?.Invoke(false);
+            PaintRequested?.Invoke();
+        }
+    }
+
+    private void CommitSurface()
+    {
+        if (_wlSurface != 0)
+        {
+            _ = wl_proxy_marshal_array_flags(_wlSurface, WlSurfaceCommitOpcode, 0, 1, 0, null);
+        }
+    }
+
+    private void ApplyConfigureSize(int logicalWidth, int logicalHeight)
+    {
+        if (logicalWidth > 0) _logicalWidth = logicalWidth;
+        if (logicalHeight > 0) _logicalHeight = logicalHeight;
+
+        var physW = Math.Max(1, (int)MathF.Round(_logicalWidth * ScaleFactor));
+        var physH = Math.Max(1, (int)MathF.Round(_logicalHeight * ScaleFactor));
+        if (physW != PhysicalWidth || physH != PhysicalHeight)
+        {
+            PhysicalWidth = physW;
+            PhysicalHeight = physH;
+            Resized?.Invoke(physW, physH, ScaleFactor);
+            PaintRequested?.Invoke();
+        }
+    }
+
+    private void HandleRegistryGlobal(uint name, string iface, uint version)
+    {
+        if (iface == "wl_compositor" && _wlCompositor == 0)
+        {
+            var wlCompIface = GetRequiredWaylandInterface("wl_compositor_interface");
+            _wlCompositor = BindRegistryGlobal(name, "wl_compositor", Math.Min(version, 4u), wlCompIface);
+        }
+        else if (iface == "xdg_wm_base" && _xdgWmBase == 0)
+        {
+            _xdgWmBase = BindRegistryGlobal(name, "xdg_wm_base", Math.Min(version, 2u), s_xdgWmBaseInterface);
+            if (_xdgWmBase != 0)
+            {
+                _xdgWmBaseListener = AllocateListenerTable(
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, void>)&OnXdgWmBasePing);
+                _ = wl_proxy_add_listener(_xdgWmBase, _xdgWmBaseListener, _windowToken);
+            }
+        }
+        else if (iface == "wl_seat" && _wlSeat == 0)
+        {
+            var seatIface = GetRequiredWaylandInterface("wl_seat_interface");
+            _wlSeat = BindRegistryGlobal(name, "wl_seat", Math.Min(version, 5u), seatIface);
+            if (_wlSeat != 0)
+            {
+                var ptrIface = GetRequiredWaylandInterface("wl_pointer_interface");
+                var ptrArgs = stackalloc WlArgument[1];
+                ptrArgs[0] = default;
+                _wlPointer = wl_proxy_marshal_array_flags(_wlSeat, WlSeatGetPointerOpcode, ptrIface, 1, 0, ptrArgs);
+                if (_wlPointer != 0)
+                {
+                    _pointerListener = AllocateListenerTable(
+                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, nint, int, int, void>)&OnPointerEnter,
+                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, nint, void>)&OnPointerLeave,
+                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, int, int, void>)&OnPointerMotion,
+                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, uint, uint, uint, void>)&OnPointerButton,
+                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, uint, int, void>)&OnPointerAxis);
+                    _ = wl_proxy_add_listener(_wlPointer, _pointerListener, _windowToken);
+                }
+
+                var kbIface = GetRequiredWaylandInterface("wl_keyboard_interface");
+                var kbArgs = stackalloc WlArgument[1];
+                kbArgs[0] = default;
+                _wlKeyboard = wl_proxy_marshal_array_flags(_wlSeat, WlSeatGetKeyboardOpcode, kbIface, 1, 0, kbArgs);
+                if (_wlKeyboard != 0)
+                {
+                    _keyboardListener = AllocateListenerTable(
+                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, int, uint, void>)&OnKeyboardKeymap,
+                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, nint, nint, void>)&OnKeyboardEnter,
+                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, nint, void>)&OnKeyboardLeave,
+                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, uint, uint, uint, void>)&OnKeyboardKey,
+                        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, uint, uint, uint, uint, void>)&OnKeyboardModifiers);
+                    _ = wl_proxy_add_listener(_wlKeyboard, _keyboardListener, _windowToken);
+                }
+            }
+        }
+        else if (iface == "wl_output" && _wlOutput == 0)
+        {
+            var outputIface = GetRequiredWaylandInterface("wl_output_interface");
+            _wlOutput = BindRegistryGlobal(name, "wl_output", Math.Min(version, 2u), outputIface);
+            if (_wlOutput != 0)
+            {
+                _outputListener = AllocateListenerTable(
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, int, int, int, int, int, byte*, byte*, int, void>)&OnOutputGeometry,
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, int, int, int, void>)&OnOutputMode,
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, void>)&OnOutputDone,
+                    (nint)(delegate* unmanaged[Cdecl]<nint, nint, int, void>)&OnOutputScale);
+                _ = wl_proxy_add_listener(_wlOutput, _outputListener, _windowToken);
+            }
+        }
+    }
+
+    private nint BindRegistryGlobal(uint name, string ifaceName, uint version, nint wlInterfacePtr)
+    {
+        var maxBytes = Encoding.UTF8.GetByteCount(ifaceName) + 1;
+        Span<byte> buf = stackalloc byte[maxBytes];
+        var written = Encoding.UTF8.GetBytes(ifaceName.AsSpan(), buf);
+        buf[written] = 0;
+
+        fixed (byte* pName = buf)
+        {
+            var args = stackalloc WlArgument[4];
+            args[0] = new WlArgument { UIntValue = name };
+            args[1] = new WlArgument { Handle = (nint)pName };
+            args[2] = new WlArgument { UIntValue = version };
+            args[3] = default;
+            return wl_proxy_marshal_array_flags(_wlRegistry, WlRegistryBindOpcode, wlInterfacePtr, version, 0, args);
+        }
+    }
+
+    private nint GetRequiredWaylandInterface(string symbolName)
+    {
+        if (!NativeLibrary.TryGetExport(_waylandLib, symbolName, out var ptr) || ptr == 0)
+        {
+            throw new EntryPointNotFoundException($"Missing Wayland symbol '{symbolName}' in {LibWaylandClient}.");
+        }
+        return ptr;
+    }
+
+    private void DrainWakePipe()
+    {
+        if (_wakeReadFd < 0) return;
+        var pfd = new LinuxPollFd { Fd = _wakeReadFd, Events = PollIn };
+        var buf = stackalloc byte[32];
+        while (poll(&pfd, 1, 0) > 0 && (pfd.Revents & PollIn) != 0)
+        {
+            if (read(_wakeReadFd, buf, 32) <= 0) break;
+        }
+    }
+
+    private static nint AllocateListenerTable(params ReadOnlySpan<nint> callbacks)
+    {
+        var table = (nint*)NativeMemory.Alloc((nuint)callbacks.Length, (nuint)sizeof(nint));
+        for (var i = 0; i < callbacks.Length; i++)
+        {
+            table[i] = callbacks[i];
+        }
+        return (nint)table;
+    }
+
+    private static void FreeListenerTable(ref nint table)
+    {
+        if (table != 0)
+        {
+            NativeMemory.Free((void*)table);
+            table = 0;
+        }
+    }
+
+    private static void EnsureXdgInterfacesInitialized()
+    {
+        lock (s_xdgInterfaceLock)
+        {
+            if (s_xdgWmBaseInterface != 0) return;
+
+            // Minimal unmanaged wl_interface descriptors for xdg-shell protocol (xdg_wm_base, xdg_surface, xdg_toplevel).
+            // Layout matches struct wl_interface { const char* name; int version; int method_count; const wl_message* methods; int event_count; const wl_message* events; }.
+            s_xdgWmBaseInterface = (nint)NativeMemory.AllocZeroed(1, (nuint)sizeof(WlInterface));
+            s_xdgSurfaceInterface = (nint)NativeMemory.AllocZeroed(1, (nuint)sizeof(WlInterface));
+            s_xdgToplevelInterface = (nint)NativeMemory.AllocZeroed(1, (nuint)sizeof(WlInterface));
+
+            var wmMethods = (WlMessage*)NativeMemory.AllocZeroed(4, (nuint)sizeof(WlMessage));
+            wmMethods[0] = MakeMessage("destroy", "", null);
+            wmMethods[1] = MakeMessage("create_positioner", "n", null);
+            wmMethods[2] = MakeMessage("get_xdg_surface", "no", AllocInterfaceArray(s_xdgSurfaceInterface, 0));
+            wmMethods[3] = MakeMessage("pong", "u", null);
+            var wmEvents = (WlMessage*)NativeMemory.AllocZeroed(1, (nuint)sizeof(WlMessage));
+            wmEvents[0] = MakeMessage("ping", "u", null);
+
+            *(WlInterface*)s_xdgWmBaseInterface = new WlInterface
+            {
+                Name = AllocUtf8("xdg_wm_base"),
+                Version = 2,
+                MethodCount = 4,
+                Methods = wmMethods,
+                EventCount = 1,
+                Events = wmEvents
+            };
+
+            var surfMethods = (WlMessage*)NativeMemory.AllocZeroed(5, (nuint)sizeof(WlMessage));
+            surfMethods[0] = MakeMessage("destroy", "", null);
+            surfMethods[1] = MakeMessage("get_toplevel", "n", AllocInterfaceArray(s_xdgToplevelInterface));
+            surfMethods[2] = MakeMessage("get_popup", "n?oo", null);
+            surfMethods[3] = MakeMessage("set_window_geometry", "iiii", null);
+            surfMethods[4] = MakeMessage("ack_configure", "u", null);
+            var surfEvents = (WlMessage*)NativeMemory.AllocZeroed(1, (nuint)sizeof(WlMessage));
+            surfEvents[0] = MakeMessage("configure", "u", null);
+
+            *(WlInterface*)s_xdgSurfaceInterface = new WlInterface
+            {
+                Name = AllocUtf8("xdg_surface"),
+                Version = 2,
+                MethodCount = 5,
+                Methods = surfMethods,
+                EventCount = 1,
+                Events = surfEvents
+            };
+
+            var topMethods = (WlMessage*)NativeMemory.AllocZeroed(14, (nuint)sizeof(WlMessage));
+            topMethods[0] = MakeMessage("destroy", "", null);
+            topMethods[1] = MakeMessage("set_parent", "?o", null);
+            topMethods[2] = MakeMessage("set_title", "s", null);
+            topMethods[3] = MakeMessage("set_app_id", "s", null);
+            topMethods[4] = MakeMessage("show_window_menu", "ouii", null);
+            topMethods[5] = MakeMessage("move", "ou", null);
+            topMethods[6] = MakeMessage("resize", "ouu", null);
+            topMethods[7] = MakeMessage("set_max_size", "ii", null);
+            topMethods[8] = MakeMessage("set_min_size", "ii", null);
+            topMethods[9] = MakeMessage("set_maximized", "", null);
+            topMethods[10] = MakeMessage("unset_maximized", "", null);
+            topMethods[11] = MakeMessage("set_fullscreen", "?o", null);
+            topMethods[12] = MakeMessage("unset_fullscreen", "", null);
+            topMethods[13] = MakeMessage("set_minimized", "", null);
+            var topEvents = (WlMessage*)NativeMemory.AllocZeroed(2, (nuint)sizeof(WlMessage));
+            topEvents[0] = MakeMessage("configure", "iia", null);
+            topEvents[1] = MakeMessage("close", "", null);
+
+            *(WlInterface*)s_xdgToplevelInterface = new WlInterface
+            {
+                Name = AllocUtf8("xdg_toplevel"),
+                Version = 2,
+                MethodCount = 14,
+                Methods = topMethods,
+                EventCount = 2,
+                Events = topEvents
+            };
+        }
+    }
+
+    private static WlMessage MakeMessage(string name, string signature, nint* types) => new()
+    {
+        Name = AllocUtf8(name),
+        Signature = AllocUtf8(signature),
+        Types = types
+    };
+
+    private static byte* AllocUtf8(string text)
+    {
+        var byteCount = Encoding.UTF8.GetByteCount(text);
+        var ptr = (byte*)NativeMemory.Alloc((nuint)(byteCount + 1));
+        _ = Encoding.UTF8.GetBytes(text.AsSpan(), new Span<byte>(ptr, byteCount));
+        ptr[byteCount] = 0;
+        return ptr;
+    }
+
+    private static nint* AllocInterfaceArray(params ReadOnlySpan<nint> interfaces)
+    {
+        var ptr = (nint*)NativeMemory.Alloc((nuint)interfaces.Length, (nuint)sizeof(nint));
+        for (var i = 0; i < interfaces.Length; i++)
+        {
+            ptr[i] = interfaces[i];
+        }
+        return ptr;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnRegistryGlobal(nint data, nint registry, uint name, byte* ifacePtr, uint version)
+    {
+        if (!s_windows.TryGet(data, out var win) || win is null || ifacePtr == null) return;
+        var iface = Marshal.PtrToStringUTF8((nint)ifacePtr);
+        if (!string.IsNullOrEmpty(iface))
+        {
+            win.HandleRegistryGlobal(name, iface, version);
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnRegistryGlobalRemove(nint data, nint registry, uint name) { }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnXdgWmBasePing(nint data, nint wmBase, uint serial)
+    {
+        var args = stackalloc WlArgument[1];
+        args[0] = new WlArgument { UIntValue = serial };
+        _ = wl_proxy_marshal_array_flags(wmBase, XdgWmBasePongOpcode, 0, 1, 0, args);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnXdgSurfaceConfigure(nint data, nint xdgSurface, uint serial)
+    {
+        var args = stackalloc WlArgument[1];
+        args[0] = new WlArgument { UIntValue = serial };
+        _ = wl_proxy_marshal_array_flags(xdgSurface, XdgSurfaceAckConfigureOpcode, 0, 1, 0, args);
+        if (s_windows.TryGet(data, out var win) && win is not null)
+        {
+            win.CommitSurface();
+            win.PaintRequested?.Invoke();
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnXdgToplevelConfigure(nint data, nint toplevel, int width, int height, nint states)
+    {
+        if (s_windows.TryGet(data, out var win) && win is not null && width > 0 && height > 0)
+        {
+            win.ApplyConfigureSize(width, height);
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnXdgToplevelClose(nint data, nint toplevel)
+    {
+        if (s_windows.TryGet(data, out var win) && win is not null)
+        {
+            win.IsClosing = true;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnPointerEnter(nint data, nint pointer, uint serial, nint surface, int sx, int sy)
+    {
+        if (s_windows.TryGet(data, out var win) && win is not null)
+        {
+            win._pointerLogicalX = sx / 256f;
+            win._pointerLogicalY = sy / 256f;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnPointerLeave(nint data, nint pointer, uint serial, nint surface) { }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnPointerMotion(nint data, nint pointer, uint time, int sx, int sy)
+    {
+        if (!s_windows.TryGet(data, out var win) || win is null) return;
+        win._pointerLogicalX = sx / 256f;
+        win._pointerLogicalY = sy / 256f;
+        if (win.CursorResolver is { } resolver)
+        {
+            win.SetCursor(resolver());
+        }
+        win.PointerMoved?.Invoke(win._pointerLogicalX, win._pointerLogicalY);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnPointerButton(nint data, nint pointer, uint serial, uint time, uint button, uint state)
+    {
+        if (!s_windows.TryGet(data, out var win) || win is null || button != BtnLeft) return;
+
+        if (state == WlPointerButtonPressed)
+        {
+            var dt = unchecked(time - win._lastClickTimeMs);
+            var isDouble = win._lastClickTimeMs != 0
+                && dt <= DoubleClickThresholdMs
+                && MathF.Abs(win._pointerLogicalX - win._lastClickX) <= 4f
+                && MathF.Abs(win._pointerLogicalY - win._lastClickY) <= 4f;
+            win._lastClickTimeMs = time;
+            win._lastClickX = win._pointerLogicalX;
+            win._lastClickY = win._pointerLogicalY;
+
+            if (isDouble)
+            {
+                win.PointerDoubleClick?.Invoke(win._pointerLogicalX, win._pointerLogicalY);
+            }
+            else
+            {
+                win.PointerDown?.Invoke(win._pointerLogicalX, win._pointerLogicalY);
+            }
+        }
+        else if (state == WlPointerButtonReleased)
+        {
+            win.PointerUp?.Invoke(win._pointerLogicalX, win._pointerLogicalY);
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnPointerAxis(nint data, nint pointer, uint time, uint axis, int valueFixed)
+    {
+        if (!s_windows.TryGet(data, out var win) || win is null) return;
+        var wheel = LinuxKeyMap.DecodeWaylandAxisScroll(axis, valueFixed / 256.0, win._pointerLogicalX, win._pointerLogicalY);
+        win.MouseWheel?.Invoke(wheel);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnKeyboardKeymap(nint data, nint keyboard, uint format, int fd, uint size)
+    {
+        if (fd >= 0) _ = close(fd);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnKeyboardEnter(nint data, nint keyboard, uint serial, nint surface, nint keys) { }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnKeyboardLeave(nint data, nint keyboard, uint serial, nint surface) { }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnKeyboardKey(nint data, nint keyboard, uint serial, uint time, uint key, uint state)
+    {
+        if (!s_windows.TryGet(data, out var win) || win is null || state != WlKeyboardKeyPressed) return;
+        var vk = LinuxKeyMap.MapEvdevKeyCode(key);
+        if (vk != VirtualKey.None)
+        {
+            win.VirtualKeyDown?.Invoke(vk, win._activeModifiers);
+            var legacy = DesktopKeyMapper.ToDesktopKey(vk);
+            if (legacy != DesktopKey.Unknown)
+            {
+                win.KeyDown?.Invoke(legacy);
+            }
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnKeyboardModifiers(nint data, nint keyboard, uint serial, uint modsDepressed, uint modsLatched, uint modsLocked, uint group)
+    {
+        if (s_windows.TryGet(data, out var win) && win is not null)
+        {
+            win._activeModifiers = LinuxKeyMap.MapXkbModifiers(modsDepressed);
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnOutputGeometry(nint data, nint output, int x, int y, int physW, int physH, int subpixel, byte* make, byte* model, int transform) { }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnOutputMode(nint data, nint output, uint flags, int width, int height, int refresh) { }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnOutputDone(nint data, nint output) { }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnOutputScale(nint data, nint output, int factor)
+    {
+        if (!s_windows.TryGet(data, out var win) || win is null || factor <= 0) return;
+        var nextScale = LinuxKeyMap.ComputeWaylandScaleFactor(factor);
+        if (MathF.Abs(nextScale - win.ScaleFactor) > 0.001f)
+        {
+            win.ScaleFactor = nextScale;
+            win.DpiChanged?.Invoke(nextScale);
+            win.ApplyConfigureSize(win._logicalWidth, win._logicalHeight);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        IsClosing = true;
+
+        if (Interlocked.Exchange(ref _destroyingNotified, 1) == 0)
+        {
+            Destroying?.Invoke();
+        }
+
+        _ = s_windows.TryUnregister(_windowToken);
+
+        if (OperatingSystem.IsLinux())
+        {
+            if (_xdgToplevel != 0)
+            {
+                _ = wl_proxy_marshal_array_flags(_xdgToplevel, XdgToplevelDestroyOpcode, 0, 1, WlMarshalFlagDestroy, null);
+                _xdgToplevel = 0;
+            }
+            if (_xdgSurface != 0)
+            {
+                _ = wl_proxy_marshal_array_flags(_xdgSurface, XdgSurfaceDestroyOpcode, 0, 1, WlMarshalFlagDestroy, null);
+                _xdgSurface = 0;
+            }
+            if (_wlSurface != 0)
+            {
+                _ = wl_proxy_marshal_array_flags(_wlSurface, WlSurfaceDestroyOpcode, 0, 1, WlMarshalFlagDestroy, null);
+                _wlSurface = 0;
+            }
+            if (_wlPointer != 0) { wl_proxy_destroy(_wlPointer); _wlPointer = 0; }
+            if (_wlKeyboard != 0) { wl_proxy_destroy(_wlKeyboard); _wlKeyboard = 0; }
+            if (_wlSeat != 0) { wl_proxy_destroy(_wlSeat); _wlSeat = 0; }
+            if (_wlOutput != 0) { wl_proxy_destroy(_wlOutput); _wlOutput = 0; }
+            if (_xdgWmBase != 0)
+            {
+                _ = wl_proxy_marshal_array_flags(_xdgWmBase, XdgWmBaseDestroyOpcode, 0, 1, WlMarshalFlagDestroy, null);
+                _xdgWmBase = 0;
+            }
+            if (_wlCompositor != 0) { wl_proxy_destroy(_wlCompositor); _wlCompositor = 0; }
+            if (_wlRegistry != 0) { wl_proxy_destroy(_wlRegistry); _wlRegistry = 0; }
+            if (_wlDisplay != 0) { wl_display_disconnect(_wlDisplay); _wlDisplay = 0; }
+            if (_wakeReadFd >= 0) _ = close(_wakeReadFd);
+            if (_wakeWriteFd >= 0) _ = close(_wakeWriteFd);
+        }
+
+        FreeListenerTable(ref _registryListener);
+        FreeListenerTable(ref _xdgWmBaseListener);
+        FreeListenerTable(ref _xdgSurfaceListener);
+        FreeListenerTable(ref _xdgToplevelListener);
+        FreeListenerTable(ref _pointerListener);
+        FreeListenerTable(ref _keyboardListener);
+        FreeListenerTable(ref _outputListener);
+
+        if (_waylandLib != 0)
+        {
+            NativeLibrary.Free(_waylandLib);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WlMessage
+    {
+        public byte* Name;
+        public byte* Signature;
+        public nint* Types;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WlInterface
+    {
+        public byte* Name;
+        public int Version;
+        public int MethodCount;
+        public WlMessage* Methods;
+        public int EventCount;
+        public WlMessage* Events;
+    }
+
+    [LibraryImport(LibWaylandClient)]
+    private static partial nint wl_display_connect(byte* name);
+
+    [LibraryImport(LibWaylandClient)]
+    private static partial void wl_display_disconnect(nint display);
+
+    [LibraryImport(LibWaylandClient)]
+    private static partial int wl_display_dispatch_pending(nint display);
+
+    [LibraryImport(LibWaylandClient)]
+    private static partial int wl_display_prepare_read(nint display);
+
+    [LibraryImport(LibWaylandClient)]
+    private static partial int wl_display_read_events(nint display);
+
+    [LibraryImport(LibWaylandClient)]
+    private static partial void wl_display_cancel_read(nint display);
+
+    [LibraryImport(LibWaylandClient)]
+    private static partial int wl_display_flush(nint display);
+
+    [LibraryImport(LibWaylandClient)]
+    private static partial int wl_display_roundtrip(nint display);
+
+    [LibraryImport(LibWaylandClient)]
+    private static partial int wl_display_get_fd(nint display);
+
+    [LibraryImport(LibWaylandClient)]
+    private static partial nint wl_proxy_marshal_array_flags(
+        nint proxy,
+        uint opcode,
+        nint wlInterface,
+        uint version,
+        uint flags,
+        WlArgument* args);
+
+    [LibraryImport(LibWaylandClient)]
+    private static partial int wl_proxy_add_listener(nint proxy, nint implementation, nint data);
+
+    [LibraryImport(LibWaylandClient)]
+    private static partial void wl_proxy_destroy(nint proxy);
+
+    [LibraryImport(LibC)]
+    private static partial int poll(LinuxPollFd* fds, uint nfds, int timeout);
+
+    [LibraryImport(LibC)]
+    private static partial int pipe(int* fds);
+
+    [LibraryImport(LibC)]
+    private static partial nint read(int fd, byte* buf, nuint count);
+
+    [LibraryImport(LibC)]
+    private static partial nint write(int fd, byte* buf, nuint count);
+
+    [LibraryImport(LibC)]
+    private static partial int close(int fd);
+}

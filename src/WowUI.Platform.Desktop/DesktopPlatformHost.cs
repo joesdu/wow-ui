@@ -1,42 +1,49 @@
 using WowUI.Core;
 using WowUI.Platform.Abstractions;
+using WowUI.Platform.Desktop.Linux;
+using WowUI.Platform.Desktop.MacOs;
 using WowUI.Rendering.Abstractions;
 using WowUI.Rendering.Impeller;
 
 namespace WowUI.Platform.Desktop;
 
 /// <summary>
-/// Desktop platform host supporting both headless testing and real Win32 + Avalonia.NImpeller Vulkan GPU windows.
+/// Cross-platform desktop platform host supporting headless testing and pure-native GPU windows across
+/// Windows (Win32 + Vulkan), macOS (Cocoa + CAMetalLayer + Metal), and Linux (Wayland/X11 + Vulkan).
 /// </summary>
 public sealed class DesktopPlatformHost : IPlatformHost
 {
-    private readonly Win32NativeWindow? _window;
+    private readonly INativeDesktopWindow? _nativeWindow;
+    private readonly Win32NativeWindow? _win32Window;
     private readonly IClipboard _clipboard;
     private readonly IImeBridge _imeBridge;
-    private readonly Win32ImeBridge? _win32ImeBridge;
+    private readonly IAccessibilityBridge _accessibilityBridge;
+    private readonly IDisposable? _disposableImeBridge;
+    private IDisposable? _surfaceProvider;
     private ImpellerRenderBackend? _attachedBackend;
+    private bool _disposed;
 
     public DesktopPlatformHost(float width = 1280f, float height = 720f, float scaleFactor = 1f)
     {
         _clipboard = new InMemoryClipboard();
         _imeBridge = new InMemoryImeBridge();
+        _accessibilityBridge = new InMemoryAccessibilityBridge();
         CurrentMetrics = new WindowMetrics(width, height, scaleFactor, new SafeAreaInsets(0, 0, 0, 0));
     }
 
-    private DesktopPlatformHost(Win32NativeWindow window)
+    private DesktopPlatformHost(
+        INativeDesktopWindow window,
+        IClipboard clipboard,
+        IImeBridge imeBridge,
+        IAccessibilityBridge accessibilityBridge)
     {
-        _window = window;
-        _clipboard = OperatingSystem.IsWindows() ? new Win32Clipboard(window.Hwnd) : new InMemoryClipboard();
-        if (OperatingSystem.IsWindows())
-        {
-            var bridge = new Win32ImeBridge(window);
-            _imeBridge = bridge;
-            _win32ImeBridge = bridge;
-        }
-        else
-        {
-            _imeBridge = new InMemoryImeBridge();
-        }
+        _nativeWindow = window;
+        _win32Window = window as Win32NativeWindow;
+        _clipboard = clipboard;
+        _imeBridge = imeBridge;
+        _accessibilityBridge = accessibilityBridge;
+        _disposableImeBridge = imeBridge as IDisposable;
+
         CurrentMetrics = new WindowMetrics(window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, new SafeAreaInsets(0, 0, 0, 0));
         window.Resized += (physW, physH, scale) =>
         {
@@ -48,17 +55,89 @@ public sealed class DesktopPlatformHost : IPlatformHost
         };
     }
 
+    /// <summary>
+    /// Creates a native OS desktop window using pure <c>[LibraryImport]</c> platform bindings:
+    /// Win32 on Windows, Cocoa/Metal on macOS, and Wayland or X11 on Linux.
+    /// </summary>
     public static DesktopPlatformHost CreateNativeWindow(string title, int logicalWidth = 960, int logicalHeight = 640)
     {
-        var window = new Win32NativeWindow(title, logicalWidth, logicalHeight);
-        return new DesktopPlatformHost(window);
+        if (OperatingSystem.IsWindows())
+        {
+            var win32 = new Win32NativeWindow(title, logicalWidth, logicalHeight);
+            return new DesktopPlatformHost(
+                win32,
+                new Win32Clipboard(win32.Hwnd),
+                new Win32ImeBridge(win32),
+                new InMemoryAccessibilityBridge());
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            var macWindow = new MacOsNativeWindow(title, logicalWidth, logicalHeight);
+            return new DesktopPlatformHost(
+                macWindow,
+                new MacOsClipboard(),
+                new MacOsImeBridge(macWindow),
+                new MacOsAccessibilityBridge());
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            var session = LinuxSessionDetector.Detect();
+            if (session.Backend == LinuxDisplayServer.Wayland)
+            {
+                var wlWindow = new LinuxWaylandWindow(title, logicalWidth, logicalHeight);
+                return new DesktopPlatformHost(
+                    wlWindow,
+                    new LinuxClipboard(LinuxDisplayServer.Wayland),
+                    new LinuxImeBridge(LinuxImeProtocol.WaylandTextInputV3, wlWindow),
+                    new LinuxAccessibilityBridge());
+            }
+
+            if (session.Backend == LinuxDisplayServer.X11)
+            {
+                var x11Window = new LinuxX11Window(title, logicalWidth, logicalHeight);
+                return new DesktopPlatformHost(
+                    x11Window,
+                    new LinuxClipboard(LinuxDisplayServer.X11),
+                    new LinuxImeBridge(LinuxImeProtocol.Xim, x11Window),
+                    new LinuxAccessibilityBridge());
+            }
+
+            throw new PlatformNotSupportedException(
+                $"Unable to initialize Linux desktop window: {session.SelectionReason}");
+        }
+
+        throw new PlatformNotSupportedException("Native desktop windows are only supported on Windows, macOS, and Linux.");
     }
 
-    public Win32NativeWindow? Window => _window;
+    /// <summary>Wraps an existing <see cref="INativeDesktopWindow"/> (useful for custom hosts and deterministic tests).</summary>
+    public static DesktopPlatformHost FromWindow(
+        INativeDesktopWindow window,
+        IClipboard? clipboard = null,
+        IImeBridge? imeBridge = null,
+        IAccessibilityBridge? accessibilityBridge = null)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        return new DesktopPlatformHost(
+            window,
+            clipboard ?? new InMemoryClipboard(),
+            imeBridge ?? new InMemoryImeBridge(),
+            accessibilityBridge ?? new InMemoryAccessibilityBridge());
+    }
+
+    /// <summary>Win32 window instance when running on Windows (preserved for Win32 API backwards compatibility).</summary>
+    public Win32NativeWindow? Window => _win32Window;
+
+    /// <summary>Unified cross-platform native desktop window instance across Windows, macOS, and Linux.</summary>
+    public INativeDesktopWindow? NativeWindow => _nativeWindow;
+
     public IClipboard Clipboard => _clipboard;
     public IImeBridge ImeBridge => _imeBridge;
+    public IAccessibilityBridge AccessibilityBridge => _accessibilityBridge;
 
     public TargetPlatformKind Platform =>
+        _nativeWindow is not null ? _nativeWindow.Platform :
         OperatingSystem.IsMacOS() ? TargetPlatformKind.MacOS :
         OperatingSystem.IsLinux() ? TargetPlatformKind.Linux :
         TargetPlatformKind.Windows;
@@ -68,12 +147,61 @@ public sealed class DesktopPlatformHost : IPlatformHost
 
     public IRenderBackend CreateRenderBackend()
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
         var backend = new ImpellerRenderBackend(ImpellerGraphicsApi.Auto, PreferredExecutionMode);
-        if (_window is not null && OperatingSystem.IsWindows())
+        if (_win32Window is not null && OperatingSystem.IsWindows())
         {
-            backend.AttachWin32VulkanWindow(_window.HInstance, _window.Hwnd, _window.PhysicalWidth, _window.PhysicalHeight, _window.ScaleFactor);
+            backend.AttachWin32VulkanWindow(
+                _win32Window.HInstance,
+                _win32Window.Hwnd,
+                _win32Window.PhysicalWidth,
+                _win32Window.PhysicalHeight,
+                _win32Window.ScaleFactor);
             _attachedBackend = backend;
         }
+        else if (_nativeWindow is MacOsNativeWindow macWindow && OperatingSystem.IsMacOS())
+        {
+            var drawableSource = macWindow.CreateMetalDrawableSource();
+            _surfaceProvider?.Dispose();
+            _surfaceProvider = drawableSource;
+            backend.AttachMetalDrawableSource(
+                drawableSource,
+                macWindow.PhysicalWidth,
+                macWindow.PhysicalHeight,
+                macWindow.ScaleFactor);
+            _attachedBackend = backend;
+        }
+        else if (_nativeWindow is LinuxWaylandWindow wlWindow && OperatingSystem.IsLinux())
+        {
+            var vkProvider = wlWindow.CreateVulkanSurfaceProvider();
+            _surfaceProvider?.Dispose();
+            _surfaceProvider = vkProvider;
+            backend.AttachVulkanSurface(
+                vkProvider,
+                wlWindow.PhysicalWidth,
+                wlWindow.PhysicalHeight,
+                wlWindow.ScaleFactor);
+            _attachedBackend = backend;
+        }
+        else if (_nativeWindow is LinuxX11Window x11Window && OperatingSystem.IsLinux())
+        {
+            var vkProvider = x11Window.CreateVulkanSurfaceProvider();
+            _surfaceProvider?.Dispose();
+            _surfaceProvider = vkProvider;
+            backend.AttachVulkanSurface(
+                vkProvider,
+                x11Window.PhysicalWidth,
+                x11Window.PhysicalHeight,
+                x11Window.ScaleFactor);
+            _attachedBackend = backend;
+        }
+        else if (_nativeWindow is not null)
+        {
+            // Keep resize forwarding wired for custom/test INativeDesktopWindow hosts.
+            _attachedBackend = backend;
+        }
+
         return backend;
     }
 
@@ -81,8 +209,14 @@ public sealed class DesktopPlatformHost : IPlatformHost
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
+
         _attachedBackend = null;
-        _win32ImeBridge?.Dispose();
-        _window?.Dispose();
+        _surfaceProvider?.Dispose();
+        _surfaceProvider = null;
+        _disposableImeBridge?.Dispose();
+        _accessibilityBridge.Dispose();
+        _nativeWindow?.Dispose();
     }
 }

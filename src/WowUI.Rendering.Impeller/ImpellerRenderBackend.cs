@@ -164,8 +164,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
     private const float UnconstrainedParagraphWidth = 100_000f;
 
-    private readonly ImpellerGraphicsApi _graphicsApi;
+    private ImpellerGraphicsApi _graphicsApi;
     private readonly ImpellerFontRegistry _fontRegistry;
+    private readonly IImpellerSurfaceTestRuntime? _testRuntime;
     private readonly Lock _lifecycleLock = new();
     private readonly Lock _metricsCacheLock = new();
     private readonly Lock _statsLock = new();
@@ -191,13 +192,26 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     private long _displayListCacheMisses;
 
     private Win32VulkanLoader? _vulkanLoader;
+    private IVulkanSurfaceProvider? _contextVulkanProvider;
+    private IVulkanSurfaceProvider? _activeVulkanProvider;
+    private IMetalDrawableSource? _metalDrawableSource;
+    private IOpenGlesFramebufferProvider? _glesProvider;
     private ImpellerContext? _context;
+    private nint _testContextHandle;
+    private nint _testSwapchainHandle;
     private nint _vkInstance;
     private nint _hInstance;
     private nint _hwnd;
     private ImpellerVulkanSwapchain? _swapchain;
     private ImpellerTypographyContext? _typography;
     private string _primaryFontFamily = FontRegistryOptions.DefaultSansFamily;
+    private int _activeSurfaceKind;
+    private int _hasLiveContext;
+    private int _hasAttachedSurface;
+    private string _activePlatformLabel = "Headless";
+    private int _surfaceDetachCount;
+    private int _surfaceReattachCount;
+    private int _drawableAcquireFailureCount;
 
     private int _swapchainPhysicalWidth;
     private int _swapchainPhysicalHeight;
@@ -224,7 +238,18 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         RenderExecutionMode executionMode = RenderExecutionMode.DualThreadPipelined,
         FontRegistryOptions? fontOptions = null,
         long maxTextureCacheBytes = ImpellerTextureCache.DefaultMaxBytes)
+        : this(testRuntime: null, graphicsApi, executionMode, fontOptions, maxTextureCacheBytes)
     {
+    }
+
+    internal ImpellerRenderBackend(
+        IImpellerSurfaceTestRuntime? testRuntime,
+        ImpellerGraphicsApi graphicsApi = ImpellerGraphicsApi.Auto,
+        RenderExecutionMode executionMode = RenderExecutionMode.DualThreadPipelined,
+        FontRegistryOptions? fontOptions = null,
+        long maxTextureCacheBytes = ImpellerTextureCache.DefaultMaxBytes)
+    {
+        _testRuntime = testRuntime;
         _graphicsApi = graphicsApi == ImpellerGraphicsApi.Auto ? DetectDefaultApi() : graphicsApi;
         _executionMode = executionMode;
         _fontRegistry = new ImpellerFontRegistry(fontOptions);
@@ -267,7 +292,22 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     /// <summary>Optional diagnostic callback raised on the frame-executing thread (UI thread in SingleThreaded, Raster thread in DualThreadPipelined).</summary>
     public event Action<DisplayList>? RasterFrameExecuting;
 
-    public bool IsNativeGpuActive => Volatile.Read(ref _context) is not null && Volatile.Read(ref _hwnd) != 0;
+    /// <summary>Active graphics API selected or bound by the most recent surface attachment.</summary>
+    public ImpellerGraphicsApi ActiveGraphicsApi => _graphicsApi;
+
+    /// <summary>Active native surface binding category (<see cref="ImpellerSurfaceKind.None"/> in headless mode).</summary>
+    public ImpellerSurfaceKind ActiveSurfaceKind => (ImpellerSurfaceKind)Volatile.Read(ref _activeSurfaceKind);
+
+    /// <summary>Platform label of the active GPU surface binding (e.g. <c>"Win32"</c>, <c>"Linux-Wayland"</c>, <c>"Metal"</c>, <c>"OpenGLES"</c>).</summary>
+    public string ActivePlatformLabel => Volatile.Read(ref _activePlatformLabel);
+
+    /// <summary>True while an <see cref="ImpellerContext"/> is alive (remains true across <see cref="DetachSurfaceKeepContext"/>).</summary>
+    public bool IsContextAlive => Volatile.Read(ref _hasLiveContext) != 0;
+
+    /// <summary>True while a native window/layer/framebuffer surface is attached and eligible for presentation.</summary>
+    public bool HasAttachedSurface => Volatile.Read(ref _hasAttachedSurface) != 0;
+
+    public bool IsNativeGpuActive => IsContextAlive && HasAttachedSurface;
     public bool IsDisposed => Volatile.Read(ref _disposedFlag) != 0;
     public bool IsSurfaceMinimized => Volatile.Read(ref _isSurfaceMinimized);
     public int SurfacePhysicalWidth => Volatile.Read(ref _surfacePhysicalWidth);
@@ -276,6 +316,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     public bool SwapchainNeedsRecreate => Volatile.Read(ref _swapchainNeedsRecreate);
     public int SwapchainRecreateCount => Volatile.Read(ref _swapchainRecreateCount);
     public int SwapchainRecoveryRetries => Volatile.Read(ref _swapchainRecoveryRetries);
+    public int SurfaceDetachCount => Volatile.Read(ref _surfaceDetachCount);
+    public int SurfaceReattachCount => Volatile.Read(ref _surfaceReattachCount);
+    public int DrawableAcquireFailureCount => Volatile.Read(ref _drawableAcquireFailureCount);
     public int SubmittedFrames => Volatile.Read(ref _submittedFrames);
     public int GpuPresentedFrames => Volatile.Read(ref _gpuPresentedFrames);
     public int LastCommandCount => Volatile.Read(ref _lastCommandCount);
@@ -529,11 +572,17 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             var tContext = Stopwatch.GetTimestamp();
 
             _vkInstance = vkInfo.Vk_instance;
+            _graphicsApi = ImpellerGraphicsApi.Vulkan;
+            Volatile.Write(ref _activeSurfaceKind, (int)ImpellerSurfaceKind.Win32Vulkan);
+            Volatile.Write(ref _activePlatformLabel, "Win32");
+            Volatile.Write(ref _hasLiveContext, 1);
+
             _swapchain = CreateWin32Swapchain(_surfacePhysicalWidth, _surfacePhysicalHeight);
             var tSwapchain = Stopwatch.GetTimestamp();
 
             (var typo, _primaryFontFamily, var fontReadMs, var fontRegMs, var fontBytes, var fontsLoaded) = _fontRegistry.AttachNative();
             Volatile.Write(ref _typography, typo);
+            Volatile.Write(ref _hasAttachedSurface, 1);
 
             _startupTimings = new ImpellerStartupTimings(
                 VulkanLoaderMs: ElapsedMs(t0, tLoader),
@@ -550,6 +599,583 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             ReleaseGpuResourcesCore();
             throw;
         }
+    }
+
+    /// <summary>
+    /// Attaches a platform-agnostic Vulkan surface provider (Win32, Linux Wayland/X11, or Android <c>ANativeWindow</c>)
+    /// to Flutter Impeller's Vulkan Swapchain.
+    /// </summary>
+    public void AttachVulkanSurface(
+        IVulkanSurfaceProvider provider,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor = 1f,
+        bool enableValidation = false)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        ThrowIfOnRasterThread(nameof(AttachVulkanSurface));
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+
+        lock (_lifecycleLock)
+        {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
+            if (_rasterThread is { } raster)
+            {
+                raster.InvokeBarrier(() => AttachVulkanSurfaceCore(provider, physicalWidth, physicalHeight, scaleFactor, enableValidation));
+            }
+            else
+            {
+                AttachVulkanSurfaceCore(provider, physicalWidth, physicalHeight, scaleFactor, enableValidation);
+            }
+        }
+    }
+
+    private void AttachVulkanSurfaceCore(
+        IVulkanSurfaceProvider provider,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor,
+        bool enableValidation)
+    {
+        ReleaseGpuResourcesCore();
+
+        try
+        {
+            var clampedW = Math.Max(0, physicalWidth);
+            var clampedH = Math.Max(0, physicalHeight);
+            var clampedScale = MathF.Max(0.5f, scaleFactor);
+            var minimized = clampedW <= 0 || clampedH <= 0;
+
+            Volatile.Write(ref _surfacePhysicalWidth, clampedW);
+            Volatile.Write(ref _surfacePhysicalHeight, clampedH);
+            Volatile.Write(ref _surfaceScaleFactor, clampedScale);
+            Volatile.Write(ref _isSurfaceMinimized, minimized);
+            Volatile.Write(ref _swapchainNeedsRecreate, minimized);
+
+            var t0 = Stopwatch.GetTimestamp();
+            Func<nint, nint, nint> procResolver = provider.GetInstanceProcAddr;
+
+            if (_testRuntime is not null)
+            {
+                if (!_testRuntime.TryCreateVulkanContext(procResolver, enableValidation, out var ctxHandle, out var vkInst)
+                    || ctxHandle == 0
+                    || vkInst == 0)
+                {
+                    throw new InvalidOperationException($"ImpellerContext.CreateVulkanNew returned null for {provider.PlatformLabel}.");
+                }
+                _testContextHandle = ctxHandle;
+                _vkInstance = vkInst;
+            }
+            else
+            {
+                var ctx = ImpellerContext.CreateVulkanNew(procResolver, enableValidation)
+                    ?? throw new InvalidOperationException($"ImpellerContext.CreateVulkanNew returned null for {provider.PlatformLabel}. Verify Vulkan GPU support.");
+                Volatile.Write(ref _context, ctx);
+                var vkInfo = ctx.GetVulkanInfo()
+                    ?? throw new InvalidOperationException($"ImpellerContext.GetVulkanInfo() failed for {provider.PlatformLabel}.");
+                _vkInstance = vkInfo.Vk_instance;
+            }
+            var tContext = Stopwatch.GetTimestamp();
+
+            _contextVulkanProvider = provider;
+            _activeVulkanProvider = provider;
+            _graphicsApi = ImpellerGraphicsApi.Vulkan;
+            Volatile.Write(ref _activeSurfaceKind, (int)ImpellerSurfaceKind.Vulkan);
+            Volatile.Write(ref _activePlatformLabel, string.IsNullOrWhiteSpace(provider.PlatformLabel) ? "Vulkan" : provider.PlatformLabel);
+            Volatile.Write(ref _hasLiveContext, 1);
+
+            if (!minimized)
+            {
+                CreateProviderSwapchain(provider, clampedW, clampedH);
+            }
+            var tSwapchain = Stopwatch.GetTimestamp();
+
+            double fontReadMs = 0.0;
+            double fontRegMs = 0.0;
+            long fontBytes = 0;
+            int fontsLoaded = _fontRegistry.RegisteredFontCount;
+            if (_testRuntime is null)
+            {
+                (var typo, _primaryFontFamily, fontReadMs, fontRegMs, fontBytes, fontsLoaded) = _fontRegistry.AttachNative();
+                Volatile.Write(ref _typography, typo);
+            }
+
+            Volatile.Write(ref _hasAttachedSurface, 1);
+            _startupTimings = new ImpellerStartupTimings(
+                VulkanLoaderMs: 0.0,
+                VulkanContextMs: ElapsedMs(t0, tContext),
+                SwapchainCreateMs: ElapsedMs(tContext, tSwapchain),
+                FontFileReadMs: fontReadMs,
+                FontRegisterMs: fontRegMs,
+                FontBytesLoaded: fontBytes,
+                FontsLoaded: fontsLoaded);
+            PublishCacheStats();
+        }
+        catch
+        {
+            ReleaseGpuResourcesCore();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Detaches the active native surface/swapchain while preserving the live <see cref="ImpellerContext"/>,
+    /// GPU texture cache, cached RepaintBoundary display lists, and registered fonts.
+    /// Designed for mobile surface loss (<c>SurfaceDestroyed</c> -&gt; <c>SurfaceRecreated</c>) and seamless reattachment.
+    /// </summary>
+    public void DetachSurfaceKeepContext()
+    {
+        ThrowIfOnRasterThread(nameof(DetachSurfaceKeepContext));
+        if (IsDisposed) return;
+
+        lock (_lifecycleLock)
+        {
+            if (IsDisposed) return;
+            if (_rasterThread is { } raster)
+            {
+                raster.InvokeBarrier(DetachSurfaceKeepContextCore);
+            }
+            else
+            {
+                DetachSurfaceKeepContextCore();
+            }
+        }
+    }
+
+    private void DetachSurfaceKeepContextCore()
+    {
+        if (IsDisposed || !IsContextAlive || !HasAttachedSurface)
+        {
+            return;
+        }
+
+        if (_testRuntime is not null)
+        {
+            if (_testSwapchainHandle != 0)
+            {
+                _testRuntime.DisposeVulkanSwapchain(_testSwapchainHandle);
+                _testSwapchainHandle = 0;
+            }
+        }
+        else
+        {
+            // ImpellerVulkanSwapchain owns VkSurfaceKHR and releases it internally on Dispose().
+            _swapchain?.Dispose();
+            _swapchain = null;
+        }
+
+        _swapchainPhysicalWidth = 0;
+        _swapchainPhysicalHeight = 0;
+        Volatile.Write(ref _swapchainNeedsRecreate, false);
+        _activeVulkanProvider = null;
+        _metalDrawableSource = null;
+        _glesProvider = null;
+        Volatile.Write(ref _hwnd, 0);
+        Volatile.Write(ref _hasAttachedSurface, 0);
+        Interlocked.Increment(ref _surfaceDetachCount);
+        PublishCacheStats();
+    }
+
+    /// <summary>
+    /// Reattaches a new Vulkan surface provider to an already-live Vulkan <see cref="ImpellerContext"/>
+    /// (typically after <see cref="DetachSurfaceKeepContext"/>) without tearing down GPU textures, display lists, or fonts.
+    /// </summary>
+    public void ReattachVulkanSurface(
+        IVulkanSurfaceProvider provider,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor = 1f)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        ThrowIfOnRasterThread(nameof(ReattachVulkanSurface));
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+
+        lock (_lifecycleLock)
+        {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
+            if (_rasterThread is { } raster)
+            {
+                raster.InvokeBarrier(() => ReattachVulkanSurfaceCore(provider, physicalWidth, physicalHeight, scaleFactor));
+            }
+            else
+            {
+                ReattachVulkanSurfaceCore(provider, physicalWidth, physicalHeight, scaleFactor);
+            }
+        }
+    }
+
+    private void ReattachVulkanSurfaceCore(
+        IVulkanSurfaceProvider provider,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor)
+    {
+        var currentKind = ActiveSurfaceKind;
+        if (!IsContextAlive
+            || _vkInstance == 0
+            || (currentKind != ImpellerSurfaceKind.Vulkan && currentKind != ImpellerSurfaceKind.Win32Vulkan))
+        {
+            throw new InvalidOperationException("No live Vulkan ImpellerContext is available to reattach. Call AttachVulkanSurface first.");
+        }
+
+        if (_testRuntime is not null)
+        {
+            if (_testSwapchainHandle != 0)
+            {
+                _testRuntime.DisposeVulkanSwapchain(_testSwapchainHandle);
+                _testSwapchainHandle = 0;
+            }
+        }
+        else
+        {
+            _swapchain?.Dispose();
+            _swapchain = null;
+        }
+
+        _swapchainPhysicalWidth = 0;
+        _swapchainPhysicalHeight = 0;
+
+        var clampedW = Math.Max(0, physicalWidth);
+        var clampedH = Math.Max(0, physicalHeight);
+        var clampedScale = MathF.Max(0.5f, scaleFactor);
+        var minimized = clampedW <= 0 || clampedH <= 0;
+
+        Volatile.Write(ref _surfacePhysicalWidth, clampedW);
+        Volatile.Write(ref _surfacePhysicalHeight, clampedH);
+        Volatile.Write(ref _surfaceScaleFactor, clampedScale);
+        Volatile.Write(ref _isSurfaceMinimized, minimized);
+        Volatile.Write(ref _swapchainNeedsRecreate, minimized);
+
+        _activeVulkanProvider = provider;
+        Volatile.Write(ref _activeSurfaceKind, (int)ImpellerSurfaceKind.Vulkan);
+        Volatile.Write(ref _activePlatformLabel, string.IsNullOrWhiteSpace(provider.PlatformLabel) ? "Vulkan" : provider.PlatformLabel);
+
+        if (!minimized)
+        {
+            CreateProviderSwapchain(provider, clampedW, clampedH);
+        }
+
+        Volatile.Write(ref _hasAttachedSurface, 1);
+        Interlocked.Increment(ref _surfaceReattachCount);
+        PublishCacheStats();
+    }
+
+    /// <summary>
+    /// Attaches a Metal <c>CAMetalLayer</c> drawable source (macOS / iOS) to Flutter Impeller via
+    /// <see cref="ImpellerContext.CreateMetalNew"/> and per-frame <see cref="ImpellerContext.SurfaceCreateWrappedMetalDrawableNew"/>.
+    /// </summary>
+    public void AttachMetalDrawableSource(
+        IMetalDrawableSource source,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor = 1f)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ThrowIfOnRasterThread(nameof(AttachMetalDrawableSource));
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+
+        lock (_lifecycleLock)
+        {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
+            if (_rasterThread is { } raster)
+            {
+                raster.InvokeBarrier(() => AttachMetalDrawableSourceCore(source, physicalWidth, physicalHeight, scaleFactor));
+            }
+            else
+            {
+                AttachMetalDrawableSourceCore(source, physicalWidth, physicalHeight, scaleFactor);
+            }
+        }
+    }
+
+    private void AttachMetalDrawableSourceCore(
+        IMetalDrawableSource source,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor)
+    {
+        ReleaseGpuResourcesCore();
+
+        try
+        {
+            var clampedW = Math.Max(0, physicalWidth);
+            var clampedH = Math.Max(0, physicalHeight);
+            var clampedScale = MathF.Max(0.5f, scaleFactor);
+            var minimized = clampedW <= 0 || clampedH <= 0;
+
+            var t0 = Stopwatch.GetTimestamp();
+            if (_testRuntime is not null)
+            {
+                if (!_testRuntime.TryCreateMetalContext(out var ctxHandle) || ctxHandle == 0)
+                {
+                    throw new InvalidOperationException("ImpellerContext.CreateMetalNew returned null.");
+                }
+                _testContextHandle = ctxHandle;
+            }
+            else
+            {
+                var ctx = ImpellerContext.CreateMetalNew()
+                    ?? throw new InvalidOperationException("ImpellerContext.CreateMetalNew returned null. Verify Metal GPU support.");
+                Volatile.Write(ref _context, ctx);
+            }
+            var tContext = Stopwatch.GetTimestamp();
+
+            Volatile.Write(ref _surfacePhysicalWidth, clampedW);
+            Volatile.Write(ref _surfacePhysicalHeight, clampedH);
+            Volatile.Write(ref _surfaceScaleFactor, clampedScale);
+            Volatile.Write(ref _isSurfaceMinimized, minimized);
+            Volatile.Write(ref _swapchainNeedsRecreate, false);
+
+            _metalDrawableSource = source;
+            _graphicsApi = ImpellerGraphicsApi.Metal;
+            Volatile.Write(ref _activeSurfaceKind, (int)ImpellerSurfaceKind.Metal);
+            Volatile.Write(ref _activePlatformLabel, "Metal");
+            Volatile.Write(ref _hasLiveContext, 1);
+            source.OnDrawableResize(clampedW, clampedH, clampedScale);
+
+            double fontReadMs = 0.0;
+            double fontRegMs = 0.0;
+            long fontBytes = 0;
+            int fontsLoaded = _fontRegistry.RegisteredFontCount;
+            if (_testRuntime is null)
+            {
+                (var typo, _primaryFontFamily, fontReadMs, fontRegMs, fontBytes, fontsLoaded) = _fontRegistry.AttachNative();
+                Volatile.Write(ref _typography, typo);
+            }
+
+            Volatile.Write(ref _hasAttachedSurface, 1);
+            _startupTimings = new ImpellerStartupTimings(
+                VulkanLoaderMs: 0.0,
+                VulkanContextMs: ElapsedMs(t0, tContext),
+                SwapchainCreateMs: 0.0,
+                FontFileReadMs: fontReadMs,
+                FontRegisterMs: fontRegMs,
+                FontBytesLoaded: fontBytes,
+                FontsLoaded: fontsLoaded);
+            PublishCacheStats();
+        }
+        catch
+        {
+            ReleaseGpuResourcesCore();
+            throw;
+        }
+    }
+
+    /// <summary>Reattaches a Metal drawable source to a live Metal <see cref="ImpellerContext"/> after <see cref="DetachSurfaceKeepContext"/>.</summary>
+    public void ReattachMetalDrawableSource(
+        IMetalDrawableSource source,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor = 1f)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ThrowIfOnRasterThread(nameof(ReattachMetalDrawableSource));
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+
+        lock (_lifecycleLock)
+        {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
+            if (_rasterThread is { } raster)
+            {
+                raster.InvokeBarrier(() => ReattachMetalDrawableSourceCore(source, physicalWidth, physicalHeight, scaleFactor));
+            }
+            else
+            {
+                ReattachMetalDrawableSourceCore(source, physicalWidth, physicalHeight, scaleFactor);
+            }
+        }
+    }
+
+    private void ReattachMetalDrawableSourceCore(
+        IMetalDrawableSource source,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor)
+    {
+        if (!IsContextAlive || ActiveSurfaceKind != ImpellerSurfaceKind.Metal)
+        {
+            throw new InvalidOperationException("No live Metal ImpellerContext is available to reattach. Call AttachMetalDrawableSource first.");
+        }
+
+        var clampedW = Math.Max(0, physicalWidth);
+        var clampedH = Math.Max(0, physicalHeight);
+        var clampedScale = MathF.Max(0.5f, scaleFactor);
+
+        Volatile.Write(ref _surfacePhysicalWidth, clampedW);
+        Volatile.Write(ref _surfacePhysicalHeight, clampedH);
+        Volatile.Write(ref _surfaceScaleFactor, clampedScale);
+        Volatile.Write(ref _isSurfaceMinimized, clampedW <= 0 || clampedH <= 0);
+        Volatile.Write(ref _swapchainNeedsRecreate, false);
+
+        _metalDrawableSource = source;
+        source.OnDrawableResize(clampedW, clampedH, clampedScale);
+        Volatile.Write(ref _hasAttachedSurface, 1);
+        Interlocked.Increment(ref _surfaceReattachCount);
+        PublishCacheStats();
+    }
+
+    /// <summary>
+    /// Attaches an OpenGL ES framebuffer provider (Android / Linux GLES fallback) to Flutter Impeller via
+    /// <see cref="ImpellerContext.CreateOpenGLESNew(Func{string, nint})"/> and per-frame
+    /// <see cref="ImpellerContext.SurfaceCreateWrappedFBONew"/>.
+    /// </summary>
+    public void AttachOpenGlesFramebuffer(
+        IOpenGlesFramebufferProvider provider,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor = 1f)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        ThrowIfOnRasterThread(nameof(AttachOpenGlesFramebuffer));
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+
+        lock (_lifecycleLock)
+        {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
+            if (_rasterThread is { } raster)
+            {
+                raster.InvokeBarrier(() => AttachOpenGlesFramebufferCore(provider, physicalWidth, physicalHeight, scaleFactor));
+            }
+            else
+            {
+                AttachOpenGlesFramebufferCore(provider, physicalWidth, physicalHeight, scaleFactor);
+            }
+        }
+    }
+
+    private void AttachOpenGlesFramebufferCore(
+        IOpenGlesFramebufferProvider provider,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor)
+    {
+        ReleaseGpuResourcesCore();
+
+        try
+        {
+            if (!provider.MakeCurrent())
+            {
+                throw new InvalidOperationException("IOpenGlesFramebufferProvider.MakeCurrent() returned false before OpenGL ES context creation.");
+            }
+
+            var clampedW = Math.Max(0, physicalWidth);
+            var clampedH = Math.Max(0, physicalHeight);
+            var clampedScale = MathF.Max(0.5f, scaleFactor);
+            var minimized = clampedW <= 0 || clampedH <= 0;
+
+            var t0 = Stopwatch.GetTimestamp();
+            Func<string, nint> glProcResolver = provider.GetProcAddress;
+            if (_testRuntime is not null)
+            {
+                if (!_testRuntime.TryCreateOpenGlesContext(glProcResolver, out var ctxHandle) || ctxHandle == 0)
+                {
+                    throw new InvalidOperationException("ImpellerContext.CreateOpenGLESNew returned null.");
+                }
+                _testContextHandle = ctxHandle;
+            }
+            else
+            {
+                var ctx = ImpellerContext.CreateOpenGLESNew(glProcResolver)
+                    ?? throw new InvalidOperationException("ImpellerContext.CreateOpenGLESNew returned null. Verify an OpenGL ES context is current.");
+                Volatile.Write(ref _context, ctx);
+            }
+            var tContext = Stopwatch.GetTimestamp();
+
+            Volatile.Write(ref _surfacePhysicalWidth, clampedW);
+            Volatile.Write(ref _surfacePhysicalHeight, clampedH);
+            Volatile.Write(ref _surfaceScaleFactor, clampedScale);
+            Volatile.Write(ref _isSurfaceMinimized, minimized);
+            Volatile.Write(ref _swapchainNeedsRecreate, false);
+
+            _glesProvider = provider;
+            _graphicsApi = ImpellerGraphicsApi.OpenGLES;
+            Volatile.Write(ref _activeSurfaceKind, (int)ImpellerSurfaceKind.OpenGLES);
+            Volatile.Write(ref _activePlatformLabel, "OpenGLES");
+            Volatile.Write(ref _hasLiveContext, 1);
+
+            double fontReadMs = 0.0;
+            double fontRegMs = 0.0;
+            long fontBytes = 0;
+            int fontsLoaded = _fontRegistry.RegisteredFontCount;
+            if (_testRuntime is null)
+            {
+                (var typo, _primaryFontFamily, fontReadMs, fontRegMs, fontBytes, fontsLoaded) = _fontRegistry.AttachNative();
+                Volatile.Write(ref _typography, typo);
+            }
+
+            Volatile.Write(ref _hasAttachedSurface, 1);
+            _startupTimings = new ImpellerStartupTimings(
+                VulkanLoaderMs: 0.0,
+                VulkanContextMs: ElapsedMs(t0, tContext),
+                SwapchainCreateMs: 0.0,
+                FontFileReadMs: fontReadMs,
+                FontRegisterMs: fontRegMs,
+                FontBytesLoaded: fontBytes,
+                FontsLoaded: fontsLoaded);
+            PublishCacheStats();
+        }
+        catch
+        {
+            ReleaseGpuResourcesCore();
+            throw;
+        }
+    }
+
+    /// <summary>Reattaches an OpenGL ES framebuffer provider to a live OpenGL ES <see cref="ImpellerContext"/> after <see cref="DetachSurfaceKeepContext"/>.</summary>
+    public void ReattachOpenGlesFramebuffer(
+        IOpenGlesFramebufferProvider provider,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor = 1f)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        ThrowIfOnRasterThread(nameof(ReattachOpenGlesFramebuffer));
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+
+        lock (_lifecycleLock)
+        {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
+            if (_rasterThread is { } raster)
+            {
+                raster.InvokeBarrier(() => ReattachOpenGlesFramebufferCore(provider, physicalWidth, physicalHeight, scaleFactor));
+            }
+            else
+            {
+                ReattachOpenGlesFramebufferCore(provider, physicalWidth, physicalHeight, scaleFactor);
+            }
+        }
+    }
+
+    private void ReattachOpenGlesFramebufferCore(
+        IOpenGlesFramebufferProvider provider,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor)
+    {
+        if (!IsContextAlive || ActiveSurfaceKind != ImpellerSurfaceKind.OpenGLES)
+        {
+            throw new InvalidOperationException("No live OpenGL ES ImpellerContext is available to reattach. Call AttachOpenGlesFramebuffer first.");
+        }
+
+        if (!provider.MakeCurrent())
+        {
+            throw new InvalidOperationException("IOpenGlesFramebufferProvider.MakeCurrent() returned false during OpenGL ES reattach.");
+        }
+
+        var clampedW = Math.Max(0, physicalWidth);
+        var clampedH = Math.Max(0, physicalHeight);
+        var clampedScale = MathF.Max(0.5f, scaleFactor);
+
+        Volatile.Write(ref _surfacePhysicalWidth, clampedW);
+        Volatile.Write(ref _surfacePhysicalHeight, clampedH);
+        Volatile.Write(ref _surfaceScaleFactor, clampedScale);
+        Volatile.Write(ref _isSurfaceMinimized, clampedW <= 0 || clampedH <= 0);
+        Volatile.Write(ref _swapchainNeedsRecreate, false);
+
+        _glesProvider = provider;
+        Volatile.Write(ref _hasAttachedSurface, 1);
+        Interlocked.Increment(ref _surfaceReattachCount);
+        PublishCacheStats();
     }
 
     /// <summary>
@@ -587,15 +1213,33 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             Volatile.Write(ref _isSurfaceMinimized, true);
             Volatile.Write(ref _surfacePhysicalWidth, 0);
             Volatile.Write(ref _surfacePhysicalHeight, 0);
-            if (_swapchain is not null)
+
+            if (ActiveSurfaceKind == ImpellerSurfaceKind.Metal)
             {
-                // Release swapchain images while minimized; Impeller owns and destroys the underlying VkSurfaceKHR.
-                _swapchain.Dispose();
-                _swapchain = null;
-                _swapchainPhysicalWidth = 0;
-                _swapchainPhysicalHeight = 0;
+                _metalDrawableSource?.OnDrawableResize(0, 0, clampedScale);
             }
-            Volatile.Write(ref _swapchainNeedsRecreate, true);
+            else if (ActiveSurfaceKind is ImpellerSurfaceKind.Win32Vulkan or ImpellerSurfaceKind.Vulkan or ImpellerSurfaceKind.None)
+            {
+                if (_testRuntime is not null)
+                {
+                    if (_testSwapchainHandle != 0)
+                    {
+                        _testRuntime.DisposeVulkanSwapchain(_testSwapchainHandle);
+                        _testSwapchainHandle = 0;
+                    }
+                    _swapchainPhysicalWidth = 0;
+                    _swapchainPhysicalHeight = 0;
+                }
+                else if (_swapchain is not null)
+                {
+                    // Release swapchain images while minimized; Impeller owns and destroys the underlying VkSurfaceKHR.
+                    _swapchain.Dispose();
+                    _swapchain = null;
+                    _swapchainPhysicalWidth = 0;
+                    _swapchainPhysicalHeight = 0;
+                }
+                Volatile.Write(ref _swapchainNeedsRecreate, true);
+            }
             return;
         }
 
@@ -608,6 +1252,20 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         Volatile.Write(ref _isSurfaceMinimized, false);
         Volatile.Write(ref _surfacePhysicalWidth, physicalWidth);
         Volatile.Write(ref _surfacePhysicalHeight, physicalHeight);
+
+        if (ActiveSurfaceKind == ImpellerSurfaceKind.Metal)
+        {
+            if (sizeChanged || scaleChanged)
+            {
+                _metalDrawableSource?.OnDrawableResize(physicalWidth, physicalHeight, clampedScale);
+            }
+            return;
+        }
+
+        if (ActiveSurfaceKind == ImpellerSurfaceKind.OpenGLES)
+        {
+            return;
+        }
 
         if (sizeChanged || scaleChanged)
         {
@@ -624,6 +1282,10 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             ObjectDisposedException.ThrowIf(IsDisposed, this);
 
             if (IsSurfaceMinimized || viewportWidth <= 0f || viewportHeight <= 0f)
+                return;
+
+            // Surface temporarily detached (e.g. Android SurfaceDestroyed) while keeping GPU context alive: skip frame cleanly.
+            if (IsContextAlive && !HasAttachedSurface)
                 return;
 
             Volatile.Write(ref _lastSubmitThreadId, Environment.CurrentManagedThreadId);
@@ -649,6 +1311,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         if (IsDisposed || Volatile.Read(ref _isSurfaceMinimized) || viewportWidth <= 0f || viewportHeight <= 0f)
             return;
 
+        if (IsContextAlive && !HasAttachedSurface)
+            return;
+
         var t0 = Stopwatch.GetTimestamp();
         Volatile.Write(ref _lastRasterThreadId, Environment.CurrentManagedThreadId);
 
@@ -669,7 +1334,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             ? surfH
             : Math.Max(1, (int)MathF.Ceiling(viewportHeight * clampedScale));
 
-        if (!IsNativeGpuActive || _context is null)
+        if (!IsNativeGpuActive)
         {
             if (_swapchainNeedsRecreate)
             {
@@ -682,6 +1347,31 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             PublishCacheStats();
             Volatile.Write(ref _lastRasterMsBits, BitConverter.DoubleToInt64Bits(ElapsedMs(t0, Stopwatch.GetTimestamp())));
             Interlocked.Increment(ref _completedFrames);
+            return;
+        }
+
+        if (_testRuntime is not null)
+        {
+            ExecuteTestRuntimeFrameCore(displayList, targetPhysWidth, targetPhysHeight, t0);
+            return;
+        }
+
+        if (_context is null)
+        {
+            Interlocked.Increment(ref _completedFrames);
+            return;
+        }
+
+        var surfaceKind = ActiveSurfaceKind;
+        if (surfaceKind == ImpellerSurfaceKind.Metal)
+        {
+            ExecuteMetalFrameCore(displayList, targetPhysWidth, targetPhysHeight, clampedScale, t0);
+            return;
+        }
+
+        if (surfaceKind == ImpellerSurfaceKind.OpenGLES)
+        {
+            ExecuteOpenGlesFrameCore(displayList, targetPhysWidth, targetPhysHeight, clampedScale, t0);
             return;
         }
 
@@ -699,48 +1389,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             }
         }
 
-        var cullRect = new ImpellerRect(0, 0, targetPhysWidth, targetPhysHeight);
-
-        using var builder = ImpellerDisplayListBuilder.New(cullRect);
-        if (builder is null)
-        {
-            Interlocked.Increment(ref _completedFrames);
-            return;
-        }
-
-        // 1. Clear framebuffer to active AntD theme layout background
-        using (var clearPaint = ImpellerPaint.New())
-        {
-            if (clearPaint is not null)
-            {
-                clearPaint.SetColor(ToImpellerColor(displayList.ClearColorRgba));
-                clearPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
-                builder.DrawPaint(clearPaint);
-            }
-        }
-
-        // 2. Apply High-DPI logical-to-physical scale
-        builder.Save();
-        builder.Scale(clampedScale, clampedScale);
-
-        using var fillPaint = ImpellerPaint.New();
-        using var strokePaint = ImpellerPaint.New();
-        if (fillPaint is null || strokePaint is null)
-        {
-            Interlocked.Increment(ref _completedFrames);
-            return;
-        }
-
-        fillPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
-        strokePaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleStroke);
-
-        // 3. Replay platform-agnostic WowUI DisplayList IR onto Impeller GPU commands (with cached RepaintBoundary layers)
-        ReplayCommands(displayList, displayList, builder, fillPaint, strokePaint);
-
-        builder.Restore();
-
-        // 4. Finalize immutable ImpellerDisplayList, draw to Vulkan Swapchain surface, and Present (with 1-shot swapchain recovery).
-        using var nativeDisplayList = builder.CreateDisplayListNew();
+        using var nativeDisplayList = BuildNativeDisplayList(displayList, targetPhysWidth, targetPhysHeight, clampedScale);
         if (nativeDisplayList is null)
         {
             Interlocked.Increment(ref _completedFrames);
@@ -763,6 +1412,237 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
         PublishCacheStats();
         Volatile.Write(ref _lastRasterMsBits, BitConverter.DoubleToInt64Bits(ElapsedMs(t0, Stopwatch.GetTimestamp())));
+        Interlocked.Increment(ref _completedFrames);
+    }
+
+    private ImpellerDisplayList? BuildNativeDisplayList(
+        DisplayList displayList,
+        int targetPhysWidth,
+        int targetPhysHeight,
+        float clampedScale)
+    {
+        var cullRect = new ImpellerRect(0, 0, targetPhysWidth, targetPhysHeight);
+        using var builder = ImpellerDisplayListBuilder.New(cullRect);
+        if (builder is null)
+        {
+            return null;
+        }
+
+        // 1. Clear framebuffer to active AntD theme layout background
+        using (var clearPaint = ImpellerPaint.New())
+        {
+            if (clearPaint is not null)
+            {
+                clearPaint.SetColor(ToImpellerColor(displayList.ClearColorRgba));
+                clearPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
+                builder.DrawPaint(clearPaint);
+            }
+        }
+
+        // 2. Apply High-DPI logical-to-physical scale
+        builder.Save();
+        builder.Scale(clampedScale, clampedScale);
+
+        using var fillPaint = ImpellerPaint.New();
+        using var strokePaint = ImpellerPaint.New();
+        if (fillPaint is null || strokePaint is null)
+        {
+            return null;
+        }
+
+        fillPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
+        strokePaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleStroke);
+
+        // 3. Replay platform-agnostic WowUI DisplayList IR onto Impeller GPU commands (with cached RepaintBoundary layers)
+        ReplayCommands(displayList, displayList, builder, fillPaint, strokePaint);
+        builder.Restore();
+
+        return builder.CreateDisplayListNew();
+    }
+
+    private void ExecuteMetalFrameCore(
+        DisplayList displayList,
+        int targetPhysWidth,
+        int targetPhysHeight,
+        float clampedScale,
+        long startTimestamp)
+    {
+        var source = _metalDrawableSource;
+        if (_context is null || source is null)
+        {
+            Interlocked.Increment(ref _completedFrames);
+            return;
+        }
+
+        RetireNativeLayers(displayList);
+
+        if (!source.TryAcquireNextDrawable(out var drawable, out var drawW, out var drawH) || drawable == 0)
+        {
+            Interlocked.Increment(ref _drawableAcquireFailureCount);
+            PublishCacheStats();
+            Volatile.Write(ref _lastRasterMsBits, BitConverter.DoubleToInt64Bits(ElapsedMs(startTimestamp, Stopwatch.GetTimestamp())));
+            Interlocked.Increment(ref _completedFrames);
+            return;
+        }
+
+        try
+        {
+            var effectiveW = drawW > 0 ? drawW : targetPhysWidth;
+            var effectiveH = drawH > 0 ? drawH : targetPhysHeight;
+            using var nativeDisplayList = BuildNativeDisplayList(displayList, effectiveW, effectiveH, clampedScale);
+            if (nativeDisplayList is not null)
+            {
+                using var surface = _context.SurfaceCreateWrappedMetalDrawableNew(drawable);
+                if (surface is not null
+                    && surface.DrawDisplayList(nativeDisplayList) != 0
+                    && surface.Present() != 0)
+                {
+                    Interlocked.Increment(ref _gpuPresentedFrames);
+                }
+            }
+        }
+        finally
+        {
+            source.ReleaseDrawable(drawable);
+        }
+
+        PublishCacheStats();
+        Volatile.Write(ref _lastRasterMsBits, BitConverter.DoubleToInt64Bits(ElapsedMs(startTimestamp, Stopwatch.GetTimestamp())));
+        Interlocked.Increment(ref _completedFrames);
+    }
+
+    private void ExecuteOpenGlesFrameCore(
+        DisplayList displayList,
+        int targetPhysWidth,
+        int targetPhysHeight,
+        float clampedScale,
+        long startTimestamp)
+    {
+        var provider = _glesProvider;
+        if (_context is null || provider is null)
+        {
+            Interlocked.Increment(ref _completedFrames);
+            return;
+        }
+
+        RetireNativeLayers(displayList);
+
+        if (!provider.MakeCurrent())
+        {
+            Interlocked.Increment(ref _drawableAcquireFailureCount);
+            PublishCacheStats();
+            Volatile.Write(ref _lastRasterMsBits, BitConverter.DoubleToInt64Bits(ElapsedMs(startTimestamp, Stopwatch.GetTimestamp())));
+            Interlocked.Increment(ref _completedFrames);
+            return;
+        }
+
+        using var nativeDisplayList = BuildNativeDisplayList(displayList, targetPhysWidth, targetPhysHeight, clampedScale);
+        if (nativeDisplayList is not null)
+        {
+            using var surface = _context.SurfaceCreateWrappedFBONew(
+                provider.FramebufferHandle,
+                provider.PixelFormat,
+                new ImpellerISize(targetPhysWidth, targetPhysHeight));
+            if (surface is not null
+                && surface.DrawDisplayList(nativeDisplayList) != 0
+                && surface.Present() != 0)
+            {
+                provider.SwapBuffers();
+                Interlocked.Increment(ref _gpuPresentedFrames);
+            }
+        }
+
+        PublishCacheStats();
+        Volatile.Write(ref _lastRasterMsBits, BitConverter.DoubleToInt64Bits(ElapsedMs(startTimestamp, Stopwatch.GetTimestamp())));
+        Interlocked.Increment(ref _completedFrames);
+    }
+
+    private void ExecuteTestRuntimeFrameCore(
+        DisplayList displayList,
+        int targetPhysWidth,
+        int targetPhysHeight,
+        long startTimestamp)
+    {
+        var runtime = _testRuntime!;
+        RetireHeadlessLayers(displayList);
+        TrackHeadlessStats(displayList, displayList);
+
+        var kind = ActiveSurfaceKind;
+        if (kind == ImpellerSurfaceKind.Vulkan)
+        {
+            if (_testSwapchainHandle == 0
+                || _swapchainNeedsRecreate
+                || (_swapchainPhysicalWidth > 0 && (_swapchainPhysicalWidth != targetPhysWidth || _swapchainPhysicalHeight != targetPhysHeight)))
+            {
+                if (!TryRecreateSwapchain(targetPhysWidth, targetPhysHeight))
+                {
+                    PublishCacheStats();
+                    Volatile.Write(ref _lastRasterMsBits, BitConverter.DoubleToInt64Bits(ElapsedMs(startTimestamp, Stopwatch.GetTimestamp())));
+                    Interlocked.Increment(ref _completedFrames);
+                    return;
+                }
+            }
+
+            if (runtime.TryDrawAndPresentVulkanSwapchain(_testSwapchainHandle, displayList.CommandCount, targetPhysWidth, targetPhysHeight))
+            {
+                Interlocked.Increment(ref _gpuPresentedFrames);
+            }
+            else
+            {
+                Interlocked.Increment(ref _swapchainRecoveryRetries);
+                if (TryRecreateSwapchain(targetPhysWidth, targetPhysHeight)
+                    && runtime.TryDrawAndPresentVulkanSwapchain(_testSwapchainHandle, displayList.CommandCount, targetPhysWidth, targetPhysHeight))
+                {
+                    Interlocked.Increment(ref _gpuPresentedFrames);
+                }
+            }
+        }
+        else if (kind == ImpellerSurfaceKind.Metal)
+        {
+            var source = _metalDrawableSource;
+            if (source is null || !source.TryAcquireNextDrawable(out var drawable, out var drawW, out var drawH) || drawable == 0)
+            {
+                Interlocked.Increment(ref _drawableAcquireFailureCount);
+            }
+            else
+            {
+                try
+                {
+                    var effectiveW = drawW > 0 ? drawW : targetPhysWidth;
+                    var effectiveH = drawH > 0 ? drawH : targetPhysHeight;
+                    if (runtime.TryWrapDrawAndPresentMetalDrawable(_testContextHandle, drawable, displayList.CommandCount, effectiveW, effectiveH))
+                    {
+                        Interlocked.Increment(ref _gpuPresentedFrames);
+                    }
+                }
+                finally
+                {
+                    source.ReleaseDrawable(drawable);
+                }
+            }
+        }
+        else if (kind == ImpellerSurfaceKind.OpenGLES)
+        {
+            var provider = _glesProvider;
+            if (provider is null || !provider.MakeCurrent())
+            {
+                Interlocked.Increment(ref _drawableAcquireFailureCount);
+            }
+            else if (runtime.TryWrapDrawAndPresentOpenGlesFbo(
+                _testContextHandle,
+                provider.FramebufferHandle,
+                provider.PixelFormat,
+                targetPhysWidth,
+                targetPhysHeight,
+                displayList.CommandCount))
+            {
+                provider.SwapBuffers();
+                Interlocked.Increment(ref _gpuPresentedFrames);
+            }
+        }
+
+        PublishCacheStats();
+        Volatile.Write(ref _lastRasterMsBits, BitConverter.DoubleToInt64Bits(ElapsedMs(startTimestamp, Stopwatch.GetTimestamp())));
         Interlocked.Increment(ref _completedFrames);
     }
 
@@ -993,9 +1873,167 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         return swapchain;
     }
 
+    private void CreateProviderSwapchain(IVulkanSurfaceProvider provider, int physWidth, int physHeight)
+    {
+        if (_vkInstance == 0 || !IsContextAlive)
+        {
+            throw new InvalidOperationException("Vulkan context is not active.");
+        }
+
+        var rawSurface = provider.CreateVulkanSurface(_vkInstance);
+        if (rawSurface == 0)
+        {
+            throw new InvalidOperationException($"IVulkanSurfaceProvider ({provider.PlatformLabel}) returned a null VkSurfaceKHR.");
+        }
+
+        if (_testRuntime is not null)
+        {
+            if (!_testRuntime.TryCreateVulkanSwapchain(_testContextHandle, rawSurface, out var swapHandle) || swapHandle == 0)
+            {
+                _testRuntime.DestroyVulkanSurfaceOnFailure(provider, _vkInstance, rawSurface);
+                throw new InvalidOperationException("ImpellerContext.VulkanSwapchainCreateNew returned null.");
+            }
+
+            _testSwapchainHandle = swapHandle;
+            _swapchainPhysicalWidth = physWidth;
+            _swapchainPhysicalHeight = physHeight;
+            Volatile.Write(ref _swapchainNeedsRecreate, false);
+            return;
+        }
+
+        if (_context is null)
+        {
+            DestroyVulkanSurfaceWithProvider(provider, _vkInstance, rawSurface);
+            throw new InvalidOperationException("Vulkan ImpellerContext is null.");
+        }
+
+        var swapchain = _context.VulkanSwapchainCreateNew(rawSurface);
+        if (swapchain is null)
+        {
+            // Only destroy VkSurfaceKHR manually if swapchain creation failed; on success, Impeller takes ownership.
+            DestroyVulkanSurfaceWithProvider(provider, _vkInstance, rawSurface);
+            throw new InvalidOperationException("ImpellerContext.VulkanSwapchainCreateNew returned null.");
+        }
+
+        _swapchain = swapchain;
+        _swapchainPhysicalWidth = physWidth;
+        _swapchainPhysicalHeight = physHeight;
+        Volatile.Write(ref _swapchainNeedsRecreate, false);
+    }
+
+    private static unsafe void DestroyVulkanSurfaceWithProvider(IVulkanSurfaceProvider provider, nint vkInstance, nint vkSurface)
+    {
+        if (vkInstance == 0 || vkSurface == 0) return;
+
+        ReadOnlySpan<byte> fnName = "vkDestroySurfaceKHR\0"u8;
+        nint destroyFnPtr;
+        fixed (byte* pName = fnName)
+        {
+            destroyFnPtr = provider.GetInstanceProcAddr(vkInstance, (nint)pName);
+        }
+
+        if (destroyFnPtr == 0) return;
+
+        if (OperatingSystem.IsWindows())
+        {
+            var destroyFn = (delegate* unmanaged[Stdcall]<nint, nint, nint, void>)destroyFnPtr;
+            destroyFn(vkInstance, vkSurface, 0);
+        }
+        else
+        {
+            var destroyFn = (delegate* unmanaged[Cdecl]<nint, nint, nint, void>)destroyFnPtr;
+            destroyFn(vkInstance, vkSurface, 0);
+        }
+    }
+
     private bool TryRecreateSwapchain(int physWidth, int physHeight)
     {
-        if (IsDisposed || _context is null || _vulkanLoader is null || _vkInstance == 0 || _hwnd == 0 || physWidth <= 0 || physHeight <= 0)
+        if (IsDisposed || !IsContextAlive || _vkInstance == 0 || physWidth <= 0 || physHeight <= 0)
+            return false;
+
+        var surfaceKind = ActiveSurfaceKind;
+        if (surfaceKind == ImpellerSurfaceKind.Vulkan)
+        {
+            var provider = _activeVulkanProvider;
+            if (provider is null) return false;
+
+            if (_testRuntime is not null)
+            {
+                if (_testSwapchainHandle != 0)
+                {
+                    _testRuntime.DisposeVulkanSwapchain(_testSwapchainHandle);
+                    _testSwapchainHandle = 0;
+                }
+            }
+            else
+            {
+                _swapchain?.Dispose();
+                _swapchain = null;
+            }
+
+            _swapchainPhysicalWidth = 0;
+            _swapchainPhysicalHeight = 0;
+
+            nint rawProviderSurface = 0;
+            try
+            {
+                rawProviderSurface = provider.CreateVulkanSurface(_vkInstance);
+                if (rawProviderSurface == 0) return false;
+
+                if (_testRuntime is not null)
+                {
+                    if (!_testRuntime.TryCreateVulkanSwapchain(_testContextHandle, rawProviderSurface, out var nextSwap) || nextSwap == 0)
+                    {
+                        _testRuntime.DestroyVulkanSurfaceOnFailure(provider, _vkInstance, rawProviderSurface);
+                        return false;
+                    }
+
+                    _testSwapchainHandle = nextSwap;
+                    _swapchainPhysicalWidth = physWidth;
+                    _swapchainPhysicalHeight = physHeight;
+                    Volatile.Write(ref _swapchainNeedsRecreate, false);
+                    Interlocked.Increment(ref _swapchainRecreateCount);
+                    return true;
+                }
+
+                if (_context is null)
+                {
+                    DestroyVulkanSurfaceWithProvider(provider, _vkInstance, rawProviderSurface);
+                    return false;
+                }
+
+                var nextProviderSwapchain = _context.VulkanSwapchainCreateNew(rawProviderSurface);
+                if (nextProviderSwapchain is null)
+                {
+                    DestroyVulkanSurfaceWithProvider(provider, _vkInstance, rawProviderSurface);
+                    return false;
+                }
+
+                _swapchain = nextProviderSwapchain;
+                _swapchainPhysicalWidth = physWidth;
+                _swapchainPhysicalHeight = physHeight;
+                Volatile.Write(ref _swapchainNeedsRecreate, false);
+                Interlocked.Increment(ref _swapchainRecreateCount);
+                return true;
+            }
+            catch
+            {
+                if (rawProviderSurface != 0 && _swapchain is null && _testSwapchainHandle == 0)
+                {
+                    if (_testRuntime is not null)
+                    {
+                        _testRuntime.DestroyVulkanSurfaceOnFailure(provider, _vkInstance, rawProviderSurface);
+                    }
+                    else
+                    {
+                        DestroyVulkanSurfaceWithProvider(provider, _vkInstance, rawProviderSurface);
+                    }
+                }
+                return false;
+            }
+        }
+
+        if (_context is null || _vulkanLoader is null || _hwnd == 0)
             return false;
 
         // Dispose existing swapchain first (Impeller releases the old VkSwapchainKHR and its owned VkSurfaceKHR).
@@ -1647,10 +2685,11 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
     private void PublishCacheStats()
     {
-        var cachedParagraphs = IsNativeGpuActive
+        var useNativeCaches = IsNativeGpuActive && _testRuntime is null;
+        var cachedParagraphs = useNativeCaches
             ? (_nativeParagraphCache.Count + _nativeRichParagraphCache.Count)
             : _headlessParagraphCache.Count;
-        var cachedLayers = IsNativeGpuActive ? _nativeLayerCache.Count : _headlessLayerVersions.Count;
+        var cachedLayers = useNativeCaches ? _nativeLayerCache.Count : _headlessLayerVersions.Count;
         var cachedDisplayLists = cachedLayers > 0 ? cachedLayers : (SubmittedFrames > 0 ? 1 : 0);
         var cachedTextures = _textureCache.Count;
         var textureBytes = _textureCache.CurrentBytes;
@@ -2125,14 +3164,39 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         _fontRegistry.DetachNative();
 
         // ImpellerVulkanSwapchain owns VkSurfaceKHR and calls vkDestroySurfaceKHR internally during Dispose().
-        _swapchain?.Dispose();
-        _swapchain = null;
+        if (_testRuntime is not null)
+        {
+            if (_testSwapchainHandle != 0)
+            {
+                _testRuntime.DisposeVulkanSwapchain(_testSwapchainHandle);
+                _testSwapchainHandle = 0;
+            }
+            if (_testContextHandle != 0)
+            {
+                _testRuntime.DisposeContext(_testContextHandle);
+                _testContextHandle = 0;
+            }
+        }
+        else
+        {
+            _swapchain?.Dispose();
+            _swapchain = null;
 
-        var ctx = Interlocked.Exchange(ref _context, null);
-        ctx?.Dispose();
+            var ctx = Interlocked.Exchange(ref _context, null);
+            ctx?.Dispose();
+        }
+
         _vkInstance = 0;
         _hInstance = 0;
         Volatile.Write(ref _hwnd, 0);
+        _activeVulkanProvider = null;
+        _contextVulkanProvider = null;
+        _metalDrawableSource = null;
+        _glesProvider = null;
+        Volatile.Write(ref _activeSurfaceKind, (int)ImpellerSurfaceKind.None);
+        Volatile.Write(ref _hasLiveContext, 0);
+        Volatile.Write(ref _hasAttachedSurface, 0);
+        Volatile.Write(ref _activePlatformLabel, "Headless");
         _swapchainPhysicalWidth = 0;
         _swapchainPhysicalHeight = 0;
         Volatile.Write(ref _isSurfaceMinimized, false);

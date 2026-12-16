@@ -4,6 +4,15 @@ using WowUI.Rendering.Abstractions;
 
 namespace WowUI.Rendering.Impeller;
 
+/// <summary>Target operating system family used by <see cref="ImpellerFontRegistry"/> system font discovery.</summary>
+internal enum SystemFontPlatform : byte
+{
+    Windows = 1,
+    MacOS = 2,
+    Linux = 3,
+    Other = 4
+}
+
 /// <summary>Snapshot of startup and lazy on-demand font registration metrics.</summary>
 public readonly record struct FontRegistryMetrics(
     double StartupReadMs,
@@ -370,43 +379,178 @@ internal sealed class ImpellerFontRegistry
         }
     }
 
+    private static readonly string[] s_macOsSansPrimaryCandidates =
+    [
+        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/SFNSDisplay.ttf",
+        "/System/Library/Fonts/HelveticaNeue.ttc",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/Library/Fonts/Arial.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf"
+    ];
+
+    private static readonly string[] s_macOsSansBoldCandidates =
+    [
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/Library/Fonts/Arial Bold.ttf"
+    ];
+
+    private static readonly string[] s_macOsSansItalicCandidates =
+    [
+        "/System/Library/Fonts/SFNSItalic.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Italic.ttf"
+    ];
+
+    private static readonly string[] s_macOsMonoCandidates =
+    [
+        "/System/Library/Fonts/SFNSMono.ttf",
+        "/System/Library/Fonts/Menlo.ttc",
+        "/System/Library/Fonts/Monaco.ttf",
+        "/Library/Fonts/Courier New.ttf"
+    ];
+
+    private static readonly string[] s_macOsCjkCandidates =
+    [
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/Supplemental/Songti.ttc",
+        "/Library/Fonts/PingFang.ttc"
+    ];
+
+    private static readonly string[] s_linuxSansPrimaryCandidates =
+    [
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/liberation/LiberationSans-Regular.ttf"
+    ];
+
+    private static readonly string[] s_linuxSansBoldCandidates =
+    [
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
+    ];
+
+    private static readonly string[] s_linuxSansItalicCandidates =
+    [
+        "/usr/share/fonts/truetype/noto/NotoSans-Italic.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Oblique.ttf"
+    ];
+
+    private static readonly string[] s_linuxMonoCandidates =
+    [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf"
+    ];
+
+    private static readonly string[] s_linuxCjkCandidates =
+    [
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/TTF/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf"
+    ];
+
     private List<FontRegistration> CollectConfiguredRegistrations()
     {
+        var platform = OperatingSystem.IsWindows() ? SystemFontPlatform.Windows :
+            OperatingSystem.IsMacOS() ? SystemFontPlatform.MacOS :
+            OperatingSystem.IsLinux() ? SystemFontPlatform.Linux :
+            SystemFontPlatform.Other;
+
+        var windowsFontsDir = platform == SystemFontPlatform.Windows
+            ? Environment.GetFolderPath(Environment.SpecialFolder.Fonts)
+            : null;
+
+        return DiscoverSystemFonts(platform, _options, File.Exists, Directory.Exists, windowsFontsDir);
+    }
+
+    internal static List<FontRegistration> DiscoverSystemFonts(
+        SystemFontPlatform platform,
+        FontRegistryOptions options,
+        Func<string, bool> fileExists,
+        Func<string, bool>? directoryExists = null,
+        string? windowsFontsDirectory = null)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(fileExists);
+
         var list = new List<FontRegistration>(8);
 
-        if (_options.IncludeSystemDefaultFonts)
+        if (options.IncludeSystemDefaultFonts)
         {
-            var fontsDir = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
-            if (!string.IsNullOrEmpty(fontsDir) && Directory.Exists(fontsDir))
+            if (platform == SystemFontPlatform.Windows)
             {
-                var primary = _options.PrimaryFamily;
-                var hasSegoe = TryAddSystemFont(list, fontsDir, "segoeui.ttf", primary, lazyLoad: false, FontScriptCoverage.Latin, weight: 400, TextFontStyle.Normal);
-                TryAddSystemFont(list, fontsDir, "segoeuib.ttf", primary, lazyLoad: false, FontScriptCoverage.Latin, weight: 700, TextFontStyle.Normal);
-                TryAddSystemFont(list, fontsDir, "segoeuii.ttf", primary, lazyLoad: false, FontScriptCoverage.Latin, weight: 400, TextFontStyle.Italic);
-                TryAddSystemFont(list, fontsDir, "segoeuiz.ttf", primary, lazyLoad: false, FontScriptCoverage.Latin, weight: 700, TextFontStyle.Italic);
-                if (!hasSegoe)
+                var dirExists = directoryExists ?? Directory.Exists;
+                if (!string.IsNullOrEmpty(windowsFontsDirectory) && dirExists(windowsFontsDirectory))
                 {
-                    TryAddSystemFont(list, fontsDir, "arial.ttf", primary, lazyLoad: false, FontScriptCoverage.Latin, weight: 400, TextFontStyle.Normal);
+                    var primary = options.PrimaryFamily;
+                    var hasSegoe = TryAddSystemFont(list, windowsFontsDirectory, "segoeui.ttf", primary, lazyLoad: false, FontScriptCoverage.Latin, weight: 400, TextFontStyle.Normal, fileExists);
+                    TryAddSystemFont(list, windowsFontsDirectory, "segoeuib.ttf", primary, lazyLoad: false, FontScriptCoverage.Latin, weight: 700, TextFontStyle.Normal, fileExists);
+                    TryAddSystemFont(list, windowsFontsDirectory, "segoeuii.ttf", primary, lazyLoad: false, FontScriptCoverage.Latin, weight: 400, TextFontStyle.Italic, fileExists);
+                    TryAddSystemFont(list, windowsFontsDirectory, "segoeuiz.ttf", primary, lazyLoad: false, FontScriptCoverage.Latin, weight: 700, TextFontStyle.Italic, fileExists);
+                    if (!hasSegoe)
+                    {
+                        TryAddSystemFont(list, windowsFontsDirectory, "arial.ttf", primary, lazyLoad: false, FontScriptCoverage.Latin, weight: 400, TextFontStyle.Normal, fileExists);
+                    }
+
+                    TryAddSystemFont(list, windowsFontsDirectory, "consola.ttf", FontRegistryOptions.DefaultMonoFamily, lazyLoad: false, FontScriptCoverage.Monospace | FontScriptCoverage.Latin, weight: 400, TextFontStyle.Normal, fileExists);
+
+                    // Large CJK font (~19 MB Microsoft YaHei): deferred when LazyLoadCjkFonts is enabled (TD-15 optimization).
+                    if (!TryAddSystemFont(list, windowsFontsDirectory, "msyh.ttc", FontRegistryOptions.DefaultCjkFamily, lazyLoad: options.LazyLoadCjkFonts, FontScriptCoverage.Cjk | FontScriptCoverage.Latin, weight: 400, TextFontStyle.Normal, fileExists))
+                    {
+                        TryAddSystemFont(list, windowsFontsDirectory, "simhei.ttf", FontRegistryOptions.DefaultCjkFamily, lazyLoad: options.LazyLoadCjkFonts, FontScriptCoverage.Cjk | FontScriptCoverage.Latin, weight: 400, TextFontStyle.Normal, fileExists);
+                    }
                 }
-
-                TryAddSystemFont(list, fontsDir, "consola.ttf", FontRegistryOptions.DefaultMonoFamily, lazyLoad: false, FontScriptCoverage.Monospace | FontScriptCoverage.Latin, weight: 400, TextFontStyle.Normal);
-
-                // Large CJK font (~19 MB Microsoft YaHei): deferred when LazyLoadCjkFonts is enabled (TD-15 optimization).
-                if (!TryAddSystemFont(list, fontsDir, "msyh.ttc", FontRegistryOptions.DefaultCjkFamily, lazyLoad: _options.LazyLoadCjkFonts, FontScriptCoverage.Cjk | FontScriptCoverage.Latin, weight: 400, TextFontStyle.Normal))
+                else
                 {
-                    TryAddSystemFont(list, fontsDir, "simhei.ttf", FontRegistryOptions.DefaultCjkFamily, lazyLoad: _options.LazyLoadCjkFonts, FontScriptCoverage.Cjk | FontScriptCoverage.Latin, weight: 400, TextFontStyle.Normal);
+                    AddMetadataFallbackFonts(list, options);
                 }
+            }
+            else if (platform == SystemFontPlatform.MacOS)
+            {
+                DiscoverUnixPlatformFonts(
+                    list,
+                    options,
+                    s_macOsSansPrimaryCandidates,
+                    s_macOsSansBoldCandidates,
+                    s_macOsSansItalicCandidates,
+                    s_macOsMonoCandidates,
+                    s_macOsCjkCandidates,
+                    fileExists);
+            }
+            else if (platform == SystemFontPlatform.Linux)
+            {
+                DiscoverUnixPlatformFonts(
+                    list,
+                    options,
+                    s_linuxSansPrimaryCandidates,
+                    s_linuxSansBoldCandidates,
+                    s_linuxSansItalicCandidates,
+                    s_linuxMonoCandidates,
+                    s_linuxCjkCandidates,
+                    fileExists);
             }
             else
             {
-                // Headless / non-Windows fallback metadata so fallback chain and lazy CJK behavior remain deterministic.
-                list.Add(new FontRegistration(_options.PrimaryFamily, FilePath: null, LazyLoad: false, ScriptCoverage: FontScriptCoverage.Latin));
-                list.Add(new FontRegistration(FontRegistryOptions.DefaultMonoFamily, FilePath: null, LazyLoad: false, ScriptCoverage: FontScriptCoverage.Monospace | FontScriptCoverage.Latin));
-                list.Add(new FontRegistration(FontRegistryOptions.DefaultCjkFamily, FilePath: null, LazyLoad: _options.LazyLoadCjkFonts, ScriptCoverage: FontScriptCoverage.Cjk | FontScriptCoverage.Latin));
+                AddMetadataFallbackFonts(list, options);
             }
         }
 
-        if (_options.CustomFonts is { Count: > 0 } custom)
+        if (options.CustomFonts is { Count: > 0 } custom)
         {
             for (var i = 0; i < custom.Count; i++)
             {
@@ -417,6 +561,83 @@ internal sealed class ImpellerFontRegistry
         return list;
     }
 
+    private static void DiscoverUnixPlatformFonts(
+        List<FontRegistration> list,
+        FontRegistryOptions options,
+        string[] sansPrimaryCandidates,
+        string[] sansBoldCandidates,
+        string[] sansItalicCandidates,
+        string[] monoCandidates,
+        string[] cjkCandidates,
+        Func<string, bool> fileExists)
+    {
+        var primary = options.PrimaryFamily;
+        var hasSans = TryAddFirstExistingFont(list, sansPrimaryCandidates, primary, lazyLoad: false, FontScriptCoverage.Latin, weight: 400, TextFontStyle.Normal, fileExists);
+        _ = TryAddFirstExistingFont(list, sansBoldCandidates, primary, lazyLoad: false, FontScriptCoverage.Latin, weight: 700, TextFontStyle.Normal, fileExists);
+        _ = TryAddFirstExistingFont(list, sansItalicCandidates, primary, lazyLoad: false, FontScriptCoverage.Latin, weight: 400, TextFontStyle.Italic, fileExists);
+        if (!hasSans)
+        {
+            list.Add(new FontRegistration(primary, FilePath: null, LazyLoad: false, ScriptCoverage: FontScriptCoverage.Latin));
+        }
+
+        var hasMono = TryAddFirstExistingFont(
+            list,
+            monoCandidates,
+            FontRegistryOptions.DefaultMonoFamily,
+            lazyLoad: false,
+            FontScriptCoverage.Monospace | FontScriptCoverage.Latin,
+            weight: 400,
+            TextFontStyle.Normal,
+            fileExists);
+        if (!hasMono)
+        {
+            list.Add(new FontRegistration(FontRegistryOptions.DefaultMonoFamily, FilePath: null, LazyLoad: false, ScriptCoverage: FontScriptCoverage.Monospace | FontScriptCoverage.Latin));
+        }
+
+        var hasCjk = TryAddFirstExistingFont(
+            list,
+            cjkCandidates,
+            FontRegistryOptions.DefaultCjkFamily,
+            lazyLoad: options.LazyLoadCjkFonts,
+            FontScriptCoverage.Cjk | FontScriptCoverage.Latin,
+            weight: 400,
+            TextFontStyle.Normal,
+            fileExists);
+        if (!hasCjk)
+        {
+            list.Add(new FontRegistration(FontRegistryOptions.DefaultCjkFamily, FilePath: null, LazyLoad: options.LazyLoadCjkFonts, ScriptCoverage: FontScriptCoverage.Cjk | FontScriptCoverage.Latin));
+        }
+    }
+
+    private static void AddMetadataFallbackFonts(List<FontRegistration> list, FontRegistryOptions options)
+    {
+        // Headless / minimal container fallback metadata so fallback chain and lazy CJK behavior remain deterministic.
+        list.Add(new FontRegistration(options.PrimaryFamily, FilePath: null, LazyLoad: false, ScriptCoverage: FontScriptCoverage.Latin));
+        list.Add(new FontRegistration(FontRegistryOptions.DefaultMonoFamily, FilePath: null, LazyLoad: false, ScriptCoverage: FontScriptCoverage.Monospace | FontScriptCoverage.Latin));
+        list.Add(new FontRegistration(FontRegistryOptions.DefaultCjkFamily, FilePath: null, LazyLoad: options.LazyLoadCjkFonts, ScriptCoverage: FontScriptCoverage.Cjk | FontScriptCoverage.Latin));
+    }
+
+    private static bool TryAddFirstExistingFont(
+        List<FontRegistration> list,
+        string[] candidatePaths,
+        string familyAlias,
+        bool lazyLoad,
+        FontScriptCoverage coverage,
+        int weight,
+        TextFontStyle style,
+        Func<string, bool> fileExists)
+    {
+        for (var i = 0; i < candidatePaths.Length; i++)
+        {
+            var path = candidatePaths[i];
+            if (!fileExists(path)) continue;
+            list.Add(new FontRegistration(familyAlias, path, default, lazyLoad, coverage, weight, style));
+            return true;
+        }
+
+        return false;
+    }
+
     private static bool TryAddSystemFont(
         List<FontRegistration> list,
         string fontsDir,
@@ -425,10 +646,11 @@ internal sealed class ImpellerFontRegistry
         bool lazyLoad,
         FontScriptCoverage coverage,
         int weight,
-        TextFontStyle style)
+        TextFontStyle style,
+        Func<string, bool> fileExists)
     {
         var path = Path.Combine(fontsDir, fileName);
-        if (!File.Exists(path)) return false;
+        if (!fileExists(path)) return false;
         list.Add(new FontRegistration(familyAlias, path, default, lazyLoad, coverage, weight, style));
         return true;
     }
