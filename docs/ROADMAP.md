@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 64 个 xUnit 测试 | 持续扩充 |
+| 测试 | 67 个 xUnit 测试 | 持续扩充 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
@@ -50,7 +50,7 @@
 | TD-09 | Win32 窗口静态字典非线程安全；缺少滚轮、`WM_CHAR`、IME、光标处理 | M5-02 ~ M5-05 |
 | TD-10 | 上游 `Avalonia.NImpeller 3.50.0.7` 的 `ImpellerTypographyContext.Dispose()` 会触发崩溃，已用进程级单例规避 | 跟踪上游，升级时复测 |
 | TD-11 | ~~为压制 87 条 CA 警告，`AnalysisLevel` 由 `latest-recommended` 降为 `latest`~~ 已解决 | M0-06 ✔ |
-| TD-12 | Swapchain 在窗口缩放 / 最小化 / DPI 变化时的行为未专门验证 | M4-02 |
+| TD-12 | ~~Swapchain 在窗口缩放 / 最小化 / DPI 变化时的行为未专门验证~~ 已解决 | M4-02 ✔ |
 | TD-13 | `DualThreadPipelined` 仅为枚举值，未实现 | M4-09 |
 | TD-14 | 无 CI | M0-08 |
 | TD-15 | 冷启动稳定性未知：预热后首帧时间稳定（AOT 中位数 176 ms、裁剪 JIT 中位数 396 ms），但新产物首次运行曾出现 2343 ms；尚未拆分各阶段耗时（磁盘缓存、Vulkan 驱动初始化、同步加载约 22 MB 系统字体均未证实） | M10-03 |
@@ -167,8 +167,9 @@
 - [x] **M4-01** 按需渲染：无脏标记时不录制、不呈现；输入或动画唤醒。（TD-08）完成于 2026-12-16。
   - 实现：`RenderFramePipeline` 改为按需渲染（无脏节点、Overlay 变更、视口/DPI 变化、动画标记或显式 `RequestFrame` 时跳过录制与 `SubmitFrame`，稳态空闲零托管分配）；`DevToolsOverlayRenderer` 属性变更自动请求重绘；`Win32NativeWindow` 新增 `MsgWaitForMultipleObjectsEx` 空闲事件等待（`WaitForEvents` / `PostWakeUp`）与 `WM_PAINT` 重绘触发；`Demo.Desktop` 新增 `--idle-test` 实测入口。
   - 验证：新增 `RenderOnDemandTests` 8 个测试（含稳态空闲 0 字节托管分配校验）；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（57/57 测试、0 警告、0 个 IL 警告、AOT 10.5 MB、GPU/AOT 冒烟 45/45 帧、截图验收通过）；实测 AOT `--idle-test 1500` 空闲 1514 ms 呈现 0 帧、`CpuTimeMs=0.00`（`0.000%` CPU）。
-- [ ] **M4-02** 窗口缩放、最小化、DPI 变化下的 Swapchain 处理。（TD-12）
-  - 验收：手动拖拽缩放、最小化恢复、跨 DPI 屏幕移动无崩溃、无黑屏。
+- [x] **M4-02** 窗口缩放、最小化、DPI 变化下的 Swapchain 处理。（TD-12）完成于 2026-12-16。
+  - 实现：`Win32NativeWindow` 处理 `WM_SIZE` 最小化（`SIZE_MINIMIZED`/0x0）与恢复、`WM_DPICHANGED` 建议矩形 `SetWindowPos` 缩放及 `IsMinimized`/`MinimizedStateChanged`/`DpiChanged` 事件（提供 `SetClientSize`/`Minimize`/`Restore`/`SimulateDpiChange` 辅助）；`ImpellerRenderBackend` 新增 `OnSurfaceChanged`、最小化时按 §4.5 安全释放 Swapchain、缩放/恢复/DPI 变化时重建 Swapchain（含单次错误恢复重试）；修复 `FlexLayoutEngine` 父约束变化时未向干净子节点传播重排的问题；`WowUI.Demo.Desktop` 新增自动化 `--resize-test`。
+  - 验证：新增 `RenderSwapchainResilienceTests` 3 个测试；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（67/67 测试、0 警告、0 个 IL 警告、AOT 10.5 MB、GPU/AOT 冒烟 45/45 帧）；AOT 产物实机 `--resize-test` 通过（放大 1160x660 → 缩小 680x420 → 最小化 0x0 挂起 0 帧 → 恢复 → 真实 `WM_DPICHANGED` 1.50x → 1040x580 全流程 30/30 帧呈现、5 次 Swapchain 重建、0 次重试、非黑像素 92.6%、退出码 0、截屏人工验收通过）。
 - [ ] **M4-03** RepaintBoundary：子树 `ImpellerDisplayList` 缓存与复用，仅脏时重录；输出命中率指标。（TD-08）
   - 验收：静态子树重录次数测试；DevTools 显示命中率。
 - [ ] **M4-04** 裁剪（ClipRect / ClipRoundedRect）、`SaveLayer` 透明度层、任意变换矩阵。
