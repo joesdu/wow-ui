@@ -1,0 +1,70 @@
+@namespace WowUI.Demo.Shared
+
+@param string Title = "Card"
+@param bool Elevated = false
+
+<script>
+public int ParameterUpdateCount { get; private set; }
+
+public override void OnParametersUpdated()
+{
+    ParameterUpdateCount++;
+}
+</script>
+
+<template>
+  <div class="wow-card" class:elevated={Elevated}>
+    <div class="wow-card-header">
+      <slot name="header"><text class="wow-card-title">{Title}</text></slot>
+    </div>
+    <div class="wow-card-body">
+      <slot><text class="wow-card-empty">Empty Card</text></slot>
+    </div>
+    <div class="wow-card-footer">
+      <slot name="footer" />
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+@pad: {token.PaddingMD};
+
+.wow-card {
+  flex-direction: column;
+  padding: @pad;
+  gap: {token.MarginSM};
+  background: {token.ColorBgContainer};
+  border-width: 1px;
+  border-color: {token.ColorBorderSecondary};
+  border-radius: {token.BorderRadiusLG};
+
+  &.elevated {
+    border-color: {token.ColorPrimary};
+  }
+}
+
+.wow-card-header {
+  flex-direction: row;
+  gap: 8px;
+}
+
+.wow-card-title {
+  font-size: {token.FontSizeLG};
+  color: {token.ColorText};
+}
+
+.wow-card-body {
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wow-card-empty {
+  font-size: {token.FontSize};
+  color: {token.ColorTextSecondary};
+}
+
+.wow-card-footer {
+  flex-direction: row;
+  gap: 8px;
+}
+</style>

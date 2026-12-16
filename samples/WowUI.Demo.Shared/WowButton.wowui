@@ -1,0 +1,75 @@
+@namespace WowUI.Demo.Shared
+@using WowUI.AntDesign
+
+@param string Label = "Button"
+@param string Variant = "default"
+@param bool Disabled = false
+@param Action? OnClick
+
+<script>
+public int ParameterUpdateCount { get; private set; }
+public int InternalClickCount { get; private set; }
+public Signal<int>? ChildProbeSignal { get; set; }
+public int LastProbeValue { get; private set; }
+
+public override void OnParametersUpdated()
+{
+    ParameterUpdateCount++;
+    if (ChildProbeSignal is not null)
+    {
+        LastProbeValue = ChildProbeSignal.Value;
+    }
+}
+
+private void HandleClick()
+{
+    if (Disabled) return;
+    InternalClickCount++;
+    OnClick?.Invoke();
+}
+</script>
+
+<template>
+  <button class="wow-btn" class:disabled={Disabled} data-variant={Variant} onClick={HandleClick}>
+    <slot><text class="wow-btn-label">{Label}</text></slot>
+  </button>
+</template>
+
+<style scoped lang="less" token="ButtonToken">
+@btn-h: {token.ControlHeight};
+@btn-r: {token.BorderRadius};
+@primary: {token.Alias.ColorPrimary};
+
+.wow-btn {
+  flex-direction: row;
+  height: @btn-h;
+  padding: 6px 14px;
+  border-radius: @btn-r;
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorder};
+  background: {token.Alias.ColorBgContainer};
+  color: {token.Alias.ColorText};
+
+  &[data-variant="primary"] {
+    background: @primary;
+    border-color: @primary;
+    color: {token.PrimaryColor};
+
+    &:hover {
+      background: lighten(@primary, 12%);
+    }
+
+    &:active {
+      background: darken(@primary, 12%);
+    }
+  }
+
+  &.disabled {
+    opacity: 0.45;
+  }
+}
+
+.wow-btn-label {
+  font-size: {token.Alias.FontSize};
+}
+</style>

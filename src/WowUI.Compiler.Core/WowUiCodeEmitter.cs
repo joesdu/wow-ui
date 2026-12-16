@@ -56,17 +56,29 @@ public static class WowUiCodeEmitter
         sb.Append("    public static readonly ComponentStyleKey StyleKey = ComponentStyleKey.Register(\"")
           .Append(EscapeString(doc.Namespace)).Append('.').Append(EscapeString(doc.ComponentName)).Append("\");\n");
 
-        // Emit @param properties
+        // Emit @param properties backed by lazy mount-scoped Signal<T> so reactive parent prop updates automatically update child UI
         foreach (var p in doc.Params)
         {
-            sb.Append("    public ").Append(p.TypeName).Append(' ').Append(p.PropertyName).Append(" { get; set; }");
+            var backingField = $"__p_{p.PropertyName}";
+            var sigField = $"__sig_{p.PropertyName}";
+            sb.Append("    private ").Append(p.TypeName).Append(' ').Append(backingField);
             if (!string.IsNullOrEmpty(p.DefaultExpression))
             {
                 sb.Append(" =");
                 AppendMappedExpression(sb, doc.FilePath, p.DefaultExpression!, p.DefaultExpressionSpan, indentSpaces: 8, spaceIfUnmapped: true);
                 sb.Append(';');
             }
+            else
+            {
+                sb.Append(" = default!;");
+            }
             sb.Append('\n');
+            sb.Append("    private Signal<").Append(p.TypeName).Append(">? ").Append(sigField).Append(";\n");
+            sb.Append("    public ").Append(p.TypeName).Append(' ').Append(p.PropertyName).Append('\n');
+            sb.Append("    {\n");
+            sb.Append("        get => ").Append(sigField).Append(" is not null ? ").Append(sigField).Append(".Value : ").Append(backingField).Append(";\n");
+            sb.Append("        set { if (").Append(sigField).Append(" is not null) ").Append(sigField).Append(".Value = value; ").Append(backingField).Append(" = value; }\n");
+            sb.Append("    }\n");
         }
         sb.Append('\n');
 
@@ -138,8 +150,15 @@ public static class WowUiCodeEmitter
 
         AppendLf(sb, "    protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)");
         AppendLf(sb, "    {");
+        foreach (var p in doc.Params)
+        {
+            var backingField = $"__p_{p.PropertyName}";
+            var sigField = $"__sig_{p.PropertyName}";
+            sb.Append("        ").Append(sigField).Append(" = new Signal<").Append(p.TypeName).Append(">(").Append(backingField).Append(");\n");
+            sb.Append("        disposables.Add(new ActionDisposable(() => ").Append(sigField).Append(" = null));\n");
+        }
         var emitCtx = new EmitContext(doc.FilePath, CollectDeclaredSignalNames(doc));
-        var rootScope = new EmitScope("ctx", "disposables", parentVar: null, insertBeforeVar: null, isDirectSlotChild: false, indent: "        ");
+        var rootScope = new EmitScope("ctx", "disposables", parentVar: null, insertBeforeVar: null, isDirectSlotChild: false, inDynamicScope: false, indent: "        ");
         var rootVar = EmitTemplateElement(sb, emitCtx, rootScope, doc.TemplateRoot);
         sb.Append("        return ").Append(rootVar).Append(";\n");
         AppendLf(sb, "    }");
@@ -168,6 +187,7 @@ public static class WowUiCodeEmitter
         public string FilePath { get; }
         public HashSet<string> DeclaredSignalNames { get; }
         public int NodeCounter { get; set; }
+        public int ComponentCounter { get; set; }
         public int SlotCounter { get; set; }
         public int LoopCounter { get; set; }
         public int LambdaCounter { get; set; }
@@ -178,6 +198,7 @@ public static class WowUiCodeEmitter
         public bool NeedsLoopEventHelper { get; set; }
         public bool NeedsBindValueHelper { get; set; }
         public bool NeedsStyleHelper { get; set; }
+        public bool NeedsUntrackedHelper { get; set; }
         public List<LoopBinding> LoopScopes { get; } = new List<LoopBinding>();
 
         public EmitContext(string filePath, HashSet<string> declaredSignalNames)
@@ -217,15 +238,17 @@ public static class WowUiCodeEmitter
         public string? ParentVar { get; }
         public string? InsertBeforeVar { get; }
         public bool IsDirectSlotChild { get; }
+        public bool InDynamicScope { get; }
         public string Indent { get; }
 
-        public EmitScope(string ctxVar, string dispVar, string? parentVar, string? insertBeforeVar, bool isDirectSlotChild, string indent)
+        public EmitScope(string ctxVar, string dispVar, string? parentVar, string? insertBeforeVar, bool isDirectSlotChild, bool inDynamicScope, string indent)
         {
             CtxVar = ctxVar;
             DispVar = dispVar;
             ParentVar = parentVar;
             InsertBeforeVar = insertBeforeVar;
             IsDirectSlotChild = isDirectSlotChild;
+            InDynamicScope = inDynamicScope;
             Indent = indent;
         }
     }
@@ -416,6 +439,17 @@ public static class WowUiCodeEmitter
             AppendLf(sb, "    private static void __SetStyleColor(StyleDeclaration d, ColorRgba c) { d.Color = c; }");
             AppendLf(sb, "    private static void __SetStyleColor(StyleDeclaration d, string? s) { if (s is not null && ColorRgba.TryParse(s, out var c)) d.Color = c; }");
         }
+
+        if (emitCtx.NeedsUntrackedHelper)
+        {
+            sb.Append('\n');
+            AppendLf(sb, "    private static void __RunUntracked(ReactiveScheduler scheduler, Action action)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        using var scope = scheduler.EnterScope();");
+            AppendLf(sb, "        using var shield = new Computed<byte>(() => { action(); return 0; }, scheduler);");
+            AppendLf(sb, "        _ = shield.Peek();");
+            AppendLf(sb, "    }");
+        }
     }
 
     private static string? GetBuiltInThemeTokenExpr(string tokenType)
@@ -443,6 +477,11 @@ public static class WowUiCodeEmitter
 
     private static string EmitTemplateElement(StringBuilder sb, EmitContext emitCtx, EmitScope scope, WowTemplateElement elem)
     {
+        if (elem.IsCustomComponent)
+        {
+            return EmitCustomComponent(sb, emitCtx, scope, elem);
+        }
+
         var varName = $"__n{emitCtx.NodeCounter++}";
         var tagEnum = MapTagEnum(elem.Tag);
         var indent = scope.Indent;
@@ -523,6 +562,13 @@ public static class WowUiCodeEmitter
             {
                 var styleProp = kv.Key.Substring("style:".Length);
                 styleBindings.Add((styleProp, kv.Value, valueSpan));
+            }
+            else if (kv.Key.Equals("ref", StringComparison.Ordinal))
+            {
+                var refExpr = UnwrapBraces(kv.Value);
+                sb.Append(indent).Append(refExpr).Append(" = ").Append(varName).Append(";\n");
+                sb.Append(indent).Append(dispVar).Append(".Add(new ActionDisposable(() => { if (")
+                  .Append(refExpr).Append(" == ").Append(varName).Append(") ").Append(refExpr).Append(" = NodeId.None; }));\n");
             }
             else if (kv.Key.Equals("command", StringComparison.OrdinalIgnoreCase))
             {
@@ -608,12 +654,189 @@ public static class WowUiCodeEmitter
 
         if (structuralChildren.Count > 0)
         {
-            // Descending into a container element resets IsDirectSlotChild to false so nested slots anchor inside varName (NOT outer slot!)
-            var childScope = new EmitScope(ctxVar, dispVar, parentVar: varName, insertBeforeVar: null, isDirectSlotChild: false, indent: indent);
+            // Descending into a container element resets IsDirectSlotChild to false so nested slots anchor inside varName (NOT outer slot!),
+            // while preserving InDynamicScope so child components inside @if/@for/slots bind disposal to the branch DisposableBag!
+            var childScope = new EmitScope(ctxVar, dispVar, parentVar: varName, insertBeforeVar: null, isDirectSlotChild: false, inDynamicScope: scope.InDynamicScope, indent: indent);
             EmitNodeSequence(sb, emitCtx, childScope, structuralChildren);
         }
 
         return varName;
+    }
+
+    private static string EmitCustomComponent(StringBuilder sb, EmitContext emitCtx, EmitScope scope, WowTemplateElement elem)
+    {
+        var compVar = $"__k{emitCtx.ComponentCounter++}";
+        var indent = scope.Indent;
+        var ctxVar = scope.CtxVar;
+        var dispVar = scope.DispVar;
+        var loopLocalsReactive = emitCtx.FormatLoopLocals(peek: false);
+
+        sb.Append(indent).Append("var ").Append(compVar).Append(" = new ").Append(elem.Tag).Append("();\n");
+
+        string? refExpr = null;
+        var reactiveProps = new List<WowTemplateAttributeNode>();
+
+        for (var i = 0; i < elem.AttributeNodes.Count; i++)
+        {
+            var attr = elem.AttributeNodes[i];
+            if (attr.Kind == WowAttributeKind.SlotTarget)
+            {
+                continue;
+            }
+            if (attr.Kind == WowAttributeKind.Ref)
+            {
+                refExpr = UnwrapBraces(attr.Value);
+                continue;
+            }
+            if (attr.IsBooleanShorthand)
+            {
+                sb.Append(indent).Append(compVar).Append('.').Append(attr.Name).Append(" = true;\n");
+                continue;
+            }
+            if (!attr.IsExpression)
+            {
+                sb.Append(indent).Append(compVar).Append('.').Append(attr.Name)
+                  .Append(" = \"").Append(EscapeString(attr.Value)).Append("\";\n");
+                continue;
+            }
+
+            // Sync all expression props (including dynamic callback props like OnClick={Handler.Value}) uniformly
+            reactiveProps.Add(attr);
+        }
+
+        // Partition children into DefaultSlot and named slots (<template slot="name"> or <elem slot="name">)
+        var defaultSlotNodes = new List<WowTemplateNode>();
+        var namedSlots = new Dictionary<string, List<WowTemplateNode>>(StringComparer.Ordinal);
+        var namedSlotOrder = new List<string>();
+
+        for (var i = 0; i < elem.ChildNodes.Count; i++)
+        {
+            var child = elem.ChildNodes[i];
+            if (child is WowTemplateElement childElem &&
+                TryGetSlotTargetName(childElem, out var slotName))
+            {
+                if (!namedSlots.TryGetValue(slotName, out var list))
+                {
+                    list = new List<WowTemplateNode>();
+                    namedSlots[slotName] = list;
+                    namedSlotOrder.Add(slotName);
+                }
+
+                if (string.Equals(childElem.Tag, "template", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Unwrap <template slot="footer">...</template> without emitting a wrapper element
+                    for (var j = 0; j < childElem.ChildNodes.Count; j++)
+                    {
+                        list.Add(childElem.ChildNodes[j]);
+                    }
+                }
+                else
+                {
+                    list.Add(childElem);
+                }
+            }
+            else
+            {
+                defaultSlotNodes.Add(child);
+            }
+        }
+
+        if (defaultSlotNodes.Count > 0)
+        {
+            sb.Append(indent).Append(compVar).Append(".DefaultSlot = ");
+            EmitWowSlotLambda(sb, emitCtx, indent + "    ", defaultSlotNodes, leadingIndentOnFirstLine: false);
+            sb.Append(";\n");
+        }
+
+        for (var i = 0; i < namedSlotOrder.Count; i++)
+        {
+            var name = namedSlotOrder[i];
+            sb.Append(indent).Append(compVar).Append(".SetSlot(\"").Append(EscapeString(name)).Append("\", ");
+            EmitWowSlotLambda(sb, emitCtx, indent + "    ", namedSlots[name], leadingIndentOnFirstLine: false);
+            sb.Append(");\n");
+        }
+
+        var mountedFlagVar = $"{compVar}_m";
+        if (reactiveProps.Count > 0)
+        {
+            emitCtx.NeedsUntrackedHelper = true;
+            var schedVar = $"{compVar}_s";
+            var effectVar = $"{compVar}_e";
+            sb.Append(indent).Append("var ").Append(mountedFlagVar).Append(" = false;\n");
+            sb.Append(indent).Append("var ").Append(schedVar).Append(" = ReactiveScheduler.Current;\n");
+            sb.Append(indent).Append("ReactiveEffect? ").Append(effectVar).Append(" = null;\n");
+            sb.Append(indent).Append(effectVar).Append(" = new ReactiveEffect(() =>\n");
+            sb.Append(indent).Append("{\n");
+            sb.Append(indent).Append("    if (").Append(mountedFlagVar).Append(" && ").Append(compVar).Append(".RootNode.IsNone)\n");
+            sb.Append(indent).Append("    {\n");
+            if (refExpr != null)
+            {
+                sb.Append(indent).Append("        if (ReferenceEquals(").Append(refExpr).Append(", ").Append(compVar)
+                  .Append(")) ").Append(refExpr).Append(" = default!;\n");
+            }
+            sb.Append(indent).Append("        ").Append(effectVar).Append("?.Dispose();\n");
+            sb.Append(indent).Append("        return;\n");
+            sb.Append(indent).Append("    }\n");
+            if (loopLocalsReactive.Length > 0)
+            {
+                sb.Append(indent).Append("    ").Append(loopLocalsReactive).Append('\n');
+            }
+            for (var i = 0; i < reactiveProps.Count; i++)
+            {
+                var p = reactiveProps[i];
+                var expr = UnwrapBraces(p.Value);
+                sb.Append(indent).Append("    ").Append(compVar).Append('.').Append(p.Name).Append(" =");
+                AppendMappedExpression(sb, emitCtx.FilePath, expr, p.ValueSpan, indentSpaces: 12, spaceIfUnmapped: true);
+                sb.Append(";\n");
+            }
+            sb.Append(indent).Append("    if (").Append(mountedFlagVar).Append(" && !").Append(compVar)
+              .Append(".RootNode.IsNone) __RunUntracked(").Append(schedVar).Append(", ").Append(compVar).Append(".OnParametersUpdated);\n");
+            sb.Append(indent).Append("}, ").Append(schedVar).Append(");\n");
+            sb.Append(indent).Append(dispVar).Append(".Add(").Append(effectVar).Append(");\n");
+        }
+
+        var parentArg = scope.ParentVar ?? "NodeId.None";
+        var insertBeforeArg = scope.IsDirectSlotChild && scope.InsertBeforeVar != null ? scope.InsertBeforeVar : "NodeId.None";
+
+        if (!scope.InDynamicScope)
+        {
+            sb.Append(indent).Append("MountChild(").Append(compVar).Append(", ").Append(ctxVar).Append(".Arena, ")
+              .Append(parentArg).Append(", ").Append(insertBeforeArg).Append(");\n");
+        }
+        else
+        {
+            sb.Append(indent).Append(ctxVar).Append(".MountChild(").Append(compVar).Append(", ")
+              .Append(parentArg).Append(", ref ").Append(dispVar).Append(", ").Append(insertBeforeArg).Append(");\n");
+        }
+
+        if (reactiveProps.Count > 0)
+        {
+            sb.Append(indent).Append(mountedFlagVar).Append(" = true;\n");
+        }
+
+        if (refExpr != null)
+        {
+            sb.Append(indent).Append(refExpr).Append(" = ").Append(compVar).Append(";\n");
+            sb.Append(indent).Append(dispVar).Append(".Add(new ActionDisposable(() => { if (ReferenceEquals(")
+              .Append(refExpr).Append(", ").Append(compVar).Append(")) ").Append(refExpr).Append(" = default!; }));\n");
+        }
+
+        return compVar + ".RootNode";
+    }
+
+    private static bool TryGetSlotTargetName(WowTemplateElement elem, out string slotName)
+    {
+        for (var i = 0; i < elem.AttributeNodes.Count; i++)
+        {
+            var a = elem.AttributeNodes[i];
+            if (a.Kind == WowAttributeKind.SlotTarget && !string.IsNullOrWhiteSpace(a.Value))
+            {
+                slotName = a.Value.Trim();
+                return true;
+            }
+        }
+        slotName = string.Empty;
+        return false;
     }
 
     private static HashSet<string> CollectDeclaredSignalNames(WowUiDocument doc)
@@ -1128,6 +1351,15 @@ public static class WowUiCodeEmitter
                 }
                 prevDynamicSlotVar = slotVar;
             }
+            else if (node is WowSlotNode slotNode)
+            {
+                var slotVar = EmitSlotOutletNode(sb, emitCtx, scope, slotNode);
+                if (!scope.IsDirectSlotChild && prevDynamicSlotVar != null)
+                {
+                    sb.Append(scope.Indent).Append(prevDynamicSlotVar).Append(".SetTrailingSlot(").Append(slotVar).Append(");\n");
+                }
+                prevDynamicSlotVar = slotVar;
+            }
             else if (node is WowTemplateTextNode txtNode)
             {
                 var text = txtNode.Text.Trim();
@@ -1149,6 +1381,42 @@ public static class WowUiCodeEmitter
                 }
             }
         }
+    }
+
+    private static string EmitSlotOutletNode(StringBuilder sb, EmitContext emitCtx, EmitScope scope, WowSlotNode slotNode)
+    {
+        var slotVar = $"__s{emitCtx.SlotCounter++}";
+        var indent = scope.Indent;
+        var ctxVar = scope.CtxVar;
+        var dispVar = scope.DispVar;
+        var parentVar = scope.ParentVar!;
+        var anchorExpr = scope.IsDirectSlotChild && scope.InsertBeforeVar != null
+            ? $"{ctxVar}.GetTrailingAnchor({scope.InsertBeforeVar})"
+            : "SlotAnchor.End";
+
+        sb.Append(indent).Append("var ").Append(slotVar).Append(" = new AnchorSlot(")
+          .Append(ctxVar).Append(".Arena, ").Append(parentVar).Append(", trailingAnchor: ").Append(anchorExpr).Append(");\n");
+        sb.Append(indent).Append(dispVar).Append(".Add(").Append(slotVar).Append(");\n");
+
+        var slotNameExpr = string.IsNullOrEmpty(slotNode.Name)
+            ? "null"
+            : "\"" + EscapeString(slotNode.Name!) + "\"";
+
+        sb.Append(indent).Append("{ var __slotFn = GetSlot(").Append(slotNameExpr).Append(')');
+        if (slotNode.FallbackChildren.Count > 0)
+        {
+            sb.Append(" ?? (WowSlot)(");
+            EmitWowSlotLambda(sb, emitCtx, indent + "    ", slotNode.FallbackChildren, leadingIndentOnFirstLine: false);
+            sb.Append(')');
+        }
+        sb.Append("; if (__slotFn is not null) ").Append(slotVar).Append(".Mount(__slotFn); }\n");
+
+        if (scope.IsDirectSlotChild)
+        {
+            sb.Append(indent).Append(ctxVar).Append(".RegisterNestedSlot(").Append(slotVar).Append(");\n");
+        }
+
+        return slotVar;
     }
 
     private static string EmitStandaloneTextNode(
@@ -1411,7 +1679,7 @@ public static class WowUiCodeEmitter
 
         try
         {
-            var bodyScope = new EmitScope(cVar, dVar, pVar, ibVar, isDirectSlotChild: true, indent: indent + "        ");
+            var bodyScope = new EmitScope(cVar, dVar, pVar, ibVar, isDirectSlotChild: true, inDynamicScope: true, indent: indent + "        ");
             EmitNodeSequence(sb, emitCtx, bodyScope, forNode.Body);
         }
         finally
@@ -1450,7 +1718,7 @@ public static class WowUiCodeEmitter
           .Append(", ref DisposableBag ").Append(dVar).Append(") =>\n");
         sb.Append(indent).Append("{\n");
 
-        var bodyScope = new EmitScope(cVar, dVar, pVar, ibVar, isDirectSlotChild: true, indent: indent + "    ");
+        var bodyScope = new EmitScope(cVar, dVar, pVar, ibVar, isDirectSlotChild: true, inDynamicScope: true, indent: indent + "    ");
         EmitNodeSequence(sb, emitCtx, bodyScope, body);
 
         sb.Append(indent).Append('}');

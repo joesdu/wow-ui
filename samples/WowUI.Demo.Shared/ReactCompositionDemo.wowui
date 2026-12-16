@@ -1,0 +1,86 @@
+@namespace WowUI.Demo.Shared
+@using System.Collections.Generic
+@using WowUI.Reactive
+@import ActionBtn = WowUI.Demo.Shared.WowButton
+@import PanelCard = WowUI.Demo.Shared.WowCard
+
+<script>
+public sealed record ActionRow(int Id, string Text);
+
+public Signal<string> CardHeading { get; } = new("React-Style Card");
+public Signal<string> SaveLabel { get; } = new("Save Changes");
+public Signal<bool> IsSaving { get; } = new(false);
+public Signal<bool> ShowExtraBodyLine { get; } = new(false);
+public Signal<bool> ShowDynamicCard { get; } = new(false);
+public Signal<Action?> CustomSaveHandler { get; } = new(null);
+public Signal<List<ActionRow>> ActionRows { get; } = new(new List<ActionRow>());
+
+public int SaveCount { get; private set; }
+public int CancelCount { get; private set; }
+public List<int> PickedActionIds { get; } = new();
+
+public WowCard? MainCardRef { get; private set; }
+public WowButton? SaveButtonRef { get; private set; }
+public WowButton? DisabledButtonRef { get; private set; }
+public WowButton? DynamicButtonRef { get; private set; }
+public NodeId DemoRootRef { get; private set; }
+
+public void HandleSave() => SaveCount++;
+public void HandleCancel() => CancelCount++;
+public void HandlePickAction(int id) => PickedActionIds.Add(id);
+</script>
+
+<template>
+  <div class="comp-demo" ref={DemoRootRef}>
+    <PanelCard ref={MainCardRef} Elevated Title={CardHeading.Value}>
+      <template slot="header">
+        <text class="custom-header">{CardHeading.Value}</text>
+        <span class="header-pill">v1</span>
+      </template>
+
+      @if (ShowExtraBodyLine.Value) {
+        <text class="extra-line">Extra Projected Line</text>
+      }
+      <text class="body-line">Projected Body Content</text>
+
+      <div class="footer-actions" slot="footer">
+        <ActionBtn ref={SaveButtonRef} Variant="primary" Label={SaveLabel.Value} Disabled={IsSaving.Value} OnClick={CustomSaveHandler.Value ?? HandleSave} />
+        <WowUI.Demo.Shared.WowButton ref={DisabledButtonRef} Disabled OnClick={HandleCancel}>Locked</WowUI.Demo.Shared.WowButton>
+      </div>
+    </PanelCard>
+
+    <WowCard Title="Fallback Card" />
+
+    @if (ShowDynamicCard.Value) {
+      <PanelCard Title="Dynamic Card">
+        <ActionBtn ref={DynamicButtonRef} Variant="primary" Label="Dynamic Action" OnClick={HandleSave} />
+        <ActionBtn slot="footer" Label="Direct Footer Btn" OnClick={HandleCancel} />
+      </PanelCard>
+    }
+
+    <div class="component-list">
+      @for (var row in ActionRows.Value; key: row.Id) {
+        <ActionBtn Label={row.Text} OnClick={() => HandlePickAction(row.Id)} />
+      }
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+.comp-demo {
+  flex-direction: column;
+  padding: {token.PaddingMD};
+  gap: {token.MarginSM};
+  background: {token.ColorBgLayout};
+}
+
+.custom-header {
+  font-size: {token.FontSizeLG};
+  color: {token.ColorPrimary};
+}
+
+.body-line {
+  font-size: {token.FontSize};
+  color: {token.ColorText};
+}
+</style>
