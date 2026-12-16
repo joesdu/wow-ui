@@ -1,0 +1,768 @@
+using System.Globalization;
+using System.Text;
+using WowUI.Core;
+using WowUI.Layout;
+using WowUI.Platform.Abstractions;
+
+namespace WowUI.Controls;
+
+/// <summary>
+/// Pure C# text editing state machine supporting grapheme-cluster-safe navigation and deletion
+/// (UTF-16 surrogate pairs, combining marks, ZWJ sequences via <see cref="StringInfo"/>),
+/// selection anchor/caret management, Undo/Redo history, clipboard Copy/Cut/Paste,
+/// and <see cref="ITextMeasurer"/> caret/selection geometry mapping.
+/// </summary>
+public sealed class TextEditModel
+{
+    private readonly List<EditSnapshot> _undoStack = [];
+    private readonly List<EditSnapshot> _redoStack = [];
+    private string _text;
+    private int _caretIndex;
+    private int _selectionAnchor;
+    private int _maxUndoDepth = 128;
+
+    public TextEditModel(string? initialText = null, bool isMultiline = false)
+    {
+        IsMultiline = isMultiline;
+        _text = NormalizeText(initialText ?? string.Empty, isMultiline);
+        _caretIndex = _text.Length;
+        _selectionAnchor = _caretIndex;
+    }
+
+    /// <summary>Current committed text buffer.</summary>
+    public string Text => _text;
+
+    /// <summary>Current UTF-16 caret offset in <see cref="Text"/>, always aligned to a grapheme cluster boundary.</summary>
+    public int CaretIndex => _caretIndex;
+
+    /// <summary>UTF-16 selection anchor offset in <see cref="Text"/>, always aligned to a grapheme cluster boundary.</summary>
+    public int SelectionAnchor => _selectionAnchor;
+
+    /// <summary>Inclusive start UTF-16 offset of the active selection (equals <see cref="CaretIndex"/> when collapsed).</summary>
+    public int SelectionStart => Math.Min(_selectionAnchor, _caretIndex);
+
+    /// <summary>Exclusive end UTF-16 offset of the active selection (equals <see cref="CaretIndex"/> when collapsed).</summary>
+    public int SelectionEnd => Math.Max(_selectionAnchor, _caretIndex);
+
+    /// <summary>UTF-16 length of the active selection.</summary>
+    public int SelectionLength => SelectionEnd - SelectionStart;
+
+    /// <summary>True when a non-empty text range is selected.</summary>
+    public bool HasSelection => _selectionAnchor != _caretIndex;
+
+    /// <summary>Currently selected substring, or <see cref="string.Empty"/> when no selection exists.</summary>
+    public string SelectedText => HasSelection ? _text.Substring(SelectionStart, SelectionLength) : string.Empty;
+
+    /// <summary>When false, line breaks are stripped on insert/paste; when true, line breaks are normalized to <c>\n</c>.</summary>
+    public bool IsMultiline { get; set; }
+
+    /// <summary>When true, mutating operations are ignored while navigation, selection, and Copy remain enabled.</summary>
+    public bool IsReadOnly { get; set; }
+
+    /// <summary>Optional maximum UTF-16 length enforced on grapheme-cluster boundaries during edits.</summary>
+    public int? MaxLength { get; set; }
+
+    /// <summary>Maximum number of undo history entries retained.</summary>
+    public int MaxUndoDepth
+    {
+        get => _maxUndoDepth;
+        set => _maxUndoDepth = Math.Max(1, value);
+    }
+
+    /// <summary>True if <see cref="Undo"/> can revert a previous edit.</summary>
+    public bool CanUndo => _undoStack.Count > 0;
+
+    /// <summary>True if <see cref="Redo"/> can reapply an undone edit.</summary>
+    public bool CanRedo => _redoStack.Count > 0;
+
+    /// <summary>Number of stored undo snapshots.</summary>
+    public int UndoCount => _undoStack.Count;
+
+    /// <summary>Number of stored redo snapshots.</summary>
+    public int RedoCount => _redoStack.Count;
+
+    /// <summary>Raised whenever <see cref="Text"/> changes.</summary>
+    public event Action? TextChanged;
+
+    /// <summary>Raised whenever <see cref="CaretIndex"/> or <see cref="SelectionAnchor"/> changes.</summary>
+    public event Action? SelectionChanged;
+
+    /// <summary>Replaces the entire text programmatically, snapping the caret to the end.</summary>
+    public void SetText(string? text, bool recordUndo = false)
+    {
+        var normalized = NormalizeText(text ?? string.Empty, IsMultiline);
+        if (MaxLength is int maxLen && normalized.Length > maxLen)
+        {
+            normalized = TruncateAtGraphemeBoundary(normalized, maxLen);
+        }
+
+        if (string.Equals(_text, normalized, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (recordUndo)
+        {
+            PushUndoSnapshot();
+        }
+        else
+        {
+            _undoStack.Clear();
+            _redoStack.Clear();
+        }
+
+        _text = normalized;
+        _caretIndex = _text.Length;
+        _selectionAnchor = _caretIndex;
+        TextChanged?.Invoke();
+        SelectionChanged?.Invoke();
+    }
+
+    /// <summary>Moves the caret to <paramref name="index"/> (snapped to a grapheme boundary) and clears any selection.</summary>
+    public void SetCaret(int index)
+    {
+        var snapped = SnapToGraphemeBoundary(_text, index, roundUp: false);
+        UpdateSelection(snapped, snapped);
+    }
+
+    /// <summary>Sets both <see cref="SelectionAnchor"/> and <see cref="CaretIndex"/> snapped to grapheme cluster boundaries.</summary>
+    public void SetSelection(int anchor, int caret)
+    {
+        var snappedAnchor = SnapToGraphemeBoundary(_text, anchor, roundUp: false);
+        var snappedCaret = SnapToGraphemeBoundary(_text, caret, roundUp: false);
+        UpdateSelection(snappedAnchor, snappedCaret);
+    }
+
+    /// <summary>Selects the entire text buffer (<c>SelectionAnchor = 0</c>, <c>CaretIndex = Text.Length</c>).</summary>
+    public void SelectAll() => UpdateSelection(0, _text.Length);
+
+    /// <summary>Moves the caret one grapheme cluster left (or collapses to <see cref="SelectionStart"/> when not extending).</summary>
+    public void MoveLeft(bool extendSelection = false)
+    {
+        if (!extendSelection && HasSelection)
+        {
+            var start = SelectionStart;
+            UpdateSelection(start, start);
+            return;
+        }
+
+        var next = PreviousGraphemeIndex(_text, _caretIndex);
+        UpdateSelection(extendSelection ? _selectionAnchor : next, next);
+    }
+
+    /// <summary>Moves the caret one grapheme cluster right (or collapses to <see cref="SelectionEnd"/> when not extending).</summary>
+    public void MoveRight(bool extendSelection = false)
+    {
+        if (!extendSelection && HasSelection)
+        {
+            var end = SelectionEnd;
+            UpdateSelection(end, end);
+            return;
+        }
+
+        var next = NextGraphemeIndex(_text, _caretIndex);
+        UpdateSelection(extendSelection ? _selectionAnchor : next, next);
+    }
+
+    /// <summary>Moves the caret left by one word boundary.</summary>
+    public void MoveWordLeft(bool extendSelection = false)
+    {
+        var index = _caretIndex;
+        while (index > 0)
+        {
+            var prev = PreviousGraphemeIndex(_text, index);
+            if (!IsWhitespaceCluster(_text.AsSpan(prev, index - prev))) break;
+            index = prev;
+        }
+
+        if (index > 0)
+        {
+            var firstPrev = PreviousGraphemeIndex(_text, index);
+            var wordKind = ClassifyCluster(_text.AsSpan(firstPrev, index - firstPrev));
+            index = firstPrev;
+            while (index > 0)
+            {
+                var prev = PreviousGraphemeIndex(_text, index);
+                if (ClassifyCluster(_text.AsSpan(prev, index - prev)) != wordKind) break;
+                index = prev;
+            }
+        }
+
+        UpdateSelection(extendSelection ? _selectionAnchor : index, index);
+    }
+
+    /// <summary>Moves the caret right by one word boundary.</summary>
+    public void MoveWordRight(bool extendSelection = false)
+    {
+        var index = _caretIndex;
+        if (index < _text.Length)
+        {
+            var firstNext = NextGraphemeIndex(_text, index);
+            var wordKind = ClassifyCluster(_text.AsSpan(index, firstNext - index));
+            index = firstNext;
+            while (index < _text.Length)
+            {
+                var next = NextGraphemeIndex(_text, index);
+                if (ClassifyCluster(_text.AsSpan(index, next - index)) != wordKind) break;
+                index = next;
+            }
+        }
+
+        while (index < _text.Length)
+        {
+            var next = NextGraphemeIndex(_text, index);
+            if (!IsWhitespaceCluster(_text.AsSpan(index, next - index))) break;
+            index = next;
+        }
+
+        UpdateSelection(extendSelection ? _selectionAnchor : index, index);
+    }
+
+    /// <summary>Moves the caret to the start of the current line (or index 0 in single-line mode).</summary>
+    public void MoveHome(bool extendSelection = false)
+    {
+        var target = 0;
+        if (IsMultiline && _caretIndex > 0)
+        {
+            var lastNewLine = _text.LastIndexOf('\n', _caretIndex - 1);
+            target = lastNewLine >= 0 ? lastNewLine + 1 : 0;
+        }
+
+        UpdateSelection(extendSelection ? _selectionAnchor : target, target);
+    }
+
+    /// <summary>Moves the caret to the end of the current line (or <c>Text.Length</c> in single-line mode).</summary>
+    public void MoveEnd(bool extendSelection = false)
+    {
+        var target = _text.Length;
+        if (IsMultiline && _caretIndex < _text.Length)
+        {
+            var nextNewLine = _text.IndexOf('\n', _caretIndex);
+            target = nextNewLine >= 0 ? nextNewLine : _text.Length;
+        }
+
+        UpdateSelection(extendSelection ? _selectionAnchor : target, target);
+    }
+
+    /// <summary>Inserts <paramref name="input"/> at the caret (replacing any active selection) and pushes an undo entry.</summary>
+    public bool InsertText(string input)
+    {
+        if (IsReadOnly || string.IsNullOrEmpty(input))
+        {
+            return false;
+        }
+
+        var normalized = NormalizeText(input, IsMultiline);
+        if (normalized.Length == 0)
+        {
+            return false;
+        }
+
+        var start = SelectionStart;
+        var end = SelectionEnd;
+        var remainingLen = _text.Length - (end - start);
+
+        if (MaxLength is int maxLen)
+        {
+            var available = Math.Max(0, maxLen - remainingLen);
+            if (available == 0)
+            {
+                return false;
+            }
+            if (normalized.Length > available)
+            {
+                normalized = TruncateAtGraphemeBoundary(normalized, available);
+                if (normalized.Length == 0)
+                {
+                    return false;
+                }
+            }
+        }
+
+        PushUndoSnapshot();
+        _text = string.Concat(_text.AsSpan(0, start), normalized.AsSpan(), _text.AsSpan(end));
+        var nextCaret = start + normalized.Length;
+        _caretIndex = nextCaret;
+        _selectionAnchor = nextCaret;
+        TextChanged?.Invoke();
+        SelectionChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>Deletes the active selection, or the complete grapheme cluster immediately before the caret.</summary>
+    public bool Backspace()
+    {
+        if (IsReadOnly)
+        {
+            return false;
+        }
+
+        if (HasSelection)
+        {
+            return DeleteRange(SelectionStart, SelectionEnd);
+        }
+
+        if (_caretIndex <= 0)
+        {
+            return false;
+        }
+
+        var prev = PreviousGraphemeIndex(_text, _caretIndex);
+        return DeleteRange(prev, _caretIndex);
+    }
+
+    /// <summary>Deletes the active selection, or the complete grapheme cluster immediately after the caret.</summary>
+    public bool Delete()
+    {
+        if (IsReadOnly)
+        {
+            return false;
+        }
+
+        if (HasSelection)
+        {
+            return DeleteRange(SelectionStart, SelectionEnd);
+        }
+
+        if (_caretIndex >= _text.Length)
+        {
+            return false;
+        }
+
+        var next = NextGraphemeIndex(_text, _caretIndex);
+        return DeleteRange(_caretIndex, next);
+    }
+
+    /// <summary>Reverts the most recent edit, restoring text, caret, and selection anchor.</summary>
+    public bool Undo()
+    {
+        if (_undoStack.Count == 0)
+        {
+            return false;
+        }
+
+        _redoStack.Add(new EditSnapshot(_text, _caretIndex, _selectionAnchor));
+        var snapshot = _undoStack[^1];
+        _undoStack.RemoveAt(_undoStack.Count - 1);
+        RestoreSnapshot(snapshot);
+        return true;
+    }
+
+    /// <summary>Reapplies the most recently undone edit.</summary>
+    public bool Redo()
+    {
+        if (_redoStack.Count == 0)
+        {
+            return false;
+        }
+
+        _undoStack.Add(new EditSnapshot(_text, _caretIndex, _selectionAnchor));
+        var snapshot = _redoStack[^1];
+        _redoStack.RemoveAt(_redoStack.Count - 1);
+        RestoreSnapshot(snapshot);
+        return true;
+    }
+
+    /// <summary>Copies <see cref="SelectedText"/> to <paramref name="clipboard"/>. Returns false when no selection exists.</summary>
+    public bool Copy(IClipboard clipboard)
+    {
+        ArgumentNullException.ThrowIfNull(clipboard);
+        if (!HasSelection)
+        {
+            return false;
+        }
+
+        return clipboard.SetText(SelectedText);
+    }
+
+    /// <summary>Copies <see cref="SelectedText"/> to <paramref name="clipboard"/> and deletes the selection as a single undoable edit.</summary>
+    public bool Cut(IClipboard clipboard)
+    {
+        ArgumentNullException.ThrowIfNull(clipboard);
+        if (IsReadOnly || !HasSelection)
+        {
+            return false;
+        }
+
+        if (!clipboard.SetText(SelectedText))
+        {
+            return false;
+        }
+
+        return DeleteRange(SelectionStart, SelectionEnd);
+    }
+
+    /// <summary>Pastes plain Unicode text from <paramref name="clipboard"/> at the caret (replacing any selection).</summary>
+    public bool Paste(IClipboard clipboard)
+    {
+        ArgumentNullException.ThrowIfNull(clipboard);
+        if (IsReadOnly)
+        {
+            return false;
+        }
+
+        if (!clipboard.TryGetText(out var clipText) || string.IsNullOrEmpty(clipText))
+        {
+            return false;
+        }
+
+        return InsertText(clipText);
+    }
+
+    /// <summary>Handles a text input string delivered from <c>WM_CHAR</c> or platform text events.</summary>
+    public bool HandleTextInput(string text) => InsertText(text);
+
+    /// <summary>Processes standard keyboard editing and clipboard shortcuts.</summary>
+    public bool HandleKeyDown(VirtualKey key, KeyModifiers modifiers = KeyModifiers.None, IClipboard? clipboard = null)
+    {
+        var ctrl = (modifiers & KeyModifiers.Control) != 0;
+        var shift = (modifiers & KeyModifiers.Shift) != 0;
+        var alt = (modifiers & KeyModifiers.Alt) != 0;
+
+        if (alt)
+        {
+            return false;
+        }
+
+        if (ctrl)
+        {
+            switch (key)
+            {
+                case VirtualKey.A when !shift:
+                    SelectAll();
+                    return true;
+                case VirtualKey.C when !shift && clipboard is not null:
+                    _ = Copy(clipboard);
+                    return true;
+                case VirtualKey.X when !shift && clipboard is not null:
+                    _ = Cut(clipboard);
+                    return true;
+                case VirtualKey.V when !shift && clipboard is not null:
+                    _ = Paste(clipboard);
+                    return true;
+                case VirtualKey.Z when !shift:
+                    _ = Undo();
+                    return true;
+                case VirtualKey.Z when shift:
+                case VirtualKey.Y when !shift:
+                    _ = Redo();
+                    return true;
+                case VirtualKey.Left:
+                    MoveWordLeft(extendSelection: shift);
+                    return true;
+                case VirtualKey.Right:
+                    MoveWordRight(extendSelection: shift);
+                    return true;
+                case VirtualKey.Home:
+                    UpdateSelection(shift ? _selectionAnchor : 0, 0);
+                    return true;
+                case VirtualKey.End:
+                    UpdateSelection(shift ? _selectionAnchor : _text.Length, _text.Length);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        switch (key)
+        {
+            case VirtualKey.Left:
+                MoveLeft(extendSelection: shift);
+                return true;
+            case VirtualKey.Right:
+                MoveRight(extendSelection: shift);
+                return true;
+            case VirtualKey.Home:
+                MoveHome(extendSelection: shift);
+                return true;
+            case VirtualKey.End:
+                MoveEnd(extendSelection: shift);
+                return true;
+            case VirtualKey.Backspace:
+                _ = Backspace();
+                return true;
+            case VirtualKey.Delete:
+                _ = Delete();
+                return true;
+            case VirtualKey.Enter when IsMultiline && !shift:
+                _ = InsertText("\n");
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>Computes the logical X coordinate of the current caret using <paramref name="measurer"/>.</summary>
+    public float GetCaretX(ITextMeasurer measurer, float fontSize = 14f)
+    {
+        ArgumentNullException.ThrowIfNull(measurer);
+        return MeasurePrefixWidth(measurer, _text, _caretIndex, fontSize);
+    }
+
+    /// <summary>Computes the logical horizontal <c>(StartX, EndX)</c> range of the active selection using <paramref name="measurer"/>.</summary>
+    public (float StartX, float EndX) GetSelectionBoundsX(ITextMeasurer measurer, float fontSize = 14f)
+    {
+        ArgumentNullException.ThrowIfNull(measurer);
+        var startX = MeasurePrefixWidth(measurer, _text, SelectionStart, fontSize);
+        if (!HasSelection)
+        {
+            return (startX, startX);
+        }
+        var endX = MeasurePrefixWidth(measurer, _text, SelectionEnd, fontSize);
+        return (startX, endX);
+    }
+
+    /// <summary>Maps a logical X offset to the closest grapheme-cluster boundary UTF-16 index using <paramref name="measurer"/>.</summary>
+    public int HitTestCaretIndex(ITextMeasurer measurer, float x, float fontSize = 14f)
+    {
+        ArgumentNullException.ThrowIfNull(measurer);
+        if (x <= 0f || _text.Length == 0)
+        {
+            return 0;
+        }
+
+        var prevIndex = 0;
+        var prevX = 0f;
+        while (prevIndex < _text.Length)
+        {
+            var nextIndex = NextGraphemeIndex(_text, prevIndex);
+            var nextX = MeasurePrefixWidth(measurer, _text, nextIndex, fontSize);
+            var midpoint = (prevX + nextX) * 0.5f;
+            if (x < midpoint)
+            {
+                return prevIndex;
+            }
+            prevIndex = nextIndex;
+            prevX = nextX;
+        }
+
+        return _text.Length;
+    }
+
+    /// <summary>Positions the caret (or extends the selection) at logical coordinate <paramref name="x"/> using <paramref name="measurer"/>.</summary>
+    public int MoveCaretToX(ITextMeasurer measurer, float x, float fontSize = 14f, bool extendSelection = false)
+    {
+        var index = HitTestCaretIndex(measurer, x, fontSize);
+        UpdateSelection(extendSelection ? _selectionAnchor : index, index);
+        return index;
+    }
+
+    /// <summary>Returns the UTF-16 offset immediately following the grapheme cluster starting at <paramref name="index"/>.</summary>
+    public static int NextGraphemeIndex(string text, int index)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (index <= 0)
+        {
+            if (text.Length == 0) return 0;
+            return Math.Min(text.Length, Math.Max(1, StringInfo.GetNextTextElementLength(text.AsSpan())));
+        }
+        if (index >= text.Length)
+        {
+            return text.Length;
+        }
+
+        // Align to cluster boundary first if index is inside a grapheme cluster.
+        var start = SnapToGraphemeBoundary(text, index, roundUp: false);
+        var len = Math.Max(1, StringInfo.GetNextTextElementLength(text.AsSpan(start)));
+        return Math.Min(text.Length, start + len);
+    }
+
+    /// <summary>Returns the UTF-16 offset of the grapheme cluster immediately preceding <paramref name="index"/>.</summary>
+    public static int PreviousGraphemeIndex(string text, int index)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (index <= 0 || text.Length == 0)
+        {
+            return 0;
+        }
+
+        var target = Math.Min(index, text.Length);
+        var span = text.AsSpan();
+        var cursor = 0;
+        while (cursor < target)
+        {
+            var len = Math.Max(1, StringInfo.GetNextTextElementLength(span[cursor..]));
+            if (cursor + len >= target)
+            {
+                return cursor;
+            }
+            cursor += len;
+        }
+        return 0;
+    }
+
+    /// <summary>Snaps an arbitrary UTF-16 offset to a valid grapheme cluster boundary so surrogate pairs and clusters are never split.</summary>
+    public static int SnapToGraphemeBoundary(string text, int index, bool roundUp = false)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (index <= 0 || text.Length == 0)
+        {
+            return 0;
+        }
+        if (index >= text.Length)
+        {
+            return text.Length;
+        }
+
+        var span = text.AsSpan();
+        var cursor = 0;
+        while (cursor < text.Length)
+        {
+            if (cursor == index)
+            {
+                return cursor;
+            }
+            var len = Math.Max(1, StringInfo.GetNextTextElementLength(span[cursor..]));
+            var next = Math.Min(text.Length, cursor + len);
+            if (index < next)
+            {
+                return roundUp ? next : cursor;
+            }
+            cursor = next;
+        }
+        return text.Length;
+    }
+
+    private bool DeleteRange(int start, int end)
+    {
+        if (start >= end || start < 0 || end > _text.Length)
+        {
+            return false;
+        }
+
+        PushUndoSnapshot();
+        _text = string.Concat(_text.AsSpan(0, start), _text.AsSpan(end));
+        _caretIndex = start;
+        _selectionAnchor = start;
+        TextChanged?.Invoke();
+        SelectionChanged?.Invoke();
+        return true;
+    }
+
+    private void PushUndoSnapshot()
+    {
+        _undoStack.Add(new EditSnapshot(_text, _caretIndex, _selectionAnchor));
+        if (_undoStack.Count > _maxUndoDepth)
+        {
+            _undoStack.RemoveAt(0);
+        }
+        _redoStack.Clear();
+    }
+
+    private void RestoreSnapshot(EditSnapshot snapshot)
+    {
+        var textChanged = !string.Equals(_text, snapshot.Text, StringComparison.Ordinal);
+        var selChanged = _caretIndex != snapshot.CaretIndex || _selectionAnchor != snapshot.SelectionAnchor;
+        _text = snapshot.Text;
+        _caretIndex = SnapToGraphemeBoundary(_text, snapshot.CaretIndex);
+        _selectionAnchor = SnapToGraphemeBoundary(_text, snapshot.SelectionAnchor);
+
+        if (textChanged) TextChanged?.Invoke();
+        if (selChanged || textChanged) SelectionChanged?.Invoke();
+    }
+
+    private void UpdateSelection(int anchor, int caret)
+    {
+        if (_selectionAnchor == anchor && _caretIndex == caret)
+        {
+            return;
+        }
+
+        _selectionAnchor = anchor;
+        _caretIndex = caret;
+        SelectionChanged?.Invoke();
+    }
+
+    private static float MeasurePrefixWidth(ITextMeasurer measurer, string text, int length, float fontSize)
+    {
+        if (length <= 0 || text.Length == 0)
+        {
+            return 0f;
+        }
+
+        var clamped = Math.Min(length, text.Length);
+        var metrics = measurer.Measure(new TextMeasureRequest(text[..clamped], fontSize));
+        return metrics.Width;
+    }
+
+    private static string NormalizeText(string input, bool isMultiline)
+    {
+        if (input.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        if (!input.AsSpan().ContainsAny('\r', '\n'))
+        {
+            return input;
+        }
+
+        var sb = new StringBuilder(input.Length);
+        for (var i = 0; i < input.Length; i++)
+        {
+            var c = input[i];
+            if (c == '\r')
+            {
+                if (i + 1 < input.Length && input[i + 1] == '\n')
+                {
+                    i++;
+                }
+                if (isMultiline)
+                {
+                    sb.Append('\n');
+                }
+            }
+            else if (c == '\n')
+            {
+                if (isMultiline)
+                {
+                    sb.Append('\n');
+                }
+            }
+            else
+            {
+                sb.Append(c);
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static string TruncateAtGraphemeBoundary(string text, int maxUtf16Length)
+    {
+        if (maxUtf16Length <= 0 || text.Length == 0)
+        {
+            return string.Empty;
+        }
+        if (text.Length <= maxUtf16Length)
+        {
+            return text;
+        }
+
+        var span = text.AsSpan();
+        var cursor = 0;
+        while (cursor < text.Length)
+        {
+            var len = Math.Max(1, StringInfo.GetNextTextElementLength(span[cursor..]));
+            if (cursor + len > maxUtf16Length)
+            {
+                break;
+            }
+            cursor += len;
+        }
+        return cursor == 0 ? string.Empty : text[..cursor];
+    }
+
+    private static bool IsWhitespaceCluster(ReadOnlySpan<char> cluster)
+        => !cluster.IsEmpty && char.IsWhiteSpace(cluster[0]);
+
+    private static byte ClassifyCluster(ReadOnlySpan<char> cluster)
+    {
+        if (cluster.IsEmpty) return 0;
+        var c = cluster[0];
+        if (char.IsWhiteSpace(c)) return 0;
+        if (char.IsLetterOrDigit(c) || c == '_' || char.IsHighSurrogate(c)) return 1;
+        return 2;
+    }
+
+    private readonly record struct EditSnapshot(string Text, int CaretIndex, int SelectionAnchor);
+}

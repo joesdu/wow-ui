@@ -194,4 +194,42 @@ public sealed class PlatformWin32InputTests
         Assert.Equal(0f, lx);
         Assert.Equal(0f, ly);
     }
+
+    [Fact]
+    public void Win32ClipboardCodec_RoundTripsAsciiCjkEmojiAndHandlesEdgeCases()
+    {
+        Assert.Equal(13u, Win32ClipboardCodec.CfUnicodeText);
+        Assert.Equal(0x0002u, Win32ClipboardCodec.GmemMoveable);
+
+        const string sample = "WowUI 剪贴板 😀👨‍👩‍👧‍👦\r\nLine2";
+        var byteCount = Win32ClipboardCodec.GetRequiredByteCount(sample.Length);
+        Assert.Equal((nuint)((sample.Length + 1) * sizeof(char)), byteCount);
+
+        var buffer = new char[sample.Length + 4];
+        Array.Fill(buffer, 'X');
+        var written = Win32ClipboardCodec.EncodeUtf16NullTerminated(sample.AsSpan(), buffer);
+        Assert.Equal(sample.Length + 1, written);
+        Assert.Equal('\0', buffer[sample.Length]);
+
+        // Trailing garbage after NUL terminator must be ignored.
+        Assert.Equal(sample, Win32ClipboardCodec.DecodeUtf16NullTerminated(buffer));
+
+        // Empty string encodes single NUL and decodes to empty.
+        var emptyBuf = new char[2];
+        Assert.Equal(1, Win32ClipboardCodec.EncodeUtf16NullTerminated(ReadOnlySpan<char>.Empty, emptyBuf));
+        Assert.Equal(string.Empty, Win32ClipboardCodec.DecodeUtf16NullTerminated(emptyBuf));
+
+        // Unterminated bounded buffer decodes safely without reading past span bounds.
+        Assert.Equal("ABC", Win32ClipboardCodec.DecodeUtf16NullTerminated(['A', 'B', 'C']));
+        Assert.Equal(string.Empty, Win32ClipboardCodec.DecodeUtf16NullTerminated(ReadOnlySpan<char>.Empty));
+
+        // Headless DesktopPlatformHost exposes deterministic InMemoryClipboard.
+        using var host = new DesktopPlatformHost();
+        Assert.False(host.Clipboard.TryGetText(out _));
+        Assert.True(host.Clipboard.SetText(sample));
+        Assert.True(host.Clipboard.TryGetText(out var roundTripped));
+        Assert.Equal(sample, roundTripped);
+        Assert.True(host.Clipboard.Clear());
+        Assert.False(host.Clipboard.TryGetText(out _));
+    }
 }

@@ -8,5 +8,6 @@
     <ProjectReference Include="..\WowUI.Reactive\WowUI.Reactive.csproj" />
     <ProjectReference Include="..\WowUI.Style\WowUI.Style.csproj" />
     <ProjectReference Include="..\WowUI.Layout\WowUI.Layout.csproj" />
+    <ProjectReference Include="..\WowUI.Platform.Abstractions\WowUI.Platform.Abstractions.csproj" />
   </ItemGroup>
 </Project>

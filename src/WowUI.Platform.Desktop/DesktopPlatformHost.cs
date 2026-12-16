@@ -11,16 +11,19 @@ namespace WowUI.Platform.Desktop;
 public sealed class DesktopPlatformHost : IPlatformHost
 {
     private readonly Win32NativeWindow? _window;
+    private readonly IClipboard _clipboard;
     private ImpellerRenderBackend? _attachedBackend;
 
     public DesktopPlatformHost(float width = 1280f, float height = 720f, float scaleFactor = 1f)
     {
+        _clipboard = new InMemoryClipboard();
         CurrentMetrics = new WindowMetrics(width, height, scaleFactor, new SafeAreaInsets(0, 0, 0, 0));
     }
 
     private DesktopPlatformHost(Win32NativeWindow window)
     {
         _window = window;
+        _clipboard = OperatingSystem.IsWindows() ? new Win32Clipboard(window.Hwnd) : new InMemoryClipboard();
         CurrentMetrics = new WindowMetrics(window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, new SafeAreaInsets(0, 0, 0, 0));
         window.Resized += (physW, physH, scale) =>
         {
@@ -39,6 +42,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
     }
 
     public Win32NativeWindow? Window => _window;
+    public IClipboard Clipboard => _clipboard;
 
     public TargetPlatformKind Platform =>
         OperatingSystem.IsMacOS() ? TargetPlatformKind.MacOS :

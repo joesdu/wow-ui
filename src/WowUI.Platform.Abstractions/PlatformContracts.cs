@@ -49,6 +49,50 @@ public interface IImeBridge
     void UpdateCaretRect(LayoutRect caretRect);
 }
 
+/// <summary>Platform-neutral plain Unicode text clipboard contract (Native AOT safe).</summary>
+public interface IClipboard
+{
+    /// <summary>Attempts to read plain Unicode text from the clipboard.</summary>
+    bool TryGetText(out string text);
+
+    /// <summary>Replaces the clipboard contents with <paramref name="text"/>.</summary>
+    bool SetText(string text);
+
+    /// <summary>Clears the clipboard contents.</summary>
+    bool Clear();
+}
+
+/// <summary>Deterministic in-memory <see cref="IClipboard"/> for headless execution and unit tests.</summary>
+public sealed class InMemoryClipboard : IClipboard
+{
+    private string? _text;
+
+    public bool TryGetText(out string text)
+    {
+        if (_text is not null)
+        {
+            text = _text;
+            return true;
+        }
+
+        text = string.Empty;
+        return false;
+    }
+
+    public bool SetText(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        _text = text;
+        return true;
+    }
+
+    public bool Clear()
+    {
+        _text = null;
+        return true;
+    }
+}
+
 public interface IPlatformHost : IDisposable
 {
     TargetPlatformKind Platform { get; }
