@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 49 个 xUnit 测试 | 持续扩充 |
+| 测试 | 57 个 xUnit 测试 | 持续扩充 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
 ## 1. 已知技术债（TD）
@@ -46,7 +46,7 @@
 | TD-05 | 编译器选择器仅支持 `.a` / `.a.b` + 单伪类，后代选择器会被错误拆分；`token="X"` 属性未生效（固定为 `AliasToken`） | M2-03、M6-06 |
 | TD-06 | 编译器诊断使用 `TextSpan(0,0)`，`#line` 映射未覆盖模板表达式 | M6-02 |
 | TD-07 | 文本测量为「字符数 × 字号 × 0.6」估算，未用 `ImpellerParagraph` 度量；文本未按基线对齐 | M3-03、M4-07 |
-| TD-08 | 每帧全量重录 DisplayList，RepaintBoundary 仅为标记；空闲时仍持续渲染 | M4-01、M4-03 |
+| TD-08 | 每帧全量重录 DisplayList，RepaintBoundary 仅为标记；~~空闲时仍持续渲染~~（M4-01 ✔） | M4-01 ✔、M4-03 |
 | TD-09 | Win32 窗口静态字典非线程安全；缺少滚轮、`WM_CHAR`、IME、光标处理 | M5-02 ~ M5-05 |
 | TD-10 | 上游 `Avalonia.NImpeller 3.50.0.7` 的 `ImpellerTypographyContext.Dispose()` 会触发崩溃，已用进程级单例规避 | 跟踪上游，升级时复测 |
 | TD-11 | ~~为压制 87 条 CA 警告，`AnalysisLevel` 由 `latest-recommended` 降为 `latest`~~ 已解决 | M0-06 ✔ |
@@ -163,8 +163,9 @@
 
 > 前置：M3-03。所有任务需通过 GPU 冒烟测试与截屏人工验收。
 
-- [ ] **M4-01** 按需渲染：无脏标记时不录制、不呈现；输入或动画唤醒。（TD-08）
-  - 验收：静止窗口 CPU 占用接近 0（记录测量值）。
+- [x] **M4-01** 按需渲染：无脏标记时不录制、不呈现；输入或动画唤醒。（TD-08）完成于 2026-12-16。
+  - 实现：`RenderFramePipeline` 改为按需渲染（无脏节点、Overlay 变更、视口/DPI 变化、动画标记或显式 `RequestFrame` 时跳过录制与 `SubmitFrame`，稳态空闲零托管分配）；`DevToolsOverlayRenderer` 属性变更自动请求重绘；`Win32NativeWindow` 新增 `MsgWaitForMultipleObjectsEx` 空闲事件等待（`WaitForEvents` / `PostWakeUp`）与 `WM_PAINT` 重绘触发；`Demo.Desktop` 新增 `--idle-test` 实测入口。
+  - 验证：新增 `RenderOnDemandTests` 8 个测试（含稳态空闲 0 字节托管分配校验）；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（57/57 测试、0 警告、0 个 IL 警告、AOT 10.5 MB、GPU/AOT 冒烟 45/45 帧、截图验收通过）；实测 AOT `--idle-test 1500` 空闲 1514 ms 呈现 0 帧、`CpuTimeMs=0.00`（`0.000%` CPU）。
 - [ ] **M4-02** 窗口缩放、最小化、DPI 变化下的 Swapchain 处理。（TD-12）
   - 验收：手动拖拽缩放、最小化恢复、跨 DPI 屏幕移动无崩溃、无黑屏。
 - [ ] **M4-03** RepaintBoundary：子树 `ImpellerDisplayList` 缓存与复用，仅脏时重录；输出命中率指标。（TD-08）
