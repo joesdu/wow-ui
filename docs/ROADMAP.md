@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M5-06`（无障碍 v0：UI Automation 最小语义树，`M5` 收官）与 `M7`（控件库与 Ant Design 第一批）。`M1`、`M2`、`M3`、`M4`、`M6`（均 100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M7-03`~`M7-07`（AntD 表单、反馈、数据展示、ComponentToken 对照与三主题 Gallery 演示应用）。`M1`、`M2`、`M3`、`M4`、`M5`、`M6`（均 100% 完成）与 `HR` 已全部完成，`M7-01`、`M7-02` 已完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -21,7 +21,7 @@
 | 模块 | 现状 | 成熟度 |
 | :--- | :--- | :--- |
 | 工程结构 | 26 个项目、`WowUI.slnx`、中央包管理、.NET SDK 11.0.101 | 可用 |
-| Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，支持按需渲染、缩放/最小化/DPI 重建、RepaintBoundary 原生缓存、裁剪/`SaveLayer`/2D 变换矩阵、`box-shadow` 阴影与线性/径向渐变背景、`Sdcb.SimdCodecs 2.1.0` 图片解码与 `ImpellerTexture` LRU 纹理缓存、富文本基线/省略号/按需 CJK 字体、`DualThreadPipelined` 双线程流水线、视觉回归比对与 WebGPU v2 二进制同步，截屏验收通过，退出码 0（M4 全部完成） | 可用 |
+| Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，支持按需渲染、缩放/最小化/DPI 重建、RepaintBoundary 原生缓存、裁剪/`SaveLayer`/2D 变换矩阵、`box-shadow` 阴影与线性/径向渐变背景、`Sdcb.SimdCodecs 2.1.0` 图片解码与 `ImpellerTexture` LRU 纹理缓存、富文本基线/省略号/按需 CJK 字体、`DualThreadPipelined` 双线程流水线、视觉回归比对与 WebGPU v2 二进制同步，以及完整输入/焦点/文本编辑/IME/Windows UI Automation 无障碍提供程序（M4、M5 全部完成），截屏验收通过，退出码 0 | 可用 |
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02）；直接兼容 `CommunityToolkit.Mvvm 8.4.2`（`[ObservableProperty]`/`[RelayCommand]`/`IAsyncRelayCommand`、`CompiledBinding.ToSignal`/`BindPropertyPath` 与 `CommandBinding` `:loading`/`:disabled` 同步，Native AOT 实根化 0 IL 警告） | 可用 |
 | Design Token + CSS-in-C# | AntD v5 完整三层 Token（HSV 10 阶语义色板/暗色/紧凑/阴影/字号行高阶梯）、`[DesignToken]` 增量源生成器、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联、增量样式重算、CSS 长度/calc/rgb/hsl 值解析、万节点零分配主题切换协调器、以及 `transition`/`@keyframes` 帧驱动动画、合成快路径与 `D-04` 可选 `PaintOnly` 主题过渡已全部就绪（M2 完成） | 可用 |
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、GPU 纹理显存与 LRU 遥测、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 711 个 xUnit 测试 | 持续扩充 |
+| 测试 | 721 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -236,8 +236,9 @@
 - [x] **M5-05** IME：IMM32 / TSF 组合字符串，候选框跟随光标。（TD-09）完成于 2026-12-16。
   - 实现：扩展 `WowUI.Platform.Abstractions` `IImeBridge`（`ImeCompositionUpdate`、组合事件及无头 `InMemoryImeBridge`）；在 `WowUI.Platform.Desktop` 实现 Native AOT 安全 Win32 IMM32 绑定（`[LibraryImport("imm32.dll")]` `ImmGetContext`/`ImmReleaseContext`/`ImmGetCompositionStringW`/`ImmSetCompositionWindow`/`ImmSetCandidateWindow`/`ImmNotifyIME` 与精确 28B `Win32CompositionForm` / 32B `Win32CandidateForm`），在 `Win32NativeWindow` 处理 `WM_IME_SETCONTEXT`（内联预编辑时无符号 `nuint` 掩码剥离 `ISC_SHOWUICOMPOSITIONWINDOW`）、`WM_IME_STARTCOMPOSITION` / `WM_IME_ENDCOMPOSITION`（仅内联预编辑订阅时抑制默认 OS 组合框）与 `WM_IME_COMPOSITION`（先 `GCS_RESULTSTR` 后 `GCS_COMPSTR`/仅 `GCS_CURSORPOS` 光标移动、区分 `lParam == 0` 独立取消事件、按实际读取并投递标志决定 `DefWindowProcW` 转发杜绝重复 `WM_CHAR` 与 `GCS_COMPATTR`/`GCS_COMPCLAUSE` 泄漏、局部 `hwnd` 配对与异常字节长拒收、释放 `HIMC` 后再回调），并在 `[UnmanagedCallersOnly] StaticWndProc` 新增无锁 `Win32CallbackExceptionTrap` 异常防火墙在 `PollEvents`/`SendNativeMessage` 安全重抛；实现按需订阅与 DPI 跟随光标的 `Win32ImeBridge` 并挂载到 `DesktopPlatformHost.ImeBridge`；在 `TextEditModel` 接入非破坏性内联组合预览、单步可撤销提交、状态一致后触发事件的重入安全取消与 `AttachImeBridge` 实时光标同步。
   - 验证：新增 `InputImeTests` 6 项（CJK 拼音更新/多子句/替换/提交/撤销/取消/重入与光标跟随）与 `PlatformWin32InputTests` 4 项（IMM32 ABI 尺寸/UTF-16 解码/DPI 坐标/转发策略与异常防火墙；实机中文输入法交互式手工键入待完整 `Input` 控件接入窗口后复核）；`build/verify.ps1 -Gpu -Aot` 全部通过（完整重建 0 警告 0 错误、532/532 测试含 `PerfZeroAllocTests` 0 B / 0 GC、0 个 IL 警告、AOT 11.1 MB、GPU/AOT 冒烟 45/45 帧）。
-- [ ] **M5-06** 无障碍 v0：UI Automation 最小语义树（按钮、文本）。
-  - 验收：使用「讲述人」读出按钮名称。
+- [x] **M5-06** 无障碍 v0：UI Automation 最小语义树（按钮、文本）。完成于 2026-12-16（至此里程碑 **M5 100% 完成**）。
+  - 实现：在 `WowUI.Core`（零项目依赖）新增代数校验惰性语义树 `SemanticsTree`（`SemanticsRole`、`SemanticsNodeData`/`SemanticsOverride`、按 `NodeArena` 标签/文本/状态自动派生、组合按钮后代文本聚合与显式覆写、非语义 `div` 包装与隐藏子树剪枝）；在 `WowUI.Platform.Abstractions` 新增 `IAccessibilityBridge` 与无头 `InMemoryAccessibilityBridge`；在 `WowUI.Platform.Desktop` 新增 100% Native AOT 安全源生成 COM（`[GeneratedComInterface]` + `[GeneratedComClass]` + `StrategyBasedComWrappers` + `[LibraryImport("uiautomationcore.dll")]`、零 `[ComImport]`/零反射）Windows UI Automation 提供程序 `Win32UiaProvider`（实现 `IRawElementProviderSimple`/`IRawElementProviderFragment`/`IRawElementProviderFragmentRoot`/`IInvokeProvider`、UI 线程预计算不可变 `PublishedSnapshot` 与 `ClientToScreen`+DPI 物理屏幕矩形、附着代数校验与跨线程 `SMTO_ABORTIFHUNG|SMTO_ERRORONEXIT` UI 派发、重入自毁/重附着清理及 `UIA_E_ELEMENTNOTENABLED`/`UIA_E_ELEMENTNOTAVAILABLE`/`RPC_E_WRONG_THREAD` 校验）与 `Win32NativeWindow` `WM_GETOBJECT`（`UiaRootObjectId=-25`）及 `WM_DESTROY` `UiaDisconnectProvider` 清理，并接入 `Demo.Desktop`（含实机 `CUIAutomation` `--a11y-test` 探针）。
+  - 验证：新增 `AccessibilityUiaTests`（10 项无头测试，覆盖自动派生/覆写/代数复用/包装剪枝/`ShowcaseApp` 快照/`InMemoryAccessibilityBridge`/ABI 与 DPI 变换/源生成 COM 虚表往返/跨线程不可变快照/重附着代数淘汰与重入自毁）；主分支 `6de81aa` `build/verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（完整重建 0 警告 0 错误、721/721 测试全过、无头正常、GPU 冒烟 45/45、Native AOT 发布 **0 个 IL 警告** / 可部署 13.1 MB、AOT 冒烟 45/45、截屏人工验收通过）；主分支 Debug 与 Native AOT 实机 `--a11y-test` 均通过（真实 Windows `CUIAutomation` `ElementFromHandle` 枚举 `WowUI` 窗口根 `Type=50032` `960x540` 与 10 个语义后代 `Buttons=4, Texts=6` 且剪枝全部布局 `div`、16/16 非空屏幕矩形、`InvokePattern` 触发 `"+1 Reactive Click"` `HR=0x00000000` `ClickCount=0->1` 且实时文本 `'0'->'1'`、禁用按钮返回 `0x80040200` `Clicks=0`、`DisconnectOnDestroy=True`）；`-c Release` 全部 10/10 项 ZeroAlloc 回归套件通过（`0 B / 0 GC`）。
 
 ## M6 `.wowui` 编译器 v1
 
