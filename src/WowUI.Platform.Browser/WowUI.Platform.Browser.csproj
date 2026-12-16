@@ -1,9 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <!-- Default builds as net11.0 shared contract; pass -p:EnableWasmTarget=true after installing wasm-tools workload -->
-    <TargetFrameworks Condition="'$(EnableWasmTarget)' == 'true'">net11.0;net11.0-browser</TargetFrameworks>
-    <TargetFramework Condition="'$(EnableWasmTarget)' != 'true'">net11.0</TargetFramework>
-    <DefineConstants Condition="'$(TargetFramework)' == 'net11.0-browser'">$(DefineConstants);BROWSER</DefineConstants>
+    <!-- Builds as net11.0; enables live [JSImport]/[JSExport] browser bindings when EnableWasmTarget=true or RuntimeIdentifier=browser-wasm -->
+    <TargetFramework>net11.0</TargetFramework>
+    <DefineConstants Condition="'$(EnableWasmTarget)' == 'true' or '$(RuntimeIdentifier)' == 'browser-wasm' or '$(TargetFramework)' == 'net11.0-browser'">$(DefineConstants);BROWSER</DefineConstants>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>WowUI.Platform.Browser</RootNamespace>
     <Description>Browser and WebAssembly platform host with Skwasm / SkiaSharp backend, JS interop, hidden-input CJK IME bridge, web font loader, ARIA accessibility projection, and wowui-skwasm.js runtime.</Description>

@@ -51,8 +51,23 @@
     const statusEl = document.getElementById('wowui-status');
 
     let managedExports = null;
+    const runtimeState = {
+      ready: false,
+      error: null,
+      statusText: 'Loading WowUI Skwasm runtime...',
+      presentedFrames: 0,
+      presentMode: 'none',
+      physicalWidth: 0,
+      physicalHeight: 0,
+      webgl2: false,
+    };
+    window.__wowuiState = runtimeState;
+
     const host = createWowUiSkwasmHost(canvas, {
       preferWebGl2: true,
+      logicalWidth: window.innerWidth || 960,
+      logicalHeight: window.innerHeight || 540,
+      devicePixelRatio: window.devicePixelRatio || 1,
       onFrame: (ts) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnAnimationFrame?.(ts),
       onResize: (w, h, dpr) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnViewportResize?.(w, h, dpr),
       onPointer: (p) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnPointerEvent?.(p.kind, p.pointerId, p.logicalX, p.logicalY, p.clickCount, p.modifiers),
@@ -63,7 +78,18 @@
       onImeCompositionEnd: (committed) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnImeCompositionEnd?.(committed),
       onImeDirectInput: (text) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnImeDirectInput?.(text),
       onAriaInvoke: (nodeId) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnAriaInvoke?.(nodeId) ?? false,
+      onStatusText: (text) => {
+        runtimeState.statusText = text;
+        statusEl.textContent = text;
+      },
+      onFramePresented: (info) => {
+        runtimeState.presentedFrames = info.presentedFrameCount;
+        runtimeState.presentMode = info.mode;
+        runtimeState.physicalWidth = info.physicalWidth;
+        runtimeState.physicalHeight = info.physicalHeight;
+      },
     });
+    runtimeState.webgl2 = host.supportsWebGl2();
 
     try {
       const { dotnet } = await import('./_framework/dotnet.js');
@@ -73,12 +99,15 @@
 
       registerWasmImports(setModuleImports, host);
       managedExports = await getAssemblyExports('WowUI.Platform.Browser');
+      runtimeState.ready = true;
       statusEl.textContent = host.supportsWebGl2()
-        ? 'WowUI Skwasm (WebGL2 GPU Ready)'
-        : 'WowUI Skwasm (2D RGBA Raster Ready)';
-      await dotnet.run();
+        ? 'WowUI Skwasm (WebGL2 Ready) — starting...'
+        : 'WowUI Skwasm (2D RGBA Ready) — starting...';
+      await dotnet.runMain();
     } catch (err) {
-      statusEl.textContent = `WASM runtime bundle not present (build with -p:EnableWasmTarget=true): ${err?.message ?? err}`;
+      runtimeState.error = String(err?.message ?? err);
+      statusEl.textContent = `WASM runtime error: ${runtimeState.error}`;
+      console.error('[WowUI.Demo.Browser]', err);
     }
   </script>
 </body>

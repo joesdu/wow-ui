@@ -52,8 +52,14 @@ internal sealed partial class BrowserInteropJsonContext : JsonSerializerContext;
 /// </summary>
 public interface IBrowserJsHost
 {
-    /// <summary>True when running against a live browser WebGL2 surface.</summary>
+    /// <summary>True when running against a live browser WebGL2 canvas (for GPU-accelerated textured quad presentation or Skia GL).</summary>
     bool SupportsWebGl2 { get; }
+
+    /// <summary>
+    /// True only when an Emscripten / native WebGL2 GL context has been registered and made current for
+    /// SkiaSharp <c>GRContext.CreateGl()</c> calls (false when JS owns the WebGL2 canvas for RGBA quad blitting).
+    /// </summary>
+    bool HasNativeSkiaGlContext => false;
 
     /// <summary>Resizes the backing HTML &lt;canvas&gt; for the given logical viewport and <c>devicePixelRatio</c>.</summary>
     void ConfigureCanvas(float logicalWidth, float logicalHeight, float devicePixelRatio);
@@ -446,8 +452,13 @@ public static partial class BrowserWasmJsNative
     [JSImport("readClipboardTextSync", ModuleName)]
     internal static partial string? ReadClipboardTextSync();
 
-    [JSImport("fetchFontBytes", ModuleName)]
-    internal static partial Task<byte[]?> FetchFontBytesAsync(string url);
+    [JSImport("fetchFontBytesToSlot", ModuleName)]
+    internal static partial Task<int> FetchFontBytesToSlotAsync(int requestId, string url);
+
+    [JSImport("copyFetchedFontBytes", ModuleName)]
+    internal static partial int CopyFetchedFontBytes(
+        int requestId,
+        [JSMarshalAs<JSType.MemoryView>] ArraySegment<byte> destination);
 
     [JSImport("applyAriaPatchJson", ModuleName)]
     internal static partial void ApplyAriaPatchJson(string patchArrayJson);
@@ -457,6 +468,18 @@ public static partial class BrowserWasmJsNative
 
     [JSImport("supportsWebGl2", ModuleName)]
     internal static partial bool SupportsWebGl2();
+
+    [JSImport("getViewportWidth", ModuleName)]
+    internal static partial double GetViewportWidth();
+
+    [JSImport("getViewportHeight", ModuleName)]
+    internal static partial double GetViewportHeight();
+
+    [JSImport("getDevicePixelRatio", ModuleName)]
+    internal static partial double GetDevicePixelRatio();
+
+    [JSImport("setStatusText", ModuleName)]
+    internal static partial void SetStatusText(string text);
 
     internal static BrowserPlatformHost? ActiveHost { get; set; }
 
@@ -519,9 +542,23 @@ public sealed class WasmBrowserJsHost : IBrowserJsHost
         BrowserWasmJsNative.ScheduleAnimationFrame,
         BrowserWasmJsNative.CancelAnimationFrame);
     private byte[] _presentScratch = [];
+    private int _nextFontFetchId = 1;
 
     /// <inheritdoc />
     public bool SupportsWebGl2 => BrowserWasmJsNative.SupportsWebGl2();
+
+    /// <summary>Reads the initial browser canvas logical width, logical height, and devicePixelRatio from JS.</summary>
+    public static (float Width, float Height, float DevicePixelRatio) ReadInitialViewport()
+    {
+        var w = (float)BrowserWasmJsNative.GetViewportWidth();
+        var h = (float)BrowserWasmJsNative.GetViewportHeight();
+        var dpr = (float)BrowserWasmJsNative.GetDevicePixelRatio();
+        return (w > 1f ? w : 1280f, h > 1f ? h : 720f, dpr >= 0.5f ? dpr : 1f);
+    }
+
+    /// <summary>Updates the host page status badge text (if mounted by the browser shell).</summary>
+    public static void SetHostStatusText(string text)
+        => BrowserWasmJsNative.SetStatusText(text ?? string.Empty);
 
     /// <inheritdoc />
     public void ConfigureCanvas(float logicalWidth, float logicalHeight, float devicePixelRatio)
@@ -591,7 +628,16 @@ public sealed class WasmBrowserJsHost : IBrowserJsHost
     public async ValueTask<byte[]?> FetchFontBytesAsync(string url, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return await BrowserWasmJsNative.FetchFontBytesAsync(url).ConfigureAwait(false);
+        var requestId = _nextFontFetchId++;
+        var byteLength = await BrowserWasmJsNative.FetchFontBytesToSlotAsync(requestId, url).ConfigureAwait(false);
+        if (byteLength <= 0)
+        {
+            return null;
+        }
+
+        var buffer = new byte[byteLength];
+        var copied = BrowserWasmJsNative.CopyFetchedFontBytes(requestId, new ArraySegment<byte>(buffer, 0, byteLength));
+        return copied == byteLength ? buffer : null;
     }
 
     /// <inheritdoc />

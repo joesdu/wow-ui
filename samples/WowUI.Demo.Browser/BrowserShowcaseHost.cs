@@ -59,7 +59,8 @@ public sealed class BrowserShowcaseHost : IDisposable
         Root = Arena.CreateNode(ElementTag.Root, "BrowserShowcaseRoot");
         App = new ShowcaseApp
         {
-            OnToggleTheme = ToggleTheme
+            OnToggleTheme = ToggleTheme,
+            OnToggleInspector = HandleToggleInspector
         };
         App.Mount(Arena, Root);
 
@@ -75,18 +76,25 @@ public sealed class BrowserShowcaseHost : IDisposable
         }
 
         PlatformHost.Events.AttachScene(Arena, Layout, Root);
+        PlatformHost.Events.PointerEventReceived += OnBrowserPointerEvent;
+        PlatformHost.Events.WheelEventReceived += OnBrowserWheelEvent;
+        PlatformHost.Events.KeyEventReceived += OnBrowserKeyEvent;
+        PlatformHost.ViewportResized += OnBrowserViewportResized;
         PlatformHost.AriaBridge.Attach(Arena, Root);
         PlatformHost.FontLoader.FontLoaded += _ =>
         {
             if (!_disposed)
             {
                 Arena.MarkDirty(Root, DirtyFlags.Layout | DirtyFlags.Paint);
-                Pipeline.RequestFrame();
+                RequestBrowserRender();
             }
         };
 
         ApplyTheme(dark: false, primaryHex: _primaryHex);
     }
+
+    /// <summary>Raised whenever user input, theme switch, font load, or resize requires a fresh on-demand frame.</summary>
+    public event Action? RenderRequested;
 
     /// <summary>Browser platform host managing canvas metrics, rAF, IME, clipboard, fonts, and ARIA.</summary>
     public BrowserPlatformHost PlatformHost { get; }
@@ -137,7 +145,7 @@ public sealed class BrowserShowcaseHost : IDisposable
         App.ApplyTheme(Arena, theme, _configProvider.StyleCache);
         UpdateTelemetryLine();
         Arena.MarkDirty(Root, DirtyFlags.Layout | DirtyFlags.Paint);
-        Pipeline.RequestFrame();
+        RequestBrowserRender();
     }
 
     /// <summary>Toggles between AntD Light and Dark themes.</summary>
@@ -150,6 +158,7 @@ public sealed class BrowserShowcaseHost : IDisposable
         using var scope = _reactive.EnterScope();
         App.HandleIncrement();
         UpdateTelemetryLine();
+        RequestBrowserRender();
     }
 
     /// <summary>Resizes the logical browser viewport and <c>devicePixelRatio</c> and marks the scene dirty.</summary>
@@ -158,7 +167,7 @@ public sealed class BrowserShowcaseHost : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         PlatformHost.OnViewportResized(logicalWidth, logicalHeight, devicePixelRatio);
         Arena.MarkDirty(Root, DirtyFlags.Layout | DirtyFlags.Paint);
-        Pipeline.RequestFrame();
+        RequestBrowserRender();
     }
 
     /// <summary>Executes one full pipeline tick (ReactiveFlush -> Style -> Layout -> DisplayList -> SkiaSharp raster).</summary>
@@ -237,10 +246,76 @@ public sealed class BrowserShowcaseHost : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        PlatformHost.Events.PointerEventReceived -= OnBrowserPointerEvent;
+        PlatformHost.Events.WheelEventReceived -= OnBrowserWheelEvent;
+        PlatformHost.Events.KeyEventReceived -= OnBrowserKeyEvent;
+        PlatformHost.ViewportResized -= OnBrowserViewportResized;
         App.Unmount(Arena);
         App.Dispose();
         PlatformHost.Dispose();
         _skiaBackend.Dispose();
+    }
+
+    private void RequestBrowserRender()
+    {
+        Pipeline.RequestFrame();
+        RenderRequested?.Invoke();
+    }
+
+    private void HandleToggleInspector()
+    {
+        if (_disposed) return;
+        using var scope = _reactive.EnterScope();
+        UpdateTelemetryLine();
+        Arena.MarkDirty(Root, DirtyFlags.Paint);
+        RequestBrowserRender();
+    }
+
+    private void OnBrowserPointerEvent(
+        BrowserPointerEventKind kind,
+        int pointerId,
+        float logicalX,
+        float logicalY,
+        int clickCount,
+        KeyModifiers modifiers)
+    {
+        if (_disposed) return;
+        RequestBrowserRender();
+    }
+
+    private void OnBrowserWheelEvent(WowUI.Platform.Abstractions.MouseWheelEvent wheel)
+    {
+        if (_disposed) return;
+        RequestBrowserRender();
+    }
+
+    private void OnBrowserKeyEvent(BrowserKeyEvent keyEvent)
+    {
+        if (_disposed || !keyEvent.IsDown) return;
+        if (string.Equals(keyEvent.Code, "KeyT", StringComparison.Ordinal))
+        {
+            ToggleTheme();
+            return;
+        }
+        if (string.Equals(keyEvent.Code, "Space", StringComparison.Ordinal))
+        {
+            IncrementCounter();
+            return;
+        }
+        if (string.Equals(keyEvent.Code, "F12", StringComparison.Ordinal))
+        {
+            using var scope = _reactive.EnterScope();
+            App.HandleToggleInspector();
+            return;
+        }
+        RequestBrowserRender();
+    }
+
+    private void OnBrowserViewportResized(WowUI.Platform.Abstractions.WindowMetrics metrics)
+    {
+        if (_disposed) return;
+        Arena.MarkDirty(Root, DirtyFlags.Layout | DirtyFlags.Paint);
+        RequestBrowserRender();
     }
 
     private void UpdateTelemetryLine(FrameMetrics? lastFrame = null)

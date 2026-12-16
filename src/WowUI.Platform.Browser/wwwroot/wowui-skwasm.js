@@ -217,6 +217,8 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
     onImeCompositionEnd: options.onImeCompositionEnd ?? (() => {}),
     onImeDirectInput: options.onImeDirectInput ?? (() => {}),
     onAriaInvoke: options.onAriaInvoke ?? (() => false),
+    onStatusText: options.onStatusText ?? (() => {}),
+    onFramePresented: options.onFramePresented ?? (() => {}),
   };
 
   let glContext = null;
@@ -227,7 +229,7 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
       antialias: true,
       depth: false,
       stencil: true,
-      preserveDrawingBuffer: false,
+      preserveDrawingBuffer: true,
     });
   }
   if (!glContext && typeof canvas.getContext === 'function') {
@@ -244,6 +246,7 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
   let nativeRafId = 0;
   const pendingRafCallbacks = new Map();
   let glBlitState = null;
+  let presentedFrameCount = 0;
   let disposed = false;
 
   const parentHost = canvas.parentElement ?? doc?.body ?? null;
@@ -395,6 +398,8 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
         imageData = { width: physicalWidth, height: physicalHeight, data: clamped };
       }
       ctx2d.putImageData(imageData, 0, 0);
+      presentedFrameCount++;
+      callbacks.onFramePresented({ mode: '2d', physicalWidth, physicalHeight, presentedFrameCount });
       return true;
     }
 
@@ -425,6 +430,8 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
       }
       gl.drawArrays(gl.TRIANGLES ?? 0x0004, 0, 3);
       gl.flush?.();
+      presentedFrameCount++;
+      callbacks.onFramePresented({ mode: 'webgl2-blit', physicalWidth, physicalHeight, presentedFrameCount });
       return true;
     }
 
@@ -670,13 +677,21 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
     }
   }
 
+  function setStatusText(text) {
+    callbacks.onStatusText(String(text ?? ''));
+  }
+
   return {
     canvas,
     imeInput,
     ariaContainer,
     ariaNodes: ariaApplier?.nodes ?? new Map(),
     supportsWebGl2: () => glContext !== null,
-    getMetrics: () => ({ logicalWidth, logicalHeight, devicePixelRatio, physicalWidth: canvas.width, physicalHeight: canvas.height }),
+    getMetrics: () => ({ logicalWidth, logicalHeight, devicePixelRatio, physicalWidth: canvas.width, physicalHeight: canvas.height, presentedFrameCount }),
+    getViewportWidth: () => logicalWidth,
+    getViewportHeight: () => logicalHeight,
+    getDevicePixelRatio: () => devicePixelRatio,
+    setStatusText,
     configureCanvas,
     presentRgbaPixels,
     presentWebGl2Frame,
@@ -700,6 +715,7 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
  * Registers the ES module exports expected by .NET WASM `[JSImport(..., "wowuiSkwasm")]` bindings.
  */
 export function registerWasmImports(setModuleImports, host) {
+  const fetchedFontSlots = new Map();
   setModuleImports('wowuiSkwasm', {
     configureCanvas: (w, h, dpr) => host.configureCanvas(w, h, dpr),
     presentRgbaPixels: (memoryView, w, h) => {
@@ -720,8 +736,32 @@ export function registerWasmImports(setModuleImports, host) {
     writeClipboardText: (text) => host.writeClipboardText(text),
     readClipboardTextSync: () => host.readClipboardTextSync(),
     fetchFontBytes: (url) => host.fetchFontBytes(url),
+    fetchFontBytesToSlot: async (requestId, url) => {
+      const bytes = await host.fetchFontBytes(url);
+      if (!bytes || bytes.byteLength <= 0) return 0;
+      fetchedFontSlots.set(requestId, bytes);
+      return bytes.byteLength;
+    },
+    copyFetchedFontBytes: (requestId, memoryView) => {
+      const bytes = fetchedFontSlots.get(requestId);
+      fetchedFontSlots.delete(requestId);
+      try {
+        if (!bytes) return 0;
+        if (typeof memoryView.set === 'function') {
+          memoryView.set(bytes, 0);
+          return bytes.byteLength;
+        }
+        return 0;
+      } finally {
+        if (typeof memoryView?.dispose === 'function') memoryView.dispose();
+      }
+    },
     applyAriaPatchJson: (json) => host.applyAriaPatchJson(json),
     focusAriaNode: (nodeId) => host.focusAriaNode(nodeId),
     supportsWebGl2: () => host.supportsWebGl2(),
+    getViewportWidth: () => host.getViewportWidth(),
+    getViewportHeight: () => host.getViewportHeight(),
+    getDevicePixelRatio: () => host.getDevicePixelRatio(),
+    setStatusText: (text) => host.setStatusText(text),
   });
 }

@@ -769,6 +769,63 @@ public sealed class SkiaWasmBackendTests
         var indexHtml = File.ReadAllText(Path.Combine(dir.FullName, "samples", "WowUI.Demo.Browser", "wwwroot", "index.html"));
         Assert.Contains("getAssemblyExports('WowUI.Platform.Browser')", indexHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("getAssemblyExports(config.mainAssemblyName)", indexHtml, StringComparison.Ordinal);
+        Assert.Contains("dotnet.runMain()", indexHtml, StringComparison.Ordinal);
+
+        var jsHostSource = File.ReadAllText(Path.Combine(dir.FullName, "src", "WowUI.Platform.Browser", "wwwroot", "wowui-skwasm.js"));
+        Assert.Contains("preserveDrawingBuffer: true", jsHostSource, StringComparison.Ordinal);
+        Assert.Contains("fetchFontBytesToSlot", jsHostSource, StringComparison.Ordinal);
+        Assert.Contains("copyFetchedFontBytes", jsHostSource, StringComparison.Ordinal);
+
+        Assert.True(File.Exists(Path.Combine(dir.FullName, "src", "WowUI.Rendering.Web", "wasm", "emscripten_sjlj_compat.c")));
+        Assert.True(File.Exists(Path.Combine(dir.FullName, "samples", "WowUI.Demo.Browser", "wwwroot", "fonts", "CascadiaCode.ttf")));
+    }
+
+    [Fact]
+    public void BrowserHost_WebGl2BlitWithoutNativeGlContext_UsesRgbaPresentationAndDispatchesRapidClicks()
+    {
+        var jsHost = new InMemoryBrowserJsHost { SupportsWebGl2 = true };
+        Assert.False(((IBrowserJsHost)jsHost).HasNativeSkiaGlContext);
+
+        using var showcase = new BrowserShowcaseHost(960f, 540f, 1f, jsHost);
+        Assert.False(showcase.SkiaBackend.IsWebGl2Active);
+
+        _ = showcase.RenderFrameWithLiveTelemetry();
+        Assert.True(jsHost.RgbaPresentedFrameCount > 0);
+        Assert.Equal(0, jsHost.WebGl2PresentedFrameCount);
+
+        // Locate "+1 Reactive Click" button and verify rapid double-click still increments counter on Click.
+        var clicksBefore = showcase.App.ClickCount.Peek();
+        var renderRequests = 0;
+        showcase.RenderRequested += () => renderRequests++;
+
+        var btnNode = FindNodeByText(showcase.Arena, showcase.Root, "+1 Reactive Click");
+        Assert.False(btnNode.IsNone);
+        var box = showcase.Arena.GetBoxModel(btnNode).BorderBox;
+        var cx = box.X + box.Width * 0.5f;
+        var cy = box.Y + box.Height * 0.5f;
+
+        showcase.PlatformHost.Events.HandlePointerEvent(BrowserPointerEventKind.Down, 1, cx, cy, clickCount: 2);
+        showcase.PlatformHost.Events.HandlePointerEvent(BrowserPointerEventKind.Up, 1, cx, cy, clickCount: 2);
+
+        Assert.Equal(clicksBefore + 1, showcase.App.ClickCount.Peek());
+        Assert.True(renderRequests > 0);
+    }
+
+    private static NodeId FindNodeByText(NodeArena arena, NodeId root, string expectedText)
+    {
+        if (root.IsNone || !arena.IsAlive(root)) return NodeId.None;
+        if (string.Equals(arena.GetText(root), expectedText, StringComparison.Ordinal))
+        {
+            return root;
+        }
+        var child = arena.GetTopology(root).FirstChild;
+        while (!child.IsNone)
+        {
+            var found = FindNodeByText(arena, child, expectedText);
+            if (!found.IsNone) return found;
+            child = arena.GetTopology(child).NextSibling;
+        }
+        return NodeId.None;
     }
 
     private static byte[] CreateTwoToneBmp(int width, int height, (byte R, byte G, byte B) leftRgb, (byte R, byte G, byte B) rightRgb)

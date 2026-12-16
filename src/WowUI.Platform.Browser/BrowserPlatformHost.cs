@@ -94,7 +94,7 @@ public sealed class BrowserPlatformHost : IPlatformHost
         var physW = Math.Max(1, (int)MathF.Ceiling(CurrentMetrics.LogicalWidth * CurrentMetrics.ScaleFactor));
         var physH = Math.Max(1, (int)MathF.Ceiling(CurrentMetrics.LogicalHeight * CurrentMetrics.ScaleFactor));
 
-        if (_jsHost.SupportsWebGl2)
+        if (_jsHost.SupportsWebGl2 && _jsHost.HasNativeSkiaGlContext)
         {
             _ = backend.TryAttachWebGl2Surface(physW, physH, CurrentMetrics.ScaleFactor);
         }
@@ -161,7 +161,7 @@ public sealed class BrowserPlatformHost : IPlatformHost
 #if BROWSER
     internal void DispatchAnimationFrameFromJs(double timestampMs)
     {
-        if (_jsHost is WasmBrowserJsHost wasmHost)
+        if (OperatingSystem.IsBrowser() && _jsHost is WasmBrowserJsHost wasmHost)
         {
             wasmHost.DispatchAnimationFrame(timestampMs);
         }

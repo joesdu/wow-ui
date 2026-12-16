@@ -158,7 +158,11 @@ public sealed class BrowserEventBridge
 
                     if (previousPressed == hit)
                     {
-                        _ = _arena.DispatchEvent(hit, clickCount >= 2 ? EventKind.DoubleClick : EventKind.Click);
+                        _ = _arena.DispatchEvent(hit, EventKind.Click);
+                        if (clickCount >= 2)
+                        {
+                            _ = _arena.DispatchEvent(hit, EventKind.DoubleClick);
+                        }
                         StyleResolver.ResolveNode(_arena, hit);
                     }
                 }

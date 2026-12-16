@@ -1,21 +1,59 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project>
+  <!-- Isolate WASM intermediate assets so desktop net11.0 and browser-wasm never collide on project.assets.json -->
+  <PropertyGroup Condition="'$(EnableWasmTarget)' == 'true'">
+    <BaseIntermediateOutputPath>obj\wasm\</BaseIntermediateOutputPath>
+    <BaseOutputPath>bin\wasm\</BaseOutputPath>
+  </PropertyGroup>
+
+  <!-- Default builds as net11.0 desktop CLI (runs real SkiaSharp on Windows/Linux/macOS);
+       pass -p:EnableWasmTarget=true (with wasm-tools installed) to build a real browser-wasm .wasm AppBundle -->
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk.WebAssembly" Condition="'$(EnableWasmTarget)' == 'true'" />
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" Condition="'$(EnableWasmTarget)' != 'true'" />
+
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <!-- Default builds as net11.0 (runs real SkiaSharp on Windows/Linux/macOS); pass -p:EnableWasmTarget=true when wasm-tools workload is installed -->
-    <TargetFrameworks Condition="'$(EnableWasmTarget)' == 'true'">net11.0;net11.0-browser</TargetFrameworks>
-    <TargetFramework Condition="'$(EnableWasmTarget)' != 'true'">net11.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.Demo.Browser</RootNamespace>
     <IsPackable>false</IsPackable>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
   </PropertyGroup>
+
+  <PropertyGroup Condition="'$(EnableWasmTarget)' == 'true'">
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <DefineConstants>$(DefineConstants);BROWSER</DefineConstants>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <WasmBuildNative>true</WasmBuildNative>
+    <WasmEnableSIMD>true</WasmEnableSIMD>
+    <PublishTrimmed>true</PublishTrimmed>
+    <!-- Browser WASM apps link libSkiaSharp.a via Mono/Emscripten rather than desktop NativeAOT/SingleFile -->
+    <IsAotCompatible>false</IsAotCompatible>
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Demo.Shared\WowUI.Demo.Shared.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Platform.Browser\WowUI.Platform.Browser.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Rendering.Web\WowUI.Rendering.Web.csproj" />
     <ProjectReference Include="..\..\src\WowUI.AntDesign\WowUI.AntDesign.csproj" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux"
-                      Condition="'$(TargetFramework)' != 'net11.0-browser'" />
+                      Condition="'$(EnableWasmTarget)' != 'true'" />
+    <PackageReference Include="SkiaSharp.NativeAssets.WebAssembly"
+                      Condition="'$(EnableWasmTarget)' == 'true'" />
   </ItemGroup>
-  <ItemGroup>
+
+  <ItemGroup Condition="'$(EnableWasmTarget)' != 'true'">
     <None Include="wwwroot\index.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="wwwroot\fonts\CascadiaCode.ttf" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <ItemGroup Condition="'$(EnableWasmTarget)' == 'true'">
+    <NativeFileReference Include="..\..\src\WowUI.Rendering.Web\wasm\emscripten_sjlj_compat.c" />
+    <Content Include="..\..\src\WowUI.Platform.Browser\wwwroot\wowui-skwasm.js"
+             Link="wwwroot\wowui-skwasm.js"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk.WebAssembly" Condition="'$(EnableWasmTarget)' == 'true'" />
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" Condition="'$(EnableWasmTarget)' != 'true'" />
 </Project>

@@ -1,5 +1,15 @@
 using System.Globalization;
 using WowUI.Demo.Browser;
+#if BROWSER
+using WowUI.Platform.Browser;
+#endif
+
+#if BROWSER
+if (OperatingSystem.IsBrowser())
+{
+    return await RunBrowserInteractiveAsync().ConfigureAwait(false);
+}
+#endif
 
 var snapshotIdx = Array.FindIndex(args, a => string.Equals(a, "--render-skia-snapshot", StringComparison.OrdinalIgnoreCase));
 var snapshotPath = snapshotIdx >= 0 && snapshotIdx + 1 < args.Length ? args[snapshotIdx + 1] : null;
@@ -123,3 +133,79 @@ static int ParseIntArg(string[] argv, string flag, int fallback)
         ? parsed
         : fallback;
 }
+
+#if BROWSER
+[System.Runtime.Versioning.SupportedOSPlatform("browser")]
+static async Task<int> RunBrowserInteractiveAsync()
+{
+    var (initW, initH, initDpr) = WasmBrowserJsHost.ReadInitialViewport();
+    var host = new BrowserShowcaseHost(initW, initH, initDpr);
+    var rafPending = false;
+    var fontLoaded = false;
+
+    [System.Runtime.Versioning.SupportedOSPlatform("browser")]
+    void PublishStatus()
+    {
+        var themeName = host.IsDarkTheme ? "Dark" : "Light";
+        var clicks = host.App.ClickCount.Peek();
+        var inspector = host.App.IsInspectorOn.Peek() ? "On" : "Off";
+        var mode = host.SkiaBackend.IsWebGl2Active
+            ? "WebGL2 GPU"
+            : (host.PlatformHost.JsHost.SupportsWebGl2 ? "Skia WASM -> WebGL2 Blit" : "Skia WASM -> 2D Blit");
+        var status = string.Format(
+            CultureInfo.InvariantCulture,
+            "WowUI WASM ({0}) | Theme: {1} | Clicks: {2} | Overlay: {3} | Font: {4} | Frames: {5} ({6:F2}ms)",
+            mode,
+            themeName,
+            clicks,
+            inspector,
+            fontLoaded ? "CascadiaCode" : "Default",
+            host.SkiaBackend.SubmittedFrames,
+            host.SkiaBackend.LastRasterMs);
+        if (OperatingSystem.IsBrowser())
+        {
+            WasmBrowserJsHost.SetHostStatusText(status);
+        }
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("browser")]
+    void ScheduleFrame()
+    {
+        if (rafPending) return;
+        rafPending = true;
+        _ = host.PlatformHost.RequestAnimationFrame(ts =>
+        {
+            _ = ts;
+            rafPending = false;
+            _ = host.RenderFrameWithLiveTelemetry();
+            PublishStatus();
+        });
+    }
+
+    host.RenderRequested += ScheduleFrame;
+
+    // Load bundled SIL OFL web font into SkiaSharp WASM so all UI text renders crisply without OS fonts.
+    try
+    {
+        fontLoaded = await host.PlatformHost.FontLoader
+            .LoadFontFromUrlAsync("Segoe UI", "./fonts/CascadiaCode.ttf")
+            .ConfigureAwait(false);
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"[WowUI.Demo.Browser] Font fetch failed: {ex.Message}");
+    }
+
+    _ = host.RenderFrameWithLiveTelemetry();
+    PublishStatus();
+
+    // Keep BrowserShowcaseHost rooted for the lifetime of the browser tab; dotnet.runMain() keeps the runtime alive for [JSExport] callbacks.
+    BrowserLiveRoot.ActiveHost = host;
+    return 0;
+}
+
+internal static class BrowserLiveRoot
+{
+    internal static BrowserShowcaseHost? ActiveHost { get; set; }
+}
+#endif
