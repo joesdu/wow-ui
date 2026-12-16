@@ -29,7 +29,8 @@ public readonly record struct DisplayListCommand(
     string? Text = null,
     uint LayerId = 0,
     uint LayerVersion = 0,
-    float Opacity = 1f);
+    float Opacity = 1f,
+    TextParagraphStyle? TextStyle = null);
 
 public sealed class DisplayList
 {
@@ -57,7 +58,18 @@ public sealed class DisplayList
     public void DrawRect(LayoutRect rect, uint colorRgba) => _commands.Add(new(DisplayListCommandKind.DrawRect, rect, colorRgba));
     public void DrawRRect(LayoutRect rect, float radius, uint colorRgba) => _commands.Add(new(DisplayListCommandKind.DrawRRect, rect, colorRgba, radius));
     public void DrawBorderRRect(LayoutRect rect, float radius, float strokeWidth, uint colorRgba) => _commands.Add(new(DisplayListCommandKind.DrawBorderRRect, rect, colorRgba, radius, strokeWidth));
-    public void DrawText(LayoutRect rect, string text, float fontSize, uint colorRgba) => _commands.Add(new(DisplayListCommandKind.DrawText, rect, colorRgba, 0f, 0f, fontSize, text));
+    public void DrawText(LayoutRect rect, string text, float fontSize, uint colorRgba)
+        => _commands.Add(new(DisplayListCommandKind.DrawText, rect, colorRgba, 0f, 0f, fontSize, text));
+    public void DrawText(LayoutRect rect, string text, float fontSize, uint colorRgba, TextParagraphStyle? style)
+        => _commands.Add(new(DisplayListCommandKind.DrawText, rect, colorRgba, 0f, 0f, fontSize, text, TextStyle: style));
+    public void DrawRichText(LayoutRect rect, IReadOnlyList<TextSpanRun> spans, float defaultFontSize, uint defaultColorRgba, TextParagraphStyle? style = null)
+    {
+        var effectiveStyle = style is null
+            ? new TextParagraphStyle { Spans = spans }
+            : style.WithSpans(spans);
+        var plainText = TextParagraphStyle.ConcatenateSpans(spans);
+        _commands.Add(new(DisplayListCommandKind.DrawText, rect, defaultColorRgba, 0f, 0f, defaultFontSize, plainText, TextStyle: effectiveStyle));
+    }
     public void PushTransform(float tx, float ty) => _commands.Add(new(DisplayListCommandKind.PushTransform, new LayoutRect(tx, ty, 0, 0), 0));
     public void PopTransform() => _commands.Add(new(DisplayListCommandKind.PopTransform, default, 0));
     public void DrawLayer(LayoutRect rect, uint layerId, uint layerVersion, float opacity = 1f)
@@ -85,6 +97,9 @@ public interface IRenderBackend : IDisposable
 
     /// <summary>Optional backend-provided text measurer (e.g. NImpeller Paragraph metrics); null falls back to headless estimation.</summary>
     ITextMeasurer? TextMeasurer => null;
+
+    /// <summary>Optional backend-provided rich text measurer supporting multi-style spans, ellipsis, maxLines, and baseline metrics.</summary>
+    IRichTextMeasurer? RichTextMeasurer => null;
 }
 
 /// <summary>Zero-allocation per-frame telemetry struct feeding F12 DevTools Performance Profiler.</summary>

@@ -34,6 +34,8 @@ public sealed class RenderFramePipeline
     private readonly IRenderBackend _backend;
     private readonly DisplayList _displayList = new();
     private readonly Dictionary<uint, BoundaryCacheEntry> _boundaryCache = new();
+    private readonly Dictionary<uint, TextParagraphStyle> _nodeTextStyles = new();
+    private readonly HashSet<uint> _baselineAlignedRows = new();
     private readonly List<uint> _retiredBoundaryIds = new();
     private readonly List<uint> _pruneScratch = new();
     private long _frameNumber;
@@ -116,6 +118,56 @@ public sealed class RenderFramePipeline
     /// <summary>Returns how many times the specified RepaintBoundary node's subtree has been recorded.</summary>
     public int GetBoundaryRecordCount(NodeId node)
         => _boundaryCache.TryGetValue(node.RawValue, out var entry) ? entry.RecordCount : 0;
+
+    /// <summary>Attaches or clears rich paragraph typography options (spans, ellipsis, maxLines, weight/style, fallback chain, baseline alignment) for a node.</summary>
+    public void SetNodeTextStyle(NodeId node, TextParagraphStyle? style)
+    {
+        if (node.IsNone) return;
+        if (style is null)
+        {
+            _nodeTextStyles.Remove(node.RawValue);
+        }
+        else
+        {
+            _nodeTextStyles[node.RawValue] = style;
+        }
+
+        if (_arena.IsAlive(node))
+        {
+            _arena.MarkDirty(node, DirtyFlags.Paint);
+        }
+        RequestFrame();
+    }
+
+    /// <summary>Gets the rich paragraph typography style attached to <paramref name="node"/>, if any.</summary>
+    public TextParagraphStyle? GetNodeTextStyle(NodeId node)
+        => !node.IsNone && _arena.IsAlive(node) && _nodeTextStyles.TryGetValue(node.RawValue, out var style) ? style : null;
+
+    /// <summary>Enables or disables alphabetic baseline alignment across direct text-bearing children of a FlexRow container.</summary>
+    public void SetRowBaselineAlign(NodeId container, bool enabled)
+    {
+        if (container.IsNone) return;
+        if (enabled)
+        {
+            _baselineAlignedRows.Add(container.RawValue);
+        }
+        else
+        {
+            _baselineAlignedRows.Remove(container.RawValue);
+        }
+
+        if (_arena.IsAlive(container))
+        {
+            _arena.MarkDirty(container, DirtyFlags.Paint);
+        }
+        RequestFrame();
+    }
+
+    /// <summary>Returns true if alphabetic baseline alignment is enabled for <paramref name="container"/> (either explicitly or via <c>AlignItems == 4</c>).</summary>
+    public bool IsRowBaselineAligned(NodeId container)
+        => !container.IsNone
+            && _arena.IsAlive(container)
+            && (_arena.GetLayoutSpec(container).AlignItems == 4 || _baselineAlignedRows.Contains(container.RawValue));
 
     public RenderFramePipeline(
         NodeArena arena,
@@ -236,6 +288,10 @@ public sealed class RenderFramePipeline
 
         // Snapshot RepaintBoundary dirtiness BEFORE layout clears Layout/SubtreeDirty flags.
         PrepareRepaintBoundariesBeforeLayout();
+        if (treeCountChanged)
+        {
+            PruneDeadNodeTypography();
+        }
 
         // 4. Incremental Pure C# Flexbox Layout
         var layoutStats = _layout.ComputeLayout(_arena, root, viewportWidth, viewportHeight);
@@ -253,7 +309,7 @@ public sealed class RenderFramePipeline
         }
         _retiredBoundaryIds.Clear();
 
-        RecordSubtree(root, _displayList, originOffsetX: 0f, originOffsetY: 0f, allowBoundaryCache: true);
+        RecordSubtree(root, _displayList, originOffsetX: 0f, originOffsetY: 0f, allowBoundaryCache: true, inheritedBaselineTarget: float.NaN);
         _overlayPaintHook?.Invoke(_displayList);
         var tPaint = Stopwatch.GetTimestamp();
 
@@ -355,7 +411,42 @@ public sealed class RenderFramePipeline
         return count;
     }
 
-    private void RecordSubtree(NodeId node, DisplayList target, float originOffsetX, float originOffsetY, bool allowBoundaryCache)
+    private void PruneDeadNodeTypography()
+    {
+        if (_nodeTextStyles.Count > 0)
+        {
+            _pruneScratch.Clear();
+            foreach (var rawId in _nodeTextStyles.Keys)
+            {
+                if (!_arena.IsAlive(new NodeId(rawId)))
+                {
+                    _pruneScratch.Add(rawId);
+                }
+            }
+            for (var i = 0; i < _pruneScratch.Count; i++)
+            {
+                _nodeTextStyles.Remove(_pruneScratch[i]);
+            }
+        }
+
+        if (_baselineAlignedRows.Count > 0)
+        {
+            _pruneScratch.Clear();
+            foreach (var rawId in _baselineAlignedRows)
+            {
+                if (!_arena.IsAlive(new NodeId(rawId)))
+                {
+                    _pruneScratch.Add(rawId);
+                }
+            }
+            for (var i = 0; i < _pruneScratch.Count; i++)
+            {
+                _baselineAlignedRows.Remove(_pruneScratch[i]);
+            }
+        }
+    }
+
+    private void RecordSubtree(NodeId node, DisplayList target, float originOffsetX, float originOffsetY, bool allowBoundaryCache, float inheritedBaselineTarget)
     {
         if (!_arena.IsAlive(node)) return;
         ref var box = ref _arena.GetBoxModel(node);
@@ -377,7 +468,7 @@ public sealed class RenderFramePipeline
                 entry.Version++;
                 entry.RecordCount++;
                 entry.DisplayList.Clear();
-                RecordNodeContent(node, entry.DisplayList, originOffsetX: box.BorderBox.X, originOffsetY: box.BorderBox.Y, includeSelfTransform: false);
+                RecordNodeContent(node, entry.DisplayList, originOffsetX: box.BorderBox.X, originOffsetY: box.BorderBox.Y, includeSelfTransform: false, inheritedBaselineTarget: float.NaN);
                 entry.LastWidth = box.BorderBox.Width;
                 entry.LastHeight = box.BorderBox.Height;
                 entry.LastPadding = box.Padding;
@@ -405,10 +496,10 @@ public sealed class RenderFramePipeline
             return;
         }
 
-        RecordNodeContent(node, target, originOffsetX, originOffsetY, includeSelfTransform: true);
+        RecordNodeContent(node, target, originOffsetX, originOffsetY, includeSelfTransform: true, inheritedBaselineTarget);
     }
 
-    private void RecordNodeContent(NodeId node, DisplayList target, float originOffsetX, float originOffsetY, bool includeSelfTransform)
+    private void RecordNodeContent(NodeId node, DisplayList target, float originOffsetX, float originOffsetY, bool includeSelfTransform, float inheritedBaselineTarget)
     {
         ref var box = ref _arena.GetBoxModel(node);
         ref var visual = ref _arena.GetVisualStyle(node);
@@ -435,7 +526,10 @@ public sealed class RenderFramePipeline
             target.DrawBorderRRect(borderBox, visual.BorderRadius, box.Border.Top, visual.BorderColorRgba);
         }
 
-        if (_arena.GetText(node) is { Length: > 0 } text)
+        var text = _arena.GetText(node);
+        _nodeTextStyles.TryGetValue(node.RawValue, out var nodeTextStyle);
+        var hasSpans = nodeTextStyle?.Spans is { Count: > 0 };
+        if (hasSpans || !string.IsNullOrEmpty(text))
         {
             var content = box.ContentBox;
             var contentBox = new LayoutRect(
@@ -443,18 +537,119 @@ public sealed class RenderFramePipeline
                 content.Y - originOffsetY,
                 content.Width,
                 content.Height);
-            target.DrawText(contentBox, text, visual.FontSize, visual.TextColorRgba);
+
+            var effectiveStyle = nodeTextStyle;
+            if (float.IsFinite(inheritedBaselineTarget)
+                && (effectiveStyle is null || effectiveStyle.BaselineAlignment == TextBaselineAlignment.Top))
+            {
+                effectiveStyle = effectiveStyle is null
+                    ? new TextParagraphStyle
+                    {
+                        BaselineAlignment = TextBaselineAlignment.Alphabetic,
+                        TargetBaselineOffset = inheritedBaselineTarget
+                    }
+                    : effectiveStyle.WithBaselineAlignment(TextBaselineAlignment.Alphabetic, inheritedBaselineTarget);
+            }
+
+            if (hasSpans && effectiveStyle is not null)
+            {
+                var plain = !string.IsNullOrEmpty(text) ? text : TextParagraphStyle.ConcatenateSpans(effectiveStyle.Spans!);
+                target.DrawText(contentBox, plain, visual.FontSize, visual.TextColorRgba, effectiveStyle);
+            }
+            else if (effectiveStyle is not null)
+            {
+                target.DrawText(contentBox, text ?? string.Empty, visual.FontSize, visual.TextColorRgba, effectiveStyle);
+            }
+            else
+            {
+                target.DrawText(contentBox, text!, visual.FontSize, visual.TextColorRgba);
+            }
         }
 
-        var child = _arena.GetTopology(node).FirstChild;
-        while (!child.IsNone)
+        ref var spec = ref _arena.GetLayoutSpec(node);
+        var alignChildrenByBaseline = spec.IsFlexRow
+            && (spec.AlignItems == 4 || _baselineAlignedRows.Contains(node.RawValue));
+
+        if (alignChildrenByBaseline)
         {
-            RecordSubtree(child, target, originOffsetX, originOffsetY, allowBoundaryCache: true);
-            child = _arena.GetTopology(child).NextSibling;
+            RecordBaselineAlignedRowChildren(node, box.ContentBox.Y, target, originOffsetX, originOffsetY);
+        }
+        else
+        {
+            var child = _arena.GetTopology(node).FirstChild;
+            while (!child.IsNone)
+            {
+                RecordSubtree(child, target, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: float.NaN);
+                child = _arena.GetTopology(child).NextSibling;
+            }
         }
 
         if (hasTransform) target.PopTransform();
         _arena.ClearDirty(node, ClearAfterRenderMask);
+    }
+
+    private void RecordBaselineAlignedRowChildren(NodeId rowNode, float rowContentY, DisplayList target, float originOffsetX, float originOffsetY)
+    {
+        var sharedBaseline = 0f;
+        var hasTextChild = false;
+        var child = _arena.GetTopology(rowNode).FirstChild;
+        while (!child.IsNone)
+        {
+            if (TryMeasureNodeAlphabeticBaseline(child, out var childBaseline))
+            {
+                var childTopInset = _arena.GetBoxModel(child).ContentBox.Y - rowContentY;
+                var total = childTopInset + childBaseline;
+                if (total > sharedBaseline) sharedBaseline = total;
+                hasTextChild = true;
+            }
+            child = _arena.GetTopology(child).NextSibling;
+        }
+
+        child = _arena.GetTopology(rowNode).FirstChild;
+        while (!child.IsNone)
+        {
+            if (hasTextChild && TryMeasureNodeAlphabeticBaseline(child, out var itemBaseline))
+            {
+                var childTopInset = _arena.GetBoxModel(child).ContentBox.Y - rowContentY;
+                var shiftY = MathF.Max(0f, sharedBaseline - (childTopInset + itemBaseline));
+                if (shiftY > 0.001f)
+                {
+                    target.PushTransform(0f, shiftY);
+                    RecordSubtree(child, target, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: itemBaseline);
+                    target.PopTransform();
+                }
+                else
+                {
+                    RecordSubtree(child, target, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: itemBaseline);
+                }
+            }
+            else
+            {
+                RecordSubtree(child, target, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: float.NaN);
+            }
+            child = _arena.GetTopology(child).NextSibling;
+        }
+    }
+
+    private bool TryMeasureNodeAlphabeticBaseline(NodeId node, out float alphabeticBaseline)
+    {
+        var text = _arena.GetText(node);
+        _nodeTextStyles.TryGetValue(node.RawValue, out var style);
+        var hasSpans = style?.Spans is { Count: > 0 };
+        if (!hasSpans && string.IsNullOrEmpty(text))
+        {
+            alphabeticBaseline = 0f;
+            return false;
+        }
+
+        ref var box = ref _arena.GetBoxModel(node);
+        ref var visual = ref _arena.GetVisualStyle(node);
+        var maxWidth = box.ContentBox.Width > 0f ? MathF.Ceiling(box.ContentBox.Width) : float.PositiveInfinity;
+        var metrics = _backend.RichTextMeasurer is { } richMeasurer
+            ? richMeasurer.MeasureRichText(text, visual.FontSize, maxWidth, style)
+            : TextBaselineAligner.EstimateRichText(text, visual.FontSize, maxWidth, style, _layout.TextMeasurer);
+        alphabeticBaseline = metrics.AlphabeticBaseline;
+        return alphabeticBaseline > 0f;
     }
 
     private static double ElapsedMs(long start, long end)

@@ -35,31 +35,142 @@ public readonly record struct ImpellerStartupTimings(
 /// Native GPU rendering backend powered by Flutter Impeller via Avalonia.NImpeller (impeller.h).
 /// Supports both real hardware Vulkan Swapchain rendering on Win32 and headless mode for unit tests.
 /// </summary>
-public sealed class ImpellerRenderBackend : IRenderBackend
+public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 {
     private readonly record struct ParagraphCacheKey(string Text, float FontSize, uint ColorRgba, int LayoutWidthPx);
     private readonly record struct MeasureCacheKey(string Text, float FontSize, int FontWeight, float LineHeight, string Family, int MaxWidthQuarterPx);
     private readonly record struct CachedNativeLayer(uint Version, ImpellerDisplayList DisplayList, int CommandCount);
 
+    private sealed class RichParagraphCacheKey : IEquatable<RichParagraphCacheKey>
+    {
+        private readonly string _text;
+        private readonly float _fontSize;
+        private readonly uint _colorRgba;
+        private readonly int _layoutWidthPx;
+        private readonly int _fontWeight;
+        private readonly TextFontStyle _fontStyle;
+        private readonly float _lineHeight;
+        private readonly uint _maxLines;
+        private readonly string? _ellipsis;
+        private readonly string? _fontFamily;
+        private readonly TextAlignment _alignment;
+        private readonly TextDecorations _decorations;
+        private readonly uint _decorationColorRgba;
+        private readonly string[]? _fallbackChain;
+        private readonly TextSpanRun[]? _spans;
+        private readonly int _hashCode;
+
+        public RichParagraphCacheKey(string text, float fontSize, uint colorRgba, int layoutWidthPx, TextParagraphStyle style)
+        {
+            _text = text;
+            _fontSize = fontSize;
+            _colorRgba = colorRgba;
+            _layoutWidthPx = layoutWidthPx;
+            _fontWeight = style.FontWeight;
+            _fontStyle = style.FontStyle;
+            _lineHeight = style.LineHeight;
+            _maxLines = style.MaxLines;
+            _ellipsis = style.Ellipsis;
+            _fontFamily = style.FontFamily;
+            _alignment = style.Alignment;
+            _decorations = style.Decorations;
+            _decorationColorRgba = style.DecorationColorRgba;
+
+            if (style.FontFallbackChain is { Count: > 0 } fc)
+            {
+                _fallbackChain = new string[fc.Count];
+                for (var i = 0; i < fc.Count; i++) _fallbackChain[i] = fc[i];
+            }
+
+            if (style.Spans is { Count: > 0 } sp)
+            {
+                _spans = new TextSpanRun[sp.Count];
+                for (var i = 0; i < sp.Count; i++) _spans[i] = sp[i];
+            }
+
+            var hc = new HashCode();
+            hc.Add(_text, StringComparer.Ordinal);
+            hc.Add(_fontSize);
+            hc.Add(_colorRgba);
+            hc.Add(_layoutWidthPx);
+            hc.Add(_fontWeight);
+            hc.Add(_fontStyle);
+            hc.Add(_lineHeight);
+            hc.Add(_maxLines);
+            hc.Add(_ellipsis, StringComparer.Ordinal);
+            hc.Add(_fontFamily, StringComparer.OrdinalIgnoreCase);
+            hc.Add(_alignment);
+            hc.Add(_decorations);
+            hc.Add(_decorationColorRgba);
+            if (_fallbackChain is not null)
+            {
+                for (var i = 0; i < _fallbackChain.Length; i++) hc.Add(_fallbackChain[i], StringComparer.OrdinalIgnoreCase);
+            }
+            if (_spans is not null)
+            {
+                for (var i = 0; i < _spans.Length; i++) hc.Add(_spans[i]);
+            }
+            _hashCode = hc.ToHashCode();
+        }
+
+        public bool Equals(RichParagraphCacheKey? other)
+        {
+            if (other is null) return false;
+            if (ReferenceEquals(this, other)) return true;
+            if (_hashCode != other._hashCode
+                || _layoutWidthPx != other._layoutWidthPx
+                || _colorRgba != other._colorRgba
+                || _fontWeight != other._fontWeight
+                || _fontStyle != other._fontStyle
+                || _maxLines != other._maxLines
+                || _alignment != other._alignment
+                || _decorations != other._decorations
+                || _decorationColorRgba != other._decorationColorRgba
+                || _fontSize != other._fontSize
+                || _lineHeight != other._lineHeight
+                || !string.Equals(_text, other._text, StringComparison.Ordinal)
+                || !string.Equals(_ellipsis, other._ellipsis, StringComparison.Ordinal)
+                || !string.Equals(_fontFamily, other._fontFamily, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if ((_fallbackChain?.Length ?? 0) != (other._fallbackChain?.Length ?? 0)) return false;
+            if (_fallbackChain is not null && other._fallbackChain is not null)
+            {
+                for (var i = 0; i < _fallbackChain.Length; i++)
+                {
+                    if (!string.Equals(_fallbackChain[i], other._fallbackChain[i], StringComparison.OrdinalIgnoreCase)) return false;
+                }
+            }
+
+            if ((_spans?.Length ?? 0) != (other._spans?.Length ?? 0)) return false;
+            if (_spans is not null && other._spans is not null)
+            {
+                for (var i = 0; i < _spans.Length; i++)
+                {
+                    if (_spans[i] != other._spans[i]) return false;
+                }
+            }
+
+            return true;
+        }
+
+        public override bool Equals(object? obj) => obj is RichParagraphCacheKey other && Equals(other);
+        public override int GetHashCode() => _hashCode;
+    }
+
     private const float UnconstrainedParagraphWidth = 100_000f;
 
-    // Process-shared typography context: avoids re-loading ~20MB system fonts across windows AND works around
-    // an upstream Avalonia.NImpeller 3.50.0.7 bug where ImpellerTypographyContext.Dispose() triggers an
-    // UnmanagedCallersOnly invalid-call fault in FreeFontData after RegisterFont().
-    // These objects are rooted by static fields for the whole process lifetime and are intentionally never
-    // disposed; .NET does not run finalizers at process exit, so no explicit SuppressFinalize is needed.
-    private static readonly Lock _sharedTypographyLock = new();
-    private static ImpellerTypographyContext? _sharedTypography;
-    private static readonly List<ImpellerUnmanagedMemory> _sharedFontBuffers = new();
-    private static string _sharedPrimaryFontFamily = "Segoe UI";
-    private static long _sharedFontBytesLoaded;
-
     private readonly ImpellerGraphicsApi _graphicsApi;
+    private readonly ImpellerFontRegistry _fontRegistry;
     private readonly Dictionary<ParagraphCacheKey, ImpellerParagraph> _nativeParagraphCache = new();
+    private readonly Dictionary<RichParagraphCacheKey, ImpellerParagraph> _nativeRichParagraphCache = new();
     private readonly Dictionary<uint, CachedNativeLayer> _nativeLayerCache = new();
     private readonly Dictionary<uint, uint> _headlessLayerVersions = new();
     private readonly Dictionary<MeasureCacheKey, TextMetrics> _textMetricsCache = new();
     private readonly Dictionary<string, int> _headlessParagraphCache = new(StringComparer.Ordinal);
+    private readonly List<ScriptFontRun> _scriptRunScratch = new(8);
     private readonly ImpellerTextMeasurer _textMeasurer;
 
     private long _displayListCacheHits;
@@ -72,7 +183,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend
     private nint _hwnd;
     private ImpellerVulkanSwapchain? _swapchain;
     private ImpellerTypographyContext? _typography;
-    private string _primaryFontFamily = "Segoe UI";
+    private string _primaryFontFamily = FontRegistryOptions.DefaultSansFamily;
 
     private int _swapchainPhysicalWidth;
     private int _swapchainPhysicalHeight;
@@ -92,15 +203,24 @@ public sealed class ImpellerRenderBackend : IRenderBackend
 
     public ImpellerRenderBackend(
         ImpellerGraphicsApi graphicsApi = ImpellerGraphicsApi.Auto,
-        RenderExecutionMode executionMode = RenderExecutionMode.DualThreadPipelined)
+        RenderExecutionMode executionMode = RenderExecutionMode.DualThreadPipelined,
+        FontRegistryOptions? fontOptions = null)
     {
         _graphicsApi = graphicsApi == ImpellerGraphicsApi.Auto ? DetectDefaultApi() : graphicsApi;
         ExecutionMode = executionMode;
+        _fontRegistry = new ImpellerFontRegistry(fontOptions);
+        _primaryFontFamily = _fontRegistry.PrimaryFamily;
         _textMeasurer = new ImpellerTextMeasurer(this);
     }
 
     /// <summary>Text measurer backed by NImpeller <see cref="ImpellerParagraph"/> metrics when GPU typography is active, falling back cleanly to <see cref="EstimatedTextMeasurer"/> in headless mode.</summary>
     public ITextMeasurer TextMeasurer => _textMeasurer;
+
+    /// <summary>Rich text measurer supporting multi-style spans, ellipsis, maxLines, font fallback chains, and alphabetic/ideographic baselines.</summary>
+    public IRichTextMeasurer RichTextMeasurer => this;
+
+    /// <summary>Active font registration and fallback chain configuration.</summary>
+    public FontRegistryOptions FontOptions => _fontRegistry.Options;
 
     public string BackendName => IsNativeGpuActive
         ? $"NImpeller ({_graphicsApi} Live GPU)"
@@ -119,10 +239,52 @@ public sealed class ImpellerRenderBackend : IRenderBackend
     public int SubmittedFrames => _submittedFrames;
     public int GpuPresentedFrames => _gpuPresentedFrames;
     public int LastCommandCount => _lastCommandCount;
-    public int RegisteredFontCount => _typography is null ? 0 : _sharedFontBuffers.Count;
+    public int RegisteredFontCount => _fontRegistry.RegisteredFontCount;
+    public int DeferredFontCount => _fontRegistry.DeferredFontCount;
+    public bool IsCjkFontLoaded => _fontRegistry.IsCjkLoaded;
+    public double LazyFontLoadMs => _fontRegistry.LazyFontLoadMs;
+    public long LazyFontBytesLoaded => _fontRegistry.LazyFontBytesLoaded;
+    public IReadOnlyList<string> RegisteredFontFamilies => _fontRegistry.GetRegisteredFamilies();
 
     /// <summary>Measured startup phase timings captured during the most recent <see cref="AttachWin32VulkanWindow"/> call.</summary>
     public ImpellerStartupTimings StartupTimings => _startupTimings;
+
+    /// <summary>Registers a custom font face (file path or in-memory bytes, eager or lazy) and invalidates cached paragraphs.</summary>
+    public bool RegisterFont(FontRegistration registration)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var ok = _fontRegistry.RegisterFont(registration);
+        if (ok && !registration.LazyLoad)
+        {
+            ClearTypographyCaches();
+        }
+        return ok;
+    }
+
+    /// <summary>Triggers on-demand registration of deferred CJK fonts immediately (returns true when CJK fonts are loaded).</summary>
+    public bool EnsureCjkFontsLoaded()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var hadCjk = _fontRegistry.IsCjkLoaded;
+        var loaded = _fontRegistry.EnsureCjkFontsLoaded();
+        if (!hadCjk && loaded)
+        {
+            ClearTypographyCaches();
+        }
+        return loaded;
+    }
+
+    /// <summary>Returns a snapshot of startup and lazy on-demand font registration metrics (TD-15).</summary>
+    public FontRegistryMetrics GetFontRegistryMetrics() => new(
+        StartupReadMs: _startupTimings.FontFileReadMs,
+        StartupRegisterMs: _startupTimings.FontRegisterMs,
+        StartupBytesLoaded: _startupTimings.FontBytesLoaded,
+        StartupFontsLoaded: _startupTimings.FontsLoaded,
+        LazyLoadMs: _fontRegistry.LazyFontLoadMs,
+        LazyBytesLoaded: _fontRegistry.LazyFontBytesLoaded,
+        LazyFontsLoaded: _fontRegistry.LazyFontsLoadedCount,
+        DeferredFontsPending: _fontRegistry.DeferredFontCount,
+        IsCjkLoaded: _fontRegistry.IsCjkLoaded);
 
     /// <summary>
     /// Attaches a real Win32 window (HWND + HINSTANCE) to Flutter Impeller's Vulkan Swapchain.
@@ -174,7 +336,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend
             _swapchain = CreateWin32Swapchain(_surfacePhysicalWidth, _surfacePhysicalHeight);
             var tSwapchain = Stopwatch.GetTimestamp();
 
-            (_typography, _primaryFontFamily, var fontReadMs, var fontRegMs, var fontBytes) = GetOrInitializeSharedTypography();
+            (_typography, _primaryFontFamily, var fontReadMs, var fontRegMs, var fontBytes, var fontsLoaded) = _fontRegistry.AttachNative();
 
             _startupTimings = new ImpellerStartupTimings(
                 VulkanLoaderMs: ElapsedMs(t0, tLoader),
@@ -183,7 +345,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend
                 FontFileReadMs: fontReadMs,
                 FontRegisterMs: fontRegMs,
                 FontBytesLoaded: fontBytes,
-                FontsLoaded: _sharedFontBuffers.Count);
+                FontsLoaded: fontsLoaded);
         }
         catch
         {
@@ -367,13 +529,24 @@ public sealed class ImpellerRenderBackend : IRenderBackend
                     break;
 
                 case DisplayListCommandKind.DrawText:
-                    if (!string.IsNullOrEmpty(cmd.Text))
+                    var hasSpans = cmd.TextStyle?.Spans is { Count: > 0 };
+                    if (hasSpans || !string.IsNullOrEmpty(cmd.Text))
                     {
                         var layoutWidth = cmd.Rect.Width > 0f ? MathF.Ceiling(cmd.Rect.Width) : UnconstrainedParagraphWidth;
-                        var paragraph = GetOrCreateParagraph(cmd.Text, cmd.FontSize, cmd.ColorRgba, layoutWidth);
+                        var paragraph = GetOrCreateParagraph(cmd.Text ?? string.Empty, cmd.FontSize, cmd.ColorRgba, layoutWidth, cmd.TextStyle);
                         if (paragraph is not null)
                         {
-                            var origin = new ImpellerPoint { X = cmd.Rect.X, Y = cmd.Rect.Y };
+                            var drawY = cmd.TextStyle is { BaselineAlignment: not TextBaselineAlignment.Top } ts
+                                ? TextBaselineAligner.ComputeParagraphDrawY(
+                                    cmd.Rect.Y,
+                                    cmd.Rect.Height,
+                                    ts.BaselineAlignment,
+                                    ts.TargetBaselineOffset,
+                                    SanitizeNonNegative(paragraph.GetHeight()),
+                                    SanitizeNonNegative(paragraph.GetAlphabeticBaseline()),
+                                    SanitizeNonNegative(paragraph.GetIdeographicBaseline()))
+                                : cmd.Rect.Y;
+                            var origin = new ImpellerPoint { X = cmd.Rect.X, Y = drawY };
                             builder.DrawParagraph(paragraph, origin);
                         }
                     }
@@ -519,28 +692,47 @@ public sealed class ImpellerRenderBackend : IRenderBackend
         }
     }
 
-    private ImpellerParagraph? GetOrCreateParagraph(string text, float fontSize, uint colorRgba, float maxWidth)
+    private ImpellerParagraph? GetOrCreateParagraph(string text, float fontSize, uint colorRgba, float maxWidth, TextParagraphStyle? style)
     {
         if (_typography is null) return null;
 
         var layoutWidthPx = Math.Max(1, (int)MathF.Ceiling(maxWidth));
-        var key = new ParagraphCacheKey(text, fontSize, colorRgba, layoutWidthPx);
-        if (_nativeParagraphCache.TryGetValue(key, out var cached))
-            return cached;
-
-        // Bound cache size cleanly
-        if (_nativeParagraphCache.Count > 512)
+        if (style is null)
         {
-            foreach (var p in _nativeParagraphCache.Values) p.Dispose();
-            _nativeParagraphCache.Clear();
+            var key = new ParagraphCacheKey(text, fontSize, colorRgba, layoutWidthPx);
+            if (_nativeParagraphCache.TryGetValue(key, out var cached))
+                return cached;
+
+            if (_nativeParagraphCache.Count > 512)
+            {
+                foreach (var p in _nativeParagraphCache.Values) p.Dispose();
+                _nativeParagraphCache.Clear();
+            }
+
+            var paragraph = BuildNativeParagraph(text, fontSize, colorRgba, layoutWidthPx, style: null);
+            if (paragraph is not null)
+            {
+                _nativeParagraphCache[key] = paragraph;
+            }
+            return paragraph;
         }
 
-        var paragraph = BuildNativeParagraph(text, fontSize, colorRgba, layoutWidthPx, fontWeight: 500, lineHeight: 0f, fontFamily: null);
-        if (paragraph is not null)
+        var richKey = new RichParagraphCacheKey(text, fontSize, colorRgba, layoutWidthPx, style);
+        if (_nativeRichParagraphCache.TryGetValue(richKey, out var cachedRich))
+            return cachedRich;
+
+        if (_nativeRichParagraphCache.Count > 256)
         {
-            _nativeParagraphCache[key] = paragraph;
+            foreach (var p in _nativeRichParagraphCache.Values) p.Dispose();
+            _nativeRichParagraphCache.Clear();
         }
-        return paragraph;
+
+        var richParagraph = BuildNativeParagraph(text, fontSize, colorRgba, layoutWidthPx, style);
+        if (richParagraph is not null)
+        {
+            _nativeRichParagraphCache[richKey] = richParagraph;
+        }
+        return richParagraph;
     }
 
     /// <summary>
@@ -555,20 +747,63 @@ public sealed class ImpellerRenderBackend : IRenderBackend
             return false;
         }
 
-        var fontSize = request.FontSize > 0f ? request.FontSize : 14f;
-        var hasConstraint = float.IsFinite(request.MaxWidth) && request.MaxWidth > 0f;
-        var layoutWidth = hasConstraint ? request.MaxWidth : UnconstrainedParagraphWidth;
-        var isEmpty = string.IsNullOrEmpty(request.Text);
-        var measureText = isEmpty ? " " : request.Text;
+        var style = request.FontWeight != 500 || request.LineHeight > 0f || !string.IsNullOrEmpty(request.FontFamily)
+            ? new TextParagraphStyle
+            {
+                FontWeight = request.FontWeight,
+                LineHeight = request.LineHeight,
+                FontFamily = request.FontFamily
+            }
+            : null;
+
+        if (!TryMeasureRichParagraphDirect(request.Text, request.FontSize, request.MaxWidth, style, out var rich))
+        {
+            metrics = default;
+            return false;
+        }
+
+        metrics = new TextMetrics(
+            Width: rich.Width,
+            Height: rich.Height,
+            AlphabeticBaseline: rich.AlphabeticBaseline,
+            LineCount: rich.LineCount,
+            MinIntrinsicWidth: rich.MinIntrinsicWidth,
+            MaxIntrinsicWidth: rich.MaxIntrinsicWidth);
+        return true;
+    }
+
+    /// <summary>
+    /// Measures a styled or multi-span paragraph directly against a native <see cref="ImpellerParagraph"/>.
+    /// Returns false when native GPU typography is unavailable (headless mode).
+    /// </summary>
+    public bool TryMeasureRichParagraphDirect(
+        string? plainText,
+        float defaultFontSize,
+        float maxWidth,
+        TextParagraphStyle? style,
+        out RichTextMetrics metrics)
+    {
+        if (_disposed || _typography is null)
+        {
+            metrics = default;
+            return false;
+        }
+
+        var fontSize = defaultFontSize > 0f ? defaultFontSize : 14f;
+        var hasConstraint = float.IsFinite(maxWidth) && maxWidth > 0f;
+        var layoutWidth = hasConstraint ? maxWidth : UnconstrainedParagraphWidth;
+        var hasSpans = style?.Spans is { Count: > 0 };
+        var effectivePlain = hasSpans ? TextParagraphStyle.ConcatenateSpans(style!.Spans!) : (plainText ?? string.Empty);
+        var isEmpty = effectivePlain.Length == 0;
+        var measureText = isEmpty ? " " : effectivePlain;
+        var measureStyle = isEmpty ? style?.WithSpans([]) : style;
 
         using var paragraph = BuildNativeParagraph(
             measureText,
             fontSize,
             colorRgba: 0xFF000000u,
             layoutWidth,
-            request.FontWeight,
-            request.LineHeight,
-            request.FontFamily);
+            measureStyle);
 
         if (paragraph is null)
         {
@@ -577,16 +812,20 @@ public sealed class ImpellerRenderBackend : IRenderBackend
         }
 
         var rawHeight = SanitizeNonNegative(paragraph.GetHeight());
-        var rawBaseline = SanitizeNonNegative(paragraph.GetAlphabeticBaseline());
+        var rawAlphaBaseline = SanitizeNonNegative(paragraph.GetAlphabeticBaseline());
+        var rawIdeoBaseline = SanitizeNonNegative(paragraph.GetIdeographicBaseline());
+
         if (isEmpty)
         {
-            metrics = new TextMetrics(
+            metrics = new RichTextMetrics(
                 Width: 0f,
                 Height: rawHeight > 0f ? rawHeight : fontSize * 1.4f,
-                AlphabeticBaseline: rawBaseline > 0f ? rawBaseline : fontSize * 0.8f,
+                AlphabeticBaseline: rawAlphaBaseline > 0f ? rawAlphaBaseline : fontSize * 0.8f,
+                IdeographicBaseline: rawIdeoBaseline > 0f ? rawIdeoBaseline : fontSize * 0.95f,
                 LineCount: 1,
                 MinIntrinsicWidth: 0f,
-                MaxIntrinsicWidth: 0f);
+                MaxIntrinsicWidth: 0f,
+                DidExceedMaxLines: false);
             return true;
         }
 
@@ -594,18 +833,56 @@ public sealed class ImpellerRenderBackend : IRenderBackend
         var minIntrinsic = SanitizeNonNegative(paragraph.GetMinIntrinsicWidth());
         var maxIntrinsic = SanitizeNonNegative(paragraph.GetMaxIntrinsicWidth());
         var lineCount = Math.Max(1, (int)paragraph.GetLineCount());
-        metrics = new TextMetrics(
+        var didExceed = false;
+        if (style is { MaxLines: > 0 } && lineCount > 0)
+        {
+            using var lineMetrics = paragraph.GetLineMetrics();
+            if (lineMetrics is not null)
+            {
+                var trimmedLen = effectivePlain.AsSpan().TrimEnd().Length;
+                var lastEnd = lineMetrics.GetCodeUnitEndIndex((ulong)(lineCount - 1));
+                didExceed = lastEnd < (ulong)trimmedLen;
+            }
+        }
+
+        metrics = new RichTextMetrics(
             Width: hasConstraint ? MathF.Min(layoutWidth, rawWidth) : rawWidth,
             Height: rawHeight,
-            AlphabeticBaseline: rawBaseline,
+            AlphabeticBaseline: rawAlphaBaseline,
+            IdeographicBaseline: rawIdeoBaseline > 0f ? rawIdeoBaseline : rawAlphaBaseline,
             LineCount: lineCount,
             MinIntrinsicWidth: minIntrinsic,
-            MaxIntrinsicWidth: maxIntrinsic);
+            MaxIntrinsicWidth: maxIntrinsic,
+            DidExceedMaxLines: didExceed);
         return true;
+    }
+
+    /// <summary>Measures a styled or multi-span paragraph via native NImpeller when active, falling back cleanly to headless estimation.</summary>
+    public RichTextMetrics MeasureRichText(string? plainText, float defaultFontSize, float maxWidth, TextParagraphStyle? style)
+    {
+        EnsureFontsLoadedForParagraph(plainText, style);
+
+        if (!_disposed && _typography is not null
+            && TryMeasureRichParagraphDirect(plainText, defaultFontSize, maxWidth, style, out var nativeMetrics))
+        {
+            return nativeMetrics;
+        }
+
+        return TextBaselineAligner.EstimateRichText(plainText, defaultFontSize, maxWidth, style, EstimatedTextMeasurer.Instance);
     }
 
     internal TextMetrics MeasureTextCached(in TextMeasureRequest request)
     {
+        var fallbackChain = FontFallbackResolver.BuildFallbackChain(
+            request.FontFamily,
+            explicitFallbackChain: null,
+            _fontRegistry.Options.DefaultFallbackChain,
+            _primaryFontFamily);
+        if (_fontRegistry.EnsureFontsLoadedFor(request.Text.AsSpan(), fallbackChain))
+        {
+            ClearTypographyCaches();
+        }
+
         if (_disposed || _typography is null)
         {
             return EstimatedTextMeasurer.Instance.Measure(in request);
@@ -636,41 +913,262 @@ public sealed class ImpellerRenderBackend : IRenderBackend
         return EstimatedTextMeasurer.Instance.Measure(in request);
     }
 
+    private void EnsureFontsLoadedForParagraph(string? plainText, TextParagraphStyle? style)
+    {
+        var baseChain = FontFallbackResolver.BuildFallbackChain(
+            style?.FontFamily,
+            style?.FontFallbackChain,
+            _fontRegistry.Options.DefaultFallbackChain,
+            _primaryFontFamily);
+
+        var loadedAny = false;
+        if (style?.Spans is { Count: > 0 } spans)
+        {
+            for (var i = 0; i < spans.Count; i++)
+            {
+                var span = spans[i];
+                var spanChain = !string.IsNullOrWhiteSpace(span.FontFamily)
+                    ? FontFallbackResolver.BuildFallbackChain(span.FontFamily, style.FontFallbackChain, _fontRegistry.Options.DefaultFallbackChain, _primaryFontFamily)
+                    : baseChain;
+                if (_fontRegistry.EnsureFontsLoadedFor(span.Text.AsSpan(), spanChain))
+                {
+                    loadedAny = true;
+                }
+            }
+        }
+        else if (!string.IsNullOrEmpty(plainText))
+        {
+            loadedAny = _fontRegistry.EnsureFontsLoadedFor(plainText.AsSpan(), baseChain);
+        }
+
+        if (loadedAny)
+        {
+            ClearTypographyCaches();
+        }
+    }
+
     private ImpellerParagraph? BuildNativeParagraph(
         string text,
         float fontSize,
         uint colorRgba,
         float layoutWidth,
-        int fontWeight,
-        float lineHeight,
-        string? fontFamily)
+        TextParagraphStyle? style)
     {
         if (_typography is null) return null;
 
+        EnsureFontsLoadedForParagraph(text, style);
+
+        var baseSize = fontSize > 0f ? fontSize : 14f;
+        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 500;
+        var baseFontStyle = style?.FontStyle ?? TextFontStyle.Normal;
+        var baseLineHeight = style?.LineHeight ?? 0f;
+        var maxLines = style?.MaxLines ?? 0u;
+        var ellipsis = style?.Ellipsis;
+        var alignment = style?.Alignment ?? TextAlignment.Left;
+        var baseDecorations = style?.Decorations ?? TextDecorations.None;
+        var baseDecorationColor = style is { DecorationColorRgba: not 0 } ? style.DecorationColorRgba : colorRgba;
+
+        var defaultChain = FontFallbackResolver.BuildFallbackChain(
+            style?.FontFamily,
+            style?.FontFallbackChain,
+            _fontRegistry.Options.DefaultFallbackChain,
+            _primaryFontFamily);
+        var rootFamily = FontFallbackResolver.ResolveFamilyForScript(
+            defaultChain,
+            FontScriptCoverage.Latin,
+            _fontRegistry.GetFamilyCoverage,
+            _primaryFontFamily);
+
         using var fgPaint = ImpellerPaint.New();
-        using var style = ImpellerParagraphStyle.New();
+        using var rootStyle = ImpellerParagraphStyle.New();
         using var pb = _typography.ParagraphBuilderNew();
-        if (fgPaint is null || style is null || pb is null) return null;
+        if (fgPaint is null || rootStyle is null || pb is null) return null;
 
         fgPaint.SetColor(ToImpellerColor(colorRgba));
         fgPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
 
-        style.SetForeground(fgPaint);
-        style.SetFontFamily(string.IsNullOrEmpty(fontFamily) ? _primaryFontFamily : fontFamily);
-        style.SetFontSize(fontSize > 0f ? fontSize : 14f);
-        style.SetFontWeight(ToImpellerFontWeight(fontWeight));
-        if (lineHeight > 0f)
+        rootStyle.SetForeground(fgPaint);
+        rootStyle.SetFontFamily(rootFamily);
+        rootStyle.SetFontSize(baseSize);
+        rootStyle.SetFontWeight(ToImpellerFontWeight(baseWeight));
+        rootStyle.SetFontStyle(ToImpellerFontStyle(baseFontStyle));
+        if (baseLineHeight > 0f)
         {
-            style.SetHeight(lineHeight);
+            rootStyle.SetHeight(baseLineHeight);
         }
-        style.SetTextAlignment(ImpellerTextAlignment.kImpellerTextAlignmentLeft);
-        style.SetTextDirection(ImpellerTextDirection.kImpellerTextDirectionLTR);
+        if (maxLines > 0)
+        {
+            rootStyle.SetMaxLines(maxLines);
+        }
+        if (!string.IsNullOrEmpty(ellipsis))
+        {
+            rootStyle.SetEllipsis(ellipsis);
+        }
+        if (baseDecorations != TextDecorations.None)
+        {
+            rootStyle.SetTextDecoration(ToImpellerDecoration(baseDecorations, baseDecorationColor));
+        }
+        rootStyle.SetTextAlignment(ToImpellerTextAlignment(alignment));
+        rootStyle.SetTextDirection(ImpellerTextDirection.kImpellerTextDirectionLTR);
 
-        pb.PushStyle(style);
-        pb.AddText(text);
+        pb.PushStyle(rootStyle);
+
+        if (style?.Spans is { Count: > 0 } spans)
+        {
+            for (var i = 0; i < spans.Count; i++)
+            {
+                var span = spans[i];
+                if (string.IsNullOrEmpty(span.Text)) continue;
+
+                var runColor = span.ColorRgba != 0u ? span.ColorRgba : colorRgba;
+                var runSize = span.FontSize > 0f ? span.FontSize : baseSize;
+                var runWeight = span.FontWeight > 0 ? span.FontWeight : baseWeight;
+                var runFontStyle = span.FontStyle != TextFontStyle.Normal ? span.FontStyle : baseFontStyle;
+                var runLineHeight = span.LineHeight > 0f ? span.LineHeight : baseLineHeight;
+                var runDeco = span.Decorations != TextDecorations.None ? span.Decorations : baseDecorations;
+                var runDecoColor = span.DecorationColorRgba != 0u
+                    ? span.DecorationColorRgba
+                    : (span.Decorations != TextDecorations.None ? runColor : baseDecorationColor);
+                var runChain = !string.IsNullOrWhiteSpace(span.FontFamily)
+                    ? FontFallbackResolver.BuildFallbackChain(span.FontFamily, style.FontFallbackChain, _fontRegistry.Options.DefaultFallbackChain, _primaryFontFamily)
+                    : defaultChain;
+
+                AppendScriptSegmentedRun(
+                    pb,
+                    span.Text,
+                    runChain,
+                    rootFamily,
+                    runColor,
+                    span.BackgroundRgba,
+                    runSize,
+                    runWeight,
+                    runFontStyle,
+                    runLineHeight,
+                    runDeco,
+                    runDecoColor,
+                    alignment,
+                    forcePushStyle: true);
+            }
+        }
+        else if (!string.IsNullOrEmpty(text))
+        {
+            AppendScriptSegmentedRun(
+                pb,
+                text,
+                defaultChain,
+                rootFamily,
+                colorRgba,
+                backgroundRgba: 0u,
+                baseSize,
+                baseWeight,
+                baseFontStyle,
+                baseLineHeight,
+                baseDecorations,
+                baseDecorationColor,
+                alignment,
+                forcePushStyle: false);
+        }
+
         pb.PopStyle();
-
         return pb.BuildParagraphNew(layoutWidth);
+    }
+
+    private void AppendScriptSegmentedRun(
+        ImpellerParagraphBuilder pb,
+        string text,
+        IReadOnlyList<string> fallbackChain,
+        string rootFamily,
+        uint colorRgba,
+        uint backgroundRgba,
+        float fontSize,
+        int fontWeight,
+        TextFontStyle fontStyle,
+        float lineHeight,
+        TextDecorations decorations,
+        uint decorationColorRgba,
+        TextAlignment alignment,
+        bool forcePushStyle)
+    {
+        _scriptRunScratch.Clear();
+        FontFallbackResolver.SegmentTextByScript(
+            text.AsSpan(),
+            fallbackChain,
+            _fontRegistry.GetFamilyCoverage,
+            _scriptRunScratch,
+            rootFamily);
+
+        for (var i = 0; i < _scriptRunScratch.Count; i++)
+        {
+            var seg = _scriptRunScratch[i];
+            var slice = seg.Start == 0 && seg.Length == text.Length
+                ? text
+                : text.Substring(seg.Start, seg.Length);
+
+            if (!forcePushStyle && string.Equals(seg.FontFamily, rootFamily, StringComparison.OrdinalIgnoreCase))
+            {
+                pb.AddText(slice);
+                continue;
+            }
+
+            using var runFg = ImpellerPaint.New();
+            using var runStyle = ImpellerParagraphStyle.New();
+            if (runFg is null || runStyle is null)
+            {
+                pb.AddText(slice);
+                continue;
+            }
+
+            runFg.SetColor(ToImpellerColor(colorRgba));
+            runFg.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
+            runStyle.SetForeground(runFg);
+
+            ImpellerPaint? runBg = null;
+            try
+            {
+                if ((backgroundRgba >> 24) != 0)
+                {
+                    runBg = ImpellerPaint.New();
+                    if (runBg is not null)
+                    {
+                        runBg.SetColor(ToImpellerColor(backgroundRgba));
+                        runBg.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
+                        runStyle.SetBackground(runBg);
+                    }
+                }
+
+                runStyle.SetFontFamily(seg.FontFamily);
+                runStyle.SetFontSize(fontSize);
+                runStyle.SetFontWeight(ToImpellerFontWeight(fontWeight));
+                runStyle.SetFontStyle(ToImpellerFontStyle(fontStyle));
+                if (lineHeight > 0f)
+                {
+                    runStyle.SetHeight(lineHeight);
+                }
+                if (decorations != TextDecorations.None)
+                {
+                    runStyle.SetTextDecoration(ToImpellerDecoration(decorations, decorationColorRgba));
+                }
+                runStyle.SetTextAlignment(ToImpellerTextAlignment(alignment));
+                runStyle.SetTextDirection(ImpellerTextDirection.kImpellerTextDirectionLTR);
+
+                pb.PushStyle(runStyle);
+                pb.AddText(slice);
+                pb.PopStyle();
+            }
+            finally
+            {
+                runBg?.Dispose();
+            }
+        }
+    }
+
+    private void ClearTypographyCaches()
+    {
+        foreach (var p in _nativeParagraphCache.Values) p.Dispose();
+        _nativeParagraphCache.Clear();
+        foreach (var p in _nativeRichParagraphCache.Values) p.Dispose();
+        _nativeRichParagraphCache.Clear();
+        _textMetricsCache.Clear();
     }
 
     private static ImpellerFontWeight ToImpellerFontWeight(int weight) => weight switch
@@ -685,6 +1183,38 @@ public sealed class ImpellerRenderBackend : IRenderBackend
         <= 850 => ImpellerFontWeight.kImpellerFontWeight800,
         _ => ImpellerFontWeight.kImpellerFontWeight900
     };
+
+    private static ImpellerFontStyle ToImpellerFontStyle(TextFontStyle style)
+        => style == TextFontStyle.Italic
+            ? ImpellerFontStyle.kImpellerFontStyleItalic
+            : ImpellerFontStyle.kImpellerFontStyleNormal;
+
+    private static ImpellerTextAlignment ToImpellerTextAlignment(TextAlignment align) => align switch
+    {
+        TextAlignment.Center => ImpellerTextAlignment.kImpellerTextAlignmentCenter,
+        TextAlignment.Right => ImpellerTextAlignment.kImpellerTextAlignmentRight,
+        TextAlignment.Justify => ImpellerTextAlignment.kImpellerTextAlignmentJustify,
+        TextAlignment.Start => ImpellerTextAlignment.kImpellerTextAlignmentStart,
+        TextAlignment.End => ImpellerTextAlignment.kImpellerTextAlignmentEnd,
+        _ => ImpellerTextAlignment.kImpellerTextAlignmentLeft
+    };
+
+    private static ImpellerTextDecoration ToImpellerDecoration(TextDecorations decorations, uint colorRgba)
+    {
+        var typeMask = 0;
+        if ((decorations & TextDecorations.Underline) != 0)
+            typeMask |= (int)ImpellerTextDecorationType.kImpellerTextDecorationTypeUnderline;
+        if ((decorations & TextDecorations.Overline) != 0)
+            typeMask |= (int)ImpellerTextDecorationType.kImpellerTextDecorationTypeOverline;
+        if ((decorations & TextDecorations.LineThrough) != 0)
+            typeMask |= (int)ImpellerTextDecorationType.kImpellerTextDecorationTypeLineThrough;
+
+        return new ImpellerTextDecoration(
+            (ImpellerTextDecorationType)typeMask,
+            ImpellerTextDecorationStyle.kImpellerTextDecorationStyleSolid,
+            ToImpellerColor(colorRgba),
+            1.0f);
+    }
 
     private static float SanitizeNonNegative(float value)
         => float.IsFinite(value) && value > 0f ? value : 0f;
@@ -704,71 +1234,6 @@ public sealed class ImpellerRenderBackend : IRenderBackend
             => _backend.MeasureTextCached(in request);
     }
 
-    private static (ImpellerTypographyContext Typography, string PrimaryFamily, double FontReadMs, double FontRegisterMs, long FontBytes) GetOrInitializeSharedTypography()
-    {
-        lock (_sharedTypographyLock)
-        {
-            if (_sharedTypography is not null)
-                return (_sharedTypography, _sharedPrimaryFontFamily, 0.0, 0.0, _sharedFontBytesLoaded);
-
-            var tNew0 = Stopwatch.GetTimestamp();
-            var typo = ImpellerTypographyContext.New()
-                ?? throw new InvalidOperationException("ImpellerTypographyContext.New() returned null.");
-            double fontReadMs = 0.0;
-            double fontRegMs = ElapsedMs(tNew0, Stopwatch.GetTimestamp());
-            long totalBytes = 0;
-
-            var fontsDir = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
-            if (!string.IsNullOrEmpty(fontsDir) && Directory.Exists(fontsDir))
-            {
-                TryRegisterSharedFont(typo, Path.Combine(fontsDir, "msyh.ttc"), "WowUISans", setPrimary: true, ref fontReadMs, ref fontRegMs, ref totalBytes);
-                TryRegisterSharedFont(typo, Path.Combine(fontsDir, "segoeui.ttf"), "WowUISans", setPrimary: _sharedFontBuffers.Count == 0, ref fontReadMs, ref fontRegMs, ref totalBytes);
-                TryRegisterSharedFont(typo, Path.Combine(fontsDir, "arial.ttf"), "WowUISans", setPrimary: _sharedFontBuffers.Count == 0, ref fontReadMs, ref fontRegMs, ref totalBytes);
-                TryRegisterSharedFont(typo, Path.Combine(fontsDir, "consola.ttf"), "WowUIMono", setPrimary: false, ref fontReadMs, ref fontRegMs, ref totalBytes);
-            }
-
-            _sharedFontBytesLoaded = totalBytes;
-            _sharedTypography = typo;
-            return (_sharedTypography, _sharedPrimaryFontFamily, fontReadMs, fontRegMs, totalBytes);
-        }
-    }
-
-    private static void TryRegisterSharedFont(
-        ImpellerTypographyContext typo,
-        string fontPath,
-        string familyAlias,
-        bool setPrimary,
-        ref double fontReadMs,
-        ref double fontRegMs,
-        ref long totalBytes)
-    {
-        if (!File.Exists(fontPath)) return;
-        try
-        {
-            var tRead0 = Stopwatch.GetTimestamp();
-            var bytes = File.ReadAllBytes(fontPath);
-            var tRead1 = Stopwatch.GetTimestamp();
-            fontReadMs += ElapsedMs(tRead0, tRead1);
-
-            var mem = new ImpellerUnmanagedMemory(bytes);
-            if (typo.RegisterFont(mem, familyAlias))
-            {
-                _sharedFontBuffers.Add(mem);
-                totalBytes += bytes.Length;
-                if (setPrimary) _sharedPrimaryFontFamily = familyAlias;
-            }
-            else
-            {
-                mem.Dispose();
-            }
-            fontRegMs += ElapsedMs(tRead1, Stopwatch.GetTimestamp());
-        }
-        catch
-        {
-            // Ignore unreadable optional system font
-        }
-    }
-
     private static double ElapsedMs(long start, long end)
         => (end - start) * 1000.0 / Stopwatch.Frequency;
 
@@ -778,9 +1243,13 @@ public sealed class ImpellerRenderBackend : IRenderBackend
         for (var i = 0; i < commands.Count; i++)
         {
             var cmd = commands[i];
-            if (cmd.Kind == DisplayListCommandKind.DrawText && cmd.Text is not null)
+            if (cmd.Kind == DisplayListCommandKind.DrawText)
             {
-                _headlessParagraphCache.TryAdd($"{cmd.Text}|{cmd.FontSize:F1}", cmd.Text.Length);
+                EnsureFontsLoadedForParagraph(cmd.Text, cmd.TextStyle);
+                if (cmd.Text is not null)
+                {
+                    _headlessParagraphCache.TryAdd($"{cmd.Text}|{cmd.FontSize:F1}", cmd.Text.Length);
+                }
             }
             else if (cmd.Kind == DisplayListCommandKind.DrawLayer)
             {
@@ -803,7 +1272,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend
 
     public GpuCacheStats GetCacheStats()
     {
-        var cachedParagraphs = IsNativeGpuActive ? _nativeParagraphCache.Count : _headlessParagraphCache.Count;
+        var cachedParagraphs = IsNativeGpuActive
+            ? (_nativeParagraphCache.Count + _nativeRichParagraphCache.Count)
+            : _headlessParagraphCache.Count;
         var cachedLayers = IsNativeGpuActive ? _nativeLayerCache.Count : _headlessLayerVersions.Count;
         var cachedDisplayLists = cachedLayers > 0 ? cachedLayers : (_submittedFrames > 0 ? 1 : 0);
         return new GpuCacheStats(
@@ -854,10 +1325,13 @@ public sealed class ImpellerRenderBackend : IRenderBackend
 
         foreach (var p in _nativeParagraphCache.Values) p.Dispose();
         _nativeParagraphCache.Clear();
+        foreach (var p in _nativeRichParagraphCache.Values) p.Dispose();
+        _nativeRichParagraphCache.Clear();
         _textMetricsCache.Clear();
 
         // _typography is process-shared (do not dispose per-window).
         _typography = null;
+        _fontRegistry.DetachNative();
 
         // ImpellerVulkanSwapchain owns VkSurfaceKHR and calls vkDestroySurfaceKHR internally during Dispose().
         _swapchain?.Dispose();

@@ -39,7 +39,9 @@ if (idleTestIdx >= 0)
 var resizeTest = args.Contains("--resize-test", StringComparer.OrdinalIgnoreCase);
 var inputTest = args.Contains("--input-test", StringComparer.OrdinalIgnoreCase);
 var textMeasureTest = args.Contains("--text-measure-test", StringComparer.OrdinalIgnoreCase);
+var textTypographyTest = args.Contains("--text-typography-test", StringComparer.OrdinalIgnoreCase);
 var repaintBoundaryTest = args.Contains("--repaint-boundary-test", StringComparer.OrdinalIgnoreCase);
+var eagerFonts = args.Contains("--eager-fonts", StringComparer.OrdinalIgnoreCase);
 
 if (headless || !OperatingSystem.IsWindows())
 {
@@ -47,7 +49,7 @@ if (headless || !OperatingSystem.IsWindows())
     return 0;
 }
 
-return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, repaintBoundaryTest, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
+return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
 
 static int RunNativeWin32ImpellerDemo(
     int smokeTestFrames,
@@ -55,7 +57,9 @@ static int RunNativeWin32ImpellerDemo(
     bool resizeTest,
     bool inputTest,
     bool textMeasureTest,
+    bool textTypographyTest,
     bool repaintBoundaryTest,
+    bool eagerFonts,
     string? screenshotPath,
     long mainEntryTimestamp,
     DateTime mainEntryWallUtc)
@@ -72,7 +76,21 @@ static int RunNativeWin32ImpellerDemo(
     var tWin1 = Stopwatch.GetTimestamp();
 
     var window = platform.Window!;
-    using var backend = (ImpellerRenderBackend)platform.CreateRenderBackend();
+    ImpellerRenderBackend backend;
+    if (eagerFonts)
+    {
+        backend = new ImpellerRenderBackend(ImpellerGraphicsApi.Auto, platform.PreferredExecutionMode, FontRegistryOptions.EagerSystemFonts);
+        backend.AttachWin32VulkanWindow(window.HInstance, window.Hwnd, window.PhysicalWidth, window.PhysicalHeight, window.ScaleFactor);
+        window.Resized += (physW, physH, scale) =>
+        {
+            if (!backend.IsDisposed) backend.OnSurfaceChanged(physW, physH, scale);
+        };
+    }
+    else
+    {
+        backend = (ImpellerRenderBackend)platform.CreateRenderBackend();
+    }
+    using var backendScope = backend;
     var tBackend1 = Stopwatch.GetTimestamp();
 
     var arena = new NodeArena();
@@ -296,7 +314,7 @@ static int RunNativeWin32ImpellerDemo(
         }
     };
 
-    Console.WriteLine($"[GPU Ready] Backend={backend.BackendName} | FontsLoaded={backend.RegisteredFontCount} | Window={window.PhysicalWidth}x{window.PhysicalHeight} (Scale={window.ScaleFactor:F2}x)");
+    Console.WriteLine($"[GPU Ready] Backend={backend.BackendName} | FontsLoaded={backend.RegisteredFontCount} (Deferred={backend.DeferredFontCount}, CjkLoaded={backend.IsCjkFontLoaded}) | Window={window.PhysicalWidth}x{window.PhysicalHeight} (Scale={window.ScaleFactor:F2}x)");
     if (smokeTestFrames > 0)
     {
         Console.WriteLine($"[SmokeTest] Rendering {smokeTestFrames} live GPU frames (cycling Light -> Dark+Compact + F12 Overlay)...");
@@ -343,6 +361,18 @@ static int RunNativeWin32ImpellerDemo(
         try
         {
             return RunScriptedTextMeasureTest(window, backend, layout, screenshotPath);
+        }
+        finally
+        {
+            remoteServer?.Dispose();
+        }
+    }
+
+    if (textTypographyTest)
+    {
+        try
+        {
+            return RunScriptedTextTypographyTest(window, backend, layout, eagerFonts, screenshotPath);
         }
         finally
         {
@@ -940,6 +970,257 @@ static int RunScriptedTextMeasureTest(
 
     Console.WriteLine(
         $"[TextMeasureTest] PASS | iiii={narrowBox.Width:F1}px vs WWWW={wideBox.Width:F1}px | Mixed={mixedBox.Width:F1}px (baseline={mixedDirect.AlphabeticBaseline:F1}px) | Wrapped({wrapInnerW:F0}px): {wrapDirect.LineCount} lines, H={wrappedBox.Height:F1}px (direct={wrapDirect.Height:F1}px vs single={singleWrapDirect.Height:F1}px)");
+    return 0;
+}
+
+static int RunScriptedTextTypographyTest(
+    Win32NativeWindow window,
+    ImpellerRenderBackend backend,
+    FlexLayoutEngine layout,
+    bool eagerFonts,
+    string? screenshotPath)
+{
+    Console.WriteLine("[TextTypographyTest] Verifying M4-07 baseline alignment, multi-style spans, ellipsis/maxLines, fallback chain & lazy CJK...");
+
+    var cjkLoadedBefore = backend.IsCjkFontLoaded;
+    var startupFontMetrics = backend.GetFontRegistryMetrics();
+
+    var testArena = new NodeArena();
+    var testScheduler = new ReactiveScheduler();
+    var testPipeline = new RenderFramePipeline(testArena, testScheduler, layout, backend)
+    {
+        ClearColorRgba = ColorRgba.FromHex("#141414").Packed
+    };
+
+    var root = testArena.CreateNode(ElementTag.Root, "TypoRoot");
+    testArena.GetLayoutSpec(root) = new NodeLayoutSpec { Padding = EdgeInsets.All(20f), Gap = 14f };
+
+    NodeId CreateSectionCard(string name, string header, float height)
+    {
+        var card = testArena.CreateNode(ElementTag.Div, name);
+        testArena.GetLayoutSpec(card) = new NodeLayoutSpec
+        {
+            HasExplicitHeight = true,
+            Height = height,
+            Padding = EdgeInsets.Symmetric(vertical: 12f, horizontal: 16f),
+            Border = EdgeInsets.All(1f),
+            Gap = 8f
+        };
+        testArena.GetVisualStyle(card).BackgroundRgba = ColorRgba.FromHex("#1F1F1F").Packed;
+        testArena.GetVisualStyle(card).BorderColorRgba = ColorRgba.FromHex("#303030").Packed;
+        testArena.GetVisualStyle(card).BorderRadius = 8f;
+        testArena.AppendChild(root, card);
+
+        var title = testArena.CreateNode(ElementTag.Text, $"{name}_Header");
+        testArena.GetVisualStyle(title).FontSize = 13f;
+        testArena.GetVisualStyle(title).TextColorRgba = ColorRgba.FromHex("#8C8C8C").Packed;
+        testArena.SetText(title, header);
+        testPipeline.SetNodeTextStyle(title, new TextParagraphStyle { FontWeight = 600 });
+        testArena.AppendChild(card, title);
+        return card;
+    }
+
+    // 1. Baseline alignment across heterogeneous font sizes & CJK+Latin siblings in a FlexRow
+    var baselineCard = CreateSectionCard("BaselineCard", "1. Baseline Alignment (Mixed Sizes & CJK+Latin FlexRow — cyan line = shared alphabetic baseline)", 108f);
+    var baselineRow = testArena.CreateNode(ElementTag.Div, "BaselineRow");
+    testArena.GetLayoutSpec(baselineRow) = new NodeLayoutSpec
+    {
+        IsFlexRow = true,
+        HasExplicitHeight = true,
+        Height = 54f,
+        Gap = 18f,
+        AlignItems = 4 // Baseline
+    };
+    testArena.AppendChild(baselineCard, baselineRow);
+
+    NodeId AddRowItem(string name, string text, float fontSize, string hexColor, TextParagraphStyle? style = null, string? bgHex = null)
+    {
+        var n = testArena.CreateNode(ElementTag.Text, name);
+        testArena.GetVisualStyle(n).FontSize = fontSize;
+        testArena.GetVisualStyle(n).TextColorRgba = ColorRgba.FromHex(hexColor).Packed;
+        var pad = bgHex is not null ? EdgeInsets.Symmetric(vertical: 3f, horizontal: 8f) : EdgeInsets.Zero;
+        if (bgHex is not null)
+        {
+            testArena.GetVisualStyle(n).BackgroundRgba = ColorRgba.FromHex(bgHex).Packed;
+            testArena.GetVisualStyle(n).BorderRadius = 4f;
+        }
+
+        // Size styled FlexRow items using native rich metrics (bold/italic/mono differ from default weight-500 sans width).
+        var measured = backend.MeasureRichText(text, fontSize, float.PositiveInfinity, style);
+        testArena.GetLayoutSpec(n) = new NodeLayoutSpec
+        {
+            HasExplicitWidth = true,
+            Width = MathF.Ceiling(measured.Width) + pad.Horizontal + 2f,
+            HasExplicitHeight = true,
+            Height = MathF.Ceiling(measured.Height) + pad.Vertical,
+            Padding = pad
+        };
+        testArena.SetText(n, text);
+        if (style is not null) testPipeline.SetNodeTextStyle(n, style);
+        testArena.AppendChild(baselineRow, n);
+        return n;
+    }
+
+    _ = AddRowItem("BigLatin", "WowUI", 34f, "#4096FF", new TextParagraphStyle { FontWeight = 700 });
+    _ = AddRowItem("MediumCjk", "中英文基线对齐", 18f, "#FFFFFF", new TextParagraphStyle { FontWeight = 400 });
+    _ = AddRowItem("ItalicMixed", "Typography 排版", 24f, "#FAAD14", new TextParagraphStyle { FontStyle = TextFontStyle.Italic });
+    var itemMonoBadge = AddRowItem("MonoBadge", "v1.0-AOT", 13f, "#52C41A", new TextParagraphStyle { FontFamily = "monospace" }, "#162312");
+    _ = AddRowItem("SmallCjk", "小字号注释", 12f, "#D9D9D9");
+
+    // 2. Multi-style spans (color, weight, size, italic, background, underline, line-through, mono + CJK fallback)
+    var spansCard = CreateSectionCard("SpansCard", "2. Multi-Style TextSpanRun (Color / Weight / Size / Italic / Highlight / Decorations / Fallback Chain)", 98f);
+    var richNode = testArena.CreateNode(ElementTag.Text, "RichSpans");
+    testArena.GetVisualStyle(richNode).FontSize = 16f;
+    testArena.GetVisualStyle(richNode).TextColorRgba = ColorRgba.FromHex("#FFFFFF").Packed;
+    var richSpans = new TextSpanRun[]
+    {
+        new("WowUI ", ColorRgba: ColorRgba.FromHex("#4096FF").Packed, FontSize: 24f, FontWeight: 700),
+        new("多样式富文本 ", ColorRgba: ColorRgba.FromHex("#FFFFFF").Packed, FontSize: 18f, FontWeight: 400),
+        new("Italic 斜体 ", ColorRgba: ColorRgba.FromHex("#FAAD14").Packed, FontSize: 18f, FontWeight: 400, FontStyle: TextFontStyle.Italic),
+        new(" Bold 700 ", ColorRgba: ColorRgba.FromHex("#95DE64").Packed, FontSize: 15f, FontWeight: 700, BackgroundRgba: ColorRgba.FromHex("#1B3813").Packed),
+        new("  "),
+        new("Deprecated", ColorRgba: ColorRgba.FromHex("#FF7875").Packed, FontSize: 15f, Decorations: TextDecorations.LineThrough),
+        new("  "),
+        new("中文 + English Underline", ColorRgba: ColorRgba.FromHex("#69B1FF").Packed, FontSize: 16f, Decorations: TextDecorations.Underline),
+        new("  "),
+        new("const ok = true; // 回退链", ColorRgba: ColorRgba.FromHex("#D3ADF7").Packed, FontSize: 14f, FontFamily: "monospace")
+    };
+    var richStyle = new TextParagraphStyle { Spans = richSpans };
+    testPipeline.SetNodeTextStyle(richNode, richStyle);
+    testArena.AppendChild(spansCard, richNode);
+
+    // 3. Ellipsis ("...") & maxLines (1-line and 2-line CJK+Latin truncation)
+    var ellipsisCard = CreateSectionCard("EllipsisCard", "3. Ellipsis (\"...\") & maxLines (1-line and 2-line CJK+Latin truncation)", 132f);
+    var ellipsisRow = testArena.CreateNode(ElementTag.Div, "EllipsisRow");
+    testArena.GetLayoutSpec(ellipsisRow) = new NodeLayoutSpec { IsFlexRow = true, HasExplicitHeight = true, Height = 82f, Gap = 16f };
+    testArena.AppendChild(ellipsisCard, ellipsisRow);
+
+    NodeId CreateEllipsisBox(string name, string label, string content, uint maxLines, TextSpanRun[]? spans = null)
+    {
+        var box = testArena.CreateNode(ElementTag.Div, name);
+        testArena.GetLayoutSpec(box) = new NodeLayoutSpec
+        {
+            HasExplicitWidth = true,
+            Width = 420f,
+            HasExplicitHeight = true,
+            Height = 76f,
+            Padding = EdgeInsets.Symmetric(vertical: 8f, horizontal: 12f),
+            Border = EdgeInsets.All(1f),
+            Gap = 4f
+        };
+        testArena.GetVisualStyle(box).BackgroundRgba = ColorRgba.FromHex("#141414").Packed;
+        testArena.GetVisualStyle(box).BorderColorRgba = ColorRgba.FromHex("#434343").Packed;
+        testArena.GetVisualStyle(box).BorderRadius = 6f;
+        testArena.AppendChild(ellipsisRow, box);
+
+        var lbl = testArena.CreateNode(ElementTag.Text, $"{name}_Lbl");
+        testArena.GetVisualStyle(lbl).FontSize = 12f;
+        testArena.GetVisualStyle(lbl).TextColorRgba = ColorRgba.FromHex("#69B1FF").Packed;
+        testArena.SetText(lbl, label);
+        testArena.AppendChild(box, lbl);
+
+        var txt = testArena.CreateNode(ElementTag.Text, $"{name}_Text");
+        testArena.GetVisualStyle(txt).FontSize = 15f;
+        testArena.GetVisualStyle(txt).TextColorRgba = ColorRgba.FromHex("#F0F0F0").Packed;
+        if (spans is null) testArena.SetText(txt, content);
+        testPipeline.SetNodeTextStyle(txt, new TextParagraphStyle { MaxLines = maxLines, Ellipsis = "...", Spans = spans });
+        testArena.AppendChild(box, txt);
+        return txt;
+    }
+
+    const string longLine1 = "WowUI 原生 GPU 文本排版引擎支持中英文混排自动换行、最大行数限制以及超出宽度的省略号截断演示文本 (Single-line Ellipsis)";
+    var ellipsis1Node = CreateEllipsisBox("Ellipsis1", "maxLines = 1, ellipsis = \"...\" (width 394px)", longLine1, maxLines: 1);
+
+    var longSpans2 = new TextSpanRun[]
+    {
+        new("Multi-style 2-line: ", ColorRgba: ColorRgba.FromHex("#FAAD14").Packed, FontSize: 15f, FontWeight: 700),
+        new("这是第二组多样式富文本截断测试，结合了 Latin English words 与中文汉字排版，用于在固定两行内稳定显示省略号并避免溢出容器边界，后面还有更多会被截断的文本内容。", ColorRgba: ColorRgba.FromHex("#E6F4FF").Packed, FontSize: 15f)
+    };
+    var ellipsis2Node = CreateEllipsisBox("Ellipsis2", "maxLines = 2, ellipsis = \"...\" (multi-style CJK+Latin, width 394px)", string.Empty, maxLines: 2, spans: longSpans2);
+
+    // 4. Font fallback & lazy CJK telemetry summary card
+    var telemetryCard = CreateSectionCard("FontTelemetryCard", "4. Configurable Font Registration & Lazy CJK Telemetry (TD-15)", 86f);
+    var telemetryNode = testArena.CreateNode(ElementTag.Text, "FontTelemetryText");
+    testArena.GetVisualStyle(telemetryNode).FontSize = 14f;
+    testArena.GetVisualStyle(telemetryNode).TextColorRgba = ColorRgba.FromHex("#95DE64").Packed;
+    testArena.SetText(telemetryNode, "Measuring...");
+    testArena.AppendChild(telemetryCard, telemetryNode);
+
+    // Draw a crisp horizontal baseline guide line across Card 1 via OverlayPaintHook so visual alignment is unmistakable!
+    float measuredRowBaselineY = 0f;
+    testPipeline.OverlayPaintHook = dl =>
+    {
+        var rowBox = testArena.GetBoxModel(baselineRow).ContentBox;
+        var bigM = backend.MeasureRichText("WowUI", 34f, float.PositiveInfinity, new TextParagraphStyle { FontWeight = 700 });
+        var cjkM = backend.MeasureRichText("中英文基线对齐", 18f, float.PositiveInfinity, new TextParagraphStyle { FontWeight = 400 });
+        var italM = backend.MeasureRichText("Typography 排版", 24f, float.PositiveInfinity, new TextParagraphStyle { FontStyle = TextFontStyle.Italic });
+        var monoM = backend.MeasureRichText("v1.0-AOT", 13f, float.PositiveInfinity, new TextParagraphStyle { FontFamily = "monospace" });
+        var monoTopInset = testArena.GetBoxModel(itemMonoBadge).ContentBox.Y - rowBox.Y;
+        var shared = MathF.Max(MathF.Max(bigM.AlphabeticBaseline, cjkM.AlphabeticBaseline), MathF.Max(italM.AlphabeticBaseline, monoTopInset + monoM.AlphabeticBaseline));
+        measuredRowBaselineY = rowBox.Y + shared;
+        dl.DrawRect(new LayoutRect(rowBox.X, measuredRowBaselineY, rowBox.Width, 1f), ColorRgba.FromHex("#13C2C2").Packed);
+    };
+
+    // Frame 1 triggers layout + CJK lazy load + painting
+    _ = window.PollEvents();
+    _ = testPipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+    Win32NativeWindow.WaitForVsync();
+
+    var postMetrics = backend.GetFontRegistryMetrics();
+    var cjkLoadedAfter = backend.IsCjkFontLoaded;
+    testArena.SetText(
+        telemetryNode,
+        $"Mode={(eagerFonts ? "Eager" : "LazyCJK")} | StartupFonts={postMetrics.StartupFontsLoaded} ({postMetrics.StartupBytesLoaded / (1024.0 * 1024.0):F2}MB, {postMetrics.StartupReadMs + postMetrics.StartupRegisterMs:F1}ms) | CJK Before={cjkLoadedBefore} -> After={cjkLoadedAfter} (+{postMetrics.LazyBytesLoaded / (1024.0 * 1024.0):F2}MB, {postMetrics.LazyLoadMs:F1}ms) | Families=[{string.Join(", ", backend.RegisteredFontFamilies)}]");
+
+    for (var i = 0; i < 3; i++)
+    {
+        _ = window.PollEvents();
+        testPipeline.RequestFrame();
+        _ = testPipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+        Win32NativeWindow.WaitForVsync();
+    }
+
+    // Programmatic verification against direct native ImpellerParagraph metrics
+    var e1Width = testArena.GetBoxModel(ellipsis1Node).ContentBox.Width;
+    var e2Width = testArena.GetBoxModel(ellipsis2Node).ContentBox.Width;
+    var e1Ok = backend.TryMeasureRichParagraphDirect(longLine1, 15f, e1Width, new TextParagraphStyle { MaxLines = 1, Ellipsis = "..." }, out var e1m);
+    var e2Ok = backend.TryMeasureRichParagraphDirect(null, 15f, e2Width, new TextParagraphStyle { MaxLines = 2, Ellipsis = "...", Spans = longSpans2 }, out var e2m);
+    var richOk = backend.TryMeasureRichParagraphDirect(null, 16f, 880f, richStyle, out var richM);
+    var bigOk = backend.TryMeasureRichParagraphDirect("WowUI", 34f, float.PositiveInfinity, new TextParagraphStyle { FontWeight = 700 }, out var bigDirect);
+    var cjkOk = backend.TryMeasureRichParagraphDirect("中英文基线对齐", 18f, float.PositiveInfinity, new TextParagraphStyle { FontWeight = 400 }, out var cjkDirect);
+    var italOk = backend.TryMeasureRichParagraphDirect("Typography 排版", 24f, float.PositiveInfinity, new TextParagraphStyle { FontStyle = TextFontStyle.Italic }, out var italDirect);
+
+    if (!string.IsNullOrWhiteSpace(screenshotPath))
+    {
+        Win32NativeWindow.WaitForVsync();
+        if (window.CaptureClientAreaBmp(screenshotPath))
+        {
+            Console.WriteLine($"[Screenshot] Saved text-typography GPU frame to {screenshotPath}");
+        }
+    }
+
+    window.RequestClose();
+    _ = window.PollEvents();
+
+    var lazyContractOk = eagerFonts ? cjkLoadedBefore : (!cjkLoadedBefore && cjkLoadedAfter && postMetrics.LazyBytesLoaded > 1_000_000);
+    var passed = e1Ok && e2Ok && richOk && bigOk && cjkOk && italOk
+        && lazyContractOk
+        && e1m.LineCount == 1 && e1m.DidExceedMaxLines && e1m.Width <= e1Width + 1f
+        && e2m.LineCount == 2 && e2m.DidExceedMaxLines && e2m.Width <= e2Width + 1f
+        && richM.Width > 300f && richM.AlphabeticBaseline > 18f
+        && bigDirect.AlphabeticBaseline > cjkDirect.AlphabeticBaseline
+        && italDirect.AlphabeticBaseline > cjkDirect.AlphabeticBaseline
+        && measuredRowBaselineY > 0f;
+
+    if (!passed)
+    {
+        Console.Error.WriteLine(
+            $"[TextTypographyTest FAIL] lazyOk={lazyContractOk} (before={cjkLoadedBefore}, after={cjkLoadedAfter}, lazyBytes={postMetrics.LazyBytesLoaded}), e1=({e1m.LineCount}L, exceed={e1m.DidExceedMaxLines}, w={e1m.Width:F1}/{e1Width:F1}), e2=({e2m.LineCount}L, exceed={e2m.DidExceedMaxLines}, w={e2m.Width:F1}/{e2Width:F1}), richW={richM.Width:F1}, baselines=(big={bigDirect.AlphabeticBaseline:F1}, ital={italDirect.AlphabeticBaseline:F1}, cjk={cjkDirect.AlphabeticBaseline:F1})");
+        return 1;
+    }
+
+    Console.WriteLine(
+        $"[TextTypographyTest] PASS | Baselines(big={bigDirect.AlphabeticBaseline:F1}, ital={italDirect.AlphabeticBaseline:F1}, cjk={cjkDirect.AlphabeticBaseline:F1}) | RichW={richM.Width:F1}px | Ellipsis1={e1m.LineCount}L({e1m.Width:F1}/{e1Width:F0}px, truncated={e1m.DidExceedMaxLines}) | Ellipsis2={e2m.LineCount}L({e2m.Width:F1}/{e2Width:F0}px, truncated={e2m.DidExceedMaxLines}) | LazyCJK={cjkLoadedBefore}->{cjkLoadedAfter} (Startup={startupFontMetrics.StartupBytesLoaded / (1024.0 * 1024.0):F2}MB/{startupFontMetrics.StartupReadMs + startupFontMetrics.StartupRegisterMs:F1}ms, Lazy=+{postMetrics.LazyBytesLoaded / (1024.0 * 1024.0):F2}MB/{postMetrics.LazyLoadMs:F1}ms)");
     return 0;
 }
 
