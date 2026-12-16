@@ -14,10 +14,65 @@ namespace WowUI.DevTools;
 /// </summary>
 public sealed class DevToolsOverlayRenderer
 {
-    public NodeId SelectedNode { get; set; } = NodeId.None;
-    public NodeId HoveredNode { get; set; } = NodeId.None;
-    public bool ShowLayoutBounds { get; set; }
-    public bool ShowRepaintBoundaries { get; set; }
+    private NodeId _selectedNode = NodeId.None;
+    private NodeId _hoveredNode = NodeId.None;
+    private bool _showLayoutBounds;
+    private bool _showRepaintBoundaries;
+
+    /// <summary>Raised whenever any overlay inspection option or target node changes.</summary>
+    public event Action? Changed;
+
+    public NodeId SelectedNode
+    {
+        get => _selectedNode;
+        set
+        {
+            if (_selectedNode != value)
+            {
+                _selectedNode = value;
+                Changed?.Invoke();
+            }
+        }
+    }
+
+    public NodeId HoveredNode
+    {
+        get => _hoveredNode;
+        set
+        {
+            if (_hoveredNode != value)
+            {
+                _hoveredNode = value;
+                Changed?.Invoke();
+            }
+        }
+    }
+
+    public bool ShowLayoutBounds
+    {
+        get => _showLayoutBounds;
+        set
+        {
+            if (_showLayoutBounds != value)
+            {
+                _showLayoutBounds = value;
+                Changed?.Invoke();
+            }
+        }
+    }
+
+    public bool ShowRepaintBoundaries
+    {
+        get => _showRepaintBoundaries;
+        set
+        {
+            if (_showRepaintBoundaries != value)
+            {
+                _showRepaintBoundaries = value;
+                Changed?.Invoke();
+            }
+        }
+    }
 
     // Crisp Chrome F12 overlay colors (subtle alpha + clear border strokes, never muddying the whole screen)
     private static readonly uint MarginStroke = new ColorRgba(246, 178, 107, 220).Packed;
@@ -112,6 +167,7 @@ public sealed class DevToolsAgent
     private readonly ReactiveScheduler _reactive;
     private readonly StyleSheetCache _styleCache;
     private Func<ResolvedTheme> _themeAccessor;
+    private bool _overlayChangedHooked;
 
     public DevToolsOverlayRenderer Overlay { get; } = new();
 
@@ -133,7 +189,13 @@ public sealed class DevToolsAgent
 
     public void AttachOverlay(NodeId root)
     {
+        if (!_overlayChangedHooked)
+        {
+            Overlay.Changed += _pipeline.RequestFrame;
+            _overlayChangedHooked = true;
+        }
         _pipeline.OverlayPaintHook = dl => Overlay.PaintOverlay(_arena, root, dl);
+        _pipeline.RequestFrame();
     }
 
     public NodeId PickElementAt(NodeId root, float x, float y)

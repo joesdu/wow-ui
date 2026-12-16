@@ -40,6 +40,12 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint WM_LBUTTONDOWN = 0x0201;
     private const uint WM_LBUTTONUP = 0x0202;
     private const uint WM_DPICHANGED = 0x02E0;
+    private const uint WM_APP_WAKE = 0x8001;
+
+    private const uint QS_ALLINPUT = 0x04FF;
+    private const uint MWMO_INPUTAVAILABLE = 0x0004;
+    private const uint WAIT_TIMEOUT = 0x00000102;
+    private const uint INFINITE = 0xFFFF_FFFFu;
 
     private static readonly Dictionary<nint, Win32NativeWindow> _windows = new();
     private static ushort _registeredClassAtom;
@@ -61,6 +67,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     public event Action<float, float>? PointerDown;
     public event Action<float, float>? PointerUp;
     public event Action<DesktopKey>? KeyDown;
+    public event Action? PaintRequested;
 
     public Win32NativeWindow(string title, int logicalWidth = 960, int logicalHeight = 640)
     {
@@ -242,6 +249,26 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         return !IsClosing;
     }
 
+    /// <summary>Blocks the UI thread with ~0% CPU until a Win32 event, wake-up message, or optional timeout occurs.</summary>
+    public bool WaitForEvents(int timeoutMs = Timeout.Infinite)
+    {
+        if (IsClosing) return false;
+        var waitMs = timeoutMs < 0 ? INFINITE : (uint)timeoutMs;
+        var result = MsgWaitForMultipleObjectsEx(0, null, waitMs, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        return result != WAIT_TIMEOUT;
+    }
+
+    /// <summary>Posts a lightweight wake-up message from any thread so an idle <see cref="WaitForEvents"/> returns immediately.</summary>
+    public void PostWakeUp()
+    {
+        var hwnd = Hwnd;
+        if (hwnd != 0 && !IsClosing)
+        {
+            // Best-effort wakeup; if the message queue is already full the UI thread is already awake.
+            _ = PostMessageW(hwnd, WM_APP_WAKE, 0, 0);
+        }
+    }
+
     /// <summary>Waits for Desktop Window Manager Vsync for smooth, low-CPU frame pacing.</summary>
     public static void WaitForVsync()
     {
@@ -271,6 +298,10 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
             case WM_PAINT:
                 _ = ValidateRect(Hwnd, null);
+                PaintRequested?.Invoke();
+                return 0;
+
+            case WM_APP_WAKE:
                 return 0;
 
             case WM_SIZE:
@@ -452,6 +483,9 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     [LibraryImport("user32.dll")]
     private static partial int PeekMessageW(MSG* lpMsg, nint hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
+    [LibraryImport("user32.dll")]
+    private static partial uint MsgWaitForMultipleObjectsEx(uint nCount, nint* pHandles, uint dwMilliseconds, uint dwWakeMask, uint dwFlags);
 
     [LibraryImport("user32.dll")]
     private static partial int TranslateMessage(MSG* lpMsg);

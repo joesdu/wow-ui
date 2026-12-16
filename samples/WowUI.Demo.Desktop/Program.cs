@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using WowUI.AntDesign;
 using WowUI.Core;
 using WowUI.Demo.Shared;
@@ -22,15 +23,24 @@ if (smokeTestIdx >= 0)
 var screenshotIdx = Array.FindIndex(args, a => string.Equals(a, "--screenshot", StringComparison.OrdinalIgnoreCase));
 var screenshotPath = screenshotIdx >= 0 && screenshotIdx + 1 < args.Length ? args[screenshotIdx + 1] : null;
 
+var idleTestIdx = Array.FindIndex(args, a => string.Equals(a, "--idle-test", StringComparison.OrdinalIgnoreCase));
+var idleTestMs = 0;
+if (idleTestIdx >= 0)
+{
+    idleTestMs = idleTestIdx + 1 < args.Length && int.TryParse(args[idleTestIdx + 1], out var parsedIdle)
+        ? Math.Max(250, parsedIdle)
+        : 2000;
+}
+
 if (headless || !OperatingSystem.IsWindows())
 {
     RunHeadlessDemo();
     return 0;
 }
 
-return RunNativeWin32ImpellerDemo(smokeTestFrames, screenshotPath);
+return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, screenshotPath);
 
-static int RunNativeWin32ImpellerDemo(int smokeTestFrames, string? screenshotPath)
+static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, string? screenshotPath)
 {
     Console.WriteLine("=== WowUI Native GPU Window (Win32 + Avalonia.NImpeller Vulkan + .NET 11) ===");
 
@@ -147,6 +157,7 @@ static int RunNativeWin32ImpellerDemo(int smokeTestFrames, string? screenshotPat
     }
 
     window.Resized += (_, _, _) => arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
+    window.PaintRequested += pipeline.RequestFrame;
 
     window.PointerMoved += (lx, ly) =>
     {
@@ -227,13 +238,33 @@ static int RunNativeWin32ImpellerDemo(int smokeTestFrames, string? screenshotPat
     {
         Console.WriteLine($"[SmokeTest] Rendering {smokeTestFrames} live GPU frames (cycling Light -> Dark+Compact + F12 Overlay)...");
     }
+    else if (idleTestMs > 0)
+    {
+        Console.WriteLine($"[IdleTest] Settling initial frames then measuring on-demand idle CPU for {idleTestMs}ms...");
+    }
     else
     {
-        Console.WriteLine("[Interactive] Window is live! Click buttons or press T (Theme), F12 (Inspector), L (Bounds), Space (+1), Esc (Exit).");
+        Console.WriteLine("[Interactive] Window is live (on-demand rendering)! Click buttons or press T (Theme), F12 (Inspector), L (Bounds), Space (+1), Esc (Exit).");
     }
 
     var renderedFrames = 0;
     FrameMetrics lastMetrics = default;
+
+    var idleStarted = false;
+    var idleFailed = false;
+    var settleCleanTicks = 0;
+    var idleSw = new Stopwatch();
+    using var currentProcess = Process.GetCurrentProcess();
+    TimeSpan idleStartCpu = default;
+    var idleStartPresented = 0;
+    var idleStartRendered = 0;
+    var idleInputEvents = 0;
+
+    window.Resized += (_, _, _) => { if (idleStarted) idleInputEvents++; };
+    window.PointerMoved += (_, _) => { if (idleStarted) idleInputEvents++; };
+    window.PointerDown += (_, _) => { if (idleStarted) idleInputEvents++; };
+    window.PointerUp += (_, _) => { if (idleStarted) idleInputEvents++; };
+    window.KeyDown += _ => { if (idleStarted) idleInputEvents++; };
 
     try
     {
@@ -255,23 +286,30 @@ static int RunNativeWin32ImpellerDemo(int smokeTestFrames, string? screenshotPat
                     // Pick the "+1 Reactive Click" primary button inside toolbar (around x=60, y=132)
                     devTools.PickElementAt(root, 60f, 132f);
                 }
+
+                // Smoke test explicitly verifies continuous GPU presentation of N frames.
+                pipeline.RequestFrame();
             }
 
-            lastMetrics = pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
-            renderedFrames++;
-
-            if (renderedFrames == 1)
+            var metrics = pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+            if (!metrics.Skipped)
             {
-                // Cold-start metric: OS process creation -> first GPU frame presented
-                var startupMs = (DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds;
-                Console.WriteLine($"[Startup] TimeToFirstFrame={startupMs:F0}ms | Presented={backend.GpuPresentedFrames}");
-            }
+                lastMetrics = metrics;
+                renderedFrames++;
 
-            if (renderedFrames == 1 || renderedFrames % 15 == 0)
-            {
-                var snap = devTools.CaptureFullSnapshot(root);
-                app.TelemetryLine.Value =
-                    $"FPS: {snap.AverageFps:F1} | Frame: {lastMetrics.TotalFrameMs:F2}ms | {backend.BackendName} | Presented: {backend.GpuPresentedFrames} | Heap: {snap.Memory.ManagedHeapBytes / 1024.0:F0}KB | GC: {snap.Memory.Gen0Collections}/{snap.Memory.Gen1Collections}/{snap.Memory.Gen2Collections}";
+                if (renderedFrames == 1)
+                {
+                    // Cold-start metric: OS process creation -> first GPU frame presented
+                    var startupMs = (DateTime.Now - currentProcess.StartTime).TotalMilliseconds;
+                    Console.WriteLine($"[Startup] TimeToFirstFrame={startupMs:F0}ms | Presented={backend.GpuPresentedFrames}");
+                }
+
+                if (renderedFrames == 1 || renderedFrames % 15 == 0)
+                {
+                    var snap = devTools.CaptureFullSnapshot(root);
+                    app.TelemetryLine.Value =
+                        $"FPS: {snap.AverageFps:F1} | Frame: {lastMetrics.TotalFrameMs:F2}ms | {backend.BackendName} | Presented: {backend.GpuPresentedFrames} | Heap: {snap.Memory.ManagedHeapBytes / 1024.0:F0}KB | GC: {snap.Memory.Gen0Collections}/{snap.Memory.Gen1Collections}/{snap.Memory.Gen2Collections}";
+                }
             }
 
             if (smokeTestFrames > 0 && renderedFrames >= smokeTestFrames)
@@ -288,7 +326,78 @@ static int RunNativeWin32ImpellerDemo(int smokeTestFrames, string? screenshotPat
                 break;
             }
 
-            Win32NativeWindow.WaitForVsync();
+            var needsMoreFrames = smokeTestFrames > 0
+                || pipeline.NeedsFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+
+            if (idleTestMs > 0)
+            {
+                if (!idleStarted)
+                {
+                    if (renderedFrames >= 1 && metrics.Skipped && !needsMoreFrames)
+                    {
+                        settleCleanTicks++;
+                        if (settleCleanTicks >= 3)
+                        {
+                            currentProcess.Refresh();
+                            idleStartCpu = currentProcess.TotalProcessorTime;
+                            idleStartPresented = backend.GpuPresentedFrames;
+                            idleStartRendered = renderedFrames;
+                            idleSw.Restart();
+                            idleStarted = true;
+                        }
+                    }
+                    else
+                    {
+                        settleCleanTicks = 0;
+                    }
+
+                    if (!idleStarted)
+                    {
+                        Win32NativeWindow.WaitForVsync();
+                        continue;
+                    }
+                }
+
+                var elapsedMs = idleSw.ElapsedMilliseconds;
+                if (elapsedMs >= idleTestMs)
+                {
+                    currentProcess.Refresh();
+                    var cpuDeltaMs = Math.Max(0.0, (currentProcess.TotalProcessorTime - idleStartCpu).TotalMilliseconds);
+                    var idleRendered = renderedFrames - idleStartRendered;
+                    var idlePresented = backend.GpuPresentedFrames - idleStartPresented;
+                    var cpuPercent = elapsedMs > 0 ? (cpuDeltaMs / (elapsedMs * Environment.ProcessorCount)) * 100.0 : 0.0;
+                    var singleCorePercent = elapsedMs > 0 ? (cpuDeltaMs / elapsedMs) * 100.0 : 0.0;
+                    Console.WriteLine(
+                        $"[IdleTest] DurationMs={elapsedMs} | IdleRenderedFrames={idleRendered} | IdlePresentedFrames={idlePresented} | IdleInputEvents={idleInputEvents} | SkippedTicks={pipeline.SkippedFrames} | CpuTimeMs={cpuDeltaMs:F2} | CpuPercent={cpuPercent:F3}% | SingleCoreCpuPercent={singleCorePercent:F3}%");
+                    if (idleInputEvents == 0 && (idleRendered != 0 || idlePresented != 0))
+                    {
+                        idleFailed = true;
+                        Console.Error.WriteLine($"[FAIL] Expected 0 rendered/presented frames during idle window with 0 input events, observed rendered={idleRendered}, presented={idlePresented}.");
+                    }
+                    window.RequestClose();
+                    break;
+                }
+
+                if (needsMoreFrames || !metrics.Skipped)
+                {
+                    Win32NativeWindow.WaitForVsync();
+                }
+                else
+                {
+                    var remaining = (int)Math.Clamp(idleTestMs - elapsedMs, 1, int.MaxValue);
+                    _ = window.WaitForEvents(remaining);
+                }
+                continue;
+            }
+
+            if (needsMoreFrames || !metrics.Skipped)
+            {
+                Win32NativeWindow.WaitForVsync();
+            }
+            else
+            {
+                _ = window.WaitForEvents();
+            }
         }
     }
     finally
@@ -297,12 +406,17 @@ static int RunNativeWin32ImpellerDemo(int smokeTestFrames, string? screenshotPat
     }
 
     var finalSnap = devTools.CaptureFullSnapshot(root);
-    Console.WriteLine($"[Verified] NativeGpuActive={backend.IsNativeGpuActive} | GpuPresentedFrames={backend.GpuPresentedFrames}/{renderedFrames} | AvgFps={finalSnap.AverageFps:F1} | LastFrame={lastMetrics.TotalFrameMs:F2}ms | DrawCmds={lastMetrics.DrawCommands}");
+    Console.WriteLine($"[Verified] NativeGpuActive={backend.IsNativeGpuActive} | GpuPresentedFrames={backend.GpuPresentedFrames}/{renderedFrames} | SkippedTicks={pipeline.SkippedFrames} | AvgFps={finalSnap.AverageFps:F1} | LastFrame={lastMetrics.TotalFrameMs:F2}ms | DrawCmds={lastMetrics.DrawCommands}");
     Console.WriteLine($"[F12 Memory] Heap={finalSnap.Memory.ManagedHeapBytes / 1024.0:F1}KB | Gen0/1/2={finalSnap.Memory.Gen0Collections}/{finalSnap.Memory.Gen1Collections}/{finalSnap.Memory.Gen2Collections} | Arena={finalSnap.Memory.ArenaActiveNodes}/{finalSnap.Memory.ArenaCapacity} | CachedSheets={finalSnap.Memory.CachedStyleSheets} | Paragraphs={finalSnap.Memory.GpuCachedParagraphs}");
 
     if (smokeTestFrames > 0 && (!backend.IsNativeGpuActive || backend.GpuPresentedFrames == 0))
     {
         Console.Error.WriteLine("[FAIL] Native NImpeller Vulkan GPU did not present any frames!");
+        return 1;
+    }
+
+    if (idleFailed)
+    {
         return 1;
     }
 

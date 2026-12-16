@@ -70,7 +70,8 @@ public readonly record struct FrameMetrics(
     int ActiveNodes,
     int NodesLaidOut,
     int DrawCommands,
-    long ManagedAllocatedBytesDelta);
+    long ManagedAllocatedBytesDelta,
+    bool Skipped = false);
 
 /// <summary>Fixed-size ring buffer storing recent frame metrics with zero heap allocation during rendering.</summary>
 public sealed class FrameMetricsRingBuffer
