@@ -97,7 +97,6 @@ public static class TabsStyles
 
         css.Rule(ClassTab)
             .FlexColumn()
-            .AlignCenter()
             .Color(t.ItemColor)
             .FontSize(t.TitleFontSize);
 
@@ -421,9 +420,6 @@ public sealed class AntTabs : WowComponent, IAntdThemedComponent
                 arena.ToggleClass(inkBar, TabsStyles.ClassInkBar, true);
                 ictx.AttachChild(tab, inkBar);
                 _inkBarNodes[tabKey] = inkBar;
-
-                ref var inkExt = ref LayoutStyleTable.Edit(arena, inkBar);
-                inkExt.Width = LayoutLength.Percent(100f);
 
                 idisp.Add(new ReactiveEffect(() =>
                 {

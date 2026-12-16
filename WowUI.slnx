@@ -78,6 +78,7 @@
   <Folder Name="/samples/">
     <Project Path="samples/WowUI.Demo.Shared/WowUI.Demo.Shared.csproj" />
     <Project Path="samples/WowUI.Demo.Desktop/WowUI.Demo.Desktop.csproj" />
+    <Project Path="samples/WowUI.Demo.Gallery/WowUI.Demo.Gallery.csproj" />
     <Project Path="samples/WowUI.Demo.HotReload/WowUI.Demo.HotReload.csproj" />
   </Folder>
   <Folder Name="/tests/">
