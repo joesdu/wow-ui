@@ -100,13 +100,24 @@ internal struct FinalLayoutEntry
     public const byte FlagHadExplicitW = 1 << 3;
     public const byte FlagHadExplicitH = 1 << 4;
 
+    public const byte InsetMaskLeft = 1 << 0;
+    public const byte InsetMaskRight = 1 << 1;
+    public const byte InsetMaskTop = 1 << 2;
+    public const byte InsetMaskBottom = 1 << 3;
+
     public float BorderX;
     public float BorderY;
     public float BorderWidth;
     public float BorderHeight;
     public float ParentContentWidth;
     public float ParentContentHeight;
+    public LayoutRect AbsContainingBlock;
     public EdgeInsets ResolvedMargin;
+    public PositionType Position;
+    public AutoMarginEdges AutoMargins;
+    public byte InsetPresenceMask;
+    public float RelativeOffsetX;
+    public float RelativeOffsetY;
     public byte Flags;
 
     public readonly bool IsValid => (Flags & FlagValid) != 0;
@@ -271,6 +282,12 @@ internal sealed class ArenaLayoutCache
         float borderHeight,
         float parentContentWidth,
         float parentContentHeight,
+        LayoutRect absContainingBlock,
+        PositionType position,
+        AutoMarginEdges autoMargins,
+        byte insetPresenceMask,
+        float relativeOffsetX,
+        float relativeOffsetY,
         bool definiteW,
         bool definiteH,
         bool hadExplicitW,
@@ -301,7 +318,13 @@ internal sealed class ArenaLayoutCache
             BorderHeight = borderHeight,
             ParentContentWidth = parentContentWidth,
             ParentContentHeight = parentContentHeight,
+            AbsContainingBlock = absContainingBlock,
             ResolvedMargin = resolvedMargin,
+            Position = position,
+            AutoMargins = autoMargins,
+            InsetPresenceMask = insetPresenceMask,
+            RelativeOffsetX = relativeOffsetX,
+            RelativeOffsetY = relativeOffsetY,
             Flags = (byte)(FinalLayoutEntry.FlagValid
                 | (definiteW ? FinalLayoutEntry.FlagDefiniteW : 0)
                 | (definiteH ? FinalLayoutEntry.FlagDefiniteH : 0)

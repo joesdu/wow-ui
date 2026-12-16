@@ -203,8 +203,24 @@ public enum AutoMarginEdges : byte
     All = Top | Right | Bottom | Left
 }
 
+/// <summary>CSS <c>position</c> scheme controlling flow participation and containing block selection.</summary>
+public enum PositionType : byte
+{
+    /// <summary>Normal in-flow Flexbox layout (default).</summary>
+    Static = 0,
+
+    /// <summary>In-flow Flexbox layout followed by a visual <c>top/right/bottom/left</c> offset; establishes an absolute containing block.</summary>
+    Relative = 1,
+
+    /// <summary>Removed from flex flow and positioned against the padding box of the nearest positioned ancestor (or viewport).</summary>
+    Absolute = 2,
+
+    /// <summary>Removed from flex flow and positioned directly against the viewport.</summary>
+    Fixed = 3
+}
+
 /// <summary>
-/// Extended CSS Flexbox layout properties stored per node in <see cref="LayoutStyleTable"/>.
+/// Extended CSS Flexbox &amp; positioning properties stored per node in <see cref="LayoutStyleTable"/>.
 /// All fields default to zero-initialized CSS defaults so <c>default(ExtendedLayoutStyle)</c> is valid
 /// and preserves 100% backward compatibility with <see cref="NodeArena.GetLayoutSpec"/>.
 /// </summary>
@@ -281,6 +297,64 @@ public struct ExtendedLayoutStyle
 
     /// <summary>Physical edges configured as <c>margin: auto</c>.</summary>
     public AutoMarginEdges AutoMargins;
+
+    /// <summary>CSS <c>position</c> scheme (default <see cref="PositionType.Static"/>).</summary>
+    public PositionType Position;
+
+    /// <summary>CSS <c>top</c> inset offset (px, %, or <c>Auto</c>).</summary>
+    public LayoutLength InsetTop;
+
+    /// <summary>CSS <c>right</c> inset offset (px, %, or <c>Auto</c>).</summary>
+    public LayoutLength InsetRight;
+
+    /// <summary>CSS <c>bottom</c> inset offset (px, %, or <c>Auto</c>).</summary>
+    public LayoutLength InsetBottom;
+
+    /// <summary>CSS <c>left</c> inset offset (px, %, or <c>Auto</c>).</summary>
+    public LayoutLength InsetLeft;
+
+    /// <summary>
+    /// True when an explicit integer <see cref="ZIndex"/> is specified (establishes a CSS stacking context
+    /// on positioned elements and flex items); false corresponds to CSS <c>z-index: auto</c>.
+    /// </summary>
+    public bool HasZIndex;
+
+    /// <summary>Explicit CSS <c>z-index</c> stacking level when <see cref="HasZIndex"/> is true.</summary>
+    public int ZIndex;
+
+    /// <summary>Sets all four CSS <c>inset</c> edges to <paramref name="all"/>.</summary>
+    public void SetInset(LayoutLength all)
+    {
+        InsetTop = all;
+        InsetRight = all;
+        InsetBottom = all;
+        InsetLeft = all;
+    }
+
+    /// <summary>Sets CSS <c>inset</c> with vertical (<c>top/bottom</c>) and horizontal (<c>left/right</c>) values.</summary>
+    public void SetInset(LayoutLength vertical, LayoutLength horizontal)
+    {
+        InsetTop = vertical;
+        InsetBottom = vertical;
+        InsetLeft = horizontal;
+        InsetRight = horizontal;
+    }
+
+    /// <summary>Sets all four CSS <c>inset</c> edges individually.</summary>
+    public void SetInset(LayoutLength top, LayoutLength right, LayoutLength bottom, LayoutLength left)
+    {
+        InsetTop = top;
+        InsetRight = right;
+        InsetBottom = bottom;
+        InsetLeft = left;
+    }
+
+    /// <summary>Sets an explicit CSS <c>z-index</c> value and marks <see cref="HasZIndex"/> true.</summary>
+    public void SetZIndex(int zIndex)
+    {
+        HasZIndex = true;
+        ZIndex = zIndex;
+    }
 
     /// <summary>Default CSS initial values.</summary>
     public static ExtendedLayoutStyle Default => default;

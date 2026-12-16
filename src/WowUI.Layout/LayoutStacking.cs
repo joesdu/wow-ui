@@ -1,0 +1,432 @@
+using System.Buffers;
+using WowUI.Core;
+
+namespace WowUI.Layout;
+
+/// <summary>
+/// Pure C# zero-allocation CSS 2.2 Appendix E / CSS Flexbox §5.4 stacking-order resolver and
+/// stacking-aware hit-testing engine. Correctly honors <c>z-index</c>, nested stacking contexts,
+/// <c>z-index: auto</c> positioned layers, flex <c>order</c>, and overflowing <c>absolute</c>/<c>fixed</c> subtrees.
+/// </summary>
+public static class LayoutStacking
+{
+    private readonly record struct OrderedChild(NodeId Node, int Order, int SourceIndex);
+
+    private readonly struct OrderedChildComparer : IComparer<OrderedChild>
+    {
+        public int Compare(OrderedChild x, OrderedChild y)
+        {
+            var cmp = x.Order.CompareTo(y.Order);
+            return cmp != 0 ? cmp : x.SourceIndex.CompareTo(y.SourceIndex);
+        }
+    }
+
+    private readonly record struct ZContextEntry(NodeId Node, int ZIndex, int Sequence);
+
+    private readonly struct ZContextComparer : IComparer<ZContextEntry>
+    {
+        public int Compare(ZContextEntry x, ZContextEntry y)
+        {
+            var cmp = x.ZIndex.CompareTo(y.ZIndex);
+            return cmp != 0 ? cmp : x.Sequence.CompareTo(y.Sequence);
+        }
+    }
+
+    private readonly record struct PositionedEntry(NodeId Node, bool IsStackingContext);
+
+    /// <summary>Lightweight ArrayPool-backed unmanaged value buffer (zero steady-state GC allocation).</summary>
+    private struct PooledBuffer<T> : IDisposable where T : unmanaged
+    {
+        private T[]? _array;
+        private int _count;
+
+        public readonly int Count => _count;
+        public readonly Span<T> Span => _array is null ? Span<T>.Empty : _array.AsSpan(0, _count);
+        public readonly T this[int index] => _array![index];
+
+        public void Add(T item)
+        {
+            if (_array is null)
+            {
+                _array = ArrayPool<T>.Shared.Rent(16);
+            }
+            else if (_count >= _array.Length)
+            {
+                var next = ArrayPool<T>.Shared.Rent(_array.Length * 2);
+                _array.AsSpan(0, _count).CopyTo(next);
+                ArrayPool<T>.Shared.Return(_array, clearArray: false);
+                _array = next;
+            }
+            _array[_count++] = item;
+        }
+
+        public void Dispose()
+        {
+            if (_array is not null)
+            {
+                ArrayPool<T>.Shared.Return(_array, clearArray: false);
+                _array = null;
+                _count = 0;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Returns true if <paramref name="node"/> establishes a CSS stacking context
+    /// (the root node, or any node with an explicit non-auto <c>z-index</c> per CSS 2.2 Appendix E &amp; CSS Flexbox §5.4).
+    /// </summary>
+    public static bool CreatesStackingContext(NodeArena arena, NodeId node, bool isRoot = false)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        if (!arena.IsAlive(node)) return false;
+        if (isRoot) return true;
+        if (!LayoutStyleTable.TryGetTable(arena, out var extTable) || extTable is null) return false;
+        return extTable.GetUnchecked(node).HasZIndex;
+    }
+
+    /// <summary>
+    /// Appends all alive nodes in the subtree rooted at <paramref name="root"/> into <paramref name="destination"/>
+    /// in CSS 2.2 Appendix E paint order (back-to-front: index 0 is bottommost, last index is topmost).
+    /// </summary>
+    public static void CollectPaintOrder(NodeArena arena, NodeId root, List<NodeId> destination)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(destination);
+        if (!arena.IsAlive(root)) return;
+
+        LayoutStyleTable.TryGetTable(arena, out var extTable);
+        var paintOrder = new PooledBuffer<NodeId>();
+        try
+        {
+            CollectStackingContext(arena, extTable, root, ref paintOrder);
+            for (var i = 0; i < paintOrder.Count; i++)
+            {
+                destination.Add(paintOrder[i]);
+            }
+        }
+        finally
+        {
+            paintOrder.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Performs CSS stacking-order-aware hit-testing at logical coordinates (<paramref name="x"/>, <paramref name="y"/>),
+    /// returning the topmost alive node (reverse CSS paint order) whose <see cref="NodeBoxModel.BorderBox"/> contains
+    /// the point. Unlike simple bounding-box pruning, this accurately hits <c>position: absolute</c> and
+    /// <c>position: fixed</c> descendants located outside their parent's bounds.
+    /// </summary>
+    public static NodeId HitTest(NodeArena arena, NodeId root, float x, float y)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        if (!arena.IsAlive(root)) return NodeId.None;
+
+        // Zero-allocation fast path when no extended positioning, z-index, or flex order exists in this arena.
+        if (!LayoutStyleTable.TryGetTable(arena, out var extTable) || extTable is null)
+        {
+            return arena.HitTest(root, x, y);
+        }
+
+        var paintOrder = new PooledBuffer<NodeId>();
+        try
+        {
+            CollectStackingContext(arena, extTable, root, ref paintOrder);
+            for (var i = paintOrder.Count - 1; i >= 0; i--)
+            {
+                var candidate = paintOrder[i];
+                if (arena.GetBoxModel(candidate).BorderBox.Contains(x, y))
+                {
+                    return candidate;
+                }
+            }
+            return NodeId.None;
+        }
+        finally
+        {
+            paintOrder.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Collects every alive node under <paramref name="root"/> whose <see cref="NodeBoxModel.BorderBox"/> contains
+    /// (<paramref name="x"/>, <paramref name="y"/>), ordered from topmost to bottommost (reverse CSS paint order).
+    /// </summary>
+    public static void HitTestAll(NodeArena arena, NodeId root, float x, float y, List<NodeId> destination)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(destination);
+        if (!arena.IsAlive(root)) return;
+
+        LayoutStyleTable.TryGetTable(arena, out var extTable);
+        var paintOrder = new PooledBuffer<NodeId>();
+        try
+        {
+            CollectStackingContext(arena, extTable, root, ref paintOrder);
+            for (var i = paintOrder.Count - 1; i >= 0; i--)
+            {
+                var candidate = paintOrder[i];
+                if (arena.GetBoxModel(candidate).BorderBox.Contains(x, y))
+                {
+                    destination.Add(candidate);
+                }
+            }
+        }
+        finally
+        {
+            paintOrder.Dispose();
+        }
+    }
+
+    private static void CollectStackingContext(
+        NodeArena arena,
+        LayoutStyleTable? extTable,
+        NodeId contextRoot,
+        ref PooledBuffer<NodeId> output)
+    {
+        if (!arena.IsAlive(contextRoot)) return;
+
+        // Layer 1: Background & borders of the stacking context root itself.
+        output.Add(contextRoot);
+
+        var top = arena.GetTopology(contextRoot);
+        if (top.ChildCount == 0)
+        {
+            return;
+        }
+
+        var negativeContexts = new PooledBuffer<ZContextEntry>();
+        var normalFlow = new PooledBuffer<NodeId>();
+        var positionedAndZero = new PooledBuffer<PositionedEntry>();
+        var positiveContexts = new PooledBuffer<ZContextEntry>();
+
+        try
+        {
+            var seq = 0;
+            WalkNonContextDescendants(
+                arena,
+                extTable,
+                contextRoot,
+                inPositionedLayer: false,
+                ref seq,
+                ref negativeContexts,
+                ref normalFlow,
+                ref positionedAndZero,
+                ref positiveContexts);
+
+            // Layer 2: Child stacking contexts with negative z-index (sorted ascending, ties by tree order).
+            if (negativeContexts.Count > 1)
+            {
+                negativeContexts.Span.Sort(default(ZContextComparer));
+            }
+            for (var i = 0; i < negativeContexts.Count; i++)
+            {
+                CollectStackingContext(arena, extTable, negativeContexts[i].Node, ref output);
+            }
+
+            // Layer 3: In-flow non-positioned descendants in tree / flex-order order.
+            for (var i = 0; i < normalFlow.Count; i++)
+            {
+                output.Add(normalFlow[i]);
+            }
+
+            // Layer 4: Positioned z-index: auto descendants and z-index: 0 stacking contexts in tree order.
+            for (var i = 0; i < positionedAndZero.Count; i++)
+            {
+                var entry = positionedAndZero[i];
+                if (entry.IsStackingContext)
+                {
+                    CollectStackingContext(arena, extTable, entry.Node, ref output);
+                }
+                else
+                {
+                    output.Add(entry.Node);
+                }
+            }
+
+            // Layer 5: Child stacking contexts with positive z-index (sorted ascending, ties by tree order).
+            if (positiveContexts.Count > 1)
+            {
+                positiveContexts.Span.Sort(default(ZContextComparer));
+            }
+            for (var i = 0; i < positiveContexts.Count; i++)
+            {
+                CollectStackingContext(arena, extTable, positiveContexts[i].Node, ref output);
+            }
+        }
+        finally
+        {
+            negativeContexts.Dispose();
+            normalFlow.Dispose();
+            positionedAndZero.Dispose();
+            positiveContexts.Dispose();
+        }
+    }
+
+    private static void WalkNonContextDescendants(
+        NodeArena arena,
+        LayoutStyleTable? extTable,
+        NodeId parent,
+        bool inPositionedLayer,
+        ref int seq,
+        ref PooledBuffer<ZContextEntry> negativeContexts,
+        ref PooledBuffer<NodeId> normalFlow,
+        ref PooledBuffer<PositionedEntry> positionedAndZero,
+        ref PooledBuffer<ZContextEntry> positiveContexts)
+    {
+        var top = arena.GetTopology(parent);
+        if (top.ChildCount == 0)
+        {
+            return;
+        }
+
+        // Check whether children have non-monotonic CSS `order`; avoid renting/sorting in the common all-zero case.
+        var needsOrderSort = false;
+        if (extTable is not null && top.ChildCount > 1)
+        {
+            var prevOrder = int.MinValue;
+            var scan = top.FirstChild;
+            var index = 0;
+            while (!scan.IsNone)
+            {
+                var order = extTable.GetUnchecked(scan).Order;
+                if (index > 0 && order < prevOrder)
+                {
+                    needsOrderSort = true;
+                    break;
+                }
+                prevOrder = order;
+                index++;
+                scan = arena.GetTopology(scan).NextSibling;
+            }
+        }
+
+        if (!needsOrderSort)
+        {
+            var child = top.FirstChild;
+            while (!child.IsNone)
+            {
+                VisitChild(
+                    arena,
+                    extTable,
+                    child,
+                    inPositionedLayer,
+                    ref seq,
+                    ref negativeContexts,
+                    ref normalFlow,
+                    ref positionedAndZero,
+                    ref positiveContexts);
+                child = arena.GetTopology(child).NextSibling;
+            }
+            return;
+        }
+
+        var ordered = ArrayPool<OrderedChild>.Shared.Rent(top.ChildCount);
+        try
+        {
+            var count = 0;
+            var child = top.FirstChild;
+            while (!child.IsNone && count < top.ChildCount)
+            {
+                var order = extTable!.GetUnchecked(child).Order;
+                ordered[count] = new OrderedChild(child, order, count);
+                count++;
+                child = arena.GetTopology(child).NextSibling;
+            }
+
+            ordered.AsSpan(0, count).Sort(default(OrderedChildComparer));
+
+            for (var i = 0; i < count; i++)
+            {
+                VisitChild(
+                    arena,
+                    extTable,
+                    ordered[i].Node,
+                    inPositionedLayer,
+                    ref seq,
+                    ref negativeContexts,
+                    ref normalFlow,
+                    ref positionedAndZero,
+                    ref positiveContexts);
+            }
+        }
+        finally
+        {
+            ArrayPool<OrderedChild>.Shared.Return(ordered, clearArray: false);
+        }
+    }
+
+    private static void VisitChild(
+        NodeArena arena,
+        LayoutStyleTable? extTable,
+        NodeId child,
+        bool inPositionedLayer,
+        ref int seq,
+        ref PooledBuffer<ZContextEntry> negativeContexts,
+        ref PooledBuffer<NodeId> normalFlow,
+        ref PooledBuffer<PositionedEntry> positionedAndZero,
+        ref PooledBuffer<ZContextEntry> positiveContexts)
+    {
+        if (!arena.IsAlive(child)) return;
+
+        var ext = extTable is not null ? extTable.GetUnchecked(child) : default;
+
+        if (ext.HasZIndex)
+        {
+            // Explicit z-index establishes a nested stacking context; do not flatten its children into the parent context.
+            if (ext.ZIndex < 0)
+            {
+                negativeContexts.Add(new ZContextEntry(child, ext.ZIndex, seq++));
+            }
+            else if (ext.ZIndex == 0)
+            {
+                positionedAndZero.Add(new PositionedEntry(child, IsStackingContext: true));
+                seq++;
+            }
+            else
+            {
+                positiveContexts.Add(new ZContextEntry(child, ext.ZIndex, seq++));
+            }
+            return;
+        }
+
+        if (ext.Position != PositionType.Static)
+        {
+            // Positioned element with z-index: auto paints in Layer 4 without trapping its explicit z-index descendants.
+            positionedAndZero.Add(new PositionedEntry(child, IsStackingContext: false));
+            seq++;
+            WalkNonContextDescendants(
+                arena,
+                extTable,
+                child,
+                inPositionedLayer: true,
+                ref seq,
+                ref negativeContexts,
+                ref normalFlow,
+                ref positionedAndZero,
+                ref positiveContexts);
+            return;
+        }
+
+        if (inPositionedLayer)
+        {
+            positionedAndZero.Add(new PositionedEntry(child, IsStackingContext: false));
+            seq++;
+        }
+        else
+        {
+            normalFlow.Add(child);
+            seq++;
+        }
+
+        WalkNonContextDescendants(
+            arena,
+            extTable,
+            child,
+            inPositionedLayer,
+            ref seq,
+            ref negativeContexts,
+            ref normalFlow,
+            ref positionedAndZero,
+            ref positiveContexts);
+    }
+}

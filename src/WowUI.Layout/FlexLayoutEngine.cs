@@ -8,7 +8,7 @@ namespace WowUI.Layout;
 public readonly record struct LayoutPassStats(int NodesLaidOut, int RelayoutBoundariesHit);
 
 /// <summary>
-/// Pure C# zero-FFI CSS Flexbox Level 1 layout engine operating directly on <see cref="NodeArena"/>'s
+/// Pure C# zero-FFI CSS Flexbox Level 1 &amp; Positioned Layout engine operating directly on <see cref="NodeArena"/>'s
 /// contiguous SoA arrays, generation-validated <see cref="LayoutStyleTable"/>, Taffy-style 9-slot
 /// per-node measurement cache, and true <see cref="NodeBoundaryFlags.RelayoutBoundary"/> incremental cutoff.
 /// Compiles cleanly across all 6 platforms (Win/Mac/Linux/Android/iOS/WebAssembly) without native FFI ping-pong.
@@ -45,6 +45,9 @@ public sealed class FlexLayoutEngine
         public NodeId Node;
         public int SourceIndex;
         public int Order;
+        public PositionType Position;
+        public float RelOffsetX;
+        public float RelOffsetY;
 
         public float FlexGrow;
         public float FlexShrink;
@@ -144,7 +147,14 @@ public sealed class FlexLayoutEngine
         }
     }
 
-    /// <summary>Runs a CSS Flexbox layout pass rooted at <paramref name="root"/> within the given viewport.</summary>
+    /// <summary>
+    /// Performs CSS stacking-order-aware hit-testing (honoring <c>z-index</c>, stacking contexts,
+    /// positioned layers, flex <c>order</c>, and overflowing <c>absolute</c>/<c>fixed</c> subtrees).
+    /// </summary>
+    public NodeId HitTest(NodeArena arena, NodeId root, float x, float y)
+        => LayoutStacking.HitTest(arena, root, x, y);
+
+    /// <summary>Runs a CSS Flexbox + Positioned layout pass rooted at <paramref name="root"/> within the given viewport.</summary>
     public LayoutPassStats ComputeLayout(NodeArena arena, NodeId root, float viewportWidth, float viewportHeight)
     {
         ArgumentNullException.ThrowIfNull(arena);
@@ -161,6 +171,8 @@ public sealed class FlexLayoutEngine
             cache = new ArenaLayoutCache(arena.Capacity);
             _caches.Add(arena, cache);
         }
+
+        var viewportRect = new LayoutRect(0f, 0f, MathF.Max(0f, viewportWidth), MathF.Max(0f, viewportHeight));
 
         ref var spec = ref arena.GetLayoutSpec(root);
         var ext = extTable is not null ? extTable.GetUnchecked(root) : default;
@@ -229,18 +241,30 @@ public sealed class FlexLayoutEngine
             }
         }
 
+        var relOffsetX = 0f;
+        var relOffsetY = 0f;
+        if (ext.Position == PositionType.Relative)
+        {
+            ComputeRelativeOffset(in ext, viewportWidth, viewportHeight, out relOffsetX, out relOffsetY);
+        }
+
         var resolvedMargin = new EdgeInsets(marginT, marginR, marginB, marginL);
         PerformNodeLayout(
             arena,
             extTable,
             cache,
             root,
-            borderX: marginL,
-            borderY: marginT,
+            borderX: marginL + relOffsetX,
+            borderY: marginT + relOffsetY,
             borderWidth: rootW,
             borderHeight: rootH,
             parentContentWidth: viewportWidth,
             parentContentHeight: viewportHeight,
+            viewportRect: viewportRect,
+            absContainingBlock: viewportRect,
+            position: ext.Position,
+            relativeOffsetX: relOffsetX,
+            relativeOffsetY: relOffsetY,
             hasDefiniteWidthForPercent: true,
             hasDefiniteHeightForPercent: true,
             resolvedMargin: resolvedMargin,
@@ -263,6 +287,11 @@ public sealed class FlexLayoutEngine
         float borderHeight,
         float parentContentWidth,
         float parentContentHeight,
+        LayoutRect viewportRect,
+        LayoutRect absContainingBlock,
+        PositionType position,
+        float relativeOffsetX,
+        float relativeOffsetY,
         bool hasDefiniteWidthForPercent,
         bool hasDefiniteHeightForPercent,
         EdgeInsets resolvedMargin,
@@ -298,7 +327,7 @@ public sealed class FlexLayoutEngine
         {
             // True RelayoutBoundary incremental cutoff: this container's own layout is clean and unchanged,
             // so descend directly to dirty descendant RelayoutBoundaries without laying out this node or siblings.
-            if (TryVisitDirtySubtree(arena, extTable, cache, node, ref laidOut, ref boundariesHit, ref cacheStats))
+            if (TryVisitDirtySubtree(arena, extTable, cache, node, viewportRect, ref laidOut, ref boundariesHit, ref cacheStats))
             {
                 arena.ClearDirty(node, DirtyFlags.SubtreeDirty);
                 return;
@@ -344,11 +373,14 @@ public sealed class FlexLayoutEngine
                 maxHeight: float.PositiveInfinity,
                 originX: nextBorderBox.X,
                 originY: nextBorderBox.Y,
+                viewportRect: viewportRect,
+                absContainingBlock: absContainingBlock,
                 ref laidOut,
                 ref boundariesHit,
                 ref cacheStats);
         }
 
+        var insetMask = ComputeInsetPresenceMask(in ext, parentContentWidth, parentContentHeight);
         cache.StoreFinalLayout(
             arena,
             node,
@@ -359,6 +391,12 @@ public sealed class FlexLayoutEngine
             nextBorderBox.Height,
             parentContentWidth,
             parentContentHeight,
+            absContainingBlock,
+            position,
+            ext.AutoMargins,
+            insetMask,
+            relativeOffsetX,
+            relativeOffsetY,
             hasDefiniteWidthForPercent,
             hasDefiniteHeightForPercent,
             hadExplicitW,
@@ -373,6 +411,7 @@ public sealed class FlexLayoutEngine
         LayoutStyleTable? extTable,
         ArenaLayoutCache cache,
         NodeId parent,
+        LayoutRect viewportRect,
         ref int laidOut,
         ref int boundariesHit,
         ref LayoutCacheStatsAccumulator cacheStats)
@@ -402,7 +441,7 @@ public sealed class FlexLayoutEngine
                     return false;
                 }
 
-                if (!CanCutoffAtRelayoutBoundary(arena, extTable, cache, child, out var final))
+                if (!CanCutoffAtRelayoutBoundary(arena, extTable, cache, child, viewportRect, out var final))
                 {
                     return false;
                 }
@@ -419,6 +458,11 @@ public sealed class FlexLayoutEngine
                     borderHeight: final.BorderHeight,
                     parentContentWidth: final.ParentContentWidth,
                     parentContentHeight: final.ParentContentHeight,
+                    viewportRect: viewportRect,
+                    absContainingBlock: final.AbsContainingBlock,
+                    position: final.Position,
+                    relativeOffsetX: final.RelativeOffsetX,
+                    relativeOffsetY: final.RelativeOffsetY,
                     hasDefiniteWidthForPercent: (final.Flags & FinalLayoutEntry.FlagDefiniteW) != 0,
                     hasDefiniteHeightForPercent: (final.Flags & FinalLayoutEntry.FlagDefiniteH) != 0,
                     resolvedMargin: final.ResolvedMargin,
@@ -428,12 +472,10 @@ public sealed class FlexLayoutEngine
             }
             else
             {
-                if (!TryVisitDirtySubtree(arena, extTable, cache, child, ref laidOut, ref boundariesHit, ref cacheStats))
+                if (!TryVisitDirtySubtree(arena, extTable, cache, child, viewportRect, ref laidOut, ref boundariesHit, ref cacheStats))
                 {
-                    // A descendant boundary escaped its outer bounds: if child itself is a RelayoutBoundary
-                    // whose outer box is still unchanged, contain the relayout at child; otherwise bubble up.
                     if ((arena.GetBoundaries(child) & NodeBoundaryFlags.RelayoutBoundary) != 0
-                        && CanCutoffAtRelayoutBoundary(arena, extTable, cache, child, out var childFinal))
+                        && CanCutoffAtRelayoutBoundary(arena, extTable, cache, child, viewportRect, out var childFinal))
                     {
                         cacheStats.RelayoutBoundaryCutoffs++;
                         arena.MarkDirty(child, DirtyFlags.Layout);
@@ -448,6 +490,11 @@ public sealed class FlexLayoutEngine
                             borderHeight: childFinal.BorderHeight,
                             parentContentWidth: childFinal.ParentContentWidth,
                             parentContentHeight: childFinal.ParentContentHeight,
+                            viewportRect: viewportRect,
+                            absContainingBlock: childFinal.AbsContainingBlock,
+                            position: childFinal.Position,
+                            relativeOffsetX: childFinal.RelativeOffsetX,
+                            relativeOffsetY: childFinal.RelativeOffsetY,
                             hasDefiniteWidthForPercent: (childFinal.Flags & FinalLayoutEntry.FlagDefiniteW) != 0,
                             hasDefiniteHeightForPercent: (childFinal.Flags & FinalLayoutEntry.FlagDefiniteH) != 0,
                             resolvedMargin: childFinal.ResolvedMargin,
@@ -477,6 +524,7 @@ public sealed class FlexLayoutEngine
         LayoutStyleTable? extTable,
         ArenaLayoutCache cache,
         NodeId node,
+        LayoutRect viewportRect,
         out FinalLayoutEntry final)
     {
         if (!cache.TryGetFinal(node, _measurerEpoch, out final))
@@ -486,6 +534,29 @@ public sealed class FlexLayoutEngine
 
         ref var spec = ref arena.GetLayoutSpec(node);
         var ext = extTable is not null ? extTable.GetUnchecked(node) : default;
+
+        if (ext.Position != final.Position || ext.AutoMargins != final.AutoMargins)
+        {
+            return false;
+        }
+
+        if (ext.Position == PositionType.Relative)
+        {
+            ComputeRelativeOffset(in ext, final.ParentContentWidth, final.ParentContentHeight, out var relDx, out var relDy);
+            if (MathF.Abs(relDx - final.RelativeOffsetX) > FloatEpsilon
+                || MathF.Abs(relDy - final.RelativeOffsetY) > FloatEpsilon)
+            {
+                return false;
+            }
+        }
+        else if (ext.Position is PositionType.Absolute or PositionType.Fixed)
+        {
+            var cb = ext.Position == PositionType.Fixed ? viewportRect : final.AbsContainingBlock;
+            if (!MatchesPositionedOuterBox(in spec, in ext, cb, in final))
+            {
+                return false;
+            }
+        }
 
         // If non-auto margins changed on the boundary itself, parent positioning needs relayout.
         if (ext.AutoMargins == AutoMarginEdges.None && spec.Margin != final.ResolvedMargin)
@@ -528,6 +599,111 @@ public sealed class FlexLayoutEngine
             {
                 return false;
             }
+        }
+
+        return true;
+    }
+
+    private static byte ComputeInsetPresenceMask(in ExtendedLayoutStyle ext, float basisW, float basisH)
+    {
+        byte mask = 0;
+        if (ext.InsetLeft.TryResolve(basisW, out _)) mask |= FinalLayoutEntry.InsetMaskLeft;
+        if (ext.InsetRight.TryResolve(basisW, out _)) mask |= FinalLayoutEntry.InsetMaskRight;
+        if (ext.InsetTop.TryResolve(basisH, out _)) mask |= FinalLayoutEntry.InsetMaskTop;
+        if (ext.InsetBottom.TryResolve(basisH, out _)) mask |= FinalLayoutEntry.InsetMaskBottom;
+        return mask;
+    }
+
+    private static bool MatchesPositionedOuterBox(
+        in NodeLayoutSpec spec,
+        in ExtendedLayoutStyle ext,
+        LayoutRect cb,
+        in FinalLayoutEntry final)
+    {
+        var hasLeft = ext.InsetLeft.TryResolve(cb.Width, out var insetLeft);
+        var hasRight = ext.InsetRight.TryResolve(cb.Width, out var insetRight);
+        var hasTop = ext.InsetTop.TryResolve(cb.Height, out var insetTop);
+        var hasBottom = ext.InsetBottom.TryResolve(cb.Height, out var insetBottom);
+
+        byte currentInsetMask = 0;
+        if (hasLeft) currentInsetMask |= FinalLayoutEntry.InsetMaskLeft;
+        if (hasRight) currentInsetMask |= FinalLayoutEntry.InsetMaskRight;
+        if (hasTop) currentInsetMask |= FinalLayoutEntry.InsetMaskTop;
+        if (hasBottom) currentInsetMask |= FinalLayoutEntry.InsetMaskBottom;
+
+        // Any inset added or cleared to Auto (e.g. leaving/entering static position or inset-stretch) must escape cutoff.
+        if (currentInsetMask != final.InsetPresenceMask)
+        {
+            return false;
+        }
+
+        var autoL = (ext.AutoMargins & AutoMarginEdges.Left) != 0;
+        var autoR = (ext.AutoMargins & AutoMarginEdges.Right) != 0;
+        var autoT = (ext.AutoMargins & AutoMarginEdges.Top) != 0;
+        var autoB = (ext.AutoMargins & AutoMarginEdges.Bottom) != 0;
+
+        var mL = autoL ? 0f : spec.Margin.Left;
+        var mR = autoR ? 0f : spec.Margin.Right;
+        var mT = autoT ? 0f : spec.Margin.Top;
+        var mB = autoB ? 0f : spec.Margin.Bottom;
+
+        var insetsH = spec.Padding.Horizontal + spec.Border.Horizontal;
+        var insetsV = spec.Padding.Vertical + spec.Border.Vertical;
+
+        var explicitW = ResolveDimension(ext.Width, spec.HasExplicitWidth, spec.Width, cb.Width);
+        var explicitH = ResolveDimension(ext.Height, spec.HasExplicitHeight, spec.Height, cb.Height);
+        var hasExplicitW = float.IsFinite(explicitW);
+        var hasExplicitH = float.IsFinite(explicitH);
+
+        // Verify inset-stretched width/height mutations (e.g. changing right/bottom on an inset-stretched backdrop).
+        if (!hasExplicitW && hasLeft && hasRight)
+        {
+            var minW = MathF.Max(insetsH, ResolveMin(ext.MinWidth, spec.MinWidth, cb.Width));
+            var maxW = ResolveMax(ext.MaxWidth, cb.Width);
+            var stretchedW = ClampMinMax(MathF.Max(0f, cb.Width - insetLeft - insetRight - mL - mR), minW, maxW);
+            if (MathF.Abs(stretchedW - final.BorderWidth) > FloatEpsilon)
+            {
+                return false;
+            }
+        }
+
+        if (!hasExplicitH && hasTop && hasBottom)
+        {
+            var minH = MathF.Max(insetsV, ResolveMin(ext.MinHeight, spec.MinHeight, cb.Height));
+            var maxH = ResolveMax(ext.MaxHeight, cb.Height);
+            var stretchedH = ClampMinMax(MathF.Max(0f, cb.Height - insetTop - insetBottom - mT - mB), minH, maxH);
+            if (MathF.Abs(stretchedH - final.BorderHeight) > FloatEpsilon)
+            {
+                return false;
+            }
+        }
+
+        if (hasLeft && hasRight)
+        {
+            var expectedX = SolvePositionedAxis(cb.X, cb.Width, true, insetLeft, true, insetRight, final.BorderWidth, autoL, autoR, ref mL, ref mR, final.BorderX);
+            if (MathF.Abs(expectedX - final.BorderX) > FloatEpsilon) return false;
+        }
+        else if (hasLeft)
+        {
+            if (MathF.Abs((cb.X + insetLeft + mL) - final.BorderX) > FloatEpsilon) return false;
+        }
+        else if (hasRight)
+        {
+            if (MathF.Abs((cb.X + cb.Width - insetRight - mR - final.BorderWidth) - final.BorderX) > FloatEpsilon) return false;
+        }
+
+        if (hasTop && hasBottom)
+        {
+            var expectedY = SolvePositionedAxis(cb.Y, cb.Height, true, insetTop, true, insetBottom, final.BorderHeight, autoT, autoB, ref mT, ref mB, final.BorderY);
+            if (MathF.Abs(expectedY - final.BorderY) > FloatEpsilon) return false;
+        }
+        else if (hasTop)
+        {
+            if (MathF.Abs((cb.Y + insetTop + mT) - final.BorderY) > FloatEpsilon) return false;
+        }
+        else if (hasBottom)
+        {
+            if (MathF.Abs((cb.Y + cb.Height - insetBottom - mB - final.BorderHeight) - final.BorderY) > FloatEpsilon) return false;
         }
 
         return true;
@@ -652,6 +828,8 @@ public sealed class FlexLayoutEngine
                 maxHeight: maxH,
                 originX: 0f,
                 originY: 0f,
+                viewportRect: default,
+                absContainingBlock: default,
                 ref dummyLaidOut,
                 ref dummyBoundaries,
                 ref cacheStats);
@@ -773,6 +951,8 @@ public sealed class FlexLayoutEngine
         float maxHeight,
         float originX,
         float originY,
+        LayoutRect viewportRect,
+        LayoutRect absContainingBlock,
         ref int laidOut,
         ref int boundariesHit,
         ref LayoutCacheStatsAccumulator cacheStats)
@@ -827,18 +1007,31 @@ public sealed class FlexLayoutEngine
         var itemCount = topology.ChildCount;
         var items = ArrayPool<FlexItem>.Shared.Rent(itemCount);
         var lines = ArrayPool<FlexLine>.Shared.Rent(Math.Max(1, itemCount));
+        NodeId[]? outOfFlow = null;
+        var outOfFlowCount = 0;
 
         try
         {
-            // Step 1: Collect children & stably sort by CSS `order` only when needed.
+            // Step 1: Collect in-flow flex items (excluding position: absolute/fixed) & record out-of-flow nodes.
             var collected = 0;
             var needsSort = false;
             var prevOrder = int.MinValue;
             var child = topology.FirstChild;
-            while (!child.IsNone && collected < itemCount)
+            while (!child.IsNone)
             {
-                ref var cs = ref arena.GetLayoutSpec(child);
                 var ce = extTable is not null ? extTable.GetUnchecked(child) : default;
+                if (ce.Position is PositionType.Absolute or PositionType.Fixed)
+                {
+                    if (mode == RunMode.PerformLayout)
+                    {
+                        outOfFlow ??= ArrayPool<NodeId>.Shared.Rent(itemCount);
+                        outOfFlow[outOfFlowCount++] = child;
+                    }
+                    child = arena.GetTopology(child).NextSibling;
+                    continue;
+                }
+
+                ref var cs = ref arena.GetLayoutSpec(child);
                 var order = ce.Order;
                 if (collected > 0 && order < prevOrder)
                 {
@@ -851,6 +1044,12 @@ public sealed class FlexLayoutEngine
                 item.Node = child;
                 item.SourceIndex = collected;
                 item.Order = order;
+                item.Position = ce.Position;
+                if (ce.Position == PositionType.Relative)
+                {
+                    ComputeRelativeOffset(in ce, percentBasisW, percentBasisH, out item.RelOffsetX, out item.RelOffsetY);
+                }
+
                 item.FlexGrow = MathF.Max(0f, cs.FlexGrow);
                 item.FlexShrink = MathF.Max(0f, ce.HasFlexShrink ? ce.FlexShrink : cs.FlexShrink);
                 item.AutoMargins = ce.AutoMargins;
@@ -966,9 +1165,27 @@ public sealed class FlexLayoutEngine
 
             if (collected == 0)
             {
-                var emptyW = float.IsFinite(knownWidth) ? knownWidth : ClampMinMax(insetsH, minWidth, maxWidth);
-                var emptyH = float.IsFinite(knownHeight) ? knownHeight : ClampMinMax(insetsV, minHeight, maxHeight);
-                return new Size2F(emptyW, emptyH);
+                if (mode == RunMode.ComputeSize)
+                {
+                    var emptyW = float.IsFinite(knownWidth) ? knownWidth : ClampMinMax(insetsH, minWidth, maxWidth);
+                    var emptyH = float.IsFinite(knownHeight) ? knownHeight : ClampMinMax(insetsV, minHeight, maxHeight);
+                    return new Size2F(emptyW, emptyH);
+                }
+
+                // Still lay out out-of-flow (absolute/fixed) children even when there are no in-flow children.
+                if (outOfFlowCount > 0)
+                {
+                    var emptyContentBox = new LayoutRect(originX + padBorderL, originY + padBorderT, containerContentW, containerContentH);
+                    var nextAbsCB = ComputeNextAbsContainingBlock(in spec, in ext, originX, originY, knownWidth, knownHeight, absContainingBlock);
+                    for (var i = 0; i < outOfFlowCount; i++)
+                    {
+                        LayoutOutOfFlowChild(
+                            arena, extTable!, cache, outOfFlow![i],
+                            emptyContentBox, isRow, isMainReverse, isWrapReverse, justifyContent, alignItems,
+                            viewportRect, nextAbsCB, ref laidOut, ref boundariesHit, ref cacheStats);
+                    }
+                }
+                return new Size2F(knownWidth, knownHeight);
             }
 
             if (needsSort)
@@ -1071,7 +1288,6 @@ public sealed class FlexLayoutEngine
                         && item.EffectiveAlign == AlignItems.Stretch
                         && !HasCrossAutoMargins(item.AutoMargins, isRow))
                     {
-                        // Single-line definite cross container stretches this item directly without extra measurement.
                         item.HypotheticalCrossSize = ClampMinMax(containerCrossDefinite - item.MarginCross, item.MinCross, item.MaxCross);
                     }
                     else
@@ -1323,17 +1539,18 @@ public sealed class FlexLayoutEngine
                 }
             }
 
-            // Step 9: Recursively lay out each child at its final viewport-relative coordinates.
+            // Step 9a: Recursively lay out each in-flow child (applying relative offset when Position == Relative).
             var contentX = originX + padBorderL;
             var contentY = originY + padBorderT;
             var containerHasDefiniteMain = isRow ? hasDefiniteWidthForPercent : hasDefiniteHeightForPercent;
             var containerHasDefiniteCross = isRow ? hasDefiniteHeightForPercent : hasDefiniteWidthForPercent;
+            var nextAbsContainingBlock = ComputeNextAbsContainingBlock(in spec, in ext, originX, originY, knownWidth, knownHeight, absContainingBlock);
 
             for (var i = 0; i < collected; i++)
             {
                 ref var item = ref items[i];
-                var childX = contentX + (isRow ? item.MainPos : item.CrossPos);
-                var childY = contentY + (isRow ? item.CrossPos : item.MainPos);
+                var childX = contentX + (isRow ? item.MainPos : item.CrossPos) + item.RelOffsetX;
+                var childY = contentY + (isRow ? item.CrossPos : item.MainPos) + item.RelOffsetY;
                 var childW = isRow ? item.TargetMainSize : item.UsedCrossSize;
                 var childH = isRow ? item.UsedCrossSize : item.TargetMainSize;
                 var childMargin = new EdgeInsets(item.MarginTop, item.MarginRight, item.MarginBottom, item.MarginLeft);
@@ -1360,6 +1577,11 @@ public sealed class FlexLayoutEngine
                     borderHeight: childH,
                     parentContentWidth: percentBasisW,
                     parentContentHeight: percentBasisH,
+                    viewportRect: viewportRect,
+                    absContainingBlock: nextAbsContainingBlock,
+                    position: item.Position,
+                    relativeOffsetX: item.RelOffsetX,
+                    relativeOffsetY: item.RelOffsetY,
                     hasDefiniteWidthForPercent: childDefiniteW,
                     hasDefiniteHeightForPercent: childDefiniteH,
                     resolvedMargin: childMargin,
@@ -1368,13 +1590,302 @@ public sealed class FlexLayoutEngine
                     ref cacheStats);
             }
 
+            // Step 9b: Lay out out-of-flow (position: absolute | fixed) children against their containing blocks.
+            if (outOfFlowCount > 0)
+            {
+                var parentContentBox = new LayoutRect(contentX, contentY, containerContentW, containerContentH);
+                for (var i = 0; i < outOfFlowCount; i++)
+                {
+                    LayoutOutOfFlowChild(
+                        arena,
+                        extTable!,
+                        cache,
+                        outOfFlow![i],
+                        parentContentBox,
+                        isRow,
+                        isMainReverse,
+                        isWrapReverse,
+                        justifyContent,
+                        alignItems,
+                        viewportRect,
+                        nextAbsContainingBlock,
+                        ref laidOut,
+                        ref boundariesHit,
+                        ref cacheStats);
+                }
+            }
+
             return new Size2F(knownWidth, knownHeight);
         }
         finally
         {
             ArrayPool<FlexItem>.Shared.Return(items, clearArray: false);
             ArrayPool<FlexLine>.Shared.Return(lines, clearArray: false);
+            if (outOfFlow is not null)
+            {
+                ArrayPool<NodeId>.Shared.Return(outOfFlow, clearArray: false);
+            }
         }
+    }
+
+    private void LayoutOutOfFlowChild(
+        NodeArena arena,
+        LayoutStyleTable extTable,
+        ArenaLayoutCache cache,
+        NodeId absNode,
+        LayoutRect parentContentBox,
+        bool parentIsRow,
+        bool parentIsMainReverse,
+        bool parentIsWrapReverse,
+        JustifyContent parentJustify,
+        AlignItems parentAlignItems,
+        LayoutRect viewportRect,
+        LayoutRect nextAbsContainingBlock,
+        ref int laidOut,
+        ref int boundariesHit,
+        ref LayoutCacheStatsAccumulator cacheStats)
+    {
+        ref var cs = ref arena.GetLayoutSpec(absNode);
+        var ce = extTable.GetUnchecked(absNode);
+
+        // position: fixed anchors to viewport; position: absolute anchors to nearest positioned ancestor's padding box.
+        var cb = ce.Position == PositionType.Fixed ? viewportRect : nextAbsContainingBlock;
+
+        var insetsH = cs.Padding.Horizontal + cs.Border.Horizontal;
+        var insetsV = cs.Padding.Vertical + cs.Border.Vertical;
+
+        var minW = MathF.Max(insetsH, ResolveMin(ce.MinWidth, cs.MinWidth, cb.Width));
+        var maxW = ResolveMax(ce.MaxWidth, cb.Width);
+        var minH = MathF.Max(insetsV, ResolveMin(ce.MinHeight, cs.MinHeight, cb.Height));
+        var maxH = ResolveMax(ce.MaxHeight, cb.Height);
+
+        var hasLeft = ce.InsetLeft.TryResolve(cb.Width, out var insetLeft);
+        var hasRight = ce.InsetRight.TryResolve(cb.Width, out var insetRight);
+        var hasTop = ce.InsetTop.TryResolve(cb.Height, out var insetTop);
+        var hasBottom = ce.InsetBottom.TryResolve(cb.Height, out var insetBottom);
+
+        var autoL = (ce.AutoMargins & AutoMarginEdges.Left) != 0;
+        var autoR = (ce.AutoMargins & AutoMarginEdges.Right) != 0;
+        var autoT = (ce.AutoMargins & AutoMarginEdges.Top) != 0;
+        var autoB = (ce.AutoMargins & AutoMarginEdges.Bottom) != 0;
+
+        var mL = autoL ? 0f : cs.Margin.Left;
+        var mR = autoR ? 0f : cs.Margin.Right;
+        var mT = autoT ? 0f : cs.Margin.Top;
+        var mB = autoB ? 0f : cs.Margin.Bottom;
+
+        var explicitW = ResolveDimension(ce.Width, cs.HasExplicitWidth, cs.Width, cb.Width);
+        var explicitH = ResolveDimension(ce.Height, cs.HasExplicitHeight, cs.Height, cb.Height);
+        var hasExplicitW = float.IsFinite(explicitW);
+        var hasExplicitH = float.IsFinite(explicitH);
+
+        var knownW = hasExplicitW
+            ? ClampMinMax(explicitW, minW, maxW)
+            : (hasLeft && hasRight
+                ? ClampMinMax(MathF.Max(0f, cb.Width - insetLeft - insetRight - mL - mR), minW, maxW)
+                : float.NaN);
+        var knownH = hasExplicitH
+            ? ClampMinMax(explicitH, minH, maxH)
+            : (hasTop && hasBottom
+                ? ClampMinMax(MathF.Max(0f, cb.Height - insetTop - insetBottom - mT - mB), minH, maxH)
+                : float.NaN);
+
+        var definiteW = float.IsFinite(knownW);
+        var definiteH = float.IsFinite(knownH);
+
+        float usedW;
+        float usedH;
+        if (definiteW && definiteH)
+        {
+            usedW = knownW;
+            usedH = knownH;
+        }
+        else
+        {
+            var availW = definiteW
+                ? AvailableSpace.Definite(knownW)
+                : AvailableSpace.Definite(MathF.Max(0f, cb.Width - (hasLeft ? insetLeft : 0f) - (hasRight ? insetRight : 0f) - mL - mR));
+            var availH = definiteH
+                ? AvailableSpace.Definite(knownH)
+                : AvailableSpace.Definite(MathF.Max(0f, cb.Height - (hasTop ? insetTop : 0f) - (hasBottom ? insetBottom : 0f) - mT - mB));
+
+            var measured = ComputeNodeSize(
+                arena, extTable, cache, absNode,
+                knownWidth: knownW,
+                knownHeight: knownH,
+                parentContentWidth: cb.Width,
+                parentContentHeight: cb.Height,
+                availWidth: availW,
+                availHeight: availH,
+                ref cacheStats);
+
+            usedW = definiteW ? knownW : ClampMinMax(measured.Width, minW, maxW);
+            usedH = definiteH ? knownH : ClampMinMax(measured.Height, minH, maxH);
+        }
+
+        // W3C CSS Flexbox §4.1 static position (used only when both insets on an axis are auto).
+        var staticX = parentContentBox.X + mL;
+        var staticY = parentContentBox.Y + mT;
+        if ((!hasLeft && !hasRight) || (!hasTop && !hasBottom))
+        {
+            var mainContainer = parentIsRow ? parentContentBox.Width : parentContentBox.Height;
+            var crossContainer = parentIsRow ? parentContentBox.Height : parentContentBox.Width;
+            var itemMainOuter = parentIsRow ? (usedW + mL + mR) : (usedH + mT + mB);
+            var itemCrossOuter = parentIsRow ? (usedH + mT + mB) : (usedW + mL + mR);
+
+            ComputeDistribution(parentJustify, mainContainer - itemMainOuter, count: 1, out var staticMainOffset, out _);
+            var staticMainPos = !parentIsMainReverse
+                ? (staticMainOffset + (parentIsRow ? mL : mT))
+                : (mainContainer - staticMainOffset - (parentIsRow ? mR : mB) - (parentIsRow ? usedW : usedH));
+
+            var effectiveAlign = ResolveAlignSelf(ce.AlignSelf, parentAlignItems);
+            var staticCrossPos = effectiveAlign switch
+            {
+                AlignItems.Center => (parentIsRow ? mT : mL) + (crossContainer - itemCrossOuter) * 0.5f,
+                AlignItems.End => !parentIsWrapReverse
+                    ? (crossContainer - (parentIsRow ? mB : mR) - (parentIsRow ? usedH : usedW))
+                    : (parentIsRow ? mT : mL),
+                _ => !parentIsWrapReverse
+                    ? (parentIsRow ? mT : mL)
+                    : (crossContainer - (parentIsRow ? mB : mR) - (parentIsRow ? usedH : usedW))
+            };
+
+            staticX = parentContentBox.X + (parentIsRow ? staticMainPos : staticCrossPos);
+            staticY = parentContentBox.Y + (parentIsRow ? staticCrossPos : staticMainPos);
+        }
+
+        var absX = SolvePositionedAxis(cb.X, cb.Width, hasLeft, insetLeft, hasRight, insetRight, usedW, autoL, autoR, ref mL, ref mR, staticX);
+        var absY = SolvePositionedAxis(cb.Y, cb.Height, hasTop, insetTop, hasBottom, insetBottom, usedH, autoT, autoB, ref mT, ref mB, staticY);
+
+        PerformNodeLayout(
+            arena,
+            extTable,
+            cache,
+            absNode,
+            borderX: absX,
+            borderY: absY,
+            borderWidth: usedW,
+            borderHeight: usedH,
+            parentContentWidth: cb.Width,
+            parentContentHeight: cb.Height,
+            viewportRect: viewportRect,
+            absContainingBlock: nextAbsContainingBlock,
+            position: ce.Position,
+            relativeOffsetX: 0f,
+            relativeOffsetY: 0f,
+            hasDefiniteWidthForPercent: definiteW,
+            hasDefiniteHeightForPercent: definiteH,
+            resolvedMargin: new EdgeInsets(mT, mR, mB, mL),
+            ref laidOut,
+            ref boundariesHit,
+            ref cacheStats);
+    }
+
+    private static LayoutRect ComputeNextAbsContainingBlock(
+        in NodeLayoutSpec spec,
+        in ExtendedLayoutStyle ext,
+        float originX,
+        float originY,
+        float borderWidth,
+        float borderHeight,
+        LayoutRect inheritedContainingBlock)
+    {
+        if (ext.Position == PositionType.Static)
+        {
+            return inheritedContainingBlock;
+        }
+
+        // CSS Positioned Layout §2.1: a positioned box's padding box is the containing block for absolute descendants.
+        return new LayoutRect(
+            originX + spec.Border.Left,
+            originY + spec.Border.Top,
+            MathF.Max(0f, borderWidth - spec.Border.Horizontal),
+            MathF.Max(0f, borderHeight - spec.Border.Vertical));
+    }
+
+    private static void ComputeRelativeOffset(
+        in ExtendedLayoutStyle ext,
+        float parentContentWidth,
+        float parentContentHeight,
+        out float offsetX,
+        out float offsetY)
+    {
+        offsetX = 0f;
+        offsetY = 0f;
+
+        // Per CSS Positioned Layout (LTR): `left` takes precedence over `right`, and `top` takes precedence over `bottom`.
+        if (!ext.InsetLeft.IsAuto && ext.InsetLeft.TryResolve(parentContentWidth, out var left))
+        {
+            offsetX = left;
+        }
+        else if (!ext.InsetRight.IsAuto && ext.InsetRight.TryResolve(parentContentWidth, out var right))
+        {
+            offsetX = -right;
+        }
+
+        if (!ext.InsetTop.IsAuto && ext.InsetTop.TryResolve(parentContentHeight, out var top))
+        {
+            offsetY = top;
+        }
+        else if (!ext.InsetBottom.IsAuto && ext.InsetBottom.TryResolve(parentContentHeight, out var bottom))
+        {
+            offsetY = -bottom;
+        }
+    }
+
+    private static float SolvePositionedAxis(
+        float cbOrigin,
+        float cbSize,
+        bool hasStart,
+        float insetStart,
+        bool hasEnd,
+        float insetEnd,
+        float usedSize,
+        bool autoMarginStart,
+        bool autoMarginEnd,
+        ref float marginStart,
+        ref float marginEnd,
+        float staticPos)
+    {
+        if (hasStart && hasEnd)
+        {
+            var remaining = cbSize - insetStart - insetEnd - usedSize - marginStart - marginEnd;
+            if (autoMarginStart && autoMarginEnd)
+            {
+                if (remaining >= 0f)
+                {
+                    marginStart = remaining * 0.5f;
+                    marginEnd = remaining * 0.5f;
+                }
+                else
+                {
+                    marginStart = 0f;
+                    marginEnd = remaining;
+                }
+            }
+            else if (autoMarginStart)
+            {
+                marginStart = remaining;
+            }
+            else if (autoMarginEnd)
+            {
+                marginEnd = remaining;
+            }
+
+            return cbOrigin + insetStart + marginStart;
+        }
+
+        if (hasStart)
+        {
+            return cbOrigin + insetStart + marginStart;
+        }
+
+        if (hasEnd)
+        {
+            return cbOrigin + cbSize - insetEnd - marginEnd - usedSize;
+        }
+
+        return staticPos;
     }
 
     private static void ResolveLineFlexibleLengths(
