@@ -3,12 +3,19 @@
     <!-- Default builds as net11.0 shared contract; pass -p:EnableWasmTarget=true after installing wasm-tools workload -->
     <TargetFrameworks Condition="'$(EnableWasmTarget)' == 'true'">net11.0;net11.0-browser</TargetFrameworks>
     <TargetFramework Condition="'$(EnableWasmTarget)' != 'true'">net11.0</TargetFramework>
+    <DefineConstants Condition="'$(TargetFramework)' == 'net11.0-browser'">$(DefineConstants);BROWSER</DefineConstants>
     <RootNamespace>WowUI.Platform.Browser</RootNamespace>
-    <Description>Browser and WebAssembly platform host abstractions and target scaffolding for WowUI.</Description>
-    <PackageTags>wowui;platform;browser;wasm;webgpu;aot;dotnet</PackageTags>
+    <Description>Browser and WebAssembly platform host with Skwasm / SkiaSharp backend, JS interop, hidden-input CJK IME bridge, web font loader, ARIA accessibility projection, and wowui-skwasm.js runtime.</Description>
+    <PackageTags>wowui;platform;browser;wasm;skwasm;skia;ime;aria;aot;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Platform.Abstractions\WowUI.Platform.Abstractions.csproj" />
     <ProjectReference Include="..\WowUI.Rendering.Web\WowUI.Rendering.Web.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="wwwroot\wowui-skwasm.js"
+          Pack="true"
+          PackagePath="contentFiles\any\any\wwwroot\wowui-skwasm.js"
+          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

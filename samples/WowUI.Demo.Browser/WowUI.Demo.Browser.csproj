@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Default builds as net11.0 (runs real SkiaSharp on Windows/Linux/macOS); pass -p:EnableWasmTarget=true when wasm-tools workload is installed -->
+    <TargetFrameworks Condition="'$(EnableWasmTarget)' == 'true'">net11.0;net11.0-browser</TargetFrameworks>
+    <TargetFramework Condition="'$(EnableWasmTarget)' != 'true'">net11.0</TargetFramework>
+    <RootNamespace>WowUI.Demo.Browser</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Demo.Shared\WowUI.Demo.Shared.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Platform.Browser\WowUI.Platform.Browser.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Rendering.Web\WowUI.Rendering.Web.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.AntDesign\WowUI.AntDesign.csproj" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux"
+                      Condition="'$(TargetFramework)' != 'net11.0-browser'" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="wwwroot\index.html" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

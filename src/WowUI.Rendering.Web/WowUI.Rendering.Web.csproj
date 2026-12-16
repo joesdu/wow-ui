@@ -1,11 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
+    <!-- Default builds as net11.0 (runs real SkiaSharp on Windows/Linux/macOS); pass -p:EnableWasmTarget=true when wasm-tools workload is installed -->
+    <TargetFrameworks Condition="'$(EnableWasmTarget)' == 'true'">net11.0;net11.0-browser</TargetFrameworks>
+    <TargetFramework Condition="'$(EnableWasmTarget)' != 'true'">net11.0</TargetFramework>
     <RootNamespace>WowUI.Rendering.Web</RootNamespace>
-    <Description>Binary DisplayList IR v2 (WOW2) encoder and decoder for WebGPU and WebGL2 browser rendering in WowUI.</Description>
-    <PackageTags>wowui;rendering;webgpu;webgl2;wasm;aot;dotnet</PackageTags>
+    <Description>Skwasm / SkiaSharp WebAssembly DisplayList rendering backend (D-01) and binary DisplayList IR v2 (WOW2) codec for browser rendering in WowUI.</Description>
+    <PackageTags>wowui;rendering;skia;skwasm;webgpu;webgl2;wasm;aot;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Rendering.Abstractions\WowUI.Rendering.Abstractions.csproj" />
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="SkiaSharp.NativeAssets.WebAssembly"
+                      Condition="'$(TargetFramework)' == 'net11.0-browser' or '$(RuntimeIdentifier)' == 'browser-wasm'" />
   </ItemGroup>
 </Project>

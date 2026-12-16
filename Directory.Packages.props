@@ -10,6 +10,11 @@
     <!-- Native GPU Renderer -->
     <PackageVersion Include="Avalonia.NImpeller" Version="3.50.0.7" />
 
+    <!-- WebAssembly Skwasm / Skia Renderer (D-01 Confirmed) -->
+    <PackageVersion Include="SkiaSharp" Version="3.119.4" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.WebAssembly" Version="3.119.4" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.Linux" Version="3.119.4" />
+
     <!-- Pure-Managed SIMD Image Codecs (MIT, AOT-safe, zero native deps; D-07) -->
     <PackageVersion Include="Sdcb.SimdCodecs.Abstractions" Version="2.1.0" />
     <PackageVersion Include="Sdcb.SimdCodecs.Png" Version="2.1.0" />

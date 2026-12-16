@@ -1,0 +1,2091 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Numerics;
+using SkiaSharp;
+using WowUI.Core;
+using WowUI.Layout;
+using WowUI.Rendering.Abstractions;
+
+namespace WowUI.Rendering.Web;
+
+/// <summary>Active surface mode used by <see cref="SkiaWasmRenderBackend"/>.</summary>
+public enum SkiaWasmSurfaceMode : byte
+{
+    /// <summary>CPU raster RGBA8888 <see cref="SKSurface"/> with zero-copy linear memory exposure (browser 2D canvas fallback and desktop/headless tests).</summary>
+    CpuRaster = 0,
+
+    /// <summary>Hardware-accelerated WebGL2 / OpenGL ES <see cref="GRContext"/> + <see cref="SKSurface"/> (Skwasm GPU target in browser WASM).</summary>
+    WebGl2Gpu = 1
+}
+
+/// <summary>
+/// Primary WebAssembly rendering backend (Confirmed D-01: Skwasm / SkiaSharp 3.119.4) implementing both
+/// <see cref="IRenderBackend"/> and <see cref="IRichTextMeasurer"/> over WowUI's platform-agnostic
+/// <see cref="DisplayList"/> IR.
+/// <para>
+/// Supports both hardware WebGL2 GPU surfaces (<see cref="GRContext.CreateGl"/> + <see cref="SKSurface"/>) in browser WASM
+/// and CPU raster RGBA8888 <see cref="SKSurface"/> with zero-copy <see cref="ReadOnlySpan{T}"/> pixel access,
+/// PNG/BMP snapshot export, version-keyed <see cref="SKPicture"/> RepaintBoundary caching, and LRU <see cref="SKImage"/> textures.
+/// </para>
+/// </summary>
+public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer
+{
+    private const float UnconstrainedParagraphWidth = 100_000f;
+    private const int MaxCachedParagraphs = 512;
+    private const int MaxCachedMeasures = 1024;
+
+    private readonly record struct CachedSkiaLayer(uint Version, SKPicture Picture, int CommandCount, SKRect CullRect);
+    private readonly record struct MeasureCacheKey(string Text, float FontSize, int FontWeight, float LineHeight, string Family, int MaxWidthQuarterPx, long FontEpoch);
+
+    private readonly record struct StyledToken(
+        string Text,
+        SKTypeface Typeface,
+        float FontSize,
+        uint ColorRgba,
+        uint BackgroundRgba,
+        float LineHeightMultiplier,
+        TextDecorations Decorations,
+        uint DecorationColorRgba,
+        bool IsNewline);
+
+    private readonly record struct LaidOutRun(
+        string Text,
+        SKTypeface Typeface,
+        float FontSize,
+        float XOffset,
+        float Width,
+        float Ascent,
+        float Descent,
+        uint ColorRgba,
+        uint BackgroundRgba,
+        TextDecorations Decorations,
+        uint DecorationColorRgba,
+        float UnderlinePosition,
+        float UnderlineThickness,
+        float StrikeoutPosition,
+        float StrikeoutThickness);
+
+    private sealed class LaidOutLine
+    {
+        public List<LaidOutRun> Runs { get; } = new(4);
+        public float Width;
+        public float Height;
+        public float Ascent;
+        public float Descent;
+        public float BaselineOffset;
+        public float IdeographicOffset;
+    }
+
+    private sealed class LaidOutParagraph
+    {
+        public List<LaidOutLine> Lines { get; } = new(2);
+        public float MaxLineWidth;
+        public float TotalHeight;
+        public float FirstLineAlphabeticBaseline;
+        public float FirstLineIdeographicBaseline;
+        public float MinIntrinsicWidth;
+        public float MaxIntrinsicWidth;
+        public bool DidExceedMaxLines;
+        public TextAlignment Alignment;
+    }
+
+    private sealed class ParagraphCacheKey : IEquatable<ParagraphCacheKey>
+    {
+        private readonly string _text;
+        private readonly float _fontSize;
+        private readonly uint _colorRgba;
+        private readonly int _layoutWidthQuarterPx;
+        private readonly long _fontEpoch;
+        private readonly int _fontWeight;
+        private readonly TextFontStyle _fontStyle;
+        private readonly float _lineHeight;
+        private readonly uint _maxLines;
+        private readonly string? _ellipsis;
+        private readonly string? _fontFamily;
+        private readonly TextAlignment _alignment;
+        private readonly TextDecorations _decorations;
+        private readonly uint _decorationColorRgba;
+        private readonly string[]? _fallbackChain;
+        private readonly TextSpanRun[]? _spans;
+        private readonly int _hashCode;
+
+        public ParagraphCacheKey(string text, float fontSize, uint colorRgba, int layoutWidthQuarterPx, long fontEpoch, TextParagraphStyle? style)
+        {
+            _text = text;
+            _fontSize = fontSize;
+            _colorRgba = colorRgba;
+            _layoutWidthQuarterPx = layoutWidthQuarterPx;
+            _fontEpoch = fontEpoch;
+            _fontWeight = style?.FontWeight ?? 500;
+            _fontStyle = style?.FontStyle ?? TextFontStyle.Normal;
+            _lineHeight = style?.LineHeight ?? 0f;
+            _maxLines = style?.MaxLines ?? 0u;
+            _ellipsis = style?.Ellipsis;
+            _fontFamily = style?.FontFamily;
+            _alignment = style?.Alignment ?? TextAlignment.Left;
+            _decorations = style?.Decorations ?? TextDecorations.None;
+            _decorationColorRgba = style?.DecorationColorRgba ?? 0u;
+
+            if (style?.FontFallbackChain is { Count: > 0 } fc)
+            {
+                _fallbackChain = new string[fc.Count];
+                for (var i = 0; i < fc.Count; i++) _fallbackChain[i] = fc[i];
+            }
+
+            if (style?.Spans is { Count: > 0 } sp)
+            {
+                _spans = new TextSpanRun[sp.Count];
+                for (var i = 0; i < sp.Count; i++) _spans[i] = sp[i];
+            }
+
+            var hc = new HashCode();
+            hc.Add(_text, StringComparer.Ordinal);
+            hc.Add(_fontSize);
+            hc.Add(_colorRgba);
+            hc.Add(_layoutWidthQuarterPx);
+            hc.Add(_fontEpoch);
+            hc.Add(_fontWeight);
+            hc.Add(_fontStyle);
+            hc.Add(_lineHeight);
+            hc.Add(_maxLines);
+            hc.Add(_ellipsis, StringComparer.Ordinal);
+            hc.Add(_fontFamily, StringComparer.OrdinalIgnoreCase);
+            hc.Add(_alignment);
+            hc.Add(_decorations);
+            hc.Add(_decorationColorRgba);
+            if (_fallbackChain is not null)
+            {
+                for (var i = 0; i < _fallbackChain.Length; i++) hc.Add(_fallbackChain[i], StringComparer.OrdinalIgnoreCase);
+            }
+            if (_spans is not null)
+            {
+                for (var i = 0; i < _spans.Length; i++) hc.Add(_spans[i]);
+            }
+            _hashCode = hc.ToHashCode();
+        }
+
+        public bool Equals(ParagraphCacheKey? other)
+        {
+            if (other is null) return false;
+            if (ReferenceEquals(this, other)) return true;
+            if (_hashCode != other._hashCode
+                || _layoutWidthQuarterPx != other._layoutWidthQuarterPx
+                || _fontEpoch != other._fontEpoch
+                || _colorRgba != other._colorRgba
+                || _fontWeight != other._fontWeight
+                || _fontStyle != other._fontStyle
+                || _maxLines != other._maxLines
+                || _alignment != other._alignment
+                || _decorations != other._decorations
+                || _decorationColorRgba != other._decorationColorRgba
+                || _fontSize != other._fontSize
+                || _lineHeight != other._lineHeight
+                || !string.Equals(_text, other._text, StringComparison.Ordinal)
+                || !string.Equals(_ellipsis, other._ellipsis, StringComparison.Ordinal)
+                || !string.Equals(_fontFamily, other._fontFamily, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if ((_fallbackChain?.Length ?? 0) != (other._fallbackChain?.Length ?? 0)) return false;
+            if (_fallbackChain is not null && other._fallbackChain is not null)
+            {
+                for (var i = 0; i < _fallbackChain.Length; i++)
+                {
+                    if (!string.Equals(_fallbackChain[i], other._fallbackChain[i], StringComparison.OrdinalIgnoreCase)) return false;
+                }
+            }
+
+            if ((_spans?.Length ?? 0) != (other._spans?.Length ?? 0)) return false;
+            if (_spans is not null && other._spans is not null)
+            {
+                for (var i = 0; i < _spans.Length; i++)
+                {
+                    if (_spans[i] != other._spans[i]) return false;
+                }
+            }
+
+            return true;
+        }
+
+        public override bool Equals(object? obj) => obj is ParagraphCacheKey other && Equals(other);
+        public override int GetHashCode() => _hashCode;
+    }
+
+    private sealed class SkiaTextMeasurer(SkiaWasmRenderBackend backend) : ITextMeasurer
+    {
+        public bool IsNativeBacked => !backend.IsDisposed;
+        public TextMetrics Measure(in TextMeasureRequest request) => backend.MeasureTextCached(in request);
+    }
+
+    private readonly SkiaFontManager _fontManager;
+    private readonly bool _ownsFontManager;
+    private readonly SkiaTextureCache _textureCache;
+    private readonly SkiaTextMeasurer _textMeasurer;
+    private readonly Dictionary<uint, CachedSkiaLayer> _pictureLayerCache = new();
+    private readonly Dictionary<ParagraphCacheKey, LaidOutParagraph> _paragraphCache = new();
+    private readonly Dictionary<MeasureCacheKey, TextMetrics> _textMetricsCache = new();
+    private readonly List<ScriptFontRun> _scriptRunScratch = new(8);
+
+    private readonly SKPaint _fillPaint = new()
+    {
+        Style = SKPaintStyle.Fill,
+        IsAntialias = true
+    };
+
+    private readonly SKPaint _strokePaint = new()
+    {
+        Style = SKPaintStyle.Stroke,
+        IsAntialias = true
+    };
+
+    private readonly SKPaint _textPaint = new()
+    {
+        Style = SKPaintStyle.Fill,
+        IsAntialias = true
+    };
+
+    private readonly SKPaint _decoPaint = new()
+    {
+        Style = SKPaintStyle.Stroke,
+        IsAntialias = true
+    };
+
+    // Active surface resources (CPU raster or WebGL2 GPU)
+    private SkiaWasmSurfaceMode _surfaceMode = SkiaWasmSurfaceMode.CpuRaster;
+    private GRGlInterface? _glInterface;
+    private GRContext? _grContext;
+    private GRBackendRenderTarget? _glRenderTarget;
+    private uint _glFramebufferId;
+    private int _glSampleCount;
+    private int _glStencilBits = 8;
+
+    private SKSurface? _surface;
+    private SKPixmap? _surfacePixmap;
+    private int _surfacePhysicalWidth;
+    private int _surfacePhysicalHeight;
+    private float _surfaceScaleFactor = 1f;
+    private bool _isSurfaceMinimized;
+
+    private int _submittedFrames;
+    private int _lastCommandCount;
+    private long _displayListCacheHits;
+    private long _displayListCacheMisses;
+    private double _lastRasterMs;
+    private bool _disposed;
+
+    /// <summary>Creates a new Skwasm / SkiaSharp rendering backend.</summary>
+    public SkiaWasmRenderBackend(
+        FontRegistryOptions? fontOptions = null,
+        long maxTextureCacheBytes = SkiaTextureCache.DefaultMaxBytes,
+        SkiaFontManager? sharedFontManager = null)
+    {
+        if (sharedFontManager is not null)
+        {
+            _fontManager = sharedFontManager;
+            _ownsFontManager = false;
+        }
+        else
+        {
+            _fontManager = new SkiaFontManager(fontOptions);
+            _ownsFontManager = true;
+        }
+
+        _textureCache = new SkiaTextureCache(maxTextureCacheBytes);
+        _textMeasurer = new SkiaTextMeasurer(this);
+    }
+
+    /// <inheritdoc />
+    public string BackendName => _surfaceMode == SkiaWasmSurfaceMode.WebGl2Gpu
+        ? "Skwasm (SkiaSharp WebGL2 GPU)"
+        : "Skwasm (SkiaSharp CPU Raster)";
+
+    /// <inheritdoc />
+    public RenderExecutionMode ExecutionMode => RenderExecutionMode.SingleThreaded;
+
+    /// <inheritdoc />
+    public ITextMeasurer TextMeasurer => _textMeasurer;
+
+    /// <inheritdoc />
+    public IRichTextMeasurer RichTextMeasurer => this;
+
+    /// <summary>Font manager backing glyph shaping and web font registration.</summary>
+    public SkiaFontManager FontManager => _fontManager;
+
+    /// <summary>LRU <see cref="SKImage"/> texture cache backing <see cref="DisplayListCommandKind.DrawImage"/>.</summary>
+    public SkiaTextureCache TextureCache => _textureCache;
+
+    /// <summary>Current rendering surface mode (<see cref="SkiaWasmSurfaceMode.WebGl2Gpu"/> or <see cref="SkiaWasmSurfaceMode.CpuRaster"/>).</summary>
+    public SkiaWasmSurfaceMode SurfaceMode => _surfaceMode;
+
+    /// <summary>True when a hardware WebGL2 / OpenGL ES <see cref="GRContext"/> surface is attached.</summary>
+    public bool IsWebGl2Active => _surfaceMode == SkiaWasmSurfaceMode.WebGl2Gpu && _grContext is not null && _surface is not null;
+
+    /// <summary>True once <see cref="Dispose"/> has been called.</summary>
+    public bool IsDisposed => _disposed;
+
+    /// <summary>Current physical pixel width of the active Skia surface.</summary>
+    public int SurfacePhysicalWidth => _surfacePhysicalWidth;
+
+    /// <summary>Current physical pixel height of the active Skia surface.</summary>
+    public int SurfacePhysicalHeight => _surfacePhysicalHeight;
+
+    /// <summary>Current HiDPI scale factor (<c>devicePixelRatio</c>).</summary>
+    public float SurfaceScaleFactor => _surfaceScaleFactor;
+
+    /// <summary>Total frames submitted and rasterized.</summary>
+    public int SubmittedFrames => _submittedFrames;
+
+    /// <summary>Number of draw commands in the most recently submitted frame.</summary>
+    public int LastCommandCount => _lastCommandCount;
+
+    /// <summary>Duration in milliseconds of the most recent frame rasterization.</summary>
+    public double LastRasterMs => _lastRasterMs;
+
+    /// <summary>
+    /// Zero-copy view over the most recently rendered RGBA8888 premultiplied pixel buffer when running in
+    /// <see cref="SkiaWasmSurfaceMode.CpuRaster"/> mode (empty if no frame has been rendered yet or in WebGL2 GPU mode).
+    /// </summary>
+    public ReadOnlySpan<byte> PixelBufferRgba =>
+        !_disposed && _surfacePixmap is not null
+            ? _surfacePixmap.GetPixelSpan()
+            : ReadOnlySpan<byte>.Empty;
+
+    /// <summary>
+    /// Raw native address of the RGBA8888 pixel buffer in linear memory for zero-copy WASM <c>HEAPU8</c> blitting
+    /// (zero when no CPU raster surface is active).
+    /// </summary>
+    public nint PixelBufferAddress => !_disposed && _surfacePixmap is not null ? _surfacePixmap.GetPixels() : 0;
+
+    /// <summary>Byte stride per scanline of the active CPU raster surface (<c>SurfacePhysicalWidth * 4</c>).</summary>
+    public int PixelBufferRowBytes => !_disposed && _surfacePixmap is not null ? _surfacePixmap.RowBytes : 0;
+
+    /// <summary>
+    /// Optional callback invoked at the end of every <see cref="SubmitFrame"/> once Skia has flushed the frame,
+    /// allowing browser hosts to blit linear memory pixels or present the WebGL2 framebuffer.
+    /// </summary>
+    public event Action<int, int, float>? FramePresented;
+
+    /// <summary>
+    /// Attempts to attach a Skwasm WebGL2 / OpenGL ES <see cref="GRContext"/> surface wrapping the specified framebuffer.
+    /// Returns <see langword="false"/> without throwing when no active GL/WebGL2 context exists (leaving CPU raster active).
+    /// </summary>
+    public bool TryAttachWebGl2Surface(
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor = 1f,
+        uint framebufferId = 0u,
+        int sampleCount = 0,
+        int stencilBits = 8,
+        GRGlGetProcedureAddressDelegate? glProcLoader = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (physicalWidth <= 0 || physicalHeight <= 0)
+        {
+            return false;
+        }
+
+        GRGlInterface? glInterface = null;
+        GRContext? grContext = null;
+        GRBackendRenderTarget? renderTarget = null;
+        SKSurface? gpuSurface = null;
+
+        try
+        {
+            glInterface = glProcLoader is not null
+                ? GRGlInterface.Create(glProcLoader)
+                : GRGlInterface.Create();
+            if (glInterface is null || !glInterface.Validate())
+            {
+                glInterface?.Dispose();
+                return false;
+            }
+
+            grContext = GRContext.CreateGl(glInterface);
+            if (grContext is null)
+            {
+                glInterface.Dispose();
+                return false;
+            }
+
+            var fbInfo = new GRGlFramebufferInfo(framebufferId, SKColorType.Rgba8888.ToGlSizedFormat());
+            renderTarget = new GRBackendRenderTarget(physicalWidth, physicalHeight, sampleCount, stencilBits, fbInfo);
+            gpuSurface = SKSurface.Create(grContext, renderTarget, GRSurfaceOrigin.BottomLeft, SKColorType.Rgba8888);
+            if (gpuSurface is null)
+            {
+                renderTarget.Dispose();
+                grContext.Dispose();
+                glInterface.Dispose();
+                return false;
+            }
+
+            ReleaseSurfaceResources();
+
+            _glInterface = glInterface;
+            _grContext = grContext;
+            _glRenderTarget = renderTarget;
+            _glFramebufferId = framebufferId;
+            _glSampleCount = sampleCount;
+            _glStencilBits = stencilBits;
+            _surface = gpuSurface;
+            _surfaceMode = SkiaWasmSurfaceMode.WebGl2Gpu;
+            _surfacePhysicalWidth = physicalWidth;
+            _surfacePhysicalHeight = physicalHeight;
+            _surfaceScaleFactor = MathF.Max(0.5f, scaleFactor);
+            _isSurfaceMinimized = false;
+            return true;
+        }
+        catch
+        {
+            gpuSurface?.Dispose();
+            renderTarget?.Dispose();
+            grContext?.Dispose();
+            glInterface?.Dispose();
+            return false;
+        }
+    }
+
+    /// <summary>Detaches any active WebGL2 GPU surface and reverts cleanly to CPU raster mode.</summary>
+    public void DetachWebGl2Surface()
+    {
+        if (_disposed) return;
+        if (_surfaceMode != SkiaWasmSurfaceMode.WebGl2Gpu) return;
+        ReleaseSurfaceResources();
+        _surfaceMode = SkiaWasmSurfaceMode.CpuRaster;
+    }
+
+    /// <summary>Invalidates all cached paragraph layouts and text metrics (called automatically after web fonts load).</summary>
+    public void InvalidateTextCaches()
+    {
+        _paragraphCache.Clear();
+        _textMetricsCache.Clear();
+    }
+
+    /// <inheritdoc />
+    public void OnSurfaceChanged(int physicalWidth, int physicalHeight, float scaleFactor = 1f)
+    {
+        if (_disposed) return;
+
+        var clampedScale = MathF.Max(0.5f, scaleFactor);
+        _surfaceScaleFactor = clampedScale;
+
+        if (physicalWidth <= 0 || physicalHeight <= 0)
+        {
+            _isSurfaceMinimized = true;
+            _surfacePhysicalWidth = 0;
+            _surfacePhysicalHeight = 0;
+            return;
+        }
+
+        _isSurfaceMinimized = false;
+        if (_surface is not null && physicalWidth == _surfacePhysicalWidth && physicalHeight == _surfacePhysicalHeight)
+        {
+            return;
+        }
+
+        EnsureSurface(physicalWidth, physicalHeight);
+    }
+
+    /// <inheritdoc />
+    public void SubmitFrame(DisplayList displayList, float viewportWidth, float viewportHeight, float scaleFactor)
+    {
+        ArgumentNullException.ThrowIfNull(displayList);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (_isSurfaceMinimized || viewportWidth <= 0f || viewportHeight <= 0f)
+        {
+            return;
+        }
+
+        var t0 = Stopwatch.GetTimestamp();
+        var clampedScale = MathF.Max(0.5f, scaleFactor);
+        _surfaceScaleFactor = clampedScale;
+
+        var targetPhysWidth = Math.Max(1, (int)MathF.Ceiling(viewportWidth * clampedScale));
+        var targetPhysHeight = Math.Max(1, (int)MathF.Ceiling(viewportHeight * clampedScale));
+
+        EnsureSurface(targetPhysWidth, targetPhysHeight);
+        if (_surface is null)
+        {
+            return;
+        }
+
+        RetireCachedLayers(displayList);
+
+        var canvas = _surface.Canvas;
+        canvas.Clear(ToSkColor(displayList.ClearColorRgba));
+
+        var rootSave = canvas.Save();
+        canvas.Scale(clampedScale, clampedScale);
+        ReplayCommands(displayList, displayList, canvas);
+        canvas.RestoreToCount(rootSave);
+
+        _surface.Flush();
+        _grContext?.Flush();
+
+        _submittedFrames++;
+        _lastCommandCount = displayList.CommandCount;
+        _lastRasterMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+
+        FramePresented?.Invoke(_surfacePhysicalWidth, _surfacePhysicalHeight, clampedScale);
+    }
+
+    /// <inheritdoc />
+    public void Flush()
+    {
+        if (_disposed) return;
+        _surface?.Flush();
+        _grContext?.Flush();
+    }
+
+    /// <summary>Samples a single RGBA8888 pixel from the most recent CPU raster frame (returns transparent black if out of bounds).</summary>
+    public (byte R, byte G, byte B, byte A) SamplePixelRgba(int x, int y)
+    {
+        if (_disposed || _surfacePixmap is null) return (0, 0, 0, 0);
+        if ((uint)x >= (uint)_surfacePhysicalWidth || (uint)y >= (uint)_surfacePhysicalHeight)
+        {
+            return (0, 0, 0, 0);
+        }
+
+        var span = _surfacePixmap.GetPixelSpan();
+        var offset = y * _surfacePixmap.RowBytes + x * 4;
+        if (offset + 3 >= span.Length) return (0, 0, 0, 0);
+        return (span[offset], span[offset + 1], span[offset + 2], span[offset + 3]);
+    }
+
+    /// <summary>Encodes the most recent rendered Skia surface as a lossless PNG file at <paramref name="path"/>.</summary>
+    public bool SaveSnapshotPng(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_surface is null || _surfacePhysicalWidth <= 0 || _surfacePhysicalHeight <= 0)
+        {
+            return false;
+        }
+
+        using var snapshot = _surface.Snapshot();
+        if (snapshot is null) return false;
+        using var data = snapshot.Encode(SKEncodedImageFormat.Png, 100);
+        if (data is null) return false;
+
+        var fullPath = Path.GetFullPath(path);
+        var dir = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        using var fs = File.Open(fullPath, FileMode.Create, FileAccess.Write, FileShare.None);
+        data.SaveTo(fs);
+        return true;
+    }
+
+    /// <summary>
+    /// Writes the most recent rendered frame as an uncompressed 32-bit BI_RGB Windows BMP file at <paramref name="path"/>
+    /// (compatible with <c>VisualRegressionComparer</c> and <c>build/visual-diff.ps1</c>).
+    /// </summary>
+    public bool SaveSnapshotBmp(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_surface is null || _surfacePhysicalWidth <= 0 || _surfacePhysicalHeight <= 0)
+        {
+            return false;
+        }
+
+        var width = _surfacePhysicalWidth;
+        var height = _surfacePhysicalHeight;
+        var pixelBytes = width * height * 4;
+        SKBitmap? readbackBitmap = null;
+        ReadOnlySpan<byte> rgba;
+        int rowBytes;
+
+        if (_surfacePixmap is not null)
+        {
+            rgba = _surfacePixmap.GetPixelSpan();
+            rowBytes = _surfacePixmap.RowBytes;
+        }
+        else
+        {
+            var info = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+            readbackBitmap = new SKBitmap(info);
+            if (!_surface.ReadPixels(info, readbackBitmap.GetPixels(), readbackBitmap.RowBytes, 0, 0))
+            {
+                readbackBitmap.Dispose();
+                return false;
+            }
+            rgba = readbackBitmap.GetPixelSpan();
+            rowBytes = readbackBitmap.RowBytes;
+        }
+
+        try
+        {
+            const int headerSize = 14 + 40;
+            var fileBytes = new byte[headerSize + pixelBytes];
+            var dst = fileBytes.AsSpan();
+
+            // BITMAPFILEHEADER (14 bytes)
+            dst[0] = (byte)'B';
+            dst[1] = (byte)'M';
+            BinaryPrimitives.WriteUInt32LittleEndian(dst[2..], (uint)fileBytes.Length);
+            BinaryPrimitives.WriteUInt32LittleEndian(dst[10..], headerSize);
+
+            // BITMAPINFOHEADER (40 bytes), top-down (negative height) 32-bit BI_RGB BGRA
+            BinaryPrimitives.WriteUInt32LittleEndian(dst[14..], 40u);
+            BinaryPrimitives.WriteInt32LittleEndian(dst[18..], width);
+            BinaryPrimitives.WriteInt32LittleEndian(dst[22..], -height);
+            BinaryPrimitives.WriteUInt16LittleEndian(dst[26..], 1);
+            BinaryPrimitives.WriteUInt16LittleEndian(dst[28..], 32);
+            BinaryPrimitives.WriteUInt32LittleEndian(dst[30..], 0u); // BI_RGB
+            BinaryPrimitives.WriteUInt32LittleEndian(dst[34..], (uint)pixelBytes);
+
+            var outIdx = headerSize;
+            for (var y = 0; y < height; y++)
+            {
+                var rowStart = y * rowBytes;
+                for (var x = 0; x < width; x++)
+                {
+                    var s = rowStart + x * 4;
+                    var r = rgba[s];
+                    var g = rgba[s + 1];
+                    var b = rgba[s + 2];
+                    var a = rgba[s + 3];
+                    dst[outIdx++] = b;
+                    dst[outIdx++] = g;
+                    dst[outIdx++] = r;
+                    dst[outIdx++] = a;
+                }
+            }
+
+            var fullPath = Path.GetFullPath(path);
+            var dir = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            File.WriteAllBytes(fullPath, fileBytes);
+            return true;
+        }
+        finally
+        {
+            readbackBitmap?.Dispose();
+        }
+    }
+
+    /// <inheritdoc />
+    public RichTextMetrics MeasureRichText(string? plainText, float defaultFontSize, float maxWidth, TextParagraphStyle? style)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var fontSize = defaultFontSize > 0f ? defaultFontSize : 14f;
+        var hasConstraint = float.IsFinite(maxWidth) && maxWidth > 0f;
+        var layoutWidth = hasConstraint ? maxWidth : UnconstrainedParagraphWidth;
+        var hasSpans = style?.Spans is { Count: > 0 };
+        var effectivePlain = hasSpans ? TextParagraphStyle.ConcatenateSpans(style!.Spans!) : (plainText ?? string.Empty);
+
+        EnsureFontsForParagraph(effectivePlain, style);
+
+        if (effectivePlain.Length == 0)
+        {
+            var tf = _fontManager.ResolveTypeface(style?.FontFamily, style?.FontWeight ?? 500, style?.FontStyle ?? TextFontStyle.Normal);
+            ComputeLineMetrics(tf, fontSize, style?.LineHeight ?? 0f, out var lineH, out var baseline, out var ideo, out _, out _);
+            return new RichTextMetrics(
+                Width: 0f,
+                Height: lineH,
+                AlphabeticBaseline: baseline,
+                IdeographicBaseline: ideo,
+                LineCount: 1,
+                MinIntrinsicWidth: 0f,
+                MaxIntrinsicWidth: 0f,
+                DidExceedMaxLines: false);
+        }
+
+        var para = GetOrBuildParagraph(effectivePlain, fontSize, colorRgba: 0xFF000000u, layoutWidth, style);
+        var clampedWidth = hasConstraint ? MathF.Min(layoutWidth, para.MaxLineWidth) : para.MaxLineWidth;
+        return new RichTextMetrics(
+            Width: clampedWidth,
+            Height: para.TotalHeight,
+            AlphabeticBaseline: para.FirstLineAlphabeticBaseline,
+            IdeographicBaseline: para.FirstLineIdeographicBaseline,
+            LineCount: Math.Max(1, para.Lines.Count),
+            MinIntrinsicWidth: para.MinIntrinsicWidth,
+            MaxIntrinsicWidth: para.MaxIntrinsicWidth,
+            DidExceedMaxLines: para.DidExceedMaxLines);
+    }
+
+    /// <inheritdoc />
+    public GpuCacheStats GetCacheStats()
+    {
+        var cachedLayers = _pictureLayerCache.Count;
+        var cachedDisplayLists = cachedLayers > 0 ? cachedLayers : (_submittedFrames > 0 ? 1 : 0);
+        var cachedParagraphs = _paragraphCache.Count;
+        var cachedTextures = _textureCache.Count;
+        var textureBytes = _textureCache.CurrentBytes;
+        var surfaceBytes = (long)_surfacePhysicalWidth * _surfacePhysicalHeight * 4L;
+        return new GpuCacheStats(
+            BackendName: BackendName,
+            CachedDisplayLists: cachedDisplayLists,
+            CachedParagraphs: cachedParagraphs,
+            CachedTextures: cachedTextures,
+            EstimatedGpuMemoryBytes: surfaceBytes + textureBytes + cachedParagraphs * 1024L + cachedLayers * 2048L + _lastCommandCount * 64L,
+            DisplayListCacheHits: _displayListCacheHits,
+            DisplayListCacheMisses: _displayListCacheMisses,
+            TextureCacheBytes: textureBytes,
+            TextureCacheMaxBytes: _textureCache.MaxBytes,
+            TextureCacheHits: _textureCache.Hits,
+            TextureCacheMisses: _textureCache.Misses,
+            TextureCacheEvictions: _textureCache.Evictions);
+    }
+
+    /// <summary>Disposes all Skia surfaces, cached <see cref="SKPicture"/> layers, <see cref="SKImage"/> textures, paints, and owned typefaces.</summary>
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        foreach (var layer in _pictureLayerCache.Values)
+        {
+            layer.Picture.Dispose();
+        }
+        _pictureLayerCache.Clear();
+
+        _paragraphCache.Clear();
+        _textMetricsCache.Clear();
+        _textureCache.Dispose();
+
+        ReleaseSurfaceResources();
+
+        _fillPaint.Dispose();
+        _strokePaint.Dispose();
+        _textPaint.Dispose();
+        _decoPaint.Dispose();
+
+        if (_ownsFontManager)
+        {
+            _fontManager.Dispose();
+        }
+    }
+
+    private TextMetrics MeasureTextCached(in TextMeasureRequest request)
+    {
+        if (_disposed) return EstimatedTextMeasurer.Instance.Measure(in request);
+
+        var fontSize = request.FontSize > 0f ? request.FontSize : 14f;
+        var hasConstraint = float.IsFinite(request.MaxWidth) && request.MaxWidth > 0f;
+        var widthBucket = hasConstraint ? Math.Max(1, (int)MathF.Ceiling(request.MaxWidth * 4f)) : -1;
+        var family = string.IsNullOrEmpty(request.FontFamily) ? _fontManager.PrimaryFamily : request.FontFamily;
+        var text = request.Text ?? string.Empty;
+
+        var fallbackChain = FontFallbackResolver.BuildFallbackChain(
+            request.FontFamily,
+            explicitFallbackChain: null,
+            _fontManager.Options.DefaultFallbackChain,
+            _fontManager.PrimaryFamily);
+        if (_fontManager.EnsureFontsLoadedFor(text.AsSpan(), fallbackChain))
+        {
+            InvalidateTextCaches();
+        }
+
+        var key = new MeasureCacheKey(text, fontSize, request.FontWeight, request.LineHeight, family, widthBucket, _fontManager.FontEpoch);
+        if (_textMetricsCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        var style = request.FontWeight != 500 || request.LineHeight > 0f || !string.IsNullOrEmpty(request.FontFamily)
+            ? new TextParagraphStyle
+            {
+                FontWeight = request.FontWeight,
+                LineHeight = request.LineHeight,
+                FontFamily = request.FontFamily
+            }
+            : null;
+
+        var rich = MeasureRichText(text, fontSize, request.MaxWidth, style);
+        var measured = new TextMetrics(
+            Width: rich.Width,
+            Height: rich.Height,
+            AlphabeticBaseline: rich.AlphabeticBaseline,
+            LineCount: rich.LineCount,
+            MinIntrinsicWidth: rich.MinIntrinsicWidth,
+            MaxIntrinsicWidth: rich.MaxIntrinsicWidth);
+
+        if (_textMetricsCache.Count >= MaxCachedMeasures)
+        {
+            _textMetricsCache.Clear();
+        }
+        _textMetricsCache[key] = measured;
+        return measured;
+    }
+
+    private void EnsureSurface(int physicalWidth, int physicalHeight)
+    {
+        if (_surface is not null
+            && physicalWidth == _surfacePhysicalWidth
+            && physicalHeight == _surfacePhysicalHeight)
+        {
+            return;
+        }
+
+        if (_surfaceMode == SkiaWasmSurfaceMode.WebGl2Gpu && _grContext is not null)
+        {
+            _surfacePixmap?.Dispose();
+            _surfacePixmap = null;
+            _surface?.Dispose();
+            _surface = null;
+            _glRenderTarget?.Dispose();
+            _glRenderTarget = null;
+
+            var fbInfo = new GRGlFramebufferInfo(_glFramebufferId, SKColorType.Rgba8888.ToGlSizedFormat());
+            _glRenderTarget = new GRBackendRenderTarget(physicalWidth, physicalHeight, _glSampleCount, _glStencilBits, fbInfo);
+            _surface = SKSurface.Create(_grContext, _glRenderTarget, GRSurfaceOrigin.BottomLeft, SKColorType.Rgba8888);
+            if (_surface is not null)
+            {
+                _surfacePhysicalWidth = physicalWidth;
+                _surfacePhysicalHeight = physicalHeight;
+                return;
+            }
+
+            // Fallback cleanly to CPU raster if WebGL2 surface resize failed
+            ReleaseSurfaceResources();
+            _surfaceMode = SkiaWasmSurfaceMode.CpuRaster;
+        }
+
+        _surfacePixmap?.Dispose();
+        _surfacePixmap = null;
+        _surface?.Dispose();
+        _surface = null;
+
+        var info = new SKImageInfo(physicalWidth, physicalHeight, SKColorType.Rgba8888, SKAlphaType.Premul);
+        _surface = SKSurface.Create(info)
+            ?? throw new InvalidOperationException($"SkiaSharp failed to allocate {physicalWidth}x{physicalHeight} RGBA8888 SKSurface.");
+        _surfacePixmap = _surface.PeekPixels();
+        _surfacePhysicalWidth = physicalWidth;
+        _surfacePhysicalHeight = physicalHeight;
+    }
+
+    private void ReleaseSurfaceResources()
+    {
+        _surfacePixmap?.Dispose();
+        _surfacePixmap = null;
+        _surface?.Dispose();
+        _surface = null;
+        _glRenderTarget?.Dispose();
+        _glRenderTarget = null;
+        _grContext?.Dispose();
+        _grContext = null;
+        _glInterface?.Dispose();
+        _glInterface = null;
+        _surfacePhysicalWidth = 0;
+        _surfacePhysicalHeight = 0;
+    }
+
+    private void ReplayCommands(DisplayList rootFrameList, DisplayList currentList, SKCanvas canvas)
+    {
+        var commands = currentList.Commands;
+        for (var i = 0; i < commands.Count; i++)
+        {
+            var cmd = commands[i];
+            switch (cmd.Kind)
+            {
+                case DisplayListCommandKind.PushTransform:
+                    canvas.Save();
+                    canvas.Translate(cmd.Rect.X, cmd.Rect.Y);
+                    break;
+
+                case DisplayListCommandKind.PushTransformMatrix:
+                {
+                    canvas.Save();
+                    var skMatrix = ToSkMatrix(cmd.Transform);
+                    canvas.Concat(in skMatrix);
+                    break;
+                }
+
+                case DisplayListCommandKind.PopTransform:
+                    canvas.Restore();
+                    break;
+
+                case DisplayListCommandKind.PushClipRect:
+                    canvas.Save();
+                    canvas.ClipRect(ToSkRect(cmd.Rect), ToSkClipOp(cmd.ClipOp), antialias: true);
+                    break;
+
+                case DisplayListCommandKind.PushClipRRect:
+                {
+                    canvas.Save();
+                    using var clipRRect = ToSkRoundRect(cmd.Rect, cmd.Radius);
+                    canvas.ClipRoundRect(clipRRect, ToSkClipOp(cmd.ClipOp), antialias: true);
+                    break;
+                }
+
+                case DisplayListCommandKind.PopClip:
+                    canvas.Restore();
+                    break;
+
+                case DisplayListCommandKind.PushSaveLayer:
+                {
+                    var alpha = (byte)MathF.Round(Math.Clamp(cmd.Opacity, 0f, 1f) * 255f);
+                    using var layerPaint = new SKPaint
+                    {
+                        Color = new SKColor(255, 255, 255, alpha),
+                        IsAntialias = true
+                    };
+                    if (cmd.Rect.Width > 0f && cmd.Rect.Height > 0f)
+                    {
+                        canvas.SaveLayer(ToSkRect(cmd.Rect), layerPaint);
+                    }
+                    else
+                    {
+                        canvas.SaveLayer(layerPaint);
+                    }
+                    break;
+                }
+
+                case DisplayListCommandKind.PopSaveLayer:
+                    canvas.Restore();
+                    break;
+
+                case DisplayListCommandKind.DrawRect:
+                    if (cmd.Rect.Width > 0f && cmd.Rect.Height > 0f && (cmd.ColorRgba >> 24) != 0)
+                    {
+                        _fillPaint.Color = ToSkColor(cmd.ColorRgba);
+                        canvas.DrawRect(ToSkRect(cmd.Rect), _fillPaint);
+                    }
+                    break;
+
+                case DisplayListCommandKind.DrawRRect:
+                    if (cmd.Rect.Width > 0f && cmd.Rect.Height > 0f && (cmd.ColorRgba >> 24) != 0)
+                    {
+                        _fillPaint.Color = ToSkColor(cmd.ColorRgba);
+                        if (cmd.Radius > 0f)
+                        {
+                            using var rr = ToSkRoundRect(cmd.Rect, cmd.Radius);
+                            canvas.DrawRoundRect(rr, _fillPaint);
+                        }
+                        else
+                        {
+                            canvas.DrawRect(ToSkRect(cmd.Rect), _fillPaint);
+                        }
+                    }
+                    break;
+
+                case DisplayListCommandKind.DrawBorderRRect:
+                    if (cmd.Rect.Width > 0f && cmd.Rect.Height > 0f && (cmd.ColorRgba >> 24) != 0)
+                    {
+                        _strokePaint.Color = ToSkColor(cmd.ColorRgba);
+                        _strokePaint.StrokeWidth = MathF.Max(1f, cmd.StrokeWidth);
+                        if (cmd.Radius > 0f)
+                        {
+                            using var rr = ToSkRoundRect(cmd.Rect, cmd.Radius);
+                            canvas.DrawRoundRect(rr, _strokePaint);
+                        }
+                        else
+                        {
+                            canvas.DrawRect(ToSkRect(cmd.Rect), _strokePaint);
+                        }
+                    }
+                    break;
+
+                case DisplayListCommandKind.DrawBoxShadow:
+                    DrawBoxShadowCommand(canvas, in cmd);
+                    break;
+
+                case DisplayListCommandKind.DrawLinearGradientRRect:
+                    if (cmd.Gradient is LinearGradientBrush linearGrad)
+                    {
+                        DrawLinearGradientCommand(canvas, in cmd, linearGrad);
+                    }
+                    break;
+
+                case DisplayListCommandKind.DrawRadialGradientRRect:
+                    if (cmd.Gradient is RadialGradientBrush radialGrad)
+                    {
+                        DrawRadialGradientCommand(canvas, in cmd, radialGrad);
+                    }
+                    break;
+
+                case DisplayListCommandKind.DrawImage:
+                    DrawImageCommand(rootFrameList, canvas, in cmd);
+                    break;
+
+                case DisplayListCommandKind.DrawText:
+                    DrawTextCommand(canvas, in cmd);
+                    break;
+
+                case DisplayListCommandKind.DrawLayer:
+                    DrawLayerCommand(rootFrameList, canvas, in cmd);
+                    break;
+            }
+        }
+    }
+
+    private void DrawLayerCommand(DisplayList rootFrameList, SKCanvas canvas, in DisplayListCommand cmd)
+    {
+        var picture = GetOrBuildPictureLayer(rootFrameList, cmd.LayerId, cmd.LayerVersion, cmd.Rect);
+        if (picture is null) return;
+
+        canvas.Save();
+        canvas.Translate(cmd.Rect.X, cmd.Rect.Y);
+
+        var opacity = Math.Clamp(cmd.Opacity, 0f, 1f);
+        if (opacity < 0.999f)
+        {
+            var alpha = (byte)MathF.Round(opacity * 255f);
+            using var opacityPaint = new SKPaint
+            {
+                Color = new SKColor(255, 255, 255, alpha),
+                IsAntialias = true
+            };
+            canvas.DrawPicture(picture, opacityPaint);
+        }
+        else
+        {
+            canvas.DrawPicture(picture);
+        }
+
+        canvas.Restore();
+    }
+
+    private SKPicture? GetOrBuildPictureLayer(DisplayList rootFrameList, uint layerId, uint layerVersion, LayoutRect layerRect)
+    {
+        if (_pictureLayerCache.TryGetValue(layerId, out var cached) && cached.Version == layerVersion)
+        {
+            _displayListCacheHits++;
+            return cached.Picture;
+        }
+
+        if (!rootFrameList.TryGetLayer(layerId, out var layerIr) || layerIr is null)
+        {
+            return cached.Picture;
+        }
+
+        _displayListCacheMisses++;
+        var pad = 256f;
+        var cullRect = new SKRect(
+            -pad,
+            -pad,
+            MathF.Max(1f, layerRect.Width) + pad,
+            MathF.Max(1f, layerRect.Height) + pad);
+
+        using var recorder = new SKPictureRecorder();
+        var recordCanvas = recorder.BeginRecording(cullRect);
+        ReplayCommands(rootFrameList, layerIr, recordCanvas);
+        var built = recorder.EndRecording();
+        if (built is null) return null;
+
+        if (_pictureLayerCache.TryGetValue(layerId, out var stale))
+        {
+            stale.Picture.Dispose();
+        }
+        _pictureLayerCache[layerId] = new CachedSkiaLayer(layerVersion, built, layerIr.CommandCount, cullRect);
+        return built;
+    }
+
+    private void RetireCachedLayers(DisplayList frameDisplayList)
+    {
+        var retired = frameDisplayList.RetiredLayerIds;
+        for (var i = 0; i < retired.Count; i++)
+        {
+            if (_pictureLayerCache.Remove(retired[i], out var removed))
+            {
+                removed.Picture.Dispose();
+            }
+        }
+    }
+
+    private static void DrawBoxShadowCommand(SKCanvas canvas, in DisplayListCommand cmd)
+    {
+        var shadow = cmd.BoxShadow;
+        if (!shadow.IsVisible || cmd.Rect.Width <= 0f || cmd.Rect.Height <= 0f)
+        {
+            return;
+        }
+
+        var elemRect = ToSkRect(cmd.Rect);
+        var elemRadius = MathF.Max(0f, cmd.Radius);
+        var blurRadius = MathF.Max(0f, shadow.BlurRadius);
+        var sigma = blurRadius * 0.5f;
+
+        using var shadowPaint = new SKPaint
+        {
+            Style = SKPaintStyle.Fill,
+            IsAntialias = true,
+            Color = ToSkColor(shadow.ColorRgba)
+        };
+
+        SKMaskFilter? blurFilter = null;
+        try
+        {
+            if (sigma > 0.001f)
+            {
+                blurFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, sigma);
+                shadowPaint.MaskFilter = blurFilter;
+            }
+
+            if (!shadow.Inset)
+            {
+                var spread = shadow.SpreadRadius;
+                var sw = cmd.Rect.Width + spread * 2f;
+                var sh = cmd.Rect.Height + spread * 2f;
+                if (sw <= 0f || sh <= 0f) return;
+
+                var shadowRect = new LayoutRect(
+                    cmd.Rect.X + shadow.OffsetX - spread,
+                    cmd.Rect.Y + shadow.OffsetY - spread,
+                    sw,
+                    sh);
+                var shadowRadius = BoxShadowEffect.ComputeSpreadCornerRadius(elemRadius, spread);
+
+                canvas.Save();
+                if (elemRadius > 0f)
+                {
+                    using var clipRRect = ToSkRoundRect(cmd.Rect, elemRadius);
+                    canvas.ClipRoundRect(clipRRect, SKClipOperation.Difference, antialias: true);
+                }
+                else
+                {
+                    canvas.ClipRect(elemRect, SKClipOperation.Difference, antialias: true);
+                }
+
+                if (shadowRadius > 0f)
+                {
+                    using var shadowRRect = ToSkRoundRect(shadowRect, shadowRadius);
+                    canvas.DrawRoundRect(shadowRRect, shadowPaint);
+                }
+                else
+                {
+                    canvas.DrawRect(ToSkRect(shadowRect), shadowPaint);
+                }
+
+                canvas.Restore();
+                return;
+            }
+
+            // Inset box-shadow: clip to element interior and draw blurred inverse ring around cutout hole.
+            var insetSpread = shadow.SpreadRadius;
+            var holeW = cmd.Rect.Width - insetSpread * 2f;
+            var holeH = cmd.Rect.Height - insetSpread * 2f;
+
+            canvas.Save();
+            if (elemRadius > 0f)
+            {
+                using var clipRRect = ToSkRoundRect(cmd.Rect, elemRadius);
+                canvas.ClipRoundRect(clipRRect, SKClipOperation.Intersect, antialias: true);
+            }
+            else
+            {
+                canvas.ClipRect(elemRect, SKClipOperation.Intersect, antialias: true);
+            }
+
+            if (holeW <= 0f || holeH <= 0f)
+            {
+                shadowPaint.MaskFilter = null;
+                canvas.DrawRect(elemRect, shadowPaint);
+                canvas.Restore();
+                return;
+            }
+
+            var holeRect = new LayoutRect(
+                cmd.Rect.X + shadow.OffsetX + insetSpread,
+                cmd.Rect.Y + shadow.OffsetY + insetSpread,
+                holeW,
+                holeH);
+            var holeRadius = insetSpread >= 0f
+                ? (elemRadius > 0f ? MathF.Max(0f, elemRadius - insetSpread) : 0f)
+                : BoxShadowEffect.ComputeSpreadCornerRadius(elemRadius, -insetSpread);
+
+            var pad = MathF.Max(32f, blurRadius * 3f + MathF.Abs(shadow.OffsetX) + MathF.Abs(shadow.OffsetY) + MathF.Abs(insetSpread) + 16f);
+            var outerLeft = MathF.Min(cmd.Rect.X, holeRect.X) - pad;
+            var outerTop = MathF.Min(cmd.Rect.Y, holeRect.Y) - pad;
+            var outerRight = MathF.Max(cmd.Rect.Right, holeRect.Right) + pad;
+            var outerBottom = MathF.Max(cmd.Rect.Bottom, holeRect.Bottom) + pad;
+
+            using var outerRRect = new SKRoundRect(new SKRect(outerLeft, outerTop, outerRight, outerBottom), 0f);
+            using var innerRRect = ToSkRoundRect(holeRect, holeRadius);
+            canvas.DrawRoundRectDifference(outerRRect, innerRRect, shadowPaint);
+            canvas.Restore();
+        }
+        finally
+        {
+            shadowPaint.MaskFilter = null;
+            blurFilter?.Dispose();
+        }
+    }
+
+    private static void DrawLinearGradientCommand(SKCanvas canvas, in DisplayListCommand cmd, LinearGradientBrush gradient)
+    {
+        var stops = gradient.StopsSpan;
+        if (stops.Length < 2 || cmd.Rect.Width <= 0f || cmd.Rect.Height <= 0f)
+        {
+            return;
+        }
+
+        gradient.ResolvePoints(cmd.Rect, out var sx, out var sy, out var ex, out var ey);
+        if (MathF.Abs(ex - sx) < 0.0005f && MathF.Abs(ey - sy) < 0.0005f)
+        {
+            ey = sy + 0.001f;
+        }
+
+        var count = stops.Length;
+        var colors = new SKColor[count];
+        var offsets = new float[count];
+        for (var i = 0; i < count; i++)
+        {
+            colors[i] = ToSkColor(stops[i].ColorRgba);
+            offsets[i] = stops[i].Offset;
+        }
+
+        using var shader = SKShader.CreateLinearGradient(
+            new SKPoint(sx, sy),
+            new SKPoint(ex, ey),
+            colors,
+            offsets,
+            ToSkShaderTileMode(gradient.TileMode));
+        using var gradPaint = new SKPaint
+        {
+            Style = SKPaintStyle.Fill,
+            IsAntialias = true,
+            Shader = shader
+        };
+
+        if (cmd.Radius > 0f)
+        {
+            using var rr = ToSkRoundRect(cmd.Rect, cmd.Radius);
+            canvas.DrawRoundRect(rr, gradPaint);
+        }
+        else
+        {
+            canvas.DrawRect(ToSkRect(cmd.Rect), gradPaint);
+        }
+    }
+
+    private static void DrawRadialGradientCommand(SKCanvas canvas, in DisplayListCommand cmd, RadialGradientBrush gradient)
+    {
+        var stops = gradient.StopsSpan;
+        if (stops.Length < 2 || cmd.Rect.Width <= 0f || cmd.Rect.Height <= 0f)
+        {
+            return;
+        }
+
+        gradient.ResolveGeometry(cmd.Rect, out var cx, out var cy, out var radius);
+        var count = stops.Length;
+        var colors = new SKColor[count];
+        var offsets = new float[count];
+        for (var i = 0; i < count; i++)
+        {
+            colors[i] = ToSkColor(stops[i].ColorRgba);
+            offsets[i] = stops[i].Offset;
+        }
+
+        using var shader = SKShader.CreateRadialGradient(
+            new SKPoint(cx, cy),
+            radius,
+            colors,
+            offsets,
+            ToSkShaderTileMode(gradient.TileMode));
+        using var gradPaint = new SKPaint
+        {
+            Style = SKPaintStyle.Fill,
+            IsAntialias = true,
+            Shader = shader
+        };
+
+        if (cmd.Radius > 0f)
+        {
+            using var rr = ToSkRoundRect(cmd.Rect, cmd.Radius);
+            canvas.DrawRoundRect(rr, gradPaint);
+        }
+        else
+        {
+            canvas.DrawRect(ToSkRect(cmd.Rect), gradPaint);
+        }
+    }
+
+    private void DrawImageCommand(DisplayList rootFrameList, SKCanvas canvas, in DisplayListCommand cmd)
+    {
+        if (cmd.Rect.Width <= 0f || cmd.Rect.Height <= 0f)
+        {
+            return;
+        }
+
+        var image = ResolveCommandImage(rootFrameList, in cmd, out var version);
+        if (image is null || image.Width <= 0 || image.Height <= 0)
+        {
+            return;
+        }
+
+        ImageFitCalculator.ComputeSourceAndDestRects(
+            image.Width,
+            image.Height,
+            cmd.Rect,
+            cmd.ImageFit,
+            out var srcRect,
+            out var dstRect);
+        if (srcRect.Width <= 0f || srcRect.Height <= 0f || dstRect.Width <= 0f || dstRect.Height <= 0f)
+        {
+            return;
+        }
+
+        var skImage = _textureCache.GetOrUpload(cmd.ImageKey, version, image, out var isTransient);
+        if (skImage is null) return;
+
+        try
+        {
+            var alpha = (byte)MathF.Round(Math.Clamp(cmd.Opacity, 0f, 1f) * 255f);
+            using var imgPaint = new SKPaint
+            {
+                Color = new SKColor(255, 255, 255, alpha),
+                IsAntialias = true
+            };
+
+            var sampling = cmd.ImageSampling == ImageSampling.Nearest
+                ? new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None)
+                : new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None);
+
+            var clipRadius = MathF.Max(0f, cmd.Radius);
+            var needsClip = clipRadius > 0f || cmd.ImageFit is ImageFit.Cover or ImageFit.None;
+            if (needsClip)
+            {
+                canvas.Save();
+                if (clipRadius > 0f)
+                {
+                    using var clipRRect = ToSkRoundRect(cmd.Rect, clipRadius);
+                    canvas.ClipRoundRect(clipRRect, SKClipOperation.Intersect, antialias: true);
+                }
+                else
+                {
+                    canvas.ClipRect(ToSkRect(cmd.Rect), SKClipOperation.Intersect, antialias: true);
+                }
+            }
+
+            canvas.DrawImage(skImage, ToSkRect(srcRect), ToSkRect(dstRect), sampling, imgPaint);
+
+            if (needsClip)
+            {
+                canvas.Restore();
+            }
+        }
+        finally
+        {
+            if (isTransient)
+            {
+                skImage.Dispose();
+            }
+        }
+    }
+
+    private static DecodedImage? ResolveCommandImage(DisplayList rootFrameList, in DisplayListCommand cmd, out uint version)
+    {
+        if (cmd.Image is not null)
+        {
+            version = cmd.ImageVersion == 0u ? 1u : cmd.ImageVersion;
+            return cmd.Image;
+        }
+
+        if (rootFrameList.ImageRegistry is not null
+            && rootFrameList.ImageRegistry.TryGet(cmd.ImageKey, out var registered, out var regVersion)
+            && registered is not null)
+        {
+            version = cmd.ImageVersion != 0u ? cmd.ImageVersion : regVersion;
+            return registered;
+        }
+
+        version = cmd.ImageVersion;
+        return null;
+    }
+
+    private void DrawTextCommand(SKCanvas canvas, in DisplayListCommand cmd)
+    {
+        var hasSpans = cmd.TextStyle?.Spans is { Count: > 0 };
+        if (!hasSpans && string.IsNullOrEmpty(cmd.Text))
+        {
+            return;
+        }
+
+        var fontSize = cmd.FontSize > 0f ? cmd.FontSize : 14f;
+        var layoutWidth = cmd.Rect.Width > 0f ? MathF.Ceiling(cmd.Rect.Width) : UnconstrainedParagraphWidth;
+        var plainText = hasSpans ? TextParagraphStyle.ConcatenateSpans(cmd.TextStyle!.Spans!) : (cmd.Text ?? string.Empty);
+
+        EnsureFontsForParagraph(plainText, cmd.TextStyle);
+        var paragraph = GetOrBuildParagraph(plainText, fontSize, cmd.ColorRgba, layoutWidth, cmd.TextStyle);
+        if (paragraph.Lines.Count == 0)
+        {
+            return;
+        }
+
+        var drawY = cmd.TextStyle is { BaselineAlignment: not TextBaselineAlignment.Top } ts
+            ? TextBaselineAligner.ComputeParagraphDrawY(
+                cmd.Rect.Y,
+                cmd.Rect.Height,
+                ts.BaselineAlignment,
+                ts.TargetBaselineOffset,
+                paragraph.TotalHeight,
+                paragraph.FirstLineAlphabeticBaseline,
+                paragraph.FirstLineIdeographicBaseline)
+            : cmd.Rect.Y;
+
+        var boxWidth = cmd.Rect.Width > 0f ? cmd.Rect.Width : paragraph.MaxLineWidth;
+        var curY = drawY;
+
+        for (var lineIdx = 0; lineIdx < paragraph.Lines.Count; lineIdx++)
+        {
+            var line = paragraph.Lines[lineIdx];
+            var alignOffsetX = paragraph.Alignment switch
+            {
+                TextAlignment.Center => MathF.Max(0f, (boxWidth - line.Width) * 0.5f),
+                TextAlignment.Right or TextAlignment.End => MathF.Max(0f, boxWidth - line.Width),
+                _ => 0f
+            };
+
+            var baselineY = curY + line.BaselineOffset;
+            for (var runIdx = 0; runIdx < line.Runs.Count; runIdx++)
+            {
+                var run = line.Runs[runIdx];
+                var runX = cmd.Rect.X + alignOffsetX + run.XOffset;
+
+                if ((run.BackgroundRgba >> 24) != 0)
+                {
+                    _fillPaint.Color = ToSkColor(run.BackgroundRgba);
+                    canvas.DrawRect(new SKRect(runX, curY, runX + run.Width, curY + line.Height), _fillPaint);
+                }
+
+                if ((run.ColorRgba >> 24) != 0 && !string.IsNullOrEmpty(run.Text))
+                {
+                    using var font = CreateSkFont(run.Typeface, run.FontSize);
+                    _textPaint.Color = ToSkColor(run.ColorRgba);
+                    canvas.DrawText(run.Text, runX, baselineY, SKTextAlign.Left, font, _textPaint);
+                }
+
+                if (run.Decorations != TextDecorations.None && run.Width > 0f)
+                {
+                    var decoColor = run.DecorationColorRgba != 0u ? run.DecorationColorRgba : run.ColorRgba;
+                    if ((decoColor >> 24) != 0)
+                    {
+                        _decoPaint.Color = ToSkColor(decoColor);
+                        if ((run.Decorations & TextDecorations.Underline) != 0)
+                        {
+                            _decoPaint.StrokeWidth = MathF.Max(1f, run.UnderlineThickness);
+                            var uy = baselineY + run.UnderlinePosition;
+                            canvas.DrawLine(runX, uy, runX + run.Width, uy, _decoPaint);
+                        }
+                        if ((run.Decorations & TextDecorations.Overline) != 0)
+                        {
+                            _decoPaint.StrokeWidth = MathF.Max(1f, run.UnderlineThickness);
+                            var oy = baselineY - run.Ascent;
+                            canvas.DrawLine(runX, oy, runX + run.Width, oy, _decoPaint);
+                        }
+                        if ((run.Decorations & TextDecorations.LineThrough) != 0)
+                        {
+                            _decoPaint.StrokeWidth = MathF.Max(1f, run.StrikeoutThickness);
+                            var sy = baselineY + run.StrikeoutPosition;
+                            canvas.DrawLine(runX, sy, runX + run.Width, sy, _decoPaint);
+                        }
+                    }
+                }
+            }
+
+            curY += line.Height;
+        }
+    }
+
+    private void EnsureFontsForParagraph(string plainText, TextParagraphStyle? style)
+    {
+        var baseChain = FontFallbackResolver.BuildFallbackChain(
+            style?.FontFamily,
+            style?.FontFallbackChain,
+            _fontManager.Options.DefaultFallbackChain,
+            _fontManager.PrimaryFamily);
+
+        var loadedAny = false;
+        if (style?.Spans is { Count: > 0 } spans)
+        {
+            for (var i = 0; i < spans.Count; i++)
+            {
+                var span = spans[i];
+                var spanChain = !string.IsNullOrWhiteSpace(span.FontFamily)
+                    ? FontFallbackResolver.BuildFallbackChain(span.FontFamily, style.FontFallbackChain, _fontManager.Options.DefaultFallbackChain, _fontManager.PrimaryFamily)
+                    : baseChain;
+                if (_fontManager.EnsureFontsLoadedFor(span.Text.AsSpan(), spanChain))
+                {
+                    loadedAny = true;
+                }
+            }
+        }
+        else if (!string.IsNullOrEmpty(plainText))
+        {
+            loadedAny = _fontManager.EnsureFontsLoadedFor(plainText.AsSpan(), baseChain);
+        }
+
+        if (loadedAny)
+        {
+            InvalidateTextCaches();
+        }
+    }
+
+    private LaidOutParagraph GetOrBuildParagraph(
+        string plainText,
+        float fontSize,
+        uint colorRgba,
+        float layoutWidth,
+        TextParagraphStyle? style)
+    {
+        var widthQuarterPx = layoutWidth >= UnconstrainedParagraphWidth * 0.5f
+            ? -1
+            : Math.Max(1, (int)MathF.Ceiling(layoutWidth * 4f));
+        var key = new ParagraphCacheKey(plainText, fontSize, colorRgba, widthQuarterPx, _fontManager.FontEpoch, style);
+        if (_paragraphCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        if (_paragraphCache.Count >= MaxCachedParagraphs)
+        {
+            _paragraphCache.Clear();
+        }
+
+        var built = BuildParagraph(plainText, fontSize, colorRgba, layoutWidth, style);
+        _paragraphCache[key] = built;
+        return built;
+    }
+
+    private LaidOutParagraph BuildParagraph(
+        string plainText,
+        float fontSize,
+        uint colorRgba,
+        float layoutWidth,
+        TextParagraphStyle? style)
+    {
+        var baseSize = fontSize > 0f ? fontSize : 14f;
+        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 500;
+        var baseFontStyle = style?.FontStyle ?? TextFontStyle.Normal;
+        var baseLineHeight = style?.LineHeight ?? 0f;
+        var maxLines = style?.MaxLines ?? 0u;
+        var ellipsis = style?.Ellipsis;
+        var alignment = style?.Alignment ?? TextAlignment.Left;
+        var baseDecorations = style?.Decorations ?? TextDecorations.None;
+        var baseDecoColor = style is { DecorationColorRgba: not 0u } ? style.DecorationColorRgba : colorRgba;
+
+        var defaultChain = FontFallbackResolver.BuildFallbackChain(
+            style?.FontFamily,
+            style?.FontFallbackChain,
+            _fontManager.Options.DefaultFallbackChain,
+            _fontManager.PrimaryFamily);
+
+        var tokens = new List<StyledToken>(16);
+        if (style?.Spans is { Count: > 0 } spans)
+        {
+            for (var i = 0; i < spans.Count; i++)
+            {
+                var span = spans[i];
+                if (string.IsNullOrEmpty(span.Text)) continue;
+
+                var runColor = span.ColorRgba != 0u ? span.ColorRgba : colorRgba;
+                var runSize = span.FontSize > 0f ? span.FontSize : baseSize;
+                var runWeight = span.FontWeight > 0 ? span.FontWeight : baseWeight;
+                var runStyle = span.FontStyle != TextFontStyle.Normal ? span.FontStyle : baseFontStyle;
+                var runLineHeight = span.LineHeight > 0f ? span.LineHeight : baseLineHeight;
+                var runDeco = span.Decorations != TextDecorations.None ? span.Decorations : baseDecorations;
+                var runDecoColor = span.DecorationColorRgba != 0u
+                    ? span.DecorationColorRgba
+                    : (span.Decorations != TextDecorations.None ? runColor : baseDecoColor);
+                var runChain = !string.IsNullOrWhiteSpace(span.FontFamily)
+                    ? FontFallbackResolver.BuildFallbackChain(span.FontFamily, style.FontFallbackChain, _fontManager.Options.DefaultFallbackChain, _fontManager.PrimaryFamily)
+                    : defaultChain;
+
+                TokenizeInto(tokens, span.Text, runChain, runSize, runWeight, runStyle, runColor, span.BackgroundRgba, runLineHeight, runDeco, runDecoColor);
+            }
+        }
+        else if (!string.IsNullOrEmpty(plainText))
+        {
+            TokenizeInto(tokens, plainText, defaultChain, baseSize, baseWeight, baseFontStyle, colorRgba, 0u, baseLineHeight, baseDecorations, baseDecoColor);
+        }
+
+        var paragraph = new LaidOutParagraph { Alignment = alignment };
+        var effectiveMaxW = float.IsFinite(layoutWidth) && layoutWidth > 0f && layoutWidth < UnconstrainedParagraphWidth * 0.5f
+            ? layoutWidth
+            : float.PositiveInfinity;
+
+        var currentLine = new LaidOutLine();
+        var currentLineWidth = 0f;
+        var currentUnwrappedLineWidth = 0f;
+        var maxIntrinsicWidth = 0f;
+        var minIntrinsicWidth = 0f;
+
+        void CommitLine(LaidOutLine line)
+        {
+            if (line.Runs.Count == 0)
+            {
+                var fallbackTf = _fontManager.ResolveTypeface(style?.FontFamily, baseWeight, baseFontStyle);
+                ComputeLineMetrics(fallbackTf, baseSize, baseLineHeight, out var lh, out var bl, out var ideo, out var asc, out var desc);
+                line.Height = lh;
+                line.BaselineOffset = bl;
+                line.IdeographicOffset = ideo;
+                line.Ascent = asc;
+                line.Descent = desc;
+            }
+            paragraph.Lines.Add(line);
+        }
+
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var tok = tokens[i];
+            if (tok.IsNewline)
+            {
+                if (currentUnwrappedLineWidth > maxIntrinsicWidth) maxIntrinsicWidth = currentUnwrappedLineWidth;
+                currentUnwrappedLineWidth = 0f;
+                CommitLine(currentLine);
+                currentLine = new LaidOutLine();
+                currentLineWidth = 0f;
+                continue;
+            }
+
+            using var font = CreateSkFont(tok.Typeface, tok.FontSize);
+            var tokenWidth = MeasureStringWidth(font, tok.Text);
+            currentUnwrappedLineWidth += tokenWidth;
+            if (!string.IsNullOrWhiteSpace(tok.Text) && tokenWidth > minIntrinsicWidth)
+            {
+                minIntrinsicWidth = tokenWidth;
+            }
+
+            if (float.IsFinite(effectiveMaxW) && currentLine.Runs.Count > 0 && currentLineWidth + tokenWidth > effectiveMaxW + 0.01f)
+            {
+                CommitLine(currentLine);
+                currentLine = new LaidOutLine();
+                currentLineWidth = 0f;
+
+                // Trim leading spaces at wrap boundary
+                if (string.IsNullOrWhiteSpace(tok.Text))
+                {
+                    continue;
+                }
+            }
+
+            // If a single token is wider than effectiveMaxW, break by characters so long words / CJK strings wrap cleanly
+            if (float.IsFinite(effectiveMaxW) && tokenWidth > effectiveMaxW + 0.01f && tok.Text.Length > 1)
+            {
+                var remaining = tok.Text.AsSpan();
+                while (!remaining.IsEmpty)
+                {
+                    var fitCount = FindFittingPrefixLength(font, remaining, MathF.Max(1f, effectiveMaxW - currentLineWidth));
+                    if (fitCount <= 0)
+                    {
+                        if (currentLine.Runs.Count > 0)
+                        {
+                            CommitLine(currentLine);
+                            currentLine = new LaidOutLine();
+                            currentLineWidth = 0f;
+                            continue;
+                        }
+                        fitCount = 1;
+                    }
+
+                    var piece = remaining[..fitCount].ToString();
+                    var pieceW = MeasureStringWidth(font, piece);
+                    AppendRunToLine(currentLine, tok, piece, currentLineWidth, pieceW, font);
+                    currentLineWidth += pieceW;
+                    remaining = remaining[fitCount..];
+
+                    if (!remaining.IsEmpty)
+                    {
+                        CommitLine(currentLine);
+                        currentLine = new LaidOutLine();
+                        currentLineWidth = 0f;
+                    }
+                }
+                continue;
+            }
+
+            AppendRunToLine(currentLine, tok, tok.Text, currentLineWidth, tokenWidth, font);
+            currentLineWidth += tokenWidth;
+        }
+
+        if (currentUnwrappedLineWidth > maxIntrinsicWidth) maxIntrinsicWidth = currentUnwrappedLineWidth;
+        if (currentLine.Runs.Count > 0 || paragraph.Lines.Count == 0)
+        {
+            CommitLine(currentLine);
+        }
+
+        if (maxLines > 0 && paragraph.Lines.Count > (int)maxLines)
+        {
+            paragraph.DidExceedMaxLines = true;
+            paragraph.Lines.RemoveRange((int)maxLines, paragraph.Lines.Count - (int)maxLines);
+
+            if (!string.IsNullOrEmpty(ellipsis) && paragraph.Lines.Count > 0)
+            {
+                ApplyEllipsis(paragraph.Lines[^1], ellipsis, effectiveMaxW, baseSize, baseWeight, baseFontStyle, colorRgba, style?.FontFamily);
+            }
+        }
+
+        // Coalesce adjacent runs with identical visual properties on each line for optimal Skia DrawText batching
+        var totalHeight = 0f;
+        var maxLineWidth = 0f;
+        for (var l = 0; l < paragraph.Lines.Count; l++)
+        {
+            var line = paragraph.Lines[l];
+            CoalesceRuns(line);
+            if (line.Width > maxLineWidth) maxLineWidth = line.Width;
+            totalHeight += line.Height;
+        }
+
+        paragraph.MaxLineWidth = maxLineWidth;
+        paragraph.TotalHeight = totalHeight;
+        paragraph.MinIntrinsicWidth = minIntrinsicWidth;
+        paragraph.MaxIntrinsicWidth = maxIntrinsicWidth;
+        if (paragraph.Lines.Count > 0)
+        {
+            paragraph.FirstLineAlphabeticBaseline = paragraph.Lines[0].BaselineOffset;
+            paragraph.FirstLineIdeographicBaseline = paragraph.Lines[0].IdeographicOffset;
+        }
+
+        return paragraph;
+    }
+
+    private void TokenizeInto(
+        List<StyledToken> destination,
+        string text,
+        IReadOnlyList<string> fallbackChain,
+        float fontSize,
+        int fontWeight,
+        TextFontStyle fontStyle,
+        uint colorRgba,
+        uint backgroundRgba,
+        float lineHeightMultiplier,
+        TextDecorations decorations,
+        uint decorationColorRgba)
+    {
+        _scriptRunScratch.Clear();
+        FontFallbackResolver.SegmentTextByScript(
+            text.AsSpan(),
+            fallbackChain,
+            _fontManager.GetFamilyCoverage,
+            _scriptRunScratch,
+            _fontManager.PrimaryFamily);
+
+        for (var s = 0; s < _scriptRunScratch.Count; s++)
+        {
+            var seg = _scriptRunScratch[s];
+            var tf = _fontManager.ResolveTypeface(seg.FontFamily, fontWeight, fontStyle, preferCjk: seg.RequiresCjk);
+            var span = text.AsSpan(seg.Start, seg.Length);
+
+            var pos = 0;
+            while (pos < span.Length)
+            {
+                var c = span[pos];
+                if (c == '\r')
+                {
+                    pos++;
+                    if (pos < span.Length && span[pos] == '\n') pos++;
+                    destination.Add(new StyledToken(string.Empty, tf, fontSize, colorRgba, backgroundRgba, lineHeightMultiplier, decorations, decorationColorRgba, IsNewline: true));
+                    continue;
+                }
+                if (c == '\n')
+                {
+                    pos++;
+                    destination.Add(new StyledToken(string.Empty, tf, fontSize, colorRgba, backgroundRgba, lineHeightMultiplier, decorations, decorationColorRgba, IsNewline: true));
+                    continue;
+                }
+
+                if (FontFallbackResolver.IsCjkOrWideChar(c))
+                {
+                    // CJK characters break individually so line-wrap matches CSS/Impeller ideographic wrapping.
+                    var chLen = char.IsHighSurrogate(c) && pos + 1 < span.Length ? 2 : 1;
+                    var chStr = span.Slice(pos, chLen).ToString();
+                    var glyphTf = EnsureGlyphTypeface(tf, seg.FontFamily, fontWeight, fontStyle, chStr);
+                    destination.Add(new StyledToken(chStr, glyphTf, fontSize, colorRgba, backgroundRgba, lineHeightMultiplier, decorations, decorationColorRgba, IsNewline: false));
+                    pos += chLen;
+                    continue;
+                }
+
+                if (char.IsWhiteSpace(c))
+                {
+                    var start = pos;
+                    while (pos < span.Length && span[pos] != '\r' && span[pos] != '\n' && char.IsWhiteSpace(span[pos]))
+                    {
+                        pos++;
+                    }
+                    destination.Add(new StyledToken(span.Slice(start, pos - start).ToString(), tf, fontSize, colorRgba, backgroundRgba, lineHeightMultiplier, decorations, decorationColorRgba, IsNewline: false));
+                    continue;
+                }
+
+                var wordStart = pos;
+                while (pos < span.Length
+                    && span[pos] != '\r'
+                    && span[pos] != '\n'
+                    && !char.IsWhiteSpace(span[pos])
+                    && !FontFallbackResolver.IsCjkOrWideChar(span[pos]))
+                {
+                    pos++;
+                }
+
+                var word = span.Slice(wordStart, pos - wordStart).ToString();
+                var wordTf = EnsureGlyphTypeface(tf, seg.FontFamily, fontWeight, fontStyle, word);
+                destination.Add(new StyledToken(word, wordTf, fontSize, colorRgba, backgroundRgba, lineHeightMultiplier, decorations, decorationColorRgba, IsNewline: false));
+            }
+        }
+    }
+
+    private SKTypeface EnsureGlyphTypeface(SKTypeface primary, string family, int weight, TextFontStyle style, string sample)
+    {
+        if (string.IsNullOrEmpty(sample)) return primary;
+        var cp = char.ConvertToUtf32(sample, 0);
+        if (primary.GetGlyph(cp) != 0)
+        {
+            return primary;
+        }
+        return _fontManager.MatchCharacterTypeface(family, weight, style, cp) ?? primary;
+    }
+
+    private void ApplyEllipsis(
+        LaidOutLine line,
+        string ellipsis,
+        float maxWidth,
+        float fallbackFontSize,
+        int fallbackWeight,
+        TextFontStyle fallbackStyle,
+        uint fallbackColor,
+        string? fallbackFamily)
+    {
+        var lastRun = line.Runs.Count > 0 ? line.Runs[^1] : default;
+        var tf = line.Runs.Count > 0 ? lastRun.Typeface : _fontManager.ResolveTypeface(fallbackFamily, fallbackWeight, fallbackStyle);
+        var size = line.Runs.Count > 0 ? lastRun.FontSize : fallbackFontSize;
+        var color = line.Runs.Count > 0 ? lastRun.ColorRgba : fallbackColor;
+
+        using var ellFont = CreateSkFont(tf, size);
+        var ellWidth = MeasureStringWidth(ellFont, ellipsis);
+        var budget = float.IsFinite(maxWidth) ? MathF.Max(0f, maxWidth - ellWidth) : float.PositiveInfinity;
+
+        while (line.Runs.Count > 0 && line.Width > budget)
+        {
+            var run = line.Runs[^1];
+            var runEnd = run.XOffset + run.Width;
+            if (run.XOffset >= budget)
+            {
+                line.Runs.RemoveAt(line.Runs.Count - 1);
+                line.Width = line.Runs.Count > 0 ? line.Runs[^1].XOffset + line.Runs[^1].Width : 0f;
+                continue;
+            }
+
+            var avail = MathF.Max(0f, budget - run.XOffset);
+            using var runFont = CreateSkFont(run.Typeface, run.FontSize);
+            var fit = FindFittingPrefixLength(runFont, run.Text.AsSpan(), avail);
+            if (fit <= 0)
+            {
+                line.Runs.RemoveAt(line.Runs.Count - 1);
+                line.Width = line.Runs.Count > 0 ? line.Runs[^1].XOffset + line.Runs[^1].Width : 0f;
+            }
+            else
+            {
+                var trimmed = run.Text[..fit].TrimEnd();
+                var newW = MeasureStringWidth(runFont, trimmed);
+                line.Runs[^1] = run with { Text = trimmed, Width = newW };
+                line.Width = run.XOffset + newW;
+            }
+            break;
+        }
+
+        var ellToken = new StyledToken(ellipsis, tf, size, color, 0u, 0f, TextDecorations.None, 0u, false);
+        AppendRunToLine(line, ellToken, ellipsis, line.Width, ellWidth, ellFont);
+    }
+
+    private static void AppendRunToLine(
+        LaidOutLine line,
+        in StyledToken tok,
+        string text,
+        float xOffset,
+        float width,
+        SKFont font)
+    {
+        ComputeLineMetricsFromFont(font, tok.FontSize, tok.LineHeightMultiplier, out var lineH, out var bl, out var ideo, out var asc, out var desc, out var fm);
+
+        var underlinePos = fm.UnderlinePosition ?? MathF.Max(1.5f, desc * 0.45f);
+        var underlineThick = fm.UnderlineThickness ?? MathF.Max(1f, tok.FontSize * 0.07f);
+        var strikePos = fm.StrikeoutPosition ?? -(asc * 0.34f);
+        var strikeThick = fm.StrikeoutThickness ?? MathF.Max(1f, tok.FontSize * 0.07f);
+
+        line.Runs.Add(new LaidOutRun(
+            Text: text,
+            Typeface: tok.Typeface,
+            FontSize: tok.FontSize,
+            XOffset: xOffset,
+            Width: width,
+            Ascent: asc,
+            Descent: desc,
+            ColorRgba: tok.ColorRgba,
+            BackgroundRgba: tok.BackgroundRgba,
+            Decorations: tok.Decorations,
+            DecorationColorRgba: tok.DecorationColorRgba,
+            UnderlinePosition: underlinePos,
+            UnderlineThickness: underlineThick,
+            StrikeoutPosition: strikePos,
+            StrikeoutThickness: strikeThick));
+
+        line.Width = MathF.Max(line.Width, xOffset + width);
+        if (lineH > line.Height) line.Height = lineH;
+        if (asc > line.Ascent) line.Ascent = asc;
+        if (desc > line.Descent) line.Descent = desc;
+        if (bl > line.BaselineOffset) line.BaselineOffset = bl;
+        if (ideo > line.IdeographicOffset) line.IdeographicOffset = ideo;
+    }
+
+    private static void CoalesceRuns(LaidOutLine line)
+    {
+        if (line.Runs.Count <= 1) return;
+
+        var write = 0;
+        for (var read = 1; read < line.Runs.Count; read++)
+        {
+            var prev = line.Runs[write];
+            var cur = line.Runs[read];
+            if (ReferenceEquals(prev.Typeface, cur.Typeface)
+                && prev.FontSize == cur.FontSize
+                && prev.ColorRgba == cur.ColorRgba
+                && prev.BackgroundRgba == cur.BackgroundRgba
+                && prev.Decorations == cur.Decorations
+                && prev.DecorationColorRgba == cur.DecorationColorRgba
+                && MathF.Abs((prev.XOffset + prev.Width) - cur.XOffset) < 0.05f)
+            {
+                line.Runs[write] = prev with
+                {
+                    Text = string.Concat(prev.Text, cur.Text),
+                    Width = prev.Width + cur.Width
+                };
+            }
+            else
+            {
+                write++;
+                if (write != read)
+                {
+                    line.Runs[write] = cur;
+                }
+            }
+        }
+
+        var newCount = write + 1;
+        if (newCount < line.Runs.Count)
+        {
+            line.Runs.RemoveRange(newCount, line.Runs.Count - newCount);
+        }
+    }
+
+    private static void ComputeLineMetrics(
+        SKTypeface typeface,
+        float fontSize,
+        float lineHeightMultiplier,
+        out float lineHeightPx,
+        out float alphabeticBaseline,
+        out float ideographicBaseline,
+        out float ascent,
+        out float descent)
+    {
+        using var font = CreateSkFont(typeface, fontSize);
+        ComputeLineMetricsFromFont(font, fontSize, lineHeightMultiplier, out lineHeightPx, out alphabeticBaseline, out ideographicBaseline, out ascent, out descent, out _);
+    }
+
+    private static void ComputeLineMetricsFromFont(
+        SKFont font,
+        float fontSize,
+        float lineHeightMultiplier,
+        out float lineHeightPx,
+        out float alphabeticBaseline,
+        out float ideographicBaseline,
+        out float ascent,
+        out float descent,
+        out SKFontMetrics fm)
+    {
+        fm = font.Metrics;
+        ascent = fm.Ascent < 0f ? -fm.Ascent : fontSize * 0.8f;
+        descent = fm.Descent > 0f ? fm.Descent : fontSize * 0.2f;
+        var leading = fm.Leading > 0f ? fm.Leading : 0f;
+        var naturalHeight = ascent + descent + leading;
+        if (naturalHeight <= 0.1f) naturalHeight = fontSize * 1.35f;
+
+        lineHeightPx = lineHeightMultiplier > 0f
+            ? fontSize * lineHeightMultiplier
+            : MathF.Max(naturalHeight, fontSize * 1.35f);
+
+        var halfLeading = MathF.Max(0f, (lineHeightPx - (ascent + descent)) * 0.5f);
+        alphabeticBaseline = halfLeading + ascent;
+        ideographicBaseline = MathF.Min(lineHeightPx, alphabeticBaseline + descent * 0.7f);
+    }
+
+    private static SKFont CreateSkFont(SKTypeface typeface, float fontSize) => new(typeface, fontSize)
+    {
+        Edging = SKFontEdging.Antialias,
+        Subpixel = true,
+        Hinting = SKFontHinting.Slight
+    };
+
+    private static float MeasureStringWidth(SKFont font, string text)
+    {
+        if (string.IsNullOrEmpty(text)) return 0f;
+        var measured = font.MeasureText(text);
+        return float.IsFinite(measured) && measured >= 0f ? measured : 0f;
+    }
+
+    private static int FindFittingPrefixLength(SKFont font, ReadOnlySpan<char> text, float maxWidth)
+    {
+        if (text.IsEmpty || maxWidth <= 0f) return 0;
+        var lo = 0;
+        var hi = text.Length;
+        while (lo < hi)
+        {
+            var mid = (lo + hi + 1) / 2;
+            var w = font.MeasureText(text[..mid]);
+            if (w <= maxWidth + 0.01f)
+            {
+                lo = mid;
+            }
+            else
+            {
+                hi = mid - 1;
+            }
+        }
+        // Avoid splitting UTF-16 surrogate pairs
+        if (lo > 0 && lo < text.Length && char.IsHighSurrogate(text[lo - 1]))
+        {
+            lo--;
+        }
+        return lo;
+    }
+
+    private static SKColor ToSkColor(uint argb) => new(
+        red: (byte)((argb >> 16) & 0xFF),
+        green: (byte)((argb >> 8) & 0xFF),
+        blue: (byte)(argb & 0xFF),
+        alpha: (byte)((argb >> 24) & 0xFF));
+
+    private static SKRect ToSkRect(LayoutRect rect)
+        => new(rect.X, rect.Y, rect.X + rect.Width, rect.Y + rect.Height);
+
+    private static SKRoundRect ToSkRoundRect(LayoutRect rect, float radius)
+    {
+        var maxR = MathF.Min(rect.Width, rect.Height) * 0.5f;
+        var r = Math.Clamp(radius, 0f, MathF.Max(0f, maxR));
+        return new SKRoundRect(ToSkRect(rect), r, r);
+    }
+
+    private static SKClipOperation ToSkClipOp(ClipOperation op)
+        => op == ClipOperation.Difference
+            ? SKClipOperation.Difference
+            : SKClipOperation.Intersect;
+
+    private static SKShaderTileMode ToSkShaderTileMode(GradientTileMode tileMode) => tileMode switch
+    {
+        GradientTileMode.Repeat => SKShaderTileMode.Repeat,
+        GradientTileMode.Mirror => SKShaderTileMode.Mirror,
+        GradientTileMode.Decal => SKShaderTileMode.Decal,
+        _ => SKShaderTileMode.Clamp
+    };
+
+    private static SKMatrix ToSkMatrix(Matrix3x2 m) => new(
+        scaleX: m.M11,
+        skewX: m.M21,
+        transX: m.M31,
+        skewY: m.M12,
+        scaleY: m.M22,
+        transY: m.M32,
+        persp0: 0f,
+        persp1: 0f,
+        persp2: 1f);
+}

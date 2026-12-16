@@ -1,0 +1,501 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  AriaPatchKind,
+  KeyModifiers,
+  PointerKind,
+  createWowUiSkwasmHost,
+  registerWasmImports,
+} from '../../../src/WowUI.Platform.Browser/wwwroot/wowui-skwasm.js';
+
+function createMockElement(tagName) {
+  const listeners = new Map();
+  const attributes = new Map();
+  const children = [];
+
+  const el = {
+    tagName: tagName.toUpperCase(),
+    style: {},
+    value: '',
+    selectionEnd: 0,
+    focused: false,
+    parentNode: null,
+    parentElement: null,
+    children,
+    attributes,
+    setAttribute(name, value) {
+      attributes.set(name, String(value));
+    },
+    getAttribute(name) {
+      return attributes.has(name) ? attributes.get(name) : null;
+    },
+    removeAttribute(name) {
+      attributes.delete(name);
+    },
+    appendChild(child) {
+      if (child.parentNode && child.parentNode !== el) {
+        child.parentNode.removeChild(child);
+      }
+      child.parentNode = el;
+      child.parentElement = el;
+      if (!children.includes(child)) children.push(child);
+      return child;
+    },
+    removeChild(child) {
+      const idx = children.indexOf(child);
+      if (idx >= 0) children.splice(idx, 1);
+      child.parentNode = null;
+      child.parentElement = null;
+      return child;
+    },
+    focus() {
+      el.focused = true;
+    },
+    blur() {
+      el.focused = false;
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(type, payload = {}) {
+      const set = listeners.get(type);
+      if (!set) return;
+      for (const fn of [...set]) fn(payload);
+    },
+    listenerCount(type) {
+      return listeners.get(type)?.size ?? 0;
+    },
+  };
+
+  return el;
+}
+
+function createMockBrowserEnv({ enableWebGl2 = false, initialDpr = 1.5 } = {}) {
+  const root = createMockElement('div');
+  const doc = {
+    body: root,
+    createElement(tag) {
+      return createMockElement(tag);
+    },
+  };
+
+  const putImageDataCalls = [];
+  const ctx2d = {
+    createImageData(w, h) {
+      return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+    },
+    putImageData(imageData, dx, dy) {
+      putImageDataCalls.push({
+        dx,
+        dy,
+        width: imageData.width,
+        height: imageData.height,
+        data: new Uint8ClampedArray(imageData.data),
+      });
+    },
+  };
+
+  const glCalls = { viewports: [], flushes: 0 };
+  const gl2 = {
+    viewport(x, y, w, h) {
+      glCalls.viewports.push({ x, y, w, h });
+    },
+    flush() {
+      glCalls.flushes++;
+    },
+  };
+
+  let canvasRect = { left: 20, top: 40, width: 960, height: 540 };
+  const canvas = createMockElement('canvas');
+  canvas.clientWidth = 960;
+  canvas.clientHeight = 540;
+  canvas.ownerDocument = doc;
+  canvas.getBoundingClientRect = () => canvasRect;
+  canvas.getContext = (type) => {
+    if (type === 'webgl2') return enableWebGl2 ? gl2 : null;
+    if (type === '2d') return ctx2d;
+    return null;
+  };
+  root.appendChild(canvas);
+
+  let nextRafId = 1;
+  const rafQueue = new Map();
+  const winListeners = new Map();
+  const win = {
+    devicePixelRatio: initialDpr,
+    requestAnimationFrame(cb) {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    },
+    cancelAnimationFrame(id) {
+      rafQueue.delete(id);
+    },
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      winListeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(type, payload = {}) {
+      for (const fn of [...(winListeners.get(type) ?? [])]) fn(payload);
+    },
+    flushRaf(timestamp = 16.67) {
+      const entries = [...rafQueue.entries()];
+      rafQueue.clear();
+      for (const [, cb] of entries) cb(timestamp);
+      return entries.length;
+    },
+  };
+
+  let clipboardWritten = '';
+  const nav = {
+    clipboard: {
+      writeText(text) {
+        clipboardWritten = text;
+        return Promise.resolve();
+      },
+    },
+  };
+
+  return {
+    root,
+    doc,
+    win,
+    canvas,
+    nav,
+    putImageDataCalls,
+    glCalls,
+    rafQueue,
+    setCanvasRect(next) {
+      canvasRect = next;
+    },
+    getClipboardWritten() {
+      return clipboardWritten;
+    },
+  };
+}
+
+describe('wowui-skwasm.js browser host runtime', () => {
+  test('configures canvas HiDPI DPR sizing and handles window resize', () => {
+    const env = createMockBrowserEnv({ initialDpr: 1.5 });
+    const resizes = [];
+
+    const host = createWowUiSkwasmHost(env.canvas, {
+      window: env.win,
+      document: env.doc,
+      navigator: env.nav,
+      onResize: (w, h, dpr) => resizes.push({ w, h, dpr }),
+    });
+
+    expect(env.canvas.width).toBe(1440);
+    expect(env.canvas.height).toBe(810);
+    expect(env.canvas.style.width).toBe('960px');
+    expect(env.canvas.style.height).toBe('540px');
+    expect(host.supportsWebGl2()).toBe(false);
+
+    env.win.devicePixelRatio = 2.0;
+    env.setCanvasRect({ left: 0, top: 0, width: 1280, height: 720 });
+    env.win.dispatchEvent('resize');
+
+    expect(env.canvas.width).toBe(2560);
+    expect(env.canvas.height).toBe(1440);
+    expect(resizes).toEqual([{ w: 1280, h: 720, dpr: 2.0 }]);
+
+    host.dispose();
+  });
+
+  test('blits RGBA8888 pixels via 2D ImageData and supports WebGL2 present path', () => {
+    const env2d = createMockBrowserEnv({ enableWebGl2: false, initialDpr: 1 });
+    const host2d = createWowUiSkwasmHost(env2d.canvas, {
+      window: env2d.win,
+      document: env2d.doc,
+      logicalWidth: 4,
+      logicalHeight: 2,
+      devicePixelRatio: 1,
+    });
+
+    const rgba = new Uint8Array(4 * 2 * 4);
+    rgba[0] = 22;
+    rgba[1] = 119;
+    rgba[2] = 255;
+    rgba[3] = 255;
+
+    expect(host2d.presentRgbaPixels(rgba, 4, 2)).toBe(true);
+    expect(env2d.putImageDataCalls.length).toBe(1);
+    expect(env2d.putImageDataCalls[0].width).toBe(4);
+    expect(env2d.putImageDataCalls[0].height).toBe(2);
+    expect(Array.from(env2d.putImageDataCalls[0].data.slice(0, 4))).toEqual([22, 119, 255, 255]);
+    host2d.dispose();
+
+    const envGl = createMockBrowserEnv({ enableWebGl2: true, initialDpr: 2 });
+    const hostGl = createWowUiSkwasmHost(envGl.canvas, {
+      window: envGl.win,
+      document: envGl.doc,
+      preferWebGl2: true,
+      logicalWidth: 320,
+      logicalHeight: 180,
+      devicePixelRatio: 2,
+    });
+
+    expect(hostGl.supportsWebGl2()).toBe(true);
+    expect(hostGl.presentWebGl2Frame(640, 360)).toBe(true);
+    expect(envGl.glCalls.flushes).toBe(1);
+    expect(envGl.glCalls.viewports.at(-1)).toEqual({ x: 0, y: 0, w: 640, h: 360 });
+    hostGl.dispose();
+  });
+
+  test('schedules, coalesces, and cancels single-threaded requestAnimationFrame', () => {
+    const env = createMockBrowserEnv();
+    const ticks = [];
+    const host = createWowUiSkwasmHost(env.canvas, {
+      window: env.win,
+      document: env.doc,
+      onFrame: (ts) => ticks.push(ts),
+    });
+
+    const id1 = host.scheduleAnimationFrame();
+    const id2 = host.scheduleAnimationFrame();
+    expect(id1).toBeGreaterThan(0);
+    expect(id2).toBe(id1); // Coalesced duplicate rAF
+
+    host.cancelAnimationFrame(id1);
+    expect(env.win.flushRaf(33.3)).toBe(0);
+    expect(ticks).toEqual([]);
+
+    const id3 = host.scheduleAnimationFrame();
+    expect(id3).toBeGreaterThan(id1);
+    expect(env.win.flushRaf(50.0)).toBe(1);
+    expect(ticks).toEqual([50.0]);
+
+    host.dispose();
+  });
+
+  test('forwards normalized Pointer, Wheel, and Keyboard events with modifier bitmasks', () => {
+    const env = createMockBrowserEnv();
+    const pointers = [];
+    const wheels = [];
+    const keys = [];
+
+    const host = createWowUiSkwasmHost(env.canvas, {
+      window: env.win,
+      document: env.doc,
+      onPointer: (p) => pointers.push(p),
+      onWheel: (w) => wheels.push(w),
+      onKey: (k) => keys.push(k),
+    });
+
+    env.canvas.dispatchEvent('pointermove', { pointerId: 1, clientX: 120, clientY: 90, shiftKey: true });
+    env.canvas.dispatchEvent('pointerdown', { pointerId: 1, clientX: 120, clientY: 90, detail: 1, ctrlKey: true });
+    env.canvas.dispatchEvent('pointerup', { pointerId: 1, clientX: 120, clientY: 90, detail: 2 });
+
+    expect(pointers).toEqual([
+      { kind: PointerKind.Move, pointerId: 1, logicalX: 100, logicalY: 50, clickCount: 1, modifiers: KeyModifiers.Shift },
+      { kind: PointerKind.Down, pointerId: 1, logicalX: 100, logicalY: 50, clickCount: 1, modifiers: KeyModifiers.Control },
+      { kind: PointerKind.Up, pointerId: 1, logicalX: 100, logicalY: 50, clickCount: 2, modifiers: KeyModifiers.None },
+    ]);
+
+    let prevented = false;
+    env.canvas.dispatchEvent('wheel', {
+      clientX: 70,
+      clientY: 140,
+      deltaX: 0,
+      deltaY: 3,
+      deltaMode: 1,
+      preventDefault() {
+        prevented = true;
+      },
+    });
+    expect(prevented).toBe(true);
+    expect(wheels).toEqual([{ logicalX: 50, logicalY: 100, deltaX: 0, deltaY: 48 }]);
+
+    env.win.dispatchEvent('keydown', { code: 'KeyT', key: 't', ctrlKey: true, altKey: true });
+    env.win.dispatchEvent('keyup', { code: 'KeyT', key: 't' });
+    expect(keys).toEqual([
+      { isDown: true, code: 'KeyT', key: 't', modifiers: KeyModifiers.Control | KeyModifiers.Alt },
+      { isDown: false, code: 'KeyT', key: 't', modifiers: KeyModifiers.None },
+    ]);
+
+    host.dispose();
+  });
+
+  test('drives hidden <input> CJK IME compositionstart/update/end, suppresses keydown during composition, and repositions at CaretRect', () => {
+    const env = createMockBrowserEnv();
+    const events = [];
+    const keys = [];
+
+    const host = createWowUiSkwasmHost(env.canvas, {
+      window: env.win,
+      document: env.doc,
+      onKey: (k) => keys.push(k),
+      onImeCompositionStart: () => events.push(['start']),
+      onImeCompositionUpdate: (text, caret) => events.push(['update', text, caret]),
+      onImeCompositionEnd: (committed) => events.push(['end', committed]),
+      onImeDirectInput: (text) => events.push(['input', text]),
+    });
+
+    host.showImeInput(80, 120, 2, 22, '');
+    expect(host.imeInput.focused).toBe(true);
+    expect(host.imeInput.style.left).toBe('100px'); // canvasRect.left (20) + 80
+    expect(host.imeInput.style.top).toBe('160px');  // canvasRect.top (40) + 120
+
+    host.imeInput.dispatchEvent('compositionstart');
+    // Keydown while composing must be suppressed so raw pinyin keys do not duplicate into editor
+    env.win.dispatchEvent('keydown', { code: 'KeyN', key: 'n' });
+    expect(keys.length).toBe(0);
+
+    host.imeInput.value = 'ni';
+    host.imeInput.selectionEnd = 2;
+    host.imeInput.dispatchEvent('compositionupdate', { data: 'ni' });
+
+    host.updateImeCaretRect(96, 120, 2, 22);
+    expect(host.imeInput.style.left).toBe('116px');
+
+    host.imeInput.value = '你好';
+    host.imeInput.dispatchEvent('compositionend', { data: '你好' });
+    expect(host.imeInput.value).toBe(''); // Cleared after commit
+
+    // Non-composing direct input after composition ended
+    host.imeInput.value = '!';
+    host.imeInput.dispatchEvent('input', { data: '!', isComposing: false });
+    expect(host.imeInput.value).toBe('');
+
+    expect(events).toEqual([
+      ['start'],
+      ['update', 'ni', 2],
+      ['end', '你好'],
+      ['input', '!'],
+    ]);
+
+    host.hideImeInput();
+    expect(host.imeInput.focused).toBe(false);
+    expect(host.imeInput.style.left).toBe('-9999px');
+    host.dispose();
+  });
+
+  test('applies incremental ARIA mirror Add/Update/Remove patches, fetches web font bytes, and registers WASM imports', async () => {
+    const env = createMockBrowserEnv();
+    const invoked = [];
+    const mockFont = new Uint8Array([0x00, 0x01, 0x00, 0x00, 0x42, 0x43]);
+
+    const host = createWowUiSkwasmHost(env.canvas, {
+      window: env.win,
+      document: env.doc,
+      navigator: env.nav,
+      fetch: async (url) =>
+        url === '/fonts/inter.ttf'
+          ? { ok: true, arrayBuffer: async () => mockFont.buffer }
+          : { ok: false, arrayBuffer: async () => new ArrayBuffer(0) },
+      onAriaInvoke: (id) => {
+        invoked.push(id);
+        return true;
+      },
+    });
+
+    // ARIA Add + Update + Remove via JSON interop path
+    const added = host.applyAriaPatchJson(
+      JSON.stringify([
+        {
+          kind: AriaPatchKind.Add,
+          nodeId: 1,
+          parentNodeId: 0,
+          role: 'application',
+          label: 'WowUI Showcase',
+          disabled: false,
+          tabIndex: -1,
+          x: 0,
+          y: 0,
+          width: 960,
+          height: 540,
+        },
+        {
+          kind: AriaPatchKind.Add,
+          nodeId: 2,
+          parentNodeId: 1,
+          role: 'button',
+          label: '+1 Click',
+          checked: false,
+          disabled: false,
+          tabIndex: 0,
+          x: 16,
+          y: 120,
+          width: 190,
+          height: 36,
+        },
+      ]),
+    );
+    expect(added).toBe(2);
+    expect(host.ariaNodes.size).toBe(2);
+
+    const btnEl = host.ariaNodes.get(2);
+    expect(btnEl.getAttribute('role')).toBe('button');
+    expect(btnEl.getAttribute('aria-label')).toBe('+1 Click');
+    expect(btnEl.getAttribute('aria-checked')).toBe('false');
+    expect(btnEl.getAttribute('tabindex')).toBe('0');
+    expect(btnEl.style.left).toBe('16px');
+    expect(btnEl.style.width).toBe('190px');
+
+    expect(host.focusAriaNode(2)).toBe(true);
+    expect(btnEl.focused).toBe(true);
+    btnEl.dispatchEvent('click');
+    expect(invoked).toEqual([2]);
+
+    // Update label & disabled state
+    host.applyAriaPatches([
+      {
+        kind: AriaPatchKind.Update,
+        nodeId: 2,
+        parentNodeId: 1,
+        role: 'button',
+        label: 'Clicked (3)',
+        checked: true,
+        disabled: true,
+        tabIndex: -1,
+        x: 16,
+        y: 120,
+        width: 190,
+        height: 36,
+      },
+    ]);
+    expect(btnEl.getAttribute('aria-label')).toBe('Clicked (3)');
+    expect(btnEl.getAttribute('aria-checked')).toBe('true');
+    expect(btnEl.getAttribute('aria-disabled')).toBe('true');
+
+    // Remove button from ARIA mirror
+    host.applyAriaPatches([{ kind: AriaPatchKind.Remove, nodeId: 2 }]);
+    expect(host.ariaNodes.size).toBe(1);
+    expect(host.ariaNodes.has(2)).toBe(false);
+
+    // Web font fetch
+    const fetched = await host.fetchFontBytes('/fonts/inter.ttf');
+    expect(Array.from(fetched)).toEqual(Array.from(mockFont));
+    expect(await host.fetchFontBytes('/fonts/missing.ttf')).toBeNull();
+
+    // Clipboard bridge
+    expect(host.writeClipboardText('WowUI Skwasm')).toBe(true);
+    expect(host.readClipboardTextSync()).toBe('WowUI Skwasm');
+    expect(env.getClipboardWritten()).toBe('WowUI Skwasm');
+
+    // WASM import registration wrapper
+    let registeredName = '';
+    let registeredApi = null;
+    registerWasmImports((name, api) => {
+      registeredName = name;
+      registeredApi = api;
+    }, host);
+    expect(registeredName).toBe('wowuiSkwasm');
+    expect(typeof registeredApi.configureCanvas).toBe('function');
+    expect(typeof registeredApi.presentRgbaPixels).toBe('function');
+    expect(typeof registeredApi.applyAriaPatchJson).toBe('function');
+
+    // Dispose cleans DOM elements & listeners
+    host.dispose();
+    expect(env.canvas.listenerCount('pointermove')).toBe(0);
+    expect(host.imeInput.parentNode).toBeNull();
+    expect(host.ariaContainer.parentNode).toBeNull();
+  });
+});

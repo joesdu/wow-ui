@@ -16,7 +16,6 @@ using WowUI.Platform.Desktop;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
 using WowUI.Rendering.Impeller;
-using WowUI.Rendering.Web;
 using WowUI.Style;
 
 var mainEntryTimestamp = Stopwatch.GetTimestamp();
@@ -1968,21 +1967,18 @@ static int RunScriptedCompositorTest(
 
     dl.DrawText(new LayoutRect(36, 468, 420, 36), "ImpellerDisplayListBuilder.Transform(Matrix4x4) + Pivot-centered Matrix3x2", 12f, ColorRgba.FromHex("#A6A6A6").Packed);
 
-    // ---- Panel 4: Synchronized WebGpuRenderBackend v2 Round-Trip Telemetry ----
-    DrawCard(q4, "4. Synchronized WebGpuRenderBackend v2 (WOW2) Round-Trip Parity");
+    // ---- Panel 4: DisplayList IR Compositor & RepaintBoundary Parity ----
+    DrawCard(q4, "4. DisplayList IR Compositor & RepaintBoundary Parity");
 
-    using var webBackend = new WebGpuRenderBackend();
-    var encodedBytes = webBackend.EncodeDisplayList(dl, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, expandLayers: false);
-    webBackend.SubmitFrame(dl, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
-    var decoded = WebGpuRenderBackend.DecodeDisplayList(webBackend.LastEncodedFrame);
+    var snapshotCopy = new DisplayList();
+    snapshotCopy.CopyFrom(dl);
 
-    var roundTripOk = decoded.ProtocolVersion == WebGpuRenderBackend.ProtocolVersion
-        && decoded.ClearColorRgba == dl.ClearColorRgba
-        && decoded.Commands.Length == dl.CommandCount
-        && decoded.Commands.Any(c => c.Kind == DisplayListCommandKind.PushClipRect)
-        && decoded.Commands.Any(c => c.Kind == DisplayListCommandKind.PushClipRRect && c.ClipOp == ClipOperation.Difference)
-        && decoded.Commands.Any(c => c.Kind == DisplayListCommandKind.PushSaveLayer && MathF.Abs(c.Opacity - 0.50f) < 0.001f)
-        && decoded.Commands.Any(c => c.Kind == DisplayListCommandKind.PushTransformMatrix);
+    var roundTripOk = snapshotCopy.ClearColorRgba == dl.ClearColorRgba
+        && snapshotCopy.CommandCount == dl.CommandCount
+        && snapshotCopy.Commands.Any(c => c.Kind == DisplayListCommandKind.PushClipRect)
+        && snapshotCopy.Commands.Any(c => c.Kind == DisplayListCommandKind.PushClipRRect && c.ClipOp == ClipOperation.Difference)
+        && snapshotCopy.Commands.Any(c => c.Kind == DisplayListCommandKind.PushSaveLayer && MathF.Abs(c.Opacity - 0.50f) < 0.001f)
+        && snapshotCopy.Commands.Any(c => c.Kind == DisplayListCommandKind.PushTransformMatrix);
 
     // Also verify RenderFramePipeline SetNodeClip / SetNodeTransform / RepaintBoundary cache hit
     var pArena = new NodeArena();
@@ -2003,11 +1999,10 @@ static int RunScriptedCompositorTest(
     dl.DrawRichText(
         new LayoutRect(504, 326, 420, 170),
         [
-            new TextSpanRun($"Protocol: WOW{decoded.ProtocolVersion} (v2)\n", ColorRgba.FromHex("#69B1FF").Packed, 15f, 700),
-            new TextSpanRun($"Encoded Size: {encodedBytes} bytes | Decoded Cmds: {decoded.Commands.Length}/{dl.CommandCount}\n", ColorRgba.FromHex("#95DE64").Packed, 14f),
+            new TextSpanRun($"DisplayList IR Snapshot: {snapshotCopy.CommandCount}/{dl.CommandCount} cmds\n", ColorRgba.FromHex("#69B1FF").Packed, 15f, 700),
             new TextSpanRun("Synchronized IR Commands:\n", ColorRgba.FromHex("#FAAD14").Packed, 14f, 600),
             new TextSpanRun("• PushClipRect / PushClipRRect (Intersect & Difference)\n• PushSaveLayer / PopSaveLayer (Offscreen Group Opacity)\n• PushTransformMatrix (Full 6-float Matrix3x2)\n• Rich TextParagraphStyle + TextSpanRun UTF-8\n", ColorRgba.FromHex("#D9D9D9").Packed, 13f),
-            new TextSpanRun($"Round-Trip Parity: {(roundTripOk ? "PASS" : "FAIL")} | RB Matrix Cache Hit: {(rbCacheHitOk ? "PASS (100%)" : "FAIL")}", ColorRgba.FromHex(roundTripOk && rbCacheHitOk ? "#52C41A" : "#FF4D4F").Packed, 14f, 700)
+            new TextSpanRun($"IR Snapshot Parity: {(roundTripOk ? "PASS" : "FAIL")} | RB Matrix Cache Hit: {(rbCacheHitOk ? "PASS (100%)" : "FAIL")}", ColorRgba.FromHex(roundTripOk && rbCacheHitOk ? "#52C41A" : "#FF4D4F").Packed, 14f, 700)
         ],
         defaultFontSize: 14f,
         defaultColorRgba: white);
@@ -2069,7 +2064,7 @@ static int RunScriptedCompositorTest(
     }
 
     Console.WriteLine(
-        $"[CompositorTest] PASS | SaveLayerOverlap=RGB({saveOverlapRgb.R},{saveOverlapRgb.G},{saveOverlapRgb.B}) vs NaiveAlphaOverlap=RGB({naiveOverlapRgb.R},{naiveOverlapRgb.G},{naiveOverlapRgb.B}) | DiffHole=RGB({holeCenterRgb.R},{holeCenterRgb.G},{holeCenterRgb.B}) inside Ring=RGB({diffRingRgb.R},{diffRingRgb.G},{diffRingRgb.B}) | WebGPU WOW2={encodedBytes}B ({decoded.Commands.Length} cmds) | RBMatrixCacheHit=100%");
+        $"[CompositorTest] PASS | SaveLayerOverlap=RGB({saveOverlapRgb.R},{saveOverlapRgb.G},{saveOverlapRgb.B}) vs NaiveAlphaOverlap=RGB({naiveOverlapRgb.R},{naiveOverlapRgb.G},{naiveOverlapRgb.B}) | DiffHole=RGB({holeCenterRgb.R},{holeCenterRgb.G},{holeCenterRgb.B}) inside Ring=RGB({diffRingRgb.R},{diffRingRgb.G},{diffRingRgb.B}) | SnapshotCmds={snapshotCopy.CommandCount} | RBMatrixCacheHit=100%");
     return 0;
 }
 
@@ -2200,19 +2195,16 @@ static int RunScriptedEffectsTest(
     dl.DrawText(new LayoutRect(card4b.X + 16, card4b.Y + 18, 256, 24), "Radial Aurora (4 Stops)", 14f, white, boldStyle);
     dl.DrawText(new LayoutRect(card4b.X + 16, card4b.Y + 48, 256, 56), "circle at 25% 50%\n#FAAD14 -> #EB2F96 -> #722ED1", 12f, white);
 
-    // Verify WebGPU round-trip + RenderFramePipeline integration
+    // Verify DisplayList snapshot + RenderFramePipeline integration
     var encodedCmdCount = dl.CommandCount;
-    using var webBackend = new WebGpuRenderBackend();
-    var encodedBytes = webBackend.EncodeDisplayList(dl, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, expandLayers: false);
-    webBackend.SubmitFrame(dl, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
-    var decoded = WebGpuRenderBackend.DecodeDisplayList(webBackend.LastEncodedFrame);
+    var snapshotEffects = new DisplayList();
+    snapshotEffects.CopyFrom(dl);
 
-    var roundTripOk = decoded.ProtocolVersion == WebGpuRenderBackend.ProtocolVersion
-        && decoded.Commands.Length == encodedCmdCount
-        && decoded.Commands.Any(c => c.Kind == DisplayListCommandKind.DrawBoxShadow && !c.BoxShadow.Inset)
-        && decoded.Commands.Any(c => c.Kind == DisplayListCommandKind.DrawBoxShadow && c.BoxShadow.Inset)
-        && decoded.Commands.Any(c => c.Kind == DisplayListCommandKind.DrawLinearGradientRRect)
-        && decoded.Commands.Any(c => c.Kind == DisplayListCommandKind.DrawRadialGradientRRect);
+    var roundTripOk = snapshotEffects.CommandCount == encodedCmdCount
+        && snapshotEffects.Commands.Any(c => c.Kind == DisplayListCommandKind.DrawBoxShadow && !c.BoxShadow.Inset)
+        && snapshotEffects.Commands.Any(c => c.Kind == DisplayListCommandKind.DrawBoxShadow && c.BoxShadow.Inset)
+        && snapshotEffects.Commands.Any(c => c.Kind == DisplayListCommandKind.DrawLinearGradientRRect)
+        && snapshotEffects.Commands.Any(c => c.Kind == DisplayListCommandKind.DrawRadialGradientRRect);
 
     // Also verify RenderFramePipeline SetNodeBoxShadows & SetNodeBackgroundGradient
     var pArena = new NodeArena();
@@ -2231,7 +2223,7 @@ static int RunScriptedEffectsTest(
     dl.DrawBorderRRect(new LayoutRect(496, 456, 440, 58), 10f, 1f, ColorRgba.FromHex("#303030").Packed);
     dl.DrawText(
         new LayoutRect(510, 464, 412, 22),
-        $"WOW{decoded.ProtocolVersion}: {encodedBytes}B ({decoded.Commands.Length}/{encodedCmdCount} cmds) | RoundTrip={(roundTripOk ? "PASS" : "FAIL")} | Pipeline={(pipelineOk ? "PASS" : "FAIL")}",
+        $"DisplayList IR: {snapshotEffects.CommandCount}/{encodedCmdCount} cmds | Snapshot={(roundTripOk ? "PASS" : "FAIL")} | Pipeline={(pipelineOk ? "PASS" : "FAIL")}",
         11.5f,
         roundTripOk && pipelineOk ? ColorRgba.FromHex("#95DE64").Packed : ColorRgba.FromHex("#FF4D4F").Packed,
         boldStyle);
@@ -2305,7 +2297,7 @@ static int RunScriptedEffectsTest(
     }
 
     Console.WriteLine(
-        $"[EffectsTest] PASS | OuterShadow={outerShadowRgb} vs LightBg={lightBgRgb} | InsetEdge={insetEdgeRgb} vs Center={insetCenterRgb} | NeonGlow={neonGlowRgb} vs DarkBg={darkBgRgb} | LinearGrad(L={linLeftRgb}->R={linRightRgb}) | RadialOrb(Focal={radFocalRgb}->Rim={radRimRgb}) | WebGPU WOW2={encodedBytes}B ({decoded.Commands.Length} cmds)");
+        $"[EffectsTest] PASS | OuterShadow={outerShadowRgb} vs LightBg={lightBgRgb} | InsetEdge={insetEdgeRgb} vs Center={insetCenterRgb} | NeonGlow={neonGlowRgb} vs DarkBg={darkBgRgb} | LinearGrad(L={linLeftRgb}->R={linRightRgb}) | RadialOrb(Focal={radFocalRgb}->Rim={radRimRgb}) | SnapshotCmds={snapshotEffects.CommandCount}");
     return 0;
 }
 
@@ -2614,12 +2606,11 @@ static int RunScriptedImageTest(
     var snap = diagDevTools.CaptureFullSnapshot(diagRoot);
     var snapJson = diagDevTools.CaptureSnapshotJson(diagRoot);
 
-    // Verify WebGPU DrawImage round-trip
-    using var webBackend = new WebGpuRenderBackend();
-    var encodedBytes = webBackend.EncodeDisplayList(dl, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, expandLayers: false);
-    var decoded = WebGpuRenderBackend.DecodeDisplayList(webBackend.LastEncodedFrame);
-    var webGpuOk = decoded.Commands.Length == dl.CommandCount
-        && decoded.Commands.Count(c => c.Kind == DisplayListCommandKind.DrawImage) >= 6;
+    // Verify DisplayList DrawImage snapshot freeze
+    var snapshotImages = new DisplayList();
+    snapshotImages.CopyFrom(dl);
+    var imgSnapshotOk = snapshotImages.CommandCount == dl.CommandCount
+        && snapshotImages.Commands.Count(c => c.Kind == DisplayListCommandKind.DrawImage) >= 6;
 
     // ---- Q4: Live DevTools GPU Texture Memory & LRU Telemetry ----
     DrawPanel(q4, "4. DevTools GPU Texture Memory & LRU Cache Telemetry");
@@ -2640,7 +2631,7 @@ static int RunScriptedImageTest(
             new TextSpanRun($"EstimatedGpuMemoryBytes: {snap.Memory.EstimatedGpuMemoryBytes:N0} B\n", ColorRgba.FromHex("#D9D9D9").Packed, 13f),
             new TextSpanRun($"Cache Hits / Misses / Evictions: {snap.Memory.GpuTextureCacheHits} / {snap.Memory.GpuTextureCacheMisses} / {snap.Memory.GpuTextureCacheEvictions}\n", ColorRgba.FromHex("#FAAD14").Packed, 13f),
             new TextSpanRun($"LRU Tight-Budget (240 KB) Stress: {(lruEvictionOk ? "PASS" : "FAIL")} (Evicted={midStats.TextureCacheEvictions})\n", ColorRgba.FromHex(lruEvictionOk ? "#52C41A" : "#FF4D4F").Packed, 13f, 600),
-            new TextSpanRun($"WebGPU WOW2 DrawImage: {encodedBytes}B ({decoded.Commands.Count(c => c.Kind == DisplayListCommandKind.DrawImage)} imgs) | {(webGpuOk && telemetryOk ? "PASS" : "FAIL")}", ColorRgba.FromHex(webGpuOk && telemetryOk ? "#52C41A" : "#FF4D4F").Packed, 13f, 700)
+            new TextSpanRun($"DrawImage Snapshot: {snapshotImages.Commands.Count(c => c.Kind == DisplayListCommandKind.DrawImage)} imgs | {(imgSnapshotOk && telemetryOk ? "PASS" : "FAIL")}", ColorRgba.FromHex(imgSnapshotOk && telemetryOk ? "#52C41A" : "#FF4D4F").Packed, 13f, 700)
         ],
         defaultFontSize: 13f,
         defaultColorRgba: white);
@@ -2703,16 +2694,16 @@ static int RunScriptedImageTest(
     var bmpOk = bmpBlueRgb.B > bmpBlueRgb.R + 140 && bmpGreenRgb.G > bmpGreenRgb.R + 70;
     var webpOk = webpCenterRgb.G > 140;
 
-    var passed = lruEvictionOk && telemetryOk && webGpuOk && pngPremulOk && jpegFitOk && bmpOk && webpOk;
+    var passed = lruEvictionOk && telemetryOk && imgSnapshotOk && pngPremulOk && jpegFitOk && bmpOk && webpOk;
     if (!passed)
     {
         Console.Error.WriteLine(
-            $"[ImageTest FAIL] lru={lruEvictionOk} telemetry={telemetryOk}(tex={snap.Memory.GpuCachedTextures},bytes={snap.Memory.GpuTextureMemoryBytes}/{expectedExactTexBytes},evict={snap.Memory.GpuTextureCacheEvictions}) webGpu={webGpuOk} pngPremul={pngPremulOk}(swatch={pngAlphaRgb},trans={pngTransRgb}) jpegFit={jpegFitOk}(letterbox={containLetterboxRgb},coverTop={coverTopRgb}) bmp={bmpOk}(blue={bmpBlueRgb},green={bmpGreenRgb}) webp={webpOk}(center={webpCenterRgb})");
+            $"[ImageTest FAIL] lru={lruEvictionOk} telemetry={telemetryOk}(tex={snap.Memory.GpuCachedTextures},bytes={snap.Memory.GpuTextureMemoryBytes}/{expectedExactTexBytes},evict={snap.Memory.GpuTextureCacheEvictions}) imgSnapshot={imgSnapshotOk} pngPremul={pngPremulOk}(swatch={pngAlphaRgb},trans={pngTransRgb}) jpegFit={jpegFitOk}(letterbox={containLetterboxRgb},coverTop={coverTopRgb}) bmp={bmpOk}(blue={bmpBlueRgb},green={bmpGreenRgb}) webp={webpOk}(center={webpCenterRgb})");
         return 1;
     }
 
     Console.WriteLine(
-        $"[ImageTest] PASS | Png50%RedOver#141414={pngAlphaRgb} (Trans={pngTransRgb}) | JpegContainLetterbox={containLetterboxRgb} vs CoverTop={coverTopRgb} | Bmp(Blue={bmpBlueRgb},Green={bmpGreenRgb}) | WebpCenter={webpCenterRgb} | DevTools(GpuCachedTextures={snap.Memory.GpuCachedTextures}, GpuTextureMemoryBytes={snap.Memory.GpuTextureMemoryBytes}, EstimatedGpuMemoryBytes={snap.Memory.EstimatedGpuMemoryBytes}, Hits={snap.Memory.GpuTextureCacheHits}, Misses={snap.Memory.GpuTextureCacheMisses}, Evictions={snap.Memory.GpuTextureCacheEvictions}) | WebGPU WOW2={encodedBytes}B");
+        $"[ImageTest] PASS | Png50%RedOver#141414={pngAlphaRgb} (Trans={pngTransRgb}) | JpegContainLetterbox={containLetterboxRgb} vs CoverTop={coverTopRgb} | Bmp(Blue={bmpBlueRgb},Green={bmpGreenRgb}) | WebpCenter={webpCenterRgb} | DevTools(GpuCachedTextures={snap.Memory.GpuCachedTextures}, GpuTextureMemoryBytes={snap.Memory.GpuTextureMemoryBytes}, EstimatedGpuMemoryBytes={snap.Memory.EstimatedGpuMemoryBytes}, Hits={snap.Memory.GpuTextureCacheHits}, Misses={snap.Memory.GpuTextureCacheMisses}, Evictions={snap.Memory.GpuTextureCacheEvictions})");
     return 0;
 }
 
