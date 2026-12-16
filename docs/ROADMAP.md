@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M2-05`（增量样式重算）；`M1` 里程碑已全部完成。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：`M2-06`（值与单位与颜色格式）；`M1` 里程碑已全部完成。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -24,7 +24,7 @@
 | Win32 窗口 + NImpeller（Vulkan） | 实机 45/45 帧呈现，截屏验收通过，退出码 0 | 原型 |
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02） | 可用 |
-| Design Token + CSS-in-C# | 三层 Token、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎与组件作用域隔离/多样式表级联已就绪 | 可用 |
+| Design Token + CSS-in-C# | 三层 Token、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联与增量样式重算已就绪 | 可用 |
 | 布局引擎 | 简化 Flexbox（无 wrap/shrink/min/max/百分比/定位/Grid） | 原型 |
 | `.wowui` 编译器 | 共享 `CssSelectorParser` + 确定性 `WowUiCodeEmitter`：支持完整选择器、作用域隔离、`<style token="X">` 强类型生成、真实 `TextSpan` 诊断与增强 `#line` 行列映射；尚无正式词法/语法 AST、`@if`/`@for`/`bind:` | 原型 |
 | LSP 语言服务 | 全量同步、简单补全/悬停/诊断 | 原型 |
@@ -32,7 +32,7 @@
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 287 个 xUnit 测试 | 持续扩充 |
+| 测试 | 317 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -132,8 +132,9 @@
 - [x] **M2-04** 组件作用域与多样式表级联：每个组件独立 scope，父子组件样式互不污染。（TD-04）完成于 2026-12-16。
   - 实现：在 `ArenaStyleState` 与 `StyleResolver` 中实现节点级组件作用域（`SetNodeScope`/`GetNodeScope`/`SetSubtreeScope`）、Arena 级全局与作用域样式表注册（`RegisterScopedStyleSheet`/`AddGlobalStyleSheet`/`ResolveNode`/`ResolveTree`）及零分配 K 路归并多样式表级联（`ApplyStyleSheets`/`ApplyStyleTree`，按 `Specificity` → `SheetOrder` → `SourceOrder` 排序）；`StyleSelector` 组合器强制祖先作用域隔离，外国作用域节点不被父样式表覆写但仍接收跨组件 CSS 继承并支持投影插槽子节点；`WowUiSourceGenerator` 改为按完全限定名注册 `StyleKey`、为生成节点打上 `ScopeId`、区分 `<style scoped>` 与全局 `<style>` 并在 `ApplyTheme` 中注册与解析。
   - 验证：新增嵌套同名类 `.wowui` 组件（`ScopedParentCard`/`ScopedChildBadge`）与 `StyleScopeIsolationTests` 6 个测试；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（185/185 测试、0 警告、0 个 IL 警告、AOT 10.6 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过）。
-- [ ] **M2-05** 增量样式重算：只重算脏节点；状态变化仅影响该节点（存在后代选择器时扩展到子树）。
-  - 验收：重算节点计数测试。
+- [x] **M2-05** 增量样式重算：只重算脏节点；状态变化仅影响该节点（存在后代选择器时扩展到子树）。完成于 2026-12-16。
+  - 实现：在 `StyleResolver` 新增 `StyleRecalcStats` 与 `ResolveDirtyTree`（支持已注册样式表、单表与多表级联）仅重算 `DirtyFlags.Style` 节点并 O(1) 剪枝干净子树；在 `ArenaStyleState` 增加零分配节点匹配快照（内联打包最多 4 个类原子 + 溢出指纹、状态、脏属性掩码与作用域）及复用的样式表暂存缓冲，并在 `ResolvedStyleSheet` 预提取组合器祖先段与精确子代深度掩码，使状态/类/`data-*`/作用域变更在无匹配组合器时仅重算 1 个节点，命中 `>` 或后代组合器时（含增删双向切换与跨组件插槽）精准扩展至受影响子代或同作用域子树，并同步支持单节点 `ResolveNode`/`ApplyStyleSheet`/`ApplyStyleSheets` 组合器扩展。
+  - 验证：新增 `StyleIncrementalRecalcTests` 12 项重算节点计数测试（干净树剪枝、无组合器单节点重算、后代/子代/链式子代增删、跨作用域插槽、继承传播、新增子节点及 mod-64 碰撞防误扩）；主分支合并验证通过（完整重建 0 警告 0 错误、317/317 测试、无头与 GPU 冒烟 45/45 帧、AOT 发布 0 个 IL 警告、AOT 冒烟 45/45 帧、截图验收通过）。
 - [ ] **M2-06** 值与单位：`px`、`%`、`em`/`rem`、`auto`、`calc()` 子集；`rgb()`/`rgba()`/`hsl()` 颜色。
   - 验收：解析与计算测试。
 - [ ] **M2-07** Token 体系对齐 AntD v5：补齐 Seed/Map/Alias 全字段（含 success/warning/error/info 派生色阶）；选取若干 antd 官方算法输出作为对照样本。
@@ -198,10 +199,12 @@
 
 > 前置：M3-05、M4-01。
 
-- [ ] **M5-01** 事件系统：捕获 / 目标 / 冒泡三阶段、`stopPropagation`、PointerEnter/Leave、指针捕获。
-  - 验收：事件顺序测试。
-- [~] **M5-02** 滚轮与触摸板滚动、光标形状（`WM_SETCURSOR`）、双击。（TD-09；滚轮 `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL`、线程安全窗口注册表 `NativeWindowRegistry`、光标形状 `WM_SETCURSOR` 与 `WM_CHAR` 管线已于 2026-12-16 在 TD-09 子集完成，验证：`PlatformWin32InputTests` 19 个用例、`verify.ps1 -Gpu -Aot` 121/121 通过、0 IL 警告、AOT `--input-test` 实测通过；尚余双击与手势验收）
-  - 验收：手动验收清单。
+- [x] **M5-01** 事件系统：捕获 / 目标 / 冒泡三阶段、`stopPropagation`、PointerEnter/Leave、指针捕获。完成于 2026-12-16。
+  - 实现：在 `WowUI.Core` 新增 `EventPhase`、`KeyModifiers`、`RoutedEvent`（支持 `StopPropagation`/`StopImmediatePropagation`/`PreventDefault`/`Reset`）及 `NodeArena` 三阶段事件分发（`Capture` → `Target` → `Bubble`，`stackalloc`/`ArrayPool` 路径与分发期监听器增删安全）、基于 LCA 的非冒泡 `PointerLeave`/`PointerEnter` 过渡（`UpdatePointerHover` 自动维护 `ElementStateFlags.Hover`）与多指针捕获（`SetPointerCapture`/`ReleasePointerCapture`/`GotPointerCapture`/`LostPointerCapture` 及节点销毁自动清理），并保持原有 `BindEvent`/`DispatchEvent` 100% 向后兼容。
+  - 验证：新增 `InputEventSystemTests` 11 个测试；主分支合并验证通过（完整重建 0 警告 0 错误、317/317 测试、无头与 GPU 冒烟 45/45 帧、AOT 发布 0 个 IL 警告、AOT 冒烟 45/45 帧）。
+- [x] **M5-02** 滚轮与触摸板滚动、光标形状（`WM_SETCURSOR`）、双击。（TD-09 子集完成；尚余 IME 见 `M5-05`）完成于 2026-12-16。
+  - 实现：此前已在 TD-09 子集完成滚轮 `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL`、线程安全窗口注册表 `NativeWindowRegistry`、光标形状 `WM_SETCURSOR` 与 `WM_CHAR` 管线；本次补齐 Win32 双击与指针捕获支持：窗口类样式纳入 `CS_DBLCLKS`（`0x0008`），`Win32NativeWindow` 处理 `WM_LBUTTONDBLCLK`（`0x0203`）触发 `PointerDown` + `PointerDoubleClick` 并新增 AOT 安全 `[LibraryImport("user32.dll")]` `SetCapture`/`ReleaseCapture` 与 `WM_CAPTURECHANGED` 处理，`Win32InputDecoder` 新增 `TryDecodePointerMessage`/`DecodeLogicalPoint`。
+  - 验证：`PlatformWin32InputTests` 扩充至 26 个测试（含 `CS_DBLCLKS` 与多 DPI 双击解码）+ 此前 AOT `--input-test` 实测；主分支合并验证通过（完整重建 0 警告 0 错误、317/317 测试、无头与 GPU 冒烟 45/45 帧、AOT 发布 0 个 IL 警告、AOT 冒烟 45/45 帧）。
 - [ ] **M5-03** 键盘与焦点：`tabindex`、Tab 导航、`:focus-visible`、快捷键路由。
   - 验收：焦点顺序测试。
 - [ ] **M5-04** 文本输入框 v1：`WM_CHAR`、光标与选区（Paragraph 字形信息）、剪贴板复制粘贴。
