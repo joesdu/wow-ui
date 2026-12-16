@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Numerics;
 using Avalonia.NImpeller;
 using WowUI.Core;
 using WowUI.Layout;
@@ -701,7 +702,49 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
                     builder.Translate(cmd.Rect.X, cmd.Rect.Y);
                     break;
 
+                case DisplayListCommandKind.PushTransformMatrix:
+                    builder.Save();
+                    builder.Transform(ToImpellerMatrix(cmd.Transform));
+                    break;
+
                 case DisplayListCommandKind.PopTransform:
+                    builder.Restore();
+                    break;
+
+                case DisplayListCommandKind.PushClipRect:
+                    builder.Save();
+                    builder.ClipRect(ToImpellerRect(cmd.Rect), ToImpellerClipOperation(cmd.ClipOp));
+                    break;
+
+                case DisplayListCommandKind.PushClipRRect:
+                    builder.Save();
+                    builder.ClipRoundedRect(ToImpellerRect(cmd.Rect), ToUniformRadii(cmd.Radius), ToImpellerClipOperation(cmd.ClipOp));
+                    break;
+
+                case DisplayListCommandKind.PopClip:
+                    builder.Restore();
+                    break;
+
+                case DisplayListCommandKind.PushSaveLayer:
+                    using (var layerPaint = ImpellerPaint.New())
+                    {
+                        if (layerPaint is not null)
+                        {
+                            var alpha = (int)MathF.Round(Math.Clamp(cmd.Opacity, 0f, 1f) * 255f);
+                            layerPaint.SetColor(ImpellerColor.FromArgb(alpha, 255, 255, 255));
+                            var bounds = cmd.Rect.Width > 0f && cmd.Rect.Height > 0f
+                                ? ToImpellerRect(cmd.Rect)
+                                : new ImpellerRect(0, 0, 16384, 16384);
+                            builder.SaveLayer(bounds, layerPaint, null!);
+                        }
+                        else
+                        {
+                            builder.Save();
+                        }
+                    }
+                    break;
+
+                case DisplayListCommandKind.PopSaveLayer:
                     builder.Restore();
                     break;
 
@@ -1549,6 +1592,20 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             Bottom_right = pt
         };
     }
+
+    private static ImpellerClipOperation ToImpellerClipOperation(ClipOperation op)
+        => op == ClipOperation.Difference
+            ? ImpellerClipOperation.kImpellerClipOperationDifference
+            : ImpellerClipOperation.kImpellerClipOperationIntersect;
+
+    private static ImpellerMatrix ToImpellerMatrix(Matrix3x2 m) => new()
+    {
+        Matrix = new Matrix4x4(
+            m.M11, m.M12, 0f, 0f,
+            m.M21, m.M22, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            m.M31, m.M32, 0f, 1f)
+    };
 
     private static ImpellerGraphicsApi DetectDefaultApi()
     {

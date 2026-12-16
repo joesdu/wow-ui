@@ -1,9 +1,22 @@
 using System.Diagnostics;
+using System.Numerics;
 using WowUI.Core;
 using WowUI.Layout;
 using WowUI.Reactive;
 
 namespace WowUI.Rendering.Abstractions;
+
+/// <summary>Per-node clipping specification attached to a <see cref="RenderFramePipeline"/>.</summary>
+public readonly record struct NodeClipSpec(
+    bool Enabled,
+    float Radius = -1f,
+    ClipOperation Operation = ClipOperation.Intersect);
+
+/// <summary>Per-node 2D affine transform specification with normalized pivot origin (<c>(0.5, 0.5)</c> = center).</summary>
+public readonly record struct NodeTransformSpec(
+    Matrix3x2 Matrix,
+    float OriginXRatio = 0.5f,
+    float OriginYRatio = 0.5f);
 
 /// <summary>
 /// 6-stage 120fps on-demand frame pipeline: Input -> ReactiveFlush -> Style -> Layout -> Paint(DisplayList) -> GPU Submit.
@@ -35,6 +48,8 @@ public sealed class RenderFramePipeline
     private readonly DisplayList _displayList = new();
     private readonly Dictionary<uint, BoundaryCacheEntry> _boundaryCache = new();
     private readonly Dictionary<uint, TextParagraphStyle> _nodeTextStyles = new();
+    private readonly Dictionary<uint, NodeClipSpec> _nodeClips = new();
+    private readonly Dictionary<uint, NodeTransformSpec> _nodeTransforms = new();
     private readonly HashSet<uint> _baselineAlignedRows = new();
     private readonly List<uint> _retiredBoundaryIds = new();
     private readonly List<uint> _pruneScratch = new();
@@ -168,6 +183,60 @@ public sealed class RenderFramePipeline
         => !container.IsNone
             && _arena.IsAlive(container)
             && (_arena.GetLayoutSpec(container).AlignItems == 4 || _baselineAlignedRows.Contains(container.RawValue));
+
+    /// <summary>
+    /// Enables or clears clipping for a node's subtree. When <paramref name="radius"/> is negative,
+    /// the node's <c>BorderRadius</c> is used automatically (<c>0</c> emits <c>PushClipRect</c>; <c>&gt; 0</c> emits <c>PushClipRRect</c>).
+    /// </summary>
+    public void SetNodeClip(NodeId node, bool enabled, float radius = -1f, ClipOperation operation = ClipOperation.Intersect)
+    {
+        if (node.IsNone) return;
+        if (!enabled)
+        {
+            _nodeClips.Remove(node.RawValue);
+        }
+        else
+        {
+            _nodeClips[node.RawValue] = new NodeClipSpec(true, radius, operation);
+        }
+
+        if (_arena.IsAlive(node))
+        {
+            _arena.MarkDirty(node, DirtyFlags.Paint);
+        }
+        RequestFrame();
+    }
+
+    /// <summary>Gets the clipping specification attached to <paramref name="node"/>, if any.</summary>
+    public NodeClipSpec? GetNodeClip(NodeId node)
+        => !node.IsNone && _arena.IsAlive(node) && _nodeClips.TryGetValue(node.RawValue, out var clip) ? clip : null;
+
+    /// <summary>
+    /// Attaches or clears an arbitrary 2D affine <see cref="Matrix3x2"/> transform around a normalized pivot origin
+    /// (<paramref name="originXRatio"/>, <paramref name="originYRatio"/> in <c>[0, 1]</c>, default center <c>(0.5, 0.5)</c>).
+    /// </summary>
+    public void SetNodeTransform(NodeId node, Matrix3x2? matrix, float originXRatio = 0.5f, float originYRatio = 0.5f)
+    {
+        if (node.IsNone) return;
+        if (matrix is null || matrix.Value == Matrix3x2.Identity)
+        {
+            _nodeTransforms.Remove(node.RawValue);
+        }
+        else
+        {
+            _nodeTransforms[node.RawValue] = new NodeTransformSpec(matrix.Value, originXRatio, originYRatio);
+        }
+
+        if (_arena.IsAlive(node))
+        {
+            _arena.MarkDirty(node, DirtyFlags.Compositor);
+        }
+        RequestFrame();
+    }
+
+    /// <summary>Gets the 2D transform specification attached to <paramref name="node"/>, if any.</summary>
+    public NodeTransformSpec? GetNodeTransform(NodeId node)
+        => !node.IsNone && _arena.IsAlive(node) && _nodeTransforms.TryGetValue(node.RawValue, out var spec) ? spec : null;
 
     public RenderFramePipeline(
         NodeArena arena,
@@ -447,6 +516,56 @@ public sealed class RenderFramePipeline
                 _baselineAlignedRows.Remove(_pruneScratch[i]);
             }
         }
+
+        if (_nodeClips.Count > 0)
+        {
+            _pruneScratch.Clear();
+            foreach (var rawId in _nodeClips.Keys)
+            {
+                if (!_arena.IsAlive(new NodeId(rawId)))
+                {
+                    _pruneScratch.Add(rawId);
+                }
+            }
+            for (var i = 0; i < _pruneScratch.Count; i++)
+            {
+                _nodeClips.Remove(_pruneScratch[i]);
+            }
+        }
+
+        if (_nodeTransforms.Count > 0)
+        {
+            _pruneScratch.Clear();
+            foreach (var rawId in _nodeTransforms.Keys)
+            {
+                if (!_arena.IsAlive(new NodeId(rawId)))
+                {
+                    _pruneScratch.Add(rawId);
+                }
+            }
+            for (var i = 0; i < _pruneScratch.Count; i++)
+            {
+                _nodeTransforms.Remove(_pruneScratch[i]);
+            }
+        }
+    }
+
+    private static Matrix3x2 ComposeNodeTransformMatrix(
+        in LayoutRect localBounds,
+        float translateX,
+        float translateY,
+        in NodeTransformSpec spec)
+    {
+        var pivotX = localBounds.X + localBounds.Width * spec.OriginXRatio;
+        var pivotY = localBounds.Y + localBounds.Height * spec.OriginYRatio;
+        var centered = Matrix3x2.CreateTranslation(-pivotX, -pivotY)
+            * spec.Matrix
+            * Matrix3x2.CreateTranslation(pivotX, pivotY);
+        if (translateX != 0f || translateY != 0f)
+        {
+            centered *= Matrix3x2.CreateTranslation(translateX, translateY);
+        }
+        return centered;
     }
 
     private void RecordSubtree(NodeId node, DisplayList target, float originOffsetX, float originOffsetY, bool allowBoundaryCache, float inheritedBaselineTarget)
@@ -454,7 +573,9 @@ public sealed class RenderFramePipeline
         if (!_arena.IsAlive(node)) return;
         ref var box = ref _arena.GetBoxModel(node);
         ref var visual = ref _arena.GetVisualStyle(node);
-        var hasTransform = visual.TranslateX != 0f || visual.TranslateY != 0f;
+        var hasTranslate = visual.TranslateX != 0f || visual.TranslateY != 0f;
+        NodeTransformSpec matrixSpec = default;
+        var hasMatrixTransform = _nodeTransforms.Count > 0 && _nodeTransforms.TryGetValue(node.RawValue, out matrixSpec);
 
         if (allowBoundaryCache && (_arena.GetBoundaries(node) & NodeBoundaryFlags.RepaintBoundary) != 0)
         {
@@ -471,7 +592,7 @@ public sealed class RenderFramePipeline
                 entry.Version++;
                 entry.RecordCount++;
                 entry.DisplayList.Clear();
-                RecordNodeContent(node, entry.DisplayList, originOffsetX: box.BorderBox.X, originOffsetY: box.BorderBox.Y, includeSelfTransform: false, inheritedBaselineTarget: float.NaN);
+                RecordNodeContent(node, entry.DisplayList, originOffsetX: box.BorderBox.X, originOffsetY: box.BorderBox.Y, includeSelfCompositorState: false, inheritedBaselineTarget: float.NaN);
                 entry.LastWidth = box.BorderBox.Width;
                 entry.LastHeight = box.BorderBox.Height;
                 entry.LastPadding = box.Padding;
@@ -488,33 +609,62 @@ public sealed class RenderFramePipeline
             // Always register the cached layer IR on the root frame DisplayList so any backend can build/composite it.
             _displayList.RegisterLayer(layerId, entry.DisplayList);
 
-            if (hasTransform) target.PushTransform(visual.TranslateX, visual.TranslateY);
             var localRect = new LayoutRect(
                 box.BorderBox.X - originOffsetX,
                 box.BorderBox.Y - originOffsetY,
                 box.BorderBox.Width,
                 box.BorderBox.Height);
+            var pushedTransform = false;
+            if (hasMatrixTransform)
+            {
+                target.PushTransform(ComposeNodeTransformMatrix(in localRect, visual.TranslateX, visual.TranslateY, in matrixSpec));
+                pushedTransform = true;
+            }
+            else if (hasTranslate)
+            {
+                target.PushTransform(visual.TranslateX, visual.TranslateY);
+                pushedTransform = true;
+            }
+
             target.DrawLayer(localRect, layerId, entry.Version, visual.Opacity);
-            if (hasTransform) target.PopTransform();
+            if (pushedTransform) target.PopTransform();
             return;
         }
 
-        RecordNodeContent(node, target, originOffsetX, originOffsetY, includeSelfTransform: true, inheritedBaselineTarget);
+        RecordNodeContent(node, target, originOffsetX, originOffsetY, includeSelfCompositorState: true, inheritedBaselineTarget);
     }
 
-    private void RecordNodeContent(NodeId node, DisplayList target, float originOffsetX, float originOffsetY, bool includeSelfTransform, float inheritedBaselineTarget)
+    private void RecordNodeContent(NodeId node, DisplayList target, float originOffsetX, float originOffsetY, bool includeSelfCompositorState, float inheritedBaselineTarget)
     {
         ref var box = ref _arena.GetBoxModel(node);
         ref var visual = ref _arena.GetVisualStyle(node);
-        var hasTransform = includeSelfTransform && (visual.TranslateX != 0f || visual.TranslateY != 0f);
-
-        if (hasTransform) target.PushTransform(visual.TranslateX, visual.TranslateY);
 
         var borderBox = new LayoutRect(
             box.BorderBox.X - originOffsetX,
             box.BorderBox.Y - originOffsetY,
             box.BorderBox.Width,
             box.BorderBox.Height);
+
+        var pushedTransform = false;
+        if (includeSelfCompositorState)
+        {
+            if (_nodeTransforms.Count > 0 && _nodeTransforms.TryGetValue(node.RawValue, out var matrixSpec))
+            {
+                target.PushTransform(ComposeNodeTransformMatrix(in borderBox, visual.TranslateX, visual.TranslateY, in matrixSpec));
+                pushedTransform = true;
+            }
+            else if (visual.TranslateX != 0f || visual.TranslateY != 0f)
+            {
+                target.PushTransform(visual.TranslateX, visual.TranslateY);
+                pushedTransform = true;
+            }
+        }
+
+        var pushedSaveLayer = includeSelfCompositorState && visual.Opacity < 0.999f;
+        if (pushedSaveLayer)
+        {
+            target.PushSaveLayer(borderBox, Math.Clamp(visual.Opacity, 0f, 1f));
+        }
 
         if ((visual.BackgroundRgba >> 24) != 0)
         {
@@ -529,8 +679,27 @@ public sealed class RenderFramePipeline
             target.DrawBorderRRect(borderBox, visual.BorderRadius, box.Border.Top, visual.BorderColorRgba);
         }
 
+        var pushedClip = false;
+        if (_nodeClips.Count > 0 && _nodeClips.TryGetValue(node.RawValue, out var clipSpec) && clipSpec.Enabled)
+        {
+            var clipRadius = clipSpec.Radius >= 0f ? clipSpec.Radius : visual.BorderRadius;
+            if (clipRadius > 0f)
+            {
+                target.PushClipRRect(borderBox, clipRadius, clipSpec.Operation);
+            }
+            else
+            {
+                target.PushClipRect(borderBox, clipSpec.Operation);
+            }
+            pushedClip = true;
+        }
+
         var text = _arena.GetText(node);
-        _nodeTextStyles.TryGetValue(node.RawValue, out var nodeTextStyle);
+        TextParagraphStyle? nodeTextStyle = null;
+        if (_nodeTextStyles.Count > 0)
+        {
+            _nodeTextStyles.TryGetValue(node.RawValue, out nodeTextStyle);
+        }
         var hasSpans = nodeTextStyle?.Spans is { Count: > 0 };
         if (hasSpans || !string.IsNullOrEmpty(text))
         {
@@ -571,7 +740,7 @@ public sealed class RenderFramePipeline
 
         ref var spec = ref _arena.GetLayoutSpec(node);
         var alignChildrenByBaseline = spec.IsFlexRow
-            && (spec.AlignItems == 4 || _baselineAlignedRows.Contains(node.RawValue));
+            && (spec.AlignItems == 4 || (_baselineAlignedRows.Count > 0 && _baselineAlignedRows.Contains(node.RawValue)));
 
         if (alignChildrenByBaseline)
         {
@@ -587,7 +756,9 @@ public sealed class RenderFramePipeline
             }
         }
 
-        if (hasTransform) target.PopTransform();
+        if (pushedClip) target.PopClip();
+        if (pushedSaveLayer) target.PopSaveLayer();
+        if (pushedTransform) target.PopTransform();
         _arena.ClearDirty(node, ClearAfterRenderMask);
     }
 

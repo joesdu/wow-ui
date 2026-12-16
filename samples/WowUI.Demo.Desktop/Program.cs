@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Numerics;
 using WowUI.AntDesign;
 using WowUI.Core;
 using WowUI.Demo.Shared;
@@ -9,6 +10,7 @@ using WowUI.Platform.Desktop;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
 using WowUI.Rendering.Impeller;
+using WowUI.Rendering.Web;
 using WowUI.Style;
 
 var mainEntryTimestamp = Stopwatch.GetTimestamp();
@@ -42,6 +44,7 @@ var textMeasureTest = args.Contains("--text-measure-test", StringComparer.Ordina
 var textTypographyTest = args.Contains("--text-typography-test", StringComparer.OrdinalIgnoreCase);
 var repaintBoundaryTest = args.Contains("--repaint-boundary-test", StringComparer.OrdinalIgnoreCase);
 var dualThreadTest = args.Contains("--dual-thread-test", StringComparer.OrdinalIgnoreCase);
+var compositorTest = args.Contains("--compositor-test", StringComparer.OrdinalIgnoreCase);
 var singleThreadMode = args.Contains("--single-thread", StringComparer.OrdinalIgnoreCase);
 var eagerFonts = args.Contains("--eager-fonts", StringComparer.OrdinalIgnoreCase);
 
@@ -51,7 +54,7 @@ if (headless || !OperatingSystem.IsWindows())
     return 0;
 }
 
-return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
+return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
 
 static int RunNativeWin32ImpellerDemo(
     int smokeTestFrames,
@@ -62,6 +65,7 @@ static int RunNativeWin32ImpellerDemo(
     bool textTypographyTest,
     bool repaintBoundaryTest,
     bool dualThreadTest,
+    bool compositorTest,
     bool singleThreadMode,
     bool eagerFonts,
     string? screenshotPath,
@@ -403,6 +407,18 @@ static int RunNativeWin32ImpellerDemo(
         try
         {
             return RunScriptedDualThreadTest(window, backend, layout, screenshotPath);
+        }
+        finally
+        {
+            remoteServer?.Dispose();
+        }
+    }
+
+    if (compositorTest)
+    {
+        try
+        {
+            return RunScriptedCompositorTest(window, backend, layout, screenshotPath);
         }
         finally
         {
@@ -1627,6 +1643,243 @@ static int RunScriptedDualThreadTest(
     Console.WriteLine(
         $"[DualThreadTest] PASS | TotalPresented={backend.GpuPresentedFrames}/35 | UIThread={uiThreadId} | RasterThreads=({initialRasterTid},{resumedRasterTid}) | MaxQueueDepth={backend.MaxObservedQueueDepth} | BackpressureWaits={backend.BackpressureWaitCount} | SwapchainRecreates={backend.SwapchainRecreateCount} | RecoveryRetries={backend.SwapchainRecoveryRetries} | ModeSwitches={backend.ModeSwitchCount}");
     return 0;
+}
+
+static int RunScriptedCompositorTest(
+    Win32NativeWindow window,
+    ImpellerRenderBackend backend,
+    FlexLayoutEngine layout,
+    string? screenshotPath)
+{
+    Console.WriteLine("[CompositorTest] Verifying M4-04 ClipRect/ClipRoundedRect, SaveLayer group opacity, 2D Matrix3x2 transforms & M4-08 WebGPU v2 round-trip...");
+
+    var dl = new DisplayList { ClearColorRgba = ColorRgba.FromHex("#141414").Packed };
+    var panelBg = ColorRgba.FromHex("#1F1F1F").Packed;
+    var panelBorder = ColorRgba.FromHex("#303030").Packed;
+    var titleColor = ColorRgba.FromHex("#8C8C8C").Packed;
+    var white = ColorRgba.FromHex("#FFFFFF").Packed;
+    var titleStyle = new TextParagraphStyle { FontWeight = 600 };
+
+    // 4-quadrant layout on 960x540 canvas
+    var q1 = new LayoutRect(20, 20, 452, 240);
+    var q2 = new LayoutRect(488, 20, 452, 240);
+    var q3 = new LayoutRect(20, 276, 452, 244);
+    var q4 = new LayoutRect(488, 276, 452, 244);
+
+    void DrawCard(LayoutRect r, string title)
+    {
+        dl.DrawRRect(r, 8f, panelBg);
+        dl.DrawBorderRRect(r, 8f, 1f, panelBorder);
+        dl.DrawText(new LayoutRect(r.X + 14, r.Y + 10, r.Width - 28, 20), title, 13f, titleColor, titleStyle);
+    }
+
+    // ---- Panel 1: ClipRect, ClipRoundedRect, and Difference punch-out ----
+    DrawCard(q1, "1. ClipRect / ClipRoundedRect / Difference Clip");
+
+    // 1a. Sharp ClipRect
+    var clipRectBox = new LayoutRect(36, 60, 126, 124);
+    dl.DrawRect(clipRectBox, ColorRgba.FromHex("#141414").Packed);
+    dl.PushClipRect(clipRectBox, ClipOperation.Intersect);
+    dl.DrawRRect(new LayoutRect(16, 74, 176, 36), 6f, ColorRgba.FromHex("#1677FF").Packed);
+    dl.DrawRRect(new LayoutRect(66, 98, 130, 108), 8f, ColorRgba.FromHex("#FA8C16").Packed);
+    dl.DrawText(new LayoutRect(42, 82, 260, 24), "Clipped Sharp 裁剪矩形边界截断测试", 14f, white);
+    dl.PopClip();
+    dl.DrawBorderRRect(clipRectBox, 0f, 1.5f, ColorRgba.FromHex("#13C2C2").Packed);
+    dl.DrawText(new LayoutRect(36, 192, 130, 18), "ClipRect (Intersect)", 12f, ColorRgba.FromHex("#13C2C2").Packed);
+
+    // 1b. Rounded ClipRoundedRect (r = 26)
+    var clipRRectBox = new LayoutRect(182, 60, 126, 124);
+    dl.DrawRRect(clipRRectBox, 26f, ColorRgba.FromHex("#141414").Packed);
+    dl.PushClipRRect(clipRRectBox, 26f, ClipOperation.Intersect);
+    dl.DrawRect(new LayoutRect(168, 52, 154, 62), ColorRgba.FromHex("#52C41A").Packed);
+    dl.DrawRect(new LayoutRect(168, 124, 154, 72), ColorRgba.FromHex("#722ED1").Packed);
+    dl.DrawText(new LayoutRect(188, 102, 180, 24), "Rounded r=26 圆角裁剪", 13f, white);
+    dl.PopClip();
+    dl.DrawBorderRRect(clipRRectBox, 26f, 1.5f, ColorRgba.FromHex("#95DE64").Packed);
+    dl.DrawText(new LayoutRect(180, 192, 136, 18), "ClipRRect (r=26)", 12f, ColorRgba.FromHex("#95DE64").Packed);
+
+    // 1c. Difference punch-out clip
+    var diffOuter = new LayoutRect(328, 60, 126, 124);
+    var diffHole = new LayoutRect(361, 93, 60, 58);
+    dl.PushClipRRect(diffHole, 18f, ClipOperation.Difference);
+    dl.DrawRRect(diffOuter, 14f, ColorRgba.FromHex("#FAAD14").Packed);
+    dl.PopClip();
+    dl.DrawBorderRRect(diffHole, 18f, 1f, ColorRgba.FromHex("#FFFFFF").Packed);
+    dl.DrawText(new LayoutRect(328, 192, 132, 18), "Difference Punch-out", 12f, ColorRgba.FromHex("#FAAD14").Packed);
+
+    // ---- Panel 2: SaveLayer Group Opacity vs Naive Per-Element Alpha ----
+    DrawCard(q2, "2. SaveLayer Group Opacity (0.50) vs Per-Element Alpha (0.50)");
+
+    // 2a. True SaveLayer group opacity (no red bleed-through inside overlap!)
+    var saveBounds = new LayoutRect(508, 58, 180, 140);
+    dl.PushSaveLayer(saveBounds, 0.50f);
+    dl.DrawRRect(new LayoutRect(516, 68, 96, 84), 8f, ColorRgba.FromHex("#FF4D4F").Packed);
+    dl.DrawRRect(new LayoutRect(560, 96, 96, 84), 8f, ColorRgba.FromHex("#1677FF").Packed);
+    dl.PopSaveLayer();
+    dl.DrawText(new LayoutRect(514, 190, 196, 36), "SaveLayer (0.50)\nClean blue overlap (no bleed)", 12f, ColorRgba.FromHex("#69B1FF").Packed);
+
+    // 2b. Naive per-element 50% alpha (red bleeds through blue -> purple overlap!)
+    dl.DrawRRect(new LayoutRect(722, 68, 96, 84), 8f, new ColorRgba(255, 77, 79, 128).Packed);
+    dl.DrawRRect(new LayoutRect(766, 96, 96, 84), 8f, new ColorRgba(22, 119, 255, 128).Packed);
+    dl.DrawText(new LayoutRect(720, 190, 200, 36), "Per-Element Alpha (0.50)\nRed bleeds through (purple)", 12f, ColorRgba.FromHex("#FF7875").Packed);
+
+    // ---- Panel 3: Arbitrary 2D Matrix3x2 Transforms (Rotate, Skew, Scale+Rotate) ----
+    DrawCard(q3, "3. Arbitrary 2D Matrix3x2 Transforms (Rotate / Skew / Scale+Rotate)");
+
+    static Matrix3x2 AroundCenter(LayoutRect r, Matrix3x2 m)
+    {
+        var cx = r.X + r.Width * 0.5f;
+        var cy = r.Y + r.Height * 0.5f;
+        return Matrix3x2.CreateTranslation(-cx, -cy) * m * Matrix3x2.CreateTranslation(cx, cy);
+    }
+
+    // 3a. Rotate -14 deg
+    var rotRect = new LayoutRect(46, 342, 118, 66);
+    dl.PushTransform(AroundCenter(rotRect, Matrix3x2.CreateRotation(-14f * MathF.PI / 180f)));
+    dl.DrawRRect(rotRect, 8f, ColorRgba.FromHex("#1677FF").Packed);
+    dl.DrawBorderRRect(rotRect, 8f, 1.5f, white);
+    dl.DrawText(new LayoutRect(rotRect.X + 12, rotRect.Y + 22, rotRect.Width - 16, 24), "Rotate -14°", 14f, white, titleStyle);
+    dl.PopTransform();
+
+    // 3b. Skew (-0.28, 0)
+    var skewRect = new LayoutRect(194, 342, 118, 66);
+    dl.PushTransform(AroundCenter(skewRect, Matrix3x2.CreateSkew(-0.28f, 0f)));
+    dl.DrawRRect(skewRect, 6f, ColorRgba.FromHex("#D48806").Packed);
+    dl.DrawBorderRRect(skewRect, 6f, 1.5f, ColorRgba.FromHex("#FFE58F").Packed);
+    dl.DrawText(new LayoutRect(skewRect.X + 10, skewRect.Y + 22, skewRect.Width - 12, 24), "Skew 斜切", 14f, white, titleStyle);
+    dl.PopTransform();
+
+    // 3c. Scale(1.12, 0.86) * Rotate(+16 deg)
+    var comboRect = new LayoutRect(334, 342, 114, 66);
+    var comboMatrix = Matrix3x2.CreateScale(1.12f, 0.86f) * Matrix3x2.CreateRotation(16f * MathF.PI / 180f);
+    dl.PushTransform(AroundCenter(comboRect, comboMatrix));
+    dl.DrawRRect(comboRect, 10f, ColorRgba.FromHex("#722ED1").Packed);
+    dl.DrawBorderRRect(comboRect, 10f, 1.5f, ColorRgba.FromHex("#D3ADF7").Packed);
+    dl.DrawText(new LayoutRect(comboRect.X + 8, comboRect.Y + 22, comboRect.Width - 10, 24), "Scale+Rot", 14f, white, titleStyle);
+    dl.PopTransform();
+
+    dl.DrawText(new LayoutRect(36, 468, 420, 36), "ImpellerDisplayListBuilder.Transform(Matrix4x4) + Pivot-centered Matrix3x2", 12f, ColorRgba.FromHex("#A6A6A6").Packed);
+
+    // ---- Panel 4: Synchronized WebGpuRenderBackend v2 Round-Trip Telemetry ----
+    DrawCard(q4, "4. Synchronized WebGpuRenderBackend v2 (WOW2) Round-Trip Parity");
+
+    using var webBackend = new WebGpuRenderBackend();
+    var encodedBytes = webBackend.EncodeDisplayList(dl, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, expandLayers: false);
+    webBackend.SubmitFrame(dl, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+    var decoded = WebGpuRenderBackend.DecodeDisplayList(webBackend.LastEncodedFrame);
+
+    var roundTripOk = decoded.ProtocolVersion == WebGpuRenderBackend.ProtocolVersion
+        && decoded.ClearColorRgba == dl.ClearColorRgba
+        && decoded.Commands.Length == dl.CommandCount
+        && decoded.Commands.Any(c => c.Kind == DisplayListCommandKind.PushClipRect)
+        && decoded.Commands.Any(c => c.Kind == DisplayListCommandKind.PushClipRRect && c.ClipOp == ClipOperation.Difference)
+        && decoded.Commands.Any(c => c.Kind == DisplayListCommandKind.PushSaveLayer && MathF.Abs(c.Opacity - 0.50f) < 0.001f)
+        && decoded.Commands.Any(c => c.Kind == DisplayListCommandKind.PushTransformMatrix);
+
+    // Also verify RenderFramePipeline SetNodeClip / SetNodeTransform / RepaintBoundary cache hit
+    var pArena = new NodeArena();
+    var pScheduler = new ReactiveScheduler();
+    var pPipeline = new RenderFramePipeline(pArena, pScheduler, layout, backend);
+    var pRoot = pArena.CreateNode(ElementTag.Root, "PRoot");
+    var pRb = pArena.CreateNode(ElementTag.Div, "PRb");
+    pArena.SetBoundaries(pRb, NodeBoundaryFlags.RepaintBoundary);
+    pArena.GetVisualStyle(pRb).BackgroundRgba = ColorRgba.FromHex("#1677FF").Packed;
+    pArena.AppendChild(pRoot, pRb);
+    pPipeline.SetNodeTransform(pRb, Matrix3x2.CreateRotation(0.2f));
+    pPipeline.SetNodeClip(pRb, true, 8f);
+    _ = pPipeline.TickFrame(pRoot, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+    pPipeline.SetNodeTransform(pRb, Matrix3x2.CreateRotation(0.4f));
+    _ = pPipeline.TickFrame(pRoot, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+    var rbCacheHitOk = pPipeline.GetBoundaryRecordCount(pRb) == 1 && pPipeline.RepaintBoundaryCacheHits == 1;
+
+    dl.DrawRichText(
+        new LayoutRect(504, 326, 420, 170),
+        [
+            new TextSpanRun($"Protocol: WOW{decoded.ProtocolVersion} (v2)\n", ColorRgba.FromHex("#69B1FF").Packed, 15f, 700),
+            new TextSpanRun($"Encoded Size: {encodedBytes} bytes | Decoded Cmds: {decoded.Commands.Length}/{dl.CommandCount}\n", ColorRgba.FromHex("#95DE64").Packed, 14f),
+            new TextSpanRun("Synchronized IR Commands:\n", ColorRgba.FromHex("#FAAD14").Packed, 14f, 600),
+            new TextSpanRun("• PushClipRect / PushClipRRect (Intersect & Difference)\n• PushSaveLayer / PopSaveLayer (Offscreen Group Opacity)\n• PushTransformMatrix (Full 6-float Matrix3x2)\n• Rich TextParagraphStyle + TextSpanRun UTF-8\n", ColorRgba.FromHex("#D9D9D9").Packed, 13f),
+            new TextSpanRun($"Round-Trip Parity: {(roundTripOk ? "PASS" : "FAIL")} | RB Matrix Cache Hit: {(rbCacheHitOk ? "PASS (100%)" : "FAIL")}", ColorRgba.FromHex(roundTripOk && rbCacheHitOk ? "#52C41A" : "#FF4D4F").Packed, 14f, 700)
+        ],
+        defaultFontSize: 14f,
+        defaultColorRgba: white);
+
+    // Present 3 frames of the full compositor showcase
+    for (var i = 0; i < 3; i++)
+    {
+        _ = window.PollEvents();
+        backend.SubmitFrame(dl, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+        Win32NativeWindow.WaitForVsync();
+    }
+    backend.Flush();
+
+    var capturePath = string.IsNullOrWhiteSpace(screenshotPath)
+        ? Path.Combine(Path.GetTempPath(), $"wowui_compositor_test_{Environment.ProcessId}.bmp")
+        : screenshotPath;
+    var deleteTempCapture = string.IsNullOrWhiteSpace(screenshotPath);
+
+    Win32NativeWindow.WaitForVsync();
+    if (!window.CaptureClientAreaBmp(capturePath))
+    {
+        Console.Error.WriteLine("[CompositorTest FAIL] Failed to capture compositor BMP.");
+        return 1;
+    }
+
+    // Quantitatively verify SaveLayer group opacity vs per-element alpha in the overlap region!
+    var scale = MathF.Max(1f, window.ScaleFactor);
+    var saveOverlapRgb = SampleBmpPixelRgb(capturePath, (int)MathF.Round(584 * scale), (int)MathF.Round(124 * scale));
+    var naiveOverlapRgb = SampleBmpPixelRgb(capturePath, (int)MathF.Round(790 * scale), (int)MathF.Round(124 * scale));
+    // Verify Difference punch-out hole center is dark (background #1F1F1F, not gold #FAAD14)
+    var holeCenterRgb = SampleBmpPixelRgb(capturePath, (int)MathF.Round(391 * scale), (int)MathF.Round(122 * scale));
+    var diffRingRgb = SampleBmpPixelRgb(capturePath, (int)MathF.Round(342 * scale), (int)MathF.Round(122 * scale));
+
+    if (deleteTempCapture && File.Exists(capturePath))
+    {
+        File.Delete(capturePath);
+    }
+    else if (!deleteTempCapture)
+    {
+        Console.WriteLine($"[Screenshot] Saved compositor GPU frame to {capturePath}");
+    }
+
+    window.RequestClose();
+    _ = window.PollEvents();
+
+    // SaveLayer overlap: clean 50% blue over #1F1F1F -> red stays low (<55), blue is high (>110);
+    // Per-element overlap: red bleeds through -> red is significantly higher (naiveR > saveR + 25).
+    // Difference hole: center dark (R<55), surrounding gold ring bright (R>180).
+    var saveLayerPixelOk = saveOverlapRgb.B > saveOverlapRgb.R + 60
+        && naiveOverlapRgb.R > saveOverlapRgb.R + 25;
+    var diffClipPixelOk = holeCenterRgb.R < 60 && diffRingRgb.R > 180;
+
+    var passed = roundTripOk && rbCacheHitOk && saveLayerPixelOk && diffClipPixelOk;
+    if (!passed)
+    {
+        Console.Error.WriteLine(
+            $"[CompositorTest FAIL] roundTrip={roundTripOk}, rbHit={rbCacheHitOk}, saveOverlap=RGB({saveOverlapRgb.R},{saveOverlapRgb.G},{saveOverlapRgb.B}), naiveOverlap=RGB({naiveOverlapRgb.R},{naiveOverlapRgb.G},{naiveOverlapRgb.B}), holeCenter=RGB({holeCenterRgb.R},{holeCenterRgb.G},{holeCenterRgb.B}), diffRing=RGB({diffRingRgb.R},{diffRingRgb.G},{diffRingRgb.B})");
+        return 1;
+    }
+
+    Console.WriteLine(
+        $"[CompositorTest] PASS | SaveLayerOverlap=RGB({saveOverlapRgb.R},{saveOverlapRgb.G},{saveOverlapRgb.B}) vs NaiveAlphaOverlap=RGB({naiveOverlapRgb.R},{naiveOverlapRgb.G},{naiveOverlapRgb.B}) | DiffHole=RGB({holeCenterRgb.R},{holeCenterRgb.G},{holeCenterRgb.B}) inside Ring=RGB({diffRingRgb.R},{diffRingRgb.G},{diffRingRgb.B}) | WebGPU WOW2={encodedBytes}B ({decoded.Commands.Length} cmds) | RBMatrixCacheHit=100%");
+    return 0;
+}
+
+static (byte R, byte G, byte B) SampleBmpPixelRgb(string bmpPath, int x, int y)
+{
+    var bytes = File.ReadAllBytes(bmpPath);
+    if (bytes.Length < 54) return (0, 0, 0);
+    var pixelOffset = BitConverter.ToInt32(bytes, 10);
+    var width = BitConverter.ToInt32(bytes, 18);
+    var rawHeight = BitConverter.ToInt32(bytes, 22);
+    var height = Math.Abs(rawHeight);
+    if (width <= 0 || height <= 0 || x < 0 || x >= width || y < 0 || y >= height) return (0, 0, 0);
+
+    var stride = ((width * 3) + 3) & ~3;
+    var row = rawHeight < 0 ? y : (height - 1 - y);
+    var idx = pixelOffset + row * stride + x * 3;
+    if (idx + 2 >= bytes.Length) return (0, 0, 0);
+    return (bytes[idx + 2], bytes[idx + 1], bytes[idx]);
 }
 
 static void RunHeadlessDemo()

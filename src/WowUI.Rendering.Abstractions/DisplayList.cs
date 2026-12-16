@@ -1,3 +1,4 @@
+using System.Numerics;
 using WowUI.Core;
 using WowUI.Layout;
 
@@ -13,7 +14,18 @@ public enum DisplayListCommandKind : byte
     PopClip = 6,
     PushTransform = 7,
     PopTransform = 8,
-    DrawLayer = 9
+    DrawLayer = 9,
+    PushClipRRect = 10,
+    PushSaveLayer = 11,
+    PopSaveLayer = 12,
+    PushTransformMatrix = 13
+}
+
+/// <summary>Boolean clipping combination mode shared by NImpeller and WebGPU/WebGL2 backends.</summary>
+public enum ClipOperation : byte
+{
+    Intersect = 0,
+    Difference = 1
 }
 
 /// <summary>
@@ -30,7 +42,9 @@ public readonly record struct DisplayListCommand(
     uint LayerId = 0,
     uint LayerVersion = 0,
     float Opacity = 1f,
-    TextParagraphStyle? TextStyle = null);
+    TextParagraphStyle? TextStyle = null,
+    Matrix3x2 Transform = default,
+    ClipOperation ClipOp = ClipOperation.Intersect);
 
 public sealed class DisplayList
 {
@@ -141,10 +155,23 @@ public sealed class DisplayList
         var plainText = TextParagraphStyle.ConcatenateSpans(effectiveStyle.Spans!);
         _commands.Add(new(DisplayListCommandKind.DrawText, rect, defaultColorRgba, 0f, 0f, defaultFontSize, plainText, TextStyle: effectiveStyle));
     }
-    public void PushTransform(float tx, float ty) => _commands.Add(new(DisplayListCommandKind.PushTransform, new LayoutRect(tx, ty, 0, 0), 0));
+    public void PushClipRect(LayoutRect rect, ClipOperation op = ClipOperation.Intersect)
+        => _commands.Add(new(DisplayListCommandKind.PushClipRect, rect, 0u, ClipOp: op));
+    public void PushClipRRect(LayoutRect rect, float radius, ClipOperation op = ClipOperation.Intersect)
+        => _commands.Add(new(DisplayListCommandKind.PushClipRRect, rect, 0u, Radius: MathF.Max(0f, radius), ClipOp: op));
+    public void PopClip()
+        => _commands.Add(new(DisplayListCommandKind.PopClip, default, 0u));
+    public void PushSaveLayer(LayoutRect bounds, float opacity)
+        => _commands.Add(new(DisplayListCommandKind.PushSaveLayer, bounds, 0u, Opacity: Math.Clamp(opacity, 0f, 1f)));
+    public void PopSaveLayer()
+        => _commands.Add(new(DisplayListCommandKind.PopSaveLayer, default, 0u));
+    public void PushTransform(float tx, float ty)
+        => _commands.Add(new(DisplayListCommandKind.PushTransform, new LayoutRect(tx, ty, 0, 0), 0u, Transform: Matrix3x2.CreateTranslation(tx, ty)));
+    public void PushTransform(Matrix3x2 matrix)
+        => _commands.Add(new(DisplayListCommandKind.PushTransformMatrix, default, 0u, Transform: matrix));
     public void PopTransform() => _commands.Add(new(DisplayListCommandKind.PopTransform, default, 0));
     public void DrawLayer(LayoutRect rect, uint layerId, uint layerVersion, float opacity = 1f)
-        => _commands.Add(new(DisplayListCommandKind.DrawLayer, rect, 0u, 0f, 0f, 14f, null, layerId, layerVersion, opacity));
+        => _commands.Add(new(DisplayListCommandKind.DrawLayer, rect, 0u, 0f, 0f, 14f, null, layerId, layerVersion, Math.Clamp(opacity, 0f, 1f)));
 }
 
 public readonly record struct GpuCacheStats(
