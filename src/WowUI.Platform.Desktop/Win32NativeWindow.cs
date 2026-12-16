@@ -26,8 +26,15 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint CS_OWNDC = 0x0020;
     private const int CW_USEDEFAULT = unchecked((int)0x80000000);
     private const int SW_SHOW = 5;
+    private const int SW_MINIMIZE = 6;
+    private const int SW_RESTORE = 9;
     private const uint PM_REMOVE = 0x0001;
     private const int IDC_ARROW = 32512;
+
+    private const nuint SIZE_MINIMIZED = 1;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_NOACTIVATE = 0x0010;
 
     private const uint WM_DESTROY = 0x0002;
     private const uint WM_SIZE = 0x0005;
@@ -60,9 +67,12 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     public float ScaleFactor { get; private set; } = 1f;
     public float LogicalWidth => PhysicalWidth / MathF.Max(0.5f, ScaleFactor);
     public float LogicalHeight => PhysicalHeight / MathF.Max(0.5f, ScaleFactor);
+    public bool IsMinimized { get; private set; }
     public bool IsClosing { get; private set; }
 
     public event Action<int, int, float>? Resized;
+    public event Action<bool>? MinimizedStateChanged;
+    public event Action<float>? DpiChanged;
     public event Action<float, float>? PointerMoved;
     public event Action<float, float>? PointerDown;
     public event Action<float, float>? PointerUp;
@@ -289,6 +299,101 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         }
     }
 
+    /// <summary>Programmatically resizes the client area to the specified logical dimensions (scaled by current DPI).</summary>
+    public bool SetClientSize(int logicalWidth, int logicalHeight)
+    {
+        if (Hwnd == 0 || IsClosing || logicalWidth <= 0 || logicalHeight <= 0) return false;
+
+        var dpi = (uint)Math.Clamp((int)MathF.Round(ScaleFactor * 96f), 48, 480);
+        var rect = new RECT
+        {
+            Left = 0,
+            Top = 0,
+            Right = Math.Max(1, (int)MathF.Round(logicalWidth * ScaleFactor)),
+            Bottom = Math.Max(1, (int)MathF.Round(logicalHeight * ScaleFactor))
+        };
+        var requested = rect;
+        if (AdjustWindowRectExForDpi(&rect, WS_OVERLAPPEDWINDOW, 0, 0, dpi) == 0
+            && AdjustWindowRectEx(&rect, WS_OVERLAPPEDWINDOW, 0, 0) == 0)
+        {
+            rect = requested;
+        }
+
+        return SetWindowPos(
+            Hwnd,
+            0,
+            0,
+            0,
+            rect.Right - rect.Left,
+            rect.Bottom - rect.Top,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != 0;
+    }
+
+    /// <summary>Minimizes the window via Win32 <c>ShowWindow(SW_MINIMIZE)</c>.</summary>
+    public void Minimize()
+    {
+        if (Hwnd != 0 && !IsClosing)
+        {
+            _ = ShowWindow(Hwnd, SW_MINIMIZE);
+        }
+    }
+
+    /// <summary>Restores the window from minimized/maximized state via Win32 <c>ShowWindow(SW_RESTORE)</c>.</summary>
+    public void Restore()
+    {
+        if (Hwnd != 0 && !IsClosing)
+        {
+            _ = ShowWindow(Hwnd, SW_RESTORE);
+        }
+    }
+
+    /// <summary>
+    /// Dispatches a real <c>WM_DPICHANGED</c> message with an appropriately scaled suggested window rectangle,
+    /// exercising the exact Per-Monitor DPI v2 resize/scale code path in automated tests.
+    /// </summary>
+    public bool SimulateDpiChange(uint newDpi)
+    {
+        if (Hwnd == 0 || IsClosing || newDpi < 48 || newDpi > 480) return false;
+
+        var newScale = newDpi / 96f;
+        var targetLogicalW = LogicalWidth > 0f ? LogicalWidth : 960f;
+        var targetLogicalH = LogicalHeight > 0f ? LogicalHeight : 540f;
+
+        RECT currentWin;
+        if (GetWindowRect(Hwnd, &currentWin) == 0)
+        {
+            currentWin = new RECT { Left = 80, Top = 80 };
+        }
+
+        var suggested = new RECT
+        {
+            Left = 0,
+            Top = 0,
+            Right = Math.Max(1, (int)MathF.Round(targetLogicalW * newScale)),
+            Bottom = Math.Max(1, (int)MathF.Round(targetLogicalH * newScale))
+        };
+        var fallback = suggested;
+        if (AdjustWindowRectExForDpi(&suggested, WS_OVERLAPPEDWINDOW, 0, 0, newDpi) == 0
+            && AdjustWindowRectEx(&suggested, WS_OVERLAPPEDWINDOW, 0, 0) == 0)
+        {
+            suggested = fallback;
+        }
+
+        var width = suggested.Right - suggested.Left;
+        var height = suggested.Bottom - suggested.Top;
+        var screenSuggested = new RECT
+        {
+            Left = currentWin.Left,
+            Top = currentWin.Top,
+            Right = currentWin.Left + width,
+            Bottom = currentWin.Top + height
+        };
+
+        var wParam = (nuint)((newDpi << 16) | (newDpi & 0xFFFF));
+        _ = SendMessageW(Hwnd, WM_DPICHANGED, wParam, (nint)(&screenSuggested));
+        return true;
+    }
+
     private nint HandleMessage(uint msg, nuint wParam, nint lParam)
     {
         switch (msg)
@@ -307,11 +412,32 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             case WM_SIZE:
                 var w = (int)(lParam & 0xFFFF);
                 var h = (int)((lParam >> 16) & 0xFFFF);
-                if (w > 0 && h > 0 && (w != PhysicalWidth || h != PhysicalHeight))
+                if (wParam == SIZE_MINIMIZED || w == 0 || h == 0)
                 {
-                    PhysicalWidth = w;
-                    PhysicalHeight = h;
-                    Resized?.Invoke(PhysicalWidth, PhysicalHeight, ScaleFactor);
+                    var changed = !IsMinimized || PhysicalWidth != 0 || PhysicalHeight != 0;
+                    IsMinimized = true;
+                    PhysicalWidth = 0;
+                    PhysicalHeight = 0;
+                    if (changed)
+                    {
+                        MinimizedStateChanged?.Invoke(true);
+                        Resized?.Invoke(0, 0, ScaleFactor);
+                    }
+                }
+                else
+                {
+                    var wasMinimized = IsMinimized;
+                    IsMinimized = false;
+                    if (wasMinimized || w != PhysicalWidth || h != PhysicalHeight)
+                    {
+                        PhysicalWidth = w;
+                        PhysicalHeight = h;
+                        if (wasMinimized)
+                        {
+                            MinimizedStateChanged?.Invoke(false);
+                        }
+                        Resized?.Invoke(PhysicalWidth, PhysicalHeight, ScaleFactor);
+                    }
                 }
                 return 0;
 
@@ -319,8 +445,25 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 var newDpi = (uint)(wParam & 0xFFFF);
                 if (newDpi > 0)
                 {
-                    ScaleFactor = newDpi / 96f;
-                    Resized?.Invoke(PhysicalWidth, PhysicalHeight, ScaleFactor);
+                    var newScale = newDpi / 96f;
+                    var prevW = PhysicalWidth;
+                    var prevH = PhysicalHeight;
+                    ScaleFactor = newScale;
+
+                    if (lParam != 0)
+                    {
+                        var suggested = (RECT*)lParam;
+                        var sw = Math.Max(1, suggested->Right - suggested->Left);
+                        var sh = Math.Max(1, suggested->Bottom - suggested->Top);
+                        // SetWindowPos synchronously triggers WM_SIZE when the client area dimensions change.
+                        _ = SetWindowPos(Hwnd, 0, suggested->Left, suggested->Top, sw, sh, SWP_NOZORDER | SWP_NOACTIVATE);
+                    }
+
+                    DpiChanged?.Invoke(ScaleFactor);
+                    if (PhysicalWidth == prevW && PhysicalHeight == prevH)
+                    {
+                        Resized?.Invoke(PhysicalWidth, PhysicalHeight, ScaleFactor);
+                    }
                 }
                 return 0;
 
@@ -479,6 +622,15 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private static partial int PostMessageW(nint hWnd, uint msg, nuint wParam, nint lParam);
 
     [LibraryImport("user32.dll")]
+    private static partial nint SendMessageW(nint hWnd, uint msg, nuint wParam, nint lParam);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    private static partial int SetWindowPos(nint hWnd, nint hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetWindowRect(nint hWnd, RECT* lpRect);
+
+    [LibraryImport("user32.dll")]
     private static partial void PostQuitMessage(int nExitCode);
 
     [LibraryImport("user32.dll")]
@@ -504,6 +656,9 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     [LibraryImport("user32.dll")]
     private static partial int AdjustWindowRectEx(RECT* lpRect, uint dwStyle, int bMenu, uint dwExStyle);
+
+    [LibraryImport("user32.dll")]
+    private static partial int AdjustWindowRectExForDpi(RECT* lpRect, uint dwStyle, int bMenu, uint dwExStyle, uint dpi);
 
     [LibraryImport("user32.dll")]
     private static partial int ValidateRect(nint hWnd, RECT* lpRect);

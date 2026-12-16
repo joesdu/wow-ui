@@ -28,8 +28,24 @@ public sealed class FlexLayoutEngine
         ref int laidOut,
         ref int boundariesHit)
     {
+        ref var spec = ref arena.GetLayoutSpec(node);
+        ref var box = ref arena.GetBoxModel(node);
+
+        var width = spec.HasExplicitWidth ? spec.Width : MathF.Max(spec.MinWidth, availWidth - spec.Margin.Horizontal);
+        var height = spec.HasExplicitHeight ? spec.Height : MathF.Max(spec.MinHeight, availHeight - spec.Margin.Vertical);
+        var nextBorderBox = new LayoutRect(
+            originX + spec.Margin.Left,
+            originY + spec.Margin.Top,
+            MathF.Max(0, width),
+            MathF.Max(0, height));
+
         var dirty = arena.GetDirty(node);
-        if ((dirty & (DirtyFlags.Layout | DirtyFlags.SubtreeDirty)) == 0)
+        var boxChanged = box.BorderBox != nextBorderBox
+            || box.Margin != spec.Margin
+            || box.Border != spec.Border
+            || box.Padding != spec.Padding;
+
+        if ((dirty & (DirtyFlags.Layout | DirtyFlags.SubtreeDirty)) == 0 && !boxChanged)
         {
             return;
         }
@@ -39,16 +55,10 @@ public sealed class FlexLayoutEngine
             boundariesHit++;
         }
 
-        ref var spec = ref arena.GetLayoutSpec(node);
-        ref var box = ref arena.GetBoxModel(node);
-
-        var width = spec.HasExplicitWidth ? spec.Width : MathF.Max(spec.MinWidth, availWidth - spec.Margin.Horizontal);
-        var height = spec.HasExplicitHeight ? spec.Height : MathF.Max(spec.MinHeight, availHeight - spec.Margin.Vertical);
-
         box.Margin = spec.Margin;
         box.Border = spec.Border;
         box.Padding = spec.Padding;
-        box.BorderBox = new LayoutRect(originX + spec.Margin.Left, originY + spec.Margin.Top, MathF.Max(0, width), MathF.Max(0, height));
+        box.BorderBox = nextBorderBox;
         laidOut++;
 
         var topology = arena.GetTopology(node);

@@ -11,6 +11,7 @@ namespace WowUI.Platform.Desktop;
 public sealed class DesktopPlatformHost : IPlatformHost
 {
     private readonly Win32NativeWindow? _window;
+    private ImpellerRenderBackend? _attachedBackend;
 
     public DesktopPlatformHost(float width = 1280f, float height = 720f, float scaleFactor = 1f)
     {
@@ -21,9 +22,13 @@ public sealed class DesktopPlatformHost : IPlatformHost
     {
         _window = window;
         CurrentMetrics = new WindowMetrics(window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, new SafeAreaInsets(0, 0, 0, 0));
-        window.Resized += (_, _, scale) =>
+        window.Resized += (physW, physH, scale) =>
         {
             CurrentMetrics = new WindowMetrics(window.LogicalWidth, window.LogicalHeight, scale, new SafeAreaInsets(0, 0, 0, 0));
+            if (_attachedBackend is { IsDisposed: false } backend)
+            {
+                backend.OnSurfaceChanged(physW, physH, scale);
+            }
         };
     }
 
@@ -48,7 +53,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
         var backend = new ImpellerRenderBackend(ImpellerGraphicsApi.Auto, PreferredExecutionMode);
         if (_window is not null && OperatingSystem.IsWindows())
         {
-            backend.AttachWin32VulkanWindow(_window.HInstance, _window.Hwnd);
+            backend.AttachWin32VulkanWindow(_window.HInstance, _window.Hwnd, _window.PhysicalWidth, _window.PhysicalHeight, _window.ScaleFactor);
+            _attachedBackend = backend;
         }
         return backend;
     }
@@ -57,6 +63,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
 
     public void Dispose()
     {
+        _attachedBackend = null;
         _window?.Dispose();
     }
 }

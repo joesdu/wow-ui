@@ -55,6 +55,9 @@ public interface IRenderBackend : IDisposable
     RenderExecutionMode ExecutionMode { get; }
     void SubmitFrame(DisplayList displayList, float viewportWidth, float viewportHeight, float scaleFactor);
     GpuCacheStats GetCacheStats();
+
+    /// <summary>Notifies the backend that the host surface's physical size or DPI scale changed (0x0 indicates minimized).</summary>
+    void OnSurfaceChanged(int physicalWidth, int physicalHeight, float scaleFactor) { }
 }
 
 /// <summary>Zero-allocation per-frame telemetry struct feeding F12 DevTools Performance Profiler.</summary>

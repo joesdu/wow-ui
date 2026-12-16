@@ -37,9 +37,21 @@ public sealed class ImpellerRenderBackend : IRenderBackend
     private Win32VulkanLoader? _vulkanLoader;
     private ImpellerContext? _context;
     private nint _vkInstance;
+    private nint _hInstance;
+    private nint _hwnd;
     private ImpellerVulkanSwapchain? _swapchain;
     private ImpellerTypographyContext? _typography;
     private string _primaryFontFamily = "Segoe UI";
+
+    private int _swapchainPhysicalWidth;
+    private int _swapchainPhysicalHeight;
+    private int _surfacePhysicalWidth;
+    private int _surfacePhysicalHeight;
+    private float _surfaceScaleFactor = 1f;
+    private bool _isSurfaceMinimized;
+    private bool _swapchainNeedsRecreate;
+    private int _swapchainRecreateCount;
+    private int _swapchainRecoveryRetries;
 
     private int _submittedFrames;
     private int _gpuPresentedFrames;
@@ -59,7 +71,15 @@ public sealed class ImpellerRenderBackend : IRenderBackend
         : $"NImpeller ({_graphicsApi} Headless)";
 
     public RenderExecutionMode ExecutionMode { get; }
-    public bool IsNativeGpuActive => _context is not null && _swapchain is not null;
+    public bool IsNativeGpuActive => _context is not null && _hwnd != 0;
+    public bool IsDisposed => _disposed;
+    public bool IsSurfaceMinimized => _isSurfaceMinimized;
+    public int SurfacePhysicalWidth => _surfacePhysicalWidth;
+    public int SurfacePhysicalHeight => _surfacePhysicalHeight;
+    public float SurfaceScaleFactor => _surfaceScaleFactor;
+    public bool SwapchainNeedsRecreate => _swapchainNeedsRecreate;
+    public int SwapchainRecreateCount => _swapchainRecreateCount;
+    public int SwapchainRecoveryRetries => _swapchainRecoveryRetries;
     public int SubmittedFrames => _submittedFrames;
     public int GpuPresentedFrames => _gpuPresentedFrames;
     public int LastCommandCount => _lastCommandCount;
@@ -69,6 +89,18 @@ public sealed class ImpellerRenderBackend : IRenderBackend
     /// Attaches a real Win32 window (HWND + HINSTANCE) to Flutter Impeller's Vulkan Swapchain.
     /// </summary>
     public void AttachWin32VulkanWindow(nint hInstance, nint hwnd, bool enableValidation = false)
+        => AttachWin32VulkanWindow(hInstance, hwnd, initialPhysicalWidth: 0, initialPhysicalHeight: 0, initialScaleFactor: 1f, enableValidation);
+
+    /// <summary>
+    /// Attaches a real Win32 window (HWND + HINSTANCE) with initial surface dimensions to Flutter Impeller's Vulkan Swapchain.
+    /// </summary>
+    public void AttachWin32VulkanWindow(
+        nint hInstance,
+        nint hwnd,
+        int initialPhysicalWidth,
+        int initialPhysicalHeight,
+        float initialScaleFactor = 1f,
+        bool enableValidation = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!OperatingSystem.IsWindows())
@@ -76,46 +108,120 @@ public sealed class ImpellerRenderBackend : IRenderBackend
 
         ReleaseGpuResources();
 
-        _vulkanLoader = new Win32VulkanLoader();
-        Func<nint, nint, nint> procResolver = _vulkanLoader.GetInstanceProcAddr;
-        _context = ImpellerContext.CreateVulkanNew(procResolver, enableValidation);
-        if (_context is null)
-            throw new InvalidOperationException("ImpellerContext.CreateVulkanNew returned null. Verify Vulkan GPU support.");
-
-        var vkInfo = _context.GetVulkanInfo()
-            ?? throw new InvalidOperationException("ImpellerContext.GetVulkanInfo() failed after Vulkan context creation.");
-
-        _vkInstance = vkInfo.Vk_instance;
-        var rawSurface = _vulkanLoader.CreateWin32Surface(_vkInstance, hInstance, hwnd);
-        _swapchain = _context.VulkanSwapchainCreateNew(rawSurface);
-        if (_swapchain is null)
+        try
         {
-            // Only destroy VkSurfaceKHR manually if swapchain creation failed; on success, Impeller takes ownership.
-            _vulkanLoader.DestroySurface(_vkInstance, rawSurface);
-            throw new InvalidOperationException("ImpellerContext.VulkanSwapchainCreateNew returned null.");
+            _hInstance = hInstance;
+            _hwnd = hwnd;
+            _surfacePhysicalWidth = Math.Max(0, initialPhysicalWidth);
+            _surfacePhysicalHeight = Math.Max(0, initialPhysicalHeight);
+            _surfaceScaleFactor = MathF.Max(0.5f, initialScaleFactor);
+            _isSurfaceMinimized = false;
+            _swapchainNeedsRecreate = false;
+
+            _vulkanLoader = new Win32VulkanLoader();
+            Func<nint, nint, nint> procResolver = _vulkanLoader.GetInstanceProcAddr;
+            _context = ImpellerContext.CreateVulkanNew(procResolver, enableValidation);
+            if (_context is null)
+                throw new InvalidOperationException("ImpellerContext.CreateVulkanNew returned null. Verify Vulkan GPU support.");
+
+            var vkInfo = _context.GetVulkanInfo()
+                ?? throw new InvalidOperationException("ImpellerContext.GetVulkanInfo() failed after Vulkan context creation.");
+
+            _vkInstance = vkInfo.Vk_instance;
+            _swapchain = CreateWin32Swapchain(_surfacePhysicalWidth, _surfacePhysicalHeight);
+            (_typography, _primaryFontFamily) = GetOrInitializeSharedTypography();
+        }
+        catch
+        {
+            ReleaseGpuResources();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Notifies the backend of a window resize, minimize (0x0), restore, or DPI scale change.
+    /// Minimized windows release the active swapchain immediately; resize/restore defers recreation to the next submitted frame.
+    /// </summary>
+    public void OnSurfaceChanged(int physicalWidth, int physicalHeight, float scaleFactor = 1f)
+    {
+        if (_disposed) return;
+
+        var clampedScale = MathF.Max(0.5f, scaleFactor);
+        var scaleChanged = MathF.Abs(clampedScale - _surfaceScaleFactor) > 0.0001f;
+        _surfaceScaleFactor = clampedScale;
+
+        if (physicalWidth <= 0 || physicalHeight <= 0)
+        {
+            _isSurfaceMinimized = true;
+            _surfacePhysicalWidth = 0;
+            _surfacePhysicalHeight = 0;
+            if (_swapchain is not null)
+            {
+                // Release swapchain images while minimized; Impeller owns and destroys the underlying VkSurfaceKHR.
+                _swapchain.Dispose();
+                _swapchain = null;
+                _swapchainPhysicalWidth = 0;
+                _swapchainPhysicalHeight = 0;
+            }
+            _swapchainNeedsRecreate = true;
+            return;
         }
 
-        (_typography, _primaryFontFamily) = GetOrInitializeSharedTypography();
+        var wasMinimized = _isSurfaceMinimized;
+        var sizeChanged = wasMinimized
+            || physicalWidth != _surfacePhysicalWidth
+            || physicalHeight != _surfacePhysicalHeight
+            || (_swapchainPhysicalWidth > 0 && (physicalWidth != _swapchainPhysicalWidth || physicalHeight != _swapchainPhysicalHeight));
+
+        _isSurfaceMinimized = false;
+        _surfacePhysicalWidth = physicalWidth;
+        _surfacePhysicalHeight = physicalHeight;
+
+        if (sizeChanged || scaleChanged)
+        {
+            _swapchainNeedsRecreate = true;
+        }
     }
 
     public void SubmitFrame(DisplayList displayList, float viewportWidth, float viewportHeight, float scaleFactor)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (_isSurfaceMinimized || viewportWidth <= 0f || viewportHeight <= 0f)
+            return;
+
         _submittedFrames++;
         _lastCommandCount = displayList.CommandCount;
 
-        if (!IsNativeGpuActive || _swapchain is null)
+        var clampedScale = MathF.Max(0.5f, scaleFactor);
+        var targetPhysWidth = _surfacePhysicalWidth > 0
+            ? _surfacePhysicalWidth
+            : Math.Max(1, (int)MathF.Ceiling(viewportWidth * clampedScale));
+        var targetPhysHeight = _surfacePhysicalHeight > 0
+            ? _surfacePhysicalHeight
+            : Math.Max(1, (int)MathF.Ceiling(viewportHeight * clampedScale));
+
+        if (!IsNativeGpuActive || _context is null)
         {
+            if (_swapchainNeedsRecreate)
+            {
+                _swapchainPhysicalWidth = targetPhysWidth;
+                _swapchainPhysicalHeight = targetPhysHeight;
+                _swapchainNeedsRecreate = false;
+            }
             TrackHeadlessStats(displayList);
             return;
         }
 
-        if (viewportWidth <= 0f || viewportHeight <= 0f)
-            return;
+        if (_swapchain is null
+            || _swapchainNeedsRecreate
+            || (_swapchainPhysicalWidth > 0 && (_swapchainPhysicalWidth != targetPhysWidth || _swapchainPhysicalHeight != targetPhysHeight)))
+        {
+            if (!TryRecreateSwapchain(targetPhysWidth, targetPhysHeight))
+                return;
+        }
 
-        var physWidth = MathF.Max(1f, viewportWidth * scaleFactor);
-        var physHeight = MathF.Max(1f, viewportHeight * scaleFactor);
-        var cullRect = new ImpellerRect(0, 0, (int)MathF.Ceiling(physWidth), (int)MathF.Ceiling(physHeight));
+        var cullRect = new ImpellerRect(0, 0, targetPhysWidth, targetPhysHeight);
 
         using var builder = ImpellerDisplayListBuilder.New(cullRect);
         if (builder is null) return;
@@ -133,7 +239,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend
 
         // 2. Apply High-DPI logical-to-physical scale
         builder.Save();
-        builder.Scale(scaleFactor, scaleFactor);
+        builder.Scale(clampedScale, clampedScale);
 
         using var fillPaint = ImpellerPaint.New();
         using var strokePaint = ImpellerPaint.New();
@@ -190,22 +296,92 @@ public sealed class ImpellerRenderBackend : IRenderBackend
 
         builder.Restore();
 
-        // 4. Finalize immutable ImpellerDisplayList, draw to Vulkan Swapchain surface, and Present!
+        // 4. Finalize immutable ImpellerDisplayList, draw to Vulkan Swapchain surface, and Present (with 1-shot swapchain recovery).
         using var nativeDisplayList = builder.CreateDisplayListNew();
         if (nativeDisplayList is null) return;
 
-        using var surface = _swapchain.AcquireNextSurfaceNew();
-        if (surface is null)
+        if (TryDrawAndPresent(nativeDisplayList))
+        {
+            _gpuPresentedFrames++;
             return;
+        }
+
+        // Recover once from transient VK_ERROR_OUT_OF_DATE_KHR / surface resize race.
+        _swapchainRecoveryRetries++;
+        if (TryRecreateSwapchain(targetPhysWidth, targetPhysHeight) && TryDrawAndPresent(nativeDisplayList))
+        {
+            _gpuPresentedFrames++;
+        }
+    }
+
+    private bool TryDrawAndPresent(ImpellerDisplayList nativeDisplayList)
+    {
+        if (_swapchain is null) return false;
+        using var surface = _swapchain.AcquireNextSurfaceNew();
+        if (surface is null) return false;
 
         var drawn = surface.DrawDisplayList(nativeDisplayList);
-        if (drawn != 0)
+        if (drawn == 0) return false;
+
+        return surface.Present() != 0;
+    }
+
+    private ImpellerVulkanSwapchain CreateWin32Swapchain(int physWidth, int physHeight)
+    {
+        if (_vulkanLoader is null || _context is null || _vkInstance == 0 || _hwnd == 0)
+            throw new InvalidOperationException("Vulkan context is not attached to a Win32 window.");
+
+        var rawSurface = _vulkanLoader.CreateWin32Surface(_vkInstance, _hInstance, _hwnd);
+        var swapchain = _context.VulkanSwapchainCreateNew(rawSurface);
+        if (swapchain is null)
         {
-            var presented = surface.Present();
-            if (presented != 0)
+            // Only destroy VkSurfaceKHR manually if swapchain creation failed; on success, Impeller takes ownership.
+            _vulkanLoader.DestroySurface(_vkInstance, rawSurface);
+            throw new InvalidOperationException("ImpellerContext.VulkanSwapchainCreateNew returned null.");
+        }
+
+        _swapchainPhysicalWidth = physWidth;
+        _swapchainPhysicalHeight = physHeight;
+        _swapchainNeedsRecreate = false;
+        return swapchain;
+    }
+
+    private bool TryRecreateSwapchain(int physWidth, int physHeight)
+    {
+        if (_disposed || _context is null || _vulkanLoader is null || _vkInstance == 0 || _hwnd == 0 || physWidth <= 0 || physHeight <= 0)
+            return false;
+
+        // Dispose existing swapchain first (Impeller releases the old VkSwapchainKHR and its owned VkSurfaceKHR).
+        _swapchain?.Dispose();
+        _swapchain = null;
+        _swapchainPhysicalWidth = 0;
+        _swapchainPhysicalHeight = 0;
+
+        nint rawSurface = 0;
+        try
+        {
+            rawSurface = _vulkanLoader.CreateWin32Surface(_vkInstance, _hInstance, _hwnd);
+            var next = _context.VulkanSwapchainCreateNew(rawSurface);
+            if (next is null)
             {
-                _gpuPresentedFrames++;
+                _vulkanLoader.DestroySurface(_vkInstance, rawSurface);
+                return false;
             }
+
+            _swapchain = next;
+            _swapchainPhysicalWidth = physWidth;
+            _swapchainPhysicalHeight = physHeight;
+            _swapchainNeedsRecreate = false;
+            _swapchainRecreateCount++;
+            return true;
+        }
+        catch
+        {
+            if (rawSurface != 0 && _swapchain is null)
+            {
+                _vulkanLoader.DestroySurface(_vkInstance, rawSurface);
+            }
+            return false;
         }
     }
 
@@ -369,6 +545,12 @@ public sealed class ImpellerRenderBackend : IRenderBackend
         _context?.Dispose();
         _context = null;
         _vkInstance = 0;
+        _hInstance = 0;
+        _hwnd = 0;
+        _swapchainPhysicalWidth = 0;
+        _swapchainPhysicalHeight = 0;
+        _isSurfaceMinimized = false;
+        _swapchainNeedsRecreate = false;
 
         _vulkanLoader?.Dispose();
         _vulkanLoader = null;

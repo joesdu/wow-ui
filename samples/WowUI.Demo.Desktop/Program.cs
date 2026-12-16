@@ -32,15 +32,17 @@ if (idleTestIdx >= 0)
         : 2000;
 }
 
+var resizeTest = args.Contains("--resize-test", StringComparer.OrdinalIgnoreCase);
+
 if (headless || !OperatingSystem.IsWindows())
 {
     RunHeadlessDemo();
     return 0;
 }
 
-return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, screenshotPath);
+return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, screenshotPath);
 
-static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, string? screenshotPath)
+static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, bool resizeTest, string? screenshotPath)
 {
     Console.WriteLine("=== WowUI Native GPU Window (Win32 + Avalonia.NImpeller Vulkan + .NET 11) ===");
 
@@ -242,9 +244,25 @@ static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, strin
     {
         Console.WriteLine($"[IdleTest] Settling initial frames then measuring on-demand idle CPU for {idleTestMs}ms...");
     }
+    else if (resizeTest)
+    {
+        Console.WriteLine("[ResizeTest] Running scripted Win32 resize / minimize-restore / DPI-change verification...");
+    }
     else
     {
         Console.WriteLine("[Interactive] Window is live (on-demand rendering)! Click buttons or press T (Theme), F12 (Inspector), L (Bounds), Space (+1), Esc (Exit).");
+    }
+
+    if (resizeTest)
+    {
+        try
+        {
+            return RunScriptedResizeTest(window, backend, arena, pipeline, app, devTools, root, CycleTheme, ToggleF12, screenshotPath);
+        }
+        finally
+        {
+            remoteServer?.Dispose();
+        }
     }
 
     var renderedFrames = 0;
@@ -421,6 +439,222 @@ static int RunNativeWin32ImpellerDemo(int smokeTestFrames, int idleTestMs, strin
     }
 
     return 0;
+}
+
+static int RunScriptedResizeTest(
+    Win32NativeWindow window,
+    ImpellerRenderBackend backend,
+    NodeArena arena,
+    RenderFramePipeline pipeline,
+    ShowcaseApp app,
+    DevToolsAgent devTools,
+    NodeId root,
+    Action cycleTheme,
+    Action toggleF12,
+    string? screenshotPath)
+{
+    var initialDpi = (uint)Math.Clamp((int)MathF.Round(window.ScaleFactor * 96f), 96, 384);
+    var totalExpectedFrames = 0;
+
+    bool RenderFrames(string stage, int count)
+    {
+        var startPresented = backend.GpuPresentedFrames;
+        for (var i = 0; i < count; i++)
+        {
+            if (!window.PollEvents())
+            {
+                Console.Error.WriteLine($"[ResizeTest FAIL] Window closed unexpectedly during stage '{stage}'.");
+                return false;
+            }
+            pipeline.RequestFrame();
+            var m = pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+            if (m.Skipped)
+            {
+                Console.Error.WriteLine($"[ResizeTest FAIL] Frame skipped unexpectedly during stage '{stage}' ({window.PhysicalWidth}x{window.PhysicalHeight}, scale={window.ScaleFactor:F2}).");
+                return false;
+            }
+            Win32NativeWindow.WaitForVsync();
+        }
+
+        totalExpectedFrames += count;
+        var deltaPresented = backend.GpuPresentedFrames - startPresented;
+        if (deltaPresented != count)
+        {
+            Console.Error.WriteLine($"[ResizeTest FAIL] Stage '{stage}' presented {deltaPresented}/{count} frames.");
+            return false;
+        }
+        Console.WriteLine($"[ResizeTest] Stage '{stage}' OK | Physical={window.PhysicalWidth}x{window.PhysicalHeight} | Logical={window.LogicalWidth:F0}x{window.LogicalHeight:F0} | Scale={window.ScaleFactor:F2}x | Presented=+{deltaPresented} | Recreates={backend.SwapchainRecreateCount}");
+        return true;
+    }
+
+    bool PumpUntil(Func<bool> condition, int timeoutMs)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < timeoutMs)
+        {
+            if (!window.PollEvents()) return false;
+            if (condition()) return true;
+            Win32NativeWindow.WaitForVsync();
+        }
+        return condition();
+    }
+
+    // Stage 1: Baseline initial size
+    if (!RenderFrames("Initial", 5)) return 1;
+
+    // Stage 2: Resize larger (1160x660 logical)
+    if (!window.SetClientSize(1160, 660) || !PumpUntil(() => MathF.Abs(window.LogicalWidth - 1160f) <= 2f, 2000))
+    {
+        Console.Error.WriteLine($"[ResizeTest FAIL] ResizeUp did not reach expected logical width (actual={window.LogicalWidth:F1}x{window.LogicalHeight:F1}).");
+        return 1;
+    }
+    if (!RenderFrames("ResizeUp(1160x660)", 5)) return 1;
+    if (MathF.Abs(arena.GetBoxModel(root).BorderBox.Width - window.LogicalWidth) > 2f)
+    {
+        Console.Error.WriteLine($"[ResizeTest FAIL] Root layout width {arena.GetBoxModel(root).BorderBox.Width:F1} did not adapt to {window.LogicalWidth:F1}.");
+        return 1;
+    }
+
+    // Stage 3: Resize smaller (680x420 logical)
+    if (!window.SetClientSize(680, 420) || !PumpUntil(() => MathF.Abs(window.LogicalWidth - 680f) <= 2f, 2000))
+    {
+        Console.Error.WriteLine($"[ResizeTest FAIL] ResizeDown did not reach expected logical width (actual={window.LogicalWidth:F1}x{window.LogicalHeight:F1}).");
+        return 1;
+    }
+    if (!RenderFrames("ResizeDown(680x420)", 5)) return 1;
+
+    // Stage 4: Minimize -> state mutation while minimized -> verify skipped -> Restore
+    window.Minimize();
+    if (!PumpUntil(() => window.IsMinimized && backend.IsSurfaceMinimized, 2000))
+    {
+        Console.Error.WriteLine("[ResizeTest FAIL] Window did not enter minimized state.");
+        return 1;
+    }
+
+    var presentedBeforeMinimize = backend.GpuPresentedFrames;
+    app.HandleIncrement(); // State updates while minimized must be preserved until restore
+    for (var i = 0; i < 5; i++)
+    {
+        _ = window.PollEvents();
+        var minMetrics = pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+        if (!minMetrics.Skipped)
+        {
+            Console.Error.WriteLine("[ResizeTest FAIL] Frame should be skipped while window is minimized.");
+            return 1;
+        }
+    }
+    if (backend.GpuPresentedFrames != presentedBeforeMinimize)
+    {
+        Console.Error.WriteLine("[ResizeTest FAIL] GPU presented frames while window was minimized.");
+        return 1;
+    }
+    Console.WriteLine($"[ResizeTest] Stage 'Minimized(0x0)' OK | IsMinimized={window.IsMinimized} | BackendMinimized={backend.IsSurfaceMinimized} | Presented=+0");
+
+    window.Restore();
+    if (!PumpUntil(() => !window.IsMinimized && !backend.IsSurfaceMinimized && window.PhysicalWidth > 0 && window.PhysicalHeight > 0, 2000))
+    {
+        Console.Error.WriteLine("[ResizeTest FAIL] Window did not restore from minimized state.");
+        return 1;
+    }
+    if (!RenderFrames("Restore", 5)) return 1;
+
+    // Stage 5: DPI change (150% = 144 DPI) -> back to initial DPI + final size
+    var targetDpi = initialDpi == 144u ? 120u : 144u;
+    var targetScale = targetDpi / 96f;
+    if (!window.SimulateDpiChange(targetDpi) || !PumpUntil(() => MathF.Abs(window.ScaleFactor - targetScale) < 0.01f, 2000))
+    {
+        Console.Error.WriteLine($"[ResizeTest FAIL] DPI change to {targetDpi} did not update ScaleFactor (actual={window.ScaleFactor:F2}).");
+        return 1;
+    }
+    if (!RenderFrames($"DpiChange({targetScale:F2}x)", 5)) return 1;
+
+    if (!window.SimulateDpiChange(initialDpi) || !PumpUntil(() => MathF.Abs(window.ScaleFactor - (initialDpi / 96f)) < 0.01f, 2000))
+    {
+        Console.Error.WriteLine("[ResizeTest FAIL] Failed to restore initial DPI.");
+        return 1;
+    }
+    _ = window.SetClientSize(1040, 580);
+    _ = PumpUntil(() => MathF.Abs(window.LogicalWidth - 1040f) <= 2f, 2000);
+
+    app.HandleIncrement();
+    cycleTheme(); // Dark
+    toggleF12();
+    devTools.PickElementAt(root, 60f, 132f);
+    var snap = devTools.CaptureFullSnapshot(root);
+    app.TelemetryLine.Value =
+        $"ResizeTest OK | Recreates: {backend.SwapchainRecreateCount} | Retries: {backend.SwapchainRecoveryRetries} | {window.PhysicalWidth}x{window.PhysicalHeight}@{window.ScaleFactor:F2}x | Heap: {snap.Memory.ManagedHeapBytes / 1024.0:F0}KB";
+    if (!RenderFrames("FinalRestored(1040x580)", 5)) return 1;
+
+    // Verify rendered client area is non-black and optionally save screenshot
+    var capturePath = string.IsNullOrWhiteSpace(screenshotPath)
+        ? Path.Combine(Path.GetTempPath(), $"wowui_resize_test_{Environment.ProcessId}.bmp")
+        : screenshotPath;
+    var deleteTempCapture = string.IsNullOrWhiteSpace(screenshotPath);
+
+    Win32NativeWindow.WaitForVsync();
+    if (!window.CaptureClientAreaBmp(capturePath))
+    {
+        Console.Error.WriteLine("[ResizeTest FAIL] Failed to capture client area BMP after restore/resize.");
+        return 1;
+    }
+
+    var nonBlackPercent = MeasureNonBlackPixelPercent(capturePath);
+    if (deleteTempCapture && File.Exists(capturePath))
+    {
+        File.Delete(capturePath);
+    }
+    else if (!deleteTempCapture)
+    {
+        Console.WriteLine($"[Screenshot] Saved live resize-test GPU frame to {capturePath}");
+    }
+
+    if (nonBlackPercent < 5.0)
+    {
+        Console.Error.WriteLine($"[ResizeTest FAIL] Captured frame appears black (NonBlackPixels={nonBlackPercent:F2}%).");
+        return 1;
+    }
+
+    if (backend.SwapchainRecreateCount < 4)
+    {
+        Console.Error.WriteLine($"[ResizeTest FAIL] Expected swapchain recreations across resize/minimize/DPI, observed {backend.SwapchainRecreateCount}.");
+        return 1;
+    }
+
+    window.RequestClose();
+    _ = window.PollEvents();
+    Console.WriteLine(
+        $"[ResizeTest] PASS | GpuPresentedFrames={backend.GpuPresentedFrames}/{totalExpectedFrames} | SwapchainRecreates={backend.SwapchainRecreateCount} | RecoveryRetries={backend.SwapchainRecoveryRetries} | NonBlackPixels={nonBlackPercent:F1}%");
+    return 0;
+}
+
+static double MeasureNonBlackPixelPercent(string bmpPath)
+{
+    var bytes = File.ReadAllBytes(bmpPath);
+    if (bytes.Length < 54) return 0.0;
+    var pixelOffset = BitConverter.ToInt32(bytes, 10);
+    var width = BitConverter.ToInt32(bytes, 18);
+    var height = Math.Abs(BitConverter.ToInt32(bytes, 22));
+    if (width <= 0 || height <= 0 || pixelOffset < 54 || pixelOffset >= bytes.Length) return 0.0;
+
+    var stride = ((width * 3) + 3) & ~3;
+    long total = 0;
+    long nonBlack = 0;
+    for (var y = 0; y < height; y++)
+    {
+        var rowStart = pixelOffset + y * stride;
+        if (rowStart + width * 3 > bytes.Length) break;
+        for (var x = 0; x < width; x++)
+        {
+            var idx = rowStart + x * 3;
+            var b = bytes[idx];
+            var g = bytes[idx + 1];
+            var r = bytes[idx + 2];
+            total++;
+            if (r > 8 || g > 8 || b > 8) nonBlack++;
+        }
+    }
+
+    return total == 0 ? 0.0 : (nonBlack * 100.0) / total;
 }
 
 static void RunHeadlessDemo()
