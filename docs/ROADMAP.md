@@ -25,14 +25,14 @@
 | 响应式内核（Signal/Computed/Effect） | 双向依赖追踪、独立调度器、线程亲和性与 `Batch()`、push-pull 版本号 `Computed`（惰性/短路/休眠无泄漏/循环检测）、`FlushFrame` 重入迭代上限已就绪 | 可用 |
 | R3 / Rx.NET / MVVM 适配 | R3 (`WowUiR3FrameProvider`) 与 Rx.NET (`WowUiRxFrameScheduler`) 均已支持每窗口调度器作用域、可控时间/帧源、线程封送与卸载自动退订（双轨保留，未决定 D-02） | 可用 |
 | Design Token + CSS-in-C# | 三层 Token、Builder、哈希缓存、计算样式重置、特异性级联、内联覆写、属性继承、位掩码选择器引擎、组件作用域隔离/多样式表级联与增量样式重算已就绪 | 可用 |
-| 布局引擎 | 简化 Flexbox（无 wrap/shrink/min/max/百分比/定位/Grid） | 原型 |
+| 布局引擎 | 完整 W3C CSS Flexbox L1（wrap/shrink/basis/align-self/align-content/justify-content/reverse/order/min-max/auto margin/百分比/`LayoutStyleTable`）+ `ITextMeasurer` 已就绪；尚无测量缓存/定位/Grid | 可用 |
 | `.wowui` 编译器 | 共享 `CssSelectorParser` + 确定性 `WowUiCodeEmitter`：支持完整选择器、作用域隔离、`<style token="X">` 强类型生成、真实 `TextSpan` 诊断与增强 `#line` 行列映射；尚无正式词法/语法 AST、`@if`/`@for`/`bind:` | 原型 |
 | LSP 语言服务 | 全量同步、简单补全/悬停/诊断 | 原型 |
 | VS Code 扩展 | 代码已写，**未实测**（本机无 Node.js） | 骨架 |
 | Visual Studio VSIX | 代码已写，**未构建** | 骨架 |
 | F12 DevTools | Agent、盒模型叠加层、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
-| 测试 | 334 个 xUnit 测试 | 持续扩充 |
+| 测试 | 379 个 xUnit 测试 | 持续扩充 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | Win32 桌面演示 AOT 发布成功，0 个 IL 警告，GPU 冒烟测试通过（仅 win-x64 已验证） | 可用 |
 
@@ -153,8 +153,9 @@
 - [x] **M3-01** 布局夹具测试框架：表驱动期望值；可从 Taffy / Yoga 测试用例移植（须遵守其 MIT 许可证并注明来源）。完成于 2026-12-16。
   - 实现：在 `tests/WowUI.Tests/LayoutFixtureTests.cs` 新增可复用表驱动布局夹具测试框架（`LayoutFixtureRunner`/`LayoutFixtureCase`/`LayoutFixtureNode`/`ExpectedLayoutRect`/`LayoutFixtureOrigin`/`DeterministicGridTextMeasurer`，支持边框盒与内容盒容差断言、干净二次重排 0 节点幂等校验、来源溯源标注及 `ConfigureExtra` 扩展钩子）与 30 项原创 W3C CSS Flexbox L1 基线夹具（覆盖行/列、交叉轴默认拉伸、gap、非对称 padding/border/margin 边框盒语义、flex-grow 比例分配、`justify-content`/`align-items`、三层嵌套应用壳与文本固有/换行/按钮尺寸）及 1 项夹具失配诊断负向测试。
   - 验证：`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、287/287 测试、0 个 IL 警告、AOT 10.7 MB、GPU/AOT 冒烟 45/45 帧）。
-- [ ] **M3-02** Flexbox 完整实现：`flex-wrap`、`flex-shrink`、`flex-basis`、`align-self`、`align-content`、`justify-content` 全部取值、`order`、min/max 尺寸、`auto` 外边距、百分比。
-  - 验收：Flexbox 夹具全部通过。
+- [x] **M3-02** Flexbox 完整实现：`flex-wrap`、`flex-shrink`、`flex-basis`、`align-self`、`align-content`、`justify-content` 全部取值、`order`、min/max 尺寸、`auto` 外边距、百分比。完成于 2026-12-16。
+  - 实现：在 `WowUI.Layout` 新增按 `NodeArena` 代数校验的扩展布局表 `LayoutStyleTable`（`LayoutLength` px/%/auto、`FlexDirection`/`FlexWrap`/`JustifyContent`/`AlignItems`/`AlignSelf`/`AlignContent`/`AutoMarginEdges`，100% 兼容 `NodeLayoutSpec` 且不改动 `WowUI.Core`）；升级 `FlexLayoutEngine` 为完整 W3C CSS Flexbox L1（border-box）引擎，基于 `ArrayPool` 零 LINQ 热路径与统一 `ComputeSize`/`PerformLayout` 管线，完整实现 `flex-wrap`（`NoWrap`/`Wrap`/`WrapReverse`）、`flex-shrink`（按基尺寸加权与 §9.7 迭代冻结及 `<1` 因子）、`flex-basis`、`align-self`、`align-content`（7 模式）、`justify-content`（6 模式含 `SpaceEvenly`）、`row`/`column-reverse`、稳定 `order`、min/max 宽高约束、`margin: auto` 居中与推挤、百分比尺寸及 §9.8 确定性基准传递与独立 `row-gap`/`column-gap`。
+  - 验证：新增 `LayoutFlexboxTests` 45 项测试（44 项 Flexbox 夹具 + `LayoutStyleTable` 代数复用校验）；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（完整重建 0 警告 0 错误、379/379 测试含 `PerfZeroAllocTests` 0 B / 0 GC、0 个 IL 警告、AOT 10.9 MB、GPU/AOT 冒烟 45/45 帧、截图人工验收通过），AOT `--text-typography-test`/`--text-measure-test`/`--resize-test` 实机通过。
 - [x] **M3-03** 文本测量接口 `ITextMeasurer`：由渲染后端提供（NImpeller Paragraph 度量），无头模式使用估算实现；支持宽度约束与换行。（TD-07）完成于 2026-12-16。
   - 实现：在 `WowUI.Layout` 新增 `ITextMeasurer`/`TextMeasureRequest`/`TextMetrics` 与纯 C# 无头实现 `EstimatedTextMeasurer`（支持显式换行、CJK 宽字符与宽度约束自动换行）；`FlexLayoutEngine` 接入宽度约束测量与文本/叶节点固有尺寸；`ImpellerRenderBackend` 基于共享 `ImpellerTypographyContext` 提供带度量缓存的 `ImpellerParagraph` 测量器（无头自动回退）并对齐绘制折行宽度；`RenderFramePipeline` 自动装配后端测量器；`Demo.Desktop` 新增 `--text-measure-test`。
   - 验证：新增 `LayoutTextMeasurerTests` 5 个测试；`build/verify.ps1 -Gpu -Aot -Screenshot` 全部通过（179/179 测试、0 警告、0 个 IL 警告、AOT 10.6 MB、GPU/AOT 冒烟 45/45 帧）；AOT 产物实机 `--text-measure-test` 通过（`iiii=20.0px` vs `WWWW=74.0px`、中英混排 `213.0px` 基线 `19.0px`、218px 约束换行 5 行 `H=100.0px` 与直接 Paragraph 度量 0px 误差，截屏人工验收通过）。
