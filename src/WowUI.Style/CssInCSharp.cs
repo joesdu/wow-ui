@@ -47,48 +47,55 @@ public readonly record struct StyleSheetHandle(uint Value)
 
 public sealed class StyleDeclaration
 {
-    private const uint BitIsFlexRow = 1u << 0;
-    private const uint BitWidth = 1u << 1;
-    private const uint BitHeight = 1u << 2;
-    private const uint BitGap = 1u << 3;
-    private const uint BitFlexGrow = 1u << 4;
-    private const uint BitPadding = 1u << 5;
-    private const uint BitMargin = 1u << 6;
-    private const uint BitBorder = 1u << 7;
-    private const uint BitJustifyContent = 1u << 8;
-    private const uint BitAlignItems = 1u << 9;
-    private const uint BitBackground = 1u << 10;
-    private const uint BitBorderColor = 1u << 11;
-    private const uint BitColor = 1u << 12;
-    private const uint BitBorderRadius = 1u << 13;
-    private const uint BitFontSize = 1u << 14;
-    private const uint BitFontWeight = 1u << 15;
-    private const uint BitLineHeight = 1u << 16;
-    private const uint BitOpacity = 1u << 17;
-    private const uint BitTranslateX = 1u << 18;
-    private const uint BitTranslateY = 1u << 19;
-    private const uint BitWidthLength = 1u << 20;
-    private const uint BitHeightLength = 1u << 21;
-    private const uint BitGapLength = 1u << 22;
-    private const uint BitPaddingLength = 1u << 23;
-    private const uint BitMarginLength = 1u << 24;
-    private const uint BitBorderLength = 1u << 25;
-    private const uint BitBorderRadiusLength = 1u << 26;
-    private const uint BitFontSizeLength = 1u << 27;
-    private const uint BitBoxShadow = 1u << 28;
+    private const ulong BitIsFlexRow = 1UL << 0;
+    private const ulong BitWidth = 1UL << 1;
+    private const ulong BitHeight = 1UL << 2;
+    private const ulong BitGap = 1UL << 3;
+    private const ulong BitFlexGrow = 1UL << 4;
+    private const ulong BitPadding = 1UL << 5;
+    private const ulong BitMargin = 1UL << 6;
+    private const ulong BitBorder = 1UL << 7;
+    private const ulong BitJustifyContent = 1UL << 8;
+    private const ulong BitAlignItems = 1UL << 9;
+    private const ulong BitBackground = 1UL << 10;
+    private const ulong BitBorderColor = 1UL << 11;
+    private const ulong BitColor = 1UL << 12;
+    private const ulong BitBorderRadius = 1UL << 13;
+    private const ulong BitFontSize = 1UL << 14;
+    private const ulong BitFontWeight = 1UL << 15;
+    private const ulong BitLineHeight = 1UL << 16;
+    private const ulong BitOpacity = 1UL << 17;
+    private const ulong BitTranslateX = 1UL << 18;
+    private const ulong BitTranslateY = 1UL << 19;
+    private const ulong BitWidthLength = 1UL << 20;
+    private const ulong BitHeightLength = 1UL << 21;
+    private const ulong BitGapLength = 1UL << 22;
+    private const ulong BitPaddingLength = 1UL << 23;
+    private const ulong BitMarginLength = 1UL << 24;
+    private const ulong BitBorderLength = 1UL << 25;
+    private const ulong BitBorderRadiusLength = 1UL << 26;
+    private const ulong BitFontSizeLength = 1UL << 27;
+    private const ulong BitBoxShadow = 1UL << 28;
+    private const ulong BitScaleX = 1UL << 29;
+    private const ulong BitScaleY = 1UL << 30;
+    private const ulong BitRotationDeg = 1UL << 31;
+    private const ulong BitTransitions = 1UL << 32;
+    private const ulong BitAnimation = 1UL << 33;
 
-    private const uint LayoutGroupMask =
+    private const ulong LayoutGroupMask =
         BitIsFlexRow | BitWidth | BitWidthLength | BitHeight | BitHeightLength |
         BitGap | BitGapLength | BitFlexGrow | BitPadding | BitPaddingLength |
         BitMargin | BitMarginLength | BitBorder | BitBorderLength |
         BitJustifyContent | BitAlignItems;
 
-    private const uint VisualGroupMask =
+    private const ulong VisualGroupMask =
         BitBackground | BitBorderColor | BitColor | BitBorderRadius | BitBorderRadiusLength |
         BitFontSize | BitFontSizeLength | BitFontWeight | BitLineHeight |
-        BitOpacity | BitTranslateX | BitTranslateY | BitBoxShadow;
+        BitOpacity | BitTranslateX | BitTranslateY | BitScaleX | BitScaleY | BitRotationDeg | BitBoxShadow;
 
-    private uint _setMask;
+    private const ulong MotionGroupMask = BitTransitions | BitAnimation;
+
+    private ulong _setMask;
     private Optional<bool> _isFlexRow;
     private Optional<float> _width;
     private Optional<CssLength> _widthLength;
@@ -115,11 +122,16 @@ public sealed class StyleDeclaration
     private Optional<float> _opacity;
     private Optional<float> _translateX;
     private Optional<float> _translateY;
+    private Optional<float> _scaleX;
+    private Optional<float> _scaleY;
+    private Optional<float> _rotationDeg;
     private Optional<byte> _justifyContent;
     private Optional<byte> _alignItems;
     private Optional<BoxShadowToken> _boxShadow;
+    private TransitionSpec[]? _transitions;
+    private Optional<AnimationSpec> _animation;
 
-    private void UpdateMask(uint bit, bool hasValue)
+    private void UpdateMask(ulong bit, bool hasValue)
     {
         if (hasValue) _setMask |= bit;
         else _setMask &= ~bit;
@@ -151,9 +163,96 @@ public sealed class StyleDeclaration
     public Optional<float> Opacity { get => _opacity; set { _opacity = value; UpdateMask(BitOpacity, value.HasValue); } }
     public Optional<float> TranslateX { get => _translateX; set { _translateX = value; UpdateMask(BitTranslateX, value.HasValue); } }
     public Optional<float> TranslateY { get => _translateY; set { _translateY = value; UpdateMask(BitTranslateY, value.HasValue); } }
+    public Optional<float> ScaleX { get => _scaleX; set { _scaleX = value; UpdateMask(BitScaleX, value.HasValue); } }
+    public Optional<float> ScaleY { get => _scaleY; set { _scaleY = value; UpdateMask(BitScaleY, value.HasValue); } }
+    public Optional<float> RotationDeg { get => _rotationDeg; set { _rotationDeg = value; UpdateMask(BitRotationDeg, value.HasValue); } }
     public Optional<byte> JustifyContent { get => _justifyContent; set { _justifyContent = value; UpdateMask(BitJustifyContent, value.HasValue); } }
     public Optional<byte> AlignItems { get => _alignItems; set { _alignItems = value; UpdateMask(BitAlignItems, value.HasValue); } }
     public Optional<BoxShadowToken> BoxShadow { get => _boxShadow; set { _boxShadow = value; UpdateMask(BitBoxShadow, value.HasValue); } }
+
+    /// <summary>Declarative CSS <c>transition</c> list applied to matching nodes.</summary>
+    public IReadOnlyList<TransitionSpec>? Transitions
+    {
+        get => _transitions;
+        set
+        {
+            if (value is null)
+            {
+                _transitions = null;
+            }
+            else if (value is TransitionSpec[] arr)
+            {
+                _transitions = arr;
+            }
+            else
+            {
+                var copy = new TransitionSpec[value.Count];
+                for (var i = 0; i < value.Count; i++) copy[i] = value[i];
+                _transitions = copy;
+            }
+            UpdateMask(BitTransitions, _transitions is not null);
+        }
+    }
+
+    /// <summary>Declarative CSS <c>animation</c> specification referencing a registered <see cref="KeyframeAnimation"/>.</summary>
+    public Optional<AnimationSpec> Animation
+    {
+        get => _animation;
+        set
+        {
+            _animation = value;
+            UpdateMask(BitAnimation, value.HasValue);
+        }
+    }
+
+    internal bool HasMotion => (_setMask & MotionGroupMask) != 0UL;
+    internal TransitionSpec[]? TransitionsArray => _transitions;
+
+    internal void AddTransition(TransitionSpec spec)
+    {
+        if (_transitions is null || _transitions.Length == 0)
+        {
+            _transitions = [spec];
+        }
+        else
+        {
+            var next = new TransitionSpec[_transitions.Length + 1];
+            Array.Copy(_transitions, next, _transitions.Length);
+            next[_transitions.Length] = spec;
+            _transitions = next;
+        }
+        UpdateMask(BitTransitions, hasValue: true);
+    }
+
+    internal void AddTransitions(ReadOnlySpan<TransitionSpec> specs)
+    {
+        if (specs.IsEmpty)
+        {
+            _transitions = Array.Empty<TransitionSpec>();
+            UpdateMask(BitTransitions, hasValue: true);
+            return;
+        }
+        if (_transitions is null || _transitions.Length == 0)
+        {
+            _transitions = specs.ToArray();
+        }
+        else
+        {
+            var next = new TransitionSpec[_transitions.Length + specs.Length];
+            Array.Copy(_transitions, next, _transitions.Length);
+            specs.CopyTo(next.AsSpan(_transitions.Length));
+            _transitions = next;
+        }
+        UpdateMask(BitTransitions, hasValue: true);
+    }
+
+    internal void ApplyMotionTo(ref TransitionSpec[]? transitions, ref Optional<AnimationSpec> animation)
+    {
+        var mask = _setMask & MotionGroupMask;
+        if (mask == 0UL) return;
+        if ((mask & BitTransitions) != 0UL) transitions = _transitions;
+        if ((mask & BitAnimation) != 0UL) animation = _animation;
+    }
 
     internal void CopyFrom(StyleDeclaration source)
     {
@@ -184,9 +283,14 @@ public sealed class StyleDeclaration
         _opacity = source._opacity;
         _translateX = source._translateX;
         _translateY = source._translateY;
+        _scaleX = source._scaleX;
+        _scaleY = source._scaleY;
+        _rotationDeg = source._rotationDeg;
         _justifyContent = source._justifyContent;
         _alignItems = source._alignItems;
         _boxShadow = source._boxShadow;
+        _transitions = source._transitions;
+        _animation = source._animation;
     }
 
     internal void ApplyTo(
@@ -341,10 +445,13 @@ public sealed class StyleDeclaration
                 explicitInherited |= InheritedPropertyFlags.LineHeight;
             }
 
-            if ((mask & BitOpacity) != 0u) target.Opacity = _opacity.Value;
-            if ((mask & BitTranslateX) != 0u) target.TranslateX = _translateX.Value;
-            if ((mask & BitTranslateY) != 0u) target.TranslateY = _translateY.Value;
-            if ((mask & BitBoxShadow) != 0u) target.BoxShadow = _boxShadow.Value;
+            if ((mask & BitOpacity) != 0UL) target.Opacity = _opacity.Value;
+            if ((mask & BitTranslateX) != 0UL) target.TranslateX = _translateX.Value;
+            if ((mask & BitTranslateY) != 0UL) target.TranslateY = _translateY.Value;
+            if ((mask & BitScaleX) != 0UL) target.ScaleX = _scaleX.Value;
+            if ((mask & BitScaleY) != 0UL) target.ScaleY = _scaleY.Value;
+            if ((mask & BitRotationDeg) != 0UL) target.RotationDeg = _rotationDeg.Value;
+            if ((mask & BitBoxShadow) != 0UL) target.BoxShadow = _boxShadow.Value;
         }
     }
 }
@@ -440,8 +547,10 @@ public sealed class ResolvedStyleSheet
         _ruleKeys = BuildRuleKeys(_sortedRules);
 
         List<CombinatorAncestorEntry>? combinatorEntries = null;
+        var hasMotion = false;
         for (var i = 0; i < _sortedRules.Length; i++)
         {
+            if (_sortedRules[i].Declarations.HasMotion) hasMotion = true;
             var selector = _sortedRules[i].Selector;
             if (!selector.HasAncestors) continue;
 
@@ -481,6 +590,7 @@ public sealed class ResolvedStyleSheet
 
         _combinatorAncestors = combinatorEntries is not null ? combinatorEntries.ToArray() : Array.Empty<CombinatorAncestorEntry>();
         HasCombinatorRules = _combinatorAncestors.Length > 0;
+        HasMotionRules = hasMotion;
     }
 
     private ResolvedStyleSheet(
@@ -489,7 +599,8 @@ public sealed class ResolvedStyleSheet
         IReadOnlyList<StyleRule> rules,
         StyleRule[] sortedRules,
         RuleMatchKey[] ruleKeys,
-        CombinatorAncestorEntry[] combinatorAncestors)
+        CombinatorAncestorEntry[] combinatorAncestors,
+        bool hasMotionRules)
     {
         ScopeId = scopeId;
         ThemeHash = themeHash;
@@ -498,12 +609,13 @@ public sealed class ResolvedStyleSheet
         _ruleKeys = ruleKeys;
         _combinatorAncestors = combinatorAncestors;
         HasCombinatorRules = combinatorAncestors.Length > 0;
+        HasMotionRules = hasMotionRules;
     }
 
     internal ResolvedStyleSheet WithThemeHash(uint themeHash)
         => ThemeHash == themeHash
             ? this
-            : new ResolvedStyleSheet(ScopeId, themeHash, Rules, _sortedRules, _ruleKeys, _combinatorAncestors);
+            : new ResolvedStyleSheet(ScopeId, themeHash, Rules, _sortedRules, _ruleKeys, _combinatorAncestors, HasMotionRules);
 
     public ushort ScopeId { get; }
     public uint ThemeHash { get; }
@@ -514,6 +626,9 @@ public sealed class ResolvedStyleSheet
 
     /// <summary>True when any rule in this stylesheet uses descendant or child combinators.</summary>
     public bool HasCombinatorRules { get; }
+
+    /// <summary>True when any rule in this stylesheet declares CSS <c>transition</c> or <c>animation</c>.</summary>
+    public bool HasMotionRules { get; }
 
     internal ReadOnlySpan<StyleRule> SortedRules => _sortedRules;
     internal ReadOnlySpan<RuleMatchKey> RuleKeys => _ruleKeys;
@@ -766,6 +881,34 @@ public sealed class StyleSheetBuilder(ushort scopeId, uint themeHash = 0)
         public RuleBuilder LineHeight(float lineHeight) { decl.LineHeight = lineHeight; return this; }
         public RuleBuilder Opacity(float alpha) { decl.Opacity = alpha; return this; }
         public RuleBuilder Translate(float x, float y) { decl.TranslateX = x; decl.TranslateY = y; return this; }
+        public RuleBuilder Scale(float uniform) { decl.ScaleX = uniform; decl.ScaleY = uniform; return this; }
+        public RuleBuilder Scale(float x, float y) { decl.ScaleX = x; decl.ScaleY = y; return this; }
+        public RuleBuilder Rotate(float degrees) { decl.RotationDeg = degrees; return this; }
+        public RuleBuilder Transition(AnimatableProperty property, float durationMs, CssEasing? easing = null, float delayMs = 0f)
+        {
+            decl.AddTransition(new TransitionSpec(property, durationMs, delayMs, easing));
+            return this;
+        }
+        public RuleBuilder Transition(TransitionSpec spec) { decl.AddTransition(spec); return this; }
+        public RuleBuilder Transition(ReadOnlySpan<TransitionSpec> specs) { decl.AddTransitions(specs); return this; }
+        public RuleBuilder Transition(string cssTransitionList)
+        {
+            decl.AddTransitions(CssTransitionParser.ParseList(cssTransitionList));
+            return this;
+        }
+        public RuleBuilder Animation(AnimationSpec spec) { decl.Animation = spec; return this; }
+        public RuleBuilder Animation(
+            string name,
+            float durationMs,
+            float iterationCount = 1f,
+            AnimationDirection direction = AnimationDirection.Normal,
+            AnimationFillMode fillMode = AnimationFillMode.None,
+            CssEasing? easing = null,
+            float delayMs = 0f)
+        {
+            decl.Animation = new AnimationSpec(name, durationMs, delayMs, easing, iterationCount, direction, fillMode);
+            return this;
+        }
         public RuleBuilder BoxShadow(BoxShadowToken shadow) { decl.BoxShadow = shadow; return this; }
         public RuleBuilder BoxShadow(BoxShadowLayer layer) { decl.BoxShadow = new BoxShadowToken(layer, LayerCount: 1); return this; }
         public RuleBuilder JustifyCenter() { decl.JustifyContent = 1; return this; }
@@ -2257,6 +2400,9 @@ public static class StyleResolver
         var ruleComputed = ComputedStyle.FromInherited(in inherited, sheet.ThemeHash);
         var ruleExplicit = InheritedPropertyFlags.None;
         PendingLengthValues rulePending = default;
+        TransitionSpec[]? ruleTransitions = null;
+        var ruleAnimation = Optional<AnimationSpec>.None;
+        var checkMotion = sheet.HasMotionRules;
 
         var sortedRules = sheet.SortedRules;
         var ruleKeys = sheet.RuleKeys;
@@ -2289,11 +2435,16 @@ public static class StyleResolver
             }
 
             rule.Declarations.ApplyTo(ref ruleComputed, ref ruleExplicit, ref rulePending, inherited.FontSize, rootFontSize);
+            if (checkMotion && rule.Declarations.HasMotion)
+            {
+                rule.Declarations.ApplyMotionTo(ref ruleTransitions, ref ruleAnimation);
+            }
         }
 
         wasApplied = true;
         return FinalizeAndCommit(
             arena, arenaState, node, slot, in previous, in ruleComputed, ruleExplicit, in rulePending,
+            ruleTransitions, in ruleAnimation, checkMotion,
             inherited.FontSize, rootFontSize,
             nodeState, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeScope,
             propagateToChildren, out finalComputed, out changedInherited);
@@ -2368,6 +2519,13 @@ public static class StyleResolver
         var ruleComputed = ComputedStyle.FromInherited(in inherited, themeHash);
         var ruleExplicit = InheritedPropertyFlags.None;
         PendingLengthValues rulePending = default;
+        TransitionSpec[]? ruleTransitions = null;
+        var ruleAnimation = Optional<AnimationSpec>.None;
+        var checkMotion = false;
+        for (var s = 0; s < sheets.Length; s++)
+        {
+            if (sheets[s].HasMotionRules) { checkMotion = true; break; }
+        }
 
         // Zero-allocation K-way merge over pre-sorted sheet rule spans ordered by (Specificity, SheetOrder, SourceOrder)
         Span<int> cursors = sheets.Length <= 16 ? stackalloc int[sheets.Length] : new int[sheets.Length];
@@ -2405,6 +2563,10 @@ public static class StyleResolver
             if (bestRule is null) break;
 
             bestRule.Declarations.ApplyTo(ref ruleComputed, ref ruleExplicit, ref rulePending, inherited.FontSize, rootFontSize);
+            if (checkMotion && bestRule.Declarations.HasMotion)
+            {
+                bestRule.Declarations.ApplyMotionTo(ref ruleTransitions, ref ruleAnimation);
+            }
             cursors[bestSheet] = FindNextMatchingRule(
                 arena, arenaState, node, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeState,
                 hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
@@ -2414,6 +2576,7 @@ public static class StyleResolver
         wasApplied = true;
         return FinalizeAndCommit(
             arena, arenaState, node, slot, in previous, in ruleComputed, ruleExplicit, in rulePending,
+            ruleTransitions, in ruleAnimation, checkMotion,
             inherited.FontSize, rootFontSize,
             nodeState, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeScope,
             propagateToChildren, out finalComputed, out changedInherited);
@@ -2495,6 +2658,9 @@ public static class StyleResolver
         in ComputedStyle ruleComputed,
         InheritedPropertyFlags ruleExplicit,
         in PendingLengthValues rulePending,
+        TransitionSpec[]? ruleTransitions,
+        in Optional<AnimationSpec> ruleAnimation,
+        bool sheetHasMotion,
         float parentFontSize,
         float rootFontSize,
         ElementStateFlags nodeState,
@@ -2509,7 +2675,8 @@ public static class StyleResolver
         out InheritedPropertyFlags changedInherited)
     {
         var inlineDecl = arenaState.GetInlineRaw(slot);
-        if (inlineDecl is null && !rulePending.HasAny)
+        var animController = arenaState.AnimationController;
+        if (inlineDecl is null && !rulePending.HasAny && !sheetHasMotion && !arenaState.HasAnyMotion && animController is null)
         {
             finalComputed = ruleComputed;
             arenaState.SetRelativeDepsUnchecked(slot, rulePending.Deps);
@@ -2521,7 +2688,7 @@ public static class StyleResolver
             arenaState.SetRuleAndComputed(slot, in ruleComputed, ruleExplicit, in ruleComputed, ruleExplicit);
             arenaState.RecordMatchSnapshot(slot, nodeState, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeScope);
 
-            var fastImpact = CommitComputedStyle(arena, node, in previous, in ruleComputed, updateThemeHash: true);
+            var fastImpact = CommitComputedStyle(arena, arenaState, node, in previous, in ruleComputed, updateThemeHash: true, skipProperties: AnimatableProperty.None);
             arena.ClearDirty(node, DirtyFlags.Style);
 
             changedInherited = ArenaStyleState.DiffInherited(in previous, in ruleComputed);
@@ -2533,12 +2700,24 @@ public static class StyleResolver
             return fastImpact;
         }
 
+        var hadPreviousComputed = arenaState.HasComputedUnchecked(slot);
+        var prevAnimation = arenaState.GetNodeAnimationUnchecked(slot);
+
         var resolvedRuleComputed = ruleComputed;
         finalComputed = ruleComputed;
         var finalExplicit = ruleExplicit;
         var finalPending = rulePending;
+        var finalTransitions = ruleTransitions;
+        var finalAnimation = ruleAnimation;
 
-        inlineDecl?.ApplyTo(ref finalComputed, ref finalExplicit, ref finalPending, parentFontSize, rootFontSize);
+        if (inlineDecl is not null)
+        {
+            inlineDecl.ApplyTo(ref finalComputed, ref finalExplicit, ref finalPending, parentFontSize, rootFontSize);
+            if (inlineDecl.HasMotion)
+            {
+                inlineDecl.ApplyMotionTo(ref finalTransitions, ref finalAnimation);
+            }
+        }
 
         if (rulePending.HasAny || finalPending.HasAny)
         {
@@ -2560,10 +2739,34 @@ public static class StyleResolver
         }
 
         arenaState.SetRuleAndComputed(slot, in resolvedRuleComputed, ruleExplicit, in finalComputed, finalExplicit);
+        arenaState.SetRuleMotionUnchecked(slot, ruleTransitions, in ruleAnimation);
+        arenaState.SetNodeTransitionsUnchecked(slot, finalTransitions);
+        arenaState.SetNodeAnimationUnchecked(slot, in finalAnimation);
         arenaState.RecordMatchSnapshot(slot, nodeState, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeScope);
 
-        var impact = CommitComputedStyle(arena, node, in previous, in finalComputed, updateThemeHash: true);
+        var skipProperties = AnimatableProperty.None;
+        if (animController is not null && !arenaState.SuppressAutoTransitions)
+        {
+            // 1. Cancel removed/changed declarative @keyframes BEFORE commit so CommitComputedStyle restores underlying values.
+            animController.CancelRemovedStyleAnimation(node, in prevAnimation, in finalAnimation);
+
+            if (finalTransitions is { Length: > 0 } || animController.HasActiveAnimations)
+            {
+                skipProperties = animController.SyncDeclaredStyleTransitions(
+                    arena, node, in previous, in finalComputed, finalTransitions, hadPreviousComputed);
+                skipProperties |= animController.GetActiveKeyframePropertyMask(node);
+            }
+        }
+
+        // 2. Commit all non-animated properties (reconciling Scale/Rotate cleanly when an animation was cancelled).
+        var impact = CommitComputedStyle(arena, arenaState, node, in previous, in finalComputed, updateThemeHash: true, skipProperties);
         arena.ClearDirty(node, DirtyFlags.Style);
+
+        // 3. Start newly added/changed declarative @keyframes AFTER commit so BaseValues captures newly committed next values.
+        if (animController is not null && !arenaState.SuppressAutoTransitions)
+        {
+            animController.StartAddedStyleAnimation(arena, node, in prevAnimation, in finalAnimation);
+        }
 
         changedInherited = ArenaStyleState.DiffInherited(in previous, in finalComputed);
         if (propagateToChildren && changedInherited != InheritedPropertyFlags.None)
@@ -2635,6 +2838,81 @@ public static class StyleResolver
         return false;
     }
 
+    /// <summary>
+    /// Attaches (or detaches when <see langword="null"/>) an <see cref="AnimationController"/> to <paramref name="arena"/>
+    /// so stylesheet rules declaring <c>transition</c> or <c>animation</c> drive automatically on style changes.
+    /// </summary>
+    public static void AttachAnimationController(NodeArena arena, AnimationController? controller)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        arenaState.AnimationController = controller;
+    }
+
+    /// <summary>Returns the <see cref="AnimationController"/> attached to <paramref name="arena"/>, or <see langword="null"/>.</summary>
+    public static AnimationController? GetAnimationController(NodeArena arena)
+        => ArenaStyleState.TryGet(arena, out var arenaState) && arenaState is not null
+            ? arenaState.AnimationController
+            : null;
+
+    /// <summary>Returns the node's current 2D compositor scale/rotation transform (<see cref="NodeCompositorTransform.Identity"/> if unset).</summary>
+    public static NodeCompositorTransform GetCompositorTransform(NodeArena arena, NodeId node)
+    {
+        if (ArenaStyleState.TryGet(arena, out var arenaState) && arenaState is not null)
+        {
+            return arenaState.GetCompositorTransform(node);
+        }
+        return NodeCompositorTransform.Identity;
+    }
+
+    /// <summary>Zero-allocation lookup returning <see langword="true"/> when <paramref name="node"/> has a non-identity compositor transform.</summary>
+    public static bool TryGetCompositorTransform(NodeArena arena, NodeId node, out NodeCompositorTransform transform)
+    {
+        if (ArenaStyleState.TryGet(arena, out var arenaState) && arenaState is not null)
+        {
+            return arenaState.TryGetCompositorTransform(node, out transform);
+        }
+        transform = NodeCompositorTransform.Identity;
+        return false;
+    }
+
+    /// <summary>Sets a node's 2D compositor scale/rotation transform and marks ONLY <see cref="DirtyFlags.Compositor"/>.</summary>
+    public static void SetCompositorTransform(NodeArena arena, NodeId node, in NodeCompositorTransform transform)
+    {
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        arenaState.SetCompositorTransform(arena, node, in transform);
+        arena.MarkDirty(node, DirtyFlags.Compositor);
+    }
+
+    internal static void SetCompositorTransformUnmarked(NodeArena arena, NodeId node, in NodeCompositorTransform transform)
+    {
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        arenaState.SetCompositorTransform(arena, node, in transform);
+    }
+
+    /// <summary>Returns the resolved CSS <c>transition</c> list on <paramref name="node"/>, or <see langword="null"/> if none.</summary>
+    public static IReadOnlyList<TransitionSpec>? GetComputedTransitions(NodeArena arena, NodeId node)
+    {
+        _ = arena.GetDirty(node);
+        if (ArenaStyleState.TryGet(arena, out var arenaState) && arenaState is not null)
+        {
+            return arenaState.GetNodeTransitions(node);
+        }
+        return null;
+    }
+
+    /// <summary>Returns the resolved CSS <c>animation</c> specification on <paramref name="node"/>, or <see langword="null"/> if none.</summary>
+    public static AnimationSpec? GetComputedAnimation(NodeArena arena, NodeId node)
+    {
+        _ = arena.GetDirty(node);
+        if (ArenaStyleState.TryGet(arena, out var arenaState) && arenaState is not null)
+        {
+            var anim = arenaState.GetNodeAnimation(node);
+            return anim.HasValue ? anim.Value : null;
+        }
+        return null;
+    }
+
     /// <summary>Returns a copy of the node's Layer-2 inline overrides, or <see langword="null"/> if none are set.</summary>
     public static StyleDeclaration? GetInlineStyle(NodeArena arena, NodeId node)
     {
@@ -2653,8 +2931,42 @@ public static class StyleResolver
     public static StyleChangeImpact SetInlineStyle(NodeArena arena, NodeId node, StyleDeclaration? inlineStyle)
     {
         var arenaState = ArenaStyleState.GetOrCreate(arena);
+        var slot = arenaState.EnsureSlot(arena, node);
+        var hadPreviousComputed = arenaState.HasComputedUnchecked(slot);
+        var prevAnimation = arenaState.GetNodeAnimationUnchecked(slot);
         var next = arenaState.SetInlineAndRecompute(arena, node, inlineStyle, out var previous, out var changedInherited);
-        var impact = CommitComputedStyle(arena, node, in previous, in next, updateThemeHash: false);
+
+        // Always recompute effective motion from rule-level motion + active inline override so
+        // clearing or replacing an inline style never leaks stale inline transitions or animations.
+        var finalTransitions = arenaState.GetRuleTransitionsUnchecked(slot);
+        var finalAnimation = arenaState.GetRuleAnimationUnchecked(slot);
+        if (inlineStyle is not null && inlineStyle.HasMotion)
+        {
+            inlineStyle.ApplyMotionTo(ref finalTransitions, ref finalAnimation);
+        }
+        arenaState.SetNodeTransitionsUnchecked(slot, finalTransitions);
+        arenaState.SetNodeAnimationUnchecked(slot, in finalAnimation);
+
+        var skipProperties = AnimatableProperty.None;
+        var animController = arenaState.AnimationController;
+        if (animController is not null && !arenaState.SuppressAutoTransitions)
+        {
+            animController.CancelRemovedStyleAnimation(node, in prevAnimation, in finalAnimation);
+
+            if (finalTransitions is { Length: > 0 } || animController.HasActiveAnimations)
+            {
+                skipProperties = animController.SyncDeclaredStyleTransitions(
+                    arena, node, in previous, in next, finalTransitions, hadPreviousComputed);
+                skipProperties |= animController.GetActiveKeyframePropertyMask(node);
+            }
+        }
+
+        var impact = CommitComputedStyle(arena, arenaState, node, in previous, in next, updateThemeHash: false, skipProperties);
+
+        if (animController is not null && !arenaState.SuppressAutoTransitions)
+        {
+            animController.StartAddedStyleAnimation(arena, node, in prevAnimation, in finalAnimation);
+        }
 
         if (changedInherited != InheritedPropertyFlags.None)
         {
@@ -2682,10 +2994,12 @@ public static class StyleResolver
 
     private static StyleChangeImpact CommitComputedStyle(
         NodeArena arena,
+        ArenaStyleState arenaState,
         NodeId node,
         in ComputedStyle previous,
         in ComputedStyle next,
-        bool updateThemeHash)
+        bool updateThemeHash,
+        AnimatableProperty skipProperties)
     {
         ref var layout = ref arena.GetLayoutSpec(node);
         ref var visual = ref arena.GetVisualStyle(node);
@@ -2698,13 +3012,15 @@ public static class StyleResolver
             layout.IsFlexRow = next.IsFlexRow;
             impact |= StyleChangeImpact.LayoutAffecting;
         }
-        if (layout.HasExplicitWidth != next.HasExplicitWidth || (next.HasExplicitWidth && layout.Width != next.Width))
+        if ((skipProperties & AnimatableProperty.Width) == 0
+            && (layout.HasExplicitWidth != next.HasExplicitWidth || (next.HasExplicitWidth && layout.Width != next.Width)))
         {
             layout.HasExplicitWidth = next.HasExplicitWidth;
             layout.Width = next.HasExplicitWidth ? next.Width : 0f;
             impact |= StyleChangeImpact.LayoutAffecting;
         }
-        if (layout.HasExplicitHeight != next.HasExplicitHeight || (next.HasExplicitHeight && layout.Height != next.Height))
+        if ((skipProperties & AnimatableProperty.Height) == 0
+            && (layout.HasExplicitHeight != next.HasExplicitHeight || (next.HasExplicitHeight && layout.Height != next.Height)))
         {
             layout.HasExplicitHeight = next.HasExplicitHeight;
             layout.Height = next.HasExplicitHeight ? next.Height : 0f;
@@ -2720,13 +3036,15 @@ public static class StyleResolver
             layout.FlexGrow = next.FlexGrow;
             impact |= StyleChangeImpact.LayoutAffecting;
         }
-        if (layout.Padding != next.Padding || box.Padding != next.Padding)
+        if ((skipProperties & AnimatableProperty.Padding) == 0
+            && (layout.Padding != next.Padding || box.Padding != next.Padding))
         {
             layout.Padding = next.Padding;
             box.Padding = next.Padding;
             impact |= StyleChangeImpact.LayoutAffecting;
         }
-        if (layout.Margin != next.Margin || box.Margin != next.Margin)
+        if ((skipProperties & AnimatableProperty.Margin) == 0
+            && (layout.Margin != next.Margin || box.Margin != next.Margin))
         {
             layout.Margin = next.Margin;
             box.Margin = next.Margin;
@@ -2749,22 +3067,22 @@ public static class StyleResolver
             impact |= StyleChangeImpact.LayoutAffecting;
         }
 
-        if (visual.BackgroundRgba != next.BackgroundRgba)
+        if ((skipProperties & AnimatableProperty.Background) == 0 && visual.BackgroundRgba != next.BackgroundRgba)
         {
             visual.BackgroundRgba = next.BackgroundRgba;
             impact |= StyleChangeImpact.PaintOnly;
         }
-        if (visual.BorderColorRgba != next.BorderColorRgba)
+        if ((skipProperties & AnimatableProperty.BorderColor) == 0 && visual.BorderColorRgba != next.BorderColorRgba)
         {
             visual.BorderColorRgba = next.BorderColorRgba;
             impact |= StyleChangeImpact.PaintOnly;
         }
-        if (visual.TextColorRgba != next.TextColorRgba)
+        if ((skipProperties & AnimatableProperty.Color) == 0 && visual.TextColorRgba != next.TextColorRgba)
         {
             visual.TextColorRgba = next.TextColorRgba;
             impact |= StyleChangeImpact.PaintOnly;
         }
-        if (visual.BorderRadius != next.BorderRadius)
+        if ((skipProperties & AnimatableProperty.BorderRadius) == 0 && visual.BorderRadius != next.BorderRadius)
         {
             visual.BorderRadius = next.BorderRadius;
             impact |= StyleChangeImpact.PaintOnly;
@@ -2774,7 +3092,7 @@ public static class StyleResolver
         {
             impact |= StyleChangeImpact.PaintOnly;
         }
-        if (visual.FontSize != next.FontSize)
+        if ((skipProperties & AnimatableProperty.FontSize) == 0 && visual.FontSize != next.FontSize)
         {
             visual.FontSize = next.FontSize;
             impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
@@ -2788,20 +3106,37 @@ public static class StyleResolver
             impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
         }
 
-        if (visual.Opacity != next.Opacity)
+        if ((skipProperties & AnimatableProperty.Opacity) == 0 && visual.Opacity != next.Opacity)
         {
             visual.Opacity = next.Opacity;
             impact |= StyleChangeImpact.CompositorOnly;
         }
-        if (visual.TranslateX != next.TranslateX)
+        if ((skipProperties & AnimatableProperty.TranslateX) == 0 && visual.TranslateX != next.TranslateX)
         {
             visual.TranslateX = next.TranslateX;
             impact |= StyleChangeImpact.CompositorOnly;
         }
-        if (visual.TranslateY != next.TranslateY)
+        if ((skipProperties & AnimatableProperty.TranslateY) == 0 && visual.TranslateY != next.TranslateY)
         {
             visual.TranslateY = next.TranslateY;
             impact |= StyleChangeImpact.CompositorOnly;
+        }
+
+        if (arenaState.HasAnyCompositorTransforms || next.ScaleX != 1f || next.ScaleY != 1f || next.RotationDeg != 0f)
+        {
+            var currTr = arenaState.GetCompositorTransform(node);
+            var targetTr = new NodeCompositorTransform(
+                (skipProperties & AnimatableProperty.ScaleX) == 0 ? next.ScaleX : currTr.ScaleX,
+                (skipProperties & AnimatableProperty.ScaleY) == 0 ? next.ScaleY : currTr.ScaleY,
+                (skipProperties & AnimatableProperty.RotationDeg) == 0 ? next.RotationDeg : currTr.RotationDeg,
+                currTr.OriginXRatio,
+                currTr.OriginYRatio);
+            if (targetTr != currTr)
+            {
+                arenaState.SetCompositorTransform(arena, node, in targetTr);
+                arenaState.AnimationController?.TransformSink?.OnCompositorTransformChanged(node, in targetTr);
+                impact |= StyleChangeImpact.CompositorOnly;
+            }
         }
 
         if (updateThemeHash)

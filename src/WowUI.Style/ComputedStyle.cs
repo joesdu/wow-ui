@@ -239,6 +239,9 @@ public struct ComputedStyle
     public float Opacity;
     public float TranslateX;
     public float TranslateY;
+    public float ScaleX;
+    public float ScaleY;
+    public float RotationDeg;
     public uint ThemeHash;
 
     /// <summary>Multi-layer CSS <c>box-shadow</c> token resolved from stylesheet rules or inline overrides.</summary>
@@ -251,7 +254,9 @@ public struct ComputedStyle
         FontSize = NodeVisualStyle.Default.FontSize,
         FontWeight = DefaultFontWeight,
         LineHeight = DefaultLineHeight,
-        Opacity = NodeVisualStyle.Default.Opacity
+        Opacity = NodeVisualStyle.Default.Opacity,
+        ScaleX = 1f,
+        ScaleY = 1f
     };
 
     internal static ComputedStyle FromInherited(in InheritedStyle inherited, uint themeHash) => new()
@@ -261,6 +266,8 @@ public struct ComputedStyle
         FontWeight = inherited.FontWeight,
         LineHeight = inherited.LineHeight,
         Opacity = NodeVisualStyle.Default.Opacity,
+        ScaleX = 1f,
+        ScaleY = 1f,
         ThemeHash = themeHash
     };
 
@@ -268,6 +275,7 @@ public struct ComputedStyle
     {
         ref var layout = ref arena.GetLayoutSpec(node);
         ref var visual = ref arena.GetVisualStyle(node);
+        var transform = StyleResolver.GetCompositorTransform(arena, node);
         return new ComputedStyle
         {
             IsFlexRow = layout.IsFlexRow,
@@ -292,6 +300,9 @@ public struct ComputedStyle
             Opacity = visual.Opacity,
             TranslateX = visual.TranslateX,
             TranslateY = visual.TranslateY,
+            ScaleX = transform.ScaleX,
+            ScaleY = transform.ScaleY,
+            RotationDeg = transform.RotationDeg,
             ThemeHash = visual.ThemeHash
         };
     }
@@ -354,6 +365,15 @@ internal sealed class ArenaStyleState
     private ulong[] _dirtyAttrMasks;
     private bool[] _hasDirtyAttr;
     private RelativeLengthDeps[] _relativeDeps;
+    private NodeCompositorTransform[]? _compositorTransforms;
+    private bool _hasAnyCompositorTransforms;
+    private TransitionSpec[]?[]? _ruleTransitions;
+    private Optional<AnimationSpec>[]? _ruleAnimations;
+    private TransitionSpec[]?[]? _nodeTransitions;
+    private Optional<AnimationSpec>[]? _nodeAnimations;
+    private bool _hasAnyMotion;
+    private AnimationController? _animationController;
+    private bool _suppressAutoTransitions;
     private float _rootFontSize = NodeVisualStyle.Default.FontSize;
     private bool _hasExplicitRootFontSize;
     private float _viewportWidth;
@@ -432,9 +452,165 @@ internal sealed class ArenaStyleState
             _dirtyAttrMasks[idx] = 0UL;
             _hasDirtyAttr[idx] = false;
             _relativeDeps[idx] = RelativeLengthDeps.None;
+            if (_compositorTransforms is not null) _compositorTransforms[idx] = NodeCompositorTransform.Identity;
+            if (_ruleTransitions is not null) _ruleTransitions[idx] = null;
+            if (_ruleAnimations is not null) _ruleAnimations[idx] = Optional<AnimationSpec>.None;
+            if (_nodeTransitions is not null) _nodeTransitions[idx] = null;
+            if (_nodeAnimations is not null) _nodeAnimations[idx] = Optional<AnimationSpec>.None;
         }
 
         return idx;
+    }
+
+    public bool HasAnyCompositorTransforms => _hasAnyCompositorTransforms;
+    public bool HasAnyMotion => _hasAnyMotion;
+
+    public AnimationController? AnimationController
+    {
+        get => _animationController;
+        set => _animationController = value;
+    }
+
+    public bool SuppressAutoTransitions
+    {
+        get => _suppressAutoTransitions;
+        set => _suppressAutoTransitions = value;
+    }
+
+    public bool HasComputedUnchecked(int slot) => _hasComputed[slot];
+
+    public NodeCompositorTransform GetCompositorTransform(NodeId node)
+    {
+        if (!_hasAnyCompositorTransforms || _compositorTransforms is null)
+        {
+            return NodeCompositorTransform.Identity;
+        }
+        var idx = node.Index;
+        if (idx >= _generations.Length || _generations[idx] != node.Generation)
+        {
+            return NodeCompositorTransform.Identity;
+        }
+        return _compositorTransforms[idx];
+    }
+
+    public bool TryGetCompositorTransform(NodeId node, out NodeCompositorTransform transform)
+    {
+        if (!_hasAnyCompositorTransforms || _compositorTransforms is null)
+        {
+            transform = NodeCompositorTransform.Identity;
+            return false;
+        }
+        var idx = node.Index;
+        if (idx < _generations.Length && _generations[idx] == node.Generation)
+        {
+            var current = _compositorTransforms[idx];
+            if (!current.IsIdentity)
+            {
+                transform = current;
+                return true;
+            }
+        }
+        transform = NodeCompositorTransform.Identity;
+        return false;
+    }
+
+    public void SetCompositorTransform(NodeArena arena, NodeId node, in NodeCompositorTransform transform)
+    {
+        var idx = EnsureSlot(arena, node);
+        if (transform.IsIdentity)
+        {
+            if (_compositorTransforms is not null)
+            {
+                _compositorTransforms[idx] = NodeCompositorTransform.Identity;
+            }
+            return;
+        }
+
+        if (_compositorTransforms is null)
+        {
+            _compositorTransforms = new NodeCompositorTransform[_generations.Length];
+            Array.Fill(_compositorTransforms, NodeCompositorTransform.Identity);
+        }
+
+        _compositorTransforms[idx] = transform;
+        _hasAnyCompositorTransforms = true;
+    }
+
+    public TransitionSpec[]? GetRuleTransitionsUnchecked(int slot)
+        => _ruleTransitions is not null ? _ruleTransitions[slot] : null;
+
+    public Optional<AnimationSpec> GetRuleAnimationUnchecked(int slot)
+        => _ruleAnimations is not null ? _ruleAnimations[slot] : Optional<AnimationSpec>.None;
+
+    public void SetRuleMotionUnchecked(int slot, TransitionSpec[]? transitions, in Optional<AnimationSpec> animation)
+    {
+        if (transitions is null)
+        {
+            if (_ruleTransitions is not null) _ruleTransitions[slot] = null;
+        }
+        else
+        {
+            _ruleTransitions ??= new TransitionSpec[]?[_generations.Length];
+            _ruleTransitions[slot] = transitions;
+            _hasAnyMotion = true;
+        }
+
+        if (!animation.HasValue)
+        {
+            if (_ruleAnimations is not null) _ruleAnimations[slot] = Optional<AnimationSpec>.None;
+        }
+        else
+        {
+            _ruleAnimations ??= new Optional<AnimationSpec>[_generations.Length];
+            _ruleAnimations[slot] = animation;
+            _hasAnyMotion = true;
+        }
+    }
+
+    public TransitionSpec[]? GetNodeTransitions(NodeId node)
+    {
+        if (_nodeTransitions is null) return null;
+        var idx = node.Index;
+        if (idx >= _generations.Length || _generations[idx] != node.Generation) return null;
+        return _nodeTransitions[idx];
+    }
+
+    public TransitionSpec[]? GetNodeTransitionsUnchecked(int slot)
+        => _nodeTransitions is not null ? _nodeTransitions[slot] : null;
+
+    public void SetNodeTransitionsUnchecked(int slot, TransitionSpec[]? transitions)
+    {
+        if (transitions is null)
+        {
+            if (_nodeTransitions is not null) _nodeTransitions[slot] = null;
+            return;
+        }
+        _nodeTransitions ??= new TransitionSpec[]?[_generations.Length];
+        _nodeTransitions[slot] = transitions;
+        _hasAnyMotion = true;
+    }
+
+    public Optional<AnimationSpec> GetNodeAnimation(NodeId node)
+    {
+        if (_nodeAnimations is null) return Optional<AnimationSpec>.None;
+        var idx = node.Index;
+        if (idx >= _generations.Length || _generations[idx] != node.Generation) return Optional<AnimationSpec>.None;
+        return _nodeAnimations[idx];
+    }
+
+    public Optional<AnimationSpec> GetNodeAnimationUnchecked(int slot)
+        => _nodeAnimations is not null ? _nodeAnimations[slot] : Optional<AnimationSpec>.None;
+
+    public void SetNodeAnimationUnchecked(int slot, in Optional<AnimationSpec> animation)
+    {
+        if (!animation.HasValue)
+        {
+            if (_nodeAnimations is not null) _nodeAnimations[slot] = Optional<AnimationSpec>.None;
+            return;
+        }
+        _nodeAnimations ??= new Optional<AnimationSpec>[_generations.Length];
+        _nodeAnimations[slot] = animation;
+        _hasAnyMotion = true;
     }
 
     public float RootFontSize => _rootFontSize;
@@ -1230,5 +1406,15 @@ internal sealed class ArenaStyleState
         Array.Resize(ref _dirtyAttrMasks, newCap);
         Array.Resize(ref _hasDirtyAttr, newCap);
         Array.Resize(ref _relativeDeps, newCap);
+        if (_compositorTransforms is not null)
+        {
+            var oldLen = _compositorTransforms.Length;
+            Array.Resize(ref _compositorTransforms, newCap);
+            Array.Fill(_compositorTransforms, NodeCompositorTransform.Identity, oldLen, newCap - oldLen);
+        }
+        if (_ruleTransitions is not null) Array.Resize(ref _ruleTransitions, newCap);
+        if (_ruleAnimations is not null) Array.Resize(ref _ruleAnimations, newCap);
+        if (_nodeTransitions is not null) Array.Resize(ref _nodeTransitions, newCap);
+        if (_nodeAnimations is not null) Array.Resize(ref _nodeAnimations, newCap);
     }
 }

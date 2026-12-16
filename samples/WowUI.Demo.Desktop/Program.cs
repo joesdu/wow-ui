@@ -53,6 +53,7 @@ var dualThreadTest = args.Contains("--dual-thread-test", StringComparer.OrdinalI
 var compositorTest = args.Contains("--compositor-test", StringComparer.OrdinalIgnoreCase);
 var effectsTest = args.Contains("--effects-test", StringComparer.OrdinalIgnoreCase);
 var imageTest = args.Contains("--image-test", StringComparer.OrdinalIgnoreCase);
+var animationTest = args.Contains("--animation-test", StringComparer.OrdinalIgnoreCase);
 var singleThreadMode = args.Contains("--single-thread", StringComparer.OrdinalIgnoreCase);
 var eagerFonts = args.Contains("--eager-fonts", StringComparer.OrdinalIgnoreCase);
 
@@ -62,7 +63,7 @@ if (headless || !OperatingSystem.IsWindows())
     return 0;
 }
 
-return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
+return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, animationTest, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
 
 static int RunNativeWin32ImpellerDemo(
     int smokeTestFrames,
@@ -76,6 +77,7 @@ static int RunNativeWin32ImpellerDemo(
     bool compositorTest,
     bool effectsTest,
     bool imageTest,
+    bool animationTest,
     bool singleThreadMode,
     bool eagerFonts,
     string? screenshotPath,
@@ -453,6 +455,18 @@ static int RunNativeWin32ImpellerDemo(
         try
         {
             return RunScriptedImageTest(window, backend, layout, configProvider, screenshotPath);
+        }
+        finally
+        {
+            remoteServer?.Dispose();
+        }
+    }
+
+    if (animationTest)
+    {
+        try
+        {
+            return RunScriptedAnimationTest(window, backend, layout, screenshotPath);
         }
         finally
         {
@@ -2539,6 +2553,447 @@ static int RunScriptedImageTest(
 
     Console.WriteLine(
         $"[ImageTest] PASS | Png50%RedOver#141414={pngAlphaRgb} (Trans={pngTransRgb}) | JpegContainLetterbox={containLetterboxRgb} vs CoverTop={coverTopRgb} | Bmp(Blue={bmpBlueRgb},Green={bmpGreenRgb}) | WebpCenter={webpCenterRgb} | DevTools(GpuCachedTextures={snap.Memory.GpuCachedTextures}, GpuTextureMemoryBytes={snap.Memory.GpuTextureMemoryBytes}, EstimatedGpuMemoryBytes={snap.Memory.EstimatedGpuMemoryBytes}, Hits={snap.Memory.GpuTextureCacheHits}, Misses={snap.Memory.GpuTextureCacheMisses}, Evictions={snap.Memory.GpuTextureCacheEvictions}) | WebGPU WOW2={encodedBytes}B");
+    return 0;
+}
+
+static int RunScriptedAnimationTest(
+    Win32NativeWindow window,
+    ImpellerRenderBackend backend,
+    FlexLayoutEngine layout,
+    string? screenshotPath)
+{
+    Console.WriteLine("[AnimationTest] Verifying M2-10 CompositorOnly RepaintBoundary @keyframes + D-04 opt-in PaintOnly Light->Dark theme transition...");
+
+    var animArena = new NodeArena(64);
+    var animScheduler = new ReactiveScheduler();
+    var animations = new AnimationController();
+    var animPipeline = new RenderFramePipeline(animArena, animScheduler, layout, backend, animations: animations)
+    {
+        ClearColorRgba = ColorRgba.FromHex("#141414").Packed
+    };
+
+    var styleCache = new StyleSheetCache();
+    var coordinator = new ThemeSwitchCoordinator();
+    var panelScope = ComponentStyleKey.Register("M210AnimThemePanel");
+    var clsSurface = CssAtomRegistry.Intern("m210-surface");
+    var clsTitle = CssAtomRegistry.Intern("m210-title");
+    var clsAccent = CssAtomRegistry.Intern("m210-accent");
+
+    coordinator.RegisterComponentType(panelScope, (in AliasToken token) =>
+    {
+        var css = new StyleSheetBuilder(panelScope.ScopeId);
+        css.Rule(clsSurface)
+            .Background(token.ColorBgContainer)
+            .Border(2f, token.ColorPrimary)
+            .BorderRadius(12f)
+            .Padding(16f)
+            .Gap(10f);
+        css.Rule(clsTitle)
+            .Color(token.ColorText)
+            .FontSize(15f);
+        css.Rule(clsAccent)
+            .Background(token.ColorPrimary)
+            .Color(token.ColorWhite)
+            .BorderRadius(8f)
+            .Padding(8f, 14f)
+            .FontSize(13f);
+        return css.Build();
+    });
+    coordinator.MountComponentType(panelScope);
+
+    // Build real NodeArena scene for Stage A (CompositorOnly @keyframes on RepaintBoundary) & Stage B (D-04 Theme PaintOnly)
+    var root = animArena.CreateNode(ElementTag.Root, "AnimRoot");
+    animArena.GetLayoutSpec(root) = new NodeLayoutSpec { Padding = EdgeInsets.All(20f), Gap = 16f };
+
+    var topRow = animArena.CreateNode(ElementTag.Div, "TopRow");
+    animArena.GetLayoutSpec(topRow) = new NodeLayoutSpec
+    {
+        IsFlexRow = true,
+        Gap = 16f,
+        HasExplicitHeight = true,
+        Height = 228f
+    };
+    animArena.AppendChild(root, topRow);
+
+    // Quadrant 1: CompositorOnly @keyframes RepaintBoundary container
+    var q1Host = animArena.CreateNode(ElementTag.Div, "Q1Host");
+    animArena.GetLayoutSpec(q1Host) = new NodeLayoutSpec
+    {
+        HasExplicitWidth = true,
+        Width = 452f,
+        HasExplicitHeight = true,
+        Height = 228f,
+        Padding = EdgeInsets.All(16f),
+        Gap = 12f
+    };
+    animArena.GetVisualStyle(q1Host).BackgroundRgba = ColorRgba.FromHex("#1F1F1F").Packed;
+    animArena.GetVisualStyle(q1Host).BorderColorRgba = ColorRgba.FromHex("#303030").Packed;
+    animArena.GetVisualStyle(q1Host).BorderRadius = 10f;
+    animArena.GetLayoutSpec(q1Host).Border = EdgeInsets.All(1f);
+    animArena.AppendChild(topRow, q1Host);
+
+    var q1Header = animArena.CreateNode(ElementTag.Text, "Q1Header");
+    animArena.SetText(q1Header, "1. CompositorOnly @keyframes (RepaintBoundary 100% Cache Hit)");
+    animArena.GetVisualStyle(q1Header).FontSize = 13.5f;
+    animArena.GetVisualStyle(q1Header).TextColorRgba = ColorRgba.FromHex("#FFFFFF").Packed;
+    animPipeline.SetNodeTextStyle(q1Header, new TextParagraphStyle { FontWeight = 600 });
+    animArena.AppendChild(q1Host, q1Header);
+
+    var animCard = animArena.CreateNode(ElementTag.Div, "AnimRepaintBoundaryCard");
+    animArena.SetBoundaries(animCard, NodeBoundaryFlags.RepaintBoundary);
+    animArena.GetLayoutSpec(animCard) = new NodeLayoutSpec
+    {
+        HasExplicitWidth = true,
+        Width = 310f,
+        HasExplicitHeight = true,
+        Height = 112f,
+        Padding = EdgeInsets.All(14f),
+        Gap = 6f,
+        Margin = new EdgeInsets(14f, 0f, 0f, 32f),
+        Border = EdgeInsets.All(2f)
+    };
+    animArena.GetVisualStyle(animCard).BackgroundRgba = ColorRgba.FromHex("#1677FF").Packed;
+    animArena.GetVisualStyle(animCard).BorderColorRgba = ColorRgba.FromHex("#91CAFF").Packed;
+    animArena.GetVisualStyle(animCard).BorderRadius = 12f;
+    animPipeline.SetNodeBoxShadow(animCard, new BoxShadowEffect(0f, 8f, 20f, 0f, new ColorRgba(22, 119, 255, 140).Packed));
+    animArena.AppendChild(q1Host, animCard);
+
+    var animCardTitle = animArena.CreateNode(ElementTag.Text, "AnimCardTitle");
+    animArena.SetText(animCardTitle, "Pulse + Tilt + Scale + Opacity");
+    animArena.GetVisualStyle(animCardTitle).FontSize = 15f;
+    animArena.GetVisualStyle(animCardTitle).TextColorRgba = ColorRgba.FromHex("#FFFFFF").Packed;
+    animPipeline.SetNodeTextStyle(animCardTitle, new TextParagraphStyle { FontWeight = 700 });
+    animArena.AppendChild(animCard, animCardTitle);
+
+    var animCardSub = animArena.CreateNode(ElementTag.Text, "AnimCardSub");
+    animArena.SetText(animCardSub, "MotionEaseOutBack | ZERO Relayout | ZERO Re-record");
+    animArena.GetVisualStyle(animCardSub).FontSize = 12f;
+    animArena.GetVisualStyle(animCardSub).TextColorRgba = ColorRgba.FromHex("#E6F4FF").Packed;
+    animArena.AppendChild(animCard, animCardSub);
+
+    // Quadrant 2: D-04 Opt-in Light -> Dark PaintOnly Theme Color Transition
+    var themeCard = animArena.CreateNode(ElementTag.Div, "ThemeCard");
+    StyleResolver.SetNodeScope(animArena, themeCard, panelScope.ScopeId);
+    animArena.ToggleClass(themeCard, clsSurface, true);
+    StyleResolver.SetInlineStyle(animArena, themeCard, new StyleDeclaration { Width = 452f, Height = 228f });
+    animArena.AppendChild(topRow, themeCard);
+
+    var themeTitle = animArena.CreateNode(ElementTag.Text, "ThemeTitle");
+    StyleResolver.SetNodeScope(animArena, themeTitle, panelScope.ScopeId);
+    animArena.ToggleClass(themeTitle, clsTitle, true);
+    animArena.SetText(themeTitle, "2. D-04 Opt-in PaintOnly Theme Transition (Light -> Dark)");
+    animPipeline.SetNodeTextStyle(themeTitle, new TextParagraphStyle { FontWeight = 600 });
+    animArena.AppendChild(themeCard, themeTitle);
+
+    var themeBtn = animArena.CreateNode(ElementTag.Button, "ThemeBtn");
+    StyleResolver.SetNodeScope(animArena, themeBtn, panelScope.ScopeId);
+    animArena.ToggleClass(themeBtn, clsAccent, true);
+    StyleResolver.SetInlineStyle(animArena, themeBtn, new StyleDeclaration { Width = 280f, Height = 40f });
+    animArena.SetText(themeBtn, "Zero-Relayout Smooth Color Switch");
+    animArena.AppendChild(themeCard, themeBtn);
+
+    var themeDetail = animArena.CreateNode(ElementTag.Text, "ThemeDetail");
+    StyleResolver.SetNodeScope(animArena, themeDetail, panelScope.ScopeId);
+    animArena.ToggleClass(themeDetail, clsTitle, true);
+    animArena.SetText(themeDetail, "Default SwitchTheme = instant 0 B | Opt-in = smooth PaintOnly");
+    animArena.AppendChild(themeCard, themeDetail);
+
+    // Apply initial Light theme instantly
+    var lightTheme = ThemeEngine.Resolve();
+    var darkTheme = ThemeEngine.Resolve(new ThemeConfig { Algorithms = [ThemeAlgorithm.Dark] });
+    var darkNoMotionTheme = ThemeEngine.Resolve(new ThemeConfig
+    {
+        Algorithms = [ThemeAlgorithm.Dark],
+        Token = new SeedTokenPatch { Motion = false }
+    });
+    _ = coordinator.SwitchTheme(animArena, themeCard, in lightTheme, styleCache);
+
+    // Frame 1: Initial layout + initial RepaintBoundary recording
+    _ = window.PollEvents();
+    var firstFrame = animPipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, deltaMs: 0.0);
+    if (firstFrame.Skipped || animPipeline.GetBoundaryRecordCount(animCard) != 1)
+    {
+        Console.Error.WriteLine($"[AnimationTest FAIL] Initial frame skipped={firstFrame.Skipped}, rbCount={animPipeline.GetBoundaryRecordCount(animCard)}.");
+        return 1;
+    }
+
+    var lightStartBg = ColorRgba.FromPacked(animArena.GetVisualStyle(themeCard).BackgroundRgba);
+
+    // Register & start CompositorOnly @keyframes pulse on animCard
+    var pulseAnim = new KeyframeAnimation(
+        "pulseFloat",
+        [
+            new KeyframeStop(0f) { TranslateX = 0f, TranslateY = 0f, ScaleX = 1f, ScaleY = 1f, RotationDeg = 0f, Opacity = 1f },
+            new KeyframeStop(0.5f) { TranslateX = 28f, TranslateY = -6f, ScaleX = 1.07f, ScaleY = 1.07f, RotationDeg = -4.5f, Opacity = 0.84f },
+            new KeyframeStop(1f) { TranslateX = 0f, TranslateY = 0f, ScaleX = 1f, ScaleY = 1f, RotationDeg = 0f, Opacity = 1f }
+        ]);
+    animations.Registry.Register(pulseAnim);
+    var startedKf = animations.StartAnimation(
+        animArena,
+        animCard,
+        new AnimationSpec("pulseFloat", durationMs: 320f, easing: CssEasing.MotionEaseOutBack, iterationCount: 1f, fillMode: AnimationFillMode.Forwards));
+
+    // Stage A: Run 20 deterministic 16ms frames (320ms) of CompositorOnly @keyframes animation!
+    var compositorFrames = 0;
+    var compositorRelayouts = 0;
+    var rbMissesBefore = animPipeline.RepaintBoundaryCacheMisses;
+    var rbHitsBefore = animPipeline.RepaintBoundaryCacheHits;
+    var sawTransformMatrix = false;
+    var minOpacity = 1f;
+    var maxTranslateX = 0f;
+
+    for (var f = 1; f <= 20; f++)
+    {
+        _ = window.PollEvents();
+        var m = animPipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, deltaMs: 16.0);
+        if (m.Skipped)
+        {
+            Console.Error.WriteLine($"[AnimationTest FAIL] Compositor frame {f} unexpectedly skipped.");
+            return 1;
+        }
+        compositorFrames++;
+        compositorRelayouts += m.NodesLaidOut;
+        if (animPipeline.GetNodeTransform(animCard).HasValue) sawTransformMatrix = true;
+        minOpacity = MathF.Min(minOpacity, animArena.GetVisualStyle(animCard).Opacity);
+        maxTranslateX = MathF.Max(maxTranslateX, animArena.GetVisualStyle(animCard).TranslateX);
+        Win32NativeWindow.WaitForVsync();
+    }
+
+    var rbMissesDuringAnim = animPipeline.RepaintBoundaryCacheMisses - rbMissesBefore;
+    var rbHitsDuringAnim = animPipeline.RepaintBoundaryCacheHits - rbHitsBefore;
+    var compositorIdleAfter = !animPipeline.HasActiveAnimations
+        && !animPipeline.NeedsFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor)
+        && animPipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, deltaMs: 16.0).Skipped;
+
+    // Stage B: Opt-in D-04 PaintOnly Light -> Dark theme transition (240ms, 12 frames x 20ms)
+    var themeStats = coordinator.SwitchTheme(
+        animArena,
+        themeCard,
+        in darkTheme,
+        styleCache,
+        animations,
+        ThemeTransitionOptions.Smooth(durationMs: 240f, easing: CssEasing.MotionEaseInOut));
+
+    var themeFrames = 0;
+    var themeRelayouts = 0;
+    ColorRgba midThemeBg = default;
+    for (var f = 1; f <= 12; f++)
+    {
+        _ = window.PollEvents();
+        var m = animPipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, deltaMs: 20.0);
+        if (m.Skipped)
+        {
+            Console.Error.WriteLine($"[AnimationTest FAIL] Theme transition frame {f} unexpectedly skipped.");
+            return 1;
+        }
+        themeFrames++;
+        themeRelayouts += m.NodesLaidOut;
+        if (f == 6)
+        {
+            midThemeBg = ColorRgba.FromPacked(animArena.GetVisualStyle(themeCard).BackgroundRgba);
+        }
+        Win32NativeWindow.WaitForVsync();
+    }
+
+    var darkEndBg = ColorRgba.FromPacked(animArena.GetVisualStyle(themeCard).BackgroundRgba);
+    var themeIdleAfter = !animPipeline.HasActiveAnimations
+        && !animPipeline.NeedsFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor)
+        && animPipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, deltaMs: 16.0).Skipped;
+
+    // Stage C: SeedToken.Motion = false instant snap check (0 active animations, immediate Light->DarkNoMotion)
+    _ = coordinator.SwitchTheme(animArena, themeCard, in lightTheme, styleCache);
+    _ = coordinator.SwitchTheme(
+        animArena,
+        themeCard,
+        in darkNoMotionTheme,
+        styleCache,
+        animations,
+        ThemeTransitionOptions.Smooth(durationMs: 240f, easing: CssEasing.Ease, respectSeedMotion: true));
+    var motionOffSnapOk = !animations.HasActiveAnimations
+        && animArena.GetVisualStyle(themeCard).BackgroundRgba == darkNoMotionTheme.Alias.ColorBgContainer.Packed;
+
+    // Stage D: Render rich visual verification showcase frame (pose animCard at peak t=160ms + show swatches, easing curves & telemetry!)
+    _ = coordinator.SwitchTheme(animArena, themeCard, in lightTheme, styleCache);
+    _ = coordinator.SwitchTheme(
+        animArena,
+        themeCard,
+        in darkTheme,
+        styleCache,
+        animations,
+        ThemeTransitionOptions.Smooth(durationMs: 240f, easing: CssEasing.MotionEaseInOut));
+    _ = animations.StartAnimation(
+        animArena,
+        animCard,
+        new AnimationSpec("pulseFloat", durationMs: 320f, easing: CssEasing.MotionEaseOutBack, iterationCount: 1f, fillMode: AnimationFillMode.Forwards));
+
+    var compositorOk = startedKf
+        && compositorFrames == 20
+        && compositorRelayouts == 0
+        && rbMissesDuringAnim == 0
+        && rbHitsDuringAnim == 20
+        && animPipeline.GetBoundaryRecordCount(animCard) == 1
+        && sawTransformMatrix
+        && minOpacity < 0.90f
+        && maxTranslateX > 20f
+        && compositorIdleAfter;
+
+    var themeMidOk = midThemeBg.R < lightStartBg.R - 30 && midThemeBg.R > darkEndBg.R + 30;
+    var themeOk = !themeStats.LayoutRequired
+        && themeFrames == 12
+        && themeRelayouts == 0
+        && lightStartBg == lightTheme.Alias.ColorBgContainer
+        && darkEndBg == darkTheme.Alias.ColorBgContainer
+        && themeMidOk
+        && themeIdleAfter;
+
+    var boldStyle = new TextParagraphStyle { FontWeight = 600 };
+    var white = ColorRgba.FromHex("#FFFFFF").Packed;
+    var muted = ColorRgba.FromHex("#A6A6A6").Packed;
+    var green = ColorRgba.FromHex("#52C41A").Packed;
+    var red = ColorRgba.FromHex("#FF4D4F").Packed;
+
+    // Attach overlay drawing bottom two quadrants (Easing Curves + Live Telemetry + Theme Swatch Strip) cleanly onto the live scene!
+    animPipeline.OverlayPaintHook = dl =>
+    {
+        // Ghost reference outline of animCard's original layout rect to visually highlight compositor Matrix3x2 shift+tilt
+        var cardBox = animArena.GetBoxModel(animCard).BorderBox;
+        dl.DrawBorderRRect(cardBox, 12f, 1.5f, new ColorRgba(250, 173, 20, 160).Packed);
+
+        // Theme color swatch strip inside Q2 (Light -> Midpoint -> Dark)
+        var swY = 166f;
+        var swLight = new LayoutRect(506, swY, 126, 62);
+        var swMid = new LayoutRect(646, swY, 126, 62);
+        var swDark = new LayoutRect(786, swY, 126, 62);
+        dl.DrawRRect(swLight, 8f, lightStartBg.Packed);
+        dl.DrawBorderRRect(swLight, 8f, 1.5f, ColorRgba.FromHex("#1677FF").Packed);
+        dl.DrawText(new LayoutRect(swLight.X + 8, swLight.Y + 12, 110, 40), $"t=0ms Light\n{lightStartBg.ToHex()}", 11.5f, ColorRgba.FromHex("#1F1F1F").Packed, boldStyle);
+
+        dl.DrawRRect(swMid, 8f, midThemeBg.Packed);
+        dl.DrawBorderRRect(swMid, 8f, 1.5f, ColorRgba.FromHex("#FAAD14").Packed);
+        dl.DrawText(new LayoutRect(swMid.X + 8, swMid.Y + 12, 110, 40), $"t=120ms Mid\n{midThemeBg.ToHex()}", 11.5f, white, boldStyle);
+
+        dl.DrawRRect(swDark, 8f, darkEndBg.Packed);
+        dl.DrawBorderRRect(swDark, 8f, 1.5f, ColorRgba.FromHex("#52C41A").Packed);
+        dl.DrawText(new LayoutRect(swDark.X + 8, swDark.Y + 12, 110, 40), $"t=240ms Dark\n{darkEndBg.ToHex()}", 11.5f, white, boldStyle);
+
+        // Q3 (Bottom-Left): Easing Curves evaluated at t = 0.60 (visually showing MotionEaseOutBack overshoot > 1.0!)
+        var q3 = new LayoutRect(20, 264, 452, 256);
+        dl.DrawRRect(q3, 10f, ColorRgba.FromHex("#1F1F1F").Packed);
+        dl.DrawBorderRRect(q3, 10f, 1f, ColorRgba.FromHex("#303030").Packed);
+        dl.DrawText(new LayoutRect(q3.X + 14, q3.Y + 12, 420, 22), "3. Zero-Boxing CssEasing Curves (Sampled at t = 0.55)", 13.5f, white, boldStyle);
+
+        const float barLeft = 176f;
+        const float barMax100 = 210f;
+        // 100% reference line
+        dl.DrawRect(new LayoutRect(barLeft + barMax100, q3.Y + 42, 2f, 188f), ColorRgba.FromHex("#434343").Packed);
+        dl.DrawText(new LayoutRect(barLeft + barMax100 - 16, q3.Y + 232, 48, 16), "100%", 10.5f, muted);
+
+        (string Name, CssEasing Curve, uint Color)[] curves =
+        [
+            ("Linear", CssEasing.Linear, ColorRgba.FromHex("#69B1FF").Packed),
+            ("Ease", CssEasing.Ease, ColorRgba.FromHex("#1677FF").Packed),
+            ("MotionEaseInOut", CssEasing.MotionEaseInOut, ColorRgba.FromHex("#722ED1").Packed),
+            ("MotionEaseOutBack", CssEasing.MotionEaseOutBack, ColorRgba.FromHex("#FAAD14").Packed),
+            ("Steps(4, end)", CssEasing.Steps(4, jumpStart: false), ColorRgba.FromHex("#52C41A").Packed)
+        ];
+
+        for (var i = 0; i < curves.Length; i++)
+        {
+            var y = q3.Y + 48f + i * 36f;
+            var val = curves[i].Curve.Evaluate(0.55f);
+            dl.DrawText(new LayoutRect(q3.X + 14, y + 4, 152, 20), curves[i].Name, 12f, white);
+            dl.DrawRRect(new LayoutRect(barLeft, y + 3, barMax100, 20f), 4f, ColorRgba.FromHex("#141414").Packed);
+            var barW = MathF.Max(4f, val * barMax100);
+            dl.DrawRRect(new LayoutRect(barLeft, y + 3, barW, 20f), 4f, curves[i].Color);
+            dl.DrawText(new LayoutRect(barLeft + barW + 6, y + 4, 56, 18), $"{val:F2}", 11.5f, curves[i].Color, boldStyle);
+        }
+
+        // Q4 (Bottom-Right): Live M2-10 Pipeline & Zero-Relayout Telemetry
+        var q4 = new LayoutRect(488, 264, 452, 256);
+        dl.DrawRRect(q4, 10f, ColorRgba.FromHex("#1F1F1F").Packed);
+        dl.DrawBorderRRect(q4, 10f, 1f, ColorRgba.FromHex("#303030").Packed);
+        dl.DrawText(new LayoutRect(q4.X + 14, q4.Y + 12, 420, 22), "4. M2-10 Verified GPU Animation Telemetry", 13.5f, white, boldStyle);
+
+        var allPass = compositorOk && themeOk && motionOffSnapOk;
+        dl.DrawRichText(
+            new LayoutRect(q4.X + 16, q4.Y + 46, 420, 196),
+            [
+                new TextSpanRun($"CompositorOnly @keyframes: {(compositorOk ? "PASS" : "FAIL")}\n", compositorOk ? green : red, 13.5f, 700),
+                new TextSpanRun($"  20 frames | NodesLaidOut={compositorRelayouts} | RB Hits={rbHitsDuringAnim}/20 (100%) | Misses={rbMissesDuringAnim}\n", ColorRgba.FromHex("#D9D9D9").Packed, 12f),
+                new TextSpanRun($"D-04 Theme PaintOnly Transition: {(themeOk ? "PASS" : "FAIL")}\n", themeOk ? green : red, 13.5f, 700),
+                new TextSpanRun($"  12 frames | NodesLaidOut={themeRelayouts} | {lightStartBg.ToHex()} -> {midThemeBg.ToHex()} -> {darkEndBg.ToHex()}\n", ColorRgba.FromHex("#D9D9D9").Packed, 12f),
+                new TextSpanRun($"Idle Return (0% CPU): {(compositorIdleAfter && themeIdleAfter ? "PASS" : "FAIL")}\n", compositorIdleAfter && themeIdleAfter ? green : red, 13.5f, 700),
+                new TextSpanRun($"  HasActiveAnimations=False -> Next TickFrame.Skipped=True\n", ColorRgba.FromHex("#D9D9D9").Packed, 12f),
+                new TextSpanRun($"SeedToken.Motion=False Snap: {(motionOffSnapOk ? "PASS" : "FAIL")} (0 active frames)\n", motionOffSnapOk ? green : red, 13f, 700),
+                new TextSpanRun($"Overall M2-10 GPU Showcase: {(allPass ? "ALL CHECKS PASSED" : "FAILED")}", allPass ? ColorRgba.FromHex("#95DE64").Packed : red, 13.5f, 700)
+            ],
+            defaultFontSize: 12.5f,
+            defaultColorRgba: white);
+    };
+
+    // Advance showcase pose to t = 140ms (mid-flight tilted/scaled compositor card + mid-transition theme panel!)
+    // Present 3 Vsync-paced copies at the identical pose so Vulkan FIFO swapchain & DWM compositor are guaranteed up to date.
+    _ = window.PollEvents();
+    _ = animPipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, deltaMs: 140.0);
+    Win32NativeWindow.WaitForVsync();
+    for (var i = 0; i < 2; i++)
+    {
+        _ = window.PollEvents();
+        animPipeline.RequestFrame();
+        _ = animPipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, deltaMs: 0.0);
+        Win32NativeWindow.WaitForVsync();
+    }
+    backend.Flush();
+
+    var capturePath = string.IsNullOrWhiteSpace(screenshotPath)
+        ? Path.Combine(Path.GetTempPath(), $"wowui_animation_test_{Environment.ProcessId}.bmp")
+        : screenshotPath;
+    var deleteTempCapture = string.IsNullOrWhiteSpace(screenshotPath);
+
+    Win32NativeWindow.WaitForVsync();
+    if (!window.CaptureClientAreaBmp(capturePath))
+    {
+        Console.Error.WriteLine("[AnimationTest FAIL] Failed to capture animation-test BMP.");
+        return 1;
+    }
+
+    var scale = MathF.Max(1f, window.ScaleFactor);
+    (byte R, byte G, byte B) Sample(float lx, float ly)
+        => SampleBmpPixelRgb(capturePath, (int)MathF.Round(lx * scale), (int)MathF.Round(ly * scale));
+
+    // Verify rendered colors on the GPU frame (light swatch bright, dark swatch dark, compositor card blue)
+    var lightSwatchRgb = Sample(524, 212);
+    var midSwatchRgb = Sample(664, 212);
+    var darkSwatchRgb = Sample(804, 212);
+    var blueCardRgb = Sample(220, 120);
+
+    if (deleteTempCapture && File.Exists(capturePath))
+    {
+        File.Delete(capturePath);
+    }
+    else if (!deleteTempCapture)
+    {
+        Console.WriteLine($"[Screenshot] Saved animation-test GPU frame to {capturePath}");
+    }
+
+    window.RequestClose();
+    _ = window.PollEvents();
+
+    var pixelsOk = lightSwatchRgb.R > 220
+        && midSwatchRgb.R < lightSwatchRgb.R - 30 && midSwatchRgb.R > darkSwatchRgb.R + 30
+        && darkSwatchRgb.R < 40
+        && blueCardRgb.B > blueCardRgb.R + 60;
+
+    var passed = compositorOk && themeOk && motionOffSnapOk && pixelsOk;
+    if (!passed)
+    {
+        Console.Error.WriteLine(
+            $"[AnimationTest FAIL] compositor={compositorOk}(relayouts={compositorRelayouts},rbHits={rbHitsDuringAnim},rbMisses={rbMissesDuringAnim},idle={compositorIdleAfter}) theme={themeOk}(relayouts={themeRelayouts},light={lightStartBg.ToHex()},mid={midThemeBg.ToHex()},dark={darkEndBg.ToHex()},idle={themeIdleAfter}) motionOff={motionOffSnapOk} pixels={pixelsOk}(light={lightSwatchRgb},mid={midSwatchRgb},dark={darkSwatchRgb},card={blueCardRgb})");
+        return 1;
+    }
+
+    Console.WriteLine(
+        $"[AnimationTest] PASS | CompositorOnly(Frames=20, NodesLaidOut={compositorRelayouts}, RBHits={rbHitsDuringAnim}/20 100%, RBMisses={rbMissesDuringAnim}, MaxTx={maxTranslateX:F1}px, MinOpacity={minOpacity:F2}, IdleSkipped={compositorIdleAfter}) | D04ThemePaintOnly(Frames=12, NodesLaidOut={themeRelayouts}, {lightStartBg.ToHex()}->{midThemeBg.ToHex()}->{darkEndBg.ToHex()}, IdleSkipped={themeIdleAfter}) | MotionOffSnap={motionOffSnapOk} | Pixels(Light={lightSwatchRgb},Mid={midSwatchRgb},Dark={darkSwatchRgb},Card={blueCardRgb})");
     return 0;
 }
 

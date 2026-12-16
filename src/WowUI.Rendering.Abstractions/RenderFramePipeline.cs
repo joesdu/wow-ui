@@ -29,7 +29,7 @@ public readonly record struct NodeImageSpec(
 /// 6-stage 120fps on-demand frame pipeline: Input -> ReactiveFlush -> Style -> Layout -> Paint(DisplayList) -> GPU Submit.
 /// When no node, overlay, viewport, or animation is dirty, recording and GPU submission are skipped completely.
 /// </summary>
-public sealed class RenderFramePipeline
+public sealed class RenderFramePipeline : IAnimationTransformSink
 {
     private const DirtyFlags ClearAfterRenderMask = DirtyFlags.Style | DirtyFlags.Paint | DirtyFlags.Compositor | DirtyFlags.SubtreeDirty;
     private const DirtyFlags BoundaryInvalidateMask = DirtyFlags.Style | DirtyFlags.Layout | DirtyFlags.Paint | DirtyFlags.SubtreeDirty;
@@ -86,6 +86,12 @@ public sealed class RenderFramePipeline
     private int _lastActiveNodes;
     private long _lastSeenReactiveNotifications;
     private long _lastSeenImageRegistryVersion;
+    private AnimationController? _animations;
+    private TimeProvider? _animationClock;
+    private bool _manualActiveAnimations;
+    private bool _wasAnimatingLastTick;
+    private long _lastAnimationTimestamp;
+    private AnimationTickStats _lastAnimationStats;
 
     public FrameMetricsRingBuffer MetricsHistory { get; } = new(240);
 
@@ -120,8 +126,57 @@ public sealed class RenderFramePipeline
 
     public Action? StyleRecalcHook { get; set; }
 
+    /// <summary>Optional frame-driven animation controller automatically advanced on every <see cref="TickFrame"/>.</summary>
+    public AnimationController? Animations
+    {
+        get => _animations;
+        set
+        {
+            if (ReferenceEquals(_animations, value)) return;
+            if (_animations is not null && ReferenceEquals(_animations.TransformSink, this))
+            {
+                _animations.TransformSink = null;
+            }
+            _animations = value;
+            _wasAnimatingLastTick = false;
+            if (_animations is not null)
+            {
+                _animations.TransformSink ??= this;
+                if (_animations.HasActiveAnimations)
+                {
+                    RequestFrame();
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Optional controllable <see cref="TimeProvider"/> used to compute animation deltas when
+    /// <see cref="TickFrame(NodeId, float, float, float)"/> is called without an explicit <c>deltaMs</c>.
+    /// </summary>
+    public TimeProvider? AnimationClock
+    {
+        get => _animationClock;
+        set
+        {
+            _animationClock = value;
+            _wasAnimatingLastTick = false;
+            if (value is not null)
+            {
+                _lastAnimationTimestamp = value.GetTimestamp();
+            }
+        }
+    }
+
+    /// <summary>Animation tick telemetry from the most recent <see cref="TickFrame"/>.</summary>
+    public AnimationTickStats LastAnimationStats => _lastAnimationStats;
+
     /// <summary>True while an animation or transition requires continuous frame rendering.</summary>
-    public bool HasActiveAnimations { get; set; }
+    public bool HasActiveAnimations
+    {
+        get => _manualActiveAnimations || (_animations?.HasActiveAnimations ?? false);
+        set => _manualActiveAnimations = value;
+    }
 
     /// <summary>Optional dynamic predicate queried each tick to determine whether animations are running.</summary>
     public Func<bool>? AnimationActivePredicate { get; set; }
@@ -411,7 +466,8 @@ public sealed class RenderFramePipeline
         ReactiveScheduler reactive,
         FlexLayoutEngine layout,
         IRenderBackend backend,
-        ImageSourceRegistry? imageRegistry = null)
+        ImageSourceRegistry? imageRegistry = null,
+        AnimationController? animations = null)
     {
         _arena = arena;
         _reactive = reactive;
@@ -424,6 +480,27 @@ public sealed class RenderFramePipeline
         if (_layout.TextMeasurer is EstimatedTextMeasurer && _backend.TextMeasurer is { } backendMeasurer)
         {
             _layout.TextMeasurer = backendMeasurer;
+        }
+
+        if (animations is not null)
+        {
+            Animations = animations;
+        }
+    }
+
+    void IAnimationTransformSink.OnCompositorTransformChanged(NodeId node, in NodeCompositorTransform transform)
+    {
+        if (node.IsNone) return;
+        if (transform.IsIdentity)
+        {
+            _nodeTransforms.Remove(node.RawValue);
+        }
+        else
+        {
+            _nodeTransforms[node.RawValue] = new NodeTransformSpec(
+                transform.ToMatrix3x2(),
+                transform.OriginXRatio,
+                transform.OriginYRatio);
         }
     }
 
@@ -453,6 +530,22 @@ public sealed class RenderFramePipeline
     }
 
     public FrameMetrics TickFrame(NodeId root, float viewportWidth, float viewportHeight, float scaleFactor = 1f)
+        => TickFrameCore(root, viewportWidth, viewportHeight, scaleFactor, explicitDeltaMs: -1.0);
+
+    /// <summary>
+    /// Executes one pipeline tick while advancing attached <see cref="Animations"/> by an explicit
+    /// deterministic <paramref name="deltaMs"/> (milliseconds), avoiding wall-clock dependency.
+    /// </summary>
+    public FrameMetrics TickFrame(NodeId root, float viewportWidth, float viewportHeight, float scaleFactor, double deltaMs)
+    {
+        if (!double.IsFinite(deltaMs) || deltaMs < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(deltaMs), deltaMs, "Frame deltaMs must be finite and >= 0.");
+        }
+        return TickFrameCore(root, viewportWidth, viewportHeight, scaleFactor, explicitDeltaMs: deltaMs);
+    }
+
+    private FrameMetrics TickFrameCore(NodeId root, float viewportWidth, float viewportHeight, float scaleFactor, double explicitDeltaMs)
     {
         var allocBefore = GC.GetAllocatedBytesForCurrentThread();
         var t0 = Stopwatch.GetTimestamp();
@@ -468,6 +561,7 @@ public sealed class RenderFramePipeline
         var rootAlive = _arena.IsAlive(root);
         if (!rootAlive || viewportWidth <= 0f || viewportHeight <= 0f)
         {
+            _wasAnimatingLastTick = false;
             _skippedFrames++;
             var tSkip = Stopwatch.GetTimestamp();
             var allocSkip = GC.GetAllocatedBytesForCurrentThread();
@@ -487,6 +581,55 @@ public sealed class RenderFramePipeline
                 Skipped: true);
         }
 
+        // 2b. Advance frame-driven transitions and @keyframes animations using explicit delta or controllable clock
+        var animations = _animations;
+        var hadControllerAnimations = animations is not null && animations.HasActiveAnimations;
+        if (hadControllerAnimations)
+        {
+            double animDeltaMs;
+            if (explicitDeltaMs >= 0.0)
+            {
+                animDeltaMs = explicitDeltaMs;
+                _wasAnimatingLastTick = false;
+            }
+            else if (_animationClock is { } clock)
+            {
+                var nowTs = clock.GetTimestamp();
+                animDeltaMs = Math.Max(0.0, (nowTs - _lastAnimationTimestamp) * 1000.0 / clock.TimestampFrequency);
+                _lastAnimationTimestamp = nowTs;
+                _wasAnimatingLastTick = true;
+            }
+            else
+            {
+                var nowTs = Stopwatch.GetTimestamp();
+                if (!_wasAnimatingLastTick)
+                {
+                    animDeltaMs = 0.0;
+                    _wasAnimatingLastTick = true;
+                }
+                else
+                {
+                    animDeltaMs = ElapsedMs(_lastAnimationTimestamp, nowTs);
+                }
+                _lastAnimationTimestamp = nowTs;
+            }
+
+            _lastAnimationStats = animations!.Advance(_arena, animDeltaMs, this);
+            if (!animations.HasActiveAnimations)
+            {
+                _wasAnimatingLastTick = false;
+            }
+        }
+        else
+        {
+            _wasAnimatingLastTick = false;
+            _lastAnimationStats = default;
+            if (_animationClock is { } clock)
+            {
+                _lastAnimationTimestamp = clock.GetTimestamp();
+            }
+        }
+
         var viewportChanged = !_hasRenderedFrame
             || root != _lastRoot
             || viewportWidth != _lastViewportWidth
@@ -495,7 +638,7 @@ public sealed class RenderFramePipeline
         var treeCountChanged = !_hasRenderedFrame || _arena.ActiveCount != _lastActiveNodes;
         var currentImageVersion = Images.MutationVersion;
         var imageRegistryChanged = !_hasRenderedFrame || currentImageVersion != _lastSeenImageRegistryVersion;
-        var animationActive = HasActiveAnimations || (AnimationActivePredicate?.Invoke() ?? false);
+        var animationActive = hadControllerAnimations || HasActiveAnimations || (AnimationActivePredicate?.Invoke() ?? false);
         var frameRequested = Volatile.Read(ref _frameRequested) != 0;
         var rootDirty = _arena.GetDirty(root);
 
@@ -863,6 +1006,11 @@ public sealed class RenderFramePipeline
         var hasTranslate = visual.TranslateX != 0f || visual.TranslateY != 0f;
         NodeTransformSpec matrixSpec = default;
         var hasMatrixTransform = _nodeTransforms.Count > 0 && _nodeTransforms.TryGetValue(node.RawValue, out matrixSpec);
+        if (!hasMatrixTransform && StyleResolver.TryGetCompositorTransform(_arena, node, out var styleTransform))
+        {
+            matrixSpec = new NodeTransformSpec(styleTransform.ToMatrix3x2(), styleTransform.OriginXRatio, styleTransform.OriginYRatio);
+            hasMatrixTransform = true;
+        }
 
         if (allowBoundaryCache && (_arena.GetBoundaries(node) & NodeBoundaryFlags.RepaintBoundary) != 0)
         {
@@ -998,7 +1146,14 @@ public sealed class RenderFramePipeline
         var pushedTransform = false;
         if (includeSelfCompositorState)
         {
-            if (_nodeTransforms.Count > 0 && _nodeTransforms.TryGetValue(node.RawValue, out var matrixSpec))
+            NodeTransformSpec matrixSpec = default;
+            var hasMatrix = _nodeTransforms.Count > 0 && _nodeTransforms.TryGetValue(node.RawValue, out matrixSpec);
+            if (!hasMatrix && StyleResolver.TryGetCompositorTransform(_arena, node, out var styleTransform))
+            {
+                matrixSpec = new NodeTransformSpec(styleTransform.ToMatrix3x2(), styleTransform.OriginXRatio, styleTransform.OriginYRatio);
+                hasMatrix = true;
+            }
+            if (hasMatrix)
             {
                 target.PushTransform(ComposeNodeTransformMatrix(in borderBox, visual.TranslateX, visual.TranslateY, in matrixSpec));
                 pushedTransform = true;

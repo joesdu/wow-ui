@@ -38,8 +38,15 @@ public sealed class ThemeSwitchCoordinator
         public ResolvedStyleSheet? ActiveGlobalSheet;
     }
 
+    private readonly record struct ThemeNodeColorSnapshot(
+        NodeId Node,
+        uint BackgroundRgba,
+        uint TextColorRgba,
+        uint BorderColorRgba);
+
     private readonly List<ComponentTypeEntry> _entries = new();
     private readonly Dictionary<ushort, int> _scopeToIndex = new();
+    private List<ThemeNodeColorSnapshot>? _transitionColorScratch;
     private int _mountedTypeCount;
 
     /// <summary>Total number of registered component types (mounted + unmounted).</summary>
@@ -237,5 +244,123 @@ public sealed class ThemeSwitchCoordinator
             StyleSheetsReusedFromCache: reused,
             NodesResolved: nodesResolved,
             LayoutRequired: (impact & StyleChangeImpact.LayoutAffecting) != 0);
+    }
+
+    /// <summary>
+    /// Opt-in smooth theme switch overload (decision <c>D-04</c>).
+    /// When <paramref name="transition"/> is disabled, <paramref name="animations"/> is <see langword="null"/>,
+    /// <c>animations.MotionEnabled</c> is <see langword="false"/>, or <c>transition.RespectSeedMotion</c> is enabled
+    /// while <c>theme.Alias.Map.Seed.Motion</c> is <see langword="false"/>, executes the exact instant single-frame
+    /// switch path with zero transition overhead. Otherwise captures previous <c>PaintOnly</c> colors
+    /// (<c>Background</c>, <c>Color</c>, <c>BorderColor</c>) on live nodes and drives smooth zero-relayout transitions.
+    /// </summary>
+    public ThemeSwitchStats SwitchTheme(
+        NodeArena arena,
+        NodeId root,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        AnimationController? animations,
+        ThemeTransitionOptions transition)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(cache);
+
+        var shouldAnimate = animations is not null
+            && transition.Enabled
+            && transition.DurationMs > 0f
+            && animations.MotionEnabled
+            && (!transition.RespectSeedMotion || theme.Alias.Map.Seed.Motion)
+            && arena.IsAlive(root);
+
+        if (!shouldAnimate)
+        {
+            if (animations is not null && animations.HasActiveAnimations && arena.IsAlive(root))
+            {
+                animations.CancelThemeColorTransitionsInSubtree(arena, root);
+            }
+            return SwitchTheme(arena, root, in theme, cache);
+        }
+
+        var scratch = _transitionColorScratch ??= new List<ThemeNodeColorSnapshot>(64);
+        scratch.Clear();
+        CaptureSubtreeColors(arena, root, scratch);
+
+        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        var prevSuppress = arenaState.SuppressAutoTransitions;
+        arenaState.SuppressAutoTransitions = true;
+        ThemeSwitchStats stats;
+        try
+        {
+            stats = SwitchTheme(arena, root, in theme, cache);
+        }
+        finally
+        {
+            arenaState.SuppressAutoTransitions = prevSuppress;
+        }
+
+        for (var i = 0; i < scratch.Count; i++)
+        {
+            var snap = scratch[i];
+            if (!arena.IsAlive(snap.Node)) continue;
+
+            ref var nextVisual = ref arena.GetVisualStyle(snap.Node);
+            var targetBg = nextVisual.BackgroundRgba;
+            var targetText = nextVisual.TextColorRgba;
+            var targetBorder = nextVisual.BorderColorRgba;
+
+            if (snap.BackgroundRgba != targetBg)
+            {
+                animations!.StartTransitionFromPackedColor(
+                    arena, snap.Node, AnimatableProperty.Background,
+                    snap.BackgroundRgba, targetBg, transition.DurationMs, transition.Easing);
+            }
+            else if (animations!.HasActiveAnimations)
+            {
+                animations.CancelSingleTransition(snap.Node, AnimatableProperty.Background);
+            }
+
+            if (snap.TextColorRgba != targetText)
+            {
+                animations!.StartTransitionFromPackedColor(
+                    arena, snap.Node, AnimatableProperty.Color,
+                    snap.TextColorRgba, targetText, transition.DurationMs, transition.Easing);
+            }
+            else if (animations!.HasActiveAnimations)
+            {
+                animations.CancelSingleTransition(snap.Node, AnimatableProperty.Color);
+            }
+
+            if (snap.BorderColorRgba != targetBorder)
+            {
+                animations!.StartTransitionFromPackedColor(
+                    arena, snap.Node, AnimatableProperty.BorderColor,
+                    snap.BorderColorRgba, targetBorder, transition.DurationMs, transition.Easing);
+            }
+            else if (animations!.HasActiveAnimations)
+            {
+                animations.CancelSingleTransition(snap.Node, AnimatableProperty.BorderColor);
+            }
+        }
+
+        scratch.Clear();
+        return stats;
+    }
+
+    private static void CaptureSubtreeColors(NodeArena arena, NodeId node, List<ThemeNodeColorSnapshot> sink)
+    {
+        if (!arena.IsAlive(node)) return;
+
+        ref var visual = ref arena.GetVisualStyle(node);
+        sink.Add(new ThemeNodeColorSnapshot(node, visual.BackgroundRgba, visual.TextColorRgba, visual.BorderColorRgba));
+
+        var child = arena.GetTopology(node).FirstChild;
+        while (!child.IsNone)
+        {
+            if (arena.IsAlive(child))
+            {
+                CaptureSubtreeColors(arena, child, sink);
+            }
+            child = arena.GetTopology(child).NextSibling;
+        }
     }
 }

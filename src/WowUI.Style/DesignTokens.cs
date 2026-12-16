@@ -16,6 +16,10 @@ public readonly record struct ColorRgba(byte R, byte G, byte B, byte A = 255)
 {
     public uint Packed => ((uint)A << 24) | ((uint)R << 16) | ((uint)G << 8) | B;
 
+    /// <summary>Unpacks an ARGB-packed 32-bit unsigned integer produced by <see cref="Packed"/> into a <see cref="ColorRgba"/>.</summary>
+    public static ColorRgba FromPacked(uint packed)
+        => new((byte)(packed >> 16), (byte)(packed >> 8), (byte)packed, (byte)(packed >> 24));
+
     public ColorRgba WithAlpha(float alpha)
         => new(R, G, B, (byte)Math.Clamp(MathF.Round(alpha * 255f, MidpointRounding.AwayFromZero), 0, 255));
 
