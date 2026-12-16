@@ -12,7 +12,7 @@
 5. 任务涉及「待决策」项（`D-xx`）时，先向用户确认，不得擅自拍板。
 6. 无法在当前机器验证的内容（如 macOS / iOS），必须标注「未验证」，不得写成已完成。
 
-**下一个任务：`M8` 工具链（`M8-01`~`M8-06`，其中 `M8-04` 已由 `HR-02` 替代）或 `M10` 性能与发布基线。`M1`、`M2`、`M3`、`M4`、`M5`、`M6`、`M7`（均 100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
+**下一个任务：Wave 8 进行中 —— `M8` 工具链（`M8-01`/`M8-02` 预备/`M8-03`/`M8-05`/`M8-06`，其中 `M8-04` 已由 `HR-02` 替代）与 `M10` 剩余项（`M10-01`/`M10-03`/`M10-05`；`M10-02` 与 `M10-04` 已完成）。`M1`~`M7`（均 100% 完成）与 `HR` 已全部完成，`TD-01`~`TD-09`、`TD-11`~`TD-13` 已全部关闭，`D-03`、`D-04`、`D-06`、`D-07` 与 `D-08` 已确认。`M0-08` CI 为可选项，待用户提供远程仓库后再做。**
 
 ---
 
@@ -33,7 +33,8 @@
 | F12 DevTools | Agent、盒模型叠加层、GPU 纹理显存与 LRU 遥测、HTTP 快照页 | 原型 |
 | macOS / Linux / Android / iOS / WASM | 仅平台宿主接口骨架 | 骨架 |
 | 控件库与 Ant Design v5 | `ScrollView`（三平台物理滚动）/`VirtualListHost`（定高+变高 Fenwick 树）/`OverlayPositioner`（12 方位自动翻转偏移）/`PortalOverlayManager` 原语 + 22 组 AntD v5 `[DesignToken]` 组件 Token 及源生成 `*Patch` + 25 份作用域样式表 + Basic/Form/Feedback/Data Display 全量组件 + `AntWaveEffect` 与全局 `Motion` 开关 + `samples/WowUI.Demo.Gallery` 实时主题编辑器三主题演示（M7 全部完成） | 可用 |
-| 测试 | 747 个 xUnit 测试（含 10 项 Release ZeroAlloc `0 B / 0 GC` 回归） | 持续扩充 |
+| 测试 | 753 个 xUnit 测试（含 10 项 Release ZeroAlloc `0 B / 0 GC` 回归） | 持续扩充 |
+| NuGet 打包与文档 | 21 个库包（SemVer `0.1.0-alpha.1`、MIT、`.snupkg`、`WowUI.Compiler` 分析器 + `buildTransitive/WowUI.Compiler.props`）+ 外部消费者烟雾脚本 `build/pack.ps1` + 4 份开发者文档 | 可用 |
 | 热重载（Debug 双路径） | 全组件重挂载 + 零反射状态包 + 亚 100ms 样式快路径（对齐 M2-03/M2-04），Release / AOT 彻底零开销裁剪 | 可用 |
 | Native AOT 发布 | `Demo.Desktop`（13.1 MB）与 `Demo.Gallery`（10.54 MB）Win32 Native AOT 发布均 0 个 IL 警告，Vulkan GPU 冒烟与三主题截屏验收通过（仅 win-x64 已验证） | 可用 |
 
@@ -334,7 +335,9 @@
   - 实现：新增非并行稳态零托管分配回归测试套件 `PerfZeroAllocTests`（4 项测试，128 轮预热后同时校验 `FrameMetrics.ManagedAllocatedBytesDelta`、`GC.GetAllocatedBytesForCurrentThread()` 与 `GC.CollectionCount(0/1/2)`）。
   - 验证：实测（Debug 与 Release 一致，合并 `M2-05`/`M4-07`/`M5-01` 后主分支全过）：稳态空闲 `TickFrame` 200 帧 `0 B/frame`（peak `0 B`，Gen0/1/2=`0/0/0`）、静态重绘 `TickFrame` 200 帧 `0 B/frame`（peak `0 B`，Gen0/1/2=`0/0/0`）、`Signal` 变更 + `FlushFrame` 5,000 次 `0 B/op`（Gen0/1/2=`0/0/0`）、干净树 `StyleResolver.ResolveTree` 200 次与 `FlexLayoutEngine.ComputeLayout` 200 次均 `0 B/op`（Gen0/1/2=`0/0/0`）；`build/verify.ps1 -Gpu -Aot` 全部通过（334/334 测试、0 警告、0 个 IL 警告）。
 - [ ] **M10-03** AOT 体积预算与冷启动时间预算。
-- [ ] **M10-04** NuGet 打包、版本策略、文档站点。
+- [x] **M10-04** NuGet 打包、版本策略、文档站点。完成于 2026-12-16。
+  - 实现：在 `Directory.Build.props` 集中配置 SemVer 2.0 `Version=0.1.0-alpha.1`、`PackageLicenseExpression=MIT`、`RepositoryType=git`、`PackageReadmeFile=README.md`、`IncludeSymbols=true`/`SymbolPackageFormat=snupkg`、`ContinuousIntegrationBuild`（CI/`GITHUB_ACTIONS` 条件）及基于仓库根路径锚定（`StartsWith('$(_WowUiNormalizedRoot)src/')`）的打包策略（`src/` 下 21 个库包 `<IsPackable>true</IsPackable>`，`samples/`/`tests/`/`benchmarks/`/`tooling/` 与独立 AOT CLI `WowUI.LanguageServer` 设为 `false`）；配置 `src/WowUI.Compiler/WowUI.Compiler.csproj` 将内置 `WowUI.Compiler.Core` 源码的 `WowUI.Compiler.dll` 打包至 `analyzers/dotnet/cs/` 并随包提供 `buildTransitive/WowUI.Compiler.props`（自动为直接/传递消费者注入 `**\*.wowui` 的 `<AdditionalFiles>` 与 `<Watch>`），补齐全部 `src/` 库包描述并在 `WowUI.Style`/`WowUI.AntDesign` 分析器引用标注 `PrivateAssets="all"`；新增纯 ASCII PowerShell 5.1 打包与外部消费者实测脚本 `build/pack.ps1`；新增 4 份经源码 API 核验的开发者文档（`docs/GETTING_STARTED.md`、`docs/WOWUI_SYNTAX.md`、`docs/COMPONENTS.md`、`docs/VERSIONING.md`）并连同 `build/pack.ps1`/`build/visual-diff.ps1` 注册至 `WowUI.slnx`。
+  - 验证：新增 `tests/WowUI.Tests/PackagingVerificationTests.cs`（6 项）；主分支 `ebcabf4` 实跑 `.\build\pack.ps1` 全 3 步通过（`21 .nupkg, 20 .snupkg (Release, v0.1.0-alpha.1)`，`analyzers/dotnet/cs/WowUI.Compiler.dll` + `buildTransitive/WowUI.Compiler.props` 校验通过，仓库外独立 `.NET 11` 消费者无手写 `<AdditionalFiles>` 编跑通过：`[NuGetSmoke] PASS | Clicks=1 | LightBg=#FFFFFF | DarkBg=#141414 | Layout=320x86 | PatchHeight=28`）；`build/pack.ps1` 非 ASCII 字节数 = `0`；主分支 `.\build\verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp` 全 6 步通过（0 警告 0 错误、753/753 测试全过、无头通过、GPU 45/45、AOT 0 个 IL 警告 / 13.1 MB、AOT 45/45），`-c Release` 全部 10/10 ZeroAlloc 回归通过（`0 B / 0 GC`）。
 - [ ] **M10-05** CI 多平台矩阵。
 
 ## HR 热重载（Debug 双路径热重载）
