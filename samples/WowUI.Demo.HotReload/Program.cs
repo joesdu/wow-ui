@@ -110,6 +110,7 @@ static int RunNativeHotReloadDemo(
     HotReloadMountHandle<HotReloadBanner>? bannerHandle = null;
     HotReloadMountHandle<ShowcaseApp>? showcaseHandle = null;
     IHotReloadStyleSubscription? bannerStyleWatcher = null;
+    IHotReloadStyleSubscription? showcaseStyleWatcher = null;
 
     void ClearTransientPointers()
     {
@@ -135,7 +136,10 @@ static int RunNativeHotReloadDemo(
         if (showcaseHandle is not null)
         {
             showcaseHandle.Component.LiveThemeText.Value = themePresets[themeIndex].Label;
-            showcaseHandle.Component.ApplyTheme(arena, theme, showcaseHandle.StyleCache);
+            if (!HotReloadFeature.IsSupported || showcaseStyleWatcher is null || !showcaseStyleWatcher.ReapplyForTheme(theme))
+            {
+                showcaseHandle.Component.ApplyTheme(arena, theme, showcaseHandle.StyleCache);
+            }
         }
 
         arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
@@ -317,6 +321,29 @@ static int RunNativeHotReloadDemo(
         }
     };
 
+    var showcaseWowUiPath = ResolveShowcaseWowUiPath();
+    if (HotReloadFeature.IsSupported && File.Exists(showcaseWowUiPath))
+    {
+        showcaseStyleWatcher = HotReloadHost.AttachStyleWatcher(showcaseHandle, new WowUiStyleWatcherOptions
+        {
+            FilePath = showcaseWowUiPath,
+            ScopeId = ShowcaseApp.StyleKey.ScopeId,
+            ThemeProvider = () => configProvider.Theme.Value,
+            DebounceDelay = TimeSpan.FromMilliseconds(20),
+            OnStyleSwapped = (_, swap) =>
+            {
+                pipeline.RequestFrame();
+                Console.WriteLine($"[StyleFastPath] Swapped {Path.GetFileName(swap.FilePath)} Swap=#{swap.SwapGeneration} | E2E={swap.TotalEndToEndMs:F2}ms UpdatedNodes={swap.UpdatedNodes}");
+            },
+            OnTemplatePatched = patch =>
+            {
+                pipeline.RequestFrame();
+                Console.WriteLine($"[TemplateFastPath] Patched {Path.GetFileName(patch.FilePath)} Patch=#{patch.PatchGeneration} | E2E={patch.TotalEndToEndMs:F2}ms Text={patch.TextUpdatedNodes} Class={patch.ClassUpdatedNodes}");
+            }
+        });
+    }
+
+    using var showcaseStyleWatcherRegistration = showcaseStyleWatcher;
     using var styleWatcherRegistration = bannerStyleWatcher;
     using var bannerRegistration = bannerHandle;
     using var showcaseRegistration = showcaseHandle;
@@ -603,6 +630,18 @@ static string ResolveBannerWowUiPath([CallerFilePath] string sourceFilePath = ""
     }
 
     return Path.Combine(AppContext.BaseDirectory, "HotReloadBanner.wowui");
+}
+
+static string ResolveShowcaseWowUiPath([CallerFilePath] string sourceFilePath = "")
+{
+    var dir = Path.GetDirectoryName(sourceFilePath);
+    if (!string.IsNullOrEmpty(dir))
+    {
+        var candidate = Path.GetFullPath(Path.Combine(dir, "..", "WowUI.Demo.Shared", "ShowcaseApp.wowui"));
+        if (File.Exists(candidate)) return candidate;
+    }
+
+    return Path.Combine(AppContext.BaseDirectory, "ShowcaseApp.wowui");
 }
 
 static bool IsInSubtree(NodeArena arena, NodeId node, NodeId ancestor)

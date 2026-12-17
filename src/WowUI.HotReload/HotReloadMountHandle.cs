@@ -68,6 +68,12 @@ public sealed class HotReloadMountHandle<TComponent> : IHotReloadTarget, IDispos
     /// <summary>Number of successful sub-100ms style-only swaps completed on this mount.</summary>
     public int StyleSwapGeneration { get; private set; }
 
+    /// <summary>Number of successful sub-100ms in-place template static text/class patches completed on this mount.</summary>
+    public int TemplatePatchGeneration { get; private set; }
+
+    /// <summary>Node arena hosting this mounted component.</summary>
+    internal NodeArena Arena => _options.Arena;
+
     /// <summary>Typed state bag preserved across remounts.</summary>
     public HotReloadStateBag StateBag { get; }
 
@@ -108,6 +114,45 @@ public sealed class HotReloadMountHandle<TComponent> : IHotReloadTarget, IDispos
             MountKey: Key,
             Kind: HotReloadKind.StyleFastPath,
             Generation: StyleSwapGeneration,
+            ElapsedMs: totalEndToEndMs,
+            Succeeded: true,
+            ErrorMessage: null,
+            UpdatedTypes: null);
+
+        LastResult = result;
+        Reloaded?.Invoke(result);
+        _session?.PublishReloadResult(result);
+        return stats;
+    }
+
+    internal HotReloadTemplateApplyStats ApplyHotTemplatePatch(
+        HotReloadTemplatePatchPlan plan,
+        double totalEndToEndMs = 0d)
+    {
+        if (_disposed) return default;
+
+        var arena = _options.Arena;
+        if (_current.RootNode.IsNone || !arena.IsAlive(_current.RootNode))
+        {
+            return default;
+        }
+
+        var stats = HotReloadTemplatePatcher.Apply(arena, _current.RootNode, plan);
+        if (stats.TotalUpdatedNodes == 0)
+        {
+            return stats;
+        }
+
+        TemplatePatchGeneration++;
+        if (arena.IsAlive(_options.ParentNode))
+        {
+            arena.MarkDirty(_options.ParentNode, DirtyFlags.Layout | DirtyFlags.Paint);
+        }
+
+        var result = new HotReloadResult(
+            MountKey: Key,
+            Kind: HotReloadKind.TemplateFastPath,
+            Generation: TemplatePatchGeneration,
             ElapsedMs: totalEndToEndMs,
             Succeeded: true,
             ErrorMessage: null,

@@ -11,7 +11,10 @@ public enum HotReloadKind : byte
     FullRemount = 1,
 
     /// <summary>Sub-100ms stylesheet-only hot swap without destroying nodes or losing local component state.</summary>
-    StyleFastPath = 2
+    StyleFastPath = 2,
+
+    /// <summary>Sub-100ms in-place template static text/class hot patch without destroying nodes or losing component state.</summary>
+    TemplateFastPath = 3
 }
 
 /// <summary>Immutable telemetry record emitted after each Hot Reload attempt.</summary>

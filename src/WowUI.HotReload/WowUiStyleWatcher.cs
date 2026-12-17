@@ -54,6 +54,15 @@ public sealed class WowUiStyleWatcherOptions
 
     /// <summary>Optional callback invoked when a structural (&lt;script&gt;/&lt;template&gt;/directive) change is detected.</summary>
     public Action<string>? OnStructuralChangeDetected { get; init; }
+
+    /// <summary>
+    /// Enables sub-100ms in-place live patching for safe &lt;template&gt; edits (static text and static <c>class</c> attributes)
+    /// directly on file save without requiring a full Roslyn MetadataUpdateHandler delta. Default true.
+    /// </summary>
+    public bool EnableLiveTemplatePatch { get; init; } = true;
+
+    /// <summary>Optional callback invoked on the UI thread after each successful live &lt;template&gt; fast-path patch.</summary>
+    public Action<HotReloadTemplatePatchEvent>? OnTemplatePatched { get; init; }
 }
 
 /// <summary>
@@ -124,8 +133,14 @@ public sealed class WowUiStyleWatcher<TComponent> : IHotReloadStyleSubscription 
     /// <summary>Total number of style-only fast-path swaps completed by this watcher.</summary>
     public int SwapCount { get; private set; }
 
+    /// <summary>Total number of in-place template static text/class patches completed by this watcher.</summary>
+    public int TemplatePatchCount { get; private set; }
+
     /// <summary>Telemetry for the most recent style swap, if any.</summary>
     public HotReloadStyleSwapEvent? LastSwap { get; private set; }
+
+    /// <summary>Telemetry for the most recent template fast-path patch, if any.</summary>
+    public HotReloadTemplatePatchEvent? LastTemplatePatch { get; private set; }
 
     /// <summary>Most recent valid .wowui source text observed by this watcher.</summary>
     public string? LatestValidSource
@@ -218,6 +233,17 @@ public sealed class WowUiStyleWatcher<TComponent> : IHotReloadStyleSubscription 
 
             _handle.ClearStyleOnlyRemountSuppression();
             _options.OnStructuralChangeDetected?.Invoke(_fullPath);
+
+            if (_options.EnableLiveTemplatePatch)
+            {
+                var patchPlan = HotReloadTemplatePatcher.TryBuildPatch(previousDoc, nextDoc);
+                if (patchPlan is not null)
+                {
+                    _handle.Scheduler.PostToFrame(() => ApplyTemplatePatchOnUiThread(nextSource, nextDoc, patchPlan, parseMs, tStart));
+                    _handle.WakeUiLoop();
+                }
+            }
+
             return classification;
         }
 
@@ -371,6 +397,51 @@ public sealed class WowUiStyleWatcher<TComponent> : IHotReloadStyleSubscription 
 
         LastSwap = swapEvent;
         _options.OnStyleSwapped?.Invoke(eval.StyleSheet, swapEvent);
+    }
+
+    private void ApplyTemplatePatchOnUiThread(
+        string source,
+        WowUiDocument parsedDoc,
+        HotReloadTemplatePatchPlan patchPlan,
+        double parseMs,
+        long changeStartTimestamp)
+    {
+        if (_disposed) return;
+
+        var applyStats = _handle.ApplyHotTemplatePatch(
+            patchPlan,
+            totalEndToEndMs: ElapsedMs(changeStartTimestamp, Stopwatch.GetTimestamp()));
+
+        var alsoSwappedStyles = false;
+        if (patchPlan.StyleChanged)
+        {
+            ApplyEvaluatedStyleOnUiThread(source, parsedDoc, parseMs, changeStartTimestamp);
+            alsoSwappedStyles = true;
+        }
+        else if (applyStats.TotalUpdatedNodes > 0)
+        {
+            lock (_gate)
+            {
+                _latestValidSource = source;
+                _latestValidDocument = parsedDoc;
+            }
+        }
+
+        if (applyStats.TotalUpdatedNodes > 0)
+        {
+            TemplatePatchCount++;
+            var totalEndToEndMs = ElapsedMs(changeStartTimestamp, Stopwatch.GetTimestamp());
+            var patchEvent = new HotReloadTemplatePatchEvent(
+                FilePath: _fullPath,
+                PatchGeneration: TemplatePatchCount,
+                TotalEndToEndMs: totalEndToEndMs,
+                TextUpdatedNodes: applyStats.TextUpdatedNodes,
+                ClassUpdatedNodes: applyStats.ClassUpdatedNodes,
+                TotalUpdatedNodes: applyStats.TotalUpdatedNodes,
+                AlsoSwappedStyles: alsoSwappedStyles);
+            LastTemplatePatch = patchEvent;
+            _options.OnTemplatePatched?.Invoke(patchEvent);
+        }
     }
 
     private static string? TryReadFileWithRetry(string path)

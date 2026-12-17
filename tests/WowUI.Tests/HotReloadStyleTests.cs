@@ -556,6 +556,124 @@ public sealed class HotReloadStyleTests
         Assert.Null(handle.HotSwappedStyleSheet);
     }
 
+    [Fact]
+    public void WowUiStyleWatcher_LiveTemplatePatch_UpdatesButtonTextAndClassInPlacePreservingEventsAndState()
+    {
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        var session = new HotReloadSession();
+        var time = new ManualTimeProvider();
+        var theme = ThemeEngine.Resolve();
+        var themeToggleClicks = 0;
+
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        using var handle = session.Mount(new HotReloadMountOptions<ShowcaseApp>
+        {
+            Key = "ShowcaseTemplatePatch",
+            Arena = arena,
+            ParentNode = root,
+            Scheduler = scheduler,
+            TimeProvider = time,
+            Factory = static () => new ShowcaseApp(),
+            ConfigureAndApplyTheme = (app, a, cache) =>
+            {
+                app.OnToggleTheme = () => themeToggleClicks++;
+                app.ApplyTheme(a, theme, cache);
+            }
+        });
+
+        handle.Component.HandleIncrement();
+        handle.Component.HandleIncrement();
+        scheduler.FlushFrame();
+
+        var originalInstance = handle.Component;
+        var originalNodes = CollectSubtreeNodes(arena, originalInstance.RootNode);
+
+        // Locate the "Switch Theme (T)" button inside the mounted ShowcaseApp tree
+        var themeBtn = FindFirstNodeByText(arena, originalInstance.RootNode, "Switch Theme (T)");
+        Assert.False(themeBtn.IsNone);
+
+        var showcasePath = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory, "..", "..", "..", "..", "..",
+            "samples", "WowUI.Demo.Shared", "ShowcaseApp.wowui"));
+        Assert.True(File.Exists(showcasePath), $"Expected ShowcaseApp.wowui at {showcasePath}");
+        var originalSource = File.ReadAllText(showcasePath);
+
+        HotReloadTemplatePatchEvent? lastPatch = null;
+        using var watcher = new WowUiStyleWatcher<ShowcaseApp>(handle, new WowUiStyleWatcherOptions
+        {
+            FilePath = showcasePath,
+            ScopeId = ShowcaseApp.StyleKey.ScopeId,
+            ThemeProvider = () => theme,
+            TimeProvider = time,
+            EnableFileSystemWatcher = false,
+            InitialSource = originalSource,
+            OnTemplatePatched = evt => lastPatch = evt
+        });
+
+        // 1. Edit static button text: "Switch Theme (T)" -> "Switch Theme (T) TEST"
+        var editedText = originalSource.Replace(
+            ">Switch Theme (T)</button>",
+            ">Switch Theme (T) TEST</button>",
+            StringComparison.Ordinal);
+        Assert.NotEqual(originalSource, editedText);
+
+        var cls1 = watcher.ProcessSourceChange(editedText);
+        Assert.Equal(WowUiChangeClassification.Structural, cls1);
+        scheduler.FlushFrame();
+
+        Assert.NotNull(lastPatch);
+        Assert.Equal(1, lastPatch!.Value.TextUpdatedNodes);
+        Assert.Equal(0, lastPatch.Value.ClassUpdatedNodes);
+        Assert.Equal(1, handle.TemplatePatchGeneration);
+        Assert.Equal(0, handle.ReloadGeneration);
+        Assert.Same(originalInstance, handle.Component);
+        Assert.Equal(originalNodes, CollectSubtreeNodes(arena, handle.Component.RootNode));
+        Assert.Equal("Switch Theme (T) TEST", arena.GetText(themeBtn));
+        Assert.Equal(2, handle.Component.ClickCount.Peek());
+
+        // Compiled onClick={HandleToggleTheme} event handler MUST remain fully wired!
+        _ = arena.DispatchEvent(themeBtn, EventKind.Click);
+        Assert.Equal(1, themeToggleClicks);
+
+        // 2. Edit static class + <style> simultaneously without destroying nodes
+        var editedClassAndStyle = editedText
+            .Replace("class=\"btn-default\" onClick={HandleToggleTheme}", "class=\"btn-primary\" onClick={HandleToggleTheme}", StringComparison.Ordinal)
+            .Replace("height: 36px;", "height: 44px;", StringComparison.Ordinal);
+
+        watcher.ProcessSourceChange(editedClassAndStyle);
+        scheduler.FlushFrame();
+
+        Assert.Equal(2, handle.TemplatePatchGeneration);
+        Assert.True(lastPatch!.Value.AlsoSwappedStyles);
+        Assert.Equal(1, lastPatch.Value.ClassUpdatedNodes);
+        Assert.Contains(CssAtomRegistry.Intern("btn-primary"), arena.GetClassAtoms(themeBtn));
+        Assert.DoesNotContain(CssAtomRegistry.Intern("btn-default"), arena.GetClassAtoms(themeBtn));
+        Assert.Equal(44f, arena.GetLayoutSpec(themeBtn).Height, precision: 2);
+        Assert.Equal(2, handle.Component.ClickCount.Peek());
+    }
+
+    private static NodeId FindFirstNodeByText(NodeArena arena, NodeId root, string expectedText)
+    {
+        var stack = new Stack<NodeId>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var n = stack.Pop();
+            if (string.Equals(arena.GetText(n), expectedText, StringComparison.Ordinal))
+            {
+                return n;
+            }
+            var child = arena.GetTopology(n).FirstChild;
+            while (!child.IsNone)
+            {
+                stack.Push(child);
+                child = arena.GetTopology(child).NextSibling;
+            }
+        }
+        return NodeId.None;
+    }
+
     private static List<NodeId> CollectSubtreeNodes(NodeArena arena, NodeId root)
     {
         var result = new List<NodeId>();

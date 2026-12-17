@@ -16,7 +16,14 @@
     <SelfContained>true</SelfContained>
   </PropertyGroup>
   <ItemGroup>
+    <Watch Include="..\WowUI.Demo.Shared\**\*.wowui" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)' != 'Debug'">
+    <RuntimeHostConfigurationOption Include="WowUI.HotReload.IsSupported" Value="false" Trim="true" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\WowUI.Demo.Shared\WowUI.Demo.Shared.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.HotReload\WowUI.HotReload.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Platform.Desktop\WowUI.Platform.Desktop.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Rendering.Impeller\WowUI.Rendering.Impeller.csproj" />
     <ProjectReference Include="..\..\src\WowUI.DevTools\WowUI.DevTools.csproj" />

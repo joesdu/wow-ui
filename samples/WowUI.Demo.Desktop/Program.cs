@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Sdcb.SimdCodecs.Abstractions;
 using Sdcb.SimdCodecs.Bmp;
 using Sdcb.SimdCodecs.Jpeg;
@@ -10,6 +11,7 @@ using WowUI.AntDesign;
 using WowUI.Core;
 using WowUI.Demo.Shared;
 using WowUI.DevTools;
+using WowUI.HotReload;
 using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Desktop;
@@ -190,32 +192,40 @@ static int RunNativeWin32ImpellerDemo(
     var configProvider = new ConfigProvider(themePresets[0].Config);
 
     var root = arena.CreateNode(ElementTag.Root, "AppRoot");
-    using var app = new ShowcaseApp();
-    app.Mount(arena, root);
 
-    using var a11yBridge = new Win32UiaAccessibilityBridge(window);
-    a11yBridge.Attach(arena, root);
+    NodeId hoveredNode = NodeId.None;
+    NodeId pressedNode = NodeId.None;
+    var f12Enabled = false;
+    InAppDevToolsPanel? devToolsPanel = null;
+    DevToolsAgent? devToolsRef = null;
+    HotReloadMountHandle<ShowcaseApp>? showcaseHandle = null;
+    IHotReloadStyleSubscription? showcaseWatcher = null;
 
-    // Promote ShowcaseApp's top-level cards (.header-card, .toolbar, .content-card, .telemetry-bar) to RepaintBoundaries
-    // so static cards reuse their cached ImpellerDisplayList while interactive cards update.
-    if (!app.RootNode.IsNone && arena.IsAlive(app.RootNode))
+    void PromoteTopLevelRepaintBoundaries(ShowcaseApp targetApp)
     {
-        var section = arena.GetTopology(app.RootNode).FirstChild;
-        while (!section.IsNone)
+        // Promote ShowcaseApp's top-level cards (.header-card, .toolbar, .content-card, .telemetry-bar) to RepaintBoundaries
+        // so static cards reuse their cached ImpellerDisplayList while interactive cards update.
+        if (!targetApp.RootNode.IsNone && arena.IsAlive(targetApp.RootNode))
         {
-            arena.SetBoundaries(section, arena.GetBoundaries(section) | NodeBoundaryFlags.RepaintBoundary);
-            section = arena.GetTopology(section).NextSibling;
+            var section = arena.GetTopology(targetApp.RootNode).FirstChild;
+            while (!section.IsNone)
+            {
+                arena.SetBoundaries(section, arena.GetBoundaries(section) | NodeBoundaryFlags.RepaintBoundary);
+                section = arena.GetTopology(section).NextSibling;
+            }
         }
     }
-
-    InAppDevToolsPanel? devToolsPanel = null;
 
     void ApplyCurrentTheme()
     {
         var theme = configProvider.Theme.Value;
         pipeline.ClearColorRgba = theme.Alias.ColorBgLayout.Packed;
-        app.LiveThemeText.Value = activeThemeLabel;
-        app.ApplyTheme(arena, theme, configProvider.StyleCache);
+        var currentApp = showcaseHandle!.Component;
+        currentApp.LiveThemeText.Value = activeThemeLabel;
+        if (!HotReloadFeature.IsSupported || showcaseWatcher is null || !showcaseWatcher.ReapplyForTheme(theme))
+        {
+            currentApp.ApplyTheme(arena, theme, showcaseHandle.StyleCache);
+        }
         if (devToolsPanel is { IsOpen: true })
         {
             devToolsPanel.Refresh();
@@ -295,25 +305,22 @@ static int RunNativeWin32ImpellerDemo(
         ApplyCurrentTheme();
     }
 
-    var devTools = new DevToolsAgent(arena, pipeline, backend, reactive, configProvider.StyleCache, () => configProvider.Theme.Value);
-    devTools.OnWakeRequested = window.PostWakeUp;
-    devTools.OnThemeUpdateRequested = ApplyThemeUpdate;
-    devTools.AttachOverlay(root);
-
-    using var ownedDevToolsPanel = new InAppDevToolsPanel(devTools, () => root);
-    devToolsPanel = ownedDevToolsPanel;
-
-    var f12Enabled = false;
     void SetF12Enabled(bool enabled)
     {
+        if (devToolsPanel is null || devToolsRef is null || showcaseHandle is null)
+        {
+            return;
+        }
+
         if (f12Enabled == enabled && devToolsPanel.IsOpen == enabled)
         {
             return;
         }
 
         f12Enabled = enabled;
-        app.IsInspectorOn.Value = enabled;
-        devTools.Overlay.ShowLayoutBounds = enabled;
+        var currentApp = showcaseHandle.Component;
+        currentApp.IsInspectorOn.Value = enabled;
+        devToolsRef.Overlay.ShowLayoutBounds = enabled;
         if (enabled)
         {
             if (!devToolsPanel.IsOpen)
@@ -331,21 +338,127 @@ static int RunNativeWin32ImpellerDemo(
             {
                 devToolsPanel.Unmount(arena);
             }
-            devTools.Overlay.HoveredNode = NodeId.None;
-            devTools.Overlay.SelectedNode = NodeId.None;
+            devToolsRef.Overlay.HoveredNode = NodeId.None;
+            devToolsRef.Overlay.SelectedNode = NodeId.None;
         }
 
-        app.ApplyTheme(arena, configProvider.Theme.Value, configProvider.StyleCache);
+        if (!HotReloadFeature.IsSupported || showcaseWatcher is null || !showcaseWatcher.ReapplyForTheme(configProvider.Theme.Value))
+        {
+            currentApp.ApplyTheme(arena, configProvider.Theme.Value, showcaseHandle.StyleCache);
+        }
         arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
         pipeline.RequestFrame();
     }
 
     void ToggleF12() => SetF12Enabled(!f12Enabled);
 
-    devToolsPanel.OnCloseRequested = () => SetF12Enabled(false);
+    showcaseHandle = HotReloadHost.Mount(new HotReloadMountOptions<ShowcaseApp>
+    {
+        Key = "ShowcaseApp",
+        Arena = arena,
+        ParentNode = root,
+        Scheduler = reactive,
+        InitialStyleCache = configProvider.StyleCache,
+        Factory = static () => new ShowcaseApp(),
+        WakeUiLoop = window.PostWakeUp,
+        BeforeUnmount = () =>
+        {
+            hoveredNode = NodeId.None;
+            pressedNode = NodeId.None;
+            if (devToolsRef is not null)
+            {
+                devToolsRef.Overlay.HoveredNode = NodeId.None;
+                devToolsRef.Overlay.SelectedNode = NodeId.None;
+            }
+        },
+        CaptureState = (currentApp, bag) =>
+        {
+            bag.Set("Showcase.ClickCount", currentApp.ClickCount.Peek());
+            bag.Set("Showcase.IsInspectorOn", currentApp.IsInspectorOn.Peek());
+            bag.Set("Showcase.LiveThemeText", currentApp.LiveThemeText.Peek());
+            bag.Set("Showcase.TelemetryLine", currentApp.TelemetryLine.Peek());
+        },
+        RestoreState = (nextApp, bag) =>
+        {
+            if (bag.TryGet<int>("Showcase.ClickCount", out var clicks)) nextApp.ClickCount.Value = clicks;
+            if (bag.TryGet<bool>("Showcase.IsInspectorOn", out var inspector)) nextApp.IsInspectorOn.Value = inspector;
+            if (bag.TryGet<string>("Showcase.LiveThemeText", out var themeText)) nextApp.LiveThemeText.Value = themeText;
+            if (bag.TryGet<string>("Showcase.TelemetryLine", out var telemetry)) nextApp.TelemetryLine.Value = telemetry;
+        },
+        ConfigureAndApplyTheme = (mountedApp, a, cache) =>
+        {
+            PromoteTopLevelRepaintBoundaries(mountedApp);
+            mountedApp.LiveThemeText.Value = activeThemeLabel;
+            mountedApp.IsInspectorOn.Value = f12Enabled;
+            mountedApp.OnToggleTheme = CycleTheme;
+            mountedApp.OnToggleInspector = () => SetF12Enabled(mountedApp.IsInspectorOn.Value);
+            mountedApp.ApplyTheme(a, configProvider.Theme.Value, cache);
+        },
+        OnError = ex => Console.Error.WriteLine($"[HotReload Error] ShowcaseApp: {ex.Message}")
+    });
+    using var ownedShowcaseHandle = showcaseHandle;
 
-    app.OnToggleTheme = CycleTheme;
-    app.OnToggleInspector = () => SetF12Enabled(app.IsInspectorOn.Value);
+    if (HotReloadFeature.IsSupported)
+    {
+        var showcaseWowUiPath = ResolveShowcaseWowUiPath();
+        if (File.Exists(showcaseWowUiPath))
+        {
+            showcaseWatcher = HotReloadHost.AttachStyleWatcher(showcaseHandle, new WowUiStyleWatcherOptions
+            {
+                FilePath = showcaseWowUiPath,
+                ScopeId = ShowcaseApp.StyleKey.ScopeId,
+                ThemeProvider = () => configProvider.Theme.Value,
+                DebounceDelay = TimeSpan.FromMilliseconds(20),
+                OnStyleSwapped = (_, swap) =>
+                {
+                    if (devToolsPanel is { IsOpen: true }) devToolsPanel.Refresh();
+                    pipeline.RequestFrame();
+                    Console.WriteLine($"[HotReload Style] {Path.GetFileName(swap.FilePath)} Swap=#{swap.SwapGeneration} ({swap.TotalEndToEndMs:F1}ms, {swap.UpdatedNodes} nodes)");
+                },
+                OnTemplatePatched = patch =>
+                {
+                    if (devToolsPanel is { IsOpen: true }) devToolsPanel.Refresh();
+                    pipeline.RequestFrame();
+                    Console.WriteLine($"[HotReload Template] {Path.GetFileName(patch.FilePath)} Patch=#{patch.PatchGeneration} ({patch.TotalEndToEndMs:F1}ms, text={patch.TextUpdatedNodes}, class={patch.ClassUpdatedNodes})");
+                },
+                OnDiagnostics = diags =>
+                {
+                    for (var i = 0; i < diags.Count; i++)
+                    {
+                        Console.Error.WriteLine($"[HotReload Diag] {diags[i].Code} (L{diags[i].Line}): {diags[i].Message}");
+                    }
+                }
+            });
+            Console.WriteLine($"[HotReload] Active (Debug) — watching {showcaseWowUiPath}");
+        }
+
+        showcaseHandle.Reloaded += result =>
+        {
+            if (result.Kind == HotReloadKind.FullRemount)
+            {
+                if (devToolsPanel is { IsOpen: true }) devToolsPanel.Refresh();
+                pipeline.RequestFrame();
+                if (result.Succeeded)
+                {
+                    Console.WriteLine($"[HotReload Remount] {result.MountKey} Gen=#{result.Generation} ({result.ElapsedMs:F1}ms)");
+                }
+            }
+        };
+    }
+    using var ownedShowcaseWatcher = showcaseWatcher;
+
+    using var a11yBridge = new Win32UiaAccessibilityBridge(window);
+    a11yBridge.Attach(arena, root);
+
+    var devTools = new DevToolsAgent(arena, pipeline, backend, reactive, configProvider.StyleCache, () => configProvider.Theme.Value);
+    devToolsRef = devTools;
+    devTools.OnWakeRequested = window.PostWakeUp;
+    devTools.OnThemeUpdateRequested = ApplyThemeUpdate;
+    devTools.AttachOverlay(root);
+
+    using var ownedDevToolsPanel = new InAppDevToolsPanel(devTools, () => root);
+    devToolsPanel = ownedDevToolsPanel;
+    devToolsPanel.OnCloseRequested = () => SetF12Enabled(false);
 
     // Start optional remote F12 DevTools HTTP + WebSocket server at http://127.0.0.1:9229/
     DevToolsRemoteServer? remoteServer = null;
@@ -365,8 +478,6 @@ static int RunNativeWin32ImpellerDemo(
     var tSceneReady = Stopwatch.GetTimestamp();
 
     // Wire real Win32 pointer & keyboard events into NodeArena + LayoutStacking + StyleResolver
-    NodeId hoveredNode = NodeId.None;
-    NodeId pressedNode = NodeId.None;
 
     void RefreshNodeStyle(NodeId node)
     {
@@ -532,7 +643,7 @@ static int RunNativeWin32ImpellerDemo(
                 break;
             case DesktopKey.Space:
             case DesktopKey.Enter:
-                app.HandleIncrement();
+                showcaseHandle.Component.HandleIncrement();
                 break;
         }
     };
@@ -563,7 +674,7 @@ static int RunNativeWin32ImpellerDemo(
     {
         try
         {
-            return RunScriptedResizeTest(window, backend, arena, pipeline, app, devTools, root, CycleTheme, ToggleF12, screenshotPath);
+            return RunScriptedResizeTest(window, backend, arena, pipeline, showcaseHandle.Component, devTools, root, CycleTheme, ToggleF12, screenshotPath);
         }
         finally
         {
@@ -683,7 +794,7 @@ static int RunNativeWin32ImpellerDemo(
     {
         try
         {
-            return RunScriptedAccessibilityTest(window, backend, arena, pipeline, app, a11yBridge, root);
+            return RunScriptedAccessibilityTest(window, backend, arena, pipeline, showcaseHandle.Component, a11yBridge, root);
         }
         finally
         {
@@ -695,7 +806,7 @@ static int RunNativeWin32ImpellerDemo(
     {
         try
         {
-            return RunScriptedDevToolsTest(window, backend, arena, layout, pipeline, app, configProvider, devTools, devToolsPanel, root, SetF12Enabled, screenshotPath);
+            return RunScriptedDevToolsTest(window, backend, arena, layout, pipeline, showcaseHandle.Component, configProvider, devTools, devToolsPanel, root, SetF12Enabled, screenshotPath);
         }
         finally
         {
@@ -732,12 +843,12 @@ static int RunNativeWin32ImpellerDemo(
             {
                 if (renderedFrames == smokeTestFrames / 3)
                 {
-                    app.HandleIncrement();
+                    showcaseHandle.Component.HandleIncrement();
                     CycleTheme(); // Dark
                 }
                 else if (renderedFrames == (smokeTestFrames * 2) / 3)
                 {
-                    app.HandleIncrement();
+                    showcaseHandle.Component.HandleIncrement();
                     CycleTheme(); // Dark + Compact
                     ToggleF12();
                     // Pick the "+1 Reactive Click" primary button inside toolbar (around x=60, y=132)
@@ -777,7 +888,7 @@ static int RunNativeWin32ImpellerDemo(
                     if (hasActiveInspector)
                     {
                         var snap = devTools.CaptureFullSnapshot(root);
-                        app.TelemetryLine.Value =
+                        showcaseHandle.Component.TelemetryLine.Value =
                             $"FPS: {snap.AverageFps:F1} | Frame: {lastMetrics.TotalFrameMs:F2}ms | RB Hit: {snap.Memory.RepaintBoundaryHitRate * 100.0:F0}% ({snap.Memory.RepaintBoundaryCacheHits}/{snap.Memory.RepaintBoundaryCacheHits + snap.Memory.RepaintBoundaryCacheMisses}) | Presented: {backend.GpuPresentedFrames} | Heap: {snap.Memory.ManagedHeapBytes / 1024.0:F0}KB";
                     }
                     else
@@ -786,7 +897,7 @@ static int RunNativeWin32ImpellerDemo(
                         var rbMisses = pipeline.RepaintBoundaryCacheMisses;
                         var avgFps = pipeline.MetricsHistory.AverageFps();
                         var heapKb = GC.GetTotalMemory(forceFullCollection: false) / 1024.0;
-                        app.TelemetryLine.Value =
+                        showcaseHandle.Component.TelemetryLine.Value =
                             $"FPS: {avgFps:F1} | Frame: {lastMetrics.TotalFrameMs:F2}ms | RB Hit: {pipeline.RepaintBoundaryHitRate * 100.0:F0}% ({rbHits}/{rbHits + rbMisses}) | Presented: {backend.GpuPresentedFrames} | Heap: {heapKb:F0}KB";
                     }
                 }
@@ -905,6 +1016,18 @@ static int RunNativeWin32ImpellerDemo(
     }
 
     return 0;
+}
+
+static string ResolveShowcaseWowUiPath([CallerFilePath] string sourceFilePath = "")
+{
+    var dir = Path.GetDirectoryName(sourceFilePath);
+    if (!string.IsNullOrEmpty(dir))
+    {
+        var candidate = Path.GetFullPath(Path.Combine(dir, "..", "WowUI.Demo.Shared", "ShowcaseApp.wowui"));
+        if (File.Exists(candidate)) return candidate;
+    }
+
+    return Path.Combine(AppContext.BaseDirectory, "ShowcaseApp.wowui");
 }
 
 static int RunScriptedResizeTest(
