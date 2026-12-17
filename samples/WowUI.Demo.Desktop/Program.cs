@@ -87,6 +87,17 @@ if (OperatingSystem.IsLinux())
     return 0;
 }
 
+if (OperatingSystem.IsMacOS())
+{
+    return RunNativeMacOsImpellerDemo(
+        smokeTestFrames > 0 ? smokeTestFrames : 30,
+        singleThreadMode,
+        linuxThemeDark,
+        holdMs,
+        screenshotPath,
+        mainEntryTimestamp);
+}
+
 if (!OperatingSystem.IsWindows())
 {
     RunHeadlessDemo();
@@ -3689,4 +3700,224 @@ static int RunNativeLinuxImpellerDemo(
         $"[LinuxSmoke] {(ok ? "PASS" : "FAIL")} | DisplayServer={session.Backend} | NativeGpu={backend.IsNativeGpuActive} | Backend={backend.BackendName} | Presented={presented}/{smokeTestFrames} | FirstFrameMs={firstFrameMs:F1} | Fonts={backend.RegisteredFontCount} | Clicks={app.ClickCount.Peek()} | Theme={themeTag}");
     window.RequestClose();
     return ok ? 0 : 1;
+}
+
+static int RunNativeMacOsImpellerDemo(
+    int smokeTestFrames,
+    bool singleThreadMode,
+    bool startDark,
+    int holdMs,
+    string? screenshotPath,
+    long mainEntryTimestamp)
+{
+    static double ElapsedMs(long start, long end) => (end - start) * 1000.0 / Stopwatch.Frequency;
+
+    Console.WriteLine("=== WowUI Native GPU Window (macOS Cocoa + CAMetalLayer + Avalonia.NImpeller Metal + .NET 11) ===");
+    using var platform = DesktopPlatformHost.CreateNativeWindow(
+        "WowUI — .NET 11 + Avalonia.NImpeller (macOS Metal)",
+        logicalWidth: 960,
+        logicalHeight: 540);
+    var window = platform.NativeWindow!;
+    var macWindow = window as WowUI.Platform.Desktop.MacOs.MacOsNativeWindow;
+    if (!string.IsNullOrWhiteSpace(screenshotPath))
+    {
+        macWindow?.SetFramebufferReadbackEnabled(true);
+    }
+
+    using var backend = (ImpellerRenderBackend)platform.CreateRenderBackend();
+    if (singleThreadMode)
+    {
+        backend.SetExecutionMode(RenderExecutionMode.SingleThreaded);
+    }
+
+    var drawableSource = platform.MetalDrawableSource;
+    Console.WriteLine(
+        $"[MacOsInit] Device=0x{(macWindow?.MetalDeviceHandle ?? 0):X} | Layer=0x{(macWindow?.MetalLayerHandle ?? 0):X} | Physical={window.PhysicalWidth}x{window.PhysicalHeight} @{window.ScaleFactor:F1}x | NativeGpu={backend.IsNativeGpuActive} | Fonts={backend.RegisteredFontCount}");
+
+    var arena = new NodeArena();
+    var reactive = ReactiveScheduler.Current;
+    var layout = new FlexLayoutEngine(backend.TextMeasurer);
+    var pipeline = new RenderFramePipeline(arena, reactive, layout, backend);
+
+    var isDark = startDark;
+    var configProvider = new ConfigProvider(new ThemeConfig
+    {
+        Algorithms = isDark ? [ThemeAlgorithm.Dark] : [ThemeAlgorithm.Default],
+        Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex("#1677FF") }
+    });
+
+    var root = arena.CreateNode(ElementTag.Root, "AppRoot");
+    using var app = new ShowcaseApp();
+    app.Mount(arena, root);
+
+    void ApplyTheme(bool dark)
+    {
+        isDark = dark;
+        configProvider.UpdateTheme(new ThemeConfig
+        {
+            Algorithms = dark ? [ThemeAlgorithm.Dark] : [ThemeAlgorithm.Default],
+            Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex("#1677FF") }
+        });
+        var theme = configProvider.Theme.Value;
+        pipeline.ClearColorRgba = theme.Alias.ColorBgLayout.Packed;
+        app.LiveThemeText.Value = dark
+            ? "Theme: AntD Dark (#1677FF) | macOS Cocoa + Metal"
+            : "Theme: AntD Light (#1677FF) | macOS Cocoa + Metal";
+        app.ApplyTheme(arena, theme, configProvider.StyleCache);
+        arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
+        pipeline.RequestFrame();
+    }
+
+    app.OnToggleTheme = () => ApplyTheme(!isDark);
+    ApplyTheme(startDark);
+
+    var firstFrameMs = 0.0;
+    var captureLightFrame = !string.IsNullOrWhiteSpace(screenshotPath) && !startDark && smokeTestFrames >= 25;
+    var capturedLight = false;
+    var capturedFinal = false;
+    var finalCaptureWidth = 0;
+    var finalCaptureHeight = 0;
+    var finalDistinctSamples = 0;
+
+    for (var i = 0; i < smokeTestFrames && !window.IsClosing; i++)
+    {
+        window.PollEvents();
+
+        if (i == 5 || i == 10 || i == 15)
+        {
+            app.HandleIncrement();
+        }
+        if (i == 20)
+        {
+            ApplyTheme(!isDark);
+        }
+
+        var armLight = captureLightFrame && i == 18;
+        var armFinal = !string.IsNullOrWhiteSpace(screenshotPath) && i == smokeTestFrames - 1;
+        if ((armLight || armFinal) && drawableSource is not null)
+        {
+            drawableSource.RequestNextFrameCapture();
+        }
+
+        app.TelemetryLine.Value = $"Backend: {backend.BackendName} | Display: Cocoa/CAMetalLayer | Viewport: {window.LogicalWidth:F0}x{window.LogicalHeight:F0} @{window.ScaleFactor:F1}x | Fonts: {backend.RegisteredFontCount} | Frame: {i + 1}/{smokeTestFrames}";
+        pipeline.RequestFrame();
+        _ = pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+        backend.Flush();
+
+        if (i == 0)
+        {
+            firstFrameMs = ElapsedMs(mainEntryTimestamp, Stopwatch.GetTimestamp());
+        }
+
+        if (armLight && drawableSource is not null && drawableSource.TryConsumeCapturedFrame(out var lightBgra, out var lw, out var lh))
+        {
+            var dir = Path.GetDirectoryName(screenshotPath!);
+            var stem = Path.GetFileNameWithoutExtension(screenshotPath!);
+            var ext = Path.GetExtension(screenshotPath!);
+            var lightPath = string.IsNullOrEmpty(dir) ? $"{stem}-light{ext}" : Path.Combine(dir, $"{stem}-light{ext}");
+            SaveBgraBufferAsBmp(lightPath, lightBgra, lw, lh);
+            var lightColors = CountDistinctSampledColors(lightBgra, lw, lh);
+            capturedLight = lightColors >= 8;
+            Console.WriteLine($"[MacOsScreenshot] Saved Light Metal GPU frame to {lightPath} ({lw}x{lh}, DistinctRgbSamples={lightColors})");
+        }
+
+        if (armFinal && drawableSource is not null && drawableSource.TryConsumeCapturedFrame(out var finalBgra, out var fw, out var fh))
+        {
+            SaveBgraBufferAsBmp(screenshotPath!, finalBgra, fw, fh);
+            finalCaptureWidth = fw;
+            finalCaptureHeight = fh;
+            finalDistinctSamples = CountDistinctSampledColors(finalBgra, fw, fh);
+            capturedFinal = finalDistinctSamples >= 8;
+            Console.WriteLine($"[MacOsScreenshot] Saved Final Metal GPU frame to {screenshotPath} ({fw}x{fh}, DistinctRgbSamples={finalDistinctSamples})");
+        }
+    }
+
+    backend.Flush();
+
+    if (holdMs > 0)
+    {
+        var holdSw = Stopwatch.StartNew();
+        while (holdSw.ElapsedMilliseconds < holdMs && !window.IsClosing)
+        {
+            window.PollEvents();
+            Thread.Sleep(16);
+        }
+    }
+
+    var presented = backend.GpuPresentedFrames;
+    var screenshotOk = string.IsNullOrWhiteSpace(screenshotPath) || (capturedFinal && (!captureLightFrame || capturedLight));
+    var ok = backend.IsNativeGpuActive
+        && backend.RegisteredFontCount > 0
+        && presented >= smokeTestFrames
+        && screenshotOk;
+    var themeTag = isDark ? "Dark" : "Light";
+    Console.WriteLine(
+        $"[MacOsSmoke] {(ok ? "PASS" : "FAIL")} | DisplayServer=Cocoa/CAMetalLayer | NativeGpu={backend.IsNativeGpuActive} | Backend={backend.BackendName} | Presented={presented}/{smokeTestFrames} | FirstFrameMs={firstFrameMs:F1} | Fonts={backend.RegisteredFontCount} | Clicks={app.ClickCount.Peek()} | Theme={themeTag} | Screenshot={finalCaptureWidth}x{finalCaptureHeight}(DistinctColors={finalDistinctSamples},Ok={screenshotOk})");
+    window.RequestClose();
+    return ok ? 0 : 1;
+}
+
+static void SaveBgraBufferAsBmp(string outputPath, byte[] bgraPixels, int width, int height)
+{
+    var dir = Path.GetDirectoryName(outputPath);
+    if (!string.IsNullOrEmpty(dir))
+    {
+        Directory.CreateDirectory(dir);
+    }
+
+    var rowStride = ((width * 3) + 3) & ~3;
+    var pixelDataSize = rowStride * height;
+    var fileSize = 54 + pixelDataSize;
+    var bmp = new byte[fileSize];
+
+    // BITMAPFILEHEADER (14 bytes)
+    bmp[0] = (byte)'B';
+    bmp[1] = (byte)'M';
+    BitConverter.TryWriteBytes(bmp.AsSpan(2, 4), fileSize);
+    BitConverter.TryWriteBytes(bmp.AsSpan(10, 4), 54);
+
+    // BITMAPINFOHEADER (40 bytes) — bottom-up 24-bit BGR
+    BitConverter.TryWriteBytes(bmp.AsSpan(14, 4), 40);
+    BitConverter.TryWriteBytes(bmp.AsSpan(18, 4), width);
+    BitConverter.TryWriteBytes(bmp.AsSpan(22, 4), height);
+    BitConverter.TryWriteBytes(bmp.AsSpan(26, 2), (short)1);
+    BitConverter.TryWriteBytes(bmp.AsSpan(28, 2), (short)24);
+    BitConverter.TryWriteBytes(bmp.AsSpan(34, 4), pixelDataSize);
+
+    for (var y = 0; y < height; y++)
+    {
+        var srcRow = y * width * 4;
+        var dstRow = 54 + ((height - 1 - y) * rowStride);
+        for (var x = 0; x < width; x++)
+        {
+            var s = srcRow + (x * 4);
+            var d = dstRow + (x * 3);
+            bmp[d] = bgraPixels[s];
+            bmp[d + 1] = bgraPixels[s + 1];
+            bmp[d + 2] = bgraPixels[s + 2];
+        }
+    }
+
+    File.WriteAllBytes(outputPath, bmp);
+}
+
+static int CountDistinctSampledColors(byte[] bgraPixels, int width, int height)
+{
+    if (width <= 0 || height <= 0 || bgraPixels.Length < width * height * 4) return 0;
+
+    var colors = new HashSet<uint>();
+    var stepX = Math.Max(1, width / 64);
+    var stepY = Math.Max(1, height / 64);
+    for (var y = 0; y < height; y += stepY)
+    {
+        var row = y * width * 4;
+        for (var x = 0; x < width; x += stepX)
+        {
+            var idx = row + (x * 4);
+            uint rgb = ((uint)bgraPixels[idx + 2] << 16) | ((uint)bgraPixels[idx + 1] << 8) | bgraPixels[idx];
+            colors.Add(rgb);
+        }
+    }
+
+    return colors.Count;
 }

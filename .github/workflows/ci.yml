@@ -237,6 +237,52 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      - name: Publish Native AOT Demo.Desktop (osx-arm64) and run live Metal window smoke & screenshot
+        if: matrix.rid == 'osx-arm64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/macos
+          OUT_DIR="artifacts/aot-desktop/osx-arm64"
+          dotnet publish samples/WowUI.Demo.Desktop/WowUI.Demo.Desktop.csproj \
+            -c Release \
+            -r osx-arm64 \
+            -o "$OUT_DIR" \
+            -warnaserror \
+            -nologo
+
+          test -x "$OUT_DIR/WowUI.Demo.Desktop"
+          test -f "$OUT_DIR/libimpeller.dylib"
+          ls -lh "$OUT_DIR/WowUI.Demo.Desktop" "$OUT_DIR/libimpeller.dylib" | tee artifacts/macos/macos-aot-inspect.txt
+          file "$OUT_DIR/WowUI.Demo.Desktop" "$OUT_DIR/libimpeller.dylib" | tee -a artifacts/macos/macos-aot-inspect.txt
+          otool -L "$OUT_DIR/WowUI.Demo.Desktop" | tee -a artifacts/macos/macos-aot-inspect.txt
+
+          "$OUT_DIR/WowUI.Demo.Desktop" \
+            --smoke-test 30 \
+            --screenshot artifacts/macos/macos-metal.bmp | tee artifacts/macos/macos-smoke-result.txt
+
+          test -s artifacts/macos/macos-metal.bmp
+          test -s artifacts/macos/macos-metal-light.bmp
+          sips -s format png artifacts/macos/macos-metal.bmp --out artifacts/macos/macos-metal-dark.png
+          sips -s format png artifacts/macos/macos-metal-light.bmp --out artifacts/macos/macos-metal-light.png
+          rm -f artifacts/macos/macos-metal.bmp artifacts/macos/macos-metal-light.bmp
+          ls -lh artifacts/macos/
+
+          grep -q '\[MacOsSmoke\] PASS' artifacts/macos/macos-smoke-result.txt
+          grep -q 'NativeGpu=True' artifacts/macos/macos-smoke-result.txt
+          grep -q 'Presented=30/30' artifacts/macos/macos-smoke-result.txt
+          grep -q 'Clicks=3' artifacts/macos/macos-smoke-result.txt
+          grep -q 'Theme=Dark' artifacts/macos/macos-smoke-result.txt
+
+      - name: Upload macOS Metal screenshot and AOT verification logs
+        if: always() && matrix.rid == 'osx-arm64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: wowui-macos-metal-evidence
+          path: artifacts/macos/
+          retention-days: 14
+          if-no-files-found: warn
+
   vscode-extension:
     name: VS Code Extension (Bun Test & VSIX Package)
     runs-on: ubuntu-latest

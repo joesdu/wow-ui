@@ -40,6 +40,7 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
     private nint _metalDevice;
     private CursorKind _cursor = CursorKind.Default;
     private bool _pointerCaptured;
+    private bool _hasBeenVisible;
     private int _destroyingNotified;
     private bool _disposed;
 
@@ -159,12 +160,15 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
             ObjCRuntime.SendVoid(_metalLayer, ObjCRuntime.Sel("setContentsScale:"), ScaleFactor);
             ObjCRuntime.SendVoid(_metalLayer, ObjCRuntime.Sel("setDrawableSize:"), new CGSize(PhysicalWidth, PhysicalHeight));
 
-            ObjCRuntime.SendVoid(_contentView, ObjCRuntime.Sel("setWantsLayer:"), (byte)1);
+            // AppKit layer-hosting contract: assign custom CAMetalLayer BEFORE setWantsLayer:YES so AppKit
+            // hosts our Metal layer instead of creating and substituting an internal backing layer.
             ObjCRuntime.SendVoid(_contentView, ObjCRuntime.Sel("setLayer:"), _metalLayer);
+            ObjCRuntime.SendVoid(_contentView, ObjCRuntime.Sel("setWantsLayer:"), (byte)1);
 
             ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("center"));
             ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("makeKeyAndOrderFront:"), 0);
             ObjCRuntime.SendVoid(_nsApp, ObjCRuntime.Sel("activateIgnoringOtherApps:"), (byte)1);
+            _hasBeenVisible = ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isVisible")) != 0;
         }
         finally
         {
@@ -177,6 +181,26 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         return new MacOsMetalDrawableSource(_metalLayer, PhysicalWidth, PhysicalHeight, ScaleFactor, retainLayer: true);
+    }
+
+    /// <summary>
+    /// Configures <c>CAMetalLayer.framebufferOnly</c> (<c>NO</c> when <paramref name="enabled"/> is true) so
+    /// GPU-rendered Metal drawables can be read back via <see cref="MacOsMetalDrawableSource.RequestNextFrameCapture"/>
+    /// for screenshot verification. Must be enabled before acquiring the drawable to capture.
+    /// </summary>
+    public void SetFramebufferReadbackEnabled(bool enabled)
+    {
+        if (_disposed || _metalLayer == 0 || !OperatingSystem.IsMacOS()) return;
+
+        var pool = ObjCRuntime.PushAutoreleasePool();
+        try
+        {
+            ObjCRuntime.SendVoid(_metalLayer, ObjCRuntime.Sel("setFramebufferOnly:"), enabled ? (byte)0 : (byte)1);
+        }
+        finally
+        {
+            ObjCRuntime.PopAutoreleasePool(pool);
+        }
     }
 
     public void SetTitle(string title)
@@ -493,7 +517,11 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
 
         var isMini = ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isMiniaturized")) != 0;
         var isVisible = ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isVisible")) != 0;
-        if (!isVisible && !isMini)
+        if (isVisible)
+        {
+            _hasBeenVisible = true;
+        }
+        else if (_hasBeenVisible && !isMini)
         {
             IsClosing = true;
             return;

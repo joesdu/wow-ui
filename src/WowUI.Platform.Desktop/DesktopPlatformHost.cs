@@ -132,6 +132,9 @@ public sealed class DesktopPlatformHost : IPlatformHost
     /// <summary>Unified cross-platform native desktop window instance across Windows, macOS, and Linux.</summary>
     public INativeDesktopWindow? NativeWindow => _nativeWindow;
 
+    /// <summary>Active macOS <see cref="MacOsMetalDrawableSource"/> once <see cref="CreateRenderBackend"/> attaches Metal.</summary>
+    public MacOsMetalDrawableSource? MetalDrawableSource => _surfaceProvider as MacOsMetalDrawableSource;
+
     public IClipboard Clipboard => _clipboard;
     public IImeBridge ImeBridge => _imeBridge;
     public IAccessibilityBridge AccessibilityBridge => _accessibilityBridge;

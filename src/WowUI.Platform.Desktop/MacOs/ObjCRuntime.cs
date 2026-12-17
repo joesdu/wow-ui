@@ -41,6 +41,24 @@ public struct NSRange(nuint location, nuint length)
     public nuint Length = length;
 }
 
+/// <summary>Blittable Metal <c>MTLOrigin</c> structure (24 bytes on 64-bit macOS).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct MtlOrigin(nuint x, nuint y, nuint z)
+{
+    public nuint X = x;
+    public nuint Y = y;
+    public nuint Z = z;
+}
+
+/// <summary>Blittable Metal <c>MTLSize</c> structure (24 bytes on 64-bit macOS).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct MtlSize(nuint width, nuint height, nuint depth)
+{
+    public nuint Width = width;
+    public nuint Height = height;
+    public nuint Depth = depth;
+}
+
 /// <summary>
 /// Pure native, zero-external-dependency Objective-C runtime and Metal/AppKit/QuartzCore P/Invoke bindings
 /// using <see cref="LibraryImportAttribute"/> against <c>/usr/lib/libobjc.A.dylib</c> (Native AOT safe).
@@ -249,6 +267,23 @@ public static unsafe partial class ObjCRuntime
 
     [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
     internal static partial nint SendIntPtr(nint receiver, nint selector, nuint arg1);
+
+    [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
+    internal static partial nint SendIntPtr(nint receiver, nint selector, nuint arg1, nuint arg2);
+
+    [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
+    internal static partial void SendVoidMetalBlitCopy(
+        nint receiver,
+        nint selector,
+        nint sourceTexture,
+        nuint sourceSlice,
+        nuint sourceLevel,
+        MtlOrigin sourceOrigin,
+        MtlSize sourceSize,
+        nint destinationBuffer,
+        nuint destinationOffset,
+        nuint destinationBytesPerRow,
+        nuint destinationBytesPerImage);
 
     [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
     internal static partial nint SendIntPtr(nint receiver, nint selector, double arg1);

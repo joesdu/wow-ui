@@ -1347,4 +1347,32 @@ public sealed class CrossPlatformDesktopTests
         Assert.IsType<InvalidOperationException>(reEntrantResizeError);
         Assert.True(backend.IsDisposed);
     }
+
+    [Fact]
+    public void MacOsMetalBlitStructsAndFrameCaptureState_MatchNativeAbiAndContract()
+    {
+        Assert.Equal(nint.Size * 3, Marshal.SizeOf<MtlOrigin>());
+        Assert.Equal(nint.Size * 3, Marshal.SizeOf<MtlSize>());
+
+        var released = new List<nint>();
+        using var source = new MacOsMetalDrawableSource(
+            acquireDrawable: () => 0xC001,
+            releaseDrawable: h => released.Add(h),
+            initialPhysicalWidth: 1920,
+            initialPhysicalHeight: 1080,
+            initialScaleFactor: 2f);
+
+        Assert.False(source.IsFrameCapturePending);
+        Assert.False(source.TryConsumeCapturedFrame(out var emptyPixels, out var w, out var h));
+        Assert.Empty(emptyPixels);
+        Assert.Equal(0, w);
+        Assert.Equal(0, h);
+
+        source.RequestNextFrameCapture();
+        Assert.True(source.IsFrameCapturePending);
+
+        // Simulated release hook runs without touching live Obj-C runtime on non-macOS hosts.
+        source.ReleaseDrawable(0xC001);
+        Assert.Equal([(nint)0xC001], released);
+    }
 }
