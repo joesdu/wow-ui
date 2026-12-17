@@ -406,17 +406,37 @@ static int RunNativeWin32ImpellerDemo(
                 window.SetCursor(CursorKind.Default);
             }
         }
-        if (f12Enabled)
+        if (f12Enabled || devTools.Overlay.IsPickerActive)
         {
-            devTools.Overlay.HoveredNode = !hit.IsNone && devTools.IsNodeExcluded(hit)
-                ? NodeId.None
-                : hit;
+            var inspectHit = !hit.IsNone && devTools.IsNodeExcluded(hit) ? NodeId.None : hit;
+            devTools.Overlay.HoveredNode = inspectHit;
+            if (devTools.Overlay.IsPickerActive && !inspectHit.IsNone)
+            {
+                window.SetCursor(CursorKind.Crosshair);
+            }
         }
     };
 
+    var pickerConsumedDown = false;
     window.PointerDown += (lx, ly) =>
     {
         var hit = layout.HitTest(arena, root, lx, ly);
+        if (devTools.Overlay.IsPickerActive && !hit.IsNone && arena.IsAlive(hit) && !devTools.IsNodeExcluded(hit))
+        {
+            pickerConsumedDown = true;
+            pressedNode = NodeId.None;
+            devTools.Overlay.HoveredNode = NodeId.None;
+            devTools.Overlay.SelectedNode = hit;
+            devTools.Overlay.IsPickerActive = false;
+            if (devToolsPanel.IsOpen)
+            {
+                devToolsPanel.SelectTab(DevToolsTab.Elements);
+            }
+            window.SetCursor(CursorKind.Default);
+            return;
+        }
+
+        pickerConsumedDown = false;
         pressedNode = hit;
         if (!hit.IsNone && arena.IsAlive(hit))
         {
@@ -431,6 +451,12 @@ static int RunNativeWin32ImpellerDemo(
 
     window.PointerUp += (lx, ly) =>
     {
+        if (pickerConsumedDown)
+        {
+            pickerConsumedDown = false;
+            return;
+        }
+
         var hit = layout.HitTest(arena, root, lx, ly);
         if (!pressedNode.IsNone && arena.IsAlive(pressedNode))
         {
@@ -468,12 +494,32 @@ static int RunNativeWin32ImpellerDemo(
         _ = arena.DispatchEvent(target, EventKind.TextInput);
     };
 
+    window.VirtualKeyDown += (vk, mods) =>
+    {
+        if (vk == VirtualKey.C && (mods & KeyModifiers.Control) != 0 && (mods & KeyModifiers.Shift) != 0)
+        {
+            if (!f12Enabled) SetF12Enabled(true);
+            devTools.Overlay.IsPickerActive = !devTools.Overlay.IsPickerActive;
+            if (devToolsPanel.IsOpen) devToolsPanel.Refresh();
+        }
+    };
+
     window.KeyDown += key =>
     {
         switch (key)
         {
             case DesktopKey.Escape:
-                window.RequestClose();
+                if (devTools.Overlay.IsPickerActive)
+                {
+                    devTools.Overlay.IsPickerActive = false;
+                    devTools.Overlay.HoveredNode = NodeId.None;
+                    window.SetCursor(CursorKind.Default);
+                    if (devToolsPanel.IsOpen) devToolsPanel.Refresh();
+                }
+                else
+                {
+                    window.RequestClose();
+                }
                 break;
             case DesktopKey.KeyT:
                 CycleTheme();

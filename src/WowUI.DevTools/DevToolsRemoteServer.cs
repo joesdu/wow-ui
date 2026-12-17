@@ -798,151 +798,332 @@ public sealed class DevToolsRemoteServer : IDisposable
 <title>WowUI F12 DevTools v2</title>
 <style>
   :root {
-    --bg: #111318; --panel: #191d24; --panel-2: #202630; --border: #2e3644;
-    --text: #e6ebf5; --muted: #8b95a7; --accent: #4096ff; --ok: #52c41a; --warn: #faad14; --err: #ff4d4f;
+    --bg: #14171d; --surface: #1b1f27; --surface-2: #222733; --surface-3: #101318;
+    --border: #2e3545; --text: #e6ecf7; --muted: #8a96ab; --accent: #4096ff;
+    --cyan: #36cfc9; --ok: #52c41a; --warn: #faad14; --err: #ff4d4f; --magenta: #ff6496;
   }
   * { box-sizing: border-box; }
-  body { margin:0; font-family: ui-monospace, SFMono-Regular, Consolas, "Segoe UI", monospace; background:var(--bg); color:var(--text); font-size:12px; }
-  header { padding:10px 14px; background:var(--panel); border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
-  .brand { display:flex; align-items:center; gap:10px; }
-  .pill { padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; background:#253349; color:#7cc0ff; border:1px solid #355078; }
-  .pill.live { background:#16301b; color:#73d13d; border-color:#2b6333; }
-  .pill.err { background:#38191c; color:#ff7875; border-color:#692c32; }
-  .toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
-  button { background:var(--panel-2); color:var(--text); border:1px solid var(--border); border-radius:5px; padding:4px 9px; cursor:pointer; font-family:inherit; font-size:11px; }
-  button:hover { border-color:var(--accent); color:#fff; }
-  button.active { background:#153459; border-color:var(--accent); color:#91caff; }
-  input, select { background:#12161c; color:var(--text); border:1px solid var(--border); border-radius:4px; padding:4px 6px; font-family:inherit; font-size:11px; }
-  input[type="number"] { width:64px; }
-  main { display:grid; grid-template-columns: 1.15fr 1fr; gap:10px; padding:10px; }
-  section { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:8px; min-height:260px; }
-  h3 { margin:0; color:var(--accent); font-size:12px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border); padding-bottom:6px; }
-  .split { display:grid; grid-template-columns: 1.1fr 0.9fr; gap:10px; min-height:240px; }
-  .tree { overflow:auto; max-height:300px; background:#13171d; border:1px solid var(--border); border-radius:6px; padding:6px; }
-  .tree-row { padding:3px 6px; border-radius:4px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:flex; align-items:center; gap:5px; }
-  .tree-row:hover { background:#222a36; }
-  .tree-row.selected { background:#183a66; outline:1px solid var(--accent); }
-  .tag { color:#56b6c2; }
-  .cls { color:#e5c07b; }
-  .dbg { color:#c678dd; }
-  .txt { color:#98c379; font-style:italic; }
-  .rb { background:#591939; color:#ff85c0; font-size:10px; padding:0 4px; border-radius:3px; }
-  .box-margin { background:rgba(246,178,107,0.18); border:1px dashed #f6b26b; padding:8px; border-radius:4px; text-align:center; }
-  .box-border { background:rgba(255,229,153,0.16); border:1px solid #ffe599; padding:8px; border-radius:3px; }
-  .box-padding { background:rgba(147,196,125,0.18); border:1px dashed #93c47d; padding:8px; border-radius:3px; }
-  .box-content { background:rgba(111,168,220,0.28); border:1px solid #4096ff; padding:8px 4px; border-radius:2px; font-weight:600; color:#e6f4ff; }
-  .box-label { font-size:10px; color:var(--muted); margin-bottom:4px; }
-  .grid-2 { display:grid; grid-template-columns: 1fr 1fr; gap:6px; }
-  .kv { display:flex; justify-content:space-between; align-items:center; background:#14181f; border:1px solid #262d39; border-radius:4px; padding:4px 7px; gap:6px; }
-  .swatch { width:14px; height:14px; border-radius:3px; border:1px solid #4b5568; display:inline-block; vertical-align:middle; margin-right:5px; }
-  .status-line { font-size:11px; color:var(--muted); min-height:16px; }
-  canvas { width:100%; height:170px; background:#12161c; border:1px solid var(--border); border-radius:6px; display:block; }
-  .legend { display:flex; flex-wrap:wrap; gap:10px; font-size:11px; color:var(--muted); }
-  .legend span { display:inline-flex; align-items:center; gap:4px; }
-  .dot { width:9px; height:9px; border-radius:2px; display:inline-block; }
-  @media (max-width: 980px) { main, .split { grid-template-columns: 1fr; } }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; font-family: ui-monospace, SFMono-Regular, Consolas, "Segoe UI", monospace; background: var(--bg); color: var(--text); font-size: 12px; overflow: hidden; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px; height: 38px; background: var(--surface); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+  .topbar-left, .topbar-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .tabs { display: flex; align-items: stretch; height: 38px; gap: 2px; margin-left: 6px; }
+  .tab { background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); padding: 0 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .tab:hover { color: var(--text); background: rgba(255,255,255,0.03); }
+  .tab.active { color: #91caff; border-bottom-color: var(--accent); background: rgba(64,150,255,0.08); }
+  .pill { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #233046; color: #8cc4ff; border: 1px solid #355078; white-space: nowrap; }
+  .pill.live { background: #142f1a; color: #73d13d; border-color: #2b6333; }
+  .pill.err { background: #38191c; color: #ff7875; border-color: #692c32; }
+  button { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; cursor: pointer; font-family: inherit; font-size: 11px; transition: border-color .12s, background .12s; }
+  button:hover { border-color: var(--accent); color: #fff; }
+  button.active { background: #153459; border-color: var(--accent); color: #91caff; }
+  button.picker-on { background: #113e42; border-color: var(--cyan); color: #87e8de; }
+  button.magenta-on { background: #4e1634; border-color: var(--magenta); color: #ffadd2; }
+  button.danger { background: #381b22; border-color: #7d303c; color: #ffa39e; }
+  button.danger:hover { background: #5a222d; border-color: var(--err); color: #fff; }
+  input, select { background: var(--surface-3); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; font-family: inherit; font-size: 11px; }
+  input:focus, select:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+  input[type="color"] { width: 28px; height: 22px; padding: 1px; cursor: pointer; }
+  input[type="range"] { padding: 0; accent-color: var(--accent); }
+  .workspace { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+  .panel-view { display: none; flex: 1; min-height: 0; overflow: auto; padding: 10px; gap: 10px; }
+  .panel-view.active { display: flex; }
+  .elements-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 1.15fr 1fr; gap: 10px; }
+  .col { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 9px; display: flex; flex-direction: column; gap: 7px; }
+  .card-hd { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid var(--border); padding-bottom: 5px; font-weight: 600; color: #91caff; font-size: 12px; }
+  .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .tree-wrap { flex: 1; min-height: 180px; overflow: auto; background: var(--surface-3); border: 1px solid var(--border); border-radius: 5px; padding: 5px; }
+  .tree-row { padding: 3px 6px; border-radius: 4px; cursor: pointer; white-space: nowrap; display: flex; align-items: center; gap: 5px; user-select: none; }
+  .tree-row:hover { background: #1e2634; }
+  .tree-row.selected { background: #173a68; outline: 1px solid var(--accent); }
+  .tree-row.match { background: rgba(250,173,20,0.16); }
+  .twisty { display: inline-block; width: 12px; color: var(--muted); text-align: center; cursor: pointer; }
+  .tag { color: #56b6c2; }
+  .cls { color: #e5c07b; }
+  .dbg { color: #c678dd; }
+  .txt { color: #98c379; font-style: italic; }
+  .rb { background: #591939; color: #ff85c0; font-size: 10px; padding: 0 4px; border-radius: 3px; }
+  .mod-dot { color: var(--warn); font-weight: 700; }
+  .breadcrumb { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 11px; color: var(--muted); padding: 4px 6px; background: var(--surface-3); border: 1px solid var(--border); border-radius: 4px; }
+  .crumb-btn { background: transparent; border: none; color: #91caff; padding: 1px 4px; font-size: 11px; }
+  .crumb-btn:hover { background: rgba(64,150,255,0.16); border-radius: 3px; }
+  .box-margin { background: rgba(246,178,107,0.18); border: 1px dashed #f6b26b; padding: 7px; border-radius: 4px; text-align: center; }
+  .box-border { background: rgba(255,229,153,0.16); border: 1px solid #ffe599; padding: 7px; border-radius: 3px; }
+  .box-padding { background: rgba(147,196,125,0.18); border: 1px dashed #93c47d; padding: 7px; border-radius: 3px; }
+  .box-content { background: rgba(111,168,220,0.28); border: 1px solid var(--accent); padding: 7px 4px; border-radius: 2px; font-weight: 600; color: #e6f4ff; }
+  .box-lbl { font-size: 10px; color: #c7d2e4; margin-bottom: 4px; }
+  .box-edit { cursor: pointer; padding: 0 3px; border-radius: 2px; }
+  .box-edit:hover { background: rgba(255,255,255,0.16); color: #fff; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 4px; background: #1e2838; border: 1px solid #354764; font-size: 11px; }
+  .chip button { padding: 0 4px; border: none; background: transparent; color: #ff8585; }
+  .override-list { display: flex; flex-direction: column; gap: 4px; background: var(--surface-3); border: 1px solid var(--border); border-radius: 5px; padding: 6px; font-size: 11px; }
+  .override-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 2px 4px; border-radius: 3px; }
+  .override-item:hover { background: #1d2431; }
+  .prop-k { color: #79c0ff; }
+  .prop-v { color: #ffa657; }
+  .slider-grid { display: grid; grid-template-columns: 78px 1fr 48px; align-items: center; gap: 5px; font-size: 11px; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .kpi { background: var(--surface-3); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; }
+  .kpi-lbl { font-size: 10px; color: var(--muted); }
+  .kpi-val { font-size: 16px; font-weight: 700; color: var(--text); }
+  .kv { display: flex; justify-content: space-between; align-items: center; background: var(--surface-3); border: 1px solid #262d39; border-radius: 4px; padding: 4px 7px; gap: 6px; }
+  .swatch { width: 13px; height: 13px; border-radius: 3px; border: 1px solid #556178; display: inline-block; vertical-align: middle; margin-right: 5px; }
+  canvas { width: 100%; background: var(--surface-3); border: 1px solid var(--border); border-radius: 6px; display: block; }
+  .minimap-canvas { height: 150px; cursor: crosshair; }
+  .chart-canvas { height: 220px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 4px; }
+  .dot { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+  table { width: 100%; border-collapse: collapse; font-size: 11px; background: var(--surface-3); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #232a36; }
+  th { color: #91caff; background: #181d26; }
+  .delta-pos { color: #ff7875; font-weight: 600; }
+  .delta-ok { color: #73d13d; font-weight: 600; }
+  .statusbar { height: 24px; padding: 0 10px; background: var(--surface); border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--muted); flex-shrink: 0; }
+  .scroll-pane { overflow: auto; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+  @media (max-width: 980px) { .elements-grid, .grid-4 { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
-<header>
-  <div class="brand">
-    <strong>WowUI F12 DevTools v2</strong>
+<div class="topbar">
+  <div class="topbar-left">
+    <button id="btnPicker" title="Toggle Element Picker in native window (Ctrl+Shift+C)">Pick Element</button>
+    <div class="tabs">
+      <button class="tab active" data-tab="elements">Elements</button>
+      <button class="tab" data-tab="performance">Performance</button>
+      <button class="tab" data-tab="memory">Memory</button>
+      <button class="tab" data-tab="tokens">Tokens</button>
+    </div>
+  </div>
+  <div class="topbar-right">
+    <button id="btnBounds">Bounds</button>
+    <button id="btnRepaint">Repaint</button>
+    <button id="btnForceGcTop">Force GC</button>
+    <span id="summaryStats" class="pill">FPS --</span>
     <span id="connPill" class="pill">Connecting WS...</span>
-    <span id="summaryStats" class="status-line">FPS: --</span>
   </div>
-  <div class="toolbar">
-    <button id="btnBounds">Layout Bounds</button>
-    <button id="btnRepaint">Repaint Boundaries</button>
-    <button id="btnClearSel">Clear Selection</button>
-    <input id="pickX" type="number" value="60" title="Logical X" />
-    <input id="pickY" type="number" value="132" title="Logical Y" />
-    <button id="btnPick">Pick (X,Y)</button>
-  </div>
-</header>
+</div>
 
-<main>
-  <section>
-    <h3><span>Elements Tree &amp; 4-Layer Box Model</span><span id="selectedLabel" class="status-line">No node selected</span></h3>
-    <div class="split">
-      <div id="tree" class="tree">Waiting for snapshot...</div>
-      <div>
-        <div class="box-margin">
-          <div class="box-label" id="bmMargin">margin: 0</div>
-          <div class="box-border">
-            <div class="box-label" id="bmBorder">border: 0</div>
-            <div class="box-padding">
-              <div class="box-label" id="bmPadding">padding: 0</div>
-              <div class="box-content" id="bmContent">0 x 0</div>
+<div class="workspace">
+  <!-- TAB 1: ELEMENTS & LIVE STYLE EDITOR -->
+  <div id="tab-elements" class="panel-view active">
+    <div class="elements-grid">
+      <div class="col">
+        <div class="card" style="flex:1; min-height:0;">
+          <div class="card-hd">
+            <span>Elements Tree</span>
+            <div class="row">
+              <input id="treeFilter" type="text" placeholder="Filter tag / .class / #name / text..." style="width:185px;" />
+              <button id="btnExpandAll">Expand</button>
+              <button id="btnCollapseAll">Collapse</button>
+              <button id="btnClearSel">Clear</button>
             </div>
           </div>
+          <div id="breadcrumb" class="breadcrumb">No element selected</div>
+          <div id="tree" class="tree-wrap">Waiting for WebSocket snapshot...</div>
         </div>
-        <div style="margin-top:8px; display:flex; flex-direction:column; gap:6px;">
-          <strong style="color:#91caff;">Live Inline Style Editor</strong>
-          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <div class="card">
+          <div class="card-hd">
+            <span>Interactive Viewport Minimap (Hover to Highlight, Click to Pick)</span>
+            <span id="vpLabel" style="color:var(--muted); font-weight:400;">--</span>
+          </div>
+          <canvas id="viewportCanvas" class="minimap-canvas" width="520" height="150"></canvas>
+        </div>
+      </div>
+
+      <div class="col scroll-pane">
+        <div class="card">
+          <div class="card-hd">
+            <span>4-Layer Box Model (Click edges to edit)</span>
+            <span id="selectedLabel" style="color:var(--muted); font-weight:400;">No node selected</span>
+          </div>
+          <div class="box-margin">
+            <div class="box-lbl">margin: <span class="box-edit" id="bmMargin" title="Click to edit margin">--</span></div>
+            <div class="box-border">
+              <div class="box-lbl">border: <span class="box-edit" id="bmBorder" title="Click to edit borderWidth">--</span></div>
+              <div class="box-padding">
+                <div class="box-lbl">padding: <span class="box-edit" id="bmPadding" title="Click to edit padding">--</span></div>
+                <div class="box-content" id="bmContent">-- x --</div>
+              </div>
+            </div>
+          </div>
+          <div class="row">
+            <span style="color:var(--muted);">:hov</span>
+            <button class="hov-btn" data-state="hover">:hover</button>
+            <button class="hov-btn" data-state="active">:active</button>
+            <button class="hov-btn" data-state="focus">:focus</button>
+            <button class="hov-btn" data-state="focus-visible">:focus-visible</button>
+            <button class="hov-btn" data-state="disabled">:disabled</button>
+            <button class="hov-btn" data-state="loading">:loading</button>
+          </div>
+          <div class="row">
+            <span style="color:var(--muted);">.cls</span>
+            <div id="classChips" class="row"></div>
+            <input id="addClassInput" type="text" placeholder="+ class" style="width:86px;" />
+            <button id="btnAddClass">Add</button>
+          </div>
+          <div class="row">
+            <span style="color:var(--muted);">Text</span>
+            <input id="nodeTextInput" type="text" placeholder="Edit element text..." style="flex:1;" />
+            <button id="btnSetText">Set Text</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-hd">
+            <span>Live Inline Style Editor (element.style)</span>
+            <button id="btnClearStyle" class="danger">Clear All</button>
+          </div>
+          <div id="inlineOverrides" class="override-list"><span style="color:var(--muted);">(no inline overrides)</span></div>
+          <div class="row">
+            <label class="row">Bg <input id="pickBg" type="color" value="#1677ff" /></label>
+            <label class="row">Text <input id="pickFg" type="color" value="#ffffff" /></label>
+            <label class="row">Border <input id="pickBd" type="color" value="#4096ff" /></label>
+            <select id="selFlexDir" title="flexDirection">
+              <option value="column">column</option>
+              <option value="row">row</option>
+            </select>
+          </div>
+          <div class="slider-grid">
+            <span>opacity</span><input id="slOpacity" type="range" min="0" max="1" step="0.05" value="1" /><span id="valOpacity">1.00</span>
+            <span>radius</span><input id="slRadius" type="range" min="0" max="32" step="1" value="6" /><span id="valRadius">6px</span>
+            <span>fontSize</span><input id="slFont" type="range" min="8" max="44" step="1" value="14" /><span id="valFont">14px</span>
+            <span>padding</span><input id="slPad" type="range" min="0" max="40" step="1" value="8" /><span id="valPad">8px</span>
+            <span>gap</span><input id="slGap" type="range" min="0" max="32" step="1" value="8" /><span id="valGap">8px</span>
+            <span>translateX</span><input id="slTx" type="range" min="-120" max="120" step="2" value="0" /><span id="valTx">0px</span>
+            <span>translateY</span><input id="slTy" type="range" min="-120" max="120" step="2" value="0" /><span id="valTy">0px</span>
+          </div>
+          <div class="row">
             <select id="styleProp">
               <option value="background">background</option>
               <option value="color">color</option>
               <option value="borderColor">borderColor</option>
+              <option value="borderWidth">borderWidth</option>
               <option value="borderRadius">borderRadius</option>
               <option value="fontSize">fontSize</option>
+              <option value="fontWeight">fontWeight</option>
               <option value="opacity">opacity</option>
               <option value="width">width</option>
               <option value="height">height</option>
               <option value="padding">padding</option>
               <option value="margin">margin</option>
+              <option value="gap">gap</option>
+              <option value="flexDirection">flexDirection</option>
+              <option value="justifyContent">justifyContent</option>
+              <option value="alignItems">alignItems</option>
               <option value="translateX">translateX</option>
               <option value="translateY">translateY</option>
+              <option value="scale">scale</option>
+              <option value="rotate">rotate</option>
             </select>
-            <input id="styleVal" type="text" value="#722ED1" placeholder="#1677FF / 0.8 / 16px" style="flex:1; min-width:110px;" />
+            <input id="styleVal" type="text" value="#722ED1" placeholder="#1677FF / 0.8 / 16px" style="flex:1; min-width:100px;" />
             <button id="btnApplyStyle">Apply</button>
-            <button id="btnClearStyle">Clear</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-hd">
+            <span>Computed Styles</span>
+            <input id="computedFilter" type="text" placeholder="Filter computed..." style="width:140px;" />
           </div>
           <div id="computedSummary" class="grid-2"></div>
-          <div id="cmdStatus" class="status-line">Ready.</div>
         </div>
       </div>
     </div>
-  </section>
+  </div>
 
-  <section>
-    <h3><span>Design Tokens &amp; Live Theme Editor</span><span id="themeHash" class="status-line">Hash: --</span></h3>
-    <div class="toolbar">
-      <button id="btnLight">Light</button>
-      <button id="btnDark">Dark</button>
-      <button id="btnCompact">Dark + Compact</button>
-      <label style="display:inline-flex;align-items:center;gap:4px;">Primary <input id="primaryPicker" type="color" value="#1677ff" /></label>
-      <label style="display:inline-flex;align-items:center;gap:4px;"><input id="motionToggle" type="checkbox" checked /> Motion</label>
-      <button id="btnApplyTheme">Apply Tokens</button>
+  <!-- TAB 2: PERFORMANCE FLAMEGRAPH -->
+  <div id="tab-performance" class="panel-view" style="flex-direction:column;">
+    <div class="grid-4" id="perfKpis"></div>
+    <div class="card" style="flex:1; min-height:0;">
+      <div class="card-hd">
+        <span>6-Stage Frame Timing Flamegraph (Hover bar for breakdown)</span>
+        <span id="frameHeadline" style="color:var(--muted); font-weight:400;">0 frames</span>
+      </div>
+      <canvas id="flameCanvas" class="chart-canvas" width="960" height="220"></canvas>
+      <div id="flameHoverInfo" style="font-size:11px; color:#91caff; min-height:16px;">Hover over any frame bar to inspect 6-stage timings.</div>
+      <div class="legend">
+        <span><i class="dot" style="background:#597ef7"></i>Input</span>
+        <span><i class="dot" style="background:#b37feb"></i>Reactive</span>
+        <span><i class="dot" style="background:#f759ab"></i>Style</span>
+        <span><i class="dot" style="background:#ffa940"></i>Layout</span>
+        <span><i class="dot" style="background:#73d13d"></i>Paint</span>
+        <span><i class="dot" style="background:#36cfc9"></i>GPU</span>
+        <span style="color:#52c41a;">--- 8.33ms (120fps)</span>
+        <span style="color:#ff7875;">--- 16.67ms (60fps)</span>
+      </div>
     </div>
-    <div id="tokenGrid" class="grid-2"></div>
-  </section>
+  </div>
 
-  <section>
-    <h3><span>6-Stage Frame Timing Flamegraph</span><span id="frameHeadline" class="status-line">0 frames</span></h3>
-    <canvas id="flameCanvas" width="560" height="170"></canvas>
-    <div class="legend">
-      <span><i class="dot" style="background:#597ef7"></i>Input</span>
-      <span><i class="dot" style="background:#b37feb"></i>Reactive</span>
-      <span><i class="dot" style="background:#f759ab"></i>Style</span>
-      <span><i class="dot" style="background:#ffa940"></i>Layout</span>
-      <span><i class="dot" style="background:#73d13d"></i>Paint</span>
-      <span><i class="dot" style="background:#36cfc9"></i>GPU</span>
-      <span style="color:#52c41a;">--- 8.33ms (120fps)</span>
-      <span style="color:#ff7875;">--- 16.67ms (60fps)</span>
+  <!-- TAB 3: MEMORY & HEAP SNAPSHOT DIFF -->
+  <div id="tab-memory" class="panel-view" style="flex-direction:column;">
+    <div class="grid-4" id="memKpis"></div>
+    <div class="card">
+      <div class="card-hd">
+        <span>Memory, GC &amp; GPU Texture Trend</span>
+        <div class="row">
+          <span id="memHeadline" style="color:var(--muted); font-weight:400;">--</span>
+          <button id="btnForceGc">Force GC</button>
+          <button id="btnTakeSnap" class="active">Take Heap Snapshot</button>
+          <button id="btnClearSnaps">Clear Snapshots</button>
+        </div>
+      </div>
+      <canvas id="memCanvas" class="chart-canvas" width="960" height="210"></canvas>
+      <div class="legend">
+        <span><i class="dot" style="background:#4096ff"></i>Managed Heap KB</span>
+        <span><i class="dot" style="background:#73d13d"></i>Arena Nodes</span>
+        <span><i class="dot" style="background:#faad14"></i>GPU Tex KB</span>
+      </div>
     </div>
-  </section>
+    <div class="card">
+      <div class="card-hd">
+        <span>Heap Snapshots &amp; Leak Delta Comparison</span>
+        <span style="color:var(--muted); font-weight:400;">Compare Δ Heap / Δ Nodes / Δ Effects / Δ GPU Tex</span>
+      </div>
+      <div id="memGrid" class="grid-2"></div>
+      <table>
+        <thead>
+          <tr><th>#</th><th>Time</th><th>Managed Heap</th><th>Δ Heap</th><th>Working Set</th><th>Arena Nodes</th><th>Δ Nodes</th><th>Effects</th><th>GPU Tex</th><th>GC (0/1/2)</th></tr>
+        </thead>
+        <tbody id="snapTableBody">
+          <tr><td colspan="10" style="color:var(--muted); text-align:center;">Click "Take Heap Snapshot" before and after UI interactions to inspect exact memory &amp; node deltas.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
 
-  <section>
-    <h3><span>Memory, GC &amp; GPU Texture Trend</span><span id="memHeadline" class="status-line">--</span></h3>
-    <canvas id="memCanvas" width="560" height="170"></canvas>
-    <div class="legend">
-      <span><i class="dot" style="background:#4096ff"></i>Heap KB</span>
-      <span><i class="dot" style="background:#73d13d"></i>Arena Nodes</span>
-      <span><i class="dot" style="background:#faad14"></i>GPU Tex KB</span>
+  <!-- TAB 4: DESIGN TOKENS & THEME EDITOR -->
+  <div id="tab-tokens" class="panel-view" style="flex-direction:column;">
+    <div class="card">
+      <div class="card-hd">
+        <span>Design Tokens &amp; Live Theme Editor</span>
+        <span id="themeHash" style="color:var(--muted); font-weight:400;">Hash: --</span>
+      </div>
+      <div class="row">
+        <button id="btnLight">Light</button>
+        <button id="btnDark">Dark</button>
+        <button id="btnCompact">Dark + Compact</button>
+        <label class="row">Primary <input id="primaryPicker" type="color" value="#1677ff" /></label>
+        <button class="brand-swatch" data-hex="#1677FF" style="background:#1677FF;width:22px;height:22px;"></button>
+        <button class="brand-swatch" data-hex="#722ED1" style="background:#722ED1;width:22px;height:22px;"></button>
+        <button class="brand-swatch" data-hex="#13C2C2" style="background:#13C2C2;width:22px;height:22px;"></button>
+        <button class="brand-swatch" data-hex="#52C41A" style="background:#52C41A;width:22px;height:22px;"></button>
+        <button class="brand-swatch" data-hex="#FA541C" style="background:#FA541C;width:22px;height:22px;"></button>
+        <button class="brand-swatch" data-hex="#EB2F96" style="background:#EB2F96;width:22px;height:22px;"></button>
+        <label class="row"><input id="motionToggle" type="checkbox" checked /> Motion</label>
+        <button id="btnApplyTheme">Apply Tokens</button>
+      </div>
+      <div id="tokenGrid" class="grid-2"></div>
     </div>
-    <div id="memGrid" class="grid-2"></div>
-  </section>
-</main>
+  </div>
+</div>
+
+<div class="statusbar">
+  <span id="cmdStatus">Ready — WebSocket DevTools F12.</span>
+  <span id="gpuStatus">Backend: --</span>
+</div>
 
 <script>
 (() => {
@@ -951,10 +1132,29 @@ public sealed class DevToolsRemoteServer : IDisposable
   let lastThemeHash = null;
   let selectedNodeId = 0;
   let nodeIndex = new Map();
+  let parentIndex = new Map();
+  let collapsedIds = new Set();
+  let memSnapshots = [];
   let reqSeq = 1;
   let fallbackTimer = null;
+  let lastSyncedNodeId = -1;
 
   const $ = id => document.getElementById(id);
+
+  // Tab switching
+  document.querySelectorAll('.tab').forEach(btn => {
+    btn.onclick = () => {
+      document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.panel-view').forEach(p => p.classList.remove('active'));
+      btn.classList.add('active');
+      $('tab-' + btn.dataset.tab).classList.add('active');
+      if (lastSnapshot) {
+        drawFlamegraph(lastSnapshot.recentFrames || []);
+        drawMemoryTrend(lastSnapshot.memoryTrend || [], lastSnapshot.memory);
+        drawMinimap(lastSnapshot);
+      }
+    };
+  });
 
   function setConnState(text, cls) {
     const el = $('connPill');
@@ -985,21 +1185,19 @@ public sealed class DevToolsRemoteServer : IDisposable
     const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
     ws = new WebSocket(proto + location.host + '/ws');
     ws.onopen = () => {
-      setConnState('WebSocket Live', 'live');
+      setConnState('WS Live', 'live');
       if (fallbackTimer) { clearInterval(fallbackTimer); fallbackTimer = null; }
     };
     ws.onmessage = ev => {
       try {
         const msg = JSON.parse(ev.data);
-        if (msg.result) {
+        if (msg.result && msg.result.command !== 'hoverNode' && msg.result.command !== 'hoverAt') {
           $('cmdStatus').textContent = (msg.result.success ? '[OK] ' : '[ERR] ') + (msg.result.message || msg.result.command);
-          if (typeof msg.result.selectedNodeId === 'number') {
-            selectedNodeId = msg.result.selectedNodeId;
-          }
         }
-        if (msg.snapshot) {
-          renderSnapshot(msg.snapshot);
+        if (msg.result && typeof msg.result.selectedNodeId === 'number') {
+          selectedNodeId = msg.result.selectedNodeId;
         }
+        if (msg.snapshot) renderSnapshot(msg.snapshot);
       } catch (e) {
         $('cmdStatus').textContent = '[ERR] Parse failure: ' + e.message;
       }
@@ -1014,31 +1212,85 @@ public sealed class DevToolsRemoteServer : IDisposable
     ws.onerror = () => setConnState('WS Error', 'err');
   }
 
-  function indexNodes(node) {
+  function indexNodes(node, parentId) {
     if (!node) return;
     nodeIndex.set(node.nodeId, node);
+    parentIndex.set(node.nodeId, parentId);
     if (node.children) {
-      for (const c of node.children) indexNodes(c);
+      for (const c of node.children) indexNodes(c, node.nodeId);
     }
+  }
+
+  function matchesFilter(node, q) {
+    if (!q) return false;
+    const s = (node.tag + ' ' + (node.classes || []).join(' ') + ' ' + (node.name || '') + ' ' + (node.text || '')).toLowerCase();
+    return s.includes(q);
+  }
+
+  function subtreeMatches(node, q) {
+    if (!q) return true;
+    if (matchesFilter(node, q)) return true;
+    return (node.children || []).some(c => subtreeMatches(c, q));
+  }
+
+  function renderBreadcrumb() {
+    const el = $('breadcrumb');
+    el.textContent = '';
+    if (!selectedNodeId || !nodeIndex.has(selectedNodeId)) {
+      el.textContent = 'No element selected — click tree row, viewport minimap, or Pick Element.';
+      return;
+    }
+    const chain = [];
+    let cur = selectedNodeId;
+    while (cur && nodeIndex.has(cur)) {
+      chain.unshift(nodeIndex.get(cur));
+      cur = parentIndex.get(cur) || 0;
+    }
+    chain.forEach((n, idx) => {
+      if (idx > 0) el.appendChild(document.createTextNode(' > '));
+      const b = document.createElement('button');
+      b.className = 'crumb-btn';
+      b.textContent = n.tag + (n.classes && n.classes.length ? '.' + n.classes[0] : '');
+      b.onclick = () => { selectedNodeId = n.nodeId; sendCommand({ command: 'selectNode', nodeId: n.nodeId }); };
+      el.appendChild(b);
+    });
   }
 
   function renderTree(root) {
     const container = $('tree');
     container.textContent = '';
-    if (!root) {
-      container.textContent = '(empty tree)';
-      return;
-    }
+    if (!root) { container.textContent = '(empty tree)'; return; }
+    const q = ($('treeFilter').value || '').trim().toLowerCase();
     const frag = document.createDocumentFragment();
+
     function walk(node, depth) {
+      if (q && !subtreeMatches(node, q)) return;
+      const hasKids = node.children && node.children.length > 0;
+      const isCollapsed = hasKids && !q && collapsedIds.has(node.nodeId);
+
       const row = document.createElement('div');
-      row.className = 'tree-row' + (node.nodeId === selectedNodeId ? ' selected' : '');
-      row.style.paddingLeft = (depth * 14 + 6) + 'px';
+      row.className = 'tree-row' + (node.nodeId === selectedNodeId ? ' selected' : '') + (q && matchesFilter(node, q) ? ' match' : '');
+      row.style.paddingLeft = (depth * 14 + 4) + 'px';
+      row.onmouseenter = () => sendCommand({ command: 'hoverNode', nodeId: node.nodeId });
       row.onclick = () => {
         selectedNodeId = node.nodeId;
         sendCommand({ command: 'selectNode', nodeId: node.nodeId });
         renderSelectedNode();
+        renderBreadcrumb();
       };
+
+      const tw = document.createElement('span');
+      tw.className = 'twisty';
+      tw.textContent = hasKids ? (isCollapsed ? '▸' : '▾') : '';
+      if (hasKids) {
+        tw.onclick = ev => {
+          ev.stopPropagation();
+          if (collapsedIds.has(node.nodeId)) collapsedIds.delete(node.nodeId);
+          else collapsedIds.add(node.nodeId);
+          renderTree(root);
+        };
+      }
+      row.appendChild(tw);
 
       const tag = document.createElement('span');
       tag.className = 'tag';
@@ -1051,7 +1303,7 @@ public sealed class DevToolsRemoteServer : IDisposable
         cls.textContent = '.' + node.classes.join('.');
         row.appendChild(cls);
       }
-      if (node.name) {
+      if (node.name && node.name.toLowerCase() !== node.tag.toLowerCase()) {
         const dbg = document.createElement('span');
         dbg.className = 'dbg';
         dbg.textContent = '#' + node.name;
@@ -1060,7 +1312,7 @@ public sealed class DevToolsRemoteServer : IDisposable
       if (node.text) {
         const txt = document.createElement('span');
         txt.className = 'txt';
-        txt.textContent = '"' + node.text.slice(0, 28) + (node.text.length > 28 ? '...' : '') + '"';
+        txt.textContent = '"' + node.text.slice(0, 24) + (node.text.length > 24 ? '...' : '') + '"';
         row.appendChild(txt);
       }
       if (node.boundaryFlags && node.boundaryFlags.includes('RepaintBoundary')) {
@@ -1069,14 +1321,66 @@ public sealed class DevToolsRemoteServer : IDisposable
         rb.textContent = 'RB';
         row.appendChild(rb);
       }
+      if (node.inlineOverrides && node.inlineOverrides.length) {
+        const md = document.createElement('span');
+        md.className = 'mod-dot';
+        md.textContent = '*';
+        md.title = 'Has inline style overrides';
+        row.appendChild(md);
+      }
 
       frag.appendChild(row);
-      if (node.children) {
+      if (!isCollapsed && hasKids) {
         for (const c of node.children) walk(c, depth + 1);
       }
     }
     walk(root, 0);
     container.appendChild(frag);
+    container.onmouseleave = () => sendCommand({ command: 'hoverNode', nodeId: 0 });
+  }
+
+  function drawMinimap(snap) {
+    const canvas = $('viewportCanvas');
+    if (!canvas || !snap || !snap.rootElement) return;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width, h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const vpW = Math.max(1, snap.viewportWidth || snap.rootElement.boxModel.borderBox.width || 960);
+    const vpH = Math.max(1, snap.viewportHeight || snap.rootElement.boxModel.borderBox.height || 540);
+    $('vpLabel').textContent = vpW.toFixed(0) + ' x ' + vpH.toFixed(0) + ' logical px';
+
+    const scale = Math.min((w - 16) / vpW, (h - 16) / vpH);
+    const ox = (w - vpW * scale) / 2;
+    const oy = (h - vpH * scale) / 2;
+    canvas._map = { ox, oy, scale, vpW, vpH };
+
+    ctx.fillStyle = snap.theme.colorBgLayout || '#141414';
+    ctx.fillRect(ox, oy, vpW * scale, vpH * scale);
+    ctx.strokeStyle = '#3a4559';
+    ctx.strokeRect(ox, oy, vpW * scale, vpH * scale);
+
+    function drawNode(n) {
+      const b = n.boxModel.borderBox;
+      if (b.width > 0 && b.height > 0) {
+        const x = ox + b.x * scale, y = oy + b.y * scale, bw = b.width * scale, bh = b.height * scale;
+        ctx.fillStyle = n.nodeId === selectedNodeId
+          ? 'rgba(64,150,255,0.42)'
+          : (n.nodeId === snap.hoveredNodeId ? 'rgba(54,207,201,0.35)' : (n.computedStyle.backgroundHex && n.computedStyle.backgroundHex !== '#00000000' ? n.computedStyle.backgroundHex : 'rgba(255,255,255,0.03)'));
+        ctx.fillRect(x, y, bw, bh);
+        ctx.strokeStyle = n.nodeId === selectedNodeId ? '#4096ff' : (n.nodeId === snap.hoveredNodeId ? '#36cfc9' : 'rgba(145,202,255,0.28)');
+        ctx.lineWidth = n.nodeId === selectedNodeId ? 1.8 : 0.8;
+        ctx.strokeRect(x, y, bw, bh);
+      }
+      for (const c of (n.children || [])) drawNode(c);
+    }
+    drawNode(snap.rootElement);
+  }
+
+  function toHex6(hex) {
+    if (!hex || hex[0] !== '#') return '#1677ff';
+    if (hex.length >= 7) return hex.slice(0, 7).toLowerCase();
+    return '#1677ff';
   }
 
   function fmtInsets(i) {
@@ -1087,39 +1391,109 @@ public sealed class DevToolsRemoteServer : IDisposable
     const node = nodeIndex.get(selectedNodeId);
     if (!node) {
       $('selectedLabel').textContent = 'No node selected';
-      $('bmMargin').textContent = 'margin: --';
-      $('bmBorder').textContent = 'border: --';
-      $('bmPadding').textContent = 'padding: --';
+      $('bmMargin').textContent = '--';
+      $('bmBorder').textContent = '--';
+      $('bmPadding').textContent = '--';
       $('bmContent').textContent = '-- x --';
       $('computedSummary').textContent = '';
+      $('classChips').textContent = '';
+      $('inlineOverrides').innerHTML = '<span style="color:var(--muted);">(select an element to edit inline styles)</span>';
       return;
     }
 
     $('selectedLabel').textContent = '<' + node.tag + '> #' + node.nodeId + (node.name ? ' (' + node.name + ')' : '');
     const bm = node.boxModel;
-    $('bmMargin').textContent = 'margin: ' + fmtInsets(bm.margin);
-    $('bmBorder').textContent = 'border: ' + fmtInsets(bm.border) + ' (' + bm.borderBox.width.toFixed(0) + 'x' + bm.borderBox.height.toFixed(0) + ')';
-    $('bmPadding').textContent = 'padding: ' + fmtInsets(bm.padding);
+    $('bmMargin').textContent = fmtInsets(bm.margin);
+    $('bmBorder').textContent = fmtInsets(bm.border) + ' (' + bm.borderBox.width.toFixed(0) + 'x' + bm.borderBox.height.toFixed(0) + ')';
+    $('bmPadding').textContent = fmtInsets(bm.padding);
     $('bmContent').textContent = bm.contentBox.width.toFixed(1) + ' x ' + bm.contentBox.height.toFixed(1) + ' @ (' + bm.borderBox.x.toFixed(0) + ',' + bm.borderBox.y.toFixed(0) + ')';
 
+    // :hov buttons state
+    const flags = (node.stateFlags || '').toLowerCase();
+    document.querySelectorAll('.hov-btn').forEach(b => {
+      const key = b.dataset.state.replace('-', '');
+      b.classList.toggle('active', flags.includes(key));
+    });
+
+    // .cls chips
+    const chips = $('classChips');
+    chips.textContent = '';
+    for (const c of (node.classes || [])) {
+      const span = document.createElement('span');
+      span.className = 'chip';
+      span.textContent = '.' + c;
+      const rm = document.createElement('button');
+      rm.textContent = '×';
+      rm.onclick = () => sendCommand({ command: 'toggleClass', nodeId: node.nodeId, className: c, enabled: false });
+      span.appendChild(rm);
+      chips.appendChild(span);
+    }
+
+    // Active inline overrides (element.style)
+    const ovBox = $('inlineOverrides');
+    ovBox.textContent = '';
+    const ovs = node.inlineOverrides || [];
+    if (!ovs.length) {
+      ovBox.innerHTML = '<span style="color:var(--muted);">element.style { /* no overrides */ }</span>';
+    } else {
+      for (const o of ovs) {
+        const row = document.createElement('div');
+        row.className = 'override-item';
+        const left = document.createElement('span');
+        left.innerHTML = '<span class="prop-k">' + o.property + '</span>: <span class="prop-v">' + o.value + '</span>;';
+        const rm = document.createElement('button');
+        rm.textContent = '×';
+        rm.title = 'Remove ' + o.property;
+        rm.onclick = () => sendCommand({ command: 'removeInlineProperty', nodeId: node.nodeId, property: o.property });
+        row.appendChild(left);
+        row.appendChild(rm);
+        ovBox.appendChild(row);
+      }
+    }
+
     const cs = node.computedStyle;
+    // Sync sliders & color inputs when selection changes
+    if (lastSyncedNodeId !== node.nodeId) {
+      lastSyncedNodeId = node.nodeId;
+      $('pickBg').value = toHex6(cs.backgroundHex);
+      $('pickFg').value = toHex6(cs.textColorHex);
+      $('pickBd').value = toHex6(cs.borderColorHex);
+      $('selFlexDir').value = cs.flexDirection || 'column';
+      $('nodeTextInput').value = node.text || '';
+    }
+    $('slOpacity').value = cs.opacity.toFixed(2); $('valOpacity').textContent = cs.opacity.toFixed(2);
+    $('slRadius').value = Math.round(cs.borderRadius); $('valRadius').textContent = Math.round(cs.borderRadius) + 'px';
+    $('slFont').value = Math.round(cs.fontSize); $('valFont').textContent = Math.round(cs.fontSize) + 'px';
+    $('slPad').value = Math.round(bm.padding.top); $('valPad').textContent = Math.round(bm.padding.top) + 'px';
+    $('slGap').value = Math.round(cs.gap || 0); $('valGap').textContent = Math.round(cs.gap || 0) + 'px';
+    $('slTx').value = Math.round(cs.translateX); $('valTx').textContent = Math.round(cs.translateX) + 'px';
+    $('slTy').value = Math.round(cs.translateY); $('valTy').textContent = Math.round(cs.translateY) + 'px';
+
+    const cf = ($('computedFilter').value || '').trim().toLowerCase();
     const pairs = [
-      ['bg', cs.backgroundHex, true],
+      ['background', cs.backgroundHex, true],
       ['color', cs.textColorHex, true],
-      ['border', cs.borderColorHex, true],
-      ['radius', cs.borderRadius.toFixed(1) + 'px', false],
-      ['font', cs.fontSize.toFixed(1) + 'px', false],
+      ['border-color', cs.borderColorHex, true],
+      ['border-width', (cs.borderWidth || 0).toFixed(1) + 'px', false],
+      ['border-radius', cs.borderRadius.toFixed(1) + 'px', false],
+      ['font-size', cs.fontSize.toFixed(1) + 'px', false],
+      ['font-weight', String(cs.fontWeight || 400), false],
+      ['flex-direction', cs.flexDirection || 'column', false],
+      ['gap', (cs.gap || 0).toFixed(1) + 'px', false],
       ['opacity', cs.opacity.toFixed(2), false],
-      ['translate', cs.translateX.toFixed(0) + ', ' + cs.translateY.toFixed(0), false],
-      ['state', node.stateFlags, false]
+      ['translate', cs.translateX.toFixed(0) + 'px, ' + cs.translateY.toFixed(0) + 'px', false],
+      ['scale / rotate', (cs.scaleX || 1).toFixed(2) + 'x / ' + (cs.rotationDeg || 0).toFixed(0) + 'deg', false],
+      ['state', node.stateFlags, false],
+      ['boundaries', node.boundaryFlags, false]
     ];
     const grid = $('computedSummary');
     grid.textContent = '';
     for (const [k, v, isColor] of pairs) {
+      if (cf && !k.includes(cf) && !String(v).toLowerCase().includes(cf)) continue;
       const div = document.createElement('div');
       div.className = 'kv';
       const left = document.createElement('span');
-      left.style.color = '#8b95a7';
+      left.style.color = '#8a96ab';
       left.textContent = k;
       const right = document.createElement('span');
       if (isColor) {
@@ -1142,8 +1516,8 @@ public sealed class DevToolsRemoteServer : IDisposable
     $('btnCompact').classList.toggle('active', theme.isCompact);
     if (theme.themeHash !== lastThemeHash) {
       lastThemeHash = theme.themeHash;
-      if (theme.colorPrimary && theme.colorPrimary.length === 7) {
-        $('primaryPicker').value = theme.colorPrimary.toLowerCase();
+      if (theme.colorPrimary && theme.colorPrimary.length >= 7) {
+        $('primaryPicker').value = theme.colorPrimary.slice(0, 7).toLowerCase();
       }
       $('motionToggle').checked = theme.motion !== false;
     }
@@ -1163,20 +1537,33 @@ public sealed class DevToolsRemoteServer : IDisposable
     for (const [k, v, isColor] of items) {
       const div = document.createElement('div');
       div.className = 'kv';
-      const l = document.createElement('span');
-      l.style.color = '#8b95a7';
-      l.textContent = k;
+      const l = document.createElement('span'); l.style.color = '#8a96ab'; l.textContent = k;
       const r = document.createElement('span');
-      if (isColor) {
-        const sw = document.createElement('span');
-        sw.className = 'swatch';
-        sw.style.background = v;
-        r.appendChild(sw);
-      }
+      if (isColor) { const sw = document.createElement('span'); sw.className = 'swatch'; sw.style.background = v; r.appendChild(sw); }
       r.appendChild(document.createTextNode(v));
-      div.appendChild(l);
-      div.appendChild(r);
+      div.appendChild(l); div.appendChild(r);
       grid.appendChild(div);
+    }
+  }
+
+  function renderPerfKpis(snap) {
+    const frames = snap.recentFrames || [];
+    const times = frames.map(f => f.totalFrameMs).sort((a, b) => a - b);
+    const p50 = times.length ? times[Math.floor(times.length * 0.5)] : 0;
+    const p95 = times.length ? times[Math.min(times.length - 1, Math.floor(times.length * 0.95))] : 0;
+    const latest = frames.length ? frames[frames.length - 1] : null;
+    const kpis = [
+      ['Average FPS', snap.averageFps.toFixed(1)],
+      ['P50 / P95 Frame', p50.toFixed(2) + ' / ' + p95.toFixed(2) + ' ms'],
+      ['RepaintBoundary Hit', (snap.memory.repaintBoundaryHitRate * 100).toFixed(1) + '% (' + snap.memory.repaintBoundaryCount + 'L)'],
+      ['Last Alloc / Cmds', (latest ? latest.managedAllocatedBytesDelta : 0) + ' B / ' + (latest ? latest.drawCommands : 0)]
+    ];
+    const el = $('perfKpis');
+    el.textContent = '';
+    for (const [lbl, val] of kpis) {
+      const d = document.createElement('div'); d.className = 'kpi';
+      d.innerHTML = '<div class="kpi-lbl">' + lbl + '</div><div class="kpi-val">' + val + '</div>';
+      el.appendChild(d);
     }
   }
 
@@ -1186,11 +1573,9 @@ public sealed class DevToolsRemoteServer : IDisposable
     const w = canvas.width, h = canvas.height;
     ctx.clearRect(0, 0, w, h);
 
-    const slice = frames.slice(-48);
-    if (!slice.length) {
-      $('frameHeadline').textContent = '0 frames';
-      return;
-    }
+    const slice = frames.slice(-60);
+    canvas._frames = slice;
+    if (!slice.length) { $('frameHeadline').textContent = '0 frames'; return; }
 
     const latest = slice[slice.length - 1];
     $('frameHeadline').textContent =
@@ -1199,28 +1584,21 @@ public sealed class DevToolsRemoteServer : IDisposable
     let maxMs = 18;
     for (const f of slice) maxMs = Math.max(maxMs, f.totalFrameMs * 1.15);
 
-    const padB = 18, padT = 10, plotH = h - padB - padT;
-    const barW = Math.max(4, (w - 16) / slice.length - 2);
+    const padB = 20, padT = 12, plotH = h - padB - padT;
+    const slotW = (w - 20) / slice.length;
+    const barW = Math.max(4, slotW - 2);
     const stages = [
-      ['inputMs', '#597ef7'],
-      ['reactiveFlushMs', '#b37feb'],
-      ['styleMs', '#f759ab'],
-      ['layoutMs', '#ffa940'],
-      ['paintRecordMs', '#73d13d'],
-      ['gpuSubmitMs', '#36cfc9']
+      ['inputMs', '#597ef7'], ['reactiveFlushMs', '#b37feb'], ['styleMs', '#f759ab'],
+      ['layoutMs', '#ffa940'], ['paintRecordMs', '#73d13d'], ['gpuSubmitMs', '#36cfc9']
     ];
 
     slice.forEach((f, idx) => {
-      const x = 8 + idx * ((w - 16) / slice.length);
+      const x = 10 + idx * slotW;
       let y = h - padB;
       for (const [key, color] of stages) {
         const val = Math.max(0, f[key] || 0);
         const segH = (val / maxMs) * plotH;
-        if (segH > 0.2) {
-          y -= segH;
-          ctx.fillStyle = color;
-          ctx.fillRect(x, y, barW, segH);
-        }
+        if (segH > 0.2) { y -= segH; ctx.fillStyle = color; ctx.fillRect(x, y, barW, segH); }
       }
     });
 
@@ -1228,19 +1606,29 @@ public sealed class DevToolsRemoteServer : IDisposable
       const y = h - padB - (ms / maxMs) * plotH;
       if (y < padT || y > h - padB) return;
       ctx.save();
-      ctx.strokeStyle = color;
-      ctx.setLineDash([5, 4]);
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
-      ctx.fillStyle = color;
-      ctx.font = '10px monospace';
-      ctx.fillText(label, 6, y - 3);
+      ctx.strokeStyle = color; ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      ctx.fillStyle = color; ctx.font = '11px monospace'; ctx.fillText(label, 8, y - 4);
       ctx.restore();
     }
-    drawBudget(8.33, '#52c41a', '8.33ms');
-    drawBudget(16.67, '#ff7875', '16.67ms');
+    drawBudget(8.33, '#52c41a', '8.33ms (120fps)');
+    drawBudget(16.67, '#ff7875', '16.67ms (60fps)');
+  }
+
+  function renderMemKpis(mem) {
+    const kpis = [
+      ['Managed Heap', (mem.managedHeapBytes / 1024).toFixed(1) + ' KB'],
+      ['Working Set / Load', ((mem.processWorkingSetBytes || 0) / (1024 * 1024)).toFixed(1) + ' MB (' + (mem.gcMemoryLoadPercent || 0) + '%)'],
+      ['Arena Active / Cap', mem.arenaActiveNodes + ' / ' + mem.arenaCapacity],
+      ['GPU Tex / GC (0/1/2)', (mem.gpuTextureMemoryBytes / 1024).toFixed(1) + ' KB | ' + mem.gen0Collections + '/' + mem.gen1Collections + '/' + mem.gen2Collections]
+    ];
+    const el = $('memKpis');
+    el.textContent = '';
+    for (const [lbl, val] of kpis) {
+      const d = document.createElement('div'); d.className = 'kpi';
+      d.innerHTML = '<div class="kpi-lbl">' + lbl + '</div><div class="kpi-val">' + val + '</div>';
+      el.appendChild(d);
+    }
   }
 
   function drawMemoryTrend(samples, mem) {
@@ -1252,88 +1640,234 @@ public sealed class DevToolsRemoteServer : IDisposable
     $('memHeadline').textContent =
       'Heap ' + (mem.managedHeapBytes / 1024).toFixed(0) + ' KB | GC ' + mem.gen0Collections + '/' + mem.gen1Collections + '/' + mem.gen2Collections + ' | Tex ' + (mem.gpuTextureMemoryBytes / 1024).toFixed(1) + ' KB';
 
+    // Gridlines
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    for (let g = 1; g <= 3; g++) {
+      const gy = (h / 4) * g;
+      ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
+    }
+
     const list = samples && samples.length ? samples : [];
     if (list.length >= 2) {
-      function plotSeries(values, color) {
+      function plotSeries(values, color, fillRgba) {
         let min = Math.min(...values), max = Math.max(...values);
         if (max <= min) { max = min + 1; }
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = color; ctx.lineWidth = 2;
         ctx.beginPath();
         values.forEach((v, i) => {
-          const x = 8 + (i / (values.length - 1)) * (w - 16);
-          const y = h - 14 - ((v - min) / (max - min)) * (h - 28);
+          const x = 10 + (i / (values.length - 1)) * (w - 20);
+          const y = h - 18 - ((v - min) / (max - min)) * (h - 36);
           if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
         });
         ctx.stroke();
+        if (fillRgba) {
+          ctx.lineTo(w - 10, h - 18); ctx.lineTo(10, h - 18); ctx.closePath();
+          ctx.fillStyle = fillRgba; ctx.fill();
+        }
       }
-      plotSeries(list.map(s => s.managedHeapBytes / 1024), '#4096ff');
-      plotSeries(list.map(s => s.arenaActiveNodes), '#73d13d');
-      plotSeries(list.map(s => s.gpuTextureMemoryBytes / 1024), '#faad14');
+      plotSeries(list.map(s => s.managedHeapBytes / 1024), '#4096ff', 'rgba(64,150,255,0.10)');
+      plotSeries(list.map(s => s.arenaActiveNodes), '#73d13d', null);
+      plotSeries(list.map(s => s.gpuTextureMemoryBytes / 1024), '#faad14', null);
     }
 
     const stats = [
-      ['Arena Nodes', mem.arenaActiveNodes + ' / ' + mem.arenaCapacity],
+      ['Arena Nodes', mem.arenaActiveNodes + ' / ' + mem.arenaCapacity + ' (free ' + mem.arenaFreeSlots + ')'],
       ['Style Cache', mem.cachedStyleSheets + ' (' + mem.styleCacheHits + 'H/' + mem.styleCacheMisses + 'M)'],
-      ['RepaintBoundary', mem.repaintBoundaryCount + ' (' + (mem.repaintBoundaryHitRate * 100).toFixed(1) + '%)'],
+      ['Reactive Effects', mem.activeReactiveEffects + ' (notifs ' + mem.totalReactiveNotifications + ')'],
       ['GPU Backend', mem.gpuBackendName],
-      ['GPU Textures', mem.gpuCachedTextures + ' (' + (mem.gpuTextureMemoryBytes / 1024).toFixed(1) + ' KB)'],
-      ['Est GPU Mem', (mem.estimatedGpuMemoryBytes / 1024).toFixed(1) + ' KB']
+      ['GPU Textures', mem.gpuCachedTextures + ' (' + (mem.gpuTextureMemoryBytes / 1024).toFixed(1) + ' KB / ' + ((mem.gpuTextureCacheMaxBytes || 0) / (1024 * 1024)).toFixed(0) + ' MB)'],
+      ['Est GPU Mem', (mem.estimatedGpuMemoryBytes / 1024).toFixed(1) + ' KB (DLs ' + mem.gpuCachedDisplayLists + ', Para ' + mem.gpuCachedParagraphs + ')']
     ];
     const grid = $('memGrid');
     grid.textContent = '';
     for (const [k, v] of stats) {
-      const div = document.createElement('div');
-      div.className = 'kv';
-      const l = document.createElement('span');
-      l.style.color = '#8b95a7';
-      l.textContent = k;
-      const r = document.createElement('span');
-      r.textContent = v;
-      div.appendChild(l);
-      div.appendChild(r);
+      const div = document.createElement('div'); div.className = 'kv';
+      div.innerHTML = '<span style="color:#8a96ab">' + k + '</span><span>' + v + '</span>';
       grid.appendChild(div);
     }
   }
 
+  function renderMemSnapshotTable() {
+    const tb = $('snapTableBody');
+    tb.textContent = '';
+    if (!memSnapshots.length) {
+      tb.innerHTML = '<tr><td colspan="10" style="color:var(--muted); text-align:center;">Click "Take Heap Snapshot" before and after UI interactions to inspect exact memory &amp; node deltas.</td></tr>';
+      return;
+    }
+    memSnapshots.forEach((s, i) => {
+      const prev = i > 0 ? memSnapshots[i - 1] : null;
+      const dHeap = prev ? (s.m.managedHeapBytes - prev.m.managedHeapBytes) / 1024 : 0;
+      const dNodes = prev ? (s.m.arenaActiveNodes - prev.m.arenaActiveNodes) : 0;
+      const tr = document.createElement('tr');
+      tr.innerHTML =
+        '<td>#' + (i + 1) + '</td>' +
+        '<td>' + s.time + '</td>' +
+        '<td>' + (s.m.managedHeapBytes / 1024).toFixed(1) + ' KB</td>' +
+        '<td class="' + (dHeap > 8 ? 'delta-pos' : 'delta-ok') + '">' + (prev ? (dHeap >= 0 ? '+' : '') + dHeap.toFixed(1) + ' KB' : 'baseline') + '</td>' +
+        '<td>' + ((s.m.processWorkingSetBytes || 0) / (1024 * 1024)).toFixed(1) + ' MB</td>' +
+        '<td>' + s.m.arenaActiveNodes + '</td>' +
+        '<td class="' + (dNodes > 0 ? 'delta-pos' : 'delta-ok') + '">' + (prev ? (dNodes >= 0 ? '+' : '') + dNodes : '0') + '</td>' +
+        '<td>' + s.m.activeReactiveEffects + '</td>' +
+        '<td>' + (s.m.gpuTextureMemoryBytes / 1024).toFixed(1) + ' KB</td>' +
+        '<td>' + s.m.gen0Collections + '/' + s.m.gen1Collections + '/' + s.m.gen2Collections + '</td>';
+      tb.appendChild(tr);
+    });
+  }
+
   function renderSnapshot(snap) {
     lastSnapshot = snap;
-    if (typeof snap.selectedNodeId === 'number') {
-      selectedNodeId = snap.selectedNodeId;
-    }
+    if (typeof snap.selectedNodeId === 'number') selectedNodeId = snap.selectedNodeId;
+    $('btnPicker').classList.toggle('picker-on', !!snap.pickerMode);
     $('btnBounds').classList.toggle('active', !!snap.showLayoutBounds);
-    $('btnRepaint').classList.toggle('active', !!snap.showRepaintBoundaries);
+    $('btnRepaint').classList.toggle('magenta-on', !!snap.showRepaintBoundaries);
     $('summaryStats').textContent =
       'FPS ' + snap.averageFps.toFixed(1) +
-      ' | Nodes ' + snap.memory.arenaActiveNodes +
-      ' | RB ' + (snap.memory.repaintBoundaryHitRate * 100).toFixed(0) + '%' +
-      ' | Tex ' + (snap.memory.gpuTextureMemoryBytes / 1024).toFixed(1) + 'KB';
+      ' | Heap ' + (snap.memory.managedHeapBytes / 1024).toFixed(0) + 'KB' +
+      ' | Nodes ' + snap.memory.arenaActiveNodes;
+    $('gpuStatus').textContent = 'Backend: ' + snap.memory.gpuBackendName;
 
     nodeIndex = new Map();
-    indexNodes(snap.rootElement);
+    parentIndex = new Map();
+    indexNodes(snap.rootElement, 0);
     renderTree(snap.rootElement);
+    renderBreadcrumb();
     renderSelectedNode();
+    drawMinimap(snap);
     renderTokens(snap.theme);
+    renderPerfKpis(snap);
     drawFlamegraph(snap.recentFrames || []);
+    renderMemKpis(snap.memory);
     drawMemoryTrend(snap.memoryTrend || [], snap.memory);
   }
 
+  // Toolbar & Picker wiring
+  $('btnPicker').onclick = () => sendCommand({ command: 'setPickerMode', pickerMode: !(lastSnapshot && lastSnapshot.pickerMode) });
   $('btnBounds').onclick = () => sendCommand({ command: 'setOverlayFlags', showLayoutBounds: !(lastSnapshot && lastSnapshot.showLayoutBounds) });
   $('btnRepaint').onclick = () => sendCommand({ command: 'setOverlayFlags', showRepaintBoundaries: !(lastSnapshot && lastSnapshot.showRepaintBoundaries) });
   $('btnClearSel').onclick = () => { selectedNodeId = 0; sendCommand({ command: 'setOverlayFlags', clearSelection: true }); };
-  $('btnPick').onclick = () => sendCommand({ command: 'pickAt', x: parseFloat($('pickX').value) || 0, y: parseFloat($('pickY').value) || 0 });
+  $('btnForceGcTop').onclick = () => sendCommand({ command: 'forceGc' });
+  $('btnForceGc').onclick = () => sendCommand({ command: 'forceGc' });
+  $('btnTakeSnap').onclick = () => {
+    if (!lastSnapshot) return;
+    memSnapshots.push({ time: new Date().toLocaleTimeString(), m: lastSnapshot.memory });
+    renderMemSnapshotTable();
+  };
+  $('btnClearSnaps').onclick = () => { memSnapshots = []; renderMemSnapshotTable(); };
+
+  $('treeFilter').oninput = () => { if (lastSnapshot) renderTree(lastSnapshot.rootElement); };
+  $('computedFilter').oninput = () => renderSelectedNode();
+  $('btnExpandAll').onclick = () => { collapsedIds.clear(); if (lastSnapshot) renderTree(lastSnapshot.rootElement); };
+  $('btnCollapseAll').onclick = () => {
+    collapsedIds.clear();
+    nodeIndex.forEach(n => { if (n.children && n.children.length && n.nodeId !== (lastSnapshot && lastSnapshot.rootElement && lastSnapshot.rootElement.nodeId)) collapsedIds.add(n.nodeId); });
+    if (lastSnapshot) renderTree(lastSnapshot.rootElement);
+  };
+
+  // Interactive Minimap hover & click-to-pick
+  const vpCanvas = $('viewportCanvas');
+  function mapCanvasCoords(ev) {
+    const m = vpCanvas._map;
+    if (!m) return null;
+    const rect = vpCanvas.getBoundingClientRect();
+    const cx = (ev.clientX - rect.left) * (vpCanvas.width / rect.width);
+    const cy = (ev.clientY - rect.top) * (vpCanvas.height / rect.height);
+    const lx = (cx - m.ox) / m.scale;
+    const ly = (cy - m.oy) / m.scale;
+    if (lx < 0 || ly < 0 || lx > m.vpW || ly > m.vpH) return null;
+    return { x: lx, y: ly };
+  }
+  let hoverThrottle = 0;
+  vpCanvas.onmousemove = ev => {
+    const now = performance.now();
+    if (now - hoverThrottle < 45) return;
+    hoverThrottle = now;
+    const pt = mapCanvasCoords(ev);
+    if (pt) sendCommand({ command: 'hoverAt', x: pt.x, y: pt.y });
+  };
+  vpCanvas.onmouseleave = () => sendCommand({ command: 'hoverNode', nodeId: 0 });
+  vpCanvas.onclick = ev => {
+    const pt = mapCanvasCoords(ev);
+    if (pt) sendCommand({ command: 'pickAt', x: pt.x, y: pt.y });
+  };
+
+  // Flamegraph hover inspector
+  $('flameCanvas').onmousemove = ev => {
+    const frames = $('flameCanvas')._frames;
+    if (!frames || !frames.length) return;
+    const rect = $('flameCanvas').getBoundingClientRect();
+    const cx = (ev.clientX - rect.left) * ($('flameCanvas').width / rect.width);
+    const idx = Math.floor((cx - 10) / (($('flameCanvas').width - 20) / frames.length));
+    if (idx < 0 || idx >= frames.length) return;
+    const f = frames[idx];
+    $('flameHoverInfo').textContent =
+      'Frame #' + f.frameNumber + ': Total ' + f.totalFrameMs.toFixed(2) + 'ms | Input ' + f.inputMs.toFixed(2) + ' | Reactive ' + f.reactiveFlushMs.toFixed(2) +
+      ' | Style ' + f.styleMs.toFixed(2) + ' | Layout ' + f.layoutMs.toFixed(2) + ' | Paint ' + f.paintRecordMs.toFixed(2) + ' | GPU ' + f.gpuSubmitMs.toFixed(2) +
+      ' ms | Alloc ' + f.managedAllocatedBytesDelta + ' B';
+  };
+
+  // Box Model click-to-edit edges
+  function bindBoxEdit(elId, prop) {
+    $(elId).onclick = () => {
+      if (!selectedNodeId) return;
+      const val = prompt('Set ' + prop + ' (e.g. 12px or 8px 16px):', '12px');
+      if (val !== null && val.trim()) sendCommand({ command: 'setInlineStyle', nodeId: selectedNodeId, property: prop, value: val.trim() });
+    };
+  }
+  bindBoxEdit('bmMargin', 'margin');
+  bindBoxEdit('bmBorder', 'borderWidth');
+  bindBoxEdit('bmPadding', 'padding');
+
+  // :hov & .cls & Text & Live Style controls
+  document.querySelectorAll('.hov-btn').forEach(b => {
+    b.onclick = () => { if (selectedNodeId) sendCommand({ command: 'toggleState', nodeId: selectedNodeId, stateName: b.dataset.state }); };
+  });
+  $('btnAddClass').onclick = () => {
+    const c = $('addClassInput').value.trim();
+    if (selectedNodeId && c) { sendCommand({ command: 'toggleClass', nodeId: selectedNodeId, className: c, enabled: true }); $('addClassInput').value = ''; }
+  };
+  $('btnSetText').onclick = () => {
+    if (selectedNodeId) sendCommand({ command: 'setText', nodeId: selectedNodeId, text: $('nodeTextInput').value });
+  };
+  function bindLiveStyle(elId, prop, fmt) {
+    $(elId).oninput = e => {
+      if (!selectedNodeId) return;
+      const v = fmt ? fmt(e.target.value) : e.target.value;
+      sendCommand({ command: 'setInlineStyle', nodeId: selectedNodeId, property: prop, value: v });
+    };
+  }
+  bindLiveStyle('pickBg', 'background');
+  bindLiveStyle('pickFg', 'color');
+  bindLiveStyle('pickBd', 'borderColor');
+  $('selFlexDir').onchange = e => { if (selectedNodeId) sendCommand({ command: 'setInlineStyle', nodeId: selectedNodeId, property: 'flexDirection', value: e.target.value }); };
+  bindLiveStyle('slOpacity', 'opacity', v => Number(v).toFixed(2));
+  bindLiveStyle('slRadius', 'borderRadius', v => v + 'px');
+  bindLiveStyle('slFont', 'fontSize', v => v + 'px');
+  bindLiveStyle('slPad', 'padding', v => v + 'px');
+  bindLiveStyle('slGap', 'gap', v => v + 'px');
+  bindLiveStyle('slTx', 'translateX', v => v + 'px');
+  bindLiveStyle('slTy', 'translateY', v => v + 'px');
+
   $('btnApplyStyle').onclick = () => {
     if (!selectedNodeId) { $('cmdStatus').textContent = '[ERR] Select a node first.'; return; }
     sendCommand({ command: 'setInlineStyle', nodeId: selectedNodeId, property: $('styleProp').value, value: $('styleVal').value });
   };
+  $('styleVal').onkeydown = e => { if (e.key === 'Enter') $('btnApplyStyle').click(); };
   $('btnClearStyle').onclick = () => {
     if (!selectedNodeId) { $('cmdStatus').textContent = '[ERR] Select a node first.'; return; }
     sendCommand({ command: 'clearInlineStyle', nodeId: selectedNodeId });
   };
+
+  // Theme & Brand swatch controls
   $('btnLight').onclick = () => sendCommand({ command: 'updateTheme', preset: 'light', primaryHex: $('primaryPicker').value, motion: $('motionToggle').checked });
   $('btnDark').onclick = () => sendCommand({ command: 'updateTheme', preset: 'dark', primaryHex: $('primaryPicker').value, motion: $('motionToggle').checked });
   $('btnCompact').onclick = () => sendCommand({ command: 'updateTheme', preset: 'compact', primaryHex: $('primaryPicker').value, motion: $('motionToggle').checked });
   $('btnApplyTheme').onclick = () => sendCommand({ command: 'updateTheme', primaryHex: $('primaryPicker').value, motion: $('motionToggle').checked });
+  document.querySelectorAll('.brand-swatch').forEach(b => {
+    b.onclick = () => {
+      $('primaryPicker').value = b.dataset.hex.toLowerCase();
+      sendCommand({ command: 'updateTheme', primaryHex: b.dataset.hex });
+    };
+  });
 
   connectWs();
 })();

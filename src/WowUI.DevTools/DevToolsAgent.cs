@@ -27,6 +27,7 @@ public sealed class DevToolsOverlayRenderer
     private NodeId _excludedSubtreeRoot = NodeId.None;
     private bool _showLayoutBounds;
     private bool _showRepaintBoundaries;
+    private bool _isPickerActive;
 
     /// <summary>Raised whenever any overlay inspection option or target node changes.</summary>
     public event Action? Changed;
@@ -101,14 +102,38 @@ public sealed class DevToolsOverlayRenderer
         }
     }
 
-    // Crisp Chrome F12 overlay colors (subtle alpha + clear border strokes, never muddying the whole screen)
-    private static readonly uint MarginStroke = new ColorRgba(246, 178, 107, 220).Packed;
-    private static readonly uint BorderStroke = new ColorRgba(255, 229, 153, 230).Packed;
-    private static readonly uint PaddingStroke = new ColorRgba(147, 196, 125, 220).Packed;
-    private static readonly uint ContentOverlay = new ColorRgba(111, 168, 220, 75).Packed;
-    private static readonly uint ContentStroke = new ColorRgba(64, 150, 255, 230).Packed;
+    /// <summary>
+    /// When true (Chrome F12 Ctrl+Shift+C element picker mode), hovering highlights elements with a live
+    /// inspector tooltip and clicking locks selection without triggering underlying app button clicks.
+    /// </summary>
+    public bool IsPickerActive
+    {
+        get => _isPickerActive;
+        set
+        {
+            if (_isPickerActive != value)
+            {
+                _isPickerActive = value;
+                Changed?.Invoke();
+            }
+        }
+    }
+
+    // Crisp Chrome F12 overlay colors (4-layer translucent bands + crisp strokes + floating inspect tooltip)
+    private static readonly uint MarginFill = new ColorRgba(246, 178, 107, 56).Packed;
+    private static readonly uint MarginStroke = new ColorRgba(246, 178, 107, 230).Packed;
+    private static readonly uint BorderStroke = new ColorRgba(255, 229, 153, 235).Packed;
+    private static readonly uint PaddingFill = new ColorRgba(147, 196, 125, 58).Packed;
+    private static readonly uint PaddingStroke = new ColorRgba(147, 196, 125, 225).Packed;
+    private static readonly uint ContentOverlay = new ColorRgba(111, 168, 220, 82).Packed;
+    private static readonly uint ContentStroke = new ColorRgba(64, 150, 255, 240).Packed;
+    private static readonly uint RulerGuideColor = new ColorRgba(64, 150, 255, 95).Packed;
     private static readonly uint LayoutGuideStroke = new ColorRgba(64, 150, 255, 90).Packed;
     private static readonly uint BoundaryStroke = new ColorRgba(255, 64, 129, 220).Packed;
+    private static readonly uint TooltipBg = new ColorRgba(18, 22, 30, 242).Packed;
+    private static readonly uint TooltipBorder = new ColorRgba(64, 150, 255, 235).Packed;
+    private static readonly uint TooltipPickerBorder = new ColorRgba(54, 207, 201, 245).Packed;
+    private static readonly uint TooltipText = new ColorRgba(236, 242, 252, 255).Packed;
 
     /// <summary>Appends F12 debug outlines and box-model overlays into <paramref name="displayList"/>.</summary>
     public void PaintOverlay(NodeArena arena, NodeId root, DisplayList displayList)
@@ -143,7 +168,8 @@ public sealed class DevToolsOverlayRenderer
 
             if (hasInspect)
             {
-                PaintBoxModelHighlight(arena, inspectNode, displayList);
+                var viewportRect = arena.IsAlive(root) ? arena.GetBoxModel(root).BorderBox : new LayoutRect(0f, 0f, 960f, 540f);
+                PaintBoxModelHighlight(arena, inspectNode, viewportRect, displayList, IsPickerActive);
             }
         }
         finally
@@ -155,12 +181,27 @@ public sealed class DevToolsOverlayRenderer
         }
     }
 
-    private static void PaintBoxModelHighlight(NodeArena arena, NodeId node, DisplayList displayList)
+    private static void PaintBoxModelHighlight(
+        NodeArena arena,
+        NodeId node,
+        LayoutRect viewport,
+        DisplayList displayList,
+        bool isPickerActive)
     {
         ref var box = ref arena.GetBoxModel(node);
         var b = box.BorderBox;
+        var c = box.ContentBox;
 
-        // 1. Margin guide outline (orange) if non-zero
+        // 0. Chrome F12 full-viewport hairline alignment ruler guides along border edges
+        if (viewport.Width > 0f && viewport.Height > 0f)
+        {
+            displayList.DrawRect(new LayoutRect(0f, b.Y, viewport.Width, 1f), RulerGuideColor);
+            displayList.DrawRect(new LayoutRect(0f, b.Bottom, viewport.Width, 1f), RulerGuideColor);
+            displayList.DrawRect(new LayoutRect(b.X, 0f, 1f, viewport.Height), RulerGuideColor);
+            displayList.DrawRect(new LayoutRect(b.Right, 0f, 1f, viewport.Height), RulerGuideColor);
+        }
+
+        // 1. Margin 4-edge shaded strips + orange outline
         if (box.Margin.Horizontal > 0f || box.Margin.Vertical > 0f)
         {
             var marginRect = new LayoutRect(
@@ -168,26 +209,76 @@ public sealed class DevToolsOverlayRenderer
                 b.Y - box.Margin.Top,
                 b.Width + box.Margin.Horizontal,
                 b.Height + box.Margin.Vertical);
-            displayList.DrawBorderRRect(marginRect, 2f, 2f, MarginStroke);
+            PaintRectRing(displayList, marginRect, b, MarginFill);
+            displayList.DrawBorderRRect(marginRect, 2f, 1.5f, MarginStroke);
         }
 
         // 2. Border box outline (yellow)
-        displayList.DrawBorderRRect(b, 2f, 2f, BorderStroke);
+        displayList.DrawBorderRRect(b, 2f, 1.5f, BorderStroke);
 
-        // 3. Padding box outline (green) if padding exists
+        // 3. Padding 4-edge shaded strips + green outline
         if (box.Padding.Horizontal > 0f || box.Padding.Vertical > 0f)
         {
             var paddingRect = new LayoutRect(
                 b.X + box.Border.Left,
                 b.Y + box.Border.Top,
-                MathF.Max(0, b.Width - box.Border.Horizontal),
-                MathF.Max(0, b.Height - box.Border.Vertical));
+                MathF.Max(0f, b.Width - box.Border.Horizontal),
+                MathF.Max(0f, b.Height - box.Border.Vertical));
+            PaintRectRing(displayList, paddingRect, c, PaddingFill);
             displayList.DrawBorderRRect(paddingRect, 2f, 1.5f, PaddingStroke);
         }
 
-        // 4. Content box subtle blue tint + crisp outline
-        displayList.DrawRect(box.ContentBox, ContentOverlay);
-        displayList.DrawBorderRRect(box.ContentBox, 1f, 1.5f, ContentStroke);
+        // 4. Content box translucent blue fill + crisp outline
+        displayList.DrawRect(c, ContentOverlay);
+        displayList.DrawBorderRRect(c, 1f, 1.5f, ContentStroke);
+
+        // 5. Chrome F12 floating dark annotation tooltip (<tag>.class | WxH | Bg)
+        var tag = arena.GetTag(node).ToString().ToLowerInvariant();
+        var atoms = arena.GetClassAtoms(node);
+        var clsSuffix = string.Empty;
+        foreach (var atom in atoms)
+        {
+            var name = CssAtomRegistry.GetName(atom);
+            if (!string.IsNullOrEmpty(name))
+            {
+                clsSuffix = "." + name;
+                break;
+            }
+        }
+        var prefix = isPickerActive ? "PICK " : string.Empty;
+        var visual = arena.GetVisualStyle(node);
+        var bgHex = FormatRgba(visual.BackgroundRgba);
+        var tip = FormattableString.Invariant($"{prefix}{tag}{clsSuffix}  {b.Width:F0}x{b.Height:F0}  {bgHex}");
+        var tipW = Math.Clamp(tip.Length * 6.8f + 16f, 110f, 320f);
+        const float tipH = 22f;
+        var tipX = Math.Clamp(b.X, 4f, MathF.Max(4f, viewport.Width - tipW - 4f));
+        var tipY = b.Y >= tipH + 6f ? b.Y - tipH - 4f : MathF.Min(viewport.Height - tipH - 4f, b.Bottom + 4f);
+        if (tipY < 4f) tipY = 4f;
+        var tipRect = new LayoutRect(tipX, tipY, tipW, tipH);
+        displayList.DrawRRect(tipRect, 4f, TooltipBg);
+        displayList.DrawBorderRRect(tipRect, 4f, 1.25f, isPickerActive ? TooltipPickerBorder : TooltipBorder);
+        displayList.DrawText(new LayoutRect(tipX + 7f, tipY + 4f, tipW - 14f, tipH - 6f), tip, 11f, TooltipText);
+    }
+
+    private static void PaintRectRing(DisplayList displayList, LayoutRect outer, LayoutRect inner, uint fillRgba)
+    {
+        var topH = MathF.Max(0f, inner.Y - outer.Y);
+        var botH = MathF.Max(0f, outer.Bottom - inner.Bottom);
+        var leftW = MathF.Max(0f, inner.X - outer.X);
+        var rightW = MathF.Max(0f, outer.Right - inner.Right);
+        if (topH > 0f) displayList.DrawRect(new LayoutRect(outer.X, outer.Y, outer.Width, topH), fillRgba);
+        if (botH > 0f) displayList.DrawRect(new LayoutRect(outer.X, inner.Bottom, outer.Width, botH), fillRgba);
+        if (leftW > 0f && inner.Height > 0f) displayList.DrawRect(new LayoutRect(outer.X, inner.Y, leftW, inner.Height), fillRgba);
+        if (rightW > 0f && inner.Height > 0f) displayList.DrawRect(new LayoutRect(inner.Right, inner.Y, rightW, inner.Height), fillRgba);
+    }
+
+    private static string FormatRgba(uint packed)
+    {
+        var a = (byte)(packed >> 24);
+        var r = (byte)(packed >> 16);
+        var g = (byte)(packed >> 8);
+        var b = (byte)packed;
+        return new ColorRgba(r, g, b, a).ToHex();
     }
 
     private void PaintDebugOutlines(NodeArena arena, NodeId node, DisplayList displayList)
@@ -415,6 +506,11 @@ public sealed class DevToolsAgent
             EstimatedGpuMemoryBytes: gpu.EstimatedGpuMemoryBytes);
         MemoryTrend.Push(in sample);
 
+        var gcMemInfo = GC.GetGCMemoryInfo();
+        var memLoadPct = gcMemInfo.HighMemoryLoadThresholdBytes > 0
+            ? (int)Math.Clamp(gcMemInfo.MemoryLoadBytes * 100L / gcMemInfo.HighMemoryLoadThresholdBytes, 0L, 100L)
+            : 0;
+
         var memoryDto = new MemoryTelemetryDto(
             ManagedHeapBytes: heapBytes,
             Gen0Collections: gen0,
@@ -444,7 +540,9 @@ public sealed class DevToolsAgent
             GpuTextureCacheMaxBytes: gpu.TextureCacheMaxBytes,
             GpuTextureCacheHits: gpu.TextureCacheHits,
             GpuTextureCacheMisses: gpu.TextureCacheMisses,
-            GpuTextureCacheEvictions: gpu.TextureCacheEvictions);
+            GpuTextureCacheEvictions: gpu.TextureCacheEvictions,
+            ProcessWorkingSetBytes: Environment.WorkingSet,
+            GcMemoryLoadPercent: memLoadPct);
 
         var rawFrames = _pipeline.MetricsHistory.Snapshot();
         var frameDtos = new FrameTelemetryDto[rawFrames.Length];
@@ -456,6 +554,7 @@ public sealed class DevToolsAgent
                 f.PaintRecordMs, f.GpuSubmitMs, f.ActiveNodes, f.NodesLaidOut, f.DrawCommands, f.ManagedAllocatedBytesDelta);
         }
 
+        var rootBox = _arena.IsAlive(root) ? _arena.GetBoxModel(root).BorderBox : default;
         return new DevToolsFullSnapshotDto(
             CapturedAtUtc: nowUtc,
             AverageFps: _pipeline.MetricsHistory.AverageFps(),
@@ -466,7 +565,11 @@ public sealed class DevToolsAgent
             MemoryTrend: MemoryTrend.SnapshotDtos(),
             SelectedNodeId: Overlay.SelectedNode.RawValue,
             ShowLayoutBounds: Overlay.ShowLayoutBounds,
-            ShowRepaintBoundaries: Overlay.ShowRepaintBoundaries);
+            ShowRepaintBoundaries: Overlay.ShowRepaintBoundaries,
+            PickerMode: Overlay.IsPickerActive,
+            HoveredNodeId: Overlay.HoveredNode.RawValue,
+            ViewportWidth: rootBox.Width,
+            ViewportHeight: rootBox.Height);
     }
 
     /// <summary>Captures a full snapshot serialized through the zero-reflection source-generated JSON context.</summary>
@@ -568,17 +671,49 @@ public sealed class DevToolsAgent
         {
             result = HandleSelectNode(command);
         }
+        else if (rawCmd.Equals("hoverNode", StringComparison.OrdinalIgnoreCase))
+        {
+            result = HandleHoverNode(command);
+        }
+        else if (rawCmd.Equals("hoverAt", StringComparison.OrdinalIgnoreCase))
+        {
+            result = HandleHoverAt(command, root);
+        }
         else if (rawCmd.Equals("pickAt", StringComparison.OrdinalIgnoreCase))
         {
             result = HandlePickAt(command, root);
+        }
+        else if (rawCmd.Equals("setPickerMode", StringComparison.OrdinalIgnoreCase))
+        {
+            result = HandleSetPickerMode(command);
         }
         else if (rawCmd.Equals("setInlineStyle", StringComparison.OrdinalIgnoreCase))
         {
             result = HandleSetInlineStyle(command);
         }
+        else if (rawCmd.Equals("removeInlineProperty", StringComparison.OrdinalIgnoreCase))
+        {
+            result = HandleRemoveInlineProperty(command);
+        }
         else if (rawCmd.Equals("clearInlineStyle", StringComparison.OrdinalIgnoreCase))
         {
             result = HandleClearInlineStyle(command);
+        }
+        else if (rawCmd.Equals("toggleState", StringComparison.OrdinalIgnoreCase))
+        {
+            result = HandleToggleState(command);
+        }
+        else if (rawCmd.Equals("toggleClass", StringComparison.OrdinalIgnoreCase))
+        {
+            result = HandleToggleClass(command);
+        }
+        else if (rawCmd.Equals("setText", StringComparison.OrdinalIgnoreCase))
+        {
+            result = HandleSetText(command);
+        }
+        else if (rawCmd.Equals("forceGc", StringComparison.OrdinalIgnoreCase))
+        {
+            result = HandleForceGc(command);
         }
         else if (rawCmd.Equals("updateTheme", StringComparison.OrdinalIgnoreCase))
         {
@@ -917,6 +1052,112 @@ public sealed class DevToolsAgent
                 return InvalidStyleValue(command, prop, rawValue);
             }
         }
+        else if (prop.Equals("borderWidth", StringComparison.OrdinalIgnoreCase)
+                 || prop.Equals("border-width", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!TryParseNumber(rawValue, allowPxSuffix: true, out var px) || px < 0f)
+                return InvalidStyleValue(command, prop, rawValue);
+            decl.Border = EdgeInsets.All(px);
+            decl.BorderLength = Optional<CssEdgeInsets>.None;
+        }
+        else if (prop.Equals("gap", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!TryParseNumber(rawValue, allowPxSuffix: true, out var px) || px < 0f)
+                return InvalidStyleValue(command, prop, rawValue);
+            decl.Gap = px;
+            decl.GapLength = Optional<CssLength>.None;
+        }
+        else if (prop.Equals("fontWeight", StringComparison.OrdinalIgnoreCase)
+                 || prop.Equals("font-weight", StringComparison.OrdinalIgnoreCase))
+        {
+            if (rawValue.Equals("bold", StringComparison.OrdinalIgnoreCase))
+                decl.FontWeight = 700;
+            else if (rawValue.Equals("normal", StringComparison.OrdinalIgnoreCase))
+                decl.FontWeight = 400;
+            else if (TryParseNumber(rawValue, allowPxSuffix: false, out var fw) && fw >= 100f && fw <= 900f)
+                decl.FontWeight = (int)MathF.Round(fw);
+            else
+                return InvalidStyleValue(command, prop, rawValue);
+        }
+        else if (prop.Equals("flexDirection", StringComparison.OrdinalIgnoreCase)
+                 || prop.Equals("flex-direction", StringComparison.OrdinalIgnoreCase))
+        {
+            if (rawValue.Equals("row", StringComparison.OrdinalIgnoreCase))
+                decl.IsFlexRow = true;
+            else if (rawValue.Equals("column", StringComparison.OrdinalIgnoreCase))
+                decl.IsFlexRow = false;
+            else
+                return InvalidStyleValue(command, prop, rawValue);
+        }
+        else if (prop.Equals("justifyContent", StringComparison.OrdinalIgnoreCase)
+                 || prop.Equals("justify-content", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!TryParseJustifyContent(rawValue, out var jc))
+                return InvalidStyleValue(command, prop, rawValue);
+            decl.JustifyContent = (byte)jc;
+        }
+        else if (prop.Equals("alignItems", StringComparison.OrdinalIgnoreCase)
+                 || prop.Equals("align-items", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!TryParseAlignItems(rawValue, out var ai))
+                return InvalidStyleValue(command, prop, rawValue);
+            decl.AlignItems = (byte)ai;
+        }
+        else if (prop.Equals("scale", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!TryParseNumber(rawValue, allowPxSuffix: false, out var sc) || sc <= 0f || sc > 5f)
+                return InvalidStyleValue(command, prop, rawValue);
+            decl.ScaleX = sc;
+            decl.ScaleY = sc;
+        }
+        else if (prop.Equals("scaleX", StringComparison.OrdinalIgnoreCase) || prop.Equals("scale-x", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!TryParseNumber(rawValue, allowPxSuffix: false, out var sc) || sc <= 0f || sc > 5f)
+                return InvalidStyleValue(command, prop, rawValue);
+            decl.ScaleX = sc;
+        }
+        else if (prop.Equals("scaleY", StringComparison.OrdinalIgnoreCase) || prop.Equals("scale-y", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!TryParseNumber(rawValue, allowPxSuffix: false, out var sc) || sc <= 0f || sc > 5f)
+                return InvalidStyleValue(command, prop, rawValue);
+            decl.ScaleY = sc;
+        }
+        else if (prop.Equals("rotate", StringComparison.OrdinalIgnoreCase) || prop.Equals("rotation", StringComparison.OrdinalIgnoreCase))
+        {
+            var degSpan = rawValue.AsSpan().Trim();
+            if (degSpan.EndsWith("deg", StringComparison.OrdinalIgnoreCase)) degSpan = degSpan[..^3].Trim();
+            if (!float.TryParse(degSpan, NumberStyles.Float, CultureInfo.InvariantCulture, out var deg) || !float.IsFinite(deg))
+                return InvalidStyleValue(command, prop, rawValue);
+            decl.RotationDeg = deg;
+        }
+        else if (prop.Equals("paddingTop", StringComparison.OrdinalIgnoreCase) || prop.Equals("padding-top", StringComparison.OrdinalIgnoreCase)
+                 || prop.Equals("paddingRight", StringComparison.OrdinalIgnoreCase) || prop.Equals("padding-right", StringComparison.OrdinalIgnoreCase)
+                 || prop.Equals("paddingBottom", StringComparison.OrdinalIgnoreCase) || prop.Equals("padding-bottom", StringComparison.OrdinalIgnoreCase)
+                 || prop.Equals("paddingLeft", StringComparison.OrdinalIgnoreCase) || prop.Equals("padding-left", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!TryParseNumber(rawValue, allowPxSuffix: true, out var px) || px < 0f)
+                return InvalidStyleValue(command, prop, rawValue);
+            var cur = decl.Padding.HasValue ? decl.Padding.Value : _arena.GetBoxModel(target).Padding;
+            decl.Padding = prop.Contains("Top", StringComparison.OrdinalIgnoreCase) ? cur with { Top = px }
+                : prop.Contains("Right", StringComparison.OrdinalIgnoreCase) ? cur with { Right = px }
+                : prop.Contains("Bottom", StringComparison.OrdinalIgnoreCase) ? cur with { Bottom = px }
+                : cur with { Left = px };
+            decl.PaddingLength = Optional<CssEdgeInsets>.None;
+        }
+        else if (prop.Equals("marginTop", StringComparison.OrdinalIgnoreCase) || prop.Equals("margin-top", StringComparison.OrdinalIgnoreCase)
+                 || prop.Equals("marginRight", StringComparison.OrdinalIgnoreCase) || prop.Equals("margin-right", StringComparison.OrdinalIgnoreCase)
+                 || prop.Equals("marginBottom", StringComparison.OrdinalIgnoreCase) || prop.Equals("margin-bottom", StringComparison.OrdinalIgnoreCase)
+                 || prop.Equals("marginLeft", StringComparison.OrdinalIgnoreCase) || prop.Equals("margin-left", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!TryParseNumber(rawValue, allowPxSuffix: true, out var px))
+                return InvalidStyleValue(command, prop, rawValue);
+            var cur = decl.Margin.HasValue ? decl.Margin.Value : _arena.GetBoxModel(target).Margin;
+            decl.Margin = prop.Contains("Top", StringComparison.OrdinalIgnoreCase) ? cur with { Top = px }
+                : prop.Contains("Right", StringComparison.OrdinalIgnoreCase) ? cur with { Right = px }
+                : prop.Contains("Bottom", StringComparison.OrdinalIgnoreCase) ? cur with { Bottom = px }
+                : cur with { Left = px };
+            decl.MarginLength = Optional<CssEdgeInsets>.None;
+        }
         else
         {
             return new DevToolsCommandResultDto(
@@ -930,6 +1171,258 @@ public sealed class DevToolsAgent
         StyleResolver.SetInlineStyle(_arena, target, decl);
         _pipeline.RequestFrame();
         return StyleApplied(command, target, prop, rawValue);
+    }
+
+    private DevToolsCommandResultDto HandleHoverNode(DevToolsCommandDto command)
+    {
+        if (!command.NodeId.HasValue || command.NodeId.Value == 0u)
+        {
+            Overlay.HoveredNode = NodeId.None;
+            _pipeline.RequestFrame();
+            return new DevToolsCommandResultDto(true, "hoverNode", "Hover cleared.", command.RequestId, Overlay.SelectedNode.RawValue);
+        }
+
+        var target = new NodeId(command.NodeId.Value);
+        if (!_arena.IsAlive(target) || IsNodeExcluded(target))
+        {
+            Overlay.HoveredNode = NodeId.None;
+            return new DevToolsCommandResultDto(false, "hoverNode", $"Node {command.NodeId.Value} unavailable.", command.RequestId, Overlay.SelectedNode.RawValue);
+        }
+
+        Overlay.HoveredNode = target;
+        _pipeline.RequestFrame();
+        return new DevToolsCommandResultDto(true, "hoverNode", $"Hovered {target}.", command.RequestId, Overlay.SelectedNode.RawValue);
+    }
+
+    private DevToolsCommandResultDto HandleHoverAt(DevToolsCommandDto command, NodeId root)
+    {
+        if (!command.X.HasValue || !command.Y.HasValue || !float.IsFinite(command.X.Value) || !float.IsFinite(command.Y.Value) || root.IsNone || !_arena.IsAlive(root))
+        {
+            Overlay.HoveredNode = NodeId.None;
+            return new DevToolsCommandResultDto(false, "hoverAt", "Invalid hoverAt coordinates.", command.RequestId, Overlay.SelectedNode.RawValue);
+        }
+
+        var hit = LayoutStacking.HitTest(_arena, root, command.X.Value, command.Y.Value);
+        Overlay.HoveredNode = !hit.IsNone && !IsNodeExcluded(hit) ? hit : NodeId.None;
+        _pipeline.RequestFrame();
+        return new DevToolsCommandResultDto(true, "hoverAt", $"Hovered {Overlay.HoveredNode}.", command.RequestId, Overlay.SelectedNode.RawValue);
+    }
+
+    private DevToolsCommandResultDto HandleSetPickerMode(DevToolsCommandDto command)
+    {
+        Overlay.IsPickerActive = command.PickerMode ?? !Overlay.IsPickerActive;
+        if (!Overlay.IsPickerActive)
+        {
+            Overlay.HoveredNode = NodeId.None;
+        }
+        _pipeline.RequestFrame();
+        return new DevToolsCommandResultDto(
+            true,
+            "setPickerMode",
+            Overlay.IsPickerActive ? "Element Picker active — click any element to inspect." : "Element Picker off.",
+            command.RequestId,
+            Overlay.SelectedNode.RawValue);
+    }
+
+    private DevToolsCommandResultDto HandleRemoveInlineProperty(DevToolsCommandDto command)
+    {
+        if (!TryResolveTargetNode(command, "removeInlineProperty", out var target, out var err)) return err!;
+        var prop = (command.Property ?? string.Empty).Trim();
+        if (prop.Length == 0)
+        {
+            return new DevToolsCommandResultDto(false, "removeInlineProperty", "Property is required.", command.RequestId, Overlay.SelectedNode.RawValue);
+        }
+
+        if (prop.Equals("opacity", StringComparison.OrdinalIgnoreCase)
+            || prop.Equals("translateX", StringComparison.OrdinalIgnoreCase) || prop.Equals("translate-x", StringComparison.OrdinalIgnoreCase)
+            || prop.Equals("translateY", StringComparison.OrdinalIgnoreCase) || prop.Equals("translate-y", StringComparison.OrdinalIgnoreCase))
+        {
+            var visual = _arena.GetVisualStyle(target);
+            var tx = prop.StartsWith("translateX", StringComparison.OrdinalIgnoreCase) || prop.Equals("translate-x", StringComparison.OrdinalIgnoreCase) ? 0f : visual.TranslateX;
+            var ty = prop.StartsWith("translateY", StringComparison.OrdinalIgnoreCase) || prop.Equals("translate-y", StringComparison.OrdinalIgnoreCase) ? 0f : visual.TranslateY;
+            var op = prop.Equals("opacity", StringComparison.OrdinalIgnoreCase) ? 1f : visual.Opacity;
+            StyleResolver.SetInlineTransform(_arena, target, tx, ty, op);
+        }
+
+        var decl = StyleResolver.GetInlineStyle(_arena, target);
+        if (decl is not null)
+        {
+            if (prop.Equals("background", StringComparison.OrdinalIgnoreCase) || prop.Equals("background-color", StringComparison.OrdinalIgnoreCase) || prop.Equals("backgroundColor", StringComparison.OrdinalIgnoreCase))
+                decl.Background = Optional<ColorRgba>.None;
+            else if (prop.Equals("color", StringComparison.OrdinalIgnoreCase))
+                decl.Color = Optional<ColorRgba>.None;
+            else if (prop.Equals("borderColor", StringComparison.OrdinalIgnoreCase) || prop.Equals("border-color", StringComparison.OrdinalIgnoreCase))
+                decl.BorderColor = Optional<ColorRgba>.None;
+            else if (prop.Equals("borderWidth", StringComparison.OrdinalIgnoreCase) || prop.Equals("border-width", StringComparison.OrdinalIgnoreCase))
+            { decl.Border = Optional<EdgeInsets>.None; decl.BorderLength = Optional<CssEdgeInsets>.None; }
+            else if (prop.Equals("borderRadius", StringComparison.OrdinalIgnoreCase) || prop.Equals("border-radius", StringComparison.OrdinalIgnoreCase))
+            { decl.BorderRadius = Optional<float>.None; decl.BorderRadiusLength = Optional<CssLength>.None; }
+            else if (prop.Equals("fontSize", StringComparison.OrdinalIgnoreCase) || prop.Equals("font-size", StringComparison.OrdinalIgnoreCase))
+            { decl.FontSize = Optional<float>.None; decl.FontSizeLength = Optional<CssLength>.None; }
+            else if (prop.Equals("fontWeight", StringComparison.OrdinalIgnoreCase) || prop.Equals("font-weight", StringComparison.OrdinalIgnoreCase))
+                decl.FontWeight = Optional<int>.None;
+            else if (prop.Equals("width", StringComparison.OrdinalIgnoreCase))
+            { decl.Width = Optional<float>.None; decl.WidthLength = Optional<CssLength>.None; }
+            else if (prop.Equals("height", StringComparison.OrdinalIgnoreCase))
+            { decl.Height = Optional<float>.None; decl.HeightLength = Optional<CssLength>.None; }
+            else if (prop.Equals("gap", StringComparison.OrdinalIgnoreCase))
+            { decl.Gap = Optional<float>.None; decl.GapLength = Optional<CssLength>.None; }
+            else if (prop.Equals("flexDirection", StringComparison.OrdinalIgnoreCase) || prop.Equals("flex-direction", StringComparison.OrdinalIgnoreCase))
+                decl.IsFlexRow = Optional<bool>.None;
+            else if (prop.Equals("justifyContent", StringComparison.OrdinalIgnoreCase) || prop.Equals("justify-content", StringComparison.OrdinalIgnoreCase))
+                decl.JustifyContent = Optional<byte>.None;
+            else if (prop.Equals("alignItems", StringComparison.OrdinalIgnoreCase) || prop.Equals("align-items", StringComparison.OrdinalIgnoreCase))
+                decl.AlignItems = Optional<byte>.None;
+            else if (prop.StartsWith("padding", StringComparison.OrdinalIgnoreCase))
+            { decl.Padding = Optional<EdgeInsets>.None; decl.PaddingLength = Optional<CssEdgeInsets>.None; }
+            else if (prop.StartsWith("margin", StringComparison.OrdinalIgnoreCase))
+            { decl.Margin = Optional<EdgeInsets>.None; decl.MarginLength = Optional<CssEdgeInsets>.None; }
+            else if (prop.StartsWith("scale", StringComparison.OrdinalIgnoreCase))
+            { decl.ScaleX = Optional<float>.None; decl.ScaleY = Optional<float>.None; }
+            else if (prop.StartsWith("rotat", StringComparison.OrdinalIgnoreCase))
+                decl.RotationDeg = Optional<float>.None;
+
+            StyleResolver.SetInlineStyle(_arena, target, decl);
+        }
+
+        StyleResolver.ResolveNode(_arena, target);
+        _arena.MarkDirty(target, DirtyFlags.Style | DirtyFlags.Layout | DirtyFlags.Paint);
+        _pipeline.RequestFrame();
+        return new DevToolsCommandResultDto(true, "removeInlineProperty", $"Removed {prop} from {target}.", command.RequestId, Overlay.SelectedNode.RawValue);
+    }
+
+    private DevToolsCommandResultDto HandleToggleState(DevToolsCommandDto command)
+    {
+        if (!TryResolveTargetNode(command, "toggleState", out var target, out var err)) return err!;
+        if (!TryParseStateFlag(command.StateName, out var flag))
+        {
+            return new DevToolsCommandResultDto(false, "toggleState", $"Unknown state '{command.StateName}'.", command.RequestId, Overlay.SelectedNode.RawValue);
+        }
+
+        var current = (_arena.GetState(target) & flag) != 0;
+        var next = command.Enabled ?? !current;
+        _arena.SetStateFlag(target, flag, next);
+        StyleResolver.ResolveNode(_arena, target);
+        _arena.MarkDirty(target, DirtyFlags.Style | DirtyFlags.Paint);
+        _pipeline.RequestFrame();
+        return new DevToolsCommandResultDto(true, "toggleState", $"Set :{flag} = {next} on {target}.", command.RequestId, Overlay.SelectedNode.RawValue);
+    }
+
+    private DevToolsCommandResultDto HandleToggleClass(DevToolsCommandDto command)
+    {
+        if (!TryResolveTargetNode(command, "toggleClass", out var target, out var err)) return err!;
+        var clsName = (command.ClassName ?? string.Empty).Trim().TrimStart('.');
+        if (clsName.Length == 0)
+        {
+            return new DevToolsCommandResultDto(false, "toggleClass", "ClassName cannot be empty.", command.RequestId, Overlay.SelectedNode.RawValue);
+        }
+
+        var atom = CssAtomRegistry.Intern(clsName);
+        var hasClass = _arena.GetClassAtoms(target).Contains(atom);
+        var next = command.Enabled ?? !hasClass;
+        _arena.ToggleClass(target, atom, next);
+        StyleResolver.ResolveNode(_arena, target);
+        _arena.MarkDirty(target, DirtyFlags.Style | DirtyFlags.Layout | DirtyFlags.Paint);
+        _pipeline.RequestFrame();
+        return new DevToolsCommandResultDto(true, "toggleClass", $"Class '.{clsName}' {(next ? "added" : "removed")} on {target}.", command.RequestId, Overlay.SelectedNode.RawValue);
+    }
+
+    private DevToolsCommandResultDto HandleSetText(DevToolsCommandDto command)
+    {
+        if (!TryResolveTargetNode(command, "setText", out var target, out var err)) return err!;
+        var nextText = command.Text ?? string.Empty;
+        _arena.SetText(target, nextText);
+        _arena.MarkDirty(target, DirtyFlags.Layout | DirtyFlags.Paint);
+        _pipeline.RequestFrame();
+        return new DevToolsCommandResultDto(true, "setText", $"Updated text on {target}.", command.RequestId, Overlay.SelectedNode.RawValue);
+    }
+
+    private DevToolsCommandResultDto HandleForceGc(DevToolsCommandDto command)
+    {
+        var beforeKb = GC.GetTotalMemory(forceFullCollection: false) / 1024.0;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        GC.WaitForPendingFinalizers();
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        var sample = RecordMemorySample();
+        var afterKb = sample.ManagedHeapBytes / 1024.0;
+        _pipeline.RequestFrame();
+        return new DevToolsCommandResultDto(
+            true,
+            "forceGc",
+            FormattableString.Invariant($"GC complete: {beforeKb:F1} KB -> {afterKb:F1} KB (Gen2={sample.Gen2Collections})."),
+            command.RequestId,
+            Overlay.SelectedNode.RawValue);
+    }
+
+    private bool TryResolveTargetNode(DevToolsCommandDto command, string cmdName, out NodeId target, out DevToolsCommandResultDto? error)
+    {
+        target = NodeId.None;
+        error = null;
+        if (!command.NodeId.HasValue || command.NodeId.Value == 0u)
+        {
+            error = new DevToolsCommandResultDto(false, cmdName, $"{cmdName} requires a valid nodeId.", command.RequestId, Overlay.SelectedNode.RawValue);
+            return false;
+        }
+        target = new NodeId(command.NodeId.Value);
+        if (!_arena.IsAlive(target))
+        {
+            error = new DevToolsCommandResultDto(false, cmdName, $"Node {command.NodeId.Value} is not alive.", command.RequestId, Overlay.SelectedNode.RawValue);
+            return false;
+        }
+        if (IsNodeExcluded(target))
+        {
+            error = new DevToolsCommandResultDto(false, cmdName, $"Node {command.NodeId.Value} belongs to an excluded DevTools subtree.", command.RequestId, Overlay.SelectedNode.RawValue);
+            return false;
+        }
+        return true;
+    }
+
+    private static bool TryParseStateFlag(string? name, out ElementStateFlags flag)
+    {
+        flag = ElementStateFlags.None;
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        var norm = name.Trim().TrimStart(':').ToLowerInvariant();
+        flag = norm switch
+        {
+            "hover" => ElementStateFlags.Hover,
+            "active" => ElementStateFlags.Active,
+            "focus" => ElementStateFlags.Focus,
+            "focus-visible" or "focusvisible" => ElementStateFlags.FocusVisible,
+            "disabled" => ElementStateFlags.Disabled,
+            "checked" => ElementStateFlags.Checked,
+            "selected" => ElementStateFlags.Selected,
+            "loading" => ElementStateFlags.Loading,
+            _ => ElementStateFlags.None
+        };
+        return flag != ElementStateFlags.None;
+    }
+
+    private static bool TryParseJustifyContent(string raw, out JustifyContent jc)
+    {
+        jc = JustifyContent.Start;
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "start" or "flex-start": jc = JustifyContent.Start; return true;
+            case "center": jc = JustifyContent.Center; return true;
+            case "end" or "flex-end": jc = JustifyContent.End; return true;
+            case "space-between": jc = JustifyContent.SpaceBetween; return true;
+            case "space-around": jc = JustifyContent.SpaceAround; return true;
+            case "space-evenly": jc = JustifyContent.SpaceEvenly; return true;
+            default: return false;
+        }
+    }
+
+    private static bool TryParseAlignItems(string raw, out AlignItems ai)
+    {
+        ai = AlignItems.Stretch;
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "stretch": ai = AlignItems.Stretch; return true;
+            case "start" or "flex-start": ai = AlignItems.Start; return true;
+            case "center": ai = AlignItems.Center; return true;
+            case "end" or "flex-end": ai = AlignItems.End; return true;
+            default: return false;
+        }
     }
 
     private DevToolsCommandResultDto HandleClearInlineStyle(DevToolsCommandDto command)
@@ -1144,6 +1637,11 @@ public sealed class DevToolsAgent
             child = _arena.GetTopology(child).NextSibling;
         }
 
+        var spec = _arena.GetLayoutSpec(node);
+        var computed = StyleResolver.GetComputedStyle(_arena, node);
+        var transform = StyleResolver.GetCompositorTransform(_arena, node);
+        var inlineOverrides = CollectInlineOverrides(node);
+
         return new ElementNodeDto(
             NodeId: node.RawValue,
             Tag: _arena.GetTag(node).ToString(),
@@ -1167,8 +1665,54 @@ public sealed class DevToolsAgent
                 Opacity: visual.Opacity,
                 TranslateX: visual.TranslateX,
                 TranslateY: visual.TranslateY,
-                ThemeHash: visual.ThemeHash),
-            Children: children.ToArray());
+                ThemeHash: visual.ThemeHash,
+                BorderWidth: box.Border.Top,
+                Gap: spec.Gap,
+                FlexDirection: spec.IsFlexRow ? "row" : "column",
+                FontWeight: computed.FontWeight,
+                ScaleX: transform.ScaleX,
+                ScaleY: transform.ScaleY,
+                RotationDeg: transform.RotationDeg),
+            Children: children.ToArray(),
+            InlineOverrides: inlineOverrides);
+    }
+
+    private StyleOverrideDto[]? CollectInlineOverrides(NodeId node)
+    {
+        var decl = StyleResolver.GetInlineStyle(_arena, node);
+        var visual = _arena.GetVisualStyle(node);
+        var list = new List<StyleOverrideDto>(8);
+        if (decl is not null)
+        {
+            if (decl.Background.HasValue) list.Add(new("background", decl.Background.Value.ToHex()));
+            if (decl.Color.HasValue) list.Add(new("color", decl.Color.Value.ToHex()));
+            if (decl.BorderColor.HasValue) list.Add(new("borderColor", decl.BorderColor.Value.ToHex()));
+            if (decl.Border.HasValue) list.Add(new("borderWidth", FormattableString.Invariant($"{decl.Border.Value.Top:0.##}px")));
+            if (decl.BorderRadius.HasValue) list.Add(new("borderRadius", FormattableString.Invariant($"{decl.BorderRadius.Value:0.##}px")));
+            if (decl.FontSize.HasValue) list.Add(new("fontSize", FormattableString.Invariant($"{decl.FontSize.Value:0.##}px")));
+            if (decl.FontWeight.HasValue) list.Add(new("fontWeight", decl.FontWeight.Value.ToString(CultureInfo.InvariantCulture)));
+            if (decl.Width.HasValue) list.Add(new("width", FormattableString.Invariant($"{decl.Width.Value:0.##}px")));
+            if (decl.Height.HasValue) list.Add(new("height", FormattableString.Invariant($"{decl.Height.Value:0.##}px")));
+            if (decl.Gap.HasValue) list.Add(new("gap", FormattableString.Invariant($"{decl.Gap.Value:0.##}px")));
+            if (decl.IsFlexRow.HasValue) list.Add(new("flexDirection", decl.IsFlexRow.Value ? "row" : "column"));
+            if (decl.Padding.HasValue)
+            {
+                var p = decl.Padding.Value;
+                list.Add(new("padding", FormattableString.Invariant($"{p.Top:0.##}px {p.Right:0.##}px {p.Bottom:0.##}px {p.Left:0.##}px")));
+            }
+            if (decl.Margin.HasValue)
+            {
+                var m = decl.Margin.Value;
+                list.Add(new("margin", FormattableString.Invariant($"{m.Top:0.##}px {m.Right:0.##}px {m.Bottom:0.##}px {m.Left:0.##}px")));
+            }
+            if (decl.ScaleX.HasValue) list.Add(new("scaleX", FormattableString.Invariant($"{decl.ScaleX.Value:0.##}")));
+            if (decl.ScaleY.HasValue) list.Add(new("scaleY", FormattableString.Invariant($"{decl.ScaleY.Value:0.##}")));
+            if (decl.RotationDeg.HasValue) list.Add(new("rotate", FormattableString.Invariant($"{decl.RotationDeg.Value:0.##}deg")));
+        }
+        if (MathF.Abs(visual.Opacity - 1f) > 0.001f) list.Add(new("opacity", FormattableString.Invariant($"{visual.Opacity:0.##}")));
+        if (MathF.Abs(visual.TranslateX) > 0.01f) list.Add(new("translateX", FormattableString.Invariant($"{visual.TranslateX:0.##}px")));
+        if (MathF.Abs(visual.TranslateY) > 0.01f) list.Add(new("translateY", FormattableString.Invariant($"{visual.TranslateY:0.##}px")));
+        return list.Count > 0 ? list.ToArray() : null;
     }
 
     private static string FormatRgba(uint packed)

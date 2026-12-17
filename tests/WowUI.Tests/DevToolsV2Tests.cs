@@ -546,6 +546,12 @@ public sealed class DevToolsV2Tests
         Assert.Contains("memCanvas", html, StringComparison.Ordinal);
         Assert.Contains("Live Inline Style Editor", html, StringComparison.Ordinal);
         Assert.Contains("Design Tokens &amp; Live Theme Editor", html, StringComparison.Ordinal);
+        Assert.Contains("viewportCanvas", html, StringComparison.Ordinal);
+        Assert.Contains("btnPicker", html, StringComparison.Ordinal);
+        Assert.Contains("btnForceGc", html, StringComparison.Ordinal);
+        Assert.Contains("btnTakeSnap", html, StringComparison.Ordinal);
+        Assert.Contains("treeFilter", html, StringComparison.Ordinal);
+        Assert.Contains("inlineOverrides", html, StringComparison.Ordinal);
 
         var snapJson = await http.GetStringAsync("/api/snapshot", cts.Token);
         var httpSnap = JsonSerializer.Deserialize(snapJson, DevToolsJsonContext.Default.DevToolsFullSnapshotDto);
@@ -753,6 +759,191 @@ public sealed class DevToolsV2Tests
             Assert.Equal(baselineEffects, scheduler.ActiveEffectsCount);
             Assert.Equal(NodeId.None, devTools.ExcludedSubtreeRoot);
         }
+    }
+
+    [Fact]
+    public void DevToolsAgent_ChromeF12Commands_PickerHoverStatesClassesTextInlineRemovalAndForceGc()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 6, 0, 0, TimeSpan.Zero));
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var layout = new FlexLayoutEngine();
+        using var backend = new ImpellerRenderBackend();
+        var pipeline = new RenderFramePipeline(arena, scheduler, layout, backend);
+        var config = new ConfigProvider(new ThemeConfig
+        {
+            Algorithms = [ThemeAlgorithm.Default],
+            Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex("#1677FF") }
+        });
+
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var container = arena.CreateNode(ElementTag.Div, "Toolbar");
+        var btn = arena.CreateNode(ElementTag.Button, "ActionBtn");
+        arena.SetText(btn, "Initial");
+        arena.ToggleClass(container, CssAtomRegistry.Intern("toolbar"), true);
+        arena.ToggleClass(btn, CssAtomRegistry.Intern("action-btn"), true);
+        arena.AppendChild(root, container);
+        arena.AppendChild(container, btn);
+
+        var css = new StyleSheetBuilder(scopeId: 0);
+        css.Rule(".toolbar").Width(360f).Height(80f).Padding(8f).Gap(6f);
+        css.Rule(".action-btn").Width(140f).Height(36f).Background(ColorRgba.FromHex("#1677FF")).Color(ColorRgba.FromHex("#FFFFFF"));
+        css.Rule(".highlight-cls").Background(ColorRgba.FromHex("#52C41A"));
+        StyleResolver.AddGlobalStyleSheet(arena, css.Build());
+        StyleResolver.ResolveTree(arena, root);
+        _ = pipeline.TickFrame(root, 800f, 600f);
+
+        var devTools = new DevToolsAgent(arena, pipeline, backend, scheduler, config.StyleCache, () => config.Theme.Value, clock);
+        devTools.AttachOverlay(root);
+
+        // 1. setPickerMode toggles Overlay.IsPickerActive and appears in snapshot
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("setPickerMode", PickerMode: true)).Success);
+        Assert.True(devTools.Overlay.IsPickerActive);
+        var pickSnap = devTools.CaptureFullSnapshot(root);
+        Assert.True(pickSnap.PickerMode);
+        Assert.Equal(800f, pickSnap.ViewportWidth, precision: 1);
+        Assert.Equal(600f, pickSnap.ViewportHeight, precision: 1);
+
+        // 2. hoverNode & hoverAt update HoveredNode cleanly
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("hoverNode", NodeId: btn.RawValue)).Success);
+        Assert.Equal(btn, devTools.Overlay.HoveredNode);
+        var hoverSnap = devTools.CaptureFullSnapshot(root);
+        Assert.Equal(btn.RawValue, hoverSnap.HoveredNodeId);
+
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("hoverNode", NodeId: 0u)).Success);
+        Assert.Equal(NodeId.None, devTools.Overlay.HoveredNode);
+
+        var btnBox = arena.GetBoxModel(btn).BorderBox;
+        var hoverAtRes = devTools.ExecuteCommand(new DevToolsCommandDto("hoverAt", X: btnBox.X + 10f, Y: btnBox.Y + 10f));
+        Assert.True(hoverAtRes.Success);
+        Assert.Equal(btn, devTools.Overlay.HoveredNode);
+
+        // 3. Extended inline styles (borderWidth, gap, flexDirection, fontWeight, scale, rotate, paddingTop, marginLeft)
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("setInlineStyle", NodeId: container.RawValue, Property: "flexDirection", Value: "row")).Success);
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("setInlineStyle", NodeId: container.RawValue, Property: "gap", Value: "14px")).Success);
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("setInlineStyle", NodeId: container.RawValue, Property: "justifyContent", Value: "center")).Success);
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("setInlineStyle", NodeId: container.RawValue, Property: "alignItems", Value: "center")).Success);
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("setInlineStyle", NodeId: btn.RawValue, Property: "borderWidth", Value: "3px")).Success);
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("setInlineStyle", NodeId: btn.RawValue, Property: "fontWeight", Value: "bold")).Success);
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("setInlineStyle", NodeId: btn.RawValue, Property: "scale", Value: "1.25")).Success);
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("setInlineStyle", NodeId: btn.RawValue, Property: "rotate", Value: "15deg")).Success);
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("setInlineStyle", NodeId: btn.RawValue, Property: "paddingTop", Value: "12px")).Success);
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("setInlineStyle", NodeId: btn.RawValue, Property: "marginLeft", Value: "10px")).Success);
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("setInlineStyle", NodeId: btn.RawValue, Property: "background", Value: "#EB2F96")).Success);
+
+        _ = pipeline.TickFrame(root, 800f, 600f);
+
+        Assert.True(arena.GetLayoutSpec(container).IsFlexRow);
+        Assert.Equal(14f, arena.GetLayoutSpec(container).Gap, precision: 2);
+        Assert.Equal(3f, arena.GetBoxModel(btn).Border.Top, precision: 2);
+        Assert.Equal(700, StyleResolver.GetComputedStyle(arena, btn).FontWeight);
+        Assert.Equal(1.25f, StyleResolver.GetCompositorTransform(arena, btn).ScaleX, precision: 2);
+        Assert.Equal(15f, StyleResolver.GetCompositorTransform(arena, btn).RotationDeg, precision: 2);
+        Assert.Equal(12f, arena.GetLayoutSpec(btn).Padding.Top, precision: 2);
+        Assert.Equal(10f, arena.GetLayoutSpec(btn).Margin.Left, precision: 2);
+
+        // 4. removeInlineProperty removes only the targeted property while keeping others
+        var rmRes = devTools.ExecuteCommand(new DevToolsCommandDto("removeInlineProperty", NodeId: btn.RawValue, Property: "background"));
+        Assert.True(rmRes.Success);
+        Assert.Equal(ColorRgba.FromHex("#1677FF").Packed, arena.GetVisualStyle(btn).BackgroundRgba);
+        Assert.Equal(3f, arena.GetLayoutSpec(btn).Border.Top, precision: 2);
+
+        // 5. toggleState toggles :hover / :disabled cleanly and rejects invalid state names
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("toggleState", NodeId: btn.RawValue, StateName: "hover", Enabled: true)).Success);
+        Assert.True((arena.GetState(btn) & ElementStateFlags.Hover) != 0);
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("toggleState", NodeId: btn.RawValue, StateName: "hover")).Success);
+        Assert.True((arena.GetState(btn) & ElementStateFlags.Hover) == 0);
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("toggleState", NodeId: btn.RawValue, StateName: "disabled", Enabled: true)).Success);
+        Assert.True((arena.GetState(btn) & ElementStateFlags.Disabled) != 0);
+        Assert.False(devTools.ExecuteCommand(new DevToolsCommandDto("toggleState", NodeId: btn.RawValue, StateName: "unknown")).Success);
+
+        // 6. toggleClass dynamically adds/removes classes and resolves styles
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("toggleClass", NodeId: btn.RawValue, ClassName: "highlight-cls", Enabled: true)).Success);
+        Assert.Equal(ColorRgba.FromHex("#52C41A").Packed, arena.GetVisualStyle(btn).BackgroundRgba);
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("toggleClass", NodeId: btn.RawValue, ClassName: "highlight-cls", Enabled: false)).Success);
+        Assert.Equal(ColorRgba.FromHex("#1677FF").Packed, arena.GetVisualStyle(btn).BackgroundRgba);
+
+        // 7. setText updates live node text
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("setText", NodeId: btn.RawValue, Text: "Live Edited")).Success);
+        Assert.Equal("Live Edited", arena.GetText(btn));
+
+        // 8. forceGc succeeds & AOT source-generated JSON round-trip preserves all extended DTO fields
+        Assert.True(devTools.ExecuteCommand(new DevToolsCommandDto("forceGc")).Success);
+        var fullSnap = devTools.CaptureFullSnapshot(root);
+        Assert.True(fullSnap.Memory.ProcessWorkingSetBytes > 0);
+        Assert.InRange(fullSnap.Memory.GcMemoryLoadPercent, 0, 100);
+
+        var json = JsonSerializer.Serialize(fullSnap, DevToolsJsonContext.Default.DevToolsFullSnapshotDto);
+        var roundTripped = JsonSerializer.Deserialize(json, DevToolsJsonContext.Default.DevToolsFullSnapshotDto);
+        Assert.NotNull(roundTripped);
+        Assert.True(roundTripped.PickerMode);
+        var rtBtn = roundTripped.RootElement!.Children[0].Children[0];
+        Assert.Equal("Live Edited", rtBtn.Text);
+        Assert.Equal(700, rtBtn.ComputedStyle.FontWeight);
+        Assert.Equal(1.25f, rtBtn.ComputedStyle.ScaleX, precision: 2);
+        Assert.Equal(15f, rtBtn.ComputedStyle.RotationDeg, precision: 2);
+        Assert.NotNull(rtBtn.InlineOverrides);
+        Assert.Contains(rtBtn.InlineOverrides, o => o.Property == "rotate");
+    }
+
+    [Fact]
+    public void InAppDevToolsPanel_ChromeF12Controls_PickerDockToggleMemorySnapshotDiffAndZeroLeak()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 7, 0, 0, TimeSpan.Zero));
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var layout = new FlexLayoutEngine();
+        using var backend = new ImpellerRenderBackend();
+        var pipeline = new RenderFramePipeline(arena, scheduler, layout, backend);
+        var config = new ConfigProvider(new ThemeConfig { Algorithms = [ThemeAlgorithm.Default] });
+
+        var root = arena.CreateNode(ElementTag.Root, "AppRoot");
+        var btn = arena.CreateNode(ElementTag.Button, "SampleBtn");
+        arena.SetText(btn, "Sample");
+        arena.GetLayoutSpec(btn) = new NodeLayoutSpec { HasExplicitWidth = true, HasExplicitHeight = true, Width = 140f, Height = 36f };
+        arena.AppendChild(root, btn);
+        _ = pipeline.TickFrame(root, 960f, 540f);
+
+        var devTools = new DevToolsAgent(arena, pipeline, backend, scheduler, config.StyleCache, () => config.Theme.Value, clock);
+        devTools.AttachOverlay(root);
+
+        var baselineNodes = arena.ActiveCount;
+        var baselineEffects = scheduler.ActiveEffectsCount;
+
+        using var panel = new InAppDevToolsPanel(devTools, () => root);
+        panel.Mount(arena, root);
+        _ = pipeline.TickFrame(root, 960f, 540f);
+
+        // 1. Picker button toggles IsPickerActive
+        Assert.False(devTools.Overlay.IsPickerActive);
+        _ = arena.DispatchEvent(panel.PickerButtonNode, EventKind.Click);
+        Assert.True(devTools.Overlay.IsPickerActive);
+        _ = arena.DispatchEvent(panel.PickerButtonNode, EventKind.Click);
+        Assert.False(devTools.Overlay.IsPickerActive);
+
+        // 2. Dock toggle switches Right <-> Bottom
+        Assert.Equal(DevToolsDockPosition.Right, panel.DockPosition);
+        _ = arena.DispatchEvent(panel.DockToggleButtonNode, EventKind.Click);
+        Assert.Equal(DevToolsDockPosition.Bottom, panel.DockPosition);
+        _ = pipeline.TickFrame(root, 960f, 540f);
+        _ = arena.DispatchEvent(panel.DockToggleButtonNode, EventKind.Click);
+        Assert.Equal(DevToolsDockPosition.Right, panel.DockPosition);
+
+        // 3. Memory tab: Take Snapshot captures baseline and Force GC runs cleanly
+        panel.SelectTab(DevToolsTab.Memory);
+        _ = pipeline.TickFrame(root, 960f, 540f);
+        Assert.Null(panel.BaselineMemorySnapshot);
+        _ = arena.DispatchEvent(panel.TakeMemorySnapshotButtonNode, EventKind.Click);
+        Assert.NotNull(panel.BaselineMemorySnapshot);
+        _ = arena.DispatchEvent(panel.ForceGcButtonNode, EventKind.Click);
+        _ = pipeline.TickFrame(root, 960f, 540f);
+
+        // 4. Unmount restores exact baseline node and effect counts
+        panel.Unmount(arena);
+        Assert.Equal(baselineNodes, arena.ActiveCount);
+        Assert.Equal(baselineEffects, scheduler.ActiveEffectsCount);
     }
 
     private static async Task<DevToolsWsMessageDto> SendWsCommandAsync(

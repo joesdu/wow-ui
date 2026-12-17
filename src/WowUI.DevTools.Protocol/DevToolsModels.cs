@@ -16,6 +16,9 @@ public sealed record BoxModelDto(
     InsetsDto Border,
     InsetsDto Padding);
 
+/// <summary>Single active inline style override applied to an element (shown in DevTools element.style).</summary>
+public sealed record StyleOverrideDto(string Property, string Value);
+
 /// <summary>Computed visual style summary for an inspected element node.</summary>
 public sealed record ComputedStyleDto(
     string BackgroundHex,
@@ -26,7 +29,14 @@ public sealed record ComputedStyleDto(
     float Opacity,
     float TranslateX,
     float TranslateY,
-    uint ThemeHash);
+    uint ThemeHash,
+    float BorderWidth = 0f,
+    float Gap = 0f,
+    string FlexDirection = "column",
+    int FontWeight = 400,
+    float ScaleX = 1f,
+    float ScaleY = 1f,
+    float RotationDeg = 0f);
 
 /// <summary>Serialized retained-tree element node for DevTools inspection.</summary>
 public sealed record ElementNodeDto(
@@ -39,7 +49,8 @@ public sealed record ElementNodeDto(
     string BoundaryFlags,
     BoxModelDto BoxModel,
     ComputedStyleDto ComputedStyle,
-    ElementNodeDto[] Children);
+    ElementNodeDto[] Children,
+    StyleOverrideDto[]? InlineOverrides = null);
 
 /// <summary>Active resolved Design Token theme snapshot.</summary>
 public sealed record ThemeTokenSnapshotDto(
@@ -106,7 +117,9 @@ public sealed record MemoryTelemetryDto(
     long GpuTextureCacheMaxBytes = 0,
     long GpuTextureCacheHits = 0,
     long GpuTextureCacheMisses = 0,
-    long GpuTextureCacheEvictions = 0);
+    long GpuTextureCacheEvictions = 0,
+    long ProcessWorkingSetBytes = 0,
+    int GcMemoryLoadPercent = 0);
 
 /// <summary>Single time-series sample for DevTools Memory, GC, Arena, and GPU texture trend charts.</summary>
 public sealed record MemorySampleDto(
@@ -130,12 +143,17 @@ public sealed record DevToolsFullSnapshotDto(
     MemorySampleDto[]? MemoryTrend = null,
     uint SelectedNodeId = 0,
     bool ShowLayoutBounds = false,
-    bool ShowRepaintBoundaries = false);
+    bool ShowRepaintBoundaries = false,
+    bool PickerMode = false,
+    uint HoveredNodeId = 0,
+    float ViewportWidth = 0f,
+    float ViewportHeight = 0f);
 
 /// <summary>
 /// Interactive DevTools command sent from a remote client over WebSocket (<c>/ws</c>) or HTTP (<c>POST /api/command</c>).
-/// Supported commands: <c>selectNode</c>, <c>pickAt</c>, <c>setInlineStyle</c>, <c>clearInlineStyle</c>,
-/// <c>updateTheme</c>, <c>setOverlayFlags</c>, and <c>getSnapshot</c>.
+/// Supported commands: <c>selectNode</c>, <c>hoverNode</c>, <c>hoverAt</c>, <c>pickAt</c>, <c>setPickerMode</c>,
+/// <c>setInlineStyle</c>, <c>removeInlineProperty</c>, <c>clearInlineStyle</c>, <c>toggleState</c>, <c>toggleClass</c>,
+/// <c>setText</c>, <c>updateTheme</c>, <c>setOverlayFlags</c>, <c>forceGc</c>, and <c>getSnapshot</c>.
 /// </summary>
 public sealed record DevToolsCommandDto(
     string Command,
@@ -150,7 +168,12 @@ public sealed record DevToolsCommandDto(
     bool? Motion = null,
     bool? ShowLayoutBounds = null,
     bool? ShowRepaintBoundaries = null,
-    bool? ClearSelection = null);
+    bool? ClearSelection = null,
+    string? StateName = null,
+    string? ClassName = null,
+    bool? Enabled = null,
+    string? Text = null,
+    bool? PickerMode = null);
 
 /// <summary>Execution result returned for a <see cref="DevToolsCommandDto"/>.</summary>
 public sealed record DevToolsCommandResultDto(
@@ -174,6 +197,8 @@ public sealed record DevToolsWsMessageDto(
     WriteIndented = true)]
 [JsonSerializable(typeof(DevToolsFullSnapshotDto))]
 [JsonSerializable(typeof(ElementNodeDto))]
+[JsonSerializable(typeof(StyleOverrideDto))]
+[JsonSerializable(typeof(StyleOverrideDto[]))]
 [JsonSerializable(typeof(ThemeTokenSnapshotDto))]
 [JsonSerializable(typeof(MemoryTelemetryDto))]
 [JsonSerializable(typeof(MemorySampleDto))]
