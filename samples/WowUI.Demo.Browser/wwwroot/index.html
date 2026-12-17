@@ -78,6 +78,8 @@
       onImeCompositionEnd: (committed) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnImeCompositionEnd?.(committed),
       onImeDirectInput: (text) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnImeDirectInput?.(text),
       onAriaInvoke: (nodeId) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnAriaInvoke?.(nodeId) ?? false,
+      onNotificationActivated: (id, action) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnNotificationActivated?.(id, action),
+      onNotificationDismissed: (id) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnNotificationDismissed?.(id),
       onStatusText: (text) => {
         runtimeState.statusText = text;
         statusEl.textContent = text;

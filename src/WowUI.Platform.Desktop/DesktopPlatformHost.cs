@@ -18,6 +18,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
     private readonly IClipboard _clipboard;
     private readonly IImeBridge _imeBridge;
     private readonly IAccessibilityBridge _accessibilityBridge;
+    private readonly ISystemTrayIcon _systemTray;
+    private readonly INotificationCenter _notifications;
     private readonly IDisposable? _disposableImeBridge;
     private IDisposable? _surfaceProvider;
     private ImpellerRenderBackend? _attachedBackend;
@@ -28,6 +30,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
         _clipboard = new InMemoryClipboard();
         _imeBridge = new InMemoryImeBridge();
         _accessibilityBridge = new InMemoryAccessibilityBridge();
+        _systemTray = new InMemorySystemTrayIcon();
+        _notifications = new InMemoryNotificationCenter();
         CurrentMetrics = new WindowMetrics(width, height, scaleFactor, new SafeAreaInsets(0, 0, 0, 0));
     }
 
@@ -35,13 +39,17 @@ public sealed class DesktopPlatformHost : IPlatformHost
         INativeDesktopWindow window,
         IClipboard clipboard,
         IImeBridge imeBridge,
-        IAccessibilityBridge accessibilityBridge)
+        IAccessibilityBridge accessibilityBridge,
+        ISystemTrayIcon systemTray,
+        INotificationCenter notifications)
     {
         _nativeWindow = window;
         _win32Window = window as Win32NativeWindow;
         _clipboard = clipboard;
         _imeBridge = imeBridge;
         _accessibilityBridge = accessibilityBridge;
+        _systemTray = systemTray;
+        _notifications = notifications;
         _disposableImeBridge = imeBridge as IDisposable;
 
         CurrentMetrics = new WindowMetrics(window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, new SafeAreaInsets(0, 0, 0, 0));
@@ -76,11 +84,15 @@ public sealed class DesktopPlatformHost : IPlatformHost
         if (OperatingSystem.IsWindows())
         {
             var win32 = new Win32NativeWindow(title, logicalWidth, logicalHeight, enableDirectComposition);
+            var tray = new Win32SystemTrayIcon(title);
+            var notifications = new Win32NotificationCenter(displayName: title, fallbackTray: tray);
             return new DesktopPlatformHost(
                 win32,
                 new Win32Clipboard(win32.Hwnd),
                 new Win32ImeBridge(win32),
-                new InMemoryAccessibilityBridge());
+                new InMemoryAccessibilityBridge(),
+                tray,
+                notifications);
         }
 
         if (OperatingSystem.IsMacOS())
@@ -90,7 +102,9 @@ public sealed class DesktopPlatformHost : IPlatformHost
                 macWindow,
                 new MacOsClipboard(),
                 new MacOsImeBridge(macWindow),
-                new MacOsAccessibilityBridge());
+                new MacOsAccessibilityBridge(),
+                new MacOsSystemTrayIcon(title),
+                new MacOsNotificationCenter());
         }
 
         if (OperatingSystem.IsLinux())
@@ -103,7 +117,9 @@ public sealed class DesktopPlatformHost : IPlatformHost
                     wlWindow,
                     new LinuxClipboard(LinuxDisplayServer.Wayland),
                     new LinuxImeBridge(LinuxImeProtocol.WaylandTextInputV3, wlWindow),
-                    new LinuxAccessibilityBridge());
+                    new LinuxAccessibilityBridge(),
+                    new LinuxSystemTrayIcon(title),
+                    new LinuxNotificationCenter(title));
             }
 
             if (session.Backend == LinuxDisplayServer.X11)
@@ -113,7 +129,9 @@ public sealed class DesktopPlatformHost : IPlatformHost
                     x11Window,
                     new LinuxClipboard(LinuxDisplayServer.X11),
                     new LinuxImeBridge(LinuxImeProtocol.Xim, x11Window),
-                    new LinuxAccessibilityBridge());
+                    new LinuxAccessibilityBridge(),
+                    new LinuxSystemTrayIcon(title),
+                    new LinuxNotificationCenter(title));
             }
 
             throw new PlatformNotSupportedException(
@@ -128,14 +146,18 @@ public sealed class DesktopPlatformHost : IPlatformHost
         INativeDesktopWindow window,
         IClipboard? clipboard = null,
         IImeBridge? imeBridge = null,
-        IAccessibilityBridge? accessibilityBridge = null)
+        IAccessibilityBridge? accessibilityBridge = null,
+        ISystemTrayIcon? systemTray = null,
+        INotificationCenter? notifications = null)
     {
         ArgumentNullException.ThrowIfNull(window);
         return new DesktopPlatformHost(
             window,
             clipboard ?? new InMemoryClipboard(),
             imeBridge ?? new InMemoryImeBridge(),
-            accessibilityBridge ?? new InMemoryAccessibilityBridge());
+            accessibilityBridge ?? new InMemoryAccessibilityBridge(),
+            systemTray ?? new InMemorySystemTrayIcon(),
+            notifications ?? new InMemoryNotificationCenter());
     }
 
     /// <summary>Win32 window instance when running on Windows (preserved for Win32 API backwards compatibility).</summary>
@@ -150,6 +172,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
     public IClipboard Clipboard => _clipboard;
     public IImeBridge ImeBridge => _imeBridge;
     public IAccessibilityBridge AccessibilityBridge => _accessibilityBridge;
+    public ISystemTrayIcon SystemTray => _systemTray;
+    public INotificationCenter Notifications => _notifications;
 
     public TargetPlatformKind Platform =>
         _nativeWindow is not null ? _nativeWindow.Platform :
@@ -234,6 +258,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
         _attachedBackend = null;
         _surfaceProvider?.Dispose();
         _surfaceProvider = null;
+        _notifications.Dispose();
+        _systemTray.Dispose();
         _disposableImeBridge?.Dispose();
         _accessibilityBridge.Dispose();
         _nativeWindow?.Dispose();

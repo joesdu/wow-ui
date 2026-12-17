@@ -39,6 +39,7 @@ public sealed class BrowserPlatformHost : IPlatformHost
         FontLoader = new BrowserFontLoader(_jsHost);
         AriaBridge = new BrowserAriaBridge(_jsHost);
         Events = new BrowserEventBridge(_jsHost);
+        Notifications = new BrowserNotificationCenter(_jsHost);
 
         _jsHost.ConfigureCanvas(safeWidth, safeHeight, safeDpr);
 #if BROWSER
@@ -75,6 +76,14 @@ public sealed class BrowserPlatformHost : IPlatformHost
 
     /// <summary>DOM pointer/wheel/keyboard event normalizer and scene router.</summary>
     public BrowserEventBridge Events { get; }
+
+    /// <summary>Browsers do not expose a native desktop system tray (<see cref="UnsupportedSystemTrayIcon.Instance"/>).</summary>
+    public ISystemTrayIcon SystemTray => UnsupportedSystemTrayIcon.Instance;
+
+    /// <summary>Browser Web Notifications API &amp; App Badging notification center.</summary>
+    public BrowserNotificationCenter Notifications { get; }
+
+    INotificationCenter IPlatformHost.Notifications => Notifications;
 
     /// <summary>Most recently created primary <see cref="SkiaWasmRenderBackend"/> instance, if any.</summary>
     public SkiaWasmRenderBackend? SkiaBackend => _skiaBackend;
@@ -181,6 +190,7 @@ public sealed class BrowserPlatformHost : IPlatformHost
         }
 
         AriaBridge.Dispose();
+        Notifications.Dispose();
         Events.DetachScene();
 #if BROWSER
         if (OperatingSystem.IsBrowser() && ReferenceEquals(BrowserWasmJsNative.ActiveHost, this))

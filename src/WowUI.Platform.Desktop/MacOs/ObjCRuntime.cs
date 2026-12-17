@@ -70,6 +70,7 @@ public static unsafe partial class ObjCRuntime
     private const string AppKitFramework = "/System/Library/Frameworks/AppKit.framework/AppKit";
     private const string QuartzCoreFramework = "/System/Library/Frameworks/QuartzCore.framework/QuartzCore";
     private const string FoundationFramework = "/System/Library/Frameworks/Foundation.framework/Foundation";
+    private const string UserNotificationsFramework = "/System/Library/Frameworks/UserNotifications.framework/UserNotifications";
 
     private static readonly ConcurrentDictionary<string, nint> s_selectorCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, nint> s_classCache = new(StringComparer.Ordinal);
@@ -95,6 +96,7 @@ public static unsafe partial class ObjCRuntime
         _ = NativeLibrary.TryLoad(AppKitFramework, out _);
         _ = NativeLibrary.TryLoad(QuartzCoreFramework, out _);
         _ = NativeLibrary.TryLoad(MetalFramework, out _);
+        _ = NativeLibrary.TryLoad(UserNotificationsFramework, out _);
     }
 
     /// <summary>Looks up and caches an Objective-C class pointer via <c>objc_getClass</c>.</summary>
@@ -266,6 +268,27 @@ public static unsafe partial class ObjCRuntime
     internal static partial nint SendIntPtr(nint receiver, nint selector, nint arg1, nint arg2);
 
     [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
+    internal static partial nint SendIntPtr(nint receiver, nint selector, nint arg1, nint arg2, nint arg3);
+
+    [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
+    internal static partial nint SendIntPtr(nint receiver, nint selector, CGSize arg1);
+
+    [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
+    internal static partial nint SendIntPtrBitmapRep(
+        nint receiver,
+        nint selector,
+        nint planes,
+        nint pixelsWide,
+        nint pixelsHigh,
+        nint bitsPerSample,
+        nint samplesPerPixel,
+        byte hasAlpha,
+        byte isPlanar,
+        nint colorSpaceName,
+        nint bytesPerRow,
+        nint bitsPerPixel);
+
+    [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
     internal static partial nint SendIntPtr(nint receiver, nint selector, nuint arg1);
 
     [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
@@ -316,6 +339,12 @@ public static unsafe partial class ObjCRuntime
 
     [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
     internal static partial void SendVoid(nint receiver, nint selector, nint arg1);
+
+    [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
+    internal static partial void SendVoid(nint receiver, nint selector, nint arg1, nint arg2);
+
+    [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
+    internal static partial void SendVoid(nint receiver, nint selector, nuint arg1, nint arg2);
 
     [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
     internal static partial void SendVoid(nint receiver, nint selector, nint arg1, byte arg2);

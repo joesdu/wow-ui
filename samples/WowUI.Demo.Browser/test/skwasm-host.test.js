@@ -620,11 +620,77 @@ describe('wowui-skwasm.js browser host runtime', () => {
     expect(typeof registeredApi.configureCanvas).toBe('function');
     expect(typeof registeredApi.presentRgbaPixels).toBe('function');
     expect(typeof registeredApi.applyAriaPatchJson).toBe('function');
+    expect(typeof registeredApi.getNotificationPermission).toBe('function');
+    expect(typeof registeredApi.showNotification).toBe('function');
+    expect(typeof registeredApi.setAppBadgeCount).toBe('function');
 
     // Dispose cleans DOM elements & listeners
     host.dispose();
     expect(env.canvas.listenerCount('pointermove')).toBe(0);
     expect(host.imeInput.parentNode).toBeNull();
     expect(host.ariaContainer.parentNode).toBeNull();
+  });
+
+  test('bridges browser Web Notifications API and Navigator Badging API', async () => {
+    const env = createMockBrowserEnv();
+    const createdNotifications = [];
+    const activatedIds = [];
+    const dismissedIds = [];
+    let badgeValue = 0;
+
+    class MockNotification {
+      static permission = 'default';
+      static async requestPermission() {
+        MockNotification.permission = 'granted';
+        return 'granted';
+      }
+      constructor(title, opts) {
+        this.title = title;
+        this.opts = opts;
+        this.closed = false;
+        createdNotifications.push(this);
+      }
+      close() {
+        if (this.closed) return;
+        this.closed = true;
+        this.onclose?.();
+      }
+    }
+
+    const customWin = { ...env.win, Notification: MockNotification, focus() {} };
+    const customNav = {
+      ...env.navigator,
+      setAppBadge(n) { badgeValue = n; },
+      clearAppBadge() { badgeValue = 0; },
+    };
+
+    const host = createWowUiSkwasmHost(env.canvas, {
+      window: customWin,
+      document: env.doc,
+      navigator: customNav,
+      onNotificationActivated: (id) => activatedIds.push(id),
+      onNotificationDismissed: (id) => dismissedIds.push(id),
+    });
+
+    expect(host.getNotificationPermission()).toBe('default');
+    expect(host.showNotification('n1', 'Blocked', 'Not granted', '', false)).toBe(false);
+    expect(await host.requestNotificationPermission()).toBe('granted');
+    expect(host.showNotification('n1', 'WowUI Web', 'Notification body', '/icon.png', true)).toBe(true);
+    expect(createdNotifications.length).toBe(1);
+    expect(createdNotifications[0].title).toBe('WowUI Web');
+    expect(createdNotifications[0].opts.silent).toBe(true);
+
+    createdNotifications[0].onclick();
+    expect(activatedIds).toEqual(['n1']);
+
+    expect(host.dismissNotification('n1')).toBe(true);
+    expect(dismissedIds).toEqual(['n1']);
+
+    expect(host.setAppBadgeCount(5)).toBe(true);
+    expect(badgeValue).toBe(5);
+    expect(host.setAppBadgeCount(0)).toBe(true);
+    expect(badgeValue).toBe(0);
+
+    host.dispose();
   });
 });

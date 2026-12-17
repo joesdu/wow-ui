@@ -217,6 +217,8 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
     onImeCompositionEnd: options.onImeCompositionEnd ?? (() => {}),
     onImeDirectInput: options.onImeDirectInput ?? (() => {}),
     onAriaInvoke: options.onAriaInvoke ?? (() => false),
+    onNotificationActivated: options.onNotificationActivated ?? (() => {}),
+    onNotificationDismissed: options.onNotificationDismissed ?? (() => {}),
     onStatusText: options.onStatusText ?? (() => {}),
     onFramePresented: options.onFramePresented ?? (() => {}),
   };
@@ -245,6 +247,7 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
   let nextRafToken = 1;
   let nativeRafId = 0;
   const pendingRafCallbacks = new Map();
+  const activeNotifications = new Map();
   let glBlitState = null;
   let presentedFrameCount = 0;
   let disposed = false;
@@ -571,6 +574,84 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
     return ariaApplier ? ariaApplier.focusNode(nodeId) : false;
   }
 
+  function getNotificationPermission() {
+    const Notif = win?.Notification;
+    if (typeof Notif !== 'function') return 'unsupported';
+    return String(Notif.permission ?? 'default');
+  }
+
+  async function requestNotificationPermission() {
+    const Notif = win?.Notification;
+    if (typeof Notif !== 'function') return 'unsupported';
+    if (Notif.permission === 'granted' || Notif.permission === 'denied') {
+      return String(Notif.permission);
+    }
+    try {
+      const result = await Notif.requestPermission();
+      return String(result ?? Notif.permission ?? 'default');
+    } catch {
+      return 'denied';
+    }
+  }
+
+  function showNotification(id, title, body, iconUrl, silent) {
+    const Notif = win?.Notification;
+    if (typeof Notif !== 'function' || Notif.permission !== 'granted') return false;
+    try {
+      const existing = activeNotifications.get(id);
+      if (existing && typeof existing.close === 'function') {
+        existing.close();
+      }
+      const opts = { body: String(body ?? ''), tag: String(id ?? ''), silent: Boolean(silent) };
+      if (iconUrl) opts.icon = String(iconUrl);
+      const instance = new Notif(String(title ?? ''), opts);
+      activeNotifications.set(id, instance);
+      instance.onclick = () => {
+        try { win?.focus?.(); } catch { /* ignore */ }
+        callbacks.onNotificationActivated(String(id ?? ''), '');
+      };
+      instance.onclose = () => {
+        activeNotifications.delete(id);
+        callbacks.onNotificationDismissed(String(id ?? ''));
+      };
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function dismissNotification(id) {
+    const instance = activeNotifications.get(id);
+    if (!instance) return false;
+    activeNotifications.delete(id);
+    try { instance.close?.(); } catch { /* ignore */ }
+    return true;
+  }
+
+  function clearNotifications() {
+    for (const instance of activeNotifications.values()) {
+      try { instance.close?.(); } catch { /* ignore */ }
+    }
+    activeNotifications.clear();
+  }
+
+  function setAppBadgeCount(count) {
+    try {
+      const n = Math.max(0, Number(count) || 0);
+      if (n > 0 && typeof navigatorObj?.setAppBadge === 'function') {
+        void navigatorObj.setAppBadge(n);
+        return true;
+      }
+      if (n === 0 && typeof navigatorObj?.clearAppBadge === 'function') {
+        void navigatorObj.clearAppBadge();
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
   // Wire DOM listeners cleanly so dispose() removes every single handler.
   const cleanups = [];
   function listen(target, type, handler) {
@@ -707,6 +788,12 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
     applyAriaPatches,
     applyAriaPatchJson,
     focusAriaNode,
+    getNotificationPermission,
+    requestNotificationPermission,
+    showNotification,
+    dismissNotification,
+    clearNotifications,
+    setAppBadgeCount,
     dispose,
   };
 }
@@ -758,6 +845,12 @@ export function registerWasmImports(setModuleImports, host) {
     },
     applyAriaPatchJson: (json) => host.applyAriaPatchJson(json),
     focusAriaNode: (nodeId) => host.focusAriaNode(nodeId),
+    getNotificationPermission: () => host.getNotificationPermission(),
+    requestNotificationPermission: () => host.requestNotificationPermission(),
+    showNotification: (id, title, body, iconUrl, silent) => host.showNotification(id, title, body, iconUrl, silent),
+    dismissNotification: (id) => host.dismissNotification(id),
+    clearNotifications: () => host.clearNotifications(),
+    setAppBadgeCount: (count) => host.setAppBadgeCount(count),
     supportsWebGl2: () => host.supportsWebGl2(),
     getViewportWidth: () => host.getViewportWidth(),
     getViewportHeight: () => host.getViewportHeight(),

@@ -53,6 +53,9 @@ public sealed class AndroidSurfaceHostOptions
     /// tests using <c>IImpellerSurfaceTestRuntime</c> can set this to <see langword="true"/> to exercise the full backend path off-device.
     /// </summary>
     public bool? AttachNativeImpeller { get; init; }
+
+    /// <summary>Optional Android notification manager adapter for live OS alerts.</summary>
+    public IAndroidNotificationAdapter? NotificationAdapter { get; init; }
 }
 
 /// <summary>
@@ -309,6 +312,7 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
         ImeBridge = new AndroidImeBridge(onKeyboardHeightChanged: ApplyKeyboardHeight);
         Clipboard = new AndroidClipboard();
         AccessibilityBridge = new AndroidAccessibilityBridge(() => CurrentMetrics.ScaleFactor);
+        Notifications = new AndroidNotificationCenter(_options.NotificationAdapter);
     }
 
     /// <summary>Android <c>AChoreographer</c> VSync frame pacer.</summary>
@@ -322,6 +326,9 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
 
     /// <summary>Android TalkBack <c>AccessibilityNodeInfo</c> projection over <c>SemanticsTree</c>.</summary>
     public AndroidAccessibilityBridge AccessibilityBridge { get; }
+
+    /// <summary>Android <c>NotificationManager</c> / <c>NotificationChannel</c> notification center.</summary>
+    public AndroidNotificationCenter Notifications { get; }
 
     /// <summary>Active GPU backend selected for this Android host.</summary>
     public AndroidGraphicsBackendKind ActiveBackendKind { get; private set; }
@@ -751,6 +758,7 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
         Choreographer.Dispose();
         ImeBridge.Dispose();
         AccessibilityBridge.Dispose();
+        Notifications.Dispose();
         _backend = null;
         _touchRouter = null;
     }

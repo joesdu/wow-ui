@@ -194,6 +194,8 @@ public interface IPlatformHost : IDisposable
     TargetPlatformKind Platform { get; }
     RenderExecutionMode PreferredExecutionMode { get; }
     WindowMetrics CurrentMetrics { get; }
+    ISystemTrayIcon SystemTray => UnsupportedSystemTrayIcon.Instance;
+    INotificationCenter Notifications => UnsupportedNotificationCenter.Instance;
     IRenderBackend CreateRenderBackend();
     void RequestAnimationFrame(Action onFrame);
 }

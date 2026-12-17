@@ -39,6 +39,7 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
             VirtualKeyboard = _iosHost.ImeBridge;
             Clipboard = _iosHost.Clipboard;
             AccessibilityBridge = _iosHost.AccessibilityBridge;
+            Notifications = _iosHost.Notifications;
         }
         else
         {
@@ -51,6 +52,7 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
             VirtualKeyboard = _androidHost.ImeBridge;
             Clipboard = _androidHost.Clipboard;
             AccessibilityBridge = _androidHost.AccessibilityBridge;
+            Notifications = _androidHost.Notifications;
 
             _androidHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
             _androidHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
@@ -72,6 +74,7 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
         VirtualKeyboard = androidHost.ImeBridge;
         Clipboard = androidHost.Clipboard;
         AccessibilityBridge = androidHost.AccessibilityBridge;
+        Notifications = androidHost.Notifications;
 
         androidHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
         androidHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
@@ -91,6 +94,7 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
         VirtualKeyboard = iosHost.ImeBridge;
         Clipboard = iosHost.Clipboard;
         AccessibilityBridge = iosHost.AccessibilityBridge;
+        Notifications = iosHost.Notifications;
 
         iosHost.SurfaceStateChanged += state => SurfaceStateChanged?.Invoke(state);
         iosHost.AppLifecycleChanged += state => AppLifecycleChanged?.Invoke(state);
@@ -120,6 +124,12 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
 
     /// <summary>Active mobile accessibility bridge (<see cref="AndroidAccessibilityBridge"/> or <see cref="IosAccessibilityBridge"/>).</summary>
     public IAccessibilityBridge AccessibilityBridge { get; }
+
+    /// <summary>Mobile OS does not provide a desktop system tray (<see cref="UnsupportedSystemTrayIcon.Instance"/>).</summary>
+    public ISystemTrayIcon SystemTray => UnsupportedSystemTrayIcon.Instance;
+
+    /// <summary>Active mobile notification center (<see cref="AndroidNotificationCenter"/> or <see cref="IosNotificationCenter"/>).</summary>
+    public INotificationCenter Notifications { get; }
 
     /// <inheritdoc />
     public SurfaceState SurfaceState => _lifecycleHost.SurfaceState;

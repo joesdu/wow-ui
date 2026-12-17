@@ -105,6 +105,25 @@ public interface IBrowserJsHost
 
     /// <summary>Moves DOM accessibility focus to the mirrored ARIA element corresponding to <paramref name="nodeRawId"/>.</summary>
     void FocusAriaNode(uint nodeRawId);
+
+    /// <summary>Returns the current browser Web Notifications permission state.</summary>
+    NotificationPermissionStatus GetNotificationPermission() => NotificationPermissionStatus.Unsupported;
+
+    /// <summary>Requests browser Web Notifications permission (<c>Notification.requestPermission()</c>).</summary>
+    ValueTask<NotificationPermissionStatus> RequestNotificationPermissionAsync(CancellationToken cancellationToken = default)
+        => ValueTask.FromResult(NotificationPermissionStatus.Unsupported);
+
+    /// <summary>Displays a browser notification via <c>new Notification(title, options)</c>.</summary>
+    bool ShowNotification(string id, string title, string body, string? iconUrl, bool silent) => false;
+
+    /// <summary>Closes a browser notification by its tag/ID.</summary>
+    bool DismissNotification(string id) => false;
+
+    /// <summary>Closes all active browser notifications tracked by this host.</summary>
+    void ClearNotifications() { }
+
+    /// <summary>Updates the PWA/browser app badge via <c>navigator.setAppBadge</c>/<c>clearAppBadge</c>.</summary>
+    bool SetAppBadgeCount(int count) => false;
 }
 
 /// <summary>
@@ -115,10 +134,12 @@ public sealed class InMemoryBrowserJsHost : IBrowserJsHost
 {
     private readonly Dictionary<int, Action<double>> _pendingRafCallbacks = new();
     private readonly Dictionary<string, byte[]> _mockFontResponses = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (string Title, string Body, string? IconUrl, bool Silent)> _activeNotifications = new(StringComparer.Ordinal);
     private readonly List<BrowserAriaPatch[]> _appliedAriaBatches = new();
     private readonly List<LayoutRect> _imeCaretHistory = new();
     private int _nextRafId = 1;
     private string? _clipboardText;
+    private NotificationPermissionStatus _notificationPermission = NotificationPermissionStatus.NotDetermined;
 
     /// <summary>
     /// When true (default), <see cref="RequestAnimationFrame"/> invokes callbacks immediately so synchronous
@@ -179,6 +200,18 @@ public sealed class InMemoryBrowserJsHost : IBrowserJsHost
 
     /// <summary>Most recently focused ARIA mirror node ID.</summary>
     public uint LastFocusedAriaNodeId { get; private set; }
+
+    /// <summary>Permission result returned by <see cref="RequestNotificationPermissionAsync"/>.</summary>
+    public NotificationPermissionStatus NextNotificationPermissionOutcome { get; set; } = NotificationPermissionStatus.Granted;
+
+    /// <summary>Active browser notifications displayed in this in-memory host.</summary>
+    public IReadOnlyDictionary<string, (string Title, string Body, string? IconUrl, bool Silent)> ActiveNotifications => _activeNotifications;
+
+    /// <summary>Most recently applied PWA badge count.</summary>
+    public int LastAppBadgeCount { get; private set; }
+
+    /// <summary>Configures the simulated <c>Notification.permission</c> value for tests.</summary>
+    public void SetMockNotificationPermission(NotificationPermissionStatus status) => _notificationPermission = status;
 
     /// <summary>Registers mock font file bytes returned by <see cref="FetchFontBytesAsync"/> for <paramref name="url"/>.</summary>
     public void RegisterMockFontUrl(string url, byte[] fontBytes)
@@ -319,6 +352,41 @@ public sealed class InMemoryBrowserJsHost : IBrowserJsHost
 
     /// <inheritdoc />
     public void FocusAriaNode(uint nodeRawId) => LastFocusedAriaNodeId = nodeRawId;
+
+    /// <inheritdoc />
+    public NotificationPermissionStatus GetNotificationPermission() => _notificationPermission;
+
+    /// <inheritdoc />
+    public ValueTask<NotificationPermissionStatus> RequestNotificationPermissionAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_notificationPermission is NotificationPermissionStatus.Unknown or NotificationPermissionStatus.NotDetermined)
+        {
+            _notificationPermission = NextNotificationPermissionOutcome;
+        }
+        return ValueTask.FromResult(_notificationPermission);
+    }
+
+    /// <inheritdoc />
+    public bool ShowNotification(string id, string title, string body, string? iconUrl, bool silent)
+    {
+        if (_notificationPermission != NotificationPermissionStatus.Granted) return false;
+        _activeNotifications[id] = (title, body, iconUrl, silent);
+        return true;
+    }
+
+    /// <inheritdoc />
+    public bool DismissNotification(string id) => _activeNotifications.Remove(id);
+
+    /// <inheritdoc />
+    public void ClearNotifications() => _activeNotifications.Clear();
+
+    /// <inheritdoc />
+    public bool SetAppBadgeCount(int count)
+    {
+        LastAppBadgeCount = Math.Max(0, count);
+        return true;
+    }
 
     /// <summary>Serializes <paramref name="patches"/> with the Native AOT-safe source-generated JSON context.</summary>
     public static string SerializeAriaPatchesJson(IReadOnlyList<BrowserAriaPatch> patches)
@@ -481,6 +549,24 @@ public static partial class BrowserWasmJsNative
     [JSImport("setStatusText", ModuleName)]
     internal static partial void SetStatusText(string text);
 
+    [JSImport("getNotificationPermission", ModuleName)]
+    internal static partial string GetNotificationPermission();
+
+    [JSImport("requestNotificationPermission", ModuleName)]
+    internal static partial Task<string> RequestNotificationPermissionAsync();
+
+    [JSImport("showNotification", ModuleName)]
+    internal static partial bool ShowNotification(string id, string title, string body, string iconUrl, bool silent);
+
+    [JSImport("dismissNotification", ModuleName)]
+    internal static partial bool DismissNotification(string id);
+
+    [JSImport("clearNotifications", ModuleName)]
+    internal static partial void ClearNotifications();
+
+    [JSImport("setAppBadgeCount", ModuleName)]
+    internal static partial bool SetAppBadgeCount(int count);
+
     internal static BrowserPlatformHost? ActiveHost { get; set; }
 
     /// <summary>JS-exported callback invoked by <c>window.requestAnimationFrame</c>.</summary>
@@ -532,6 +618,16 @@ public static partial class BrowserWasmJsNative
     [JSExport]
     public static bool OnAriaInvoke(int nodeRawId)
         => ActiveHost?.AriaBridge.TryInvokeNode(unchecked((uint)nodeRawId)) ?? false;
+
+    /// <summary>JS-exported callback invoked when a user clicks a delivered browser Notification.</summary>
+    [JSExport]
+    public static void OnNotificationActivated(string notificationId, string actionId)
+        => ActiveHost?.Notifications.HandleJsActivated(notificationId, string.IsNullOrEmpty(actionId) ? null : actionId);
+
+    /// <summary>JS-exported callback invoked when a delivered browser Notification closes.</summary>
+    [JSExport]
+    public static void OnNotificationDismissed(string notificationId)
+        => ActiveHost?.Notifications.HandleJsDismissed(notificationId);
 }
 
 /// <summary>Live WebAssembly <see cref="IBrowserJsHost"/> forwarding calls to <c>wwwroot/wowui-skwasm.js</c>.</summary>
@@ -650,6 +746,42 @@ public sealed class WasmBrowserJsHost : IBrowserJsHost
 
     /// <inheritdoc />
     public void FocusAriaNode(uint nodeRawId) => BrowserWasmJsNative.FocusAriaNode(unchecked((int)nodeRawId));
+
+    /// <inheritdoc />
+    public NotificationPermissionStatus GetNotificationPermission()
+        => ParseBrowserPermission(BrowserWasmJsNative.GetNotificationPermission());
+
+    /// <inheritdoc />
+    public async ValueTask<NotificationPermissionStatus> RequestNotificationPermissionAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var raw = await BrowserWasmJsNative.RequestNotificationPermissionAsync().ConfigureAwait(false);
+        return ParseBrowserPermission(raw);
+    }
+
+    /// <inheritdoc />
+    public bool ShowNotification(string id, string title, string body, string? iconUrl, bool silent)
+        => BrowserWasmJsNative.ShowNotification(id, title, body, iconUrl ?? string.Empty, silent);
+
+    /// <inheritdoc />
+    public bool DismissNotification(string id)
+        => BrowserWasmJsNative.DismissNotification(id);
+
+    /// <inheritdoc />
+    public void ClearNotifications()
+        => BrowserWasmJsNative.ClearNotifications();
+
+    /// <inheritdoc />
+    public bool SetAppBadgeCount(int count)
+        => BrowserWasmJsNative.SetAppBadgeCount(Math.Max(0, count));
+
+    private static NotificationPermissionStatus ParseBrowserPermission(string? permission) => permission switch
+    {
+        "granted" => NotificationPermissionStatus.Granted,
+        "denied" => NotificationPermissionStatus.Denied,
+        "default" => NotificationPermissionStatus.NotDetermined,
+        _ => NotificationPermissionStatus.Unsupported
+    };
 
     private static string ToCssCursor(CursorKind cursor) => cursor switch
     {

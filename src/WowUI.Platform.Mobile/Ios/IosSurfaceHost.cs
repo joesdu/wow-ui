@@ -40,6 +40,9 @@ public sealed class IosSurfaceHostOptions
     /// tests using <c>IImpellerSurfaceTestRuntime</c> can set this to <see langword="true"/> to exercise the full backend path off-device.
     /// </summary>
     public bool? AttachNativeImpeller { get; init; }
+
+    /// <summary>Optional iOS notification adapter overriding native <c>UNUserNotificationCenter</c>.</summary>
+    public IIosNotificationAdapter? NotificationAdapter { get; init; }
 }
 
 /// <summary>
@@ -186,6 +189,7 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
         ImeBridge = new IosImeBridge(SafeAreaObserver);
         Clipboard = new IosClipboard();
         AccessibilityBridge = new IosAccessibilityBridge();
+        Notifications = new IosNotificationCenter(_options.NotificationAdapter);
 
         var scale = MathF.Max(1f, _options.InitialScaleFactor);
         _physicalWidth = Math.Max(1, (int)MathF.Round(_options.InitialLogicalWidth * scale));
@@ -213,6 +217,9 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
 
     /// <summary>UIKit <c>UIAccessibility</c> / VoiceOver bridge over <c>SemanticsTree</c>.</summary>
     public IosAccessibilityBridge AccessibilityBridge { get; }
+
+    /// <summary>iOS <c>UNUserNotificationCenter</c> notification center.</summary>
+    public IosNotificationCenter Notifications { get; }
 
     /// <summary>Bound <c>UIView</c> native pointer (optional diagnostic handle).</summary>
     public nint ViewHandle => _viewHandle;
@@ -528,6 +535,7 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
         DisplayLink.Dispose();
         ImeBridge.Dispose();
         AccessibilityBridge.Dispose();
+        Notifications.Dispose();
         _backend = null;
         _touchRouter = null;
         _viewHandle = 0;

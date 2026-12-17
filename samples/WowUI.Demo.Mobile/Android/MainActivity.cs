@@ -50,7 +50,8 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         {
             InitialDensity = _density,
             PreferOpenGles = preferGles,
-            InitialSafeArea = new SafeAreaInsets(Top: initialTopDp, Right: 0f, Bottom: 24f, Left: 0f)
+            InitialSafeArea = new SafeAreaInsets(Top: initialTopDp, Right: 0f, Bottom: 24f, Left: 0f),
+            NotificationAdapter = new AndroidPlatformNotificationAdapter(this)
         });
 
         _platformHost = new MobilePlatformHost(_androidHost);
@@ -235,5 +236,78 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         MotionEventActions.Cancel => TouchPhase.Cancelled,
         _ => TouchPhase.Stationary
     };
+
+    private sealed class AndroidPlatformNotificationAdapter(Activity activity) : IAndroidNotificationAdapter
+    {
+        private readonly NotificationManager? _manager = activity.GetSystemService(NotificationService) as NotificationManager;
+
+        public NotificationPermissionStatus CheckPermission()
+        {
+            if (_manager is null) return NotificationPermissionStatus.Unsupported;
+            if (OperatingSystem.IsAndroidVersionAtLeast(33))
+            {
+                return activity.CheckSelfPermission("android.permission.POST_NOTIFICATIONS") == Permission.Granted
+                    ? NotificationPermissionStatus.Granted
+                    : NotificationPermissionStatus.NotDetermined;
+            }
+            return _manager.AreNotificationsEnabled()
+                ? NotificationPermissionStatus.Granted
+                : NotificationPermissionStatus.Denied;
+        }
+
+        public ValueTask<NotificationPermissionStatus> RequestPermissionAsync(CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (OperatingSystem.IsAndroidVersionAtLeast(33)
+                && activity.CheckSelfPermission("android.permission.POST_NOTIFICATIONS") != Permission.Granted)
+            {
+                activity.RequestPermissions(["android.permission.POST_NOTIFICATIONS"], requestCode: 9001);
+            }
+            return ValueTask.FromResult(CheckPermission());
+        }
+
+        public void EnsureChannel(AndroidNotificationChannel channel)
+        {
+            if (_manager is null || !OperatingSystem.IsAndroidVersionAtLeast(26)) return;
+            var importance = channel.Importance switch
+            {
+                NotificationUrgency.Low => NotificationImportance.Low,
+                NotificationUrgency.Critical => NotificationImportance.High,
+                _ => NotificationImportance.Default
+            };
+            using var nativeChannel = new NotificationChannel(channel.Id, channel.Name, importance);
+            if (!string.IsNullOrEmpty(channel.Description)) nativeChannel.Description = channel.Description;
+            nativeChannel.EnableVibration(channel.EnableVibration);
+            nativeChannel.SetShowBadge(channel.ShowBadge);
+            _manager.CreateNotificationChannel(nativeChannel);
+        }
+
+        public bool Notify(string tag, int id, AndroidNotificationChannel channel, NotificationRequest request)
+        {
+            if (_manager is null) return false;
+            EnsureChannel(channel);
+            using var builder = OperatingSystem.IsAndroidVersionAtLeast(26)
+                ? new Notification.Builder(activity, channel.Id)
+                : new Notification.Builder(activity);
+            builder.SetContentTitle(request.Title)
+                   .SetContentText(request.Body)
+                   .SetSmallIcon(global::Android.Resource.Drawable.IcDialogInfo)
+                   .SetAutoCancel(true);
+            if (!string.IsNullOrWhiteSpace(request.Subtitle)) builder.SetSubText(request.Subtitle);
+            if (request.BadgeCount.HasValue) builder.SetNumber(Math.Max(0, request.BadgeCount.Value));
+            _manager.Notify(tag, id, builder.Build());
+            return true;
+        }
+
+        public bool Cancel(string tag, int id)
+        {
+            if (_manager is null) return false;
+            _manager.Cancel(tag, id);
+            return true;
+        }
+
+        public void CancelAll() => _manager?.CancelAll();
+        public bool SetBadgeCount(int count) => count >= 0;
+    }
 }
 #endif

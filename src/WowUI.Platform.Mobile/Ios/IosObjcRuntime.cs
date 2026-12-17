@@ -102,6 +102,9 @@ internal static unsafe partial class IosObjcRuntime
     internal static partial nint MsgSendNint(nint receiver, nint selector, nint arg1);
 
     [LibraryImport(ObjCLib, EntryPoint = "objc_msgSend")]
+    internal static partial nint MsgSendNint(nint receiver, nint selector, nint arg1, nint arg2, nint arg3);
+
+    [LibraryImport(ObjCLib, EntryPoint = "objc_msgSend")]
     internal static partial nint MsgSendNintUtf8(
         nint receiver,
         nint selector,
@@ -112,6 +115,12 @@ internal static unsafe partial class IosObjcRuntime
 
     [LibraryImport(ObjCLib, EntryPoint = "objc_msgSend")]
     internal static partial void MsgSendVoidNint(nint receiver, nint selector, nint arg1);
+
+    [LibraryImport(ObjCLib, EntryPoint = "objc_msgSend")]
+    internal static partial void MsgSendVoidNintNint(nint receiver, nint selector, nint arg1, nint arg2);
+
+    [LibraryImport(ObjCLib, EntryPoint = "objc_msgSend")]
+    internal static partial void MsgSendVoidNuintNint(nint receiver, nint selector, nuint arg1, nint arg2);
 
     [LibraryImport(ObjCLib, EntryPoint = "objc_msgSend")]
     internal static partial void MsgSendVoidNuint(nint receiver, nint selector, nuint arg1);

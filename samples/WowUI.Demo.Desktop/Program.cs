@@ -61,6 +61,7 @@ var devtoolsTest = args.Contains("--devtools-test", StringComparer.OrdinalIgnore
 var perfShowcaseTest = args.Contains("--perf-showcase-test", StringComparer.OrdinalIgnoreCase);
 var compatShowcaseTest = args.Contains("--compat-showcase-test", StringComparer.OrdinalIgnoreCase);
 var liveResizeTest = args.Contains("--live-resize-test", StringComparer.OrdinalIgnoreCase);
+var trayNotifyTest = args.Contains("--tray-notify-test", StringComparer.OrdinalIgnoreCase);
 var basicDemoMode = args.Contains("--basic", StringComparer.OrdinalIgnoreCase);
 var paceIdx = Array.FindIndex(args, a => string.Equals(a, "--pace", StringComparison.OrdinalIgnoreCase));
 var requestedPace = FramePaceMode.Fps120;
@@ -124,7 +125,7 @@ if (!OperatingSystem.IsWindows())
     return 0;
 }
 
-return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, animationTest, a11yTest, devtoolsTest, perfShowcaseTest, compatShowcaseTest, liveResizeTest, basicDemoMode, requestedPace, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
+return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, animationTest, a11yTest, devtoolsTest, perfShowcaseTest, compatShowcaseTest, liveResizeTest, trayNotifyTest, basicDemoMode, requestedPace, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
 
 static int RunNativeWin32ImpellerDemo(
     int smokeTestFrames,
@@ -144,6 +145,7 @@ static int RunNativeWin32ImpellerDemo(
     bool perfShowcaseTest,
     bool compatShowcaseTest,
     bool liveResizeTest,
+    bool trayNotifyTest,
     bool basicDemoMode,
     FramePaceMode requestedPace,
     bool singleThreadMode,
@@ -156,7 +158,8 @@ static int RunNativeWin32ImpellerDemo(
 
     var isAutomatedLegacyTest = smokeTestFrames > 0 || idleTestMs > 0 || resizeTest || inputTest
         || textMeasureTest || textTypographyTest || repaintBoundaryTest || dualThreadTest
-        || compositorTest || effectsTest || imageTest || animationTest || a11yTest || devtoolsTest;
+        || compositorTest || effectsTest || imageTest || animationTest || a11yTest || devtoolsTest || trayNotifyTest;
+    var isAnyAutomatedTest = isAutomatedLegacyTest || perfShowcaseTest || compatShowcaseTest || liveResizeTest;
     var startInPerfLab = !basicDemoMode && (perfShowcaseTest || compatShowcaseTest || liveResizeTest || !isAutomatedLegacyTest);
 
     Console.WriteLine(startInPerfLab
@@ -1047,6 +1050,97 @@ static int RunNativeWin32ImpellerDemo(
         {
             if (devToolsPanel.IsOpen) devToolsPanel.Unmount(arena);
             remoteServer?.Dispose();
+        }
+    }
+
+    if (trayNotifyTest)
+    {
+        try
+        {
+            return RunScriptedTrayAndNotificationTest(window, platform);
+        }
+        finally
+        {
+            remoteServer?.Dispose();
+        }
+    }
+
+    // In interactive desktop mode, mount a real native Windows System Tray icon + Action Center notifications.
+    if (!isAnyAutomatedTest && platform.SystemTray.IsSupported)
+    {
+        void RefreshTrayMenu()
+        {
+            platform.SystemTray.SetMenu(
+            [
+                TrayMenuItem.Action("show", "Show / Restore Window"),
+                TrayMenuItem.Action("theme", "Switch Theme (T)"),
+                TrayMenuItem.Check("f12", "F12 DevTools Panel", isChecked: f12Enabled),
+                TrayMenuItem.Action("notify", "Send System Notification"),
+                TrayMenuItem.Separator(),
+                TrayMenuItem.Action("exit", "Exit WowUI")
+            ]);
+        }
+
+        platform.SystemTray.SetIcon(TrayIconImage.CreateDefaultBrandIcon(32));
+        platform.SystemTray.SetTooltip("WowUI Native GPU (.NET 11 + Impeller)");
+        RefreshTrayMenu();
+        platform.SystemTray.Clicked += click =>
+        {
+            if (click is TrayClickKind.LeftClick or TrayClickKind.DoubleClick)
+            {
+                window.Restore();
+                pipeline.RequestFrame();
+                window.PostWakeUp();
+            }
+        };
+        platform.SystemTray.MenuItemActivated += itemId =>
+        {
+            switch (itemId)
+            {
+                case "show":
+                    window.Restore();
+                    pipeline.RequestFrame();
+                    break;
+                case "theme":
+                    CycleTheme();
+                    break;
+                case "f12":
+                    ToggleF12();
+                    RefreshTrayMenu();
+                    break;
+                case "notify":
+                    _ = platform.Notifications.ShowAsync(new NotificationRequest
+                    {
+                        Id = "wowui-interactive-demo",
+                        Title = "WowUI System Notification",
+                        Body = $"Live GPU ({backend.ActiveVulkanPresentMode}) · Theme: {activePresetName} · Active Nodes: {arena.ActiveCount}",
+                        Subtitle = "WowUI Desktop Platform",
+                        Actions = [new NotificationAction("theme", "Toggle Theme"), new NotificationAction("f12", "Toggle F12")]
+                    }).AsTask();
+                    break;
+                case "exit":
+                    window.RequestClose();
+                    break;
+            }
+            window.PostWakeUp();
+        };
+        platform.Notifications.Activated += evt =>
+        {
+            window.Restore();
+            if (string.Equals(evt.ActionId, "theme", StringComparison.Ordinal))
+            {
+                CycleTheme();
+            }
+            else if (string.Equals(evt.ActionId, "f12", StringComparison.Ordinal))
+            {
+                ToggleF12();
+                RefreshTrayMenu();
+            }
+            window.PostWakeUp();
+        };
+        if (platform.SystemTray.Show())
+        {
+            Console.WriteLine("[SystemTray] Active in Windows notification area (right-click for menu, left-click to restore).");
         }
     }
 
@@ -4112,6 +4206,78 @@ static int RunScriptedDevToolsTest(
     Console.WriteLine(
         $"[DevToolsTest] PASS | PanelRect=({panelRect.X:F0},{panelRect.Y:F0},{panelRect.Width:F0}x{panelRect.Height:F0}) | SelfExcluded={selfExcluded} | TreeRows={treeRowCount} | Selected='{plusOneText}' | TabsVerified=Elements/Tokens/Perf/Memory | DarkThemeSwitched=True | ZeroLeakUnmount=True (Nodes {baselineNodes}->{afterCloseNodes}) | Presented={backend.GpuPresentedFrames}");
     window.RequestClose();
+    return 0;
+}
+
+static int RunScriptedTrayAndNotificationTest(Win32NativeWindow window, DesktopPlatformHost platform)
+{
+    Console.WriteLine("[TrayNotifyTest] Verifying live Win32 System Tray (Shell_NotifyIconW + ARGB HICON) and Windows Notification Center (WinRT Toast / Shell Balloon)...");
+
+    if (platform.SystemTray is not Win32SystemTrayIcon tray || platform.Notifications is not Win32NotificationCenter notifications)
+    {
+        Console.Error.WriteLine("[TrayNotifyTest FAIL] Expected Win32SystemTrayIcon and Win32NotificationCenter on Windows.");
+        return 1;
+    }
+
+    var clicks = new List<TrayClickKind>();
+    var activatedMenus = new List<string>();
+    var dismissedIds = new List<string>();
+    tray.Clicked += clicks.Add;
+    tray.MenuItemActivated += activatedMenus.Add;
+    notifications.Dismissed += e => dismissedIds.Add(e.NotificationId);
+
+    tray.SetIcon(TrayIconImage.CreateDefaultBrandIcon(32));
+    tray.SetTooltip("WowUI Tray Verification");
+    tray.SetMenu(
+    [
+        TrayMenuItem.Action("restore", "Restore Window"),
+        TrayMenuItem.Check("devtools", "F12 DevTools", isChecked: true),
+        TrayMenuItem.Submenu("themes", "Themes", [TrayMenuItem.Action("dark", "AntD Dark"), TrayMenuItem.Action("light", "AntD Light")]),
+        TrayMenuItem.Separator(),
+        TrayMenuItem.Action("quit", "Quit")
+    ]);
+
+    var shown = tray.Show();
+    tray.SetTooltip("WowUI Tray Verification (Updated)");
+    var clickOk = tray.SimulateTrayCallback(TrayClickKind.LeftClick)
+        && tray.SimulateTrayCallback(TrayClickKind.DoubleClick);
+    var menuOk = tray.SimulateMenuActivation("devtools") && tray.SimulateMenuActivation("dark");
+    var iconHandleOk = tray.HasNativeIconHandle;
+
+    var perm = notifications.RequestPermissionAsync().AsTask().GetAwaiter().GetResult();
+    var notifyResult = notifications.ShowAsync(new NotificationRequest
+    {
+        Id = "wowui-win32-smoke",
+        Title = "WowUI Native Notification",
+        Body = "WinRT Toast / Action Center + System Tray verification passed.",
+        Subtitle = "WowUI Desktop",
+        Silent = true,
+        BadgeCount = 3,
+        Actions = [new NotificationAction("open", "Open App")]
+    }).AsTask().GetAwaiter().GetResult();
+
+    var dismissed = notifications.Dismiss(notifyResult.NotificationId);
+    var hidden = tray.Hide();
+    window.RequestClose();
+    _ = window.PollEvents();
+
+    var passed = shown && iconHandleOk && clickOk && menuOk && hidden
+        && clicks.Count == 2
+        && activatedMenus.Count == 2
+        && notifyResult.Succeeded
+        && dismissed
+        && dismissedIds.Contains(notifyResult.NotificationId)
+        && notifications.BadgeCount == 3;
+
+    if (!passed)
+    {
+        Console.Error.WriteLine(
+            $"[TrayNotifyTest FAIL] shown={shown}, icon={iconHandleOk}, clickOk={clickOk}({clicks.Count}), menuOk={menuOk}({activatedMenus.Count}), hidden={hidden}, notify={notifyResult.Succeeded}('{notifyResult.ErrorMessage}'), backend={notifications.LastDeliveryBackend}, dismissed={dismissed}");
+        return 1;
+    }
+
+    Console.WriteLine(
+        $"[TrayNotifyTest] PASS | TrayShown={shown} | HIconCreated={iconHandleOk} | Clicks={clicks.Count} | MenuActivated={string.Join(",", activatedMenus)} | Permission={perm} | NotifyBackend={notifications.LastDeliveryBackend} | NotifyId={notifyResult.NotificationId} | Dismissed={dismissed} | Badge={notifications.BadgeCount} | Hidden={hidden}");
     return 0;
 }
 
