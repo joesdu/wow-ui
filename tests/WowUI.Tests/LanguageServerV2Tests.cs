@@ -1010,6 +1010,207 @@ public sealed class LanguageServerV2Tests
         Assert.True(dataArr.GetArrayLength() >= 500 && dataArr.GetArrayLength() % 5 == 0);
     }
 
+    // =========================================================================
+    // 10. Context-Aware C# Nested Class, Dot-Chain, Template & CSS IntelliSense
+    // =========================================================================
+
+    [Fact]
+    public void Completions_NestedClassMembersInheritanceDotChainsTemplateAndCss_AllResolveAccurately()
+    {
+        var repoRoot = FindRepoRoot();
+        var sharedDir = Path.Combine(repoRoot, "samples", "WowUI.Demo.Shared");
+        var bindingsPath = Path.Combine(sharedDir, "BindingsDemo.wowui");
+        var bindingsSrc = File.ReadAllText(bindingsPath);
+        var bindingsUri = new Uri(bindingsPath).AbsoluteUri;
+
+        var lsp = new WowUiLanguageService();
+        lsp.InitializeWorkspace(new Uri(sharedDir).AbsoluteUri);
+        lsp.OpenDocument(bindingsUri, bindingsSrc, version: 1);
+
+        // 1. EXACT user screenshot scenario: typing "Save" inside SaveFormViewModel.CanSave.set { ... }
+        var anchor = "SaveCommand.NotifyCanExecuteChanged();";
+        var editedSrc = bindingsSrc.Replace(anchor, anchor + "\n                Save", StringComparison.Ordinal);
+        lsp.UpdateDocument(bindingsUri, editedSrc);
+
+        var editedLines = editedSrc.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var saveLineIdx = Array.FindIndex(editedLines, l => l.Trim() == "Save");
+        Assert.True(saveLineIdx > 0);
+        var insideSetterItems = lsp.GetCompletions(bindingsUri, new LspPosition(saveLineIdx, editedLines[saveLineIdx].Length));
+
+        Assert.Contains(insideSetterItems, c => c.Label == "SaveCommand" && c.Kind == 10);
+        Assert.Contains(insideSetterItems, c => c.Label == "SaveExecutions" && c.Kind == 10);
+        Assert.Contains(insideSetterItems, c => c.Label == "SaveFormViewModel" && c.Kind == 7);
+        Assert.Contains(insideSetterItems, c => c.Label == "_canSave");
+        Assert.Contains(insideSetterItems, c => c.Label == "Title");
+        Assert.Contains(insideSetterItems, c => c.Label == "SetProperty");       // inherited from ObservableObject
+        Assert.Contains(insideSetterItems, c => c.Label == "OnPropertyChanged"); // inherited from ObservableObject
+        Assert.Contains(insideSetterItems, c => c.Label == "value");             // implicit setter parameter
+        Assert.Contains(insideSetterItems, c => c.Label == "return" && c.Kind == 14);
+
+        // 2. Dot completion on SaveCommand. inside SaveFormViewModel -> RelayCommand members ONLY
+        var dotCmdSrc = bindingsSrc.Replace(anchor, "SaveCommand.", StringComparison.Ordinal);
+        lsp.UpdateDocument(bindingsUri, dotCmdSrc);
+        var dotCmdLines = dotCmdSrc.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var dotCmdLine = Array.FindIndex(dotCmdLines, l => l.Contains("SaveCommand.", StringComparison.Ordinal));
+        var relayItems = lsp.GetCompletions(bindingsUri, new LspPosition(dotCmdLine, dotCmdLines[dotCmdLine].IndexOf("SaveCommand.", StringComparison.Ordinal) + "SaveCommand.".Length));
+        Assert.Contains(relayItems, c => c.Label == "NotifyCanExecuteChanged");
+        Assert.Contains(relayItems, c => c.Label == "CanExecute");
+        Assert.Contains(relayItems, c => c.Label == "Execute");
+        Assert.DoesNotContain(relayItems, c => c.Label == "OnMounted");
+
+        // 3. Chained dot completion, generic unwrapping, method param `e.`, static `ColorRgba.`, and workspace `.cs` type!
+        const string probeSrc = """
+            @namespace WowUI.Demo.Shared
+            @using WowUI.Mvvm
+            @using WowUI.Reactive
+            @using WowUI.Style
+            @
+            <script>
+            public sealed class InnerVm : ObservableObject
+            {
+                public RelayCommand SaveCommand { get; }
+                public void TestBase()
+                {
+                    base.
+                }
+            }
+            public InnerVm Vm { get; } = new();
+            public Signal<ColorRgba> BoxBg { get; } = new(ColorRgba.FromHex("#1677FF"));
+            public ToolkitProfileViewModel Profile { get; } = new();
+            public List<string> EventLog { get; } = new();
+            public void OnClick(RoutedEvent e)
+            {
+                e.
+                Vm.
+                Vm.SaveCommand.
+                BoxBg.Value.
+                ColorRgba.
+                EventLog.
+                Profile.
+            }
+            </script>
+            <template>
+              @
+              @if (BoxBg.)
+              <Wow
+              <input bind:value={Vm.} />
+            </template>
+            <style scoped lang="less">
+            .btn:
+            .card {
+              display:
+              &:
+            }
+            </style>
+            """;
+        const string probeUri = "file:///ProbeIntelliSense.wowui";
+        lsp.OpenDocument(probeUri, probeSrc, version: 1);
+        var pLines = probeSrc.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        int LineOf(string needle) => Array.FindIndex(pLines, l => l.Contains(needle, StringComparison.Ordinal));
+
+        // Top-level '@' -> only top-level directives
+        var topAt = lsp.GetCompletions(probeUri, new LspPosition(4, 1));
+        Assert.Contains(topAt, c => c.Label == "@namespace");
+        Assert.DoesNotContain(topAt, c => c.Label == "@if");
+
+        // `base.` inside InnerVm -> ObservableObject members
+        var baseLine = LineOf("base.");
+        var baseItems = lsp.GetCompletions(probeUri, new LspPosition(baseLine, pLines[baseLine].IndexOf("base.", StringComparison.Ordinal) + 5));
+        Assert.Contains(baseItems, c => c.Label == "SetProperty");
+        Assert.Contains(baseItems, c => c.Label == "OnPropertyChanged");
+
+        // `e.` -> RoutedEvent parameter members
+        var eLine = LineOf("    e.");
+        var eItems = lsp.GetCompletions(probeUri, new LspPosition(eLine, pLines[eLine].IndexOf("e.", StringComparison.Ordinal) + 2));
+        Assert.Contains(eItems, c => c.Label == "PointerX");
+        Assert.Contains(eItems, c => c.Label == "StopPropagation");
+
+        // `Vm.` -> InnerVm members
+        var vmLine = LineOf("    Vm.");
+        var vmItems = lsp.GetCompletions(probeUri, new LspPosition(vmLine, pLines[vmLine].IndexOf("Vm.", StringComparison.Ordinal) + 3));
+        Assert.Contains(vmItems, c => c.Label == "SaveCommand");
+
+        // `Vm.SaveCommand.` -> chained RelayCommand members
+        var chainLine = LineOf("Vm.SaveCommand.");
+        var chainItems = lsp.GetCompletions(probeUri, new LspPosition(chainLine, pLines[chainLine].IndexOf("Vm.SaveCommand.", StringComparison.Ordinal) + "Vm.SaveCommand.".Length));
+        Assert.Contains(chainItems, c => c.Label == "NotifyCanExecuteChanged");
+
+        // `BoxBg.Value.` -> generic T unwrapped to ColorRgba members
+        var genericLine = LineOf("BoxBg.Value.");
+        var genericItems = lsp.GetCompletions(probeUri, new LspPosition(genericLine, pLines[genericLine].IndexOf("BoxBg.Value.", StringComparison.Ordinal) + "BoxBg.Value.".Length));
+        Assert.Contains(genericItems, c => c.Label == "WithAlpha");
+        Assert.Contains(genericItems, c => c.Label == "Packed");
+
+        // `ColorRgba.` -> static members
+        var staticLine = LineOf("ColorRgba.");
+        var staticItems = lsp.GetCompletions(probeUri, new LspPosition(staticLine, pLines[staticLine].IndexOf("ColorRgba.", StringComparison.Ordinal) + "ColorRgba.".Length));
+        Assert.Contains(staticItems, c => c.Label == "FromHex");
+        Assert.Contains(staticItems, c => c.Label == "White");
+
+        // `EventLog.` -> List<string> members
+        var listLine = LineOf("EventLog.");
+        var listItems = lsp.GetCompletions(probeUri, new LspPosition(listLine, pLines[listLine].IndexOf("EventLog.", StringComparison.Ordinal) + "EventLog.".Length));
+        Assert.Contains(listItems, c => c.Label == "Add");
+        Assert.Contains(listItems, c => c.Label == "Count");
+
+        // `Profile.` -> workspace .cs file ToolkitProfileViewModel.cs members!
+        var csLine = LineOf("Profile.");
+        var csItems = lsp.GetCompletions(probeUri, new LspPosition(csLine, pLines[csLine].IndexOf("Profile.", StringComparison.Ordinal) + "Profile.".Length));
+        Assert.True(csItems.Count > 0, "Expected workspace .cs members for ToolkitProfileViewModel.");
+
+        // Template `@` -> template control-flow directives only
+        var tmplAtLine = LineOf("  @");
+        var tmplAtItems = lsp.GetCompletions(probeUri, new LspPosition(tmplAtLine, 3));
+        Assert.Contains(tmplAtItems, c => c.Label == "@if");
+        Assert.DoesNotContain(tmplAtItems, c => c.Label == "@namespace");
+
+        // Template `@if (BoxBg.)` -> C# Signal<ColorRgba> members (NOT @namespace directives!)
+        var ifLine = LineOf("@if (BoxBg.)");
+        var ifItems = lsp.GetCompletions(probeUri, new LspPosition(ifLine, pLines[ifLine].IndexOf("BoxBg.", StringComparison.Ordinal) + "BoxBg.".Length));
+        Assert.Contains(ifItems, c => c.Label == "Value");
+        Assert.Contains(ifItems, c => c.Label == "Peek");
+        Assert.DoesNotContain(ifItems, c => c.Label == "@namespace");
+
+        // Template `<Wow` -> InsertText must NOT include a second '<'
+        var tagLine = LineOf("<Wow");
+        var tagItems = lsp.GetCompletions(probeUri, new LspPosition(tagLine, pLines[tagLine].IndexOf("<Wow", StringComparison.Ordinal) + 4));
+        Assert.Contains(tagItems, c => c.Label == "WowButton" && c.InsertText == "WowButton");
+
+        // Template `bind:value={Vm.}` -> InnerVm members
+        var bindLine = LineOf("bind:value={Vm.}");
+        var bindItems = lsp.GetCompletions(probeUri, new LspPosition(bindLine, pLines[bindLine].IndexOf("Vm.", StringComparison.Ordinal) + 3));
+        Assert.Contains(bindItems, c => c.Label == "SaveCommand");
+
+        // CSS `.btn:` and `&:` -> pseudo-classes (NOT CSS properties), whereas `display:` -> CSS property values!
+        var pseudoLine = LineOf(".btn:");
+        var pseudoItems = lsp.GetCompletions(probeUri, new LspPosition(pseudoLine, pLines[pseudoLine].IndexOf(".btn:", StringComparison.Ordinal) + 5));
+        Assert.Contains(pseudoItems, c => c.Label == "hover");
+        Assert.Contains(pseudoItems, c => c.Label == "focus-visible");
+        Assert.DoesNotContain(pseudoItems, c => c.Label == "padding");
+
+        var ampPseudoLine = LineOf("&:");
+        var ampItems = lsp.GetCompletions(probeUri, new LspPosition(ampPseudoLine, pLines[ampPseudoLine].IndexOf("&:", StringComparison.Ordinal) + 2));
+        Assert.Contains(ampItems, c => c.Label == "hover");
+
+        var dispLine = LineOf("display:");
+        var dispItems = lsp.GetCompletions(probeUri, new LspPosition(dispLine, pLines[dispLine].IndexOf("display:", StringComparison.Ordinal) + 8));
+        Assert.Contains(dispItems, c => c.Label == "flex");
+        Assert.DoesNotContain(dispItems, c => c.Label == "hover");
+
+        // Go-to-Definition & Hover on nested class member `SaveCommand` inside SaveFormViewModel.CanSave.set
+        lsp.UpdateDocument(bindingsUri, bindingsSrc);
+        var bLines = bindingsSrc.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var callLine = Array.FindIndex(bLines, l => l.Contains("SaveCommand.NotifyCanExecuteChanged", StringComparison.Ordinal));
+        var callCol = bLines[callLine].IndexOf("SaveCommand", StringComparison.Ordinal) + 3;
+        var defSaveCmd = lsp.GetDefinition(bindingsUri, new LspPosition(callLine, callCol));
+        Assert.NotNull(defSaveCmd);
+        Assert.Equal(38, defSaveCmd!.Range.Start.Line); // `public RelayCommand SaveCommand { get; }` (0-based line 38)
+        var hoverSaveCmd = lsp.GetHover(bindingsUri, new LspPosition(callLine, callCol));
+        Assert.NotNull(hoverSaveCmd);
+        Assert.Contains("SaveFormViewModel", hoverSaveCmd!.Contents, StringComparison.Ordinal);
+        Assert.Contains("RelayCommand", hoverSaveCmd.Contents, StringComparison.Ordinal);
+    }
+
     private static List<(int Line, int Char, string Text, string Type)> DecodeSemanticTokens(string source, LspSemanticTokensResult result)
     {
         var lines = source.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');

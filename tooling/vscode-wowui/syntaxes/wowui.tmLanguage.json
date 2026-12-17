@@ -286,10 +286,6 @@
             "1": { "name": "entity.name.type.cs" },
             "2": { "name": "keyword.operator.type.cs" }
           }
-        },
-        {
-          "match": "(?<!\\.)\\b([A-Z][A-Za-z0-9_]*)(?=\\.[A-Z][A-Za-z0-9_]*\\s*\\()",
-          "name": "entity.name.type.cs"
         }
       ]
     },

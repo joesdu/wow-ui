@@ -543,17 +543,21 @@ public sealed class CompilerAstAndLessTests
         Assert.Contains(lessCompletions, c => c.Label == "fade");
         Assert.Contains(lessCompletions, c => c.Label == "token.ColorPrimary");
 
-        // Directive completions include @import and @switch
+        // Top-level directive completions include @import; template '@' completions include @switch
         var dirCompletions = lsp.GetCompletions("file:///LspLess.wowui", new LspPosition(0, 1));
         Assert.Contains(dirCompletions, c => c.Label == "@import");
-        Assert.Contains(dirCompletions, c => c.Label == "@switch");
+        lsp.UpdateDocument("file:///LspLessTmplDir.wowui", "<template>\n  @\n</template>");
+        var tmplDirCompletions = lsp.GetCompletions("file:///LspLessTmplDir.wowui", new LspPosition(1, 3));
+        Assert.Contains(tmplDirCompletions, c => c.Label == "@switch");
 
-        // Template completions include <slot>, ref, command, and imported alias FancyBtn
+        // Template tag position (`<F|ancyBtn />`) offers tags/components without attributes;
+        // attribute position (`<FancyBtn |/>`) offers ref/command attributes.
         var tmplCompletions = lsp.GetCompletions("file:///LspLess.wowui", new LspPosition(3, 4));
         Assert.Contains(tmplCompletions, c => c.Label == "FancyBtn");
         Assert.Contains(tmplCompletions, c => c.Label == "slot");
-        Assert.Contains(tmplCompletions, c => c.Label == "ref");
-        Assert.Contains(tmplCompletions, c => c.Label == "command");
+        var attrCompletions = lsp.GetCompletions("file:///LspLess.wowui", new LspPosition(3, 12));
+        Assert.Contains(attrCompletions, c => c.Label == "ref");
+        Assert.Contains(attrCompletions, c => c.Label == "command");
 
         // Hover over lighten() returns LESS documentation
         var hover = lsp.GetHover("file:///LspLess.wowui", new LspPosition(6, 14));

@@ -31,18 +31,36 @@ public sealed class WowUiLanguageService
     private readonly Dictionary<string, OpenDocumentState> _documents = new(StringComparer.Ordinal);
     private readonly WorkspaceSymbolIndex _workspace = new();
 
-    private static readonly LspCompletionItem[] DirectiveCompletions =
+    private static readonly LspCompletionItem[] TopLevelDirectiveCompletions =
     [
         new("@namespace", LspCompletionItemKind.Keyword, "Declare C# namespace for this .wowui component", "@namespace "),
         new("@using", LspCompletionItemKind.Keyword, "Import a C# namespace", "@using "),
         new("@import", LspCompletionItemKind.Keyword, "Import a component namespace or alias (@import Button = MyApp.AppButton)", "@import "),
-        new("@param", LspCompletionItemKind.Keyword, "Declare a strongly-typed reactive component parameter", "@param "),
+        new("@param", LspCompletionItemKind.Keyword, "Declare a strongly-typed reactive component parameter", "@param ")
+    ];
+
+    private static readonly LspCompletionItem[] TemplateDirectiveCompletions =
+    [
         new("@if", LspCompletionItemKind.Keyword, "Conditional rendering slot", "@if (condition) {\n  \n}"),
         new("@else", LspCompletionItemKind.Keyword, "Fallback conditional branch", "@else {\n  \n}"),
         new("@for", LspCompletionItemKind.Keyword, "Keyed list rendering slot", "@for (var item in items; key: item.Id) {\n  \n}"),
         new("@switch", LspCompletionItemKind.Keyword, "Multi-branch switch rendering slot", "@switch (expr) {\n  @case value:\n    \n  @default:\n    \n}"),
         new("@case", LspCompletionItemKind.Keyword, "Switch case arm", "@case value:\n  "),
         new("@default", LspCompletionItemKind.Keyword, "Switch default arm", "@default:\n  ")
+    ];
+
+    private static readonly LspCompletionItem[] CssPseudoClassCompletions =
+    [
+        new("hover", LspCompletionItemKind.Enum, "Pointer hover state (:hover)"),
+        new("active", LspCompletionItemKind.Enum, "Pointer pressed/active state (:active)"),
+        new("focus", LspCompletionItemKind.Enum, "Focused state (:focus)"),
+        new("focus-visible", LspCompletionItemKind.Enum, "Keyboard focus ring state (:focus-visible)"),
+        new("disabled", LspCompletionItemKind.Enum, "Disabled control state (:disabled)"),
+        new("checked", LspCompletionItemKind.Enum, "Checked state (:checked)"),
+        new("loading", LspCompletionItemKind.Enum, "Async command loading state (:loading)"),
+        new("selected", LspCompletionItemKind.Enum, "Selected item state (:selected)"),
+        new("first-child", LspCompletionItemKind.Enum, "First child pseudo-class (:first-child)"),
+        new("last-child", LspCompletionItemKind.Enum, "Last child pseudo-class (:last-child)")
     ];
 
     private static readonly LspCompletionItem[] TemplateTagCompletions =
@@ -258,26 +276,26 @@ public sealed class WowUiLanguageService
             return BuildTokenCompletionItems(indexed.StyleTokenType, tokenParentPath, afterTokenDot, inTokenBraces);
         }
 
-        // 4. Inside <script> body
-        if (IsInsideScriptSection(ast, offset))
+        // 4. Inside <script> body (enclosing nested class, inherited members, dot completion, locals, keywords)
+        if (IsInsideScriptSection(buffer.Text, ast, offset))
         {
-            return GetScriptCompletions(state);
+            return CSharpCompletionEngine.GetScriptCompletions(_workspace, indexed, buffer.Text, offset, prefix, ScriptBuiltInCompletions);
         }
 
-        // 5. Directive completion at start of line or '@' inside template
-        if (prefix.TrimStart().StartsWith('@'))
-        {
-            return DirectiveCompletions;
-        }
-
-        // 6. Inside <template> body
-        if (IsInsideTemplateSection(ast, offset))
+        // 5. Inside <template> body (check template C# expressions BEFORE '@' directive so `@if (Vm.|)` completes C#!)
+        if (IsInsideTemplateSection(buffer.Text, ast, offset))
         {
             return GetTemplateCompletions(state, offset, prefix);
         }
 
+        // 6. Top-level directive completion (@namespace, @using, @import, @param)
+        if (IsTypingDirectiveName(prefix))
+        {
+            return TopLevelDirectiveCompletions;
+        }
+
         // Fallback: top-level directives + template completions
-        return BuildTemplateBodyCompletions(state, includeAttributes: true);
+        return BuildTemplateBodyCompletions(state, includeAttributes: true, afterOpenAngleBracket: IsAfterOpenAngleBracket(prefix));
     }
 
     /// <summary>Resolves Go-to-Definition for workspace components, component props, <c>@param</c>, <c>&lt;script&gt;</c> symbols, LESS variables, and LESS mixins.</summary>
@@ -336,7 +354,7 @@ public sealed class WowUiLanguageService
         }
 
         // 3. Inside <template> -> custom component tag, component prop, @for variable, @param, or <script> symbol
-        if (IsInsideTemplateSection(ast, offset))
+        if (IsInsideTemplateSection(buffer.Text, ast, offset))
         {
             // Check PascalCase component tag under cursor (<TagName or </TagName)
             if (TryExtractTagNameAt(lineText, col, out var tagName, out _, out _) &&
@@ -382,7 +400,7 @@ public sealed class WowUiLanguageService
         }
 
         // 4. Inside <script> -> @param, <script> member, or workspace component type
-        if (IsInsideScriptSection(ast, offset))
+        if (IsInsideScriptSection(buffer.Text, ast, offset))
         {
             if (TryExtractIdentifierAt(lineText, col, out var ident, out _, out _))
             {
@@ -652,18 +670,18 @@ public sealed class WowUiLanguageService
         // 4. Directives (@namespace, @using, @import, @param, @if, @for, @switch, ...)
         if (TryExtractDirectiveAt(lineText, col, out var dirName, out var dStart, out var dEnd))
         {
-            for (var i = 0; i < DirectiveCompletions.Length; i++)
+            foreach (var dirItem in TopLevelDirectiveCompletions.Concat(TemplateDirectiveCompletions))
             {
-                if (string.Equals(DirectiveCompletions[i].Label, dirName, StringComparison.Ordinal))
+                if (string.Equals(dirItem.Label, dirName, StringComparison.Ordinal))
                 {
                     var hr = new LspRange(new LspPosition(position.Line, dStart), new LspPosition(position.Line, dEnd));
-                    return new LspHover($"**WowUI Directive** `{dirName}`\n\n{DirectiveCompletions[i].Detail}", hr);
+                    return new LspHover($"**WowUI Directive** `{dirName}`\n\n{dirItem.Detail}", hr);
                 }
             }
         }
 
         // 5. Custom PascalCase component tag or component prop hover
-        if (IsInsideTemplateSection(ast, offset))
+        if (IsInsideTemplateSection(buffer.Text, ast, offset))
         {
             if (TryExtractTagNameAt(lineText, col, out var tagName, out var tagStart, out var tagEnd) &&
                 WowTemplateElement.IsPascalCaseComponentTag(tagName))
@@ -726,13 +744,13 @@ public sealed class WowUiLanguageService
                 }
             }
 
-            for (var i = 0; i < indexed.ScriptMembers.Count; i++)
+            var matchedMember = CSharpCompletionEngine.ResolveMemberInEnclosingScope(indexed, ident, offset);
+            if (matchedMember is not null)
             {
-                var m = indexed.ScriptMembers[i];
-                if (string.Equals(m.Name, ident, StringComparison.Ordinal))
-                {
-                    return new LspHover($"**WowUI `<script>` {m.Kind}** `{m.Name}`\n\n```csharp\n{m.Signature}\n```", hr);
-                }
+                var ownerTag = string.IsNullOrEmpty(matchedMember.OwnerTypeName)
+                    ? "`<script>`"
+                    : $"`{matchedMember.OwnerTypeName}`";
+                return new LspHover($"**WowUI {ownerTag} {matchedMember.Kind}** `{matchedMember.Name}`\n\n```csharp\n{matchedMember.Signature}\n```", hr);
             }
 
             if (WowTemplateElement.IsPascalCaseComponentTag(ident))
@@ -863,6 +881,12 @@ public sealed class WowUiLanguageService
             if (varItems.Count > 0) return varItems;
         }
 
+        // 2b. CSS pseudo-class selector context (e.g. `.btn:|`, `&:h|`)
+        if (IsCompletingCssPseudoClass(prefix))
+        {
+            return [.. CssPseudoClassCompletions];
+        }
+
         // 3. CSS property value context ("prop-name: ...")
         if (TryExtractCssPropertyBeforeColon(prefix, out var propName))
         {
@@ -960,15 +984,6 @@ public sealed class WowUiLanguageService
         }
     }
 
-    private static List<LspCompletionItem> GetScriptCompletions(OpenDocumentState state)
-    {
-        var indexed = state.Indexed;
-        var items = new List<LspCompletionItem>(indexed.Params.Count + indexed.ScriptMembers.Count + ScriptBuiltInCompletions.Length);
-        AddLocalCSharpSymbols(indexed, offset: -1, items);
-        items.AddRange(ScriptBuiltInCompletions);
-        return items;
-    }
-
     private List<LspCompletionItem> GetTemplateCompletions(OpenDocumentState state, int offset, string prefix)
     {
         var indexed = state.Indexed;
@@ -976,9 +991,13 @@ public sealed class WowUiLanguageService
         // 1. Inside { ... } or control flow condition (@if (...), @for (...), @switch (...))
         if (IsInsideTemplateExpression(prefix))
         {
-            var exprItems = new List<LspCompletionItem>(indexed.Params.Count + indexed.ScriptMembers.Count + 8);
-            AddLocalCSharpSymbols(indexed, offset, exprItems);
-            return exprItems;
+            return CSharpCompletionEngine.GetTemplateExpressionCompletions(_workspace, indexed, offset, prefix);
+        }
+
+        // 1b. Typing a template control-flow directive name (`@if`, `@for`, `@switch`, ...)
+        if (IsTypingDirectiveName(prefix))
+        {
+            return [.. TemplateDirectiveCompletions];
         }
 
         // 2. Inside an open tag's attribute area: <TagName |
@@ -1016,11 +1035,15 @@ public sealed class WowUiLanguageService
             return attrItems;
         }
 
-        // 3. Tag / template body context
-        return BuildTemplateBodyCompletions(state, includeAttributes: true);
+        // 3. Tag / template body context (avoid double '<<Tag' when cursor already follows '<')
+        var afterAngle = IsAfterOpenAngleBracket(prefix);
+        return BuildTemplateBodyCompletions(state, includeAttributes: !afterAngle, afterOpenAngleBracket: afterAngle);
     }
 
-    private List<LspCompletionItem> BuildTemplateBodyCompletions(OpenDocumentState state, bool includeAttributes)
+    private List<LspCompletionItem> BuildTemplateBodyCompletions(
+        OpenDocumentState state,
+        bool includeAttributes,
+        bool afterOpenAngleBracket = false)
     {
         var indexed = state.Indexed;
         var ast = state.Ast;
@@ -1037,7 +1060,8 @@ public sealed class WowUiLanguageService
                 var detail = target is not null
                     ? $"Imported WowUI component ({imp.Target}) — {FormatParamSummary(target)}"
                     : $"Imported WowUI component ({imp.Target})";
-                items.Add(new LspCompletionItem(imp.Alias!, LspCompletionItemKind.Class, detail, $"<{imp.Alias} />", SortText: "0_" + imp.Alias));
+                var insert = afterOpenAngleBracket ? imp.Alias! : $"<{imp.Alias} />";
+                items.Add(new LspCompletionItem(imp.Alias!, LspCompletionItemKind.Class, detail, insert, SortText: "0_" + imp.Alias));
             }
         }
 
@@ -1050,11 +1074,12 @@ public sealed class WowUiLanguageService
             }
             if (!seenTags.Add(comp.ComponentName)) continue;
 
+            var insert = afterOpenAngleBracket ? comp.ComponentName : $"<{comp.ComponentName} />";
             items.Add(new LspCompletionItem(
                 comp.ComponentName,
                 LspCompletionItemKind.Class,
                 $"WowUI component ({comp.FullName}) — {FormatParamSummary(comp)}",
-                $"<{comp.ComponentName} />",
+                insert,
                 SortText: "1_" + comp.ComponentName));
         }
 
@@ -1065,53 +1090,6 @@ public sealed class WowUiLanguageService
         }
 
         return items;
-    }
-
-    private static void AddLocalCSharpSymbols(IndexedWowDocument indexed, int offset, List<LspCompletionItem> items)
-    {
-        if (offset >= 0)
-        {
-            for (var i = 0; i < indexed.LoopVariables.Count; i++)
-            {
-                var lv = indexed.LoopVariables[i];
-                if (offset >= lv.ScopeStartOffset && offset <= lv.ScopeEndOffset)
-                {
-                    items.Add(new LspCompletionItem(
-                        lv.Name,
-                        LspCompletionItemKind.Variable,
-                        lv.IsIndex ? "@for index (int)" : $"@for item from {lv.SourceExpression}",
-                        SortText: "0_" + lv.Name));
-                }
-            }
-        }
-
-        for (var i = 0; i < indexed.Params.Count; i++)
-        {
-            var p = indexed.Params[i];
-            var defStr = string.IsNullOrEmpty(p.DefaultExpression) ? string.Empty : $" = {p.DefaultExpression}";
-            items.Add(new LspCompletionItem(
-                p.Name,
-                LspCompletionItemKind.Property,
-                $"@param {p.TypeName} {p.Name}{defStr}",
-                SortText: "1_" + p.Name));
-        }
-
-        for (var i = 0; i < indexed.ScriptMembers.Count; i++)
-        {
-            var m = indexed.ScriptMembers[i];
-            var kind = m.Kind switch
-            {
-                ScriptMemberKind.Method => LspCompletionItemKind.Method,
-                ScriptMemberKind.Property => LspCompletionItemKind.Property,
-                ScriptMemberKind.Type => LspCompletionItemKind.Class,
-                _ => LspCompletionItemKind.Field
-            };
-            items.Add(new LspCompletionItem(
-                m.Name,
-                kind,
-                m.Signature,
-                SortText: "2_" + m.Name));
-        }
     }
 
     private static void AddInScopeLessVariables(IndexedWowDocument indexed, int offset, List<LspCompletionItem> target)
@@ -1171,12 +1149,10 @@ public sealed class WowUiLanguageService
             }
         }
 
-        for (var i = 0; i < indexed.ScriptMembers.Count; i++)
+        var matched = CSharpCompletionEngine.ResolveMemberInEnclosingScope(indexed, ident, offset);
+        if (matched is not null)
         {
-            if (string.Equals(indexed.ScriptMembers[i].Name, ident, StringComparison.Ordinal))
-            {
-                return new LspLocation(state.Uri, indexed.ScriptMembers[i].NameRange);
-            }
+            return new LspLocation(state.Uri, matched.NameRange);
         }
 
         return null;
@@ -1372,11 +1348,85 @@ public sealed class WowUiLanguageService
         return gt >= 0 && offset > gt;
     }
 
-    private static bool IsInsideScriptSection(WowUiDocument ast, int offset)
-        => !ast.ScriptSpan.IsEmpty && offset >= ast.ScriptSpan.StartOffset && offset <= ast.ScriptSpan.EndOffset;
+    private static bool IsInsideScriptSection(string source, WowUiDocument ast, int offset)
+    {
+        if (!ast.ScriptSpan.IsEmpty)
+        {
+            return offset >= ast.ScriptSpan.StartOffset && offset <= ast.ScriptSpan.EndOffset;
+        }
+        return IsInsideRawTag(source, "<script", "</script>", offset);
+    }
 
-    private static bool IsInsideTemplateSection(WowUiDocument ast, int offset)
-        => !ast.TemplateSpan.IsEmpty && offset >= ast.TemplateSpan.StartOffset && offset <= ast.TemplateSpan.EndOffset;
+    private static bool IsInsideTemplateSection(string source, WowUiDocument ast, int offset)
+    {
+        if (!ast.TemplateSpan.IsEmpty)
+        {
+            return offset >= ast.TemplateSpan.StartOffset && offset <= ast.TemplateSpan.EndOffset;
+        }
+        return IsInsideRawTag(source, "<template", "</template>", offset);
+    }
+
+    private static bool IsInsideRawTag(string source, string openTag, string closeTag, int offset)
+    {
+        var tagIdx = source.IndexOf(openTag, StringComparison.OrdinalIgnoreCase);
+        if (tagIdx < 0) return false;
+        var gt = source.IndexOf('>', tagIdx);
+        if (gt < 0 || offset <= gt) return false;
+        var closeIdx = source.IndexOf(closeTag, gt + 1, StringComparison.OrdinalIgnoreCase);
+        return closeIdx < 0 || offset <= closeIdx;
+    }
+
+    private static bool IsTypingDirectiveName(string prefix)
+    {
+        var trimmed = prefix.TrimStart();
+        if (trimmed.Length == 0 || trimmed[0] != '@') return false;
+        for (var i = 1; i < trimmed.Length; i++)
+        {
+            if (!WorkspaceSymbolIndex.IsIdentPart(trimmed[i])) return false;
+        }
+        return true;
+    }
+
+    private static bool IsAfterOpenAngleBracket(string prefix)
+    {
+        var lt = prefix.LastIndexOf('<');
+        if (lt < 0) return false;
+        for (var i = lt + 1; i < prefix.Length; i++)
+        {
+            var c = prefix[i];
+            if (!(WorkspaceSymbolIndex.IsIdentPart(c) || c == '-' || c == '.')) return false;
+        }
+        return true;
+    }
+
+    private static bool IsCompletingCssPseudoClass(string prefix)
+    {
+        var pos = prefix.Length;
+        while (pos > 0 && (WorkspaceSymbolIndex.IsIdentPart(prefix[pos - 1]) || prefix[pos - 1] == '-'))
+        {
+            pos--;
+        }
+        if (pos <= 0 || prefix[pos - 1] != ':') return false;
+
+        var beforeColon = pos - 2;
+        if (beforeColon >= 0 && prefix[beforeColon] == ':') beforeColon--; // support ::before
+        if (beforeColon < 0) return false;
+        var ch = prefix[beforeColon];
+        if (ch == '&' || ch == ']') return true;
+        if (!(WorkspaceSymbolIndex.IsIdentPart(ch) || ch == '-')) return false;
+
+        // Walk back to start of the token before ':' to distinguish `.cls:` / `#id:` / `button:` from CSS properties like `display:`.
+        var tokStart = beforeColon;
+        while (tokStart > 0 && (WorkspaceSymbolIndex.IsIdentPart(prefix[tokStart - 1]) || prefix[tokStart - 1] == '-' || prefix[tokStart - 1] == '.' || prefix[tokStart - 1] == '#'))
+        {
+            tokStart--;
+        }
+        var token = prefix.Substring(tokStart, beforeColon - tokStart + 1);
+        if (token.StartsWith('.') || token.StartsWith('#')) return true;
+
+        // Plain identifier before ':': treat as CSS property value if it's a known CSS property, otherwise pseudo-class (e.g. `button:hover`).
+        return !CssPropertyCatalog.AllSupportedPropertyNames.Contains(token, StringComparer.OrdinalIgnoreCase);
+    }
 
     private static bool IsInsideAttributeQuotes(string tagHeaderBeforeCursor, string attrName)
     {

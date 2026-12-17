@@ -7,7 +7,7 @@
     <TargetFramework>net472</TargetFramework>
     <RootNamespace>WowUI.VisualStudio</RootNamespace>
     <AssemblyName>WowUI.VisualStudio</AssemblyName>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <GeneratePkgDefFile>false</GeneratePkgDefFile>
     <CreateVsixContainer>true</CreateVsixContainer>
     <DeployExtension>false</DeployExtension>
