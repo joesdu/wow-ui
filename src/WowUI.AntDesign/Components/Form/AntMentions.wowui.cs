@@ -19,6 +19,8 @@ public partial class AntMentions
 {
     private readonly ScopedState<string> _uncontrolledText = new(string.Empty);
     private NodeId _anchorNode = NodeId.None;
+    private NodeId _inputNode = NodeId.None;
+    private PortalOverlayManager? _overlayManager;
     private PortalOverlayManager? _activeOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _openEntry;
@@ -33,7 +35,28 @@ public partial class AntMentions
     public IReadOnlyList<AntMentionOption> Options { get; set; } = Array.Empty<AntMentionOption>();
 
     /// <summary>Optional external <see cref="PortalOverlayManager"/>.</summary>
-    public PortalOverlayManager? OverlayManager { get; set; }
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _overlayManager;
+        set
+        {
+            if (ReferenceEquals(_overlayManager, value)) return;
+            _overlayManager = value;
+            if (MountedArena is { } arena && value is not null && !ReferenceEquals(_activeOverlays, value))
+            {
+                ClosePopup();
+                _activeOverlays = value;
+                if (!_ownedPortalRoot.IsNone && arena.IsAlive(_ownedPortalRoot))
+                {
+                    arena.DestroySubtree(_ownedPortalRoot);
+                    _ownedPortalRoot = NodeId.None;
+                }
+            }
+        }
+    }
+
+    /// <summary>Optional viewport rectangle for popup positioning (auto-detected from root arena bounds when unset).</summary>
+    public LayoutRect ViewportRect { get; set; }
 
     /// <summary>Active detected prefix while mention popup is triggered.</summary>
     public string ActivePrefix => _activePrefix;
@@ -135,6 +158,29 @@ public partial class AntMentions
             _ownedPortalRoot = NodeId.None;
         }));
 
+        if (!_inputNode.IsNone)
+        {
+            var inputNode = _inputNode;
+            var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
+            disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
+            {
+                var display = string.IsNullOrEmpty(TextValue) ? (Placeholder ?? string.Empty) : TextValue;
+                if (arena.IsAlive(inputNode)) arena.SetText(inputNode, display);
+            }, scheduler));
+
+            void HandleTextInput(RoutedEvent evt)
+            {
+                if (Disabled || ReadOnly || string.IsNullOrEmpty(evt.Text)) return;
+                TextValue += evt.Text;
+                evt.PreventDefault();
+            }
+            arena.AddEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+            disposables.Add(new ActionDisposable(() =>
+            {
+                if (arena.IsAlive(inputNode)) arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+            }));
+        }
+
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
 
@@ -209,7 +255,7 @@ public partial class AntMentions
         _openEntry = _activeOverlays.OpenAnchored(
             kind: OverlayKind.Dropdown,
             anchorNode: _anchorNode,
-            viewportRect: new LayoutRect(0f, 0f, 1280f, 720f),
+            viewportRect: ResolveViewportRect(ViewportRect),
             popupWidth: 200f,
             popupHeight: MathF.Min(220f, filtered.Count * 34f + 8f),
             placement: OverlayPlacement.BottomLeft,
@@ -240,9 +286,16 @@ public partial class AntMentions
 
     private void HandleKeyDown(RoutedEvent evt)
     {
-        if ((VirtualKey)evt.KeyCode == VirtualKey.Escape)
+        var key = (VirtualKey)evt.KeyCode;
+        if (key == VirtualKey.Escape)
         {
             ClosePopup();
+        }
+        else if (key == VirtualKey.Backspace && !Disabled && !ReadOnly)
+        {
+            var cur = TextValue;
+            if (cur.Length > 0) TextValue = cur[..^1];
+            evt.PreventDefault();
         }
     }
 }

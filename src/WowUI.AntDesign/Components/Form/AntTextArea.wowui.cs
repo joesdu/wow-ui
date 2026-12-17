@@ -8,6 +8,7 @@ namespace WowUI.AntDesign;
 public partial class AntTextArea
 {
     private readonly ScopedState<string> _uncontrolled = new(string.Empty);
+    private NodeId _inputNode = NodeId.None;
 
     public string TextValue
     {
@@ -41,7 +42,50 @@ public partial class AntTextArea
         _uncontrolled.Attach(ref disposables);
     }
 
-    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables) => BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+    private void HandleKeyDown(RoutedEvent evt)
+    {
+        if (Disabled || ReadOnly) return;
+        var key = (VirtualKey)evt.KeyCode;
+        if (key == VirtualKey.Backspace)
+        {
+            var cur = TextValue;
+            if (cur.Length > 0) TextValue = cur[..^1];
+            evt.PreventDefault();
+        }
+        else if (key == VirtualKey.Enter)
+        {
+            TextValue += "\n";
+            evt.PreventDefault();
+        }
+    }
+
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        var arena = ctx.Arena;
+        if (!_inputNode.IsNone)
+        {
+            var inputNode = _inputNode;
+            var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
+            disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
+            {
+                var display = string.IsNullOrEmpty(TextValue) ? (Placeholder ?? string.Empty) : TextValue;
+                if (arena.IsAlive(inputNode)) arena.SetText(inputNode, display);
+            }, scheduler));
+
+            void HandleTextInput(RoutedEvent evt)
+            {
+                if (Disabled || ReadOnly || string.IsNullOrEmpty(evt.Text)) return;
+                TextValue += evt.Text;
+                evt.PreventDefault();
+            }
+            arena.AddEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+            disposables.Add(new ActionDisposable(() =>
+            {
+                if (arena.IsAlive(inputNode)) arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+            }));
+        }
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
 
     protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {

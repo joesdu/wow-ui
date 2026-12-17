@@ -26,17 +26,16 @@
         <div class="ant-progress-steps-outer">
           @for (var seg in StepSegments; key: seg.Index) {
             <div class="ant-progress-steps-item"
-                 style:height={EffectiveLineStrokeWidth}
-                 style:background={seg.Filled ? ResolvedStrokeColor : ResolvedTrailColor} />
+                 class:ant-progress-steps-item-filled={seg.Filled}
+                 style:height={EffectiveLineStrokeWidth} />
           }
         </div>
       } @else {
         <div class="ant-progress-outer">
-          <div class="ant-progress-inner" style:height={EffectiveLineStrokeWidth} style:background={ResolvedTrailColor}>
-            <div class="ant-progress-bg"
-                 style:width={LineWidthLength}
-                 style:height={EffectiveLineStrokeWidth}
-                 style:background={ResolvedStrokeColor} />
+          <div ref={_innerTrackNode} class="ant-progress-inner" style:height={EffectiveLineStrokeWidth}>
+            <div ref={_fillBarNode}
+                 class="ant-progress-bg"
+                 style:height={EffectiveLineStrokeWidth} />
           </div>
         </div>
       }
@@ -61,7 +60,7 @@
             } @else if (Format is null && EffectiveStatus == AntProgressStatus.Exception) {
               <AntIcon Name={AntIconName.Close} Size={Size * 0.24f} Color={ResolvedStrokeColor} />
             } @else {
-              <text class="ant-progress-circle-text">{FormattedInfo}</text>
+              <text class="ant-progress-circle-text" style:fontSize={CircleFontSize}>{FormattedInfo}</text>
             }
           </div>
         }
@@ -96,6 +95,14 @@
   background: {token.DefaultColor};
 }
 
+.ant-progress-status-success .ant-progress-bg {
+  background: {token.Alias.ColorSuccess};
+}
+
+.ant-progress-status-exception .ant-progress-bg {
+  background: {token.Alias.ColorError};
+}
+
 .ant-progress-steps-outer {
   flex-direction: row;
   align-items: center;
@@ -106,6 +113,19 @@
 .ant-progress-steps-item {
   flex-grow: 1;
   border-radius: 2px;
+  background: {token.RemainingColor};
+
+  &.ant-progress-steps-item-filled {
+    background: {token.DefaultColor};
+  }
+}
+
+.ant-progress-status-success .ant-progress-steps-item-filled {
+  background: {token.Alias.ColorSuccess};
+}
+
+.ant-progress-status-exception .ant-progress-steps-item-filled {
+  background: {token.Alias.ColorError};
 }
 
 .ant-progress-text-wrap {

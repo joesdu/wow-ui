@@ -65,7 +65,25 @@ public partial class AntInputOtp
         _uncontrolled.Attach(ref disposables);
     }
 
-    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables) => BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        var arena = ctx.Arena;
+        void HandleTextInput(RoutedEvent evt)
+        {
+            if (Disabled || string.IsNullOrEmpty(evt.Text)) return;
+            foreach (var ch in evt.Text)
+            {
+                if (!char.IsControl(ch)) AppendChar(ch);
+            }
+            evt.PreventDefault();
+        }
+        arena.AddEventListener(rootNode, EventKind.TextInput, HandleTextInput);
+        disposables.Add(new ActionDisposable(() =>
+        {
+            if (arena.IsAlive(rootNode)) arena.RemoveEventListener(rootNode, EventKind.TextInput, HandleTextInput);
+        }));
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
 
     protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {

@@ -22,6 +22,7 @@ public sealed record AntTourStep(
 public partial class AntTour
 {
     private readonly ScopedState<int> _uncontrolledCurrent = new(0);
+    private PortalOverlayManager? _overlayManager;
     private PortalOverlayManager? _activeOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _maskEntry;
@@ -32,7 +33,25 @@ public partial class AntTour
     public IReadOnlyList<AntTourStep> Steps { get; set; } = Array.Empty<AntTourStep>();
 
     /// <summary>Optional external <see cref="PortalOverlayManager"/>.</summary>
-    public PortalOverlayManager? OverlayManager { get; set; }
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _overlayManager;
+        set
+        {
+            if (ReferenceEquals(_overlayManager, value)) return;
+            _overlayManager = value;
+            if (MountedArena is { } arena && value is not null && !ReferenceEquals(_activeOverlays, value))
+            {
+                CloseOverlaysCore();
+                _activeOverlays = value;
+                if (!_ownedPortalRoot.IsNone && arena.IsAlive(_ownedPortalRoot))
+                {
+                    arena.DestroySubtree(_ownedPortalRoot);
+                    _ownedPortalRoot = NodeId.None;
+                }
+            }
+        }
+    }
 
     /// <summary>Viewport bounds used for the fullscreen spotlight mask.</summary>
     public LayoutRect ViewportRect { get; set; } = new(0f, 0f, 1280f, 720f);
@@ -250,7 +269,7 @@ public partial class AntTour
             arena.AppendChild(footer, actions);
 
             var theme = CurrentTheme;
-            var cache = Config?.StyleCache ?? new StyleSheetCache();
+            var cache = ResolveStyleCache();
             closeBtn.ApplyTheme(arena, in theme, cache);
 
             if (stepIdx > 0)

@@ -32,7 +32,8 @@
 .ant-splitter-bar {
   align-items: center;
   justify-content: center;
-  background: {token.BarBg};
+  background: {token.Alias.ColorFillSecondary};
+  border-radius: 3px;
   flex-shrink: 0;
   gap: 2px;
 

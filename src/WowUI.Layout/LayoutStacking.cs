@@ -136,6 +136,10 @@ public static class LayoutStacking
             for (var i = paintOrder.Count - 1; i >= 0; i--)
             {
                 var candidate = paintOrder[i];
+                if (IsIgnoredForHitTest(arena, root, candidate))
+                {
+                    continue;
+                }
                 if (!anyClipOrScroll)
                 {
                     if (arena.GetBoxModel(candidate).BorderBox.Contains(x, y))
@@ -176,6 +180,10 @@ public static class LayoutStacking
             for (var i = paintOrder.Count - 1; i >= 0; i--)
             {
                 var candidate = paintOrder[i];
+                if (IsIgnoredForHitTest(arena, root, candidate))
+                {
+                    continue;
+                }
                 if (!anyClipOrScroll || extTable is null)
                 {
                     if (arena.GetBoxModel(candidate).BorderBox.Contains(x, y))
@@ -193,6 +201,24 @@ public static class LayoutStacking
         {
             paintOrder.Dispose();
         }
+    }
+
+    private static bool IsIgnoredForHitTest(NodeArena arena, NodeId root, NodeId candidate)
+    {
+        var current = candidate;
+        while (!current.IsNone && arena.IsAlive(current))
+        {
+            if ((arena.GetBoundaries(current) & NodeBoundaryFlags.IgnoreHitTest) != 0)
+            {
+                return true;
+            }
+            if (current == root)
+            {
+                break;
+            }
+            current = arena.GetTopology(current).Parent;
+        }
+        return false;
     }
 
     private static bool TestPointHitsNode(

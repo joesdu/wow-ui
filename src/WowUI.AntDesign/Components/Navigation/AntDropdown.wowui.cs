@@ -22,6 +22,7 @@ public partial class AntDropdown
 {
     private readonly ScopedState<bool> _uncontrolledOpen = new(false);
     private NodeId _triggerNode = NodeId.None;
+    private PortalOverlayManager? _overlayManager;
     private PortalOverlayManager? _activeOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _openEntry;
@@ -31,7 +32,28 @@ public partial class AntDropdown
     public IReadOnlyList<AntMenuItem> MenuItems { get; set; } = Array.Empty<AntMenuItem>();
 
     /// <summary>Optional external <see cref="PortalOverlayManager"/>; creates an isolated fallback host when omitted.</summary>
-    public PortalOverlayManager? OverlayManager { get; set; }
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _overlayManager;
+        set
+        {
+            if (ReferenceEquals(_overlayManager, value)) return;
+            _overlayManager = value;
+            if (MountedArena is { } arena && value is not null && !ReferenceEquals(_activeOverlays, value))
+            {
+                CloseOverlayCore();
+                _activeOverlays = value;
+                if (!_ownedPortalRoot.IsNone && arena.IsAlive(_ownedPortalRoot))
+                {
+                    arena.DestroySubtree(_ownedPortalRoot);
+                    _ownedPortalRoot = NodeId.None;
+                }
+            }
+        }
+    }
+
+    /// <summary>Optional viewport rectangle for popup positioning (auto-detected from root arena bounds when unset).</summary>
+    public LayoutRect ViewportRect { get; set; }
 
     /// <summary>Effective dropdown visibility state.</summary>
     public bool IsOpen => Open ?? _uncontrolledOpen.Value;
@@ -125,7 +147,7 @@ public partial class AntDropdown
 
         var dropdownClass = CssAtomRegistry.Intern("ant-dropdown");
         var estimatedHeight = MathF.Max(48f, MenuItems.Count * 40f + 12f);
-        var viewport = new LayoutRect(0f, 0f, 1280f, 720f);
+        var viewport = ResolveViewportRect(ViewportRect);
 
         _openEntry = _activeOverlays.OpenAnchored(
             kind: OverlayKind.Dropdown,
@@ -160,8 +182,9 @@ public partial class AntDropdown
                 _popupMenu = menu;
                 c.MountChild(menu, box, ref d);
                 var theme = CurrentTheme;
-                var cache = Config?.StyleCache ?? new StyleSheetCache();
+                var cache = ResolveStyleCache();
                 menu.ApplyTheme(arena, in theme, cache);
+                StyleResolver.ResolveTree(arena, box);
             },
             onClosed: (_, _) =>
             {

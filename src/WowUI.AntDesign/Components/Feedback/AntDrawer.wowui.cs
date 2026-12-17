@@ -28,12 +28,31 @@ public enum AntDrawerSize : byte
 /// </summary>
 public partial class AntDrawer
 {
+    private PortalOverlayManager? _overlayManager;
     private PortalOverlayManager? _activeOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _openEntry;
 
     /// <summary>Optional external <see cref="PortalOverlayManager"/>; falls back to a self-managed portal host.</summary>
-    public PortalOverlayManager? OverlayManager { get; set; }
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _overlayManager;
+        set
+        {
+            if (ReferenceEquals(_overlayManager, value)) return;
+            _overlayManager = value;
+            if (MountedArena is { } arena && value is not null && !ReferenceEquals(_activeOverlays, value))
+            {
+                CloseOverlayCore();
+                _activeOverlays = value;
+                if (!_ownedPortalRoot.IsNone && arena.IsAlive(_ownedPortalRoot))
+                {
+                    arena.DestroySubtree(_ownedPortalRoot);
+                    _ownedPortalRoot = NodeId.None;
+                }
+            }
+        }
+    }
 
     /// <summary>Viewport bounds used to compute the edge-anchored drawer rect.</summary>
     public LayoutRect ViewportRect { get; set; } = new(0f, 0f, 1280f, 720f);

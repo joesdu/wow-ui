@@ -26,9 +26,11 @@ public partial class AntColorPicker
     private readonly ScopedState<ColorRgba> _uncontrolledColor = new(ColorRgba.FromHex("#1677FF"));
     private readonly ScopedState<AntColorFormat> _activeFormat = new(AntColorFormat.Hex);
     private NodeId _triggerNode = NodeId.None;
+    private PortalOverlayManager? _overlayManager;
     private PortalOverlayManager? _activeOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _openEntry;
+    private NodeId _readoutNode = NodeId.None;
     private float _hue;
     private float _saturation = 1f;
     private float _brightness = 1f;
@@ -38,7 +40,28 @@ public partial class AntColorPicker
     public IReadOnlyList<AntColorPreset>? Presets { get; set; }
 
     /// <summary>Optional external <see cref="PortalOverlayManager"/>.</summary>
-    public PortalOverlayManager? OverlayManager { get; set; }
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _overlayManager;
+        set
+        {
+            if (ReferenceEquals(_overlayManager, value)) return;
+            _overlayManager = value;
+            if (MountedArena is { } arena && value is not null && !ReferenceEquals(_activeOverlays, value))
+            {
+                ClosePanel();
+                _activeOverlays = value;
+                if (!_ownedPortalRoot.IsNone && arena.IsAlive(_ownedPortalRoot))
+                {
+                    arena.DestroySubtree(_ownedPortalRoot);
+                    _ownedPortalRoot = NodeId.None;
+                }
+            }
+        }
+    }
+
+    /// <summary>Optional viewport rectangle for popup positioning (auto-detected from root arena bounds when unset).</summary>
+    public LayoutRect ViewportRect { get; set; }
 
     /// <summary>True while the color picker popover is open.</summary>
     public bool IsPanelOpen => _openEntry is not null;
@@ -59,6 +82,7 @@ public partial class AntColorPicker
         if (DisabledAlpha) color = new ColorRgba(color.R, color.G, color.B, 255);
         SyncHsbFromRgba(color);
         if (!Value.HasValue) _uncontrolledColor.Value = color;
+        SyncReadoutNode();
         OnChange?.Invoke(color, FormatColor(color, ActiveFormat));
     }
 
@@ -72,6 +96,7 @@ public partial class AntColorPicker
         _alpha = DisabledAlpha ? 1f : Math.Clamp(alpha, 0f, 1f);
         var next = HsbToRgba(_hue, _saturation, _brightness, _alpha);
         if (!Value.HasValue) _uncontrolledColor.Value = next;
+        SyncReadoutNode();
         OnChange?.Invoke(next, FormatColor(next, ActiveFormat));
     }
 
@@ -88,6 +113,7 @@ public partial class AntColorPicker
     {
         if (_activeFormat.Peek() == format) return;
         _activeFormat.Value = format;
+        SyncReadoutNode();
         OnFormatChange?.Invoke(format);
     }
 
@@ -98,8 +124,17 @@ public partial class AntColorPicker
         var empty = new ColorRgba(0, 0, 0, 0);
         SyncHsbFromRgba(empty);
         if (!Value.HasValue) _uncontrolledColor.Value = empty;
+        SyncReadoutNode();
         OnClear?.Invoke();
         OnChange?.Invoke(empty, FormatColor(empty, ActiveFormat));
+    }
+
+    private void SyncReadoutNode()
+    {
+        if (MountedArena is { } arena && !_readoutNode.IsNone && arena.IsAlive(_readoutNode))
+        {
+            arena.SetText(_readoutNode, FormattedColor);
+        }
     }
 
     /// <summary>Opens the anchored color picker panel.</summary>
@@ -115,7 +150,7 @@ public partial class AntColorPicker
         _openEntry = _activeOverlays.OpenAnchored(
             kind: OverlayKind.Popover,
             anchorNode: _triggerNode,
-            viewportRect: new LayoutRect(0f, 0f, 1280f, 720f),
+            viewportRect: ResolveViewportRect(ViewportRect),
             popupWidth: 258f,
             popupHeight: 220f,
             placement: OverlayPlacement.BottomLeft,
@@ -138,9 +173,10 @@ public partial class AntColorPicker
                 };
                 c.MountChild(hueSlider, panel, ref d);
 
+                AntSlider? alphaSlider = null;
                 if (!DisabledAlpha)
                 {
-                    var alphaSlider = new AntSlider
+                    alphaSlider = new AntSlider
                     {
                         Min = 0f,
                         Max = 100f,
@@ -183,11 +219,12 @@ public partial class AntColorPicker
                 StyleResolver.SetNodeScope(arena, footer, StyleKey.ScopeId);
                 arena.ToggleClass(footer, clsFooter, true);
                 arena.AppendChild(panel, footer);
-                _ = c.CreateText(footer, FormattedColor, "ant-color-picker-value-readout");
+                _readoutNode = c.CreateText(footer, FormattedColor, "ant-color-picker-value-readout");
 
                 var theme = CurrentTheme;
-                var cache = Config?.StyleCache ?? new StyleSheetCache();
+                var cache = ResolveStyleCache();
                 hueSlider.ApplyTheme(arena, in theme, cache);
+                alphaSlider?.ApplyTheme(arena, in theme, cache);
                 if (AllowClear)
                 {
                     var clearBtn = new AntButton { Text = "Clear", Size = AntButtonSize.Small, OnClick = Clear };
@@ -196,7 +233,7 @@ public partial class AntColorPicker
                 }
                 StyleResolver.ResolveTree(arena, panel);
             },
-            onClosed: (_, _) => _openEntry = null);
+            onClosed: (_, _) => { _openEntry = null; _readoutNode = NodeId.None; });
     }
 
     public void ClosePanel()

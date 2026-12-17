@@ -12,6 +12,7 @@ public partial class AntWatermark
     internal readonly record struct WatermarkLine(int Index, string Text);
 
     private readonly ScopedState<string[]?> _multiLines = new(null);
+    private NodeId _overlayNode = NodeId.None;
 
     /// <summary>Optional multi-line watermark text array (overrides single <see cref="Content"/> when non-empty).</summary>
     public string[]? Lines
@@ -19,8 +20,6 @@ public partial class AntWatermark
         get => _multiLines.Value;
         set => _multiLines.Value = value;
     }
-
-    private ColorRgba ResolvedFontColor => FontColor ?? CurrentTheme.Alias.ColorText.WithAlpha(0.15f);
 
     private IReadOnlyList<int> RowIndices
     {
@@ -67,7 +66,44 @@ public partial class AntWatermark
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
-        BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+        var arena = ctx.Arena;
+        if (!_overlayNode.IsNone && arena.IsAlive(_overlayNode))
+        {
+            arena.SetBoundaries(_overlayNode, arena.GetBoundaries(_overlayNode) | NodeBoundaryFlags.IgnoreHitTest);
+        }
+
+        var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
+        disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
+        {
+            var custom = FontColor;
+            if (_overlayNode.IsNone || !arena.IsAlive(_overlayNode)) return;
+            ApplyExplicitFontColor(arena, _overlayNode, custom);
+        }, scheduler));
+
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    private static void ApplyExplicitFontColor(NodeArena arena, NodeId node, ColorRgba? customColor)
+    {
+        if (arena.GetTag(node) == ElementTag.Text)
+        {
+            var existing = StyleResolver.GetInlineStyle(arena, node);
+            if (customColor.HasValue || (existing is not null && existing.Color.HasValue))
+            {
+                var next = new StyleDeclaration
+                {
+                    FontSize = existing?.FontSize ?? Optional<float>.None,
+                    Color = customColor.HasValue ? customColor.Value : Optional<ColorRgba>.None
+                };
+                StyleResolver.SetInlineStyle(arena, node, next);
+            }
+        }
+        var child = arena.GetTopology(node).FirstChild;
+        while (!child.IsNone)
+        {
+            ApplyExplicitFontColor(arena, child, customColor);
+            child = arena.GetTopology(child).NextSibling;
+        }
     }
 
     protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)

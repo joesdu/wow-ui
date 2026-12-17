@@ -42,12 +42,12 @@
         }
         <div class="ant-skeleton-content">
           @if (Title) {
-            <div class="ant-skeleton-element ant-skeleton-title" />
+            <div ref={_titleNode} class="ant-skeleton-element ant-skeleton-title" />
           }
           @if (Paragraph) {
-            <div class="ant-skeleton-paragraph">
+            <div ref={_paragraphNode} class="ant-skeleton-paragraph">
               @for (var row in ParagraphRowIndices; key: row.Index) {
-                <div class="ant-skeleton-element ant-skeleton-line" style:width={row.WidthLength} />
+                <div class="ant-skeleton-element ant-skeleton-line" />
               }
             </div>
           }
@@ -93,8 +93,8 @@
 }
 
 .ant-skeleton-title {
-  width: 38%;
   height: {token.TitleHeight};
+  flex-shrink: 0;
 }
 
 .ant-skeleton-paragraph {
@@ -104,6 +104,7 @@
 
 .ant-skeleton-line {
   height: {token.ParagraphLiHeight};
+  flex-shrink: 0;
 }
 
 .ant-skeleton-button {

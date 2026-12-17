@@ -27,6 +27,7 @@ public partial class AntDatePicker
 {
     private readonly ScopedState<DateOnly?> _uncontrolledDate = new(null);
     private NodeId _triggerNode = NodeId.None;
+    private PortalOverlayManager? _overlayManager;
     private PortalOverlayManager? _activeOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _openEntry;
@@ -35,7 +36,28 @@ public partial class AntDatePicker
     public IReadOnlyList<AntDatePreset>? Presets { get; set; }
 
     /// <summary>Optional external <see cref="PortalOverlayManager"/>.</summary>
-    public PortalOverlayManager? OverlayManager { get; set; }
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _overlayManager;
+        set
+        {
+            if (ReferenceEquals(_overlayManager, value)) return;
+            _overlayManager = value;
+            if (MountedArena is { } arena && value is not null && !ReferenceEquals(_activeOverlays, value))
+            {
+                ClosePanel();
+                _activeOverlays = value;
+                if (!_ownedPortalRoot.IsNone && arena.IsAlive(_ownedPortalRoot))
+                {
+                    arena.DestroySubtree(_ownedPortalRoot);
+                    _ownedPortalRoot = NodeId.None;
+                }
+            }
+        }
+    }
+
+    /// <summary>Optional viewport rectangle for popup positioning (auto-detected from root arena bounds when unset).</summary>
+    public LayoutRect ViewportRect { get; set; }
 
     /// <summary>Reference "today" date (override in tests for determinism).</summary>
     public DateOnly Today { get; set; } = new(2026, 12, 17);
@@ -87,7 +109,7 @@ public partial class AntDatePicker
         _openEntry = _activeOverlays.OpenAnchored(
             kind: OverlayKind.Popover,
             anchorNode: _triggerNode,
-            viewportRect: new LayoutRect(0f, 0f, 1280f, 720f),
+            viewportRect: ResolveViewportRect(ViewportRect),
             popupWidth: Presets is { Count: > 0 } ? 390f : 300f,
             popupHeight: 320f,
             placement: OverlayPlacement.BottomLeft,
@@ -100,7 +122,7 @@ public partial class AntDatePicker
                 c.AttachChild(host, popup, before);
 
                 var theme = CurrentTheme;
-                var cache = Config?.StyleCache ?? new StyleSheetCache();
+                var cache = ResolveStyleCache();
 
                 if (Presets is { Count: > 0 })
                 {

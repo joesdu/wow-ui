@@ -22,8 +22,8 @@
        class:ant-autocomplete-error={Status == AntFormStatus.Error}
        class:ant-autocomplete-warning={Status == AntFormStatus.Warning}
        state:disabled={Disabled}>
-    <input class="ant-autocomplete-input"
-           bind:value={TextValue}
+    <input ref={_inputNode}
+           class="ant-autocomplete-input"
            state:disabled={Disabled}
            onFocus={HandleFocus}
            onKeyDown={HandleKeyDown} />

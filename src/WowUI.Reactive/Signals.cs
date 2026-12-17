@@ -433,6 +433,7 @@ public sealed class ReactiveScheduler
         }
 
         _isFlushing = true;
+        var prevAmbient = SwapAmbientCurrent(this);
         var processed = 0;
         try
         {
@@ -490,6 +491,7 @@ public sealed class ReactiveScheduler
         }
         finally
         {
+            RestoreAmbientCurrent(prevAmbient);
             _isFlushing = false;
         }
 

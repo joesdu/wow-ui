@@ -72,7 +72,9 @@ public enum NodeBoundaryFlags : byte
 {
     None = 0,
     RelayoutBoundary = 1 << 0,
-    RepaintBoundary = 1 << 1
+    RepaintBoundary = 1 << 1,
+    /// <summary>Excludes this node and its subtree from pointer hit-testing (CSS <c>pointer-events: none</c>).</summary>
+    IgnoreHitTest = 1 << 2
 }
 
 public enum EventKind : byte

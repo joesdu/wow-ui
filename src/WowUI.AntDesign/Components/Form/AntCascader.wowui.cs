@@ -28,6 +28,7 @@ public partial class AntCascader
     private readonly ScopedState<string[]> _selectedPath = new(Array.Empty<string>());
     private readonly List<string> _activeExpandPath = new();
     private NodeId _triggerNode = NodeId.None;
+    private PortalOverlayManager? _overlayManager;
     private PortalOverlayManager? _activeOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _openEntry;
@@ -36,7 +37,28 @@ public partial class AntCascader
     public IReadOnlyList<AntCascaderOption> Options { get; set; } = Array.Empty<AntCascaderOption>();
 
     /// <summary>Optional external <see cref="PortalOverlayManager"/>.</summary>
-    public PortalOverlayManager? OverlayManager { get; set; }
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _overlayManager;
+        set
+        {
+            if (ReferenceEquals(_overlayManager, value)) return;
+            _overlayManager = value;
+            if (MountedArena is { } arena && value is not null && !ReferenceEquals(_activeOverlays, value))
+            {
+                CloseDropdown();
+                _activeOverlays = value;
+                if (!_ownedPortalRoot.IsNone && arena.IsAlive(_ownedPortalRoot))
+                {
+                    arena.DestroySubtree(_ownedPortalRoot);
+                    _ownedPortalRoot = NodeId.None;
+                }
+            }
+        }
+    }
+
+    /// <summary>Optional viewport rectangle for popup positioning (auto-detected from root arena bounds when unset).</summary>
+    public LayoutRect ViewportRect { get; set; }
 
     /// <summary>Current selected value path (from root to selected leaf/node).</summary>
     public IReadOnlyList<string> SelectedPath
@@ -127,7 +149,7 @@ public partial class AntCascader
         _openEntry = _activeOverlays.OpenAnchored(
             kind: OverlayKind.Dropdown,
             anchorNode: _triggerNode,
-            viewportRect: new LayoutRect(0f, 0f, 1280f, 720f),
+            viewportRect: ResolveViewportRect(ViewportRect),
             popupWidth: MathF.Max(140f, columns.Count * 132f + 16f),
             popupHeight: 200f,
             placement: OverlayPlacement.BottomLeft,

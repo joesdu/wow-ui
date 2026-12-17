@@ -18,6 +18,8 @@ public partial class AntAutoComplete
 {
     private readonly ScopedState<string> _uncontrolledText = new(string.Empty);
     private NodeId _anchorNode = NodeId.None;
+    private NodeId _inputNode = NodeId.None;
+    private PortalOverlayManager? _overlayManager;
     private PortalOverlayManager? _activeOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _openEntry;
@@ -30,7 +32,28 @@ public partial class AntAutoComplete
     public Func<string, AntAutoCompleteOption, bool>? FilterOption { get; set; }
 
     /// <summary>Optional external <see cref="PortalOverlayManager"/>.</summary>
-    public PortalOverlayManager? OverlayManager { get; set; }
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _overlayManager;
+        set
+        {
+            if (ReferenceEquals(_overlayManager, value)) return;
+            _overlayManager = value;
+            if (MountedArena is { } arena && value is not null && !ReferenceEquals(_activeOverlays, value))
+            {
+                CloseDropdown();
+                _activeOverlays = value;
+                if (!_ownedPortalRoot.IsNone && arena.IsAlive(_ownedPortalRoot))
+                {
+                    arena.DestroySubtree(_ownedPortalRoot);
+                    _ownedPortalRoot = NodeId.None;
+                }
+            }
+        }
+    }
+
+    /// <summary>Optional viewport rectangle for popup positioning (auto-detected from root arena bounds when unset).</summary>
+    public LayoutRect ViewportRect { get; set; }
 
     /// <summary>True while the suggestion dropdown is open.</summary>
     public bool IsDropdownOpen => _openEntry is not null;
@@ -130,6 +153,29 @@ public partial class AntAutoComplete
             _ownedPortalRoot = NodeId.None;
         }));
 
+        if (!_inputNode.IsNone)
+        {
+            var inputNode = _inputNode;
+            var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
+            disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
+            {
+                var display = string.IsNullOrEmpty(TextValue) ? (Placeholder ?? string.Empty) : TextValue;
+                if (arena.IsAlive(inputNode)) arena.SetText(inputNode, display);
+            }, scheduler));
+
+            void HandleTextInput(RoutedEvent evt)
+            {
+                if (Disabled || string.IsNullOrEmpty(evt.Text)) return;
+                TextValue += evt.Text;
+                evt.PreventDefault();
+            }
+            arena.AddEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+            disposables.Add(new ActionDisposable(() =>
+            {
+                if (arena.IsAlive(inputNode)) arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+            }));
+        }
+
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
 
@@ -161,7 +207,7 @@ public partial class AntAutoComplete
         _openEntry = _activeOverlays.OpenAnchored(
             kind: OverlayKind.Dropdown,
             anchorNode: _anchorNode,
-            viewportRect: new LayoutRect(0f, 0f, 1280f, 720f),
+            viewportRect: ResolveViewportRect(ViewportRect),
             popupWidth: 220f,
             popupHeight: MathF.Min(256f, filtered.Count * 34f + 8f),
             placement: OverlayPlacement.BottomLeft,
@@ -214,6 +260,12 @@ public partial class AntAutoComplete
         else if (key == VirtualKey.Enter && IsDropdownOpen && _highlightedIndex >= 0 && _highlightedIndex < filtered.Count)
         {
             SelectOption(filtered[_highlightedIndex]);
+            evt.PreventDefault();
+        }
+        else if (key == VirtualKey.Backspace)
+        {
+            var cur = TextValue;
+            if (cur.Length > 0) TextValue = cur[..^1];
             evt.PreventDefault();
         }
         else if (key == VirtualKey.Escape)

@@ -314,7 +314,7 @@ public partial class AntApp
         modal.Mount(arena, RootNode);
         _activeDialogs.Add(modal);
 
-        var cache = Config?.StyleCache ?? new StyleSheetCache();
+        var cache = ResolveStyleCache();
         var theme = CurrentTheme;
         modal.ApplyTheme(arena, in theme, cache);
         modal.Open = true;

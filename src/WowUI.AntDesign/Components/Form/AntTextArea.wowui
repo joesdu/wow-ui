@@ -22,7 +22,10 @@
          class:ant-textarea-warning={Status == AntFormStatus.Warning}
          state:disabled={Disabled}
          style:height={EffectiveHeight}>
-      <input class="ant-textarea-input" bind:value={TextValue} state:disabled={Disabled} />
+      <input ref={_inputNode}
+             class="ant-textarea-input"
+             state:disabled={Disabled}
+             onKeyDown={HandleKeyDown} />
       @if (AllowClear && !Disabled && !ReadOnly && !string.IsNullOrEmpty(TextValue)) {
         <button class="ant-textarea-clear" tabindex="-1" onClick={Clear}>
           <AntIcon Name={AntIconName.CloseCircleFilled} Size={12f} />

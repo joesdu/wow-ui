@@ -21,25 +21,50 @@ public enum GalleryThemeMode : byte
     DarkCompact = 2
 }
 
+/// <summary>Category page selectable in the Gallery navigation sidebar or via CLI <c>--page</c>.</summary>
+public enum GalleryPage : byte
+{
+    Overview = 0,
+    General = 1,
+    Layout = 2,
+    Navigation = 3,
+    DataEntry = 4,
+    DataDisplay = 5,
+    Feedback = 6
+}
+
 /// <summary>Strongly-typed row model for the Gallery's 10,000-row virtualized <see cref="AntTable{TRow, TKey}"/>.</summary>
 public sealed record GalleryTableRow(int Id, string Component, string Category, string Status);
 
 /// <summary>
-/// Full M7 Ant Design v5 Component Gallery showcasing all 4 component categories
-/// (Basic, Form, Feedback, Data Display including a 10,000-row virtualized <see cref="AntTable{TRow, TKey}"/>)
-/// alongside a live Theme Editor Bar (Light / Dark / Dark+Compact, Primary brand color, and Motion toggle).
+/// Full Ant Design v5/v6 Component Gallery showcasing all 70 Ant Design components (all 101 <c>.wowui</c> types)
+/// organized across Overview, General &amp; Other, Layout, Navigation, Data Entry, Data Display, and Feedback pages,
+/// hosted inside <see cref="AntConfigProvider"/>, <see cref="AntApp"/>, and <see cref="AntLayout"/> with live
+/// Light / Dark / Dark+Compact theme switching, primary color presets, motion toggle, and smooth vertical scrolling.
 /// </summary>
-public sealed class GalleryApp : IDisposable
+public sealed partial class GalleryApp : IDisposable
 {
     public static readonly ComponentStyleKey GalleryStyleKey = ComponentStyleKey.Register("AntdGalleryShell");
     private static readonly ushort ClassShell = CssAtomRegistry.Intern("gallery-shell");
     private static readonly ushort ClassEditorBar = CssAtomRegistry.Intern("gallery-editor-bar");
     private static readonly ushort ClassEditorGroup = CssAtomRegistry.Intern("gallery-editor-group");
     private static readonly ushort ClassEditorLabel = CssAtomRegistry.Intern("gallery-editor-label");
+    private static readonly ushort ClassBadgeRow = CssAtomRegistry.Intern("gallery-badge-row");
     private static readonly ushort ClassBadgeBox = CssAtomRegistry.Intern("gallery-badge-box");
     private static readonly ushort ClassSwatch = CssAtomRegistry.Intern("gallery-swatch");
     private static readonly ushort ClassSpinPreviewBox = CssAtomRegistry.Intern("gallery-spin-box");
     private static readonly ushort ClassFooterNote = CssAtomRegistry.Intern("gallery-footer-note");
+    private static readonly ushort ClassContentScroll = CssAtomRegistry.Intern("gallery-content-scroll");
+    private static readonly ushort ClassPageContainer = CssAtomRegistry.Intern("gallery-page-container");
+    private static readonly ushort ClassPageHeader = CssAtomRegistry.Intern("gallery-page-header");
+    private static readonly ushort ClassSiderHeader = CssAtomRegistry.Intern("gallery-sider-header");
+    private static readonly ushort ClassDemoBox = CssAtomRegistry.Intern("gallery-demo-box");
+    private static readonly ushort ClassDemoBoxAlt = CssAtomRegistry.Intern("gallery-demo-box-alt");
+    private static readonly ushort ClassIconTile = CssAtomRegistry.Intern("gallery-icon-tile");
+    private static readonly ushort ClassIconLabel = CssAtomRegistry.Intern("gallery-icon-label");
+    private static readonly ushort ClassFloatDock = CssAtomRegistry.Intern("gallery-float-dock");
+    private static readonly ushort ClassWatermarkBody = CssAtomRegistry.Intern("gallery-watermark-body");
+    private static readonly ushort ClassMiniLayoutBox = CssAtomRegistry.Intern("gallery-mini-layout");
 
     private readonly NodeArena _arena;
     private readonly ReactiveScheduler _scheduler;
@@ -49,18 +74,31 @@ public sealed class GalleryApp : IDisposable
     private readonly AnimationController _animations;
     private readonly ConfigProvider _config;
     private readonly TimeProvider _clock;
-    private readonly InMemoryClipboard _clipboard = new();
-    private readonly List<WowComponent> _ownedComponents = new(32);
+    private readonly IClipboard _clipboard;
+    private readonly IImeBridge? _imeBridge;
+    private readonly List<WowComponent> _shellComponents = new(24);
+    private readonly List<WowComponent> _pageComponents = new(96);
 
     private NodeId _shellNode = NodeId.None;
+    private NodeId _contentScrollNode = NodeId.None;
+    private NodeId _pageHostNode = NodeId.None;
     private NodeId _themeStatusNode = NodeId.None;
     private NodeId _tokenSummaryNode = NodeId.None;
     private NodeId _tableMetaNode = NodeId.None;
+    private ScrollViewController? _contentScroll;
 
     private GalleryThemeMode _themeMode = GalleryThemeMode.Light;
     private ColorRgba _primaryColor = ColorRgba.FromHex("#1677FF");
     private bool _motionEnabled = true;
+    private GalleryPage _activePage;
+    private float _viewportWidth = 1360f;
+    private float _viewportHeight = 840f;
 
+    // Shell components
+    private AntConfigProvider? _configProviderComp;
+    private AntApp? _antApp;
+    private AntLayoutSider? _sider;
+    private AntMenu? _navMenu;
     private AntButton? _btnLight;
     private AntButton? _btnDark;
     private AntButton? _btnCompact;
@@ -68,21 +106,62 @@ public sealed class GalleryApp : IDisposable
     private AntTag? _activeThemeTag;
     private AntTag? _primaryHexTag;
     private AntModal? _modal;
-    private AntMessageHost? _messageHost;
+    private AntDrawer? _drawer;
+    private AntTour? _tour;
+    private AntBackTop? _backTop;
+    private AntFloatButtonGroup? _floatGroup;
     private AntMessage? _messageApi;
-    private AntNotificationHost? _notificationHost;
     private AntNotification? _notificationApi;
+
+    // Active page interactive handles (exposed for tests and viewport/layout sync)
+    private AntTable<GalleryTableRow, int>? _virtualTable;
     private AntTooltip? _tooltip;
     private AntPopover? _popover;
-    private AntSpin? _spinSmall;
+    private AntPopconfirm? _popconfirm;
     private AntSpin? _spinDefault;
-    private AntSpin? _spinLarge;
-    private AntSpin? _spinOverlay;
     private AntSelect<string>? _backendSelect;
-    private AntTable<GalleryTableRow, int>? _virtualTable;
-    private AntTabs? _dataTabs;
     private AntForm? _demoForm;
     private AntFormController? _formController;
+    private AntAffix? _affix;
+    private AntAnchor? _anchor;
+    private AntCarousel? _carousel;
+    private AntStatisticCountdown? _countdown;
+    private AntSplitter? _splitter;
+    private AntTransfer? _transfer;
+    private AntTree? _tree;
+    private AntCalendar? _calendar;
+    private AntDropdown? _dropdown;
+    private AntDropdownButton? _dropdownButton;
+    private AntDatePicker? _datePicker;
+    private AntRangePicker? _rangePicker;
+    private AntTimePicker? _timePicker;
+    private AntTimeRangePicker? _timeRangePicker;
+    private AntColorPicker? _colorPicker;
+    private AntCascader? _cascader;
+    private AntTreeSelect? _treeSelect;
+    private AntAutoComplete? _autoComplete;
+    private AntMentions? _mentions;
+    private AntCollapse? _collapse;
+    private AntTabs? _dataTabs;
+    private AntUpload? _upload;
+    private AntUploadDragger? _uploadDragger;
+    private AntImage? _previewImage;
+    private AntSlider? _slider;
+    private AntRate? _rate;
+    private AntSegmented? _segmented;
+    private AntPagination? _pagination;
+    private AntSteps? _steps;
+    private AntInput? _projectInput;
+    private AntTextArea? _textArea;
+    private AntInputPassword? _passwordInput;
+    private AntInputSearch? _searchInput;
+    private AntInputOtp? _otpInput;
+    private AntInputNumber? _inputNumber;
+    private AntWatermark? _watermark;
+    private AntButton? _watermarkInnerButton;
+    private AntResult? _result;
+    private AntSkeleton? _skeleton;
+    private AntQRCode? _qrCode;
 
     private bool _disposed;
 
@@ -94,7 +173,10 @@ public sealed class GalleryApp : IDisposable
         PortalOverlayManager overlays,
         AnimationController animations,
         RenderFramePipeline? pipeline = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        IClipboard? clipboard = null,
+        IImeBridge? imeBridge = null,
+        GalleryPage initialPage = GalleryPage.Overview)
     {
         ArgumentNullException.ThrowIfNull(arena);
         ArgumentNullException.ThrowIfNull(scheduler);
@@ -109,54 +191,134 @@ public sealed class GalleryApp : IDisposable
         _animations = animations;
         _pipeline = pipeline;
         _clock = clock ?? TimeProvider.System;
-        _config = new ConfigProvider(BuildThemeConfig());
+        _clipboard = clipboard ?? new InMemoryClipboard();
+        _imeBridge = imeBridge;
+        _activePage = initialPage;
 
         using (_scheduler.EnterScope())
         {
+            _config = new ConfigProvider(BuildThemeConfig());
             MountShell(hostRoot);
+            MountActivePage();
+            _scheduler.FlushFrame();
         }
 
         ApplyCurrentTheme();
     }
 
-    /// <summary>Root node of the mounted gallery shell.</summary>
     public NodeId ShellNode => _shellNode;
-
-    /// <summary>Active <see cref="ConfigProvider"/> managing resolved Ant Design v5 themes.</summary>
     public ConfigProvider Config => _config;
-
-    /// <summary>Current theme mode preset.</summary>
     public GalleryThemeMode ThemeMode => _themeMode;
-
-    /// <summary>Current brand primary color.</summary>
     public ColorRgba PrimaryColor => _primaryColor;
-
-    /// <summary>Current global motion toggle.</summary>
     public bool MotionEnabled => _motionEnabled;
-
-    /// <summary>Mounted 10,000-row virtualized <see cref="AntTable{TRow, TKey}"/>.</summary>
+    public GalleryPage ActivePage => _activePage;
+    public ScrollViewController? ContentScrollView => _contentScroll;
+    public AntAppContext? AppContext => _antApp?.Context;
     public AntTable<GalleryTableRow, int>? VirtualTable => _virtualTable;
-
-    /// <summary>Mounted <see cref="AntModal"/> instance.</summary>
     public AntModal? Modal => _modal;
-
-    /// <summary>Mounted <see cref="AntMessageHost"/> instance.</summary>
-    public AntMessageHost? MessageHost => _messageHost;
-
-    /// <summary>Mounted <see cref="AntNotificationHost"/> instance.</summary>
-    public AntNotificationHost? NotificationHost => _notificationHost;
-
-    /// <summary>Mounted <see cref="AntTooltip"/> instance.</summary>
+    public AntDrawer? Drawer => _drawer;
+    public AntTour? Tour => _tour;
+    public AntMessageHost? MessageHost => _antApp?.MessageHost;
+    public AntNotificationHost? NotificationHost => _antApp?.NotificationHost;
     public AntTooltip? Tooltip => _tooltip;
-
-    /// <summary>Mounted <see cref="AntPopover"/> instance.</summary>
     public AntPopover? Popover => _popover;
-
-    /// <summary>Mounted <see cref="AntSpin"/> instance.</summary>
+    public AntPopconfirm? Popconfirm => _popconfirm;
     public AntSpin? DefaultSpin => _spinDefault;
+    public AntForm? DemoForm => _demoForm;
+    public AntSelect<string>? BackendSelect => _backendSelect;
+    public AntAffix? Affix => _affix;
+    public AntAnchor? Anchor => _anchor;
+    public AntBackTop? BackTop => _backTop;
+    public AntCarousel? Carousel => _carousel;
+    public AntStatisticCountdown? Countdown => _countdown;
+    public AntSplitter? Splitter => _splitter;
+    public AntTransfer? Transfer => _transfer;
+    public AntTree? Tree => _tree;
+    public AntCalendar? Calendar => _calendar;
+    public AntDropdown? Dropdown => _dropdown;
+    public AntDropdownButton? DropdownButton => _dropdownButton;
+    public AntDatePicker? DatePicker => _datePicker;
+    public AntRangePicker? RangePicker => _rangePicker;
+    public AntTimePicker? TimePicker => _timePicker;
+    public AntTimeRangePicker? TimeRangePicker => _timeRangePicker;
+    public AntColorPicker? ColorPicker => _colorPicker;
+    public AntCascader? Cascader => _cascader;
+    public AntTreeSelect? TreeSelect => _treeSelect;
+    public AntAutoComplete? AutoComplete => _autoComplete;
+    public AntMentions? Mentions => _mentions;
+    public AntCollapse? Collapse => _collapse;
+    public AntTabs? DataTabs => _dataTabs;
+    public AntUpload? Upload => _upload;
+    public AntUploadDragger? UploadDragger => _uploadDragger;
+    public AntImage? PreviewImage => _previewImage;
+    public AntSlider? Slider => _slider;
+    public AntRate? Rate => _rate;
+    public AntSegmented? Segmented => _segmented;
+    public AntPagination? Pagination => _pagination;
+    public AntSteps? Steps => _steps;
+    public AntInput? ProjectInput => _projectInput;
+    public AntTextArea? TextArea => _textArea;
+    public AntInputPassword? PasswordInput => _passwordInput;
+    public AntInputSearch? SearchInput => _searchInput;
+    public AntInputOtp? OtpInput => _otpInput;
+    public AntInputNumber? InputNumber => _inputNumber;
+    public AntWatermark? Watermark => _watermark;
+    public AntButton? WatermarkInnerButton => _watermarkInnerButton;
+    public AntResult? Result => _result;
+    public AntSkeleton? Skeleton => _skeleton;
+    public AntQRCode? QRCode => _qrCode;
 
     /// <summary>Callback invoked after theme changes so the desktop host can request a GPU frame.</summary>
     public Action? ThemeChanged { get; set; }
+
+    /// <summary>Callback invoked after switching category pages.</summary>
+    public Action<GalleryPage>? PageChanged { get; set; }
+
+    /// <summary>Parses a CLI <c>--page</c> token into a <see cref="GalleryPage"/>.</summary>
+    public static GalleryPage ParsePage(string? pageArg)
+    {
+        if (string.IsNullOrWhiteSpace(pageArg)) return GalleryPage.Overview;
+        return pageArg.Trim().ToLowerInvariant() switch
+        {
+            "general" or "other" => GalleryPage.General,
+            "layout" => GalleryPage.Layout,
+            "navigation" or "nav" => GalleryPage.Navigation,
+            "data-entry" or "dataentry" or "entry" or "form" => GalleryPage.DataEntry,
+            "data-display" or "datadisplay" or "display" => GalleryPage.DataDisplay,
+            "feedback" => GalleryPage.Feedback,
+            _ => GalleryPage.Overview
+        };
+    }
+
+    /// <summary>Navigates to another AntD category page, cleanly tearing down the previous page's components.</summary>
+    public void NavigateTo(GalleryPage page)
+    {
+        if (_disposed || (_activePage == page && _pageComponents.Count > 0))
+        {
+            return;
+        }
+
+        _overlays.CloseAll(OverlayDismissReason.Programmatic);
+        _activePage = page;
+
+        using (_scheduler.EnterScope())
+        {
+            UnmountCurrentPage();
+            MountActivePage();
+            if (_navMenu is not null)
+            {
+                _navMenu.SelectedKeys = [PageKey(page)];
+            }
+            _scheduler.FlushFrame();
+        }
+
+        _contentScroll?.ScrollTo(0f, 0f, animated: false);
+        _backTop?.NotifyScrollOffset(0f);
+        ApplyCurrentTheme();
+        UpdateViewport(_viewportWidth, _viewportHeight);
+        PageChanged?.Invoke(page);
+        ThemeChanged?.Invoke();
+    }
 
     /// <summary>Switches theme mode (Light / Dark / Dark+Compact), optional brand primary color, and motion flag.</summary>
     public void SetTheme(GalleryThemeMode mode, ColorRgba? primaryColor = null, bool? motion = null)
@@ -182,7 +344,7 @@ public sealed class GalleryApp : IDisposable
         ThemeChanged?.Invoke();
     }
 
-    /// <summary>Applies the active resolved theme across all 25 AntD component stylesheets and the gallery shell.</summary>
+    /// <summary>Applies the active resolved theme across all 70+ AntD component stylesheets and the gallery shell.</summary>
     public void ApplyCurrentTheme()
     {
         var theme = _config.Theme.Value;
@@ -199,13 +361,20 @@ public sealed class GalleryApp : IDisposable
             StyleResolver.RegisterScopedStyleSheet(_arena, shellSheet);
         }
 
-        AntdThemeRegistry.ApplyFoundationTheme(_arena, _shellNode, in theme, _config.StyleCache);
-        DataDisplayThemeRegistry.ApplyDataDisplayTheme(_arena, _shellNode, in theme, _config.StyleCache);
-        FeedbackThemeRegistry.ApplyFeedbackTheme(_arena, _shellNode, in theme, _config.StyleCache);
+        // Register all 70+ Ant Design component stylesheets in one unified pass.
+        AntdFullThemeRegistry.RegisterAllSheets(_arena, in theme, _config.StyleCache, _config);
 
-        for (var i = 0; i < _ownedComponents.Count; i++)
+        // Cascade component-level theme updates (e.g., vector arc paths, QR matrices, internal hosts).
+        for (var i = 0; i < _shellComponents.Count; i++)
         {
-            if (_ownedComponents[i] is IAntdThemedComponent themed)
+            if (_shellComponents[i] is IAntdThemedComponent themed)
+            {
+                themed.ApplyTheme(_arena, _config);
+            }
+        }
+        for (var i = 0; i < _pageComponents.Count; i++)
+        {
+            if (_pageComponents[i] is IAntdThemedComponent themed)
             {
                 themed.ApplyTheme(_arena, _config);
             }
@@ -220,19 +389,66 @@ public sealed class GalleryApp : IDisposable
         _arena.MarkDirty(_shellNode, DirtyFlags.Layout | DirtyFlags.Paint);
     }
 
-    /// <summary>Updates viewport bounds on all anchored popups and corner notification hosts after a window resize.</summary>
+    /// <summary>Updates viewport bounds on the shell layout and all anchored popups/overlays after window resize.</summary>
     public void UpdateViewport(float width, float height)
     {
+        if (width <= 0f || height <= 0f) return;
+        _viewportWidth = width;
+        _viewportHeight = height;
+
+        if (!_shellNode.IsNone && _arena.IsAlive(_shellNode))
+        {
+            ref var shellLayout = ref _arena.GetLayoutSpec(_shellNode);
+            shellLayout.Width = width;
+            shellLayout.Height = height;
+            shellLayout.HasExplicitWidth = true;
+            shellLayout.HasExplicitHeight = true;
+            _arena.MarkDirty(_shellNode, DirtyFlags.Layout);
+        }
+
         var rect = new LayoutRect(0f, 0f, width, height);
-        if (_messageHost is not null) _messageHost.ViewportWidth = width;
-        if (_notificationHost is not null) _notificationHost.ViewportRect = rect;
+        if (MessageHost is not null) MessageHost.ViewportWidth = width;
+        if (NotificationHost is not null) NotificationHost.ViewportRect = rect;
+        if (_drawer is not null) _drawer.ViewportRect = rect;
+        if (_tour is not null) _tour.ViewportRect = rect;
         if (_tooltip is not null) _tooltip.ViewportRect = rect;
         if (_popover is not null) _popover.ViewportRect = rect;
+        if (_popconfirm is not null) _popconfirm.ViewportRect = rect;
         if (_backendSelect is not null) _backendSelect.ViewportRect = rect;
+        if (_dropdown is not null) _dropdown.ViewportRect = rect;
+        if (_datePicker is not null) _datePicker.ViewportRect = rect;
+        if (_timePicker is not null) _timePicker.ViewportRect = rect;
+        if (_colorPicker is not null) _colorPicker.ViewportRect = rect;
+        if (_cascader is not null) _cascader.ViewportRect = rect;
+        if (_treeSelect is not null) _treeSelect.ViewportRect = rect;
+        if (_autoComplete is not null) _autoComplete.ViewportRect = rect;
+        if (_mentions is not null) _mentions.ViewportRect = rect;
         _overlays.RepositionAll(rect);
     }
 
-    /// <summary>Synchronizes virtualized table rows and updates the mounted-node telemetry label.</summary>
+    /// <summary>Advances smooth scroll inertia, carousel autoplay, and countdown widgets each frame.</summary>
+    public bool Tick(double deltaMs)
+    {
+        var active = false;
+        if (_contentScroll is not null && _contentScroll.IsAnimating)
+        {
+            _contentScroll.Advance(deltaMs);
+            SyncAfterScroll();
+            active = true;
+        }
+        if (_carousel is { Autoplay: true })
+        {
+            _carousel.AdvanceAutoplay(deltaMs);
+            active = true;
+        }
+        if (_countdown is not null && _countdown.Remaining > TimeSpan.Zero)
+        {
+            _countdown.Refresh();
+        }
+        return active;
+    }
+
+    /// <summary>Synchronizes virtualized table rows and scroll-linked widgets after layout.</summary>
     public void SyncAfterLayout()
     {
         _virtualTable?.SyncWithLayout();
@@ -240,6 +456,15 @@ public sealed class GalleryApp : IDisposable
         {
             _arena.SetText(_tableMetaNode, $"10,000 rows | Mounted: {vl.MountedItemCount} | Arena: {_arena.ActiveCount}");
         }
+        SyncAfterScroll();
+    }
+
+    /// <summary>Synchronizes <see cref="AntBackTop"/>, <see cref="AntAffix"/>, and <see cref="AntAnchor"/> with the current content scroll offset.</summary>
+    public void SyncAfterScroll()
+    {
+        var scrollY = _contentScroll?.ScrollOffsetY ?? 0f;
+        _backTop?.NotifyScrollOffset(scrollY);
+        _affix?.UpdatePosition(scrollY, _viewportHeight);
     }
 
     /// <summary>Updates the live telemetry status label in the header bar.</summary>
@@ -253,25 +478,31 @@ public sealed class GalleryApp : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
-        {
-            return;
-        }
+        if (_disposed) return;
         _disposed = true;
 
-        for (var i = _ownedComponents.Count - 1; i >= 0; i--)
+        _overlays.CloseAll(OverlayDismissReason.Programmatic);
+        UnmountCurrentPage();
+
+        _contentScroll?.Dispose();
+        _contentScroll = null;
+
+        for (var i = _shellComponents.Count - 1; i >= 0; i--)
         {
-            var comp = _ownedComponents[i];
+            var comp = _shellComponents[i];
             try
             {
-                comp.Unmount(_arena);
+                if (!comp.RootNode.IsNone && _arena.IsAlive(comp.RootNode))
+                {
+                    comp.Unmount(_arena);
+                }
             }
             finally
             {
                 comp.Dispose();
             }
         }
-        _ownedComponents.Clear();
+        _shellComponents.Clear();
 
         if (!_shellNode.IsNone && _arena.IsAlive(_shellNode))
         {
@@ -305,80 +536,43 @@ public sealed class GalleryApp : IDisposable
         var shell = _arena.CreateNode(ElementTag.Div, "GalleryShell");
         StyleResolver.SetNodeScope(_arena, shell, GalleryStyleKey.ScopeId);
         _arena.ToggleClass(shell, ClassShell, true);
+        ref var shellLayout = ref _arena.GetLayoutSpec(shell);
+        shellLayout.Width = _viewportWidth;
+        shellLayout.Height = _viewportHeight;
+        shellLayout.HasExplicitWidth = true;
+        shellLayout.HasExplicitHeight = true;
         _arena.AppendChild(hostRoot, shell);
         _shellNode = shell;
 
-        // 1. Live Theme Editor Bar
-        MountThemeEditorBar(shell);
-
-        // 2. Row 1: Basic Components + Form & Controls
-        var topRow = Track(new AntRow
+        // Wrap entire Gallery inside AntConfigProvider + AntApp so all 70 components & overlays share ambient theme & App.useApp().
+        _configProviderComp = TrackShell(new AntConfigProvider
         {
-            GutterHorizontal = 12f,
-            GutterVertical = 12f,
-            Wrap = false,
-            Children =
-            [
-                new AntCol
+            Provider = _config,
+            Locale = AntLocale.EnUS,
+            DefaultSlot = (ref ComponentMountContext cctx, NodeId cparent, NodeId cbefore, ref DisposableBag _) =>
+            {
+                _antApp = TrackShell(new AntApp
                 {
-                    Span = 12,
-                    Children = [BuildBasicCard()]
-                },
-                new AntCol
-                {
-                    Span = 12,
-                    Children = [BuildFormCard()]
-                }
-            ]
+                    Config = _config,
+                    OverlayManager = _overlays,
+                    TimeProvider = _clock,
+                    DefaultSlot = (ref ComponentMountContext actx, NodeId aparent, NodeId abefore, ref DisposableBag _) =>
+                    {
+                        MountShellLayout(actx.Arena, aparent, abefore);
+                    }
+                });
+                _antApp.Mount(cctx.Arena, cparent, cbefore);
+                MakeFlexFill(_antApp.RootNode);
+            }
         });
-        topRow.Mount(_arena, shell);
+        _configProviderComp.Mount(_arena, shell);
+        MakeFlexFill(_configProviderComp.RootNode);
 
-        // 3. Row 2: Feedback & Motion + Data Display (10,000-Row Virtual Table & Tabs)
-        var bottomRow = Track(new AntRow
-        {
-            GutterHorizontal = 12f,
-            GutterVertical = 12f,
-            Wrap = false,
-            Children =
-            [
-                new AntCol
-                {
-                    Span = 10,
-                    Children = [BuildFeedbackCard()]
-                },
-                new AntCol
-                {
-                    Span = 14,
-                    Children = [BuildDataDisplayCard()]
-                }
-            ]
-        });
-        bottomRow.Mount(_arena, shell);
+        _messageApi = _antApp?.Context?.Message;
+        _notificationApi = _antApp?.Context?.Notification;
 
-        // 3b. Row 3: M11 Native GPU Vector & Extended Ant Design Showcase (Icons, Vector Progress, QRCode, Steps, Segmented, Rate, Slider, Pagination)
-        var extendedRow = Track(new AntRow
-        {
-            GutterHorizontal = 12f,
-            GutterVertical = 12f,
-            Wrap = false,
-            Children =
-            [
-                new AntCol
-                {
-                    Span = 12,
-                    Children = [BuildVectorAndFeedbackShowcaseCard()]
-                },
-                new AntCol
-                {
-                    Span = 12,
-                    Children = [BuildNavigationAndEntryShowcaseCard()]
-                }
-            ]
-        });
-        extendedRow.Mount(_arena, shell);
-
-        // 4. Portal hosts (Modal, Message, Notification)
-        _modal = Track(new AntModal
+        // Global Modal, Drawer, Tour & FloatButtonGroup mounted at shell level so any page can trigger them.
+        _modal = TrackShell(new AntModal
         {
             OverlayManager = _overlays,
             Title = "Ant Design v5 Modal (PortalOverlayManager)",
@@ -397,32 +591,219 @@ public sealed class GalleryApp : IDisposable
         });
         _modal.Mount(_arena, shell);
 
-        _messageHost = Track(new AntMessageHost
+        _drawer = TrackShell(new AntDrawer
         {
             OverlayManager = _overlays,
-            TimeProvider = _clock,
-            MaxCount = 3,
-            ViewportWidth = 1280f
+            Config = _config,
+            Title = "Ant Design v5 Drawer",
+            Placement = AntDrawerPlacement.Right,
+            Width = 360f,
+            Closable = true,
+            Mask = true,
+            MaskClosable = true,
+            Keyboard = true,
+            ViewportRect = new LayoutRect(0f, 0f, _viewportWidth, _viewportHeight),
+            DefaultSlot = (ref ComponentMountContext dctx, NodeId dparent, NodeId dbefore, ref DisposableBag ddisp) =>
+            {
+                var body = new AntSpace
+                {
+                    Config = _config,
+                    Direction = AntSpaceDirection.Vertical,
+                    Size = AntSpaceSize.Middle,
+                    Children =
+                    [
+                        new AntParagraph { Config = _config, Text = "Edge-anchored Drawer rendered via PortalOverlayManager with mask backdrop, Escape dismissal, and focus restoration.", Pipeline = _pipeline },
+                        new AntAlert { Config = _config, Type = AntAlertType.Info, Message = "Supports Right, Left, Top, and Bottom placements.", ShowIcon = true }
+                    ]
+                };
+                dctx.MountChild(body, dparent, ref ddisp, dbefore);
+            },
+            OnClose = () => _messageApi?.Info("Drawer closed")
         });
-        _messageHost.Mount(_arena, shell);
-        _messageApi = new AntMessage(_messageHost);
+        _drawer.Mount(_arena, shell);
 
-        _notificationHost = Track(new AntNotificationHost
+        _tour = TrackShell(new AntTour
         {
             OverlayManager = _overlays,
-            TimeProvider = _clock,
-            ViewportRect = new LayoutRect(0f, 0f, 1280f, 900f)
+            Config = _config,
+            Mask = true,
+            Indicators = true,
+            ViewportRect = new LayoutRect(0f, 0f, _viewportWidth, _viewportHeight),
+            Steps =
+            [
+                new AntTourStep("Theme Editor Bar", "Switch Light, Dark, Dark+Compact, brand primary color, and motion live on Vulkan GPU.", _btnDark?.RootNode ?? NodeId.None, OverlayPlacement.Bottom),
+                new AntTourStep("70 AntD Components", "Browse all 7 Ant Design categories via the collapsible sidebar navigation.", _navMenu?.RootNode ?? NodeId.None, OverlayPlacement.Right),
+                new AntTourStep("Zero-Reflection Native AOT", "All 101 .wowui components compile statically with 0 IL trim/AOT warnings.", _themeStatusNode, OverlayPlacement.BottomLeft)
+            ],
+            OnFinish = () => _messageApi?.Success("Gallery Tour completed!")
         });
-        _notificationHost.Mount(_arena, shell);
-        _notificationApi = new AntNotification(_notificationHost);
+        _tour.Mount(_arena, shell);
+
+        MountFloatDock(shell);
     }
 
-    private void MountThemeEditorBar(NodeId shell)
+    private void MountShellLayout(NodeArena arena, NodeId parent, NodeId before)
+    {
+        // Top live Theme Editor Bar
+        MountThemeEditorBar(parent);
+
+        // Main horizontal body: Collapsible AntLayoutSider + Scrollable AntLayoutContent
+        var bodyLayout = TrackShell(new AntLayout
+        {
+            HasSider = true,
+            Config = _config,
+            DefaultSlot = (ref ComponentMountContext bctx, NodeId bparent, NodeId bbefore, ref DisposableBag _) =>
+            {
+                _navMenu = TrackShell(new AntMenu
+                {
+                    Mode = AntMenuMode.Inline,
+                    Theme = AntSiderTheme.Light,
+                    Config = _config,
+                    SelectedKeys = [PageKey(_activePage)],
+                    Items =
+                    [
+                        new AntMenuItem("overview", "Overview", AntIconName.Appstore),
+                        new AntMenuItem("general", "General & Other", AntIconName.Star),
+                        new AntMenuItem("layout", "Layout", AntIconName.Bars),
+                        new AntMenuItem("navigation", "Navigation", AntIconName.Home),
+                        new AntMenuItem("data-entry", "Data Entry", AntIconName.Edit),
+                        new AntMenuItem("data-display", "Data Display", AntIconName.Eye),
+                        new AntMenuItem("feedback", "Feedback", AntIconName.Bell)
+                    ],
+                    OnClick = info => NavigateTo(ParsePage(info.Key))
+                });
+
+                _sider = TrackShell(new AntLayoutSider
+                {
+                    Width = 196f,
+                    CollapsedWidth = 64f,
+                    Collapsible = true,
+                    Theme = AntSiderTheme.Light,
+                    Config = _config,
+                    OnCollapse = (collapsed, _) =>
+                    {
+                        if (_navMenu is not null) _navMenu.InlineCollapsed = collapsed;
+                        ThemeChanged?.Invoke();
+                    },
+                    DefaultSlot = (ref ComponentMountContext sctx, NodeId sparent, NodeId sbefore, ref DisposableBag disposables) =>
+                    {
+                        var hdr = sctx.CreateElement(ElementTag.Div, "SiderHeader");
+                        StyleResolver.SetNodeScope(sctx.Arena, hdr, GalleryStyleKey.ScopeId);
+                        sctx.Arena.ToggleClass(hdr, ClassSiderHeader, true);
+                        sctx.AttachChild(sparent, hdr, sbefore);
+                        sctx.CreateText(hdr, "70 AntD Catalog", "SiderHeaderText");
+                        _navMenu.Mount(sctx.Arena, sparent, sbefore);
+                    }
+                });
+                _sider.Mount(bctx.Arena, bparent, bbefore);
+
+                var contentArea = TrackShell(new AntLayoutContent
+                {
+                    Config = _config,
+                    DefaultSlot = (ref ComponentMountContext mctx, NodeId mparent, NodeId mbefore, ref DisposableBag _) =>
+                    {
+                        var scrollNode = mctx.CreateElement(ElementTag.ScrollView, "GalleryContentScroll");
+                        StyleResolver.SetNodeScope(mctx.Arena, scrollNode, GalleryStyleKey.ScopeId);
+                        mctx.Arena.ToggleClass(scrollNode, ClassContentScroll, true);
+                        mctx.AttachChild(mparent, scrollNode, mbefore);
+                        MakeFlexFill(scrollNode);
+                        _contentScrollNode = scrollNode;
+                        _contentScroll = new ScrollViewController(
+                            mctx.Arena,
+                            scrollNode,
+                            ScrollPhysicsProfile.DesktopSmooth,
+                            OverflowMode.Hidden,
+                            OverflowMode.Scroll);
+
+                        var pageHost = mctx.CreateElement(ElementTag.Div, "GalleryPageHost");
+                        StyleResolver.SetNodeScope(mctx.Arena, pageHost, GalleryStyleKey.ScopeId);
+                        mctx.Arena.ToggleClass(pageHost, ClassPageContainer, true);
+                        ref var pageExt = ref LayoutStyleTable.Edit(mctx.Arena, pageHost);
+                        pageExt.HasFlexShrink = true;
+                        pageExt.FlexShrink = 0f;
+                        mctx.Arena.AppendChild(scrollNode, pageHost);
+                        _pageHostNode = pageHost;
+                    }
+                });
+                contentArea.Mount(bctx.Arena, bparent, bbefore);
+                MakeFlexFill(contentArea.RootNode);
+            }
+        });
+        bodyLayout.Mount(arena, parent, before);
+        MakeFlexFill(bodyLayout.RootNode);
+    }
+
+    private void MountFloatDock(NodeId shell)
+    {
+        var dock = _arena.CreateNode(ElementTag.Div, "GalleryFloatDock");
+        StyleResolver.SetNodeScope(_arena, dock, GalleryStyleKey.ScopeId);
+        _arena.ToggleClass(dock, ClassFloatDock, true);
+        ref var dockExt = ref LayoutStyleTable.Edit(_arena, dock);
+        dockExt.Position = PositionType.Fixed;
+        dockExt.InsetRight = LayoutLength.Px(24f);
+        dockExt.InsetBottom = LayoutLength.Px(24f);
+        dockExt.SetZIndex(900);
+        _arena.AppendChild(shell, dock);
+
+        _backTop = TrackShell(new AntBackTop
+        {
+            TargetScrollView = _contentScroll,
+            VisibilityHeight = 120f,
+            Config = _config
+        });
+
+        _floatGroup = TrackShell(new AntFloatButtonGroup
+        {
+            Trigger = AntFloatButtonGroupTrigger.Click,
+            Placement = AntFloatButtonPlacement.Top,
+            Type = AntFloatButtonType.Primary,
+            Icon = AntIconName.Setting,
+            Config = _config,
+            DefaultSlot = (ref ComponentMountContext fctx, NodeId fparent, NodeId fbefore, ref DisposableBag disposables) =>
+            {
+                var tourBtn = TrackShell(new AntFloatButton
+                {
+                    Icon = AntIconName.InfoCircle,
+                    Description = "Tour",
+                    Config = _config,
+                    OnClick = () =>
+                    {
+                        if (_tour is not null) _tour.Open = true;
+                        ThemeChanged?.Invoke();
+                    }
+                });
+                tourBtn.Mount(fctx.Arena, fparent, fbefore);
+
+                var themeBtn = TrackShell(new AntFloatButton
+                {
+                    Icon = AntIconName.Sync,
+                    Description = "Theme",
+                    Config = _config,
+                    OnClick = () =>
+                    {
+                        var next = _themeMode switch
+                        {
+                            GalleryThemeMode.Light => GalleryThemeMode.Dark,
+                            GalleryThemeMode.Dark => GalleryThemeMode.DarkCompact,
+                            _ => GalleryThemeMode.Light
+                        };
+                        SetTheme(next);
+                    }
+                });
+                themeBtn.Mount(fctx.Arena, fparent, fbefore);
+            }
+        });
+
+        _backTop.Mount(_arena, dock);
+        _floatGroup.Mount(_arena, dock);
+    }
+
+    private void MountThemeEditorBar(NodeId parent)
     {
         var bar = _arena.CreateNode(ElementTag.Div, "ThemeEditorBar");
         StyleResolver.SetNodeScope(_arena, bar, GalleryStyleKey.ScopeId);
         _arena.ToggleClass(bar, ClassEditorBar, true);
-        _arena.AppendChild(shell, bar);
+        _arena.AppendChild(parent, bar);
 
         ref var barExt = ref LayoutStyleTable.Edit(_arena, bar);
         barExt.HasJustifyContent = true;
@@ -432,25 +813,23 @@ public sealed class GalleryApp : IDisposable
         barExt.HasFlexShrink = true;
         barExt.FlexShrink = 0f;
 
-        // Brand title & active theme tags
         var leftGroup = CreateScopedDiv(bar, ClassEditorGroup, "BrandGroup");
-        var title = Track(new AntTitle { Level = 5, Text = "WowUI AntD v5", Pipeline = _pipeline });
+        var title = TrackShell(new AntTitle { Level = 5, Text = "WowUI AntD", Pipeline = _pipeline, Config = _config });
         title.Mount(_arena, leftGroup);
         ref var titleExt = ref LayoutStyleTable.Edit(_arena, title.RootNode);
         titleExt.HasFlexShrink = true;
         titleExt.FlexShrink = 0f;
-        titleExt.MinWidth = LayoutLength.Px(148f);
+        titleExt.MinWidth = LayoutLength.Px(120f);
 
-        _activeThemeTag = Track(new AntTag { Text = "Light", Color = AntTagColor.Primary });
+        _activeThemeTag = TrackShell(new AntTag { Text = "Light", Color = AntTagColor.Primary });
         _activeThemeTag.Mount(_arena, leftGroup);
 
-        _primaryHexTag = Track(new AntTag { Text = "#1677FF", CustomColor = _primaryColor });
+        _primaryHexTag = TrackShell(new AntTag { Text = "#1677FF", CustomColor = _primaryColor });
         _primaryHexTag.Mount(_arena, leftGroup);
 
-        // Theme Mode buttons + Brand Color presets + Motion Switch
         var centerGroup = CreateScopedDiv(bar, ClassEditorGroup, "ControlsGroup");
 
-        _btnLight = Track(new AntButton
+        _btnLight = TrackShell(new AntButton
         {
             Text = "Light",
             Type = AntButtonType.Primary,
@@ -461,7 +840,7 @@ public sealed class GalleryApp : IDisposable
         });
         _btnLight.Mount(_arena, centerGroup);
 
-        _btnDark = Track(new AntButton
+        _btnDark = TrackShell(new AntButton
         {
             Text = "Dark",
             Type = AntButtonType.Default,
@@ -472,7 +851,7 @@ public sealed class GalleryApp : IDisposable
         });
         _btnDark.Mount(_arena, centerGroup);
 
-        _btnCompact = Track(new AntButton
+        _btnCompact = TrackShell(new AntButton
         {
             Text = "Dark + Compact",
             Type = AntButtonType.Default,
@@ -486,6 +865,7 @@ public sealed class GalleryApp : IDisposable
         AddColorPresetButton(centerGroup, "Blue", "#1677FF");
         AddColorPresetButton(centerGroup, "Purple", "#722ED1");
         AddColorPresetButton(centerGroup, "Cyan", "#13C2C2");
+        AddColorPresetButton(centerGroup, "Green", "#52C41A");
 
         var motionLabel = _arena.CreateNode(ElementTag.Text, "MotionLabel");
         StyleResolver.SetNodeScope(_arena, motionLabel, GalleryStyleKey.ScopeId);
@@ -493,7 +873,7 @@ public sealed class GalleryApp : IDisposable
         _arena.SetText(motionLabel, "Motion");
         _arena.AppendChild(centerGroup, motionLabel);
 
-        _motionSwitch = Track(new AntSwitch
+        _motionSwitch = TrackShell(new AntSwitch
         {
             Checked = _motionEnabled,
             Size = AntSwitchSize.Default,
@@ -503,18 +883,17 @@ public sealed class GalleryApp : IDisposable
         });
         _motionSwitch.Mount(_arena, centerGroup);
 
-        // Right telemetry summary
         _themeStatusNode = _arena.CreateNode(ElementTag.Text, "ThemeStatus");
         StyleResolver.SetNodeScope(_arena, _themeStatusNode, GalleryStyleKey.ScopeId);
         _arena.ToggleClass(_themeStatusNode, ClassFooterNote, true);
-        _arena.SetText(_themeStatusNode, "51 Tokens | 70 Components");
+        _arena.SetText(_themeStatusNode, "51 Tokens | 70 AntD");
         _arena.AppendChild(bar, _themeStatusNode);
     }
 
     private void AddColorPresetButton(NodeId parent, string label, string hex)
     {
         var color = ColorRgba.FromHex(hex);
-        var btn = Track(new AntButton
+        var btn = TrackShell(new AntButton
         {
             Text = label,
             Type = AntButtonType.Default,
@@ -532,677 +911,142 @@ public sealed class GalleryApp : IDisposable
         _arena.InsertBefore(btn.RootNode, swatch, btn.LabelNode);
     }
 
-    private AntCard BuildBasicCard()
+    private void MountActivePage()
     {
-        return Track(new AntCard
+        if (_pageHostNode.IsNone || !_arena.IsAlive(_pageHostNode)) return;
+
+        switch (_activePage)
         {
-            Title = "Basic · Buttons, Typography, Tags & Badges",
-            Bordered = true,
-            Hoverable = true,
-            Size = AntCardSize.Small,
-            Extra = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag disposables) =>
-            {
-                var badge = Track(new AntBadge { Status = AntBadgeStatus.Success, Text = "M7-02 + M7-05" });
-                badge.Mount(ctx.Arena, parent, before);
-            },
-            DefaultSlot = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag disposables) =>
-            {
-                var strongText = Track(new AntText { Text = "Strong", Strong = true, Pipeline = _pipeline });
-                var col = Track(new AntSpace
-                {
-                    Direction = AntSpaceDirection.Vertical,
-                    Size = AntSpaceSize.Small,
-                    Children =
-                    [
-                        new AntSpace
-                        {
-                            Direction = AntSpaceDirection.Horizontal,
-                            Size = AntSpaceSize.Small,
-                            Wrap = true,
-                            Children =
-                            [
-                                Track(new AntButton { Text = "Primary", Type = AntButtonType.Primary, Size = AntButtonSize.Small, Animations = _animations, Config = _config, OnClick = () => _messageApi?.Info("Primary button clicked (Wave)") }),
-                                Track(new AntButton { Text = "Default", Type = AntButtonType.Default, Size = AntButtonSize.Small, Animations = _animations, Config = _config }),
-                                Track(new AntButton { Text = "Dashed", Type = AntButtonType.Dashed, Size = AntButtonSize.Small, Animations = _animations, Config = _config }),
-                                Track(new AntButton { Text = "Danger", Type = AntButtonType.Primary, Danger = true, Size = AntButtonSize.Small, Animations = _animations, Config = _config }),
-                                Track(new AntButton { Text = "Text", Type = AntButtonType.Text, Size = AntButtonSize.Small, Animations = _animations, Config = _config }),
-                                Track(new AntButton { Text = "Link", Type = AntButtonType.Link, Size = AntButtonSize.Small, Animations = _animations, Config = _config })
-                            ]
-                        },
-                        new AntSpace
-                        {
-                            Direction = AntSpaceDirection.Horizontal,
-                            Size = AntSpaceSize.Small,
-                            Wrap = true,
-                            Children =
-                            [
-                                Track(new AntTag { Text = "Primary", Color = AntTagColor.Primary }),
-                                Track(new AntTag { Text = "Success", Color = AntTagColor.Success }),
-                                Track(new AntTag { Text = "Warning", Color = AntTagColor.Warning }),
-                                Track(new AntTag { Text = "Error", Color = AntTagColor.Error }),
-                                Track(new AntTag { Text = "Processing", Color = AntTagColor.Processing }),
-                                Track(new AntTag { Text = "Custom", CustomColor = ColorRgba.FromHex("#722ED1") }),
-                                Track(new AntTag { Text = "Closable", Color = AntTagColor.Default, Closable = true }),
-                                Track(new AntCheckableTag { Text = "Checkable", Checked = true })
-                            ]
-                        },
-                        new AntSpace
-                        {
-                            Direction = AntSpaceDirection.Horizontal,
-                            Size = AntSpaceSize.Middle,
-                            Align = AntSpaceAlign.Center,
-                            Children =
-                            [
-                                Track(new AntBadge
-                                {
-                                    Count = 128,
-                                    OverflowCount = 99,
-                                    DefaultSlot = (ref ComponentMountContext bctx, NodeId bparent, NodeId bbefore, ref DisposableBag _) =>
-                                    {
-                                        var box = bctx.CreateElement(ElementTag.Div, "InboxBadgeTarget");
-                                        StyleResolver.SetNodeScope(bctx.Arena, box, GalleryStyleKey.ScopeId);
-                                        bctx.Arena.ToggleClass(box, ClassBadgeBox, true);
-                                        bctx.Arena.SetText(box, "Inbox");
-                                        bctx.AttachChild(bparent, box, bbefore);
-                                    }
-                                }),
-                                Track(new AntBadge
-                                {
-                                    Dot = true,
-                                    DefaultSlot = (ref ComponentMountContext bctx, NodeId bparent, NodeId bbefore, ref DisposableBag _) =>
-                                    {
-                                        var box = bctx.CreateElement(ElementTag.Div, "DotBadgeTarget");
-                                        StyleResolver.SetNodeScope(bctx.Arena, box, GalleryStyleKey.ScopeId);
-                                        bctx.Arena.ToggleClass(box, ClassBadgeBox, true);
-                                        bctx.Arena.SetText(box, "Alerts");
-                                        bctx.AttachChild(bparent, box, bbefore);
-                                    }
-                                }),
-                                Track(new AntBadge { Status = AntBadgeStatus.Success, Text = "Online" }),
-                                Track(new AntBadge { Status = AntBadgeStatus.Processing, Text = "Running" }),
-                                Track(new AntBadge { Status = AntBadgeStatus.Warning, Text = "Warn" })
-                            ]
-                        },
-                        Track(new AntDivider { Text = "Typography", Orientation = AntDividerOrientation.Left, Plain = true }),
-                        new AntSpace
-                        {
-                            Direction = AntSpaceDirection.Horizontal,
-                            Size = AntSpaceSize.Small,
-                            Wrap = true,
-                            Children =
-                            [
-                                strongText,
-                                Track(new AntText { Text = "Secondary", Type = AntTypographyType.Secondary, Pipeline = _pipeline }),
-                                Track(new AntText { Text = "Success", Type = AntTypographyType.Success, Pipeline = _pipeline }),
-                                Track(new AntText { Text = "Warning", Type = AntTypographyType.Warning, Pipeline = _pipeline }),
-                                Track(new AntText { Text = "Danger", Type = AntTypographyType.Danger, Pipeline = _pipeline }),
-                                Track(new AntText { Text = "NativeAOT", Code = true, Pipeline = _pipeline })
-                            ]
-                        }
-                    ]
-                });
-                col.Mount(ctx.Arena, parent, before);
-                // Bold glyphs are wider than regular-weight intrinsic measure; reserve a small buffer so "Strong" stays single-line.
-                if (!strongText.RootNode.IsNone)
-                {
-                    ref var strongExt = ref LayoutStyleTable.Edit(ctx.Arena, strongText.RootNode);
-                    strongExt.MinWidth = LayoutLength.Px(56f);
-                }
-            }
-        });
+            case GalleryPage.General:
+                MountGeneralPage(_pageHostNode);
+                break;
+            case GalleryPage.Layout:
+                MountLayoutPage(_pageHostNode);
+                break;
+            case GalleryPage.Navigation:
+                MountNavigationPage(_pageHostNode);
+                break;
+            case GalleryPage.DataEntry:
+                MountDataEntryPage(_pageHostNode);
+                break;
+            case GalleryPage.DataDisplay:
+                MountDataDisplayPage(_pageHostNode);
+                break;
+            case GalleryPage.Feedback:
+                MountFeedbackPage(_pageHostNode);
+                break;
+            default:
+                MountOverviewPage(_pageHostNode);
+                break;
+        }
     }
 
-    private AntCard BuildFormCard()
+    private void UnmountCurrentPage()
     {
-        _formController = new AntFormController();
-        var projectInput = Track(new AntInput
+        ClearPageHandles();
+        for (var i = _pageComponents.Count - 1; i >= 0; i--)
         {
-            Clipboard = _clipboard,
-            Value = "WowUI Native GPU",
-            Placeholder = "Project name",
-            AllowClear = true,
-            Size = AntControlSize.Small,
-            Config = _config
-        });
-        var workerCount = Track(new AntInputNumber
-        {
-            Clipboard = _clipboard,
-            Value = 8,
-            Min = 1,
-            Max = 64,
-            Step = 1,
-            Size = AntControlSize.Small,
-            Config = _config
-        });
-        _backendSelect = Track(new AntSelect<string>
-        {
-            OverlayManager = _overlays,
-            ViewportRect = new LayoutRect(0f, 0f, 1280f, 900f),
-            Size = AntControlSize.Small,
-            AllowClear = false,
-            ShowSearch = true,
-            Config = _config,
-            Options =
-            [
-                new AntSelectOption<string>("vulkan", "Vulkan (Avalonia.NImpeller)"),
-                new AntSelectOption<string>("metal", "Metal (macOS / iOS)"),
-                new AntSelectOption<string>("webgpu", "WebGPU (Browser WASM)")
-            ],
-            Value = "vulkan"
-        });
-
-        var projectItem = Track(new AntFormItem<string>
-        {
-            Name = "project",
-            Label = "Project",
-            ValueGetter = () => projectInput.Value,
-            ValueSetter = v => projectInput.Value = v ?? string.Empty,
-            InitialValue = "WowUI Native GPU",
-            Rules = [FormRules.Required<string>("Project name is required")],
-            Control = projectInput,
-            Config = _config
-        });
-
-        var workersItem = Track(new AntFormItem<double?>
-        {
-            Name = "workers",
-            Label = "Workers",
-            ValueGetter = () => workerCount.Value,
-            ValueSetter = v => workerCount.Value = v,
-            InitialValue = 8,
-            Control = workerCount,
-            Config = _config
-        });
-
-        var backendItem = Track(new AntFormItem<string?>
-        {
-            Name = "backend",
-            Label = "Renderer",
-            ValueGetter = () => _backendSelect.Value,
-            ValueSetter = v => _backendSelect.Value = v,
-            InitialValue = "vulkan",
-            Control = _backendSelect,
-            Config = _config
-        });
-
-        _demoForm = Track(new AntForm(_formController)
-        {
-            Layout = AntFormLayout.Horizontal,
-            LabelWidth = 82f,
-            Config = _config,
-            Children = [projectItem, workersItem, backendItem]
-        });
-
-        return Track(new AntCard
-        {
-            Title = "Form · Input, Number, Select, Checkbox, Radio & Switch",
-            Bordered = true,
-            Hoverable = true,
-            Size = AntCardSize.Small,
-            Extra = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag disposables) =>
+            var comp = _pageComponents[i];
+            try
             {
-                var validateBtn = Track(new AntButton
+                if (!comp.RootNode.IsNone && _arena.IsAlive(comp.RootNode))
                 {
-                    Text = "Validate",
-                    Type = AntButtonType.Link,
-                    Size = AntButtonSize.Small,
-                    Animations = _animations,
-                    Config = _config,
-                    OnClick = () =>
-                    {
-                        var ok = _demoForm.Submit();
-                        if (ok) _messageApi?.Success("Form validation passed!");
-                        else _messageApi?.Error("Please check required fields");
-                    }
-                });
-                validateBtn.Mount(ctx.Arena, parent, before);
-            },
-            DefaultSlot = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag disposables) =>
-            {
-                var stack = Track(new AntSpace
-                {
-                    Direction = AntSpaceDirection.Vertical,
-                    Size = AntSpaceSize.Small,
-                    Children =
-                    [
-                        _demoForm,
-                        new AntSpace
-                        {
-                            Direction = AntSpaceDirection.Horizontal,
-                            Size = AntSpaceSize.Middle,
-                            Align = AntSpaceAlign.Center,
-                            Wrap = true,
-                            Children =
-                            [
-                                Track(new AntCheckbox { Label = "Native AOT", Checked = true, Animations = _animations, Config = _config }),
-                                Track(new AntCheckbox { Label = "Partial", Indeterminate = true, Animations = _animations, Config = _config }),
-                                Track(new AntRadioGroup<string>
-                                {
-                                    OptionType = AntRadioOptionType.Button,
-                                    ButtonStyle = AntRadioButtonStyle.Solid,
-                                    FocusManager = _focus,
-                                    Config = _config,
-                                    Options =
-                                    [
-                                        new AntRadioOption<string>("dev", "Dev"),
-                                        new AntRadioOption<string>("prod", "Prod")
-                                    ],
-                                    Value = "prod"
-                                }),
-                                Track(new AntSwitch
-                                {
-                                    Checked = true,
-                                    Size = AntSwitchSize.Default,
-                                    Animations = _animations,
-                                    Config = _config
-                                }),
-                                Track(new AntText { Text = "GPU Active", Type = AntTypographyType.Secondary, Pipeline = _pipeline })
-                            ]
-                        }
-                    ]
-                });
-                stack.Mount(ctx.Arena, parent, before);
+                    comp.Unmount(_arena);
+                }
             }
-        });
+            finally
+            {
+                comp.Dispose();
+            }
+        }
+        _pageComponents.Clear();
+
+        if (!_pageHostNode.IsNone && _arena.IsAlive(_pageHostNode))
+        {
+            var child = _arena.GetTopology(_pageHostNode).FirstChild;
+            while (!child.IsNone)
+            {
+                var next = _arena.GetTopology(child).NextSibling;
+                _arena.DestroySubtree(child);
+                child = next;
+            }
+        }
     }
 
-    private AntCard BuildFeedbackCard()
+    private void ClearPageHandles()
     {
-        return Track(new AntCard
-        {
-            Title = "Feedback · Modal, Toast, Notify, Popover, Tooltip & Spin",
-            Bordered = true,
-            Hoverable = true,
-            Size = AntCardSize.Small,
-            DefaultSlot = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag disposables) =>
-            {
-                _popover = Track(new AntPopover
-                {
-                    OverlayManager = _overlays,
-                    TimeProvider = _clock,
-                    Trigger = AntPopoverTrigger.Click,
-                    Title = "Overlay Popover",
-                    ContentText = "Anchored via OverlayPositioner with AutoFlip & click-outside dismissal.",
-                    Placement = OverlayPlacement.Top,
-                    ViewportRect = new LayoutRect(0f, 0f, 1280f, 900f),
-                    DefaultSlot = (ref ComponentMountContext pctx, NodeId pparent, NodeId pbefore, ref DisposableBag _) =>
-                    {
-                        var btn = Track(new AntButton { Text = "Popover", Type = AntButtonType.Default, Size = AntButtonSize.Small, Animations = _animations, Config = _config });
-                        btn.Mount(pctx.Arena, pparent, pbefore);
-                    }
-                });
-
-                _tooltip = Track(new AntTooltip
-                {
-                    OverlayManager = _overlays,
-                    TimeProvider = _clock,
-                    Title = "12-placement Tooltip with AutoFlip",
-                    Placement = OverlayPlacement.Top,
-                    ViewportRect = new LayoutRect(0f, 0f, 1280f, 900f),
-                    DefaultSlot = (ref ComponentMountContext tctx, NodeId tparent, NodeId tbefore, ref DisposableBag _) =>
-                    {
-                        var btn = Track(new AntButton { Text = "Tooltip", Type = AntButtonType.Dashed, Size = AntButtonSize.Small, Animations = _animations, Config = _config });
-                        btn.Mount(tctx.Arena, tparent, tbefore);
-                    }
-                });
-
-                _spinSmall = Track(new AntSpin { AnimationController = _animations, Size = AntSpinSize.Small, Spinning = true });
-                _spinDefault = Track(new AntSpin { AnimationController = _animations, Size = AntSpinSize.Default, Spinning = true, Tip = "Loading..." });
-                _spinLarge = Track(new AntSpin { AnimationController = _animations, Size = AntSpinSize.Large, Spinning = true });
-                _spinOverlay = Track(new AntSpin
-                {
-                    AnimationController = _animations,
-                    Size = AntSpinSize.Small,
-                    Spinning = true,
-                    Tip = "Syncing GPU",
-                    DefaultSlot = (ref ComponentMountContext sctx, NodeId sparent, NodeId sbefore, ref DisposableBag _) =>
-                    {
-                        var box = sctx.CreateElement(ElementTag.Div, "SpinContentBox");
-                        StyleResolver.SetNodeScope(sctx.Arena, box, GalleryStyleKey.ScopeId);
-                        sctx.Arena.ToggleClass(box, ClassSpinPreviewBox, true);
-                        sctx.Arena.SetText(box, "Protected Card Content");
-                        sctx.AttachChild(sparent, box, sbefore);
-                    }
-                });
-
-                var highlightList = Track(new AntList<string, string>
-                {
-                    Bordered = true,
-                    Split = true,
-                    Size = AntListSize.Small,
-                    KeySelector = static s => s,
-                    TextSelector = static s => s,
-                    Items =
-                    [
-                        "Zero-Reflection Native AOT (0 IL warnings)",
-                        "Avalonia.NImpeller Vulkan Hardware Pipeline",
-                        "22 AntD v5 [DesignToken] Component Tokens"
-                    ]
-                });
-
-                var stack = Track(new AntSpace
-                {
-                    Direction = AntSpaceDirection.Vertical,
-                    Size = AntSpaceSize.Small,
-                    Children =
-                    [
-                        new AntSpace
-                        {
-                            Direction = AntSpaceDirection.Horizontal,
-                            Size = AntSpaceSize.Small,
-                            Wrap = true,
-                            Children =
-                            [
-                                Track(new AntButton
-                                {
-                                    Text = "Open Modal",
-                                    Type = AntButtonType.Primary,
-                                    Size = AntButtonSize.Small,
-                                    Animations = _animations,
-                                    Config = _config,
-                                    OnClick = () => { if (_modal is not null) _modal.Open = true; }
-                                }),
-                                Track(new AntButton
-                                {
-                                    Text = "Message",
-                                    Type = AntButtonType.Default,
-                                    Size = AntButtonSize.Small,
-                                    Animations = _animations,
-                                    Config = _config,
-                                    OnClick = () => _messageApi?.Success("AntMessage toast queued!")
-                                }),
-                                Track(new AntButton
-                                {
-                                    Text = "Notify",
-                                    Type = AntButtonType.Default,
-                                    Size = AntButtonSize.Small,
-                                    Animations = _animations,
-                                    Config = _config,
-                                    OnClick = () => _notificationApi?.Info("WowUI Gallery", "4-corner AntNotification card active.")
-                                }),
-                                _popover,
-                                _tooltip
-                            ]
-                        },
-                        Track(new AntDivider { Text = "Spin (@keyframes) & List", Orientation = AntDividerOrientation.Left, Plain = true }),
-                        new AntSpace
-                        {
-                            Direction = AntSpaceDirection.Horizontal,
-                            Size = AntSpaceSize.Large,
-                            Align = AntSpaceAlign.Center,
-                            Children = [_spinSmall, _spinDefault, _spinLarge, _spinOverlay]
-                        },
-                        highlightList
-                    ]
-                });
-                stack.Mount(ctx.Arena, parent, before);
-            }
-        });
+        _virtualTable = null;
+        _tooltip = null;
+        _popover = null;
+        _popconfirm = null;
+        _spinDefault = null;
+        _backendSelect = null;
+        _demoForm = null;
+        _formController = null;
+        _affix = null;
+        _anchor = null;
+        _carousel = null;
+        _countdown = null;
+        _splitter = null;
+        _transfer = null;
+        _tree = null;
+        _calendar = null;
+        _dropdown = null;
+        _dropdownButton = null;
+        _datePicker = null;
+        _rangePicker = null;
+        _timePicker = null;
+        _timeRangePicker = null;
+        _colorPicker = null;
+        _cascader = null;
+        _treeSelect = null;
+        _autoComplete = null;
+        _mentions = null;
+        _collapse = null;
+        _dataTabs = null;
+        _upload = null;
+        _uploadDragger = null;
+        _previewImage = null;
+        _slider = null;
+        _rate = null;
+        _segmented = null;
+        _pagination = null;
+        _steps = null;
+        _projectInput = null;
+        _textArea = null;
+        _passwordInput = null;
+        _searchInput = null;
+        _otpInput = null;
+        _inputNumber = null;
+        _watermark = null;
+        _watermarkInnerButton = null;
+        _result = null;
+        _skeleton = null;
+        _qrCode = null;
+        _tokenSummaryNode = NodeId.None;
+        _tableMetaNode = NodeId.None;
     }
 
-    private AntCard BuildDataDisplayCard()
+    private void MountPageBanner(NodeId host, string title, string subtitle, string countTag)
     {
-        var tableRows = CreateTenThousandRows();
-        _virtualTable = Track(new AntTable<GalleryTableRow, int>
+        var banner = CreateScopedDiv(host, ClassPageHeader, "PageHeader");
+        var left = Track(new AntSpace
         {
-            KeySelector = static r => r.Id,
-            RowHeight = 34f,
-            BodyHeight = 204f,
-            Overscan = 2,
-            Bordered = true,
-            Zebra = true,
-            Size = AntTableSize.Small,
-            Columns =
+            Direction = AntSpaceDirection.Vertical,
+            Size = AntSpaceSize.FromPixels(2f),
+            Children =
             [
-                new AntTableColumn<GalleryTableRow>
-                {
-                    Key = "id",
-                    Title = "ID",
-                    Width = 74f,
-                    TextSelector = static r => r.Id.ToString(CultureInfo.InvariantCulture),
-                    Comparer = Comparer<GalleryTableRow>.Create(static (a, b) => a.Id.CompareTo(b.Id))
-                },
-                new AntTableColumn<GalleryTableRow>
-                {
-                    Key = "component",
-                    Title = "Component",
-                    TextSelector = static r => r.Component,
-                    Comparer = Comparer<GalleryTableRow>.Create(static (a, b) => string.Compare(a.Component, b.Component, StringComparison.Ordinal))
-                },
-                new AntTableColumn<GalleryTableRow>
-                {
-                    Key = "category",
-                    Title = "Category",
-                    Width = 118f,
-                    TextSelector = static r => r.Category
-                },
-                new AntTableColumn<GalleryTableRow>
-                {
-                    Key = "status",
-                    Title = "Status",
-                    Width = 104f,
-                    TextSelector = static r => r.Status
-                }
-            ],
-            DataSource = tableRows
-        });
-
-        _dataTabs = Track(new AntTabs
-        {
-            TabType = AntTabType.Line,
-            ActiveKey = "table",
-            FocusManager = _focus,
-            Items =
-            [
-                new AntTabItem
-                {
-                    Key = "table",
-                    Label = "Virtual Table (10,000 rows)",
-                    Content = (ref ComponentMountContext tctx, NodeId tparent, NodeId tbefore, ref DisposableBag _) =>
-                    {
-                        _virtualTable.Mount(tctx.Arena, tparent, tbefore);
-                    }
-                },
-                new AntTabItem
-                {
-                    Key = "categories",
-                    Label = "AntD 70 Catalog",
-                    Content = (ref ComponentMountContext tctx, NodeId tparent, NodeId tbefore, ref DisposableBag _) =>
-                    {
-                        var catalog = Track(new AntList<string, string>
-                        {
-                            Bordered = true,
-                            Split = true,
-                            Size = AntListSize.Small,
-                            HeaderText = "Ant Design v5/v6 Full Coverage (70 Components · 101 .wowui)",
-                            KeySelector = static s => s,
-                            TextSelector = static s => s,
-                            Items =
-                            [
-                                "General (4): Button, FloatButton, Icon (68 GPU Vectors), Typography",
-                                "Layout (7): Divider, Flex, Grid, Layout, Masonry, Space, Splitter",
-                                "Navigation (7): Anchor, Breadcrumb, Dropdown, Menu, Pagination, Steps, Tabs",
-                                "Data Entry (18): AutoComplete, Cascader, Checkbox, ColorPicker, DatePicker, Form, Input, InputNumber, Mentions, Radio, Rate, Select, Slider, Switch, TimePicker, Transfer, TreeSelect, Upload",
-                                "Data Display (20): Avatar, Badge, Calendar, Card, Carousel, Collapse, Descriptions, Empty, Image, List, Popover, QRCode, Segmented, Statistic, Table, Tag, Timeline, Tooltip, Tour, Tree",
-                                "Feedback (11): Alert, Drawer, Message, Modal, Notification, Popconfirm, Progress, Result, Skeleton, Spin, Watermark",
-                                "Other (3): Affix, App, ConfigProvider"
-                            ]
-                        });
-                        catalog.Mount(tctx.Arena, tparent, tbefore);
-                    }
-                },
-                new AntTabItem
-                {
-                    Key = "tokens",
-                    Label = "Live Tokens",
-                    Content = (ref ComponentMountContext tctx, NodeId tparent, NodeId tbefore, ref DisposableBag _) =>
-                    {
-                        var summary = tctx.CreateElement(ElementTag.Text, "TokenSummary");
-                        StyleResolver.SetNodeScope(tctx.Arena, summary, GalleryStyleKey.ScopeId);
-                        tctx.Arena.ToggleClass(summary, ClassFooterNote, true);
-                        tctx.AttachChild(tparent, summary, tbefore);
-                        _tokenSummaryNode = summary;
-                        var theme = _config.Theme.Value;
-                        UpdateTokenSummaryText(in theme);
-                    }
-                }
+                Track(new AntTitle { Level = 4, Text = title, Pipeline = _pipeline, Config = _config }),
+                Track(new AntText { Text = subtitle, Type = AntTypographyType.Secondary, Pipeline = _pipeline, Config = _config })
             ]
         });
+        left.Mount(_arena, banner);
 
-        return Track(new AntCard
-        {
-            Title = "Data Display · Tabs & Virtualized Table",
-            Bordered = true,
-            Hoverable = true,
-            Size = AntCardSize.Small,
-            Extra = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag _) =>
-            {
-                var meta = ctx.CreateElement(ElementTag.Text, "TableMeta");
-                StyleResolver.SetNodeScope(ctx.Arena, meta, GalleryStyleKey.ScopeId);
-                ctx.Arena.ToggleClass(meta, ClassFooterNote, true);
-                ctx.Arena.SetText(meta, "10,000 rows | VirtualListHost");
-                ctx.AttachChild(parent, meta, before);
-                _tableMetaNode = meta;
-            },
-            DefaultSlot = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag _) =>
-            {
-                _dataTabs.Mount(ctx.Arena, parent, before);
-            }
-        });
-    }
-
-    private AntCard BuildVectorAndFeedbackShowcaseCard()
-    {
-        return Track(new AntCard
-        {
-            Title = "Vector Graphics · Icon, Progress Arcs, QRCode & Alert",
-            Bordered = true,
-            Size = AntCardSize.Small,
-            DefaultSlot = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag _) =>
-            {
-                var stack = Track(new AntSpace
-                {
-                    Direction = AntSpaceDirection.Vertical,
-                    Size = AntSpaceSize.Small,
-                    Children =
-                    [
-                        Track(new AntSpace
-                        {
-                            Size = AntSpaceSize.Middle,
-                            Children =
-                            [
-                                Track(new AntProgress { Type = AntProgressType.Circle, Percent = 78f, Size = 62f }),
-                                Track(new AntProgress { Type = AntProgressType.Dashboard, Percent = 64f, Size = 62f }),
-                                Track(new AntQRCode { Value = "https://ant.design", Size = 66f, ErrorLevel = AntQrErrorLevel.M }),
-                                Track(new AntSpace
-                                {
-                                    Direction = AntSpaceDirection.Vertical,
-                                    Size = AntSpaceSize.Small,
-                                    Children =
-                                    [
-                                        Track(new AntSpace
-                                        {
-                                            Size = AntSpaceSize.Small,
-                                            Children =
-                                            [
-                                                Track(new AntIcon { Name = AntIconName.Home, Size = 16f }),
-                                                Track(new AntIcon { Name = AntIconName.Setting, Size = 16f }),
-                                                Track(new AntIcon { Name = AntIconName.HeartFilled, Size = 16f, Color = ColorRgba.FromHex("#EB2F96") }),
-                                                Track(new AntIcon { Name = AntIconName.StarFilled, Size = 16f, Color = ColorRgba.FromHex("#FADB14") }),
-                                                Track(new AntIcon { Name = AntIconName.CheckCircleFilled, Size = 16f, Color = ColorRgba.FromHex("#52C41A") }),
-                                                Track(new AntIcon { Name = AntIconName.CloudUpload, Size = 16f, Color = ColorRgba.FromHex("#1677FF") })
-                                            ]
-                                        }),
-                                        Track(new AntAvatarGroup
-                                        {
-                                            MaxCount = 3,
-                                            Size = AntAvatarSize.Small,
-                                            Items =
-                                            [
-                                                new AntAvatarItem("a", Text: "W", BackgroundColor: ColorRgba.FromHex("#1677FF")),
-                                                new AntAvatarItem("b", Text: "O", BackgroundColor: ColorRgba.FromHex("#722ED1")),
-                                                new AntAvatarItem("c", Text: "U", BackgroundColor: ColorRgba.FromHex("#13C2C2")),
-                                                new AntAvatarItem("d", Text: "I"),
-                                                new AntAvatarItem("e", Text: "A")
-                                            ]
-                                        })
-                                    ]
-                                }),
-                                Track(new AntStatistic { Title = "AntD", Value = 70m, Suffix = "/ 70" })
-                            ]
-                        }),
-                        Track(new AntAlert
-                        {
-                            Type = AntAlertType.Info,
-                            Message = "101 .wowui components compiled zero-reflection for Native AOT & Vulkan GPU.",
-                            ShowIcon = true
-                        })
-                    ]
-                });
-                stack.Mount(ctx.Arena, parent, before);
-            }
-        });
-    }
-
-    private AntCard BuildNavigationAndEntryShowcaseCard()
-    {
-        return Track(new AntCard
-        {
-            Title = "Navigation & Entry · Steps, Segmented, Rate, Slider & Pagination",
-            Bordered = true,
-            Size = AntCardSize.Small,
-            DefaultSlot = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag _) =>
-            {
-                var stack = Track(new AntSpace
-                {
-                    Direction = AntSpaceDirection.Vertical,
-                    Size = AntSpaceSize.Small,
-                    Children =
-                    [
-                        Track(new AntBreadcrumb
-                        {
-                            Items =
-                            [
-                                new AntBreadcrumbItem("Home", Icon: AntIconName.Home),
-                                new AntBreadcrumbItem("AntDesign"),
-                                new AntBreadcrumbItem("Overview (70)")
-                            ]
-                        }),
-                        Track(new AntSteps
-                        {
-                            Current = 1,
-                            Size = AntStepsSize.Small,
-                            Items =
-                            [
-                                new AntStepItem("Tokens"),
-                                new AntStepItem("Components"),
-                                new AntStepItem("Native AOT")
-                            ]
-                        }),
-                        Track(new AntSpace
-                        {
-                            Size = AntSpaceSize.Middle,
-                            Children =
-                            [
-                                Track(new AntSegmented
-                                {
-                                    Options =
-                                    [
-                                        new AntSegmentedOption("day", "Daily"),
-                                        new AntSegmentedOption("week", "Weekly"),
-                                        new AntSegmentedOption("month", "Monthly")
-                                    ]
-                                }),
-                                Track(new AntRate { DefaultValue = 4.5f, AllowHalf = true }),
-                                Track(new AntSlider { DefaultValue = 65f, TrackLengthPx = 120f })
-                            ]
-                        }),
-                        Track(new AntPagination { Total = 70, DefaultCurrent = 2, DefaultPageSize = 10, Size = AntPaginationSize.Small })
-                    ]
-                });
-                stack.Mount(ctx.Arena, parent, before);
-            }
-        });
+        var tag = Track(new AntTag { Text = countTag, Color = AntTagColor.Primary });
+        tag.Mount(_arena, banner);
+        ref var tagExt = ref LayoutStyleTable.Edit(_arena, tag.RootNode);
+        tagExt.HasFlexShrink = true;
+        tagExt.FlexShrink = 0f;
     }
 
     private void SyncEditorState()
@@ -1225,18 +1069,34 @@ public sealed class GalleryApp : IDisposable
             _primaryHexTag.Text = _primaryColor.ToHex();
             _primaryHexTag.CustomColor = _primaryColor;
         }
+        if (_sider is not null)
+        {
+            _sider.Theme = _themeMode == GalleryThemeMode.Light ? AntSiderTheme.Light : AntSiderTheme.Dark;
+        }
+        if (_navMenu is not null)
+        {
+            _navMenu.Theme = _themeMode == GalleryThemeMode.Light ? AntSiderTheme.Light : AntSiderTheme.Dark;
+        }
     }
 
     private void UpdateTokenSummaryText(in ResolvedTheme theme)
     {
-        if (_tokenSummaryNode.IsNone || !_arena.IsAlive(_tokenSummaryNode))
-        {
-            return;
-        }
+        if (_tokenSummaryNode.IsNone || !_arena.IsAlive(_tokenSummaryNode)) return;
         var a = theme.Alias;
         _arena.SetText(
             _tokenSummaryNode,
             $"Primary={a.ColorPrimary.ToHex()} | Container={a.ColorBgContainer.ToHex()} | Layout={a.ColorBgLayout.ToHex()} | ControlH={a.ControlHeight:0}px | Radius={a.BorderRadius:0}px | Motion={(a.Map.Seed.Motion ? "ON" : "OFF")}");
+    }
+
+    private void MakeFlexFill(NodeId node)
+    {
+        if (node.IsNone || !_arena.IsAlive(node)) return;
+        _arena.GetLayoutSpec(node).FlexGrow = 1f;
+        ref var ext = ref LayoutStyleTable.Edit(_arena, node);
+        ext.HasFlexShrink = true;
+        ext.FlexShrink = 1f;
+        ext.MinHeight = LayoutLength.Px(0f);
+        ext.MinWidth = LayoutLength.Px(0f);
     }
 
     private NodeId CreateScopedDiv(NodeId parent, ushort classAtom, string debugName)
@@ -1248,22 +1108,43 @@ public sealed class GalleryApp : IDisposable
         return node;
     }
 
-    private T Track<T>(T component) where T : WowComponent
+    private T TrackShell<T>(T component) where T : WowComponent
     {
-        _ownedComponents.Add(component);
+        if (component is AntComponentBase ant && ant.Config is null) ant.Config = _config;
+        _shellComponents.Add(component);
         return component;
     }
+
+    private T Track<T>(T component) where T : WowComponent
+    {
+        if (component is AntComponentBase ant && ant.Config is null) ant.Config = _config;
+        _pageComponents.Add(component);
+        return component;
+    }
+
+    private static string PageKey(GalleryPage page) => page switch
+    {
+        GalleryPage.General => "general",
+        GalleryPage.Layout => "layout",
+        GalleryPage.Navigation => "navigation",
+        GalleryPage.DataEntry => "data-entry",
+        GalleryPage.DataDisplay => "data-display",
+        GalleryPage.Feedback => "feedback",
+        _ => "overview"
+    };
 
     private static GalleryTableRow[] CreateTenThousandRows()
     {
         string[] components =
         [
-            "AntButton", "AntTypography", "AntSpace", "AntDivider", "AntFlex", "AntRow / AntCol",
-            "AntInput", "AntInputNumber", "AntCheckbox", "AntRadio", "AntSwitch", "AntSelect", "AntForm",
-            "AntModal", "AntMessage", "AntNotification", "AntTooltip", "AntPopover", "AntSpin",
-            "AntTable", "AntList", "AntTabs", "AntCard", "AntTag", "AntBadge"
+            "AntButton", "AntFloatButton", "AntIcon", "AntTypography", "AntLayout", "AntSplitter", "AntMasonry",
+            "AntMenu", "AntDropdown", "AntBreadcrumb", "AntSteps", "AntPagination", "AntTabs", "AntAnchor",
+            "AntForm", "AntInput", "AntInputNumber", "AntSelect", "AntCheckbox", "AntRadio", "AntSwitch",
+            "AntSlider", "AntRate", "AntDatePicker", "AntTimePicker", "AntColorPicker", "AntCascader",
+            "AntTreeSelect", "AntTransfer", "AntUpload", "AntTable", "AntTree", "AntCalendar", "AntQRCode",
+            "AntTour", "AntModal", "AntDrawer", "AntAlert", "AntProgress", "AntResult", "AntSkeleton", "AntWatermark"
         ];
-        string[] categories = ["Basic", "Form", "Feedback", "Data Display"];
+        string[] categories = ["General", "Layout", "Navigation", "Data Entry", "Data Display", "Feedback", "Other"];
         string[] statuses = ["Verified", "AOT Ready", "GPU Live", "Zero-Alloc"];
 
         var rows = new GalleryTableRow[10_000];
@@ -1284,8 +1165,6 @@ public sealed class GalleryApp : IDisposable
 
         css.Rule(ClassShell)
             .FlexColumn()
-            .Gap(alias.MarginSM)
-            .Padding(alias.PaddingSM)
             .Background(alias.ColorBgLayout)
             .Color(alias.ColorText)
             .FontSize(alias.FontSize)
@@ -1298,7 +1177,6 @@ public sealed class GalleryApp : IDisposable
             .Padding(alias.PaddingXS, alias.Padding)
             .Background(alias.ColorBgContainer)
             .Border(alias.LineWidth, alias.ColorBorderSecondary)
-            .BorderRadius(alias.BorderRadiusLG)
             .BoxShadow(alias.BoxShadowTertiary);
 
         css.Rule(ClassEditorGroup)
@@ -1310,11 +1188,43 @@ public sealed class GalleryApp : IDisposable
             .Color(alias.ColorTextSecondary)
             .FontSize(alias.FontSizeSM);
 
+        css.Rule(ClassSiderHeader)
+            .FlexRow()
+            .AlignCenter()
+            .Padding(12f, 16f)
+            .Color(alias.ColorTextSecondary)
+            .FontSize(alias.FontSizeSM)
+            .FontWeight(600);
+
+        css.Rule(ClassContentScroll)
+            .FlexColumn()
+            .Background(alias.ColorBgLayout);
+
+        css.Rule(ClassPageContainer)
+            .FlexColumn()
+            .Gap(14f)
+            .Padding(new CssEdgeInsets(CssLength.Px(16f), CssLength.Px(16f), CssLength.Px(76f), CssLength.Px(16f)));
+
+        css.Rule(ClassPageHeader)
+            .FlexRow()
+            .JustifyContent((byte)JustifyContent.SpaceBetween)
+            .AlignCenter()
+            .Padding(10f, 16f)
+            .Background(alias.ColorBgContainer)
+            .Border(alias.LineWidth, alias.ColorBorderSecondary)
+            .BorderRadius(alias.BorderRadiusLG);
+
+        css.Rule(ClassBadgeRow)
+            .FlexRow()
+            .AlignCenter()
+            .Gap(16f)
+            .Padding(new CssEdgeInsets(CssLength.Px(10f), CssLength.Px(4f), CssLength.Px(4f), CssLength.Px(4f)));
+
         css.Rule(ClassBadgeBox)
             .FlexRow()
             .JustifyCenter()
             .AlignCenter()
-            .Padding(4f, 10f)
+            .Padding(6f, 12f)
             .Background(alias.ColorFillTertiary)
             .Border(alias.LineWidth, alias.ColorBorderSecondary)
             .BorderRadius(alias.BorderRadius)
@@ -1342,6 +1252,64 @@ public sealed class GalleryApp : IDisposable
         css.Rule(ClassFooterNote)
             .Color(alias.ColorTextSecondary)
             .FontSize(alias.FontSizeSM);
+
+        css.Rule(ClassDemoBox)
+            .FlexRow()
+            .JustifyCenter()
+            .AlignCenter()
+            .Padding(10f, 12f)
+            .Background(alias.ColorPrimaryBg)
+            .Border(alias.LineWidth, alias.ColorPrimaryBorder)
+            .BorderRadius(alias.BorderRadius)
+            .Color(alias.ColorPrimaryText)
+            .FontSize(alias.FontSizeSM);
+
+        css.Rule(ClassDemoBoxAlt)
+            .FlexRow()
+            .JustifyCenter()
+            .AlignCenter()
+            .Padding(10f, 12f)
+            .Background(alias.ColorFillTertiary)
+            .Border(alias.LineWidth, alias.ColorBorderSecondary)
+            .BorderRadius(alias.BorderRadius)
+            .Color(alias.ColorText)
+            .FontSize(alias.FontSizeSM);
+
+        css.Rule(ClassIconTile)
+            .FlexColumn()
+            .AlignCenter()
+            .JustifyCenter()
+            .Gap(4f)
+            .Width(124f)
+            .Height(62f)
+            .Padding(6f)
+            .Background(alias.ColorFillQuaternary)
+            .Border(alias.LineWidth, alias.ColorBorderSecondary)
+            .BorderRadius(alias.BorderRadius);
+
+        css.Rule(ClassIconLabel)
+            .Color(alias.ColorTextSecondary)
+            .FontSize(11f);
+
+        css.Rule(ClassFloatDock)
+            .FlexColumn()
+            .AlignCenter()
+            .Gap(12f);
+
+        css.Rule(ClassWatermarkBody)
+            .FlexColumn()
+            .Gap(10f)
+            .Padding(18f)
+            .Height(150f)
+            .Background(alias.ColorBgContainer)
+            .Border(alias.LineWidth, alias.ColorBorderSecondary)
+            .BorderRadius(alias.BorderRadius);
+
+        css.Rule(ClassMiniLayoutBox)
+            .FlexColumn()
+            .Height(220f)
+            .Border(alias.LineWidth, alias.ColorBorderSecondary)
+            .BorderRadius(alias.BorderRadius);
 
         return css.Build();
     }

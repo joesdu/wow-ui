@@ -20,8 +20,8 @@
        class:ant-mentions-error={Status == AntFormStatus.Error}
        class:ant-mentions-warning={Status == AntFormStatus.Warning}
        state:disabled={Disabled}>
-    <input class="ant-mentions-input"
-           bind:value={TextValue}
+    <input ref={_inputNode}
+           class="ant-mentions-input"
            state:disabled={Disabled}
            onKeyDown={HandleKeyDown} />
   </div>

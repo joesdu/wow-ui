@@ -773,6 +773,7 @@ public sealed class NodeArena
     public NodeId HitTest(NodeId root, float x, float y)
     {
         if (!IsAlive(root)) return NodeId.None;
+        if ((_boundaries[root.Index] & NodeBoundaryFlags.IgnoreHitTest) != 0) return NodeId.None;
         if (!_boxes[root.Index].BorderBox.Contains(x, y)) return NodeId.None;
 
         // Reverse order (topmost painted sibling first)

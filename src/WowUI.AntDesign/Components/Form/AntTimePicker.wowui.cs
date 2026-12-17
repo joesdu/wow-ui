@@ -14,12 +14,34 @@ public partial class AntTimePicker
 {
     private readonly ScopedState<TimeOnly?> _uncontrolledTime = new(null);
     private NodeId _triggerNode = NodeId.None;
+    private PortalOverlayManager? _overlayManager;
     private PortalOverlayManager? _activeOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _openEntry;
 
     /// <summary>Optional external <see cref="PortalOverlayManager"/>.</summary>
-    public PortalOverlayManager? OverlayManager { get; set; }
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _overlayManager;
+        set
+        {
+            if (ReferenceEquals(_overlayManager, value)) return;
+            _overlayManager = value;
+            if (MountedArena is { } arena && value is not null && !ReferenceEquals(_activeOverlays, value))
+            {
+                ClosePanel();
+                _activeOverlays = value;
+                if (!_ownedPortalRoot.IsNone && arena.IsAlive(_ownedPortalRoot))
+                {
+                    arena.DestroySubtree(_ownedPortalRoot);
+                    _ownedPortalRoot = NodeId.None;
+                }
+            }
+        }
+    }
+
+    /// <summary>Optional viewport rectangle for popup positioning (auto-detected from root arena bounds when unset).</summary>
+    public LayoutRect ViewportRect { get; set; }
 
     /// <summary>Controllable clock used by <see cref="SelectNow"/>.</summary>
     public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
@@ -75,7 +97,7 @@ public partial class AntTimePicker
         _openEntry = _activeOverlays.OpenAnchored(
             kind: OverlayKind.Popover,
             anchorNode: _triggerNode,
-            viewportRect: new LayoutRect(0f, 0f, 1280f, 720f),
+            viewportRect: ResolveViewportRect(ViewportRect),
             popupWidth: 200f,
             popupHeight: 236f,
             placement: OverlayPlacement.BottomLeft,
@@ -124,7 +146,7 @@ public partial class AntTimePicker
                 arena.AppendChild(panel, footer);
 
                 var theme = CurrentTheme;
-                var cache = Config?.StyleCache ?? new StyleSheetCache();
+                var cache = ResolveStyleCache();
                 if (ShowNow)
                 {
                     var nowBtn = new AntButton { Type = AntButtonType.Link, Size = AntButtonSize.Small, Text = locale.NowText, OnClick = SelectNow };

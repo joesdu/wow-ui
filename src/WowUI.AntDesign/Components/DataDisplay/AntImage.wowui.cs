@@ -11,6 +11,7 @@ namespace WowUI.AntDesign;
 public partial class AntImage
 {
     private NodeId _imageNode = NodeId.None;
+    private PortalOverlayManager? _overlayManager;
     private PortalOverlayManager? _activeOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _previewEntry;
@@ -20,7 +21,25 @@ public partial class AntImage
     private bool _flipY;
 
     /// <summary>Optional external <see cref="PortalOverlayManager"/> for the preview lightbox.</summary>
-    public PortalOverlayManager? OverlayManager { get; set; }
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _overlayManager;
+        set
+        {
+            if (ReferenceEquals(_overlayManager, value)) return;
+            _overlayManager = value;
+            if (MountedArena is { } arena && value is not null && !ReferenceEquals(_activeOverlays, value))
+            {
+                ClosePreview();
+                _activeOverlays = value;
+                if (!_ownedPortalRoot.IsNone && arena.IsAlive(_ownedPortalRoot))
+                {
+                    arena.DestroySubtree(_ownedPortalRoot);
+                    _ownedPortalRoot = NodeId.None;
+                }
+            }
+        }
+    }
 
     /// <summary>Underlying <see cref="ElementTag.Image"/> node for binding decoded GPU textures.</summary>
     public NodeId ImageNode => _imageNode;

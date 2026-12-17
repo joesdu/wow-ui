@@ -84,10 +84,48 @@ public abstract class AntComponentBase : WowComponent, IAntdCascadeThemedCompone
     /// <summary>True when this component is mounted and its <see cref="WowComponent.RootNode"/> is alive.</summary>
     protected bool IsMountedAlive => _arena is not null && !RootNode.IsNone && _arena.IsAlive(RootNode);
 
-    /// <summary>Last resolved theme applied to this component (or <see cref="ThemeEngine.Resolve"/> default if none yet).</summary>
+    /// <summary>Last resolved theme applied to this component (or active <see cref="AntConfigContext"/> / default theme).</summary>
     protected ResolvedTheme CurrentTheme => _hasTheme
         ? _lastTheme
-        : (Config is not null ? Config.Theme.Value : DefaultThemeCache.Value);
+        : (Config is not null
+            ? Config.Theme.Value
+            : (_arena is not null && AntConfigContext.TryGetCurrent(_arena) is { } ambient
+                ? ambient.Provider.Theme.Value
+                : DefaultThemeCache.Value));
+
+    /// <summary>Resolves the active <see cref="StyleSheetCache"/> from <see cref="Config"/> or ambient <see cref="AntConfigContext"/>.</summary>
+    protected StyleSheetCache ResolveStyleCache()
+        => Config?.StyleCache
+           ?? (_arena is not null ? AntConfigContext.TryGetCurrent(_arena)?.Provider.StyleCache : null)
+           ?? new StyleSheetCache();
+
+    /// <summary>Resolves the active viewport rectangle, preferring an explicit non-empty value, then mounted root bounds, then 1280x720.</summary>
+    protected LayoutRect ResolveViewportRect(LayoutRect configured)
+    {
+        if (configured.Width > 0f && configured.Height > 0f)
+        {
+            return configured;
+        }
+        if (_arena is not null && !RootNode.IsNone && _arena.IsAlive(RootNode))
+        {
+            var cur = RootNode;
+            while (true)
+            {
+                var parent = _arena.GetTopology(cur).Parent;
+                if (parent.IsNone || !_arena.IsAlive(parent))
+                {
+                    break;
+                }
+                cur = parent;
+            }
+            var box = _arena.GetBoxModel(cur).BorderBox;
+            if (box.Width > 0f && box.Height > 0f)
+            {
+                return new LayoutRect(0f, 0f, box.Width, box.Height);
+            }
+        }
+        return new LayoutRect(0f, 0f, 1280f, 720f);
+    }
 
     /// <summary>Applies <paramref name="theme"/> using default component tokens derived from <paramref name="theme"/>.</summary>
     public void ApplyTheme(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache)

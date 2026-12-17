@@ -19,13 +19,13 @@
     <div class="ant-watermark-content">
       <slot />
     </div>
-    <div class="ant-watermark-overlay" style:gap={GapY}>
+    <div ref={_overlayNode} class="ant-watermark-overlay" style:gap={GapY}>
       @for (var row in RowIndices; key: row) {
         <div class="ant-watermark-row" style:gap={GapX}>
           @for (var col in ColIndices; key: col) {
             <div class="ant-watermark-tile" style:rotate={Rotate}>
               @for (var line in ContentLines; key: line.Index) {
-                <text class="ant-watermark-text" style:fontSize={FontSize} style:color={ResolvedFontColor}>{line.Text}</text>
+                <text class="ant-watermark-text" style:fontSize={FontSize}>{line.Text}</text>
               }
             </div>
           }
@@ -69,5 +69,7 @@
 
 .ant-watermark-text {
   font-size: 16px;
+  color: {token.ColorText};
+  opacity: 0.15;
 }
 </style>

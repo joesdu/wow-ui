@@ -110,44 +110,9 @@ public static class DesktopKeyMapper
 
 public sealed unsafe partial class Win32NativeWindow : INativeDesktopWindow
 {
-    private Action<VirtualKey, KeyModifiers>? _virtualKeyDown;
-    private bool _virtualKeyForwarderHooked;
-
     /// <inheritdoc />
     public TargetPlatformKind Platform => TargetPlatformKind.Windows;
 
     /// <inheritdoc />
     public nint NativeWindowHandle => Hwnd;
-
-    /// <inheritdoc />
-    public event Action<VirtualKey, KeyModifiers>? VirtualKeyDown
-    {
-        add
-        {
-            _virtualKeyDown += value;
-            if (!_virtualKeyForwarderHooked && _virtualKeyDown is not null)
-            {
-                _virtualKeyForwarderHooked = true;
-                KeyDown += ForwardDesktopKeyToVirtualKey;
-            }
-        }
-        remove
-        {
-            _virtualKeyDown -= value;
-            if (_virtualKeyForwarderHooked && _virtualKeyDown is null)
-            {
-                _virtualKeyForwarderHooked = false;
-                KeyDown -= ForwardDesktopKeyToVirtualKey;
-            }
-        }
-    }
-
-    private void ForwardDesktopKeyToVirtualKey(DesktopKey key)
-    {
-        var vk = DesktopKeyMapper.ToVirtualKey(key);
-        if (vk != VirtualKey.None)
-        {
-            _virtualKeyDown?.Invoke(vk, KeyModifiers.None);
-        }
-    }
 }

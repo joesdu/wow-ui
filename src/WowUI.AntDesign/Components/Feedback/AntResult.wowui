@@ -36,14 +36,15 @@
 .ant-result {
   flex-direction: column;
   align-items: center;
-  padding: 48px 32px;
-  gap: 8px;
+  padding: 24px 24px;
+  gap: 10px;
 }
 
 .ant-result-icon {
   align-items: center;
   justify-content: center;
-  margin: 0px 0px 16px 0px;
+  flex-shrink: 0;
+  margin: 0px 0px 8px 0px;
 }
 
 .ant-result-title {

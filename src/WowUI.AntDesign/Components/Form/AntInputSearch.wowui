@@ -16,8 +16,8 @@
 
 <template>
   <div class="ant-input-search">
-    <input class="ant-input-search-input"
-           bind:value={Query}
+    <input ref={_inputNode}
+           class="ant-input-search-input"
            state:disabled={Disabled}
            onKeyDown={HandleKeyDown} />
     @if (AllowClear && !Disabled && !string.IsNullOrEmpty(Query)) {

@@ -1,4 +1,5 @@
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -39,6 +40,8 @@ public partial class AntSkeleton
         ]);
 
     private NodeId _skeletonRoot = NodeId.None;
+    private NodeId _titleNode = NodeId.None;
+    private NodeId _paragraphNode = NodeId.None;
 
     /// <summary>Optional <see cref="AnimationController"/> driving the <see cref="Active"/> shimmer pulse.</summary>
     public AnimationController? Animations { get; set; }
@@ -69,7 +72,16 @@ public partial class AntSkeleton
         var scheduler = ReactiveScheduler.Current;
         disposables.Add(new ReactiveEffect(() =>
         {
-            if (arena.IsAlive(rootNode)) SyncPulseAnimation(arena, rootNode);
+            _ = Loading;
+            _ = Variant;
+            _ = Title;
+            _ = Paragraph;
+            _ = ParagraphRows;
+            if (arena.IsAlive(rootNode))
+            {
+                SyncPulseAnimation(arena, rootNode);
+                SyncSkeletonPercentWidths(arena);
+            }
         }, scheduler));
 
         disposables.Add(new ActionDisposable(() =>
@@ -84,7 +96,39 @@ public partial class AntSkeleton
     {
         var token = SkeletonToken.FromAlias(theme.Alias);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, 0u);
-        if (!RootNode.IsNone && arena.IsAlive(RootNode)) SyncPulseAnimation(arena, RootNode);
+        if (!RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            SyncPulseAnimation(arena, RootNode);
+            SyncSkeletonPercentWidths(arena);
+        }
+    }
+
+    private void SyncSkeletonPercentWidths(NodeArena arena)
+    {
+        if (!_titleNode.IsNone && arena.IsAlive(_titleNode))
+        {
+            LayoutStyleTable.Edit(arena, _titleNode).Width = LayoutLength.Percent(38f);
+        }
+
+        if (!_paragraphNode.IsNone && arena.IsAlive(_paragraphNode))
+        {
+            LayoutStyleTable.Edit(arena, _paragraphNode).Width = LayoutLength.Percent(100f);
+            var lines = new List<NodeId>(Math.Max(1, ParagraphRows));
+            var child = arena.GetTopology(_paragraphNode).FirstChild;
+            while (!child.IsNone)
+            {
+                if (arena.GetTag(child) == ElementTag.Div)
+                {
+                    lines.Add(child);
+                }
+                child = arena.GetTopology(child).NextSibling;
+            }
+            for (var i = 0; i < lines.Count; i++)
+            {
+                var pct = (lines.Count > 1 && i == lines.Count - 1) ? 61f : 100f;
+                LayoutStyleTable.Edit(arena, lines[i]).Width = LayoutLength.Percent(pct);
+            }
+        }
     }
 
     private void SyncPulseAnimation(NodeArena arena, NodeId node)

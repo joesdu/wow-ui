@@ -100,4 +100,159 @@ public static class AntdFullThemeRegistry
         coordinator.RegisterComponentType<InputToken>(AntInputSearch.StyleKey, AntInputSearch.GenerateStyles);
         coordinator.RegisterComponentType<InputToken>(AntInputOtp.StyleKey, AntInputOtp.GenerateStyles);
     }
+
+    /// <summary>
+    /// Registers all 70+ Ant Design component scoped stylesheets into <paramref name="arena"/> for <paramref name="theme"/>
+    /// and resolves styles across <paramref name="root"/> in a single zero-reflection pass.
+    /// </summary>
+    public static StyleChangeImpact ApplyFullTheme(
+        NodeArena arena,
+        NodeId root,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        ConfigProvider? config = null)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(cache);
+
+        RegisterAllSheets(arena, in theme, cache, config);
+        return StyleResolver.ResolveTree(arena, root);
+    }
+
+    /// <summary>Registers all 70+ Ant Design scoped stylesheets into <paramref name="arena"/> without resolving yet.</summary>
+    public static void RegisterAllSheets(
+        NodeArena arena,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        ConfigProvider? config = null)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(cache);
+
+        var patches = config?.ComponentOverrides ?? default;
+        if (config is not null)
+        {
+            patches.Button = config.ButtonOverride;
+        }
+
+        // Existing M7 registries (25 foundation/form/data-display/feedback stylesheets)
+        _ = AntdThemeRegistry.ApplyFoundationTheme(arena, NodeId.None, in theme, cache, in patches);
+        _ = DataDisplayThemeRegistry.ApplyDataDisplayTheme(arena, NodeId.None, in theme, cache);
+        _ = FeedbackThemeRegistry.ApplyFeedbackTheme(arena, NodeId.None, in theme, cache);
+
+        var alias = theme.Alias;
+
+        // General & Other
+        RegisterAlias(arena, in theme, cache, AntIcon.StyleKey, in alias, AntIcon.GenerateStyles);
+        RegisterToken<FloatButtonToken>(arena, in theme, cache, AntFloatButton.StyleKey, AntFloatButton.GenerateStyles);
+        RegisterToken<FloatButtonToken>(arena, in theme, cache, AntFloatButtonGroup.StyleKey, AntFloatButtonGroup.GenerateStyles);
+        RegisterToken<FloatButtonToken>(arena, in theme, cache, AntBackTop.StyleKey, AntBackTop.GenerateStyles);
+        RegisterAlias(arena, in theme, cache, AntAffix.StyleKey, in alias, AntAffix.GenerateStyles);
+        RegisterAlias(arena, in theme, cache, AntConfigProvider.StyleKey, in alias, AntConfigProvider.GenerateStyles);
+        RegisterAlias(arena, in theme, cache, AntApp.StyleKey, in alias, AntApp.GenerateStyles);
+        RegisterToken<TypographyToken>(arena, in theme, cache, AntLink.StyleKey, AntLink.GenerateStyles);
+        RegisterToken<SpaceToken>(arena, in theme, cache, AntSpaceCompact.StyleKey, AntSpaceCompact.GenerateStyles);
+
+        // Layout
+        RegisterToken<LayoutToken>(arena, in theme, cache, AntLayout.StyleKey, AntLayout.GenerateStyles);
+        RegisterToken<LayoutToken>(arena, in theme, cache, AntLayoutHeader.StyleKey, AntLayoutHeader.GenerateStyles);
+        RegisterToken<LayoutToken>(arena, in theme, cache, AntLayoutSider.StyleKey, AntLayoutSider.GenerateStyles);
+        RegisterToken<LayoutToken>(arena, in theme, cache, AntLayoutContent.StyleKey, AntLayoutContent.GenerateStyles);
+        RegisterToken<LayoutToken>(arena, in theme, cache, AntLayoutFooter.StyleKey, AntLayoutFooter.GenerateStyles);
+        RegisterToken<SplitterToken>(arena, in theme, cache, AntSplitter.StyleKey, AntSplitter.GenerateStyles);
+        RegisterToken<SplitterToken>(arena, in theme, cache, AntSplitterPanel.StyleKey, AntSplitterPanel.GenerateStyles);
+        RegisterAlias(arena, in theme, cache, AntMasonryStyles.StyleKey, in alias, AntMasonryStyles.GenerateStyles);
+
+        // Navigation
+        RegisterToken<AnchorToken>(arena, in theme, cache, AntAnchor.StyleKey, AntAnchor.GenerateStyles);
+        RegisterToken<BreadcrumbToken>(arena, in theme, cache, AntBreadcrumb.StyleKey, AntBreadcrumb.GenerateStyles);
+        RegisterToken<DropdownToken>(arena, in theme, cache, AntDropdown.StyleKey, AntDropdown.GenerateStyles);
+        RegisterToken<DropdownToken>(arena, in theme, cache, AntDropdownButton.StyleKey, AntDropdownButton.GenerateStyles);
+        RegisterToken<MenuToken>(arena, in theme, cache, AntMenu.StyleKey, AntMenu.GenerateStyles);
+        RegisterToken<PaginationToken>(arena, in theme, cache, AntPagination.StyleKey, AntPagination.GenerateStyles);
+        RegisterToken<StepsToken>(arena, in theme, cache, AntSteps.StyleKey, AntSteps.GenerateStyles);
+
+        // Feedback extended
+        RegisterToken<AlertToken>(arena, in theme, cache, AntAlert.StyleKey, AntAlert.GenerateStyles);
+        RegisterToken<DrawerToken>(arena, in theme, cache, AntDrawer.StyleKey, AntDrawer.GenerateStyles);
+        RegisterToken<PopconfirmToken>(arena, in theme, cache, AntPopconfirm.StyleKey, AntPopconfirm.GenerateStyles);
+        RegisterToken<ProgressToken>(arena, in theme, cache, AntProgress.StyleKey, AntProgress.GenerateStyles);
+        RegisterToken<ResultToken>(arena, in theme, cache, AntResult.StyleKey, AntResult.GenerateStyles);
+        RegisterToken<SkeletonToken>(arena, in theme, cache, AntSkeleton.StyleKey, AntSkeleton.GenerateStyles);
+        RegisterAlias(arena, in theme, cache, AntWatermark.StyleKey, in alias, AntWatermark.GenerateStyles);
+
+        // Data Display extended + subcomponents
+        RegisterToken<AvatarToken>(arena, in theme, cache, AntAvatar.StyleKey, AntAvatar.GenerateStyles);
+        RegisterToken<AvatarToken>(arena, in theme, cache, AntAvatarGroup.StyleKey, AntAvatarGroup.GenerateStyles);
+        RegisterAlias(arena, in theme, cache, AntEmpty.StyleKey, in alias, AntEmpty.GenerateStyles);
+        RegisterToken<DescriptionsToken>(arena, in theme, cache, AntDescriptions.StyleKey, AntDescriptions.GenerateStyles);
+        RegisterToken<StatisticToken>(arena, in theme, cache, AntStatistic.StyleKey, AntStatistic.GenerateStyles);
+        RegisterToken<StatisticToken>(arena, in theme, cache, AntStatisticCountdown.StyleKey, AntStatisticCountdown.GenerateStyles);
+        RegisterToken<SegmentedToken>(arena, in theme, cache, AntSegmented.StyleKey, AntSegmented.GenerateStyles);
+        RegisterToken<TimelineToken>(arena, in theme, cache, AntTimeline.StyleKey, AntTimeline.GenerateStyles);
+        RegisterToken<CollapseToken>(arena, in theme, cache, AntCollapse.StyleKey, AntCollapse.GenerateStyles);
+        RegisterToken<CarouselToken>(arena, in theme, cache, AntCarousel.StyleKey, AntCarousel.GenerateStyles);
+        RegisterToken<QRCodeToken>(arena, in theme, cache, AntQRCode.StyleKey, AntQRCode.GenerateStyles);
+        RegisterToken<ImageToken>(arena, in theme, cache, AntImage.StyleKey, AntImage.GenerateStyles);
+        RegisterToken<ImageToken>(arena, in theme, cache, AntImagePreviewGroup.StyleKey, AntImagePreviewGroup.GenerateStyles);
+        RegisterToken<CalendarToken>(arena, in theme, cache, AntCalendar.StyleKey, AntCalendar.GenerateStyles);
+        RegisterToken<TreeToken>(arena, in theme, cache, AntTree.StyleKey, AntTree.GenerateStyles);
+        RegisterToken<TreeToken>(arena, in theme, cache, AntDirectoryTree.StyleKey, AntDirectoryTree.GenerateStyles);
+        RegisterToken<TourToken>(arena, in theme, cache, AntTour.StyleKey, AntTour.GenerateStyles);
+        RegisterToken<BadgeToken>(arena, in theme, cache, AntBadgeRibbon.StyleKey, AntBadgeRibbon.GenerateStyles);
+        RegisterToken<CardToken>(arena, in theme, cache, AntCardMeta.StyleKey, AntCardMeta.GenerateStyles);
+        RegisterToken<CardToken>(arena, in theme, cache, AntCardGrid.StyleKey, AntCardGrid.GenerateStyles);
+
+        // Data Entry extended + subcomponents
+        RegisterToken<RateToken>(arena, in theme, cache, AntRate.StyleKey, AntRate.GenerateStyles);
+        RegisterToken<SliderToken>(arena, in theme, cache, AntSlider.StyleKey, AntSlider.GenerateStyles);
+        RegisterToken<InputToken>(arena, in theme, cache, AntAutoComplete.StyleKey, AntAutoComplete.GenerateStyles);
+        RegisterToken<InputToken>(arena, in theme, cache, AntMentions.StyleKey, AntMentions.GenerateStyles);
+        RegisterToken<ColorPickerToken>(arena, in theme, cache, AntColorPicker.StyleKey, AntColorPicker.GenerateStyles);
+        RegisterToken<UploadToken>(arena, in theme, cache, AntUpload.StyleKey, AntUpload.GenerateStyles);
+        RegisterToken<UploadToken>(arena, in theme, cache, AntUploadDragger.StyleKey, AntUploadDragger.GenerateStyles);
+        RegisterToken<DatePickerToken>(arena, in theme, cache, AntTimePicker.StyleKey, AntTimePicker.GenerateStyles);
+        RegisterToken<DatePickerToken>(arena, in theme, cache, AntTimeRangePicker.StyleKey, AntTimeRangePicker.GenerateStyles);
+        RegisterToken<DatePickerToken>(arena, in theme, cache, AntDatePicker.StyleKey, AntDatePicker.GenerateStyles);
+        RegisterToken<DatePickerToken>(arena, in theme, cache, AntRangePicker.StyleKey, AntRangePicker.GenerateStyles);
+        RegisterToken<CascaderToken>(arena, in theme, cache, AntCascader.StyleKey, AntCascader.GenerateStyles);
+        RegisterToken<CascaderToken>(arena, in theme, cache, AntTreeSelect.StyleKey, AntTreeSelect.GenerateStyles);
+        RegisterToken<TransferToken>(arena, in theme, cache, AntTransfer.StyleKey, AntTransfer.GenerateStyles);
+        RegisterToken<InputToken>(arena, in theme, cache, AntTextArea.StyleKey, AntTextArea.GenerateStyles);
+        RegisterToken<InputToken>(arena, in theme, cache, AntInputPassword.StyleKey, AntInputPassword.GenerateStyles);
+        RegisterToken<InputToken>(arena, in theme, cache, AntInputSearch.StyleKey, AntInputSearch.GenerateStyles);
+        RegisterToken<InputToken>(arena, in theme, cache, AntInputOtp.StyleKey, AntInputOtp.GenerateStyles);
+    }
+
+    private static void RegisterAlias(
+        NodeArena arena,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        ComponentStyleKey key,
+        in AliasToken alias,
+        TokenStyleFactory<AliasToken> factory)
+    {
+        var handle = cache.GetOrCreate(in theme, key, in alias, 0u, factory);
+        if (cache.TryGetSheet(handle, out var sheet) && sheet is not null)
+        {
+            StyleResolver.RegisterScopedStyleSheet(arena, sheet);
+        }
+    }
+
+    private static void RegisterToken<TToken>(
+        NodeArena arena,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        ComponentStyleKey key,
+        TokenStyleFactory<TToken> factory)
+        where TToken : struct, IComponentToken<TToken>
+    {
+        var alias = theme.Alias;
+        var token = TToken.FromAlias(in alias);
+        var handle = cache.GetOrCreate(in theme, key, in token, 0u, factory);
+        if (cache.TryGetSheet(handle, out var sheet) && sheet is not null)
+        {
+            StyleResolver.RegisterScopedStyleSheet(arena, sheet);
+        }
+    }
 }

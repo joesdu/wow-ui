@@ -38,5 +38,6 @@
     <ProjectReference Include="..\..\samples\WowUI.Demo.Shared\WowUI.Demo.Shared.csproj" />
     <ProjectReference Include="..\..\samples\WowUI.Demo.Browser\WowUI.Demo.Browser.csproj" />
     <ProjectReference Include="..\..\samples\WowUI.Demo.Mobile\WowUI.Demo.Mobile.csproj" />
+    <ProjectReference Include="..\..\samples\WowUI.Demo.Gallery\WowUI.Demo.Gallery.csproj" />
   </ItemGroup>
 </Project>

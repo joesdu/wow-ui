@@ -10,9 +10,9 @@
 <template>
   <div class="ant-ribbon-wrapper">
     <slot />
-    <div class="ant-ribbon"
-         class:ant-ribbon-start={Placement == AntBadgeRibbonPlacement.Start}
-         style:background={ResolvedBgColor}>
+    <div ref={_ribbonNode}
+         class="ant-ribbon"
+         class:ant-ribbon-start={Placement == AntBadgeRibbonPlacement.Start}>
       <text class="ant-ribbon-text">{Text}</text>
     </div>
   </div>

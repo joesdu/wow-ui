@@ -1,5 +1,6 @@
 using System.Globalization;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -31,6 +32,8 @@ public partial class AntProgress
     internal readonly record struct ProgressStep(int Index, bool Filled);
 
     private NodeId _arcPathNode = NodeId.None;
+    private NodeId _innerTrackNode = NodeId.None;
+    private NodeId _fillBarNode = NodeId.None;
 
     /// <summary>Clamped progress percentage in <c>[0, 100]</c>.</summary>
     public float ClampedPercent => Math.Clamp(Percent, 0f, 100f);
@@ -44,7 +47,7 @@ public partial class AntProgress
     public NodeId ArcPathNode => _arcPathNode;
 
     private float EffectiveLineStrokeWidth => StrokeWidth ?? 8f;
-    private CssLength LineWidthLength => CssLength.Percent(ClampedPercent);
+    private float CircleFontSize => Math.Clamp(Size * 0.22f, 11f, 20f);
 
     private ColorRgba ResolvedStrokeColor
     {
@@ -103,6 +106,7 @@ public partial class AntProgress
             _ = TrailColor;
             _ = GapDegree;
             SyncArcVectorPath(arena);
+            SyncExplicitBarColors(arena);
         }, scheduler));
 
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
@@ -113,6 +117,35 @@ public partial class AntProgress
         var token = ProgressToken.FromAlias(theme.Alias);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, 0u);
         SyncArcVectorPath(arena);
+        SyncExplicitBarColors(arena);
+    }
+
+    private void SyncExplicitBarColors(NodeArena arena)
+    {
+        if (Type != AntProgressType.Line) return;
+        if (!_fillBarNode.IsNone && arena.IsAlive(_fillBarNode))
+        {
+            LayoutStyleTable.Edit(arena, _fillBarNode).Width = LayoutLength.Percent(ClampedPercent);
+            arena.MarkDirty(_fillBarNode, DirtyFlags.Layout | DirtyFlags.Paint);
+        }
+        MergeInlineBackground(arena, _innerTrackNode, TrailColor);
+        MergeInlineBackground(arena, _fillBarNode, StrokeColor);
+    }
+
+    private static void MergeInlineBackground(NodeArena arena, NodeId node, ColorRgba? color)
+    {
+        if (node.IsNone || !arena.IsAlive(node)) return;
+        var existing = StyleResolver.GetInlineStyle(arena, node);
+        if (!color.HasValue && (existing is null || !existing.Background.HasValue)) return;
+        var next = new StyleDeclaration
+        {
+            Width = existing?.Width ?? Optional<float>.None,
+            WidthLength = existing?.WidthLength ?? Optional<CssLength>.None,
+            Height = existing?.Height ?? Optional<float>.None,
+            HeightLength = existing?.HeightLength ?? Optional<CssLength>.None,
+            Background = color.HasValue ? color.Value : Optional<ColorRgba>.None
+        };
+        StyleResolver.SetInlineStyle(arena, node, next);
     }
 
     private void SyncArcVectorPath(NodeArena arena)

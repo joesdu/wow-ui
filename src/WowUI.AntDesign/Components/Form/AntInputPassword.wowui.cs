@@ -8,6 +8,7 @@ public partial class AntInputPassword
 {
     private readonly ScopedState<string> _uncontrolled = new(string.Empty);
     private readonly ScopedState<bool> _visible = new(false);
+    private NodeId _inputNode = NodeId.None;
 
     public string PasswordValue
     {
@@ -49,7 +50,44 @@ public partial class AntInputPassword
         _visible.Attach(ref disposables);
     }
 
-    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables) => BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+    private void HandleKeyDown(RoutedEvent evt)
+    {
+        if (Disabled) return;
+        if ((VirtualKey)evt.KeyCode == VirtualKey.Backspace)
+        {
+            var cur = PasswordValue;
+            if (cur.Length > 0) PasswordValue = cur[..^1];
+            evt.PreventDefault();
+        }
+    }
+
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        var arena = ctx.Arena;
+        if (!_inputNode.IsNone)
+        {
+            var inputNode = _inputNode;
+            var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
+            disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
+            {
+                var display = DisplayValue;
+                if (arena.IsAlive(inputNode)) arena.SetText(inputNode, display);
+            }, scheduler));
+
+            void HandleTextInput(RoutedEvent evt)
+            {
+                if (Disabled || string.IsNullOrEmpty(evt.Text)) return;
+                PasswordValue += evt.Text;
+                evt.PreventDefault();
+            }
+            arena.AddEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+            disposables.Add(new ActionDisposable(() =>
+            {
+                if (arena.IsAlive(inputNode)) arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+            }));
+        }
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
 
     protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {

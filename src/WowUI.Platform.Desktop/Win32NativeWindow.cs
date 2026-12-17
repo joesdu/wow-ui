@@ -192,6 +192,46 @@ public static class Win32InputDecoder
         text = codeUnit.ToString();
         return true;
     }
+
+    /// <summary>Decodes a Win32 <c>WM_KEYDOWN</c> / <c>WM_SYSKEYDOWN</c> <c>wParam</c> into a <see cref="VirtualKey"/>.</summary>
+    public static bool TryDecodeVirtualKey(nuint wParam, out VirtualKey key)
+    {
+        var raw = unchecked((ushort)(wParam & 0xFFFF));
+        key = raw switch
+        {
+            (ushort)VirtualKey.Backspace => VirtualKey.Backspace,
+            (ushort)VirtualKey.Tab => VirtualKey.Tab,
+            (ushort)VirtualKey.Enter => VirtualKey.Enter,
+            (ushort)VirtualKey.Escape => VirtualKey.Escape,
+            (ushort)VirtualKey.Space => VirtualKey.Space,
+            (ushort)VirtualKey.PageUp => VirtualKey.PageUp,
+            (ushort)VirtualKey.PageDown => VirtualKey.PageDown,
+            (ushort)VirtualKey.End => VirtualKey.End,
+            (ushort)VirtualKey.Home => VirtualKey.Home,
+            (ushort)VirtualKey.Left => VirtualKey.Left,
+            (ushort)VirtualKey.Up => VirtualKey.Up,
+            (ushort)VirtualKey.Right => VirtualKey.Right,
+            (ushort)VirtualKey.Down => VirtualKey.Down,
+            (ushort)VirtualKey.Insert => VirtualKey.Insert,
+            (ushort)VirtualKey.Delete => VirtualKey.Delete,
+            >= (ushort)VirtualKey.D0 and <= (ushort)VirtualKey.D9 => (VirtualKey)raw,
+            >= (ushort)VirtualKey.A and <= (ushort)VirtualKey.Z => (VirtualKey)raw,
+            >= (ushort)VirtualKey.F1 and <= (ushort)VirtualKey.F12 => (VirtualKey)raw,
+            _ => VirtualKey.None
+        };
+        return key != VirtualKey.None;
+    }
+
+    /// <summary>Builds a <see cref="KeyModifiers"/> bitmask from Win32 <c>GetKeyState</c> high-bit press flags.</summary>
+    public static KeyModifiers DecodeKeyModifiers(bool ctrlDown, bool shiftDown, bool altDown, bool metaDown)
+    {
+        var modifiers = KeyModifiers.None;
+        if (ctrlDown) modifiers |= KeyModifiers.Control;
+        if (shiftDown) modifiers |= KeyModifiers.Shift;
+        if (altDown) modifiers |= KeyModifiers.Alt;
+        if (metaDown) modifiers |= KeyModifiers.Meta;
+        return modifiers;
+    }
 }
 
 public enum DesktopKey : ushort
@@ -251,6 +291,12 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint WM_NCRBUTTONDOWN = 0x00A4;
     private const uint WM_KEYDOWN = 0x0100;
     private const uint WM_CHAR = 0x0102;
+    private const uint WM_SYSKEYDOWN = 0x0104;
+    private const int VK_SHIFT = 0x10;
+    private const int VK_CONTROL = 0x11;
+    private const int VK_MENU = 0x12;
+    private const int VK_LWIN = 0x5B;
+    private const int VK_RWIN = 0x5C;
     private const uint WM_TIMER = 0x0113;
     private const uint WM_ENTERMENULOOP = 0x0211;
     private const uint WM_EXITMENULOOP = 0x0212;
@@ -370,6 +416,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     public event Action? PointerCaptureLost;
     public event Action<MouseWheelEvent>? MouseWheel;
     public event Action<DesktopKey>? KeyDown;
+    public event Action<VirtualKey, KeyModifiers>? VirtualKeyDown;
     public event Action<string>? TextInput;
     public event Action<char>? CharReceived;
     public event Action? ImeCompositionStarted;
@@ -1468,8 +1515,20 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 return 0;
 
             case WM_KEYDOWN:
+            case WM_SYSKEYDOWN:
                 var vk = (DesktopKey)(ushort)(wParam & 0xFFFF);
-                KeyDown?.Invoke(vk);
+                if (msg == WM_KEYDOWN)
+                {
+                    KeyDown?.Invoke(vk);
+                }
+                if (Win32InputDecoder.TryDecodeVirtualKey(wParam, out var virtualKey))
+                {
+                    VirtualKeyDown?.Invoke(virtualKey, ReadCurrentKeyModifiers());
+                }
+                if (msg == WM_SYSKEYDOWN)
+                {
+                    break;
+                }
                 return 0;
 
             case WM_CHAR:
@@ -1866,6 +1925,23 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private static partial nint CreateWindowExW(
         uint dwExStyle, char* lpClassName, char* lpWindowName, uint dwStyle,
         int x, int y, int nWidth, int nHeight, nint hWndParent, nint hMenu, nint hInstance, nint lpParam);
+
+    private static KeyModifiers ReadCurrentKeyModifiers()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return KeyModifiers.None;
+        }
+
+        return Win32InputDecoder.DecodeKeyModifiers(
+            ctrlDown: (GetKeyState(VK_CONTROL) & 0x8000) != 0,
+            shiftDown: (GetKeyState(VK_SHIFT) & 0x8000) != 0,
+            altDown: (GetKeyState(VK_MENU) & 0x8000) != 0,
+            metaDown: ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0);
+    }
+
+    [LibraryImport("user32.dll")]
+    private static partial short GetKeyState(int nVirtKey);
 
     [LibraryImport("user32.dll")]
     private static partial int ShowWindow(nint hWnd, int nCmdShow);
