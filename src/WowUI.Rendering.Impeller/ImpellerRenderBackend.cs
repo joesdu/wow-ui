@@ -42,6 +42,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     private readonly record struct ParagraphCacheKey(string Text, float FontSize, uint ColorRgba, int LayoutWidthPx);
     private readonly record struct MeasureCacheKey(string Text, float FontSize, int FontWeight, float LineHeight, string Family, int MaxWidthQuarterPx);
     private readonly record struct CachedNativeLayer(uint Version, ImpellerDisplayList DisplayList, int CommandCount);
+    private readonly record struct CachedNativeParagraph(ImpellerParagraph Paragraph, long LastUsedFrame);
 
     private sealed class RichParagraphCacheKey : IEquatable<RichParagraphCacheKey>
     {
@@ -163,6 +164,11 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     }
 
     private const float UnconstrainedParagraphWidth = 100_000f;
+    private const int MaxPlainParagraphCacheEntries = 128;
+    private const int MaxRichParagraphCacheEntries = 48;
+    private const int MaxTextMetricsCacheEntries = 384;
+    private const int MaxBlurMaskFilterCacheEntries = 32;
+    private const long StaleParagraphFrameAge = 6L;
 
     private ImpellerGraphicsApi _graphicsApi;
     private readonly ImpellerFontRegistry _fontRegistry;
@@ -170,8 +176,11 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     private readonly Lock _lifecycleLock = new();
     private readonly Lock _metricsCacheLock = new();
     private readonly Lock _statsLock = new();
-    private readonly Dictionary<ParagraphCacheKey, ImpellerParagraph> _nativeParagraphCache = new();
-    private readonly Dictionary<RichParagraphCacheKey, ImpellerParagraph> _nativeRichParagraphCache = new();
+    private readonly Dictionary<ParagraphCacheKey, CachedNativeParagraph> _nativeParagraphCache = new();
+    private readonly Dictionary<RichParagraphCacheKey, CachedNativeParagraph> _nativeRichParagraphCache = new();
+    private readonly List<ParagraphCacheKey> _stalePlainParagraphKeys = new(32);
+    private readonly List<RichParagraphCacheKey> _staleRichParagraphKeys = new(16);
+    private readonly Dictionary<int, ImpellerMaskFilter> _blurMaskFilterCache = new();
     private readonly Dictionary<uint, CachedNativeLayer> _nativeLayerCache = new();
     private readonly Dictionary<uint, uint> _headlessLayerVersions = new();
     private readonly Dictionary<MeasureCacheKey, TextMetrics> _textMetricsCache = new();
@@ -179,6 +188,17 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     private readonly List<ScriptFontRun> _scriptRunScratch = new(8);
     private readonly ImpellerTextureCache _textureCache;
     private readonly ImpellerTextMeasurer _textMeasurer;
+
+    // Reusable raster-thread native paints (eliminates 40-60 native ImpellerPaint alloc/free calls per frame)
+    private ImpellerPaint? _rasterClearPaint;
+    private ImpellerPaint? _rasterFillPaint;
+    private ImpellerPaint? _rasterStrokePaint;
+    private ImpellerPaint? _rasterLayerPaint;
+    private ImpellerPaint? _rasterShadowSolidPaint;
+    private ImpellerPaint? _rasterShadowBlurPaint;
+    private ImpellerPaint? _rasterGradPaint;
+    private ImpellerPaint? _rasterImgPaint;
+    private long _rasterFrameIndex;
 
     private RenderExecutionMode _executionMode;
     private ImpellerRasterThread? _rasterThread;
@@ -222,6 +242,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     private bool _swapchainNeedsRecreate;
     private int _swapchainRecreateCount;
     private int _swapchainRecoveryRetries;
+    private bool _preferUncappedPresentMode;
 
     private int _submittedFrames;
     private int _completedFrames;
@@ -563,7 +584,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             Volatile.Write(ref _swapchainNeedsRecreate, false);
 
             var t0 = Stopwatch.GetTimestamp();
-            _vulkanLoader = new Win32VulkanLoader();
+            _vulkanLoader = new Win32VulkanLoader { PreferUncappedPresentMode = _preferUncappedPresentMode };
             var tLoader = Stopwatch.GetTimestamp();
 
             Func<nint, nint, nint> procResolver = _vulkanLoader.GetInstanceProcAddr;
@@ -1189,6 +1210,34 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     /// In <see cref="RenderExecutionMode.DualThreadPipelined"/> mode, runs through a clean synchronous Raster barrier
     /// so swapchain disposal/recreation never races with in-flight Vulkan acquire/draw/present calls.
     /// </summary>
+    /// <summary>Human-readable active Vulkan swapchain present mode (<c>MAILBOX</c>, <c>IMMEDIATE</c>, or <c>FIFO</c>).</summary>
+    public string ActiveVulkanPresentMode => _vulkanLoader?.LastPresentModeName ?? "FIFO";
+
+    /// <summary>
+    /// Configures whether the Win32 Vulkan swapchain prefers uncapped/high-refresh present modes
+    /// (<c>MAILBOX</c> / <c>IMMEDIATE</c>) over hardware <c>FIFO</c> VSync, recreating the swapchain cleanly on change.
+    /// </summary>
+    public void SetPreferUncappedPresentMode(bool preferUncapped)
+    {
+        ThrowIfOnRasterThread(nameof(SetPreferUncappedPresentMode));
+        if (IsDisposed) return;
+
+        lock (_lifecycleLock)
+        {
+            if (IsDisposed) return;
+            var changed = _preferUncappedPresentMode != preferUncapped;
+            _preferUncappedPresentMode = preferUncapped;
+            if (_vulkanLoader is not null)
+            {
+                _vulkanLoader.PreferUncappedPresentMode = preferUncapped;
+            }
+            if (changed && ActiveSurfaceKind == ImpellerSurfaceKind.Win32Vulkan && _swapchain is not null)
+            {
+                Volatile.Write(ref _swapchainNeedsRecreate, true);
+            }
+        }
+    }
+
     public void OnSurfaceChanged(int physicalWidth, int physicalHeight, float scaleFactor = 1f)
     {
         ThrowIfOnRasterThread(nameof(OnSurfaceChanged));
@@ -1322,10 +1371,15 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
         var t0 = Stopwatch.GetTimestamp();
         Volatile.Write(ref _lastRasterThreadId, Environment.CurrentManagedThreadId);
+        _rasterFrameIndex++;
 
         if (Interlocked.Exchange(ref _nativeParagraphCachesDirty, 0) != 0)
         {
             ClearNativeParagraphCachesCore();
+        }
+        else if ((_rasterFrameIndex & 31L) == 0L)
+        {
+            SweepStaleNativeParagraphs();
         }
 
         RasterFrameExecuting?.Invoke(displayList);
@@ -1435,29 +1489,24 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         }
 
         // 1. Clear framebuffer to active AntD theme layout background
-        using (var clearPaint = ImpellerPaint.New())
+        var clearPaint = EnsureRasterPaint(ref _rasterClearPaint, ImpellerDrawStyle.kImpellerDrawStyleFill);
+        if (clearPaint is not null)
         {
-            if (clearPaint is not null)
-            {
-                clearPaint.SetColor(ToImpellerColor(displayList.ClearColorRgba));
-                clearPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
-                builder.DrawPaint(clearPaint);
-            }
+            clearPaint.SetColor(ToImpellerColor(displayList.ClearColorRgba));
+            builder.DrawPaint(clearPaint);
         }
 
         // 2. Apply High-DPI logical-to-physical scale
         builder.Save();
         builder.Scale(clampedScale, clampedScale);
 
-        using var fillPaint = ImpellerPaint.New();
-        using var strokePaint = ImpellerPaint.New();
+        var fillPaint = EnsureRasterPaint(ref _rasterFillPaint, ImpellerDrawStyle.kImpellerDrawStyleFill);
+        var strokePaint = EnsureRasterPaint(ref _rasterStrokePaint, ImpellerDrawStyle.kImpellerDrawStyleStroke);
         if (fillPaint is null || strokePaint is null)
         {
+            builder.Restore();
             return null;
         }
-
-        fillPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
-        strokePaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleStroke);
 
         // 3. Replay platform-agnostic WowUI DisplayList IR onto Impeller GPU commands (with cached RepaintBoundary layers)
         ReplayCommands(displayList, displayList, builder, fillPaint, strokePaint);
@@ -1694,21 +1743,19 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
                     break;
 
                 case DisplayListCommandKind.PushSaveLayer:
-                    using (var layerPaint = ImpellerPaint.New())
+                    var layerPaint = EnsureRasterPaint(ref _rasterLayerPaint, ImpellerDrawStyle.kImpellerDrawStyleFill);
+                    if (layerPaint is not null)
                     {
-                        if (layerPaint is not null)
-                        {
-                            var alpha = (int)MathF.Round(Math.Clamp(cmd.Opacity, 0f, 1f) * 255f);
-                            layerPaint.SetColor(ImpellerColor.FromArgb(alpha, 255, 255, 255));
-                            var bounds = cmd.Rect.Width > 0f && cmd.Rect.Height > 0f
-                                ? ToImpellerRect(cmd.Rect)
-                                : new ImpellerRect(0, 0, 16384, 16384);
-                            builder.SaveLayer(bounds, layerPaint, null!);
-                        }
-                        else
-                        {
-                            builder.Save();
-                        }
+                        var alpha = (int)MathF.Round(Math.Clamp(cmd.Opacity, 0f, 1f) * 255f);
+                        layerPaint.SetColor(ImpellerColor.FromArgb(alpha, 255, 255, 255));
+                        var bounds = cmd.Rect.Width > 0f && cmd.Rect.Height > 0f
+                            ? ToImpellerRect(cmd.Rect)
+                            : new ImpellerRect(0, 0, 16384, 16384);
+                        builder.SaveLayer(bounds, layerPaint, null!);
+                    }
+                    else
+                    {
+                        builder.Save();
                     }
                     break;
 
@@ -2120,38 +2167,160 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         {
             var key = new ParagraphCacheKey(text, fontSize, colorRgba, layoutWidthPx);
             if (_nativeParagraphCache.TryGetValue(key, out var cached))
-                return cached;
-
-            if (_nativeParagraphCache.Count > 512)
             {
-                foreach (var p in _nativeParagraphCache.Values) p.Dispose();
-                _nativeParagraphCache.Clear();
+                if (cached.LastUsedFrame != _rasterFrameIndex)
+                {
+                    _nativeParagraphCache[key] = cached with { LastUsedFrame = _rasterFrameIndex };
+                }
+                return cached.Paragraph;
+            }
+
+            if (_nativeParagraphCache.Count >= MaxPlainParagraphCacheEntries)
+            {
+                SweepStalePlainParagraphs(evictIfStillFull: true);
             }
 
             var paragraph = BuildNativeParagraph(text, fontSize, colorRgba, layoutWidthPx, style: null);
             if (paragraph is not null)
             {
-                _nativeParagraphCache[key] = paragraph;
+                _nativeParagraphCache[key] = new CachedNativeParagraph(paragraph, _rasterFrameIndex);
             }
             return paragraph;
         }
 
         var richKey = new RichParagraphCacheKey(text, fontSize, colorRgba, layoutWidthPx, style);
         if (_nativeRichParagraphCache.TryGetValue(richKey, out var cachedRich))
-            return cachedRich;
-
-        if (_nativeRichParagraphCache.Count > 256)
         {
-            foreach (var p in _nativeRichParagraphCache.Values) p.Dispose();
-            _nativeRichParagraphCache.Clear();
+            if (cachedRich.LastUsedFrame != _rasterFrameIndex)
+            {
+                _nativeRichParagraphCache[richKey] = cachedRich with { LastUsedFrame = _rasterFrameIndex };
+            }
+            return cachedRich.Paragraph;
+        }
+
+        if (_nativeRichParagraphCache.Count >= MaxRichParagraphCacheEntries)
+        {
+            SweepStaleRichParagraphs(evictIfStillFull: true);
         }
 
         var richParagraph = BuildNativeParagraph(text, fontSize, colorRgba, layoutWidthPx, style);
         if (richParagraph is not null)
         {
-            _nativeRichParagraphCache[richKey] = richParagraph;
+            _nativeRichParagraphCache[richKey] = new CachedNativeParagraph(richParagraph, _rasterFrameIndex);
         }
         return richParagraph;
+    }
+
+    private void SweepStaleNativeParagraphs()
+    {
+        if (_nativeParagraphCache.Count > 48)
+        {
+            SweepStalePlainParagraphs(evictIfStillFull: false);
+        }
+        if (_nativeRichParagraphCache.Count > 16)
+        {
+            SweepStaleRichParagraphs(evictIfStillFull: false);
+        }
+    }
+
+    private void SweepStalePlainParagraphs(bool evictIfStillFull)
+    {
+        _stalePlainParagraphKeys.Clear();
+        var cutoff = _rasterFrameIndex - StaleParagraphFrameAge;
+        foreach (var pair in _nativeParagraphCache)
+        {
+            if (pair.Value.LastUsedFrame <= cutoff)
+            {
+                _stalePlainParagraphKeys.Add(pair.Key);
+            }
+        }
+
+        for (var i = 0; i < _stalePlainParagraphKeys.Count; i++)
+        {
+            var k = _stalePlainParagraphKeys[i];
+            if (_nativeParagraphCache.Remove(k, out var evicted))
+            {
+                evicted.Paragraph.Dispose();
+            }
+        }
+        _stalePlainParagraphKeys.Clear();
+
+        if (evictIfStillFull && _nativeParagraphCache.Count >= MaxPlainParagraphCacheEntries)
+        {
+            foreach (var pair in _nativeParagraphCache)
+            {
+                if (pair.Value.LastUsedFrame < _rasterFrameIndex)
+                {
+                    _stalePlainParagraphKeys.Add(pair.Key);
+                }
+            }
+            if (_stalePlainParagraphKeys.Count > 0)
+            {
+                for (var i = 0; i < _stalePlainParagraphKeys.Count; i++)
+                {
+                    if (_nativeParagraphCache.Remove(_stalePlainParagraphKeys[i], out var evicted))
+                    {
+                        evicted.Paragraph.Dispose();
+                    }
+                }
+                _stalePlainParagraphKeys.Clear();
+            }
+            else
+            {
+                foreach (var entry in _nativeParagraphCache.Values) entry.Paragraph.Dispose();
+                _nativeParagraphCache.Clear();
+            }
+        }
+    }
+
+    private void SweepStaleRichParagraphs(bool evictIfStillFull)
+    {
+        _staleRichParagraphKeys.Clear();
+        var cutoff = _rasterFrameIndex - StaleParagraphFrameAge;
+        foreach (var pair in _nativeRichParagraphCache)
+        {
+            if (pair.Value.LastUsedFrame <= cutoff)
+            {
+                _staleRichParagraphKeys.Add(pair.Key);
+            }
+        }
+
+        for (var i = 0; i < _staleRichParagraphKeys.Count; i++)
+        {
+            var k = _staleRichParagraphKeys[i];
+            if (_nativeRichParagraphCache.Remove(k, out var evicted))
+            {
+                evicted.Paragraph.Dispose();
+            }
+        }
+        _staleRichParagraphKeys.Clear();
+
+        if (evictIfStillFull && _nativeRichParagraphCache.Count >= MaxRichParagraphCacheEntries)
+        {
+            foreach (var pair in _nativeRichParagraphCache)
+            {
+                if (pair.Value.LastUsedFrame < _rasterFrameIndex)
+                {
+                    _staleRichParagraphKeys.Add(pair.Key);
+                }
+            }
+            if (_staleRichParagraphKeys.Count > 0)
+            {
+                for (var i = 0; i < _staleRichParagraphKeys.Count; i++)
+                {
+                    if (_nativeRichParagraphCache.Remove(_staleRichParagraphKeys[i], out var evicted))
+                    {
+                        evicted.Paragraph.Dispose();
+                    }
+                }
+                _staleRichParagraphKeys.Clear();
+            }
+            else
+            {
+                foreach (var entry in _nativeRichParagraphCache.Values) entry.Paragraph.Dispose();
+                _nativeRichParagraphCache.Clear();
+            }
+        }
     }
 
     /// <summary>
@@ -2325,7 +2494,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         {
             lock (_metricsCacheLock)
             {
-                if (_textMetricsCache.Count > 1024)
+                if (_textMetricsCache.Count >= MaxTextMetricsCacheEntries)
                 {
                     _textMetricsCache.Clear();
                 }
@@ -2611,9 +2780,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
     private void ClearNativeParagraphCachesCore()
     {
-        foreach (var p in _nativeParagraphCache.Values) p.Dispose();
+        foreach (var entry in _nativeParagraphCache.Values) entry.Paragraph.Dispose();
         _nativeParagraphCache.Clear();
-        foreach (var p in _nativeRichParagraphCache.Values) p.Dispose();
+        foreach (var entry in _nativeRichParagraphCache.Values) entry.Paragraph.Dispose();
         _nativeRichParagraphCache.Clear();
     }
 
@@ -2792,7 +2961,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         };
     }
 
-    private static void DrawBoxShadowCommand(ImpellerDisplayListBuilder builder, in DisplayListCommand cmd)
+    private void DrawBoxShadowCommand(ImpellerDisplayListBuilder builder, in DisplayListCommand cmd)
     {
         var shadow = cmd.BoxShadow;
         if (!shadow.IsVisible || cmd.Rect.Width <= 0f || cmd.Rect.Height <= 0f)
@@ -2806,129 +2975,113 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         var blurRadius = MathF.Max(0f, shadow.BlurRadius);
         // W3C CSS Backgrounds & Borders L3 §7.1: Gaussian blur standard deviation sigma = blur-radius / 2.
         var sigma = blurRadius * 0.5f;
+        var hasBlur = sigma > 0.001f;
 
-        using var shadowPaint = ImpellerPaint.New();
+        var shadowPaint = hasBlur
+            ? EnsureRasterPaint(ref _rasterShadowBlurPaint, ImpellerDrawStyle.kImpellerDrawStyleFill)
+            : EnsureRasterPaint(ref _rasterShadowSolidPaint, ImpellerDrawStyle.kImpellerDrawStyleFill);
         if (shadowPaint is null) return;
 
-        shadowPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
         shadowPaint.SetColor(ToImpellerColor(shadow.ColorRgba));
-
-        ImpellerMaskFilter? maskFilter = null;
-        try
+        if (hasBlur)
         {
-            if (!shadow.Inset)
+            var maskFilter = GetOrCreateBlurMaskFilter(sigma);
+            if (maskFilter is not null)
             {
-                var spread = shadow.SpreadRadius;
-                var sw = cmd.Rect.Width + spread * 2f;
-                var sh = cmd.Rect.Height + spread * 2f;
-                if (sw <= 0f || sh <= 0f) return;
-
-                var shadowRect = new ImpellerRect
-                {
-                    X = cmd.Rect.X + shadow.OffsetX - spread,
-                    Y = cmd.Rect.Y + shadow.OffsetY - spread,
-                    Width = sw,
-                    Height = sh
-                };
-                var shadowRadius = BoxShadowEffect.ComputeSpreadCornerRadius(elemRadius, spread);
-
-                if (sigma > 0.001f)
-                {
-                    maskFilter = ImpellerMaskFilter.CreateBlurNew(ImpellerBlurStyle.kImpellerBlurStyleNormal, sigma);
-                    if (maskFilter is not null)
-                    {
-                        shadowPaint.SetMaskFilter(maskFilter);
-                    }
-                }
-
-                builder.Save();
-                if (elemRadius > 0f)
-                {
-                    builder.ClipRoundedRect(elemRect, elemRadii, ImpellerClipOperation.kImpellerClipOperationDifference);
-                }
-                else
-                {
-                    builder.ClipRect(elemRect, ImpellerClipOperation.kImpellerClipOperationDifference);
-                }
-
-                if (shadowRadius > 0f)
-                {
-                    builder.DrawRoundedRect(shadowRect, ToUniformRadii(shadowRadius), shadowPaint);
-                }
-                else
-                {
-                    builder.DrawRect(shadowRect, shadowPaint);
-                }
-
-                builder.Restore();
-                return;
+                shadowPaint.SetMaskFilter(maskFilter);
             }
+        }
 
-            // Inset box-shadow: clip to element interior, then draw blurred inverse ring around the inner cutout hole.
-            var insetSpread = shadow.SpreadRadius;
-            var holeW = cmd.Rect.Width - insetSpread * 2f;
-            var holeH = cmd.Rect.Height - insetSpread * 2f;
+        if (!shadow.Inset)
+        {
+            var spread = shadow.SpreadRadius;
+            var sw = cmd.Rect.Width + spread * 2f;
+            var sh = cmd.Rect.Height + spread * 2f;
+            if (sw <= 0f || sh <= 0f) return;
+
+            var shadowRect = new ImpellerRect
+            {
+                X = cmd.Rect.X + shadow.OffsetX - spread,
+                Y = cmd.Rect.Y + shadow.OffsetY - spread,
+                Width = sw,
+                Height = sh
+            };
+            var shadowRadius = BoxShadowEffect.ComputeSpreadCornerRadius(elemRadius, spread);
 
             builder.Save();
             if (elemRadius > 0f)
             {
-                builder.ClipRoundedRect(elemRect, elemRadii, ImpellerClipOperation.kImpellerClipOperationIntersect);
+                builder.ClipRoundedRect(elemRect, elemRadii, ImpellerClipOperation.kImpellerClipOperationDifference);
             }
             else
             {
-                builder.ClipRect(elemRect, ImpellerClipOperation.kImpellerClipOperationIntersect);
+                builder.ClipRect(elemRect, ImpellerClipOperation.kImpellerClipOperationDifference);
             }
 
-            if (holeW <= 0f || holeH <= 0f)
+            if (shadowRadius > 0f)
             {
-                builder.DrawRect(elemRect, shadowPaint);
-                builder.Restore();
-                return;
+                builder.DrawRoundedRect(shadowRect, ToUniformRadii(shadowRadius), shadowPaint);
+            }
+            else
+            {
+                builder.DrawRect(shadowRect, shadowPaint);
             }
 
-            var holeRect = new ImpellerRect
-            {
-                X = cmd.Rect.X + shadow.OffsetX + insetSpread,
-                Y = cmd.Rect.Y + shadow.OffsetY + insetSpread,
-                Width = holeW,
-                Height = holeH
-            };
-            var holeRadius = insetSpread >= 0f
-                ? (elemRadius > 0f ? MathF.Max(0f, elemRadius - insetSpread) : 0f)
-                : BoxShadowEffect.ComputeSpreadCornerRadius(elemRadius, -insetSpread);
-
-            var pad = MathF.Max(32f, blurRadius * 3f + MathF.Abs(shadow.OffsetX) + MathF.Abs(shadow.OffsetY) + MathF.Abs(insetSpread) + 16f);
-            var outerLeft = MathF.Min(elemRect.X, holeRect.X) - pad;
-            var outerTop = MathF.Min(elemRect.Y, holeRect.Y) - pad;
-            var outerRight = MathF.Max(elemRect.X + elemRect.Width, holeRect.X + holeRect.Width) + pad;
-            var outerBottom = MathF.Max(elemRect.Y + elemRect.Height, holeRect.Y + holeRect.Height) + pad;
-            var outerRect = new ImpellerRect
-            {
-                X = outerLeft,
-                Y = outerTop,
-                Width = outerRight - outerLeft,
-                Height = outerBottom - outerTop
-            };
-
-            if (sigma > 0.001f)
-            {
-                maskFilter = ImpellerMaskFilter.CreateBlurNew(ImpellerBlurStyle.kImpellerBlurStyleNormal, sigma);
-                if (maskFilter is not null)
-                {
-                    shadowPaint.SetMaskFilter(maskFilter);
-                }
-            }
-
-            builder.DrawRoundedRectDifference(outerRect, ToUniformRadii(0f), holeRect, ToUniformRadii(holeRadius), shadowPaint);
             builder.Restore();
+            return;
         }
-        finally
+
+        // Inset box-shadow: clip to element interior, then draw blurred inverse ring around the inner cutout hole.
+        var insetSpread = shadow.SpreadRadius;
+        var holeW = cmd.Rect.Width - insetSpread * 2f;
+        var holeH = cmd.Rect.Height - insetSpread * 2f;
+
+        builder.Save();
+        if (elemRadius > 0f)
         {
-            maskFilter?.Dispose();
+            builder.ClipRoundedRect(elemRect, elemRadii, ImpellerClipOperation.kImpellerClipOperationIntersect);
         }
+        else
+        {
+            builder.ClipRect(elemRect, ImpellerClipOperation.kImpellerClipOperationIntersect);
+        }
+
+        if (holeW <= 0f || holeH <= 0f)
+        {
+            builder.DrawRect(elemRect, shadowPaint);
+            builder.Restore();
+            return;
+        }
+
+        var holeRect = new ImpellerRect
+        {
+            X = cmd.Rect.X + shadow.OffsetX + insetSpread,
+            Y = cmd.Rect.Y + shadow.OffsetY + insetSpread,
+            Width = holeW,
+            Height = holeH
+        };
+        var holeRadius = insetSpread >= 0f
+            ? (elemRadius > 0f ? MathF.Max(0f, elemRadius - insetSpread) : 0f)
+            : BoxShadowEffect.ComputeSpreadCornerRadius(elemRadius, -insetSpread);
+
+        var pad = MathF.Max(32f, blurRadius * 3f + MathF.Abs(shadow.OffsetX) + MathF.Abs(shadow.OffsetY) + MathF.Abs(insetSpread) + 16f);
+        var outerLeft = MathF.Min(elemRect.X, holeRect.X) - pad;
+        var outerTop = MathF.Min(elemRect.Y, holeRect.Y) - pad;
+        var outerRight = MathF.Max(elemRect.X + elemRect.Width, holeRect.X + holeRect.Width) + pad;
+        var outerBottom = MathF.Max(elemRect.Y + elemRect.Height, holeRect.Y + holeRect.Height) + pad;
+        var outerRect = new ImpellerRect
+        {
+            X = outerLeft,
+            Y = outerTop,
+            Width = outerRight - outerLeft,
+            Height = outerBottom - outerTop
+        };
+
+        builder.DrawRoundedRectDifference(outerRect, ToUniformRadii(0f), holeRect, ToUniformRadii(holeRadius), shadowPaint);
+        builder.Restore();
     }
 
-    private static void DrawLinearGradientCommand(
+    private void DrawLinearGradientCommand(
         ImpellerDisplayListBuilder builder,
         in DisplayListCommand cmd,
         LinearGradientBrush gradient)
@@ -2970,10 +3123,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
                 offsets,
                 ToImpellerTileMode(gradient.TileMode),
                 transformation: null);
-            using var gradPaint = ImpellerPaint.New();
+            var gradPaint = EnsureRasterPaint(ref _rasterGradPaint, ImpellerDrawStyle.kImpellerDrawStyleFill);
             if (colorSource is null || gradPaint is null) return;
 
-            gradPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
             gradPaint.SetColor(ImpellerColor.FromArgb(255, 255, 255, 255));
             gradPaint.SetColorSource(colorSource);
 
@@ -2994,7 +3146,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         }
     }
 
-    private static void DrawRadialGradientCommand(
+    private void DrawRadialGradientCommand(
         ImpellerDisplayListBuilder builder,
         in DisplayListCommand cmd,
         RadialGradientBrush gradient)
@@ -3032,10 +3184,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
                 offsets,
                 ToImpellerTileMode(gradient.TileMode),
                 transformation: null);
-            using var gradPaint = ImpellerPaint.New();
+            var gradPaint = EnsureRasterPaint(ref _rasterGradPaint, ImpellerDrawStyle.kImpellerDrawStyleFill);
             if (colorSource is null || gradPaint is null) return;
 
-            gradPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
             gradPaint.SetColor(ImpellerColor.FromArgb(255, 255, 255, 255));
             gradPaint.SetColorSource(colorSource);
 
@@ -3086,7 +3237,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
         try
         {
-            using var imgPaint = ImpellerPaint.New();
+            var imgPaint = EnsureRasterPaint(ref _rasterImgPaint, ImpellerDrawStyle.kImpellerDrawStyleFill);
             if (imgPaint is null) return;
 
             var alpha = (int)MathF.Round(Math.Clamp(cmd.Opacity, 0f, 1f) * 255f);
@@ -3186,6 +3337,51 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         return ImpellerGraphicsApi.Vulkan;
     }
 
+    private static ImpellerPaint? EnsureRasterPaint(ref ImpellerPaint? slot, ImpellerDrawStyle drawStyle)
+    {
+        if (slot is not null) return slot;
+        var created = ImpellerPaint.New();
+        if (created is not null)
+        {
+            created.SetDrawStyle(drawStyle);
+            slot = created;
+        }
+        return slot;
+    }
+
+    private ImpellerMaskFilter? GetOrCreateBlurMaskFilter(float sigma)
+    {
+        var key = (int)MathF.Round(sigma * 100f);
+        if (_blurMaskFilterCache.TryGetValue(key, out var cached)) return cached;
+
+        if (_blurMaskFilterCache.Count >= MaxBlurMaskFilterCacheEntries)
+        {
+            foreach (var mf in _blurMaskFilterCache.Values) mf.Dispose();
+            _blurMaskFilterCache.Clear();
+        }
+
+        var created = ImpellerMaskFilter.CreateBlurNew(ImpellerBlurStyle.kImpellerBlurStyleNormal, sigma);
+        if (created is not null)
+        {
+            _blurMaskFilterCache[key] = created;
+        }
+        return created;
+    }
+
+    private void DisposeRasterScratchObjectsCore()
+    {
+        _rasterClearPaint?.Dispose(); _rasterClearPaint = null;
+        _rasterFillPaint?.Dispose(); _rasterFillPaint = null;
+        _rasterStrokePaint?.Dispose(); _rasterStrokePaint = null;
+        _rasterLayerPaint?.Dispose(); _rasterLayerPaint = null;
+        _rasterShadowSolidPaint?.Dispose(); _rasterShadowSolidPaint = null;
+        _rasterShadowBlurPaint?.Dispose(); _rasterShadowBlurPaint = null;
+        _rasterGradPaint?.Dispose(); _rasterGradPaint = null;
+        _rasterImgPaint?.Dispose(); _rasterImgPaint = null;
+        foreach (var mf in _blurMaskFilterCache.Values) mf.Dispose();
+        _blurMaskFilterCache.Clear();
+    }
+
     private void ReleaseGpuResourcesCore()
     {
         foreach (var layer in _nativeLayerCache.Values) layer.DisplayList.Dispose();
@@ -3195,6 +3391,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         _textureCache.Clear();
 
         ClearNativeParagraphCachesCore();
+        DisposeRasterScratchObjectsCore();
         lock (_metricsCacheLock)
         {
             _textMetricsCache.Clear();

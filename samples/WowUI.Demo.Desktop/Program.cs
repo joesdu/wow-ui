@@ -61,6 +61,19 @@ var devtoolsTest = args.Contains("--devtools-test", StringComparer.OrdinalIgnore
 var perfShowcaseTest = args.Contains("--perf-showcase-test", StringComparer.OrdinalIgnoreCase);
 var compatShowcaseTest = args.Contains("--compat-showcase-test", StringComparer.OrdinalIgnoreCase);
 var basicDemoMode = args.Contains("--basic", StringComparer.OrdinalIgnoreCase);
+var paceIdx = Array.FindIndex(args, a => string.Equals(a, "--pace", StringComparison.OrdinalIgnoreCase));
+var requestedPace = FramePaceMode.Fps120;
+if (paceIdx >= 0 && paceIdx + 1 < args.Length)
+{
+    requestedPace = args[paceIdx + 1].ToLowerInvariant() switch
+    {
+        "vsync" or "60" => FramePaceMode.VSync,
+        "120" or "120hz" => FramePaceMode.Fps120,
+        "240" or "240hz" => FramePaceMode.Fps240,
+        "max" or "uncapped" or "off" => FramePaceMode.Uncapped,
+        _ => FramePaceMode.Fps120
+    };
+}
 var singleThreadMode = args.Contains("--single-thread", StringComparer.OrdinalIgnoreCase);
 var eagerFonts = args.Contains("--eager-fonts", StringComparer.OrdinalIgnoreCase);
 var holdMsIdx = Array.FindIndex(args, a => string.Equals(a, "--hold-ms", StringComparison.OrdinalIgnoreCase));
@@ -110,7 +123,7 @@ if (!OperatingSystem.IsWindows())
     return 0;
 }
 
-return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, animationTest, a11yTest, devtoolsTest, perfShowcaseTest, compatShowcaseTest, basicDemoMode, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
+return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, animationTest, a11yTest, devtoolsTest, perfShowcaseTest, compatShowcaseTest, basicDemoMode, requestedPace, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
 
 static int RunNativeWin32ImpellerDemo(
     int smokeTestFrames,
@@ -130,6 +143,7 @@ static int RunNativeWin32ImpellerDemo(
     bool perfShowcaseTest,
     bool compatShowcaseTest,
     bool basicDemoMode,
+    FramePaceMode requestedPace,
     bool singleThreadMode,
     bool eagerFonts,
     string? screenshotPath,
@@ -401,6 +415,7 @@ static int RunNativeWin32ImpellerDemo(
     void MountBasicShowcase()
     {
         ClearTransientInputState();
+        backend.SetPreferUncappedPresentMode(false);
         perfLabWatcher?.Dispose();
         perfLabWatcher = null;
         perfLabHandle?.Dispose();
@@ -520,21 +535,23 @@ static int RunNativeWin32ImpellerDemo(
             {
                 bag.Set("PerfLab.IsPerfTab", lab.IsPerfTab.Peek());
                 bag.Set("PerfLab.IsPlaying", lab.IsPlaying.Peek());
-                bag.Set("PerfLab.IsVsyncEnabled", lab.IsVsyncEnabled.Peek());
+                bag.Set("PerfLab.PaceMode", (int)lab.PaceMode);
                 bag.Set("PerfLab.LoadTier", (int)lab.LoadTier);
             },
             RestoreState = (lab, bag) =>
             {
                 if (bag.TryGet<bool>("PerfLab.IsPerfTab", out var isPerf)) lab.IsPerfTab.Value = isPerf;
                 if (bag.TryGet<bool>("PerfLab.IsPlaying", out var playing)) lab.IsPlaying.Value = playing;
-                if (bag.TryGet<bool>("PerfLab.IsVsyncEnabled", out var vsync)) lab.IsVsyncEnabled.Value = vsync;
+                if (bag.TryGet<int>("PerfLab.PaceMode", out var paceVal)) lab.SetPaceMode((FramePaceMode)paceVal);
             },
             ConfigureAndApplyTheme = (lab, a, cache) =>
             {
                 lab.OnCycleTheme = CycleTheme;
                 lab.OnToggleF12 = ToggleF12;
                 lab.OnSwitchToBasicDemo = MountBasicShowcase;
+                lab.OnPaceModeChanged = mode => backend.SetPreferUncappedPresentMode(mode != FramePaceMode.VSync);
                 lab.SetF12Active(f12Enabled);
+                lab.SetPaceMode(requestedPace);
                 lab.ApplyTheme(a, configProvider.Theme.Value, cache);
                 lab.AttachRuntime(
                     a,
@@ -542,7 +559,7 @@ static int RunNativeWin32ImpellerDemo(
                     cache,
                     themeProvider: () => configProvider.Theme.Value,
                     rasterMsProvider: () => backend.LastRasterMs,
-                    executionModeProvider: () => backend.ExecutionMode.ToString(),
+                    executionModeProvider: () => $"{backend.ExecutionMode} · {backend.ActiveVulkanPresentMode}",
                     presentedFramesProvider: () => backend.GpuPresentedFrames);
             },
             OnError = ex => Console.Error.WriteLine($"[HotReload Error] PerfLabApp: {ex.Message}")
@@ -786,7 +803,7 @@ static int RunNativeWin32ImpellerDemo(
                 TogglePerfLabMode();
                 break;
             case VirtualKey.V:
-                perfLabHandle?.Component.ToggleVsync();
+                perfLabHandle?.Component.CyclePaceMode();
                 break;
             case VirtualKey.D1:
                 perfLabHandle?.Component.SetLoadTier(PerfLoadTier.Normal);
@@ -1009,6 +1026,8 @@ static int RunNativeWin32ImpellerDemo(
 
     var renderedFrames = 0;
     FrameMetrics lastMetrics = default;
+    var inStepFrame = false;
+    long lastPaceTimestamp = 0;
 
     var idleStarted = false;
     var idleFailed = false;
@@ -1020,17 +1039,12 @@ static int RunNativeWin32ImpellerDemo(
     var idleStartRendered = 0;
     var idleInputEvents = 0;
 
-    window.Resized += (_, _, _) => { if (idleStarted) idleInputEvents++; };
-    window.PointerMoved += (_, _) => { if (idleStarted) idleInputEvents++; };
-    window.PointerDown += (_, _) => { if (idleStarted) idleInputEvents++; };
-    window.PointerUp += (_, _) => { if (idleStarted) idleInputEvents++; };
-    window.KeyDown += _ => { if (idleStarted) idleInputEvents++; };
-
-    try
+    FrameMetrics StepLiveFrame(bool fromModalLoop)
     {
-        while (window.PollEvents())
+        if (inStepFrame || window.IsClosing) return lastMetrics;
+        inStepFrame = true;
+        try
         {
-            // Automated smoke-test choreography across themes & F12 overlay
             if (smokeTestFrames > 0)
             {
                 if (renderedFrames == smokeTestFrames / 3)
@@ -1067,6 +1081,14 @@ static int RunNativeWin32ImpellerDemo(
                     lab.TickAnimation(in lastMetrics, devTools);
                     pipeline.RequestFrame();
                 }
+                else if (fromModalLoop)
+                {
+                    pipeline.RequestFrame();
+                }
+            }
+            else if (fromModalLoop)
+            {
+                pipeline.RequestFrame();
             }
 
             var metrics = pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
@@ -1113,7 +1135,38 @@ static int RunNativeWin32ImpellerDemo(
                 }
             }
 
-            if ((perfShowcaseTest || compatShowcaseTest) && renderedFrames >= 36)
+            return metrics;
+        }
+        finally
+        {
+            inStepFrame = false;
+        }
+    }
+
+    // Keep animations & live resize redrawing smoothly during Win32's modal drag/resize loop!
+    window.ModalTickRequested += () =>
+    {
+        if (!window.IsClosing && idleTestMs == 0)
+        {
+            _ = StepLiveFrame(fromModalLoop: true);
+        }
+    };
+
+    window.Resized += (_, _, _) => { if (idleStarted) idleInputEvents++; };
+    window.PointerMoved += (_, _) => { if (idleStarted) idleInputEvents++; };
+    window.PointerDown += (_, _) => { if (idleStarted) idleInputEvents++; };
+    window.PointerUp += (_, _) => { if (idleStarted) idleInputEvents++; };
+    window.KeyDown += _ => { if (idleStarted) idleInputEvents++; };
+
+    var targetShowcaseFrames = requestedPace == FramePaceMode.VSync ? 36 : 90;
+
+    try
+    {
+        while (window.PollEvents())
+        {
+            var metrics = StepLiveFrame(fromModalLoop: false);
+
+            if ((perfShowcaseTest || compatShowcaseTest) && renderedFrames >= targetShowcaseFrames)
             {
                 backend.Flush();
                 if (!string.IsNullOrWhiteSpace(screenshotPath))
@@ -1126,7 +1179,7 @@ static int RunNativeWin32ImpellerDemo(
                 }
                 var lab = perfLabHandle!.Component;
                 Console.WriteLine(
-                    $"[{(compatShowcaseTest ? "CompatShowcaseTest" : "PerfShowcaseTest")}] PASS | Tab={(lab.IsPerfTab.Peek() ? "Perf" : "Compat")} | LiveWallFps={lab.LiveWallFps:F1} | LastFrame={lastMetrics.TotalFrameMs:F2}ms | Raster={backend.LastRasterMs:F2}ms | ActiveNodes={arena.ActiveCount} | EngineAnims={lab.ActiveEngineAnimations} | MatrixCells={lab.MatrixCellCount} | AnimTicks={lab.AnimationTicks} | Presented={backend.GpuPresentedFrames}");
+                    $"[{(compatShowcaseTest ? "CompatShowcaseTest" : "PerfShowcaseTest")}] PASS | Tab={(lab.IsPerfTab.Peek() ? "Perf" : "Compat")} | Pace={lab.PaceMode} ({backend.ActiveVulkanPresentMode}) | LiveWallFps={lab.LiveWallFps:F1} | LastFrame={lastMetrics.TotalFrameMs:F2}ms | Raster={backend.LastRasterMs:F2}ms | ActiveNodes={arena.ActiveCount} | EngineAnims={lab.ActiveEngineAnimations} | MatrixCells={lab.MatrixCellCount} | AnimTicks={lab.AnimationTicks} | Presented={backend.GpuPresentedFrames}");
                 window.RequestClose();
                 break;
             }
@@ -1216,13 +1269,12 @@ static int RunNativeWin32ImpellerDemo(
 
             if (needsMoreFrames || !metrics.Skipped)
             {
-                if (perfLabHandle is null || perfLabHandle.Component.IsVsyncEnabled.Peek())
-                {
-                    Win32NativeWindow.WaitForVsync();
-                }
+                var paceMode = perfLabHandle is not null ? perfLabHandle.Component.PaceMode : FramePaceMode.VSync;
+                window.WaitForFramePace(paceMode, ref lastPaceTimestamp);
             }
             else
             {
+                lastPaceTimestamp = 0;
                 _ = window.WaitForEvents();
             }
         }

@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -204,6 +205,19 @@ public enum DesktopKey : ushort
     F12 = 0x7B
 }
 
+/// <summary>Frame pacing strategy controlling desktop render loop cadence.</summary>
+public enum FramePaceMode : byte
+{
+    /// <summary>Synchronizes each frame with Windows DWM VBlank (native display refresh rate).</summary>
+    VSync = 0,
+    /// <summary>High-resolution 120 Hz pacing (8.33 ms target frame interval).</summary>
+    Fps120 = 1,
+    /// <summary>High-resolution 240 Hz pacing (4.17 ms target frame interval).</summary>
+    Fps240 = 2,
+    /// <summary>No frame pacing wait; submits frames at maximum GPU/swapchain throughput.</summary>
+    Uncapped = 3
+}
+
 /// <summary>
 /// Zero-reflection Native AOT Win32 window host (Per-Monitor DPI v2 aware) using [LibraryImport] and [UnmanagedCallersOnly].
 /// </summary>
@@ -224,6 +238,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint SWP_NOACTIVATE = 0x0010;
 
     private const uint WM_DESTROY = 0x0002;
+    private const uint WM_MOVE = 0x0003;
     private const uint WM_SIZE = 0x0005;
     private const uint WM_PAINT = 0x000F;
     private const uint WM_CLOSE = 0x0010;
@@ -233,6 +248,12 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint WM_GETOBJECT = 0x003D;
     private const uint WM_KEYDOWN = 0x0100;
     private const uint WM_CHAR = 0x0102;
+    private const uint WM_TIMER = 0x0113;
+    private const uint WM_ENTERSIZEMOVE = 0x0231;
+    private const uint WM_EXITSIZEMOVE = 0x0232;
+    private const nuint SizeMoveTimerId = 0x574F5731;
+    private const uint CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x00000002;
+    private const uint TIMER_ALL_ACCESS = 0x001F0003;
     private const uint WM_IME_STARTCOMPOSITION = Win32ImeDecoder.WmImeStartComposition;
     private const uint WM_IME_ENDCOMPOSITION = Win32ImeDecoder.WmImeEndComposition;
     private const uint WM_IME_COMPOSITION = Win32ImeDecoder.WmImeComposition;
@@ -269,6 +290,10 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private bool _hasImeCaretRect;
     private char _pendingHighSurrogate;
     private int _destroyingNotified;
+    private bool _sizeMoveTimerActive;
+    private bool _inModalTick;
+    private long _lastModalResizeTickTimestamp;
+    private nint _highResWaitableTimer;
     private bool _disposed;
 
     public int UiThreadId { get; }
@@ -278,6 +303,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     public int PhysicalHeight { get; private set; }
     public float ScaleFactor { get; private set; } = 1f;
     public float LogicalWidth => PhysicalWidth / MathF.Max(0.5f, ScaleFactor);
+    public bool IsInSizeMoveModalLoop { get; private set; }
     public float LogicalHeight => PhysicalHeight / MathF.Max(0.5f, ScaleFactor);
     public bool IsMinimized { get; private set; }
     public bool IsClosing { get; private set; }
@@ -319,6 +345,12 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     public event Action? ImeCompositionCanceled;
     public event Action? ImeCompositionEnded;
     public event Action? PaintRequested;
+    /// <summary>
+    /// Raised periodically during Win32's modal window drag/resize loop (<c>WM_ENTERSIZEMOVE</c>..
+    /// <c>WM_EXITSIZEMOVE</c>) and on live <c>WM_SIZE</c> events so animations and resized frames
+    /// continue rendering smoothly without freezing.
+    /// </summary>
+    public event Action? ModalTickRequested;
 
     public Win32NativeWindow(string title, int logicalWidth = 960, int logicalHeight = 640)
     {
@@ -722,6 +754,97 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         }
     }
 
+    /// <summary>
+    /// Paces the desktop render loop according to <paramref name="mode"/> using Windows DWM VBlank
+    /// or a high-resolution waitable timer (<c>CREATE_WAITABLE_TIMER_HIGH_RESOLUTION</c>) for accurate
+    /// 120 Hz / 240 Hz timing with minimal CPU overhead.
+    /// </summary>
+    public void WaitForFramePace(FramePaceMode mode, ref long lastFrameTimestamp)
+    {
+        var now = Stopwatch.GetTimestamp();
+        if (mode == FramePaceMode.Uncapped)
+        {
+            lastFrameTimestamp = now;
+            return;
+        }
+
+        if (mode == FramePaceMode.VSync)
+        {
+            WaitForVsync();
+            lastFrameTimestamp = Stopwatch.GetTimestamp();
+            return;
+        }
+
+        var targetHz = mode == FramePaceMode.Fps240 ? 240.0 : 120.0;
+        var intervalTicks = (long)(Stopwatch.Frequency / targetHz);
+        if (lastFrameTimestamp == 0)
+        {
+            lastFrameTimestamp = now;
+            return;
+        }
+
+        var targetTimestamp = lastFrameTimestamp + intervalTicks;
+        var remainingTicks = targetTimestamp - now;
+        if (remainingTicks <= 0)
+        {
+            // Catch up without accumulating drift if a frame ran longer than budget.
+            lastFrameTimestamp = now;
+            return;
+        }
+
+        var remainingMs = remainingTicks * 1000.0 / Stopwatch.Frequency;
+        if (remainingMs > 1.2)
+        {
+            var timer = EnsureHighResTimer();
+            if (timer != 0)
+            {
+                // Relative dueTime in negative 100ns units; wake ~0.7ms early and spin-finish for sub-0.1ms accuracy.
+                var sleep100Ns = -(long)((remainingMs - 0.7) * 10_000.0);
+                if (sleep100Ns < -1000 && SetWaitableTimer(timer, &sleep100Ns, 0, 0, 0, 0) != 0)
+                {
+                    _ = WaitForSingleObject(timer, 25);
+                }
+            }
+            else if (remainingMs > 2.5)
+            {
+                Thread.Sleep((int)(remainingMs - 1.5));
+            }
+        }
+
+        while (Stopwatch.GetTimestamp() < targetTimestamp)
+        {
+            Thread.SpinWait(16);
+        }
+
+        lastFrameTimestamp = targetTimestamp;
+    }
+
+    private nint EnsureHighResTimer()
+    {
+        if (_highResWaitableTimer != 0) return _highResWaitableTimer;
+        var h = CreateWaitableTimerExW(null, null, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        if (h == 0)
+        {
+            h = CreateWaitableTimerExW(null, null, 0, TIMER_ALL_ACCESS);
+        }
+        _highResWaitableTimer = h;
+        return h;
+    }
+
+    private void InvokeModalTick()
+    {
+        if (_inModalTick || IsClosing || _disposed) return;
+        _inModalTick = true;
+        try
+        {
+            ModalTickRequested?.Invoke();
+        }
+        finally
+        {
+            _inModalTick = false;
+        }
+    }
+
     public void RequestClose()
     {
         if (Hwnd != 0 && !IsClosing)
@@ -827,6 +950,32 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Exercises a real Win32 modal drag/resize message sequence (<c>WM_ENTERSIZEMOVE</c> -&gt;
+    /// <c>WM_MOVE</c> -&gt; live <c>WM_SIZE</c> -&gt; <c>WM_MOVE</c> -&gt; <c>WM_EXITSIZEMOVE</c>)
+    /// for deterministic regression testing of <see cref="ModalTickRequested"/>.
+    /// </summary>
+    public bool SimulateSizeMoveCycle(int targetLogicalWidth, int targetLogicalHeight)
+    {
+        if (Hwnd == 0 || IsClosing || targetLogicalWidth <= 0 || targetLogicalHeight <= 0) return false;
+
+        _ = SendMessageW(Hwnd, WM_ENTERSIZEMOVE, 0, 0);
+        try
+        {
+            _ = SendMessageW(Hwnd, WM_MOVE, 0, 0);
+            Thread.Sleep(6);
+            _ = SetClientSize(targetLogicalWidth, targetLogicalHeight);
+            Thread.Sleep(6);
+            _ = SendMessageW(Hwnd, WM_MOVE, 0, 0);
+        }
+        finally
+        {
+            _ = SendMessageW(Hwnd, WM_EXITSIZEMOVE, 0, 0);
+        }
+
+        return true;
+    }
+
     private nint HandleMessage(nint hwnd, uint msg, nuint wParam, nint lParam)
     {
         switch (msg)
@@ -837,7 +986,38 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             case WM_PAINT:
                 _ = ValidateRect(hwnd, null);
                 PaintRequested?.Invoke();
+                if (IsInSizeMoveModalLoop)
+                {
+                    InvokeModalTick();
+                }
                 return 0;
+
+            case WM_ENTERSIZEMOVE:
+                IsInSizeMoveModalLoop = true;
+                if (!_sizeMoveTimerActive)
+                {
+                    // 4ms modal tick keeps animations and live window drag/resize smooth at 120-240Hz.
+                    _sizeMoveTimerActive = SetTimer(hwnd, SizeMoveTimerId, 4, 0) != 0;
+                }
+                return 0;
+
+            case WM_EXITSIZEMOVE:
+                if (_sizeMoveTimerActive)
+                {
+                    _ = KillTimer(hwnd, SizeMoveTimerId);
+                    _sizeMoveTimerActive = false;
+                }
+                IsInSizeMoveModalLoop = false;
+                InvokeModalTick();
+                return 0;
+
+            case WM_TIMER:
+                if (wParam == SizeMoveTimerId && IsInSizeMoveModalLoop)
+                {
+                    InvokeModalTick();
+                    return 0;
+                }
+                break;
 
             case WM_APP_WAKE:
                 return 0;
@@ -867,6 +1047,19 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 }
                 break;
 
+            case WM_MOVE:
+                if (IsInSizeMoveModalLoop && !IsMinimized)
+                {
+                    var moveNow = Stopwatch.GetTimestamp();
+                    var minMoveTicks = Stopwatch.Frequency / 240L;
+                    if (moveNow - _lastModalResizeTickTimestamp >= minMoveTicks)
+                    {
+                        _lastModalResizeTickTimestamp = moveNow;
+                        InvokeModalTick();
+                    }
+                }
+                return 0;
+
             case WM_SIZE:
                 var w = (int)(lParam & 0xFFFF);
                 var h = (int)((lParam >> 16) & 0xFFFF);
@@ -895,6 +1088,16 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                             MinimizedStateChanged?.Invoke(false);
                         }
                         Resized?.Invoke(PhysicalWidth, PhysicalHeight, ScaleFactor);
+                        if (IsInSizeMoveModalLoop)
+                        {
+                            var now = Stopwatch.GetTimestamp();
+                            var minTicks = Stopwatch.Frequency / 240L;
+                            if (now - _lastModalResizeTickTimestamp >= minTicks)
+                            {
+                                _lastModalResizeTickTimestamp = now;
+                                InvokeModalTick();
+                            }
+                        }
                     }
                 }
                 return 0;
@@ -921,6 +1124,16 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                     if (PhysicalWidth == prevW && PhysicalHeight == prevH)
                     {
                         Resized?.Invoke(PhysicalWidth, PhysicalHeight, ScaleFactor);
+                        if (IsInSizeMoveModalLoop)
+                        {
+                            var now = Stopwatch.GetTimestamp();
+                            var minTicks = Stopwatch.Frequency / 240L;
+                            if (now - _lastModalResizeTickTimestamp >= minTicks)
+                            {
+                                _lastModalResizeTickTimestamp = now;
+                                InvokeModalTick();
+                            }
+                        }
                     }
                 }
                 return 0;
@@ -1274,8 +1487,19 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        if (_highResWaitableTimer != 0)
+        {
+            _ = CloseHandle(_highResWaitableTimer);
+            _highResWaitableTimer = 0;
+        }
         if (Hwnd != 0)
         {
+            if (_sizeMoveTimerActive)
+            {
+                _ = KillTimer(Hwnd, SizeMoveTimerId);
+                _sizeMoveTimerActive = false;
+            }
+            IsInSizeMoveModalLoop = false;
             IsClosing = true;
             NotifyDestroyingOnce();
             _ = _windows.TryUnregister(Hwnd);
@@ -1451,6 +1675,24 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     [LibraryImport("dwmapi.dll")]
     private static partial int DwmFlush();
+
+    [LibraryImport("user32.dll")]
+    private static partial nuint SetTimer(nint hWnd, nuint nIDEvent, uint uElapse, nint lpTimerFunc);
+
+    [LibraryImport("user32.dll")]
+    private static partial int KillTimer(nint hWnd, nuint uIDEvent);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial nint CreateWaitableTimerExW(void* lpTimerAttributes, char* lpTimerName, uint dwFlags, uint dwDesiredAccess);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial int SetWaitableTimer(nint hTimer, long* lpDueTime, int lPeriod, nint pfnCompletionRoutine, nint lpArgToCompletionRoutine, int fResume);
+
+    [LibraryImport("kernel32.dll")]
+    private static partial uint WaitForSingleObject(nint hHandle, uint dwMilliseconds);
+
+    [LibraryImport("kernel32.dll")]
+    private static partial int CloseHandle(nint hObject);
 
     [LibraryImport("user32.dll")]
     private static partial int ClientToScreen(nint hWnd, POINT* lpPoint);

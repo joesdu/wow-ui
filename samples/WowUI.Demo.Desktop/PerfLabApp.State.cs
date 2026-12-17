@@ -4,6 +4,7 @@ using System.Numerics;
 using WowUI.Core;
 using WowUI.DevTools;
 using WowUI.Layout;
+using WowUI.Platform.Desktop;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
 using WowUI.Style;
@@ -62,6 +63,14 @@ public sealed partial class PerfLabApp
     ];
 
     private static readonly ImageKey CompatEmblemKey = ImageKey.FromUri("wowui:compat:emblem");
+    private static readonly string[] PercentStrings = CreatePercentStrings();
+
+    private static string[] CreatePercentStrings()
+    {
+        var arr = new string[101];
+        for (var i = 0; i < arr.Length; i++) arr[i] = string.Concat(i.ToString(CultureInfo.InvariantCulture), "%");
+        return arr;
+    }
 
     private struct Shockwave
     {
@@ -81,8 +90,8 @@ public sealed partial class PerfLabApp
     private Func<ResolvedTheme>? _themeProvider;
     private StyleSheetCache? _styleCache;
 
-    // Frame timing & real wall-clock FPS ring buffer (zero allocations per frame)
-    private readonly long[] _frameTimestamps = new long[64];
+    // Frame timing & real wall-clock FPS ring buffer (512 slots supports accurate 0.5s window up to 1000+ FPS, zero alloc)
+    private readonly long[] _frameTimestamps = new long[512];
     private int _frameTsWrite;
     private int _frameTsCount;
     private readonly float[] _frameMsHistory = new float[28];
@@ -91,6 +100,7 @@ public sealed partial class PerfLabApp
     private double _minFrameMs = double.MaxValue;
     private double _maxFrameMs;
     private double _emaFrameMs;
+    private FramePaceMode _paceMode = FramePaceMode.Fps120;
 
     // Animation state
     private double _simTimeSec;
@@ -129,8 +139,11 @@ public sealed partial class PerfLabApp
     public Action? OnCycleTheme { get; set; }
     public Action? OnToggleF12 { get; set; }
     public Action? OnSwitchToBasicDemo { get; set; }
-    public Action<bool>? OnVsyncChanged { get; set; }
+    public Action<FramePaceMode>? OnPaceModeChanged { get; set; }
     public Action? OnRequestThemeReapply { get; set; }
+
+    /// <summary>Current frame pacing mode (VSync / 120 Hz / 240 Hz / Uncapped).</summary>
+    public FramePaceMode PaceMode => _paceMode;
 
     /// <summary>Current stress matrix density tier.</summary>
     public PerfLoadTier LoadTier => _loadTier;
@@ -212,12 +225,30 @@ public sealed partial class PerfLabApp
         _pipeline?.RequestFrame();
     }
 
-    public void ToggleVsync()
+    public void CyclePaceMode()
     {
-        var next = !IsVsyncEnabled.Peek();
-        IsVsyncEnabled.Value = next;
-        VsyncLabel.Value = next ? "VSync: ON" : "VSync: OFF";
-        OnVsyncChanged?.Invoke(next);
+        var next = _paceMode switch
+        {
+            FramePaceMode.Fps120 => FramePaceMode.Fps240,
+            FramePaceMode.Fps240 => FramePaceMode.Uncapped,
+            FramePaceMode.Uncapped => FramePaceMode.VSync,
+            _ => FramePaceMode.Fps120
+        };
+        SetPaceMode(next);
+    }
+
+    public void SetPaceMode(FramePaceMode mode)
+    {
+        _paceMode = mode;
+        IsHighRefreshActive.Value = mode != FramePaceMode.VSync;
+        PaceLabel.Value = mode switch
+        {
+            FramePaceMode.Fps120 => "120 Hz",
+            FramePaceMode.Fps240 => "240 Hz",
+            FramePaceMode.Uncapped => "FPS: Max",
+            _ => "VSync"
+        };
+        OnPaceModeChanged?.Invoke(mode);
         _pipeline?.RequestFrame();
     }
 
@@ -441,7 +472,7 @@ public sealed partial class PerfLabApp
             AnimateKpiVisuals(arena);
         }
 
-        if (_lastHudUpdateTimestamp == 0 || (now - _lastHudUpdateTimestamp) * 1000.0 / Stopwatch.Frequency >= 100.0)
+        if (_lastHudUpdateTimestamp == 0 || (now - _lastHudUpdateTimestamp) * 1000.0 / Stopwatch.Frequency >= 165.0)
         {
             _lastHudUpdateTimestamp = now;
             UpdateHudText(arena, in lastMetrics, devTools);
@@ -640,12 +671,16 @@ public sealed partial class PerfLabApp
     {
         if (_pipeline is null) return;
 
-        // Motion tiles: RepaintBoundary + Linear Gradients + real AnimationController @keyframes
+        // Motion tiles: RepaintBoundary ONLY on pure compositor-animated tiles (0..3 -> ~100% RB cache hit rate!)
+        // Tiles 4 (morph radius) & 5 (live HSL) repaint every frame so direct draw avoids wasted nested DisplayList builds.
         NodeId[] tiles = [Tile0Ref, Tile1Ref, Tile2Ref, Tile3Ref, Tile4Ref, Tile5Ref];
         for (var i = 0; i < tiles.Length; i++)
         {
             if (!IsAlive(arena, tiles[i])) continue;
-            arena.SetBoundaries(tiles[i], NodeBoundaryFlags.RepaintBoundary);
+            if (i <= 3)
+            {
+                arena.SetBoundaries(tiles[i], NodeBoundaryFlags.RepaintBoundary);
+            }
             if (!string.IsNullOrEmpty(TileGradients[i]))
             {
                 _pipeline.SetNodeBackgroundGradient(tiles[i], GradientBrush.Parse(TileGradients[i]));
@@ -653,13 +688,11 @@ public sealed partial class PerfLabApp
         }
         if (IsMotionEnabled.Peek()) StartPerfTileKeyframes(arena);
 
-        // Spring pipeline cards: RepaintBoundary + Gradient bars + single-line %
-        NodeId[] springCards = [SpringCard0Ref, SpringCard1Ref, SpringCard2Ref];
+        // Spring pipeline cards: gradient fills + single-line % (no RepaintBoundary since inner progress bar resizes each frame)
         NodeId[] springFills = [SpringFill0Ref, SpringFill1Ref, SpringFill2Ref];
         NodeId[] springPcts = [SpringPct0Ref, SpringPct1Ref, SpringPct2Ref];
         for (var i = 0; i < 3; i++)
         {
-            if (IsAlive(arena, springCards[i])) arena.SetBoundaries(springCards[i], NodeBoundaryFlags.RepaintBoundary);
             if (IsAlive(arena, springFills[i])) _pipeline.SetNodeBackgroundGradient(springFills[i], GradientBrush.Parse(SpringFillGradients[i]));
             if (IsAlive(arena, springPcts[i])) _pipeline.SetNodeTextStyle(springPcts[i], new TextParagraphStyle { FontWeight = 700, MaxLines = 1 });
         }
@@ -966,9 +999,9 @@ public sealed partial class PerfLabApp
             arena.MarkDirty(Tile5Ref, DirtyFlags.Paint | DirtyFlags.Compositor);
         }
 
-        // Levitating spring cards & animated progress fills
-        NodeId[] cards = [SpringCard0Ref, SpringCard1Ref, SpringCard2Ref];
-        NodeId[] fills = [SpringFill0Ref, SpringFill1Ref, SpringFill2Ref];
+        // Levitating spring cards & animated progress fills (stackalloc ReadOnlySpan = 0 heap allocation)
+        ReadOnlySpan<NodeId> cards = [SpringCard0Ref, SpringCard1Ref, SpringCard2Ref];
+        ReadOnlySpan<NodeId> fills = [SpringFill0Ref, SpringFill1Ref, SpringFill2Ref];
         for (var i = 0; i < 3; i++)
         {
             if (IsAlive(arena, cards[i]))
@@ -1383,13 +1416,13 @@ public sealed partial class PerfLabApp
         var t = (float)_simTimeSec;
         if (IsPerfTab.Peek())
         {
-            NodeId[] springPcts = [SpringPct0Ref, SpringPct1Ref, SpringPct2Ref];
+            ReadOnlySpan<NodeId> springPcts = [SpringPct0Ref, SpringPct1Ref, SpringPct2Ref];
             for (var i = 0; i < 3; i++)
             {
                 if (IsAlive(arena, springPcts[i]))
                 {
-                    var pct = (int)MathF.Round((0.15f + 0.85f * (0.5f + 0.5f * MathF.Sin(t * (1.3f + i * 0.45f) + i * 2.1f))) * 100f);
-                    arena.SetText(springPcts[i], FormattableString.Invariant($"{pct}%"));
+                    var pct = Math.Clamp((int)MathF.Round((0.15f + 0.85f * (0.5f + 0.5f * MathF.Sin(t * (1.3f + i * 0.45f) + i * 2.1f))) * 100f), 0, 100);
+                    arena.SetText(springPcts[i], PercentStrings[pct]);
                 }
             }
 

@@ -6,7 +6,7 @@
 <script>
 public Signal<bool> IsPerfTab { get; } = new(true);
 public Signal<bool> IsPlaying { get; } = new(true);
-public Signal<bool> IsVsyncEnabled { get; } = new(true);
+public Signal<bool> IsHighRefreshActive { get; } = new(true);
 public Signal<bool> IsF12Active { get; } = new(false);
 public Signal<bool> IsWaveEnabled { get; } = new(true);
 public Signal<bool> IsSpinCellsEnabled { get; } = new(false);
@@ -16,7 +16,7 @@ public Signal<bool> IsLiveTextEnabled { get; } = new(true);
 public Signal<bool> IsZOrderFlipped { get; } = new(false);
 public Signal<string> LoadLabel { get; } = new("Load: Heavy");
 public Signal<string> PlayLabel { get; } = new("Pause");
-public Signal<string> VsyncLabel { get; } = new("VSync: ON");
+public Signal<string> PaceLabel { get; } = new("120 Hz");
 public Signal<string> WaveLabel { get; } = new("Wave: ON");
 public Signal<string> SpinLabel { get; } = new("Spin: OFF");
 public Signal<string> MotionLabel { get; } = new("Motion: ON");
@@ -111,7 +111,7 @@ public NodeId MiniScrollRef { get; private set; }
 
       <button class="pl-btn" class:active={IsPlaying.Value} onClick={TogglePlaying}>{PlayLabel.Value}</button>
       <button class="pl-btn primary" onClick={CycleLoadTier}>{LoadLabel.Value}</button>
-      <button class="pl-btn" class:active={IsVsyncEnabled.Value} onClick={ToggleVsync}>{VsyncLabel.Value}</button>
+      <button class="pl-btn" class:active={IsHighRefreshActive.Value} onClick={CyclePaceMode}>{PaceLabel.Value}</button>
       <button class="pl-btn" onClick={HandleCycleTheme}>Theme (T)</button>
       <button class="pl-btn" class:active={IsF12Active.Value} onClick={HandleToggleF12}>F12</button>
       <button class="pl-btn" onClick={HandleSwitchToBasic}>Basic (M)</button>
@@ -387,7 +387,7 @@ public NodeId MiniScrollRef { get; private set; }
 
     <!-- 4. Bottom Hotkey & Detailed Telemetry Footer -->
     <div class="pl-footer">
-      <text class="pl-muted pl-grow">Hotkeys: Tab (Perf/Compat) · Space (Play/Pause) · 1/2/3 (36/80/160 Cells) · V (VSync) · T (Theme) · F12 (DevTools) · Ctrl+Shift+C (Pick) · M (Basic)</text>
+      <text class="pl-muted pl-grow">Hotkeys: Tab (Perf/Compat) · Space (Play/Pause) · 1/2/3 (36/80/160 Cells) · V (120/240/Max/VSync) · T (Theme) · F12 · M (Basic)</text>
       <text class="pl-muted" ref={FooterStatsRef}>Min: --ms | Avg: --ms | P95: --ms | DualThread</text>
     </div>
   </div>
@@ -412,7 +412,7 @@ public NodeId MiniScrollRef { get; private set; }
   background: @bg-card;
   border: 1px solid @border;
   border-radius: @radius-card;
-  box-shadow: {token.BoxShadow};
+  box-shadow: 0 4px 12px 0 rgba(0, 0, 0, 0.22);
 }
 
 .well-box(@pad: 6px) {

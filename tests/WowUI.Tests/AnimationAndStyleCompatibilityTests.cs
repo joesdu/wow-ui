@@ -1,9 +1,11 @@
+using System.Diagnostics;
 using System.Numerics;
 using WowUI.AntDesign;
 using WowUI.Compiler.Core;
 using WowUI.Core;
 using WowUI.HotReload;
 using WowUI.Layout;
+using WowUI.Platform.Desktop;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
 using WowUI.Style;
@@ -224,5 +226,44 @@ public sealed class AnimationAndStyleCompatibilityTests
         Assert.True(darkEval.Succeeded, string.Join("; ", darkEval.Diagnostics));
         Assert.Empty(lightEval.Diagnostics);
         Assert.Empty(darkEval.Diagnostics);
+    }
+
+    [Fact]
+    public void Win32NativeWindow_SizeMoveModalLoopAndHighRefreshFramePacer_FireModalTicksWithoutFreezing()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        using var window = new Win32NativeWindow("WowUI ModalTick Regression", logicalWidth: 640, logicalHeight: 400);
+        var modalTicks = 0;
+        var resizeCount = 0;
+        window.ModalTickRequested += () => modalTicks++;
+        window.Resized += (_, _, _) => resizeCount++;
+
+        Assert.False(window.IsInSizeMoveModalLoop);
+        Assert.True(window.SimulateSizeMoveCycle(720, 460));
+        Assert.False(window.IsInSizeMoveModalLoop);
+
+        Assert.True(resizeCount >= 1, $"Expected live resize during modal loop, observed {resizeCount}.");
+        Assert.True(modalTicks >= 3, $"Expected continuous ModalTickRequested callbacks during drag/resize, observed {modalTicks}.");
+
+        // Verify high-resolution frame pacer supports Uncapped and 240Hz smoothly
+        long paceTs = Stopwatch.GetTimestamp();
+        var swUncapped = Stopwatch.StartNew();
+        for (var i = 0; i < 10; i++)
+        {
+            window.WaitForFramePace(FramePaceMode.Uncapped, ref paceTs);
+        }
+        swUncapped.Stop();
+        Assert.True(swUncapped.ElapsedMilliseconds < 25, $"Uncapped pacer unexpectedly stalled: {swUncapped.ElapsedMilliseconds}ms");
+
+        paceTs = Stopwatch.GetTimestamp();
+        var sw240 = Stopwatch.StartNew();
+        for (var i = 0; i < 6; i++)
+        {
+            window.WaitForFramePace(FramePaceMode.Fps240, ref paceTs);
+        }
+        sw240.Stop();
+        Assert.True(sw240.ElapsedMilliseconds >= 18 && sw240.ElapsedMilliseconds < 120,
+            $"240Hz pacer elapsed {sw240.ElapsedMilliseconds}ms for 6 frames (expected ~25ms).");
     }
 }

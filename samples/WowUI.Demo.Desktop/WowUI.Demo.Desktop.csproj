@@ -4,7 +4,12 @@
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.Demo.Desktop</RootNamespace>
     <PublishAot>true</PublishAot>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
   </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+  </ItemGroup>
   <!-- Verification mode (-p:WowUIVerifyTrimmed=true): fully trimmed, self-contained JIT build.
        Used to validate trim safety at runtime when the MSVC linker required by Native AOT is unavailable.
        A project-local switch is used because a global -p:PublishTrimmed=true would also apply to the
