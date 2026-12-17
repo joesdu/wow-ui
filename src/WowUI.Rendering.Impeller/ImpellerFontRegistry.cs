@@ -11,7 +11,8 @@ internal enum SystemFontPlatform : byte
     MacOS = 2,
     Linux = 3,
     Android = 4,
-    Other = 5
+    IOS = 5,
+    Other = 6
 }
 
 /// <summary>Snapshot of startup and lazy on-demand font registration metrics.</summary>
@@ -500,9 +501,59 @@ internal sealed class ImpellerFontRegistry
         "/system/fonts/DroidSansFallback.ttf"
     ];
 
+    private static readonly string[] s_iosSansPrimaryCandidates =
+    [
+        "/System/Library/Fonts/CoreUI/SFUI.ttf",
+        "/System/Library/Fonts/Core/SFUI.ttf",
+        "/System/Library/Fonts/Core/SFNS.ttf",
+        "/System/Library/Fonts/Core/HelveticaNeue.ttc",
+        "/System/Library/Fonts/Core/Helvetica.ttc",
+        "/System/Library/Fonts/Core/Avenir.ttc",
+        // iOS Simulator shares the macOS host filesystem root for /System/Library/Fonts.
+        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/HelveticaNeue.ttc",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/System/Library/Fonts/Supplemental/Arial.ttf"
+    ];
+
+    private static readonly string[] s_iosSansBoldCandidates =
+    [
+        "/System/Library/Fonts/CoreUI/SFUI.ttf",
+        "/System/Library/Fonts/Core/HelveticaNeue.ttc",
+        "/System/Library/Fonts/Core/Helvetica.ttc",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
+    ];
+
+    private static readonly string[] s_iosSansItalicCandidates =
+    [
+        "/System/Library/Fonts/CoreUI/SFUIItalic.ttf",
+        "/System/Library/Fonts/Core/HelveticaNeue.ttc",
+        "/System/Library/Fonts/SFNSItalic.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Italic.ttf"
+    ];
+
+    private static readonly string[] s_iosMonoCandidates =
+    [
+        "/System/Library/Fonts/Core/Menlo.ttc",
+        "/System/Library/Fonts/Core/Courier.ttc",
+        "/System/Library/Fonts/CoreAddition/CourierNew.ttf",
+        "/System/Library/Fonts/SFNSMono.ttf",
+        "/System/Library/Fonts/Menlo.ttc"
+    ];
+
+    private static readonly string[] s_iosCjkCandidates =
+    [
+        "/System/Library/Fonts/LanguageSupport/PingFang.ttc",
+        "/System/Library/Fonts/Core/PingFang.ttc",
+        "/System/Library/Fonts/LanguageSupport/STHeiti-Medium.ttc",
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc"
+    ];
+
     private List<FontRegistration> CollectConfiguredRegistrations()
     {
         var platform = OperatingSystem.IsWindows() ? SystemFontPlatform.Windows :
+            OperatingSystem.IsIOS() ? SystemFontPlatform.IOS :
             OperatingSystem.IsMacOS() ? SystemFontPlatform.MacOS :
             OperatingSystem.IsAndroid() ? SystemFontPlatform.Android :
             OperatingSystem.IsLinux() ? SystemFontPlatform.Linux :
@@ -591,6 +642,18 @@ internal sealed class ImpellerFontRegistry
                     s_androidSansItalicCandidates,
                     s_androidMonoCandidates,
                     s_androidCjkCandidates,
+                    fileExists);
+            }
+            else if (platform == SystemFontPlatform.IOS)
+            {
+                DiscoverUnixPlatformFonts(
+                    list,
+                    options,
+                    s_iosSansPrimaryCandidates,
+                    s_iosSansBoldCandidates,
+                    s_iosSansItalicCandidates,
+                    s_iosMonoCandidates,
+                    s_iosCjkCandidates,
                     fileExists);
             }
             else

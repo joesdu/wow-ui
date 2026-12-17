@@ -31,7 +31,14 @@
     <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
     <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
     <DefineConstants>$(DefineConstants);IOS</DefineConstants>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>false</IsAotCompatible>
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0-ios'">
+    <None Include="Platforms\iOS\Info.plist" LogicalName="Info.plist" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Demo.Shared\WowUI.Demo.Shared.csproj" />

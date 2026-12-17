@@ -28,4 +28,6 @@ if (!runAndroidOnly)
     Console.WriteLine(
         $"[Mobile Headless iOS] Backend={summary.BackendName} | DrawCmds={frame.DrawCommands} | ActiveNodes={summary.ActiveNodeCount} | SafeAreaTop={summary.ActiveSafeArea.Top:F0}");
 }
+#elif IOS
+UIKit.UIApplication.Main(args, null, typeof(WowUI.Demo.Mobile.Ios.AppDelegate));
 #endif

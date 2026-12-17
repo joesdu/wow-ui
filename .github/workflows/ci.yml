@@ -309,3 +309,140 @@ jobs:
           path: tooling/vscode-wowui/*.vsix
           retention-days: 14
           if-no-files-found: error
+
+  ios-simulator:
+    name: iOS (impeller.framework Link & Simulator Smoke)
+    runs-on: macos-latest
+    needs:
+      - commit-attribution-guard
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 11 Preview SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+          dotnet-quality: preview
+
+      - name: Install .NET iOS workload and inspect Xcode toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          dotnet workload install ios --skip-manifest-update
+          dotnet workload list
+
+      - name: Build iOS device target (ios-arm64 AOT + impeller.framework link check)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/ios
+          dotnet build samples/WowUI.Demo.Mobile/WowUI.Demo.Mobile.csproj \
+            -c Release \
+            -f net11.0-ios \
+            -r ios-arm64 \
+            -p:EnableIosTarget=true \
+            -p:EnableCodeSigning=false \
+            -p:CodesignKey="" \
+            -warnaserror \
+            -nologo
+
+          APP_DEV=$(find samples/WowUI.Demo.Mobile/bin/Release/net11.0-ios/ios-arm64 -maxdepth 2 -name "*.app" -type d | head -n 1)
+          echo "IOS_DEVICE_APP=$APP_DEV" | tee -a artifacts/ios/ios-macho-inspect.txt
+          test -d "$APP_DEV"
+          IMPELLER_DEV=$(find "$APP_DEV" -path "*impeller.framework/impeller" | head -n 1)
+          echo "IOS_DEVICE_IMPELLER=$IMPELLER_DEV" | tee -a artifacts/ios/ios-macho-inspect.txt
+          test -f "$IMPELLER_DEV"
+          file "$IMPELLER_DEV" | tee -a artifacts/ios/ios-macho-inspect.txt
+          lipo -info "$IMPELLER_DEV" | tee -a artifacts/ios/ios-macho-inspect.txt
+
+      - name: Build iOS Simulator target (iossimulator-arm64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet build samples/WowUI.Demo.Mobile/WowUI.Demo.Mobile.csproj \
+            -c Release \
+            -f net11.0-ios \
+            -r iossimulator-arm64 \
+            -p:EnableIosTarget=true \
+            -warnaserror \
+            -nologo
+
+          APP_SIM=$(find samples/WowUI.Demo.Mobile/bin/Release/net11.0-ios/iossimulator-arm64 -maxdepth 2 -name "*.app" -type d | head -n 1)
+          echo "IOS_SIM_APP=$APP_SIM" | tee -a artifacts/ios/ios-macho-inspect.txt
+          echo "IOS_SIM_APP=$APP_SIM" >> "$GITHUB_ENV"
+          test -d "$APP_SIM"
+          IMPELLER_SIM=$(find "$APP_SIM" -path "*impeller.framework/impeller" | head -n 1)
+          echo "IOS_SIM_IMPELLER=$IMPELLER_SIM" | tee -a artifacts/ios/ios-macho-inspect.txt
+          test -f "$IMPELLER_SIM"
+          file "$IMPELLER_SIM" | tee -a artifacts/ios/ios-macho-inspect.txt
+          lipo -info "$IMPELLER_SIM" | tee -a artifacts/ios/ios-macho-inspect.txt
+
+      - name: Boot iOS Simulator, run live Metal Showcase smoke, and capture screenshot
+        shell: bash
+        run: |
+          set -euo pipefail
+          UDID=$(python3 - <<'PY'
+          import json, subprocess, sys
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          candidates = []
+          for runtime, devs in data.get("devices", {}).items():
+              if "iOS" not in runtime:
+                  continue
+              for d in devs:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      candidates.append((runtime, d["name"], d["udid"]))
+          candidates.sort()
+          if not candidates:
+              raise SystemExit("No available iPhone Simulator found")
+          chosen = candidates[-1]
+          print(f"Selected simulator: {chosen}", file=sys.stderr, flush=True)
+          print(chosen[2])
+          PY
+          )
+          SIM_UDID=$(echo "$UDID" | tail -n 1)
+          echo "Booting iOS Simulator $SIM_UDID..."
+          xcrun simctl boot "$SIM_UDID" || true
+          xcrun simctl bootstatus "$SIM_UDID" -b
+
+          xcrun simctl install "$SIM_UDID" "$IOS_SIM_APP"
+          xcrun simctl launch "$SIM_UDID" dev.wowui.demo.mobile --ios-smoke
+
+          DATA_DIR=$(xcrun simctl get_app_container "$SIM_UDID" dev.wowui.demo.mobile data)
+          RESULT_FILE="$DATA_DIR/Documents/ios-smoke-result.txt"
+          for i in $(seq 1 40); do
+            if [ -f "$RESULT_FILE" ]; then
+              break
+            fi
+            sleep 1
+          done
+
+          if [ -f "$RESULT_FILE" ]; then
+            cp "$RESULT_FILE" artifacts/ios/ios-smoke-result.txt
+            cat artifacts/ios/ios-smoke-result.txt
+          else
+            echo "ios-smoke-result.txt not created within 40s; dumping simulator crash/app logs"
+            xcrun simctl spawn "$SIM_UDID" log show --last 2m --predicate 'process == "WowUI.Demo.Mobile" OR eventMessage CONTAINS "WowUI.iOS"' --style compact | tail -n 80 || true
+            ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | tail -n 20 || true
+          fi
+
+          xcrun simctl io "$SIM_UDID" screenshot artifacts/ios/ios-simulator-dark.png
+          ls -lh artifacts/ios/
+          xcrun simctl shutdown "$SIM_UDID" || true
+
+          test -f artifacts/ios/ios-smoke-result.txt
+          grep -q 'SMOKE PASS' artifacts/ios/ios-smoke-result.txt
+          grep -q 'NativeGpu=True' artifacts/ios/ios-smoke-result.txt
+          grep -q 'Clicks=3' artifacts/ios/ios-smoke-result.txt
+          grep -q 'Theme=Dark' artifacts/ios/ios-smoke-result.txt
+          grep -q 'OutstandingDrawables=0' artifacts/ios/ios-smoke-result.txt
+
+      - name: Upload iOS Simulator screenshot and verification logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wowui-ios-simulator-evidence
+          path: artifacts/ios/
+          retention-days: 14
+          if-no-files-found: warn

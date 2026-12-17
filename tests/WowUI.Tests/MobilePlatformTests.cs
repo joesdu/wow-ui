@@ -996,6 +996,26 @@ public sealed class MobilePlatformTests
         Assert.Contains(discovered, f => f.FilePath == "/system/fonts/NotoSansCJK-Regular.ttc" && f.LazyLoad);
     }
 
+    [Fact]
+    public void ImpellerFontRegistry_IosSystemFontDiscovery_FindsSfUiMonoAndDeferredPingFang()
+    {
+        var existing = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "/System/Library/Fonts/CoreUI/SFUI.ttf",
+            "/System/Library/Fonts/Core/Menlo.ttc",
+            "/System/Library/Fonts/LanguageSupport/PingFang.ttc"
+        };
+
+        var discovered = ImpellerFontRegistry.DiscoverSystemFonts(
+            SystemFontPlatform.IOS,
+            FontRegistryOptions.Default,
+            existing.Contains);
+
+        Assert.Contains(discovered, f => f.FilePath == "/System/Library/Fonts/CoreUI/SFUI.ttf" && !f.LazyLoad && f.Weight == 400);
+        Assert.Contains(discovered, f => f.FilePath == "/System/Library/Fonts/Core/Menlo.ttc" && !f.LazyLoad);
+        Assert.Contains(discovered, f => f.FilePath == "/System/Library/Fonts/LanguageSupport/PingFang.ttc" && f.LazyLoad);
+    }
+
     private sealed class FakeMobileImpellerRuntime : IImpellerSurfaceTestRuntime
     {
         private long _nextContextId = 0x100;

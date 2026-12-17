@@ -32,12 +32,13 @@
   </PropertyGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net11.0-ios'">
-    <!-- Static/framework native reference to impeller.framework resolved from transitive Avalonia.NImpeller.Native.ios NuGet package -->
+    <!-- Avalonia.NImpeller.Native.ios automatically supplies runtimes/{ios,iossimulator}/native/impeller.framework
+         (embedded MH_DYLIB fat framework) to .NET iOS SDK; opt-in manual NativeReference override kept for custom layouts. -->
     <NativeReference Include="$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))avalonia.nimpeller.native.ios/3.50.0.7/runtimes/$(WowUiIosImpellerRid)/native/impeller.framework"
-                     Condition="Exists('$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))avalonia.nimpeller.native.ios/3.50.0.7/runtimes/$(WowUiIosImpellerRid)/native/impeller.framework')">
+                     Condition="'$(WowUiManualImpellerNativeRef)' == 'true' and Exists('$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))avalonia.nimpeller.native.ios/3.50.0.7/runtimes/$(WowUiIosImpellerRid)/native/impeller.framework')">
       <Kind>Framework</Kind>
       <SmartLink>true</SmartLink>
-      <ForceLoad>true</ForceLoad>
+      <ForceLoad>false</ForceLoad>
       <Frameworks>Metal QuartzCore UIKit CoreGraphics CoreText Foundation</Frameworks>
     </NativeReference>
   </ItemGroup>
