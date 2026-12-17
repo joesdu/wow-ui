@@ -154,13 +154,12 @@ public sealed unsafe class Win32VulkanLoader : IDisposable
         if (pCreateInfo != null && Volatile.Read(ref s_preferUncappedPresent) != 0)
         {
             var modified = *pCreateInfo;
+            // During in-place resize (oldSwapchain != 0), keep Impeller's requested minImageCount to minimize GPU alloc latency.
+            var targetMinImages = modified.oldSwapchain != 0 ? modified.minImageCount : Math.Max(modified.minImageCount, 3u);
 
             // 1. Prefer VK_PRESENT_MODE_IMMEDIATE_KHR for true >display-Hz 120/240Hz/uncapped rendering on Windows DWM
             modified.presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
-            if (modified.minImageCount < 3u)
-            {
-                modified.minImageCount = 3u;
-            }
+            modified.minImageCount = targetMinImages;
             var res = realCreate(device, &modified, pAllocator, pSwapchain);
             if (res == 0)
             {
@@ -172,10 +171,7 @@ public sealed unsafe class Win32VulkanLoader : IDisposable
             // 2. Fall back to VK_PRESENT_MODE_MAILBOX_KHR (tear-free triple-buffered)
             modified = *pCreateInfo;
             modified.presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
-            if (modified.minImageCount < 3u)
-            {
-                modified.minImageCount = 3u;
-            }
+            modified.minImageCount = Math.Max(modified.minImageCount, 3u);
             res = realCreate(device, &modified, pAllocator, pSwapchain);
             if (res == 0)
             {

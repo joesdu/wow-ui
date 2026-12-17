@@ -60,6 +60,7 @@ var a11yTest = args.Contains("--a11y-test", StringComparer.OrdinalIgnoreCase);
 var devtoolsTest = args.Contains("--devtools-test", StringComparer.OrdinalIgnoreCase);
 var perfShowcaseTest = args.Contains("--perf-showcase-test", StringComparer.OrdinalIgnoreCase);
 var compatShowcaseTest = args.Contains("--compat-showcase-test", StringComparer.OrdinalIgnoreCase);
+var liveResizeTest = args.Contains("--live-resize-test", StringComparer.OrdinalIgnoreCase);
 var basicDemoMode = args.Contains("--basic", StringComparer.OrdinalIgnoreCase);
 var paceIdx = Array.FindIndex(args, a => string.Equals(a, "--pace", StringComparison.OrdinalIgnoreCase));
 var requestedPace = FramePaceMode.Fps120;
@@ -123,7 +124,7 @@ if (!OperatingSystem.IsWindows())
     return 0;
 }
 
-return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, animationTest, a11yTest, devtoolsTest, perfShowcaseTest, compatShowcaseTest, basicDemoMode, requestedPace, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
+return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, animationTest, a11yTest, devtoolsTest, perfShowcaseTest, compatShowcaseTest, liveResizeTest, basicDemoMode, requestedPace, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
 
 static int RunNativeWin32ImpellerDemo(
     int smokeTestFrames,
@@ -142,6 +143,7 @@ static int RunNativeWin32ImpellerDemo(
     bool devtoolsTest,
     bool perfShowcaseTest,
     bool compatShowcaseTest,
+    bool liveResizeTest,
     bool basicDemoMode,
     FramePaceMode requestedPace,
     bool singleThreadMode,
@@ -155,7 +157,7 @@ static int RunNativeWin32ImpellerDemo(
     var isAutomatedLegacyTest = smokeTestFrames > 0 || idleTestMs > 0 || resizeTest || inputTest
         || textMeasureTest || textTypographyTest || repaintBoundaryTest || dualThreadTest
         || compositorTest || effectsTest || imageTest || animationTest || a11yTest || devtoolsTest;
-    var startInPerfLab = !basicDemoMode && (perfShowcaseTest || compatShowcaseTest || !isAutomatedLegacyTest);
+    var startInPerfLab = !basicDemoMode && (perfShowcaseTest || compatShowcaseTest || liveResizeTest || !isAutomatedLegacyTest);
 
     Console.WriteLine(startInPerfLab
         ? "=== WowUI Native GPU Performance Lab (Win32 + Avalonia.NImpeller Vulkan + .NET 11) ==="
@@ -549,7 +551,11 @@ static int RunNativeWin32ImpellerDemo(
                 lab.OnCycleTheme = CycleTheme;
                 lab.OnToggleF12 = ToggleF12;
                 lab.OnSwitchToBasicDemo = MountBasicShowcase;
-                lab.OnPaceModeChanged = mode => backend.SetPreferUncappedPresentMode(mode != FramePaceMode.VSync);
+                lab.OnPaceModeChanged = mode =>
+                {
+                    backend.SetPreferUncappedPresentMode(mode != FramePaceMode.VSync);
+                    window.ModalTickIntervalMs = mode == FramePaceMode.VSync ? 12 : 4;
+                };
                 lab.SetF12Active(f12Enabled);
                 lab.SetPaceMode(requestedPace);
                 lab.ApplyTheme(a, configProvider.Theme.Value, cache);
@@ -1143,7 +1149,17 @@ static int RunNativeWin32ImpellerDemo(
         }
     }
 
-    // Keep animations & live resize redrawing smoothly during Win32's modal drag/resize loop!
+    // Keep animations & live resize redrawing smoothly during ALL Win32 modal loops
+    // (title bar hold/drag, caption min/max/close button hold, system menu, and live border resize)!
+    window.LiveResizeStateChanged += resizing =>
+    {
+        backend.IsLiveResizing = resizing;
+        if (!resizing)
+        {
+            arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
+            pipeline.RequestFrame();
+        }
+    };
     window.ModalTickRequested += () =>
     {
         if (!window.IsClosing && idleTestMs == 0)
@@ -1162,7 +1178,61 @@ static int RunNativeWin32ImpellerDemo(
 
     try
     {
-        while (window.PollEvents())
+        if (liveResizeTest)
+        {
+            // Warm up 10 frames, then run 30 rapid consecutive live resize steps + 180ms stationary modal hold!
+            for (var w = 0; w < 10 && window.PollEvents(); w++)
+            {
+                _ = StepLiveFrame(fromModalLoop: false);
+                window.WaitForFramePace(requestedPace, ref lastPaceTimestamp);
+            }
+
+            var beforeHoldFrames = renderedFrames;
+            _ = window.SimulateStationaryModalHold(durationMs: 180);
+            var holdRendered = renderedFrames - beforeHoldFrames;
+
+            var resizeSw = Stopwatch.StartNew();
+            var beforeResizeRendered = renderedFrames;
+            var beforeResizePresented = backend.GpuPresentedFrames;
+            var beforeResizeRecreates = backend.SwapchainRecreateCount;
+            backend.IsLiveResizing = true;
+            try
+            {
+                for (var step = 0; step < 30 && !window.IsClosing; step++)
+                {
+                    var w = 1040 + step * 10;
+                    var h = 660 + step * 5;
+                    _ = window.SetClientSize(w, h);
+                    _ = window.PollEvents();
+                    _ = StepLiveFrame(fromModalLoop: true);
+                }
+            }
+            finally
+            {
+                backend.IsLiveResizing = false;
+            }
+            // Final settle frame
+            _ = StepLiveFrame(fromModalLoop: false);
+            backend.Flush();
+            resizeSw.Stop();
+
+            var resizeRendered = renderedFrames - beforeResizeRendered;
+            var resizePresented = backend.GpuPresentedFrames - beforeResizePresented;
+            var resizeRecreates = backend.SwapchainRecreateCount - beforeResizeRecreates;
+            var resizeFps = resizeSw.Elapsed.TotalSeconds > 0 ? resizeRendered / resizeSw.Elapsed.TotalSeconds : 0.0;
+            var presentFps = resizeSw.Elapsed.TotalSeconds > 0 ? resizePresented / resizeSw.Elapsed.TotalSeconds : 0.0;
+            var snap = devTools.CaptureFullSnapshot(root);
+            Console.WriteLine(
+                $"[LiveResizeTest] PASS | StationaryHold180msFrames={holdRendered} | ResizeSteps=30 in {resizeSw.ElapsedMilliseconds}ms | UiFps={resizeFps:F1} | GpuPresentFps={presentFps:F1} | CoalescedRecreates={resizeRecreates}/30 | Paragraphs={snap.Memory.GpuCachedParagraphs} | RecoveryRetries={backend.SwapchainRecoveryRetries}");
+            window.RequestClose();
+            if (holdRendered < 8 || resizeRendered < 25 || resizePresented < 5)
+            {
+                Console.Error.WriteLine($"[LiveResizeTest FAIL] holdRendered={holdRendered}, resizeRendered={resizeRendered}, resizePresented={resizePresented}");
+                return 1;
+            }
+        }
+
+        while (!liveResizeTest && window.PollEvents())
         {
             var metrics = StepLiveFrame(fromModalLoop: false);
 

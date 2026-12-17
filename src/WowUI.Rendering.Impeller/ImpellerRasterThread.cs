@@ -80,7 +80,8 @@ internal sealed class ImpellerRasterThread : IDisposable
         float viewportWidth,
         float viewportHeight,
         float scaleFactor,
-        bool waitForCompletion)
+        bool waitForCompletion,
+        bool replacePending = false)
     {
         DisplayList snapshot;
         lock (_sync)
@@ -88,13 +89,16 @@ internal sealed class ImpellerRasterThread : IDisposable
             ThrowIfRasterFaultedLocked();
             if (_stopRequested) return;
 
-            while (_hasPendingFrame && !_stopRequested)
+            if (!replacePending)
             {
-                Interlocked.Increment(ref _backpressureWaitCount);
-                Monitor.Wait(_sync);
+                while (_hasPendingFrame && !_stopRequested)
+                {
+                    Interlocked.Increment(ref _backpressureWaitCount);
+                    Monitor.Wait(_sync);
+                }
+                if (_stopRequested) return;
+                ThrowIfRasterFaultedLocked();
             }
-            if (_stopRequested) return;
-            ThrowIfRasterFaultedLocked();
 
             snapshot = _snapshotPool.Count > 0 ? _snapshotPool.Pop() : new DisplayList();
         }
@@ -111,16 +115,27 @@ internal sealed class ImpellerRasterThread : IDisposable
                 return;
             }
 
-            while (_hasPendingFrame && !_stopRequested)
+            if (replacePending && _hasPendingFrame)
             {
-                Interlocked.Increment(ref _backpressureWaitCount);
-                Monitor.Wait(_sync);
+                // Coalesce stale intermediate resize frame without stalling the UI thread.
+                var stale = _pendingFrame.Snapshot;
+                stale.Clear();
+                if (_snapshotPool.Count < 4) _snapshotPool.Push(stale);
+                _hasPendingFrame = false;
             }
-            if (_stopRequested)
+            else
             {
-                snapshot.Clear();
-                if (_snapshotPool.Count < 3) _snapshotPool.Push(snapshot);
-                return;
+                while (_hasPendingFrame && !_stopRequested)
+                {
+                    Interlocked.Increment(ref _backpressureWaitCount);
+                    Monitor.Wait(_sync);
+                }
+                if (_stopRequested)
+                {
+                    snapshot.Clear();
+                    if (_snapshotPool.Count < 3) _snapshotPool.Push(snapshot);
+                    return;
+                }
             }
 
             var seq = ++_enqueuedSequence;

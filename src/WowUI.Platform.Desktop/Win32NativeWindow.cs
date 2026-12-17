@@ -246,11 +246,22 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint WM_ERASEBKGND = 0x0014;
     private const uint WM_SETCURSOR = 0x0020;
     private const uint WM_GETOBJECT = 0x003D;
+    private const uint WM_NCLBUTTONDOWN = 0x00A1;
+    private const uint WM_NCRBUTTONDOWN = 0x00A4;
     private const uint WM_KEYDOWN = 0x0100;
     private const uint WM_CHAR = 0x0102;
     private const uint WM_TIMER = 0x0113;
+    private const uint WM_ENTERMENULOOP = 0x0211;
+    private const uint WM_EXITMENULOOP = 0x0212;
     private const uint WM_ENTERSIZEMOVE = 0x0231;
     private const uint WM_EXITSIZEMOVE = 0x0232;
+    private const nuint HTCAPTION = 2;
+    private const nuint HTSYSMENU = 3;
+    private const nuint HTMINBUTTON = 8;
+    private const nuint HTMAXBUTTON = 9;
+    private const nuint HTLEFT = 10;
+    private const nuint HTBOTTOMRIGHT = 17;
+    private const nuint HTCLOSE = 20;
     private const nuint SizeMoveTimerId = 0x574F5731;
     private const uint CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x00000002;
     private const uint TIMER_ALL_ACCESS = 0x001F0003;
@@ -268,6 +279,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint WM_DPICHANGED = 0x02E0;
     private const uint WM_APP_WAKE = 0x8001;
     private const uint WM_APP_UIA_DISPATCH = 0x8002;
+    private const uint WM_APP_MODAL_TICK = 0x8003;
     private const uint SMTO_ABORTIFHUNG = 0x0002;
     private const uint SMTO_ERRORONEXIT = 0x0020;
 
@@ -292,6 +304,11 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private int _destroyingNotified;
     private bool _sizeMoveTimerActive;
     private bool _inModalTick;
+    private int _modalHeartbeatDepth;
+    private int _modalStop;
+    private readonly Lock _modalThreadLock = new();
+    private ManualResetEventSlim? _modalActiveEvent;
+    private Thread? _modalHeartbeatThread;
     private long _lastModalResizeTickTimestamp;
     private nint _highResWaitableTimer;
     private bool _disposed;
@@ -304,6 +321,10 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     public float ScaleFactor { get; private set; } = 1f;
     public float LogicalWidth => PhysicalWidth / MathF.Max(0.5f, ScaleFactor);
     public bool IsInSizeMoveModalLoop { get; private set; }
+    /// <summary>True whenever Win32 is inside any modal window tracking loop (title bar hold, caption min/max/close hold, drag, resize, or system menu).</summary>
+    public bool IsInModalLoop => Volatile.Read(ref _modalHeartbeatDepth) > 0;
+    /// <summary>Target heartbeat cadence in milliseconds during Win32 modal tracking loops (default 8 ms ≈ 125 Hz).</summary>
+    public int ModalTickIntervalMs { get; set; } = 8;
     public float LogicalHeight => PhysicalHeight / MathF.Max(0.5f, ScaleFactor);
     public bool IsMinimized { get; private set; }
     public bool IsClosing { get; private set; }
@@ -351,6 +372,8 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     /// continue rendering smoothly without freezing.
     /// </summary>
     public event Action? ModalTickRequested;
+    /// <summary>Raised with <see langword="true"/> on <c>WM_ENTERSIZEMOVE</c> and <see langword="false"/> on <c>WM_EXITSIZEMOVE</c>.</summary>
+    public event Action<bool>? LiveResizeStateChanged;
 
     public Win32NativeWindow(string title, int logicalWidth = 960, int logicalHeight = 640)
     {
@@ -833,15 +856,162 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     private void InvokeModalTick()
     {
-        if (_inModalTick || IsClosing || _disposed) return;
+        if (_inModalTick || IsClosing || IsMinimized || _disposed) return;
         _inModalTick = true;
         try
         {
+            _lastModalResizeTickTimestamp = Stopwatch.GetTimestamp();
             ModalTickRequested?.Invoke();
         }
         finally
         {
             _inModalTick = false;
+        }
+    }
+
+    private void InvokeThrottledModalTick()
+    {
+        var now = Stopwatch.GetTimestamp();
+        var minIntervalMs = Math.Clamp(ModalTickIntervalMs, 4, 33);
+        var minTicks = (long)(Stopwatch.Frequency * (minIntervalMs * 0.8 / 1000.0));
+        if (now - _lastModalResizeTickTimestamp >= minTicks)
+        {
+            InvokeModalTick();
+        }
+    }
+
+    private static bool IsModalNonClientHitTest(nuint hitTest)
+        => hitTest == HTCAPTION
+            || hitTest == HTSYSMENU
+            || hitTest == HTMINBUTTON
+            || hitTest == HTMAXBUTTON
+            || hitTest == HTCLOSE
+            || (hitTest >= HTLEFT && hitTest <= HTBOTTOMRIGHT);
+
+    private void EnterModalHeartbeat()
+    {
+        if (IsClosing || _disposed || Volatile.Read(ref _modalStop) != 0) return;
+
+        if (Interlocked.Increment(ref _modalHeartbeatDepth) == 1)
+        {
+            EnsureModalHeartbeatThread();
+            _modalActiveEvent?.Set();
+        }
+    }
+
+    private void ExitModalHeartbeat()
+    {
+        var remaining = Interlocked.Decrement(ref _modalHeartbeatDepth);
+        if (remaining <= 0)
+        {
+            Volatile.Write(ref _modalHeartbeatDepth, 0);
+            _modalActiveEvent?.Reset();
+        }
+    }
+
+    private void StopModalHeartbeat()
+    {
+        Volatile.Write(ref _modalStop, 1);
+        Volatile.Write(ref _modalHeartbeatDepth, 0);
+        try
+        {
+            _modalActiveEvent?.Set();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed during shutdown.
+        }
+    }
+
+    private void EnsureModalHeartbeatThread()
+    {
+        if (_modalHeartbeatThread is not null) return;
+        lock (_modalThreadLock)
+        {
+            if (_modalHeartbeatThread is not null || Volatile.Read(ref _modalStop) != 0) return;
+            _modalActiveEvent ??= new ManualResetEventSlim(false);
+            var t = new Thread(ModalHeartbeatThreadProc)
+            {
+                IsBackground = true,
+                Name = "WowUI-Win32ModalHeartbeat"
+            };
+            _modalHeartbeatThread = t;
+            t.Start();
+        }
+    }
+
+    private void ModalHeartbeatThreadProc()
+    {
+        var timer = CreateWaitableTimerExW(null, null, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        if (timer == 0)
+        {
+            timer = CreateWaitableTimerExW(null, null, 0, TIMER_ALL_ACCESS);
+        }
+
+        try
+        {
+            var activeEvent = _modalActiveEvent;
+            while (Volatile.Read(ref _modalStop) == 0 && activeEvent is not null)
+            {
+                try
+                {
+                    activeEvent.Wait();
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
+
+                if (Volatile.Read(ref _modalStop) != 0) break;
+
+                while (Volatile.Read(ref _modalStop) == 0 && Volatile.Read(ref _modalHeartbeatDepth) > 0)
+                {
+                    var intervalMs = Math.Clamp(ModalTickIntervalMs, 4, 33);
+                    if (timer != 0)
+                    {
+                        var due100Ns = -(long)intervalMs * 10_000L;
+                        if (SetWaitableTimer(timer, &due100Ns, 0, 0, 0, 0) != 0)
+                        {
+                            _ = WaitForSingleObject(timer, 50);
+                        }
+                    }
+                    else
+                    {
+                        Thread.Sleep(intervalMs);
+                    }
+
+                    if (Volatile.Read(ref _modalStop) != 0 || Volatile.Read(ref _modalHeartbeatDepth) <= 0)
+                    {
+                        break;
+                    }
+
+                    var hwnd = Hwnd;
+                    if (hwnd == 0 || IsClosing || IsMinimized || Volatile.Read(ref _destroyingNotified) != 0)
+                    {
+                        break;
+                    }
+
+                    // Inter-thread SendMessageTimeoutW delivers WM_APP_MODAL_TICK immediately inside ANY Win32
+                    // modal GetMessage/PeekMessage loop (including caption min/max/close button holds and title bar holds),
+                    // bypassing message-range filters and WM_TIMER starvation while never deadlocking teardown.
+                    nint ignoredResult = 0;
+                    _ = SendMessageTimeoutW(
+                        hwnd,
+                        WM_APP_MODAL_TICK,
+                        0,
+                        0,
+                        SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+                        40u,
+                        &ignoredResult);
+                }
+            }
+        }
+        finally
+        {
+            if (timer != 0)
+            {
+                _ = CloseHandle(timer);
+            }
         }
     }
 
@@ -976,6 +1146,41 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Simulates holding down a Win32 caption button or title bar without moving the mouse for
+    /// <paramref name="durationMs"/> milliseconds by entering a filtered modal <c>PeekMessage</c> loop
+    /// that only checks mouse messages (matching Windows' caption button tracking loop), proving that
+    /// inter-thread <c>SendMessageTimeoutW(WM_APP_MODAL_TICK)</c> still wakes <see cref="ModalTickRequested"/>.
+    /// </summary>
+    public bool SimulateStationaryModalHold(int durationMs = 120)
+    {
+        if (Hwnd == 0 || IsClosing || durationMs <= 0) return false;
+
+        EnterModalHeartbeat();
+        try
+        {
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < durationMs && !IsClosing)
+            {
+                // Mimic Windows' private HTCLOSE/HTMAXBUTTON/HTMINBUTTON tracking loop which filters
+                // only WM_MOUSEFIRST..WM_MOUSELAST (starving WM_TIMER), yet must still deliver sent WM_APP_MODAL_TICK!
+                MSG msg;
+                while (PeekMessageW(&msg, 0, 0x0200, 0x020E, PM_REMOVE) != 0)
+                {
+                    _ = TranslateMessage(&msg);
+                    _ = DispatchMessageW(&msg);
+                }
+                Thread.Sleep(2);
+            }
+        }
+        finally
+        {
+            ExitModalHeartbeat();
+        }
+
+        return true;
+    }
+
     private nint HandleMessage(nint hwnd, uint msg, nuint wParam, nint lParam)
     {
         switch (msg)
@@ -992,12 +1197,52 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 }
                 return 0;
 
+            case WM_NCLBUTTONDOWN:
+                if (IsModalNonClientHitTest(wParam))
+                {
+                    EnterModalHeartbeat();
+                    try
+                    {
+                        return DefWindowProcW(hwnd, msg, wParam, lParam);
+                    }
+                    finally
+                    {
+                        ExitModalHeartbeat();
+                    }
+                }
+                break;
+
+            case WM_NCRBUTTONDOWN:
+                if (wParam == HTCAPTION || wParam == HTSYSMENU)
+                {
+                    EnterModalHeartbeat();
+                    try
+                    {
+                        return DefWindowProcW(hwnd, msg, wParam, lParam);
+                    }
+                    finally
+                    {
+                        ExitModalHeartbeat();
+                    }
+                }
+                break;
+
+            case WM_ENTERMENULOOP:
+                EnterModalHeartbeat();
+                return 0;
+
+            case WM_EXITMENULOOP:
+                ExitModalHeartbeat();
+                InvokeModalTick();
+                return 0;
+
             case WM_ENTERSIZEMOVE:
                 IsInSizeMoveModalLoop = true;
+                LiveResizeStateChanged?.Invoke(true);
+                EnterModalHeartbeat();
                 if (!_sizeMoveTimerActive)
                 {
-                    // 4ms modal tick keeps animations and live window drag/resize smooth at 120-240Hz.
-                    _sizeMoveTimerActive = SetTimer(hwnd, SizeMoveTimerId, 4, 0) != 0;
+                    _sizeMoveTimerActive = SetTimer(hwnd, SizeMoveTimerId, 8, 0) != 0;
                 }
                 return 0;
 
@@ -1008,16 +1253,25 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                     _sizeMoveTimerActive = false;
                 }
                 IsInSizeMoveModalLoop = false;
+                ExitModalHeartbeat();
+                LiveResizeStateChanged?.Invoke(false);
                 InvokeModalTick();
                 return 0;
 
             case WM_TIMER:
-                if (wParam == SizeMoveTimerId && IsInSizeMoveModalLoop)
+                if (wParam == SizeMoveTimerId && IsInModalLoop)
                 {
-                    InvokeModalTick();
+                    InvokeThrottledModalTick();
                     return 0;
                 }
                 break;
+
+            case WM_APP_MODAL_TICK:
+                if (IsInModalLoop)
+                {
+                    InvokeThrottledModalTick();
+                }
+                return 0;
 
             case WM_APP_WAKE:
                 return 0;
@@ -1051,7 +1305,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 if (IsInSizeMoveModalLoop && !IsMinimized)
                 {
                     var moveNow = Stopwatch.GetTimestamp();
-                    var minMoveTicks = Stopwatch.Frequency / 240L;
+                    var minMoveTicks = Stopwatch.Frequency / 120L;
                     if (moveNow - _lastModalResizeTickTimestamp >= minMoveTicks)
                     {
                         _lastModalResizeTickTimestamp = moveNow;
@@ -1091,7 +1345,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                         if (IsInSizeMoveModalLoop)
                         {
                             var now = Stopwatch.GetTimestamp();
-                            var minTicks = Stopwatch.Frequency / 240L;
+                            var minTicks = Stopwatch.Frequency / 120L;
                             if (now - _lastModalResizeTickTimestamp >= minTicks)
                             {
                                 _lastModalResizeTickTimestamp = now;
@@ -1127,7 +1381,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                         if (IsInSizeMoveModalLoop)
                         {
                             var now = Stopwatch.GetTimestamp();
-                            var minTicks = Stopwatch.Frequency / 240L;
+                            var minTicks = Stopwatch.Frequency / 120L;
                             if (now - _lastModalResizeTickTimestamp >= minTicks)
                             {
                                 _lastModalResizeTickTimestamp = now;
@@ -1235,12 +1489,14 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
             case WM_CLOSE:
                 IsClosing = true;
+                StopModalHeartbeat();
                 // Failure leaves the window alive but IsClosing already ends the frame loop.
                 _ = DestroyWindow(hwnd);
                 return 0;
 
             case WM_DESTROY:
                 IsClosing = true;
+                StopModalHeartbeat();
                 NotifyDestroyingOnce();
                 _ = _windows.TryUnregister(hwnd);
                 Hwnd = 0;
@@ -1487,6 +1743,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        StopModalHeartbeat();
         if (_highResWaitableTimer != 0)
         {
             _ = CloseHandle(_highResWaitableTimer);
@@ -1507,6 +1764,13 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             _ = DestroyWindow(Hwnd);
             Hwnd = 0;
         }
+        if (_modalHeartbeatThread is { } hbThread && hbThread.ManagedThreadId != Environment.CurrentManagedThreadId)
+        {
+            _ = hbThread.Join(200);
+            _modalHeartbeatThread = null;
+        }
+        _modalActiveEvent?.Dispose();
+        _modalActiveEvent = null;
     }
 
     private sealed class UiDispatchState(Func<int> action)

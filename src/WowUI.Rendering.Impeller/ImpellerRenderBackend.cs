@@ -41,8 +41,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 {
     private readonly record struct ParagraphCacheKey(string Text, float FontSize, uint ColorRgba, int LayoutWidthPx);
     private readonly record struct MeasureCacheKey(string Text, float FontSize, int FontWeight, float LineHeight, string Family, int MaxWidthQuarterPx);
+    private readonly record struct SingleLineParagraphKey(string Text, float FontSize, uint ColorRgba);
     private readonly record struct CachedNativeLayer(uint Version, ImpellerDisplayList DisplayList, int CommandCount);
-    private readonly record struct CachedNativeParagraph(ImpellerParagraph Paragraph, long LastUsedFrame);
+    private readonly record struct CachedNativeParagraph(ImpellerParagraph Paragraph, long LastUsedFrame, float IntrinsicWidth = 0f);
 
     private sealed class RichParagraphCacheKey : IEquatable<RichParagraphCacheKey>
     {
@@ -177,8 +178,10 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     private readonly Lock _metricsCacheLock = new();
     private readonly Lock _statsLock = new();
     private readonly Dictionary<ParagraphCacheKey, CachedNativeParagraph> _nativeParagraphCache = new();
+    private readonly Dictionary<SingleLineParagraphKey, CachedNativeParagraph> _nativeSingleLineParagraphCache = new();
     private readonly Dictionary<RichParagraphCacheKey, CachedNativeParagraph> _nativeRichParagraphCache = new();
     private readonly List<ParagraphCacheKey> _stalePlainParagraphKeys = new(32);
+    private readonly List<SingleLineParagraphKey> _staleSingleLineParagraphKeys = new(32);
     private readonly List<RichParagraphCacheKey> _staleRichParagraphKeys = new(16);
     private readonly Dictionary<int, ImpellerMaskFilter> _blurMaskFilterCache = new();
     private readonly Dictionary<uint, CachedNativeLayer> _nativeLayerCache = new();
@@ -243,6 +246,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     private int _swapchainRecreateCount;
     private int _swapchainRecoveryRetries;
     private bool _preferUncappedPresentMode;
+    private int _isLiveResizing;
 
     private int _submittedFrames;
     private int _completedFrames;
@@ -1214,6 +1218,17 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     public string ActiveVulkanPresentMode => _vulkanLoader?.LastPresentModeName ?? "FIFO";
 
     /// <summary>
+    /// True while the host window is actively inside a Win32 live border-drag resize loop (<c>WM_ENTERSIZEMOVE</c>..
+    /// <c>WM_EXITSIZEMOVE</c>). Enables non-blocking DualThread swapchain coalescing so intermediate pixel sizes
+    /// never stall the UI thread; setting back to false restores synchronous settle on the final frame.
+    /// </summary>
+    public bool IsLiveResizing
+    {
+        get => Volatile.Read(ref _isLiveResizing) != 0;
+        set => Volatile.Write(ref _isLiveResizing, value ? 1 : 0);
+    }
+
+    /// <summary>
     /// Configures whether the Win32 Vulkan swapchain prefers uncapped/high-refresh present modes
     /// (<c>MAILBOX</c> / <c>IMMEDIATE</c>) over hardware <c>FIFO</c> VSync, recreating the swapchain cleanly on change.
     /// </summary>
@@ -1242,6 +1257,14 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     {
         ThrowIfOnRasterThread(nameof(OnSurfaceChanged));
         if (IsDisposed) return;
+
+        // Fast lock-free/non-blocking path for Win32 Vulkan non-zero live resize: atomically publish the latest
+        // target surface dimensions so rapid WM_SIZE events never stall the UI thread waiting for in-flight GPU work.
+        if (physicalWidth > 0 && physicalHeight > 0 && _testRuntime is null && ActiveSurfaceKind == ImpellerSurfaceKind.Win32Vulkan)
+        {
+            OnSurfaceChangedCore(physicalWidth, physicalHeight, scaleFactor);
+            return;
+        }
 
         lock (_lifecycleLock)
         {
@@ -1298,11 +1321,15 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             return;
         }
 
-        var wasMinimized = _isSurfaceMinimized;
+        var wasMinimized = Volatile.Read(ref _isSurfaceMinimized);
+        var prevSurfW = Volatile.Read(ref _surfacePhysicalWidth);
+        var prevSurfH = Volatile.Read(ref _surfacePhysicalHeight);
+        var curSwapW = Volatile.Read(ref _swapchainPhysicalWidth);
+        var curSwapH = Volatile.Read(ref _swapchainPhysicalHeight);
         var sizeChanged = wasMinimized
-            || physicalWidth != _surfacePhysicalWidth
-            || physicalHeight != _surfacePhysicalHeight
-            || (_swapchainPhysicalWidth > 0 && (physicalWidth != _swapchainPhysicalWidth || physicalHeight != _swapchainPhysicalHeight));
+            || physicalWidth != prevSurfW
+            || physicalHeight != prevSurfH
+            || (curSwapW > 0 && (physicalWidth != curSwapW || physicalHeight != curSwapH));
 
         Volatile.Write(ref _isSurfaceMinimized, false);
         Volatile.Write(ref _surfacePhysicalWidth, physicalWidth);
@@ -1350,10 +1377,10 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             var raster = _rasterThread;
             if (raster is not null)
             {
-                // Barrier synchronously on the first frame after resize/restore/DPI change so swapchain recreation commits cleanly;
-                // all steady-state frames pipeline asynchronously across the bounded single-slot frame queue.
+                // Synchronize only when surface size actually changed so HWND extents never race mid-vkAcquireNextImageKHR;
+                // title-bar dragging & stationary modal holds stay 100% async DualThreadPipelined at 120-240 FPS!
                 var waitForSurfaceBarrier = Volatile.Read(ref _swapchainNeedsRecreate);
-                raster.EnqueueFrame(displayList, viewportWidth, viewportHeight, scaleFactor, waitForCompletion: waitForSurfaceBarrier);
+                raster.EnqueueFrame(displayList, viewportWidth, viewportHeight, scaleFactor, waitForCompletion: waitForSurfaceBarrier, replacePending: false);
                 return;
             }
 
@@ -1437,9 +1464,11 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
         RetireNativeLayers(displayList);
 
-        if (_swapchain is null
-            || _swapchainNeedsRecreate
-            || (_swapchainPhysicalWidth > 0 && (_swapchainPhysicalWidth != targetPhysWidth || _swapchainPhysicalHeight != targetPhysHeight)))
+        var needsRecreate = _swapchain is null
+            || (!IsLiveResizing && (Volatile.Read(ref _swapchainNeedsRecreate)
+                || (_swapchainPhysicalWidth > 0 && (_swapchainPhysicalWidth != targetPhysWidth || _swapchainPhysicalHeight != targetPhysHeight))));
+
+        if (needsRecreate)
         {
             if (!TryRecreateSwapchain(targetPhysWidth, targetPhysHeight))
             {
@@ -1449,7 +1478,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             }
         }
 
-        using var nativeDisplayList = BuildNativeDisplayList(displayList, targetPhysWidth, targetPhysHeight, clampedScale);
+        using var nativeDisplayList = BuildNativeDisplayList(displayList, targetPhysWidth, targetPhysHeight, clampedScale, clampedScale);
         if (nativeDisplayList is null)
         {
             Interlocked.Increment(ref _completedFrames);
@@ -1458,15 +1487,29 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
         if (TryDrawAndPresent(nativeDisplayList))
         {
+            if (IsLiveResizing)
+            {
+                Volatile.Write(ref _swapchainPhysicalWidth, targetPhysWidth);
+                Volatile.Write(ref _swapchainPhysicalHeight, targetPhysHeight);
+                Volatile.Write(ref _swapchainNeedsRecreate, false);
+            }
             Interlocked.Increment(ref _gpuPresentedFrames);
         }
         else
         {
             // Recover once from transient VK_ERROR_OUT_OF_DATE_KHR / surface resize race.
             Interlocked.Increment(ref _swapchainRecoveryRetries);
-            if (TryRecreateSwapchain(targetPhysWidth, targetPhysHeight) && TryDrawAndPresent(nativeDisplayList))
+            var latestW = Volatile.Read(ref _surfacePhysicalWidth);
+            var latestH = Volatile.Read(ref _surfacePhysicalHeight);
+            var retryW = latestW > 0 ? latestW : targetPhysWidth;
+            var retryH = latestH > 0 ? latestH : targetPhysHeight;
+            if (TryRecreateSwapchain(retryW, retryH))
             {
-                Interlocked.Increment(ref _gpuPresentedFrames);
+                using var recoveredDl = BuildNativeDisplayList(displayList, retryW, retryH, clampedScale, clampedScale);
+                if (recoveredDl is not null && TryDrawAndPresent(recoveredDl))
+                {
+                    Interlocked.Increment(ref _gpuPresentedFrames);
+                }
             }
         }
 
@@ -1480,6 +1523,14 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         int targetPhysWidth,
         int targetPhysHeight,
         float clampedScale)
+        => BuildNativeDisplayList(displayList, targetPhysWidth, targetPhysHeight, clampedScale, clampedScale);
+
+    private ImpellerDisplayList? BuildNativeDisplayList(
+        DisplayList displayList,
+        int targetPhysWidth,
+        int targetPhysHeight,
+        float scaleX,
+        float scaleY)
     {
         var cullRect = new ImpellerRect(0, 0, targetPhysWidth, targetPhysHeight);
         using var builder = ImpellerDisplayListBuilder.New(cullRect);
@@ -1498,7 +1549,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
         // 2. Apply High-DPI logical-to-physical scale
         builder.Save();
-        builder.Scale(clampedScale, clampedScale);
+        builder.Scale(scaleX, scaleY);
 
         var fillPaint = EnsureRasterPaint(ref _rasterFillPaint, ImpellerDrawStyle.kImpellerDrawStyleFill);
         var strokePaint = EnsureRasterPaint(ref _rasterStrokePaint, ImpellerDrawStyle.kImpellerDrawStyleStroke);
@@ -2142,8 +2193,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             }
 
             _swapchain = next;
-            _swapchainPhysicalWidth = physWidth;
-            _swapchainPhysicalHeight = physHeight;
+            Volatile.Write(ref _swapchainPhysicalWidth, physWidth);
+            Volatile.Write(ref _swapchainPhysicalHeight, physHeight);
             Volatile.Write(ref _swapchainNeedsRecreate, false);
             Interlocked.Increment(ref _swapchainRecreateCount);
             return true;
@@ -2163,8 +2214,25 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         if (_typography is null) return null;
 
         var layoutWidthPx = Math.Max(1, (int)MathF.Ceiling(maxWidth));
+        var hasNewline = text.Contains('\n', StringComparison.Ordinal);
+
         if (style is null)
         {
+            // Fast path: width-independent single-line cache avoids re-shaping every label on every 1px window resize!
+            if (!hasNewline)
+            {
+                var slKey = new SingleLineParagraphKey(text, fontSize, colorRgba);
+                if (_nativeSingleLineParagraphCache.TryGetValue(slKey, out var slCached)
+                    && layoutWidthPx >= slCached.IntrinsicWidth + 1f)
+                {
+                    if (slCached.LastUsedFrame != _rasterFrameIndex)
+                    {
+                        _nativeSingleLineParagraphCache[slKey] = slCached with { LastUsedFrame = _rasterFrameIndex };
+                    }
+                    return slCached.Paragraph;
+                }
+            }
+
             var key = new ParagraphCacheKey(text, fontSize, colorRgba, layoutWidthPx);
             if (_nativeParagraphCache.TryGetValue(key, out var cached))
             {
@@ -2183,9 +2251,45 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             var paragraph = BuildNativeParagraph(text, fontSize, colorRgba, layoutWidthPx, style: null);
             if (paragraph is not null)
             {
+                if (!hasNewline && paragraph.GetLineCount() <= 1u)
+                {
+                    var intrinsicW = SanitizeNonNegative(paragraph.GetMaxIntrinsicWidth());
+                    if (intrinsicW <= layoutWidthPx - 1f)
+                    {
+                        if (_nativeSingleLineParagraphCache.Count >= MaxPlainParagraphCacheEntries)
+                        {
+                            SweepStaleSingleLineParagraphs(evictIfStillFull: true);
+                        }
+                        var slKey = new SingleLineParagraphKey(text, fontSize, colorRgba);
+                        if (_nativeSingleLineParagraphCache.TryGetValue(slKey, out var prevSl))
+                        {
+                            prevSl.Paragraph.Dispose();
+                        }
+                        _nativeSingleLineParagraphCache[slKey] = new CachedNativeParagraph(paragraph, _rasterFrameIndex, intrinsicW);
+                        return paragraph;
+                    }
+                }
                 _nativeParagraphCache[key] = new CachedNativeParagraph(paragraph, _rasterFrameIndex);
             }
             return paragraph;
+        }
+
+        // Width-independent single-line fast path for left-aligned styled labels (bold headers, KPI values, etc.)
+        var canUseWidthFreeRich = !hasNewline
+            && style.Alignment == TextAlignment.Left
+            && style.Spans is not { Count: > 0 };
+        if (canUseWidthFreeRich)
+        {
+            var widthFreeKey = new RichParagraphCacheKey(text, fontSize, colorRgba, layoutWidthPx: 0, style);
+            if (_nativeRichParagraphCache.TryGetValue(widthFreeKey, out var cachedWidthFree)
+                && layoutWidthPx >= cachedWidthFree.IntrinsicWidth + 1f)
+            {
+                if (cachedWidthFree.LastUsedFrame != _rasterFrameIndex)
+                {
+                    _nativeRichParagraphCache[widthFreeKey] = cachedWidthFree with { LastUsedFrame = _rasterFrameIndex };
+                }
+                return cachedWidthFree.Paragraph;
+            }
         }
 
         var richKey = new RichParagraphCacheKey(text, fontSize, colorRgba, layoutWidthPx, style);
@@ -2206,6 +2310,20 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         var richParagraph = BuildNativeParagraph(text, fontSize, colorRgba, layoutWidthPx, style);
         if (richParagraph is not null)
         {
+            if (canUseWidthFreeRich && richParagraph.GetLineCount() <= 1u)
+            {
+                var intrinsicW = SanitizeNonNegative(richParagraph.GetMaxIntrinsicWidth());
+                if (intrinsicW <= layoutWidthPx - 1f)
+                {
+                    var widthFreeKey = new RichParagraphCacheKey(text, fontSize, colorRgba, layoutWidthPx: 0, style);
+                    if (_nativeRichParagraphCache.TryGetValue(widthFreeKey, out var prevRich))
+                    {
+                        prevRich.Paragraph.Dispose();
+                    }
+                    _nativeRichParagraphCache[widthFreeKey] = new CachedNativeParagraph(richParagraph, _rasterFrameIndex, intrinsicW);
+                    return richParagraph;
+                }
+            }
             _nativeRichParagraphCache[richKey] = new CachedNativeParagraph(richParagraph, _rasterFrameIndex);
         }
         return richParagraph;
@@ -2213,13 +2331,66 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
     private void SweepStaleNativeParagraphs()
     {
-        if (_nativeParagraphCache.Count > 48)
+        if (_nativeSingleLineParagraphCache.Count > 48)
+        {
+            SweepStaleSingleLineParagraphs(evictIfStillFull: false);
+        }
+        if (_nativeParagraphCache.Count > 32)
         {
             SweepStalePlainParagraphs(evictIfStillFull: false);
         }
         if (_nativeRichParagraphCache.Count > 16)
         {
             SweepStaleRichParagraphs(evictIfStillFull: false);
+        }
+    }
+
+    private void SweepStaleSingleLineParagraphs(bool evictIfStillFull)
+    {
+        _staleSingleLineParagraphKeys.Clear();
+        var cutoff = _rasterFrameIndex - StaleParagraphFrameAge;
+        foreach (var pair in _nativeSingleLineParagraphCache)
+        {
+            if (pair.Value.LastUsedFrame <= cutoff)
+            {
+                _staleSingleLineParagraphKeys.Add(pair.Key);
+            }
+        }
+
+        for (var i = 0; i < _staleSingleLineParagraphKeys.Count; i++)
+        {
+            if (_nativeSingleLineParagraphCache.Remove(_staleSingleLineParagraphKeys[i], out var evicted))
+            {
+                evicted.Paragraph.Dispose();
+            }
+        }
+        _staleSingleLineParagraphKeys.Clear();
+
+        if (evictIfStillFull && _nativeSingleLineParagraphCache.Count >= MaxPlainParagraphCacheEntries)
+        {
+            foreach (var pair in _nativeSingleLineParagraphCache)
+            {
+                if (pair.Value.LastUsedFrame < _rasterFrameIndex)
+                {
+                    _staleSingleLineParagraphKeys.Add(pair.Key);
+                }
+            }
+            if (_staleSingleLineParagraphKeys.Count > 0)
+            {
+                for (var i = 0; i < _staleSingleLineParagraphKeys.Count; i++)
+                {
+                    if (_nativeSingleLineParagraphCache.Remove(_staleSingleLineParagraphKeys[i], out var evicted))
+                    {
+                        evicted.Paragraph.Dispose();
+                    }
+                }
+                _staleSingleLineParagraphKeys.Clear();
+            }
+            else
+            {
+                foreach (var entry in _nativeSingleLineParagraphCache.Values) entry.Paragraph.Dispose();
+                _nativeSingleLineParagraphCache.Clear();
+            }
         }
     }
 
@@ -2780,6 +2951,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
     private void ClearNativeParagraphCachesCore()
     {
+        foreach (var entry in _nativeSingleLineParagraphCache.Values) entry.Paragraph.Dispose();
+        _nativeSingleLineParagraphCache.Clear();
         foreach (var entry in _nativeParagraphCache.Values) entry.Paragraph.Dispose();
         _nativeParagraphCache.Clear();
         foreach (var entry in _nativeRichParagraphCache.Values) entry.Paragraph.Dispose();
@@ -2897,7 +3070,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     {
         var useNativeCaches = IsNativeGpuActive && _testRuntime is null;
         var cachedParagraphs = useNativeCaches
-            ? (_nativeParagraphCache.Count + _nativeRichParagraphCache.Count)
+            ? (_nativeSingleLineParagraphCache.Count + _nativeParagraphCache.Count + _nativeRichParagraphCache.Count)
             : _headlessParagraphCache.Count;
         var cachedLayers = useNativeCaches ? _nativeLayerCache.Count : _headlessLayerVersions.Count;
         var cachedDisplayLists = cachedLayers > 0 ? cachedLayers : (SubmittedFrames > 0 ? 1 : 0);
