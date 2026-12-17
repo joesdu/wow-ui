@@ -854,6 +854,204 @@ public sealed class LanguageServerV2Tests
         Assert.DoesNotContain(badgeCompletions, c => c.Label == "@local-pad");
     }
 
+    // =========================================================================
+    // 9. Self-Contained TextMate Grammar & LSP Semantic Tokens (C# + CSS/LESS)
+    // =========================================================================
+
+    [Fact]
+    public void TextMateGrammar_IsSelfContainedOnigurumaSafeAndSyncedAcrossEditors()
+    {
+        var repoRoot = FindRepoRoot();
+        var canonicalPath = Path.Combine(repoRoot, "tooling", "grammars", "wowui.tmLanguage.json");
+        var vscodePath = Path.Combine(repoRoot, "tooling", "vscode-wowui", "syntaxes", "wowui.tmLanguage.json");
+
+        var canonicalBytes = File.ReadAllBytes(canonicalPath);
+        var vscodeBytes = File.ReadAllBytes(vscodePath);
+        Assert.Equal(canonicalBytes, vscodeBytes);
+
+        var text = Encoding.UTF8.GetString(canonicalBytes);
+        using var doc = JsonDocument.Parse(text);
+
+        var externalIncludes = new List<string>();
+        var scopes = new HashSet<string>(StringComparer.Ordinal);
+        void Walk(JsonElement el)
+        {
+            if (el.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in el.EnumerateArray()) Walk(item);
+                return;
+            }
+            if (el.ValueKind != JsonValueKind.Object) return;
+
+            foreach (var prop in el.EnumerateObject())
+            {
+                if (prop.Name == "include" && prop.Value.ValueKind == JsonValueKind.String)
+                {
+                    var inc = prop.Value.GetString() ?? string.Empty;
+                    if (!inc.StartsWith('#')) externalIncludes.Add(inc);
+                }
+                else if (prop.Name == "name" && prop.Value.ValueKind == JsonValueKind.String)
+                {
+                    scopes.Add(prop.Value.GetString() ?? string.Empty);
+                }
+                else
+                {
+                    Walk(prop.Value);
+                }
+            }
+        }
+
+        Walk(doc.RootElement);
+
+        // Must have ZERO external includes (Visual Studio TextMate does not ship source.cs / source.css).
+        Assert.Empty(externalIncludes);
+
+        // Must provide native C# scopes inside <script> and native CSS/LESS scopes inside <style>.
+        Assert.Contains("keyword.control.flow.cs", scopes);
+        Assert.Contains("storage.modifier.cs", scopes);
+        Assert.Contains("storage.type.cs", scopes);
+        Assert.Contains("entity.name.type.class.cs", scopes);
+        Assert.Contains("entity.name.function.cs", scopes);
+        Assert.Contains("string.interpolated.cs", scopes);
+        Assert.Contains("constant.numeric.decimal.cs", scopes);
+        Assert.Contains("support.type.property-name.css", scopes);
+        Assert.Contains("entity.other.attribute-name.class.css", scopes);
+        Assert.Contains("constant.other.color.rgb-value.css", scopes);
+        Assert.Contains("support.constant.property-value.css", scopes);
+        Assert.Contains("variable.other.less", scopes);
+        Assert.Contains("support.function.misc.css", scopes);
+    }
+
+    [Fact]
+    public async Task SemanticTokensFull_ClassifiesCSharpCssLessAndTemplateInRealDemoFiles()
+    {
+        var repoRoot = FindRepoRoot();
+        var bindingsPath = Path.Combine(repoRoot, "samples", "WowUI.Demo.Shared", "BindingsDemo.wowui");
+        var lessPath = Path.Combine(repoRoot, "samples", "WowUI.Demo.Shared", "LessCardDemo.wowui");
+        var bindingsText = File.ReadAllText(bindingsPath);
+        var lessText = File.ReadAllText(lessPath);
+
+        var lsp = new WowUiLanguageService();
+        var bindingsUri = new Uri(bindingsPath).AbsoluteUri;
+        var lessUri = new Uri(lessPath).AbsoluteUri;
+        lsp.OpenDocument(bindingsUri, bindingsText, version: 1);
+        lsp.OpenDocument(lessUri, lessText, version: 1);
+
+        var bindingsTokens = DecodeSemanticTokens(bindingsText, lsp.GetSemanticTokens(bindingsUri));
+        var lessTokens = DecodeSemanticTokens(lessText, lsp.GetSemanticTokens(lessUri));
+
+        Assert.True(bindingsTokens.Count > 150, $"Expected rich C#/Template/CSS semantic tokens in BindingsDemo.wowui, got {bindingsTokens.Count}.");
+        Assert.True(lessTokens.Count > 80, $"Expected rich LESS/C#/Template semantic tokens in LessCardDemo.wowui, got {lessTokens.Count}.");
+
+        // Verify C# <script> semantic classifications in BindingsDemo.wowui
+        Assert.Contains(bindingsTokens, t => t.Text == "public" && t.Type == "keyword");
+        Assert.Contains(bindingsTokens, t => t.Text == "sealed" && t.Type == "keyword");
+        Assert.Contains(bindingsTokens, t => t.Text == "class" && t.Type == "keyword");
+        Assert.Contains(bindingsTokens, t => t.Text == "SaveFormViewModel" && t.Type == "class");
+        Assert.Contains(bindingsTokens, t => t.Text == "ObservableObject" && t.Type == "class");
+        Assert.Contains(bindingsTokens, t => t.Text == "_title" && t.Type == "variable");
+        Assert.Contains(bindingsTokens, t => t.Text == "\"Initial Title\"" && t.Type == "string");
+        Assert.Contains(bindingsTokens, t => t.Text == "180f" && t.Type == "number");
+        Assert.Contains(bindingsTokens, t => t.Text == "ColorRgba" && t.Type == "struct");
+        Assert.Contains(bindingsTokens, t => t.Text == "FromHex" && t.Type == "method");
+        Assert.Contains(bindingsTokens, t => t.Text == "EventLog" && t.Type == "property");
+        Assert.Contains(bindingsTokens, t => t.Text == "OnRoutedClick" && t.Type == "method");
+        Assert.Contains(bindingsTokens, t => t.Text == "RoutedEvent" && t.Type == "class");
+        Assert.Contains(bindingsTokens, t => t.Text == "e" && t.Type == "parameter");
+        Assert.Contains(bindingsTokens, t => t.Text == "StopPropagation" && t.Type == "method");
+
+        // Verify CSS <style> semantic classifications in BindingsDemo.wowui
+        Assert.Contains(bindingsTokens, t => t.Text == ".bindings-root" && t.Type == "class");
+        Assert.Contains(bindingsTokens, t => t.Text == "flex-direction" && t.Type == "property");
+        Assert.Contains(bindingsTokens, t => t.Text == "column" && t.Type == "keyword");
+        Assert.Contains(bindingsTokens, t => t.Text == "padding" && t.Type == "property");
+        Assert.Contains(bindingsTokens, t => t.Text == "token" && t.Type == "variable");
+        Assert.Contains(bindingsTokens, t => t.Text == "PaddingMD" && t.Type == "property");
+        Assert.Contains(bindingsTokens, t => t.Text == "ColorBgContainer" && t.Type == "property");
+
+        // Verify LESS <style lang="less"> semantic classifications in LessCardDemo.wowui
+        Assert.Contains(lessTokens, t => t.Text.StartsWith("// Scoped LESS", StringComparison.Ordinal) && t.Type == "comment");
+        Assert.Contains(lessTokens, t => t.Text == "@brand" && t.Type == "variable");
+        Assert.Contains(lessTokens, t => t.Text == "#1677FF" && t.Type == "string");
+        Assert.Contains(lessTokens, t => t.Text == "8px" && t.Type == "number");
+        Assert.Contains(lessTokens, t => t.Text == "fade" && t.Type == "function");
+        Assert.Contains(lessTokens, t => t.Text == "darken" && t.Type == "function");
+        Assert.Contains(lessTokens, t => t.Text == ".card-surface" && t.Type == "function");
+        Assert.Contains(lessTokens, t => t.Text == "border-radius" && t.Type == "property");
+
+        // Verify live stdio JSON-RPC initialize advertises semanticTokensProvider and textDocument/semanticTokens/full round-trips
+        var reqStream = new MemoryStream();
+        void Enqueue(string json)
+        {
+            var body = Encoding.UTF8.GetBytes(json);
+            var header = Encoding.ASCII.GetBytes($"Content-Length: {body.Length}\r\n\r\n");
+            reqStream.Write(header);
+            reqStream.Write(body);
+        }
+
+        Enqueue("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}");
+        Enqueue("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":" + JsonSerializer.Serialize(bindingsUri) + ",\"version\":1,\"text\":" + JsonSerializer.Serialize(bindingsText) + "}}}");
+        Enqueue("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"textDocument/semanticTokens/full\",\"params\":{\"textDocument\":{\"uri\":" + JsonSerializer.Serialize(bindingsUri) + "}}}");
+        Enqueue("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"shutdown\",\"params\":null}");
+        Enqueue("{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}");
+        reqStream.Position = 0;
+
+        var resStream = new MemoryStream();
+        Assert.Equal(0, await Program.RunAsync(reqStream, resStream, new WowUiLanguageService()));
+        var messages = ParseFramedMessages(resStream.ToArray());
+
+        var initRes = FindResponse(messages, 1);
+        Assert.True(initRes.GetProperty("result").GetProperty("capabilities").TryGetProperty("semanticTokensProvider", out var semCap));
+        Assert.True(semCap.GetProperty("full").GetBoolean());
+        Assert.True(semCap.GetProperty("legend").GetProperty("tokenTypes").GetArrayLength() >= 15);
+
+        var semRes = FindResponse(messages, 2);
+        var dataArr = semRes.GetProperty("result").GetProperty("data");
+        Assert.True(dataArr.GetArrayLength() >= 500 && dataArr.GetArrayLength() % 5 == 0);
+    }
+
+    private static List<(int Line, int Char, string Text, string Type)> DecodeSemanticTokens(string source, LspSemanticTokensResult result)
+    {
+        var lines = source.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var data = result.Data;
+        Assert.Equal(0, data.Length % 5);
+
+        var decoded = new List<(int, int, string, string)>(data.Length / 5);
+        var line = 0;
+        var col = 0;
+        var lastLine = -1;
+        var lastEnd = -1;
+
+        for (var i = 0; i < data.Length; i += 5)
+        {
+            var deltaLine = data[i];
+            var deltaStart = data[i + 1];
+            var length = data[i + 2];
+            var typeIdx = data[i + 3];
+
+            Assert.True(deltaLine >= 0);
+            Assert.True(deltaStart >= 0);
+            Assert.True(length > 0);
+            Assert.InRange(typeIdx, 0, WowUiSemanticTokensProvider.TokenTypes.Count - 1);
+
+            line += deltaLine;
+            col = deltaLine == 0 ? col + deltaStart : deltaStart;
+
+            Assert.True(line < lines.Length, $"Semantic token line {line} out of bounds ({lines.Length}).");
+            Assert.True(col + length <= lines[line].Length, $"Semantic token ({line}:{col}+{length}) exceeds line length {lines[line].Length}.");
+            if (line == lastLine)
+            {
+                Assert.True(col >= lastEnd, $"Overlapping semantic tokens on line {line}: {col} < {lastEnd}.");
+            }
+            lastLine = line;
+            lastEnd = col + length;
+
+            decoded.Add((line, col, lines[line].Substring(col, length), WowUiSemanticTokensProvider.TokenTypes[typeIdx]));
+        }
+
+        return decoded;
+    }
+
     private static List<JsonElement> ParseFramedMessages(byte[] bytes)
     {
         var list = new List<JsonElement>();

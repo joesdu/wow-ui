@@ -235,6 +235,10 @@ describe('WowUI VS Code Extension & Grammar Schema', () => {
       const archivedGrammar = archiveFiles.get('extension/syntaxes/wowui.tmLanguage.json');
       const canonicalGrammar = fs.readFileSync(path.join(REPO_ROOT, 'tooling', 'grammars', 'wowui.tmLanguage.json'));
       expect(archivedGrammar.equals(canonicalGrammar)).toBe(true);
+      const grammarText = archivedGrammar.toString('utf8');
+      expect(grammarText).not.toContain('"include": "source.cs"');
+      expect(grammarText).not.toContain('"include": "source.css"');
+      expect(grammarText).not.toContain('"include": "source.css.less"');
     } finally {
       if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
     }
@@ -313,6 +317,9 @@ describe('Live Native AOT wowui-lsp.exe --stdio E2E Checklist', () => {
     expect(initRes.capabilities.hoverProvider).toBe(true);
     expect(initRes.capabilities.definitionProvider).toBe(true);
     expect(initRes.capabilities.documentSymbolProvider).toBe(true);
+    expect(initRes.capabilities.semanticTokensProvider?.full).toBe(true);
+    expect(initRes.capabilities.semanticTokensProvider?.legend?.tokenTypes).toContain('keyword');
+    expect(initRes.capabilities.semanticTokensProvider?.legend?.tokenTypes).toContain('property');
     expect(initRes.serverInfo.name).toBe('wowui-lsp');
     expect(initRes.serverInfo.version).toBe('0.2.0');
     client.notify('initialized', {});

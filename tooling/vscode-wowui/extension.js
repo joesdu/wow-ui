@@ -361,6 +361,32 @@ function activate(context, vscodeOverride) {
         return result.map((sym) => mapDocumentSymbol(vscode, sym));
       }
     }),
+    ...(typeof vscode.languages.registerDocumentSemanticTokensProvider === 'function' &&
+      typeof vscode.SemanticTokensLegend === 'function' &&
+      typeof vscode.SemanticTokens === 'function'
+      ? [
+          vscode.languages.registerDocumentSemanticTokensProvider(
+            'wowui',
+            {
+              async provideDocumentSemanticTokens(document) {
+                const result = await sendLspRequest('textDocument/semanticTokens/full', {
+                  textDocument: { uri: document.uri.toString() }
+                });
+                const data = result && Array.isArray(result.data) ? new Uint32Array(result.data) : new Uint32Array(0);
+                return new vscode.SemanticTokens(data);
+              }
+            },
+            new vscode.SemanticTokensLegend(
+              [
+                'namespace', 'type', 'class', 'struct', 'interface', 'enum',
+                'parameter', 'variable', 'property', 'method', 'function',
+                'keyword', 'comment', 'string', 'number', 'operator', 'macro'
+              ],
+              ['declaration', 'readonly', 'static']
+            )
+          )
+        ]
+      : []),
     vscode.commands.registerCommand('wowui.openDevTools', () => {
       const url = vscode.workspace.getConfiguration('wowui').get('devtools.url') || 'http://127.0.0.1:9229/';
       vscode.env.openExternal(vscode.Uri.parse(url));

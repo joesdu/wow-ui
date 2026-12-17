@@ -19,7 +19,10 @@ public static class Program
             HoverProvider: true,
             DefinitionProvider: true,
             DocumentSymbolProvider: true,
-            CompletionProvider: new LspCompletionOptions([".", "<", "@", ":", "{", " ", "\""])),
+            CompletionProvider: new LspCompletionOptions([".", "<", "@", ":", "{", " ", "\""]),
+            SemanticTokensProvider: new LspSemanticTokensOptions(
+                new LspSemanticTokensLegend(WowUiSemanticTokensProvider.TokenTypesArray, WowUiSemanticTokensProvider.TokenModifiersArray),
+                Full: true)),
         new LspServerInfo("wowui-lsp", "0.2.0"));
 
     /// <summary>Entry point running the stdio JSON-RPC 2.0 LSP server.</summary>
@@ -197,6 +200,14 @@ public static class Program
                         var uri = p.GetProperty("textDocument").GetProperty("uri").GetString() ?? string.Empty;
                         var symbols = service.GetDocumentSymbols(uri);
                         var json = JsonSerializer.Serialize(symbols, LspJsonContext.Default.IReadOnlyListLspDocumentSymbol);
+                        await WriteResponseAsync(output, idEl.GetRawText(), json);
+                    }
+                    else if (method == "textDocument/semanticTokens/full" && hasId)
+                    {
+                        var p = root.GetProperty("params");
+                        var uri = p.GetProperty("textDocument").GetProperty("uri").GetString() ?? string.Empty;
+                        var semantic = service.GetSemanticTokens(uri);
+                        var json = JsonSerializer.Serialize(semantic, LspJsonContext.Default.LspSemanticTokensResult);
                         await WriteResponseAsync(output, idEl.GetRawText(), json);
                     }
                     else if (method == "wowui/projectedDocument" && hasId)

@@ -208,6 +208,21 @@ public sealed class WowUiLanguageService
         return state.CachedProjection;
     }
 
+    /// <summary>
+    /// Computes LSP 3.16+ relative-encoded semantic tokens (<c>textDocument/semanticTokens/full</c>)
+    /// covering top-level directives, C# <c>&lt;script&gt;</c>, <c>&lt;template&gt;</c> tags/expressions,
+    /// and <c>&lt;style&gt;</c> CSS/LESS rules and Design Tokens.
+    /// </summary>
+    public LspSemanticTokensResult GetSemanticTokens(string uri)
+    {
+        if (!_documents.TryGetValue(uri, out var state))
+        {
+            return new LspSemanticTokensResult([]);
+        }
+
+        return WowUiSemanticTokensProvider.Compute(state.Buffer, state.Indexed);
+    }
+
     /// <summary>Returns context-aware completion items at <paramref name="position"/>.</summary>
     public IReadOnlyList<LspCompletionItem> GetCompletions(string uri, LspPosition position)
     {

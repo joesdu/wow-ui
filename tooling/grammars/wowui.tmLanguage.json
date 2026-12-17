@@ -8,7 +8,8 @@
     { "include": "#script-block" },
     { "include": "#template-block" },
     { "include": "#style-less-block" },
-    { "include": "#style-block" }
+    { "include": "#style-block" },
+    { "include": "#csharp-comments" }
   ],
   "repository": {
     "directives": {
@@ -17,7 +18,12 @@
           "match": "^\\s*(@(?:namespace|using|import|param|inject|viewmodel))\\b(.*)$",
           "captures": {
             "1": { "name": "keyword.control.directive.wowui" },
-            "2": { "name": "meta.directive.body.wowui", "patterns": [{ "include": "source.cs" }] }
+            "2": {
+              "name": "meta.directive.body.wowui",
+              "patterns": [
+                { "include": "#csharp-code" }
+              ]
+            }
           }
         }
       ]
@@ -37,13 +43,270 @@
         "3": { "name": "punctuation.definition.tag.end.wowui" }
       },
       "contentName": "source.cs.embedded.wowui",
-      "patterns": [{ "include": "source.cs" }]
+      "patterns": [
+        { "include": "#csharp-code" }
+      ]
+    },
+    "csharp-code": {
+      "patterns": [
+        { "include": "#csharp-comments" },
+        { "include": "#csharp-preprocessor" },
+        { "include": "#csharp-strings" },
+        { "include": "#csharp-attributes" },
+        { "include": "#csharp-type-declarations" },
+        { "include": "#csharp-keywords" },
+        { "include": "#csharp-constants" },
+        { "include": "#csharp-numbers" },
+        { "include": "#csharp-new-type" },
+        { "include": "#csharp-generic-type" },
+        { "include": "#csharp-cast-type" },
+        { "include": "#csharp-method-call" },
+        { "include": "#csharp-type-reference" },
+        { "include": "#csharp-operators" },
+        { "include": "#csharp-punctuation" }
+      ]
+    },
+    "csharp-comments": {
+      "patterns": [
+        {
+          "match": "///.*$",
+          "name": "comment.line.documentation.cs"
+        },
+        {
+          "match": "//.*$",
+          "name": "comment.line.double-slash.cs"
+        },
+        {
+          "begin": "/\\*",
+          "end": "\\*/",
+          "name": "comment.block.cs"
+        }
+      ]
+    },
+    "csharp-preprocessor": {
+      "match": "^\\s*(#\\s*(?:if|elif|else|endif|region|endregion|pragma|nullable|define|undef|warning|error|line))\\b(.*)$",
+      "captures": {
+        "1": { "name": "keyword.control.directive.cs" },
+        "2": { "name": "meta.preprocessor.cs" }
+      }
+    },
+    "csharp-strings": {
+      "patterns": [
+        {
+          "begin": "(\\$+\"\"\"|\"\"\")",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.cs" } },
+          "end": "\"\"\"",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.cs" } },
+          "name": "string.quoted.double.raw.cs"
+        },
+        {
+          "begin": "(\\$@|@\\$)(\")",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.string.begin.cs" },
+            "2": { "name": "punctuation.definition.string.begin.cs" }
+          },
+          "end": "\"(?!\")",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.cs" } },
+          "name": "string.interpolated.verbatim.cs",
+          "patterns": [
+            { "match": "\"\"|\\{\\{|\\}\\}", "name": "constant.character.escape.cs" },
+            { "include": "#csharp-string-interpolation-expr" }
+          ]
+        },
+        {
+          "begin": "(\\$)(\")",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.string.begin.cs" },
+            "2": { "name": "punctuation.definition.string.begin.cs" }
+          },
+          "end": "\"|(?=</script>)",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.cs" } },
+          "name": "string.interpolated.cs",
+          "patterns": [
+            { "match": "\\\\(?:[\"\\\\0abfnrtv]|x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})|\\{\\{|\\}\\}", "name": "constant.character.escape.cs" },
+            { "include": "#csharp-string-interpolation-expr" }
+          ]
+        },
+        {
+          "begin": "(@)(\")",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.string.begin.cs" },
+            "2": { "name": "punctuation.definition.string.begin.cs" }
+          },
+          "end": "\"(?!\")",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.cs" } },
+          "name": "string.quoted.double.verbatim.cs",
+          "patterns": [
+            { "match": "\"\"", "name": "constant.character.escape.cs" }
+          ]
+        },
+        {
+          "begin": "\"",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.cs" } },
+          "end": "\"|(?=$|</script>)",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.cs" } },
+          "name": "string.quoted.double.cs",
+          "patterns": [
+            { "match": "\\\\(?:[\"\\\\0abfnrtv]|x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})", "name": "constant.character.escape.cs" }
+          ]
+        },
+        {
+          "match": "'(?:\\\\(?:['\\\\0abfnrtv]|x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4})|[^'\\\\])'",
+          "name": "string.quoted.single.cs"
+        }
+      ]
+    },
+    "csharp-string-interpolation-expr": {
+      "begin": "\\{",
+      "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.cs" } },
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.cs" } },
+      "name": "meta.interpolation.cs",
+      "patterns": [
+        { "include": "#csharp-nested-braces" },
+        { "include": "#csharp-code" }
+      ]
+    },
+    "csharp-nested-braces": {
+      "begin": "\\{",
+      "beginCaptures": { "0": { "name": "punctuation.section.block.begin.cs" } },
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.section.block.end.cs" } },
+      "patterns": [
+        { "include": "#csharp-nested-braces" },
+        { "include": "#csharp-code" }
+      ]
+    },
+    "csharp-attributes": {
+      "match": "(\\[)\\s*(?:(assembly|module|field|event|method|param|property|return|type)\\s*(:)\\s*)?([A-Za-z_][A-Za-z0-9_.]*)(?=\\s*(?:\\(|\\]|,))",
+      "captures": {
+        "1": { "name": "punctuation.bracket.square.cs" },
+        "2": { "name": "keyword.other.attribute-specifier.cs" },
+        "3": { "name": "punctuation.separator.colon.cs" },
+        "4": { "name": "entity.name.type.attribute.cs" }
+      }
+    },
+    "csharp-type-declarations": {
+      "patterns": [
+        {
+          "match": "\\b(class|struct|record|interface|enum)\\s+([A-Za-z_][A-Za-z0-9_]*)(?:\\s*(:)\\s*([A-Za-z_][A-Za-z0-9_.<>,\\s]*))?",
+          "captures": {
+            "1": { "name": "storage.type.cs" },
+            "2": { "name": "entity.name.type.class.cs" },
+            "3": { "name": "punctuation.separator.colon.cs" },
+            "4": {
+              "patterns": [
+                { "match": "\\b[A-Z][A-Za-z0-9_]*\\b", "name": "entity.other.inherited-class.cs" },
+                { "include": "#csharp-keywords" },
+                { "include": "#csharp-punctuation" }
+              ]
+            }
+          }
+        },
+        {
+          "match": "\\b(delegate)\\s+([A-Za-z_][A-Za-z0-9_.<>?\\[\\]]*)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.cs" },
+            "2": { "patterns": [{ "include": "#csharp-keywords" }, { "match": "\\b[A-Z][A-Za-z0-9_]*\\b", "name": "entity.name.type.cs" }] },
+            "3": { "name": "entity.name.type.delegate.cs" }
+          }
+        }
+      ]
+    },
+    "csharp-keywords": {
+      "patterns": [
+        {
+          "match": "\\b(if|else|for|foreach|while|do|switch|case|default|break|continue|return|yield|try|catch|finally|throw|await|goto|when)\\b",
+          "name": "keyword.control.flow.cs"
+        },
+        {
+          "match": "\\b(public|private|protected|internal|static|readonly|const|sealed|abstract|virtual|override|extern|unsafe|volatile|partial|async|ref|out|in|params|required|file|scoped|managed|unmanaged)\\b",
+          "name": "storage.modifier.cs"
+        },
+        {
+          "match": "\\b(void|var|dynamic|object|string|bool|byte|sbyte|short|ushort|int|uint|long|ulong|nint|nuint|float|double|decimal|char|class|struct|record|interface|enum|delegate|event|namespace)\\b",
+          "name": "storage.type.cs"
+        },
+        {
+          "match": "\\b(using|new|this|base|get|set|init|add|remove|value|where|is|as|not|and|or|typeof|sizeof|nameof|checked|unchecked|lock|fixed|stackalloc|with|operator|implicit|explicit|from|select|orderby|ascending|descending|group|by|into|join|on|equals|let|global|alias|field)\\b",
+          "name": "keyword.other.cs"
+        }
+      ]
+    },
+    "csharp-constants": {
+      "match": "\\b(true|false|null)\\b",
+      "name": "constant.language.cs"
+    },
+    "csharp-numbers": {
+      "patterns": [
+        {
+          "match": "\\b0[xX][0-9A-Fa-f_]+(?:[uU][lL]?|[lL][uU]?)?\\b",
+          "name": "constant.numeric.hex.cs"
+        },
+        {
+          "match": "\\b0[bB][01_]+(?:[uU][lL]?|[lL][uU]?)?\\b",
+          "name": "constant.numeric.binary.cs"
+        },
+        {
+          "match": "\\b[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?(?:[fFdDmM]|[uU][lL]?|[lL][uU]?)?\\b",
+          "name": "constant.numeric.decimal.cs"
+        }
+      ]
+    },
+    "csharp-new-type": {
+      "match": "\\b(new)\\s+([A-Z][A-Za-z0-9_]*(?:\\.[A-Z][A-Za-z0-9_]*)*)",
+      "captures": {
+        "1": { "name": "keyword.other.new.cs" },
+        "2": { "name": "entity.name.type.cs" }
+      }
+    },
+    "csharp-generic-type": {
+      "match": "\\b([A-Z][A-Za-z0-9_]*)(?=<)",
+      "name": "entity.name.type.cs"
+    },
+    "csharp-cast-type": {
+      "match": "(?<=\\()([A-Z][A-Za-z0-9_]*\\??)(?=\\))",
+      "name": "entity.name.type.cs"
+    },
+    "csharp-method-call": {
+      "match": "\\b(?!(?:if|for|foreach|while|switch|catch|lock|using|fixed|typeof|sizeof|nameof|default|new|return|throw|await|when)\\b)([A-Za-z_][A-Za-z0-9_]*)(?=\\s*(?:<[^;{}()=\\r\\n]+>)?\\s*\\()",
+      "name": "entity.name.function.cs"
+    },
+    "csharp-type-reference": {
+      "patterns": [
+        {
+          "match": "(?<=[<,])\\s*([A-Z][A-Za-z0-9_]*)(?=[\\s,>?\\[\\]])",
+          "captures": {
+            "1": { "name": "entity.name.type.cs" }
+          }
+        },
+        {
+          "match": "\\b([A-Z][A-Za-z0-9_]*)(\\??(?:\\[\\s*,*\\s*\\])?)(?=\\s+[A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "entity.name.type.cs" },
+            "2": { "name": "keyword.operator.type.cs" }
+          }
+        },
+        {
+          "match": "(?<!\\.)\\b([A-Z][A-Za-z0-9_]*)(?=\\.[A-Z][A-Za-z0-9_]*\\s*\\()",
+          "name": "entity.name.type.cs"
+        }
+      ]
+    },
+    "csharp-operators": {
+      "match": "=>|\\?\\?=|\\?\\?|\\?\\.|==|!=|<=|>=|&&|\\|\\||\\+\\+|--|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|<<|>>|[=+\\-*/%!<>^&|~?:]",
+      "name": "keyword.operator.cs"
+    },
+    "csharp-punctuation": {
+      "match": "[{}()\\[\\];,.]",
+      "name": "punctuation.separator.cs"
     },
     "template-block": {
       "begin": "(<)(template)\\b([^>]*)(>)",
       "beginCaptures": {
         "1": { "name": "punctuation.definition.tag.begin.wowui" },
         "2": { "name": "entity.name.tag.template.wowui" },
+        "3": { "patterns": [{ "include": "#template-attributes" }] },
         "4": { "name": "punctuation.definition.tag.end.wowui" }
       },
       "end": "(</)(template)(>)",
@@ -67,8 +330,27 @@
       "name": "comment.block.html.wowui"
     },
     "template-control-flow": {
-      "match": "(@(?:if|else|for|switch|case|default))\\b",
-      "name": "keyword.control.flow.wowui"
+      "patterns": [
+        {
+          "begin": "(@(?:if|else\\s+if|for|switch))\\s*(\\()",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.flow.wowui" },
+            "2": { "name": "punctuation.section.parens.begin.cs" }
+          },
+          "end": "(\\))",
+          "endCaptures": {
+            "1": { "name": "punctuation.section.parens.end.cs" }
+          },
+          "patterns": [
+            { "match": "\\b(key|index)(:)", "captures": { "1": { "name": "entity.other.attribute-name.wowui" }, "2": { "name": "punctuation.separator.colon.cs" } } },
+            { "include": "#csharp-code" }
+          ]
+        },
+        {
+          "match": "(@(?:else|case|default))\\b",
+          "name": "keyword.control.flow.wowui"
+        }
+      ]
     },
     "template-slot-tags": {
       "begin": "(</?)(slot)\\b",
@@ -86,7 +368,7 @@
       "begin": "(</?)((?:[A-Za-z_][A-Za-z0-9_]*\\.)*[A-Z][A-Za-z0-9_]*)",
       "beginCaptures": {
         "1": { "name": "punctuation.definition.tag.begin.wowui" },
-        "2": { "name": "support.class.component.wowui" }
+        "2": { "name": "entity.name.type.component.wowui" }
       },
       "end": "(/?>)",
       "endCaptures": {
@@ -117,12 +399,12 @@
           }
         },
         {
-          "match": "\\b(ref|command|slot)\\b(?=\\s*=)",
+          "match": "\\b(ref|command|commandParameter|slot)\\b(?=\\s*=)",
           "name": "keyword.other.directive-attribute.wowui"
         },
         {
           "match": "\\b(on[A-Z][A-Za-z0-9]*)\\b",
-          "name": "entity.other.attribute-name.event.wowui"
+          "name": "entity.name.function.event.wowui"
         },
         {
           "match": "\\b([A-Za-z_][A-Za-z0-9_\\-]*)\\b(?=\\s*=)",
@@ -169,13 +451,11 @@
       "contentName": "source.css.less.embedded.wowui",
       "patterns": [
         { "include": "#less-comments" },
-        { "include": "#less-interpolation" },
-        { "include": "#token-interpolation" },
-        { "include": "#less-variables" },
-        { "include": "#less-functions" },
-        { "include": "#less-parent-selector" },
-        { "include": "source.css.less" },
-        { "include": "source.css" }
+        { "include": "#less-variable-declaration" },
+        { "include": "#less-mixin-call-or-def" },
+        { "include": "#css-at-rule" },
+        { "include": "#css-rule-block" },
+        { "include": "#css-selectors" }
       ]
     },
     "style-block": {
@@ -194,35 +474,198 @@
       },
       "contentName": "source.css.embedded.wowui",
       "patterns": [
-        { "include": "#token-interpolation" },
-        { "include": "source.css" }
+        { "include": "#css-comments" },
+        { "include": "#css-at-rule" },
+        { "include": "#css-rule-block" },
+        { "include": "#css-selectors" }
+      ]
+    },
+    "css-comments": {
+      "patterns": [
+        { "begin": "/\\*", "end": "\\*/", "name": "comment.block.css" }
       ]
     },
     "less-comments": {
       "patterns": [
-        { "match": "//.*$", "name": "comment.line.double-slash.less.wowui" },
-        { "begin": "/\\*", "end": "\\*/", "name": "comment.block.less.wowui" }
+        { "match": "(?<!:)//.*$", "name": "comment.line.double-slash.less" },
+        { "begin": "/\\*", "end": "\\*/", "name": "comment.block.less" }
+      ]
+    },
+    "css-at-rule": {
+      "match": "(@(?:keyframes|media|supports|import|font-face|layer|container|charset))\\b",
+      "name": "keyword.control.at-rule.css"
+    },
+    "less-variable-declaration": {
+      "begin": "(@[A-Za-z_][A-Za-z0-9_\\-]*)\\s*(:)",
+      "beginCaptures": {
+        "1": { "name": "variable.other.less" },
+        "2": { "name": "punctuation.separator.key-value.css" }
+      },
+      "end": "(;)|(?=\\}|</style>)",
+      "endCaptures": {
+        "1": { "name": "punctuation.terminator.rule.css" }
+      },
+      "patterns": [
+        { "include": "#css-property-value" }
+      ]
+    },
+    "less-mixin-call-or-def": {
+      "begin": "(\\.[A-Za-z_][A-Za-z0-9_\\-]*)\\s*(\\()",
+      "beginCaptures": {
+        "1": { "name": "entity.name.function.less" },
+        "2": { "name": "punctuation.section.function.begin.css" }
+      },
+      "end": "(\\))",
+      "endCaptures": {
+        "1": { "name": "punctuation.section.function.end.css" }
+      },
+      "patterns": [
+        { "include": "#css-property-value" }
+      ]
+    },
+    "css-rule-block": {
+      "begin": "\\{(?!\\s*token\\b)",
+      "beginCaptures": { "0": { "name": "punctuation.section.property-list.begin.css" } },
+      "end": "\\}|(?=</style>)",
+      "endCaptures": { "0": { "name": "punctuation.section.property-list.end.css" } },
+      "name": "meta.property-list.css",
+      "patterns": [
+        { "include": "#less-comments" },
+        { "include": "#less-variable-declaration" },
+        { "include": "#less-mixin-call-or-def" },
+        { "include": "#css-at-rule" },
+        { "include": "#css-property-declaration" },
+        { "include": "#css-rule-block" },
+        { "include": "#css-selectors" }
+      ]
+    },
+    "css-property-declaration": {
+      "begin": "(?<![A-Za-z0-9_&.#\\-])(--[A-Za-z0-9_\\-]+|[a-zA-Z][a-zA-Z0-9\\-]*)\\s*(:)(?!:)(?!\\s*(?:hover|active|focus|focus-visible|focus-within|disabled|enabled|checked|indeterminate|loading|selected|before|after|first-child|last-child|nth-child|not|root)\\b\\s*[,{])",
+      "beginCaptures": {
+        "1": { "name": "support.type.property-name.css" },
+        "2": { "name": "punctuation.separator.key-value.css" }
+      },
+      "end": "(;)|(?=\\}|</style>)",
+      "endCaptures": {
+        "1": { "name": "punctuation.terminator.rule.css" }
+      },
+      "name": "meta.property-value.css",
+      "patterns": [
+        { "include": "#css-property-value" }
+      ]
+    },
+    "css-property-value": {
+      "patterns": [
+        { "include": "#less-comments" },
+        { "include": "#token-interpolation" },
+        { "include": "#less-interpolation" },
+        { "include": "#less-variables" },
+        { "include": "#css-functions" },
+        { "include": "#css-colors" },
+        { "include": "#css-numbers-and-units" },
+        { "include": "#css-strings" },
+        { "include": "#css-keywords" },
+        { "match": "[+\\-*/(),:]", "name": "keyword.operator.css" }
+      ]
+    },
+    "css-selectors": {
+      "patterns": [
+        { "include": "#less-interpolation" },
+        {
+          "match": "(::)(before|after|placeholder|selection|first-line|first-letter)\\b",
+          "captures": {
+            "1": { "name": "punctuation.definition.entity.css" },
+            "2": { "name": "entity.other.attribute-name.pseudo-element.css" }
+          }
+        },
+        {
+          "match": "(:)(hover|active|focus|focus-visible|focus-within|disabled|enabled|checked|indeterminate|loading|selected|empty|root|first-child|last-child|nth-child|not|is|where|has|visited|link)\\b",
+          "captures": {
+            "1": { "name": "punctuation.definition.entity.css" },
+            "2": { "name": "entity.other.attribute-name.pseudo-class.css" }
+          }
+        },
+        {
+          "match": "&(?:-[A-Za-z0-9_\\-]+)?",
+          "name": "entity.other.attribute-name.class.css"
+        },
+        {
+          "match": "\\.[A-Za-z_\\-][A-Za-z0-9_\\-]*|\\.-?@\\{[A-Za-z_][A-Za-z0-9_\\-]*\\}[A-Za-z0-9_\\-]*",
+          "name": "entity.other.attribute-name.class.css"
+        },
+        {
+          "match": "#[A-Za-z_][A-Za-z0-9_\\-]*",
+          "name": "entity.other.attribute-name.id.css"
+        },
+        {
+          "begin": "\\[",
+          "beginCaptures": { "0": { "name": "punctuation.definition.entity.begin.bracket.square.css" } },
+          "end": "\\]",
+          "endCaptures": { "0": { "name": "punctuation.definition.entity.end.bracket.square.css" } },
+          "patterns": [
+            { "match": "[A-Za-z_][A-Za-z0-9_\\-]*", "name": "entity.other.attribute-name.css" },
+            { "include": "#css-strings" },
+            { "match": "[~|^$*]?=", "name": "keyword.operator.pattern.css" }
+          ]
+        },
+        {
+          "match": "\\b(div|span|text|button|input|img|image|scrollview|canvas|from|to|body|html|p|a|ul|li|h[1-6]|table|tr|td|th|label|form|section|header|footer|main|nav|article)\\b",
+          "name": "entity.name.tag.css"
+        },
+        {
+          "match": "\\b[0-9]+%",
+          "name": "constant.numeric.css"
+        },
+        {
+          "match": "[>+~*,]",
+          "name": "keyword.operator.combinator.css"
+        }
       ]
     },
     "less-interpolation": {
       "match": "(@\\{)([A-Za-z_][A-Za-z0-9_\\-]*)(\\})",
       "captures": {
-        "1": { "name": "punctuation.definition.interpolation.begin.less.wowui" },
-        "2": { "name": "variable.other.less.wowui" },
-        "3": { "name": "punctuation.definition.interpolation.end.less.wowui" }
+        "1": { "name": "punctuation.definition.interpolation.begin.less" },
+        "2": { "name": "variable.other.less" },
+        "3": { "name": "punctuation.definition.interpolation.end.less" }
       }
     },
     "less-variables": {
       "match": "@[A-Za-z_][A-Za-z0-9_\\-]*",
-      "name": "variable.other.less.wowui"
+      "name": "variable.other.less"
     },
-    "less-functions": {
-      "match": "\\b(lighten|darken|fade|mix|calc|rgb|rgba|hsl|hsla)\\b(?=\\s*\\()",
-      "name": "support.function.less.wowui"
+    "css-functions": {
+      "match": "\\b(lighten|darken|fade|mix|saturate|desaturate|spin|calc|min|max|clamp|var|env|rgb|rgba|hsl|hsla|linear-gradient|radial-gradient|conic-gradient|repeating-linear-gradient|minmax|repeat|fit-content|url|cubic-bezier|steps|translate|translateX|translateY|scale|scaleX|scaleY|rotate|skew|matrix|blur|drop-shadow)\\b(?=\\s*\\()",
+      "name": "support.function.misc.css"
     },
-    "less-parent-selector": {
-      "match": "&",
-      "name": "entity.other.attribute-name.parent-selector.less.wowui"
+    "css-colors": {
+      "match": "#(?:[0-9A-Fa-f]{8}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{3})\\b",
+      "name": "constant.other.color.rgb-value.css"
+    },
+    "css-numbers-and-units": {
+      "match": "(?<![A-Za-z0-9_\\-])(-?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+))(px|em|rem|%|vh|vw|vmin|vmax|fr|deg|rad|turn|ms|s|pt|dp|sp)?(?![A-Za-z0-9_])",
+      "captures": {
+        "1": { "name": "constant.numeric.css" },
+        "2": { "name": "keyword.other.unit.css" }
+      }
+    },
+    "css-strings": {
+      "patterns": [
+        { "begin": "\"", "end": "\"", "name": "string.quoted.double.css" },
+        { "begin": "'", "end": "'", "name": "string.quoted.single.css" }
+      ]
+    },
+    "css-keywords": {
+      "patterns": [
+        {
+          "match": "!important\\b",
+          "name": "keyword.other.important.css"
+        },
+        {
+          "match": "\\b(flex|inline-flex|grid|inline-grid|block|inline|inline-block|none|auto|row|row-reverse|column|column-reverse|wrap|nowrap|wrap-reverse|center|start|end|flex-start|flex-end|space-between|space-around|space-evenly|stretch|baseline|relative|absolute|fixed|sticky|static|hidden|visible|scroll|clip|solid|dashed|dotted|double|transparent|currentColor|inherit|initial|unset|bold|bolder|lighter|normal|italic|oblique|uppercase|lowercase|capitalize|ellipsis|break-word|pointer|default|text|move|not-allowed|grab|grabbing|wait|progress|crosshair|ease|ease-in|ease-out|ease-in-out|linear|infinite|alternate|forwards|backwards|both|paused|running|inset|cover|contain|fill|scale-down|left|right|top|bottom|middle|all|transform|opacity|color|background|background-color|border-color|box-shadow)\\b",
+          "name": "support.constant.property-value.css"
+        }
+      ]
     },
     "token-interpolation": {
       "begin": "\\{(?=\\s*token\\b)",
@@ -233,7 +676,7 @@
       "patterns": [
         { "match": "\\btoken\\b", "name": "variable.language.token.wowui" },
         { "match": "(?<=\\.)[A-Za-z_][A-Za-z0-9_]*", "name": "variable.other.property.token.wowui" },
-        { "include": "source.cs" }
+        { "include": "#csharp-code" }
       ]
     },
     "csharp-interpolation": {
@@ -242,7 +685,10 @@
       "end": "\\}",
       "endCaptures": { "0": { "name": "punctuation.section.embedded.end.wowui" } },
       "name": "meta.embedded.expression.wowui",
-      "patterns": [{ "include": "source.cs" }]
+      "patterns": [
+        { "include": "#csharp-nested-braces" },
+        { "include": "#csharp-code" }
+      ]
     }
   }
 }

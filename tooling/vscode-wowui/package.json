@@ -2,7 +2,7 @@
   "name": "wowui-vscode",
   "displayName": "WowUI (.wowui) Language & DevTools",
   "description": "Syntax highlighting, incremental LSP v2 Token-CSS/LESS/C# IntelliSense, Go-to-Definition, Document Outline, virtual C# projection (via shared Native AOT wowui-lsp), and F12 DevTools integration for WowUI .wowui files.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "wowui",
   "engines": {
     "vscode": "^1.95.0"

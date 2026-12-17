@@ -66,12 +66,20 @@ internal sealed record LspPublishDiagnosticsParams(string Uri, int? Version, IRe
 
 internal sealed record LspCompletionOptions(string[] TriggerCharacters);
 
+internal sealed record LspSemanticTokensLegend(string[] TokenTypes, string[] TokenModifiers);
+
+internal sealed record LspSemanticTokensOptions(LspSemanticTokensLegend Legend, bool Full);
+
+/// <summary>Response payload for <c>textDocument/semanticTokens/full</c>.</summary>
+public sealed record LspSemanticTokensResult(int[] Data);
+
 internal sealed record LspServerCapabilities(
     int TextDocumentSync,
     bool HoverProvider,
     bool DefinitionProvider,
     bool DocumentSymbolProvider,
-    LspCompletionOptions CompletionProvider);
+    LspCompletionOptions CompletionProvider,
+    LspSemanticTokensOptions SemanticTokensProvider);
 
 internal sealed record LspServerInfo(string Name, string Version);
 
@@ -126,6 +134,7 @@ internal static class LspSymbolKind
 [JsonSerializable(typeof(IReadOnlyList<LspDocumentSymbol>))]
 [JsonSerializable(typeof(LspPublishDiagnosticsParams))]
 [JsonSerializable(typeof(LspInitializeResult))]
+[JsonSerializable(typeof(LspSemanticTokensResult))]
 [JsonSerializable(typeof(ProjectedSourceMapping))]
 [JsonSerializable(typeof(IReadOnlyList<ProjectedSourceMapping>))]
 [JsonSerializable(typeof(ProjectedDocumentResult))]

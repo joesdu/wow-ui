@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
   <Metadata>
-    <Identity Id="WowUI.VisualStudio.8f1c7a4d-9e32-4a6b-b1f8-2c5d9e0f4112" Version="0.1.0" Language="en-US" Publisher="WowUI Team" />
+    <Identity Id="WowUI.VisualStudio.8f1c7a4d-9e32-4a6b-b1f8-2c5d9e0f4112" Version="0.2.0" Language="en-US" Publisher="WowUI Team" />
     <DisplayName>WowUI (.wowui) Language Support</DisplayName>
     <Description xml:space="preserve">TextMate syntax highlighting and LSP IntelliSense (shared wowui-lsp) for WowUI .wowui single-file components.</Description>
     <Tags>WowUI, .wowui, CSS-in-C#, NImpeller, LSP</Tags>
