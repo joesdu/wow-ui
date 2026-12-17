@@ -416,15 +416,17 @@ jobs:
           for runtime, devs in data.get("devices", {}).items():
               if "iOS" not in runtime:
                   continue
+              is_standard_runtime = runtime.count("-") <= 3
               for d in devs:
-                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
-                      candidates.append((runtime, d["name"], d["udid"]))
+                  name = d.get("name", "")
+                  if d.get("isAvailable") and "iPhone" in name and "Duo" not in name and "Fold" not in name:
+                      candidates.append((1 if is_standard_runtime else 0, runtime, name, d["udid"]))
           candidates.sort()
           if not candidates:
-              raise SystemExit("No available iPhone Simulator found")
+              raise SystemExit("No available single-display iPhone Simulator found")
           chosen = candidates[-1]
           print(f"Selected simulator: {chosen}", file=sys.stderr, flush=True)
-          print(chosen[2])
+          print(chosen[3])
           PY
           )
           SIM_UDID=$(echo "$UDID" | tail -n 1)

@@ -49,51 +49,76 @@ public sealed class SceneDelegate : UIWindowSceneDelegate
             return;
         }
 
-        var bounds = windowScene.CoordinateSpace.Bounds;
-        var scale = (float)windowScene.TraitCollection.DisplayScale;
-        if (scale <= 0f)
+        try
         {
-            scale = (float)windowScene.Screen.Scale;
+            var bounds = windowScene.CoordinateSpace.Bounds;
+            var scale = (float)windowScene.TraitCollection.DisplayScale;
+            if (scale <= 0f)
+            {
+                scale = (float)windowScene.Screen.Scale;
+            }
+            if (scale <= 0f)
+            {
+                scale = 3f;
+            }
+
+            var iosHost = new IosSurfaceHost(new IosSurfaceHostOptions
+            {
+                InitialLogicalWidth = (float)bounds.Width,
+                InitialLogicalHeight = (float)bounds.Height,
+                InitialScaleFactor = scale,
+                EnableProMotion = true
+            });
+
+            _platformHost = new MobilePlatformHost(iosHost);
+            _showcase = new MobileShowcaseHost(_platformHost, ownsPlatformHost: true);
+
+            var runSmoke = NSProcessInfo.ProcessInfo.Arguments.Any(a => string.Equals(a, "--ios-smoke", StringComparison.OrdinalIgnoreCase));
+            var controller = new WowUiMetalViewController(_platformHost, _showcase, iosHost, scale, runSmoke);
+
+            Window = new UIWindow(windowScene)
+            {
+                RootViewController = controller
+            };
+            Window.MakeKeyAndVisible();
+
+            _keyboardShowObserver = UIKeyboard.Notifications.ObserveWillShow((_, args) =>
+            {
+                iosHost.SafeAreaObserver.OnKeyboardWillShow((float)args.FrameEnd.Height, args.AnimationDuration * 1000.0);
+                RenderAndFlush(_showcase);
+            });
+
+            _keyboardHideObserver = UIKeyboard.Notifications.ObserveWillHide((_, args) =>
+            {
+                iosHost.SafeAreaObserver.OnKeyboardWillHide(args.AnimationDuration * 1000.0);
+                RenderAndFlush(_showcase);
+            });
+
+            _platformHost.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+            Console.WriteLine($"[WowUI.iOS] SceneDelegate.WillConnect | Bounds={bounds.Width:F0}x{bounds.Height:F0} @{scale:F1}x | Smoke={runSmoke}");
         }
-        if (scale <= 0f)
+        catch (Exception ex)
         {
-            scale = 3f;
+            WriteSmokeReport($"[WowUI.iOS] SMOKE FAIL | WillConnect Exception={ex}");
+            throw;
         }
+    }
 
-        var iosHost = new IosSurfaceHost(new IosSurfaceHostOptions
+    internal static void WriteSmokeReport(string text)
+    {
+        try
         {
-            InitialLogicalWidth = (float)bounds.Width,
-            InitialLogicalHeight = (float)bounds.Height,
-            InitialScaleFactor = scale,
-            EnableProMotion = true
-        });
-
-        _platformHost = new MobilePlatformHost(iosHost);
-        _showcase = new MobileShowcaseHost(_platformHost, ownsPlatformHost: true);
-
-        var runSmoke = NSProcessInfo.ProcessInfo.Arguments.Any(a => string.Equals(a, "--ios-smoke", StringComparison.OrdinalIgnoreCase));
-        var controller = new WowUiMetalViewController(_platformHost, _showcase, iosHost, scale, runSmoke);
-
-        Window = new UIWindow(windowScene)
+            var docsDir = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            if (!string.IsNullOrEmpty(docsDir))
+            {
+                Directory.CreateDirectory(docsDir);
+                File.WriteAllText(Path.Combine(docsDir, "ios-smoke-result.txt"), text + Environment.NewLine);
+            }
+        }
+        catch
         {
-            RootViewController = controller
-        };
-        Window.MakeKeyAndVisible();
-
-        _keyboardShowObserver = UIKeyboard.Notifications.ObserveWillShow((_, args) =>
-        {
-            iosHost.SafeAreaObserver.OnKeyboardWillShow((float)args.FrameEnd.Height, args.AnimationDuration * 1000.0);
-            RenderAndFlush(_showcase);
-        });
-
-        _keyboardHideObserver = UIKeyboard.Notifications.ObserveWillHide((_, args) =>
-        {
-            iosHost.SafeAreaObserver.OnKeyboardWillHide(args.AnimationDuration * 1000.0);
-            RenderAndFlush(_showcase);
-        });
-
-        _platformHost.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
-        Console.WriteLine($"[WowUI.iOS] SceneDelegate.WillConnect | Bounds={bounds.Width:F0}x{bounds.Height:F0} @{scale:F1}x | Smoke={runSmoke}");
+            // Best-effort diagnostics write
+        }
     }
 
     public override void DidEnterBackground(UIScene scene)
@@ -179,24 +204,32 @@ public sealed class SceneDelegate : UIWindowSceneDelegate
                 return;
             }
 
-            if (!_attached)
+            try
             {
-                _attached = true;
-                var bounds = _metalView.Bounds;
-                var scale = (float)_metalView.ContentScaleFactor;
-                iosHost.AttachMetalView(_metalView.Handle.Handle, _metalView.MetalLayer.Handle.Handle, (float)bounds.Width, (float)bounds.Height, scale);
+                if (!_attached)
+                {
+                    _attached = true;
+                    var bounds = _metalView.Bounds;
+                    var scale = (float)_metalView.ContentScaleFactor;
+                    iosHost.AttachMetalView(_metalView.Handle.Handle, _metalView.MetalLayer.Handle.Handle, (float)bounds.Width, (float)bounds.Height, scale);
+                }
+
+                UpdateSafeArea();
+                var frame = RenderAndFlush(showcase, forceRender: true);
+                var summary = showcase.GetSummary();
+                Console.WriteLine(
+                    $"[WowUI.iOS] ViewDidAppear | NativeGpu={showcase.Backend.IsNativeGpuActive} | Backend={summary.BackendName} | Presented={showcase.Backend.GpuPresentedFrames} | Fonts={showcase.Backend.RegisteredFontCount} | DrawCmds={frame.DrawCommands} | SafeAreaTop={summary.ActiveSafeArea.Top:F0}");
+
+                if (runSmoke && !_smokeStarted)
+                {
+                    _smokeStarted = true;
+                    _ = RunAutomatedIosSmokeAsync();
+                }
             }
-
-            UpdateSafeArea();
-            var frame = RenderAndFlush(showcase, forceRender: true);
-            var summary = showcase.GetSummary();
-            Console.WriteLine(
-                $"[WowUI.iOS] ViewDidAppear | NativeGpu={showcase.Backend.IsNativeGpuActive} | Backend={summary.BackendName} | Presented={showcase.Backend.GpuPresentedFrames} | Fonts={showcase.Backend.RegisteredFontCount} | DrawCmds={frame.DrawCommands} | SafeAreaTop={summary.ActiveSafeArea.Top:F0}");
-
-            if (runSmoke && !_smokeStarted)
+            catch (Exception ex)
             {
-                _smokeStarted = true;
-                _ = RunAutomatedIosSmokeAsync();
+                WriteSmokeReport($"[WowUI.iOS] SMOKE FAIL | ViewDidAppear Exception={ex}");
+                throw;
             }
         }
 

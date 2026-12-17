@@ -833,7 +833,7 @@ internal sealed class ImpellerFontRegistry
         }
         else if (!string.IsNullOrWhiteSpace(reg.FilePath) && File.Exists(reg.FilePath))
         {
-            byteCount = new FileInfo(reg.FilePath).Length;
+            byteCount = TryGetFileLength(reg.FilePath);
         }
 
         _headlessRegisteredKeys.Add(reg.DeduplicationKey);
@@ -845,6 +845,22 @@ internal sealed class ImpellerFontRegistry
             _headlessCjkLoaded = true;
         }
         return true;
+    }
+
+    private static long TryGetFileLength(string filePath)
+    {
+        try
+        {
+            // Use SafeFileHandle + RandomAccess.GetLength (direct fstat) instead of FileInfo.Length,
+            // which calls FileStatus.IsModeReadOnlyCore -> Interop.Sys.IsMemberOfGroup and can throw
+            // OverflowException inside the iOS Simulator sandbox.
+            using var handle = File.OpenHandle(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            return RandomAccess.GetLength(handle);
+        }
+        catch
+        {
+            return 0;
+        }
     }
 
     private static bool ShouldMaterialize(FontRegistration reg, bool needsCjk, IReadOnlyList<string>? fallbackChain)
