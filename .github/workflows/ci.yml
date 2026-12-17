@@ -312,7 +312,7 @@ jobs:
 
   ios-simulator:
     name: iOS (impeller.framework Link & Simulator Smoke)
-    runs-on: macos-latest
+    runs-on: xcode-27
     needs:
       - commit-attribution-guard
       - cross-platform
@@ -320,17 +320,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup .NET 11 Preview SDK
+      - name: Setup .NET 11 SDK
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
-          dotnet-quality: preview
 
-      - name: Install .NET iOS workload and inspect Xcode toolchain
+      - name: Select latest Xcode 27.x and install .NET iOS workload
         shell: bash
         run: |
           set -euo pipefail
+          ls -d /Applications/Xcode*.app
+          LATEST_XCODE=$(python3 - <<'PY'
+          import glob, re
+          xs = glob.glob("/Applications/Xcode_*.app")
+          if xs:
+              print(max(xs, key=lambda p: tuple(int(n) for n in re.findall(r"\d+", p))))
+          PY
+          )
+          if [ -n "$LATEST_XCODE" ] && [ -d "$LATEST_XCODE/Contents/Developer" ]; then
+            echo "Selecting $LATEST_XCODE"
+            sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          fi
           xcodebuild -version
+          dotnet --info | head -n 20
           dotnet workload install ios --skip-manifest-update
           dotnet workload list
 
