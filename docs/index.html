@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>WowUI · C# 声明式 UI 框架</title>
+    <meta name="description" content="用 .wowui 或纯 C# 编写跨平台界面，共享布局、主题与响应式状态，覆盖桌面、移动端和 WebAssembly。">
+    <meta property="og:title" content="WowUI · One UI. Six platforms.">
+    <meta property="og:description" content="面向 Native AOT 与 WASM AOT 的 C# 声明式 UI 框架。">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://joesdu.github.io/wow-ui/">
+    <meta property="og:image" content="https://raw.githubusercontent.com/joesdu/wow-ui/main/social-preview/social-preview.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" href="layers.svg">
+    <link rel="stylesheet" href="site.css">
+</head>
+<body>
+    <header>
+        <b>Wow<span>UI</span></b>
+        <nav><a href="#example">示例</a><a href="#docs">文档</a><a href="https://github.com/joesdu/wow-ui">GitHub ↗</a></nav>
+    </header>
+    <main>
+        <section class="hero">
+            <div>
+                <small>.NET 11 &nbsp; / &nbsp; C# 15</small>
+                <h1>Wow<span>UI</span></h1>
+                <h2>一套界面，运行在六个平台。</h2>
+                <p>用 .wowui 单文件组件或纯 C# 声明界面。编译器生成响应式代码，GPU 负责绘制，支持 Native AOT 与 WASM AOT。</p>
+                <a class="start" href="https://github.com/joesdu/wow-ui/blob/main/docs/GETTING_STARTED.md">快速上手 →</a>
+                <a href="#example">查看组件 ↓</a>
+            </div>
+            <img src="layers.svg" width="560" height="500" alt="组件、布局和绘制三层的分解示意图">
+        </section>
+        <ul><li>Windows</li><li>macOS</li><li>Linux</li><li>Android</li><li>iOS</li><li>WebAssembly</li></ul>
+        <section id="example">
+            <div>
+                <small>01 / SIGNAL</small>
+                <h2>点击一次，更新两处。</h2>
+                <p>计数器每次加一。奇数时卡片高亮，偶数时恢复。模板把数字绑定到 ClickCount，把样式绑定到 IsHighlighted。</p>
+                <a href="https://github.com/joesdu/wow-ui/blob/main/samples/WowUI.Demo.Shared/CounterCard.wowui">查看完整组件 ↗</a>
+            </div>
+            <figure>
+                <figcaption>CounterCard.wowui · 模板节选</figcaption>
+                <pre tabindex="0"><code>&lt;div class="card" class:active={<span>IsHighlighted.Value</span>}&gt;
+  &lt;text class="counter"&gt;{<span>ClickCount.Value</span>}&lt;/text&gt;
+  &lt;button class="action-btn" onClick={<span>Increment</span>}&gt;
+    +1 Click
+  &lt;/button&gt;
+&lt;/div&gt;</code></pre>
+            </figure>
+        </section>
+        <section id="docs">
+            <div>
+                <small>02 / PIPELINE</small>
+                <h2>从模板到像素</h2>
+                <p>Roslyn 在编译期处理模板。纯 C# 布局引擎计算 Flexbox 和 Grid，再把绘制指令交给原生端的 NImpeller 或 WebAssembly 端的 Skwasm / SkiaSharp。</p>
+            </div>
+            <nav aria-label="开发文档">
+                <a href="https://github.com/joesdu/wow-ui/blob/main/docs/WOWUI_SYNTAX.md">.wowui 语法与数据绑定</a>
+                <a href="https://github.com/joesdu/wow-ui/blob/main/docs/COMPONENTS.md">组件与 Design Token</a>
+                <a href="https://github.com/joesdu/wow-ui/blob/main/docs/ARCHITECTURE.md">框架架构</a>
+                <a href="https://github.com/joesdu/wow-ui/blob/main/docs/CROSS_PLATFORM.md">六端构建指南</a>
+                <a href="https://github.com/joesdu/wow-ui/blob/main/docs/BENCHMARKS_AND_AOT.md">性能测试与 AOT</a>
+            </nav>
+        </section>
+    </main>
+</body>
+</html>
