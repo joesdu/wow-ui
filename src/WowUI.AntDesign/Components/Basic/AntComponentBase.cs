@@ -5,6 +5,40 @@ using WowUI.Style;
 namespace WowUI.AntDesign;
 
 /// <summary>
+/// Mount-scoped reactive state holder safe across independent per-window <see cref="ReactiveScheduler"/> scopes.
+/// Before mount, reads/writes use a plain field; once attached during <c>OnBuilding</c>, a window-scoped
+/// <see cref="Signal{T}"/> is created and automatically detached on unmount.
+/// </summary>
+public sealed class ScopedState<T>
+{
+    private T _value;
+    private Signal<T>? _signal;
+
+    public ScopedState(T initialValue = default!) => _value = initialValue;
+
+    /// <summary>Gets or sets the current reactive value.</summary>
+    public T Value
+    {
+        get => _signal is not null ? _signal.Value : _value;
+        set
+        {
+            if (_signal is not null) _signal.Value = value;
+            _value = value;
+        }
+    }
+
+    /// <summary>Reads the current value without establishing a reactive dependency.</summary>
+    public T Peek() => _signal is not null ? _signal.Peek() : _value;
+
+    /// <summary>Attaches this state slot to the active <see cref="ReactiveScheduler"/> for the lifetime of <paramref name="disposables"/>.</summary>
+    public void Attach(ref DisposableBag disposables, ReactiveScheduler? scheduler = null)
+    {
+        _signal = new Signal<T>(_value, scheduler ?? ReactiveScheduler.Current);
+        disposables.Add(new ActionDisposable(() => _signal = null));
+    }
+}
+
+/// <summary>
 /// Common contract for Ant Design components supporting zero-reflection theme application and subtree cascading.
 /// </summary>
 public interface IAntdThemedComponent

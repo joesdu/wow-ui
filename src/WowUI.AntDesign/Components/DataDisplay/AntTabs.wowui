@@ -1,0 +1,15 @@
+@namespace WowUI.AntDesign
+@inherits WowComponent
+@stylekey "AntTabs"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <div class="ant-tabs" />
+</template>
+
+<style scoped lang="less" token="TabsToken">
+.ant-tabs {
+  flex-direction: column;
+}
+</style>

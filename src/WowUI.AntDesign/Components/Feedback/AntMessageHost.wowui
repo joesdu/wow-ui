@@ -1,0 +1,15 @@
+@namespace WowUI.AntDesign
+@inherits WowComponent
+@stylekey "AntMessage"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <span />
+</template>
+
+<style scoped lang="less" token="MessageToken">
+.ant-message {
+  flex-direction: column;
+}
+</style>

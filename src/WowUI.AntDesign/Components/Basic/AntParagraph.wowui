@@ -1,0 +1,16 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@stylekey "AntTypography"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <text class="ant-typography ant-typography-paragraph" />
+</template>
+
+<style scoped lang="less" token="TypographyToken">
+.ant-typography-paragraph {
+  color: {token.TextColor};
+  font-size: {token.Alias.FontSize};
+}
+</style>

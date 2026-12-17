@@ -1,0 +1,143 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param AntProgressType Type = AntProgressType.Line
+@param float Percent = 0f
+@param AntProgressStatus Status = AntProgressStatus.Normal
+@param bool ShowInfo = true
+@param float? StrokeWidth
+@param ColorRgba? StrokeColor
+@param ColorRgba? TrailColor
+@param float Size = 120f
+@param int Steps = 0
+@param float GapDegree = 75f
+@param Func<float, string>? Format
+
+<template>
+  <div class="ant-progress"
+       class:ant-progress-circle={Type != AntProgressType.Line}
+       class:ant-progress-status-success={EffectiveStatus == AntProgressStatus.Success}
+       class:ant-progress-status-exception={EffectiveStatus == AntProgressStatus.Exception}>
+    @if (Type == AntProgressType.Line) {
+      @if (Steps > 0) {
+        <div class="ant-progress-steps-outer">
+          @for (var seg in StepSegments; key: seg.Index) {
+            <div class="ant-progress-steps-item"
+                 style:height={EffectiveLineStrokeWidth}
+                 style:background={seg.Filled ? ResolvedStrokeColor : ResolvedTrailColor} />
+          }
+        </div>
+      } @else {
+        <div class="ant-progress-outer">
+          <div class="ant-progress-inner" style:height={EffectiveLineStrokeWidth} style:background={ResolvedTrailColor}>
+            <div class="ant-progress-bg"
+                 style:width={LineWidthLength}
+                 style:height={EffectiveLineStrokeWidth}
+                 style:background={ResolvedStrokeColor} />
+          </div>
+        </div>
+      }
+      @if (ShowInfo) {
+        <div class="ant-progress-text-wrap">
+          @if (Format is null && EffectiveStatus == AntProgressStatus.Success) {
+            <AntIcon Name={AntIconName.CheckCircleFilled} Size={14f} Color={ResolvedStrokeColor} />
+          } @else if (Format is null && EffectiveStatus == AntProgressStatus.Exception) {
+            <AntIcon Name={AntIconName.CloseCircleFilled} Size={14f} Color={ResolvedStrokeColor} />
+          } @else {
+            <text class="ant-progress-text">{FormattedInfo}</text>
+          }
+        </div>
+      }
+    } @else {
+      <div class="ant-progress-circle-inner" style:width={Size} style:height={Size}>
+        <path ref={_arcPathNode} class="ant-progress-arc" style:width={Size} style:height={Size} />
+        @if (ShowInfo) {
+          <div class="ant-progress-circle-label">
+            @if (Format is null && EffectiveStatus == AntProgressStatus.Success) {
+              <AntIcon Name={AntIconName.Check} Size={Size * 0.24f} Color={ResolvedStrokeColor} />
+            } @else if (Format is null && EffectiveStatus == AntProgressStatus.Exception) {
+              <AntIcon Name={AntIconName.Close} Size={Size * 0.24f} Color={ResolvedStrokeColor} />
+            } @else {
+              <text class="ant-progress-circle-text">{FormattedInfo}</text>
+            }
+          </div>
+        }
+      </div>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="ProgressToken">
+.ant-progress {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.ant-progress-outer {
+  flex-direction: row;
+  flex-grow: 1;
+  align-items: center;
+}
+
+.ant-progress-inner {
+  flex-direction: row;
+  flex-grow: 1;
+  border-radius: {token.LineBorderRadius};
+  background: {token.RemainingColor};
+  overflow: hidden;
+}
+
+.ant-progress-bg {
+  border-radius: {token.LineBorderRadius};
+  background: {token.DefaultColor};
+}
+
+.ant-progress-steps-outer {
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  gap: 2px;
+}
+
+.ant-progress-steps-item {
+  flex-grow: 1;
+  border-radius: 2px;
+}
+
+.ant-progress-text-wrap {
+  flex-direction: row;
+  align-items: center;
+  min-width: 36px;
+}
+
+.ant-progress-text {
+  font-size: {token.Alias.FontSize};
+  color: {token.CircleTextColor};
+}
+
+.ant-progress-circle-inner {
+  position: relative;
+  align-items: center;
+  justify-content: center;
+}
+
+.ant-progress-arc {
+  position: absolute;
+  inset: 0px;
+}
+
+.ant-progress-circle-label {
+  align-items: center;
+  justify-content: center;
+}
+
+.ant-progress-circle-text {
+  font-size: {token.Alias.FontSizeHeading4};
+  font-weight: 500;
+  color: {token.CircleTextColor};
+}
+</style>

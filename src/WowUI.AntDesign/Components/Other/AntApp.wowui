@@ -1,0 +1,20 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <div class="ant-app">
+    <slot />
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+.ant-app {
+  display: flex;
+  flex-direction: column;
+  color: {token.ColorText};
+  font-size: {token.FontSize};
+  line-height: {token.LineHeight};
+}
+</style>

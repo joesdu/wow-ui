@@ -1,0 +1,17 @@
+@namespace WowUI.AntDesign
+@inherits WowComponent
+@stylekey "AntCard"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <div class="ant-card" />
+</template>
+
+<style scoped lang="less" token="CardToken">
+.ant-card {
+  flex-direction: column;
+  background: {token.Alias.ColorBgContainer};
+  border-radius: {token.BorderRadiusLG};
+}
+</style>

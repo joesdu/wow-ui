@@ -1,0 +1,88 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param AntTimelineMode Mode = AntTimelineMode.Left
+@param bool Reverse = false
+@param string? Pending
+
+<template>
+  <div class="ant-timeline">
+    @for (var row in OrderedItems; key: row.Key) {
+      <div class="ant-timeline-item" class:ant-timeline-item-right={row.AlignRight}>
+        @if (!string.IsNullOrEmpty(row.Item.Label)) {
+          <text class="ant-timeline-label">{row.Item.Label}</text>
+        }
+        <div class="ant-timeline-axis">
+          @if (row.Item.Icon != AntIconName.None) {
+            <AntIcon Name={row.Item.Icon} Size={14f} Color={ResolveDotColor(row.Item.Color)} Spin={row.IsPending} />
+          } @else {
+            <span class="ant-timeline-head" style:borderColor={ResolveDotColor(row.Item.Color)} />
+          }
+          @if (!row.IsLast) {
+            <div class="ant-timeline-tail" />
+          }
+        </div>
+        <div class="ant-timeline-content">
+          <text class="ant-timeline-text">{row.Item.Content}</text>
+        </div>
+      </div>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="TimelineToken">
+.ant-timeline {
+  flex-direction: column;
+}
+
+.ant-timeline-item {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: 36px;
+}
+
+.ant-timeline-label {
+  width: 96px;
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorTextSecondary};
+}
+
+.ant-timeline-axis {
+  flex-direction: column;
+  align-items: center;
+  width: 16px;
+  flex-shrink: 0;
+}
+
+.ant-timeline-head {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  border-width: {token.DotBorderWidth};
+  background: {token.DotBg};
+  border-color: {token.Alias.ColorPrimary};
+}
+
+.ant-timeline-tail {
+  width: {token.TailWidth};
+  min-height: {token.ItemPaddingBottom};
+  flex-grow: 1;
+  background: {token.TailColor};
+}
+
+.ant-timeline-content {
+  flex-direction: column;
+  flex-grow: 1;
+  padding: 0px 0px {token.ItemPaddingBottom} 0px;
+}
+
+.ant-timeline-text {
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorText};
+  line-height: {token.Alias.LineHeight};
+}
+</style>

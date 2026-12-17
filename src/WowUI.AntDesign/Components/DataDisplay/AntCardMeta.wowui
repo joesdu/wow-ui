@@ -1,0 +1,50 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param string? Title
+@param string? Description
+@param AntIconName AvatarIcon = AntIconName.None
+@param string? AvatarText
+
+<template>
+  <div class="ant-card-meta">
+    @if (AvatarIcon != AntIconName.None || !string.IsNullOrEmpty(AvatarText)) {
+      <AntAvatar Icon={AvatarIcon} Text={AvatarText} Size={AntAvatarSize.Default} />
+    }
+    <div class="ant-card-meta-detail">
+      @if (!string.IsNullOrEmpty(Title)) {
+        <text class="ant-card-meta-title">{Title}</text>
+      }
+      @if (!string.IsNullOrEmpty(Description)) {
+        <text class="ant-card-meta-description">{Description}</text>
+      }
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="CardToken">
+.ant-card-meta {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.ant-card-meta-detail {
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 4px;
+}
+
+.ant-card-meta-title {
+  font-size: {token.HeaderFontSize};
+  font-weight: 600;
+  color: {token.Alias.ColorTextHeading};
+}
+
+.ant-card-meta-description {
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorTextDescription};
+}
+</style>

@@ -1,0 +1,52 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param string Text = ""
+@param string? Href
+@param string? Target
+@param bool Disabled = false
+@param bool Underline = false
+@param bool Strong = false
+@param bool Code = false
+@param Action? OnClick
+
+<template>
+  <button class="ant-typography-link"
+          class:ant-typography-link-disabled={Disabled}
+          class:ant-typography-link-strong={Strong}
+          class:ant-typography-link-code={Code}
+          state:disabled={Disabled}
+          tabindex={Disabled ? -1 : 0}
+          onClick={HandleClick}>
+    <slot><text class="ant-typography-link-text">{Text}</text></slot>
+  </button>
+</template>
+
+<style scoped lang="less" token="TypographyToken">
+.ant-typography-link {
+  flex-direction: row;
+  align-items: center;
+  background: transparent;
+  color: {token.Alias.ColorLink};
+  padding: 0px;
+
+  &:hover { color: {token.Alias.ColorLinkHover}; }
+  &:active { color: {token.Alias.ColorLinkActive}; }
+  &:disabled { color: {token.DisabledColor}; }
+
+  &.ant-typography-link-strong { font-weight: 600; }
+  &.ant-typography-link-code {
+    padding: 1px 4px;
+    background: {token.CodeBg};
+    border-width: 1px;
+    border-color: {token.CodeBorderColor};
+    border-radius: {token.CodeBorderRadius};
+  }
+}
+
+.ant-typography-link-text {
+  font-size: {token.Alias.FontSize};
+}
+</style>

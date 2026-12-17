@@ -1,0 +1,87 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param bool Open = false
+@param string? Title
+@param AntDrawerPlacement Placement = AntDrawerPlacement.Right
+@param AntDrawerSize Size = AntDrawerSize.Default
+@param float? Width
+@param float? Height
+@param bool Closable = true
+@param bool Mask = true
+@param bool MaskClosable = true
+@param bool Keyboard = true
+@param Action? OnClose
+
+<template>
+  <div class="ant-drawer-anchor" />
+</template>
+
+<style scoped lang="less" token="DrawerToken">
+.ant-drawer-anchor {
+  width: 0px;
+  height: 0px;
+}
+
+.ant-drawer-content {
+  flex-direction: column;
+  background: {token.Bg};
+  box-shadow: {token.Shadow};
+}
+
+.ant-drawer-header {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.HeaderPaddingVertical} {token.HeaderPaddingHorizontal};
+  border-width: 1px;
+  border-color: {token.Alias.ColorSplit};
+  gap: 8px;
+}
+
+.ant-drawer-header-left {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.ant-drawer-title {
+  font-size: {token.Alias.FontSizeLG};
+  font-weight: 600;
+  color: {token.Alias.ColorTextHeading};
+}
+
+.ant-drawer-close {
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.Alias.BorderRadiusSM};
+  background: transparent;
+  color: {token.Alias.ColorTextDescription};
+
+  &:hover {
+    background: {token.Alias.ColorBgTextHover};
+    color: {token.Alias.ColorText};
+  }
+}
+
+.ant-drawer-body {
+  flex-direction: column;
+  flex-grow: 1;
+  padding: {token.BodyPadding};
+  overflow: scroll;
+}
+
+.ant-drawer-footer {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  padding: {token.FooterPaddingBlock} {token.FooterPaddingInline};
+  border-width: 1px;
+  border-color: {token.Alias.ColorSplit};
+  gap: 8px;
+}
+</style>

@@ -1,0 +1,69 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param string? Title
+@param decimal Value = 0m
+@param string? TextValue
+@param int? Precision
+@param string GroupSeparator = ","
+@param string DecimalSeparator = "."
+@param string? Prefix
+@param string? Suffix
+@param AntIconName PrefixIcon = AntIconName.None
+@param ColorRgba? ValueColor
+@param bool Loading = false
+
+<template>
+  <div class="ant-statistic">
+    @if (!string.IsNullOrEmpty(Title)) {
+      <text class="ant-statistic-title">{Title}</text>
+    }
+    @if (Loading) {
+      <AntSkeleton Loading Title={false} ParagraphRows={1} />
+    } @else {
+      <div ref={_contentNode} class="ant-statistic-content">
+        @if (PrefixIcon != AntIconName.None) {
+          <AntIcon Name={PrefixIcon} Size={18f} />
+        }
+        @if (!string.IsNullOrEmpty(Prefix)) {
+          <text class="ant-statistic-prefix">{Prefix}</text>
+        }
+        <text class="ant-statistic-value">{FormattedValue}</text>
+        @if (!string.IsNullOrEmpty(Suffix)) {
+          <text class="ant-statistic-suffix">{Suffix}</text>
+        }
+      </div>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="StatisticToken">
+.ant-statistic {
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ant-statistic-title {
+  font-size: {token.TitleFontSize};
+  color: {token.TitleColor};
+}
+
+.ant-statistic-content {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  color: {token.ContentColor};
+}
+
+.ant-statistic-value {
+  font-size: {token.ContentFontSize};
+  font-weight: 500;
+}
+
+.ant-statistic-prefix,
+.ant-statistic-suffix {
+  font-size: {token.Alias.FontSizeLG};
+}
+</style>

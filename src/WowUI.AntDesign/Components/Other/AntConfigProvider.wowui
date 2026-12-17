@@ -1,0 +1,28 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param ThemeConfig? Theme
+@param AntControlSize ComponentSize = AntControlSize.Middle
+@param bool ComponentDisabled = false
+@param AntDirection Direction = AntDirection.Ltr
+@param AntLocale? Locale
+
+<template>
+  <div class="ant-config-provider"
+       data-dir={Direction == AntDirection.Rtl ? "rtl" : "ltr"}
+       data-size={SizeName}>
+    <slot />
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+.ant-config-provider {
+  display: flex;
+  flex-direction: column;
+  color: {token.ColorText};
+  font-size: {token.FontSize};
+  line-height: {token.LineHeight};
+}
+</style>

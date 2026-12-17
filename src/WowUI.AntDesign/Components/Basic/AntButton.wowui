@@ -1,0 +1,28 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@stylekey "AntButton"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <button class="ant-btn" />
+</template>
+
+<style scoped lang="less" token="ButtonToken">
+.ant-btn {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Alias.PaddingXS};
+  height: {token.ControlHeight};
+  padding: 0px {token.PaddingInline};
+  font-size: {token.ContentFontSize};
+  font-weight: {token.FontWeight};
+  line-height: {token.ContentLineHeight};
+  border-radius: {token.BorderRadius};
+  background: {token.DefaultBg};
+  border-width: {token.Alias.LineWidth};
+  border-color: {token.DefaultBorderColor};
+  color: {token.DefaultColor};
+}
+</style>

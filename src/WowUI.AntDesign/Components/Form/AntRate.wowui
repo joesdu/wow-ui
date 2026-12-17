@@ -1,0 +1,56 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param int Count = 5
+@param float? Value
+@param float DefaultValue = 0f
+@param bool AllowHalf = false
+@param bool AllowClear = true
+@param bool Disabled = false
+@param AntIconName CharacterIcon = AntIconName.StarFilled
+@param Action<float>? OnChange
+@param Action<float>? OnHoverChange
+
+<template>
+  <div class="ant-rate"
+       class:ant-rate-disabled={Disabled}
+       state:disabled={Disabled}
+       tabindex={Disabled ? -1 : 0}
+       onKeyDown={HandleKeyDown}
+       onPointerLeave={HandlePointerLeave}>
+    @for (var star in Stars; key: star.Index) {
+      <button class="ant-rate-star"
+              class:ant-rate-star-full={star.IsFull}
+              class:ant-rate-star-half={star.IsHalf}
+              state:disabled={Disabled}
+              tabindex="-1"
+              onClick={() => HandleStarClick(star.Index + 1f)}
+              onPointerEnter={() => HandleStarHover(star.Index + 1f)}>
+        <AntIcon Name={CharacterIcon} Size={20f} Color={star.FillColor} />
+      </button>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="RateToken">
+.ant-rate {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+
+  &.ant-rate-disabled {
+    opacity: 0.6;
+  }
+}
+
+.ant-rate-star {
+  align-items: center;
+  justify-content: center;
+  width: {token.StarSize};
+  height: {token.StarSize};
+  background: transparent;
+}
+</style>

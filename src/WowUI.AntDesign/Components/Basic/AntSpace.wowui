@@ -1,0 +1,21 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@stylekey "AntSpace"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <div class="ant-space" />
+</template>
+
+<style scoped lang="less" token="SpaceToken">
+.ant-space {
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSmall};
+
+  &.ant-space-vertical {
+    flex-direction: column;
+  }
+}
+</style>

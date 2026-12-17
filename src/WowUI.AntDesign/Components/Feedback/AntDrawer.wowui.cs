@@ -1,0 +1,237 @@
+using WowUI.Controls;
+using WowUI.Core;
+using WowUI.Reactive;
+using WowUI.Style;
+
+namespace WowUI.AntDesign;
+
+/// <summary>Edge from which <see cref="AntDrawer"/> slides into the viewport.</summary>
+public enum AntDrawerPlacement : byte
+{
+    Right = 0,
+    Left = 1,
+    Top = 2,
+    Bottom = 3
+}
+
+/// <summary>Width/height preset for <see cref="AntDrawer"/>.</summary>
+public enum AntDrawerSize : byte
+{
+    Default = 0, // 378px
+    Large = 1    // 736px
+}
+
+/// <summary>
+/// Ant Design v5 Drawer (<c>AntDrawer.wowui</c> + <c>AntDrawer.wowui.cs</c>)
+/// sliding panel anchored to any of the 4 viewport edges via <see cref="PortalOverlayManager"/>
+/// with backdrop dimming, Esc/mask close, focus restoration, and Header/Extra/Body/Footer slots.
+/// </summary>
+public partial class AntDrawer
+{
+    private PortalOverlayManager? _activeOverlays;
+    private NodeId _ownedPortalRoot = NodeId.None;
+    private OverlayEntry? _openEntry;
+
+    /// <summary>Optional external <see cref="PortalOverlayManager"/>; falls back to a self-managed portal host.</summary>
+    public PortalOverlayManager? OverlayManager { get; set; }
+
+    /// <summary>Viewport bounds used to compute the edge-anchored drawer rect.</summary>
+    public LayoutRect ViewportRect { get; set; } = new(0f, 0f, 1280f, 720f);
+
+    /// <summary>Active portal entry while open, or <see langword="null"/> when closed.</summary>
+    public OverlayEntry? ActiveOverlay => _openEntry;
+
+    /// <summary>Effective drawer pixel extent along its slide axis.</summary>
+    public float EffectiveExtent
+    {
+        get
+        {
+            var defaultPx = Size == AntDrawerSize.Large ? 736f : 378f;
+            return Placement is AntDrawerPlacement.Left or AntDrawerPlacement.Right
+                ? (Width ?? defaultPx)
+                : (Height ?? defaultPx);
+        }
+    }
+
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    {
+        AttachArena(ctx.Arena);
+    }
+
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        var arena = ctx.Arena;
+        if (OverlayManager is not null)
+        {
+            _activeOverlays = OverlayManager;
+        }
+        else
+        {
+            _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "ant-drawer-portal");
+            arena.AppendChild(rootNode, _ownedPortalRoot);
+            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+        }
+
+        var scheduler = ReactiveScheduler.Current;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var isOpen = Open;
+            if (!arena.IsAlive(rootNode)) return;
+            if (isOpen) OpenOverlayCore();
+            else CloseOverlayCore();
+        }, scheduler));
+
+        disposables.Add(new ActionDisposable(() =>
+        {
+            CloseOverlayCore();
+            _activeOverlays = null;
+            _ownedPortalRoot = NodeId.None;
+        }));
+
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
+    {
+        var token = DrawerToken.FromAlias(theme.Alias);
+        ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, 0u);
+    }
+
+    private LayoutRect ComputeDrawerRect()
+    {
+        var vp = ViewportRect;
+        var extent = EffectiveExtent;
+        return Placement switch
+        {
+            AntDrawerPlacement.Left => new LayoutRect(vp.X, vp.Y, MathF.Min(extent, vp.Width), vp.Height),
+            AntDrawerPlacement.Top => new LayoutRect(vp.X, vp.Y, vp.Width, MathF.Min(extent, vp.Height)),
+            AntDrawerPlacement.Bottom => new LayoutRect(vp.X, vp.Y + MathF.Max(0f, vp.Height - extent), vp.Width, MathF.Min(extent, vp.Height)),
+            _ => new LayoutRect(vp.X + MathF.Max(0f, vp.Width - extent), vp.Y, MathF.Min(extent, vp.Width), vp.Height)
+        };
+    }
+
+    private void OpenOverlayCore()
+    {
+        if (_openEntry is not null || MountedArena is not { } arena || _activeOverlays is null) return;
+
+        var rect = ComputeDrawerRect();
+        var clsContent = CssAtomRegistry.Intern("ant-drawer-content");
+        var clsHeader = CssAtomRegistry.Intern("ant-drawer-header");
+        var clsHeaderLeft = CssAtomRegistry.Intern("ant-drawer-header-left");
+        var clsTitle = CssAtomRegistry.Intern("ant-drawer-title");
+        var clsClose = CssAtomRegistry.Intern("ant-drawer-close");
+        var clsBody = CssAtomRegistry.Intern("ant-drawer-body");
+        var clsFooter = CssAtomRegistry.Intern("ant-drawer-footer");
+
+        var options = new OverlayOptions
+        {
+            Kind = OverlayKind.Drawer,
+            DebugName = "ant-drawer",
+            ShowBackdrop = Mask,
+            DismissOnClickOutside = Mask && MaskClosable,
+            DismissOnEscape = Keyboard,
+            BlockUnderlyingPointerEvents = Mask,
+            RestoreFocusOnClose = true,
+            InitialRect = rect,
+            Width = rect.Width,
+            Height = rect.Height,
+            OnClosed = (_, reason) =>
+            {
+                _openEntry = null;
+                if (reason != OverlayDismissReason.Programmatic)
+                {
+                    Open = false;
+                    OnClose?.Invoke();
+                }
+            }
+        };
+
+        _openEntry = _activeOverlays.Open(options, (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
+        {
+            var panel = c.CreateElement(ElementTag.Div, "ant-drawer-content");
+            StyleResolver.SetNodeScope(arena, panel, StyleKey.ScopeId);
+            arena.ToggleClass(panel, clsContent, true);
+            ref var panelLayout = ref arena.GetLayoutSpec(panel);
+            panelLayout.Width = rect.Width;
+            panelLayout.Height = rect.Height;
+            panelLayout.HasExplicitWidth = true;
+            panelLayout.HasExplicitHeight = true;
+            c.AttachChild(host, panel, before);
+
+            if (Closable || !string.IsNullOrEmpty(Title) || HasSlot("extra"))
+            {
+                var header = c.CreateElement(ElementTag.Div, "ant-drawer-header");
+                StyleResolver.SetNodeScope(arena, header, StyleKey.ScopeId);
+                arena.ToggleClass(header, clsHeader, true);
+                arena.AppendChild(panel, header);
+
+                var left = c.CreateElement(ElementTag.Div, "ant-drawer-header-left");
+                StyleResolver.SetNodeScope(arena, left, StyleKey.ScopeId);
+                arena.ToggleClass(left, clsHeaderLeft, true);
+                arena.AppendChild(header, left);
+
+                if (Closable)
+                {
+                    var closeBtn = c.CreateElement(ElementTag.Button, "ant-drawer-close");
+                    StyleResolver.SetNodeScope(arena, closeBtn, StyleKey.ScopeId);
+                    arena.ToggleClass(closeBtn, clsClose, true);
+                    arena.SetTabIndex(closeBtn, 0);
+                    arena.AppendChild(left, closeBtn);
+                    c.MountChild(new AntIcon { Name = AntIconName.Close, Size = 14f }, closeBtn, ref d);
+                    void HandleCloseClick(RoutedEvent _)
+                    {
+                        Open = false;
+                        OnClose?.Invoke();
+                    }
+                    arena.AddEventListener(closeBtn, EventKind.Click, HandleCloseClick);
+                    d.Add(new ActionDisposable(() => { if (arena.IsAlive(closeBtn)) arena.RemoveEventListener(closeBtn, EventKind.Click, HandleCloseClick); }));
+                }
+
+                if (!string.IsNullOrEmpty(Title))
+                {
+                    var titleNode = c.CreateText(left, Title!, "ant-drawer-title");
+                    StyleResolver.SetNodeScope(arena, titleNode, StyleKey.ScopeId);
+                    arena.ToggleClass(titleNode, clsTitle, true);
+                }
+
+                if (HasSlot("extra"))
+                {
+                    var extraCtx = c.ForChildContainer();
+                    MountSlot("extra", ref extraCtx, header, ref d);
+                }
+            }
+
+            var body = c.CreateElement(ElementTag.Div, "ant-drawer-body");
+            StyleResolver.SetNodeScope(arena, body, StyleKey.ScopeId);
+            arena.ToggleClass(body, clsBody, true);
+            arena.AppendChild(panel, body);
+            if (DefaultSlot is not null)
+            {
+                var bodyCtx = c.ForChildContainer();
+                MountSlot(ref bodyCtx, body, ref d);
+            }
+
+            if (HasSlot("footer"))
+            {
+                var footer = c.CreateElement(ElementTag.Div, "ant-drawer-footer");
+                StyleResolver.SetNodeScope(arena, footer, StyleKey.ScopeId);
+                arena.ToggleClass(footer, clsFooter, true);
+                arena.AppendChild(panel, footer);
+                var footerCtx = c.ForChildContainer();
+                MountSlot("footer", ref footerCtx, footer, ref d);
+            }
+
+            StyleResolver.ResolveTree(arena, panel);
+        });
+    }
+
+    private void CloseOverlayCore()
+    {
+        if (_openEntry is not null && _activeOverlays is not null)
+        {
+            var entry = _openEntry;
+            _openEntry = null;
+            _activeOverlays.Close(entry, OverlayDismissReason.Programmatic);
+        }
+    }
+}

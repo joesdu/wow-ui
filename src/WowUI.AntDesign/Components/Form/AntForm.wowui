@@ -1,0 +1,15 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@stylekey "AntForm"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <div class="ant-form" />
+</template>
+
+<style scoped lang="less" token="FormToken">
+.ant-form {
+  flex-direction: column;
+}
+</style>

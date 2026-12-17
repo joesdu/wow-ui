@@ -1,0 +1,128 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param bool Autoplay = false
+@param int AutoplaySpeedMs = 3000
+@param bool Dots = true
+@param AntCarouselDotPosition DotPosition = AntCarouselDotPosition.Bottom
+@param bool Arrows = false
+@param AntCarouselEffect Effect = AntCarouselEffect.ScrollX
+@param bool Infinite = true
+@param float Height = 160f
+@param Action<int, int>? BeforeChange
+@param Action<int>? AfterChange
+
+<template>
+  <div class="ant-carousel" style:height={Height}>
+    @if (HasActiveSlide) {
+      <div class="ant-carousel-slide" style:background={ActiveSlideBackground}>
+        <text class="ant-carousel-slide-title">{ActiveSlideTitle}</text>
+        @if (!string.IsNullOrEmpty(ActiveSlideSubtitle)) {
+          <text class="ant-carousel-slide-sub">{ActiveSlideSubtitle}</text>
+        }
+      </div>
+    }
+    @if (Arrows && SlideCount > 1) {
+      <button class="ant-carousel-arrow ant-carousel-prev" tabindex="0" onClick={Prev}>
+        <AntIcon Name={AntIconName.Left} Size={16f} />
+      </button>
+      <button class="ant-carousel-arrow ant-carousel-next" tabindex="0" onClick={Next}>
+        <AntIcon Name={AntIconName.Right} Size={16f} />
+      </button>
+    }
+    @if (Dots && SlideCount > 1) {
+      <div class="ant-carousel-dots" data-pos={DotPositionName}>
+        @for (var idx in SlideIndices; key: idx) {
+          <button class="ant-carousel-dot"
+                  class:ant-carousel-dot-active={idx == CurrentIndex}
+                  tabindex="0"
+                  onClick={() => GoTo(idx)} />
+        }
+      </div>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="CarouselToken">
+.ant-carousel {
+  position: relative;
+  flex-direction: column;
+  border-radius: {token.Alias.BorderRadiusLG};
+  overflow: hidden;
+  background: #364D79;
+}
+
+.ant-carousel-slide {
+  flex-direction: column;
+  flex-grow: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+}
+
+.ant-carousel-slide-title {
+  font-size: {token.Alias.FontSizeHeading3};
+  font-weight: 600;
+  color: #FFFFFF;
+}
+
+.ant-carousel-slide-sub {
+  font-size: {token.Alias.FontSize};
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.ant-carousel-arrow {
+  position: absolute;
+  top: 50%;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.25);
+  color: #FFFFFF;
+
+  &:hover {
+    background: rgba(0, 0, 0, 0.45);
+  }
+}
+
+.ant-carousel-prev {
+  left: 12px;
+}
+
+.ant-carousel-next {
+  right: 12px;
+}
+
+.ant-carousel-dots {
+  position: absolute;
+  bottom: 12px;
+  left: 0px;
+  right: 0px;
+  flex-direction: row;
+  justify-content: center;
+  gap: 6px;
+
+  &[data-pos="top"] {
+    top: 12px;
+    bottom: auto;
+  }
+}
+
+.ant-carousel-dot {
+  width: {token.DotWidth};
+  height: {token.DotHeight};
+  border-radius: 2px;
+  background: {token.DotBg};
+
+  &.ant-carousel-dot-active {
+    width: {token.DotActiveWidth};
+    background: {token.DotActiveBg};
+  }
+}
+</style>

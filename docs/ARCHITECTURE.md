@@ -510,10 +510,10 @@ sequenceDiagram
 为了保证「**桌面与移动端享受 NImpeller 的零卡顿原生 GPU 渲染**，同时 **WebAssembly 端也不退化为低性能 HTML/DOM 桥接且达成桌面级像素一致性**」，WowUI 在架构上严格隔离 **`DisplayList` 渲染指令中间层（`WowUI.Rendering.Abstractions`）**：
 
 - **5 个原生平台（Win / Mac / Linux / Android / iOS）**：通过 `ImpellerRenderBackend` 及统一多平台 Surface 契约（`IVulkanSurfaceProvider` / `IMetalDrawableSource` / `IOpenGlesFramebufferProvider`）直接将 `DisplayList` 指令映射至 `NImpeller`。
-- **WebAssembly 平台（`WowUI.Rendering.Web`）**：直接消费完全相同的 17 类 `DisplayList` 指令流绘制到 `<canvas>`，不生成任何业务 HTML DOM 节点：
+- **WebAssembly 平台（`WowUI.Rendering.Web`）**：直接消费完全相同的 18 类 `DisplayList` 指令流绘制到 `<canvas>`，不生成任何业务 HTML DOM 节点：
   1. **正式主后端（`D-01` 已确认）：`SkiaWasmRenderBackend`（Skwasm / Skia WASM）**
      - 基于 `SkiaSharp 3.119.4` + `SkiaSharp.NativeAssets.WebAssembly 3.119.4`，在浏览器端支持 Skwasm WebGL2 `GRContext` GPU 表面，同时提供零拷贝 CPU 光栅 `SKSurface` 回退与本机 PNG/BMP 视觉回归能力；
-     - 完整覆盖全部 17 类 `DisplayListCommandKind` 指令（高斯模糊内外阴影、线性/径向渐变、`ClipOperation.Difference` 差集裁剪、`SaveLayer`、`RepaintBoundary` `SKPicture` 缓存、接入 `Sdcb.SimdCodecs` 的 `SkiaTextureCache` 与富文本 `IRichTextMeasurer`）；
+     - 完整覆盖全部 18 类 `DisplayListCommandKind` 指令（含 `DrawPath` 原生矢量 SVG 路径 / 椭圆弧 / `EvenOdd` 挖空遮罩、高斯模糊内外阴影、线性/径向渐变、`ClipOperation.Difference` 差集裁剪、`SaveLayer`、`RepaintBoundary` `SKPicture` 缓存、接入 `Sdcb.SimdCodecs` 的 `SkiaTextureCache` 与富文本 `IRichTextMeasurer`）；
      - 严格隔离在 `WowUI.Rendering.Web` / `WowUI.Platform.Browser` / `samples/WowUI.Demo.Browser`，**绝不被桌面应用引用**，确保桌面 Native AOT 零体积增长。
   2. **保留兼容路径：`WebGpuRenderBackend`（`WOW2` 二进制指令编码）**
      - 完整保留既有紧凑二进制 `DisplayList` v2（`WOW2`）编解码与 M4-08 协议测试向后兼容，可作为未来极致轻量 WebGPU 渲染器的演进基础。

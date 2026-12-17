@@ -1,0 +1,57 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param AntSplitterLayout Layout = AntSplitterLayout.Horizontal
+@param float ContainerSize = 600f
+@param bool Lazy = false
+@param Action<float[]>? OnResizeStart
+@param Action<float[]>? OnResize
+@param Action<float[]>? OnResizeEnd
+
+<template>
+  <div ref={_containerNode}
+       class="ant-splitter"
+       class:ant-splitter-vertical={Layout == AntSplitterLayout.Vertical}
+       onPointerMove={HandlePointerMove}
+       onPointerUp={HandlePointerUp}>
+  </div>
+</template>
+
+<style scoped lang="less" token="SplitterToken">
+.ant-splitter {
+  flex-direction: row;
+  flex-grow: 1;
+
+  &.ant-splitter-vertical {
+    flex-direction: column;
+  }
+}
+
+.ant-splitter-bar {
+  align-items: center;
+  justify-content: center;
+  background: {token.BarBg};
+  flex-shrink: 0;
+  gap: 2px;
+
+  &:hover {
+    background: {token.BarHoverBg};
+  }
+
+  &:active {
+    background: {token.BarActiveBg};
+  }
+}
+
+.ant-splitter-collapse-btn {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: {token.CollapseBg};
+  color: {token.CollapseColor};
+  align-items: center;
+  justify-content: center;
+}
+</style>

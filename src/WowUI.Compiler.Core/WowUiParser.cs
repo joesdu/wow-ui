@@ -190,7 +190,144 @@ public static class WowUiParser
             {
                 ParseParamDirective(source, d, lineMap, doc);
             }
+            else if (string.Equals(d.Keyword, "@inherits", StringComparison.Ordinal))
+            {
+                ParseInheritsDirective(source, d, lineMap, doc);
+            }
+            else if (string.Equals(d.Keyword, "@typeparam", StringComparison.Ordinal))
+            {
+                ParseTypeParamDirective(source, d, lineMap, doc);
+            }
+            else if (string.Equals(d.Keyword, "@codebehind", StringComparison.Ordinal))
+            {
+                doc.CodeBehindHooks = true;
+            }
+            else if (string.Equals(d.Keyword, "@stylekey", StringComparison.Ordinal))
+            {
+                var rawKey = d.Body.Trim().TrimEnd(';').Trim();
+                if (rawKey.Length >= 2 && rawKey[0] == '"' && rawKey[rawKey.Length - 1] == '"')
+                {
+                    rawKey = rawKey.Substring(1, rawKey.Length - 2);
+                }
+                if (rawKey.Length == 0)
+                {
+                    doc.Diagnostics.Add(new WowDiagnostic(
+                        "WOW003",
+                        "Invalid @stylekey directive: expected a non-empty style key string.",
+                        WowDiagnosticSeverity.Error,
+                        d.Span));
+                }
+                else
+                {
+                    doc.StyleKeyName = rawKey;
+                }
+            }
         }
+    }
+
+    private static void ParseInheritsDirective(
+        string source,
+        WowTopLevelDirectiveToken d,
+        SourceLineMap lineMap,
+        WowUiDocument doc)
+    {
+        var bodyEnd = d.BodyOffset + d.BodyLength;
+        while (bodyEnd > d.BodyOffset && (source[bodyEnd - 1] == ';' || char.IsWhiteSpace(source[bodyEnd - 1])))
+        {
+            bodyEnd--;
+        }
+
+        var body = bodyEnd > d.BodyOffset
+            ? source.Substring(d.BodyOffset, bodyEnd - d.BodyOffset).Trim()
+            : string.Empty;
+
+        if (body.Length == 0 || !IsValidTypeExpression(body))
+        {
+            doc.Diagnostics.Add(new WowDiagnostic(
+                "WOW003",
+                $"Invalid @inherits directive syntax: '{d.Keyword} {d.Body}'. Expected a valid C# base type.",
+                WowDiagnosticSeverity.Error,
+                d.Span));
+            return;
+        }
+
+        doc.BaseType = body;
+        doc.BaseTypeSpan = lineMap.GetTrimmedSpan(source, d.BodyOffset, bodyEnd - d.BodyOffset);
+    }
+
+    private static void ParseTypeParamDirective(
+        string source,
+        WowTopLevelDirectiveToken d,
+        SourceLineMap lineMap,
+        WowUiDocument doc)
+    {
+        var bodyEnd = d.BodyOffset + d.BodyLength;
+        while (bodyEnd > d.BodyOffset && (source[bodyEnd - 1] == ';' || char.IsWhiteSpace(source[bodyEnd - 1])))
+        {
+            bodyEnd--;
+        }
+
+        var body = bodyEnd > d.BodyOffset
+            ? source.Substring(d.BodyOffset, bodyEnd - d.BodyOffset).Trim()
+            : string.Empty;
+
+        if (body.Length == 0)
+        {
+            doc.Diagnostics.Add(new WowDiagnostic(
+                "WOW003",
+                "Invalid @typeparam directive. Expected '@typeparam T [where T : ...]'.",
+                WowDiagnosticSeverity.Error,
+                d.Span));
+            return;
+        }
+
+        var wsIdx = -1;
+        for (var i = 0; i < body.Length; i++)
+        {
+            if (char.IsWhiteSpace(body[i]))
+            {
+                wsIdx = i;
+                break;
+            }
+        }
+
+        string name;
+        string? constraint = null;
+        if (wsIdx < 0)
+        {
+            name = body;
+        }
+        else
+        {
+            name = body.Substring(0, wsIdx).Trim();
+            var rest = body.Substring(wsIdx + 1).Trim();
+            if (rest.Length > 0)
+            {
+                if (!rest.StartsWith("where ", StringComparison.Ordinal) &&
+                    !rest.StartsWith("where\t", StringComparison.Ordinal))
+                {
+                    doc.Diagnostics.Add(new WowDiagnostic(
+                        "WOW003",
+                        $"Invalid @typeparam constraint syntax: '@typeparam {body}'. Expected 'where {name} : ...'.",
+                        WowDiagnosticSeverity.Error,
+                        d.Span));
+                    return;
+                }
+                constraint = rest;
+            }
+        }
+
+        if (!IsValidSimpleIdentifier(name))
+        {
+            doc.Diagnostics.Add(new WowDiagnostic(
+                "WOW003",
+                $"Invalid @typeparam identifier '{name}'.",
+                WowDiagnosticSeverity.Error,
+                d.Span));
+            return;
+        }
+
+        doc.TypeParams.Add(new WowTypeParamDirective(name, constraint, d.Span.StartLine, d.Span));
     }
 
     private static void ParseImportDirective(
@@ -224,7 +361,7 @@ public static class WowUiParser
         {
             var alias = body.Substring(0, eq).Trim();
             var target = body.Substring(eq + 1).Trim();
-            if (!IsValidSimpleIdentifier(alias) || !IsValidQualifiedIdentifier(target))
+            if (!IsValidSimpleIdentifier(alias) || !IsValidTypeExpression(target))
             {
                 doc.Diagnostics.Add(new WowDiagnostic(
                     "WOW003",
@@ -942,6 +1079,11 @@ public static class WowUiParser
             {
                 bindingTarget = name.Substring("style:".Length);
                 return WowAttributeKind.StyleBinding;
+            }
+            if (name.StartsWith("state:", StringComparison.Ordinal))
+            {
+                bindingTarget = name.Substring("state:".Length);
+                return WowAttributeKind.StateBinding;
             }
             if (string.Equals(name, "ref", StringComparison.Ordinal))
             {
@@ -1831,6 +1973,49 @@ public static class WowUiParser
         }
 
         return !expectStart;
+    }
+
+    private static bool IsValidTypeExpression(string typeExpr)
+    {
+        if (string.IsNullOrWhiteSpace(typeExpr)) return false;
+
+        var angle = 0;
+        var hasIdent = false;
+        for (var i = 0; i < typeExpr.Length; i++)
+        {
+            var c = typeExpr[i];
+            if (char.IsLetter(c) || c == '_')
+            {
+                hasIdent = true;
+            }
+            else if (char.IsDigit(c) || c == '.' || c == '?' || c == '[' || c == ']')
+            {
+                continue;
+            }
+            else if (c == '<')
+            {
+                angle++;
+            }
+            else if (c == '>')
+            {
+                if (angle == 0) return false;
+                angle--;
+            }
+            else if (c == ',' || c == ' ' || c == '\t')
+            {
+                if (c == ',' && angle == 0) return false;
+            }
+            else if (c == ':' && i + 1 < typeExpr.Length && typeExpr[i + 1] == ':')
+            {
+                i++;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        return hasIdent && angle == 0;
     }
 
     private static string DecodeEntities(string text)

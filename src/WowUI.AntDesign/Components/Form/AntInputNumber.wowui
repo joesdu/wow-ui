@@ -1,0 +1,16 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@stylekey "AntInputNumber"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <div class="ant-input-number" />
+</template>
+
+<style scoped lang="less" token="InputToken">
+.ant-input-number {
+  flex-direction: row;
+  align-items: center;
+}
+</style>

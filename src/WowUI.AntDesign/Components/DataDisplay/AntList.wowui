@@ -1,0 +1,17 @@
+@namespace WowUI.AntDesign
+@inherits WowComponent
+@typeparam TItem
+@typeparam TKey where TKey : notnull
+@stylekey "AntList"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <div class="ant-list" />
+</template>
+
+<style scoped lang="less" token="ListToken">
+.ant-list {
+  flex-direction: column;
+}
+</style>

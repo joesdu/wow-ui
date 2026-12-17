@@ -1,0 +1,83 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param string Value = ""
+@param float Size = 160f
+@param AntQrErrorLevel ErrorLevel = AntQrErrorLevel.M
+@param AntQrCodeStatus Status = AntQrCodeStatus.Active
+@param ColorRgba? Color
+@param ColorRgba? BgColor
+@param bool Bordered = true
+@param AntIconName Icon = AntIconName.None
+@param float IconSize = 36f
+@param Action? OnRefresh
+
+<template>
+  <div ref={_qrContainer}
+       class="ant-qrcode"
+       class:ant-qrcode-borderless={!Bordered}>
+    <path ref={_qrPathNode} class="ant-qrcode-canvas" style:width={InnerSize} style:height={InnerSize} />
+    @if (Icon != AntIconName.None && Status == AntQrCodeStatus.Active) {
+      <div class="ant-qrcode-icon-wrap" style:width={IconSize} style:height={IconSize}>
+        <AntIcon Name={Icon} Size={IconSize * 0.7f} />
+      </div>
+    }
+    @if (Status != AntQrCodeStatus.Active) {
+      <div class="ant-qrcode-mask">
+        @if (Status == AntQrCodeStatus.Loading) {
+          <AntIcon Name={AntIconName.Loading} Size={24f} Spin />
+        } @else if (Status == AntQrCodeStatus.Expired) {
+          <text class="ant-qrcode-mask-text">{ExpiredLabel}</text>
+          <AntButton Type={AntButtonType.Link} Size={AntButtonSize.Small} Text={RefreshLabel} OnClick={HandleRefresh} />
+        } @else if (Status == AntQrCodeStatus.Scanned) {
+          <AntIcon Name={AntIconName.CheckCircleFilled} Size={24f} />
+          <text class="ant-qrcode-mask-text">{ScannedLabel}</text>
+        }
+      </div>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="QRCodeToken">
+.ant-qrcode {
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Padding};
+  border-width: 1px;
+  border-color: {token.BorderColor};
+  border-radius: {token.BorderRadius};
+  background: {token.Bg};
+
+  &.ant-qrcode-borderless {
+    border-width: 0px;
+  }
+}
+
+.ant-qrcode-icon-wrap {
+  position: absolute;
+  align-items: center;
+  justify-content: center;
+  border-radius: {token.Alias.BorderRadiusSM};
+  background: #FFFFFF;
+}
+
+.ant-qrcode-mask {
+  position: absolute;
+  inset: 0px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.92);
+  border-radius: {token.BorderRadius};
+  color: {token.Alias.ColorText};
+}
+
+.ant-qrcode-mask-text {
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorText};
+}
+</style>

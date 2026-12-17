@@ -1,0 +1,206 @@
+using WowUI.Controls;
+using WowUI.Core;
+using WowUI.Reactive;
+using WowUI.Style;
+
+namespace WowUI.AntDesign;
+
+/// <summary>Trigger interaction mode for <see cref="AntDropdown"/>.</summary>
+public enum AntDropdownTrigger : byte
+{
+    Hover = 0,
+    Click = 1,
+    ContextMenu = 2
+}
+
+/// <summary>
+/// Ant Design v5 Dropdown (<c>AntDropdown.wowui</c> + <c>AntDropdown.wowui.cs</c>)
+/// anchoring an <see cref="AntMenu"/> popup via <see cref="PortalOverlayManager"/> + <see cref="OverlayPositioner"/>
+/// with Hover/Click/ContextMenu triggers, 12 placements, AutoFlip/AutoShift, and Esc/outside-click dismissal.
+/// </summary>
+public partial class AntDropdown
+{
+    private readonly ScopedState<bool> _uncontrolledOpen = new(false);
+    private NodeId _triggerNode = NodeId.None;
+    private PortalOverlayManager? _activeOverlays;
+    private NodeId _ownedPortalRoot = NodeId.None;
+    private OverlayEntry? _openEntry;
+    private AntMenu? _popupMenu;
+
+    /// <summary>Menu items rendered inside the dropdown overlay.</summary>
+    public IReadOnlyList<AntMenuItem> MenuItems { get; set; } = Array.Empty<AntMenuItem>();
+
+    /// <summary>Optional external <see cref="PortalOverlayManager"/>; creates an isolated fallback host when omitted.</summary>
+    public PortalOverlayManager? OverlayManager { get; set; }
+
+    /// <summary>Effective dropdown visibility state.</summary>
+    public bool IsOpen => Open ?? _uncontrolledOpen.Value;
+
+    /// <summary>Active portal overlay entry while open, or <see langword="null"/> when closed.</summary>
+    public OverlayEntry? ActiveOverlay => _openEntry;
+
+    /// <summary>Trigger wrapper node.</summary>
+    public NodeId TriggerNode => _triggerNode;
+
+    /// <summary>Opens or closes the dropdown programmatically.</summary>
+    public void SetOpen(bool open)
+    {
+        if (Disabled && open) return;
+        if (!Open.HasValue)
+        {
+            _uncontrolledOpen.Value = open;
+        }
+        SyncOverlay();
+        OnOpenChange?.Invoke(open);
+    }
+
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    {
+        AttachArena(ctx.Arena);
+        _uncontrolledOpen.Attach(ref disposables);
+    }
+
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        var arena = ctx.Arena;
+        if (OverlayManager is not null)
+        {
+            _activeOverlays = OverlayManager;
+        }
+        else
+        {
+            _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "ant-dropdown-portal");
+            arena.AppendChild(rootNode, _ownedPortalRoot);
+            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+        }
+
+        var scheduler = ReactiveScheduler.Current;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            _ = IsOpen;
+            if (arena.IsAlive(rootNode))
+            {
+                SyncOverlay();
+            }
+        }, scheduler));
+
+        disposables.Add(new ActionDisposable(() =>
+        {
+            CloseOverlayCore();
+            _activeOverlays = null;
+            _ownedPortalRoot = NodeId.None;
+        }));
+
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
+    {
+        var token = DropdownToken.FromAlias(theme.Alias);
+        ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, 0u);
+        if (_popupMenu is not null && !_popupMenu.RootNode.IsNone && arena.IsAlive(_popupMenu.RootNode))
+        {
+            _popupMenu.ApplyTheme(arena, in theme, cache);
+        }
+    }
+
+    private void SyncOverlay()
+    {
+        if (IsOpen && !Disabled)
+        {
+            OpenOverlayCore();
+        }
+        else
+        {
+            CloseOverlayCore();
+        }
+    }
+
+    private void OpenOverlayCore()
+    {
+        if (_openEntry is not null || MountedArena is not { } arena || _activeOverlays is null || _triggerNode.IsNone)
+        {
+            return;
+        }
+
+        var dropdownClass = CssAtomRegistry.Intern("ant-dropdown");
+        var estimatedHeight = MathF.Max(48f, MenuItems.Count * 40f + 12f);
+        var viewport = new LayoutRect(0f, 0f, 1280f, 720f);
+
+        _openEntry = _activeOverlays.OpenAnchored(
+            kind: OverlayKind.Dropdown,
+            anchorNode: _triggerNode,
+            viewportRect: viewport,
+            popupWidth: 180f,
+            popupHeight: estimatedHeight,
+            placement: Placement,
+            offset: 4f,
+            autoFlip: true,
+            autoShift: true,
+            dismissOnClickOutside: true,
+            dismissOnEscape: true,
+            renderContent: (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
+            {
+                var box = c.CreateElement(ElementTag.Div, "ant-dropdown");
+                StyleResolver.SetNodeScope(arena, box, StyleKey.ScopeId);
+                arena.ToggleClass(box, dropdownClass, true);
+                c.AttachChild(host, box, before);
+
+                var menu = new AntMenu
+                {
+                    Mode = AntMenuMode.Vertical,
+                    Items = MenuItems,
+                    Selectable = false,
+                    OnClick = info =>
+                    {
+                        OnMenuClick?.Invoke(info);
+                        SetOpen(false);
+                    }
+                };
+                _popupMenu = menu;
+                c.MountChild(menu, box, ref d);
+                var theme = CurrentTheme;
+                var cache = Config?.StyleCache ?? new StyleSheetCache();
+                menu.ApplyTheme(arena, in theme, cache);
+            },
+            onClosed: (_, _) =>
+            {
+                _openEntry = null;
+                _popupMenu = null;
+                if (!Open.HasValue)
+                {
+                    _uncontrolledOpen.Value = false;
+                }
+                OnOpenChange?.Invoke(false);
+            });
+    }
+
+    private void CloseOverlayCore()
+    {
+        if (_openEntry is not null && _activeOverlays is not null)
+        {
+            var entry = _openEntry;
+            _openEntry = null;
+            _popupMenu = null;
+            _activeOverlays.Close(entry, OverlayDismissReason.Programmatic);
+        }
+    }
+
+    private void HandleTriggerClick()
+    {
+        if (Disabled || Trigger != AntDropdownTrigger.Click) return;
+        SetOpen(!IsOpen);
+    }
+
+    private void HandlePointerEnter()
+    {
+        if (Disabled || Trigger != AntDropdownTrigger.Hover) return;
+        SetOpen(true);
+    }
+
+    private void HandlePointerLeave()
+    {
+        if (Trigger != AntDropdownTrigger.Hover) return;
+        SetOpen(false);
+    }
+}

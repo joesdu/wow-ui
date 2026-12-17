@@ -37,10 +37,14 @@
 | :--- | :--- | :--- |
 | `@namespace` | `@namespace Foo.Bar` | 指定生成类的命名空间 |
 | `@using` | `@using System.Collections.ObjectModel` | 向生成文件添加 C# `using` 引用 |
-| `@import` | `@import Alias = Namespace.TypeName` | 为自定义组件注册短别名，供 `<Alias ... />` 标签使用 |
+| `@import` | `@import Alias = Namespace.TypeName` | 为自定义组件注册短别名（支持泛型类型参数），供 `<Alias ... />` 标签使用 |
 | `@param` | `@param Type Name [= defaultValue]` | 声明强类型组件参数；自动生成惰性作用域 `Signal<T>` 支撑字段，父组件传入的响应式表达式变更时自动细粒度更新并触发 `OnParametersUpdated()` |
+| `@inherits` | `@inherits AntComponentBase` | 指定组件基类（缺省为 `WowComponent`），自动生成 `RegisterGeneratedStyleSheet` 及 `OnBuilding`/`OnBuilt` 代码后置构建钩子 |
+| `@typeparam` | `@typeparam TItem where TItem : notnull` | 声明泛型类型参数与可选约束（支持多行），并生成非泛型伴生 `<Name>Styles` 静态类避免泛型样式代码膨胀 |
+| `@codebehind` | `@codebehind` | 在使用默认 `WowComponent` 基类时显式启用 `OnBuilding` / `OnBuilt` 代码后置分部方法钩子 |
+| `@stylekey` | `@stylekey "AntButton"` | 显式指定 `ComponentStyleKey` 注册名称以复用既有样式作用域 ID |
 
-> 组件类名默认取自 `.wowui` 文件名（例如 `CounterCard.wowui` 生成 `public partial class CounterCard : WowComponent`），可在同目录的 `CounterCard.State.cs` 中补充 `partial class` 逻辑（如实现 `IHotReloadState`）。
+> 组件类名默认取自 `.wowui` 文件名（例如 `AntAlert.wowui` 生成 `public partial class AntAlert`），推荐将脚本逻辑放在同名的 `AntAlert.wowui.cs` 代码后置文件中（IDE 自动折叠嵌套）。
 
 ---
 
@@ -70,6 +74,7 @@
 | `<virtual-list>` | `ElementTag.VirtualList` | 虚拟列表容器 |
 | `<portal>` | `ElementTag.Portal` | 跨层弹层宿主 |
 | `<overlay>` | `ElementTag.Overlay` | 浮层容器 |
+| `<path>` | `ElementTag.Path` | 原生 GPU 矢量路径节点（搭配 `VectorPathTable` 渲染 SVG 图标、圆弧进度条、QRCode 与插画） |
 | `<root>` | `ElementTag.Root` | 根容器 |
 
 ### 3.2 文本插值、类名、数据属性与引用
@@ -151,7 +156,9 @@
 - **合成器快路径**（仅标脏 `DirtyFlags.Compositor`，零布局/零重绘/零样式缓存失效，调用 `StyleResolver.SetInlineTransform`）：
   `style:translateX`、`style:translateY`、`style:opacity`
 - **内联布局/视觉槽**（共享节点 `StyleDeclaration`，调用 `StyleResolver.SetInlineStyle`）：
-  `style:width`、`style:height`、`style:background`、`style:color`、`style:borderRadius`、`style:fontSize`
+  `style:width`、`style:height`、`style:background`、`style:backgroundColor`、`style:color`、`style:borderColor`、`style:borderWidth`、`style:padding`、`style:margin`、`style:gap`、`style:borderRadius`、`style:fontSize`、`style:scaleX`、`style:scaleY`、`style:rotate`
+- **元素状态、焦点与渲染边界**：
+  `state:disabled={bool}` / `state:checked` / `state:selected` / `state:loading` / `state:hover` / `state:active` / `state:focus` / `state:focus-visible`、`tabindex="0"` / `tabindex={intExpr}`、`boundary="repaint" | "relayout" | "both"`
 
 ```xml
 <div style:translateX={Tx.Value} style:translateY={Ty.Value} style:opacity={Alpha.Value} />
@@ -174,6 +181,9 @@
 | `onKeyUp` | `EventKind.KeyUp` |
 | `onFocus` | `EventKind.Focus` |
 | `onBlur` | `EventKind.Blur` |
+| `onScroll` | `EventKind.Scroll` |
+| `onPointerCancel` | `EventKind.PointerCancel` |
+| `onTextInput` | `EventKind.TextInput` |
 
 #### MVVM 命令绑定 `command=` 与 `commandParameter=`
 

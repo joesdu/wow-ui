@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Text;
 using WowUI.Core;
 using WowUI.Rendering.Abstractions;
+using WowUI.Style;
 
 namespace WowUI.Rendering.Web;
 
@@ -303,6 +304,37 @@ public sealed class WebGpuRenderBackend : IRenderBackend
                 WriteByte((byte)cmd.ImageSampling, ref offset);
                 break;
 
+            case DisplayListCommandKind.DrawPath:
+            {
+                var layer = cmd.VectorPath;
+                var path = layer.Path ?? VectorPath.Empty;
+                WriteRect(cmd.Rect, ref offset);
+                WriteSingle(layer.ViewBoxX, ref offset);
+                WriteSingle(layer.ViewBoxY, ref offset);
+                WriteSingle(layer.ViewBoxWidth, ref offset);
+                WriteSingle(layer.ViewBoxHeight, ref offset);
+                WriteUInt32(layer.FillRgba, ref offset);
+                WriteUInt32(layer.StrokeRgba, ref offset);
+                WriteSingle(layer.StrokeWidth, ref offset);
+                WriteByte((byte)layer.FillRule, ref offset);
+                WriteByte((byte)layer.StrokeCap, ref offset);
+                WriteByte((byte)layer.StrokeJoin, ref offset);
+                WriteSingle(Math.Clamp(layer.Opacity, 0f, 1f), ref offset);
+                var verbs = path.Verbs;
+                WriteInt32(verbs.Length, ref offset);
+                for (var vi = 0; vi < verbs.Length; vi++)
+                {
+                    WriteByte((byte)verbs[vi], ref offset);
+                }
+                var pts = path.Points;
+                WriteInt32(pts.Length, ref offset);
+                for (var pi = 0; pi < pts.Length; pi++)
+                {
+                    WriteSingle(pts[pi], ref offset);
+                }
+                break;
+            }
+
             default:
                 throw new InvalidDataException($"Unsupported DisplayListCommandKind '{cmd.Kind}'.");
         }
@@ -509,6 +541,72 @@ public sealed class WebGpuRenderBackend : IRenderBackend
                     ImageVersion: version,
                     ImageFit: (ImageFit)fitRaw,
                     ImageSampling: (ImageSampling)samplingRaw);
+            }
+            case DisplayListCommandKind.DrawPath:
+            {
+                var rect = ReadRect(buffer, ref offset);
+                var vbX = ReadSingle(buffer, ref offset);
+                var vbY = ReadSingle(buffer, ref offset);
+                var vbW = ReadSingle(buffer, ref offset);
+                var vbH = ReadSingle(buffer, ref offset);
+                var fillRgba = ReadUInt32(buffer, ref offset);
+                var strokeRgba = ReadUInt32(buffer, ref offset);
+                var strokeWidth = ReadSingle(buffer, ref offset);
+                var fillRuleRaw = ReadByte(buffer, ref offset);
+                if (fillRuleRaw > (byte)VectorFillRule.EvenOdd)
+                    throw new InvalidDataException($"Invalid VectorFillRule value ({fillRuleRaw}).");
+                var capRaw = ReadByte(buffer, ref offset);
+                if (capRaw > (byte)VectorStrokeCap.Square)
+                    throw new InvalidDataException($"Invalid VectorStrokeCap value ({capRaw}).");
+                var joinRaw = ReadByte(buffer, ref offset);
+                if (joinRaw > (byte)VectorStrokeJoin.Bevel)
+                    throw new InvalidDataException($"Invalid VectorStrokeJoin value ({joinRaw}).");
+                var opacity = ReadSingle(buffer, ref offset);
+
+                var verbCount = ReadInt32(buffer, ref offset);
+                if (verbCount < 0 || verbCount > buffer.Length - offset)
+                    throw new InvalidDataException($"Invalid DrawPath verb count ({verbCount}).");
+                var verbs = new VectorPathVerb[verbCount];
+                for (var vi = 0; vi < verbCount; vi++)
+                {
+                    var vRaw = ReadByte(buffer, ref offset);
+                    if (vRaw > (byte)VectorPathVerb.Close)
+                        throw new InvalidDataException($"Invalid VectorPathVerb value ({vRaw}).");
+                    verbs[vi] = (VectorPathVerb)vRaw;
+                }
+
+                var pointCount = ReadInt32(buffer, ref offset);
+                if (pointCount < 0 || pointCount > (buffer.Length - offset) / 4)
+                    throw new InvalidDataException($"Invalid DrawPath point count ({pointCount}).");
+                var points = new float[pointCount];
+                for (var pi = 0; pi < pointCount; pi++)
+                {
+                    points[pi] = ReadSingle(buffer, ref offset);
+                }
+
+                var path = VectorPath.FromRaw(verbs, points);
+                var layer = new VectorPathLayer(
+                    path,
+                    ViewBoxWidth: vbW,
+                    ViewBoxHeight: vbH,
+                    FillRgba: fillRgba,
+                    UseCurrentColorForFill: false,
+                    StrokeRgba: strokeRgba,
+                    UseCurrentColorForStroke: false,
+                    StrokeWidth: strokeWidth,
+                    FillRule: (VectorFillRule)fillRuleRaw,
+                    StrokeCap: (VectorStrokeCap)capRaw,
+                    StrokeJoin: (VectorStrokeJoin)joinRaw,
+                    Opacity: opacity,
+                    ViewBoxX: vbX,
+                    ViewBoxY: vbY);
+                return new DisplayListCommand(
+                    kind,
+                    rect,
+                    fillRgba,
+                    StrokeWidth: strokeWidth,
+                    Opacity: opacity,
+                    VectorPath: layer);
             }
             default:
                 throw new InvalidDataException($"Unknown DisplayListCommandKind opcode {rawKind}.");

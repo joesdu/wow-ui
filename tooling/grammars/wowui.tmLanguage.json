@@ -15,7 +15,7 @@
     "directives": {
       "patterns": [
         {
-          "match": "^\\s*(@(?:namespace|using|import|param|inject|viewmodel))\\b(.*)$",
+          "match": "^\\s*(@(?:namespace|using|import|param|inherits|typeparam|codebehind|inject|viewmodel))\\b(.*)$",
           "captures": {
             "1": { "name": "keyword.control.directive.wowui" },
             "2": {

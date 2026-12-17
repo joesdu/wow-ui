@@ -203,7 +203,7 @@ public static class AntTypography
 /// Ant Design v5 <c>Typography.Title</c> heading component supporting levels 1..5 aligned with
 /// <c>FontSizeHeading1..5</c> and <c>LineHeightHeading1..5</c>.
 /// </summary>
-public sealed class AntTitle : AntComponentBase
+public sealed partial class AntTitle
 {
     private int _level = 1;
     private string _text = string.Empty;
@@ -342,20 +342,15 @@ public sealed class AntTitle : AntComponentBase
         Pipeline?.SetNodeTextStyle(RootNode, BuildParagraphStyle(in token));
     }
 
-    protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables) => AttachArena(ctx.Arena);
+
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
+        var node = rootNode;
         var arena = ctx.Arena;
-        AttachArena(arena);
-
-        var node = ctx.CreateElement(ElementTag.Text, "ant-typography-title");
-        StyleResolver.SetNodeScope(arena, node, AntTypographyStyles.StyleKey.ScopeId);
-        arena.ToggleClass(node, AntTypographyStyles.ClassTypography, true);
-        arena.ToggleClass(node, AntTypographyStyles.ClassTitle, true);
         arena.SetText(node, _text);
-
         ApplyProps(arena, node);
         BindConfigThemeIfPresent(arena, node, ref disposables);
-        return node;
     }
 
     protected override void RegisterOwnStyleSheet(
@@ -430,7 +425,7 @@ public sealed class AntTitle : AntComponentBase
 /// (<c>Secondary</c>/<c>Success</c>/<c>Warning</c>/<c>Danger</c>), <c>Strong</c>, <c>Italic</c>,
 /// <c>Underline</c>, <c>Delete</c>, <c>Code</c>, and <c>Disabled</c>.
 /// </summary>
-public sealed class AntText : AntComponentBase
+public sealed partial class AntText
 {
     private string _text = string.Empty;
     private AntTypographyType _type;
@@ -533,20 +528,15 @@ public sealed class AntText : AntComponentBase
         Pipeline?.SetNodeTextStyle(RootNode, BuildParagraphStyle(in token));
     }
 
-    protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables) => AttachArena(ctx.Arena);
+
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
+        var node = rootNode;
         var arena = ctx.Arena;
-        AttachArena(arena);
-
-        var node = ctx.CreateElement(ElementTag.Text, "ant-typography-text");
-        StyleResolver.SetNodeScope(arena, node, AntTypographyStyles.StyleKey.ScopeId);
-        arena.ToggleClass(node, AntTypographyStyles.ClassTypography, true);
-        arena.ToggleClass(node, AntTypographyStyles.ClassText, true);
         arena.SetText(node, _text);
-
         ApplyProps(arena, node);
         BindConfigThemeIfPresent(arena, node, ref disposables);
-        return node;
     }
 
     protected override void RegisterOwnStyleSheet(
@@ -609,7 +599,7 @@ public sealed class AntText : AntComponentBase
 /// Ant Design v5 <c>Typography.Paragraph</c> block text component supporting paragraph bottom margin,
 /// semantic tones, text decorations, <see cref="Ellipsis"/>, and <see cref="MaxLines"/> line clamping.
 /// </summary>
-public sealed class AntParagraph : AntComponentBase
+public sealed partial class AntParagraph
 {
     private string _text = string.Empty;
     private AntTypographyType _type;
@@ -733,20 +723,15 @@ public sealed class AntParagraph : AntComponentBase
         Pipeline?.SetNodeTextStyle(RootNode, BuildParagraphStyle(in token));
     }
 
-    protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables) => AttachArena(ctx.Arena);
+
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
+        var node = rootNode;
         var arena = ctx.Arena;
-        AttachArena(arena);
-
-        var node = ctx.CreateElement(ElementTag.Text, "ant-typography-paragraph");
-        StyleResolver.SetNodeScope(arena, node, AntTypographyStyles.StyleKey.ScopeId);
-        arena.ToggleClass(node, AntTypographyStyles.ClassTypography, true);
-        arena.ToggleClass(node, AntTypographyStyles.ClassParagraph, true);
         arena.SetText(node, _text);
-
         ApplyProps(arena, node);
         BindConfigThemeIfPresent(arena, node, ref disposables);
-        return node;
     }
 
     protected override void RegisterOwnStyleSheet(

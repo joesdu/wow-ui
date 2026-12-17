@@ -1,0 +1,105 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param ColorRgba? Value
+@param ColorRgba DefaultValue = default
+@param AntColorFormat Format = AntColorFormat.Hex
+@param bool ShowText = false
+@param bool AllowClear = false
+@param bool Disabled = false
+@param bool DisabledAlpha = false
+@param AntControlSize Size = AntControlSize.Middle
+@param Action<ColorRgba, string>? OnChange
+@param Action<AntColorFormat>? OnFormatChange
+@param Action? OnClear
+
+<template>
+  <button ref={_triggerNode}
+          class="ant-color-picker-trigger"
+          class:ant-color-picker-sm={Size == AntControlSize.Small}
+          class:ant-color-picker-lg={Size == AntControlSize.Large}
+          state:disabled={Disabled}
+          tabindex={Disabled ? -1 : 0}
+          onClick={TogglePanel}>
+    <span class="ant-color-picker-swatch" style:background={CurrentColor} />
+    @if (ShowText) {
+      <text class="ant-color-picker-text">{FormattedColor}</text>
+    }
+  </button>
+</template>
+
+<style scoped lang="less" token="ColorPickerToken">
+.ant-color-picker-trigger {
+  flex-direction: row;
+  align-items: center;
+  height: {token.TriggerHeight};
+  padding: 4px 6px;
+  gap: 8px;
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorder};
+  border-radius: {token.Alias.BorderRadius};
+  background: {token.Alias.ColorBgContainer};
+  color: {token.Alias.ColorText};
+
+  &:hover {
+    border-color: {token.Alias.ColorPrimaryHover};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+
+  &.ant-color-picker-sm {
+    height: 24px;
+  }
+
+  &.ant-color-picker-lg {
+    height: 40px;
+  }
+}
+
+.ant-color-picker-swatch {
+  width: {token.SwatchSize};
+  height: {token.SwatchSize};
+  border-radius: 4px;
+  border-width: 1px;
+  border-color: {token.Alias.ColorSplit};
+}
+
+.ant-color-picker-text {
+  font-size: {token.Alias.FontSize};
+}
+
+.ant-color-picker-panel {
+  flex-direction: column;
+  width: {token.PanelWidth};
+  padding: 12px;
+  border-radius: {token.BorderRadius};
+  background: {token.Bg};
+  box-shadow: {token.Shadow};
+  gap: 10px;
+}
+
+.ant-color-picker-presets {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ant-color-picker-preset-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  border-width: 1px;
+  border-color: {token.Alias.ColorSplit};
+}
+
+.ant-color-picker-footer {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+</style>

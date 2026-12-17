@@ -1,0 +1,19 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param string? Title
+@param TimeSpan Duration = default
+@param string Format = "HH:mm:ss"
+@param string? Prefix
+@param string? Suffix
+@param Action? OnFinish
+@param Action<TimeSpan>? OnChange
+
+<template>
+  <AntStatistic Title={Title} TextValue={FormattedRemaining} Prefix={Prefix} Suffix={Suffix} />
+</template>
+
+<style scoped lang="less" token="StatisticToken">
+</style>

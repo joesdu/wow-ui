@@ -5,6 +5,7 @@ using SkiaSharp;
 using WowUI.Core;
 using WowUI.Layout;
 using WowUI.Rendering.Abstractions;
+using WowUI.Style;
 
 namespace WowUI.Rendering.Web;
 
@@ -238,6 +239,12 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer
         Style = SKPaintStyle.Stroke,
         IsAntialias = true
     };
+    private readonly SKPaint _pathStrokePaint = new()
+    {
+        Style = SKPaintStyle.Stroke,
+        IsAntialias = true
+    };
+    private readonly Dictionary<(uint PathId, VectorFillRule FillRule), SKPath> _pathCache = new();
 
     private readonly SKPaint _textPaint = new()
     {
@@ -764,8 +771,14 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer
 
         _fillPaint.Dispose();
         _strokePaint.Dispose();
+        _pathStrokePaint.Dispose();
         _textPaint.Dispose();
         _decoPaint.Dispose();
+        foreach (var cachedPath in _pathCache.Values)
+        {
+            cachedPath.Dispose();
+        }
+        _pathCache.Clear();
 
         if (_ownsFontManager)
         {
@@ -1013,6 +1026,10 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer
 
                 case DisplayListCommandKind.DrawImage:
                     DrawImageCommand(rootFrameList, canvas, in cmd);
+                    break;
+
+                case DisplayListCommandKind.DrawPath:
+                    DrawPathCommand(canvas, in cmd);
                     break;
 
                 case DisplayListCommandKind.DrawText:
@@ -1306,6 +1323,123 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer
         {
             canvas.DrawRect(ToSkRect(cmd.Rect), gradPaint);
         }
+    }
+
+    private void DrawPathCommand(SKCanvas canvas, in DisplayListCommand cmd)
+    {
+        var layer = cmd.VectorPath;
+        var path = layer.Path;
+        if (path is null || path.VerbCount == 0) return;
+        if (cmd.Rect.Width <= 0f || cmd.Rect.Height <= 0f) return;
+
+        var vw = layer.ViewBoxWidth > 0f ? layer.ViewBoxWidth : cmd.Rect.Width;
+        var vh = layer.ViewBoxHeight > 0f ? layer.ViewBoxHeight : cmd.Rect.Height;
+        if (vw <= 0f || vh <= 0f) return;
+
+        var opacity = Math.Clamp(layer.Opacity * Math.Clamp(cmd.Opacity, 0f, 1f), 0f, 1f);
+        if (opacity <= 0.001f) return;
+
+        var fillRgba = ScalePathColorAlpha(layer.FillRgba, opacity);
+        var strokeRgba = ScalePathColorAlpha(layer.StrokeRgba, opacity);
+        var hasFill = (fillRgba >> 24) != 0;
+        var hasStroke = (strokeRgba >> 24) != 0 && layer.StrokeWidth > 0f;
+        if (!hasFill && !hasStroke) return;
+
+        var skPath = GetOrCreateSkPath(path, layer.FillRule);
+
+        canvas.Save();
+        canvas.Translate(cmd.Rect.X, cmd.Rect.Y);
+        canvas.Scale(cmd.Rect.Width / vw, cmd.Rect.Height / vh);
+        if (layer.ViewBoxX != 0f || layer.ViewBoxY != 0f)
+        {
+            canvas.Translate(-layer.ViewBoxX, -layer.ViewBoxY);
+        }
+
+        if (hasFill)
+        {
+            _fillPaint.Color = ToSkColor(fillRgba);
+            canvas.DrawPath(skPath, _fillPaint);
+        }
+
+        if (hasStroke)
+        {
+            _pathStrokePaint.Color = ToSkColor(strokeRgba);
+            _pathStrokePaint.StrokeWidth = layer.StrokeWidth;
+            _pathStrokePaint.StrokeCap = layer.StrokeCap switch
+            {
+                VectorStrokeCap.Round => SKStrokeCap.Round,
+                VectorStrokeCap.Square => SKStrokeCap.Square,
+                _ => SKStrokeCap.Butt
+            };
+            _pathStrokePaint.StrokeJoin = layer.StrokeJoin switch
+            {
+                VectorStrokeJoin.Round => SKStrokeJoin.Round,
+                VectorStrokeJoin.Bevel => SKStrokeJoin.Bevel,
+                _ => SKStrokeJoin.Miter
+            };
+            canvas.DrawPath(skPath, _pathStrokePaint);
+        }
+
+        canvas.Restore();
+    }
+
+    private SKPath GetOrCreateSkPath(VectorPath path, VectorFillRule fillRule)
+    {
+        var key = (path.PathId, fillRule);
+        if (_pathCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        if (_pathCache.Count >= 1024)
+        {
+            foreach (var existing in _pathCache.Values) existing.Dispose();
+            _pathCache.Clear();
+        }
+
+        var skPath = new SKPath
+        {
+            FillType = fillRule == VectorFillRule.EvenOdd ? SKPathFillType.EvenOdd : SKPathFillType.Winding
+        };
+
+        var verbs = path.Verbs;
+        var pts = path.Points;
+        var pi = 0;
+        for (var i = 0; i < verbs.Length; i++)
+        {
+            switch (verbs[i])
+            {
+                case VectorPathVerb.MoveTo:
+                    skPath.MoveTo(pts[pi], pts[pi + 1]);
+                    pi += 2;
+                    break;
+                case VectorPathVerb.LineTo:
+                    skPath.LineTo(pts[pi], pts[pi + 1]);
+                    pi += 2;
+                    break;
+                case VectorPathVerb.QuadTo:
+                    skPath.QuadTo(pts[pi], pts[pi + 1], pts[pi + 2], pts[pi + 3]);
+                    pi += 4;
+                    break;
+                case VectorPathVerb.CubicTo:
+                    skPath.CubicTo(pts[pi], pts[pi + 1], pts[pi + 2], pts[pi + 3], pts[pi + 4], pts[pi + 5]);
+                    pi += 6;
+                    break;
+                case VectorPathVerb.Close:
+                    skPath.Close();
+                    break;
+            }
+        }
+
+        _pathCache[key] = skPath;
+        return skPath;
+    }
+
+    private static uint ScalePathColorAlpha(uint argb, float opacity)
+    {
+        if (opacity >= 0.999f) return argb;
+        var a = (uint)MathF.Round(((argb >> 24) & 0xFFu) * Math.Clamp(opacity, 0f, 1f));
+        return (a << 24) | (argb & 0x00FF_FFFFu);
     }
 
     private void DrawImageCommand(DisplayList rootFrameList, SKCanvas canvas, in DisplayListCommand cmd)

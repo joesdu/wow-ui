@@ -1,0 +1,17 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <div class="ant-layout-content">
+    <slot />
+  </div>
+</template>
+
+<style scoped lang="less" token="LayoutToken">
+.ant-layout-content {
+  flex-direction: column;
+  flex-grow: 1;
+}
+</style>

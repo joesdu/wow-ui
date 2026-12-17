@@ -1,0 +1,15 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@stylekey "AntSwitch"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <button class="ant-switch" />
+</template>
+
+<style scoped lang="less" token="SwitchToken">
+.ant-switch {
+  background: {token.Alias.ColorTextQuaternary};
+}
+</style>

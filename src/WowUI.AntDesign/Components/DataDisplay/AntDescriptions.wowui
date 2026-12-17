@@ -1,0 +1,116 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param string? Title
+@param bool Bordered = false
+@param int Column = 3
+@param AntDescriptionsSize Size = AntDescriptionsSize.Default
+@param AntDescriptionsLayout Layout = AntDescriptionsLayout.Horizontal
+@param bool Colon = true
+
+<template>
+  <div class="ant-descriptions"
+       class:ant-descriptions-bordered={Bordered}
+       class:ant-descriptions-small={Size == AntDescriptionsSize.Small}>
+    @if (!string.IsNullOrEmpty(Title) || HasSlot("extra")) {
+      <div class="ant-descriptions-header">
+        @if (!string.IsNullOrEmpty(Title)) {
+          <text class="ant-descriptions-title">{Title}</text>
+        }
+        <slot name="extra" />
+      </div>
+    }
+    <div class="ant-descriptions-view">
+      @for (var row in Rows; key: row.RowIndex) {
+        <div class="ant-descriptions-row">
+          @for (var cell in row.Cells; key: cell.Key) {
+            <div class="ant-descriptions-cell"
+                 class:ant-descriptions-vertical={Layout == AntDescriptionsLayout.Vertical}>
+              <div class="ant-descriptions-item-label">
+                <text class="ant-descriptions-label-text">{FormatLabel(cell.Item.Label)}</text>
+              </div>
+              <div class="ant-descriptions-item-content">
+                <text class="ant-descriptions-content-text">{cell.Item.Content}</text>
+              </div>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="DescriptionsToken">
+.ant-descriptions {
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ant-descriptions-header {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ant-descriptions-title {
+  font-size: {token.Alias.FontSizeLG};
+  font-weight: 600;
+  color: {token.TitleColor};
+}
+
+.ant-descriptions-view {
+  flex-direction: column;
+  border-radius: {token.Alias.BorderRadiusLG};
+}
+
+.ant-descriptions-bordered .ant-descriptions-view {
+  border-width: 1px;
+  border-color: {token.Alias.ColorSplit};
+}
+
+.ant-descriptions-row {
+  flex-direction: row;
+  align-items: stretch;
+}
+
+.ant-descriptions-cell {
+  flex-direction: row;
+  flex-grow: 1;
+  align-items: center;
+  gap: 8px;
+  padding: {token.CellPaddingVertical} {token.CellPaddingHorizontal};
+
+  &.ant-descriptions-vertical {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+.ant-descriptions-small .ant-descriptions-cell {
+  padding: {token.CellPaddingSMVertical} {token.CellPaddingSMHorizontal};
+}
+
+.ant-descriptions-bordered .ant-descriptions-cell {
+  border-width: 1px;
+  border-color: {token.Alias.ColorSplit};
+}
+
+.ant-descriptions-bordered .ant-descriptions-item-label {
+  background: {token.LabelBg};
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+
+.ant-descriptions-label-text {
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorTextSecondary};
+}
+
+.ant-descriptions-content-text {
+  font-size: {token.Alias.FontSize};
+  color: {token.ContentColor};
+}
+</style>

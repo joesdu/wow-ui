@@ -1,0 +1,114 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param float Min = 0f
+@param float Max = 100f
+@param float Step = 1f
+@param float? Value
+@param float DefaultValue = 0f
+@param bool Range = false
+@param bool Vertical = false
+@param bool Disabled = false
+@param bool Included = true
+@param float TrackLengthPx = 240f
+@param Action<float>? OnChange
+@param Action<(float Start, float End)>? OnRangeChange
+@param Action<float>? OnChangeComplete
+
+<template>
+  <div ref={_sliderNode}
+       class="ant-slider"
+       class:ant-slider-vertical={Vertical}
+       class:ant-slider-disabled={Disabled}
+       state:disabled={Disabled}
+       tabindex={Disabled ? -1 : 0}
+       onPointerDown={HandlePointerDown}
+       onPointerMove={HandlePointerMove}
+       onPointerUp={HandlePointerUp}
+       onKeyDown={HandleKeyDown}>
+    <div class="ant-slider-rail" style:width={RailWidth} style:height={RailHeight}>
+      @if (Included) {
+        <div class="ant-slider-track"
+             style:translateX={TrackOffsetX}
+             style:translateY={TrackOffsetY}
+             style:width={TrackWidth}
+             style:height={TrackHeight} />
+      }
+      @if (Range) {
+        <div class="ant-slider-handle" style:translateX={StartHandleX} style:translateY={StartHandleY} />
+      }
+      <div class="ant-slider-handle" style:translateX={EndHandleX} style:translateY={EndHandleY} />
+    </div>
+    @if (HasMarks) {
+      <div class="ant-slider-marks">
+        @for (var mark in MarkEntries; key: mark.Key) {
+          <text class="ant-slider-mark-text">{mark.Label}</text>
+        }
+      </div>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="SliderToken">
+.ant-slider {
+  flex-direction: column;
+  padding: 10px 6px;
+  gap: 8px;
+
+  &.ant-slider-vertical {
+    flex-direction: row;
+    padding: 6px 10px;
+  }
+
+  &.ant-slider-disabled {
+    opacity: 0.45;
+  }
+}
+
+.ant-slider-rail {
+  position: relative;
+  border-radius: 2px;
+  background: {token.RailBg};
+
+  &:hover {
+    background: {token.RailHoverBg};
+  }
+}
+
+.ant-slider-track {
+  position: absolute;
+  top: 0px;
+  left: 0px;
+  border-radius: 2px;
+  background: {token.TrackBg};
+}
+
+.ant-slider-handle {
+  position: absolute;
+  top: -4px;
+  left: -6px;
+  width: {token.HandleSize};
+  height: {token.HandleSize};
+  border-radius: 999px;
+  border-width: {token.HandleLineWidth};
+  border-color: {token.HandleColor};
+  background: {token.HandleBg};
+
+  &:hover {
+    border-color: {token.HandleActiveColor};
+  }
+}
+
+.ant-slider-marks {
+  flex-direction: row;
+  justify-content: space-between;
+}
+
+.ant-slider-mark-text {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorTextSecondary};
+}
+</style>

@@ -1,0 +1,122 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param bool Accordion = false
+@param bool Bordered = true
+@param bool Ghost = false
+@param AntControlSize Size = AntControlSize.Middle
+@param AntCollapseIconPosition ExpandIconPosition = AntCollapseIconPosition.Start
+@param Action<IReadOnlyList<string>>? OnChange
+
+<template>
+  <div class="ant-collapse"
+       class:ant-collapse-borderless={!Bordered}
+       class:ant-collapse-ghost={Ghost}
+       class:ant-collapse-small={Size == AntControlSize.Small}>
+    @for (var panel in Panels; key: panel.Item.Key) {
+      <div class="ant-collapse-item" class:ant-collapse-item-active={panel.IsActive}>
+        <button class="ant-collapse-header"
+                state:disabled={panel.Item.Disabled}
+                tabindex={panel.Item.Disabled ? -1 : 0}
+                onClick={() => ToggleKey(panel.Item.Key)}>
+          @if (panel.Item.ShowArrow && ExpandIconPosition == AntCollapseIconPosition.Start) {
+            <AntIcon Name={panel.IsActive ? AntIconName.Down : AntIconName.Right} Size={12f} />
+          }
+          <text class="ant-collapse-header-text">{panel.Item.Label}</text>
+          @if (!string.IsNullOrEmpty(panel.Item.ExtraText)) {
+            <text class="ant-collapse-extra">{panel.Item.ExtraText}</text>
+          }
+          @if (panel.Item.ShowArrow && ExpandIconPosition == AntCollapseIconPosition.End) {
+            <AntIcon Name={panel.IsActive ? AntIconName.Down : AntIconName.Right} Size={12f} />
+          }
+        </button>
+        @if (panel.IsActive) {
+          <div class="ant-collapse-content">
+            <text class="ant-collapse-content-text">{panel.Item.Content}</text>
+          </div>
+        }
+      </div>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="CollapseToken">
+.ant-collapse {
+  flex-direction: column;
+  border-width: 1px;
+  border-color: {token.BorderColor};
+  border-radius: {token.BorderRadius};
+  background: {token.HeaderBg};
+  overflow: hidden;
+
+  &.ant-collapse-borderless,
+  &.ant-collapse-ghost {
+    border-width: 0px;
+  }
+
+  &.ant-collapse-ghost {
+    background: transparent;
+  }
+}
+
+.ant-collapse-item {
+  flex-direction: column;
+  border-width: 1px;
+  border-color: {token.Alias.ColorSplit};
+}
+
+.ant-collapse-ghost .ant-collapse-item {
+  border-width: 0px;
+}
+
+.ant-collapse-header {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: {token.HeaderPaddingVertical} {token.HeaderPaddingHorizontal};
+  background: {token.HeaderBg};
+  color: {token.Alias.ColorTextHeading};
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.ant-collapse-ghost .ant-collapse-header {
+  background: transparent;
+}
+
+.ant-collapse-small .ant-collapse-header {
+  padding: 8px 12px;
+}
+
+.ant-collapse-header-text {
+  flex-grow: 1;
+  font-size: {token.Alias.FontSize};
+  font-weight: 500;
+}
+
+.ant-collapse-extra {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorTextSecondary};
+}
+
+.ant-collapse-content {
+  flex-direction: column;
+  padding: {token.ContentPadding};
+  background: {token.ContentBg};
+}
+
+.ant-collapse-ghost .ant-collapse-content {
+  background: transparent;
+}
+
+.ant-collapse-content-text {
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorText};
+  line-height: {token.Alias.LineHeight};
+}
+</style>

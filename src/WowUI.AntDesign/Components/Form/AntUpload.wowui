@@ -1,0 +1,115 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param AntUploadListType ListType = AntUploadListType.Text
+@param bool Multiple = false
+@param string? Accept
+@param int? MaxCount
+@param bool Disabled = false
+@param bool ShowUploadList = true
+@param Func<AntUploadFile, bool>? BeforeUpload
+@param Action<AntUploadRequestContext>? CustomRequest
+@param Action<AntUploadFile, IReadOnlyList<AntUploadFile>>? OnChange
+@param Func<AntUploadFile, bool>? OnRemove
+@param Action<AntUploadFile>? OnPreview
+
+<template>
+  <div class="ant-upload-wrapper" class:ant-upload-disabled={Disabled}>
+    <div class="ant-upload-select">
+      <slot>
+        <AntButton Text="Click to Upload" Disabled={Disabled} />
+      </slot>
+    </div>
+    @if (ShowUploadList && FileList.Count > 0) {
+      <div class="ant-upload-list" class:ant-upload-list-picture-card={ListType == AntUploadListType.PictureCard}>
+        @for (var file in FileList; key: file.Uid) {
+          <div class="ant-upload-list-item"
+               class:ant-upload-list-item-error={file.Status == AntUploadFileStatus.Error}
+               class:ant-upload-list-item-done={file.Status == AntUploadFileStatus.Done}>
+            <AntIcon Name={file.Status == AntUploadFileStatus.Uploading ? AntIconName.Loading : AntIconName.FileText}
+                     Size={14f}
+                     Spin={file.Status == AntUploadFileStatus.Uploading} />
+            <button class="ant-upload-list-item-name" tabindex="0" onClick={() => HandlePreview(file)}>
+              <text class="ant-upload-file-label">{file.Name}</text>
+            </button>
+            @if (file.Status == AntUploadFileStatus.Uploading) {
+              <text class="ant-upload-percent">{MathF.Round(file.Percent)}%</text>
+            }
+            <button class="ant-upload-remove-btn" state:disabled={Disabled} tabindex="0" onClick={() => RemoveFile(file.Uid)}>
+              <AntIcon Name={AntIconName.Delete} Size={13f} />
+            </button>
+          </div>
+        }
+      </div>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="UploadToken">
+.ant-upload-wrapper {
+  flex-direction: column;
+  gap: 8px;
+
+  &.ant-upload-disabled {
+    opacity: 0.5;
+  }
+}
+
+.ant-upload-select {
+  flex-direction: row;
+  align-items: center;
+}
+
+.ant-upload-list {
+  flex-direction: column;
+  gap: 4px;
+
+  &.ant-upload-list-picture-card {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+
+.ant-upload-list-item {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: {token.Alias.BorderRadiusSM};
+  color: {token.Alias.ColorText};
+
+  &:hover {
+    background: {token.Alias.ControlItemBgHover};
+  }
+
+  &.ant-upload-list-item-error {
+    color: {token.Alias.ColorError};
+  }
+}
+
+.ant-upload-list-item-name {
+  flex-grow: 1;
+  background: transparent;
+  color: {token.Alias.ColorText};
+}
+
+.ant-upload-file-label,
+.ant-upload-percent {
+  font-size: {token.Alias.FontSize};
+}
+
+.ant-upload-remove-btn {
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: {token.Alias.ColorTextDescription};
+
+  &:hover {
+    color: {token.Alias.ColorError};
+  }
+}
+</style>

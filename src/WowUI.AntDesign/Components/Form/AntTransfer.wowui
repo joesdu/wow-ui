@@ -1,0 +1,157 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param string SourceTitle = "Source"
+@param string TargetTitle = "Target"
+@param bool ShowSearch = false
+@param bool OneWay = false
+@param bool Disabled = false
+@param Action<IReadOnlyList<string>, AntTransferDirection, IReadOnlyList<string>>? OnChange
+@param Action<IReadOnlyList<string>, IReadOnlyList<string>>? OnSelectChange
+
+<template>
+  <div class="ant-transfer" class:ant-transfer-disabled={Disabled}>
+    <div class="ant-transfer-list">
+      <div class="ant-transfer-list-header">
+        <button class="ant-transfer-check-all" state:disabled={Disabled} tabindex="0" onClick={ToggleSelectAllSource}>
+          <text class="ant-transfer-header-count">{SourceHeaderSummary}</text>
+        </button>
+        <text class="ant-transfer-header-title">{SourceTitle}</text>
+      </div>
+      @if (ShowSearch) {
+        <input class="ant-transfer-search" bind:value={SourceSearch} />
+      }
+      <scroll-view class="ant-transfer-list-body">
+        @for (var row in SourceItems; key: row.Item.Key) {
+          <button class="ant-transfer-item"
+                  class:ant-transfer-item-selected={row.IsSelected}
+                  state:disabled={Disabled || row.Item.Disabled}
+                  tabindex={Disabled || row.Item.Disabled ? -1 : 0}
+                  onClick={() => ToggleSourceSelect(row.Item.Key)}>
+            <text class="ant-transfer-item-text">{row.Item.Title}</text>
+          </button>
+        }
+      </scroll-view>
+    </div>
+
+    <div class="ant-transfer-operation">
+      <AntButton Type={AntButtonType.Primary} Size={AntButtonSize.Small} Text=">" Disabled={Disabled || SelectedSourceCount == 0} OnClick={MoveToTarget} />
+      @if (!OneWay) {
+        <AntButton Type={AntButtonType.Primary} Size={AntButtonSize.Small} Text="<" Disabled={Disabled || SelectedTargetCount == 0} OnClick={MoveToSource} />
+      }
+    </div>
+
+    <div class="ant-transfer-list">
+      <div class="ant-transfer-list-header">
+        @if (!OneWay) {
+          <button class="ant-transfer-check-all" state:disabled={Disabled} tabindex="0" onClick={ToggleSelectAllTarget}>
+            <text class="ant-transfer-header-count">{TargetHeaderSummary}</text>
+          </button>
+        } @else {
+          <text class="ant-transfer-header-count">{TargetItems.Count}</text>
+        }
+        <text class="ant-transfer-header-title">{TargetTitle}</text>
+      </div>
+      @if (ShowSearch) {
+        <input class="ant-transfer-search" bind:value={TargetSearch} />
+      }
+      <scroll-view class="ant-transfer-list-body">
+        @for (var row in TargetItems; key: row.Item.Key) {
+          <button class="ant-transfer-item"
+                  class:ant-transfer-item-selected={row.IsSelected}
+                  state:disabled={Disabled || row.Item.Disabled}
+                  tabindex={Disabled || row.Item.Disabled ? -1 : 0}
+                  onClick={() => HandleTargetItemClick(row.Item.Key)}>
+            <text class="ant-transfer-item-text">{row.Item.Title}</text>
+          </button>
+        }
+      </scroll-view>
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="TransferToken">
+.ant-transfer {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+
+  &.ant-transfer-disabled { opacity: 0.5; }
+}
+
+.ant-transfer-list {
+  flex-direction: column;
+  width: {token.ListWidth};
+  height: {token.ListHeight};
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorder};
+  border-radius: {token.Alias.BorderRadiusLG};
+  background: {token.Alias.ColorBgContainer};
+  overflow: hidden;
+}
+
+.ant-transfer-list-header {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  height: {token.HeaderHeight};
+  padding: 0px 12px;
+  border-width: 1px;
+  border-color: {token.Alias.ColorSplit};
+}
+
+.ant-transfer-check-all {
+  background: transparent;
+  color: {token.Alias.ColorTextSecondary};
+}
+
+.ant-transfer-header-count,
+.ant-transfer-header-title {
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorText};
+}
+
+.ant-transfer-search {
+  height: 28px;
+  margin: 6px 8px;
+  padding: 0px 8px;
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorder};
+  border-radius: {token.Alias.BorderRadiusSM};
+  color: {token.Alias.ColorText};
+}
+
+.ant-transfer-list-body {
+  flex-direction: column;
+  flex-grow: 1;
+  overflow: scroll;
+  padding: 4px;
+  gap: 2px;
+}
+
+.ant-transfer-item {
+  flex-direction: row;
+  align-items: center;
+  height: {token.ItemHeight};
+  padding: 0px 8px;
+  border-radius: {token.Alias.BorderRadiusSM};
+  background: transparent;
+  color: {token.Alias.ColorText};
+
+  &:hover { background: {token.ItemHoverBg}; }
+  &.ant-transfer-item-selected { background: {token.Alias.ControlItemBgActive}; font-weight: 500; }
+  &:disabled { opacity: 0.45; }
+}
+
+.ant-transfer-item-text {
+  font-size: {token.Alias.FontSize};
+}
+
+.ant-transfer-operation {
+  flex-direction: column;
+  gap: 6px;
+}
+</style>

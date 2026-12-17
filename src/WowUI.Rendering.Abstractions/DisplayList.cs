@@ -23,7 +23,8 @@ public enum DisplayListCommandKind : byte
     DrawBoxShadow = 14,
     DrawLinearGradientRRect = 15,
     DrawRadialGradientRRect = 16,
-    DrawImage = 17
+    DrawImage = 17,
+    DrawPath = 18
 }
 
 /// <summary>Boolean clipping combination mode shared by NImpeller and WebGPU/WebGL2 backends.</summary>
@@ -56,7 +57,8 @@ public readonly record struct DisplayListCommand(
     uint ImageVersion = 0,
     ImageFit ImageFit = ImageFit.Contain,
     ImageSampling ImageSampling = ImageSampling.Linear,
-    DecodedImage? Image = null);
+    DecodedImage? Image = null,
+    VectorPathLayer VectorPath = default);
 
 public sealed class DisplayList
 {
@@ -287,6 +289,19 @@ public sealed class DisplayList
             default:
                 throw new NotSupportedException($"Unsupported gradient brush type '{gradient.GetType().Name}'.");
         }
+    }
+
+    /// <summary>Records an immutable native vector path fill/stroke command scaled to <paramref name="rect"/>.</summary>
+    public void DrawPath(LayoutRect rect, in VectorPathLayer layer)
+    {
+        if (layer.Path is null || layer.Path.VerbCount == 0) return;
+        _commands.Add(new(
+            DisplayListCommandKind.DrawPath,
+            rect,
+            layer.FillRgba,
+            StrokeWidth: layer.StrokeWidth,
+            Opacity: Math.Clamp(layer.Opacity, 0f, 1f),
+            VectorPath: layer));
     }
 
     /// <summary>

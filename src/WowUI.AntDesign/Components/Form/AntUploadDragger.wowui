@@ -1,0 +1,56 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param string? Title
+@param string? Hint
+@param bool Multiple = true
+@param int? MaxCount
+@param bool Disabled = false
+@param Action<AntUploadFile, IReadOnlyList<AntUploadFile>>? OnChange
+
+<template>
+  <AntUpload ref={_uploadRef} Multiple={Multiple} MaxCount={MaxCount} Disabled={Disabled} OnChange={OnChange}>
+    <div class="ant-upload-drag" class:ant-upload-drag-disabled={Disabled}>
+      <AntIcon Name={AntIconName.Inbox} Size={40f} />
+      <text class="ant-upload-drag-title">{EffectiveTitle}</text>
+      @if (!string.IsNullOrEmpty(Hint)) {
+        <text class="ant-upload-drag-hint">{Hint}</text>
+      }
+    </div>
+  </AntUpload>
+</template>
+
+<style scoped lang="less" token="UploadToken">
+.ant-upload-drag {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  gap: 8px;
+  border-width: 1px;
+  border-color: {token.DraggerBorderColor};
+  border-radius: {token.Alias.BorderRadiusLG};
+  background: {token.DraggerBg};
+  color: {token.Alias.ColorPrimary};
+
+  &:hover {
+    border-color: {token.DraggerHoverBorderColor};
+  }
+
+  &.ant-upload-drag-disabled {
+    opacity: 0.45;
+  }
+}
+
+.ant-upload-drag-title {
+  font-size: {token.Alias.FontSizeLG};
+  color: {token.Alias.ColorText};
+}
+
+.ant-upload-drag-hint {
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorTextDescription};
+}
+</style>

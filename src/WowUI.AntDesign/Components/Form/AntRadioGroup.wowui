@@ -1,0 +1,17 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@typeparam TValue
+@stylekey "AntRadio"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <div class="ant-radio-group" />
+</template>
+
+<style scoped lang="less" token="RadioToken">
+.ant-radio-group {
+  flex-direction: row;
+  align-items: center;
+}
+</style>

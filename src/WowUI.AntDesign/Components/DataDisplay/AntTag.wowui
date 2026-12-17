@@ -1,0 +1,16 @@
+@namespace WowUI.AntDesign
+@inherits WowComponent
+@stylekey "AntTag"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <span class="ant-tag" />
+</template>
+
+<style scoped lang="less" token="TagToken">
+.ant-tag {
+  flex-direction: row;
+  align-items: center;
+}
+</style>

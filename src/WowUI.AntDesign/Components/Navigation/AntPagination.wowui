@@ -1,0 +1,173 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param int? Current
+@param int DefaultCurrent = 1
+@param int Total = 0
+@param int? PageSize
+@param int DefaultPageSize = 10
+@param AntPaginationSize Size = AntPaginationSize.Default
+@param bool Simple = false
+@param bool Disabled = false
+@param bool HideOnSinglePage = false
+@param bool ShowSizeChanger = false
+@param bool ShowQuickJumper = false
+@param Func<int, (int Start, int End), string>? ShowTotal
+@param Action<int, int>? OnChange
+@param Action<int, int>? OnShowSizeChange
+
+<template>
+  <div class="ant-pagination"
+       class:ant-pagination-mini={Size == AntPaginationSize.Small}
+       class:ant-pagination-simple={Simple}
+       class:ant-pagination-disabled={Disabled}>
+    @if (!ShouldHide) {
+      @if (ShowTotalText is not null) {
+        <text class="ant-pagination-total-text">{ShowTotalText}</text>
+      }
+
+      <button class="ant-pagination-prev"
+              state:disabled={Disabled || ActiveCurrent <= 1}
+              tabindex={Disabled || ActiveCurrent <= 1 ? -1 : 0}
+              onClick={GoPrev}>
+        <AntIcon Name={AntIconName.Left} Size={12f} />
+      </button>
+
+      @if (Simple) {
+        <text class="ant-pagination-simple-pager">{ActiveCurrent} / {TotalPages}</text>
+      } @else {
+        @for (var tokenItem in PagerTokens; key: tokenItem.Key) {
+          @if (tokenItem.IsJumpPrev) {
+            <button class="ant-pagination-jump-prev" state:disabled={Disabled} tabindex="0" onClick={JumpPrev}>
+              <AntIcon Name={AntIconName.Ellipsis} Size={12f} />
+            </button>
+          } @else if (tokenItem.IsJumpNext) {
+            <button class="ant-pagination-jump-next" state:disabled={Disabled} tabindex="0" onClick={JumpNext}>
+              <AntIcon Name={AntIconName.Ellipsis} Size={12f} />
+            </button>
+          } @else {
+            <button class="ant-pagination-item"
+                    class:ant-pagination-item-active={tokenItem.PageNumber == ActiveCurrent}
+                    state:disabled={Disabled}
+                    tabindex={Disabled ? -1 : 0}
+                    onClick={() => GoToPage(tokenItem.PageNumber)}>
+              <text class="ant-pagination-item-text">{tokenItem.PageNumber}</text>
+            </button>
+          }
+        }
+      }
+
+      <button class="ant-pagination-next"
+              state:disabled={Disabled || ActiveCurrent >= TotalPages}
+              tabindex={Disabled || ActiveCurrent >= TotalPages ? -1 : 0}
+              onClick={GoNext}>
+        <AntIcon Name={AntIconName.Right} Size={12f} />
+      </button>
+
+      @if (ShowSizeChanger && !Simple) {
+        <button class="ant-pagination-size-changer" state:disabled={Disabled} tabindex="0" onClick={CyclePageSize}>
+          <text class="ant-pagination-size-text">{ActivePageSize} / page</text>
+        </button>
+      }
+
+      @if (ShowQuickJumper && !Simple) {
+        <div class="ant-pagination-options-quick-jumper">
+          <text class="ant-pagination-jumper-label">Go to</text>
+          <input class="ant-pagination-jumper-input" bind:value={JumpInput} onKeyDown={HandleJumpKeyDown} />
+        </div>
+      }
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="PaginationToken">
+.ant-pagination {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorText};
+
+  &.ant-pagination-disabled {
+    opacity: 0.5;
+  }
+}
+
+.ant-pagination-item,
+.ant-pagination-prev,
+.ant-pagination-next,
+.ant-pagination-jump-prev,
+.ant-pagination-jump-next {
+  align-items: center;
+  justify-content: center;
+  min-width: {token.ItemSize};
+  height: {token.ItemSize};
+  padding: 0px 6px;
+  border-radius: {token.Alias.BorderRadius};
+  border-width: 1px;
+  border-color: transparent;
+  background: {token.ItemBg};
+  color: {token.Alias.ColorText};
+
+  &:hover {
+    background: {token.ItemHoverBg};
+  }
+
+  &:disabled {
+    opacity: 0.4;
+  }
+}
+
+.ant-pagination-mini .ant-pagination-item,
+.ant-pagination-mini .ant-pagination-prev,
+.ant-pagination-mini .ant-pagination-next {
+  min-width: {token.ItemSizeSM};
+  height: {token.ItemSizeSM};
+}
+
+.ant-pagination-item.ant-pagination-item-active {
+  background: {token.ItemActiveBg};
+  border-color: {token.ItemActiveBorderColor};
+  color: {token.ItemActiveColor};
+  font-weight: 600;
+}
+
+.ant-pagination-item-text,
+.ant-pagination-simple-pager,
+.ant-pagination-total-text,
+.ant-pagination-size-text,
+.ant-pagination-jumper-label {
+  font-size: {token.Alias.FontSize};
+}
+
+.ant-pagination-size-changer {
+  align-items: center;
+  justify-content: center;
+  height: {token.ItemSize};
+  padding: 0px 8px;
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorder};
+  border-radius: {token.Alias.BorderRadius};
+  background: {token.ItemBg};
+}
+
+.ant-pagination-options-quick-jumper {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.ant-pagination-jumper-input {
+  width: 50px;
+  height: {token.ItemSize};
+  padding: 0px 8px;
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorder};
+  border-radius: {token.Alias.BorderRadius};
+  background: {token.ItemBg};
+  color: {token.Alias.ColorText};
+}
+</style>

@@ -1,0 +1,87 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param string? Src
+@param string? Alt
+@param string? Fallback
+@param float Width = 200f
+@param float Height = 140f
+@param bool Preview = true
+@param Action? OnError
+
+<template>
+  <div class="ant-image" style:width={Width} style:height={Height} onClick={HandleOpenPreview}>
+    <img ref={_imageNode} class="ant-image-img" style:width={Width} style:height={Height} />
+    <div class="ant-image-placeholder">
+      <AntIcon Name={AntIconName.Picture} Size={28f} />
+      @if (!string.IsNullOrEmpty(DisplayCaption)) {
+        <text class="ant-image-caption">{DisplayCaption}</text>
+      }
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="ImageToken">
+.ant-image {
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  border-radius: {token.Alias.BorderRadius};
+  background: {token.Alias.ColorFillQuaternary};
+  overflow: hidden;
+}
+
+.ant-image-img {
+  position: absolute;
+  inset: 0px;
+}
+
+.ant-image-placeholder {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: {token.Alias.ColorTextDescription};
+}
+
+.ant-image-caption {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorTextDescription};
+}
+
+.ant-image-preview-wrap {
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 24px;
+  background: {token.PreviewMaskBg};
+}
+
+.ant-image-preview-stage {
+  flex-grow: 1;
+  align-items: center;
+  justify-content: center;
+}
+
+.ant-image-preview-toolbar {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: {token.PreviewToolbarBg};
+  color: {token.PreviewColor};
+}
+
+.ant-image-preview-btn {
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: transparent;
+  color: {token.PreviewColor};
+}
+</style>

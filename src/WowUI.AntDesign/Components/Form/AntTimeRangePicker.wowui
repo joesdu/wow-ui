@@ -1,0 +1,30 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param bool Disabled = false
+@param bool AllowClear = true
+@param string Format = "HH:mm:ss"
+@param Action<(TimeOnly? Start, TimeOnly? End)>? OnChange
+
+<template>
+  <div class="ant-time-range-picker">
+    <AntTimePicker ref={_startPicker} Format={Format} Disabled={Disabled} AllowClear={AllowClear} Placeholder="Start time" OnChange={HandleStartChange} />
+    <text class="ant-range-sep">~</text>
+    <AntTimePicker ref={_endPicker} Format={Format} Disabled={Disabled} AllowClear={AllowClear} Placeholder="End time" OnChange={HandleEndChange} />
+  </div>
+</template>
+
+<style scoped lang="less" token="DatePickerToken">
+.ant-time-range-picker {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.ant-range-sep {
+  color: {token.Alias.ColorTextDescription};
+  font-size: {token.Alias.FontSize};
+}
+</style>

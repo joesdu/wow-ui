@@ -1,0 +1,76 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param string Separator = "/"
+@param Action<AntBreadcrumbItem>? OnItemClick
+
+<template>
+  <div class="ant-breadcrumb">
+    @for (var entry in IndexedItems; key: entry.Key) {
+      <div class="ant-breadcrumb-item-wrap">
+        @if (entry.Index > 0) {
+          <text class="ant-breadcrumb-separator">{Separator}</text>
+        }
+        <button class="ant-breadcrumb-link"
+                class:ant-breadcrumb-last={entry.IsLast}
+                tabindex={entry.IsLast ? -1 : 0}
+                onClick={() => HandleClick(entry.Item)}>
+          @if (entry.Item.Icon != AntIconName.None) {
+            <AntIcon Name={entry.Item.Icon} Size={14f} />
+          }
+          <text class="ant-breadcrumb-label">{entry.Item.Title}</text>
+          @if (entry.Item.HasDropdown) {
+            <AntIcon Name={AntIconName.Down} Size={12f} />
+          }
+        </button>
+      </div>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="BreadcrumbToken">
+.ant-breadcrumb {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: {token.FontSize};
+  color: {token.ItemColor};
+}
+
+.ant-breadcrumb-item-wrap {
+  flex-direction: row;
+  align-items: center;
+}
+
+.ant-breadcrumb-separator {
+  margin: 0px {token.SeparatorMargin};
+  color: {token.SeparatorColor};
+  font-size: {token.FontSize};
+}
+
+.ant-breadcrumb-link {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border-radius: {token.Alias.BorderRadiusSM};
+  background: transparent;
+  color: {token.LinkColor};
+
+  &:hover {
+    color: {token.LinkHoverColor};
+    background: {token.Alias.ColorBgTextHover};
+  }
+
+  &.ant-breadcrumb-last {
+    color: {token.LastItemColor};
+  }
+}
+
+.ant-breadcrumb-label {
+  font-size: {token.FontSize};
+}
+</style>

@@ -1,0 +1,111 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param string? Value
+@param string DefaultValue = ""
+@param string? Placeholder
+@param bool AllowClear = false
+@param bool Disabled = false
+@param AntControlSize Size = AntControlSize.Middle
+@param AntFormStatus Status = AntFormStatus.Default
+@param Action<string>? OnSearch
+@param Action<string, AntAutoCompleteOption>? OnSelect
+@param Action<string>? OnChange
+
+<template>
+  <div ref={_anchorNode}
+       class="ant-autocomplete"
+       class:ant-autocomplete-sm={Size == AntControlSize.Small}
+       class:ant-autocomplete-lg={Size == AntControlSize.Large}
+       class:ant-autocomplete-error={Status == AntFormStatus.Error}
+       class:ant-autocomplete-warning={Status == AntFormStatus.Warning}
+       state:disabled={Disabled}>
+    <input class="ant-autocomplete-input"
+           bind:value={TextValue}
+           state:disabled={Disabled}
+           onFocus={HandleFocus}
+           onKeyDown={HandleKeyDown} />
+    @if (AllowClear && !Disabled && !string.IsNullOrEmpty(TextValue)) {
+      <button class="ant-autocomplete-clear" tabindex="-1" onClick={Clear}>
+        <AntIcon Name={AntIconName.CloseCircleFilled} Size={12f} />
+      </button>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="InputToken">
+.ant-autocomplete {
+  flex-direction: row;
+  align-items: center;
+  height: {token.ControlHeight};
+  padding: 0px {token.PaddingInline};
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorder};
+  border-radius: {token.Alias.BorderRadius};
+  background: {token.Alias.ColorBgContainer};
+  gap: 6px;
+
+  &:hover {
+    border-color: {token.HoverBorderColor};
+  }
+
+  &.ant-autocomplete-sm {
+    height: {token.ControlHeightSM};
+  }
+
+  &.ant-autocomplete-lg {
+    height: {token.ControlHeightLG};
+  }
+
+  &.ant-autocomplete-error {
+    border-color: {token.Alias.ColorError};
+  }
+
+  &.ant-autocomplete-warning {
+    border-color: {token.Alias.ColorWarning};
+  }
+}
+
+.ant-autocomplete-input {
+  flex-grow: 1;
+  color: {token.Alias.ColorText};
+  font-size: {token.Alias.FontSize};
+}
+
+.ant-autocomplete-clear {
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: {token.Alias.ColorTextQuaternary};
+}
+
+.ant-autocomplete-dropdown {
+  flex-direction: column;
+  padding: 4px;
+  border-radius: {token.Alias.BorderRadiusLG};
+  background: {token.Alias.ColorBgElevated};
+  box-shadow: {token.Alias.BoxShadowSecondary};
+  gap: 2px;
+}
+
+.ant-autocomplete-option {
+  flex-direction: row;
+  align-items: center;
+  height: 32px;
+  padding: 0px 12px;
+  border-radius: {token.Alias.BorderRadiusSM};
+  background: transparent;
+  color: {token.Alias.ColorText};
+
+  &:hover {
+    background: {token.Alias.ControlItemBgHover};
+  }
+
+  &.ant-autocomplete-option-active {
+    background: {token.Alias.ControlItemBgActive};
+    font-weight: 500;
+  }
+}
+</style>

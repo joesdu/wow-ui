@@ -1,0 +1,24 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param bool HasSider = false
+
+<template>
+  <div class="ant-layout" class:ant-layout-has-sider={HasSider}>
+    <slot />
+  </div>
+</template>
+
+<style scoped lang="less" token="LayoutToken">
+.ant-layout {
+  flex-direction: column;
+  flex-grow: 1;
+  background: {token.BodyBg};
+
+  &.ant-layout-has-sider {
+    flex-direction: row;
+  }
+}
+</style>

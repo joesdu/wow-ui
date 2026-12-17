@@ -1,0 +1,22 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <div class="ant-layout-footer">
+    <slot />
+  </div>
+</template>
+
+<style scoped lang="less" token="LayoutToken">
+.ant-layout-footer {
+  flex-direction: row;
+  align-items: center;
+  padding: {token.FooterPaddingVertical} {token.FooterPaddingHorizontal};
+  background: {token.FooterBg};
+  color: {token.Alias.ColorText};
+  font-size: {token.Alias.FontSize};
+  flex-shrink: 0;
+}
+</style>

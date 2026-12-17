@@ -1,0 +1,105 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param string? Value
+@param string? DefaultValue
+@param bool Block = false
+@param bool Vertical = false
+@param AntControlSize Size = AntControlSize.Middle
+@param bool Disabled = false
+@param Action<string>? OnChange
+
+<template>
+  <div class="ant-segmented"
+       class:ant-segmented-block={Block}
+       class:ant-segmented-vertical={Vertical}
+       class:ant-segmented-sm={Size == AntControlSize.Small}
+       class:ant-segmented-lg={Size == AntControlSize.Large}
+       state:disabled={Disabled}
+       onKeyDown={HandleKeyDown}>
+    @for (var opt in Options; key: opt.Value) {
+      <button class="ant-segmented-item"
+              class:ant-segmented-item-selected={string.Equals(SelectedValue, opt.Value, StringComparison.Ordinal)}
+              state:disabled={Disabled || opt.Disabled}
+              state:selected={string.Equals(SelectedValue, opt.Value, StringComparison.Ordinal)}
+              tabindex={Disabled || opt.Disabled ? -1 : 0}
+              onClick={() => Select(opt.Value)}>
+        @if (opt.Icon != AntIconName.None) {
+          <AntIcon Name={opt.Icon} Size={14f} />
+        }
+        @if (!string.IsNullOrEmpty(opt.Label)) {
+          <text class="ant-segmented-item-label">{opt.Label}</text>
+        }
+      </button>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="SegmentedToken">
+.ant-segmented {
+  flex-direction: row;
+  align-items: center;
+  padding: {token.TrackPadding};
+  border-radius: {token.Alias.BorderRadius};
+  background: {token.TrackBg};
+  gap: 2px;
+
+  &.ant-segmented-vertical {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  &.ant-segmented-block {
+    width: 100%;
+  }
+}
+
+.ant-segmented-item {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0px 11px;
+  border-radius: {token.Alias.BorderRadiusSM};
+  background: transparent;
+  color: {token.ItemColor};
+
+  &:hover {
+    color: {token.ItemHoverColor};
+    background: {token.ItemHoverBg};
+  }
+
+  &:disabled {
+    opacity: 0.4;
+  }
+
+  &.ant-segmented-item-selected {
+    background: {token.ItemSelectedBg};
+    color: {token.ItemSelectedColor};
+    box-shadow: {token.ItemSelectedShadow};
+    font-weight: 500;
+  }
+}
+
+.ant-segmented-block .ant-segmented-item {
+  flex-grow: 1;
+}
+
+.ant-segmented-sm .ant-segmented-item {
+  height: 20px;
+  padding: 0px 7px;
+}
+
+.ant-segmented-lg .ant-segmented-item {
+  height: 36px;
+  padding: 0px 15px;
+}
+
+.ant-segmented-item-label {
+  font-size: {token.Alias.FontSize};
+}
+</style>

@@ -1,0 +1,82 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Controls
+@using WowUI.Core
+@using WowUI.Style
+
+@param bool Open = false
+@param int? Current
+@param bool Mask = true
+@param bool Indicators = true
+@param Action<int>? OnChange
+@param Action? OnClose
+@param Action? OnFinish
+
+<template>
+  <div class="ant-tour-anchor" />
+</template>
+
+<style scoped lang="less" token="TourToken">
+.ant-tour-anchor {
+  width: 0px;
+  height: 0px;
+}
+
+.ant-tour-card {
+  flex-direction: column;
+  width: {token.Width};
+  padding: 16px;
+  border-radius: {token.BorderRadius};
+  background: {token.Bg};
+  box-shadow: {token.Shadow};
+  gap: 10px;
+}
+
+.ant-tour-header {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ant-tour-title {
+  font-size: {token.Alias.FontSizeLG};
+  font-weight: 600;
+  color: {token.Alias.ColorTextHeading};
+}
+
+.ant-tour-description {
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorText};
+  line-height: {token.Alias.LineHeight};
+}
+
+.ant-tour-footer {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ant-tour-indicators {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.ant-tour-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: {token.Alias.ColorFill};
+
+  &.ant-tour-dot-active {
+    background: {token.Alias.ColorPrimary};
+  }
+}
+
+.ant-tour-actions {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+</style>

@@ -1,0 +1,16 @@
+@namespace WowUI.AntDesign
+@inherits WowComponent
+@stylekey "AntBadge"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <span class="ant-badge" />
+</template>
+
+<style scoped lang="less" token="BadgeToken">
+.ant-badge {
+  flex-direction: row;
+  align-items: center;
+}
+</style>

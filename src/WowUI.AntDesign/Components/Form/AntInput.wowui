@@ -1,0 +1,16 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@stylekey "AntInput"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <div class="ant-input-affix-wrapper" />
+</template>
+
+<style scoped lang="less" token="InputToken">
+.ant-input-affix-wrapper {
+  flex-direction: row;
+  align-items: center;
+}
+</style>

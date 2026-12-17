@@ -1,0 +1,126 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param bool Loading = true
+@param bool Active = false
+@param bool Avatar = false
+@param AntSkeletonAvatarShape AvatarShape = AntSkeletonAvatarShape.Circle
+@param float AvatarSize = 32f
+@param bool Title = true
+@param bool Paragraph = true
+@param int ParagraphRows = 3
+@param bool Round = false
+@param AntSkeletonVariant Variant = AntSkeletonVariant.Default
+
+<template>
+  <div ref={_skeletonRoot} class="ant-skeleton" class:ant-skeleton-active={Active} class:ant-skeleton-round={Round}>
+    @if (!Loading) {
+      <slot />
+    } @else if (Variant == AntSkeletonVariant.Button) {
+      <div class="ant-skeleton-element ant-skeleton-button" />
+    } @else if (Variant == AntSkeletonVariant.Input) {
+      <div class="ant-skeleton-element ant-skeleton-input" />
+    } @else if (Variant == AntSkeletonVariant.Avatar) {
+      <div class="ant-skeleton-element ant-skeleton-avatar"
+           class:ant-skeleton-avatar-square={AvatarShape == AntSkeletonAvatarShape.Square}
+           style:width={AvatarSize}
+           style:height={AvatarSize} />
+    } @else if (Variant == AntSkeletonVariant.Image) {
+      <div class="ant-skeleton-element ant-skeleton-image">
+        <AntIcon Name={AntIconName.Picture} Size={32f} />
+      </div>
+    } @else {
+      <div class="ant-skeleton-row">
+        @if (Avatar) {
+          <div class="ant-skeleton-element ant-skeleton-avatar"
+               class:ant-skeleton-avatar-square={AvatarShape == AntSkeletonAvatarShape.Square}
+               style:width={AvatarSize}
+               style:height={AvatarSize} />
+        }
+        <div class="ant-skeleton-content">
+          @if (Title) {
+            <div class="ant-skeleton-element ant-skeleton-title" />
+          }
+          @if (Paragraph) {
+            <div class="ant-skeleton-paragraph">
+              @for (var row in ParagraphRowIndices; key: row.Index) {
+                <div class="ant-skeleton-element ant-skeleton-line" style:width={row.WidthLength} />
+              }
+            </div>
+          }
+        </div>
+      </div>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="SkeletonToken">
+.ant-skeleton {
+  flex-direction: column;
+}
+
+.ant-skeleton-row {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.ant-skeleton-content {
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 16px;
+}
+
+.ant-skeleton-element {
+  background: {token.GradientFromColor};
+  border-radius: {token.BlockRadius};
+}
+
+.ant-skeleton-round .ant-skeleton-element {
+  border-radius: 999px;
+}
+
+.ant-skeleton-avatar {
+  border-radius: 999px;
+  flex-shrink: 0;
+
+  &.ant-skeleton-avatar-square {
+    border-radius: {token.BlockRadius};
+  }
+}
+
+.ant-skeleton-title {
+  width: 38%;
+  height: {token.TitleHeight};
+}
+
+.ant-skeleton-paragraph {
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ant-skeleton-line {
+  height: {token.ParagraphLiHeight};
+}
+
+.ant-skeleton-button {
+  width: 64px;
+  height: 32px;
+}
+
+.ant-skeleton-input {
+  width: 160px;
+  height: 32px;
+}
+
+.ant-skeleton-image {
+  width: 96px;
+  height: 96px;
+  align-items: center;
+  justify-content: center;
+  color: {token.Alias.ColorTextQuaternary};
+}
+</style>

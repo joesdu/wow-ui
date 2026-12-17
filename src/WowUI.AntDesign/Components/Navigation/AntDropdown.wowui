@@ -1,0 +1,39 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Controls
+@using WowUI.Core
+@using WowUI.Style
+
+@param AntDropdownTrigger Trigger = AntDropdownTrigger.Hover
+@param OverlayPlacement Placement = OverlayPlacement.BottomLeft
+@param bool? Open
+@param bool Disabled = false
+@param bool Arrow = false
+@param Action<bool>? OnOpenChange
+@param Action<AntMenuClickInfo>? OnMenuClick
+
+<template>
+  <div ref={_triggerNode}
+       class="ant-dropdown-trigger"
+       onClick={HandleTriggerClick}
+       onPointerEnter={HandlePointerEnter}
+       onPointerLeave={HandlePointerLeave}>
+    <slot />
+  </div>
+</template>
+
+<style scoped lang="less" token="DropdownToken">
+.ant-dropdown-trigger {
+  flex-direction: row;
+  align-items: center;
+}
+
+.ant-dropdown {
+  flex-direction: column;
+  padding: {token.PaddingBlock} 4px;
+  border-radius: {token.BorderRadius};
+  background: {token.Bg};
+  box-shadow: {token.Shadow};
+  min-width: 120px;
+}
+</style>

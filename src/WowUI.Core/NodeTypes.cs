@@ -34,6 +34,7 @@ public enum ElementTag : ushort
     VirtualList = 8,
     Portal = 9,
     Overlay = 10,
+    Path = 11,
     Custom = 100
 }
 

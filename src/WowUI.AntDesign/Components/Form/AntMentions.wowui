@@ -1,0 +1,82 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param string? Value
+@param string DefaultValue = ""
+@param string? Placeholder
+@param string Split = " "
+@param bool Disabled = false
+@param bool ReadOnly = false
+@param AntFormStatus Status = AntFormStatus.Default
+@param Action<string>? OnChange
+@param Action<AntMentionOption, string>? OnSelect
+@param Action<string, string>? OnSearch
+
+<template>
+  <div ref={_anchorNode}
+       class="ant-mentions"
+       class:ant-mentions-error={Status == AntFormStatus.Error}
+       class:ant-mentions-warning={Status == AntFormStatus.Warning}
+       state:disabled={Disabled}>
+    <input class="ant-mentions-input"
+           bind:value={TextValue}
+           state:disabled={Disabled}
+           onKeyDown={HandleKeyDown} />
+  </div>
+</template>
+
+<style scoped lang="less" token="InputToken">
+.ant-mentions {
+  flex-direction: row;
+  align-items: center;
+  min-height: {token.ControlHeight};
+  padding: 4px {token.PaddingInline};
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorder};
+  border-radius: {token.Alias.BorderRadius};
+  background: {token.Alias.ColorBgContainer};
+
+  &:hover {
+    border-color: {token.HoverBorderColor};
+  }
+
+  &.ant-mentions-error {
+    border-color: {token.Alias.ColorError};
+  }
+
+  &.ant-mentions-warning {
+    border-color: {token.Alias.ColorWarning};
+  }
+}
+
+.ant-mentions-input {
+  flex-grow: 1;
+  color: {token.Alias.ColorText};
+  font-size: {token.Alias.FontSize};
+}
+
+.ant-mentions-dropdown {
+  flex-direction: column;
+  padding: 4px;
+  border-radius: {token.Alias.BorderRadiusLG};
+  background: {token.Alias.ColorBgElevated};
+  box-shadow: {token.Alias.BoxShadowSecondary};
+  gap: 2px;
+}
+
+.ant-mentions-option {
+  flex-direction: row;
+  align-items: center;
+  height: 32px;
+  padding: 0px 12px;
+  border-radius: {token.Alias.BorderRadiusSM};
+  background: transparent;
+  color: {token.Alias.ColorText};
+
+  &:hover {
+    background: {token.Alias.ControlItemBgHover};
+  }
+}
+</style>

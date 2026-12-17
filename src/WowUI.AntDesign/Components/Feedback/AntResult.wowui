@@ -1,0 +1,71 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param AntResultStatus Status = AntResultStatus.Info
+@param string Title = ""
+@param string? SubTitle
+@param AntIconName? Icon
+
+<template>
+  <div class="ant-result">
+    <div class="ant-result-icon">
+      @if (IsIllustrationStatus && !Icon.HasValue) {
+        <path ref={_illustrationNode} class="ant-result-illustration" style:width={180f} style:height={140f} />
+      } @else {
+        <AntIcon Name={EffectiveIcon} Size={72f} Color={EffectiveIconColor} />
+      }
+    </div>
+    @if (!string.IsNullOrEmpty(Title)) {
+      <text class="ant-result-title">{Title}</text>
+    }
+    @if (!string.IsNullOrEmpty(SubTitle)) {
+      <text class="ant-result-subtitle">{SubTitle}</text>
+    }
+    <div class="ant-result-extra">
+      <slot name="extra" />
+    </div>
+    <div class="ant-result-content">
+      <slot />
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="ResultToken">
+.ant-result {
+  flex-direction: column;
+  align-items: center;
+  padding: 48px 32px;
+  gap: 8px;
+}
+
+.ant-result-icon {
+  align-items: center;
+  justify-content: center;
+  margin: 0px 0px 16px 0px;
+}
+
+.ant-result-title {
+  font-size: {token.TitleFontSize};
+  font-weight: 600;
+  color: {token.Alias.ColorTextHeading};
+}
+
+.ant-result-subtitle {
+  font-size: {token.SubtitleFontSize};
+  color: {token.Alias.ColorTextDescription};
+}
+
+.ant-result-extra {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin: {token.ExtraMarginTop} 0px 0px 0px;
+}
+
+.ant-result-content {
+  flex-direction: column;
+  margin: 16px 0px 0px 0px;
+}
+</style>

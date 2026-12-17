@@ -1,0 +1,230 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param DateOnly? Value
+@param DateOnly? DefaultValue
+@param AntCalendarMode Mode = AntCalendarMode.Month
+@param bool Fullscreen = true
+@param Func<DateOnly, bool>? DisabledDate
+@param Func<DateOnly, string?>? CellFormatter
+@param Action<DateOnly>? OnSelect
+@param Action<DateOnly>? OnChange
+@param Action<DateOnly, AntCalendarMode>? OnPanelChange
+
+<template>
+  <div class="ant-calendar" class:ant-calendar-card={!Fullscreen}>
+    <div class="ant-calendar-header">
+      <div class="ant-calendar-nav">
+        <button class="ant-calendar-nav-btn" tabindex="0" onClick={PrevYear}>
+          <AntIcon Name={AntIconName.DoubleLeft} Size={12f} />
+        </button>
+        @if (ActiveMode == AntCalendarMode.Month) {
+          <button class="ant-calendar-nav-btn" tabindex="0" onClick={PrevMonth}>
+            <AntIcon Name={AntIconName.Left} Size={12f} />
+          </button>
+        }
+        <text class="ant-calendar-title">{HeaderTitle}</text>
+        @if (ActiveMode == AntCalendarMode.Month) {
+          <button class="ant-calendar-nav-btn" tabindex="0" onClick={NextMonth}>
+            <AntIcon Name={AntIconName.Right} Size={12f} />
+          </button>
+        }
+        <button class="ant-calendar-nav-btn" tabindex="0" onClick={NextYear}>
+          <AntIcon Name={AntIconName.DoubleRight} Size={12f} />
+        </button>
+      </div>
+      <div class="ant-calendar-mode-switch">
+        <button class="ant-calendar-mode-btn" class:ant-calendar-mode-active={ActiveMode == AntCalendarMode.Month} tabindex="0" onClick={SwitchToMonthMode}>
+          <text class="ant-calendar-mode-text">Month</text>
+        </button>
+        <button class="ant-calendar-mode-btn" class:ant-calendar-mode-active={ActiveMode == AntCalendarMode.Year} tabindex="0" onClick={SwitchToYearMode}>
+          <text class="ant-calendar-mode-text">Year</text>
+        </button>
+      </div>
+    </div>
+
+    @if (ActiveMode == AntCalendarMode.Month) {
+      <div class="ant-calendar-weekdays">
+        @for (var wd in WeekdayHeaders; key: wd) {
+          <text class="ant-calendar-weekday">{wd}</text>
+        }
+      </div>
+      <div class="ant-calendar-grid-days">
+        @for (var cell in MonthGridCells; key: cell.Key) {
+          <button class="ant-calendar-cell"
+                  class:ant-calendar-cell-in-view={cell.InCurrentMonth}
+                  class:ant-calendar-cell-today={cell.IsToday}
+                  class:ant-calendar-cell-selected={cell.IsSelected}
+                  state:disabled={cell.Disabled}
+                  tabindex={cell.Disabled ? -1 : 0}
+                  onClick={() => SelectDate(cell.Date)}>
+            <text class="ant-calendar-cell-num">{cell.Date.Day}</text>
+            @if (!string.IsNullOrEmpty(cell.ExtraText)) {
+              <text class="ant-calendar-cell-extra">{cell.ExtraText}</text>
+            }
+          </button>
+        }
+      </div>
+    } @else {
+      <div class="ant-calendar-grid-months">
+        @for (var m in YearGridMonths; key: m.Month) {
+          <button class="ant-calendar-cell ant-calendar-cell-in-view"
+                  class:ant-calendar-cell-selected={m.IsSelected}
+                  tabindex="0"
+                  onClick={() => SelectMonth(m.Month)}>
+            <text class="ant-calendar-cell-num">{m.Label}</text>
+          </button>
+        }
+      </div>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="CalendarToken">
+.ant-calendar {
+  flex-direction: column;
+  background: {token.FullBg};
+  border-radius: {token.Alias.BorderRadiusLG};
+  padding: 12px;
+  gap: 8px;
+
+  &.ant-calendar-card {
+    border-width: 1px;
+    border-color: {token.Alias.ColorSplit};
+  }
+}
+
+.ant-calendar-header {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ant-calendar-nav {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.ant-calendar-nav-btn {
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: {token.Alias.BorderRadiusSM};
+  background: transparent;
+  color: {token.Alias.ColorTextSecondary};
+
+  &:hover {
+    background: {token.CellHoverBg};
+    color: {token.Alias.ColorText};
+  }
+}
+
+.ant-calendar-title {
+  font-size: {token.Alias.FontSizeLG};
+  font-weight: 600;
+  color: {token.Alias.ColorTextHeading};
+}
+
+.ant-calendar-mode-switch {
+  flex-direction: row;
+  gap: 4px;
+}
+
+.ant-calendar-mode-btn {
+  padding: 4px 10px;
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorder};
+  border-radius: {token.Alias.BorderRadiusSM};
+  background: {token.FullBg};
+  color: {token.Alias.ColorText};
+
+  &.ant-calendar-mode-active {
+    border-color: {token.Alias.ColorPrimary};
+    color: {token.Alias.ColorPrimary};
+  }
+}
+
+.ant-calendar-mode-text {
+  font-size: {token.Alias.FontSizeSM};
+}
+
+.ant-calendar-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+
+.ant-calendar-weekday {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorTextDescription};
+  padding: 4px 6px;
+}
+
+.ant-calendar-grid-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+
+.ant-calendar-grid-months {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.ant-calendar-cell {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  min-height: {token.CellHeight};
+  padding: 4px 6px;
+  border-radius: {token.Alias.BorderRadiusSM};
+  border-width: 1px;
+  border-color: transparent;
+  background: transparent;
+  color: {token.Alias.ColorTextDisabled};
+
+  &:hover {
+    background: {token.CellHoverBg};
+  }
+
+  &:disabled {
+    opacity: 0.4;
+  }
+
+  &.ant-calendar-cell-in-view {
+    color: {token.Alias.ColorText};
+  }
+
+  &.ant-calendar-cell-today {
+    border-color: {token.TodayBorderColor};
+  }
+
+  &.ant-calendar-cell-selected {
+    background: {token.ItemActiveBg};
+    color: {token.Alias.ColorPrimary};
+    font-weight: 600;
+  }
+}
+
+.ant-calendar-card .ant-calendar-cell {
+  min-height: {token.MiniCellHeight};
+  align-items: center;
+  justify-content: center;
+}
+
+.ant-calendar-cell-num {
+  font-size: {token.Alias.FontSize};
+}
+
+.ant-calendar-cell-extra {
+  font-size: 11px;
+  color: {token.Alias.ColorTextSecondary};
+}
+</style>

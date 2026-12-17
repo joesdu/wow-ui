@@ -1,0 +1,24 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param float? Size
+@param float? DefaultSize
+@param float Min = 0f
+@param float Max = float.PositiveInfinity
+@param bool Resizable = true
+@param bool Collapsible = false
+
+<template>
+  <div class="ant-splitter-panel">
+    <slot />
+  </div>
+</template>
+
+<style scoped lang="less" token="SplitterToken">
+.ant-splitter-panel {
+  flex-direction: column;
+  overflow: hidden;
+}
+</style>

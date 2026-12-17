@@ -1,0 +1,73 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param AntAnchorDirection Direction = AntAnchorDirection.Vertical
+@param float OffsetTop = 0f
+@param float Bounds = 5f
+@param Action<string>? OnChange
+@param Action<AntAnchorItem>? OnClick
+
+<template>
+  <div class="ant-anchor" class:ant-anchor-horizontal={Direction == AntAnchorDirection.Horizontal}>
+    @for (var flat in FlattenedItems; key: flat.Item.Key) {
+      <button class="ant-anchor-link"
+              class:ant-anchor-link-active={string.Equals(ActiveKey, flat.Item.Key, StringComparison.Ordinal)}
+              style:padding={flat.IndentPadding}
+              tabindex="0"
+              onClick={() => SelectItem(flat.Item)}>
+        @if (string.Equals(ActiveKey, flat.Item.Key, StringComparison.Ordinal)) {
+          <span class="ant-anchor-ink" />
+        }
+        <text class="ant-anchor-link-title">{flat.Item.Title}</text>
+      </button>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="AnchorToken">
+.ant-anchor {
+  flex-direction: column;
+  gap: 2px;
+  border-color: {token.RailColor};
+
+  &.ant-anchor-horizontal {
+    flex-direction: row;
+    align-items: center;
+    gap: {token.Alias.Margin};
+  }
+}
+
+.ant-anchor-link {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  color: {token.TextColor};
+  font-size: {token.Alias.FontSize};
+  line-height: {token.Alias.LineHeight};
+  border-radius: {token.Alias.BorderRadiusSM};
+
+  &:hover {
+    color: {token.ActiveColor};
+  }
+
+  &.ant-anchor-link-active {
+    color: {token.ActiveColor};
+    font-weight: 600;
+  }
+}
+
+.ant-anchor-ink {
+  width: 2px;
+  height: 16px;
+  background: {token.IndicatorColor};
+  border-radius: 1px;
+}
+
+.ant-anchor-link-title {
+  font-size: {token.Alias.FontSize};
+}
+</style>

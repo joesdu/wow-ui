@@ -1,0 +1,28 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param int? MaxCount
+@param AntAvatarSize Size = AntAvatarSize.Default
+@param AntAvatarShape Shape = AntAvatarShape.Circle
+
+<template>
+  <div class="ant-avatar-group">
+    @for (var item in VisibleItems; key: item.Key) {
+      <AntAvatar Text={item.Text} Icon={item.Icon} Size={Size} Shape={Shape} BackgroundColor={item.BackgroundColor} />
+    }
+    @if (OverflowCount > 0) {
+      <AntAvatar Text={OverflowLabel} Size={Size} Shape={Shape} />
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="AvatarToken">
+.ant-avatar-group {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+}
+</style>

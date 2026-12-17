@@ -51,10 +51,74 @@ public static class WowUiCodeEmitter
         }
         sb.Append('\n');
         sb.Append("namespace ").Append(doc.Namespace).Append(";\n\n");
-        sb.Append("public partial class ").Append(doc.ComponentName).Append(" : WowComponent\n");
+
+        var hasBaseType = !string.IsNullOrWhiteSpace(doc.BaseType);
+        var hasTypeParams = doc.TypeParams.Count > 0;
+        var emitHooks = hasBaseType || hasTypeParams || doc.CodeBehindHooks;
+        var baseTypeName = hasBaseType ? doc.BaseType!.Trim() : "WowComponent";
+        var tokenType = string.IsNullOrWhiteSpace(doc.StyleTokenType) ? "AliasToken" : doc.StyleTokenType!.Trim();
+        var styleOwnerPrefix = hasTypeParams ? $"{doc.ComponentName}Styles." : string.Empty;
+        var styleKeyExpr = hasTypeParams ? $"{doc.ComponentName}Styles.StyleKey" : "StyleKey";
+        var genStylesExpr = hasTypeParams ? $"{doc.ComponentName}Styles.GenerateStyles" : "GenerateStyles";
+        var builderScopeExpr = doc.StyleScoped ? $"{styleKeyExpr}.ScopeId" : "(ushort)0";
+        var extendedLayoutRules = CssPropertyCatalog.RequiresExtendedLayout(doc.CssRules)
+            ? CollectExtendedLayoutRules(doc)
+            : null;
+        var hasExtendedLayout = extendedLayoutRules != null && extendedLayoutRules.Count > 0;
+
+        var styleKeyName = !string.IsNullOrWhiteSpace(doc.StyleKeyName)
+            ? doc.StyleKeyName!.Trim()
+            : $"{doc.Namespace}.{doc.ComponentName}";
+
+        if (hasTypeParams)
+        {
+            sb.Append("public static partial class ").Append(doc.ComponentName).Append("Styles\n");
+            sb.Append("{\n");
+            sb.Append("    public static readonly ComponentStyleKey StyleKey = ComponentStyleKey.Register(\"")
+              .Append(EscapeString(styleKeyName)).Append("\");\n\n");
+            sb.Append("    public static ResolvedStyleSheet GenerateStyles(in ").Append(tokenType).Append(" token)\n");
+            sb.Append("    {\n");
+            sb.Append("        var css = new StyleSheetBuilder(").Append(doc.StyleScoped ? "StyleKey.ScopeId" : "(ushort)0").Append(");\n");
+            foreach (var rule in doc.CssRules)
+            {
+                if (rule.Declarations.Count == 0) continue;
+                EmitCssRule(sb, doc.FilePath, rule);
+            }
+            AppendLf(sb, "        return css.Build();");
+            AppendLf(sb, "    }");
+            AppendLf(sb, "}");
+            sb.Append('\n');
+        }
+
+        sb.Append("public partial class ").Append(doc.ComponentName);
+        if (hasTypeParams)
+        {
+            sb.Append('<');
+            for (var i = 0; i < doc.TypeParams.Count; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                sb.Append(doc.TypeParams[i].Name);
+            }
+            sb.Append('>');
+        }
+        sb.Append(" : ").Append(baseTypeName).Append('\n');
+        if (hasTypeParams)
+        {
+            for (var i = 0; i < doc.TypeParams.Count; i++)
+            {
+                var constraint = doc.TypeParams[i].ConstraintClause;
+                if (!string.IsNullOrWhiteSpace(constraint))
+                {
+                    sb.Append("    ").Append(constraint!.Trim()).Append('\n');
+                }
+            }
+        }
         sb.Append("{\n");
-        sb.Append("    public static readonly ComponentStyleKey StyleKey = ComponentStyleKey.Register(\"")
-          .Append(EscapeString(doc.Namespace)).Append('.').Append(EscapeString(doc.ComponentName)).Append("\");\n");
+        if (!hasTypeParams)
+        {
+            sb.Append("    public static readonly ComponentStyleKey StyleKey = ComponentStyleKey.Register(\"")
+              .Append(EscapeString(styleKeyName)).Append("\");\n");
+        }
 
         // Emit @param properties backed by lazy mount-scoped Signal<T> so reactive parent prop updates automatically update child UI
         foreach (var p in doc.Params)
@@ -92,76 +156,112 @@ public static class WowUiCodeEmitter
         }
 
         // Emit compiled Token-CSS StyleSheet factory honouring <style token="X">
-        var tokenType = string.IsNullOrWhiteSpace(doc.StyleTokenType) ? "AliasToken" : doc.StyleTokenType!.Trim();
-        var builderScopeExpr = doc.StyleScoped ? "StyleKey.ScopeId" : "(ushort)0";
-        var extendedLayoutRules = CssPropertyCatalog.RequiresExtendedLayout(doc.CssRules)
-            ? CollectExtendedLayoutRules(doc)
-            : null;
-        var hasExtendedLayout = extendedLayoutRules != null && extendedLayoutRules.Count > 0;
-
-        sb.Append("    public static ResolvedStyleSheet GenerateStyles(in ").Append(tokenType).Append(" token)\n");
-        sb.Append("    {\n");
-        sb.Append("        var css = new StyleSheetBuilder(").Append(builderScopeExpr).Append(");\n");
-        foreach (var rule in doc.CssRules)
+        if (!hasTypeParams)
         {
-            if (rule.Declarations.Count == 0) continue;
-            EmitCssRule(sb, doc.FilePath, rule);
-        }
-        AppendLf(sb, "        return css.Build();");
-        AppendLf(sb, "    }");
-        sb.Append('\n');
-
-        if (hasExtendedLayout)
-        {
-            EmitExtendedLayoutSupport(sb, doc, tokenType, extendedLayoutRules!);
-        }
-
-        // Emit ActiveStyleSheet and strongly-typed ApplyTheme overloads
-        AppendLf(sb, "    public ResolvedStyleSheet? ActiveStyleSheet { get; private set; }");
-        sb.Append('\n');
-
-        var builtInThemeExpr = GetBuiltInThemeTokenExpr(tokenType);
-        if (builtInThemeExpr != null)
-        {
-            AppendLf(sb, "    public void ApplyTheme(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache)");
-            AppendLf(sb, "    {");
-            sb.Append("        var token = ").Append(builtInThemeExpr).Append(";\n");
-            AppendLf(sb, "        ApplyTheme(arena, in theme, in token, cache, 0u);");
+            sb.Append("    public static ResolvedStyleSheet GenerateStyles(in ").Append(tokenType).Append(" token)\n");
+            sb.Append("    {\n");
+            sb.Append("        var css = new StyleSheetBuilder(").Append(builderScopeExpr).Append(");\n");
+            foreach (var rule in doc.CssRules)
+            {
+                if (rule.Declarations.Count == 0) continue;
+                EmitCssRule(sb, doc.FilePath, rule);
+            }
+            AppendLf(sb, "        return css.Build();");
             AppendLf(sb, "    }");
             sb.Append('\n');
         }
 
-        sb.Append("    public void ApplyTheme(NodeArena arena, in ResolvedTheme theme, in ")
-          .Append(tokenType).Append(" token, StyleSheetCache cache, uint componentTokenHash = 0u)\n");
-        AppendLf(sb, "    {");
-        AppendLf(sb, "        var handle = cache.GetOrCreate(theme, StyleKey, in token, componentTokenHash, GenerateStyles);");
-        AppendLf(sb, "        if (cache.TryGetSheet(handle, out var sheet) && sheet is not null)");
-        AppendLf(sb, "        {");
-        AppendLf(sb, "            ActiveStyleSheet = sheet;");
-        if (doc.StyleScoped)
+        if (hasExtendedLayout)
         {
-            AppendLf(sb, "            StyleResolver.RegisterScopedStyleSheet(arena, sheet);");
-            AppendLf(sb, "            StyleResolver.ResolveTree(arena, RootNode);");
+            EmitExtendedLayoutSupport(sb, doc, tokenType, extendedLayoutRules!, styleKeyExpr);
+        }
+
+        if (hasBaseType)
+        {
+            sb.Append("    private ResolvedStyleSheet? RegisterGeneratedStyleSheet(NodeArena arena, in ResolvedTheme theme, in ")
+              .Append(tokenType).Append(" token, StyleSheetCache cache, uint componentTokenHash = 0u)\n");
+            AppendLf(sb, "    {");
+            sb.Append("        var handle = cache.GetOrCreate(theme, ").Append(styleKeyExpr)
+              .Append(", in token, componentTokenHash, ").Append(genStylesExpr).Append(");\n");
+            AppendLf(sb, "        if (cache.TryGetSheet(handle, out var sheet) && sheet is not null)");
+            AppendLf(sb, "        {");
+            if (doc.StyleScoped)
+            {
+                AppendLf(sb, "            StyleResolver.RegisterScopedStyleSheet(arena, sheet);");
+            }
+            else
+            {
+                AppendLf(sb, "            ApplySheetRecursive(arena, RootNode, sheet);");
+            }
+            if (hasExtendedLayout)
+            {
+                AppendLf(sb, "            __lastExtToken = token;");
+                AppendLf(sb, "            __hasExtToken = true;");
+                AppendLf(sb, "            ApplyExtendedLayoutTree(arena, RootNode, in token);");
+            }
+            AppendLf(sb, "            return sheet;");
+            AppendLf(sb, "        }");
+            AppendLf(sb, "        return null;");
+            AppendLf(sb, "    }");
+            sb.Append('\n');
         }
         else
         {
-            AppendLf(sb, "            ApplySheetRecursive(arena, RootNode, sheet);");
+            // Emit ActiveStyleSheet and strongly-typed ApplyTheme overloads
+            AppendLf(sb, "    public ResolvedStyleSheet? ActiveStyleSheet { get; private set; }");
+            sb.Append('\n');
+
+            var builtInThemeExpr = GetBuiltInThemeTokenExpr(tokenType);
+            if (builtInThemeExpr != null)
+            {
+                AppendLf(sb, "    public void ApplyTheme(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache)");
+                AppendLf(sb, "    {");
+                sb.Append("        var token = ").Append(builtInThemeExpr).Append(";\n");
+                AppendLf(sb, "        ApplyTheme(arena, in theme, in token, cache, 0u);");
+                AppendLf(sb, "    }");
+                sb.Append('\n');
+            }
+
+            sb.Append("    public void ApplyTheme(NodeArena arena, in ResolvedTheme theme, in ")
+              .Append(tokenType).Append(" token, StyleSheetCache cache, uint componentTokenHash = 0u)\n");
+            AppendLf(sb, "    {");
+            sb.Append("        var handle = cache.GetOrCreate(theme, ").Append(styleKeyExpr)
+              .Append(", in token, componentTokenHash, ").Append(genStylesExpr).Append(");\n");
+            AppendLf(sb, "        if (cache.TryGetSheet(handle, out var sheet) && sheet is not null)");
+            AppendLf(sb, "        {");
+            AppendLf(sb, "            ActiveStyleSheet = sheet;");
+            if (doc.StyleScoped)
+            {
+                AppendLf(sb, "            StyleResolver.RegisterScopedStyleSheet(arena, sheet);");
+                AppendLf(sb, "            StyleResolver.ResolveTree(arena, RootNode);");
+            }
+            else
+            {
+                AppendLf(sb, "            ApplySheetRecursive(arena, RootNode, sheet);");
+            }
+            if (hasExtendedLayout)
+            {
+                AppendLf(sb, "            __lastExtToken = token;");
+                AppendLf(sb, "            __hasExtToken = true;");
+                AppendLf(sb, "            ApplyExtendedLayoutTree(arena, RootNode, in token);");
+            }
+            AppendLf(sb, "        }");
+            AppendLf(sb, "    }");
+            sb.Append('\n');
         }
-        if (hasExtendedLayout)
-        {
-            AppendLf(sb, "            __lastExtToken = token;");
-            AppendLf(sb, "            __hasExtToken = true;");
-            AppendLf(sb, "            ApplyExtendedLayoutTree(arena, RootNode, in token);");
-        }
-        AppendLf(sb, "        }");
-        AppendLf(sb, "    }");
-        sb.Append('\n');
 
         AppendLf(sb, "    private static void ApplySheetRecursive(NodeArena arena, NodeId node, ResolvedStyleSheet sheet)");
         AppendLf(sb, "    {");
         AppendLf(sb, "        StyleResolver.ApplyStyleTree(arena, node, sheet);");
         AppendLf(sb, "    }");
         sb.Append('\n');
+
+        if (emitHooks)
+        {
+            AppendLf(sb, "    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables);");
+            AppendLf(sb, "    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables);");
+            sb.Append('\n');
+        }
 
         AppendLf(sb, "    protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)");
         AppendLf(sb, "    {");
@@ -174,13 +274,21 @@ public static class WowUiCodeEmitter
         }
         var declaredSignals = CollectDeclaredSignalNames(doc);
         var declaredValueRoots = CollectDeclaredValueRoots(doc, declaredSignals);
-        var emitCtx = new EmitContext(doc.FilePath, declaredSignals, declaredValueRoots, hasExtendedLayout);
+        var emitCtx = new EmitContext(doc.FilePath, declaredSignals, declaredValueRoots, hasExtendedLayout, styleKeyExpr);
         if (hasExtendedLayout)
         {
             AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { __hasExtToken = false; __lastExtToken = default!; }));");
         }
+        if (emitHooks)
+        {
+            AppendLf(sb, "        OnBuilding(ref ctx, ref disposables);");
+        }
         var rootScope = new EmitScope("ctx", "disposables", parentVar: null, insertBeforeVar: null, isDirectSlotChild: false, inDynamicScope: false, indent: "        ");
         var rootVar = EmitTemplateElement(sb, emitCtx, rootScope, doc.TemplateRoot);
+        if (emitHooks)
+        {
+            sb.Append("        OnBuilt(ref ctx, ").Append(rootVar).Append(", ref disposables);\n");
+        }
         sb.Append("        return ").Append(rootVar).Append(";\n");
         AppendLf(sb, "    }");
 
@@ -211,6 +319,7 @@ public static class WowUiCodeEmitter
         public HashSet<string> DeclaredSignalNames { get; }
         public HashSet<string> DeclaredValueRoots { get; }
         public bool HasExtendedLayout { get; }
+        public string StyleKeyExpr { get; }
         public int NodeCounter { get; set; }
         public int ComponentCounter { get; set; }
         public int SlotCounter { get; set; }
@@ -232,12 +341,14 @@ public static class WowUiCodeEmitter
             string filePath,
             HashSet<string> declaredSignalNames,
             HashSet<string> declaredValueRoots,
-            bool hasExtendedLayout)
+            bool hasExtendedLayout,
+            string styleKeyExpr = "StyleKey")
         {
             FilePath = filePath;
             DeclaredSignalNames = declaredSignalNames;
             DeclaredValueRoots = declaredValueRoots;
             HasExtendedLayout = hasExtendedLayout;
+            StyleKeyExpr = styleKeyExpr;
         }
 
         public string FormatLoopLocals(bool peek)
@@ -610,6 +721,19 @@ public static class WowUiCodeEmitter
             AppendLf(sb, "    private static void __SetStyleBackground(StyleDeclaration d, string? s) { if (s is not null && ColorRgba.TryParse(s, out var c)) d.Background = c; }");
             AppendLf(sb, "    private static void __SetStyleColor(StyleDeclaration d, ColorRgba c) { d.Color = c; }");
             AppendLf(sb, "    private static void __SetStyleColor(StyleDeclaration d, string? s) { if (s is not null && ColorRgba.TryParse(s, out var c)) d.Color = c; }");
+            AppendLf(sb, "    private static void __SetStyleBorderColor(StyleDeclaration d, ColorRgba c) { d.BorderColor = c; }");
+            AppendLf(sb, "    private static void __SetStyleBorderColor(StyleDeclaration d, string? s) { if (s is not null && ColorRgba.TryParse(s, out var c)) d.BorderColor = c; }");
+            AppendLf(sb, "    private static void __SetStyleBorderWidth(StyleDeclaration d, float px) { d.Border = EdgeInsets.All(px); d.BorderLength = Optional<CssEdgeInsets>.None; }");
+            AppendLf(sb, "    private static void __SetStyleBorderWidth(StyleDeclaration d, EdgeInsets insets) { d.Border = insets; d.BorderLength = Optional<CssEdgeInsets>.None; }");
+            AppendLf(sb, "    private static void __SetStylePadding(StyleDeclaration d, float px) { d.Padding = EdgeInsets.All(px); d.PaddingLength = Optional<CssEdgeInsets>.None; }");
+            AppendLf(sb, "    private static void __SetStylePadding(StyleDeclaration d, EdgeInsets insets) { d.Padding = insets; d.PaddingLength = Optional<CssEdgeInsets>.None; }");
+            AppendLf(sb, "    private static void __SetStyleMargin(StyleDeclaration d, float px) { d.Margin = EdgeInsets.All(px); d.MarginLength = Optional<CssEdgeInsets>.None; }");
+            AppendLf(sb, "    private static void __SetStyleMargin(StyleDeclaration d, EdgeInsets insets) { d.Margin = insets; d.MarginLength = Optional<CssEdgeInsets>.None; }");
+            AppendLf(sb, "    private static void __SetStyleGap(StyleDeclaration d, float px) { d.Gap = px; d.GapLength = Optional<CssLength>.None; }");
+            AppendLf(sb, "    private static void __SetStyleGap(StyleDeclaration d, CssLength len) { d.GapLength = len; d.Gap = Optional<float>.None; }");
+            AppendLf(sb, "    private static void __SetStyleScaleX(StyleDeclaration d, float v) { d.ScaleX = v; }");
+            AppendLf(sb, "    private static void __SetStyleScaleY(StyleDeclaration d, float v) { d.ScaleY = v; }");
+            AppendLf(sb, "    private static void __SetStyleRotate(StyleDeclaration d, float deg) { d.RotationDeg = deg; }");
         }
 
         if (emitCtx.NeedsUntrackedHelper)
@@ -665,7 +789,7 @@ public static class WowUiCodeEmitter
         sb.Append(indent).Append("var ").Append(varName).Append(" = ").Append(ctxVar)
           .Append(".CreateElement(ElementTag.").Append(tagEnum)
           .Append(", \"").Append(elem.Tag).Append("\");\n");
-        sb.Append(indent).Append("StyleResolver.SetNodeScope(").Append(ctxVar).Append(".Arena, ").Append(varName).Append(", StyleKey.ScopeId);\n");
+        sb.Append(indent).Append("StyleResolver.SetNodeScope(").Append(ctxVar).Append(".Arena, ").Append(varName).Append(", ").Append(emitCtx.StyleKeyExpr).Append(".ScopeId);\n");
 
         if (scope.ParentVar != null)
         {
@@ -759,6 +883,78 @@ public static class WowUiCodeEmitter
             {
                 var styleProp = kv.Key.Substring("style:".Length);
                 styleBindings.Add((styleProp, kv.Value, valueSpan));
+            }
+            else if (kv.Key.StartsWith("state:", StringComparison.Ordinal))
+            {
+                var stateName = kv.Key.Substring("state:".Length);
+                if (TryMapStateFlag(stateName, out var flagName))
+                {
+                    var expr = UnwrapBraces(kv.Value);
+                    var inpcChains = ExtractInpcWatchChains(expr, emitCtx);
+                    if (inpcChains.Count > 0)
+                    {
+                        emitCtx.NeedsInpcHelper = true;
+                        var inpcVar = $"__inpc{emitCtx.InpcCounter++}";
+                        sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; var ").Append(inpcVar)
+                          .Append(" = new __InpcObserver(ReactiveScheduler.Current); ").Append(dispVar).Append(".Add(").Append(inpcVar).Append("); ")
+                          .Append(dispVar).Append(".Add(new ReactiveEffect(() => { ").Append(inpcVar).Append(".Begin(); try { ")
+                          .Append(loopLocalsReactive);
+                        AppendInpcWatchStatements(sb, inpcVar, inpcChains);
+                        sb.Append("__arena.SetStateFlag(").Append(varName).Append(", ElementStateFlags.").Append(flagName).Append(',');
+                        AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
+                        sb.Append("); } finally { ").Append(inpcVar).Append(".End(); } })); }\n");
+                    }
+                    else if (loopLocalsReactive.Length > 0)
+                    {
+                        sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
+                          .Append(".Add(new ReactiveEffect(() => { ").Append(loopLocalsReactive)
+                          .Append("__arena.SetStateFlag(").Append(varName).Append(", ElementStateFlags.").Append(flagName).Append(',');
+                        AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
+                        sb.Append("); })); }\n");
+                    }
+                    else
+                    {
+                        sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
+                          .Append(".Add(new ReactiveEffect(() => __arena.SetStateFlag(")
+                          .Append(varName).Append(", ElementStateFlags.").Append(flagName).Append(',');
+                        AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
+                        sb.Append("))); }\n");
+                    }
+                }
+            }
+            else if (kv.Key.Equals("tabindex", StringComparison.OrdinalIgnoreCase))
+            {
+                var rawVal = kv.Value.Trim();
+                if (IsSingleBraceExpression(rawVal))
+                {
+                    var expr = UnwrapBraces(rawVal);
+                    sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
+                      .Append(".Add(new ReactiveEffect(() => { ").Append(loopLocalsReactive)
+                      .Append("__arena.SetTabIndex(").Append(varName).Append(',');
+                    AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
+                    sb.Append("); })); }\n");
+                }
+                else if (int.TryParse(rawVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out var tabIdx))
+                {
+                    sb.Append(indent).Append(ctxVar).Append(".Arena.SetTabIndex(").Append(varName).Append(", ")
+                      .Append(tabIdx.ToString(CultureInfo.InvariantCulture)).Append(");\n");
+                }
+            }
+            else if (kv.Key.Equals("boundary", StringComparison.OrdinalIgnoreCase))
+            {
+                var bVal = kv.Value.Trim().ToLowerInvariant();
+                var bExpr = bVal switch
+                {
+                    "repaint" => "NodeBoundaryFlags.RepaintBoundary",
+                    "relayout" => "NodeBoundaryFlags.RelayoutBoundary",
+                    "both" => "NodeBoundaryFlags.RepaintBoundary | NodeBoundaryFlags.RelayoutBoundary",
+                    _ => null
+                };
+                if (bExpr != null)
+                {
+                    sb.Append(indent).Append(ctxVar).Append(".Arena.SetBoundaries(").Append(varName).Append(", ")
+                      .Append(bExpr).Append(");\n");
+                }
             }
             else if (kv.Key.Equals("ref", StringComparison.Ordinal))
             {
@@ -2054,8 +2250,28 @@ public static class WowUiCodeEmitter
         if (attrName.Equals("onKeyUp", StringComparison.OrdinalIgnoreCase)) { eventKindName = "KeyUp"; return true; }
         if (attrName.Equals("onFocus", StringComparison.OrdinalIgnoreCase)) { eventKindName = "Focus"; return true; }
         if (attrName.Equals("onBlur", StringComparison.OrdinalIgnoreCase)) { eventKindName = "Blur"; return true; }
+        if (attrName.Equals("onScroll", StringComparison.OrdinalIgnoreCase)) { eventKindName = "Scroll"; return true; }
+        if (attrName.Equals("onPointerCancel", StringComparison.OrdinalIgnoreCase)) { eventKindName = "PointerCancel"; return true; }
+        if (attrName.Equals("onTextInput", StringComparison.OrdinalIgnoreCase)) { eventKindName = "TextInput"; return true; }
         eventKindName = string.Empty;
         return false;
+    }
+
+    private static bool TryMapStateFlag(string stateName, out string flagName)
+    {
+        switch (stateName.Trim().ToLowerInvariant())
+        {
+            case "disabled": flagName = "Disabled"; return true;
+            case "checked": flagName = "Checked"; return true;
+            case "selected": flagName = "Selected"; return true;
+            case "loading": flagName = "Loading"; return true;
+            case "hover": flagName = "Hover"; return true;
+            case "active": flagName = "Active"; return true;
+            case "focus": flagName = "Focus"; return true;
+            case "focus-visible":
+            case "focusvisible": flagName = "FocusVisible"; return true;
+            default: flagName = string.Empty; return false;
+        }
     }
 
     private static void EmitBindValue(
@@ -2269,8 +2485,11 @@ public static class WowUiCodeEmitter
             if (norm == "translatex") tx = (b.RawVal, b.Span);
             else if (norm == "translatey") ty = (b.RawVal, b.Span);
             else if (norm == "opacity") op = (b.RawVal, b.Span);
-            else if (norm == "width" || norm == "height" || norm == "background" ||
-                     norm == "color" || norm == "borderradius" || norm == "fontsize")
+            else if (norm == "width" || norm == "height" || norm == "background" || norm == "backgroundcolor" ||
+                     norm == "color" || norm == "borderradius" || norm == "fontsize" ||
+                     norm == "bordercolor" || norm == "borderwidth" || norm == "padding" ||
+                     norm == "margin" || norm == "gap" || norm == "scalex" || norm == "scaley" ||
+                     norm == "rotate" || norm == "rotation")
             {
                 layoutOrPaint.Add((norm, b.RawVal, b.Span));
             }
@@ -2328,8 +2547,16 @@ public static class WowUiCodeEmitter
             {
                 "width" => "__SetStyleWidth",
                 "height" => "__SetStyleHeight",
-                "background" => "__SetStyleBackground",
+                "background" or "backgroundcolor" => "__SetStyleBackground",
                 "color" => "__SetStyleColor",
+                "bordercolor" => "__SetStyleBorderColor",
+                "borderwidth" => "__SetStyleBorderWidth",
+                "padding" => "__SetStylePadding",
+                "margin" => "__SetStyleMargin",
+                "gap" => "__SetStyleGap",
+                "scalex" => "__SetStyleScaleX",
+                "scaley" => "__SetStyleScaleY",
+                "rotate" or "rotation" => "__SetStyleRotate",
                 "borderradius" => "__SetStyleBorderRadius",
                 _ => "__SetStyleFontSize"
             };
@@ -2364,9 +2591,11 @@ public static class WowUiCodeEmitter
             }
             else
             {
-                var literalExpr = (norm == "background" || norm == "color")
+                var literalExpr = (norm == "background" || norm == "backgroundcolor" || norm == "color" || norm == "bordercolor")
                     ? ToColorExpr(trimmed)
-                    : ToLengthExpr(trimmed);
+                    : (norm == "scalex" || norm == "scaley" || norm == "rotate" || norm == "rotation" || norm == "borderwidth" || norm == "padding" || norm == "margin")
+                        ? ToFloatExpr(trimmed)
+                        : ToLengthExpr(trimmed);
                 sb.Append(indent).Append(helperMethod).Append('(').Append(stVar).Append(", ").Append(literalExpr).Append(");\n");
                 hasStaticOnly = true;
             }
@@ -2807,14 +3036,14 @@ public static class WowUiCodeEmitter
             sb.Append(indent).Append("var ").Append(nodeVar).Append(" = ").Append(ctxVar)
               .Append(".CreateTextBefore(").Append(parentVar).Append(", ").Append(insertBefore)
               .Append(", \"").Append(EscapeString(contentOrExpr)).Append("\");\n");
-            sb.Append(indent).Append("StyleResolver.SetNodeScope(").Append(ctxVar).Append(".Arena, ").Append(nodeVar).Append(", StyleKey.ScopeId);\n");
+            sb.Append(indent).Append("StyleResolver.SetNodeScope(").Append(ctxVar).Append(".Arena, ").Append(nodeVar).Append(", ").Append(emitCtx.StyleKeyExpr).Append(".ScopeId);\n");
             return nodeVar;
         }
 
         var loopLocalsReactive = emitCtx.FormatLoopLocals(peek: false);
         sb.Append(indent).Append("var ").Append(nodeVar).Append(" = ").Append(ctxVar)
           .Append(".CreateTextBefore(").Append(parentVar).Append(", ").Append(insertBefore).Append(", string.Empty);\n");
-        sb.Append(indent).Append("StyleResolver.SetNodeScope(").Append(ctxVar).Append(".Arena, ").Append(nodeVar).Append(", StyleKey.ScopeId);\n");
+        sb.Append(indent).Append("StyleResolver.SetNodeScope(").Append(ctxVar).Append(".Arena, ").Append(nodeVar).Append(", ").Append(emitCtx.StyleKeyExpr).Append(".ScopeId);\n");
         var inpcChains = ExtractInpcWatchChains(contentOrExpr, emitCtx);
         if (inpcChains.Count > 0)
         {
@@ -3401,7 +3630,8 @@ public static class WowUiCodeEmitter
         StringBuilder sb,
         WowUiDocument doc,
         string tokenType,
-        List<ExtendedLayoutRuleEntry> entries)
+        List<ExtendedLayoutRuleEntry> entries,
+        string styleKeyExpr)
     {
         var staticGridFields = new List<(string FieldName, string InitExpr)>();
         var ruleBodies = new List<List<string>>(entries.Count);
@@ -3417,8 +3647,10 @@ public static class WowUiCodeEmitter
             ruleBodies.Add(stmts);
         }
 
+        sb.Append("#pragma warning disable CS0414\n");
         sb.Append("    private ").Append(tokenType).Append(" __lastExtToken = default!;\n");
         sb.Append("    private bool __hasExtToken;\n");
+        sb.Append("#pragma warning restore CS0414\n");
 
         for (var i = 0; i < staticGridFields.Count; i++)
         {
@@ -3449,12 +3681,12 @@ public static class WowUiCodeEmitter
         AppendLf(sb, "    }");
         sb.Append('\n');
 
-        var scopeArg = doc.StyleScoped ? "StyleKey.ScopeId" : "(ushort)0";
+        var scopeArg = doc.StyleScoped ? $"{styleKeyExpr}.ScopeId" : "(ushort)0";
         sb.Append("    private static void ApplyExtendedLayoutNode(NodeArena arena, NodeId node, in ").Append(tokenType).Append(" token)\n");
         AppendLf(sb, "    {");
         if (doc.StyleScoped)
         {
-            AppendLf(sb, "        if (StyleResolver.GetNodeScope(arena, node) != StyleKey.ScopeId) return;");
+            sb.Append("        if (StyleResolver.GetNodeScope(arena, node) != ").Append(styleKeyExpr).Append(".ScopeId) return;\n");
         }
         AppendLf(sb, "        var ext = default(global::WowUI.Layout.ExtendedLayoutStyle);");
         AppendLf(sb, "        var matched = false;");
@@ -4169,6 +4401,7 @@ public static class WowUiCodeEmitter
         "virtual-list" => "VirtualList",
         "portal" => "Portal",
         "overlay" => "Overlay",
+        "path" => "Path",
         _ => "Div"
     };
 

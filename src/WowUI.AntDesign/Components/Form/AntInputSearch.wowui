@@ -1,0 +1,61 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param string? Value
+@param string DefaultValue = ""
+@param string? Placeholder
+@param string? EnterButtonText
+@param bool Loading = false
+@param bool AllowClear = false
+@param bool Disabled = false
+@param AntControlSize Size = AntControlSize.Middle
+@param Action<string>? OnSearch
+@param Action<string>? OnChange
+
+<template>
+  <div class="ant-input-search">
+    <input class="ant-input-search-input"
+           bind:value={Query}
+           state:disabled={Disabled}
+           onKeyDown={HandleKeyDown} />
+    @if (AllowClear && !Disabled && !string.IsNullOrEmpty(Query)) {
+      <button class="ant-input-search-clear" tabindex="-1" onClick={Clear}>
+        <AntIcon Name={AntIconName.CloseCircleFilled} Size={12f} />
+      </button>
+    }
+    <AntButton Type={!string.IsNullOrEmpty(EnterButtonText) ? AntButtonType.Primary : AntButtonType.Default}
+               Text={EnterButtonText ?? "Search"}
+               Loading={Loading}
+               Disabled={Disabled}
+               OnClick={SubmitSearch} />
+  </div>
+</template>
+
+<style scoped lang="less" token="InputToken">
+.ant-input-search {
+  flex-direction: row;
+  align-items: center;
+  gap: 0px;
+}
+
+.ant-input-search-input {
+  flex-grow: 1;
+  height: {token.ControlHeight};
+  padding: 0px {token.PaddingInline};
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorder};
+  border-radius: {token.Alias.BorderRadius};
+  background: {token.Bg};
+  color: {token.Alias.ColorText};
+}
+
+.ant-input-search-clear {
+  align-items: center;
+  justify-content: center;
+  padding: 0px 4px;
+  background: transparent;
+  color: {token.Alias.ColorTextQuaternary};
+}
+</style>

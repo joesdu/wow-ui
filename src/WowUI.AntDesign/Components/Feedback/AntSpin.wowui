@@ -1,0 +1,17 @@
+@namespace WowUI.AntDesign
+@inherits WowComponent
+@stylekey "AntSpin"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <div />
+</template>
+
+<style scoped lang="less" token="SpinToken">
+.ant-spin {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+</style>

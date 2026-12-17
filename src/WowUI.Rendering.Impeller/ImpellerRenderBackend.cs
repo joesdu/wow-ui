@@ -5,6 +5,7 @@ using Avalonia.NImpeller;
 using WowUI.Core;
 using WowUI.Layout;
 using WowUI.Rendering.Abstractions;
+using WowUI.Style;
 
 namespace WowUI.Rendering.Impeller;
 
@@ -208,6 +209,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     private ImpellerPaint? _rasterShadowBlurPaint;
     private ImpellerPaint? _rasterGradPaint;
     private ImpellerPaint? _rasterImgPaint;
+    private ImpellerPaint? _rasterPathFillPaint;
+    private ImpellerPaint? _rasterPathStrokePaint;
+    private readonly Dictionary<(uint PathId, VectorFillRule FillRule), ImpellerPath> _nativePathCache = new();
     private long _rasterFrameIndex;
 
     private RenderExecutionMode _executionMode;
@@ -1962,6 +1966,10 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
                     DrawImageCommand(rootFrameList, builder, in cmd);
                     break;
 
+                case DisplayListCommandKind.DrawPath:
+                    DrawPathCommand(builder, in cmd);
+                    break;
+
                 case DisplayListCommandKind.DrawText:
                     var hasSpans = cmd.TextStyle?.Spans is { Count: > 0 };
                     if (hasSpans || !string.IsNullOrEmpty(cmd.Text))
@@ -2116,6 +2124,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
                 case DisplayListCommandKind.DrawLinearGradientRRect:
                 case DisplayListCommandKind.DrawRadialGradientRRect:
                 case DisplayListCommandKind.DrawImage:
+                case DisplayListCommandKind.DrawPath:
                 case DisplayListCommandKind.DrawText:
                 case DisplayListCommandKind.DrawLayer:
                     var strokePad = c.Kind == DisplayListCommandKind.DrawBorderRRect ? MathF.Max(1f, c.StrokeWidth) : 0f;
@@ -3737,6 +3746,145 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         }
     }
 
+    private void DrawPathCommand(ImpellerDisplayListBuilder builder, in DisplayListCommand cmd)
+    {
+        var layer = cmd.VectorPath;
+        var path = layer.Path;
+        if (path is null || path.VerbCount == 0) return;
+        if (cmd.Rect.Width <= 0f || cmd.Rect.Height <= 0f) return;
+
+        var vw = layer.ViewBoxWidth > 0f ? layer.ViewBoxWidth : cmd.Rect.Width;
+        var vh = layer.ViewBoxHeight > 0f ? layer.ViewBoxHeight : cmd.Rect.Height;
+        if (vw <= 0f || vh <= 0f) return;
+
+        var opacity = Math.Clamp(layer.Opacity * Math.Clamp(cmd.Opacity, 0f, 1f), 0f, 1f);
+        if (opacity <= 0.001f) return;
+
+        var fillRgba = ScaleColorAlpha(layer.FillRgba, opacity);
+        var strokeRgba = ScaleColorAlpha(layer.StrokeRgba, opacity);
+        var hasFill = (fillRgba >> 24) != 0;
+        var hasStroke = (strokeRgba >> 24) != 0 && layer.StrokeWidth > 0f;
+        if (!hasFill && !hasStroke) return;
+
+        var nativePath = GetOrCreateNativePath(path, layer.FillRule);
+        if (nativePath is null) return;
+
+        var sx = cmd.Rect.Width / vw;
+        var sy = cmd.Rect.Height / vh;
+
+        builder.Save();
+        builder.Translate(cmd.Rect.X, cmd.Rect.Y);
+        builder.Scale(sx, sy);
+        if (layer.ViewBoxX != 0f || layer.ViewBoxY != 0f)
+        {
+            builder.Translate(-layer.ViewBoxX, -layer.ViewBoxY);
+        }
+
+        if (hasFill)
+        {
+            var paint = EnsureRasterPaint(ref _rasterPathFillPaint, ImpellerDrawStyle.kImpellerDrawStyleFill);
+            if (paint is not null)
+            {
+                paint.SetColor(ToImpellerColor(fillRgba));
+                builder.DrawPath(nativePath, paint);
+            }
+        }
+
+        if (hasStroke)
+        {
+            var paint = EnsureRasterPaint(ref _rasterPathStrokePaint, ImpellerDrawStyle.kImpellerDrawStyleStroke);
+            if (paint is not null)
+            {
+                paint.SetColor(ToImpellerColor(strokeRgba));
+                paint.SetStrokeWidth(layer.StrokeWidth);
+                paint.SetStrokeCap(layer.StrokeCap switch
+                {
+                    VectorStrokeCap.Round => ImpellerStrokeCap.kImpellerStrokeCapRound,
+                    VectorStrokeCap.Square => ImpellerStrokeCap.kImpellerStrokeCapSquare,
+                    _ => ImpellerStrokeCap.kImpellerStrokeCapButt
+                });
+                paint.SetStrokeJoin(layer.StrokeJoin switch
+                {
+                    VectorStrokeJoin.Round => ImpellerStrokeJoin.kImpellerStrokeJoinRound,
+                    VectorStrokeJoin.Bevel => ImpellerStrokeJoin.kImpellerStrokeJoinBevel,
+                    _ => ImpellerStrokeJoin.kImpellerStrokeJoinMiter
+                });
+                builder.DrawPath(nativePath, paint);
+            }
+        }
+
+        builder.Restore();
+    }
+
+    private ImpellerPath? GetOrCreateNativePath(VectorPath path, VectorFillRule fillRule)
+    {
+        var key = (path.PathId, fillRule);
+        if (_nativePathCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        if (_nativePathCache.Count >= 1024)
+        {
+            foreach (var existing in _nativePathCache.Values) existing.Dispose();
+            _nativePathCache.Clear();
+        }
+
+        using var pb = ImpellerPathBuilder.New();
+        if (pb is null) return null;
+
+        var verbs = path.Verbs;
+        var pts = path.Points;
+        var pi = 0;
+        for (var i = 0; i < verbs.Length; i++)
+        {
+            switch (verbs[i])
+            {
+                case VectorPathVerb.MoveTo:
+                    pb.MoveTo(new ImpellerPoint { X = pts[pi], Y = pts[pi + 1] });
+                    pi += 2;
+                    break;
+                case VectorPathVerb.LineTo:
+                    pb.LineTo(new ImpellerPoint { X = pts[pi], Y = pts[pi + 1] });
+                    pi += 2;
+                    break;
+                case VectorPathVerb.QuadTo:
+                    pb.QuadraticCurveTo(
+                        new ImpellerPoint { X = pts[pi], Y = pts[pi + 1] },
+                        new ImpellerPoint { X = pts[pi + 2], Y = pts[pi + 3] });
+                    pi += 4;
+                    break;
+                case VectorPathVerb.CubicTo:
+                    pb.CubicCurveTo(
+                        new ImpellerPoint { X = pts[pi], Y = pts[pi + 1] },
+                        new ImpellerPoint { X = pts[pi + 2], Y = pts[pi + 3] },
+                        new ImpellerPoint { X = pts[pi + 4], Y = pts[pi + 5] });
+                    pi += 6;
+                    break;
+                case VectorPathVerb.Close:
+                    pb.Close();
+                    break;
+            }
+        }
+
+        var fillType = fillRule == VectorFillRule.EvenOdd
+            ? ImpellerFillType.kImpellerFillTypeOdd
+            : ImpellerFillType.kImpellerFillTypeNonZero;
+        var built = pb.TakePathNew(fillType);
+        if (built is not null)
+        {
+            _nativePathCache[key] = built;
+        }
+        return built;
+    }
+
+    private static uint ScaleColorAlpha(uint argb, float opacity)
+    {
+        if (opacity >= 0.999f) return argb;
+        var a = (uint)MathF.Round(((argb >> 24) & 0xFFu) * Math.Clamp(opacity, 0f, 1f));
+        return (a << 24) | (argb & 0x00FF_FFFFu);
+    }
+
     private DecodedImage? ResolveCommandImage(DisplayList rootFrameList, in DisplayListCommand cmd, out uint version)
     {
         if (cmd.Image is not null)
@@ -3855,6 +4003,10 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         _rasterShadowBlurPaint?.Dispose(); _rasterShadowBlurPaint = null;
         _rasterGradPaint?.Dispose(); _rasterGradPaint = null;
         _rasterImgPaint?.Dispose(); _rasterImgPaint = null;
+        _rasterPathFillPaint?.Dispose(); _rasterPathFillPaint = null;
+        _rasterPathStrokePaint?.Dispose(); _rasterPathStrokePaint = null;
+        foreach (var p in _nativePathCache.Values) p.Dispose();
+        _nativePathCache.Clear();
         foreach (var mf in _blurMaskFilterCache.Values) mf.Dispose();
         _blurMaskFilterCache.Clear();
     }

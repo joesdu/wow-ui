@@ -1,0 +1,42 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param AntEmptyImagePreset ImagePreset = AntEmptyImagePreset.Default
+@param string? Description
+@param bool ShowDescription = true
+
+<template>
+  <div class="ant-empty">
+    <path ref={_imageNode} class="ant-empty-image" style:width={ImageWidth} style:height={ImageHeight} />
+    @if (ShowDescription) {
+      <text class="ant-empty-description">{EffectiveDescription}</text>
+    }
+    <div class="ant-empty-footer">
+      <slot />
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+.ant-empty {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  gap: 8px;
+}
+
+.ant-empty-description {
+  font-size: {token.FontSize};
+  color: {token.ColorTextDescription};
+}
+
+.ant-empty-footer {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0px 0px 0px;
+}
+</style>

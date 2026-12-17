@@ -1,0 +1,27 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@typeparam TItem
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param int Columns = 3
+@param float Gutter = 16f
+@param float? RowGutter
+
+<template>
+  <div ref={_gridRoot} class="ant-masonry" style:gap={Gutter}>
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+.ant-masonry {
+  flex-direction: row;
+  align-items: flex-start;
+}
+
+.ant-masonry-column {
+  flex-direction: column;
+  flex-grow: 1;
+}
+</style>

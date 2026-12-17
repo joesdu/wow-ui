@@ -1,0 +1,25 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param float ItemWidth = 120f
+@param float ItemHeight = 90f
+@param Action<int>? OnChange
+
+<template>
+  <div class="ant-image-preview-group">
+    @for (var item in IndexedSources; key: item.Key) {
+      <AntImage Src={item.Src} Alt={item.Alt} Width={ItemWidth} Height={ItemHeight} Preview={false} />
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="ImageToken">
+.ant-image-preview-group {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+</style>

@@ -1,0 +1,74 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param bool Multiple = false
+@param bool TreeCheckable = false
+@param bool ShowSearch = false
+@param bool TreeDefaultExpandAll = false
+@param bool AllowClear = true
+@param bool Disabled = false
+@param string? Placeholder
+@param Action<IReadOnlyList<string>>? OnChange
+
+<template>
+  <button ref={_triggerNode}
+          class="ant-tree-select"
+          state:disabled={Disabled}
+          tabindex={Disabled ? -1 : 0}
+          onClick={ToggleDropdown}>
+    <text class="ant-tree-select-text" class:ant-tree-select-placeholder={!HasSelection}>{DisplayText}</text>
+    @if (AllowClear && !Disabled && HasSelection) {
+      <button class="ant-tree-select-clear" tabindex="-1" onClick={HandleClearClick}>
+        <AntIcon Name={AntIconName.CloseCircleFilled} Size={12f} />
+      </button>
+    } @else {
+      <AntIcon Name={AntIconName.Down} Size={12f} />
+    }
+  </button>
+</template>
+
+<style scoped lang="less" token="CascaderToken">
+.ant-tree-select {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-width: {token.ControlWidth};
+  height: {token.Alias.ControlHeight};
+  padding: 0px 11px;
+  gap: 8px;
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorder};
+  border-radius: {token.Alias.BorderRadius};
+  background: {token.Alias.ColorBgContainer};
+  color: {token.Alias.ColorText};
+
+  &:hover { border-color: {token.Alias.ColorPrimaryHover}; }
+  &:disabled { opacity: 0.45; }
+}
+
+.ant-tree-select-text {
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorText};
+
+  &.ant-tree-select-placeholder { color: {token.Alias.ColorTextPlaceholder}; }
+}
+
+.ant-tree-select-clear {
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: {token.Alias.ColorTextQuaternary};
+}
+
+.ant-tree-select-dropdown {
+  flex-direction: column;
+  padding: 8px;
+  border-radius: {token.Alias.BorderRadiusLG};
+  background: {token.Bg};
+  box-shadow: {token.Shadow};
+  gap: 6px;
+}
+</style>

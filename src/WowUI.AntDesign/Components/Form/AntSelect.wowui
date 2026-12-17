@@ -1,0 +1,17 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@typeparam TValue
+@stylekey "AntSelect"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <div class="ant-select" />
+</template>
+
+<style scoped lang="less" token="SelectToken">
+.ant-select {
+  flex-direction: row;
+  align-items: center;
+}
+</style>

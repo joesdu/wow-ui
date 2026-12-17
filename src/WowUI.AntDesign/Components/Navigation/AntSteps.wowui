@@ -1,0 +1,194 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param int Current = 0
+@param AntStepsDirection Direction = AntStepsDirection.Horizontal
+@param AntStepStatus Status = AntStepStatus.Process
+@param AntStepsSize Size = AntStepsSize.Default
+@param AntStepsType Type = AntStepsType.Default
+@param bool ProgressDot = false
+@param Action<int>? OnChange
+
+<template>
+  <div class="ant-steps"
+       class:ant-steps-vertical={Direction == AntStepsDirection.Vertical}
+       class:ant-steps-small={Size == AntStepsSize.Small}
+       class:ant-steps-navigation={Type == AntStepsType.Navigation}>
+    @for (var step in ResolvedSteps; key: step.Key) {
+      <div class="ant-steps-item"
+           class:ant-steps-item-finish={step.EffectiveStatus == AntStepStatus.Finish}
+           class:ant-steps-item-process={step.EffectiveStatus == AntStepStatus.Process}
+           class:ant-steps-item-wait={step.EffectiveStatus == AntStepStatus.Wait}
+           class:ant-steps-item-error={step.EffectiveStatus == AntStepStatus.Error}
+           class:ant-steps-item-disabled={step.Item.Disabled}
+           tabindex={step.IsClickable ? 0 : -1}
+           onClick={() => HandleStepClick(step.Index, step.Item)}>
+        <div class="ant-steps-item-head">
+          @if (ProgressDot) {
+            <span class="ant-steps-icon-dot" />
+          } @else {
+            <div class="ant-steps-item-icon">
+              @if (step.Item.Icon != AntIconName.None) {
+                <AntIcon Name={step.Item.Icon} Size={Size == AntStepsSize.Small ? 12f : 16f} />
+              } @else if (step.EffectiveStatus == AntStepStatus.Finish) {
+                <AntIcon Name={AntIconName.Check} Size={Size == AntStepsSize.Small ? 12f : 14f} />
+              } @else if (step.EffectiveStatus == AntStepStatus.Error) {
+                <AntIcon Name={AntIconName.Close} Size={Size == AntStepsSize.Small ? 12f : 14f} />
+              } @else {
+                <text class="ant-steps-icon-num">{step.Index + 1}</text>
+              }
+            </div>
+          }
+          <div class="ant-steps-item-content">
+            <div class="ant-steps-item-title-row">
+              <text class="ant-steps-item-title">{step.Item.Title}</text>
+              @if (!string.IsNullOrEmpty(step.Item.SubTitle)) {
+                <text class="ant-steps-item-subtitle">{step.Item.SubTitle}</text>
+              }
+            </div>
+            @if (!string.IsNullOrEmpty(step.Item.Description)) {
+              <text class="ant-steps-item-description">{step.Item.Description}</text>
+            }
+          </div>
+        </div>
+        @if (!step.IsLast) {
+          <div class="ant-steps-item-tail" class:ant-steps-tail-finish={step.EffectiveStatus == AntStepStatus.Finish} />
+        }
+      </div>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="StepsToken">
+.ant-steps {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 12px;
+
+  &.ant-steps-vertical {
+    flex-direction: column;
+    gap: 16px;
+  }
+}
+
+.ant-steps-item {
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  gap: 12px;
+
+  &.ant-steps-item-disabled {
+    opacity: 0.45;
+  }
+}
+
+.ant-steps-item-head {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.ant-steps-item-icon {
+  align-items: center;
+  justify-content: center;
+  width: {token.IconSize};
+  height: {token.IconSize};
+  border-radius: 999px;
+  background: {token.WaitBg};
+  color: {token.WaitColor};
+  border-width: 1px;
+  border-color: {token.WaitColor};
+  flex-shrink: 0;
+}
+
+.ant-steps-small .ant-steps-item-icon {
+  width: {token.IconSizeSM};
+  height: {token.IconSizeSM};
+}
+
+.ant-steps-item-finish .ant-steps-item-icon {
+  background: {token.FinishBg};
+  border-color: {token.FinishColor};
+  color: {token.FinishColor};
+}
+
+.ant-steps-item-process .ant-steps-item-icon {
+  background: {token.ProcessColor};
+  border-color: {token.ProcessColor};
+  color: {token.Alias.ColorTextLightSolid};
+}
+
+.ant-steps-item-error .ant-steps-item-icon {
+  background: {token.ErrorColor};
+  border-color: {token.ErrorColor};
+  color: {token.Alias.ColorTextLightSolid};
+}
+
+.ant-steps-icon-dot {
+  width: {token.DotSize};
+  height: {token.DotSize};
+  border-radius: 999px;
+  background: {token.WaitColor};
+}
+
+.ant-steps-item-finish .ant-steps-icon-dot,
+.ant-steps-item-process .ant-steps-icon-dot {
+  background: {token.ProcessColor};
+}
+
+.ant-steps-item-error .ant-steps-icon-dot {
+  background: {token.ErrorColor};
+}
+
+.ant-steps-icon-num {
+  font-size: {token.Alias.FontSize};
+}
+
+.ant-steps-item-content {
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ant-steps-item-title-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.ant-steps-item-title {
+  font-size: {token.Alias.FontSizeLG};
+  color: {token.Alias.ColorText};
+  font-weight: 500;
+}
+
+.ant-steps-item-wait .ant-steps-item-title {
+  color: {token.WaitColor};
+}
+
+.ant-steps-item-error .ant-steps-item-title {
+  color: {token.ErrorColor};
+}
+
+.ant-steps-item-subtitle {
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorTextDescription};
+}
+
+.ant-steps-item-description {
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorTextDescription};
+}
+
+.ant-steps-item-tail {
+  height: 1px;
+  flex-grow: 1;
+  background: {token.TailColor};
+
+  &.ant-steps-tail-finish {
+    background: {token.FinishColor};
+  }
+}
+</style>

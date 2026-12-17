@@ -1,0 +1,145 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param AntAlertType Type = AntAlertType.Info
+@param string Message = ""
+@param string? Description
+@param bool ShowIcon = false
+@param bool Closable = false
+@param bool Banner = false
+@param string? CloseText
+@param AntIconName? Icon
+@param Action? OnClose
+@param Action? AfterClose
+
+<template>
+  <div class="ant-alert-host">
+    @if (!IsClosed) {
+      <div class="ant-alert"
+           class:ant-alert-success={EffectiveType == AntAlertType.Success}
+           class:ant-alert-info={EffectiveType == AntAlertType.Info}
+           class:ant-alert-warning={EffectiveType == AntAlertType.Warning}
+           class:ant-alert-error={EffectiveType == AntAlertType.Error}
+           class:ant-alert-with-description={!string.IsNullOrEmpty(Description)}
+           class:ant-alert-banner={Banner}>
+        @if (EffectiveShowIcon) {
+          <div class="ant-alert-icon">
+            <AntIcon Name={EffectiveIcon} Size={string.IsNullOrEmpty(Description) ? 16f : 24f} />
+          </div>
+        }
+        <div class="ant-alert-content">
+          <text class="ant-alert-message">{Message}</text>
+          @if (!string.IsNullOrEmpty(Description)) {
+            <text class="ant-alert-description">{Description}</text>
+          }
+        </div>
+        <slot name="action" />
+        @if (Closable || !string.IsNullOrEmpty(CloseText)) {
+          <button class="ant-alert-close-icon" tabindex="0" onClick={HandleClose}>
+            @if (!string.IsNullOrEmpty(CloseText)) {
+              <text class="ant-alert-close-text">{CloseText}</text>
+            } @else {
+              <AntIcon Name={AntIconName.Close} Size={12f} />
+            }
+          </button>
+        }
+      </div>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="AlertToken">
+.ant-alert-host {
+  flex-direction: column;
+}
+
+.ant-alert {
+  flex-direction: row;
+  align-items: flex-start;
+  padding: {token.PaddingVertical} {token.PaddingHorizontal};
+  border-width: 1px;
+  border-radius: {token.BorderRadius};
+  gap: 8px;
+
+  &.ant-alert-with-description {
+    padding: {token.WithDescriptionPadding};
+    gap: 12px;
+  }
+
+  &.ant-alert-banner {
+    border-width: 0px;
+    border-radius: 0px;
+  }
+
+  &.ant-alert-success {
+    background: {token.Alias.ColorSuccessBg};
+    border-color: {token.Alias.ColorSuccessBorder};
+  }
+
+  &.ant-alert-info {
+    background: {token.Alias.ColorInfoBg};
+    border-color: {token.Alias.ColorInfoBorder};
+  }
+
+  &.ant-alert-warning {
+    background: {token.Alias.ColorWarningBg};
+    border-color: {token.Alias.ColorWarningBorder};
+  }
+
+  &.ant-alert-error {
+    background: {token.Alias.ColorErrorBg};
+    border-color: {token.Alias.ColorErrorBorder};
+  }
+}
+
+.ant-alert-icon {
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ant-alert-success .ant-alert-icon { color: {token.Alias.ColorSuccess}; }
+.ant-alert-info .ant-alert-icon { color: {token.Alias.ColorInfo}; }
+.ant-alert-warning .ant-alert-icon { color: {token.Alias.ColorWarning}; }
+.ant-alert-error .ant-alert-icon { color: {token.Alias.ColorError}; }
+
+.ant-alert-content {
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 4px;
+}
+
+.ant-alert-message {
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorTextHeading};
+  font-weight: 500;
+}
+
+.ant-alert-with-description .ant-alert-message {
+  font-size: {token.Alias.FontSizeLG};
+}
+
+.ant-alert-description {
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorText};
+  line-height: {token.Alias.LineHeight};
+}
+
+.ant-alert-close-icon {
+  align-items: center;
+  justify-content: center;
+  padding: 2px 4px;
+  background: transparent;
+  color: {token.Alias.ColorTextDescription};
+
+  &:hover {
+    color: {token.Alias.ColorText};
+  }
+}
+
+.ant-alert-close-text {
+  font-size: {token.Alias.FontSizeSM};
+}
+</style>

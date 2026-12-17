@@ -1,0 +1,15 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@stylekey "AntGrid"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <div class="ant-row" />
+</template>
+
+<style scoped lang="less" token="AliasToken">
+.ant-row {
+  flex-direction: row;
+}
+</style>

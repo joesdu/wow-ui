@@ -61,7 +61,7 @@ internal static class AntRowGutterRegistry
 /// Ant Design v5 24-column Grid Row container (<c>Row</c>) supporting horizontal and vertical <see cref="Gutter"/>,
 /// <see cref="Wrap"/>, <see cref="Justify"/>, and <see cref="Align"/>.
 /// </summary>
-public sealed class AntRow : AntComponentBase
+public sealed partial class AntRow
 {
     private float _gutterHorizontal;
     private float _gutterVertical;
@@ -143,15 +143,12 @@ public sealed class AntRow : AntComponentBase
         return MountChild(col, arena, RootNode);
     }
 
-    protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables) => AttachArena(ctx.Arena);
+
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
+        var node = rootNode;
         var arena = ctx.Arena;
-        AttachArena(arena);
-
-        var node = ctx.CreateElement(ElementTag.Div, "ant-row");
-        StyleResolver.SetNodeScope(arena, node, AntGridStyles.StyleKey.ScopeId);
-        arena.ToggleClass(node, AntGridStyles.ClassRow, true);
-
         AntRowGutterRegistry.Set(arena, node, _gutterHorizontal);
         ApplyLayout(arena, node);
 
@@ -171,7 +168,6 @@ public sealed class AntRow : AntComponentBase
         MountSlot(ref childCtx, node, ref disposables);
 
         BindConfigThemeIfPresent(arena, node, ref disposables);
-        return node;
     }
 
     protected override void RegisterOwnStyleSheet(
@@ -256,7 +252,7 @@ public sealed class AntRow : AntComponentBase
 /// <see cref="LayoutStyleTable"/> for <see cref="Span"/> (1..24), <see cref="Offset"/>,
 /// <see cref="Order"/>, <see cref="Push"/>, <see cref="Pull"/>, and symmetric horizontal gutter padding.
 /// </summary>
-public sealed class AntCol : AntComponentBase
+public sealed partial class AntCol
 {
     private int _span = AntGridStyles.TotalColumns;
     private int _offset;
@@ -362,15 +358,35 @@ public sealed class AntCol : AntComponentBase
         SyncLayout();
     }
 
-    protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    /// <summary>Optional responsive span overrides matching Ant Design breakpoints (Xs/Sm/Md/Lg/Xl/Xxl).</summary>
+    public int? Xs { get; set; }
+    public int? Sm { get; set; }
+    public int? Md { get; set; }
+    public int? Lg { get; set; }
+    public int? Xl { get; set; }
+    public int? Xxl { get; set; }
+
+    /// <summary>Applies the matching responsive breakpoint span for <paramref name="viewportWidth"/> if configured.</summary>
+    public void ApplyResponsiveBreakpoint(float viewportWidth)
     {
+        int? matched = viewportWidth switch
+        {
+            >= 1600f => Xxl ?? Xl ?? Lg ?? Md ?? Sm ?? Xs,
+            >= 1200f => Xl ?? Lg ?? Md ?? Sm ?? Xs,
+            >= 992f => Lg ?? Md ?? Sm ?? Xs,
+            >= 768f => Md ?? Sm ?? Xs,
+            >= 576f => Sm ?? Xs,
+            _ => Xs
+        };
+        if (matched.HasValue) Span = matched.Value;
+    }
+
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables) => AttachArena(ctx.Arena);
+
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        var outerNode = rootNode;
         var arena = ctx.Arena;
-        AttachArena(arena);
-
-        var outerNode = ctx.CreateElement(ElementTag.Div, "ant-col");
-        StyleResolver.SetNodeScope(arena, outerNode, AntGridStyles.StyleKey.ScopeId);
-        arena.ToggleClass(outerNode, AntGridStyles.ClassCol, true);
-
         _offsetSpacerNode = ctx.CreateElement(ElementTag.Div, "ant-col-offset");
         StyleResolver.SetNodeScope(arena, _offsetSpacerNode, AntGridStyles.StyleKey.ScopeId);
         arena.AppendChild(outerNode, _offsetSpacerNode);
@@ -387,7 +403,6 @@ public sealed class AntCol : AntComponentBase
         MountSlot(ref childCtx, _contentNode, ref disposables);
 
         BindConfigThemeIfPresent(arena, outerNode, ref disposables);
-        return outerNode;
     }
 
     protected override void OnMounted()

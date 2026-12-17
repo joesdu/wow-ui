@@ -1,0 +1,17 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@stylekey "AntDivider"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <div class="ant-divider" />
+</template>
+
+<style scoped lang="less" token="DividerToken">
+.ant-divider {
+  color: {token.TextColor};
+  font-size: {token.Alias.FontSize};
+  line-height: {token.Alias.LineHeight};
+}
+</style>

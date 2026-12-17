@@ -1,0 +1,323 @@
+using WowUI.Core;
+using WowUI.Style;
+
+namespace WowUI.AntDesign;
+
+/// <summary>Hierarchical node descriptor for <see cref="AntTree"/> and <see cref="AntTreeSelect"/>.</summary>
+public sealed record AntTreeNode(
+    string Key,
+    string Title,
+    IReadOnlyList<AntTreeNode>? Children = null,
+    bool Disabled = false,
+    bool DisableCheckbox = false,
+    bool Selectable = true,
+    bool IsLeaf = false,
+    AntIconName Icon = AntIconName.None);
+
+/// <summary>
+/// Ant Design v5 Tree (<c>AntTree.wowui</c> + <c>AntTree.wowui.cs</c>) supporting hierarchical expansion,
+/// cascading checked + half-checked (indeterminate) state reconciliation, strict mode, selection, and search filtering.
+/// </summary>
+public partial class AntTree
+{
+    internal sealed record FlatTreeRow(
+        AntTreeNode Node,
+        int Depth,
+        bool HasChildren,
+        bool IsExpanded,
+        bool IsSelected,
+        bool IsChecked,
+        bool IsHalfChecked)
+    {
+        public EdgeInsets IndentPadding => new(0f, 4f, 0f, Depth * 20f);
+    }
+
+    private readonly ScopedState<IReadOnlyList<AntTreeNode>> _treeData = new(Array.Empty<AntTreeNode>());
+    private readonly ScopedState<string[]> _expandedKeys = new(Array.Empty<string>());
+    private readonly ScopedState<string[]> _selectedKeys = new(Array.Empty<string>());
+    private readonly ScopedState<string[]> _checkedKeys = new(Array.Empty<string>());
+    private readonly ScopedState<string[]> _halfCheckedKeys = new(Array.Empty<string>());
+
+    /// <summary>Root tree nodes.</summary>
+    public IReadOnlyList<AntTreeNode> TreeData
+    {
+        get => _treeData.Value;
+        set => _treeData.Value = value ?? Array.Empty<AntTreeNode>();
+    }
+
+    /// <summary>Currently expanded branch keys.</summary>
+    public IReadOnlyList<string> ExpandedKeys
+    {
+        get => _expandedKeys.Value;
+        set => _expandedKeys.Value = value is null ? Array.Empty<string>() : [.. value];
+    }
+
+    /// <summary>Currently selected node keys.</summary>
+    public IReadOnlyList<string> SelectedKeys
+    {
+        get => _selectedKeys.Value;
+        set => _selectedKeys.Value = value is null ? Array.Empty<string>() : [.. value];
+    }
+
+    /// <summary>Currently fully checked node keys.</summary>
+    public IReadOnlyList<string> CheckedKeys
+    {
+        get => _checkedKeys.Value;
+        set => _checkedKeys.Value = value is null ? Array.Empty<string>() : [.. value];
+    }
+
+    /// <summary>Parent keys in indeterminate (half-checked) state when <see cref="CheckStrictly"/> is <see langword="false"/>.</summary>
+    public IReadOnlyList<string> HalfCheckedKeys => _halfCheckedKeys.Value;
+
+    internal IReadOnlyList<FlatTreeRow> VisibleRows
+    {
+        get
+        {
+            var src = _treeData.Value;
+            var expanded = new HashSet<string>(_expandedKeys.Value, StringComparer.Ordinal);
+            var selected = new HashSet<string>(_selectedKeys.Value, StringComparer.Ordinal);
+            var checkedSet = new HashSet<string>(_checkedKeys.Value, StringComparer.Ordinal);
+            var halfSet = new HashSet<string>(_halfCheckedKeys.Value, StringComparer.Ordinal);
+            var filter = SearchValue?.Trim();
+            var rows = new List<FlatTreeRow>(src.Count * 2);
+            Flatten(src, 0, expanded, selected, checkedSet, halfSet, filter, rows);
+            return rows;
+        }
+    }
+
+    /// <summary>Expands or collapses the branch node with key <paramref name="key"/>.</summary>
+    public void ToggleExpand(string key)
+    {
+        var list = new List<string>(_expandedKeys.Peek());
+        if (!list.Remove(key)) list.Add(key);
+        var next = list.ToArray();
+        _expandedKeys.Value = next;
+        OnExpand?.Invoke(next);
+    }
+
+    /// <summary>Toggles check state for <paramref name="key"/> with full cascading parent/child reconciliation.</summary>
+    public void ToggleCheck(string key)
+    {
+        var node = FindNode(_treeData.Peek(), key);
+        if (node is null || node.Disabled || node.DisableCheckbox) return;
+
+        var checkedSet = new HashSet<string>(_checkedKeys.Peek(), StringComparer.Ordinal);
+        var targetChecked = !checkedSet.Contains(key);
+
+        if (CheckStrictly)
+        {
+            if (targetChecked) checkedSet.Add(key);
+            else checkedSet.Remove(key);
+            var nextStrict = checkedSet.ToArray();
+            _checkedKeys.Value = nextStrict;
+            _halfCheckedKeys.Value = Array.Empty<string>();
+            OnCheck?.Invoke(nextStrict, Array.Empty<string>());
+            return;
+        }
+
+        ApplySubtreeCheck(node, targetChecked, checkedSet);
+
+        // Reconcile ancestor checked / half-checked status bottom-up
+        var halfSet = new HashSet<string>(StringComparer.Ordinal);
+        ReconcileTree(_treeData.Peek(), checkedSet, halfSet);
+
+        var nextChecked = checkedSet.ToArray();
+        var nextHalf = halfSet.ToArray();
+        _checkedKeys.Value = nextChecked;
+        _halfCheckedKeys.Value = nextHalf;
+        OnCheck?.Invoke(nextChecked, nextHalf);
+    }
+
+    /// <summary>Selects or toggles selection of <paramref name="key"/>.</summary>
+    public void SelectKey(string key)
+    {
+        if (!Selectable) return;
+        var node = FindNode(_treeData.Peek(), key);
+        if (node is null || node.Disabled || !node.Selectable) return;
+
+        string[] next;
+        if (Multiple)
+        {
+            var list = new List<string>(_selectedKeys.Peek());
+            if (!list.Remove(key)) list.Add(key);
+            next = list.ToArray();
+        }
+        else
+        {
+            next = [key];
+        }
+
+        _selectedKeys.Value = next;
+        OnSelect?.Invoke(next);
+    }
+
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    {
+        AttachArena(ctx.Arena);
+        if (DefaultExpandAll && _expandedKeys.Peek().Length == 0)
+        {
+            var allBranches = new List<string>();
+            CollectBranchKeys(_treeData.Peek(), allBranches);
+            _expandedKeys.Value = allBranches.ToArray();
+        }
+        _treeData.Attach(ref disposables);
+        _expandedKeys.Attach(ref disposables);
+        _selectedKeys.Attach(ref disposables);
+        _checkedKeys.Attach(ref disposables);
+        _halfCheckedKeys.Attach(ref disposables);
+    }
+
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables) => BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+
+    protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
+    {
+        var token = TreeToken.FromAlias(theme.Alias);
+        ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, 0u);
+    }
+
+    private void HandleNodeClick(FlatTreeRow row)
+    {
+        if (row.Node.Disabled) return;
+        if (DirectoryStyle && row.HasChildren)
+        {
+            ToggleExpand(row.Node.Key);
+        }
+        SelectKey(row.Node.Key);
+    }
+
+    private static AntIconName ResolveNodeIcon(FlatTreeRow row)
+    {
+        if (row.Node.Icon != AntIconName.None) return row.Node.Icon;
+        if (row.HasChildren) return row.IsExpanded ? AntIconName.FolderOpen : AntIconName.Folder;
+        return AntIconName.File;
+    }
+
+    private static AntTreeNode? FindNode(IReadOnlyList<AntTreeNode> nodes, string key)
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var n = nodes[i];
+            if (string.Equals(n.Key, key, StringComparison.Ordinal)) return n;
+            if (n.Children is { Count: > 0 })
+            {
+                var found = FindNode(n.Children, key);
+                if (found is not null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static void ApplySubtreeCheck(AntTreeNode node, bool isChecked, HashSet<string> checkedSet)
+    {
+        if (node.Disabled || node.DisableCheckbox) return;
+        if (isChecked) checkedSet.Add(node.Key);
+        else checkedSet.Remove(node.Key);
+        if (node.Children is { Count: > 0 })
+        {
+            for (var i = 0; i < node.Children.Count; i++)
+            {
+                ApplySubtreeCheck(node.Children[i], isChecked, checkedSet);
+            }
+        }
+    }
+
+    private static void ReconcileTree(IReadOnlyList<AntTreeNode> nodes, HashSet<string> checkedSet, HashSet<string> halfSet)
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var n = nodes[i];
+            if (n.Children is not { Count: > 0 }) continue;
+            ReconcileTree(n.Children, checkedSet, halfSet);
+
+            var checkableChildren = 0;
+            var checkedChildren = 0;
+            var anyHalf = false;
+            for (var c = 0; c < n.Children.Count; c++)
+            {
+                var child = n.Children[c];
+                if (child.Disabled || child.DisableCheckbox) continue;
+                checkableChildren++;
+                if (checkedSet.Contains(child.Key)) checkedChildren++;
+                else if (halfSet.Contains(child.Key)) anyHalf = true;
+            }
+
+            if (checkableChildren == 0) continue;
+
+            if (checkedChildren == checkableChildren)
+            {
+                checkedSet.Add(n.Key);
+                halfSet.Remove(n.Key);
+            }
+            else if (checkedChildren > 0 || anyHalf)
+            {
+                checkedSet.Remove(n.Key);
+                halfSet.Add(n.Key);
+            }
+            else
+            {
+                checkedSet.Remove(n.Key);
+                halfSet.Remove(n.Key);
+            }
+        }
+    }
+
+    private static void CollectBranchKeys(IReadOnlyList<AntTreeNode> nodes, List<string> dest)
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var n = nodes[i];
+            if (n.Children is { Count: > 0 })
+            {
+                dest.Add(n.Key);
+                CollectBranchKeys(n.Children, dest);
+            }
+        }
+    }
+
+    private static bool SubtreeMatchesFilter(AntTreeNode node, string filter)
+    {
+        if (node.Title.Contains(filter, StringComparison.OrdinalIgnoreCase)) return true;
+        if (node.Children is { Count: > 0 })
+        {
+            for (var i = 0; i < node.Children.Count; i++)
+            {
+                if (SubtreeMatchesFilter(node.Children[i], filter)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static void Flatten(
+        IReadOnlyList<AntTreeNode> nodes,
+        int depth,
+        HashSet<string> expanded,
+        HashSet<string> selected,
+        HashSet<string> checkedSet,
+        HashSet<string> halfSet,
+        string? filter,
+        List<FlatTreeRow> dest)
+    {
+        var hasFilter = !string.IsNullOrEmpty(filter);
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var n = nodes[i];
+            if (hasFilter && !SubtreeMatchesFilter(n, filter!)) continue;
+
+            var hasChildren = !n.IsLeaf && n.Children is { Count: > 0 };
+            var isExp = hasChildren && (hasFilter || expanded.Contains(n.Key));
+            dest.Add(new FlatTreeRow(
+                n,
+                depth,
+                hasChildren,
+                isExp,
+                selected.Contains(n.Key),
+                checkedSet.Contains(n.Key),
+                halfSet.Contains(n.Key)));
+
+            if (isExp && n.Children is not null)
+            {
+                Flatten(n.Children, depth + 1, expanded, selected, checkedSet, halfSet, filter, dest);
+            }
+        }
+    }
+}

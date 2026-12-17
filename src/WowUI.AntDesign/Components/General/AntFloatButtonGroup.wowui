@@ -1,0 +1,67 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param AntFloatButtonGroupTrigger Trigger = AntFloatButtonGroupTrigger.None
+@param AntFloatButtonPlacement Placement = AntFloatButtonPlacement.Top
+@param AntFloatButtonShape Shape = AntFloatButtonShape.Circle
+@param AntFloatButtonType Type = AntFloatButtonType.Default
+@param AntIconName Icon = AntIconName.CustomerService
+@param AntIconName CloseIcon = AntIconName.Close
+@param bool? Open
+@param Action<bool>? OnOpenChange
+
+<template>
+  <div class="ant-float-btn-group"
+       class:ant-float-btn-group-square={Shape == AntFloatButtonShape.Square}
+       data-placement={PlacementName}
+       onPointerEnter={HandlePointerEnter}
+       onPointerLeave={HandlePointerLeave}>
+    @if (Trigger == AntFloatButtonGroupTrigger.None || IsGroupOpen) {
+      <div class="ant-float-btn-group-wrap" data-placement={PlacementName}>
+        <slot />
+      </div>
+    }
+    @if (Trigger != AntFloatButtonGroupTrigger.None) {
+      <AntFloatButton Type={Type}
+                      Shape={Shape}
+                      Icon={IsGroupOpen ? CloseIcon : Icon}
+                      OnClick={HandleTriggerClick} />
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="FloatButtonToken">
+.ant-float-btn-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: {token.GroupGap};
+  z-index: {token.ZIndex};
+
+  &[data-placement="left"] {
+    flex-direction: row;
+  }
+
+  &[data-placement="right"] {
+    flex-direction: row-reverse;
+  }
+
+  &[data-placement="bottom"] {
+    flex-direction: column-reverse;
+  }
+}
+
+.ant-float-btn-group-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: {token.GroupGap};
+
+  &[data-placement="left"],
+  &[data-placement="right"] {
+    flex-direction: row;
+  }
+}
+</style>

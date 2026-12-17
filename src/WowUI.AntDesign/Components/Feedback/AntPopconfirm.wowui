@@ -1,0 +1,75 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Controls
+@using WowUI.Core
+@using WowUI.Style
+
+@param string Title = ""
+@param string? Description
+@param string? OkText
+@param string? CancelText
+@param AntButtonType OkType = AntButtonType.Primary
+@param bool ShowCancel = true
+@param AntIconName Icon = AntIconName.ExclamationCircleFilled
+@param OverlayPlacement Placement = OverlayPlacement.Top
+@param bool Disabled = false
+@param bool? Open
+@param Action? OnConfirm
+@param Action? OnCancel
+@param Action<bool>? OnOpenChange
+
+<template>
+  <div ref={_triggerNode} class="ant-popconfirm-trigger" onClick={HandleTriggerClick}>
+    <slot />
+  </div>
+</template>
+
+<style scoped lang="less" token="PopconfirmToken">
+.ant-popconfirm-trigger {
+  flex-direction: row;
+  align-items: center;
+}
+
+.ant-popconfirm-inner {
+  flex-direction: column;
+  min-width: {token.MinWidth};
+  padding: {token.Padding};
+  border-radius: {token.BorderRadius};
+  background: {token.Bg};
+  box-shadow: {token.Shadow};
+  gap: 8px;
+}
+
+.ant-popconfirm-message {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ant-popconfirm-icon {
+  color: {token.IconColor};
+  flex-shrink: 0;
+}
+
+.ant-popconfirm-body {
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ant-popconfirm-title {
+  font-size: {token.Alias.FontSize};
+  font-weight: 600;
+  color: {token.Alias.ColorTextHeading};
+}
+
+.ant-popconfirm-description {
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorText};
+}
+
+.ant-popconfirm-buttons {
+  flex-direction: row;
+  justify-content: flex-end;
+  gap: 8px;
+}
+</style>

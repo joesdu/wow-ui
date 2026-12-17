@@ -1,0 +1,47 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param string Text = ""
+@param ColorRgba? Color
+@param AntBadgeRibbonPlacement Placement = AntBadgeRibbonPlacement.End
+
+<template>
+  <div class="ant-ribbon-wrapper">
+    <slot />
+    <div class="ant-ribbon"
+         class:ant-ribbon-start={Placement == AntBadgeRibbonPlacement.Start}
+         style:background={ResolvedBgColor}>
+      <text class="ant-ribbon-text">{Text}</text>
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="BadgeToken">
+.ant-ribbon-wrapper {
+  position: relative;
+  flex-direction: column;
+}
+
+.ant-ribbon {
+  position: absolute;
+  top: 8px;
+  right: -6px;
+  padding: 2px 8px;
+  border-radius: 2px;
+  background: {token.Alias.ColorPrimary};
+  color: {token.TextColor};
+  z-index: {token.IndicatorZIndex};
+
+  &.ant-ribbon-start {
+    right: auto;
+    left: -6px;
+  }
+}
+
+.ant-ribbon-text {
+  font-size: {token.Alias.FontSize};
+  color: {token.TextColor};
+}
+</style>

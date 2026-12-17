@@ -1,0 +1,22 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <div class="ant-layout-header">
+    <slot />
+  </div>
+</template>
+
+<style scoped lang="less" token="LayoutToken">
+.ant-layout-header {
+  flex-direction: row;
+  align-items: center;
+  height: {token.HeaderHeight};
+  padding: 0px {token.HeaderPaddingInline};
+  background: {token.HeaderBg};
+  color: {token.HeaderColor};
+  flex-shrink: 0;
+}
+</style>

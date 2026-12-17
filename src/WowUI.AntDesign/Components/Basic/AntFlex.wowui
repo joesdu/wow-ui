@@ -1,0 +1,19 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@stylekey "AntFlex"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <div class="ant-flex" />
+</template>
+
+<style scoped lang="less" token="SpaceToken">
+.ant-flex {
+  flex-direction: row;
+
+  &.ant-flex-vertical {
+    flex-direction: column;
+  }
+}
+</style>

@@ -1,0 +1,15 @@
+@namespace WowUI.AntDesign
+@inherits WowComponent
+@stylekey "AntModal"
+@using WowUI.Core
+@using WowUI.Style
+
+<template>
+  <span />
+</template>
+
+<style scoped lang="less" token="ModalToken">
+.ant-modal {
+  flex-direction: column;
+}
+</style>

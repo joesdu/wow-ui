@@ -80,6 +80,23 @@ public sealed class WowImportDirective
     }
 }
 
+/// <summary>Parsed <c>@typeparam T [where T : ...]</c> generic type parameter directive.</summary>
+public sealed class WowTypeParamDirective
+{
+    public string Name { get; }
+    public string? ConstraintClause { get; }
+    public int Line { get; }
+    public WowSourceSpan Span { get; }
+
+    public WowTypeParamDirective(string name, string? constraintClause, int line, WowSourceSpan span = default)
+    {
+        Name = name;
+        ConstraintClause = constraintClause;
+        Line = line;
+        Span = span;
+    }
+}
+
 /// <summary>Parsed <c>@param Type Name [= default]</c> directive.</summary>
 public sealed class WowParamDirective
 {
@@ -131,7 +148,8 @@ public enum WowAttributeKind
     Event = 6,
     Ref = 7,
     Command = 8,
-    SlotTarget = 9
+    SlotTarget = 9,
+    StateBinding = 10
 }
 
 /// <summary>Positioned attribute node on a template element or component tag.</summary>
@@ -449,6 +467,11 @@ public sealed class WowUiDocument
     public int SourceLength { get; set; }
     public string Namespace { get; set; } = "WowUI.Generated";
     public WowSourceSpan NamespaceSpan { get; set; }
+    public string? BaseType { get; set; }
+    public WowSourceSpan BaseTypeSpan { get; set; }
+    public string? StyleKeyName { get; set; }
+    public List<WowTypeParamDirective> TypeParams { get; } = new List<WowTypeParamDirective>();
+    public bool CodeBehindHooks { get; set; }
     public List<string> Usings { get; } = new List<string>();
     public List<WowImportDirective> Imports { get; } = new List<WowImportDirective>();
     public List<WowParamDirective> Params { get; } = new List<WowParamDirective>();

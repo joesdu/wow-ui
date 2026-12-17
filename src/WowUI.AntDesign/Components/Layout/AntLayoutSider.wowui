@@ -1,0 +1,70 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Style
+
+@param float Width = 200f
+@param float CollapsedWidth = 80f
+@param bool Collapsible = false
+@param bool? Collapsed
+@param bool DefaultCollapsed = false
+@param AntSiderTheme Theme = AntSiderTheme.Dark
+@param bool ReverseArrow = false
+@param AntBreakpoint? Breakpoint
+@param Action<bool, AntSiderCollapseType>? OnCollapse
+@param Action<bool>? OnBreakpoint
+
+<template>
+  <div class="ant-layout-sider"
+       class:ant-layout-sider-light={Theme == AntSiderTheme.Light}
+       class:ant-layout-sider-collapsed={IsCollapsed}
+       style:width={EffectiveWidth}>
+    <div class="ant-layout-sider-children">
+      <slot />
+    </div>
+    @if (Collapsible) {
+      <button class="ant-layout-sider-trigger"
+              class:ant-layout-sider-trigger-light={Theme == AntSiderTheme.Light}
+              tabindex="0"
+              onClick={HandleToggleClick}>
+        <slot name="trigger">
+          <AntIcon Name={TriggerIconName} Size={14f} />
+        </slot>
+      </button>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="LayoutToken">
+.ant-layout-sider {
+  flex-direction: column;
+  flex-shrink: 0;
+  background: {token.SiderBg};
+  color: {token.TriggerColor};
+
+  &.ant-layout-sider-light {
+    background: {token.LightSiderBg};
+    color: {token.LightTriggerColor};
+  }
+}
+
+.ant-layout-sider-children {
+  flex-direction: column;
+  flex-grow: 1;
+}
+
+.ant-layout-sider-trigger {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  height: {token.TriggerHeight};
+  background: {token.TriggerBg};
+  color: {token.TriggerColor};
+  flex-shrink: 0;
+
+  &.ant-layout-sider-trigger-light {
+    background: {token.LightTriggerBg};
+    color: {token.LightTriggerColor};
+  }
+}
+</style>

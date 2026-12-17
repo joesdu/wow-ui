@@ -1,0 +1,77 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using System.Collections.Generic
+@using WowUI.Core
+@using WowUI.Style
+
+@param int Length = 6
+@param string? Value
+@param string DefaultValue = ""
+@param bool Mask = false
+@param char MaskChar = '•'
+@param bool Disabled = false
+@param AntControlSize Size = AntControlSize.Middle
+@param AntFormStatus Status = AntFormStatus.Default
+@param Func<string, string>? Formatter
+@param Action<string>? OnChange
+
+<template>
+  <div class="ant-otp"
+       class:ant-otp-sm={Size == AntControlSize.Small}
+       class:ant-otp-lg={Size == AntControlSize.Large}
+       class:ant-otp-error={Status == AntFormStatus.Error}
+       state:disabled={Disabled}
+       tabindex={Disabled ? -1 : 0}
+       onKeyDown={HandleKeyDown}>
+    @for (var cell in Cells; key: cell.Index) {
+      <div class="ant-otp-input" class:ant-otp-input-filled={cell.HasChar}>
+        <text class="ant-otp-char">{cell.Display}</text>
+      </div>
+    }
+  </div>
+</template>
+
+<style scoped lang="less" token="InputToken">
+.ant-otp {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+
+  &:disabled { opacity: 0.45; }
+}
+
+.ant-otp-input {
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlHeight};
+  height: {token.ControlHeight};
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorder};
+  border-radius: {token.Alias.BorderRadius};
+  background: {token.Bg};
+  color: {token.Alias.ColorText};
+
+  &.ant-otp-input-filled {
+    border-color: {token.Alias.ColorPrimary};
+  }
+}
+
+.ant-otp-sm .ant-otp-input {
+  width: {token.ControlHeightSM};
+  height: {token.ControlHeightSM};
+}
+
+.ant-otp-lg .ant-otp-input {
+  width: {token.ControlHeightLG};
+  height: {token.ControlHeightLG};
+}
+
+.ant-otp-error .ant-otp-input {
+  border-color: {token.Alias.ColorError};
+}
+
+.ant-otp-char {
+  font-size: {token.Alias.FontSizeLG};
+  font-weight: 600;
+}
+</style>

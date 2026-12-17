@@ -1416,6 +1416,25 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             }
         }
 
+        // 3c. Native GPU vector path content (SVG icons, progress rings, illustrations)
+        var pathTable = VectorPathTable.TryGetFor(_arena);
+        if (pathTable is not null && pathTable.Count > 0 && pathTable.TryGet(_arena, node, out var vectorSpec) && vectorSpec is not null)
+        {
+            var pathRect = box.Border.Horizontal > 0f || box.Border.Vertical > 0f || box.Padding.Horizontal > 0f || box.Padding.Vertical > 0f
+                ? new LayoutRect(
+                    borderBox.X + box.Border.Left + box.Padding.Left,
+                    borderBox.Y + box.Border.Top + box.Padding.Top,
+                    MathF.Max(0f, borderBox.Width - box.Border.Horizontal - box.Padding.Horizontal),
+                    MathF.Max(0f, borderBox.Height - box.Border.Vertical - box.Padding.Vertical))
+                : borderBox;
+            var layers = vectorSpec.Layers;
+            for (var i = 0; i < layers.Length; i++)
+            {
+                var resolvedLayer = layers[i].ResolveColors(visual.TextColorRgba);
+                target.DrawPath(pathRect, in resolvedLayer);
+            }
+        }
+
         // 4. Inset box-shadows (painted over background inside padding-box, beneath border and children)
         if (hasExplicitShadows || hasStyledShadows)
         {
