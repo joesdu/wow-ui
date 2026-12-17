@@ -1,8 +1,7 @@
 #if IOS
-#pragma warning disable CA1422 // UIScreen.MainScreen compatibility across iOS 15..26 SDKs
-#pragma warning disable CA1711 // Standard UIKit UIApplicationDelegate entry point naming convention
+#pragma warning disable CA1422 // Compatibility across iOS 15..27 SDKs
+#pragma warning disable CA1711 // Standard UIKit UIApplicationDelegate / UISceneDelegate entry point naming convention
 using CoreAnimation;
-using CoreGraphics;
 using Foundation;
 using ObjCRuntime;
 using UIKit;
@@ -15,12 +14,26 @@ using WowUI.Rendering.Abstractions;
 namespace WowUI.Demo.Mobile.Ios;
 
 /// <summary>
-/// iOS <c>UIApplicationDelegate</c> entrypoint hosting <see cref="MobileShowcaseHost"/> inside a
-/// <see cref="CAMetalLayer"/>-backed <see cref="UIView"/> with ProMotion, safe-area, keyboard, and multi-touch routing.
+/// iOS <c>UIApplicationDelegate</c> delegating window creation and foreground/background lifecycle
+/// to <see cref="SceneDelegate"/> via <c>UIApplicationSceneManifest</c> (required on iOS 27+ SDKs).
 /// Compiled when building with <c>-p:EnableIosTarget=true -f net11.0-ios</c>.
 /// </summary>
 [Register("AppDelegate")]
 public sealed class AppDelegate : UIApplicationDelegate
+{
+    public override bool FinishedLaunching(UIApplication application, NSDictionary? launchOptions)
+    {
+        Console.WriteLine("[WowUI.iOS] AppDelegate.FinishedLaunching (UIScene lifecycle)");
+        return true;
+    }
+}
+
+/// <summary>
+/// iOS <c>UIWindowSceneDelegate</c> hosting <see cref="MobileShowcaseHost"/> inside a
+/// <see cref="CAMetalLayer"/>-backed <see cref="UIView"/> with ProMotion, safe-area, keyboard, and multi-touch routing.
+/// </summary>
+[Register("SceneDelegate")]
+public sealed class SceneDelegate : UIWindowSceneDelegate
 {
     private MobilePlatformHost? _platformHost;
     private MobileShowcaseHost? _showcase;
@@ -29,11 +42,23 @@ public sealed class AppDelegate : UIApplicationDelegate
 
     public override UIWindow? Window { get; set; }
 
-    public override bool FinishedLaunching(UIApplication application, NSDictionary? launchOptions)
+    public override void WillConnect(UIScene scene, UISceneSession session, UISceneConnectionOptions connectionOptions)
     {
-        var screen = UIScreen.MainScreen;
-        var scale = (float)screen.Scale;
-        var bounds = screen.Bounds;
+        if (scene is not UIWindowScene windowScene)
+        {
+            return;
+        }
+
+        var bounds = windowScene.CoordinateSpace.Bounds;
+        var scale = (float)windowScene.TraitCollection.DisplayScale;
+        if (scale <= 0f)
+        {
+            scale = (float)windowScene.Screen.Scale;
+        }
+        if (scale <= 0f)
+        {
+            scale = 3f;
+        }
 
         var iosHost = new IosSurfaceHost(new IosSurfaceHostOptions
         {
@@ -47,8 +72,9 @@ public sealed class AppDelegate : UIApplicationDelegate
         _showcase = new MobileShowcaseHost(_platformHost, ownsPlatformHost: true);
 
         var runSmoke = NSProcessInfo.ProcessInfo.Arguments.Any(a => string.Equals(a, "--ios-smoke", StringComparison.OrdinalIgnoreCase));
-        var controller = new WowUiMetalViewController(_platformHost, _showcase, iosHost, runSmoke);
-        Window = new UIWindow(bounds)
+        var controller = new WowUiMetalViewController(_platformHost, _showcase, iosHost, scale, runSmoke);
+
+        Window = new UIWindow(windowScene)
         {
             RootViewController = controller
         };
@@ -67,37 +93,38 @@ public sealed class AppDelegate : UIApplicationDelegate
         });
 
         _platformHost.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
-        Console.WriteLine($"[WowUI.iOS] FinishedLaunching | Bounds={bounds.Width:F0}x{bounds.Height:F0} @{scale:F1}x | Smoke={runSmoke}");
-        return true;
+        Console.WriteLine($"[WowUI.iOS] SceneDelegate.WillConnect | Bounds={bounds.Width:F0}x{bounds.Height:F0} @{scale:F1}x | Smoke={runSmoke}");
     }
 
-    public override void DidEnterBackground(UIApplication application)
+    public override void DidEnterBackground(UIScene scene)
     {
         _platformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Stopped);
         Console.WriteLine($"[WowUI.iOS] DidEnterBackground | Clicks={_showcase?.App.ClickCount.Peek() ?? 0} | Dark={_showcase?.IsDarkTheme ?? false}");
     }
 
-    public override void WillEnterForeground(UIApplication application)
+    public override void WillEnterForeground(UIScene scene)
     {
         _platformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Started);
     }
 
-    public override void OnActivated(UIApplication application)
+    public override void DidBecomeActive(UIScene scene)
     {
         _platformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
         RenderAndFlush(_showcase, forceRender: true);
     }
 
-    public override void OnResignActivation(UIApplication application)
+    public override void WillResignActive(UIScene scene)
     {
         _platformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Paused);
     }
 
-    public override void WillTerminate(UIApplication application)
+    public override void DidDisconnect(UIScene scene)
     {
         _platformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Destroyed);
         _keyboardShowObserver?.Dispose();
         _keyboardHideObserver?.Dispose();
+        _keyboardShowObserver = null;
+        _keyboardHideObserver = null;
         _showcase?.Dispose();
         _showcase = null;
         _platformHost = null;
@@ -127,6 +154,7 @@ public sealed class AppDelegate : UIApplicationDelegate
         MobilePlatformHost platformHost,
         MobileShowcaseHost showcase,
         IosSurfaceHost iosHost,
+        float initialScale,
         bool runSmoke) : UIViewController
     {
         private WowUiMetalView? _metalView;
@@ -138,7 +166,7 @@ public sealed class AppDelegate : UIApplicationDelegate
             _metalView = new WowUiMetalView
             {
                 MultipleTouchEnabled = true,
-                ContentScaleFactor = UIScreen.MainScreen.Scale
+                ContentScaleFactor = initialScale
             };
             View = _metalView;
         }
