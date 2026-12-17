@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 500">
+    <defs>
+        <linearGradient id="glass" x2="1" y2=".45">
+            <stop stop-color="#17365d"/><stop offset=".5" stop-color="#245999"/><stop offset="1" stop-color="#132848"/>
+        </linearGradient>
+        <linearGradient id="mint" x2=".85" y2="1">
+            <stop stop-color="#d4ffe4"/><stop offset=".55" stop-color="#5dffcf"/><stop offset="1" stop-color="#12bfc5"/>
+        </linearGradient>
+        <linearGradient id="edge">
+            <stop stop-color="#28cda9"/><stop offset=".47" stop-color="#126c79"/><stop offset=".51" stop-color="#05a498"/><stop offset="1" stop-color="#17677e"/>
+        </linearGradient>
+        <pattern id="grid" width="48" height="24" patternUnits="userSpaceOnUse">
+            <path d="M0 0L48 24M0 24L48 0" stroke="#91faff" opacity=".36"/>
+        </pattern>
+        <path id="tile" d="M-216 -12L-24 -108Q0 -120 24 -108L216 -12Q240 0 216 12L24 108Q0 120 -24 108L-216 12Q-240 0 -216 -12Z"/>
+        <path id="rim" d="M-228 0V15Q-228 21 -216 27L-24 123Q0 135 24 123L216 27Q228 21 228 15V0Z"/>
+    </defs>
+    <g transform="translate(280 354)" stroke="#5186ee" stroke-width="1.5">
+        <use href="#rim" fill="#122653"/><use href="#tile" fill="url(#glass)"/><use href="#tile" fill="url(#grid)"/>
+        <g transform="translate(0 -104)" stroke="#50d5ff">
+            <use href="#rim" fill="#0a526f"/><use href="#tile" fill="#115271"/>
+            <g transform="matrix(.8 .4 -.8 .4 0 0)" fill="#197da2" stroke="#82efff" stroke-width="2">
+                <rect x="-116" y="-116" width="232" height="54" rx="12"/>
+                <rect x="-116" y="-46" width="62" height="162" rx="12"/>
+                <rect x="-38" y="-46" width="154" height="162" rx="12"/>
+            </g>
+        </g>
+        <g transform="translate(0 -208)" stroke="#92ffe9">
+            <use href="#rim" fill="url(#edge)"/><use href="#tile" fill="url(#mint)"/>
+            <path d="M-130 -56L-60 62L0 -32L60 62L130 -56" transform="matrix(.81 .405 -.81 .405 0 0)" stroke="#082233" stroke-width="39" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        </g>
+        <path d="M-228 -193V0M228 -193V0M0 -79V114" stroke="#96ebff" stroke-dasharray="3 6"/>
+        <g fill="#abffed" stroke="none"><circle cx="-228" r="4"/><circle cx="228" r="4"/><circle cy="114" r="4"/></g>
+    </g>
+</svg>

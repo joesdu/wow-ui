@@ -3,6 +3,12 @@
 > 本文件是 WowUI 的**唯一执行计划**。设计原理见 [ARCHITECTURE.md](ARCHITECTURE.md)，代理工作约束见 [AGENTS.md](../AGENTS.md)。
 > 当两者冲突时：**执行顺序与范围以本文件为准，设计细节以 ARCHITECTURE.md 为准**；发现冲突需同步修正。
 
+## 项目展示
+
+- [x] WEB-01 GitHub Social preview 与 Pages 首页。完成于 2026-12-17；验证：Edge 导出 `social-preview.png`（1280×640），`build/verify.ps1` 重建零警告、848 项测试及无头演示通过。
+- [x] WEB-02 将分享图模板与 PNG 归入仓库根目录 `social-preview/`。完成于 2026-12-17；验证：本地核对 `og:image` 对应文件及模板 SVG 路径。
+- [x] WEB-03 从 `gh-pages` 根目录发布网站，分享图保留在 `main`。完成于 2026-12-17；验证：Pages 状态 `built`，首页、CSS、SVG 均返回 HTTP 200；标准验收 849 项测试及无头演示通过。下一个任务：暂无。
+
 ## 使用规则
 
 1. 按里程碑顺序推进（M0 → M10），里程碑内按编号顺序推进；除非用户明确调整优先级。
