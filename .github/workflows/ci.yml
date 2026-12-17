@@ -315,6 +315,7 @@ jobs:
     runs-on: macos-latest
     needs:
       - commit-attribution-guard
+      - cross-platform
     steps:
       - name: Checkout
         uses: actions/checkout@v4

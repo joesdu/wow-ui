@@ -1,5 +1,6 @@
 #if IOS
 #pragma warning disable CA1422 // UIScreen.MainScreen compatibility across iOS 15..26 SDKs
+#pragma warning disable CA1711 // Standard UIKit UIApplicationDelegate entry point naming convention
 using CoreAnimation;
 using CoreGraphics;
 using Foundation;
@@ -347,5 +348,6 @@ public sealed class AppDelegate : UIApplicationDelegate
         }
     }
 }
+#pragma warning restore CA1711
 #pragma warning restore CA1422
 #endif
