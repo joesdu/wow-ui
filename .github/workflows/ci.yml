@@ -328,7 +328,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dotnet --info | head -n 20
+          dotnet --version
           dotnet workload install ios --skip-manifest-update
           dotnet workload list
           ls -d /Applications/Xcode*.app
@@ -374,11 +374,10 @@ jobs:
             -warnaserror \
             -nologo
 
-          APP_DEV=$(find samples/WowUI.Demo.Mobile/bin/Release/net11.0-ios/ios-arm64 -maxdepth 2 -name "*.app" -type d | head -n 1)
+          APP_DEV=$(find samples/WowUI.Demo.Mobile/bin/Release/net11.0-ios/ios-arm64 -maxdepth 2 -name "*.app" -type d | sed -n '1p')
           echo "IOS_DEVICE_APP=$APP_DEV" | tee -a artifacts/ios/ios-macho-inspect.txt
           test -d "$APP_DEV"
-          find "$APP_DEV" -maxdepth 3 | head -n 40
-          IMPELLER_DEV=$(find "$APP_DEV" -path "*impeller.framework/impeller" | head -n 1)
+          IMPELLER_DEV=$(find "$APP_DEV" -path "*impeller.framework/impeller" | sed -n '1p')
           echo "IOS_DEVICE_IMPELLER=$IMPELLER_DEV" | tee -a artifacts/ios/ios-macho-inspect.txt
           test -f "$IMPELLER_DEV"
           file "$IMPELLER_DEV" | tee -a artifacts/ios/ios-macho-inspect.txt
@@ -396,12 +395,11 @@ jobs:
             -warnaserror \
             -nologo
 
-          APP_SIM=$(find samples/WowUI.Demo.Mobile/bin/Release/net11.0-ios/iossimulator-arm64 -maxdepth 2 -name "*.app" -type d | head -n 1)
+          APP_SIM=$(find samples/WowUI.Demo.Mobile/bin/Release/net11.0-ios/iossimulator-arm64 -maxdepth 2 -name "*.app" -type d | sed -n '1p')
           echo "IOS_SIM_APP=$APP_SIM" | tee -a artifacts/ios/ios-macho-inspect.txt
           echo "IOS_SIM_APP=$APP_SIM" >> "$GITHUB_ENV"
           test -d "$APP_SIM"
-          find "$APP_SIM" -maxdepth 3 | head -n 40
-          IMPELLER_SIM=$(find "$APP_SIM" -path "*impeller.framework/impeller" | head -n 1)
+          IMPELLER_SIM=$(find "$APP_SIM" -path "*impeller.framework/impeller" | sed -n '1p')
           echo "IOS_SIM_IMPELLER=$IMPELLER_SIM" | tee -a artifacts/ios/ios-macho-inspect.txt
           test -f "$IMPELLER_SIM"
           file "$IMPELLER_SIM" | tee -a artifacts/ios/ios-macho-inspect.txt
