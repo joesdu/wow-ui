@@ -410,11 +410,22 @@ public static class HotReloadStyleEvaluator
                     break;
 
                 case "justify-content":
-                    if (string.Equals(raw, "center", StringComparison.OrdinalIgnoreCase)) rb.JustifyCenter();
+                    if (string.Equals(raw, "flex-start", StringComparison.OrdinalIgnoreCase) || string.Equals(raw, "start", StringComparison.OrdinalIgnoreCase))
+                        rb.JustifyContent(0);
+                    else if (string.Equals(raw, "center", StringComparison.OrdinalIgnoreCase)) rb.JustifyCenter();
+                    else if (string.Equals(raw, "flex-end", StringComparison.OrdinalIgnoreCase) || string.Equals(raw, "end", StringComparison.OrdinalIgnoreCase))
+                        rb.JustifyContent(2);
+                    else if (string.Equals(raw, "space-between", StringComparison.OrdinalIgnoreCase)) rb.JustifyContent(3);
+                    else if (string.Equals(raw, "space-around", StringComparison.OrdinalIgnoreCase)) rb.JustifyContent(4);
                     break;
 
                 case "align-items":
-                    if (string.Equals(raw, "center", StringComparison.OrdinalIgnoreCase)) rb.AlignCenter();
+                    if (string.Equals(raw, "stretch", StringComparison.OrdinalIgnoreCase)) rb.AlignItems(0);
+                    else if (string.Equals(raw, "flex-start", StringComparison.OrdinalIgnoreCase) || string.Equals(raw, "start", StringComparison.OrdinalIgnoreCase))
+                        rb.AlignItems(1);
+                    else if (string.Equals(raw, "center", StringComparison.OrdinalIgnoreCase)) rb.AlignCenter();
+                    else if (string.Equals(raw, "flex-end", StringComparison.OrdinalIgnoreCase) || string.Equals(raw, "end", StringComparison.OrdinalIgnoreCase))
+                        rb.AlignItems(3);
                     break;
             }
         }
@@ -456,12 +467,50 @@ public static class HotReloadStyleEvaluator
     {
         width = 0f;
         color = token.ColorBorder;
-        var parts = raw.Split(WhitespaceSeparators, StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length < 2) return false;
+        var parts = SplitTopLevelWhitespace(raw);
+        if (parts.Count < 2) return false;
         if (!TryEvaluateFloat(parts[0], in token, out width)) return false;
 
         var colorPart = parts[^1];
         return TryEvaluateColor(colorPart, in token, out color);
+    }
+
+    private static List<string> SplitTopLevelWhitespace(string raw)
+    {
+        var result = new List<string>(4);
+        var parenDepth = 0;
+        var braceDepth = 0;
+        var tokenStart = -1;
+
+        for (var i = 0; i < raw.Length; i++)
+        {
+            var ch = raw[i];
+            if (ch == '(') parenDepth++;
+            else if (ch == ')' && parenDepth > 0) parenDepth--;
+            else if (ch == '{') braceDepth++;
+            else if (ch == '}' && braceDepth > 0) braceDepth--;
+
+            var isWs = ch is ' ' or '\t' or '\r' or '\n';
+            if (isWs && parenDepth == 0 && braceDepth == 0)
+            {
+                if (tokenStart >= 0)
+                {
+                    result.Add(raw.Substring(tokenStart, i - tokenStart));
+                    tokenStart = -1;
+                }
+            }
+            else if (tokenStart < 0)
+            {
+                tokenStart = i;
+            }
+        }
+
+        if (tokenStart >= 0)
+        {
+            result.Add(raw.Substring(tokenStart));
+        }
+
+        return result;
     }
 
     private static bool TryEvaluateFontWeight(string raw, in AliasToken token, out int weight)
@@ -506,14 +555,14 @@ public static class HotReloadStyleEvaluator
         return float.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
     }
 
-    /// <summary>Evaluates a hex/rgb/rgba/transparent color literal or {token.*} expression without reflection.</summary>
+    /// <summary>Evaluates a hex/rgb/rgba/transparent color literal, {token.*} expression, or LESS color expression without reflection.</summary>
     public static bool TryEvaluateColor(string raw, in AliasToken token, out ColorRgba color)
     {
         var trimmed = raw.Trim();
         if (trimmed.StartsWith('{') && trimmed.EndsWith('}'))
         {
             var expr = trimmed.Substring(1, trimmed.Length - 2).Trim();
-            return TryResolveTokenColor(expr, in token, out color);
+            return TryEvaluateColorExpression(expr, in token, out color);
         }
 
         if (string.Equals(trimmed, "transparent", StringComparison.OrdinalIgnoreCase))
@@ -535,6 +584,131 @@ public static class HotReloadStyleEvaluator
 
         color = default;
         return false;
+    }
+
+    private static bool TryEvaluateColorExpression(string expr, in AliasToken token, out ColorRgba color)
+    {
+        expr = UnwrapOuterParens(expr.Trim());
+        if (TryResolveTokenColor(expr, in token, out color))
+        {
+            return true;
+        }
+
+        // ColorRgba.FromHex("#RRGGBB")
+        if (expr.StartsWith("ColorRgba.FromHex(", StringComparison.Ordinal) && expr.EndsWith(')'))
+        {
+            var arg = expr.Substring("ColorRgba.FromHex(".Length, expr.Length - "ColorRgba.FromHex(".Length - 1).Trim().Trim('"');
+            return TryParseHexColor(arg.AsSpan(), out color);
+        }
+
+        // ({colorCode}).WithAlpha({amtCode})
+        const string withAlphaMarker = ").WithAlpha(";
+        var waIdx = expr.LastIndexOf(withAlphaMarker, StringComparison.Ordinal);
+        if (waIdx > 0 && expr.EndsWith(')'))
+        {
+            var innerColorExpr = expr.Substring(0, waIdx + 1);
+            var alphaStr = expr.Substring(waIdx + withAlphaMarker.Length, expr.Length - (waIdx + withAlphaMarker.Length) - 1);
+            if (TryEvaluateColorExpression(innerColorExpr, in token, out var baseCol) && TryParseCSharpFloatLiteral(alphaStr, out var alpha))
+            {
+                color = baseCol.WithAlpha(alpha);
+                return true;
+            }
+        }
+
+        // FastColor.Lighten(c, amt) / FastColor.Darken(c, amt)
+        if (expr.StartsWith("FastColor.Lighten(", StringComparison.Ordinal) && expr.EndsWith(')'))
+        {
+            var args = SplitTopLevelArgs(expr.Substring("FastColor.Lighten(".Length, expr.Length - "FastColor.Lighten(".Length - 1));
+            if (args.Count == 2 && TryEvaluateColorExpression(args[0], in token, out var c) && TryParseCSharpFloatLiteral(args[1], out var amt))
+            {
+                color = FastColor.Lighten(c, amt);
+                return true;
+            }
+        }
+
+        if (expr.StartsWith("FastColor.Darken(", StringComparison.Ordinal) && expr.EndsWith(')'))
+        {
+            var args = SplitTopLevelArgs(expr.Substring("FastColor.Darken(".Length, expr.Length - "FastColor.Darken(".Length - 1));
+            if (args.Count == 2 && TryEvaluateColorExpression(args[0], in token, out var c) && TryParseCSharpFloatLiteral(args[1], out var amt))
+            {
+                color = FastColor.Darken(c, amt);
+                return true;
+            }
+        }
+
+        // FastColor.Mix(b, a, weight)
+        if (expr.StartsWith("FastColor.Mix(", StringComparison.Ordinal) && expr.EndsWith(')'))
+        {
+            var args = SplitTopLevelArgs(expr.Substring("FastColor.Mix(".Length, expr.Length - "FastColor.Mix(".Length - 1));
+            if (args.Count == 3
+                && TryEvaluateColorExpression(args[0], in token, out var bCol)
+                && TryEvaluateColorExpression(args[1], in token, out var aCol)
+                && TryParseCSharpFloatLiteral(args[2], out var w))
+            {
+                color = FastColor.Mix(bCol, aCol, w);
+                return true;
+            }
+        }
+
+        if (expr.StartsWith('#'))
+        {
+            return TryParseHexColor(expr.AsSpan(), out color);
+        }
+
+        color = default;
+        return false;
+    }
+
+    private static string UnwrapOuterParens(string s)
+    {
+        while (s.Length >= 2 && s[0] == '(' && s[^1] == ')')
+        {
+            var depth = 0;
+            var wrapsAll = true;
+            for (var i = 0; i < s.Length; i++)
+            {
+                if (s[i] == '(') depth++;
+                else if (s[i] == ')')
+                {
+                    depth--;
+                    if (depth == 0 && i < s.Length - 1)
+                    {
+                        wrapsAll = false;
+                        break;
+                    }
+                }
+            }
+            if (!wrapsAll || depth != 0) break;
+            s = s.Substring(1, s.Length - 2).Trim();
+        }
+        return s;
+    }
+
+    private static List<string> SplitTopLevelArgs(string raw)
+    {
+        var result = new List<string>(3);
+        var depth = 0;
+        var start = 0;
+        for (var i = 0; i < raw.Length; i++)
+        {
+            var ch = raw[i];
+            if (ch == '(') depth++;
+            else if (ch == ')' && depth > 0) depth--;
+            else if (ch == ',' && depth == 0)
+            {
+                result.Add(raw.Substring(start, i - start).Trim());
+                start = i + 1;
+            }
+        }
+        if (start <= raw.Length) result.Add(raw.Substring(start).Trim());
+        return result;
+    }
+
+    private static bool TryParseCSharpFloatLiteral(string raw, out float value)
+    {
+        var s = raw.Trim();
+        if (s.EndsWith('f') || s.EndsWith('F')) s = s[..^1].Trim();
+        return float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
     }
 
     private static bool TryResolveTokenFloat(string expr, in AliasToken token, out float value)

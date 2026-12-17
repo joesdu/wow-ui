@@ -16,6 +16,8 @@
     <SelfContained>true</SelfContained>
   </PropertyGroup>
   <ItemGroup>
+    <AdditionalFiles Include="**\*.wowui" />
+    <Watch Include="**\*.wowui" />
     <Watch Include="..\WowUI.Demo.Shared\**\*.wowui" />
   </ItemGroup>
   <ItemGroup Condition="'$(Configuration)' != 'Debug'">
@@ -27,5 +29,13 @@
     <ProjectReference Include="..\..\src\WowUI.Platform.Desktop\WowUI.Platform.Desktop.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Rendering.Impeller\WowUI.Rendering.Impeller.csproj" />
     <ProjectReference Include="..\..\src\WowUI.DevTools\WowUI.DevTools.csproj" />
+    <!-- Roslyn Incremental Source Generator for local .wowui components -->
+    <ProjectReference Include="..\..\src\WowUI.Compiler\WowUI.Compiler.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\WowUI.Compiler.Core\WowUI.Compiler.Core.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      SetTargetFramework="TargetFramework=netstandard2.0" />
   </ItemGroup>
 </Project>

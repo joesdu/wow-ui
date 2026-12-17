@@ -59,6 +59,7 @@ var animationTest = args.Contains("--animation-test", StringComparer.OrdinalIgno
 var a11yTest = args.Contains("--a11y-test", StringComparer.OrdinalIgnoreCase);
 var devtoolsTest = args.Contains("--devtools-test", StringComparer.OrdinalIgnoreCase);
 var perfShowcaseTest = args.Contains("--perf-showcase-test", StringComparer.OrdinalIgnoreCase);
+var compatShowcaseTest = args.Contains("--compat-showcase-test", StringComparer.OrdinalIgnoreCase);
 var basicDemoMode = args.Contains("--basic", StringComparer.OrdinalIgnoreCase);
 var singleThreadMode = args.Contains("--single-thread", StringComparer.OrdinalIgnoreCase);
 var eagerFonts = args.Contains("--eager-fonts", StringComparer.OrdinalIgnoreCase);
@@ -109,7 +110,7 @@ if (!OperatingSystem.IsWindows())
     return 0;
 }
 
-return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, animationTest, a11yTest, devtoolsTest, perfShowcaseTest, basicDemoMode, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
+return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, animationTest, a11yTest, devtoolsTest, perfShowcaseTest, compatShowcaseTest, basicDemoMode, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
 
 static int RunNativeWin32ImpellerDemo(
     int smokeTestFrames,
@@ -127,6 +128,7 @@ static int RunNativeWin32ImpellerDemo(
     bool a11yTest,
     bool devtoolsTest,
     bool perfShowcaseTest,
+    bool compatShowcaseTest,
     bool basicDemoMode,
     bool singleThreadMode,
     bool eagerFonts,
@@ -139,7 +141,7 @@ static int RunNativeWin32ImpellerDemo(
     var isAutomatedLegacyTest = smokeTestFrames > 0 || idleTestMs > 0 || resizeTest || inputTest
         || textMeasureTest || textTypographyTest || repaintBoundaryTest || dualThreadTest
         || compositorTest || effectsTest || imageTest || animationTest || a11yTest || devtoolsTest;
-    var startInPerfLab = !basicDemoMode && (perfShowcaseTest || !isAutomatedLegacyTest);
+    var startInPerfLab = !basicDemoMode && (perfShowcaseTest || compatShowcaseTest || !isAutomatedLegacyTest);
 
     Console.WriteLine(startInPerfLab
         ? "=== WowUI Native GPU Performance Lab (Win32 + Avalonia.NImpeller Vulkan + .NET 11) ==="
@@ -214,7 +216,8 @@ static int RunNativeWin32ImpellerDemo(
     DevToolsAgent? devToolsRef = null;
     HotReloadMountHandle<ShowcaseApp>? showcaseHandle = null;
     IHotReloadStyleSubscription? showcaseWatcher = null;
-    PerfStressDashboard? perfDashboard = null;
+    HotReloadMountHandle<PerfLabApp>? perfLabHandle = null;
+    IHotReloadStyleSubscription? perfLabWatcher = null;
 
     void ClearTransientInputState()
     {
@@ -245,14 +248,17 @@ static int RunNativeWin32ImpellerDemo(
     void ApplyCurrentTheme()
     {
         var theme = configProvider.Theme.Value;
-        if (perfDashboard is not null && !perfDashboard.RootNode.IsNone && arena.IsAlive(perfDashboard.RootNode))
+        pipeline.ClearColorRgba = theme.Alias.ColorBgLayout.Packed;
+        if (perfLabHandle is not null)
         {
-            pipeline.ClearColorRgba = (theme.Alias.Map.IsDark ? new ColorRgba(11, 15, 23, 255) : theme.Alias.ColorBgLayout).Packed;
-            perfDashboard.ApplyTheme(arena, in theme);
+            var lab = perfLabHandle.Component;
+            if (!HotReloadFeature.IsSupported || perfLabWatcher is null || !perfLabWatcher.ReapplyForTheme(theme))
+            {
+                lab.ApplyTheme(arena, theme, perfLabHandle.StyleCache);
+            }
         }
         else if (showcaseHandle is not null)
         {
-            pipeline.ClearColorRgba = theme.Alias.ColorBgLayout.Packed;
             var currentApp = showcaseHandle.Component;
             currentApp.LiveThemeText.Value = activeThemeLabel;
             if (!HotReloadFeature.IsSupported || showcaseWatcher is null || !showcaseWatcher.ReapplyForTheme(theme))
@@ -356,7 +362,7 @@ static int RunNativeWin32ImpellerDemo(
         {
             showcaseHandle.Component.IsInspectorOn.Value = enabled;
         }
-        perfDashboard?.SetF12Active(enabled);
+        perfLabHandle?.Component.SetF12Active(enabled);
         devToolsRef.Overlay.ShowLayoutBounds = enabled;
         if (enabled)
         {
@@ -395,12 +401,10 @@ static int RunNativeWin32ImpellerDemo(
     void MountBasicShowcase()
     {
         ClearTransientInputState();
-        if (perfDashboard is not null)
-        {
-            perfDashboard.Unmount(arena);
-            perfDashboard.Dispose();
-            perfDashboard = null;
-        }
+        perfLabWatcher?.Dispose();
+        perfLabWatcher = null;
+        perfLabHandle?.Dispose();
+        perfLabHandle = null;
 
         if (showcaseHandle is not null) return;
 
@@ -500,25 +504,90 @@ static int RunNativeWin32ImpellerDemo(
         showcaseHandle?.Dispose();
         showcaseHandle = null;
 
-        if (perfDashboard is not null) return;
+        if (perfLabHandle is not null) return;
 
-        perfDashboard = new PerfStressDashboard(
-            pipeline,
-            rasterMsProvider: () => backend.LastRasterMs,
-            executionModeProvider: () => backend.ExecutionMode.ToString(),
-            presentedFramesProvider: () => backend.GpuPresentedFrames);
-        perfDashboard.OnCycleTheme = CycleTheme;
-        perfDashboard.OnToggleF12 = ToggleF12;
-        perfDashboard.OnSwitchToBasicDemo = MountBasicShowcase;
-        perfDashboard.Mount(arena, root);
-        perfDashboard.SetF12Active(f12Enabled);
+        perfLabHandle = HotReloadHost.Mount(new HotReloadMountOptions<PerfLabApp>
+        {
+            Key = "PerfLabApp",
+            Arena = arena,
+            ParentNode = root,
+            Scheduler = reactive,
+            InitialStyleCache = configProvider.StyleCache,
+            Factory = static () => new PerfLabApp(),
+            WakeUiLoop = window.PostWakeUp,
+            BeforeUnmount = ClearTransientInputState,
+            CaptureState = (lab, bag) =>
+            {
+                bag.Set("PerfLab.IsPerfTab", lab.IsPerfTab.Peek());
+                bag.Set("PerfLab.IsPlaying", lab.IsPlaying.Peek());
+                bag.Set("PerfLab.IsVsyncEnabled", lab.IsVsyncEnabled.Peek());
+                bag.Set("PerfLab.LoadTier", (int)lab.LoadTier);
+            },
+            RestoreState = (lab, bag) =>
+            {
+                if (bag.TryGet<bool>("PerfLab.IsPerfTab", out var isPerf)) lab.IsPerfTab.Value = isPerf;
+                if (bag.TryGet<bool>("PerfLab.IsPlaying", out var playing)) lab.IsPlaying.Value = playing;
+                if (bag.TryGet<bool>("PerfLab.IsVsyncEnabled", out var vsync)) lab.IsVsyncEnabled.Value = vsync;
+            },
+            ConfigureAndApplyTheme = (lab, a, cache) =>
+            {
+                lab.OnCycleTheme = CycleTheme;
+                lab.OnToggleF12 = ToggleF12;
+                lab.OnSwitchToBasicDemo = MountBasicShowcase;
+                lab.SetF12Active(f12Enabled);
+                lab.ApplyTheme(a, configProvider.Theme.Value, cache);
+                lab.AttachRuntime(
+                    a,
+                    pipeline,
+                    cache,
+                    themeProvider: () => configProvider.Theme.Value,
+                    rasterMsProvider: () => backend.LastRasterMs,
+                    executionModeProvider: () => backend.ExecutionMode.ToString(),
+                    presentedFramesProvider: () => backend.GpuPresentedFrames);
+            },
+            OnError = ex => Console.Error.WriteLine($"[HotReload Error] PerfLabApp: {ex.Message}")
+        });
+
+        if (compatShowcaseTest)
+        {
+            perfLabHandle.Component.SelectCompatTab();
+        }
+
+        if (HotReloadFeature.IsSupported)
+        {
+            var perfLabWowUiPath = ResolvePerfLabWowUiPath();
+            if (File.Exists(perfLabWowUiPath))
+            {
+                perfLabWatcher = HotReloadHost.AttachStyleWatcher(perfLabHandle, new WowUiStyleWatcherOptions
+                {
+                    FilePath = perfLabWowUiPath,
+                    ScopeId = PerfLabApp.StyleKey.ScopeId,
+                    ThemeProvider = () => configProvider.Theme.Value,
+                    DebounceDelay = TimeSpan.FromMilliseconds(20),
+                    OnStyleSwapped = (_, swap) =>
+                    {
+                        if (devToolsPanel is { IsOpen: true }) devToolsPanel.Refresh();
+                        pipeline.RequestFrame();
+                        Console.WriteLine($"[HotReload Style] {Path.GetFileName(swap.FilePath)} Swap=#{swap.SwapGeneration} ({swap.TotalEndToEndMs:F1}ms, {swap.UpdatedNodes} nodes)");
+                    },
+                    OnTemplatePatched = patch =>
+                    {
+                        if (devToolsPanel is { IsOpen: true }) devToolsPanel.Refresh();
+                        pipeline.RequestFrame();
+                        Console.WriteLine($"[HotReload Template] {Path.GetFileName(patch.FilePath)} Patch=#{patch.PatchGeneration} ({patch.TotalEndToEndMs:F1}ms, text={patch.TextUpdatedNodes}, class={patch.ClassUpdatedNodes})");
+                    }
+                });
+                Console.WriteLine($"[HotReload] Active (Debug) — watching {perfLabWowUiPath}");
+            }
+        }
+
         ApplyCurrentTheme();
         pipeline.RequestFrame();
     }
 
     void TogglePerfLabMode()
     {
-        if (perfDashboard is not null)
+        if (perfLabHandle is not null)
         {
             MountBasicShowcase();
         }
@@ -616,7 +685,7 @@ static int RunNativeWin32ImpellerDemo(
                 window.SetCursor(CursorKind.Crosshair);
             }
         }
-        perfDashboard?.NotifyHoveredNode(hit);
+        perfLabHandle?.Component.NotifyHoveredNode(hit);
     };
 
     var pickerConsumedDown = false;
@@ -710,20 +779,23 @@ static int RunNativeWin32ImpellerDemo(
 
         switch (vk)
         {
+            case VirtualKey.Tab:
+                perfLabHandle?.Component.ToggleLabTab();
+                break;
             case VirtualKey.M:
                 TogglePerfLabMode();
                 break;
             case VirtualKey.V:
-                perfDashboard?.ToggleVsync();
+                perfLabHandle?.Component.ToggleVsync();
                 break;
             case VirtualKey.D1:
-                perfDashboard?.SetLoadTier(PerfLoadTier.Normal);
+                perfLabHandle?.Component.SetLoadTier(PerfLoadTier.Normal);
                 break;
             case VirtualKey.D2:
-                perfDashboard?.SetLoadTier(PerfLoadTier.Heavy);
+                perfLabHandle?.Component.SetLoadTier(PerfLoadTier.Heavy);
                 break;
             case VirtualKey.D3:
-                perfDashboard?.SetLoadTier(PerfLoadTier.Ultra);
+                perfLabHandle?.Component.SetLoadTier(PerfLoadTier.Ultra);
                 break;
         }
     };
@@ -756,9 +828,9 @@ static int RunNativeWin32ImpellerDemo(
                 break;
             case DesktopKey.Space:
             case DesktopKey.Enter:
-                if (perfDashboard is not null)
+                if (perfLabHandle is not null)
                 {
-                    perfDashboard.TogglePlaying();
+                    perfLabHandle.Component.TogglePlaying();
                 }
                 else
                 {
@@ -978,16 +1050,21 @@ static int RunNativeWin32ImpellerDemo(
                 // Smoke test explicitly verifies continuous GPU presentation of N frames.
                 pipeline.RequestFrame();
             }
-            else if (perfDashboard is not null)
+            else if (perfLabHandle is not null)
             {
+                var lab = perfLabHandle.Component;
                 if (perfShowcaseTest && renderedFrames == 12)
                 {
-                    perfDashboard.TriggerCenterShockwave();
+                    lab.TriggerCenterShockwave();
+                }
+                else if (compatShowcaseTest && renderedFrames == 10)
+                {
+                    lab.TriggerNextTransition();
                 }
 
-                if (perfDashboard.IsPlaying)
+                if (lab.IsPlaying.Peek())
                 {
-                    perfDashboard.TickAnimation(in lastMetrics, devTools);
+                    lab.TickAnimation(in lastMetrics, devTools);
                     pipeline.RequestFrame();
                 }
             }
@@ -1036,7 +1113,7 @@ static int RunNativeWin32ImpellerDemo(
                 }
             }
 
-            if (perfShowcaseTest && renderedFrames >= 36)
+            if ((perfShowcaseTest || compatShowcaseTest) && renderedFrames >= 36)
             {
                 backend.Flush();
                 if (!string.IsNullOrWhiteSpace(screenshotPath))
@@ -1044,11 +1121,12 @@ static int RunNativeWin32ImpellerDemo(
                     Win32NativeWindow.WaitForVsync();
                     if (window.CaptureClientAreaBmp(screenshotPath))
                     {
-                        Console.WriteLine($"[Screenshot] Saved live GPU Performance Lab frame to {screenshotPath}");
+                        Console.WriteLine($"[Screenshot] Saved live GPU {(compatShowcaseTest ? "Anim & Style Compat" : "Performance Lab")} frame to {screenshotPath}");
                     }
                 }
+                var lab = perfLabHandle!.Component;
                 Console.WriteLine(
-                    $"[PerfShowcaseTest] PASS | LiveWallFps={perfDashboard!.LiveWallFps:F1} | LastFrame={lastMetrics.TotalFrameMs:F2}ms | Raster={backend.LastRasterMs:F2}ms | ActiveNodes={arena.ActiveCount} | MatrixCells={perfDashboard.MatrixCellCount} | AnimTicks={perfDashboard.AnimationTicks} | Presented={backend.GpuPresentedFrames}");
+                    $"[{(compatShowcaseTest ? "CompatShowcaseTest" : "PerfShowcaseTest")}] PASS | Tab={(lab.IsPerfTab.Peek() ? "Perf" : "Compat")} | LiveWallFps={lab.LiveWallFps:F1} | LastFrame={lastMetrics.TotalFrameMs:F2}ms | Raster={backend.LastRasterMs:F2}ms | ActiveNodes={arena.ActiveCount} | EngineAnims={lab.ActiveEngineAnimations} | MatrixCells={lab.MatrixCellCount} | AnimTicks={lab.AnimationTicks} | Presented={backend.GpuPresentedFrames}");
                 window.RequestClose();
                 break;
             }
@@ -1070,7 +1148,8 @@ static int RunNativeWin32ImpellerDemo(
 
             var needsMoreFrames = smokeTestFrames > 0
                 || perfShowcaseTest
-                || (perfDashboard is { IsPlaying: true })
+                || compatShowcaseTest
+                || (perfLabHandle is not null && perfLabHandle.Component.IsPlaying.Peek())
                 || pipeline.NeedsFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
 
             if (idleTestMs > 0)
@@ -1137,7 +1216,7 @@ static int RunNativeWin32ImpellerDemo(
 
             if (needsMoreFrames || !metrics.Skipped)
             {
-                if (perfDashboard is null || perfDashboard.IsVsyncEnabled)
+                if (perfLabHandle is null || perfLabHandle.Component.IsVsyncEnabled.Peek())
                 {
                     Win32NativeWindow.WaitForVsync();
                 }
@@ -1152,11 +1231,8 @@ static int RunNativeWin32ImpellerDemo(
     {
         backend.Flush();
         if (devToolsPanel.IsOpen) devToolsPanel.Unmount(arena);
-        if (perfDashboard is not null)
-        {
-            perfDashboard.Unmount(arena);
-            perfDashboard.Dispose();
-        }
+        perfLabWatcher?.Dispose();
+        perfLabHandle?.Dispose();
         showcaseWatcher?.Dispose();
         showcaseHandle?.Dispose();
         remoteServer?.Dispose();
@@ -1190,6 +1266,18 @@ static string ResolveShowcaseWowUiPath([CallerFilePath] string sourceFilePath = 
     }
 
     return Path.Combine(AppContext.BaseDirectory, "ShowcaseApp.wowui");
+}
+
+static string ResolvePerfLabWowUiPath([CallerFilePath] string sourceFilePath = "")
+{
+    var dir = Path.GetDirectoryName(sourceFilePath);
+    if (!string.IsNullOrEmpty(dir))
+    {
+        var candidate = Path.Combine(dir, "PerfLabApp.wowui");
+        if (File.Exists(candidate)) return candidate;
+    }
+
+    return Path.Combine(AppContext.BaseDirectory, "PerfLabApp.wowui");
 }
 
 static int RunScriptedResizeTest(

@@ -912,7 +912,9 @@ public sealed class StyleSheetBuilder(ushort scopeId, uint themeHash = 0)
         public RuleBuilder BoxShadow(BoxShadowToken shadow) { decl.BoxShadow = shadow; return this; }
         public RuleBuilder BoxShadow(BoxShadowLayer layer) { decl.BoxShadow = new BoxShadowToken(layer, LayerCount: 1); return this; }
         public RuleBuilder JustifyCenter() { decl.JustifyContent = 1; return this; }
+        public RuleBuilder JustifyContent(byte value) { decl.JustifyContent = value; return this; }
         public RuleBuilder AlignCenter() { decl.AlignItems = 2; return this; }
+        public RuleBuilder AlignItems(byte value) { decl.AlignItems = value; return this; }
 
         public RuleBuilder When(ElementStateFlags nestedState, Action<RuleBuilder> configure)
         {

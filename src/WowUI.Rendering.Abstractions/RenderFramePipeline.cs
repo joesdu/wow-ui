@@ -961,6 +961,171 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         }
     }
 
+    private LayoutRect ComputeSaveLayerBounds(
+        NodeId node,
+        in LayoutRect borderBox,
+        LayoutStyleTable? layoutExtTable,
+        float originOffsetX,
+        float originOffsetY,
+        BoxShadowEffect[]? explicitShadows,
+        bool hasStyledShadows,
+        in BoxShadowToken styledShadowToken)
+    {
+        var minX = borderBox.X;
+        var minY = borderBox.Y;
+        var maxX = borderBox.X + borderBox.Width;
+        var maxY = borderBox.Y + borderBox.Height;
+
+        ExpandBoundsForShadows(in borderBox, explicitShadows, hasStyledShadows, in styledShadowToken, ref minX, ref minY, ref maxX, ref maxY);
+
+        var clipsChildren = false;
+        if (_nodeClips.Count > 0
+            && _nodeClips.TryGetValue(node.RawValue, out var clipSpec)
+            && clipSpec.Enabled
+            && clipSpec.Operation == ClipOperation.Intersect)
+        {
+            clipsChildren = true;
+        }
+        else if (layoutExtTable is not null
+            && layoutExtTable.TryGetOverflowAndScroll(node, out var ovX, out var ovY, out _, out _, out _)
+            && (ovX != OverflowMode.Visible || ovY != OverflowMode.Visible))
+        {
+            clipsChildren = true;
+        }
+
+        if (!clipsChildren)
+        {
+            var child = _arena.GetTopology(node).FirstChild;
+            while (!child.IsNone)
+            {
+                ExpandBoundsForSubtree(child, layoutExtTable, originOffsetX, originOffsetY, ref minX, ref minY, ref maxX, ref maxY);
+                child = _arena.GetTopology(child).NextSibling;
+            }
+        }
+
+        return new LayoutRect(minX, minY, MathF.Max(0f, maxX - minX), MathF.Max(0f, maxY - minY));
+    }
+
+    private void ExpandBoundsForSubtree(
+        NodeId node,
+        LayoutStyleTable? layoutExtTable,
+        float originOffsetX,
+        float originOffsetY,
+        ref float minX,
+        ref float minY,
+        ref float maxX,
+        ref float maxY)
+    {
+        if (!_arena.IsAlive(node)) return;
+
+        ref var box = ref _arena.GetBoxModel(node);
+        ref var visual = ref _arena.GetVisualStyle(node);
+        var localBox = new LayoutRect(
+            box.BorderBox.X - originOffsetX,
+            box.BorderBox.Y - originOffsetY,
+            box.BorderBox.Width,
+            box.BorderBox.Height);
+
+        var cMinX = localBox.X;
+        var cMinY = localBox.Y;
+        var cMaxX = localBox.X + localBox.Width;
+        var cMaxY = localBox.Y + localBox.Height;
+
+        BoxShadowEffect[]? childExplicit = null;
+        var hasChildExplicit = _nodeBoxShadows.Count > 0
+            && _nodeBoxShadows.TryGetValue(node.RawValue, out childExplicit)
+            && childExplicit is { Length: > 0 };
+        var childStyled = BoxShadowToken.None;
+        var hasChildStyled = !hasChildExplicit && StyleResolver.TryGetComputedBoxShadow(_arena, node, out childStyled);
+        ExpandBoundsForShadows(in localBox, childExplicit, hasChildStyled, in childStyled, ref cMinX, ref cMinY, ref cMaxX, ref cMaxY);
+
+        NodeTransformSpec matrixSpec = default;
+        var hasMatrix = _nodeTransforms.Count > 0 && _nodeTransforms.TryGetValue(node.RawValue, out matrixSpec);
+        if (!hasMatrix && StyleResolver.TryGetCompositorTransform(_arena, node, out var styleTransform))
+        {
+            matrixSpec = new NodeTransformSpec(styleTransform.ToMatrix3x2(), styleTransform.OriginXRatio, styleTransform.OriginYRatio);
+            hasMatrix = true;
+        }
+
+        if (hasMatrix)
+        {
+            var m = ComposeNodeTransformMatrix(in localBox, visual.TranslateX, visual.TranslateY, in matrixSpec);
+            var p0 = Vector2.Transform(new Vector2(cMinX, cMinY), m);
+            var p1 = Vector2.Transform(new Vector2(cMaxX, cMinY), m);
+            var p2 = Vector2.Transform(new Vector2(cMaxX, cMaxY), m);
+            var p3 = Vector2.Transform(new Vector2(cMinX, cMaxY), m);
+            minX = MathF.Min(minX, MathF.Min(MathF.Min(p0.X, p1.X), MathF.Min(p2.X, p3.X)));
+            minY = MathF.Min(minY, MathF.Min(MathF.Min(p0.Y, p1.Y), MathF.Min(p2.Y, p3.Y)));
+            maxX = MathF.Max(maxX, MathF.Max(MathF.Max(p0.X, p1.X), MathF.Max(p2.X, p3.X)));
+            maxY = MathF.Max(maxY, MathF.Max(MathF.Max(p0.Y, p1.Y), MathF.Max(p2.Y, p3.Y)));
+        }
+        else
+        {
+            minX = MathF.Min(minX, cMinX + visual.TranslateX);
+            minY = MathF.Min(minY, cMinY + visual.TranslateY);
+            maxX = MathF.Max(maxX, cMaxX + visual.TranslateX);
+            maxY = MathF.Max(maxY, cMaxY + visual.TranslateY);
+        }
+
+        var clipsChildren = (_nodeClips.Count > 0
+                && _nodeClips.TryGetValue(node.RawValue, out var clipSpec)
+                && clipSpec.Enabled
+                && clipSpec.Operation == ClipOperation.Intersect)
+            || (layoutExtTable is not null
+                && layoutExtTable.TryGetOverflowAndScroll(node, out var ovX, out var ovY, out _, out _, out _)
+                && (ovX != OverflowMode.Visible || ovY != OverflowMode.Visible));
+
+        if (!clipsChildren)
+        {
+            var child = _arena.GetTopology(node).FirstChild;
+            while (!child.IsNone)
+            {
+                ExpandBoundsForSubtree(child, layoutExtTable, originOffsetX - visual.TranslateX, originOffsetY - visual.TranslateY, ref minX, ref minY, ref maxX, ref maxY);
+                child = _arena.GetTopology(child).NextSibling;
+            }
+        }
+    }
+
+    private static void ExpandBoundsForShadows(
+        in LayoutRect localBox,
+        BoxShadowEffect[]? explicitShadows,
+        bool hasStyledShadows,
+        in BoxShadowToken styledShadowToken,
+        ref float minX,
+        ref float minY,
+        ref float maxX,
+        ref float maxY)
+    {
+        if (explicitShadows is { Length: > 0 })
+        {
+            for (var i = 0; i < explicitShadows.Length; i++)
+            {
+                ref readonly var s = ref explicitShadows[i];
+                if (s.Inset) continue;
+                var pad = s.BlurRadius * 1.5f + MathF.Max(0f, s.SpreadRadius) + 2f;
+                minX = MathF.Min(minX, localBox.X + s.OffsetX - pad);
+                minY = MathF.Min(minY, localBox.Y + s.OffsetY - pad);
+                maxX = MathF.Max(maxX, localBox.X + localBox.Width + s.OffsetX + pad);
+                maxY = MathF.Max(maxY, localBox.Y + localBox.Height + s.OffsetY + pad);
+            }
+        }
+        else if (hasStyledShadows)
+        {
+            Span<BoxShadowEffect> styledLayers = stackalloc BoxShadowEffect[3];
+            var layerCount = BoxShadowEffect.CopyFromToken(in styledShadowToken, styledLayers);
+            for (var i = 0; i < layerCount; i++)
+            {
+                ref readonly var s = ref styledLayers[i];
+                if (s.Inset) continue;
+                var pad = s.BlurRadius * 1.5f + MathF.Max(0f, s.SpreadRadius) + 2f;
+                minX = MathF.Min(minX, localBox.X + s.OffsetX - pad);
+                minY = MathF.Min(minY, localBox.Y + s.OffsetY - pad);
+                maxX = MathF.Max(maxX, localBox.X + localBox.Width + s.OffsetX + pad);
+                maxY = MathF.Max(maxY, localBox.Y + localBox.Height + s.OffsetY + pad);
+            }
+        }
+    }
+
     private static Matrix3x2 ComposeNodeTransformMatrix(
         in LayoutRect localBounds,
         float translateX,
@@ -1165,12 +1330,6 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             }
         }
 
-        var pushedSaveLayer = includeSelfCompositorState && visual.Opacity < 0.999f;
-        if (pushedSaveLayer)
-        {
-            target.PushSaveLayer(borderBox, Math.Clamp(visual.Opacity, 0f, 1f));
-        }
-
         BoxShadowEffect[]? explicitShadows = null;
         var hasExplicitShadows = _nodeBoxShadows.Count > 0
             && _nodeBoxShadows.TryGetValue(node.RawValue, out explicitShadows)
@@ -1178,6 +1337,21 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         var styledShadowToken = BoxShadowToken.None;
         var hasStyledShadows = !hasExplicitShadows
             && StyleResolver.TryGetComputedBoxShadow(_arena, node, out styledShadowToken);
+
+        var pushedSaveLayer = includeSelfCompositorState && visual.Opacity < 0.999f;
+        if (pushedSaveLayer)
+        {
+            var saveLayerBounds = ComputeSaveLayerBounds(
+                node,
+                in borderBox,
+                layoutExtTable,
+                originOffsetX,
+                originOffsetY,
+                explicitShadows,
+                hasStyledShadows,
+                in styledShadowToken);
+            target.PushSaveLayer(saveLayerBounds, Math.Clamp(visual.Opacity, 0f, 1f));
+        }
 
         // 1. Outer box-shadows (painted behind element background in CSS back-to-front order)
         if (hasExplicitShadows)

@@ -1,0 +1,1056 @@
+@namespace WowUI.Demo.Desktop
+@using WowUI.Core
+@using WowUI.Reactive
+@using WowUI.Style
+
+<script>
+public Signal<bool> IsPerfTab { get; } = new(true);
+public Signal<bool> IsPlaying { get; } = new(true);
+public Signal<bool> IsVsyncEnabled { get; } = new(true);
+public Signal<bool> IsF12Active { get; } = new(false);
+public Signal<bool> IsWaveEnabled { get; } = new(true);
+public Signal<bool> IsSpinCellsEnabled { get; } = new(false);
+public Signal<bool> IsMotionEnabled { get; } = new(true);
+public Signal<bool> IsEqualizerEnabled { get; } = new(true);
+public Signal<bool> IsLiveTextEnabled { get; } = new(true);
+public Signal<bool> IsZOrderFlipped { get; } = new(false);
+public Signal<string> LoadLabel { get; } = new("Load: Heavy");
+public Signal<string> PlayLabel { get; } = new("Pause");
+public Signal<string> VsyncLabel { get; } = new("VSync: ON");
+public Signal<string> WaveLabel { get; } = new("Wave: ON");
+public Signal<string> SpinLabel { get; } = new("Spin: OFF");
+public Signal<string> MotionLabel { get; } = new("Motion: ON");
+public Signal<string> EqLabel { get; } = new("EQ: ON");
+public Signal<string> LiveTextLabel { get; } = new("Live Text: ON");
+public Signal<string> TransitionStateLabel { get; } = new("State #1 · PaintOnly");
+public Signal<string> ZOrderLabel { get; } = new("Z: 10 / 20 / 30");
+
+// Declarative template refs wired to C# animation & telemetry controller in PerfLabApp.State.cs
+public NodeId HeaderRef { get; private set; }
+public NodeId FpsPillRef { get; private set; }
+public NodeId KpiFpsValRef { get; private set; }
+public NodeId KpiFpsSubRef { get; private set; }
+public NodeId SparkWellRef { get; private set; }
+public NodeId KpiPipeValRef { get; private set; }
+public NodeId KpiPipeSubRef { get; private set; }
+public NodeId StageTrackRef { get; private set; }
+public NodeId KpiPipeFootRef { get; private set; }
+public NodeId KpiAnimValRef { get; private set; }
+public NodeId KpiAnimDotRef { get; private set; }
+public NodeId KpiAnimSubRef { get; private set; }
+public NodeId AnimSweepRef { get; private set; }
+public NodeId KpiAnimFootRef { get; private set; }
+public NodeId KpiMemValRef { get; private set; }
+public NodeId KpiMemSubRef { get; private set; }
+public NodeId ArenaFillRef { get; private set; }
+public NodeId KpiMemFootRef { get; private set; }
+public NodeId FooterStatsRef { get; private set; }
+
+// Tab 1: Perf Stress Lab refs
+public NodeId Tile0Ref { get; private set; }
+public NodeId Tile1Ref { get; private set; }
+public NodeId Tile2Ref { get; private set; }
+public NodeId Tile3Ref { get; private set; }
+public NodeId Tile4Ref { get; private set; }
+public NodeId Tile5Ref { get; private set; }
+public NodeId SpringCard0Ref { get; private set; }
+public NodeId SpringCard1Ref { get; private set; }
+public NodeId SpringCard2Ref { get; private set; }
+public NodeId SpringFill0Ref { get; private set; }
+public NodeId SpringFill1Ref { get; private set; }
+public NodeId SpringFill2Ref { get; private set; }
+public NodeId SpringPct0Ref { get; private set; }
+public NodeId SpringPct1Ref { get; private set; }
+public NodeId SpringPct2Ref { get; private set; }
+public NodeId MatrixBadgeRef { get; private set; }
+public NodeId MatrixWellRef { get; private set; }
+public NodeId EqPeakRef { get; private set; }
+public NodeId EqWellRef { get; private set; }
+public NodeId FeedListRef { get; private set; }
+
+// Tab 2: Animation & Style Compatibility Matrix refs
+public NodeId EaseRunner0Ref { get; private set; }
+public NodeId EaseRunner1Ref { get; private set; }
+public NodeId EaseRunner2Ref { get; private set; }
+public NodeId EaseRunner3Ref { get; private set; }
+public NodeId EaseRunner4Ref { get; private set; }
+public NodeId EaseRunner5Ref { get; private set; }
+public NodeId SaveLayerBoxRef { get; private set; }
+public NodeId SaveLayerValRef { get; private set; }
+public NodeId ClipBoxRef { get; private set; }
+public NodeId ClipSpinBarRef { get; private set; }
+public NodeId ClipOrbRef { get; private set; }
+public NodeId RadialBoxRef { get; private set; }
+public NodeId InsetBoxRef { get; private set; }
+public NodeId CompatImgRef { get; private set; }
+public NodeId TransCardRef { get; private set; }
+public NodeId TransBtnRef { get; private set; }
+public NodeId ZCardARef { get; private set; }
+public NodeId ZCardBRef { get; private set; }
+public NodeId ZCardCRef { get; private set; }
+public NodeId EllipsisBoxRef { get; private set; }
+public NodeId RichTextRef { get; private set; }
+public NodeId MiniScrollRef { get; private set; }
+</script>
+
+<template>
+  <div class="pl-shell">
+    <!-- 1. Top Command & Live Real-Time FPS Header -->
+    <div class="pl-header" ref={HeaderRef}>
+      <div class="pl-title-col">
+        <text class="pl-title">WowUI Native GPU Performance &amp; Style Compat Lab</text>
+        <text class="pl-muted">.wowui + LESS + .NET 11 + NImpeller Vulkan | Live FPS &amp; Style Compat</text>
+      </div>
+
+      <div class="pl-tab-group">
+        <button class="pl-btn" class:active={IsPerfTab.Value} onClick={SelectPerfTab}>Perf Stress</button>
+        <button class="pl-btn" class:active={!IsPerfTab.Value} onClick={SelectCompatTab}>Anim &amp; Style Compat</button>
+      </div>
+
+      <div class="pl-fps-pill" ref={FpsPillRef}>60.0 FPS  (0.00ms)</div>
+
+      <button class="pl-btn" class:active={IsPlaying.Value} onClick={TogglePlaying}>{PlayLabel.Value}</button>
+      <button class="pl-btn primary" onClick={CycleLoadTier}>{LoadLabel.Value}</button>
+      <button class="pl-btn" class:active={IsVsyncEnabled.Value} onClick={ToggleVsync}>{VsyncLabel.Value}</button>
+      <button class="pl-btn" onClick={HandleCycleTheme}>Theme (T)</button>
+      <button class="pl-btn" class:active={IsF12Active.Value} onClick={HandleToggleF12}>F12</button>
+      <button class="pl-btn" onClick={HandleSwitchToBasic}>Basic (M)</button>
+    </div>
+
+    <!-- 2. Row 1: 4 Real-Time Telemetry KPI Cards (CSS Grid) -->
+    <div class="pl-kpi-grid">
+      <div class="pl-card">
+        <div class="pl-kpi-hdr">
+          <text class="pl-kpi-lbl">REAL-TIME FPS</text>
+          <text class="pl-kpi-val val-green" ref={KpiFpsValRef}>60.0 fps</text>
+        </div>
+        <text class="pl-muted" ref={KpiFpsSubRef}>Cap: -- | P95: --ms | Pres: 0</text>
+        <div class="pl-spark-well" ref={SparkWellRef}></div>
+      </div>
+
+      <div class="pl-card">
+        <div class="pl-kpi-hdr">
+          <text class="pl-kpi-lbl">PIPELINE FRAME</text>
+          <text class="pl-kpi-val val-blue" ref={KpiPipeValRef}>0.00 ms</text>
+        </div>
+        <text class="pl-muted" ref={KpiPipeSubRef}>Lay 0.00 | Pnt 0.00 | GPU 0.00 | Rst 0.00</text>
+        <div class="pl-stage-track" ref={StageTrackRef}></div>
+        <text class="pl-muted" ref={KpiPipeFootRef}>DrawCmds: 0 | LaidOut: 0 | Nodes: 0</text>
+      </div>
+
+      <div class="pl-card">
+        <div class="pl-kpi-hdr">
+          <text class="pl-kpi-lbl">ACTIVE MOTION</text>
+          <text class="pl-kpi-val val-purple" ref={KpiAnimValRef}>0 live</text>
+          <div class="pl-pulse-dot" ref={KpiAnimDotRef}></div>
+        </div>
+        <text class="pl-muted" ref={KpiAnimSubRef}>@keyframes + Transitions + Matrix + EQ</text>
+        <div class="pl-meter-track">
+          <div class="pl-sweep-bar" ref={AnimSweepRef}></div>
+        </div>
+        <text class="pl-muted" ref={KpiAnimFootRef}>RB Hit: 0% | Hover: 0 | Clicks: 0</text>
+      </div>
+
+      <div class="pl-card">
+        <div class="pl-kpi-hdr">
+          <text class="pl-kpi-lbl">MEMORY &amp; ARENA</text>
+          <text class="pl-kpi-val val-amber" ref={KpiMemValRef}>0.00 MB</text>
+        </div>
+        <text class="pl-muted" ref={KpiMemSubRef}>Arena: 0/0 | GC 0/0/0</text>
+        <div class="pl-meter-track">
+          <div class="pl-arena-fill" ref={ArenaFillRef}></div>
+        </div>
+        <text class="pl-muted" ref={KpiMemFootRef}>WorkingSet: -- MB | RB Hits: 0</text>
+      </div>
+    </div>
+
+    <!-- 3. Row 2: Switchable Main Workspace (@if Perf Stress vs @else Anim & Style Compat) -->
+    @if (IsPerfTab.Value) {
+      <div class="pl-arena-row">
+        <!-- Left Column: @keyframes Compositor Gallery & Spring Pipeline Cards -->
+        <div class="pl-left-col">
+          <div class="pl-card pl-motion-card">
+            <div class="pl-row">
+              <text class="pl-card-title pl-grow">1. GPU Compositor (@keyframes)</text>
+              <button class="pl-btn sm" class:active={IsMotionEnabled.Value} onClick={ToggleMotion}>{MotionLabel.Value}</button>
+            </div>
+            <text class="pl-muted">AnimationController spin/scale/tilt, gradients, shadows &amp; morph</text>
+            <div class="pl-tile-grid">
+              <button class="pl-tile" ref={Tile0Ref} onClick={TriggerCenterShockwave}>
+                <text class="pl-tile-name">SPIN</text>
+                <text class="pl-tile-sub">360° Linear</text>
+              </button>
+              <button class="pl-tile" ref={Tile1Ref} onClick={TriggerCenterShockwave}>
+                <text class="pl-tile-name">ORBIT</text>
+                <text class="pl-tile-sub">OutBack</text>
+              </button>
+              <button class="pl-tile" ref={Tile2Ref} onClick={TriggerCenterShockwave}>
+                <text class="pl-tile-name">TILT</text>
+                <text class="pl-tile-sub">±16° Slide</text>
+              </button>
+              <button class="pl-tile" ref={Tile3Ref} onClick={TriggerCenterShockwave}>
+                <text class="pl-tile-name">PULSE</text>
+                <text class="pl-tile-sub">SaveLayer</text>
+              </button>
+              <button class="pl-tile" ref={Tile4Ref} onClick={TriggerCenterShockwave}>
+                <text class="pl-tile-name">MORPH</text>
+                <text class="pl-tile-sub">Radius</text>
+              </button>
+              <button class="pl-tile" ref={Tile5Ref} onClick={TriggerCenterShockwave}>
+                <text class="pl-tile-name">CHROMA</text>
+                <text class="pl-tile-sub">HSL Live</text>
+              </button>
+            </div>
+          </div>
+
+          <div class="pl-card pl-grow">
+            <text class="pl-card-title">2. Levitating Spring Cards &amp; Pipelines</text>
+            <div class="pl-spring-card" ref={SpringCard0Ref}>
+              <div class="pl-row">
+                <text class="pl-sub-title pl-grow">Vulkan Swapchain Queue</text>
+                <text class="pl-pct pct-blue" ref={SpringPct0Ref}>50%</text>
+              </div>
+              <div class="pl-thin-track"><div class="pl-thin-fill fill-blue" ref={SpringFill0Ref}></div></div>
+            </div>
+            <div class="pl-spring-card" ref={SpringCard1Ref}>
+              <div class="pl-row">
+                <text class="pl-sub-title pl-grow">Impeller DisplayList Cache</text>
+                <text class="pl-pct pct-purple" ref={SpringPct1Ref}>50%</text>
+              </div>
+              <div class="pl-thin-track"><div class="pl-thin-fill fill-purple" ref={SpringFill1Ref}></div></div>
+            </div>
+            <div class="pl-spring-card" ref={SpringCard2Ref}>
+              <div class="pl-row">
+                <text class="pl-sub-title pl-grow">Reactive Signal Scheduler</text>
+                <text class="pl-pct pct-green" ref={SpringPct2Ref}>50%</text>
+              </div>
+              <div class="pl-thin-track"><div class="pl-thin-fill fill-green" ref={SpringFill2Ref}></div></div>
+            </div>
+            <div class="pl-row">
+              <button class="pl-btn sm primary pl-grow" onClick={TriggerCenterShockwave}>Trigger Shockwave!</button>
+              <button class="pl-btn sm pl-grow" onClick={ResetStats}>Reset Stats</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Center Column: Interactive 2D Ripple Stress Matrix -->
+        <div class="pl-card pl-grow">
+          <div class="pl-row">
+            <text class="pl-card-title pl-grow">3. Interactive 2D Ripple Stress Matrix (Hover / Click)</text>
+            <text class="pl-muted" ref={MatrixBadgeRef}>10x8 = 80 Cells · Ripples: 0</text>
+          </div>
+          <div class="pl-matrix-well" ref={MatrixWellRef}></div>
+          <div class="pl-row pl-matrix-foot">
+            <button class="pl-btn sm" class:active={IsWaveEnabled.Value} onClick={ToggleWave}>{WaveLabel.Value}</button>
+            <button class="pl-btn sm" class:active={IsSpinCellsEnabled.Value} onClick={ToggleSpinCells}>{SpinLabel.Value}</button>
+            <button class="pl-btn sm" onClick={SetLoadNormal}>36</button>
+            <button class="pl-btn sm" onClick={SetLoadHeavy}>80</button>
+            <button class="pl-btn sm" onClick={SetLoadUltra}>160</button>
+            <button class="pl-btn sm" onClick={ClearRipples}>Clear</button>
+          </div>
+        </div>
+
+        <!-- Right Column: 16-Band Spectrum Equalizer & Live Worker Feed -->
+        <div class="pl-right-col">
+          <div class="pl-card pl-eq-card">
+            <div class="pl-row">
+              <text class="pl-card-title pl-grow">4. 16-Band Live Spectrum</text>
+              <text class="pl-muted" ref={EqPeakRef}>Peak #01 · 50%</text>
+            </div>
+            <div class="pl-eq-well" ref={EqWellRef}></div>
+            <div class="pl-row">
+              <button class="pl-btn sm" class:active={IsEqualizerEnabled.Value} onClick={ToggleEqualizer}>{EqLabel.Value}</button>
+              <button class="pl-btn sm primary" onClick={TriggerBassBoost}>Pulse Bass!</button>
+            </div>
+          </div>
+
+          <div class="pl-card pl-grow">
+            <div class="pl-row">
+              <text class="pl-card-title pl-grow">5. Live Ticking Worker Feed</text>
+              <button class="pl-btn sm" class:active={IsLiveTextEnabled.Value} onClick={ToggleLiveText}>{LiveTextLabel.Value}</button>
+            </div>
+            <div class="pl-feed-list" ref={FeedListRef}></div>
+          </div>
+        </div>
+      </div>
+    } @else {
+      <!-- Tab 2: 4x2 Animation & Style Compatibility Matrix (CSS Grid) -->
+      <div class="pl-compat-grid">
+        <!-- Compat 1: 6 Real AnimationController @keyframes Easing Curves -->
+        <div class="pl-card">
+          <text class="pl-card-title">1. @keyframes Easing Curves</text>
+          <text class="pl-muted">AnimationController Alternate+Infinite</text>
+          <div class="pl-ease-list">
+            <div class="pl-ease-row"><text class="pl-ease-lbl">Linear</text><div class="pl-ease-track"><div class="pl-runner r-cyan" ref={EaseRunner0Ref}></div></div></div>
+            <div class="pl-ease-row"><text class="pl-ease-lbl">EaseInOut</text><div class="pl-ease-track"><div class="pl-runner r-blue" ref={EaseRunner1Ref}></div></div></div>
+            <div class="pl-ease-row"><text class="pl-ease-lbl">OutBack</text><div class="pl-ease-track"><div class="pl-runner r-purple" ref={EaseRunner2Ref}></div></div></div>
+            <div class="pl-ease-row"><text class="pl-ease-lbl">InBack</text><div class="pl-ease-track"><div class="pl-runner r-pink" ref={EaseRunner3Ref}></div></div></div>
+            <div class="pl-ease-row"><text class="pl-ease-lbl">OutCirc</text><div class="pl-ease-track"><div class="pl-runner r-green" ref={EaseRunner4Ref}></div></div></div>
+            <div class="pl-ease-row"><text class="pl-ease-lbl">Steps(5)</text><div class="pl-ease-track"><div class="pl-runner r-amber" ref={EaseRunner5Ref}></div></div></div>
+          </div>
+        </div>
+
+        <!-- Compat 2: SaveLayer Group Opacity + Outer Shadow + Overlapping Children -->
+        <div class="pl-card">
+          <div class="pl-row">
+            <text class="pl-card-title pl-grow">2. SaveLayer + Shadow</text>
+            <text class="pl-muted" ref={SaveLayerValRef}>Op: 0.65</text>
+          </div>
+          <text class="pl-muted">Outer shadow &amp; overlap unclipped on fade</text>
+          <div class="pl-stage-well">
+            <div class="pl-savelayer-box" ref={SaveLayerBoxRef}>
+              <div class="pl-ov-disc disc-red"></div>
+              <div class="pl-ov-disc disc-blue"></div>
+              <div class="pl-ov-disc disc-gold"></div>
+              <text class="pl-ov-caption">Group Opacity</text>
+            </div>
+          </div>
+        </div>
+
+        <!-- Compat 3: Rounded Clip (Intersect) + Rotating & Sliding Overflow -->
+        <div class="pl-card">
+          <text class="pl-card-title">3. RRect Clip + Matrix3x2</text>
+          <text class="pl-muted">overflow:hidden clips rotated/sliding children</text>
+          <div class="pl-stage-well">
+            <div class="pl-clip-box" ref={ClipBoxRef}>
+              <div class="pl-clip-ribbon" ref={ClipSpinBarRef}></div>
+              <div class="pl-clip-orb" ref={ClipOrbRef}></div>
+              <text class="pl-clip-lbl">Clipped RRect</text>
+            </div>
+          </div>
+        </div>
+
+        <!-- Compat 4: Radial / Repeating Gradients + Outer/Inset Shadows + Morph -->
+        <div class="pl-card">
+          <text class="pl-card-title">4. Gradients + Inset Shadow</text>
+          <text class="pl-muted">Radial + Repeating-Linear + Radius Morph</text>
+          <div class="pl-dual-well">
+            <div class="pl-grad-radial" ref={RadialBoxRef}>
+              <text class="pl-tile-name">RADIAL</text>
+              <text class="pl-tile-sub">Outer Glow</text>
+            </div>
+            <div class="pl-grad-inset" ref={InsetBoxRef}>
+              <text class="pl-tile-name">INSET</text>
+              <text class="pl-tile-sub">Morph + Stripe</text>
+            </div>
+          </div>
+        </div>
+
+        <!-- Compat 5: Decoded RGBA Image + Rounded Clip + Rotate + Opacity + Shadow -->
+        <div class="pl-card">
+          <text class="pl-card-title">5. Image + Clip + Transform</text>
+          <text class="pl-muted">RGBA texture + BorderRadius + Spin + Fade</text>
+          <div class="pl-stage-well">
+            <img class="pl-compat-img" ref={CompatImgRef} />
+          </div>
+        </div>
+
+        <!-- Compat 6: Real CSS Transition (PaintOnly Color / Border / Radius) + :hover -->
+        <div class="pl-card">
+          <div class="pl-row">
+            <text class="pl-card-title pl-grow">6. CSS Transition + :hover</text>
+            <button class="pl-btn sm" onClick={TriggerNextTransition}>Next</button>
+          </div>
+          <text class="pl-muted">{TransitionStateLabel.Value}</text>
+          <div class="pl-stage-well">
+            <div class="pl-trans-card" ref={TransCardRef}>
+              <button class="pl-trans-btn" ref={TransBtnRef} onClick={TriggerNextTransition}>Smooth Color &amp; Radius</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Compat 7: position:absolute + z-index Layer Stacking + Cross-Over Motion -->
+        <div class="pl-card">
+          <div class="pl-row">
+            <text class="pl-card-title pl-grow">7. Absolute + z-index Stack</text>
+            <button class="pl-btn sm" onClick={ToggleZOrder}>Flip Z</button>
+          </div>
+          <text class="pl-muted">{ZOrderLabel.Value}</text>
+          <div class="pl-z-stage">
+            <div class="pl-z-card z-a" class:flipped={IsZOrderFlipped.Value} ref={ZCardARef}><text class="pl-tile-name">Layer A</text></div>
+            <div class="pl-z-card z-b" class:flipped={IsZOrderFlipped.Value} ref={ZCardBRef}><text class="pl-tile-name">Layer B</text></div>
+            <div class="pl-z-card z-c" class:flipped={IsZOrderFlipped.Value} ref={ZCardCRef}><text class="pl-tile-name">Layer C</text></div>
+          </div>
+        </div>
+
+        <!-- Compat 8: Rich Multi-Span Ellipsis + Clipped ScrollView -->
+        <div class="pl-card">
+          <text class="pl-card-title">8. Rich Ellipsis + Scroll Clip</text>
+          <text class="pl-muted">Dynamic width truncation &amp; scroll viewport</text>
+          <div class="pl-ellipsis-box" ref={EllipsisBoxRef}>
+            <text class="pl-rich-line" ref={RichTextRef}>Multi-Span Rich Text Truncation</text>
+          </div>
+          <scroll-view class="pl-mini-scroll" ref={MiniScrollRef}></scroll-view>
+        </div>
+      </div>
+    }
+
+    <!-- 4. Bottom Hotkey & Detailed Telemetry Footer -->
+    <div class="pl-footer">
+      <text class="pl-muted pl-grow">Hotkeys: Tab (Perf/Compat) · Space (Play/Pause) · 1/2/3 (36/80/160 Cells) · V (VSync) · T (Theme) · F12 (DevTools) · Ctrl+Shift+C (Pick) · M (Basic)</text>
+      <text class="pl-muted" ref={FooterStatsRef}>Min: --ms | Avg: --ms | P95: --ms | DualThread</text>
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+@gap: 8px;
+@radius-card: {token.BorderRadiusLG};
+@radius-ctrl: {token.BorderRadius};
+@brand: {token.ColorPrimary};
+@bg-layout: {token.ColorBgLayout};
+@bg-card: {token.ColorBgContainer};
+@border: {token.ColorBorderSecondary};
+@text-main: {token.ColorText};
+@text-sub: {token.ColorTextSecondary};
+
+.surface-card(@pad: 9px) {
+  display: flex;
+  flex-direction: column;
+  padding: @pad;
+  gap: 5px;
+  background: @bg-card;
+  border: 1px solid @border;
+  border-radius: @radius-card;
+  box-shadow: {token.BoxShadow};
+}
+
+.well-box(@pad: 6px) {
+  background: fade(@text-main, 4%);
+  border: 1px solid @border;
+  border-radius: @radius-ctrl;
+  padding: @pad;
+}
+
+.pl-shell {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: 10px;
+  gap: @gap;
+  background: @bg-layout;
+  color: @text-main;
+  font-size: 12px;
+}
+
+.pl-header {
+  display: flex;
+  flex-direction: row;
+  flex-shrink: 0;
+  height: 48px;
+  padding: 6px 12px;
+  gap: 6px;
+  align-items: center;
+  background: @bg-card;
+  border: 1px solid @border;
+  border-radius: @radius-card;
+  box-shadow: {token.BoxShadow};
+}
+
+.pl-title-col {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 1px;
+}
+
+.pl-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: @text-main;
+}
+
+.pl-tab-group {
+  display: flex;
+  flex-direction: row;
+  flex-shrink: 0;
+  gap: 4px;
+  padding: 2px;
+  background: fade(@text-main, 5%);
+  border: 1px solid @border;
+  border-radius: @radius-ctrl;
+}
+
+.pl-fps-pill {
+  flex-shrink: 0;
+  width: 174px;
+  height: 30px;
+  padding: 6px 10px;
+  background: rgba(17, 54, 38, 0.92);
+  border: 1px solid rgba(82, 196, 26, 0.85);
+  border-radius: @radius-ctrl;
+  color: #95DE64;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.pl-btn {
+  flex-shrink: 0;
+  height: 28px;
+  padding: 4px 8px;
+  background: fade(@text-main, 6%);
+  border: 1px solid @border;
+  border-radius: 5px;
+  color: @text-main;
+  font-size: 11px;
+
+  &:hover {
+    background: fade(@brand, 18%);
+    border-color: @brand;
+  }
+
+  &.active {
+    background: fade(@brand, 24%);
+    border-color: @brand;
+    color: @brand;
+  }
+
+  &.primary {
+    background: @brand;
+    border-color: @brand;
+    color: #FFFFFF;
+
+    &:hover {
+      background: lighten(@brand, 10%);
+    }
+  }
+
+  &.sm {
+    height: 24px;
+    padding: 3px 8px;
+    font-size: 10.5px;
+  }
+}
+
+.pl-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  flex-shrink: 0;
+  height: 104px;
+  gap: @gap;
+}
+
+.pl-card {
+  .surface-card(9px);
+}
+
+.pl-kpi-hdr {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.pl-kpi-lbl {
+  flex-grow: 1;
+  font-size: 10px;
+  font-weight: 700;
+  color: @text-sub;
+}
+
+.pl-kpi-val {
+  flex-shrink: 0;
+  width: 88px;
+  font-size: 14px;
+  font-weight: 700;
+
+  &.val-green { color: #73D13D; }
+  &.val-blue { color: #4096FF; }
+  &.val-purple { color: #B37FEB; }
+  &.val-amber { color: #FAAD14; }
+}
+
+.pl-pulse-dot {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+  background: #36CFC9;
+}
+
+.pl-spark-well {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  height: 36px;
+  gap: 2px;
+  .well-box(4px);
+}
+
+.pl-stage-track {
+  display: flex;
+  flex-direction: row;
+  height: 14px;
+  gap: 2px;
+  .well-box(2px);
+}
+
+.pl-meter-track {
+  display: flex;
+  flex-direction: row;
+  height: 12px;
+  overflow: hidden;
+  .well-box(2px);
+}
+
+.pl-sweep-bar {
+  width: 64px;
+  height: 8px;
+  border-radius: 4px;
+  background: #9254DE;
+}
+
+.pl-arena-fill {
+  width: 60px;
+  height: 8px;
+  border-radius: 4px;
+  background: #52C41A;
+}
+
+.pl-row {
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  align-items: center;
+}
+
+.pl-grow { flex-grow: 1; }
+.pl-card-title { font-size: 12px; font-weight: 600; color: @text-main; }
+.pl-sub-title { font-size: 11px; font-weight: 600; color: @text-main; }
+.pl-muted { font-size: 10.5px; color: @text-sub; }
+
+// ---- Tab 1: Perf Stress Lab ----
+.pl-arena-row {
+  display: flex;
+  flex-direction: row;
+  flex-grow: 1;
+  gap: @gap;
+  align-items: stretch;
+}
+
+.pl-left-col {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 334px;
+  gap: @gap;
+}
+
+.pl-right-col {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 352px;
+  gap: @gap;
+}
+
+.pl-motion-card {
+  flex-shrink: 0;
+  height: 236px;
+}
+
+.pl-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: 1fr 1fr;
+  flex-grow: 1;
+  gap: 14px;
+  .well-box(12px);
+}
+
+.pl-tile {
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  gap: 2px;
+  border-radius: 10px;
+  background: @brand;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: 0 4px 12px 0 rgba(0, 0, 0, 0.35);
+}
+
+.pl-tile-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: #FFFFFF;
+}
+
+.pl-tile-sub {
+  font-size: 9.5px;
+  color: rgba(235, 245, 255, 0.88);
+}
+
+.pl-spring-card {
+  display: flex;
+  flex-direction: column;
+  height: 60px;
+  padding: 8px 10px;
+  gap: 6px;
+  background: fade(@text-main, 4%);
+  border: 1px solid @border;
+  border-radius: 7px;
+  box-shadow: 0 3px 10px 0 rgba(0, 0, 0, 0.22);
+}
+
+.pl-pct {
+  flex-shrink: 0;
+  width: 42px;
+  font-size: 11px;
+  font-weight: 700;
+
+  &.pct-blue { color: #1677FF; }
+  &.pct-purple { color: #9254DE; }
+  &.pct-green { color: #52C41A; }
+}
+
+.pl-thin-track {
+  display: flex;
+  flex-direction: row;
+  height: 10px;
+  .well-box(1px);
+}
+
+.pl-thin-fill {
+  width: 120px;
+  height: 8px;
+  border-radius: 4px;
+
+  &.fill-blue { background: #1677FF; }
+  &.fill-purple { background: #9254DE; }
+  &.fill-green { background: #52C41A; }
+}
+
+.pl-matrix-well {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 3px;
+  .well-box(6px);
+}
+
+.pl-matrix-foot {
+  flex-shrink: 0;
+  height: 26px;
+}
+
+.pl-eq-card {
+  flex-shrink: 0;
+  height: 198px;
+}
+
+.pl-eq-well {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  height: 112px;
+  gap: 4px;
+  .well-box(6px);
+}
+
+.pl-feed-list {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 5px;
+}
+
+// ---- Tab 2: 4x2 Animation & Style Compatibility Matrix ----
+.pl-compat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  grid-template-rows: 1fr 1fr;
+  flex-grow: 1;
+  gap: @gap;
+}
+
+.pl-ease-list {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 6px;
+  justify-content: center;
+  .well-box(8px);
+}
+
+.pl-ease-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+}
+
+.pl-ease-lbl {
+  flex-shrink: 0;
+  width: 58px;
+  font-size: 10px;
+  color: @text-sub;
+}
+
+.pl-ease-track {
+  display: flex;
+  flex-direction: row;
+  flex-grow: 1;
+  height: 14px;
+  padding: 2px;
+  background: fade(@text-main, 6%);
+  border-radius: 7px;
+}
+
+.pl-runner {
+  width: 24px;
+  height: 10px;
+  border-radius: 5px;
+
+  &.r-cyan { background: #13C2C2; }
+  &.r-blue { background: #1677FF; }
+  &.r-purple { background: #722ED1; }
+  &.r-pink { background: #EB2F96; }
+  &.r-green { background: #52C41A; }
+  &.r-amber { background: #FAAD14; }
+}
+
+.pl-stage-well {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  justify-content: center;
+  align-items: center;
+  .well-box(10px);
+}
+
+.pl-savelayer-box {
+  position: relative;
+  width: 196px;
+  height: 118px;
+  padding: 10px;
+  background: rgba(24, 34, 54, 0.96);
+  border: 1px solid fade(@brand, 70%);
+  border-radius: 14px;
+  box-shadow: 0 10px 24px 2px rgba(22, 119, 255, 0.55), 0 4px 12px 0 rgba(0, 0, 0, 0.50);
+}
+
+.pl-ov-disc {
+  position: absolute;
+  width: 56px;
+  height: 56px;
+  border-radius: 28px;
+  border: 2px solid rgba(255, 255, 255, 0.75);
+
+  &.disc-red { left: 26px; top: 18px; background: #FF4D4F; z-index: 1; }
+  &.disc-blue { left: 62px; top: 26px; background: #1677FF; z-index: 2; }
+  &.disc-gold { left: 100px; top: 18px; background: #FAAD14; z-index: 3; }
+}
+
+.pl-ov-caption {
+  position: absolute;
+  left: 46px;
+  bottom: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #FFFFFF;
+  z-index: 5;
+}
+
+.pl-clip-box {
+  position: relative;
+  width: 210px;
+  height: 124px;
+  overflow: hidden;
+  border-radius: 24px;
+  background: #141B2D;
+  border: 2px solid #36CFC9;
+  box-shadow: 0 6px 16px 0 rgba(19, 194, 194, 0.25);
+}
+
+.pl-clip-ribbon {
+  position: absolute;
+  left: -20px;
+  top: 40px;
+  width: 250px;
+  height: 44px;
+  border-radius: 8px;
+  background: #722ED1;
+}
+
+.pl-clip-orb {
+  position: absolute;
+  left: 72px;
+  top: 28px;
+  width: 64px;
+  height: 64px;
+  border-radius: 32px;
+  background: #FA8C16;
+  border: 2px solid rgba(255, 255, 255, 0.8);
+}
+
+.pl-clip-lbl {
+  position: absolute;
+  left: 56px;
+  bottom: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #FFFFFF;
+  z-index: 4;
+}
+
+.pl-dual-well {
+  display: flex;
+  flex-direction: row;
+  flex-grow: 1;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  .well-box(10px);
+}
+
+.pl-grad-radial {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  width: 112px;
+  height: 112px;
+  border-radius: 56px;
+  background: #1677FF;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 8px 22px 2px rgba(22, 119, 255, 0.45);
+}
+
+.pl-grad-inset {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  width: 112px;
+  height: 112px;
+  border-radius: 14px;
+  background: #262E44;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  box-shadow: inset 0 6px 16px 2px rgba(0, 0, 0, 0.65), 0 4px 10px 0 rgba(0, 0, 0, 0.3);
+}
+
+.pl-compat-img {
+  width: 122px;
+  height: 122px;
+  border-radius: 24px;
+  border: 2px solid rgba(255, 255, 255, 0.65);
+  box-shadow: 0 8px 20px 0 rgba(0, 0, 0, 0.45);
+}
+
+.pl-trans-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  width: 214px;
+  height: 118px;
+  padding: 12px;
+  background: #153459;
+  border: 2px solid #1677FF;
+  border-radius: 12px;
+  box-shadow: 0 6px 16px 0 rgba(0, 0, 0, 0.28);
+}
+
+.pl-trans-btn {
+  padding: 8px 14px;
+  height: 36px;
+  background: #1677FF;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 8px;
+  color: #FFFFFF;
+  font-size: 11.5px;
+  font-weight: 600;
+
+  &:hover {
+    background: #4096FF;
+    border-color: #FFFFFF;
+  }
+
+  &:active {
+    background: #0958D9;
+  }
+}
+
+.pl-z-stage {
+  position: relative;
+  flex-grow: 1;
+  overflow: hidden;
+  .well-box(8px);
+}
+
+.pl-z-card {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  width: 96px;
+  height: 62px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow: 0 6px 14px 0 rgba(0, 0, 0, 0.40);
+
+  &.z-a {
+    left: 24px;
+    top: 18px;
+    background: #1677FF;
+    z-index: 10;
+    &.flipped { z-index: 30; }
+  }
+
+  &.z-b {
+    left: 88px;
+    top: 48px;
+    background: #722ED1;
+    z-index: 20;
+    &.flipped { z-index: 20; }
+  }
+
+  &.z-c {
+    left: 152px;
+    top: 78px;
+    background: #13C2C2;
+    z-index: 30;
+    &.flipped { z-index: 10; }
+  }
+}
+
+.pl-ellipsis-box {
+  width: 240px;
+  height: 32px;
+  padding: 6px 10px;
+  background: fade(@brand, 14%);
+  border: 1px solid fade(@brand, 55%);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.pl-rich-line {
+  font-size: 11.5px;
+  color: @text-main;
+}
+
+.pl-mini-scroll {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 4px;
+  overflow-x: hidden;
+  overflow-y: scroll;
+  .well-box(6px);
+}
+
+.pl-footer {
+  display: flex;
+  flex-direction: row;
+  flex-shrink: 0;
+  height: 28px;
+  padding: 4px 10px;
+  gap: 8px;
+  align-items: center;
+  background: @bg-card;
+  border: 1px solid @border;
+  border-radius: @radius-ctrl;
+}
+</style>

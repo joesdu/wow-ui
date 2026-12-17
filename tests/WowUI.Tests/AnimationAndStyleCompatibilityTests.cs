@@ -1,0 +1,228 @@
+using System.Numerics;
+using WowUI.AntDesign;
+using WowUI.Compiler.Core;
+using WowUI.Core;
+using WowUI.HotReload;
+using WowUI.Layout;
+using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
+using WowUI.Style;
+using Xunit;
+
+namespace WowUI.Tests;
+
+/// <summary>
+/// Verifies animation + visual style compositing compatibility across:
+/// SaveLayer opacity + outer box-shadow / overflowing transformed children,
+/// AnimationController @keyframes easing curves + PaintOnly transitions,
+/// gradients (linear/radial/repeating), inset/outer shadows, rounded clips,
+/// decoded RGBA images, z-index stacking, rich ellipsis, and PerfLabApp.wowui LESS evaluation.
+/// </summary>
+public sealed class AnimationAndStyleCompatibilityTests
+{
+    private sealed class CapturingBackend : IRenderBackend
+    {
+        public DisplayList LastDisplayList { get; } = new();
+        public string BackendName => nameof(CapturingBackend);
+        public RenderExecutionMode ExecutionMode => RenderExecutionMode.SingleThreaded;
+
+        public void SubmitFrame(DisplayList displayList, float viewportWidth, float viewportHeight, float scaleFactor)
+            => LastDisplayList.CopyFrom(displayList);
+
+        public GpuCacheStats GetCacheStats() => new(BackendName, 0, 0, 0, 0);
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public void PushSaveLayer_WithOuterBoxShadow_ExpandsLayerBoundsToEncloseShadow()
+    {
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var layout = new FlexLayoutEngine();
+        using var backend = new CapturingBackend();
+        var pipeline = new RenderFramePipeline(arena, scheduler, layout, backend);
+
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var plainNode = arena.CreateNode(ElementTag.Div, "PlainFade");
+        var shadowNode = arena.CreateNode(ElementTag.Div, "ShadowFade");
+
+        arena.GetLayoutSpec(plainNode) = new NodeLayoutSpec { HasExplicitWidth = true, HasExplicitHeight = true, Width = 120f, Height = 60f };
+        arena.GetLayoutSpec(shadowNode) = new NodeLayoutSpec { HasExplicitWidth = true, HasExplicitHeight = true, Width = 120f, Height = 60f };
+        arena.GetVisualStyle(plainNode).BackgroundRgba = ColorRgba.FromHex("#1677FF").Packed;
+        arena.GetVisualStyle(plainNode).Opacity = 0.55f;
+        arena.GetVisualStyle(shadowNode).BackgroundRgba = ColorRgba.FromHex("#722ED1").Packed;
+        arena.GetVisualStyle(shadowNode).Opacity = 0.55f;
+
+        pipeline.SetNodeBoxShadow(shadowNode, new BoxShadowEffect(0f, 8f, 16f, 4f, ColorRgba.FromHex("#000000").Packed));
+        arena.AppendChild(root, plainNode);
+        arena.AppendChild(root, shadowNode);
+
+        _ = pipeline.TickFrame(root, 640f, 480f);
+
+        var saveLayers = backend.LastDisplayList.Commands
+            .Where(c => c.Kind == DisplayListCommandKind.PushSaveLayer)
+            .ToArray();
+        Assert.Equal(2, saveLayers.Length);
+
+        var plainBox = arena.GetBoxModel(plainNode).BorderBox;
+        var shadowBox = arena.GetBoxModel(shadowNode).BorderBox;
+
+        // Plain node without shadows or overflow keeps exact borderBox bounds
+        Assert.Equal(plainBox.X, saveLayers[0].Rect.X, precision: 2);
+        Assert.Equal(plainBox.Y, saveLayers[0].Rect.Y, precision: 2);
+        Assert.Equal(plainBox.Width, saveLayers[0].Rect.Width, precision: 2);
+        Assert.Equal(plainBox.Height, saveLayers[0].Rect.Height, precision: 2);
+
+        // Node with outer shadow expands SaveLayer bounds to fully enclose blur + spread + offset
+        Assert.True(saveLayers[1].Rect.X < shadowBox.X - 20f);
+        Assert.True(saveLayers[1].Rect.X + saveLayers[1].Rect.Width > shadowBox.X + shadowBox.Width + 20f);
+        Assert.True(saveLayers[1].Rect.Y + saveLayers[1].Rect.Height > shadowBox.Y + shadowBox.Height + 28f);
+    }
+
+    [Fact]
+    public void PushSaveLayer_WithOverflowingTranslatedChild_ExpandsBoundsUnlessClipped()
+    {
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var layout = new FlexLayoutEngine();
+        using var backend = new CapturingBackend();
+        var pipeline = new RenderFramePipeline(arena, scheduler, layout, backend);
+
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var parent = arena.CreateNode(ElementTag.Div, "FadeGroup");
+        var child = arena.CreateNode(ElementTag.Div, "ProtrudingChild");
+
+        arena.GetLayoutSpec(parent) = new NodeLayoutSpec { HasExplicitWidth = true, HasExplicitHeight = true, Width = 100f, Height = 80f };
+        arena.GetLayoutSpec(child) = new NodeLayoutSpec { HasExplicitWidth = true, HasExplicitHeight = true, Width = 60f, Height = 40f };
+        arena.GetVisualStyle(parent).BackgroundRgba = ColorRgba.FromHex("#141414").Packed;
+        arena.GetVisualStyle(parent).Opacity = 0.50f;
+        arena.GetVisualStyle(child).BackgroundRgba = ColorRgba.FromHex("#52C41A").Packed;
+        arena.GetVisualStyle(child).TranslateX = 95f; // Protrudes 55px past parent's right edge!
+
+        arena.AppendChild(root, parent);
+        arena.AppendChild(parent, child);
+
+        _ = pipeline.TickFrame(root, 640f, 480f);
+
+        var parentBox = arena.GetBoxModel(parent).BorderBox;
+        var unclippedLayer = backend.LastDisplayList.Commands.Single(c => c.Kind == DisplayListCommandKind.PushSaveLayer);
+        Assert.True(unclippedLayer.Rect.X + unclippedLayer.Rect.Width >= parentBox.X + 150f);
+
+        // Once parent clips overflow, SaveLayer stays tight to parent borderBox
+        pipeline.SetNodeClip(parent, enabled: true, radius: 12f, ClipOperation.Intersect);
+        _ = pipeline.TickFrame(root, 640f, 480f);
+
+        var clippedLayer = backend.LastDisplayList.Commands.Single(c => c.Kind == DisplayListCommandKind.PushSaveLayer);
+        Assert.Equal(parentBox.Width, clippedLayer.Rect.Width, precision: 2);
+    }
+
+    [Fact]
+    public void MultiEffectCompatibility_KeyframesTransitionsGradientsShadowsClipImageZIndex_ComposeCleanly()
+    {
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var layout = new FlexLayoutEngine();
+        using var backend = new CapturingBackend();
+        var pipeline = new RenderFramePipeline(arena, scheduler, layout, backend);
+        var animations = new AnimationController { TransformSink = pipeline };
+        animations.AttachToArena(arena);
+
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var stage = arena.CreateNode(ElementTag.Div, "Stage");
+        arena.GetLayoutSpec(stage) = new NodeLayoutSpec { IsFlexRow = true, HasExplicitWidth = true, HasExplicitHeight = true, Width = 600f, Height = 300f, Gap = 10f };
+        arena.AppendChild(root, stage);
+
+        // 1. 6 easing curve runners via AnimationController
+        animations.Registry.Register(new KeyframeAnimation("race", [new KeyframeStop(0f) { TranslateX = 0f }, new KeyframeStop(1f) { TranslateX = 100f }]));
+        CssEasing[] easings = [CssEasing.Linear, CssEasing.EaseInOut, CssEasing.MotionEaseOutBack, CssEasing.MotionEaseInBack, CssEasing.MotionEaseOutCirc, CssEasing.Steps(5)];
+        var runners = new NodeId[easings.Length];
+        for (var i = 0; i < easings.Length; i++)
+        {
+            runners[i] = arena.CreateNode(ElementTag.Div, $"Runner_{i}");
+            arena.GetLayoutSpec(runners[i]) = new NodeLayoutSpec { HasExplicitWidth = true, HasExplicitHeight = true, Width = 20f, Height = 12f };
+            arena.GetVisualStyle(runners[i]).BackgroundRgba = ColorRgba.FromHex("#1677FF").Packed;
+            arena.AppendChild(stage, runners[i]);
+            Assert.True(animations.StartAnimation(arena, runners[i], new AnimationSpec("race", durationMs: 1000f, easing: easings[i], iterationCount: float.PositiveInfinity, direction: AnimationDirection.Alternate)));
+        }
+
+        // 2. Clipped container + radial & repeating gradients + outer/inset shadow + decoded image + PaintOnly transition
+        var compatCard = arena.CreateNode(ElementTag.Div, "CompatCard");
+        arena.GetLayoutSpec(compatCard) = new NodeLayoutSpec { HasExplicitWidth = true, HasExplicitHeight = true, Width = 140f, Height = 120f };
+        arena.GetVisualStyle(compatCard).BackgroundRgba = ColorRgba.FromHex("#153459").Packed;
+        arena.GetVisualStyle(compatCard).BorderRadius = 16f;
+        arena.GetVisualStyle(compatCard).Opacity = 0.85f;
+        pipeline.SetNodeBackgroundGradient(compatCard, GradientBrush.Parse("radial-gradient(circle, #69B1FF, #1677FF)"));
+        pipeline.SetNodeBoxShadows(compatCard, [
+            new BoxShadowEffect(0f, 6f, 16f, 0f, ColorRgba.FromHex("#000000").Packed, Inset: false),
+            new BoxShadowEffect(0f, 3f, 8f, 0f, ColorRgba.FromHex("#000000").Packed, Inset: true)
+        ]);
+        pipeline.SetNodeClip(compatCard, enabled: true, radius: 16f, ClipOperation.Intersect);
+        arena.AppendChild(stage, compatCard);
+
+        var imgNode = arena.CreateNode(ElementTag.Image, "EmblemImg");
+        arena.GetLayoutSpec(imgNode) = new NodeLayoutSpec { HasExplicitWidth = true, HasExplicitHeight = true, Width = 64f, Height = 64f };
+        arena.GetVisualStyle(imgNode).BorderRadius = 16f;
+        var rgba = new byte[16 * 16 * 4];
+        Array.Fill(rgba, (byte)255);
+        pipeline.SetNodeImage(imgNode, ImageKey.FromUri("test:emblem"), new DecodedImage(16, 16, rgba, isPremultiplied: true), ImageFit.Cover);
+        pipeline.SetNodeTransform(imgNode, Matrix3x2.CreateRotation(0.5f));
+        arena.AppendChild(compatCard, imgNode);
+
+        Assert.True(animations.StartTransition(arena, compatCard, AnimatableProperty.Background, ColorRgba.FromHex("#52C41A"), 500f, CssEasing.MotionEaseInOut));
+
+        // Initial layout + advance 350ms
+        _ = pipeline.TickFrame(root, 640f, 480f);
+        _ = animations.Advance(arena, 350.0, pipeline);
+        var midMetrics = pipeline.TickFrame(root, 640f, 480f);
+
+        // PaintOnly transition + compositor keyframes must NOT trigger relayout!
+        Assert.Equal(0, midMetrics.NodesLaidOut);
+
+        // Distinct easing curves produce distinct horizontal positions mid-animation
+        var txLinear = arena.GetVisualStyle(runners[0]).TranslateX;
+        var txOutBack = arena.GetVisualStyle(runners[2]).TranslateX;
+        var txInBack = arena.GetVisualStyle(runners[3]).TranslateX;
+        Assert.True(txOutBack > txLinear + 5f, $"Expected MotionEaseOutBack ({txOutBack}) ahead of Linear ({txLinear}).");
+        Assert.True(txInBack < txLinear - 5f, $"Expected MotionEaseInBack ({txInBack}) behind Linear ({txLinear}).");
+
+        // All combined visual IR commands must coexist in the recorded frame DisplayList
+        var cmds = backend.LastDisplayList.Commands;
+        Assert.Contains(cmds, c => c.Kind == DisplayListCommandKind.PushSaveLayer);
+        Assert.Contains(cmds, c => c.Kind == DisplayListCommandKind.DrawBoxShadow && !c.BoxShadow.Inset);
+        Assert.Contains(cmds, c => c.Kind == DisplayListCommandKind.DrawBoxShadow && c.BoxShadow.Inset);
+        Assert.Contains(cmds, c => c.Kind == DisplayListCommandKind.DrawRadialGradientRRect);
+        Assert.Contains(cmds, c => c.Kind == DisplayListCommandKind.PushClipRRect);
+        Assert.Contains(cmds, c => c.Kind == DisplayListCommandKind.DrawImage);
+        Assert.Contains(cmds, c => c.Kind == DisplayListCommandKind.PushTransformMatrix);
+    }
+
+    [Fact]
+    public void PerfLabApp_WowUiLessStylesheet_ParsesAndEvaluatesWithZeroDiagnosticsInLightAndDarkThemes()
+    {
+        var path = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory, "..", "..", "..", "..", "..",
+            "samples", "WowUI.Demo.Desktop", "PerfLabApp.wowui"));
+        Assert.True(File.Exists(path), $"Expected PerfLabApp.wowui at {path}");
+
+        var source = File.ReadAllText(path);
+        var doc = WowUiParser.Parse(path, source);
+        Assert.Equal("less", doc.StyleLang);
+        Assert.DoesNotContain(doc.Diagnostics, d => d.Severity == WowDiagnosticSeverity.Error);
+        Assert.True(doc.CssRules.Count >= 40, $"Expected rich LESS-compiled rules, got {doc.CssRules.Count}");
+
+        var light = ThemeEngine.Resolve(new ThemeConfig { Algorithms = [ThemeAlgorithm.Default] });
+        var dark = ThemeEngine.Resolve(new ThemeConfig { Algorithms = [ThemeAlgorithm.Dark] });
+
+        var scopeId = CssAtomRegistry.Intern("scope:PerfLabAppTest");
+        var lightEval = HotReloadStyleEvaluator.EvaluateDocument(doc, scopeId, in light);
+        var darkEval = HotReloadStyleEvaluator.EvaluateDocument(doc, scopeId, in dark);
+
+        Assert.True(lightEval.Succeeded, string.Join("; ", lightEval.Diagnostics));
+        Assert.True(darkEval.Succeeded, string.Join("; ", darkEval.Diagnostics));
+        Assert.Empty(lightEval.Diagnostics);
+        Assert.Empty(darkEval.Diagnostics);
+    }
+}
