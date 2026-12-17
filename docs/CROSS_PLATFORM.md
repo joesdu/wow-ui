@@ -33,7 +33,7 @@
 | **macOS** (`osx-arm64` / `osx-x64`) | `M9-01`（`D-05`） | 纯原生 `[LibraryImport("/usr/lib/libobjc.A.dylib")]`：`MacOsNativeWindow`（Cocoa `NSApplication`/`NSWindow`/`NSView`/`CAMetalLayer`）、`NSPasteboard`、`NSTextInputClient`、`NSAccessibility` | `Avalonia.NImpeller` (**Metal**：`CreateMetalNew` + `SurfaceCreateWrappedMetalDrawableNew`) | CoreCLR + Native AOT（`libimpeller.dylib`） | `DualThreadPipelined` | **已实现、跨平台编译与确定性单测通过；目标 Mac 实机 GPU 未验证** |
 | **Linux** (`linux-x64` / `linux-arm64`) | `M9-02`（`D-05`） | 纯原生 `[LibraryImport]`：`LinuxSessionDetector` 自动选择 Wayland（`libwayland-client.so.0` + `xdg_wm_base`）或 X11（`libX11.so.6`），支持 `WOWUI_LINUX_BACKEND=wayland\|x11`、XIM/`zwp_text_input_v3`、AT-SPI2 | `Avalonia.NImpeller` (**Vulkan** `libvulkan.so.1` 主路径 + **OpenGL ES** `libEGL.so.1` 回退) | CoreCLR + **Native AOT**（`Demo.Desktop` 3.1 MB + `libimpeller.so` 8.8 MB、`wowui-lsp` 3.9 MB，0 IL 警告） | `DualThreadPipelined` | **已实机验证（`[x]`）**：Ubuntu 26.04 全仓 30 项目 0 警告、832/832 单测 + 12/12 ZeroAlloc、`linux-x64` Native AOT、Xvfb X11+Vulkan 30/30 截屏目检与 Weston 14.0.2 Wayland+Vulkan 30/30（73.4 ms 首帧）全过（Mesa Lavapipe Vulkan 1.4.341） |
 | **Android** (`android-arm64` / `android-x64`) | `M9-03` | `AndroidSurfaceHost`（`SurfaceView`/`ANativeWindow` 生命周期状态机、`AndroidChoreographerPacer`、`InputConnection` IME + 软键盘高度、`AccessibilityNodeInfo`、`TouchInputRouter`） | `Avalonia.NImpeller` (**Vulkan** `vkCreateAndroidSurfaceKHR` 主路径 + **OpenGL ES 3.0** `EGLSurface`/`SurfaceCreateWrappedFBONew` 回退，均已实测) | .NET 11 Android（Mono/CoreCLR，`dev.wowui.demo.mobile-Signed.apk` 16 MB 含 `libimpeller.so` 6.23 MB） | `DualThreadPipelined` / `SingleThreaded` | **已实机验证（`[x]`）**：`net11.0-android` 签名 APK 0 警告构建，Android 16 WHPX 硬件 GPU 模拟器实机触控计数 `0→3`、亮/暗换肤、`SurfaceDestroyed→SurfaceRecreated`（67–69 ms）与亮/暗截屏目检全过（真机默认 Vulkan，模拟器自动走 OpenGL ES 3.0） |
-| **iOS** (`ios-arm64` / `iossimulator`) | `M9-04` | `IosSurfaceHost`（纯原生 `[LibraryImport("/usr/lib/libobjc.A.dylib")]` `UIView`/`CAMetalLayer`、`CADisplayLink` ProMotion 60/120Hz、`IosSafeAreaObserver`、`UITextInput`、`UIPasteboard`、`UIAccessibility`） | `Avalonia.NImpeller` (**Metal** + 静态链接 `impeller.framework`） | .NET 11 **强制 Native AOT**（禁止 JIT） | `DualThreadPipelined` / `SingleThreaded` | **已实现并在 `net11.0` 通过契约/Retina/SafeArea/资产单测；`ios` 工作负载与 Mac/真机 GPU 未验证** |
+| **iOS** (`ios-arm64` / `iossimulator-arm64`) | `M9-04` | `IosSurfaceHost`（纯原生 `[LibraryImport("/usr/lib/libobjc.A.dylib")]` `UIView`/`CAMetalLayer`、`SceneDelegate : UIWindowSceneDelegate` 适配 iOS 27 `UIApplicationSceneManifest`、`CADisplayLink` ProMotion 60/120Hz、`IosSafeAreaObserver`、`UITextInput`、`UIPasteboard`、`UIAccessibility`） | `Avalonia.NImpeller` (**Metal** + 内嵌 Mach-O `MH_DYLIB` `Frameworks/impeller.framework`） | .NET 11 **强制 Native AOT**（禁止 JIT，真机 `ios-arm64` 无签名 AOT 与 `iossimulator-arm64` 均 0 警告构建） | `DualThreadPipelined` / `SingleThreaded` | **已云端模拟器验收（`[x]`）**：GitHub Actions `xcode-27`（`Xcode 27.2` + `ios 27.2.11039`，Run `49965800931`）双目标 `impeller.framework` Mach-O 校验通过，真实 `iPhone Air (iOS 27.2)` 模拟器 Metal 双线程渲染、触控计数 `0→3`、暗色切换、`SafeAreaTop=68`、后台暂停/恢复 `OutstandingDrawables=0` 与截屏目检全过（物理 iPhone 真机签名运行仍需 Apple Developer 证书） |
 | **WebAssembly** (`browser-wasm`) | `M9-05`（`D-01`） | `BrowserPlatformHost` + `wwwroot/wowui-skwasm.js`（`[JSImport]`/`[JSExport]` + 可测 `IBrowserJsHost`、`<canvas>` DPR、隐藏 `<input>` CJK IME、`BrowserFontLoader`、`BrowserAriaBridge` 语义镜像） | `SkiaWasmRenderBackend`（`SkiaSharp 3.119.4` + `SkiaSharp.NativeAssets.WebAssembly 3.119.4` + SIMD `libSkiaSharp.a`：RGBA8888 → WebGL2 全屏四边形 / 2D Blit 与原生 WebGL2 `GRContext`；保留 `WebGpuRenderBackend` `WOW2` 兼容） | Mono WASM（SIMD + Wasm EH） | **`SingleThreaded`**（`requestAnimationFrame`） | **已实机验证（`[x]`）**：`wasm-tools 11.0.101` 发布 `dotnet.native.wasm`（7.63 MB / `.br` 2.21 MB，0 警告），真浏览器加载 `CascadiaCode.ttf`、WebGL2 Blit 渲染、点击计数 `0→3`、Light↔Dark 换肤、0 控制台错误与截屏目检全过 |
 
 ---
@@ -58,7 +58,7 @@ flowchart TD
     VK --> ANDVK["Android: ANativeWindow + vkCreateAndroidSurfaceKHR"]
     GL --> ANDGL["Android / Linux 回退: libEGL.so + FBO"]
     MTL --> MAC["macOS: Cocoa NSView + CAMetalLayer"]
-    MTL --> IOS["iOS: UIView + CAMetalLayer + 静态 impeller.framework"]
+    MTL --> IOS["iOS: UIView + CAMetalLayer + 内嵌 impeller.framework"]
 
     WEB --> SKGL["Browser WASM GPU: Skwasm WebGL2 GRContext"]
     WEB --> SKCPU["CPU 光栅回退 / 本地截屏验证: SKSurface RGBA8888"]
@@ -68,7 +68,7 @@ flowchart TD
 ### 关键底层契约与安全不变量
 
 1. **`VkSurfaceKHR` 所有权移交（Impeller 规则）**：调用 `ImpellerContext.VulkanSwapchainCreateNew(surface)` 成功后，`VkSurfaceKHR` 的所有权即转移给 Impeller，宿主机绝不再调用 `vkDestroySurfaceKHR`（仅在创建失败路径释放）。该规则统一覆盖 Windows、Linux（Wayland/X11）与 Android。
-2. **`ImpellerTypographyContext` 进程级单例**：由于上游 `Avalonia.NImpeller 3.50.0.7` 存在 `TD-10`（释放触发 `UnmanagedCallersOnly` 致命错误），字体注册上下文保持进程级单例不调用 `Dispose()`，并在 `ImpellerFontRegistry` 中分别提供 Windows、macOS（`/System/Library/Fonts/SFNS.ttf`、`HelveticaNeue.ttc`、`PingFang.ttc`）与 Linux（`DejaVuSans.ttf`、`NotoSans-Regular.ttf`、`NotoSansCJK-Regular.ttc`）的系统字体发现路径，同时保留 Windows 按需 CJK 字体加载行为。
+2. **`ImpellerTypographyContext` 进程级单例**：由于上游 `Avalonia.NImpeller 3.50.0.7` 存在 `TD-10`（释放触发 `UnmanagedCallersOnly` 致命错误），字体注册上下文保持进程级单例不调用 `Dispose()`，并在 `ImpellerFontRegistry` 中分别提供 Windows、macOS（`/System/Library/Fonts/SFNS.ttf`、`HelveticaNeue.ttc`、`PingFang.ttc`）、Linux（`DejaVuSans.ttf`、`NotoSans-Regular.ttf`、`NotoSansCJK-Regular.ttc`）、Android（`/system/fonts/Roboto*.ttf`、`DroidSansMono.ttf`、`NotoSansCJK-Regular.ttc`）与 iOS（真机 `CoreUI/SFUI.ttf` + 模拟器宿主 `/System/Library/Fonts/SFNS.ttf`、`Menlo.ttc`、`PingFang.ttc`）的系统字体发现路径，同时保留按需 CJK 字体加载行为。
 3. **无 Desktop Native AOT 体积污染**：桌面应用（`samples/WowUI.Demo.Desktop`、`samples/WowUI.Demo.Gallery`、`samples/WowUI.Demo.HotReload`、`src/WowUI.LanguageServer`）绝不引用 `WowUI.Rendering.Web` 或 `SkiaSharp`，确保桌面 AOT 产物保持 0 个 `IL2xxx`/`IL3xxx` 警告且满足 `build/aot-budgets.json` 体积与冷启动预算。
 
 ---
@@ -144,16 +144,21 @@ flowchart TD
   dotnet publish samples/WowUI.Demo.Mobile/WowUI.Demo.Mobile.csproj -p:EnableAndroidTarget=true -f net11.0-android -p:RuntimeIdentifier=android-x64 -p:AndroidPackageFormat=apk -c Release -warnaserror
   ```
 
-### 4.5 iOS（`M9-04`，`UIView`/`CAMetalLayer` + Metal + 静态 `impeller.framework`）
+### 4.5 iOS（`M9-04`，`UIView`/`CAMetalLayer` + Metal + `impeller.framework`，已云端模拟器验收）
 
-- **纯原生 Objective-C 与强制 Native AOT**：`IosSurfaceHost` 直接使用 `[LibraryImport("/usr/lib/libobjc.A.dylib")]` 绑定 `UIView` / `CAMetalLayer`（支持 2x/3x Retina `contentScaleFactor`）与 `CADisplayLink`（ProMotion 60/120Hz 与后台自动暂停），完全满足 iOS 禁止 JIT 的强制 Native AOT 要求。
-- **静态链接 `impeller.framework`**：条件目标 `net11.0-ios` 接入 `Avalonia.NImpeller.Native.ios` 提供的静态框架资产（`runtimes/ios/native/impeller.framework/impeller` 与 `iossimulator`），不依赖动态加载。
+- **纯原生 Objective-C 与强制 Native AOT**：`IosSurfaceHost` 直接使用 `[LibraryImport("/usr/lib/libobjc.A.dylib")]` 绑定 `UIView` / `CAMetalLayer`（支持 2x/3x Retina `contentScaleFactor`）与 `CADisplayLink`（ProMotion 60/120Hz 与后台暂停+排空 Raster 帧防 iOS 后台 Metal 强杀），完全满足 iOS 禁止 JIT 的强制 Native AOT 要求；`samples/WowUI.Demo.Mobile` 提供标准 `Platforms/iOS/Info.plist`（含 iOS 27 强制要求的 `UIApplicationSceneManifest`）与 `AppDelegate` / `SceneDelegate : UIWindowSceneDelegate` 生命周期。
+- **内嵌 `impeller.framework`**：上游 `Avalonia.NImpeller.Native.ios 3.50.0.7` 随包提供 `runtimes/{ios,iossimulator}/native/impeller.framework/impeller`（Mach-O `MH_DYLIB` 动态 Framework），`.NET iOS` SDK 自动将其嵌入 `.app/Frameworks/impeller.framework`（并在 `WowUI.Platform.Mobile.csproj` 保留 `WowUiManualImpellerNativeRef=true` 的 opt-in `<NativeReference>` 覆盖项）。
+- **字体探测与沙箱安全**：`ImpellerFontRegistry`（`SystemFontPlatform.IOS`）同时覆盖真机路径（`/System/Library/Fonts/{CoreUI,Core,LanguageSupport}`）与模拟器共享宿主路径（`/System/Library/Fonts/{SFNS.ttf,HelveticaNeue.ttc,SFNSMono.ttf,Menlo.ttc,PingFang.ttc}`），并使用 `File.OpenHandle` + `RandomAccess.GetLength` 避免 iOS 模拟器沙箱下 `FileInfo.Length` 的 `IsMemberOfGroup` 异常。
 - **安全区与系统集成**：`IosSafeAreaObserver` 实时监听刘海屏、灵动岛、底部指示条及 `UIKeyboardWillShow/Hide` 键盘高度并注入 `WindowMetrics.SafeArea`；配套 `IosImeBridge`（`UITextInput`）、`IosClipboard`（`UIPasteboard`）与 `IosAccessibilityBridge`（`UIAccessibility`）。
-- **条件目标与构建命令**（需 macOS + Xcode + `ios` 工作负载）：
+- **条件目标与构建命令**（需 macOS + 匹配版本 Xcode + `ios` 工作负载；已纳入 `.github/workflows/ci.yml` `ios-simulator` 作业自动验收）：
   ```bash
   dotnet workload install ios
-  dotnet build src/WowUI.Platform.Mobile/WowUI.Platform.Mobile.csproj -p:EnableMobileTargets=true -f net11.0-ios -c Release
-  dotnet build samples/WowUI.Demo.Mobile/WowUI.Demo.Mobile.csproj -p:EnableMobileTargets=true -f net11.0-ios -c Release
+  # iOS 真机架构（ios-arm64）无签名 AOT 与 impeller.framework Mach-O 链接校验
+  dotnet build samples/WowUI.Demo.Mobile/WowUI.Demo.Mobile.csproj -c Release -f net11.0-ios -r ios-arm64 -p:EnableIosTarget=true -p:EnableCodeSigning=false -p:_RequireCodeSigning=false -p:CodesignKey="" -warnaserror
+  # iOS 模拟器（iossimulator-arm64）构建与自动化 Metal 冒烟
+  dotnet build samples/WowUI.Demo.Mobile/WowUI.Demo.Mobile.csproj -c Release -f net11.0-ios -r iossimulator-arm64 -p:EnableIosTarget=true -warnaserror
+  xcrun simctl install booted samples/WowUI.Demo.Mobile/bin/Release/net11.0-ios/iossimulator-arm64/WowUI.Demo.Mobile.app
+  xcrun simctl launch booted dev.wowui.demo.mobile --ios-smoke
   ```
 
 ### 4.6 WebAssembly（`M9-05`，`D-01` Skwasm / Skia WASM）
@@ -206,9 +211,10 @@ flowchart TD
   - Windows x64 实机 Vulkan GPU 冒烟与全 4 目标 Native AOT 发布（0 个 `IL2xxx`/`IL3xxx` 警告，`build/check-aot-budget.ps1` 门禁通过）；
   - Linux（`M9-02` `[x]`）：Ubuntu 26.04 `x86_64` 全仓 30 项目 `-warnaserror` 构建、832/832 单测 + 12/12 Release `ZeroAlloc`、`linux-x64` Native AOT（`wowui-lsp` 3.9 MB、`Demo.Desktop` 3.1 MB + `libimpeller.so` 8.8 MB，0 IL 警告）、Xvfb X11+Vulkan 30/30 截屏目检与 Weston 14.0.2 Wayland+Vulkan 30/30 实跑（Mesa Lavapipe Vulkan 1.4.341）；
   - Android（`M9-03` `[x]`）：`net11.0-android` 签名 Release APK（16 MB 含 `libimpeller.so` 6.23 MB，0 警告），Android 16（API 36 WHPX Intel Iris Xe）实机触控 `0→3`、亮/暗主题切换、后台 `SurfaceDestroyed→SurfaceRecreated`（67–69 ms 状态零丢失）、Vulkan 与 OpenGL ES 3.0 双路径验证及亮/暗截屏目检；
+  - iOS（`M9-04` `[x]`）：GitHub Actions `xcode-27` 云端（`Xcode 27.2 Build 27B52` + `.NET 11.0.101` + `ios 27.2.11039`，Run `49965800931`）完成 `ios-arm64` 真机 AOT 与 `iossimulator-arm64` 0 警告构建及 `Frameworks/impeller.framework/impeller` Mach-O `arm64` 校验，并在真实 `iPhone Air (iOS 27.2)` 模拟器完成 `NImpeller (Metal Live GPU, DualThread)` 渲染（`Presented=7`、`Fonts=4`、`SafeAreaTop=68`）、触控计数 `0→3`、暗色切换、后台暂停恢复 `OutstandingDrawables=0` 与截屏目检；
   - WebAssembly 后端（`M9-05` `[x]`）：本机 `SkiaSharp` 真实光栅化渲染 Showcase PNG 截屏、Bun `skwasm-host.test.js` 宿主单测、`wasm-tools` `browser-wasm` `.wasm` 发布（`dotnet.native.wasm` 7.63 MB / Brotli 2.21 MB，0 警告）以及真实浏览器实机点击、换肤、字体加载、0 控制台错误与截屏验收；
   - 全部 21 个 NuGet 包打包与仓库外独立消费者烟雾测试（`build/pack.ps1`）；
-  - `.github/workflows/ci.yml` 云端 GitHub Actions 全 5 作业实跑（`joesdu/wow-ui` Run `49878629309`：`windows-latest`、`ubuntu-latest`、真 Apple Silicon `macos-latest` 与 `vscode-extension` 全绿，产出全部 5 份构建产物）。
-- **待目标设备 / 工作负载实机验收（诚实标注未验证）**：
-  - `M9-01` macOS 真机 Cocoa/Metal GPU 窗口冒烟与截屏（需 Apple 硬件；云端 `macos-latest` 已通过无头构建、单测与 `osx-arm64` AOT `wowui-lsp` 验证）；
-  - `M9-04` iOS 工作负载编译、Mac/真机 `impeller.framework` 静态链接 Metal 验收（需 Mac + Xcode + `ios` 工作负载）。
+  - `.github/workflows/ci.yml` 云端 GitHub Actions 全 6 作业实跑（`joesdu/wow-ui` Run `49965800931`：`Commit Attribution Guard`、`Windows x64`、`linux-x64`、`macos-arm64`、`VS Code Extension` 与 `xcode-27` `iOS` 全部通过）。
+- **待目标设备 / 证书实机验收（诚实标注未验证）**：
+  - `M9-01` macOS 真机 Cocoa/Metal GPU 窗口冒烟与截屏（需 Apple 硬件或虚拟显示环境；云端 `macos-latest` 已通过无头构建、单测与 `osx-arm64` AOT `wowui-lsp` 验证）；
+  - `M9-04` 物理 iPhone 真机签名（Apple Developer Provisioning Profile）装机运行（云端已完成 `ios-arm64` 无签名 AOT 链接与 `iPhone Air` 模拟器 Metal 实跑验收）。
