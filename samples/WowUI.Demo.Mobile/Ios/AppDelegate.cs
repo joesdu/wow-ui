@@ -9,6 +9,7 @@ using WowUI.Core;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
 using WowUI.Platform.Mobile.Ios;
+using WowUI.Rendering.Abstractions;
 
 namespace WowUI.Demo.Mobile.Ios;
 
