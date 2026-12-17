@@ -37,6 +37,7 @@
   </PropertyGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net11.0-ios'">
+    <None Remove="Platforms\iOS\Info.plist" />
     <None Include="Platforms\iOS\Info.plist" LogicalName="Info.plist" />
   </ItemGroup>
 

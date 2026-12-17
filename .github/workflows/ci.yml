@@ -344,6 +344,7 @@ jobs:
             -r ios-arm64 \
             -p:EnableIosTarget=true \
             -p:EnableCodeSigning=false \
+            -p:_RequireCodeSigning=false \
             -p:CodesignKey="" \
             -warnaserror \
             -nologo
@@ -351,6 +352,7 @@ jobs:
           APP_DEV=$(find samples/WowUI.Demo.Mobile/bin/Release/net11.0-ios/ios-arm64 -maxdepth 2 -name "*.app" -type d | head -n 1)
           echo "IOS_DEVICE_APP=$APP_DEV" | tee -a artifacts/ios/ios-macho-inspect.txt
           test -d "$APP_DEV"
+          find "$APP_DEV" -maxdepth 3 | head -n 40
           IMPELLER_DEV=$(find "$APP_DEV" -path "*impeller.framework/impeller" | head -n 1)
           echo "IOS_DEVICE_IMPELLER=$IMPELLER_DEV" | tee -a artifacts/ios/ios-macho-inspect.txt
           test -f "$IMPELLER_DEV"
@@ -373,6 +375,7 @@ jobs:
           echo "IOS_SIM_APP=$APP_SIM" | tee -a artifacts/ios/ios-macho-inspect.txt
           echo "IOS_SIM_APP=$APP_SIM" >> "$GITHUB_ENV"
           test -d "$APP_SIM"
+          find "$APP_SIM" -maxdepth 3 | head -n 40
           IMPELLER_SIM=$(find "$APP_SIM" -path "*impeller.framework/impeller" | head -n 1)
           echo "IOS_SIM_IMPELLER=$IMPELLER_SIM" | tee -a artifacts/ios/ios-macho-inspect.txt
           test -f "$IMPELLER_SIM"
