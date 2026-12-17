@@ -42,7 +42,12 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     private readonly record struct ParagraphCacheKey(string Text, float FontSize, uint ColorRgba, int LayoutWidthPx);
     private readonly record struct MeasureCacheKey(string Text, float FontSize, int FontWeight, float LineHeight, string Family, int MaxWidthQuarterPx);
     private readonly record struct SingleLineParagraphKey(string Text, float FontSize, uint ColorRgba);
-    private readonly record struct CachedNativeLayer(uint Version, ImpellerDisplayList DisplayList, int CommandCount);
+    private readonly record struct CachedNativeLayer(
+        uint Version,
+        ImpellerDisplayList DisplayList,
+        int CommandCount,
+        bool HasBlurredShadow,
+        LayoutRect LocalBounds);
     private readonly record struct CachedNativeParagraph(ImpellerParagraph Paragraph, long LastUsedFrame, float IntrinsicWidth = 0f);
 
     private sealed class RichParagraphCacheKey : IEquatable<RichParagraphCacheKey>
@@ -197,6 +202,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     private ImpellerPaint? _rasterFillPaint;
     private ImpellerPaint? _rasterStrokePaint;
     private ImpellerPaint? _rasterLayerPaint;
+    private ImpellerPaint? _rasterLayerNoPeepholePaint;
+    private ImpellerColorFilter? _rasterNoPeepholeColorFilter;
     private ImpellerPaint? _rasterShadowSolidPaint;
     private ImpellerPaint? _rasterShadowBlurPaint;
     private ImpellerPaint? _rasterGradPaint;
@@ -1888,10 +1895,19 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
                     break;
 
                 case DisplayListCommandKind.PushSaveLayer:
-                    var layerPaint = EnsureRasterPaint(ref _rasterLayerPaint, ImpellerDrawStyle.kImpellerDrawStyleFill);
+                    var alpha = (int)MathF.Round(Math.Clamp(cmd.Opacity, 0f, 1f) * 255f);
+                    // Impeller's OpacityPeephole optimization erroneously calls SetInheritedOpacity on
+                    // GaussianBlurFilterContents (blurred outer/inset box-shadows) where CanAcceptOpacity() is false.
+                    // Attach an identity Modulate(White) color filter ONLY when this SaveLayer contains a blurred shadow
+                    // so Impeller executes a true offscreen SaveLayer (bit-exact output, zero validation errors),
+                    // while non-shadow translucent nodes keep the zero-offscreen fast path.
+                    var avoidOpacityPeephole = alpha < 255
+                        && SaveLayerContainsBlurredShadow(rootFrameList, currentList, i);
+                    var layerPaint = avoidOpacityPeephole
+                        ? EnsureRasterLayerNoPeepholePaint()
+                        : EnsureRasterPaint(ref _rasterLayerPaint, ImpellerDrawStyle.kImpellerDrawStyleFill);
                     if (layerPaint is not null)
                     {
-                        var alpha = (int)MathF.Round(Math.Clamp(cmd.Opacity, 0f, 1f) * 255f);
                         layerPaint.SetColor(ImpellerColor.FromArgb(alpha, 255, 255, 255));
                         var bounds = cmd.Rect.Width > 0f && cmd.Rect.Height > 0f
                             ? ToImpellerRect(cmd.Rect)
@@ -1971,12 +1987,29 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
                     break;
 
                 case DisplayListCommandKind.DrawLayer:
-                    var cachedNative = GetOrBuildNativeLayer(rootFrameList, cmd.LayerId, cmd.LayerVersion, fillPaint, strokePaint);
-                    if (cachedNative is not null)
+                    if (TryGetOrBuildNativeLayer(rootFrameList, cmd.LayerId, cmd.LayerVersion, fillPaint, strokePaint, out var cachedLayer))
                     {
+                        var layerOpacity = Math.Clamp(cmd.Opacity, 0f, 1f);
+                        var layerAlpha = (int)MathF.Round(layerOpacity * 255f);
                         builder.Save();
                         builder.Translate(cmd.Rect.X, cmd.Rect.Y);
-                        builder.DrawDisplayList(cachedNative, Math.Clamp(cmd.Opacity, 0f, 1f));
+                        if (layerAlpha < 255
+                            && cachedLayer.HasBlurredShadow
+                            && EnsureRasterLayerNoPeepholePaint() is { } layerNoPeepholePaint)
+                        {
+                            layerNoPeepholePaint.SetColor(ImpellerColor.FromArgb(layerAlpha, 255, 255, 255));
+                            var lb = UnionLayerBounds(cachedLayer.LocalBounds, new LayoutRect(0f, 0f, cmd.Rect.Width, cmd.Rect.Height));
+                            var saveBounds = lb.Width > 0f && lb.Height > 0f
+                                ? ToImpellerRect(lb)
+                                : new ImpellerRect(0, 0, 16384, 16384);
+                            builder.SaveLayer(saveBounds, layerNoPeepholePaint, null!);
+                            builder.DrawDisplayList(cachedLayer.DisplayList, 1f);
+                            builder.Restore();
+                        }
+                        else
+                        {
+                            builder.DrawDisplayList(cachedLayer.DisplayList, layerOpacity);
+                        }
                         builder.Restore();
                     }
                     break;
@@ -1984,38 +2017,196 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         }
     }
 
-    private ImpellerDisplayList? GetOrBuildNativeLayer(
+    private bool SaveLayerContainsBlurredShadow(DisplayList rootFrameList, DisplayList currentList, int pushSaveLayerIndex)
+    {
+        var commands = currentList.Commands;
+        var depth = 1;
+        for (var j = pushSaveLayerIndex + 1; j < commands.Count; j++)
+        {
+            var c = commands[j];
+            switch (c.Kind)
+            {
+                case DisplayListCommandKind.PushSaveLayer:
+                    depth++;
+                    break;
+                case DisplayListCommandKind.PopSaveLayer:
+                    depth--;
+                    if (depth <= 0) return false;
+                    break;
+                case DisplayListCommandKind.DrawBoxShadow:
+                    if (c.BoxShadow.IsVisible && c.BoxShadow.BlurRadius > 0.002f)
+                    {
+                        return true;
+                    }
+                    break;
+                case DisplayListCommandKind.DrawLayer:
+                    if (_nativeLayerCache.TryGetValue(c.LayerId, out var cached) && cached.Version == c.LayerVersion)
+                    {
+                        if (cached.HasBlurredShadow) return true;
+                    }
+                    else if (rootFrameList.TryGetLayer(c.LayerId, out var subIr)
+                        && subIr is not null
+                        && DisplayListContainsBlurredShadow(rootFrameList, subIr, maxDepth: 4))
+                    {
+                        return true;
+                    }
+                    break;
+            }
+        }
+        return false;
+    }
+
+    private bool DisplayListContainsBlurredShadow(DisplayList rootFrameList, DisplayList list, int maxDepth)
+    {
+        var commands = list.Commands;
+        for (var i = 0; i < commands.Count; i++)
+        {
+            var c = commands[i];
+            if (c.Kind == DisplayListCommandKind.DrawBoxShadow
+                && c.BoxShadow.IsVisible
+                && c.BoxShadow.BlurRadius > 0.002f)
+            {
+                return true;
+            }
+            if (maxDepth > 0 && c.Kind == DisplayListCommandKind.DrawLayer)
+            {
+                if (_nativeLayerCache.TryGetValue(c.LayerId, out var cached) && cached.Version == c.LayerVersion)
+                {
+                    if (cached.HasBlurredShadow) return true;
+                }
+                else if (rootFrameList.TryGetLayer(c.LayerId, out var subIr)
+                    && subIr is not null
+                    && DisplayListContainsBlurredShadow(rootFrameList, subIr, maxDepth - 1))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static LayoutRect ComputeLayerLocalBounds(DisplayList layerIr)
+    {
+        var commands = layerIr.Commands;
+        var hasAny = false;
+        var minX = 0f;
+        var minY = 0f;
+        var maxX = 0f;
+        var maxY = 0f;
+
+        for (var i = 0; i < commands.Count; i++)
+        {
+            var c = commands[i];
+            float x0, y0, x1, y1;
+            switch (c.Kind)
+            {
+                case DisplayListCommandKind.DrawBoxShadow:
+                    if (!c.BoxShadow.IsVisible) continue;
+                    var pad = c.BoxShadow.Inset
+                        ? 2f
+                        : c.BoxShadow.BlurRadius * 1.5f + MathF.Max(0f, c.BoxShadow.SpreadRadius) + 2f;
+                    x0 = c.Rect.X + (c.BoxShadow.Inset ? 0f : c.BoxShadow.OffsetX) - pad;
+                    y0 = c.Rect.Y + (c.BoxShadow.Inset ? 0f : c.BoxShadow.OffsetY) - pad;
+                    x1 = c.Rect.X + c.Rect.Width + (c.BoxShadow.Inset ? 0f : c.BoxShadow.OffsetX) + pad;
+                    y1 = c.Rect.Y + c.Rect.Height + (c.BoxShadow.Inset ? 0f : c.BoxShadow.OffsetY) + pad;
+                    break;
+                case DisplayListCommandKind.DrawRect:
+                case DisplayListCommandKind.DrawRRect:
+                case DisplayListCommandKind.DrawBorderRRect:
+                case DisplayListCommandKind.DrawLinearGradientRRect:
+                case DisplayListCommandKind.DrawRadialGradientRRect:
+                case DisplayListCommandKind.DrawImage:
+                case DisplayListCommandKind.DrawText:
+                case DisplayListCommandKind.DrawLayer:
+                    var strokePad = c.Kind == DisplayListCommandKind.DrawBorderRRect ? MathF.Max(1f, c.StrokeWidth) : 0f;
+                    x0 = c.Rect.X - strokePad;
+                    y0 = c.Rect.Y - strokePad;
+                    x1 = c.Rect.X + c.Rect.Width + strokePad;
+                    y1 = c.Rect.Y + c.Rect.Height + strokePad;
+                    break;
+                default:
+                    continue;
+            }
+
+            if (!hasAny)
+            {
+                minX = x0; minY = y0; maxX = x1; maxY = y1;
+                hasAny = true;
+            }
+            else
+            {
+                if (x0 < minX) minX = x0;
+                if (y0 < minY) minY = y0;
+                if (x1 > maxX) maxX = x1;
+                if (y1 > maxY) maxY = y1;
+            }
+        }
+
+        return hasAny ? new LayoutRect(minX, minY, MathF.Max(0f, maxX - minX), MathF.Max(0f, maxY - minY)) : default;
+    }
+
+    private static LayoutRect UnionLayerBounds(in LayoutRect a, in LayoutRect b)
+    {
+        if (a.Width <= 0f || a.Height <= 0f) return b;
+        if (b.Width <= 0f || b.Height <= 0f) return a;
+        var minX = MathF.Min(a.X, b.X);
+        var minY = MathF.Min(a.Y, b.Y);
+        var maxX = MathF.Max(a.X + a.Width, b.X + b.Width);
+        var maxY = MathF.Max(a.Y + a.Height, b.Y + b.Height);
+        return new LayoutRect(minX, minY, MathF.Max(0f, maxX - minX), MathF.Max(0f, maxY - minY));
+    }
+
+    private bool TryGetOrBuildNativeLayer(
         DisplayList rootFrameList,
         uint layerId,
         uint layerVersion,
         ImpellerPaint fillPaint,
-        ImpellerPaint strokePaint)
+        ImpellerPaint strokePaint,
+        out CachedNativeLayer result)
     {
         if (_nativeLayerCache.TryGetValue(layerId, out var cached) && cached.Version == layerVersion)
         {
             _displayListCacheHits++;
-            return cached.DisplayList;
+            result = cached;
+            return true;
         }
 
         if (!rootFrameList.TryGetLayer(layerId, out var layerIr) || layerIr is null)
         {
-            return cached.DisplayList;
+            if (cached.DisplayList is not null)
+            {
+                result = cached;
+                return true;
+            }
+            result = default;
+            return false;
         }
 
         _displayListCacheMisses++;
         using var layerBuilder = ImpellerDisplayListBuilder.New(null);
-        if (layerBuilder is null) return null;
+        if (layerBuilder is null)
+        {
+            result = default;
+            return false;
+        }
 
         ReplayCommands(rootFrameList, layerIr, layerBuilder, fillPaint, strokePaint);
         var built = layerBuilder.CreateDisplayListNew();
-        if (built is null) return null;
+        if (built is null)
+        {
+            result = default;
+            return false;
+        }
 
+        var hasBlurredShadow = DisplayListContainsBlurredShadow(rootFrameList, layerIr, maxDepth: 4);
+        var localBounds = ComputeLayerLocalBounds(layerIr);
         if (_nativeLayerCache.TryGetValue(layerId, out var stale))
         {
             stale.DisplayList.Dispose();
         }
-        _nativeLayerCache[layerId] = new CachedNativeLayer(layerVersion, built, layerIr.CommandCount);
-        return built;
+        result = new CachedNativeLayer(layerVersion, built, layerIr.CommandCount, hasBlurredShadow, localBounds);
+        _nativeLayerCache[layerId] = result;
+        return true;
     }
 
     private void RetireNativeLayers(DisplayList frameDisplayList)
@@ -3635,12 +3826,31 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         return created;
     }
 
+    private ImpellerPaint? EnsureRasterLayerNoPeepholePaint()
+    {
+        if (_rasterLayerNoPeepholePaint is not null) return _rasterLayerNoPeepholePaint;
+        var paint = ImpellerPaint.New();
+        if (paint is null) return null;
+        paint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
+        _rasterNoPeepholeColorFilter ??= ImpellerColorFilter.CreateBlendNew(
+            ImpellerColor.FromArgb(255, 255, 255, 255),
+            ImpellerBlendMode.kImpellerBlendModeModulate);
+        if (_rasterNoPeepholeColorFilter is not null)
+        {
+            paint.SetColorFilter(_rasterNoPeepholeColorFilter);
+        }
+        _rasterLayerNoPeepholePaint = paint;
+        return paint;
+    }
+
     private void DisposeRasterScratchObjectsCore()
     {
         _rasterClearPaint?.Dispose(); _rasterClearPaint = null;
         _rasterFillPaint?.Dispose(); _rasterFillPaint = null;
         _rasterStrokePaint?.Dispose(); _rasterStrokePaint = null;
         _rasterLayerPaint?.Dispose(); _rasterLayerPaint = null;
+        _rasterLayerNoPeepholePaint?.Dispose(); _rasterLayerNoPeepholePaint = null;
+        _rasterNoPeepholeColorFilter?.Dispose(); _rasterNoPeepholeColorFilter = null;
         _rasterShadowSolidPaint?.Dispose(); _rasterShadowSolidPaint = null;
         _rasterShadowBlurPaint?.Dispose(); _rasterShadowBlurPaint = null;
         _rasterGradPaint?.Dispose(); _rasterGradPaint = null;

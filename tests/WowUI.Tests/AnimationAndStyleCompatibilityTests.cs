@@ -8,6 +8,7 @@ using WowUI.Layout;
 using WowUI.Platform.Desktop;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
+using WowUI.Rendering.Impeller;
 using WowUI.Style;
 using Xunit;
 
@@ -361,5 +362,35 @@ public sealed class AnimationAndStyleCompatibilityTests
         Assert.Equal(directWin.Hwnd, directWin.PresentationHwnd);
         Assert.Equal(directWin.PhysicalWidth, directWin.BackingPhysicalWidth);
         Assert.Equal(directWin.PhysicalHeight, directWin.BackingPhysicalHeight);
+    }
+
+    [Fact]
+    public void ImpellerRenderBackend_SaveLayerAndDrawLayerWithBlurredShadows_SubmitCleanlyWithoutErrors()
+    {
+        using var backend = new ImpellerRenderBackend(ImpellerGraphicsApi.Auto, RenderExecutionMode.SingleThreaded);
+        var dl = new DisplayList { ClearColorRgba = ColorRgba.FromHex("#141414").Packed };
+
+        // Outer blurred shadow inside translucent SaveLayer
+        dl.PushSaveLayer(new LayoutRect(0f, 0f, 220f, 220f), 0.5f);
+        dl.DrawBoxShadow(new LayoutRect(40f, 40f, 100f, 100f), 14f, new BoxShadowEffect(0f, 10f, 24f, 2f, ColorRgba.FromHex("#1677FF").Packed, Inset: false));
+        dl.PopSaveLayer();
+
+        // Inset blurred shadow inside translucent SaveLayer
+        dl.PushSaveLayer(new LayoutRect(240f, 0f, 160f, 160f), 0.5f);
+        dl.DrawBoxShadow(new LayoutRect(260f, 20f, 100f, 100f), 14f, new BoxShadowEffect(0f, 6f, 16f, 2f, ColorRgba.FromHex("#000000").Packed, Inset: true));
+        dl.PopSaveLayer();
+
+        // RepaintBoundary DrawLayer with blurred shadow rendered at translucent opacity
+        var layer = new DisplayList();
+        layer.DrawBoxShadow(new LayoutRect(0f, 0f, 100f, 80f), 10f, new BoxShadowEffect(0f, 4f, 12f, 0f, ColorRgba.FromHex("#000000").Packed, Inset: false));
+        layer.DrawRRect(new LayoutRect(0f, 0f, 100f, 80f), 10f, ColorRgba.FromHex("#1677FF").Packed);
+        dl.RegisterLayer(77u, layer);
+        dl.DrawLayer(new LayoutRect(420f, 20f, 100f, 80f), 77u, 1u, 0.55f);
+
+        backend.SubmitFrame(dl, 640f, 400f, 1f);
+        backend.Flush();
+
+        Assert.Equal(1, backend.SubmittedFrames);
+        Assert.Equal(1, backend.CompletedFrames);
     }
 }
