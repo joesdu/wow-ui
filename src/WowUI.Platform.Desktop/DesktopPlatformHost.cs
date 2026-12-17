@@ -50,20 +50,32 @@ public sealed class DesktopPlatformHost : IPlatformHost
             CurrentMetrics = new WindowMetrics(window.LogicalWidth, window.LogicalHeight, scale, new SafeAreaInsets(0, 0, 0, 0));
             if (_attachedBackend is { IsDisposed: false } backend)
             {
-                backend.OnSurfaceChanged(physW, physH, scale);
+                if (_win32Window is { IsDirectCompositionActive: true } win32)
+                {
+                    backend.OnSurfaceChanged(physW, physH, scale, win32.BackingPhysicalWidth, win32.BackingPhysicalHeight);
+                }
+                else
+                {
+                    backend.OnSurfaceChanged(physW, physH, scale);
+                }
             }
         };
     }
 
     /// <summary>
     /// Creates a native OS desktop window using pure <c>[LibraryImport]</c> platform bindings:
-    /// Win32 on Windows, Cocoa/Metal on macOS, and Wayland or X11 on Linux.
+    /// Win32 (with optional DirectComposition + DXGI zero-rebuild presentation) on Windows,
+    /// Cocoa/Metal on macOS, and Wayland or X11 on Linux.
     /// </summary>
-    public static DesktopPlatformHost CreateNativeWindow(string title, int logicalWidth = 960, int logicalHeight = 640)
+    public static DesktopPlatformHost CreateNativeWindow(
+        string title,
+        int logicalWidth = 960,
+        int logicalHeight = 640,
+        bool enableDirectComposition = true)
     {
         if (OperatingSystem.IsWindows())
         {
-            var win32 = new Win32NativeWindow(title, logicalWidth, logicalHeight);
+            var win32 = new Win32NativeWindow(title, logicalWidth, logicalHeight, enableDirectComposition);
             return new DesktopPlatformHost(
                 win32,
                 new Win32Clipboard(win32.Hwnd),
@@ -155,12 +167,16 @@ public sealed class DesktopPlatformHost : IPlatformHost
         var backend = new ImpellerRenderBackend(ImpellerGraphicsApi.Auto, PreferredExecutionMode);
         if (_win32Window is not null && OperatingSystem.IsWindows())
         {
+            var backingW = _win32Window.IsDirectCompositionActive ? _win32Window.BackingPhysicalWidth : 0;
+            var backingH = _win32Window.IsDirectCompositionActive ? _win32Window.BackingPhysicalHeight : 0;
             backend.AttachWin32VulkanWindow(
                 _win32Window.HInstance,
-                _win32Window.Hwnd,
+                _win32Window.PresentationHwnd,
                 _win32Window.PhysicalWidth,
                 _win32Window.PhysicalHeight,
-                _win32Window.ScaleFactor);
+                _win32Window.ScaleFactor,
+                backingPhysicalWidth: backingW,
+                backingPhysicalHeight: backingH);
             _attachedBackend = backend;
         }
         else if (_nativeWindow is MacOsNativeWindow macWindow && OperatingSystem.IsMacOS())

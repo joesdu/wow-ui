@@ -240,6 +240,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     private int _swapchainPhysicalHeight;
     private int _surfacePhysicalWidth;
     private int _surfacePhysicalHeight;
+    private int _backingPhysicalWidth;
+    private int _backingPhysicalHeight;
     private float _surfaceScaleFactor = 1f;
     private bool _isSurfaceMinimized;
     private bool _swapchainNeedsRecreate;
@@ -337,6 +339,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     public bool IsSurfaceMinimized => Volatile.Read(ref _isSurfaceMinimized);
     public int SurfacePhysicalWidth => Volatile.Read(ref _surfacePhysicalWidth);
     public int SurfacePhysicalHeight => Volatile.Read(ref _surfacePhysicalHeight);
+    public int BackingPhysicalWidth => Volatile.Read(ref _backingPhysicalWidth);
+    public int BackingPhysicalHeight => Volatile.Read(ref _backingPhysicalHeight);
     public float SurfaceScaleFactor => Volatile.Read(ref _surfaceScaleFactor);
     public bool SwapchainNeedsRecreate => Volatile.Read(ref _swapchainNeedsRecreate);
     public int SwapchainRecreateCount => Volatile.Read(ref _swapchainRecreateCount);
@@ -539,6 +543,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
     /// <summary>
     /// Attaches a real Win32 window (HWND + HINSTANCE) with initial surface dimensions to Flutter Impeller's Vulkan Swapchain.
+    /// Optional <paramref name="backingPhysicalWidth"/> and <paramref name="backingPhysicalHeight"/> specify an oversized
+    /// DirectComposition bucket surface so live resizes inside the bucket require zero swapchain rebuilds.
     /// </summary>
     public void AttachWin32VulkanWindow(
         nint hInstance,
@@ -546,7 +552,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         int initialPhysicalWidth,
         int initialPhysicalHeight,
         float initialScaleFactor = 1f,
-        bool enableValidation = false)
+        bool enableValidation = false,
+        int backingPhysicalWidth = 0,
+        int backingPhysicalHeight = 0)
     {
         ThrowIfOnRasterThread(nameof(AttachWin32VulkanWindow));
         ObjectDisposedException.ThrowIf(IsDisposed, this);
@@ -558,11 +566,11 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             ObjectDisposedException.ThrowIf(IsDisposed, this);
             if (_rasterThread is { } raster)
             {
-                raster.InvokeBarrier(() => AttachWin32VulkanWindowCore(hInstance, hwnd, initialPhysicalWidth, initialPhysicalHeight, initialScaleFactor, enableValidation));
+                raster.InvokeBarrier(() => AttachWin32VulkanWindowCore(hInstance, hwnd, initialPhysicalWidth, initialPhysicalHeight, initialScaleFactor, enableValidation, backingPhysicalWidth, backingPhysicalHeight));
             }
             else
             {
-                AttachWin32VulkanWindowCore(hInstance, hwnd, initialPhysicalWidth, initialPhysicalHeight, initialScaleFactor, enableValidation);
+                AttachWin32VulkanWindowCore(hInstance, hwnd, initialPhysicalWidth, initialPhysicalHeight, initialScaleFactor, enableValidation, backingPhysicalWidth, backingPhysicalHeight);
             }
         }
     }
@@ -573,16 +581,26 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         int initialPhysicalWidth,
         int initialPhysicalHeight,
         float initialScaleFactor,
-        bool enableValidation)
+        bool enableValidation,
+        int backingPhysicalWidth,
+        int backingPhysicalHeight)
     {
         ReleaseGpuResourcesCore();
 
         try
         {
+            var clampedW = Math.Max(0, initialPhysicalWidth);
+            var clampedH = Math.Max(0, initialPhysicalHeight);
+            var hasExplicitBacking = backingPhysicalWidth > 0 && backingPhysicalHeight > 0;
+            var swapW = hasExplicitBacking ? backingPhysicalWidth : clampedW;
+            var swapH = hasExplicitBacking ? backingPhysicalHeight : clampedH;
+
             _hInstance = hInstance;
             Volatile.Write(ref _hwnd, hwnd);
-            Volatile.Write(ref _surfacePhysicalWidth, Math.Max(0, initialPhysicalWidth));
-            Volatile.Write(ref _surfacePhysicalHeight, Math.Max(0, initialPhysicalHeight));
+            Volatile.Write(ref _surfacePhysicalWidth, clampedW);
+            Volatile.Write(ref _surfacePhysicalHeight, clampedH);
+            Volatile.Write(ref _backingPhysicalWidth, hasExplicitBacking ? backingPhysicalWidth : 0);
+            Volatile.Write(ref _backingPhysicalHeight, hasExplicitBacking ? backingPhysicalHeight : 0);
             Volatile.Write(ref _surfaceScaleFactor, MathF.Max(0.5f, initialScaleFactor));
             Volatile.Write(ref _isSurfaceMinimized, false);
             Volatile.Write(ref _swapchainNeedsRecreate, false);
@@ -607,7 +625,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             Volatile.Write(ref _activePlatformLabel, "Win32");
             Volatile.Write(ref _hasLiveContext, 1);
 
-            _swapchain = CreateWin32Swapchain(_surfacePhysicalWidth, _surfacePhysicalHeight);
+            _swapchain = CreateWin32Swapchain(swapW, swapH);
             var tSwapchain = Stopwatch.GetTimestamp();
 
             (var typo, _primaryFontFamily, var fontReadMs, var fontRegMs, var fontBytes, var fontsLoaded) = _fontRegistry.AttachNative();
@@ -1254,16 +1272,39 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
     }
 
     public void OnSurfaceChanged(int physicalWidth, int physicalHeight, float scaleFactor = 1f)
+        => OnSurfaceChanged(physicalWidth, physicalHeight, scaleFactor, backingPhysicalWidth: 0, backingPhysicalHeight: 0);
+
+    /// <summary>
+    /// Updates visible viewport dimensions and optional oversized DirectComposition backing surface dimensions.
+    /// When <paramref name="backingPhysicalWidth"/> and <paramref name="backingPhysicalHeight"/> match the active
+    /// swapchain bucket, viewport resizing completes lock-free with zero swapchain rebuilds.
+    /// </summary>
+    public void OnSurfaceChanged(
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor,
+        int backingPhysicalWidth,
+        int backingPhysicalHeight)
     {
         ThrowIfOnRasterThread(nameof(OnSurfaceChanged));
         if (IsDisposed) return;
 
         // Fast lock-free/non-blocking path for Win32 Vulkan non-zero live resize: atomically publish the latest
-        // target surface dimensions so rapid WM_SIZE events never stall the UI thread waiting for in-flight GPU work.
+        // target surface dimensions when the backing bucket did not change (or in direct-HWND mode).
         if (physicalWidth > 0 && physicalHeight > 0 && _testRuntime is null && ActiveSurfaceKind == ImpellerSurfaceKind.Win32Vulkan)
         {
-            OnSurfaceChangedCore(physicalWidth, physicalHeight, scaleFactor);
-            return;
+            var hasExplicitBacking = backingPhysicalWidth > 0 && backingPhysicalHeight > 0;
+            var sameBucket = hasExplicitBacking
+                && !Volatile.Read(ref _isSurfaceMinimized)
+                && backingPhysicalWidth == Volatile.Read(ref _backingPhysicalWidth)
+                && backingPhysicalHeight == Volatile.Read(ref _backingPhysicalHeight)
+                && backingPhysicalWidth == Volatile.Read(ref _swapchainPhysicalWidth)
+                && backingPhysicalHeight == Volatile.Read(ref _swapchainPhysicalHeight);
+            if (sameBucket || !hasExplicitBacking)
+            {
+                OnSurfaceChangedCore(physicalWidth, physicalHeight, scaleFactor, backingPhysicalWidth, backingPhysicalHeight);
+                return;
+            }
         }
 
         lock (_lifecycleLock)
@@ -1271,16 +1312,21 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             if (IsDisposed) return;
             if (_rasterThread is { } raster)
             {
-                raster.InvokeBarrier(() => OnSurfaceChangedCore(physicalWidth, physicalHeight, scaleFactor));
+                raster.InvokeBarrier(() => OnSurfaceChangedCore(physicalWidth, physicalHeight, scaleFactor, backingPhysicalWidth, backingPhysicalHeight));
             }
             else
             {
-                OnSurfaceChangedCore(physicalWidth, physicalHeight, scaleFactor);
+                OnSurfaceChangedCore(physicalWidth, physicalHeight, scaleFactor, backingPhysicalWidth, backingPhysicalHeight);
             }
         }
     }
 
-    private void OnSurfaceChangedCore(int physicalWidth, int physicalHeight, float scaleFactor)
+    private void OnSurfaceChangedCore(
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor,
+        int backingPhysicalWidth,
+        int backingPhysicalHeight)
     {
         var clampedScale = MathF.Max(0.5f, scaleFactor);
         var scaleChanged = MathF.Abs(clampedScale - _surfaceScaleFactor) > 0.0001f;
@@ -1291,6 +1337,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             Volatile.Write(ref _isSurfaceMinimized, true);
             Volatile.Write(ref _surfacePhysicalWidth, 0);
             Volatile.Write(ref _surfacePhysicalHeight, 0);
+            Volatile.Write(ref _backingPhysicalWidth, 0);
+            Volatile.Write(ref _backingPhysicalHeight, 0);
 
             if (ActiveSurfaceKind == ImpellerSurfaceKind.Metal)
             {
@@ -1322,22 +1370,27 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         }
 
         var wasMinimized = Volatile.Read(ref _isSurfaceMinimized);
-        var prevSurfW = Volatile.Read(ref _surfacePhysicalWidth);
-        var prevSurfH = Volatile.Read(ref _surfacePhysicalHeight);
+        var hasExplicitBacking = backingPhysicalWidth > 0 && backingPhysicalHeight > 0;
+        var effBackingW = hasExplicitBacking ? backingPhysicalWidth : physicalWidth;
+        var effBackingH = hasExplicitBacking ? backingPhysicalHeight : physicalHeight;
+        var prevBackingW = hasExplicitBacking ? Volatile.Read(ref _backingPhysicalWidth) : Volatile.Read(ref _surfacePhysicalWidth);
+        var prevBackingH = hasExplicitBacking ? Volatile.Read(ref _backingPhysicalHeight) : Volatile.Read(ref _surfacePhysicalHeight);
         var curSwapW = Volatile.Read(ref _swapchainPhysicalWidth);
         var curSwapH = Volatile.Read(ref _swapchainPhysicalHeight);
-        var sizeChanged = wasMinimized
-            || physicalWidth != prevSurfW
-            || physicalHeight != prevSurfH
-            || (curSwapW > 0 && (physicalWidth != curSwapW || physicalHeight != curSwapH));
+        var backingSizeChanged = wasMinimized
+            || effBackingW != prevBackingW
+            || effBackingH != prevBackingH
+            || (curSwapW > 0 && (effBackingW != curSwapW || effBackingH != curSwapH));
 
         Volatile.Write(ref _isSurfaceMinimized, false);
         Volatile.Write(ref _surfacePhysicalWidth, physicalWidth);
         Volatile.Write(ref _surfacePhysicalHeight, physicalHeight);
+        Volatile.Write(ref _backingPhysicalWidth, hasExplicitBacking ? backingPhysicalWidth : 0);
+        Volatile.Write(ref _backingPhysicalHeight, hasExplicitBacking ? backingPhysicalHeight : 0);
 
         if (ActiveSurfaceKind == ImpellerSurfaceKind.Metal)
         {
-            if (sizeChanged || scaleChanged)
+            if (backingSizeChanged || scaleChanged)
             {
                 _metalDrawableSource?.OnDrawableResize(physicalWidth, physicalHeight, clampedScale);
             }
@@ -1349,7 +1402,14 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             return;
         }
 
-        if (sizeChanged || scaleChanged)
+        if (hasExplicitBacking)
+        {
+            if (backingSizeChanged)
+            {
+                Volatile.Write(ref _swapchainNeedsRecreate, true);
+            }
+        }
+        else if (backingSizeChanged || scaleChanged)
         {
             Volatile.Write(ref _swapchainNeedsRecreate, true);
         }
@@ -1464,13 +1524,20 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
         RetireNativeLayers(displayList);
 
+        var backingW = Volatile.Read(ref _backingPhysicalWidth);
+        var backingH = Volatile.Read(ref _backingPhysicalHeight);
+        var hasExplicitBacking = backingW > 0 && backingH > 0;
+        var swapTargetW = hasExplicitBacking ? backingW : targetPhysWidth;
+        var swapTargetH = hasExplicitBacking ? backingH : targetPhysHeight;
+
+        var allowRecreateNow = hasExplicitBacking || !IsLiveResizing;
         var needsRecreate = _swapchain is null
-            || (!IsLiveResizing && (Volatile.Read(ref _swapchainNeedsRecreate)
-                || (_swapchainPhysicalWidth > 0 && (_swapchainPhysicalWidth != targetPhysWidth || _swapchainPhysicalHeight != targetPhysHeight))));
+            || (allowRecreateNow && (Volatile.Read(ref _swapchainNeedsRecreate)
+                || (_swapchainPhysicalWidth > 0 && (_swapchainPhysicalWidth != swapTargetW || _swapchainPhysicalHeight != swapTargetH))));
 
         if (needsRecreate)
         {
-            if (!TryRecreateSwapchain(targetPhysWidth, targetPhysHeight))
+            if (!TryRecreateSwapchain(swapTargetW, swapTargetH))
             {
                 Volatile.Write(ref _lastRasterMsBits, BitConverter.DoubleToInt64Bits(ElapsedMs(t0, Stopwatch.GetTimestamp())));
                 Interlocked.Increment(ref _completedFrames);
@@ -1478,7 +1545,14 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             }
         }
 
-        using var nativeDisplayList = BuildNativeDisplayList(displayList, targetPhysWidth, targetPhysHeight, clampedScale, clampedScale);
+        using var nativeDisplayList = BuildNativeDisplayList(
+            displayList,
+            swapTargetW,
+            swapTargetH,
+            clampedScale,
+            clampedScale,
+            viewportClipWidth: targetPhysWidth,
+            viewportClipHeight: targetPhysHeight);
         if (nativeDisplayList is null)
         {
             Interlocked.Increment(ref _completedFrames);
@@ -1487,10 +1561,10 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
         if (TryDrawAndPresent(nativeDisplayList))
         {
-            if (IsLiveResizing)
+            if (IsLiveResizing && !hasExplicitBacking)
             {
-                Volatile.Write(ref _swapchainPhysicalWidth, targetPhysWidth);
-                Volatile.Write(ref _swapchainPhysicalHeight, targetPhysHeight);
+                Volatile.Write(ref _swapchainPhysicalWidth, swapTargetW);
+                Volatile.Write(ref _swapchainPhysicalHeight, swapTargetH);
                 Volatile.Write(ref _swapchainNeedsRecreate, false);
             }
             Interlocked.Increment(ref _gpuPresentedFrames);
@@ -1499,13 +1573,24 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         {
             // Recover once from transient VK_ERROR_OUT_OF_DATE_KHR / surface resize race.
             Interlocked.Increment(ref _swapchainRecoveryRetries);
+            var latestBackingW = Volatile.Read(ref _backingPhysicalWidth);
+            var latestBackingH = Volatile.Read(ref _backingPhysicalHeight);
             var latestW = Volatile.Read(ref _surfacePhysicalWidth);
             var latestH = Volatile.Read(ref _surfacePhysicalHeight);
-            var retryW = latestW > 0 ? latestW : targetPhysWidth;
-            var retryH = latestH > 0 ? latestH : targetPhysHeight;
-            if (TryRecreateSwapchain(retryW, retryH))
+            var retryViewportW = latestW > 0 ? latestW : targetPhysWidth;
+            var retryViewportH = latestH > 0 ? latestH : targetPhysHeight;
+            var retrySwapW = latestBackingW > 0 && latestBackingH > 0 ? latestBackingW : retryViewportW;
+            var retrySwapH = latestBackingW > 0 && latestBackingH > 0 ? latestBackingH : retryViewportH;
+            if (TryRecreateSwapchain(retrySwapW, retrySwapH))
             {
-                using var recoveredDl = BuildNativeDisplayList(displayList, retryW, retryH, clampedScale, clampedScale);
+                using var recoveredDl = BuildNativeDisplayList(
+                    displayList,
+                    retrySwapW,
+                    retrySwapH,
+                    clampedScale,
+                    clampedScale,
+                    viewportClipWidth: retryViewportW,
+                    viewportClipHeight: retryViewportH);
                 if (recoveredDl is not null && TryDrawAndPresent(recoveredDl))
                 {
                     Interlocked.Increment(ref _gpuPresentedFrames);
@@ -1530,7 +1615,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         int targetPhysWidth,
         int targetPhysHeight,
         float scaleX,
-        float scaleY)
+        float scaleY,
+        int viewportClipWidth = 0,
+        int viewportClipHeight = 0)
     {
         var cullRect = new ImpellerRect(0, 0, targetPhysWidth, targetPhysHeight);
         using var builder = ImpellerDisplayListBuilder.New(cullRect);
@@ -1539,7 +1626,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             return null;
         }
 
-        // 1. Clear framebuffer to active AntD theme layout background
+        // 1. Clear full framebuffer (including oversized DirectComposition headroom) to active AntD theme background
         var clearPaint = EnsureRasterPaint(ref _rasterClearPaint, ImpellerDrawStyle.kImpellerDrawStyleFill);
         if (clearPaint is not null)
         {
@@ -1547,8 +1634,15 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
             builder.DrawPaint(clearPaint);
         }
 
-        // 2. Apply High-DPI logical-to-physical scale
+        // 2. Apply viewport clip (when drawing onto an oversized backing bucket) and High-DPI logical-to-physical scale
         builder.Save();
+        if (viewportClipWidth > 0 && viewportClipHeight > 0
+            && (viewportClipWidth < targetPhysWidth || viewportClipHeight < targetPhysHeight))
+        {
+            builder.ClipRect(
+                new ImpellerRect(0, 0, viewportClipWidth, viewportClipHeight),
+                ImpellerClipOperation.kImpellerClipOperationIntersect);
+        }
         builder.Scale(scaleX, scaleY);
 
         var fillPaint = EnsureRasterPaint(ref _rasterFillPaint, ImpellerDrawStyle.kImpellerDrawStyleFill);
@@ -3611,6 +3705,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         Volatile.Write(ref _activePlatformLabel, "Headless");
         _swapchainPhysicalWidth = 0;
         _swapchainPhysicalHeight = 0;
+        Volatile.Write(ref _backingPhysicalWidth, 0);
+        Volatile.Write(ref _backingPhysicalHeight, 0);
         Volatile.Write(ref _isSurfaceMinimized, false);
         Volatile.Write(ref _swapchainNeedsRecreate, false);
 

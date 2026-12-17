@@ -169,7 +169,8 @@ static int RunNativeWin32ImpellerDemo(
             ? "WowUI — GPU Performance Lab (.NET 11 + Avalonia.NImpeller Vulkan)"
             : "WowUI — .NET 11 + Avalonia.NImpeller (Vulkan) + AntD Token",
         logicalWidth: startInPerfLab ? 1280 : 960,
-        logicalHeight: startInPerfLab ? 780 : 540);
+        logicalHeight: startInPerfLab ? 780 : 540,
+        enableDirectComposition: !dualThreadTest);
     var tWin1 = Stopwatch.GetTimestamp();
 
     var window = platform.Window!;
@@ -179,10 +180,29 @@ static int RunNativeWin32ImpellerDemo(
     {
         var fontOptions = eagerFonts ? FontRegistryOptions.EagerSystemFonts : FontRegistryOptions.Default;
         backend = new ImpellerRenderBackend(ImpellerGraphicsApi.Auto, requestedMode, fontOptions);
-        backend.AttachWin32VulkanWindow(window.HInstance, window.Hwnd, window.PhysicalWidth, window.PhysicalHeight, window.ScaleFactor);
+        var initBackingW = window.IsDirectCompositionActive ? window.BackingPhysicalWidth : 0;
+        var initBackingH = window.IsDirectCompositionActive ? window.BackingPhysicalHeight : 0;
+        backend.AttachWin32VulkanWindow(
+            window.HInstance,
+            window.PresentationHwnd,
+            window.PhysicalWidth,
+            window.PhysicalHeight,
+            window.ScaleFactor,
+            backingPhysicalWidth: initBackingW,
+            backingPhysicalHeight: initBackingH);
         window.Resized += (physW, physH, scale) =>
         {
-            if (!backend.IsDisposed) backend.OnSurfaceChanged(physW, physH, scale);
+            if (!backend.IsDisposed)
+            {
+                if (window.IsDirectCompositionActive)
+                {
+                    backend.OnSurfaceChanged(physW, physH, scale, window.BackingPhysicalWidth, window.BackingPhysicalHeight);
+                }
+                else
+                {
+                    backend.OnSurfaceChanged(physW, physH, scale);
+                }
+            }
         };
     }
     else
@@ -863,7 +883,7 @@ static int RunNativeWin32ImpellerDemo(
         }
     };
 
-    Console.WriteLine($"[GPU Ready] Backend={backend.BackendName} | FontsLoaded={backend.RegisteredFontCount} (Deferred={backend.DeferredFontCount}, CjkLoaded={backend.IsCjkFontLoaded}) | Window={window.PhysicalWidth}x{window.PhysicalHeight} (Scale={window.ScaleFactor:F2}x)");
+    Console.WriteLine($"[GPU Ready] Backend={backend.BackendName} | DComp={window.IsDirectCompositionActive} ({window.BackingPhysicalWidth}x{window.BackingPhysicalHeight}) | FontsLoaded={backend.RegisteredFontCount} (Deferred={backend.DeferredFontCount}, CjkLoaded={backend.IsCjkFontLoaded}) | Window={window.PhysicalWidth}x{window.PhysicalHeight} (Scale={window.ScaleFactor:F2}x)");
     if (smokeTestFrames > 0)
     {
         Console.WriteLine($"[SmokeTest] Rendering {smokeTestFrames} live GPU frames (cycling Light -> Dark+Compact + F12 Overlay)...");
@@ -1195,7 +1215,7 @@ static int RunNativeWin32ImpellerDemo(
             var beforeResizeRendered = renderedFrames;
             var beforeResizePresented = backend.GpuPresentedFrames;
             var beforeResizeRecreates = backend.SwapchainRecreateCount;
-            backend.IsLiveResizing = true;
+            _ = window.SendNativeMessage(0x0231, 0, 0); // WM_ENTERSIZEMOVE
             try
             {
                 for (var step = 0; step < 30 && !window.IsClosing; step++)
@@ -1209,7 +1229,7 @@ static int RunNativeWin32ImpellerDemo(
             }
             finally
             {
-                backend.IsLiveResizing = false;
+                _ = window.SendNativeMessage(0x0232, 0, 0); // WM_EXITSIZEMOVE
             }
             // Final settle frame
             _ = StepLiveFrame(fromModalLoop: false);
@@ -1223,11 +1243,12 @@ static int RunNativeWin32ImpellerDemo(
             var presentFps = resizeSw.Elapsed.TotalSeconds > 0 ? resizePresented / resizeSw.Elapsed.TotalSeconds : 0.0;
             var snap = devTools.CaptureFullSnapshot(root);
             Console.WriteLine(
-                $"[LiveResizeTest] PASS | StationaryHold180msFrames={holdRendered} | ResizeSteps=30 in {resizeSw.ElapsedMilliseconds}ms | UiFps={resizeFps:F1} | GpuPresentFps={presentFps:F1} | CoalescedRecreates={resizeRecreates}/30 | Paragraphs={snap.Memory.GpuCachedParagraphs} | RecoveryRetries={backend.SwapchainRecoveryRetries}");
+                $"[LiveResizeTest] PASS | DComp={window.IsDirectCompositionActive} ({window.BackingPhysicalWidth}x{window.BackingPhysicalHeight}) | StationaryHold180msFrames={holdRendered} | ResizeSteps=30 in {resizeSw.ElapsedMilliseconds}ms | UiFps={resizeFps:F1} | GpuPresentFps={presentFps:F1} | SwapchainRecreates={resizeRecreates}/30 | Paragraphs={snap.Memory.GpuCachedParagraphs} | RecoveryRetries={backend.SwapchainRecoveryRetries}");
             window.RequestClose();
-            if (holdRendered < 8 || resizeRendered < 25 || resizePresented < 5)
+            var dcompZeroRebuildOk = !window.IsDirectCompositionActive || (resizeRecreates == 0 && presentFps >= 60.0);
+            if (holdRendered < 8 || resizeRendered < 25 || resizePresented < 25 || !dcompZeroRebuildOk || backend.SwapchainRecoveryRetries > 0)
             {
-                Console.Error.WriteLine($"[LiveResizeTest FAIL] holdRendered={holdRendered}, resizeRendered={resizeRendered}, resizePresented={resizePresented}");
+                Console.Error.WriteLine($"[LiveResizeTest FAIL] dcomp={window.IsDirectCompositionActive}, holdRendered={holdRendered}, resizeRendered={resizeRendered}, resizePresented={resizePresented}, recreates={resizeRecreates}, presentFps={presentFps:F1}, retries={backend.SwapchainRecoveryRetries}");
                 return 1;
             }
         }

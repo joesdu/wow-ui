@@ -224,6 +224,7 @@ public enum FramePaceMode : byte
 public sealed unsafe partial class Win32NativeWindow : IDisposable
 {
     private const uint WS_OVERLAPPEDWINDOW = 0x00CF0000;
+    private const uint WS_CLIPCHILDREN = 0x02000000;
     private const uint WS_VISIBLE = 0x10000000;
     private const int CW_USEDEFAULT = unchecked((int)0x80000000);
     private const int SW_SHOW = 5;
@@ -311,11 +312,22 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private Thread? _modalHeartbeatThread;
     private long _lastModalResizeTickTimestamp;
     private nint _highResWaitableTimer;
+    private Win32DirectCompositionSurface? _compositionSurface;
     private bool _disposed;
 
     public int UiThreadId { get; }
     public nint HInstance { get; }
     public nint Hwnd { get; private set; }
+    /// <summary>Active Windows DirectComposition + DXGI quantized presentation surface when enabled and supported.</summary>
+    public Win32DirectCompositionSurface? CompositionSurface => _compositionSurface;
+    /// <summary>True when the Windows DirectComposition + DXGI zero-rebuild presentation layer is active for this window.</summary>
+    public bool IsDirectCompositionActive => _compositionSurface is { IsDirectCompositionActive: true };
+    /// <summary>HWND bound to Vulkan <c>VkSurfaceKHR</c> (oversized DirectComposition child HWND when active, otherwise <see cref="Hwnd"/>).</summary>
+    public nint PresentationHwnd => _compositionSurface is { SurfaceHwnd: not 0 } surface ? surface.SurfaceHwnd : Hwnd;
+    /// <summary>Physical width of the active Vulkan backing surface (oversized bucket when DirectComposition is active).</summary>
+    public int BackingPhysicalWidth => _compositionSurface is { BackingPhysicalWidth: > 0 } surface ? surface.BackingPhysicalWidth : PhysicalWidth;
+    /// <summary>Physical height of the active Vulkan backing surface (oversized bucket when DirectComposition is active).</summary>
+    public int BackingPhysicalHeight => _compositionSurface is { BackingPhysicalHeight: > 0 } surface ? surface.BackingPhysicalHeight : PhysicalHeight;
     public int PhysicalWidth { get; private set; }
     public int PhysicalHeight { get; private set; }
     public float ScaleFactor { get; private set; } = 1f;
@@ -375,7 +387,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     /// <summary>Raised with <see langword="true"/> on <c>WM_ENTERSIZEMOVE</c> and <see langword="false"/> on <c>WM_EXITSIZEMOVE</c>.</summary>
     public event Action<bool>? LiveResizeStateChanged;
 
-    public Win32NativeWindow(string title, int logicalWidth = 960, int logicalHeight = 640)
+    public Win32NativeWindow(string title, int logicalWidth = 960, int logicalHeight = 640, bool enableDirectComposition = true)
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Win32NativeWindow is only supported on Windows.");
@@ -415,7 +427,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 0,
                 pClass,
                 pTitle,
-                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
                 winWidth,
@@ -444,6 +456,11 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         {
             PhysicalWidth = Math.Max(1, requestedClient.Right);
             PhysicalHeight = Math.Max(1, requestedClient.Bottom);
+        }
+
+        if (enableDirectComposition)
+        {
+            _compositionSurface = Win32DirectCompositionSurface.TryCreate(HInstance, Hwnd, PhysicalWidth, PhysicalHeight);
         }
 
         // ShowWindow returns the previous visibility state and UpdateWindow only forces an initial WM_PAINT;
@@ -1254,6 +1271,14 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 }
                 IsInSizeMoveModalLoop = false;
                 ExitModalHeartbeat();
+                if (_compositionSurface is not null
+                    && !IsMinimized
+                    && PhysicalWidth > 0
+                    && PhysicalHeight > 0
+                    && _compositionSurface.UpdateHostSize(PhysicalWidth, PhysicalHeight, allowShrink: true))
+                {
+                    Resized?.Invoke(PhysicalWidth, PhysicalHeight, ScaleFactor);
+                }
                 LiveResizeStateChanged?.Invoke(false);
                 InvokeModalTick();
                 return 0;
@@ -1323,6 +1348,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                     IsMinimized = true;
                     PhysicalWidth = 0;
                     PhysicalHeight = 0;
+                    _ = _compositionSurface?.UpdateHostSize(0, 0, allowShrink: false);
                     if (changed)
                     {
                         MinimizedStateChanged?.Invoke(true);
@@ -1337,6 +1363,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                     {
                         PhysicalWidth = w;
                         PhysicalHeight = h;
+                        _ = _compositionSurface?.UpdateHostSize(PhysicalWidth, PhysicalHeight, allowShrink: !IsInSizeMoveModalLoop);
                         if (wasMinimized)
                         {
                             MinimizedStateChanged?.Invoke(false);
@@ -1498,6 +1525,8 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 IsClosing = true;
                 StopModalHeartbeat();
                 NotifyDestroyingOnce();
+                _compositionSurface?.Dispose();
+                _compositionSurface = null;
                 _ = _windows.TryUnregister(hwnd);
                 Hwnd = 0;
                 PostQuitMessage(0);
@@ -1759,10 +1788,17 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             IsInSizeMoveModalLoop = false;
             IsClosing = true;
             NotifyDestroyingOnce();
+            _compositionSurface?.Dispose();
+            _compositionSurface = null;
             _ = _windows.TryUnregister(Hwnd);
             // Best effort during teardown; the OS reclaims the window when the owning thread exits.
             _ = DestroyWindow(Hwnd);
             Hwnd = 0;
+        }
+        else
+        {
+            _compositionSurface?.Dispose();
+            _compositionSurface = null;
         }
         if (_modalHeartbeatThread is { } hbThread && hbThread.ManagedThreadId != Environment.CurrentManagedThreadId)
         {
