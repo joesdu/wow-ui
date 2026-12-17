@@ -30,7 +30,7 @@
 | 目标平台 | 任务编号 | 窗口 / Surface 与原生互操作 | 图形渲染后端 | .NET 11 运行时与 AOT | 帧调度模式 | 当前验证状态 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Windows** (`win-x64`) | `M0-02` / `M4` / `M5` | `Win32NativeWindow`（Win32 `HWND` + `VkSurfaceKHR`、IMM32 IME、Win32 剪贴板、源生成 COM UI Automation） | `Avalonia.NImpeller` (**Vulkan**) | CoreCLR + **Native AOT**（4 目标均 0 IL 警告并纳入预算门禁） | `DualThreadPipelined` | **已实机验证**：Vulkan GPU 45/45 帧、Native AOT 冒烟、Gallery / DevTools 截屏人工验收全部通过 |
-| **macOS** (`osx-arm64` / `osx-x64`) | `M9-01`（`D-05`） | 纯原生 `[LibraryImport("/usr/lib/libobjc.A.dylib")]`：`MacOsNativeWindow`（Cocoa `NSApplication`/`NSWindow`/`NSView`/`CAMetalLayer`）、`NSPasteboard`、`NSTextInputClient`、`NSAccessibility` | `Avalonia.NImpeller` (**Metal**：`CreateMetalNew` + `SurfaceCreateWrappedMetalDrawableNew`) | CoreCLR + Native AOT（`libimpeller.dylib`） | `DualThreadPipelined` | **已实现、跨平台编译与确定性单测通过；目标 Mac 实机 GPU 未验证** |
+| **macOS** (`osx-arm64` / `osx-x64`) | `M9-01`（`D-05`） | 纯原生 `[LibraryImport("/usr/lib/libobjc.A.dylib")]`：`MacOsNativeWindow`（Cocoa `NSApplication`/`NSWindow`/`NSView`/`CAMetalLayer`，先 `setLayer:` 后 `setWantsLayer:YES`）、`MTLBlitCommandEncoder` 截屏回读、`NSPasteboard`、`NSTextInputClient`、`NSAccessibility` | `Avalonia.NImpeller` (**Metal**：`CreateMetalNew` + `SurfaceCreateWrappedMetalDrawableNew`) | CoreCLR + **Native AOT**（`Demo.Desktop` 2.9 MB + `libimpeller.dylib` 7.9 MB，0 IL 警告） | `DualThreadPipelined` | **已云端 Apple Silicon 验收（`[x]`）**：GitHub Actions `macos-latest`（Run `49969914204`）完成 `osx-arm64` Native AOT 发布、Cocoa `CAMetalLayer` Metal 双线程 30/30 帧呈现（`Fonts=4`、`Clicks=3`）与 Light/Dark 双主题 Metal GPU 帧缓冲回读截屏目检（物理 Mac Retina 2x 交互式手测可在实体 Mac 复核） |
 | **Linux** (`linux-x64` / `linux-arm64`) | `M9-02`（`D-05`） | 纯原生 `[LibraryImport]`：`LinuxSessionDetector` 自动选择 Wayland（`libwayland-client.so.0` + `xdg_wm_base`）或 X11（`libX11.so.6`），支持 `WOWUI_LINUX_BACKEND=wayland\|x11`、XIM/`zwp_text_input_v3`、AT-SPI2 | `Avalonia.NImpeller` (**Vulkan** `libvulkan.so.1` 主路径 + **OpenGL ES** `libEGL.so.1` 回退) | CoreCLR + **Native AOT**（`Demo.Desktop` 3.1 MB + `libimpeller.so` 8.8 MB、`wowui-lsp` 3.9 MB，0 IL 警告） | `DualThreadPipelined` | **已实机验证（`[x]`）**：Ubuntu 26.04 全仓 30 项目 0 警告、832/832 单测 + 12/12 ZeroAlloc、`linux-x64` Native AOT、Xvfb X11+Vulkan 30/30 截屏目检与 Weston 14.0.2 Wayland+Vulkan 30/30（73.4 ms 首帧）全过（Mesa Lavapipe Vulkan 1.4.341） |
 | **Android** (`android-arm64` / `android-x64`) | `M9-03` | `AndroidSurfaceHost`（`SurfaceView`/`ANativeWindow` 生命周期状态机、`AndroidChoreographerPacer`、`InputConnection` IME + 软键盘高度、`AccessibilityNodeInfo`、`TouchInputRouter`） | `Avalonia.NImpeller` (**Vulkan** `vkCreateAndroidSurfaceKHR` 主路径 + **OpenGL ES 3.0** `EGLSurface`/`SurfaceCreateWrappedFBONew` 回退，均已实测) | .NET 11 Android（Mono/CoreCLR，`dev.wowui.demo.mobile-Signed.apk` 16 MB 含 `libimpeller.so` 6.23 MB） | `DualThreadPipelined` / `SingleThreaded` | **已实机验证（`[x]`）**：`net11.0-android` 签名 APK 0 警告构建，Android 16 WHPX 硬件 GPU 模拟器实机触控计数 `0→3`、亮/暗换肤、`SurfaceDestroyed→SurfaceRecreated`（67–69 ms）与亮/暗截屏目检全过（真机默认 Vulkan，模拟器自动走 OpenGL ES 3.0） |
 | **iOS** (`ios-arm64` / `iossimulator-arm64`) | `M9-04` | `IosSurfaceHost`（纯原生 `[LibraryImport("/usr/lib/libobjc.A.dylib")]` `UIView`/`CAMetalLayer`、`SceneDelegate : UIWindowSceneDelegate` 适配 iOS 27 `UIApplicationSceneManifest`、`CADisplayLink` ProMotion 60/120Hz、`IosSafeAreaObserver`、`UITextInput`、`UIPasteboard`、`UIAccessibility`） | `Avalonia.NImpeller` (**Metal** + 内嵌 Mach-O `MH_DYLIB` `Frameworks/impeller.framework`） | .NET 11 **强制 Native AOT**（禁止 JIT，真机 `ios-arm64` 无签名 AOT 与 `iossimulator-arm64` 均 0 警告构建） | `DualThreadPipelined` / `SingleThreaded` | **已云端模拟器验收（`[x]`）**：GitHub Actions `xcode-27`（`Xcode 27.2` + `ios 27.2.11039`，Run `49965800931`）双目标 `impeller.framework` Mach-O 校验通过，真实 `iPhone Air (iOS 27.2)` 模拟器 Metal 双线程渲染、触控计数 `0→3`、暗色切换、`SafeAreaTop=68`、后台暂停/恢复 `OutstandingDrawables=0` 与截屏目检全过（物理 iPhone 真机签名运行仍需 Apple Developer 证书） |
@@ -88,20 +88,23 @@ flowchart TD
   .\build\check-aot-budget.ps1
   ```
 
-### 4.2 macOS（`M9-01`，`D-05` 纯原生 Cocoa + Metal）
+### 4.2 macOS（`M9-01`，`D-05` 纯原生 Cocoa + Metal，已云端 Apple Silicon 验收）
 
 - **原生互操作（零第三方封装）**：在 `src/WowUI.Platform.Desktop/MacOs/` 中直接通过 `[LibraryImport("/usr/lib/libobjc.A.dylib")]` 调用 Objective-C 运行时（`objc_getClass`、`sel_registerName` 及强类型 `EntryPoint = "objc_msgSend"` 重载；x64 结构体返回遵循 `objc_msgSend_stret` ABI 差异说明，arm64 统一走 `objc_msgSend`）。
-- **窗口与 Metal 管线**：`MacOsNativeWindow : INativeDesktopWindow` 驱动 `NSApplication` / `NSWindow` / `NSView` 与 `CAMetalLayer`（`contentsScale` 与 `drawableSize` 对齐 Retina `backingScaleFactor`）；`MacOsMetalDrawableSource : IMetalDrawableSource` 通过 `ImpellerRenderBackend.AttachMetalDrawableSource` 在每帧执行 `TryAcquireNextDrawable` → `SurfaceCreateWrappedMetalDrawableNew` → `DrawDisplayList` → `Present` → `Dispose` + `ReleaseDrawable`。
+- **窗口与 Metal 管线**：`MacOsNativeWindow : INativeDesktopWindow` 驱动 `NSApplication` / `NSWindow` / `NSView` 与 `CAMetalLayer`（严格先 `setLayer:` 后 `setWantsLayer:YES`，`contentsScale` 与 `drawableSize` 对齐 Retina `backingScaleFactor`）；`MacOsMetalDrawableSource : IMetalDrawableSource` 通过 `ImpellerRenderBackend.AttachMetalDrawableSource` 在每帧执行 `TryAcquireNextDrawable` → `SurfaceCreateWrappedMetalDrawableNew` → `DrawDisplayList` → `Present` → `Dispose` + `ReleaseDrawable`，并支持在开启 `SetFramebufferReadbackEnabled(true)` 时通过 `MTLBlitCommandEncoder.copyFromTexture:toBuffer:` 回读真实 Metal 纹理帧缓冲用于截屏验收。
 - **系统集成**：`MacOsClipboard`（`NSPasteboard`）、`MacOsImeBridge`（`NSTextInputClient`）、`MacOsAccessibilityBridge`（`NSAccessibility` 语义投影）及 macOS 虚拟键码到 `WowKey` 映射。
-- **在 macOS 上构建与发布**：
+- **在 macOS 上构建、发布与 Metal 截屏冒烟**（已纳入 `.github/workflows/ci.yml` `cross-platform (macos-arm64)` 自动验收）：
   ```bash
   # 构建与跨平台单元测试
   dotnet build WowUI.slnx -c Release --no-incremental -warnaserror
   dotnet test WowUI.slnx -c Release --no-build --filter "FullyQualifiedName~CrossPlatformDesktopTests"
 
-  # macOS ARM64 Native AOT 发布（需 Xcode Command Line Tools）
-  dotnet publish samples/WowUI.Demo.Desktop -c Release -r osx-arm64 -o artifacts/aot/osx-arm64 -warnaserror
+  # macOS ARM64 Native AOT 发布（0 IL 警告；Demo.Desktop 2.9 MB + libimpeller.dylib 7.9 MB）
+  dotnet publish samples/WowUI.Demo.Desktop -c Release -r osx-arm64 -o artifacts/aot-desktop/osx-arm64 -warnaserror
   dotnet publish src/WowUI.LanguageServer -c Release -r osx-arm64 -o artifacts/aot-lsp/osx-arm64 -warnaserror
+
+  # 运行原生 Metal 窗口 30/30 帧冒烟并同时捕获 Light/Dark 双主题 Metal 帧缓冲截屏
+  ./artifacts/aot-desktop/osx-arm64/WowUI.Demo.Desktop --smoke-test 30 --screenshot artifacts/macos/macos-metal.bmp
   ```
 
 ### 4.3 Linux（`M9-02`，`D-05` 纯原生 Wayland / X11 + Vulkan）
@@ -209,12 +212,13 @@ flowchart TD
   - 全解决方案 Debug/Release 完整重建（`--no-incremental -warnaserror`，0 警告 0 错误）；
   - 全量 xUnit 测试（含 `CrossPlatformDesktopTests`、`MobilePlatformTests`、`SkiaWasmBackendTests`、`ReactiveAdaptersTests`、`PackagingVerificationTests` 与 12 项 Release `ZeroAlloc` `0 B / 0 GC` 回归）；
   - Windows x64 实机 Vulkan GPU 冒烟与全 4 目标 Native AOT 发布（0 个 `IL2xxx`/`IL3xxx` 警告，`build/check-aot-budget.ps1` 门禁通过）；
+  - macOS（`M9-01` `[x]`）：GitHub Actions Apple Silicon `macos-latest`（Run `49969914204`）完成全仓 30 项目 0 警告构建、835/835 单测、`osx-arm64` Native AOT（`WowUI.Demo.Desktop` 2.9 MB + `libimpeller.dylib` 7.9 MB，0 IL 警告）、原生 `Cocoa/CAMetalLayer` `NImpeller (Metal Live GPU, DualThread)` 30/30 帧呈现（`Fonts=4`、`Clicks=3`）与 Light/Dark 双主题 Metal GPU 帧缓冲回读截屏目检；
   - Linux（`M9-02` `[x]`）：Ubuntu 26.04 `x86_64` 全仓 30 项目 `-warnaserror` 构建、832/832 单测 + 12/12 Release `ZeroAlloc`、`linux-x64` Native AOT（`wowui-lsp` 3.9 MB、`Demo.Desktop` 3.1 MB + `libimpeller.so` 8.8 MB，0 IL 警告）、Xvfb X11+Vulkan 30/30 截屏目检与 Weston 14.0.2 Wayland+Vulkan 30/30 实跑（Mesa Lavapipe Vulkan 1.4.341）；
   - Android（`M9-03` `[x]`）：`net11.0-android` 签名 Release APK（16 MB 含 `libimpeller.so` 6.23 MB，0 警告），Android 16（API 36 WHPX Intel Iris Xe）实机触控 `0→3`、亮/暗主题切换、后台 `SurfaceDestroyed→SurfaceRecreated`（67–69 ms 状态零丢失）、Vulkan 与 OpenGL ES 3.0 双路径验证及亮/暗截屏目检；
   - iOS（`M9-04` `[x]`）：GitHub Actions `xcode-27` 云端（`Xcode 27.2 Build 27B52` + `.NET 11.0.101` + `ios 27.2.11039`，Run `49965800931`）完成 `ios-arm64` 真机 AOT 与 `iossimulator-arm64` 0 警告构建及 `Frameworks/impeller.framework/impeller` Mach-O `arm64` 校验，并在真实 `iPhone Air (iOS 27.2)` 模拟器完成 `NImpeller (Metal Live GPU, DualThread)` 渲染（`Presented=7`、`Fonts=4`、`SafeAreaTop=68`）、触控计数 `0→3`、暗色切换、后台暂停恢复 `OutstandingDrawables=0` 与截屏目检；
   - WebAssembly 后端（`M9-05` `[x]`）：本机 `SkiaSharp` 真实光栅化渲染 Showcase PNG 截屏、Bun `skwasm-host.test.js` 宿主单测、`wasm-tools` `browser-wasm` `.wasm` 发布（`dotnet.native.wasm` 7.63 MB / Brotli 2.21 MB，0 警告）以及真实浏览器实机点击、换肤、字体加载、0 控制台错误与截屏验收；
   - 全部 21 个 NuGet 包打包与仓库外独立消费者烟雾测试（`build/pack.ps1`）；
-  - `.github/workflows/ci.yml` 云端 GitHub Actions 全 6 作业实跑（`joesdu/wow-ui` Run `49965800931`：`Commit Attribution Guard`、`Windows x64`、`linux-x64`、`macos-arm64`、`VS Code Extension` 与 `xcode-27` `iOS` 全部通过）。
-- **待目标设备 / 证书实机验收（诚实标注未验证）**：
-  - `M9-01` macOS 真机 Cocoa/Metal GPU 窗口冒烟与截屏（需 Apple 硬件或虚拟显示环境；云端 `macos-latest` 已通过无头构建、单测与 `osx-arm64` AOT `wowui-lsp` 验证）；
+  - `.github/workflows/ci.yml` 云端 GitHub Actions 全 6 作业持续实跑（`Commit Attribution Guard`、`Windows x64`、`linux-x64`、`macos-arm64` 含 Metal 截屏、`VS Code Extension` 与 `xcode-27` `iOS` 含模拟器 Metal 截屏）。
+- **实体物理设备可选复核边界（诚实标注）**：
+  - `M9-01` 物理 Mac 硬件 Retina 2x 显示与交互式鼠键/中文 IME/VoiceOver 手工体验（云端 Apple Silicon 已完成 `osx-arm64` AOT + Cocoa/Metal 30/30 与 Light/Dark 双截屏验收）；
   - `M9-04` 物理 iPhone 真机签名（Apple Developer Provisioning Profile）装机运行（云端已完成 `ios-arm64` 无签名 AOT 链接与 `iPhone Air` 模拟器 Metal 实跑验收）。
