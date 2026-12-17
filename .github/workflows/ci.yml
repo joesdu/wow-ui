@@ -315,7 +315,6 @@ jobs:
     runs-on: xcode-27
     needs:
       - commit-attribution-guard
-      - cross-platform
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -325,26 +324,39 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
-      - name: Select latest Xcode 27.x and install .NET iOS workload
+      - name: Install .NET iOS workload and match required Xcode version
         shell: bash
         run: |
           set -euo pipefail
+          dotnet --info | head -n 20
+          dotnet workload install ios --skip-manifest-update
+          dotnet workload list
           ls -d /Applications/Xcode*.app
-          LATEST_XCODE=$(python3 - <<'PY'
-          import glob, re
+          MATCH_XCODE=$(python3 - <<'PY'
+          import glob, os, re
+          dotnet_root = os.environ.get("DOTNET_ROOT", os.path.expanduser("~/.dotnet"))
+          packs = glob.glob(os.path.join(dotnet_root, "packs", "Microsoft.iOS.Sdk.net11.0_*"))
+          req_ver = None
+          if packs:
+              packs.sort(key=lambda p: tuple(int(n) for n in re.findall(r"\d+", os.path.basename(p))))
+              m = re.search(r"net11\.0_(\d+\.\d+)", os.path.basename(packs[-1]))
+              if m:
+                  req_ver = m.group(1)
+          if req_ver:
+              exact = f"/Applications/Xcode_{req_ver}.app"
+              if os.path.isdir(exact):
+                  print(exact)
+                  raise SystemExit(0)
           xs = glob.glob("/Applications/Xcode_*.app")
           if xs:
               print(max(xs, key=lambda p: tuple(int(n) for n in re.findall(r"\d+", p))))
           PY
           )
-          if [ -n "$LATEST_XCODE" ] && [ -d "$LATEST_XCODE/Contents/Developer" ]; then
-            echo "Selecting $LATEST_XCODE"
-            sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          if [ -n "$MATCH_XCODE" ] && [ -d "$MATCH_XCODE/Contents/Developer" ]; then
+            echo "Selecting matched Xcode: $MATCH_XCODE"
+            sudo xcode-select -s "$MATCH_XCODE/Contents/Developer"
           fi
           xcodebuild -version
-          dotnet --info | head -n 20
-          dotnet workload install ios --skip-manifest-update
-          dotnet workload list
 
       - name: Build iOS device target (ios-arm64 AOT + impeller.framework link check)
         shell: bash
