@@ -1,39 +1,39 @@
-@namespace WowUI.Demo.Shared
-@using WowUI.AntDesign
+@namespace WowUI.Demo.Shared;
+@using WowUI.AntDesign;
 
-@param string Label = "Button"
-@param string Variant = "default"
-@param bool Disabled = false
-@param Action? OnClick
+@component WowButton(
+  string Label = "Button",
+  string Variant = "default",
+  bool Disabled = false,
+  Action? OnClick
+) {
+  public int ParameterUpdateCount { get; private set; }
+  public int InternalClickCount { get; private set; }
+  public Signal<int>? ChildProbeSignal { get; set; }
+  public int LastProbeValue { get; private set; }
 
-<script>
-public int ParameterUpdateCount { get; private set; }
-public int InternalClickCount { get; private set; }
-public Signal<int>? ChildProbeSignal { get; set; }
-public int LastProbeValue { get; private set; }
-
-public override void OnParametersUpdated()
-{
+  public override void OnParametersUpdated()
+  {
     ParameterUpdateCount++;
     if (ChildProbeSignal is not null)
     {
-        LastProbeValue = ChildProbeSignal.Value;
+      LastProbeValue = ChildProbeSignal.Value;
     }
-}
+  }
 
-private void HandleClick()
-{
+  private void HandleClick()
+  {
     if (Disabled) return;
     InternalClickCount++;
     OnClick?.Invoke();
-}
-</script>
+  }
 
-<template>
-  <button class="wow-btn" class:disabled={Disabled} data-variant={Variant} onClick={HandleClick}>
-    <slot><text class="wow-btn-label">{Label}</text></slot>
-  </button>
-</template>
+  return (
+    <button class="wow-btn" class:disabled={Disabled} data-variant={Variant} onClick={HandleClick}>
+      <slot><text class="wow-btn-label">{Label}</text></slot>
+    </button>
+  );
+}
 
 <style scoped lang="less" token="ButtonToken">
 @btn-h: {token.ControlHeight};

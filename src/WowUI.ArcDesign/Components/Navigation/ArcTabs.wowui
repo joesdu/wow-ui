@@ -1,0 +1,229 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTabs"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTabs(
+  IReadOnlyList<ArcTabItem>? Items = null,
+  string? ActiveKey = null,
+  ArcTabsVariant Variant = ArcTabsVariant.Line,
+  ArcTabsOrientation Orientation = ArcTabsOrientation.Horizontal,
+  ArcControlSize Size = ArcControlSize.Medium,
+  Action<string>? OnChange = null
+) {
+  return (
+    <div class="arc-tabs"
+         class:arc-tabs-horizontal={Orientation == ArcTabsOrientation.Horizontal}
+         class:arc-tabs-vertical={Orientation == ArcTabsOrientation.Vertical}
+         class:arc-tabs-line={Variant == ArcTabsVariant.Line}
+         class:arc-tabs-pill={Variant == ArcTabsVariant.Pill}
+         class:arc-tabs-card={Variant == ArcTabsVariant.Card}
+         class:arc-tabs-sm={Size == ArcControlSize.Small}
+         class:arc-tabs-md={Size == ArcControlSize.Medium}
+         class:arc-tabs-lg={Size == ArcControlSize.Large}>
+      <div ref={_tabListNode}
+           class="arc-tabs-list"
+           onKeyDown={HandleListKeyDown}>
+        @for (var entry in IndexedItems; key: entry.Item.Key) {
+          <button class="arc-tab-btn"
+                  class:arc-tab-active={entry.IsActive}
+                  state:selected={entry.IsActive}
+                  state:disabled={entry.Item.Disabled}
+                  tabindex={entry.Item.Disabled ? -1 : 0}
+                  onClick={() => SelectTab(entry.Item.Key)}>
+            <div class="arc-tab-btn-inner">
+              @if (entry.Item.Icon != ArcIconName.None) {
+                <ArcIcon Name={entry.Item.Icon} Size={IconSizePx} />
+              }
+              <text class="arc-tab-label">{entry.Item.Label}</text>
+              @if (!string.IsNullOrEmpty(entry.Item.Badge)) {
+                <div class="arc-tab-badge">
+                  <text class="arc-tab-badge-text">{entry.Item.Badge}</text>
+                </div>
+              }
+            </div>
+            @if (Variant == ArcTabsVariant.Line) {
+              <div class="arc-tab-indicator" class:arc-tab-indicator-active={entry.IsActive} />
+            }
+          </button>
+        }
+      </div>
+
+      <div ref={_paneHostNode} class="arc-tabs-pane">
+        @if (ActiveItem is { Content: null, ContentText.Length: > 0 }) {
+          <text class="arc-tabs-pane-text">{ActiveItem?.ContentText ?? string.Empty}</text>
+        }
+        <slot />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcNavigationToken">
+.arc-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Global.Space3};
+  color: {token.ForegroundColor};
+
+  &.arc-tabs-vertical {
+    flex-direction: row;
+    align-items: flex-start;
+  }
+}
+
+.arc-tabs-list {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Gap};
+  border-width: {token.BorderWidth};
+  border-color: transparent;
+}
+
+.arc-tabs-line .arc-tabs-list {
+  border-color: transparent;
+  background: transparent;
+}
+
+.arc-tabs-pill .arc-tabs-list {
+  padding: 3px;
+  border-radius: {token.PanelRadius};
+  background: {token.TrackBg};
+  border-color: {token.BorderSubtleColor};
+}
+
+.arc-tabs-card .arc-tabs-list {
+  gap: {token.Global.Space1};
+}
+
+.arc-tabs-vertical .arc-tabs-list {
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 148px;
+}
+
+.arc-tab-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  background: transparent;
+  color: {token.TextSecondaryColor};
+  border-width: {token.BorderWidth};
+  border-color: transparent;
+  border-radius: {token.ControlRadius};
+
+  &:hover {
+    color: {token.ForegroundColor};
+    background: {token.ItemHoverBg};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+
+  &.arc-tab-active {
+    color: {token.ForegroundColor};
+    font-weight: {token.Global.WeightSemibold};
+  }
+}
+
+.arc-tabs-line .arc-tab-btn {
+  border-radius: {token.SmallRadius};
+
+  &.arc-tab-active {
+    color: {token.AccentColor};
+  }
+}
+
+.arc-tabs-pill .arc-tab-btn.arc-tab-active {
+  background: {token.IndicatorBg};
+  border-color: {token.BorderSubtleColor};
+  box-shadow: {token.IndicatorShadow};
+  color: {token.ForegroundColor};
+}
+
+.arc-tabs-card .arc-tab-btn {
+  background: {token.SurfaceMutedBg};
+  border-color: {token.BorderColor};
+
+  &.arc-tab-active {
+    background: {token.SurfaceBg};
+    border-color: {token.AccentColor};
+    color: {token.AccentColor};
+  }
+}
+
+.arc-tab-btn-inner {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Global.Space2};
+  height: {token.ItemHeightMD};
+  padding: 0px {token.PaddingX};
+}
+
+.arc-tabs-sm .arc-tab-btn-inner {
+  height: {token.ItemHeightSM};
+  padding: 0px {token.Global.Space2};
+}
+
+.arc-tabs-lg .arc-tab-btn-inner {
+  height: {token.ItemHeightLG};
+  padding: 0px {token.Global.Space4};
+}
+
+.arc-tab-label {
+  font-size: {token.FontSizeMD};
+}
+
+.arc-tabs-sm .arc-tab-label {
+  font-size: {token.FontSizeSM};
+}
+
+.arc-tabs-lg .arc-tab-label {
+  font-size: {token.FontSizeLG};
+}
+
+.arc-tab-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: {token.PillRadius};
+  background: {token.AccentSubtleColor};
+}
+
+.arc-tab-badge-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.AccentColor};
+}
+
+.arc-tab-indicator {
+  height: {token.IndicatorHeight};
+  border-radius: {token.PillRadius};
+  background: transparent;
+
+  &.arc-tab-indicator-active {
+    background: {token.AccentColor};
+  }
+}
+
+.arc-tabs-pane {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: {token.Global.Space2};
+}
+
+.arc-tabs-pane-text {
+  font-size: {token.FontSizeMD};
+  line-height: {token.Global.LeadingBody};
+  color: {token.ForegroundColor};
+}
+</style>

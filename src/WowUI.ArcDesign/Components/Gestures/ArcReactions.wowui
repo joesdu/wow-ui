@@ -1,0 +1,106 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcReactions"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcReactions(
+  bool AllowAdd = false,
+  Action<ArcReactionItem, bool>? OnToggleReaction = null,
+  Action? OnAddReaction = null
+) {
+  return (
+    <div class="arc-reactions">
+      @for (var row in ResolvedItems; key: row.Item.Key) {
+        <button class="arc-reaction-chip"
+                class:arc-reaction-chip-active={row.IsActive}
+                tabindex="0"
+                onClick={() => ToggleReaction(row.Item.Key)}
+                onKeyDown={(RoutedEvent e) => HandleChipKeyDown(e, row.Item.Key)}>
+          @if (row.Item.Icon != ArcIconName.None) {
+            <ArcIcon Name={row.Item.Icon} Size={13f} />
+          }
+          @if (!string.IsNullOrEmpty(row.Item.Label)) {
+            <text class="arc-reaction-label">{row.Item.Label}</text>
+          }
+          <text class="arc-reaction-count">{row.CountText}</text>
+        </button>
+      }
+      @if (AllowAdd) {
+        <button class="arc-reaction-add"
+                tabindex="0"
+                onClick={HandleAddClick}
+                onKeyDown={HandleAddKeyDown}>
+          <ArcIcon Name={ArcIconName.SmilePlus} Size={14f} />
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-reactions {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: {token.Space1};
+}
+
+.arc-reaction-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space2};
+  border-radius: {token.RadiusPill};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  background: {token.Surface};
+  color: {token.TextSecondary};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+    background: {token.SurfaceMuted};
+    color: {token.Foreground};
+  }
+
+  &.arc-reaction-chip-active {
+    border-color: {token.Accent};
+    background: {token.AccentSubtle};
+    color: {token.Accent};
+  }
+}
+
+.arc-reaction-label {
+  font-size: {token.TypeSM};
+  line-height: {token.LeadingDisplay};
+}
+
+.arc-reaction-count {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+}
+
+.arc-reaction-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeSM};
+  height: {token.ControlSizeSM};
+  border-radius: {token.RadiusPill};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  background: transparent;
+  color: {token.TextMuted};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+    background: {token.SurfaceMuted};
+    color: {token.Foreground};
+  }
+}
+</style>

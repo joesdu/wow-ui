@@ -1,0 +1,50 @@
+@namespace WowUI.PreviewHost.Tests;
+@using WowUI.Reactive;
+
+@component PreviewFixtureCard(string Heading = "Fixture Card (v1)", int InitialCount = 0) {
+  public Signal<int> Count { get; } = new(0);
+
+  public void HandleBoost()
+  {
+    Count.Value += 5;
+  }
+
+  return (
+    <div class="fixture-shell">
+      <text class="fixture-heading">{Heading}</text>
+      <button class="fixture-btn" onClick={HandleBoost}>Boost Counter</button>
+      <text class="fixture-count">{InitialCount + Count.Value}</text>
+    </div>
+  );
+}
+
+<style scoped token="AliasToken">
+.fixture-shell {
+  flex-direction: column;
+  padding: 16px;
+  gap: 10px;
+  background: {token.ColorBgContainer};
+  border-width: 1px;
+  border-color: {token.ColorBorder};
+  border-radius: {token.BorderRadiusLG};
+}
+
+.fixture-heading {
+  font-size: 18px;
+  color: {token.ColorText};
+}
+
+.fixture-btn {
+  width: 160px;
+  height: 36px;
+  padding: 8px;
+  background: {token.ColorPrimary};
+  color: #FFFFFF;
+  border-radius: {token.BorderRadius};
+}
+
+.fixture-count {
+  font-size: 28px;
+  color: {token.ColorPrimary};
+}
+</style>

@@ -1,44 +1,46 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param string Value = ""
-@param float Size = 160f
-@param AntQrErrorLevel ErrorLevel = AntQrErrorLevel.M
-@param AntQrCodeStatus Status = AntQrCodeStatus.Active
-@param ColorRgba? Color
-@param ColorRgba? BgColor
-@param bool Bordered = true
-@param AntIconName Icon = AntIconName.None
-@param float IconSize = 36f
-@param Action? OnRefresh
-
-<template>
-  <div ref={_qrContainer}
-       class="ant-qrcode"
-       class:ant-qrcode-borderless={!Bordered}>
-    <path ref={_qrPathNode} class="ant-qrcode-canvas" style:width={InnerSize} style:height={InnerSize} />
-    @if (Icon != AntIconName.None && Status == AntQrCodeStatus.Active) {
-      <div class="ant-qrcode-icon-wrap" style:width={IconSize} style:height={IconSize}>
-        <AntIcon Name={Icon} Size={IconSize * 0.7f} />
-      </div>
-    }
-    @if (Status != AntQrCodeStatus.Active) {
-      <div class="ant-qrcode-mask">
-        @if (Status == AntQrCodeStatus.Loading) {
-          <AntIcon Name={AntIconName.Loading} Size={24f} Spin />
-        } @else if (Status == AntQrCodeStatus.Expired) {
-          <text class="ant-qrcode-mask-text">{ExpiredLabel}</text>
-          <AntButton Type={AntButtonType.Link} Size={AntButtonSize.Small} Text={RefreshLabel} OnClick={HandleRefresh} />
-        } @else if (Status == AntQrCodeStatus.Scanned) {
-          <AntIcon Name={AntIconName.CheckCircleFilled} Size={24f} />
-          <text class="ant-qrcode-mask-text">{ScannedLabel}</text>
-        }
-      </div>
-    }
-  </div>
-</template>
+@component AntQRCode(
+  string Value = "",
+  float Size = 160f,
+  AntQrErrorLevel ErrorLevel = AntQrErrorLevel.M,
+  AntQrCodeStatus Status = AntQrCodeStatus.Active,
+  ColorRgba? Color,
+  ColorRgba? BgColor,
+  bool Bordered = true,
+  AntIconName Icon = AntIconName.None,
+  float IconSize = 36f,
+  Action? OnRefresh
+) {
+  return (
+    <div ref={_qrContainer}
+         class="ant-qrcode"
+         class:ant-qrcode-borderless={!Bordered}>
+      <path ref={_qrPathNode} class="ant-qrcode-canvas" style:width={InnerSize} style:height={InnerSize} />
+      @if (Icon != AntIconName.None && Status == AntQrCodeStatus.Active) {
+        <div class="ant-qrcode-icon-wrap" style:width={IconSize} style:height={IconSize}>
+          <AntIcon Name={Icon} Size={IconSize * 0.7f} />
+        </div>
+      }
+      @if (Status != AntQrCodeStatus.Active) {
+        <div class="ant-qrcode-mask">
+          @if (Status == AntQrCodeStatus.Loading) {
+            <AntIcon Name={AntIconName.Loading} Size={24f} Spin />
+          } @else if (Status == AntQrCodeStatus.Expired) {
+            <text class="ant-qrcode-mask-text">{ExpiredLabel}</text>
+            <AntButton Type={AntButtonType.Link} Size={AntButtonSize.Small} Text={RefreshLabel} OnClick={HandleRefresh} />
+          } @else if (Status == AntQrCodeStatus.Scanned) {
+            <AntIcon Name={AntIconName.CheckCircleFilled} Size={24f} />
+            <text class="ant-qrcode-mask-text">{ScannedLabel}</text>
+          }
+        </div>
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="QRCodeToken">
 .ant-qrcode {

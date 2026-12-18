@@ -1,0 +1,125 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcActionSwap"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcActionSwap(
+  bool Swapped = false,
+  ArcIconName PrimaryIcon = ArcIconName.Play,
+  ArcIconName AlternateIcon = ArcIconName.Pause,
+  string PrimaryLabel = "",
+  string AlternateLabel = "",
+  ArcButtonVariant Variant = ArcButtonVariant.Default,
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool Disabled = false,
+  Action<bool>? OnToggle = null
+) {
+  return (
+    <button class="arc-action-swap"
+            class:arc-action-swap-swapped={Swapped}
+            class:arc-action-swap-primary={Variant == ArcButtonVariant.Primary}
+            class:arc-action-swap-ghost={Variant == ArcButtonVariant.Ghost}
+            class:arc-action-swap-outline={Variant == ArcButtonVariant.Outline}
+            class:arc-action-swap-sm={Size == ArcControlSize.Small}
+            class:arc-action-swap-lg={Size == ArcControlSize.Large}
+            state:disabled={EffectiveDisabled}
+            state:active={Swapped}
+            data-swapped={Swapped ? "true" : "false"}
+            tabindex={EffectiveDisabled ? -1 : 0}
+            onClick={HandleClick}
+            onKeyDown={HandleKeyDown}>
+      <ArcIcon Name={ActiveIcon} Size={ResolvedIconSize} />
+      @if (!string.IsNullOrEmpty(ActiveLabel)) {
+        <text class="arc-action-swap-label">{ActiveLabel}</text>
+      }
+    </button>
+  );
+}
+
+<style scoped lang="less" token="ArcButtonToken">
+.arc-action-swap {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Gap};
+  height: {token.HeightMD};
+  padding: 0px {token.PaddingXMD};
+  border-radius: {token.RadiusControl};
+  border-width: {token.EdgeWidth};
+  border-color: {token.DefaultBorder};
+  background: {token.DefaultBg};
+  color: {token.DefaultColor};
+  font-size: {token.FontSizeMD};
+  font-weight: {token.FontWeight};
+  box-shadow: {token.RestingShadow};
+
+  &:hover {
+    background: {token.DefaultBgHover};
+    border-color: {token.DefaultBorderHover};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-action-swap-swapped {
+    background: {token.ActiveBg};
+    border-color: {token.ActiveColor};
+    color: {token.ActiveColor};
+  }
+
+  &.arc-action-swap-primary {
+    background: {token.PrimaryBg};
+    border-color: {token.PrimaryBg};
+    color: {token.PrimaryColor};
+
+    &:hover {
+      background: {token.PrimaryBgHover};
+    }
+  }
+
+  &.arc-action-swap-ghost {
+    background: transparent;
+    border-width: 0px;
+    border-color: transparent;
+    box-shadow: none;
+
+    &:hover {
+      background: {token.GhostBgHover};
+    }
+  }
+
+  &.arc-action-swap-outline {
+    background: transparent;
+    border-color: {token.OutlineBorder};
+    box-shadow: none;
+
+    &:hover {
+      background: {token.OutlineBgHover};
+    }
+  }
+
+  &.arc-action-swap-sm {
+    height: {token.HeightSM};
+    padding: 0px {token.PaddingXSM};
+    font-size: {token.FontSizeSM};
+  }
+
+  &.arc-action-swap-lg {
+    height: {token.HeightLG};
+    padding: 0px {token.PaddingXLG};
+    font-size: {token.FontSizeLG};
+  }
+}
+
+.arc-action-swap-label {
+  font-weight: {token.FontWeight};
+  line-height: 1.2;
+}
+</style>

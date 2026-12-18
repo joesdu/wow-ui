@@ -1,0 +1,202 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcButton"
+@using System.Windows.Input;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcButton(
+  string Text = "",
+  ArcButtonVariant Variant = ArcButtonVariant.Default,
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool Disabled = false,
+  bool Loading = false,
+  bool Block = false,
+  bool Pill = false,
+  ArcIconName Icon = ArcIconName.None,
+  ArcIconName IconTrailing = ArcIconName.None,
+  ICommand? Command = null,
+  object? CommandParameter = null,
+  Action? OnClick = null,
+  Action<RoutedEvent>? OnClickRouted = null
+) {
+  return (
+    <button class="arc-btn"
+            class:arc-btn-primary={Variant == ArcButtonVariant.Primary}
+            class:arc-btn-secondary={Variant == ArcButtonVariant.Secondary}
+            class:arc-btn-outline={Variant == ArcButtonVariant.Outline}
+            class:arc-btn-ghost={Variant == ArcButtonVariant.Ghost}
+            class:arc-btn-link={Variant == ArcButtonVariant.Link}
+            class:arc-btn-danger={Variant == ArcButtonVariant.Danger}
+            class:arc-btn-sm={Size == ArcControlSize.Small}
+            class:arc-btn-lg={Size == ArcControlSize.Large}
+            class:arc-btn-pill={Pill}
+            class:arc-btn-block={Block}
+            class:arc-btn-loading={Loading}
+            state:disabled={EffectiveDisabled}
+            state:loading={Loading}
+            tabindex={EffectiveDisabled || Loading ? -1 : 0}
+            onClick={HandleClick}
+            onKeyDown={HandleKeyDown}>
+      @if (Loading) {
+        <ArcIcon Name={ArcIconName.LoaderCircle} Size={ResolvedIconSize} Spin={true} />
+      }
+      @else if (Icon != ArcIconName.None) {
+        <ArcIcon Name={Icon} Size={ResolvedIconSize} />
+      }
+      @if (!string.IsNullOrEmpty(Text)) {
+        <text class="arc-btn-label">{Text}</text>
+      }
+      <slot />
+      @if (!Loading && IconTrailing != ArcIconName.None) {
+        <ArcIcon Name={IconTrailing} Size={ResolvedIconSize} />
+      }
+    </button>
+  );
+}
+
+<style scoped lang="less" token="ArcButtonToken">
+.arc-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Gap};
+  height: {token.HeightMD};
+  padding: 0px {token.PaddingXMD};
+  border-radius: {token.RadiusControl};
+  border-width: {token.EdgeWidth};
+  border-color: {token.DefaultBorder};
+  background: {token.DefaultBg};
+  color: {token.DefaultColor};
+  font-size: {token.FontSizeMD};
+  font-weight: {token.FontWeight};
+  line-height: 1.2;
+  box-shadow: {token.RestingShadow};
+
+  &:hover {
+    background: {token.DefaultBgHover};
+    border-color: {token.DefaultBorderHover};
+  }
+
+  &:active {
+    background: {token.DefaultBgActive};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-btn-primary {
+    background: {token.PrimaryBg};
+    border-color: {token.PrimaryBg};
+    color: {token.PrimaryColor};
+
+    &:hover {
+      background: {token.PrimaryBgHover};
+      border-color: {token.PrimaryBgHover};
+    }
+
+    &:active {
+      background: {token.PrimaryBgActive};
+      border-color: {token.PrimaryBgActive};
+    }
+  }
+
+  &.arc-btn-secondary {
+    background: {token.SecondaryBg};
+    border-color: {token.SecondaryBorder};
+    color: {token.SecondaryColor};
+    box-shadow: none;
+
+    &:hover {
+      background: {token.SecondaryBgHover};
+    }
+  }
+
+  &.arc-btn-outline {
+    background: transparent;
+    border-color: {token.OutlineBorder};
+    color: {token.OutlineColor};
+    box-shadow: none;
+
+    &:hover {
+      background: {token.OutlineBgHover};
+      border-color: {token.PrimaryBg};
+    }
+  }
+
+  &.arc-btn-ghost {
+    background: transparent;
+    border-width: 0px;
+    border-color: transparent;
+    color: {token.GhostColor};
+    box-shadow: none;
+
+    &:hover {
+      background: {token.GhostBgHover};
+    }
+
+    &:active {
+      background: {token.GhostBgActive};
+    }
+  }
+
+  &.arc-btn-link {
+    background: transparent;
+    border-width: 0px;
+    border-color: transparent;
+    color: {token.LinkColor};
+    padding: 0px 4px;
+    box-shadow: none;
+
+    &:hover {
+      color: {token.LinkColorHover};
+    }
+  }
+
+  &.arc-btn-danger {
+    background: {token.DangerBg};
+    border-color: {token.DangerBg};
+    color: {token.DangerColor};
+
+    &:hover {
+      background: {token.DangerBgHover};
+      border-color: {token.DangerBgHover};
+    }
+  }
+
+  &.arc-btn-sm {
+    height: {token.HeightSM};
+    padding: 0px {token.PaddingXSM};
+    font-size: {token.FontSizeSM};
+  }
+
+  &.arc-btn-lg {
+    height: {token.HeightLG};
+    padding: 0px {token.PaddingXLG};
+    font-size: {token.FontSizeLG};
+  }
+
+  &.arc-btn-pill {
+    border-radius: {token.RadiusPill};
+  }
+
+  &.arc-btn-block {
+    width: 100%;
+  }
+
+  &.arc-btn-loading {
+    opacity: 0.72;
+  }
+}
+
+.arc-btn-label {
+  font-weight: {token.FontWeight};
+  line-height: 1.2;
+}
+</style>

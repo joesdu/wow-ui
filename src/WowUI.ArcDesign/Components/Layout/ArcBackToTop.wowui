@@ -1,0 +1,87 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcBackToTop"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcBackToTop(
+  float VisibilityThreshold = 240f,
+  float CurrentScrollY = 0f,
+  string Label = "",
+  Action? OnClick = null
+) {
+  return (
+    <div class="arc-back-to-top-anchor">
+      @if (Visible) {
+        <button ref={_buttonNode}
+                class="arc-back-to-top"
+                class:arc-back-to-top-labeled={!string.IsNullOrEmpty(Label)}
+                tabindex="0"
+                onClick={HandleClick}
+                onKeyDown={HandleKeyDown}>
+          <ArcIcon Name={ArcIconName.ArrowUp} Size={16f} />
+          @if (!string.IsNullOrEmpty(Label)) {
+            <text class="arc-back-to-top-label">{Label}</text>
+          }
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcLayoutToken">
+.arc-back-to-top-anchor {
+  position: fixed;
+  right: {token.Global.Space6};
+  bottom: {token.Global.Space6};
+  z-index: 40;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+.arc-back-to-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space2};
+  min-width: {token.BackToTopSize};
+  height: {token.BackToTopSize};
+  padding: 0px {token.Space2};
+  border-width: 1px;
+  border-color: {token.Border};
+  border-radius: {token.RadiusPill};
+  background: {token.SurfaceRaised};
+  color: {token.Foreground};
+  box-shadow: {token.ShadowFloating};
+
+  &:hover {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+    color: {token.Accent};
+  }
+
+  &:active {
+    background: {token.Accent};
+    border-color: {token.Accent};
+    color: {token.AccentForeground};
+  }
+
+  &:focus-visible {
+    border-width: 2px;
+    border-color: {token.FocusRing};
+  }
+
+  &.arc-back-to-top-labeled {
+    padding: 0px {token.Space4};
+  }
+}
+
+.arc-back-to-top-label {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.WeightMedium};
+  line-height: 1.2;
+}
+</style>

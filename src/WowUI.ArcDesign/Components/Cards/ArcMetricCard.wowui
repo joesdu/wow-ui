@@ -1,0 +1,138 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMetricCard"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMetricCard(
+  string Label = "",
+  string Value = "0",
+  string? Delta = null,
+  ArcMetricTrend Trend = ArcMetricTrend.Flat,
+  ArcIconName Icon = ArcIconName.None,
+  string? Caption = null
+) {
+  return (
+    <div class="arc-metric-card">
+      <div class="arc-metric-top">
+        <text class="arc-metric-label">{Label}</text>
+        @if (Icon != ArcIconName.None) {
+          <div class="arc-metric-icon">
+            <ArcIcon Name={Icon} Size={15f} />
+          </div>
+        }
+      </div>
+      <div class="arc-metric-value-row">
+        <text class="arc-metric-value">{Value}</text>
+        @if (!string.IsNullOrEmpty(Delta)) {
+          <div class="arc-metric-delta"
+               class:arc-metric-delta-up={Trend == ArcMetricTrend.Up}
+               class:arc-metric-delta-down={Trend == ArcMetricTrend.Down}>
+            <ArcIcon Name={TrendIconName} Size={12f} />
+            <text class="arc-metric-delta-text">{Delta}</text>
+          </div>
+        }
+      </div>
+      @if (HasSparkline) {
+        <path ref={_sparklineNode} class="arc-metric-sparkline" />
+      }
+      @if (!string.IsNullOrEmpty(Caption)) {
+        <text class="arc-metric-caption">{Caption}</text>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcCardToken">
+.arc-metric-card {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Global.Space2};
+  padding: {token.Padding};
+  background: {token.SurfaceBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  color: {token.Foreground};
+}
+
+.arc-metric-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Global.Space2};
+}
+
+.arc-metric-label {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.SecondaryText};
+}
+
+.arc-metric-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMutedBg};
+  color: {token.SecondaryText};
+  flex-shrink: 0;
+}
+
+.arc-metric-value-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Global.Space2};
+}
+
+.arc-metric-value {
+  font-size: {token.Global.Type2XL};
+  font-weight: {token.Global.WeightSemibold};
+  line-height: {token.Global.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-metric-delta {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: {token.Global.RadiusSM};
+  background: {token.SurfaceMutedBg};
+  color: {token.SecondaryText};
+  flex-shrink: 0;
+
+  &.arc-metric-delta-up {
+    background: {token.Global.SuccessSubtle};
+    color: {token.Global.Success};
+  }
+
+  &.arc-metric-delta-down {
+    background: {token.Global.DangerSubtle};
+    color: {token.Global.Danger};
+  }
+}
+
+.arc-metric-delta-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-metric-sparkline {
+  width: 100%;
+  height: 30px;
+}
+
+.arc-metric-caption {
+  font-size: {token.Global.TypeXS};
+  line-height: {token.Global.LeadingBody};
+  color: {token.MutedText};
+}
+</style>

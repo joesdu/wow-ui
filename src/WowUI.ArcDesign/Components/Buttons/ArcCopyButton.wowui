@@ -1,0 +1,138 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcCopyButton"
+@using WowUI.Core;
+@using WowUI.Platform.Abstractions;
+@using WowUI.Style;
+
+@component ArcCopyButton(
+  string TextToCopy = "",
+  string Label = "",
+  string CopiedLabel = "",
+  bool Copied = false,
+  int ResetDelayMs = 1800,
+  ArcButtonVariant Variant = ArcButtonVariant.Default,
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool Disabled = false,
+  IClipboard? Clipboard = null,
+  TimeProvider? TimeProvider = null,
+  Action<string>? OnCopied = null
+) {
+  return (
+    <button class="arc-copy-btn"
+            class:arc-copy-btn-copied={Copied}
+            class:arc-copy-btn-ghost={Variant == ArcButtonVariant.Ghost}
+            class:arc-copy-btn-secondary={Variant == ArcButtonVariant.Secondary}
+            class:arc-copy-btn-outline={Variant == ArcButtonVariant.Outline}
+            class:arc-copy-btn-primary={Variant == ArcButtonVariant.Primary}
+            class:arc-copy-btn-sm={Size == ArcControlSize.Small}
+            class:arc-copy-btn-lg={Size == ArcControlSize.Large}
+            class:arc-copy-btn-icon-only={string.IsNullOrEmpty(EffectiveDisplayLabel)}
+            state:disabled={EffectiveDisabled}
+            data-copied={Copied ? "true" : "false"}
+            tabindex={EffectiveDisabled ? -1 : 0}
+            onClick={HandleClick}
+            onKeyDown={HandleKeyDown}>
+      <ArcIcon Name={Copied ? ArcIconName.Check : ArcIconName.Copy} Size={ResolvedIconSize} />
+      @if (!string.IsNullOrEmpty(EffectiveDisplayLabel)) {
+        <text class="arc-copy-btn-label">{EffectiveDisplayLabel}</text>
+      }
+    </button>
+  );
+}
+
+<style scoped lang="less" token="ArcButtonToken">
+.arc-copy-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Global.Space1};
+  height: {token.HeightMD};
+  padding: 0px {token.PaddingXMD};
+  border-radius: {token.RadiusControl};
+  border-width: {token.EdgeWidth};
+  border-color: {token.DefaultBorder};
+  background: {token.DefaultBg};
+  color: {token.DefaultColor};
+  font-size: {token.FontSizeSM};
+  font-weight: {token.FontWeight};
+
+  &:hover {
+    background: {token.DefaultBgHover};
+    border-color: {token.DefaultBorderHover};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-copy-btn-icon-only {
+    width: {token.ActionSizeMD};
+    padding: 0px;
+  }
+
+  &.arc-copy-btn-sm {
+    height: {token.HeightSM};
+    padding: 0px {token.PaddingXSM};
+    font-size: {token.FontSizeSM};
+  }
+
+  &.arc-copy-btn-lg {
+    height: {token.HeightLG};
+    padding: 0px {token.PaddingXLG};
+    font-size: {token.FontSizeMD};
+  }
+
+  &.arc-copy-btn-ghost {
+    background: transparent;
+    border-width: 0px;
+    border-color: transparent;
+
+    &:hover {
+      background: {token.GhostBgHover};
+    }
+  }
+
+  &.arc-copy-btn-secondary {
+    background: {token.SecondaryBg};
+    border-color: {token.SecondaryBorder};
+  }
+
+  &.arc-copy-btn-outline {
+    background: transparent;
+    border-color: {token.OutlineBorder};
+  }
+
+  &.arc-copy-btn-primary {
+    background: {token.PrimaryBg};
+    border-color: {token.PrimaryBg};
+    color: {token.PrimaryColor};
+  }
+
+  &.arc-copy-btn-copied {
+    background: {token.SuccessSubtle};
+    border-color: {token.SuccessColor};
+    color: {token.SuccessColor};
+  }
+}
+
+.arc-copy-btn-icon-only.arc-copy-btn-sm {
+  width: {token.ActionSizeSM};
+  padding: 0px;
+}
+
+.arc-copy-btn-icon-only.arc-copy-btn-lg {
+  width: {token.ActionSizeLG};
+  padding: 0px;
+}
+
+.arc-copy-btn-label {
+  font-weight: {token.FontWeight};
+  line-height: 1.2;
+}
+</style>

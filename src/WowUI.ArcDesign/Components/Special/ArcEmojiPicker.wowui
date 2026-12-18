@@ -1,0 +1,239 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcEmojiPicker"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcEmojiPicker(
+  string SearchQuery = "",
+  string SelectedCategory = "Smileys",
+  string? SelectedEmoji = null,
+  IReadOnlyList<string>? RecentEmojis = null,
+  Action<string>? OnSelect = null
+) {
+  return (
+    <div class="arc-emoji-picker">
+      <div class="arc-emoji-search" class:arc-emoji-search-focused={IsSearchFocused}>
+        <ArcIcon Name={ArcIconName.Search} Size={14f} />
+        <input ref={_searchNode}
+               class="arc-emoji-search-input"
+               class:arc-emoji-search-placeholder={IsShowingPlaceholder}
+               onFocus={HandleSearchFocus}
+               onBlur={HandleSearchBlur}
+               onKeyDown={HandleSearchKeyDown}
+               onTextInput={HandleSearchTextInput}
+               onPointerDown={HandleSearchPointerDown} />
+        @if (!string.IsNullOrEmpty(SearchQuery)) {
+          <button class="arc-emoji-clear-btn" tabindex="-1" onClick={ClearSearch}>
+            <ArcIcon Name={ArcIconName.X} Size={12f} />
+          </button>
+        }
+      </div>
+
+      <div class="arc-emoji-categories">
+        @for (var cat in CategoryTabs; key: cat.Name) {
+          <button class="arc-emoji-cat-btn"
+                  class:arc-emoji-cat-active={cat.Active}
+                  state:selected={cat.Active}
+                  tabindex="0"
+                  onClick={() => SelectCategory(cat.Name)}>
+            <text class="arc-emoji-cat-label">{cat.Name}</text>
+          </button>
+        }
+      </div>
+
+      @if (VisibleEmojis.Length > 0) {
+        <div class="arc-emoji-grid">
+          @for (var item in VisibleEmojis; key: item.Key) {
+            <button class="arc-emoji-cell"
+                    class:arc-emoji-cell-selected={item.Selected}
+                    state:selected={item.Selected}
+                    tabindex="0"
+                    onClick={() => SelectEmoji(item.Glyph)}>
+              <text class="arc-emoji-glyph">{item.Glyph}</text>
+            </button>
+          }
+        </div>
+      } @else {
+        <div class="arc-emoji-empty">
+          <ArcIcon Name={ArcIconName.Smile} Size={18f} />
+          <text class="arc-emoji-empty-text">No matching emoji</text>
+        </div>
+      }
+
+      <div class="arc-emoji-footer">
+        <text class="arc-emoji-footer-glyph">{SelectedEmoji ?? "🙂"}</text>
+        <text class="arc-emoji-footer-name">{SelectedEmojiName}</text>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-emoji-picker {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+  width: 286px;
+  padding: {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusPanel};
+  background: {token.GlassBgStrong};
+  color: {token.Foreground};
+  box-shadow: {token.GlassShadow};
+}
+
+.arc-emoji-search {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space2};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.TextMuted};
+
+  &.arc-emoji-search-focused {
+    border-color: {token.Accent};
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-emoji-search-input {
+  flex-grow: 1;
+  min-width: 0px;
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.TypeSM};
+  line-height: {token.LeadingDisplay};
+
+  &.arc-emoji-search-placeholder {
+    color: {token.TextMuted};
+  }
+}
+
+.arc-emoji-clear-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextMuted};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    color: {token.Foreground};
+  }
+}
+
+.arc-emoji-categories {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+
+.arc-emoji-cat-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0px {token.Space2};
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.GlassHoverBg};
+    color: {token.Foreground};
+  }
+
+  &.arc-emoji-cat-active {
+    background: {token.AccentSubtle};
+    color: {token.Accent};
+  }
+}
+
+.arc-emoji-cat-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+}
+
+.arc-emoji-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusControl};
+  background: transparent;
+
+  &:hover {
+    background: {token.GlassHoverBg};
+    border-color: {token.GlassBorder};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-emoji-cell-selected {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+  }
+}
+
+.arc-emoji-glyph {
+  font-size: {token.TypeLG};
+}
+
+.arc-emoji-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space2};
+  padding: {token.Space5} 0px;
+  color: {token.TextMuted};
+}
+
+.arc-emoji-empty-text {
+  font-size: {token.TypeSM};
+  color: {token.TextMuted};
+}
+
+.arc-emoji-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  padding: {token.Space1} {token.Space2};
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMuted};
+}
+
+.arc-emoji-footer-glyph {
+  font-size: {token.TypeBase};
+}
+
+.arc-emoji-footer-name {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+</style>

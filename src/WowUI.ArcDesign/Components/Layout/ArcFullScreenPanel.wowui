@@ -1,0 +1,114 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcFullScreenPanel"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcFullScreenPanel(
+  bool IsFullScreen = false,
+  string Title = "",
+  bool ShowToggle = true,
+  Action<bool>? OnFullScreenChange = null
+) {
+  return (
+    <div ref={_panelNode}
+         class="arc-fullscreen-panel"
+         class:arc-fullscreen-active={IsFullScreen}
+         data-fullscreen={IsFullScreen ? "true" : "false"}
+         tabindex="0"
+         onKeyDown={HandleKeyDown}>
+      @if (ShowHeader) {
+        <div class="arc-fullscreen-header">
+          <text class="arc-fullscreen-title">{Title}</text>
+          @if (ShowToggle) {
+            <button class="arc-fullscreen-toggle" tabindex="0" onClick={Toggle}>
+              <ArcIcon Name={ToggleIcon} Size={14f} />
+              <text class="arc-fullscreen-toggle-text">{ToggleLabel}</text>
+            </button>
+          }
+        </div>
+      }
+      <div ref={_bodyNode} class="arc-fullscreen-body">
+        <slot />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcLayoutToken">
+.arc-fullscreen-panel {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  border-width: 1px;
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.Surface};
+  color: {token.Foreground};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+
+  &.arc-fullscreen-active {
+    border-width: 0px;
+    border-radius: 0px;
+    background: {token.Background};
+    box-shadow: {token.ShadowFloating};
+  }
+}
+
+.arc-fullscreen-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space3};
+  padding: {token.Space2} {token.Space4};
+  border-width: 1px;
+  border-color: {token.BorderSubtle};
+  background: {token.SurfaceMuted};
+}
+
+.arc-fullscreen-title {
+  font-size: {token.FontSizeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-fullscreen-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space1};
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space3};
+  border-width: 1px;
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceRaised};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.Accent};
+    color: {token.Accent};
+  }
+
+  &:focus-visible {
+    border-width: 2px;
+    border-color: {token.FocusRing};
+  }
+}
+
+.arc-fullscreen-toggle-text {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-fullscreen-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: {token.PanelPadding};
+  overflow: auto;
+}
+</style>

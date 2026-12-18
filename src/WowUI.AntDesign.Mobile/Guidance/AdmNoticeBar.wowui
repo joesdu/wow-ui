@@ -1,0 +1,103 @@
+@namespace WowUI.AntDesign.Mobile;
+@inherits AdmWowComponentBase;
+@using System;
+
+@component AdmNoticeBar(
+  string Content = "",
+  AdmNoticeBarColor Color = AdmNoticeBarColor.Default,
+  bool Closeable = false,
+  string? Extra = null,
+  Action? OnClose = null
+) {
+  return (
+    <div class="adm-notice-bar-host">
+      @if (!Dismissed.Value) {
+        <div
+          class="adm-notice-bar"
+          class:adm-notice-bar-default={Color == AdmNoticeBarColor.Default}
+          class:adm-notice-bar-alert={Color == AdmNoticeBarColor.Alert}
+          class:adm-notice-bar-error={Color == AdmNoticeBarColor.Error}
+          class:adm-notice-bar-info={Color == AdmNoticeBarColor.Info}
+        >
+          <div class="adm-notice-bar-icon">
+            <AdmIcon Name={ResolveIconName()} Size={16f} />
+          </div>
+          <div class="adm-notice-bar-content">
+            <text class="adm-notice-bar-text">{Content}</text>
+          </div>
+          @if (!string.IsNullOrEmpty(Extra) || HasSlot("extra")) {
+            <div class="adm-notice-bar-extra">
+              @if (!string.IsNullOrEmpty(Extra)) {
+                <text class="adm-notice-bar-extra-text">{Extra}</text>
+              }
+              <slot name="extra" />
+            </div>
+          }
+          @if (Closeable) {
+            <button class="adm-notice-bar-close" onClick={Close}>
+              <AdmIcon Name={AdmIconName.CloseOutline} Size={16f} />
+            </button>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.adm-notice-bar-host {
+  flex-direction: column;
+  width: 100%;
+}
+.adm-notice-bar {
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  gap: 8px;
+  background: {token.ColorFillContent};
+  color: {token.ColorTextSecondary};
+}
+.adm-notice-bar-alert {
+  background: {token.ColorWarningLight};
+  color: {token.ColorWarning};
+}
+.adm-notice-bar-error {
+  background: {token.ColorDangerLight};
+  color: {token.ColorDanger};
+}
+.adm-notice-bar-info {
+  background: {token.ColorPrimaryLight};
+  color: {token.ColorPrimary};
+}
+.adm-notice-bar-icon {
+  flex-direction: row;
+  align-items: center;
+}
+.adm-notice-bar-content {
+  flex-grow: 1;
+  flex-direction: row;
+  align-items: center;
+}
+.adm-notice-bar-text {
+  font-size: {token.FontSizeMD};
+}
+.adm-notice-bar-extra {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+}
+.adm-notice-bar-extra-text {
+  font-size: {token.FontSizeMD};
+}
+.adm-notice-bar-close {
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  width: 24px;
+  height: 24px;
+  background: transparent;
+  border-width: 0px;
+}
+</style>

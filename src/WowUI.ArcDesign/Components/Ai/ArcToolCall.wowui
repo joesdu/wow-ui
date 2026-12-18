@@ -1,0 +1,229 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcToolCall"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcToolCall(
+  string ToolName = "",
+  ArcAgentStepStatus Status = ArcAgentStepStatus.Pending,
+  string ArgumentsJson = "",
+  string? ResultText = null,
+  int DurationMs = 0,
+  bool Expanded = false,
+  Action<bool>? OnExpandedChange = null
+) {
+  return (
+    <div class="arc-toolcall"
+         class:arc-toolcall-running={Status == ArcAgentStepStatus.Running}
+         class:arc-toolcall-done={Status == ArcAgentStepStatus.Done}
+         class:arc-toolcall-failed={Status == ArcAgentStepStatus.Failed}>
+      <button class="arc-toolcall-header"
+              tabindex="0"
+              onClick={Toggle}
+              onKeyDown={HandleHeaderKeyDown}>
+        <div class="arc-toolcall-left">
+          <div class="arc-toolcall-icon">
+            <ArcIcon Name={ArcIconName.Wrench} Size={13f} />
+          </div>
+          <text class="arc-toolcall-name">{DisplayToolName}</text>
+          <span class="arc-toolcall-badge"
+                class:arc-toolcall-badge-running={Status == ArcAgentStepStatus.Running}
+                class:arc-toolcall-badge-done={Status == ArcAgentStepStatus.Done}
+                class:arc-toolcall-badge-failed={Status == ArcAgentStepStatus.Failed}>
+            <ArcIcon Name={ArcAiHelper.StepStatusIcon(Status)}
+                     Size={11f}
+                     Spin={Status == ArcAgentStepStatus.Running} />
+            <text class="arc-toolcall-badge-text">{StatusLabel}</text>
+          </span>
+        </div>
+        <div class="arc-toolcall-right">
+          @if (DurationMs > 0) {
+            <text class="arc-toolcall-duration">{DurationLabel}</text>
+          }
+          <div class="arc-toolcall-chevron">
+            <ArcIcon Name={Expanded ? ArcIconName.ChevronDown : ArcIconName.ChevronRight} Size={14f} />
+          </div>
+        </div>
+      </button>
+      @if (Expanded) {
+        <div class="arc-toolcall-divider" />
+        <div class="arc-toolcall-body">
+          <div class="arc-toolcall-section">
+            <text class="arc-toolcall-section-label">Arguments</text>
+            <div class="arc-toolcall-code-box">
+              <text class="arc-toolcall-code-text">{DisplayArguments}</text>
+            </div>
+          </div>
+          @if (!string.IsNullOrEmpty(ResultText)) {
+            <div class="arc-toolcall-section">
+              <text class="arc-toolcall-section-label">Output</text>
+              <div class="arc-toolcall-code-box"
+                   class:arc-toolcall-output-failed={Status == ArcAgentStepStatus.Failed}>
+                <text class="arc-toolcall-code-text">{ResultText}</text>
+              </div>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-toolcall {
+  display: flex;
+  flex-direction: column;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  background: {token.ToolCallSurfaceBg};
+  color: {token.Foreground};
+  overflow: hidden;
+
+  &.arc-toolcall-failed {
+    border-color: {token.DangerColor};
+  }
+}
+
+.arc-toolcall-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapSM};
+  padding: {token.Global.Space2} {token.Global.Space3};
+  background: transparent;
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.SurfaceMutedBg};
+  }
+}
+
+.arc-toolcall-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+  min-width: 0px;
+}
+
+.arc-toolcall-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: {token.RadiusSM};
+  background: {token.ToolCallAccentSubtle};
+  color: {token.ToolCallAccent};
+  flex-shrink: 0;
+}
+
+.arc-toolcall-name {
+  font-family: monospace;
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-toolcall-badge {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: {token.RadiusPill};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+
+  &.arc-toolcall-badge-running {
+    background: {token.InfoSubtleColor};
+    color: {token.InfoColor};
+  }
+
+  &.arc-toolcall-badge-done {
+    background: {token.SuccessSubtleColor};
+    color: {token.SuccessColor};
+  }
+
+  &.arc-toolcall-badge-failed {
+    background: {token.DangerSubtleColor};
+    color: {token.DangerColor};
+  }
+}
+
+.arc-toolcall-badge-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-toolcall-right {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+  flex-shrink: 0;
+}
+
+.arc-toolcall-duration {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-toolcall-chevron {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: {token.TextMuted};
+}
+
+.arc-toolcall-divider {
+  height: {token.EdgeWidth};
+  background: {token.BorderSubtleColor};
+}
+
+.arc-toolcall-body {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapSM};
+  padding: {token.CompactPadding};
+  background: {token.SurfaceBg};
+}
+
+.arc-toolcall-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.arc-toolcall-section-label {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.TextMuted};
+}
+
+.arc-toolcall-code-box {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Global.Space2} {token.Global.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtleColor};
+  border-radius: {token.RadiusControl};
+  background: {token.CodeSurfaceBg};
+
+  &.arc-toolcall-output-failed {
+    border-color: {token.DangerColor};
+    background: {token.DangerSubtleColor};
+  }
+}
+
+.arc-toolcall-code-text {
+  font-family: monospace;
+  font-size: {token.Global.TypeXS};
+  line-height: {token.Global.LeadingBody};
+  color: {token.Foreground};
+}
+</style>

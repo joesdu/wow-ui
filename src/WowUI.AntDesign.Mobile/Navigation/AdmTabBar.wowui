@@ -1,0 +1,119 @@
+@namespace WowUI.AntDesign.Mobile;
+@inherits AdmWowComponentBase;
+@using System;
+@using System.Collections.Generic;
+
+@component AdmTabBar(
+  string ActiveKey = "",
+  IReadOnlyList<AdmTabBarItem>? Items = null,
+  bool SafeArea = false,
+  Action<string>? OnChange = null
+) {
+  return (
+    <div class="adm-tab-bar-wrap">
+      <div class="adm-tab-bar">
+        @for (var item in GetItems(); key: item.Key) {
+          <button
+            class="adm-tab-bar-item"
+            class:adm-tab-bar-item-active={string.Equals(ActiveKey, item.Key, StringComparison.Ordinal)}
+            onClick={() => SelectItem(item.Key)}
+          >
+            <div class="adm-tab-bar-icon-box">
+              @if (item.Icon.HasValue) {
+                <AdmIcon Name={item.Icon} Size={22f} />
+              }
+              @if (item.BadgeDot) {
+                <div class="adm-tab-bar-dot" />
+              }
+              @if (!item.BadgeDot && !string.IsNullOrEmpty(item.Badge)) {
+                <div class="adm-tab-bar-badge">
+                  <text class="adm-tab-bar-badge-text">{item.Badge}</text>
+                </div>
+              }
+            </div>
+            @if (!string.IsNullOrEmpty(item.Title)) {
+              <text
+                class="adm-tab-bar-title"
+                class:adm-tab-bar-title-active={string.Equals(ActiveKey, item.Key, StringComparison.Ordinal)}
+              >{item.Title}</text>
+            }
+          </button>
+        }
+        <slot />
+      </div>
+      @if (SafeArea) {
+        <AdmSafeArea Position={AdmSafeAreaPosition.Bottom} />
+      }
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.adm-tab-bar-wrap {
+  flex-direction: column;
+  width: 100%;
+  background: {token.ColorBackground};
+  border-width: {token.HairlineWidth};
+  border-color: {token.ColorBorder};
+}
+.adm-tab-bar {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-around;
+  width: 100%;
+  height: {token.TabBarHeight};
+  background: {token.ColorBackground};
+}
+.adm-tab-bar-item {
+  flex-grow: 1;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+  min-height: {token.TouchTargetMin};
+  background: transparent;
+  border-width: 0px;
+  color: {token.ColorWeak};
+}
+.adm-tab-bar-item-active {
+  color: {token.ColorPrimary};
+}
+.adm-tab-bar-icon-box {
+  position: relative;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+}
+.adm-tab-bar-dot {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: {token.ColorDanger};
+}
+.adm-tab-bar-badge {
+  position: absolute;
+  top: -6px;
+  right: -12px;
+  padding: 0px 4px;
+  height: 16px;
+  border-radius: 8px;
+  background: {token.ColorDanger};
+  justify-content: center;
+  align-items: center;
+}
+.adm-tab-bar-badge-text {
+  font-size: {token.FontSizeXS};
+  color: {token.ColorWhite};
+}
+.adm-tab-bar-title {
+  font-size: {token.FontSizeXS};
+  color: {token.ColorWeak};
+}
+.adm-tab-bar-title-active {
+  color: {token.ColorPrimary};
+  font-weight: 500;
+}
+</style>

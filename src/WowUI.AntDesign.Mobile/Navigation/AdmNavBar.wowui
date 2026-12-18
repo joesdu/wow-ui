@@ -1,0 +1,90 @@
+@namespace WowUI.AntDesign.Mobile;
+@inherits AdmWowComponentBase;
+@using System;
+
+@component AdmNavBar(
+  string? Title = null,
+  string? Back = null,
+  bool BackIcon = true,
+  Action? OnBack = null
+) {
+  return (
+    <div class="adm-nav-bar">
+      <div class="adm-nav-bar-left">
+        @if (BackIcon || !string.IsNullOrEmpty(Back)) {
+          <button class="adm-nav-bar-back" onClick={HandleBackClick}>
+            @if (BackIcon) {
+              <AdmIcon Name={AdmIconName.LeftOutline} Size={20f} />
+            }
+            @if (!string.IsNullOrEmpty(Back)) {
+              <text class="adm-nav-bar-back-text">{Back}</text>
+            }
+          </button>
+        }
+        <slot name="left" />
+      </div>
+      <div class="adm-nav-bar-title">
+        @if (!string.IsNullOrEmpty(Title)) {
+          <text class="adm-nav-bar-title-text">{Title}</text>
+        }
+        <slot />
+      </div>
+      <div class="adm-nav-bar-right">
+        <slot name="right" />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.adm-nav-bar {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: {token.NavBarHeight};
+  padding: 0px 12px;
+  background: {token.ColorBackground};
+  border-width: {token.HairlineWidth};
+  border-color: {token.ColorBorder};
+  color: {token.ColorText};
+}
+.adm-nav-bar-left {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  min-width: 64px;
+}
+.adm-nav-bar-back {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  min-height: {token.TouchTargetMin};
+  padding: 0px 4px;
+  background: transparent;
+  border-width: 0px;
+  color: {token.ColorText};
+}
+.adm-nav-bar-back-text {
+  font-size: {token.FontSizeBase};
+  color: {token.ColorText};
+}
+.adm-nav-bar-title {
+  flex-grow: 1;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+}
+.adm-nav-bar-title-text {
+  font-size: {token.FontSizeLG};
+  font-weight: 600;
+  color: {token.ColorText};
+}
+.adm-nav-bar-right {
+  flex-direction: row;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  min-width: 64px;
+}
+</style>

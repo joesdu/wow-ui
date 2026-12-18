@@ -1,0 +1,142 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSankeyFlow"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSankeyFlow(
+  string Title = "",
+  IReadOnlyList<ArcSankeyNode>? Nodes = null,
+  IReadOnlyList<ArcSankeyLink>? Links = null,
+  float WidthPx = 400f,
+  float HeightPx = 220f
+) {
+  return (
+    <div class="arc-sankey-flow">
+      @if (!string.IsNullOrWhiteSpace(Title) || TotalFlow > 0.0) {
+        <div class="arc-sankey-header">
+          @if (!string.IsNullOrWhiteSpace(Title)) {
+            <text class="arc-sankey-title">{Title}</text>
+          }
+          @if (TotalFlow > 0.0) {
+            <text class="arc-sankey-total">{TotalFlowText}</text>
+          }
+        </div>
+      }
+      <div class="arc-sankey-stage" style:width={ResolvedWidth} style:height={ResolvedHeight}>
+        <path ref={_canvasNode}
+              class="arc-sankey-canvas"
+              style:width={ResolvedWidth}
+              style:height={ResolvedHeight} />
+      </div>
+      @if (NodeChips.Length > 0) {
+        <div class="arc-sankey-legend">
+          @for (var chip in NodeChips; key: chip.Key) {
+            <button class="arc-sankey-chip"
+                    class:arc-sankey-chip-selected={chip.Selected}
+                    onClick={() => SelectNode(chip.Key)}>
+              <span class="arc-sankey-swatch" style:background={chip.SwatchColor} />
+              <text class="arc-sankey-chip-label">{chip.Label}</text>
+              <text class="arc-sankey-chip-val">{chip.ValueText}</text>
+            </button>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-sankey-flow {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  padding: {token.CardPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-sankey-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-sankey-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-sankey-total {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextMuted};
+}
+
+.arc-sankey-stage {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.arc-sankey-canvas {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.arc-sankey-legend {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: {token.Space2};
+}
+
+.arc-sankey-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  padding: {token.Space1} {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &.arc-sankey-chip-selected {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+  }
+}
+
+.arc-sankey-swatch {
+  display: flex;
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusXS};
+  flex-shrink: 0;
+}
+
+.arc-sankey-chip-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-sankey-chip-val {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+</style>

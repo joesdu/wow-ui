@@ -1,0 +1,341 @@
+using WowUI.Controls;
+using WowUI.Core;
+using WowUI.Reactive;
+using WowUI.Style;
+
+namespace WowUI.ArcDesign;
+
+/// <summary>
+/// Arc Design lightweight anchored hover/focus tooltip (<c>ArcTooltip.wowui</c> + <c>ArcTooltip.wowui.cs</c>)
+/// with crisp <c>RadiusSM</c> (4px) corners, controllable <see cref="TimeProvider"/> delay,
+/// and 12-placement <see cref="OverlayPositioner"/> positioning.
+/// </summary>
+public partial class ArcTooltip
+{
+    private static readonly ushort ClsBubble = CssAtomRegistry.Intern("arc-tooltip-bubble");
+    private static readonly ushort ClsText = CssAtomRegistry.Intern("arc-tooltip-text");
+
+    private readonly ArcScopedState<bool> _uncontrolledVisible = new(false);
+    private NodeId _triggerNode = NodeId.None;
+    private PortalOverlayManager? _overlayManager;
+    private PortalOverlayManager? _activeOverlays;
+    private NodeId _ownedPortalRoot = NodeId.None;
+    private OverlayEntry? _openEntry;
+    private ReactiveScheduler? _mountedScheduler;
+    private ITimer? _delayTimer;
+    private bool _hasPending;
+    private bool _pendingTarget;
+    private long _pendingStartTimestamp;
+    private TimeSpan _pendingDelay;
+    private bool _closingInternally;
+
+    /// <summary>Controllable clock used for open delay scheduling (defaults to <see cref="TimeProvider.System"/>).</summary>
+    public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
+
+    /// <summary>Optional external <see cref="PortalOverlayManager"/>; falls back to an owned portal host.</summary>
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _overlayManager;
+        set
+        {
+            if (ReferenceEquals(_overlayManager, value)) return;
+            _overlayManager = value;
+            if (MountedArena is { } arena && value is not null && !ReferenceEquals(_activeOverlays, value))
+            {
+                CloseOverlayCore();
+                _activeOverlays = value;
+                if (!_ownedPortalRoot.IsNone && arena.IsAlive(_ownedPortalRoot))
+                {
+                    arena.DestroySubtree(_ownedPortalRoot);
+                    _ownedPortalRoot = NodeId.None;
+                }
+            }
+        }
+    }
+
+    /// <summary>Optional explicit viewport bounds used for flip/shift positioning.</summary>
+    public LayoutRect ViewportRect { get; set; }
+
+    /// <summary>Optional callback invoked when tooltip visibility changes.</summary>
+    public Action<bool>? OnVisibleChange { get; set; }
+
+    /// <summary>Effective tooltip visibility (controlled <see cref="Visible"/> or uncontrolled state).</summary>
+    public bool IsVisible => Visible ?? _uncontrolledVisible.Value;
+
+    /// <summary>Active portal entry while visible, or <see langword="null"/>.</summary>
+    public OverlayEntry? ActiveOverlay => _openEntry;
+
+    /// <summary>Tooltip bubble node while visible, or <see cref="NodeId.None"/>.</summary>
+    public NodeId TooltipNode { get; private set; } = NodeId.None;
+
+    /// <summary>Shows the tooltip immediately.</summary>
+    public void Show() => SetVisibleCore(true, notify: true);
+
+    /// <summary>Hides the tooltip immediately.</summary>
+    public void Hide()
+    {
+        CancelDelayTimer();
+        SetVisibleCore(false, notify: true);
+    }
+
+    /// <summary>Evaluates pending delay timer against <see cref="TimeProvider"/>.</summary>
+    public bool ProcessPendingTimers()
+    {
+        if (!_hasPending) return false;
+        if (TimeProvider.GetElapsedTime(_pendingStartTimestamp) >= _pendingDelay)
+        {
+            var target = _pendingTarget;
+            CancelDelayTimer();
+            SetVisibleCore(target, notify: true);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Recomputes anchor placement while the tooltip is open.</summary>
+    public void RepositionIfOpen()
+    {
+        if (_activeOverlays is not null && _openEntry is { IsOpen: true } entry && !_triggerNode.IsNone)
+        {
+            EstimateSize(out var w, out var h);
+            _ = _activeOverlays.RepositionToAnchor(
+                entry,
+                ResolveViewportRect(ViewportRect),
+                placement: Placement,
+                popupWidth: w,
+                popupHeight: h,
+                offset: 6f);
+        }
+    }
+
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    {
+        AttachArena(ctx.Arena);
+        _uncontrolledVisible.Attach(ref disposables);
+    }
+
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        var arena = ctx.Arena;
+        _mountedScheduler = ReactiveScheduler.Current;
+        if (_overlayManager is not null)
+        {
+            _activeOverlays = _overlayManager;
+        }
+        else
+        {
+            _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "arc-tooltip-portal");
+            arena.AppendChild(rootNode, _ownedPortalRoot);
+            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+        }
+
+        void OnFocus(RoutedEvent _) => ScheduleTransition(true);
+        void OnBlur(RoutedEvent _) => Hide();
+
+        if (!_triggerNode.IsNone && arena.IsAlive(_triggerNode))
+        {
+            arena.AddEventListener(_triggerNode, EventKind.Focus, OnFocus, useCapture: true);
+            arena.AddEventListener(_triggerNode, EventKind.Focus, OnFocus, useCapture: false);
+            arena.AddEventListener(_triggerNode, EventKind.Blur, OnBlur, useCapture: true);
+            arena.AddEventListener(_triggerNode, EventKind.Blur, OnBlur, useCapture: false);
+        }
+
+        var scheduler = _mountedScheduler;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            _ = IsVisible;
+            if (arena.IsAlive(rootNode)) SyncOverlay();
+        }, scheduler));
+
+        disposables.Add(new ActionDisposable(() =>
+        {
+            CancelDelayTimer();
+            if (!_triggerNode.IsNone && arena.IsAlive(_triggerNode))
+            {
+                arena.RemoveEventListener(_triggerNode, EventKind.Focus, OnFocus, useCapture: true);
+                arena.RemoveEventListener(_triggerNode, EventKind.Focus, OnFocus, useCapture: false);
+                arena.RemoveEventListener(_triggerNode, EventKind.Blur, OnBlur, useCapture: true);
+                arena.RemoveEventListener(_triggerNode, EventKind.Blur, OnBlur, useCapture: false);
+            }
+            CloseOverlayCore();
+            _activeOverlays = null;
+            _ownedPortalRoot = NodeId.None;
+            _mountedScheduler = null;
+        }));
+
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    protected override void RegisterOwnStyleSheet(
+        NodeArena arena,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        ArcConfigProvider? config)
+    {
+        var global = ResolveArcToken(in theme, config, out var patchHash);
+        var token = ArcOverlayToken.FromGlobal(in global);
+        ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+
+        if (!TooltipNode.IsNone && arena.IsAlive(TooltipNode))
+        {
+            ApplyExtendedLayoutTree(arena, TooltipNode, in token);
+            StyleResolver.ResolveTree(arena, TooltipNode);
+        }
+    }
+
+    private void SyncOverlay()
+    {
+        if (IsVisible && !string.IsNullOrEmpty(Text)) OpenOverlayCore();
+        else CloseOverlayCore();
+    }
+
+    private void OpenOverlayCore()
+    {
+        if (_openEntry is { IsOpen: true } || MountedArena is not { } arena || _activeOverlays is null || _triggerNode.IsNone)
+        {
+            return;
+        }
+
+        var theme = CurrentTheme;
+        var global = ResolveArcToken(in theme, Config, out _);
+        var token = ArcOverlayToken.FromGlobal(in global);
+        var scopeId = StyleKey.ScopeId;
+        var scheduler = _mountedScheduler ?? ReactiveScheduler.Current;
+        EstimateSize(out var w, out var h);
+
+        _openEntry = _activeOverlays.OpenAnchored(
+            kind: OverlayKind.Tooltip,
+            anchorNode: _triggerNode,
+            viewportRect: ResolveViewportRect(ViewportRect),
+            popupWidth: w,
+            popupHeight: h,
+            placement: Placement,
+            offset: 6f,
+            viewportPadding: 8f,
+            autoFlip: true,
+            autoShift: true,
+            dismissOnClickOutside: false,
+            dismissOnEscape: true,
+            restoreFocusOnClose: false,
+            renderContent: (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
+            {
+                var bubble = c.CreateElement(ElementTag.Div, "arc-tooltip-bubble");
+                StyleResolver.SetNodeScope(arena, bubble, scopeId);
+                arena.ToggleClass(bubble, ClsBubble, true);
+                c.AttachChild(host, bubble, before);
+                TooltipNode = bubble;
+
+                SemanticsTree.SetSemantics(arena, bubble, role: AriaRole ?? SemanticsRole.Text, name: AriaLabel ?? Text);
+
+                var textNode = c.CreateText(bubble, Text, "arc-tooltip-text");
+                StyleResolver.SetNodeScope(arena, textNode, scopeId);
+                arena.ToggleClass(textNode, ClsText, true);
+
+                d.Add(new ReactiveEffect(() =>
+                {
+                    if (arena.IsAlive(textNode)) arena.SetText(textNode, Text);
+                }, scheduler));
+                d.Add(new ActionDisposable(() => TooltipNode = NodeId.None));
+
+                ApplyExtendedLayoutTree(arena, bubble, in token);
+                StyleResolver.ResolveTree(arena, bubble);
+            },
+            onClosed: (entry, reason) =>
+            {
+                if (ReferenceEquals(_openEntry, entry))
+                {
+                    _openEntry = null;
+                    TooltipNode = NodeId.None;
+                }
+                if (!_closingInternally && reason != OverlayDismissReason.Programmatic && reason != OverlayDismissReason.OverlayLayerDisposed)
+                {
+                    SetVisibleCore(false, notify: true);
+                }
+            });
+    }
+
+    private void CloseOverlayCore()
+    {
+        if (_openEntry is { IsOpen: true } entry && _activeOverlays is not null)
+        {
+            _closingInternally = true;
+            try
+            {
+                _activeOverlays.Close(entry, OverlayDismissReason.Programmatic);
+            }
+            finally
+            {
+                _closingInternally = false;
+            }
+        }
+        _openEntry = null;
+        TooltipNode = NodeId.None;
+    }
+
+    private void HandleEnter() => ScheduleTransition(true);
+    private void HandleLeave() => Hide();
+
+    private void ScheduleTransition(bool targetVisible)
+    {
+        CancelDelayTimer();
+        var delayMs = targetVisible ? Math.Max(0, DelayMs) : 0;
+        if (delayMs == 0)
+        {
+            SetVisibleCore(targetVisible, notify: true);
+            return;
+        }
+
+        var delay = TimeSpan.FromMilliseconds(delayMs);
+        _hasPending = true;
+        _pendingTarget = targetVisible;
+        _pendingStartTimestamp = TimeProvider.GetTimestamp();
+        _pendingDelay = delay;
+
+        var scheduler = _mountedScheduler ?? ReactiveScheduler.Current;
+        _delayTimer = TimeProvider.CreateTimer(
+            static state =>
+            {
+                var (self, next, sched) = ((ArcTooltip, bool, ReactiveScheduler))state!;
+                if (sched.CheckAccess()) self.CompletePending(next);
+                else sched.PostToFrame(() => self.CompletePending(next));
+            },
+            (this, targetVisible, scheduler),
+            delay,
+            Timeout.InfiniteTimeSpan);
+    }
+
+    private void CompletePending(bool expectedTarget)
+    {
+        if (!_hasPending || _pendingTarget != expectedTarget) return;
+        CancelDelayTimer();
+        SetVisibleCore(expectedTarget, notify: true);
+    }
+
+    private void CancelDelayTimer()
+    {
+        _hasPending = false;
+        _delayTimer?.Dispose();
+        _delayTimer = null;
+    }
+
+    private void SetVisibleCore(bool nextVisible, bool notify)
+    {
+        var prev = IsVisible;
+        if (!Visible.HasValue)
+        {
+            _uncontrolledVisible.Value = nextVisible;
+        }
+        SyncOverlay();
+        if (notify && prev != nextVisible)
+        {
+            OnVisibleChange?.Invoke(nextVisible);
+        }
+    }
+
+    private void EstimateSize(out float width, out float height)
+    {
+        var len = Text?.Length ?? 0;
+        width = Math.Clamp(len * 7.5f + 20f, 52f, 260f);
+        height = 28f;
+    }
+}

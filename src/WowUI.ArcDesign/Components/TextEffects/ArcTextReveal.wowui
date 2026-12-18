@@ -1,0 +1,63 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTextReveal"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTextReveal(
+  string Text = "",
+  bool Revealed = true,
+  float Progress = 1f,
+  bool ByWord = false,
+  Action? OnReplay = null
+) {
+  return (
+    <div ref={_containerNode}
+         class="arc-text-reveal"
+         class:arc-text-reveal-words={ByWord}
+         data-revealed={Revealed ? "true" : "false"}
+         data-replay-count={ReplayCountAttr}>
+      @for (var unit in Units; key: unit.Index) {
+        <div class="arc-text-reveal-unit"
+             class:arc-text-reveal-space={unit.IsSpace}
+             style:translate-y={unit.OffsetY}
+             style:opacity={unit.Opacity}>
+          <text class="arc-text-reveal-glyph">{unit.Text}</text>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-text-reveal {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  color: {token.Foreground};
+
+  &.arc-text-reveal-words {
+    column-gap: {token.Space1};
+    row-gap: {token.Space1};
+  }
+}
+
+.arc-text-reveal-unit {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+
+  &.arc-text-reveal-space {
+    min-width: 5px;
+  }
+}
+
+.arc-text-reveal-glyph {
+  font-size: {token.TypeLG};
+  font-weight: {token.WeightMedium};
+  line-height: {token.LeadingBody};
+  color: {token.Foreground};
+}
+</style>

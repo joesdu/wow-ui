@@ -1,0 +1,182 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcCarousel"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcCarousel(
+  IReadOnlyList<ArcCarouselSlide>? Slides = null,
+  int ActiveIndex = 0,
+  bool AutoPlay = false,
+  int IntervalMs = 4000,
+  bool ShowDots = true,
+  bool ShowArrows = true,
+  bool Loop = true,
+  float HeightPx = 220f,
+  Action<int>? OnSlideChange = null
+) {
+  return (
+    <div class="arc-carousel"
+         style:height={SafeHeightPx}
+         tabindex="0"
+         onKeyDown={HandleKeyDown}>
+      @if (HasActiveSlide) {
+        <div class="arc-carousel-slide" style:background={ActiveSlideBackground}>
+          <text class="arc-carousel-title">{ActiveSlideTitle}</text>
+          @if (!string.IsNullOrEmpty(ActiveSlideSubtitle)) {
+            <text class="arc-carousel-subtitle">{ActiveSlideSubtitle}</text>
+          }
+          @if (!string.IsNullOrEmpty(ActiveSlideCaption)) {
+            <text class="arc-carousel-caption">{ActiveSlideCaption}</text>
+          }
+        </div>
+      } @else {
+        <div class="arc-carousel-empty">
+          <ArcIcon Name={ArcIconName.Image} Size={22f} />
+          <text class="arc-carousel-empty-text">No slides</text>
+        </div>
+      }
+      @if (ShowArrows && SlideCount > 1) {
+        <button class="arc-carousel-arrow arc-carousel-prev" tabindex="0" onClick={Previous}>
+          <ArcIcon Name={ArcIconName.ChevronLeft} Size={16f} />
+        </button>
+        <button class="arc-carousel-arrow arc-carousel-next" tabindex="0" onClick={Next}>
+          <ArcIcon Name={ArcIconName.ChevronRight} Size={16f} />
+        </button>
+      }
+      @if (ShowDots && SlideCount > 1) {
+        <div class="arc-carousel-dots">
+          @for (var idx in SlideIndices; key: idx) {
+            <button class="arc-carousel-dot"
+                    class:arc-carousel-dot-active={idx == NormalizedActiveIndex}
+                    tabindex="0"
+                    onClick={() => GoTo(idx)} />
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMediaToken">
+.arc-carousel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border-width: 1px;
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusPanel};
+  background: {token.SurfaceMuted};
+  overflow: hidden;
+
+  &:focus-visible {
+    border-width: 2px;
+    border-color: {token.FocusRing};
+  }
+}
+
+.arc-carousel-slide {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space2};
+  padding: {token.Space4} {token.Global.Space10};
+}
+
+.arc-carousel-title {
+  font-size: {token.FontSizeXL};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-carousel-subtitle {
+  font-size: {token.FontSizeBase};
+  color: {token.TextSecondary};
+  line-height: {token.LeadingBody};
+}
+
+.arc-carousel-caption {
+  font-size: {token.FontSizeXS};
+  color: {token.TextMuted};
+}
+
+.arc-carousel-empty {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space2};
+  color: {token.TextMuted};
+}
+
+.arc-carousel-empty-text {
+  font-size: {token.FontSizeSM};
+  color: {token.TextMuted};
+}
+
+.arc-carousel-arrow {
+  position: absolute;
+  top: 50%;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: {token.ArrowButtonSize};
+  height: {token.ArrowButtonSize};
+  border-width: 1px;
+  border-color: {token.Border};
+  border-radius: {token.RadiusPill};
+  background: {token.ControlBg};
+  color: {token.Foreground};
+  box-shadow: {token.ShadowRaised};
+
+  &:hover {
+    background: {token.ControlBgHover};
+    border-color: {token.Accent};
+    color: {token.Accent};
+  }
+
+  &:focus-visible {
+    border-width: 2px;
+    border-color: {token.FocusRing};
+  }
+}
+
+.arc-carousel-prev {
+  left: {token.Space3};
+}
+
+.arc-carousel-next {
+  right: {token.Space3};
+}
+
+.arc-carousel-dots {
+  position: absolute;
+  bottom: {token.Space3};
+  left: 0px;
+  right: 0px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space2};
+}
+
+.arc-carousel-dot {
+  width: {token.DotWidth};
+  height: {token.DotHeight};
+  border-radius: {token.RadiusPill};
+  background: {token.DotBg};
+
+  &.arc-carousel-dot-active {
+    width: {token.DotActiveWidth};
+    background: {token.DotActiveBg};
+  }
+}
+</style>

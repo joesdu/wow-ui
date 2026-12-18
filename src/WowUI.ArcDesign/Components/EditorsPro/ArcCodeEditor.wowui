@@ -1,0 +1,381 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcCodeEditor"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcCodeEditor(
+  string Code = "",
+  ArcSyntaxLanguage Language = ArcSyntaxLanguage.CSharp,
+  bool ReadOnly = false,
+  bool ShowLineNumbers = true,
+  bool HighlightActiveLine = true,
+  int ActiveLine = 1,
+  string SearchQuery = "",
+  bool Compact = false,
+  Action<string>? OnCodeChange = null
+) {
+  return (
+    <div class="arc-code-editor"
+         class:arc-code-editor-compact={Compact}
+         class:arc-code-editor-focused={IsFocused}
+         class:arc-code-editor-readonly={ReadOnly}>
+      <div class="arc-ce-header">
+        <div class="arc-ce-header-left">
+          <ArcIcon Name={ArcIconName.FileCode2} Size={14f} />
+          <div class="arc-ce-lang-badge">
+            <text class="arc-ce-lang-text">{LanguageLabel}</text>
+          </div>
+          <text class="arc-ce-status">{LineStatusText}</text>
+          @if (ReadOnly) {
+            <div class="arc-ce-ro-badge">
+              <text class="arc-ce-ro-text">Read-only</text>
+            </div>
+          }
+        </div>
+        @if (!string.IsNullOrEmpty(SearchQuery)) {
+          <div class="arc-ce-search-bar">
+            <ArcIcon Name={ArcIconName.Search} Size={12f} />
+            <text class="arc-ce-match-text">{MatchSummaryText}</text>
+            <button class="arc-ce-next-btn"
+                    state:disabled={MatchCount == 0}
+                    tabindex={MatchCount == 0 ? -1 : 0}
+                    onClick={HandleFindNextClick}>
+              <ArcIcon Name={ArcIconName.ChevronDown} Size={12f} />
+              <text class="arc-ce-next-text">Next</text>
+            </button>
+          </div>
+        }
+      </div>
+
+      <div class="arc-ce-viewport">
+        @for (var line in RenderedLines; key: line.Number) {
+          <div class="arc-ce-line"
+               class:arc-ce-line-active={HighlightActiveLine && line.IsActive}
+               class:arc-ce-line-match={line.HasMatch}
+               onClick={() => GoToLine(line.Number)}>
+            @if (ShowLineNumbers) {
+              <div class="arc-ce-gutter">
+                <text class="arc-ce-lineno" class:arc-ce-lineno-active={line.IsActive}>{line.NumberText}</text>
+              </div>
+            }
+            <div class="arc-ce-code-cells">
+              @if (line.Spans.Count == 0) {
+                <text class="arc-ce-span"> </text>
+              } @else {
+                @for (var tok in line.Spans; key: tok.SpanKey) {
+                  <text class="arc-ce-span"
+                        class:arc-ce-syn-keyword={tok.Kind == ArcSyntaxTokenKind.Keyword}
+                        class:arc-ce-syn-type={tok.Kind == ArcSyntaxTokenKind.Type}
+                        class:arc-ce-syn-string={tok.Kind == ArcSyntaxTokenKind.StringLiteral}
+                        class:arc-ce-syn-number={tok.Kind == ArcSyntaxTokenKind.Number}
+                        class:arc-ce-syn-comment={tok.Kind == ArcSyntaxTokenKind.Comment}
+                        class:arc-ce-syn-operator={tok.Kind == ArcSyntaxTokenKind.Operator}
+                        class:arc-ce-syn-punctuation={tok.Kind == ArcSyntaxTokenKind.Punctuation}
+                        class:arc-ce-syn-property={tok.Kind == ArcSyntaxTokenKind.Property}
+                        class:arc-ce-syn-tag={tok.Kind == ArcSyntaxTokenKind.Tag}>{tok.Text}</text>
+                }
+              }
+            </div>
+          </div>
+        }
+      </div>
+
+      <div class="arc-ce-edit-bar" class:arc-ce-edit-readonly={ReadOnly}>
+        <text class="arc-ce-edit-prefix">{EditLinePrefix}</text>
+        <input ref={_lineInputNode}
+               class="arc-ce-edit-input"
+               state:disabled={ReadOnly}
+               tabindex={ReadOnly ? -1 : 0}
+               onFocus={HandleFocus}
+               onBlur={HandleBlur}
+               onKeyDown={HandleKeyDown} />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcCodeEditorToken">
+.arc-code-editor {
+  display: flex;
+  flex-direction: column;
+  background: {token.EditorBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+
+  &.arc-code-editor-focused {
+    border-color: {token.Accent};
+  }
+}
+
+.arc-ce-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Space2} {token.Space3};
+  gap: {token.Space2};
+  background: {token.EditorHeaderBg};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.Border};
+}
+
+.arc-code-editor-compact .arc-ce-header {
+  padding: {token.Space1} {token.Space2};
+}
+
+.arc-ce-header-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  color: {token.TextSecondary};
+}
+
+.arc-ce-lang-badge {
+  display: flex;
+  align-items: center;
+  padding: 1px {token.Space2};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusSM};
+}
+
+.arc-ce-lang-text {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-ce-status {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-ce-ro-badge {
+  display: flex;
+  align-items: center;
+  padding: 1px {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusSM};
+}
+
+.arc-ce-ro-text {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-ce-search-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  color: {token.TextSecondary};
+}
+
+.arc-ce-match-text {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-ce-next-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  padding: 2px {token.Space2};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.Accent};
+    color: {token.Accent};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-ce-next-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-ce-viewport {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space2} 0px;
+  overflow-x: scroll;
+  overflow-y: scroll;
+}
+
+.arc-code-editor-compact .arc-ce-viewport {
+  padding: {token.Space1} 0px;
+}
+
+.arc-ce-line {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: {token.CodeLineHeight};
+  padding: 0px {token.Space3} 0px 0px;
+
+  &.arc-ce-line-match {
+    background: {token.SearchMatchBg};
+  }
+
+  &.arc-ce-line-active {
+    background: {token.ActiveLineBg};
+  }
+}
+
+.arc-code-editor-compact .arc-ce-line {
+  min-height: {token.CodeLineHeightCompact};
+}
+
+.arc-ce-gutter {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 42px;
+  padding: 0px {token.Space2};
+  margin: 0px {token.Space2} 0px 0px;
+  background: {token.GutterBg};
+  border-width: 0px 1px 0px 0px;
+  border-color: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-code-editor-compact .arc-ce-gutter {
+  min-width: 34px;
+  padding: 0px {token.Space1};
+}
+
+.arc-ce-lineno {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.GutterText};
+
+  &.arc-ce-lineno-active {
+    color: {token.Accent};
+    font-weight: {token.WeightSemibold};
+  }
+}
+
+.arc-ce-code-cells {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+}
+
+.arc-ce-span {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.CodeFontSize};
+  line-height: {token.LeadingBody};
+  color: {token.Foreground};
+
+  &.arc-ce-syn-keyword {
+    color: {token.SyntaxKeyword};
+    font-weight: {token.WeightMedium};
+  }
+
+  &.arc-ce-syn-type {
+    color: {token.SyntaxType};
+  }
+
+  &.arc-ce-syn-string {
+    color: {token.SyntaxString};
+  }
+
+  &.arc-ce-syn-number {
+    color: {token.SyntaxNumber};
+  }
+
+  &.arc-ce-syn-comment {
+    color: {token.SyntaxComment};
+  }
+
+  &.arc-ce-syn-operator {
+    color: {token.SyntaxOperator};
+  }
+
+  &.arc-ce-syn-punctuation {
+    color: {token.SyntaxPunctuation};
+  }
+
+  &.arc-ce-syn-property {
+    color: {token.SyntaxProperty};
+  }
+
+  &.arc-ce-syn-tag {
+    color: {token.SyntaxTag};
+  }
+}
+
+.arc-code-editor-compact .arc-ce-span {
+  font-size: {token.CodeFontSizeCompact};
+}
+
+.arc-ce-edit-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: {token.Space1} {token.Space3};
+  gap: {token.Space2};
+  background: {token.EditorHeaderBg};
+  border-width: 1px 0px 0px 0px;
+  border-color: {token.Border};
+
+  &.arc-ce-edit-readonly {
+    opacity: 0.6;
+  }
+}
+
+.arc-code-editor-compact .arc-ce-edit-bar {
+  padding: {token.Space1} {token.Space2};
+}
+
+.arc-ce-edit-prefix {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Accent};
+  flex-shrink: 0;
+}
+
+.arc-ce-edit-input {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  min-height: {token.ControlSizeSM};
+  padding: 2px {token.Space2};
+  background: {token.EditorBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.CodeFontSize};
+  color: {token.Foreground};
+}
+
+.arc-code-editor-compact .arc-ce-edit-input {
+  font-size: {token.CodeFontSizeCompact};
+}
+</style>

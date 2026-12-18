@@ -1,0 +1,49 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTooltip"
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTooltip(
+  string Text = "",
+  OverlayPlacement Placement = OverlayPlacement.Top,
+  int DelayMs = 150,
+  bool? Visible = null
+) {
+  return (
+    <div ref={_triggerNode}
+         class="arc-tooltip-trigger"
+         onPointerEnter={HandleEnter}
+         onPointerLeave={HandleLeave}>
+      <slot />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcOverlayToken">
+.arc-tooltip-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.arc-tooltip-bubble {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  background: {token.TooltipBg};
+  color: {token.TooltipForeground};
+  border-radius: {token.TooltipRadius};
+  box-shadow: {token.RaisedShadow};
+  padding: {token.Global.Space1} {token.Global.Space2};
+  max-width: 260px;
+}
+
+.arc-tooltip-text {
+  color: {token.TooltipForeground};
+  font-size: {token.SmallFontSize};
+  font-weight: {token.Global.WeightMedium};
+  line-height: {token.Global.LeadingBody};
+}
+</style>

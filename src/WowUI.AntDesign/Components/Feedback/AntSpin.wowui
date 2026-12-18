@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits WowComponent
-@stylekey "AntSpin"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits WowComponent;
+@stylekey "AntSpin";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div />
-</template>
+@component AntSpin() {
+  return (
+    <div />
+  );
+}
 
 <style scoped lang="less" token="SpinToken">
 .ant-spin {

@@ -1,28 +1,30 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param string Text = ""
-@param string? Href
-@param string? Target
-@param bool Disabled = false
-@param bool Underline = false
-@param bool Strong = false
-@param bool Code = false
-@param Action? OnClick
-
-<template>
-  <button class="ant-typography-link"
-          class:ant-typography-link-disabled={Disabled}
-          class:ant-typography-link-strong={Strong}
-          class:ant-typography-link-code={Code}
-          state:disabled={Disabled}
-          tabindex={Disabled ? -1 : 0}
-          onClick={HandleClick}>
-    <slot><text class="ant-typography-link-text">{Text}</text></slot>
-  </button>
-</template>
+@component AntLink(
+  string Text = "",
+  string? Href,
+  string? Target,
+  bool Disabled = false,
+  bool Underline = false,
+  bool Strong = false,
+  bool Code = false,
+  Action? OnClick
+) {
+  return (
+    <button class="ant-typography-link"
+            class:ant-typography-link-disabled={Disabled}
+            class:ant-typography-link-strong={Strong}
+            class:ant-typography-link-code={Code}
+            state:disabled={Disabled}
+            tabindex={Disabled ? -1 : 0}
+            onClick={HandleClick}>
+      <slot><text class="ant-typography-link-text">{Text}</text></slot>
+    </button>
+  );
+}
 
 <style scoped lang="less" token="TypographyToken">
 .ant-typography-link {

@@ -1,0 +1,162 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcToast"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcToast(
+  string Id = "",
+  string Title = "",
+  string? Description = null,
+  ArcStatus Status = ArcStatus.Info,
+  string? ActionLabel = null,
+  bool Closable = true,
+  Action? OnAction = null,
+  Action? OnClose = null
+) {
+  return (
+    <div class="arc-toast"
+         class:arc-toast-default={Status == ArcStatus.Default}
+         class:arc-toast-info={Status == ArcStatus.Info}
+         class:arc-toast-success={Status == ArcStatus.Success}
+         class:arc-toast-warning={Status == ArcStatus.Warning}
+         class:arc-toast-danger={Status == ArcStatus.Danger}>
+      <div class="arc-toast-accent" />
+      <div class="arc-toast-icon">
+        <ArcIcon Name={StatusIcon} Size={18f} />
+      </div>
+      <div class="arc-toast-body">
+        @if (!string.IsNullOrEmpty(Title)) {
+          <text class="arc-toast-title">{Title}</text>
+        }
+        @if (!string.IsNullOrEmpty(Description)) {
+          <text class="arc-toast-desc">{Description}</text>
+        }
+        @if (!string.IsNullOrEmpty(ActionLabel)) {
+          <div class="arc-toast-action-row">
+            <button class="arc-toast-action" tabindex="0" onClick={InvokeAction}>
+              <text class="arc-toast-action-label">{ActionLabel}</text>
+            </button>
+          </div>
+        }
+      </div>
+      @if (Closable) {
+        <button class="arc-toast-close" tabindex="0" onClick={Close}>
+          <ArcIcon Name={ArcIconName.X} Size={14f} />
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMessageToken">
+.arc-toast {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  width: 348px;
+  padding: {token.PaddingY} {token.PaddingX};
+  gap: {token.Gap};
+  background: {token.SurfaceRaisedBg};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.PanelRadius};
+  box-shadow: {token.FloatingShadow};
+  color: {token.ForegroundColor};
+  overflow: hidden;
+}
+
+.arc-toast-accent {
+  width: 3px;
+  align-self: stretch;
+  border-radius: {token.PillRadius};
+  background: {token.AccentColor};
+  flex-shrink: 0;
+}
+
+.arc-toast-info .arc-toast-accent { background: {token.InfoColor}; }
+.arc-toast-success .arc-toast-accent { background: {token.SuccessColor}; }
+.arc-toast-warning .arc-toast-accent { background: {token.WarningColor}; }
+.arc-toast-danger .arc-toast-accent { background: {token.DangerColor}; }
+
+.arc-toast-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 2px 0px 0px 0px;
+  color: {token.AccentColor};
+}
+
+.arc-toast-info .arc-toast-icon { color: {token.InfoColor}; }
+.arc-toast-success .arc-toast-icon { color: {token.SuccessColor}; }
+.arc-toast-warning .arc-toast-icon { color: {token.WarningColor}; }
+.arc-toast-danger .arc-toast-icon { color: {token.DangerColor}; }
+
+.arc-toast-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: {token.Global.Space1};
+}
+
+.arc-toast-title {
+  font-size: {token.FontSize};
+  font-weight: {token.Global.WeightSemibold};
+  line-height: {token.Global.LeadingDisplay};
+  color: {token.ForegroundColor};
+}
+
+.arc-toast-desc {
+  font-size: {token.SmallFontSize};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondaryColor};
+}
+
+.arc-toast-action-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: {token.Global.Space1} 0px 0px 0px;
+}
+
+.arc-toast-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: {token.ControlHeightSM};
+  padding: 0px {token.Global.Space3};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.ControlRadius};
+  background: {token.SurfaceMutedBg};
+  color: {token.ForegroundColor};
+
+  &:hover {
+    border-color: {token.AccentColor};
+  }
+}
+
+.arc-toast-action-label {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.ForegroundColor};
+}
+
+.arc-toast-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: {token.ControlHeightSM};
+  height: {token.ControlHeightSM};
+  border-radius: {token.ControlRadius};
+  background: transparent;
+  color: {token.TextMutedColor};
+
+  &:hover {
+    background: {token.SurfaceMutedBg};
+    color: {token.ForegroundColor};
+  }
+}
+</style>

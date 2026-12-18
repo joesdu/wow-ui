@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits WowComponent
-@stylekey "AntModal"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits WowComponent;
+@stylekey "AntModal";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <span />
-</template>
+@component AntModal() {
+  return (
+    <span />
+  );
+}
 
 <style scoped lang="less" token="ModalToken">
 .ant-modal {

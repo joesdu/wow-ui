@@ -1,0 +1,339 @@
+using System.Globalization;
+using WowUI.Controls;
+using WowUI.Core;
+using WowUI.Layout;
+using WowUI.Platform.Abstractions;
+using WowUI.Reactive;
+using WowUI.Style;
+
+namespace WowUI.ArcDesign;
+
+/// <summary>
+/// Arc Design multi-line text area (<c>ArcTextarea.wowui</c> + <c>ArcTextarea.wowui.cs</c>) supporting
+/// grapheme-safe multiline editing via <see cref="TextEditModel"/>, optional auto-resize, and live character count.
+/// </summary>
+public partial class ArcTextarea : IArcFormStatusTarget, IArcFormDisabledTarget
+{
+    private readonly TextEditModel _editModel = new(isMultiline: true);
+    private readonly ArcScopedState<bool> _focused = new(false);
+    private readonly ArcScopedState<int> _editVersion = new(0);
+    private IClipboard _clipboard = ArcTextEditHelper.DefaultSharedClipboard;
+    private IImeBridge? _imeBridge;
+    private IDisposable? _imeSubscription;
+    private ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
+    private NodeId _inputNode = NodeId.None;
+    private bool _suppressModelSync;
+
+    /// <summary>Maximum row count when <see cref="AutoResize"/> is enabled.</summary>
+    public int MaxRows { get; set; } = 12;
+
+    /// <summary>Underlying multiline text editing model.</summary>
+    public TextEditModel EditModel => _editModel;
+
+    /// <summary>Clipboard integration used for Copy/Cut/Paste shortcuts.</summary>
+    public IClipboard Clipboard
+    {
+        get => _clipboard;
+        set => _clipboard = value ?? ArcTextEditHelper.DefaultSharedClipboard;
+    }
+
+    /// <summary>Optional IME bridge wired during mount and focus.</summary>
+    public IImeBridge? ImeBridge
+    {
+        get => _imeBridge;
+        set
+        {
+            if (ReferenceEquals(_imeBridge, value)) return;
+            if (_focused.Peek()) _imeBridge?.EndTextInput();
+            _imeSubscription?.Dispose();
+            _imeSubscription = null;
+            _imeBridge = value;
+            if (value is not null && MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
+            {
+                var node = _inputNode;
+                _imeSubscription = _editModel.AttachImeBridge(
+                    value,
+                    () => ArcTextEditHelper.ComputeViewportCaretRect(arena, node, _editModel, _textMeasurer));
+                if (_focused.Peek())
+                {
+                    value.BeginTextInput(ArcTextEditHelper.ComputeViewportCaretRect(arena, node, _editModel, _textMeasurer));
+                }
+            }
+        }
+    }
+
+    /// <summary>Text measurer used for caret positioning.</summary>
+    public ITextMeasurer TextMeasurer
+    {
+        get => _textMeasurer;
+        set => _textMeasurer = value ?? EstimatedTextMeasurer.Instance;
+    }
+
+    /// <summary>Inner <see cref="ElementTag.Input"/> node.</summary>
+    public NodeId InputNode => _inputNode;
+
+    /// <summary>True while the textarea holds keyboard focus.</summary>
+    public bool IsFocused => _focused.Value;
+
+    /// <summary>True when placeholder hint text is currently displayed.</summary>
+    public bool IsShowingPlaceholder
+    {
+        get
+        {
+            _ = _editVersion.Value;
+            var raw = _editModel.IsComposing ? _editModel.DisplayText : (Value ?? string.Empty);
+            return string.IsNullOrEmpty(raw) && !string.IsNullOrEmpty(Placeholder);
+        }
+    }
+
+    /// <summary>Formatted character counter label (e.g. <c>"12 / 200"</c> or <c>"12"</c>).</summary>
+    public string CountLabel
+    {
+        get
+        {
+            var len = (Value ?? string.Empty).Length;
+            return MaxLength.HasValue
+                ? string.Create(CultureInfo.InvariantCulture, $"{len} / {MaxLength.Value}")
+                : len.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
+    /// <summary>True when <see cref="Value"/> has reached <see cref="MaxLength"/>.</summary>
+    public bool IsAtMaxLength => MaxLength.HasValue && (Value ?? string.Empty).Length >= MaxLength.Value;
+
+    /// <summary>Computed height in logical pixels honoring <see cref="Rows"/> and <see cref="AutoResize"/>.</summary>
+    public float EffectiveHeight
+    {
+        get
+        {
+            _ = _editVersion.Value;
+            var minRows = Math.Max(1, Rows);
+            var effectiveRows = minRows;
+            if (AutoResize)
+            {
+                var text = Value ?? string.Empty;
+                var lines = CountLogicalLines(text);
+                var cap = Math.Max(minRows, MaxRows);
+                effectiveRows = Math.Clamp(lines, minRows, cap);
+            }
+
+            var lineHeight = CurrentTheme.Alias.Map.IsCompact ? 18f : 22f;
+            var padVertical = CurrentTheme.Alias.Map.IsCompact ? 10f : 14f;
+            return effectiveRows * lineHeight + padVertical;
+        }
+    }
+
+    /// <summary>Clears all text if enabled and editable.</summary>
+    public void Clear()
+    {
+        if (Disabled || ReadOnly) return;
+        _editModel.SetText(string.Empty, recordUndo: true);
+    }
+
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    {
+        AttachArena(ctx.Arena);
+        _focused.Attach(ref disposables);
+        _editVersion.Attach(ref disposables);
+        SyncModelFromValue();
+    }
+
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        var arena = ctx.Arena;
+        var inputNode = _inputNode;
+        var scheduler = ReactiveScheduler.Current;
+
+        if (!inputNode.IsNone)
+        {
+            void OnModelTextChanged()
+            {
+                if (_suppressModelSync) return;
+                var next = _editModel.Text;
+                if (MaxLength.HasValue && MaxLength.Value >= 0)
+                {
+                    next = ArcTextEditHelper.TruncateGraphemeSafe(next, MaxLength.Value);
+                }
+                Value = next;
+                _editVersion.Value = _editVersion.Peek() + 1;
+                OnChange?.Invoke(next);
+            }
+
+            void OnModelSelectionOrCompositionChanged()
+            {
+                _editVersion.Value = _editVersion.Peek() + 1;
+                if (arena.IsAlive(inputNode))
+                {
+                    ArcTextEditHelper.SyncCaretState(
+                        arena,
+                        inputNode,
+                        _editModel,
+                        IsShowingPlaceholder,
+                        ReadOnly,
+                        forceActivityBump: true);
+                }
+            }
+
+            _editModel.TextChanged += OnModelTextChanged;
+            _editModel.SelectionChanged += OnModelSelectionOrCompositionChanged;
+            _editModel.CompositionChanged += OnModelSelectionOrCompositionChanged;
+
+            if (_imeBridge is { } ime)
+            {
+                _imeSubscription?.Dispose();
+                _imeSubscription = _editModel.AttachImeBridge(
+                    ime,
+                    () => ArcTextEditHelper.ComputeViewportCaretRect(arena, inputNode, _editModel, _textMeasurer));
+            }
+
+            disposables.Add(new ReactiveEffect(() =>
+            {
+                _ = _editVersion.Value;
+                _ = MaxLength;
+                _ = ReadOnly;
+                _ = Disabled;
+                if (!_editModel.IsComposing) SyncModelFromValue();
+                var raw = _editModel.IsComposing ? _editModel.DisplayText : (Value ?? string.Empty);
+                var showingPlaceholder = string.IsNullOrEmpty(raw) && !string.IsNullOrEmpty(Placeholder);
+                var display = string.IsNullOrEmpty(raw) ? (Placeholder ?? string.Empty) : raw;
+                if (arena.IsAlive(inputNode))
+                {
+                    arena.SetText(inputNode, display);
+                    ArcTextEditHelper.SyncCaretState(arena, inputNode, _editModel, showingPlaceholder, ReadOnly, forceActivityBump: true);
+                    SyncInputSemantics(arena, inputNode);
+                }
+            }, scheduler));
+
+            disposables.Add(new ActionDisposable(() =>
+            {
+                _editModel.TextChanged -= OnModelTextChanged;
+                _editModel.SelectionChanged -= OnModelSelectionOrCompositionChanged;
+                _editModel.CompositionChanged -= OnModelSelectionOrCompositionChanged;
+                _imeSubscription?.Dispose();
+                _imeSubscription = null;
+                if (_focused.Peek()) _imeBridge?.EndTextInput();
+                TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
+            }));
+        }
+
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    protected override void RegisterOwnStyleSheet(
+        NodeArena arena,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        ArcConfigProvider? config)
+    {
+        var global = ResolveArcToken(in theme, config, out var patchHash);
+        var token = ArcFieldToken.FromGlobal(in global);
+        ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+    }
+
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        if (!_inputNode.IsNone && arena.IsAlive(_inputNode))
+        {
+            SyncInputSemantics(arena, _inputNode);
+        }
+    }
+
+    private void SyncInputSemantics(NodeArena arena, NodeId inputNode)
+    {
+        SemanticsTree.SetSemantics(
+            arena,
+            inputNode,
+            role: AriaRole ?? SemanticsRole.TextBox,
+            name: AriaLabel ?? (!string.IsNullOrEmpty(Placeholder) ? Placeholder : "Text area"),
+            value: _editModel.Text,
+            helpText: AriaHelpText,
+            isEnabled: !Disabled,
+            isFocusable: !Disabled,
+            isFocused: _focused.Peek(),
+            isHidden: AriaHidden ? true : null);
+    }
+
+    private void SyncModelFromValue()
+    {
+        _editModel.IsReadOnly = Disabled || ReadOnly;
+        _editModel.MaxLength = MaxLength;
+        var target = Value ?? string.Empty;
+        if (MaxLength.HasValue && MaxLength.Value >= 0 && target.Length > MaxLength.Value)
+        {
+            target = ArcTextEditHelper.TruncateGraphemeSafe(target, MaxLength.Value);
+        }
+        if (string.Equals(_editModel.Text, target, StringComparison.Ordinal)) return;
+
+        _suppressModelSync = true;
+        try
+        {
+            _editModel.SetText(target);
+        }
+        finally
+        {
+            _suppressModelSync = false;
+        }
+    }
+
+    private void HandleFocus()
+    {
+        if (Disabled) return;
+        SyncModelFromValue();
+        _focused.Value = true;
+        if (MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
+        {
+            ArcTextEditHelper.SyncCaretState(arena, _inputNode, _editModel, IsShowingPlaceholder, ReadOnly, forceActivityBump: true);
+            SyncInputSemantics(arena, _inputNode);
+            _imeBridge?.BeginTextInput(ArcTextEditHelper.ComputeViewportCaretRect(arena, _inputNode, _editModel, _textMeasurer));
+        }
+    }
+
+    private void HandleBlur()
+    {
+        _focused.Value = false;
+        _editModel.EndComposition();
+        _imeBridge?.EndTextInput();
+        if (MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
+        {
+            SyncInputSemantics(arena, _inputNode);
+        }
+    }
+
+    private void HandleTextInput(RoutedEvent evt)
+    {
+        if (Disabled || ReadOnly || string.IsNullOrEmpty(evt.Text)) return;
+        SyncModelFromValue();
+        if (_editModel.HandleTextInput(evt.Text))
+        {
+            evt.PreventDefault();
+        }
+    }
+
+    private void HandleKeyDown(RoutedEvent evt)
+    {
+        if (Disabled) return;
+        SyncModelFromValue();
+        var key = (VirtualKey)evt.KeyCode;
+        if (_editModel.HandleKeyDown(key, evt.Modifiers, _clipboard))
+        {
+            evt.PreventDefault();
+        }
+    }
+
+    private void HandlePointerDown(RoutedEvent evt)
+    {
+        if (Disabled || MountedArena is not { } arena || _inputNode.IsNone) return;
+        ArcTextEditHelper.MoveCaretFromPointer(arena, _inputNode, _editModel, _textMeasurer, evt, IsShowingPlaceholder, ReadOnly);
+    }
+
+    private static int CountLogicalLines(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return 1;
+        var count = 1;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\n') count++;
+        }
+        return count;
+    }
+}

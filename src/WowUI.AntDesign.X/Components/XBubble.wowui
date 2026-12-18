@@ -1,0 +1,210 @@
+@namespace WowUI.AntDesign.X;
+@inherits XComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component XBubble(
+  XBubblePlacement Placement = XBubblePlacement.Start,
+  XBubbleVariant Variant = XBubbleVariant.Filled,
+  XBubbleShape Shape = XBubbleShape.Default,
+  XMessageRole? Role,
+  string Content = "",
+  string? Header,
+  string? Footer,
+  string? Avatar,
+  bool Loading = false,
+  bool Typing = false,
+  int TypingStep = 2,
+  int TypingIntervalMs = 30,
+  Action? OnTypingComplete
+) {
+  return (
+    <div class="x-bubble"
+         class:x-bubble-start={Placement == XBubblePlacement.Start}
+         class:x-bubble-end={Placement == XBubblePlacement.End}
+         class:x-bubble-loading={Loading}
+         data-placement={PlacementName}
+         data-variant={VariantName}
+         data-shape={ShapeName}
+         data-role={RoleName}
+         data-loading={Loading ? "true" : "false"}>
+      @if (Placement == XBubblePlacement.Start && ShowAvatar) {
+        <div class="x-bubble-avatar">
+          @if (HasSlot("avatar")) {
+            <slot name="avatar" />
+          } @else {
+            <text class="x-bubble-avatar-text">{EffectiveAvatar}</text>
+          }
+        </div>
+      }
+      <div class="x-bubble-content-wrapper">
+        @if (HasSlot("header") || !string.IsNullOrEmpty(Header)) {
+          <div class="x-bubble-header">
+            @if (HasSlot("header")) {
+              <slot name="header" />
+            } @else {
+              <text class="x-bubble-header-text">{Header}</text>
+            }
+          </div>
+        }
+        <div ref={_bodyNode}
+             class="x-bubble-body"
+             class:x-bubble-body-user={IsUserSurface}
+             class:x-bubble-body-assistant={IsAssistantSurface}
+             class:x-bubble-body-system={IsSystemSurface}
+             class:x-bubble-filled={Variant == XBubbleVariant.Filled}
+             class:x-bubble-outlined={Variant == XBubbleVariant.Outlined}
+             class:x-bubble-shadow={Variant == XBubbleVariant.Shadow}
+             class:x-bubble-borderless={Variant == XBubbleVariant.Borderless}
+             class:x-bubble-round={Shape == XBubbleShape.Round}
+             class:x-bubble-corner={Shape == XBubbleShape.Corner}>
+          @if (HasSlot()) {
+            <slot />
+          } @else if (Loading) {
+            <text class="x-bubble-loading-dots">...</text>
+          } @else {
+            <text ref={_textNode} class="x-bubble-text">{DisplayedContent}</text>
+          }
+        </div>
+        @if (HasSlot("footer") || !string.IsNullOrEmpty(Footer)) {
+          <div class="x-bubble-footer">
+            @if (HasSlot("footer")) {
+              <slot name="footer" />
+            } @else {
+              <text class="x-bubble-footer-text">{Footer}</text>
+            }
+          </div>
+        }
+      </div>
+      @if (Placement == XBubblePlacement.End && ShowAvatar) {
+        <div class="x-bubble-avatar x-bubble-avatar-end">
+          @if (HasSlot("avatar")) {
+            <slot name="avatar" />
+          } @else {
+            <text class="x-bubble-avatar-text">{EffectiveAvatar}</text>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="XThemeToken">
+.x-bubble {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 12px;
+
+  &.x-bubble-end {
+    justify-content: flex-end;
+  }
+}
+
+.x-bubble-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 16px;
+  background: {token.Alias.ColorPrimaryBg};
+  color: {token.Alias.ColorPrimary};
+  flex-shrink: 0;
+
+  &.x-bubble-avatar-end {
+    background: {token.Alias.ColorFillSecondary};
+    color: {token.Alias.ColorText};
+  }
+}
+
+.x-bubble-avatar-text {
+  font-size: {token.Alias.FontSizeSM};
+  font-weight: 600;
+}
+
+.x-bubble-content-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.x-bubble-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.x-bubble-header-text {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorTextSecondary};
+}
+
+.x-bubble-body {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 16px;
+  border-radius: {token.BubbleRadius};
+  background: {token.BubbleBgAssistant};
+  color: {token.Alias.ColorText};
+  font-size: {token.Alias.FontSize};
+  line-height: {token.Alias.LineHeight};
+
+  &.x-bubble-body-user {
+    background: {token.BubbleBgUser};
+  }
+
+  &.x-bubble-body-system {
+    background: {token.BubbleBgSystem};
+  }
+
+  &.x-bubble-outlined {
+    background: {token.Alias.ColorBgContainer};
+    border-width: 1px;
+    border-color: {token.BubbleBorderColor};
+  }
+
+  &.x-bubble-shadow {
+    background: {token.Alias.ColorBgElevated};
+    box-shadow: {token.Alias.BoxShadowSecondary};
+  }
+
+  &.x-bubble-borderless {
+    background: transparent;
+    padding: 4px 0px;
+  }
+
+  &.x-bubble-round {
+    border-radius: 24px;
+  }
+
+  &.x-bubble-corner {
+    border-radius: 4px;
+  }
+}
+
+.x-bubble-text {
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorText};
+  line-height: {token.Alias.LineHeight};
+}
+
+.x-bubble-loading-dots {
+  font-size: {token.Alias.FontSizeLG};
+  color: {token.Alias.ColorTextSecondary};
+  font-weight: 600;
+}
+
+.x-bubble-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.x-bubble-footer-text {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorTextTertiary};
+}
+</style>

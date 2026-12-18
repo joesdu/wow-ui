@@ -1,0 +1,363 @@
+using WowUI.AntDesign;
+using WowUI.Controls;
+using WowUI.Core;
+using WowUI.Reactive;
+using WowUI.Style;
+
+namespace WowUI.AntDesign.Web3;
+
+/// <summary>
+/// Shared zero-reflection base class for pure C# declarative Ant Design Web3 components built with
+/// <see cref="DeclarativeComponent"/>, <see cref="UiChildrenBuilder"/>, and <see cref="Ui.Dynamic(Func{UiNode?})"/>.
+/// Provides mount-scoped reactive state slots, automatic <see cref="Web3Context"/> discovery,
+/// <see cref="Web3ThemeToken"/> stylesheets, and recursive child theme cascading.
+/// </summary>
+public abstract class Web3DeclarativeComponentBase : DeclarativeComponent, IAntdThemedComponent
+{
+    private readonly List<IScopedStateSlot> _stateSlots = new(8);
+    private readonly Web3State<Web3Context?> _explicitContext;
+    private NodeArena? _arena;
+    private Web3Context? _capturedContext;
+    private ResolvedTheme _lastTheme;
+    private StyleSheetCache? _lastCache;
+    private ConfigProvider? _lastConfig;
+    private bool _hasTheme;
+    private ReactiveEffect? _configThemeEffect;
+
+    /// <summary>Initializes shared mount-scoped state tracking for declarative Ant Design Web3 components.</summary>
+    protected Web3DeclarativeComponentBase()
+    {
+        _explicitContext = CreateState<Web3Context?>(null);
+    }
+
+    /// <summary>Optional explicit <see cref="ConfigProvider"/> bound to this component.</summary>
+    public ConfigProvider? Config { get; set; }
+
+    /// <summary>Optional explicit <see cref="Web3Context"/> overriding ambient <see cref="Web3ConfigProvider"/> resolution.</summary>
+    public Web3Context? ExplicitWeb3Context
+    {
+        get => _explicitContext.Value;
+        set => _explicitContext.Value = value;
+    }
+
+    /// <summary>Active <see cref="NodeArena"/> while mounted, or <see langword="null"/> when unmounted.</summary>
+    protected NodeArena? MountedArena => _arena;
+
+    /// <summary>True when this component is mounted and its <see cref="WowComponent.RootNode"/> is alive.</summary>
+    protected bool IsMountedAlive => _arena is not null && !RootNode.IsNone && _arena.IsAlive(RootNode);
+
+    /// <summary>Last resolved theme applied to this component (or ambient <see cref="AntConfigContext"/> / default theme).</summary>
+    protected ResolvedTheme CurrentTheme => _hasTheme
+        ? _lastTheme
+        : (Config is not null
+            ? PeekTheme(Config)
+            : (_arena is not null && AntConfigContext.TryGetForNode(_arena, RootNode) is { } ambient
+                ? PeekTheme(ambient.Provider)
+                : DefaultThemeCache.Value));
+
+    /// <summary>Resolves the active <see cref="Web3Context"/> from <see cref="ExplicitWeb3Context"/> or enclosing <see cref="Web3ConfigProvider"/>.</summary>
+    protected Web3Context? ResolveWeb3Context()
+    {
+        if (ExplicitWeb3Context is not null)
+        {
+            return ExplicitWeb3Context;
+        }
+        if (_arena is not null && !RootNode.IsNone && _arena.IsAlive(RootNode))
+        {
+            return Web3Context.TryGetForNode(_arena, RootNode) ?? _capturedContext;
+        }
+        return _capturedContext;
+    }
+
+    /// <summary>Resolves the active <see cref="Web3Locale"/> for this component's subtree.</summary>
+    protected Web3Locale ResolveLocale()
+        => ResolveWeb3Context()?.Locale ?? Web3Locale.EnUS;
+
+    /// <summary>Allocates a mount-scoped reactive state slot safe across independent <see cref="ReactiveScheduler"/> instances.</summary>
+    protected Web3State<T> CreateState<T>(T initialValue = default!)
+    {
+        var slot = new Web3State<T>(initialValue);
+        _stateSlots.Add(slot);
+        return slot;
+    }
+
+    /// <summary>Zero-node probe embedded inside the root element to capture <see cref="NodeArena"/> and mount-time <see cref="Web3Context"/>.</summary>
+    protected UiNode CreateArenaProbe()
+        => Ui.Component(() => new Web3ArenaProbe(OnArenaCaptured));
+
+    /// <summary>Generates the scoped <see cref="ResolvedStyleSheet"/> for this component from <paramref name="token"/>.</summary>
+    public ResolvedStyleSheet GenerateWeb3Styles(in Web3ThemeToken token)
+    {
+        var scopeId = IsStyleScoped ? StyleKey.ScopeId : (ushort)0;
+        var css = new StyleSheetBuilder(scopeId);
+        BuildWeb3Styles(css, in token);
+        return css.Build();
+    }
+
+    /// <summary>Applies <paramref name="theme"/> using <see cref="Web3ThemeToken"/> and cascades to child themed components.</summary>
+    public new void ApplyTheme(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(cache);
+        if (RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            return;
+        }
+
+        _lastTheme = theme;
+        _lastCache = cache;
+        _lastConfig = null;
+        _hasTheme = true;
+        var token = Web3ThemeToken.FromAlias(theme.Alias);
+        base.ApplyTheme(arena, in theme, in token, cache, GenerateWeb3Styles, componentTokenHash: 0u);
+        CascadeThemeToChildren(arena, in theme, cache, config: null);
+    }
+
+    /// <summary>Applies the active theme from <paramref name="config"/> and cascades to child themed components.</summary>
+    public void ApplyTheme(NodeArena arena, ConfigProvider config)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(config);
+        if (RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            return;
+        }
+
+        var theme = PeekTheme(config);
+        _lastTheme = theme;
+        _lastCache = config.StyleCache;
+        _lastConfig = config;
+        _hasTheme = true;
+        var token = Web3ThemeToken.FromAlias(theme.Alias);
+        base.ApplyTheme(arena, in theme, in token, config.StyleCache, GenerateWeb3Styles, componentTokenHash: 0u);
+        CascadeThemeToChildren(arena, in theme, config.StyleCache, config);
+    }
+
+    /// <summary>Applies the most recently resolved theme (if any) to a dynamically mounted child component.</summary>
+    protected void ApplyLatestThemeToChild(WowComponent? child)
+    {
+        if (child is null || !_hasTheme || _arena is not { } arena || _lastCache is not { } cache)
+        {
+            return;
+        }
+        ApplyChildTheme(child, arena, in _lastTheme, cache, _lastConfig);
+    }
+
+    void IAntdThemedComponent.ApplyTheme(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache)
+        => ApplyTheme(arena, in theme, cache);
+
+    void IAntdThemedComponent.ApplyTheme(NodeArena arena, ConfigProvider config)
+        => ApplyTheme(arena, config);
+
+    /// <summary>Populates CSS-in-C# rules evaluated against <see cref="Web3ThemeToken"/>.</summary>
+    protected abstract void BuildWeb3Styles(StyleSheetBuilder css, in Web3ThemeToken token);
+
+    /// <summary>Builds the declarative <see cref="UiNode"/> tree after mount-scoped state slots are attached.</summary>
+    protected abstract UiNode RenderWeb3();
+
+    /// <summary>Optional hook for subclasses to cascade theme updates to embedded child components (e.g. <see cref="AntQRCode"/>).</summary>
+    protected virtual void OnCascadeChildThemes(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
+    {
+    }
+
+    /// <summary>Optional hook invoked inside <see cref="OnMounted"/> after arena and ambient context are attached.</summary>
+    protected virtual void OnWeb3Mounted(NodeArena arena)
+    {
+    }
+
+    /// <inheritdoc />
+    protected sealed override void BuildStyles(StyleSheetBuilder css, in AliasToken token)
+    {
+        var web3Token = Web3ThemeToken.FromAlias(in token);
+        BuildWeb3Styles(css, in web3Token);
+    }
+
+    /// <inheritdoc />
+    protected sealed override UiNode Render()
+    {
+        var scheduler = ReactiveScheduler.Current;
+        for (var i = 0; i < _stateSlots.Count; i++)
+        {
+            _stateSlots[i].Attach(scheduler);
+        }
+        return RenderWeb3();
+    }
+
+    /// <inheritdoc />
+    protected override void OnMounted()
+    {
+        base.OnMounted();
+        if (_arena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            var scoped = Web3Context.TryGetForNode(arena, RootNode);
+            if (scoped is not null)
+            {
+                _capturedContext = scoped;
+            }
+
+            BindConfigTheme(arena, RootNode);
+            OnWeb3Mounted(arena);
+        }
+    }
+
+    /// <inheritdoc />
+    protected override void OnUnmounting()
+    {
+        _configThemeEffect?.Dispose();
+        _configThemeEffect = null;
+
+        for (var i = 0; i < _stateSlots.Count; i++)
+        {
+            _stateSlots[i].Detach();
+        }
+
+        _capturedContext = null;
+        _lastCache = null;
+        _lastConfig = null;
+        _hasTheme = false;
+        _arena = null;
+        base.OnUnmounting();
+    }
+
+    /// <summary>Applies <paramref name="theme"/> or <paramref name="config"/> to an optional child component.</summary>
+    protected static void ApplyChildTheme(
+        WowComponent? child,
+        NodeArena arena,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        ConfigProvider? config)
+    {
+        if (child is null || child.RootNode.IsNone || !arena.IsAlive(child.RootNode))
+        {
+            return;
+        }
+
+        if (child is IAntdThemedComponent themed)
+        {
+            if (config is not null)
+            {
+                themed.ApplyTheme(arena, config);
+            }
+            else
+            {
+                themed.ApplyTheme(arena, in theme, cache);
+            }
+        }
+    }
+
+    private void OnArenaCaptured(NodeArena arena)
+    {
+        _arena = arena;
+        _capturedContext ??= Web3Context.TryGetCurrent(arena);
+    }
+
+    private void CascadeThemeToChildren(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
+    {
+        var children = MountedChildren;
+        for (var i = 0; i < children.Count; i++)
+        {
+            ApplyChildTheme(children[i], arena, in theme, cache, config);
+        }
+        OnCascadeChildThemes(arena, in theme, cache, config);
+    }
+
+    private void BindConfigTheme(NodeArena arena, NodeId rootNode)
+    {
+        var cfg = Config ?? AntConfigContext.TryGetForNode(arena, rootNode)?.Provider;
+        if (cfg is null)
+        {
+            return;
+        }
+
+        var scheduler = ResolveThemeScheduler(cfg);
+        _configThemeEffect?.Dispose();
+        _configThemeEffect = new ReactiveEffect(() =>
+        {
+            var nextTheme = cfg.Theme.Value;
+            if (!arena.IsAlive(rootNode))
+            {
+                return;
+            }
+
+            _ = ReactiveScheduler.RunUntracked(() =>
+            {
+                _lastTheme = nextTheme;
+                _lastCache = cfg.StyleCache;
+                _lastConfig = cfg;
+                _hasTheme = true;
+                var token = Web3ThemeToken.FromAlias(nextTheme.Alias);
+                base.ApplyTheme(arena, in nextTheme, in token, cfg.StyleCache, GenerateWeb3Styles, componentTokenHash: 0u);
+                CascadeThemeToChildren(arena, in nextTheme, cfg.StyleCache, cfg);
+                return 0;
+            });
+        }, scheduler);
+    }
+
+    private static ResolvedTheme PeekTheme(ConfigProvider cfg)
+        => cfg.Theme switch
+        {
+            Signal<ResolvedTheme> sig => sig.Peek(),
+            Computed<ResolvedTheme> comp => comp.Peek(),
+            _ => ReactiveScheduler.RunUntracked(() => cfg.Theme.Value)
+        };
+
+    private static ReactiveScheduler ResolveThemeScheduler(ConfigProvider cfg)
+        => cfg.Theme switch
+        {
+            Signal<ResolvedTheme> sig => sig.Scheduler,
+            Computed<ResolvedTheme> comp => comp.Scheduler,
+            _ => ReactiveScheduler.Current
+        };
+
+    private interface IScopedStateSlot
+    {
+        void Attach(ReactiveScheduler scheduler);
+        void Detach();
+    }
+
+    /// <summary>Mount-scoped reactive state cell backed by a plain field while detached and a <see cref="Signal{T}"/> while mounted.</summary>
+    protected sealed class Web3State<T> : IScopedStateSlot
+    {
+        private T _value;
+        private Signal<T>? _signal;
+
+        internal Web3State(T initialValue) => _value = initialValue;
+
+        /// <summary>Gets or sets the current reactive value.</summary>
+        public T Value
+        {
+            get => _signal is not null ? _signal.Value : _value;
+            set
+            {
+                _value = value;
+                if (_signal is not null)
+                {
+                    _signal.Value = value;
+                }
+            }
+        }
+
+        /// <summary>Reads the current value without registering a reactive tracking dependency.</summary>
+        public T Peek() => _signal is not null ? _signal.Peek() : _value;
+
+        void IScopedStateSlot.Attach(ReactiveScheduler scheduler)
+            => _signal = new Signal<T>(_value, scheduler);
+
+        void IScopedStateSlot.Detach()
+            => _signal = null;
+    }
+
+    private sealed class Web3ArenaProbe(Action<NodeArena> onBuilt) : WowComponent
+    {
+        protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+        {
+            onBuilt(ctx.Arena);
+            return NodeId.None;
+        }
+    }
+
+    private static class DefaultThemeCache
+    {
+        public static readonly ResolvedTheme Value = ThemeEngine.Resolve();
+    }
+}

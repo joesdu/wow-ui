@@ -1,0 +1,164 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcVoiceRecorder"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcVoiceRecorder(
+  bool Recording = false,
+  bool Paused = false,
+  double ElapsedSeconds = 0.0,
+  float AudioLevel = 0f,
+  Action<double>? OnStopRecording = null
+) {
+  return (
+    <div class="arc-voice-recorder"
+         class:arc-voice-recorder-live={Recording && !Paused}
+         class:arc-voice-recorder-paused={Paused}>
+      <div class="arc-voice-recorder-status">
+        <div class="arc-voice-recorder-led"
+             class:arc-voice-recorder-led-live={Recording && !Paused}
+             class:arc-voice-recorder-led-paused={Paused} />
+        <text class="arc-voice-recorder-time">{FormattedDuration}</text>
+      </div>
+
+      <path ref={_meterNode} class="arc-voice-recorder-meter" />
+
+      <div class="arc-voice-recorder-actions">
+        @if (!Recording && !Paused) {
+          <button class="arc-voice-recorder-btn arc-voice-recorder-rec"
+                  tabindex="0"
+                  onClick={Start}>
+            <ArcIcon Name={ArcIconName.Mic} Size={15f} />
+            <text class="arc-voice-recorder-btn-label">Record</text>
+          </button>
+        } @else {
+          <button class="arc-voice-recorder-btn"
+                  tabindex="0"
+                  onClick={TogglePause}>
+            <ArcIcon Name={Paused ? ArcIconName.Play : ArcIconName.Pause} Size={14f} />
+            <text class="arc-voice-recorder-btn-label">{Paused ? "Resume" : "Pause"}</text>
+          </button>
+          <button class="arc-voice-recorder-btn arc-voice-recorder-stop"
+                  tabindex="0"
+                  onClick={Stop}>
+            <ArcIcon Name={ArcIconName.Square} Size={13f} />
+            <text class="arc-voice-recorder-btn-label">Stop</text>
+          </button>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-voice-recorder {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+  min-width: 300px;
+  padding: {token.Space2} {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusPanel};
+  background: {token.GlassBgStrong};
+  color: {token.Foreground};
+  box-shadow: {token.GlassShadow};
+
+  &.arc-voice-recorder-live {
+    border-color: {token.Danger};
+  }
+
+  &.arc-voice-recorder-paused {
+    border-color: {token.Warning};
+  }
+}
+
+.arc-voice-recorder-status {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  min-width: 64px;
+  flex-shrink: 0;
+}
+
+.arc-voice-recorder-led {
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusPill};
+  background: {token.ControlTrack};
+  flex-shrink: 0;
+
+  &.arc-voice-recorder-led-live {
+    background: {token.Danger};
+  }
+
+  &.arc-voice-recorder-led-paused {
+    background: {token.Warning};
+  }
+}
+
+.arc-voice-recorder-time {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-voice-recorder-meter {
+  display: flex;
+  flex-grow: 1;
+  height: 30px;
+  min-width: 110px;
+}
+
+.arc-voice-recorder-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  flex-shrink: 0;
+}
+
+.arc-voice-recorder-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space1};
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceRaised};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+    background: {token.SurfaceMuted};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-voice-recorder-rec {
+    border-color: {token.Danger};
+    background: {token.Danger};
+    color: {token.DangerForeground};
+  }
+
+  &.arc-voice-recorder-stop {
+    border-color: {token.Danger};
+    background: {token.DangerSubtle};
+    color: {token.Danger};
+  }
+}
+
+.arc-voice-recorder-btn-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+}
+</style>

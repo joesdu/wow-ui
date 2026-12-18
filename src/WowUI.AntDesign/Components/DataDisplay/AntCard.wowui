@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits WowComponent
-@stylekey "AntCard"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits WowComponent;
+@stylekey "AntCard";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div class="ant-card" />
-</template>
+@component AntCard() {
+  return (
+    <div class="ant-card" />
+  );
+}
 
 <style scoped lang="less" token="CardToken">
 .ant-card {

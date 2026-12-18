@@ -1,0 +1,251 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcServerRack"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcServerRack(
+  IReadOnlyList<ArcServerUnit>? Units = null,
+  string Title = "Cluster Rack",
+  Action<string>? OnSelectUnit = null
+) {
+  return (
+    <div class="arc-server-rack">
+      <div class="arc-server-rack-header">
+        <div class="arc-server-rack-title-row">
+          <ArcIcon Name={ArcIconName.Server} Size={15f} />
+          <text class="arc-server-rack-title">{Title}</text>
+        </div>
+        <div class="arc-server-rack-summary">
+          <div class="arc-server-rack-chip arc-server-rack-chip-ok">
+            <text class="arc-server-rack-chip-text">{OnlineSummary}</text>
+          </div>
+          @if (AlertCount > 0) {
+            <div class="arc-server-rack-chip arc-server-rack-chip-alert">
+              <text class="arc-server-rack-chip-text">{AlertSummary}</text>
+            </div>
+          }
+        </div>
+      </div>
+
+      <div class="arc-server-rack-chassis">
+        @for (var blade in UnitViews; key: blade.Unit.Id) {
+          <button class="arc-server-blade"
+                  class:arc-server-blade-selected={blade.Selected}
+                  state:selected={blade.Selected}
+                  tabindex="0"
+                  onClick={() => SelectUnit(blade.Unit.Id)}>
+            <div class="arc-server-blade-led"
+                 class:arc-server-led-online={blade.Unit.Status == ArcServerUnitStatus.Online}
+                 class:arc-server-led-degraded={blade.Unit.Status == ArcServerUnitStatus.Degraded}
+                 class:arc-server-led-offline={blade.Unit.Status == ArcServerUnitStatus.Offline}
+                 class:arc-server-led-maint={blade.Unit.Status == ArcServerUnitStatus.Maintenance} />
+            <div class="arc-server-blade-info">
+              <text class="arc-server-blade-name">{blade.Unit.Name}</text>
+              @if (!string.IsNullOrEmpty(blade.MetaText)) {
+                <text class="arc-server-blade-meta">{blade.MetaText}</text>
+              }
+            </div>
+            <div class="arc-server-blade-metrics">
+              <div class="arc-server-metric-col">
+                <text class="arc-server-metric-label">{blade.CpuText}</text>
+                <div class="arc-server-meter-track">
+                  <div class="arc-server-meter-fill" style:width={blade.CpuWidth} style:background={blade.CpuColor} />
+                </div>
+              </div>
+              <div class="arc-server-metric-col">
+                <text class="arc-server-metric-label">{blade.MemText}</text>
+                <div class="arc-server-meter-track">
+                  <div class="arc-server-meter-fill" style:width={blade.MemWidth} style:background={blade.MemColor} />
+                </div>
+              </div>
+            </div>
+          </button>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-server-rack {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  min-width: 300px;
+  padding: {token.CardPadding};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.Surface};
+  color: {token.Foreground};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-server-rack-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-server-rack-title-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  color: {token.Foreground};
+}
+
+.arc-server-rack-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+}
+
+.arc-server-rack-summary {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+}
+
+.arc-server-rack-chip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 8px;
+  border-radius: {token.RadiusPill};
+
+  &.arc-server-rack-chip-ok {
+    background: {token.SuccessSubtle};
+    color: {token.Success};
+  }
+
+  &.arc-server-rack-chip-alert {
+    background: {token.DangerSubtle};
+    color: {token.Danger};
+  }
+}
+
+.arc-server-rack-chip-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+}
+
+.arc-server-rack-chassis {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+  padding: {token.Space2};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMuted};
+}
+
+.arc-server-blade {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+  padding: {token.Space2} {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceRaised};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-server-blade-selected {
+    border-color: {token.Accent};
+    background: {token.AccentSubtle};
+  }
+}
+
+.arc-server-blade-led {
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusPill};
+  flex-shrink: 0;
+
+  &.arc-server-led-online {
+    background: {token.Success};
+  }
+
+  &.arc-server-led-degraded {
+    background: {token.Warning};
+  }
+
+  &.arc-server-led-offline {
+    background: {token.Danger};
+  }
+
+  &.arc-server-led-maint {
+    background: {token.TextMuted};
+  }
+}
+
+.arc-server-blade-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  flex-grow: 1;
+  gap: 1px;
+  min-width: 0px;
+}
+
+.arc-server-blade-name {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-server-blade-meta {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-server-blade-metrics {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+  flex-shrink: 0;
+}
+
+.arc-server-metric-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 58px;
+}
+
+.arc-server-metric-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-server-meter-track {
+  display: flex;
+  width: 100%;
+  height: 4px;
+  border-radius: {token.RadiusPill};
+  background: {token.ControlTrack};
+  overflow: hidden;
+}
+
+.arc-server-meter-fill {
+  height: 100%;
+  border-radius: {token.RadiusPill};
+}
+</style>

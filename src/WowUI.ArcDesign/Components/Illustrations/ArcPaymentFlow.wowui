@@ -1,0 +1,138 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcPaymentFlow"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcPaymentFlow(
+  ArcPaymentStage Stage = ArcPaymentStage.Idle,
+  float WidthPx = 360f,
+  float HeightPx = 156f,
+  string AmountText = "$0.00"
+) {
+  return (
+    <div class="arc-payment-flow" data-stage={StageKey}>
+      <div class="arc-payment-header">
+        <div class="arc-payment-amount-wrap">
+          <text class="arc-payment-caption">Settlement</text>
+          <text class="arc-payment-amount">{AmountText}</text>
+        </div>
+        <span class="arc-payment-pill"
+              class:arc-payment-pill-auth={Stage == ArcPaymentStage.Authorizing}
+              class:arc-payment-pill-settled={Stage == ArcPaymentStage.Settled}
+              class:arc-payment-pill-failed={Stage == ArcPaymentStage.Failed}>
+          <text class="arc-payment-pill-text">{StageLabel}</text>
+        </span>
+      </div>
+      <div class="arc-payment-stage" style:width={ResolvedWidth} style:height={ResolvedHeight}>
+        <path ref={_canvasNode}
+              class="arc-payment-canvas"
+              style:width={ResolvedWidth}
+              style:height={ResolvedHeight} />
+      </div>
+      <div class="arc-payment-steps">
+        <text class="arc-payment-step">Checkout</text>
+        <text class="arc-payment-step">Authorize</text>
+        <text class="arc-payment-step">Settled</text>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-payment-flow {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+  padding: {token.CardPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-payment-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-payment-amount-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.arc-payment-caption {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-payment-amount {
+  font-size: {token.TypeXL};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-payment-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 3px {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPill};
+
+  &.arc-payment-pill-auth {
+    background: {token.InfoSubtle};
+    border-color: {token.Info};
+  }
+
+  &.arc-payment-pill-settled {
+    background: {token.SuccessSubtle};
+    border-color: {token.Success};
+  }
+
+  &.arc-payment-pill-failed {
+    background: {token.DangerSubtle};
+    border-color: {token.Danger};
+  }
+}
+
+.arc-payment-pill-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-payment-stage {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: {token.RadiusControl};
+}
+
+.arc-payment-canvas {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.arc-payment-steps {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0px {token.Space2};
+}
+
+.arc-payment-step {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextMuted};
+}
+</style>

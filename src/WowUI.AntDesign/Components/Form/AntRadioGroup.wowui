@@ -1,13 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@typeparam TValue
-@stylekey "AntRadio"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@stylekey "AntRadio";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div class="ant-radio-group" />
-</template>
+@component AntRadioGroup<TValue>() {
+  return (
+    <div class="ant-radio-group" />
+  );
+}
 
 <style scoped lang="less" token="RadioToken">
 .ant-radio-group {

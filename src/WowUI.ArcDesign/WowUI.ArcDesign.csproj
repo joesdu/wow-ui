@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>WowUI.ArcDesign</RootNamespace>
+    <Description>Complete Arc Design component ecosystem for WowUI migrating TKCode.Arc (35+ groups, 276 C+D .wowui components including Core, AdvancedCharts, DataGrid, IDE Dock, Workflow, Ribbon, Code/Diff/RichText Editors, VT100 Terminal, PDF/Audio/Video, Special, AI/Agent, Blocks &amp; Screens, Mobile, A2UI), OKLCH 8-preset color system, AntD-calibrated crisp border radii, Compact density mode, Pixel theme, spring motion physics, and 222 GPU Lucide vector icons.</Description>
+    <PackageTags>wowui;arc;arc-design;tkcode-arc;components;design-tokens;oklch;compact;ui;aot;dotnet</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <AdditionalFiles Include="**\*.wowui" />
+    <AdditionalFiles Include="**\*.css;**\*.less;**\*.svg" Exclude="bin\**;obj\**" />
+    <Watch Include="**\*.wowui;**\*.css;**\*.less;**\*.svg" Exclude="bin\**;obj\**" />
+    <CompilerVisibleProperty Include="ProjectDir" />
+    <CompilerVisibleProperty Include="MSBuildProjectDirectory" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Controls\WowUI.Controls.csproj" />
+    <ProjectReference Include="..\WowUI.Compiler\WowUI.Compiler.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all" />
+  </ItemGroup>
+</Project>

@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@stylekey "AntSwitch"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@stylekey "AntSwitch";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <button class="ant-switch" />
-</template>
+@component AntSwitch() {
+  return (
+    <button class="ant-switch" />
+  );
+}
 
 <style scoped lang="less" token="SwitchToken">
 .ant-switch {

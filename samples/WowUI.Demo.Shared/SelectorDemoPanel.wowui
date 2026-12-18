@@ -1,19 +1,19 @@
-@namespace WowUI.Demo.Shared
-@using WowUI.Reactive
+@namespace WowUI.Demo.Shared;
+@using WowUI.Reactive;
 
-<script>
-public Signal<string> Variant { get; } = new("default");
-</script>
+@component SelectorDemoPanel {
+  public Signal<string> Variant { get; } = new("default");
 
-<template>
-  <div class="panel title" data-panel="root" data-variant={Variant.Value}>
-    <text class="direct-item title">Direct Title</text>
-    <div class="nested-box">
-      <text class="direct-item title">Nested Title</text>
-      <button class="chip primary solid" data-size="lg" data-flags="alpha beta">Action</button>
+  return (
+    <div class="panel title" data-panel="root" data-variant={Variant.Value}>
+      <text class="direct-item title">Direct Title</text>
+      <div class="nested-box">
+        <text class="direct-item title">Nested Title</text>
+        <button class="chip primary solid" data-size="lg" data-flags="alpha beta">Action</button>
+      </div>
     </div>
-  </div>
-</template>
+  );
+}
 
 <style scoped token="AliasToken">
 .panel {

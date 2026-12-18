@@ -1,0 +1,215 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcCascader"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcCascader(
+  IReadOnlyList<ArcCascaderNode>? Options = null,
+  IReadOnlyList<string>? SelectedPath = null,
+  string Separator = " / ",
+  bool Open = false,
+  bool Disabled = false,
+  Action<IReadOnlyList<string>>? OnChange = null
+) {
+  return (
+    <div class="arc-cascader"
+         class:arc-cascader-open={Open}
+         class:arc-cascader-disabled={Disabled}>
+      <button ref={_triggerNode}
+              class="arc-cascader-trigger"
+              class:arc-cascader-open={Open}
+              state:disabled={Disabled}
+              tabindex={Disabled ? -1 : 0}
+              onClick={HandleTriggerClick}
+              onKeyDown={HandleKeyDown}>
+        <text class="arc-cascader-value" class:arc-cascader-placeholder={!HasSelection}>{DisplayText}</text>
+        <div class="arc-cascader-suffix">
+          @if (AllowClear && !Disabled && HasSelection) {
+            <button class="arc-cascader-clear" tabindex="-1" onClick={HandleClearClick}>
+              <ArcIcon Name={ArcIconName.X} Size={13f} />
+            </button>
+          }
+          <ArcIcon Name={Open ? ArcIconName.ChevronUp : ArcIconName.ChevronDown} Size={14f} />
+        </div>
+      </button>
+
+      @if (Open) {
+        <div class="arc-cascader-popup">
+          @if (ActiveColumns.Count == 0) {
+            <div class="arc-cascader-empty">
+              <text class="arc-cascader-empty-text">No options</text>
+            </div>
+          } @else {
+            @for (var col in ActiveColumns; key: col.Level) {
+              <scroll-view class="arc-cascader-column">
+                @for (var item in col.Items; key: item.Node.Value) {
+                  <button class="arc-cascader-item"
+                          class:arc-cascader-item-active={item.IsActive}
+                          state:disabled={Disabled || item.Node.Disabled}
+                          tabindex={Disabled || item.Node.Disabled ? -1 : 0}
+                          onClick={() => HandleNodeClick(col.Level, item.Node)}>
+                    <text class="arc-cascader-item-label">{item.Node.Label}</text>
+                    @if (item.HasChildren) {
+                      <ArcIcon Name={ArcIconName.ChevronRight} Size={13f} />
+                    } @else if (item.IsActive) {
+                      <ArcIcon Name={ArcIconName.Check} Size={13f} />
+                    }
+                  </button>
+                }
+              </scroll-view>
+            }
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSelectToken">
+.arc-cascader {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  min-width: 220px;
+  gap: {token.Global.Space1};
+
+  &.arc-cascader-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-cascader-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  height: {token.ControlHeightMD};
+  padding: 0px {token.OptionPaddingX};
+  gap: {token.Global.Space2};
+  background: {token.TriggerBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.TriggerBorder};
+  border-radius: {token.ControlRadius};
+  color: {token.Global.Foreground};
+
+  &:hover {
+    border-color: {token.TriggerHoverBorder};
+  }
+
+  &.arc-cascader-open {
+    border-color: {token.TriggerFocusBorder};
+  }
+
+  &:disabled {
+    opacity: 0.55;
+  }
+}
+
+.arc-cascader-value {
+  flex-grow: 1;
+  font-size: {token.Global.TypeBase};
+  color: {token.Global.Foreground};
+
+  &.arc-cascader-placeholder {
+    color: {token.Global.TextMuted};
+  }
+}
+
+.arc-cascader-suffix {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: {token.Global.Space1};
+  color: {token.Global.TextMuted};
+}
+
+.arc-cascader-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: {token.Global.RadiusXS};
+  background: transparent;
+  color: {token.Global.TextMuted};
+
+  &:hover {
+    background: {token.OptionHoverBg};
+    color: {token.Global.Foreground};
+  }
+}
+
+.arc-cascader-popup {
+  display: flex;
+  flex-direction: row;
+  padding: {token.Global.Space1};
+  gap: {token.Global.Space1};
+  background: {token.DropdownBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.PanelRadius};
+  box-shadow: {token.DropdownShadow};
+  z-index: 40;
+}
+
+.arc-cascader-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 136px;
+  max-height: {token.DropdownMaxHeight};
+  overflow-y: scroll;
+  padding: {token.Global.Space1};
+  gap: 2px;
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.BorderSubtle};
+  border-radius: {token.Global.RadiusSM};
+}
+
+.arc-cascader-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: {token.OptionHeight};
+  padding: {token.OptionPaddingY} {token.Global.Space2};
+  gap: {token.Global.Space2};
+  border-radius: {token.Global.RadiusSM};
+  background: transparent;
+  color: {token.Global.Foreground};
+
+  &:hover {
+    background: {token.OptionHoverBg};
+  }
+
+  &.arc-cascader-item-active {
+    background: {token.OptionSelectedBg};
+    color: {token.OptionSelectedFg};
+    font-weight: {token.Global.WeightMedium};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-cascader-item-label {
+  flex-grow: 1;
+  font-size: {token.Global.TypeSM};
+  color: {token.Global.Foreground};
+}
+
+.arc-cascader-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Global.Space4};
+}
+
+.arc-cascader-empty-text {
+  font-size: {token.Global.TypeSM};
+  color: {token.Global.TextMuted};
+}
+</style>

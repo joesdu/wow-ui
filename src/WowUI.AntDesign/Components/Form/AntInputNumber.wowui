@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@stylekey "AntInputNumber"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@stylekey "AntInputNumber";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div class="ant-input-number" />
-</template>
+@component AntInputNumber() {
+  return (
+    <div class="ant-input-number" />
+  );
+}
 
 <style scoped lang="less" token="InputToken">
 .ant-input-number {

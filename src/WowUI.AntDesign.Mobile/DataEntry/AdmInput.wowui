@@ -1,0 +1,78 @@
+@namespace WowUI.AntDesign.Mobile;
+@inherits AdmWowComponentBase;
+@using System;
+
+@component AdmInput(
+  string Value = "",
+  string? Placeholder = null,
+  bool Clearable = false,
+  bool ReadOnly = false,
+  bool Disabled = false,
+  AdmInputType Type = AdmInputType.Text,
+  int? MaxLength = null,
+  Action<string>? OnChange = null,
+  Action? OnClear = null,
+  Action? OnEnterPress = null
+) {
+  return (
+    <div
+      class="adm-input"
+      class:adm-input-disabled={Disabled}
+      state:disabled={Disabled}
+    >
+      <input
+        class="adm-input-element"
+        bind:value={BoundValue.Value}
+        state:disabled={Disabled}
+      />
+      @if (string.IsNullOrEmpty(BoundValue.Value) && !string.IsNullOrEmpty(Placeholder)) {
+        <text class="adm-input-placeholder">{Placeholder}</text>
+      }
+      @if (Clearable && !ReadOnly && !Disabled && !string.IsNullOrEmpty(BoundValue.Value)) {
+        <button class="adm-input-clear" onClick={Clear}>
+          <AdmIcon Name={AdmIconName.CloseCircleFill} Size={16f} />
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.adm-input {
+  position: relative;
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  gap: 6px;
+  padding: 4px 0px;
+  background: transparent;
+}
+.adm-input-disabled {
+  opacity: 0.4;
+}
+.adm-input-element {
+  flex-grow: 1;
+  height: 28px;
+  background: transparent;
+  border-width: 0px;
+  color: {token.ColorText};
+  font-size: {token.FontSizeLG};
+}
+.adm-input-placeholder {
+  position: absolute;
+  left: 0px;
+  color: {token.ColorLight};
+  font-size: {token.FontSizeLG};
+}
+.adm-input-clear {
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  width: 24px;
+  height: 24px;
+  background: transparent;
+  border-width: 0px;
+  color: {token.ColorLight};
+}
+</style>

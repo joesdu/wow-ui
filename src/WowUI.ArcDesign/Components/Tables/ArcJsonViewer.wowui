@@ -1,0 +1,177 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcJsonViewer"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcJsonViewer(
+  string Json = "{}",
+  int ExpandDepth = 2,
+  bool ShowTypes = true,
+  bool Compact = false
+) {
+  return (
+    <div class="arc-json-viewer" class:arc-json-viewer-compact={Compact}>
+      @if (!string.IsNullOrEmpty(ParseError)) {
+        <div class="arc-json-error">
+          <ArcIcon Name={ArcIconName.CircleAlert} Size={14f} />
+          <text class="arc-json-error-text">{ParseError}</text>
+        </div>
+      } @else {
+        @for (var row in VisibleRows; key: row.Path) {
+          <div class="arc-json-row" style:padding={row.IndentPadding}>
+            @if (row.IsContainer) {
+              <button class="arc-json-toggle" tabindex="0" onClick={() => TogglePath(row.Path)}>
+                <ArcIcon Name={row.IsExpanded ? ArcIconName.ChevronDown : ArcIconName.ChevronRight} Size={12f} />
+              </button>
+            } @else {
+              <span class="arc-json-leaf-spacer" />
+            }
+            @if (!string.IsNullOrEmpty(row.PropertyName)) {
+              <text class="arc-json-key">{row.PropertyName}:</text>
+            }
+            <text class="arc-json-value"
+                  class:arc-json-string={row.Kind == ArcJsonValueKind.JsonString}
+                  class:arc-json-number={row.Kind == ArcJsonValueKind.Number}
+                  class:arc-json-bool={row.Kind == ArcJsonValueKind.Boolean}
+                  class:arc-json-null={row.Kind == ArcJsonValueKind.Null}
+                  class:arc-json-container={row.IsContainer}>{row.DisplayValue}</text>
+            @if (ShowTypes) {
+              <div class="arc-json-type">
+                <text class="arc-json-type-text">{row.TypeLabel}</text>
+              </div>
+            }
+          </div>
+        }
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcTableToken">
+.arc-json-viewer {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space2} {token.Space3};
+  gap: 2px;
+  background: {token.CodeBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+}
+
+.arc-json-viewer-compact {
+  padding: {token.Space1} {token.Space2};
+}
+
+.arc-json-error {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  padding: {token.Space2};
+  border-radius: {token.RadiusControl};
+  color: {token.Danger};
+}
+
+.arc-json-error-text {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeSM};
+  color: {token.Danger};
+}
+
+.arc-json-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: 24px;
+  gap: {token.Space1};
+  border-radius: {token.RadiusSM};
+
+  &:hover {
+    background: {token.RowHoverBg};
+  }
+}
+
+.arc-json-viewer-compact .arc-json-row {
+  min-height: 20px;
+}
+
+.arc-json-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: {token.RadiusXS};
+  background: transparent;
+  color: {token.TextSecondary};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.HeaderHoverBg};
+    color: {token.Foreground};
+  }
+}
+
+.arc-json-leaf-spacer {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.arc-json-key {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-json-value {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeSM};
+  color: {token.TextSecondary};
+
+  &.arc-json-string {
+    color: {token.Success};
+  }
+
+  &.arc-json-number {
+    color: {token.Info};
+  }
+
+  &.arc-json-bool {
+    color: {token.Warning};
+  }
+
+  &.arc-json-null {
+    color: {token.TextMuted};
+  }
+
+  &.arc-json-container {
+    color: {token.TextMuted};
+  }
+}
+
+.arc-json-viewer-compact .arc-json-key,
+.arc-json-viewer-compact .arc-json-value {
+  font-size: {token.TypeXS};
+}
+
+.arc-json-type {
+  display: flex;
+  align-items: center;
+  padding: 0px {token.Space1};
+  border-radius: {token.RadiusXS};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+}
+
+.arc-json-type-text {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+</style>

@@ -1,0 +1,38 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSticky"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSticky(
+  float OffsetTop = 0f,
+  float CurrentScrollY = 0f,
+  float AnchorY = 0f,
+  int ZIndex = 20,
+  Action<bool>? OnStuckChange = null
+) {
+  return (
+    <div class="arc-sticky-wrapper" data-stuck={IsStuck ? "true" : "false"}>
+      <div ref={_contentNode} class="arc-sticky-content" class:arc-sticky-stuck={IsStuck}>
+        <slot />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcLayoutToken">
+.arc-sticky-wrapper {
+  display: flex;
+  flex-direction: column;
+}
+
+.arc-sticky-content {
+  display: flex;
+  flex-direction: column;
+
+  &.arc-sticky-stuck {
+    background: {token.SurfaceRaised};
+    box-shadow: {token.ShadowRaised};
+  }
+}
+</style>

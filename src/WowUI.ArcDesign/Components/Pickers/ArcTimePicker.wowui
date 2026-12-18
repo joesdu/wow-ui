@@ -1,0 +1,302 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTimePicker"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTimePicker(
+  TimeOnly? Value = null,
+  bool Use12Hour = false,
+  bool ShowSeconds = false,
+  bool Open = false,
+  bool Disabled = false,
+  Action<TimeOnly?>? OnChange = null
+) {
+  return (
+    <div class="arc-time-picker"
+         class:arc-time-picker-open={Open}
+         class:arc-time-picker-disabled={Disabled}>
+      <button ref={_triggerNode}
+              class="arc-time-picker-trigger"
+              class:arc-time-picker-sm={Size == ArcControlSize.Small}
+              class:arc-time-picker-lg={Size == ArcControlSize.Large}
+              class:arc-time-picker-open={Open}
+              state:disabled={Disabled}
+              tabindex={Disabled ? -1 : 0}
+              onClick={HandleTriggerClick}
+              onKeyDown={HandleKeyDown}>
+        <text class="arc-time-picker-text" class:arc-time-picker-placeholder={!Value.HasValue}>{DisplayText}</text>
+        <div class="arc-time-picker-suffix">
+          @if (AllowClear && !Disabled && Value.HasValue) {
+            <button class="arc-time-picker-clear" tabindex="-1" onClick={HandleClearClick}>
+              <ArcIcon Name={ArcIconName.X} Size={13f} />
+            </button>
+          }
+          <ArcIcon Name={ArcIconName.Clock} Size={14f} />
+        </div>
+      </button>
+
+      @if (Open) {
+        <div class="arc-time-picker-popup">
+          <div class="arc-time-picker-columns">
+            <scroll-view class="arc-time-picker-col">
+              @for (var h in HourItems; key: h.Value) {
+                <button class="arc-time-picker-cell"
+                        class:arc-time-picker-cell-selected={h.IsSelected}
+                        tabindex="0"
+                        onClick={() => SelectHour(h.Value)}>
+                  <text class="arc-time-picker-cell-text" class:arc-time-picker-cell-text-selected={h.IsSelected}>{h.Label}</text>
+                </button>
+              }
+            </scroll-view>
+
+            <scroll-view class="arc-time-picker-col">
+              @for (var m in MinuteItems; key: m.Value) {
+                <button class="arc-time-picker-cell"
+                        class:arc-time-picker-cell-selected={m.IsSelected}
+                        tabindex="0"
+                        onClick={() => SelectMinute(m.Value)}>
+                  <text class="arc-time-picker-cell-text" class:arc-time-picker-cell-text-selected={m.IsSelected}>{m.Label}</text>
+                </button>
+              }
+            </scroll-view>
+
+            @if (ShowSeconds) {
+              <scroll-view class="arc-time-picker-col">
+                @for (var s in SecondItems; key: s.Value) {
+                  <button class="arc-time-picker-cell"
+                          class:arc-time-picker-cell-selected={s.IsSelected}
+                          tabindex="0"
+                          onClick={() => SelectSecond(s.Value)}>
+                    <text class="arc-time-picker-cell-text" class:arc-time-picker-cell-text-selected={s.IsSelected}>{s.Label}</text>
+                  </button>
+                }
+              </scroll-view>
+            }
+
+            @if (Use12Hour) {
+              <div class="arc-time-picker-period-col">
+                <button class="arc-time-picker-cell"
+                        class:arc-time-picker-cell-selected={!IsPm}
+                        tabindex="0"
+                        onClick={SelectAm}>
+                  <text class="arc-time-picker-cell-text" class:arc-time-picker-cell-text-selected={!IsPm}>AM</text>
+                </button>
+                <button class="arc-time-picker-cell"
+                        class:arc-time-picker-cell-selected={IsPm}
+                        tabindex="0"
+                        onClick={SelectPm}>
+                  <text class="arc-time-picker-cell-text" class:arc-time-picker-cell-text-selected={IsPm}>PM</text>
+                </button>
+              </div>
+            }
+          </div>
+
+          <div class="arc-time-picker-footer">
+            <button class="arc-time-picker-now-btn" tabindex="0" onClick={SelectNow}>
+              <text class="arc-time-picker-now-text">{NowLabel}</text>
+            </button>
+            <button class="arc-time-picker-ok-btn" tabindex="0" onClick={Confirm}>
+              <text class="arc-time-picker-ok-text">{OkLabel}</text>
+            </button>
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcPickerToken">
+.arc-time-picker {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  min-width: 168px;
+  gap: {token.Global.Space1};
+
+  &.arc-time-picker-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-time-picker-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  height: {token.ControlHeightMD};
+  padding: 0px {token.Global.Space3};
+  gap: {token.Global.Space2};
+  background: {token.TriggerBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.TriggerBorder};
+  border-radius: {token.ControlRadius};
+  color: {token.Global.Foreground};
+
+  &:hover {
+    border-color: {token.TriggerHoverBorder};
+  }
+
+  &.arc-time-picker-open {
+    border-color: {token.Global.Accent};
+  }
+
+  &.arc-time-picker-sm {
+    height: {token.ControlHeightSM};
+  }
+
+  &.arc-time-picker-lg {
+    height: {token.ControlHeightLG};
+  }
+
+  &:disabled {
+    opacity: 0.55;
+  }
+}
+
+.arc-time-picker-text {
+  flex-grow: 1;
+  font-size: {token.Global.TypeBase};
+  color: {token.Global.Foreground};
+
+  &.arc-time-picker-placeholder {
+    color: {token.Global.TextMuted};
+  }
+}
+
+.arc-time-picker-suffix {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: {token.Global.Space1};
+  color: {token.Global.TextMuted};
+}
+
+.arc-time-picker-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: {token.Global.RadiusXS};
+  background: transparent;
+  color: {token.Global.TextMuted};
+
+  &:hover {
+    background: {token.CellHoverBg};
+    color: {token.Global.Foreground};
+  }
+}
+
+.arc-time-picker-popup {
+  display: flex;
+  flex-direction: column;
+  background: {token.PanelBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.PanelRadius};
+  box-shadow: {token.PanelShadow};
+  overflow: hidden;
+  z-index: 40;
+}
+
+.arc-time-picker-columns {
+  display: flex;
+  flex-direction: row;
+  padding: {token.Global.Space2};
+  gap: {token.Global.Space1};
+}
+
+.arc-time-picker-col {
+  display: flex;
+  flex-direction: column;
+  width: 52px;
+  height: {token.TimeColumnHeight};
+  max-height: {token.TimeColumnHeight};
+  overflow-y: scroll;
+  gap: 2px;
+}
+
+.arc-time-picker-period-col {
+  display: flex;
+  flex-direction: column;
+  width: 48px;
+  gap: 4px;
+}
+
+.arc-time-picker-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: {token.CellSize};
+  flex-shrink: 0;
+  border-radius: {token.CellRadius};
+  background: transparent;
+
+  &:hover {
+    background: {token.CellHoverBg};
+  }
+
+  &.arc-time-picker-cell-selected {
+    background: {token.CellSelectedBg};
+  }
+}
+
+.arc-time-picker-cell-text {
+  font-size: {token.Global.TypeSM};
+  color: {token.Global.Foreground};
+
+  &.arc-time-picker-cell-text-selected {
+    color: {token.CellSelectedFg};
+    font-weight: {token.Global.WeightSemibold};
+  }
+}
+
+.arc-time-picker-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Global.Space2} {token.Global.Space3};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.BorderSubtle};
+}
+
+.arc-time-picker-now-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0px {token.Global.Space2};
+  border-radius: {token.CellRadius};
+  background: transparent;
+
+  &:hover {
+    background: {token.CellHoverBg};
+  }
+}
+
+.arc-time-picker-now-text {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.Accent};
+}
+
+.arc-time-picker-ok-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0px {token.Global.Space3};
+  border-radius: {token.CellRadius};
+  background: {token.CellSelectedBg};
+}
+
+.arc-time-picker-ok-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.CellSelectedFg};
+}
+</style>

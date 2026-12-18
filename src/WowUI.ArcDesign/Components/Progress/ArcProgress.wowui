@@ -1,0 +1,111 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcProgress"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcProgress(
+  float Value = 0f,
+  float Max = 100f,
+  bool Indeterminate = false,
+  ArcStatus Status = ArcStatus.Default,
+  bool ShowLabel = false,
+  string? Label = null,
+  ArcControlSize Size = ArcControlSize.Medium
+) {
+  return (
+    <div class="arc-progress"
+         class:arc-progress-sm={Size == ArcControlSize.Small}
+         class:arc-progress-lg={Size == ArcControlSize.Large}
+         class:arc-progress-info={EffectiveStatus == ArcStatus.Info}
+         class:arc-progress-success={EffectiveStatus == ArcStatus.Success}
+         class:arc-progress-warning={EffectiveStatus == ArcStatus.Warning}
+         class:arc-progress-danger={EffectiveStatus == ArcStatus.Danger}>
+      @if (ShowHeaderRow) {
+        <div class="arc-progress-header">
+          @if (!string.IsNullOrEmpty(Label)) {
+            <text class="arc-progress-label">{Label}</text>
+          }
+          @if (ShowLabel) {
+            <text class="arc-progress-value">{FormattedPercent}</text>
+          }
+        </div>
+      }
+      <div class="arc-progress-track">
+        <div ref={_fillNode} class="arc-progress-fill" />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcProgressToken">
+.arc-progress {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 120px;
+  gap: {token.Global.Space1};
+  color: {token.Global.Foreground};
+}
+
+.arc-progress-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Global.Space2};
+}
+
+.arc-progress-label {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.Foreground};
+}
+
+.arc-progress-value {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Global.TextSecondary};
+}
+
+.arc-progress-track {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  width: 100%;
+  height: {token.TrackHeightMD};
+  border-radius: {token.RadiusTrack};
+  background: {token.TrackBg};
+  overflow: hidden;
+}
+
+.arc-progress-sm .arc-progress-track {
+  height: {token.TrackHeightSM};
+}
+
+.arc-progress-lg .arc-progress-track {
+  height: {token.TrackHeightLG};
+}
+
+.arc-progress-fill {
+  height: 100%;
+  border-radius: {token.RadiusTrack};
+  background: {token.FillBg};
+}
+
+.arc-progress-info .arc-progress-fill {
+  background: {token.InfoBg};
+}
+
+.arc-progress-success .arc-progress-fill {
+  background: {token.SuccessBg};
+}
+
+.arc-progress-warning .arc-progress-fill {
+  background: {token.WarningBg};
+}
+
+.arc-progress-danger .arc-progress-fill {
+  background: {token.DangerBg};
+}
+</style>

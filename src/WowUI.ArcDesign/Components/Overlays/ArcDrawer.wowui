@@ -1,0 +1,99 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcDrawer"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcDrawer(
+  bool Open = false,
+  ArcDrawerPlacement Placement = ArcDrawerPlacement.Right,
+  float SizePx = 380f,
+  string Title = "",
+  bool Closable = true,
+  bool MaskClosable = true,
+  Action? OnClose = null
+) {
+  return (
+    <div class="arc-drawer-anchor" />
+  );
+}
+
+<style scoped lang="less" token="ArcOverlayToken">
+.arc-drawer-anchor {
+  display: flex;
+  width: 0px;
+  height: 0px;
+}
+
+.arc-drawer-panel {
+  display: flex;
+  flex-direction: column;
+  background: {token.SurfaceRaisedBg};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  box-shadow: {token.FloatingShadow};
+  color: {token.ForegroundColor};
+  overflow: hidden;
+}
+
+.arc-drawer-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.CompactPadding} {token.Padding};
+  gap: {token.Gap};
+}
+
+.arc-drawer-title {
+  flex-grow: 1;
+  font-size: {token.HeaderFontSize};
+  font-weight: {token.Global.WeightSemibold};
+  line-height: {token.Global.LeadingDisplay};
+  color: {token.ForegroundColor};
+}
+
+.arc-drawer-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: {token.ControlHeightSM};
+  height: {token.ControlHeightSM};
+  border-radius: {token.ControlRadius};
+  background: transparent;
+  color: {token.TextMutedColor};
+
+  &:hover {
+    background: {token.SurfaceMutedBg};
+    color: {token.ForegroundColor};
+  }
+}
+
+.arc-drawer-divider {
+  height: {token.BorderWidth};
+  background: {token.BorderSubtleColor};
+}
+
+.arc-drawer-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: {token.Padding};
+  overflow-y: scroll;
+  overflow-x: hidden;
+  color: {token.ForegroundColor};
+  font-size: {token.BodyFontSize};
+  line-height: {token.Global.LeadingBody};
+}
+
+.arc-drawer-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  padding: {token.CompactPadding} {token.Padding};
+  gap: {token.Global.Space2};
+  background: {token.SurfaceMutedBg};
+}
+</style>

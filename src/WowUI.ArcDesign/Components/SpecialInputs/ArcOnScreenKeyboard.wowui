@@ -1,0 +1,239 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcOnScreenKeyboard"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcOnScreenKeyboard(
+  ArcKeyboardLayout Layout = ArcKeyboardLayout.Alphanumeric,
+  bool Shift = false,
+  bool Disabled = false,
+  Action<string>? OnKeyPress = null,
+  Action? OnBackspace = null,
+  Action? OnEnter = null,
+  Action<bool>? OnShiftChange = null
+) {
+  return (
+    <div class="arc-osk-root" state:disabled={Disabled}>
+      @if (Layout == ArcKeyboardLayout.Numeric) {
+        <div class="arc-osk-row">
+          @for (var k in NumRow1; key: k.Id) {
+            <button class="arc-osk-key"
+                    tabindex={Disabled ? -1 : 0}
+                    state:disabled={Disabled}
+                    onClick={() => ActivateKey(k)}>
+              <text class="arc-osk-key-label">{k.Label}</text>
+            </button>
+          }
+        </div>
+        <div class="arc-osk-row">
+          @for (var k in NumRow2; key: k.Id) {
+            <button class="arc-osk-key"
+                    tabindex={Disabled ? -1 : 0}
+                    state:disabled={Disabled}
+                    onClick={() => ActivateKey(k)}>
+              <text class="arc-osk-key-label">{k.Label}</text>
+            </button>
+          }
+        </div>
+        <div class="arc-osk-row">
+          @for (var k in NumRow3; key: k.Id) {
+            <button class="arc-osk-key"
+                    tabindex={Disabled ? -1 : 0}
+                    state:disabled={Disabled}
+                    onClick={() => ActivateKey(k)}>
+              <text class="arc-osk-key-label">{k.Label}</text>
+            </button>
+          }
+        </div>
+        <div class="arc-osk-row">
+          <button class="arc-osk-key arc-osk-key-fn"
+                  tabindex={Disabled ? -1 : 0}
+                  state:disabled={Disabled}
+                  onClick={ToggleLayout}>
+            <text class="arc-osk-key-label">ABC</text>
+          </button>
+          <button class="arc-osk-key"
+                  tabindex={Disabled ? -1 : 0}
+                  state:disabled={Disabled}
+                  onClick={() => PressKey(".")}>
+            <text class="arc-osk-key-label">.</text>
+          </button>
+          <button class="arc-osk-key"
+                  tabindex={Disabled ? -1 : 0}
+                  state:disabled={Disabled}
+                  onClick={() => PressKey("0")}>
+            <text class="arc-osk-key-label">0</text>
+          </button>
+          <button class="arc-osk-key arc-osk-key-fn"
+                  tabindex={Disabled ? -1 : 0}
+                  state:disabled={Disabled}
+                  onClick={TriggerBackspace}>
+            <ArcIcon Name={ArcIconName.ArrowLeft} Size={15f} />
+          </button>
+          <button class="arc-osk-key arc-osk-key-primary"
+                  tabindex={Disabled ? -1 : 0}
+                  state:disabled={Disabled}
+                  onClick={TriggerEnter}>
+            <ArcIcon Name={ArcIconName.CornerDownLeft} Size={15f} />
+          </button>
+        </div>
+      } @else {
+        <div class="arc-osk-row">
+          @for (var k in AlphaRow1; key: k.Id) {
+            <button class="arc-osk-key"
+                    tabindex={Disabled ? -1 : 0}
+                    state:disabled={Disabled}
+                    onClick={() => ActivateKey(k)}>
+              <text class="arc-osk-key-label">{k.Label}</text>
+            </button>
+          }
+        </div>
+        <div class="arc-osk-row">
+          @for (var k in AlphaRow2; key: k.Id) {
+            <button class="arc-osk-key"
+                    tabindex={Disabled ? -1 : 0}
+                    state:disabled={Disabled}
+                    onClick={() => ActivateKey(k)}>
+              <text class="arc-osk-key-label">{k.Label}</text>
+            </button>
+          }
+        </div>
+        <div class="arc-osk-row">
+          <button class="arc-osk-key arc-osk-key-fn"
+                  class:arc-osk-key-shift-on={Shift}
+                  tabindex={Disabled ? -1 : 0}
+                  state:disabled={Disabled}
+                  onClick={ToggleShift}>
+            <ArcIcon Name={ArcIconName.ArrowUp} Size={15f} />
+          </button>
+          @for (var k in AlphaRow3; key: k.Id) {
+            <button class="arc-osk-key"
+                    tabindex={Disabled ? -1 : 0}
+                    state:disabled={Disabled}
+                    onClick={() => ActivateKey(k)}>
+              <text class="arc-osk-key-label">{k.Label}</text>
+            </button>
+          }
+          <button class="arc-osk-key arc-osk-key-fn"
+                  tabindex={Disabled ? -1 : 0}
+                  state:disabled={Disabled}
+                  onClick={TriggerBackspace}>
+            <ArcIcon Name={ArcIconName.ArrowLeft} Size={15f} />
+          </button>
+        </div>
+        <div class="arc-osk-row">
+          <button class="arc-osk-key arc-osk-key-fn"
+                  tabindex={Disabled ? -1 : 0}
+                  state:disabled={Disabled}
+                  onClick={ToggleLayout}>
+            <text class="arc-osk-key-label">123</text>
+          </button>
+          <button class="arc-osk-key arc-osk-key-space"
+                  tabindex={Disabled ? -1 : 0}
+                  state:disabled={Disabled}
+                  onClick={() => PressKey(" ")}>
+            <text class="arc-osk-key-label">Space</text>
+          </button>
+          <button class="arc-osk-key"
+                  tabindex={Disabled ? -1 : 0}
+                  state:disabled={Disabled}
+                  onClick={() => PressKey(".")}>
+            <text class="arc-osk-key-label">.</text>
+          </button>
+          <button class="arc-osk-key arc-osk-key-primary"
+                  tabindex={Disabled ? -1 : 0}
+                  state:disabled={Disabled}
+                  onClick={TriggerEnter}>
+            <ArcIcon Name={ArcIconName.CornerDownLeft} Size={15f} />
+          </button>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFieldToken">
+.arc-osk-root {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+  padding: {token.Space2};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.SurfaceMuted};
+  box-shadow: {token.ShadowResting};
+
+  &:disabled {
+    opacity: 0.6;
+  }
+}
+
+.arc-osk-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space1};
+}
+
+.arc-osk-key {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-grow: 1;
+  min-width: 28px;
+  height: {token.ControlHeightMD};
+  padding: 0px {token.Space2};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusSM};
+  background: {token.Surface};
+  color: {token.Foreground};
+  box-shadow: {token.ShadowResting};
+
+  &:hover {
+    background: {token.SurfaceRaised};
+    border-color: {token.BorderHover};
+  }
+
+  &:active {
+    background: {token.ControlTrack};
+  }
+
+  &.arc-osk-key-fn {
+    background: {token.ControlTrack};
+    color: {token.Foreground};
+    min-width: 42px;
+  }
+
+  &.arc-osk-key-shift-on {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+    color: {token.Accent};
+  }
+
+  &.arc-osk-key-space {
+    flex-grow: 4;
+    min-width: 110px;
+  }
+
+  &.arc-osk-key-primary {
+    min-width: 48px;
+    background: {token.Accent};
+    border-color: {token.Accent};
+    color: {token.AccentForeground};
+
+    &:hover {
+      background: {token.AccentStrong};
+    }
+  }
+}
+
+.arc-osk-key-label {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+</style>

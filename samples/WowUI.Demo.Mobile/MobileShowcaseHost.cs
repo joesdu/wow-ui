@@ -1,6 +1,5 @@
-using WowUI.AntDesign;
+using WowUI.AntDesign.Mobile;
 using WowUI.Core;
-using WowUI.Demo.Shared;
 using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
@@ -24,16 +23,19 @@ public readonly record struct MobileShowcaseSummary(
     int ActiveNodeCount);
 
 /// <summary>
-/// Cross-platform mobile host mounting <see cref="ShowcaseApp"/> from <c>WowUI.Demo.Shared</c>
-/// across both Android (<c>SurfaceView</c>/<c>ANativeWindow</c>) and iOS (<c>UIView</c>/<c>CAMetalLayer</c>)
-/// with safe-area padding, virtual keyboard avoidance, touch routing, and lifecycle preservation.
+/// Cross-platform mobile host mounting native <see cref="MobileShowcaseApp"/> built purely on
+/// <c>WowUI.AntDesign.Mobile</c> across both Android (<c>SurfaceView</c>/<c>ANativeWindow</c>)
+/// and iOS (<c>UIView</c>/<c>CAMetalLayer</c>) with safe-area padding, virtual keyboard avoidance,
+/// touch routing, and lifecycle preservation.
 /// </summary>
 public sealed class MobileShowcaseHost : IDisposable
 {
     private readonly bool _ownsPlatformHost;
-    private readonly ConfigProvider _configProvider;
+    private readonly AdmConfigContext _configContext;
     private bool _isDarkTheme;
     private int _lastDrawCommands;
+    private float _lastContentWidth;
+    private float _lastContentHeight;
     private bool _disposed;
 
     public MobileShowcaseHost(
@@ -58,15 +60,32 @@ public sealed class MobileShowcaseHost : IDisposable
         Layout = new FlexLayoutEngine(Backend.TextMeasurer);
         Pipeline = new RenderFramePipeline(Arena, ReactiveScheduler.Current, Layout, Backend);
 
-        _configProvider = new ConfigProvider(new ThemeConfig
-        {
-            Algorithms = [ThemeAlgorithm.Default],
-            Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex("#1677FF") }
-        });
+        var initialMetrics = PlatformHost.CurrentMetrics;
+        var initialSafeArea = initialMetrics.SafeArea;
+        _configContext = new AdmConfigContext(
+            theme: AdmThemeRegistry.ResolveLightTheme(),
+            locale: AdmLocale.EnUS,
+            safeAreaTop: initialSafeArea.Top,
+            safeAreaBottom: initialSafeArea.Bottom + initialSafeArea.KeyboardHeight,
+            safeAreaLeft: initialSafeArea.Left,
+            safeAreaRight: initialSafeArea.Right);
+        AdmConfigContext.SetForArena(Arena, _configContext);
+
+        // Seed StyleResolver's containing-block viewport so percentage widths inside mobile components
+        // (e.g. AdmNavBar, AdmCard, AdmButton Block=true, AdmTabBar) never collapse to 0px before first surface attach.
+        var initialContentW = MathF.Max(1f, (initialMetrics.LogicalWidth > 0f ? initialMetrics.LogicalWidth : 393f) - initialSafeArea.Left - initialSafeArea.Right);
+        var initialContentH = MathF.Max(1f, (initialMetrics.LogicalHeight > 0f ? initialMetrics.LogicalHeight : 852f) - initialSafeArea.Top - initialSafeArea.Bottom - initialSafeArea.KeyboardHeight);
+        StyleResolver.SetViewportSize(Arena, initialContentW, initialContentH);
+        _lastContentWidth = initialContentW;
+        _lastContentHeight = initialContentH;
 
         RootNode = Arena.CreateNode(ElementTag.Root, "MobileShowcaseRoot");
-        App = new ShowcaseApp();
-        App.Mount(Arena, RootNode);
+        App = new MobileShowcaseApp();
+        using (_configContext.EnterScope())
+        {
+            App.Mount(Arena, RootNode);
+        }
+
         App.OnToggleTheme = ToggleTheme;
 
         TouchRouter = new TouchInputRouter(Arena, RootNode, timeProvider);
@@ -76,7 +95,7 @@ public sealed class MobileShowcaseHost : IDisposable
         PlatformHost.SafeAreaChanged += OnSafeAreaChanged;
         PlatformHost.SurfaceStateChanged += OnSurfaceStateChanged;
 
-        ApplySafeAreaPadding(PlatformHost.CurrentMetrics.SafeArea);
+        ApplySafeAreaPadding(initialSafeArea);
         ApplyActiveTheme();
     }
 
@@ -98,28 +117,27 @@ public sealed class MobileShowcaseHost : IDisposable
     /// <summary>Root container node receiving safe-area and virtual-keyboard padding.</summary>
     public NodeId RootNode { get; }
 
-    /// <summary>Shared WowUI Showcase application component.</summary>
-    public ShowcaseApp App { get; }
+    /// <summary>Native Ant Design Mobile showcase application component.</summary>
+    public MobileShowcaseApp App { get; }
 
     /// <summary>Multi-touch gesture router wired to <see cref="Arena"/> and <see cref="RootNode"/>.</summary>
     public TouchInputRouter TouchRouter { get; }
 
-    /// <summary>True when Ant Design Dark theme is currently active.</summary>
+    /// <summary>True when Ant Design Mobile Dark theme is currently active.</summary>
     public bool IsDarkTheme => _isDarkTheme;
 
     /// <summary>Effective safe-area padding currently applied to <see cref="RootNode"/>.</summary>
     public EdgeInsets RootPadding => Arena.GetLayoutSpec(RootNode).Padding;
 
-    /// <summary>Toggles between Ant Design Light and Dark theme presets.</summary>
+    /// <summary>Toggles between Ant Design Mobile Light and Dark theme presets.</summary>
     public void ToggleTheme()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         _isDarkTheme = !_isDarkTheme;
-        _configProvider.UpdateTheme(new ThemeConfig
-        {
-            Algorithms = _isDarkTheme ? [ThemeAlgorithm.Dark] : [ThemeAlgorithm.Default],
-            Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex("#1677FF") }
-        });
+        var config = _isDarkTheme
+            ? AdmThemeRegistry.CreateDarkConfig()
+            : AdmThemeRegistry.CreateLightConfig();
+        _configContext.UpdateTheme(config);
         ApplyActiveTheme();
     }
 
@@ -161,6 +179,21 @@ public sealed class MobileShowcaseHost : IDisposable
         }
 
         var sa = metrics.SafeArea;
+        var contentW = MathF.Max(1f, metrics.LogicalWidth - MathF.Max(0f, sa.Left) - MathF.Max(0f, sa.Right));
+        var contentH = MathF.Max(1f, metrics.LogicalHeight - MathF.Max(0f, sa.Top) - MathF.Max(0f, sa.Bottom + sa.KeyboardHeight));
+        if (MathF.Abs(contentW - _lastContentWidth) > 0.5f || MathF.Abs(contentH - _lastContentHeight) > 0.5f)
+        {
+            _lastContentWidth = contentW;
+            _lastContentHeight = contentH;
+            StyleResolver.SetViewportSize(Arena, contentW, contentH);
+            if (!App.RootNode.IsNone && Arena.IsAlive(App.RootNode))
+            {
+                StyleResolver.ResolveTree(Arena, App.RootNode);
+            }
+            Arena.MarkDirty(RootNode, DirtyFlags.Style | DirtyFlags.Layout | DirtyFlags.Paint);
+            Pipeline.RequestFrame();
+        }
+
         App.TelemetryLine.Value =
             $"Mobile ({PlatformHost.Platform}) | {Backend.BackendName} | SafeArea=({sa.Top:F0},{sa.Bottom:F0},KB={sa.KeyboardHeight:F0})";
 
@@ -205,65 +238,34 @@ public sealed class MobileShowcaseHost : IDisposable
 
     private void ApplySafeAreaPadding(SafeAreaInsets safeArea)
     {
+        var top = MathF.Max(0f, safeArea.Top);
+        var right = MathF.Max(0f, safeArea.Right);
+        var bottom = MathF.Max(0f, safeArea.Bottom + safeArea.KeyboardHeight);
+        var left = MathF.Max(0f, safeArea.Left);
+
         ref var spec = ref Arena.GetLayoutSpec(RootNode);
-        spec.Padding = new EdgeInsets(
-            Top: MathF.Max(0f, safeArea.Top),
-            Right: MathF.Max(0f, safeArea.Right),
-            Bottom: MathF.Max(0f, safeArea.Bottom + safeArea.KeyboardHeight),
-            Left: MathF.Max(0f, safeArea.Left));
+        spec.Padding = new EdgeInsets(Top: top, Right: right, Bottom: bottom, Left: left);
+
+        _configContext.SafeAreaTop = top;
+        _configContext.SafeAreaRight = right;
+        _configContext.SafeAreaBottom = bottom;
+        _configContext.SafeAreaLeft = left;
+
         Arena.MarkDirty(RootNode, DirtyFlags.Layout | DirtyFlags.Paint);
     }
 
     private void ApplyActiveTheme()
     {
-        var theme = _configProvider.Theme.Value;
-        Pipeline.ClearColorRgba = theme.Alias.ColorBgLayout.Packed;
+        var theme = _configContext.Theme;
+        var mobileToken = _configContext.ResolvedToken;
+        Pipeline.ClearColorRgba = mobileToken.ColorBox.Packed;
+        App.IsDarkTheme.Value = _isDarkTheme;
         App.LiveThemeText.Value = _isDarkTheme
-            ? $"Theme: AntD Dark ({PlatformHost.Platform})"
-            : $"Theme: AntD Light ({PlatformHost.Platform})";
-        App.ApplyTheme(Arena, theme, _configProvider.StyleCache);
-        ApplyMobileResponsiveLayout(App.RootNode);
+            ? $"Theme: AntD Mobile Dark ({PlatformHost.Platform})"
+            : $"Theme: AntD Mobile Light ({PlatformHost.Platform})";
+        App.ApplyTheme(Arena, theme, _configContext.StyleCache);
         Arena.MarkDirty(RootNode, DirtyFlags.Style | DirtyFlags.Layout | DirtyFlags.Paint);
         Pipeline.RequestFrame();
-    }
-
-    private void ApplyMobileResponsiveLayout(NodeId root)
-    {
-        if (root.IsNone || !Arena.IsAlive(root))
-        {
-            return;
-        }
-
-        // Adapt desktop-authored ShowcaseApp toolbar/card heights cleanly for narrow portrait phones
-        // without modifying shared desktop ShowcaseApp.wowui.
-        var child = Arena.GetTopology(root).FirstChild;
-        while (!child.IsNone)
-        {
-            var tag = Arena.GetTag(child);
-            if (tag == ElementTag.Button)
-            {
-                StyleResolver.SetInlineStyle(Arena, child, new StyleDeclaration
-                {
-                    Height = 52f,
-                    Padding = EdgeInsets.Symmetric(6f, 8f)
-                });
-            }
-            else if (tag == ElementTag.Div)
-            {
-                // Detect toolbar row (holds Button children) and give it breathing room for 52dp touch targets.
-                var grand = Arena.GetTopology(child).FirstChild;
-                if (!grand.IsNone && Arena.GetTag(grand) == ElementTag.Button)
-                {
-                    StyleResolver.SetInlineStyle(Arena, child, new StyleDeclaration
-                    {
-                        Height = 58f
-                    });
-                }
-            }
-
-            ApplyMobileResponsiveLayout(child);
-            child = Arena.GetTopology(child).NextSibling;
-        }
     }
 
     public void Dispose()

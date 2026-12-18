@@ -1,0 +1,208 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcDockGroupView"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcDockGroupView(
+  string GroupId = "",
+  IReadOnlyList<ArcDockPaneModel>? Panes = null,
+  string? ActivePaneId = null,
+  bool Focused = false,
+  Action<string>? OnSelectPane = null,
+  Action<string>? OnClosePane = null,
+  Action<string>? OnPinPane = null
+) {
+  return (
+    <div class="arc-dock-group"
+         class:arc-dock-group-focused={Focused}
+         onPointerDown={HandleGroupPointerDown}>
+      <div class="arc-dock-group-header"
+           class:arc-dock-group-header-focused={Focused}>
+        <div ref={_tabStripNode}
+             class="arc-dock-group-tabs"
+             onKeyDown={HandleTabStripKeyDown}>
+          @for (var entry in IndexedPanes; key: entry.Pane.PaneId) {
+            <ArcDockTab PaneId={entry.Pane.PaneId}
+                        Title={entry.Pane.Title}
+                        Icon={entry.Pane.Icon}
+                        Active={entry.IsActive}
+                        Modified={entry.Pane.Modified}
+                        CanClose={entry.Pane.CanClose}
+                        OnSelect={SelectPane}
+                        OnClose={ClosePane} />
+          }
+        </div>
+        <div class="arc-dock-group-actions">
+          @if (ActivePane is { CanPin: true }) {
+            <button class="arc-dock-group-action"
+                    class:arc-dock-group-action-active={ActivePane?.Pinned == true}
+                    tabindex="0"
+                    onClick={HandlePinActive}>
+              <ArcIcon Name={ArcIconName.Pin} Size={12f} />
+            </button>
+          }
+          @if (CanSplit) {
+            <button class="arc-dock-group-action"
+                    tabindex="0"
+                    onClick={HandleSplitGroup}>
+              <ArcIcon Name={ArcIconName.Columns2} Size={12f} />
+            </button>
+          }
+          @if (ActivePane is { CanClose: true }) {
+            <button class="arc-dock-group-action"
+                    tabindex="0"
+                    onClick={HandleCloseActive}>
+              <ArcIcon Name={ArcIconName.X} Size={12f} />
+            </button>
+          }
+        </div>
+      </div>
+      <div class="arc-dock-group-divider" />
+      <div ref={_bodyHostNode} class="arc-dock-group-body">
+        @if (ActivePane is { Subtitle.Length: > 0 }) {
+          <div class="arc-dock-group-subtitle-bar">
+            <text class="arc-dock-group-subtitle">{ActivePane?.Subtitle ?? string.Empty}</text>
+          </div>
+        }
+        @if (ActivePane is { Content: null, ContentText.Length: > 0 }) {
+          <text class="arc-dock-group-text">{ActivePane?.ContentText ?? string.Empty}</text>
+        }
+        @if (ActivePane is null && !HasSlot()) {
+          <div class="arc-dock-group-empty">
+            <text class="arc-dock-group-empty-text">No open panes</text>
+          </div>
+        }
+        <slot />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcDockToken">
+.arc-dock-group {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 120px;
+  min-height: 80px;
+  background: {token.SurfaceBg};
+  color: {token.ForegroundColor};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.RestingShadow};
+  overflow: hidden;
+
+  &.arc-dock-group-focused {
+    border-color: {token.AccentColor};
+  }
+}
+
+.arc-dock-group-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: {token.TabStripHeight};
+  padding: 2px {token.SmallGap};
+  gap: {token.SmallGap};
+  background: {token.TabStripBg};
+  flex-shrink: 0;
+
+  &.arc-dock-group-header-focused {
+    background: {token.HeaderFocusedBg};
+  }
+}
+
+.arc-dock-group-tabs {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  flex-grow: 1;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.arc-dock-group-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  padding: 0px 2px;
+  flex-shrink: 0;
+}
+
+.arc-dock-group-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextSecondaryColor};
+
+  &:hover {
+    background: {token.TabHoverBg};
+    color: {token.ForegroundColor};
+  }
+
+  &.arc-dock-group-action-active {
+    background: {token.AccentSubtleColor};
+    color: {token.AccentColor};
+  }
+}
+
+.arc-dock-group-divider {
+  height: {token.BorderWidth};
+  background: {token.BorderSubtleColor};
+  flex-shrink: 0;
+}
+
+.arc-dock-group-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: {token.PanePadding};
+  gap: {token.Gap};
+  overflow: auto;
+}
+
+.arc-dock-group-subtitle-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 2px {token.SmallGap};
+  background: {token.SurfaceMutedBg};
+  border-radius: {token.RadiusSM};
+  flex-shrink: 0;
+}
+
+.arc-dock-group-subtitle {
+  font-size: {token.FontSizeXS};
+  color: {token.TextMutedColor};
+}
+
+.arc-dock-group-text {
+  font-size: {token.FontSizeBase};
+  line-height: {token.Global.LeadingBody};
+  color: {token.ForegroundColor};
+}
+
+.arc-dock-group-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-grow: 1;
+  padding: {token.Global.Space4};
+}
+
+.arc-dock-group-empty-text {
+  font-size: {token.FontSizeSM};
+  color: {token.TextMutedColor};
+}
+</style>

@@ -1,0 +1,86 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcRating"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcRating(
+  float Value = 0f,
+  int Max = 5,
+  bool AllowHalf = false,
+  bool AllowClear = true,
+  bool ReadOnly = false,
+  bool Disabled = false,
+  ArcControlSize Size = ArcControlSize.Medium,
+  ArcIconName Icon = ArcIconName.Star,
+  Action<float>? OnChange = null,
+  Action<float>? OnHoverChange = null
+) {
+  return (
+    <div class="arc-rating"
+         class:arc-rating-sm={Size == ArcControlSize.Small}
+         class:arc-rating-lg={Size == ArcControlSize.Large}
+         class:arc-rating-readonly={ReadOnly}
+         state:disabled={EffectiveDisabled}
+         tabindex={IsInteractive ? 0 : -1}
+         onKeyDown={HandleKeyDown}
+         onPointerLeave={HandlePointerLeave}>
+      @for (var star in StarViews; key: star.Index) {
+        <button class="arc-rating-star"
+                class:arc-rating-star-full={star.IsFull}
+                class:arc-rating-star-half={star.IsHalf}
+                class:arc-rating-star-sm={Size == ArcControlSize.Small}
+                class:arc-rating-star-lg={Size == ArcControlSize.Large}
+                data-state={star.IsFull ? "full" : (star.IsHalf ? "half" : "empty")}
+                state:disabled={EffectiveDisabled}
+                tabindex="-1"
+                onClick={e => HandleStarPointerClick(star.Index, e)}
+                onPointerMove={e => HandleStarPointerMove(star.Index, e)}
+                onPointerEnter={e => HandleStarPointerMove(star.Index, e)}>
+          <ArcIcon Name={Icon} Size={ResolvedIconSize} Filled={star.IsFull} Color={star.Color} />
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcToggleToken">
+.arc-rating {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space1};
+  border-radius: {token.RadiusSM};
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+}
+
+.arc-rating-star {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-width: 0px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+
+  &.arc-rating-star-sm {
+    width: 18px;
+    height: 18px;
+  }
+
+  &.arc-rating-star-lg {
+    width: 30px;
+    height: 30px;
+  }
+}
+</style>

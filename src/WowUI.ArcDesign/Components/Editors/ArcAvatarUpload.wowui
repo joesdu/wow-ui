@@ -1,0 +1,162 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAvatarUpload"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAvatarUpload(
+  string? ImageUrl = null,
+  string Initials = "",
+  float SizePx = 72f,
+  bool Circular = true,
+  bool Disabled = false,
+  bool Uploading = false,
+  Action? OnPickFile = null,
+  Action? OnRemove = null
+) {
+  return (
+    <div class="arc-avatar-upload" class:arc-avatar-upload-disabled={Disabled}>
+      <button class="arc-avatar-upload-frame"
+              class:arc-avatar-upload-rounded={!Circular}
+              style:width={EffectiveSizePx}
+              style:height={EffectiveSizePx}
+              state:disabled={Disabled || Uploading}
+              tabindex={Disabled || Uploading ? -1 : 0}
+              onClick={PickFile}>
+        @if (HasImage) {
+          <img ref={_imageNode}
+               class="arc-avatar-upload-img"
+               style:width={EffectiveSizePx}
+               style:height={EffectiveSizePx} />
+        } @else if (!string.IsNullOrEmpty(FormattedInitials)) {
+          <text class="arc-avatar-upload-initials" style:fontSize={InitialsFontSize}>{FormattedInitials}</text>
+        } @else {
+          <ArcIcon Name={ArcIconName.User} Size={EffectiveSizePx * 0.44f} />
+        }
+        @if (Uploading) {
+          <div class="arc-avatar-upload-overlay">
+            <ArcIcon Name={ArcIconName.LoaderCircle} Size={20f} Spin={true} />
+          </div>
+        }
+      </button>
+      <div class="arc-avatar-upload-actions">
+        <button class="arc-avatar-upload-btn"
+                state:disabled={Disabled || Uploading}
+                tabindex={Disabled || Uploading ? -1 : 0}
+                onClick={PickFile}>
+          <ArcIcon Name={HasImage ? ArcIconName.Camera : ArcIconName.Upload} Size={13f} />
+          <text class="arc-avatar-upload-btn-text">{PrimaryActionLabel}</text>
+        </button>
+        @if (HasImage) {
+          <button class="arc-avatar-upload-btn arc-avatar-upload-remove"
+                  state:disabled={Disabled || Uploading}
+                  tabindex={Disabled || Uploading ? -1 : 0}
+                  onClick={Remove}>
+            <ArcIcon Name={ArcIconName.Trash2} Size={13f} />
+            <text class="arc-avatar-upload-btn-text">Remove</text>
+          </button>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcEditorToken">
+.arc-avatar-upload {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space4};
+
+  &.arc-avatar-upload-disabled {
+    opacity: 0.55;
+  }
+}
+
+.arc-avatar-upload-frame {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPill};
+  background: {token.SurfaceMuted};
+  color: {token.TextSecondary};
+  overflow: hidden;
+  flex-shrink: 0;
+
+  &:hover {
+    border-color: {token.Accent};
+  }
+
+  &.arc-avatar-upload-rounded {
+    border-radius: {token.RadiusPanel};
+  }
+}
+
+.arc-avatar-upload-img {
+  position: absolute;
+  inset: 0px;
+}
+
+.arc-avatar-upload-initials {
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-avatar-upload-overlay {
+  display: flex;
+  position: absolute;
+  inset: 0px;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+  color: #FFFFFF;
+}
+
+.arc-avatar-upload-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-avatar-upload-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space3};
+  gap: {token.Space1};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    border-color: {token.BorderStrong};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+
+  &.arc-avatar-upload-remove {
+    color: {token.Danger};
+
+    &:hover {
+      background: {token.DangerSubtle};
+      border-color: {token.Danger};
+    }
+  }
+}
+
+.arc-avatar-upload-btn-text {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+}
+</style>

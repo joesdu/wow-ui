@@ -1,0 +1,380 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAiChatScreen"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAiChatScreen(
+  IReadOnlyList<ArcChatSessionSummary>? Conversations = null,
+  string? ActiveConversationId = null,
+  IReadOnlyList<ArcChatMessage>? Messages = null,
+  bool Generating = false,
+  bool Compact = false,
+  IReadOnlyList<string>? StarterPrompts = null,
+  Action<string>? OnSelectConversation = null,
+  Action? OnNewConversation = null,
+  Action<string>? OnSendMessage = null,
+  Action? OnStopGeneration = null
+) {
+  return (
+    <div class="arc-aichat-screen" class:arc-aichat-compact={Compact}>
+      <div class="arc-aichat-sidebar">
+        <div class="arc-aichat-sidebar-head">
+          <div class="arc-aichat-sidebar-brand">
+            <ArcIcon Name={ArcIconName.Sparkles} Size={15f} />
+            <text class="arc-aichat-sidebar-title">Conversations</text>
+          </div>
+          <ArcButton Text="New"
+                     Variant={ArcButtonVariant.Outline}
+                     Size={ArcControlSize.Small}
+                     Icon={ArcIconName.Plus}
+                     OnClick={CreateNewConversation} />
+        </div>
+        <div class="arc-aichat-divider" />
+        <div class="arc-aichat-session-list">
+          @if (SafeConversations.Count == 0) {
+            <div class="arc-aichat-empty-sessions">
+              <text class="arc-aichat-empty-text">No conversations yet.</text>
+            </div>
+          } @else {
+            @for (var item in IndexedConversations; key: item.Session.Id) {
+              <button class="arc-aichat-session-item"
+                      class:arc-aichat-session-active={item.IsActive}
+                      state:selected={item.IsActive}
+                      tabindex="0"
+                      onClick={() => SelectConversation(item.Session.Id)}>
+                <div class="arc-aichat-session-top">
+                  <text class="arc-aichat-session-name">{item.Session.Title}</text>
+                  @if (item.Session.UnreadCount > 0) {
+                    <ArcBadge Count={item.Session.UnreadCount} Status={ArcStatus.Info} Pill={true} />
+                  }
+                </div>
+                @if (!string.IsNullOrEmpty(item.Session.Preview)) {
+                  <text class="arc-aichat-session-preview">{item.Session.Preview}</text>
+                }
+                @if (!string.IsNullOrEmpty(item.Session.UpdatedAt)) {
+                  <text class="arc-aichat-session-time">{item.Session.UpdatedAt}</text>
+                }
+              </button>
+            }
+          }
+        </div>
+      </div>
+
+      <div class="arc-aichat-vdivider" />
+
+      <div class="arc-aichat-main">
+        <div class="arc-aichat-topbar">
+          <div class="arc-aichat-topbar-left">
+            <text class="arc-aichat-active-title">{ActiveConversationTitle}</text>
+            <ArcBadge Text={Generating ? "Generating" : "Ready"}
+                      Status={Generating ? ArcStatus.Info : ArcStatus.Success}
+                      Dot={true} />
+          </div>
+          <text class="arc-aichat-msg-count">{MessageCountLabel}</text>
+        </div>
+        <div class="arc-aichat-divider" />
+
+        <div class="arc-aichat-body">
+          @if (ShowStarterPrompts) {
+            <div class="arc-aichat-welcome">
+              <div class="arc-aichat-welcome-mark">
+                <ArcIcon Name={ArcIconName.Sparkles} Size={22f} />
+              </div>
+              <text class="arc-aichat-welcome-title">How can I help today?</text>
+              <text class="arc-aichat-welcome-sub">Choose a starter prompt below or write a message to begin.</text>
+              <div class="arc-aichat-starters">
+                @for (var starter in IndexedStarterPrompts; key: starter.Index) {
+                  <button class="arc-aichat-starter-card"
+                          tabindex="0"
+                          onClick={() => SendStarterPrompt(starter.Prompt)}>
+                    <ArcIcon Name={ArcIconName.Lightbulb} Size={14f} />
+                    <text class="arc-aichat-starter-text">{starter.Prompt}</text>
+                  </button>
+                }
+              </div>
+            </div>
+          } @else {
+            <ArcChatThread Messages={Messages} Streaming={Generating} Compact={Compact} />
+          }
+        </div>
+
+        <div class="arc-aichat-composer-wrap">
+          <ArcChatComposer Value={DraftText}
+                           Placeholder="Ask anything or type / for commands..."
+                           Generating={Generating}
+                           Compact={Compact}
+                           OnValueChange={HandleDraftChange}
+                           OnSend={HandleSendMessage}
+                           OnStop={HandleStopGeneration} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcBlockToken">
+.arc-aichat-screen {
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  min-height: 440px;
+  background: {token.Surface};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+}
+
+.arc-aichat-sidebar {
+  display: flex;
+  flex-direction: column;
+  width: {token.SidebarWidth};
+  flex-shrink: 0;
+  background: {token.SurfaceMuted};
+}
+
+.arc-aichat-sidebar-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+  height: {token.HeaderHeight};
+  padding: 0px {token.Space3};
+}
+
+.arc-aichat-compact .arc-aichat-sidebar-head {
+  height: {token.HeaderHeightCompact};
+  padding: 0px {token.Space2};
+}
+
+.arc-aichat-sidebar-brand {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  color: {token.Accent};
+}
+
+.arc-aichat-sidebar-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-aichat-session-list {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: {token.Space2};
+  gap: {token.Space1};
+  overflow-y: auto;
+}
+
+.arc-aichat-empty-sessions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Space5};
+}
+
+.arc-aichat-empty-text {
+  font-size: {token.TypeSM};
+  color: {token.TextMuted};
+}
+
+.arc-aichat-session-item {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: {token.Space2} {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.Surface};
+    border-color: {token.BorderSubtle};
+  }
+
+  &.arc-aichat-session-active {
+    background: {token.Surface};
+    border-color: {token.Accent};
+    box-shadow: {token.ShadowResting};
+  }
+}
+
+.arc-aichat-compact .arc-aichat-session-item {
+  padding: {token.Space1} {token.Space2};
+}
+
+.arc-aichat-session-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-aichat-session-name {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-aichat-session-preview {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-aichat-session-time {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-aichat-vdivider {
+  width: 1px;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-aichat-divider {
+  height: 1px;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-aichat-main {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 0px;
+  background: {token.Background};
+}
+
+.arc-aichat-topbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space3};
+  height: {token.HeaderHeight};
+  padding: 0px {token.BlockPadding};
+  background: {token.Surface};
+}
+
+.arc-aichat-compact .arc-aichat-topbar {
+  height: {token.HeaderHeightCompact};
+  padding: 0px {token.BlockPaddingCompact};
+}
+
+.arc-aichat-topbar-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  min-width: 0px;
+}
+
+.arc-aichat-active-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-aichat-msg-count {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+  flex-shrink: 0;
+}
+
+.arc-aichat-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  overflow-y: auto;
+}
+
+.arc-aichat-welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-grow: 1;
+  padding: {token.BlockPadding};
+  gap: {token.Space3};
+}
+
+.arc-aichat-welcome-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: {token.RadiusPanel};
+  background: {token.AccentSubtle};
+  color: {token.Accent};
+}
+
+.arc-aichat-welcome-title {
+  font-size: {token.TypeXL};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-aichat-welcome-sub {
+  font-size: {token.TypeSM};
+  color: {token.TextSecondary};
+}
+
+.arc-aichat-starters {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  width: 100%;
+  max-width: 560px;
+  gap: {token.Space2};
+}
+
+.arc-aichat-starter-card {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  padding: {token.Space3};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  color: {token.Accent};
+
+  &:hover {
+    border-color: {token.Accent};
+    background: {token.AccentSubtle};
+  }
+}
+
+.arc-aichat-starter-text {
+  font-size: {token.TypeSM};
+  line-height: {token.LeadingBody};
+  color: {token.Foreground};
+}
+
+.arc-aichat-composer-wrap {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space3};
+  background: {token.Surface};
+}
+
+.arc-aichat-compact .arc-aichat-composer-wrap {
+  padding: {token.Space2};
+}
+</style>

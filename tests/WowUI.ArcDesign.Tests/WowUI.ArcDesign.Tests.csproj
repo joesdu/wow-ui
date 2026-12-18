@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>WowUI.ArcDesign.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\WowUI.ArcDesign\WowUI.ArcDesign.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Layout\WowUI.Layout.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Controls\WowUI.Controls.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Rendering.Web\WowUI.Rendering.Web.csproj" />
+    <ProjectReference Include="..\..\samples\WowUI.Demo.ArcGallery\WowUI.Demo.ArcGallery.csproj" />
+  </ItemGroup>
+</Project>

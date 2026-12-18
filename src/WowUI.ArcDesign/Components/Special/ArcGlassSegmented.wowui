@@ -1,0 +1,77 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcGlassSegmented"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcGlassSegmented(
+  IReadOnlyList<string>? Options = null,
+  int SelectedIndex = 0,
+  Action<int>? OnChange = null
+) {
+  return (
+    <div class="arc-glass-segmented" tabindex="0" onKeyDown={HandleKeyDown}>
+      @for (var opt in OptionViews; key: opt.Index) {
+        <button class="arc-glass-segmented-item"
+                class:arc-glass-segmented-item-active={opt.Selected}
+                state:selected={opt.Selected}
+                tabindex="0"
+                onClick={() => SelectIndex(opt.Index)}>
+          <text class="arc-glass-segmented-label">{opt.Label}</text>
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-glass-segmented {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusControl};
+  background: {token.GlassTrackBg};
+  box-shadow: {token.GlassShadow};
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-glass-segmented-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.GlassHoverBg};
+    color: {token.Foreground};
+  }
+
+  &.arc-glass-segmented-item-active {
+    background: {token.GlassActiveBg};
+    border-color: {token.GlassBorder};
+    color: {token.Foreground};
+    box-shadow: {token.ShadowResting};
+  }
+}
+
+.arc-glass-segmented-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  line-height: {token.LeadingDisplay};
+}
+</style>

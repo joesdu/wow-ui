@@ -29,9 +29,18 @@ public sealed class AsyncFirstArchitectureTests
     {
         var scheduler = new ReactiveScheduler();
         var wakeCount = 0;
-        scheduler.FrameWorkEnqueued += () => Interlocked.Increment(ref wakeCount);
+        using var workPosted = new ManualResetEventSlim(false);
+        scheduler.FrameWorkEnqueued += () =>
+        {
+            Interlocked.Increment(ref wakeCount);
+            workPosted.Set();
+        };
 
-        var dispatcher = scheduler.CreateDispatcher(() => Interlocked.Increment(ref wakeCount));
+        var dispatcher = scheduler.CreateDispatcher(() =>
+        {
+            Interlocked.Increment(ref wakeCount);
+            workPosted.Set();
+        });
         var uiThreadId = Environment.CurrentManagedThreadId;
 
         var arena = new NodeArena();
@@ -51,12 +60,8 @@ public sealed class AsyncFirstArchitectureTests
         {
             var workflow = RunBackgroundThenMutateUiAsync();
 
-            // Wait until the background Task posts its continuation back onto the UI scheduler
-            var deadline = Environment.TickCount64 + 3000;
-            while (!scheduler.HasPendingFrameActions && Environment.TickCount64 < deadline)
-            {
-                await Task.Delay(5);
-            }
+            // Wait on the UI thread without capturing UiSynchronizationContext (await Task.Delay would deadlock on dispatcher!)
+            Assert.True(workPosted.Wait(TimeSpan.FromSeconds(5)));
 
             Assert.True(scheduler.HasPendingFrameActions);
             Assert.True(Volatile.Read(ref wakeCount) >= 1);

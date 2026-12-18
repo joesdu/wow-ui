@@ -1,0 +1,136 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcHoloCard"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcHoloCard(
+  string? Title = null,
+  string? Subtitle = null,
+  string? Badge = null,
+  float TiltX = 0f,
+  float TiltY = 0f
+) {
+  return (
+    <div ref={_cardNode}
+         class="arc-holo-card"
+         class:arc-holo-card-tilted={IsTilted}
+         style:translateX={ParallaxX}
+         style:translateY={ParallaxY}
+         onPointerMove={HandlePointerMove}
+         onPointerLeave={HandlePointerLeave}>
+      <path ref={_sheenNode} class="arc-holo-sheen-canvas" />
+      <div class="arc-holo-content">
+        @if (HasHeader) {
+          <div class="arc-holo-header">
+            <div class="arc-holo-header-text">
+              @if (!string.IsNullOrEmpty(Title)) {
+                <text class="arc-holo-title">{Title}</text>
+              }
+              @if (!string.IsNullOrEmpty(Subtitle)) {
+                <text class="arc-holo-subtitle">{Subtitle}</text>
+              }
+            </div>
+            @if (!string.IsNullOrEmpty(Badge)) {
+              <div class="arc-holo-badge">
+                <text class="arc-holo-badge-text">{Badge}</text>
+              </div>
+            }
+          </div>
+        }
+        <div class="arc-holo-body">
+          <slot />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-holo-card {
+  display: flex;
+  position: relative;
+  flex-direction: column;
+  min-width: 220px;
+  background: {token.GlassBgStrong};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusSurface};
+  box-shadow: {token.GlassShadow};
+  overflow: hidden;
+
+  &.arc-holo-card-tilted {
+    border-color: {token.Accent};
+    box-shadow: {token.ShadowFloating};
+  }
+}
+
+.arc-holo-sheen-canvas {
+  display: flex;
+  position: absolute;
+  inset: 0px;
+  z-index: 0;
+}
+
+.arc-holo-content {
+  display: flex;
+  position: relative;
+  flex-direction: column;
+  gap: {token.Space3};
+  padding: {token.CardPadding};
+  z-index: 1;
+}
+
+.arc-holo-header {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: {token.Space3};
+}
+
+.arc-holo-header-text {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 2px;
+}
+
+.arc-holo-title {
+  font-size: {token.TypeLG};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-holo-subtitle {
+  font-size: {token.TypeSM};
+  line-height: {token.LeadingBody};
+  color: {token.TextSecondary};
+}
+
+.arc-holo-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 8px;
+  border-radius: {token.RadiusPill};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Accent};
+  background: {token.AccentSubtle};
+  flex-shrink: 0;
+}
+
+.arc-holo-badge-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Accent};
+}
+
+.arc-holo-body {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+}
+</style>

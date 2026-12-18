@@ -1,0 +1,56 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcWaveText"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcWaveText(
+  string Text = "",
+  bool Active = true,
+  float AmplitudePx = 5f,
+  float PhaseRadians = 0f
+) {
+  return (
+    <div ref={_waveNode}
+         class="arc-wave-text"
+         class:arc-wave-text-active={Active}
+         data-active={Active ? "true" : "false"}>
+      @for (var ch in WaveCharacters; key: ch.Index) {
+        <div class="arc-wave-char"
+             class:arc-wave-space={ch.IsSpace}
+             style:translate-y={ch.OffsetY}>
+          <text class="arc-wave-glyph">{ch.Text}</text>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-wave-text {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: {token.Space2} 0px;
+  color: {token.Foreground};
+}
+
+.arc-wave-char {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+
+  &.arc-wave-space {
+    min-width: 5px;
+  }
+}
+
+.arc-wave-glyph {
+  font-size: {token.TypeLG};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+</style>

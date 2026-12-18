@@ -1,0 +1,119 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcIconMorph"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcIconMorph(
+  ArcIconName FromIcon = ArcIconName.Menu,
+  ArcIconName ToIcon = ArcIconName.X,
+  bool Active = false,
+  ArcButtonVariant Variant = ArcButtonVariant.Ghost,
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool Disabled = false,
+  bool Pill = false,
+  Action<bool>? OnToggle = null
+) {
+  return (
+    <button class="arc-icon-morph"
+            class:arc-icon-morph-active={Active}
+            class:arc-icon-morph-default={Variant == ArcButtonVariant.Default}
+            class:arc-icon-morph-primary={Variant == ArcButtonVariant.Primary}
+            class:arc-icon-morph-secondary={Variant == ArcButtonVariant.Secondary}
+            class:arc-icon-morph-outline={Variant == ArcButtonVariant.Outline}
+            class:arc-icon-morph-sm={Size == ArcControlSize.Small}
+            class:arc-icon-morph-lg={Size == ArcControlSize.Large}
+            class:arc-icon-morph-pill={Pill}
+            state:disabled={EffectiveDisabled}
+            state:active={Active}
+            data-active={Active ? "true" : "false"}
+            tabindex={EffectiveDisabled ? -1 : 0}
+            onClick={HandleClick}
+            onKeyDown={HandleKeyDown}>
+      <div class="arc-icon-morph-stage" ref={_stageNode}>
+        <ArcIcon Name={Active ? ToIcon : FromIcon} Size={ResolvedIconSize} />
+      </div>
+    </button>
+  );
+}
+
+<style scoped lang="less" token="ArcButtonToken">
+.arc-icon-morph {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: {token.ActionSizeMD};
+  height: {token.ActionSizeMD};
+  border-radius: {token.RadiusControl};
+  border-width: 0px;
+  border-color: transparent;
+  background: transparent;
+  color: {token.GhostColor};
+
+  &:hover {
+    background: {token.GhostBgHover};
+  }
+
+  &:active {
+    background: {token.GhostBgActive};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-icon-morph-sm {
+    width: {token.ActionSizeSM};
+    height: {token.ActionSizeSM};
+  }
+
+  &.arc-icon-morph-lg {
+    width: {token.ActionSizeLG};
+    height: {token.ActionSizeLG};
+  }
+
+  &.arc-icon-morph-default {
+    background: {token.DefaultBg};
+    border-width: {token.EdgeWidth};
+    border-color: {token.DefaultBorder};
+    color: {token.DefaultColor};
+  }
+
+  &.arc-icon-morph-primary {
+    background: {token.PrimaryBg};
+    color: {token.PrimaryColor};
+  }
+
+  &.arc-icon-morph-secondary {
+    background: {token.SecondaryBg};
+    color: {token.SecondaryColor};
+  }
+
+  &.arc-icon-morph-outline {
+    background: transparent;
+    border-width: {token.EdgeWidth};
+    border-color: {token.OutlineBorder};
+  }
+
+  &.arc-icon-morph-active {
+    background: {token.ActiveBg};
+    color: {token.ActiveColor};
+  }
+
+  &.arc-icon-morph-pill {
+    border-radius: {token.RadiusPill};
+  }
+}
+
+.arc-icon-morph-stage {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+</style>

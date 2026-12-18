@@ -1,0 +1,153 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcExpandingSearch"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcExpandingSearch(
+  bool Expanded = false,
+  string Query = "",
+  string Placeholder = "Search...",
+  float ExpandedWidth = 220f,
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool Disabled = false,
+  Action<string>? OnSearch = null,
+  Action<string>? OnChange = null,
+  Action<bool>? OnExpandedChange = null
+) {
+  return (
+    <div class="arc-expanding-search"
+         class:arc-expanding-search-sm={Size == ArcControlSize.Small}
+         class:arc-expanding-search-lg={Size == ArcControlSize.Large}
+         class:arc-expanding-search-expanded={Expanded}
+         class:arc-expanding-search-focused={IsFocused}
+         state:disabled={Disabled}
+         style:width={EffectiveWidth}>
+      @if (!Expanded) {
+        <button class="arc-expanding-search-trigger"
+                tabindex={Disabled ? -1 : 0}
+                state:disabled={Disabled}
+                onClick={Expand}>
+          <ArcIcon Name={ArcIconName.Search} Size={EffectiveIconSize} />
+        </button>
+      } @else {
+        <div class="arc-expanding-search-icon">
+          <ArcIcon Name={ArcIconName.Search} Size={EffectiveIconSize} />
+        </div>
+        <input ref={_inputNode}
+               class="arc-expanding-search-input"
+               class:arc-expanding-search-placeholder={IsShowingPlaceholder}
+               state:disabled={Disabled}
+               onFocus={HandleFocus}
+               onBlur={HandleBlur}
+               onKeyDown={HandleKeyDown}
+               onTextInput={HandleTextInput}
+               onPointerDown={HandlePointerDown}>{DisplayText}</input>
+        <button class="arc-expanding-search-close"
+                tabindex="-1"
+                state:disabled={Disabled}
+                onClick={HandleCloseClick}>
+          <ArcIcon Name={ArcIconName.X} Size={13f} />
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFieldToken">
+.arc-expanding-search {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  height: {token.ControlHeightMD};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+  overflow: hidden;
+
+  &:hover {
+    border-color: {token.BorderHover};
+  }
+
+  &.arc-expanding-search-sm {
+    height: {token.ControlHeightSM};
+  }
+
+  &.arc-expanding-search-lg {
+    height: {token.ControlHeightLG};
+  }
+
+  &.arc-expanding-search-expanded {
+    justify-content: flex-start;
+    padding: 0px {token.PaddingXSM};
+    gap: {token.GapSM};
+  }
+
+  &.arc-expanding-search-focused {
+    border-color: {token.BorderFocus};
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    background: {token.DisabledBg};
+    border-color: {token.BorderSubtle};
+    opacity: 0.6;
+    box-shadow: none;
+  }
+}
+
+.arc-expanding-search-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  color: {token.IconColor};
+
+  &:hover {
+    color: {token.IconHoverColor};
+  }
+}
+
+.arc-expanding-search-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: {token.IconColor};
+}
+
+.arc-expanding-search-input {
+  flex-grow: 1;
+  min-width: 0px;
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.FontSizeMD};
+  line-height: {token.LineHeight};
+
+  &.arc-expanding-search-placeholder {
+    color: {token.PlaceholderColor};
+  }
+}
+
+.arc-expanding-search-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.IconColor};
+
+  &:hover {
+    background: {token.ControlTrack};
+    color: {token.IconHoverColor};
+  }
+}
+</style>

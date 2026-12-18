@@ -1,0 +1,59 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSlotText"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSlotText(
+  string Text = "",
+  string? PreviousText = null,
+  bool Monospace = true,
+  int DurationMs = 280
+) {
+  return (
+    <div ref={_containerNode}
+         class="arc-slot-text"
+         class:arc-slot-mono={Monospace}
+         data-roll-gen={RollGenerationAttr}>
+      @for (var col in Columns; key: col.Index) {
+        <div class="arc-slot-cell" class:arc-slot-changed={col.Changed}>
+          <text class="arc-slot-glyph" class:arc-slot-glyph-mono={Monospace}>{col.CurrentChar}</text>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-slot-text {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  overflow: hidden;
+  color: {token.Foreground};
+}
+
+.arc-slot-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: {token.RadiusXS};
+
+  &.arc-slot-changed {
+    color: {token.Accent};
+  }
+}
+
+.arc-slot-glyph {
+  font-size: {token.TypeXL};
+  font-weight: {token.WeightSemibold};
+  line-height: 1.25;
+
+  &.arc-slot-glyph-mono {
+    font-family: monospace;
+  }
+}
+</style>

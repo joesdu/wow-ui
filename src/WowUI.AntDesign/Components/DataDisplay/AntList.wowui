@@ -1,14 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits WowComponent
-@typeparam TItem
-@typeparam TKey where TKey : notnull
-@stylekey "AntList"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits WowComponent;
+@stylekey "AntList";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div class="ant-list" />
-</template>
+@component AntList<TItem, TKey>() where TKey : notnull {
+  return (
+    <div class="ant-list" />
+  );
+}
 
 <style scoped lang="less" token="ListToken">
 .ant-list {

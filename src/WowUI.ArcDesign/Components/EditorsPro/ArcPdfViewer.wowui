@@ -1,0 +1,478 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcPdfViewer"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcPdfViewer(
+  string DocumentTitle = "Document",
+  IReadOnlyList<ArcPdfPageContent>? Pages = null,
+  int CurrentPage = 1,
+  int ZoomPercent = 100,
+  bool ShowThumbnails = true,
+  bool ShowOutline = false,
+  string SearchQuery = "",
+  Action<int>? OnPageChange = null
+) {
+  return (
+    <div class="arc-pdf" tabindex="0" onKeyDown={HandleKeyDown}>
+      <div class="arc-pdf-toolbar">
+        <div class="arc-pdf-title-group">
+          <ArcIcon Name={ArcIconName.FileText} Size={15f} />
+          <text class="arc-pdf-title">{DocumentTitle}</text>
+          @if (!string.IsNullOrEmpty(SearchQuery)) {
+            <div class="arc-pdf-search-badge">
+              <ArcIcon Name={ArcIconName.Search} Size={11f} />
+              <text class="arc-pdf-search-text">{SearchHitSummary}</text>
+            </div>
+          }
+        </div>
+
+        <div class="arc-pdf-controls">
+          <button class="arc-pdf-btn"
+                  class:arc-pdf-btn-active={ShowThumbnails}
+                  tabindex="0"
+                  onClick={ToggleThumbnails}>
+            <ArcIcon Name={ArcIconName.PanelLeft} Size={13f} />
+          </button>
+          <button class="arc-pdf-btn"
+                  class:arc-pdf-btn-active={ShowOutline}
+                  tabindex="0"
+                  onClick={ToggleOutline}>
+            <ArcIcon Name={ArcIconName.BookOpen} Size={13f} />
+          </button>
+
+          <span class="arc-pdf-sep" />
+
+          <button class="arc-pdf-btn"
+                  state:disabled={!CanPrev}
+                  tabindex={CanPrev ? 0 : -1}
+                  onClick={PrevPage}>
+            <ArcIcon Name={ArcIconName.ChevronLeft} Size={13f} />
+          </button>
+          <text class="arc-pdf-page-indicator">{PageIndicatorText}</text>
+          <button class="arc-pdf-btn"
+                  state:disabled={!CanNext}
+                  tabindex={CanNext ? 0 : -1}
+                  onClick={NextPage}>
+            <ArcIcon Name={ArcIconName.ChevronRight} Size={13f} />
+          </button>
+
+          <span class="arc-pdf-sep" />
+
+          <button class="arc-pdf-btn"
+                  state:disabled={!CanZoomOut}
+                  tabindex={CanZoomOut ? 0 : -1}
+                  onClick={ZoomOut}>
+            <ArcIcon Name={ArcIconName.ZoomOut} Size={13f} />
+          </button>
+          <button class="arc-pdf-zoom-btn" tabindex="0" onClick={ResetZoom}>
+            <text class="arc-pdf-zoom-text">{ZoomLabelText}</text>
+          </button>
+          <button class="arc-pdf-btn"
+                  state:disabled={!CanZoomIn}
+                  tabindex={CanZoomIn ? 0 : -1}
+                  onClick={ZoomIn}>
+            <ArcIcon Name={ArcIconName.ZoomIn} Size={13f} />
+          </button>
+        </div>
+      </div>
+
+      <div class="arc-pdf-workspace">
+        @if (ShowThumbnails && ThumbnailItems.Count > 0) {
+          <div class="arc-pdf-thumbs">
+            @for (var thumb in ThumbnailItems; key: thumb.PageNumber) {
+              <button class="arc-pdf-thumb"
+                      class:arc-pdf-thumb-active={thumb.IsActive}
+                      class:arc-pdf-thumb-hit={thumb.IsSearchHit}
+                      tabindex="0"
+                      onClick={() => GoToPage(thumb.PageNumber)}>
+                <div class="arc-pdf-thumb-top">
+                  <text class="arc-pdf-thumb-num">{thumb.PageNumberText}</text>
+                  @if (thumb.IsSearchHit) {
+                    <span class="arc-pdf-hit-dot" />
+                  }
+                </div>
+                <text class="arc-pdf-thumb-title">{thumb.Title}</text>
+              </button>
+            }
+          </div>
+        }
+
+        @if (ShowOutline && ThumbnailItems.Count > 0) {
+          <div class="arc-pdf-outline">
+            <text class="arc-pdf-outline-heading">Outline</text>
+            @for (var item in ThumbnailItems; key: item.PageNumber) {
+              <button class="arc-pdf-outline-item"
+                      class:arc-pdf-outline-active={item.IsActive}
+                      tabindex="0"
+                      onClick={() => GoToPage(item.PageNumber)}>
+                <text class="arc-pdf-outline-label">{item.OutlineLabel}</text>
+                <text class="arc-pdf-outline-page">{item.PageNumberText}</text>
+              </button>
+            }
+          </div>
+        }
+
+        <div class="arc-pdf-canvas">
+          @if (ActivePage is null) {
+            <div class="arc-pdf-empty">
+              <ArcIcon Name={ArcIconName.FileText} Size={24f} />
+              <text class="arc-pdf-empty-text">No pages loaded</text>
+            </div>
+          } @else {
+            <div class="arc-pdf-sheet" style:width={SheetWidthPx}>
+              @if (!string.IsNullOrEmpty(ActivePageSection)) {
+                <text class="arc-pdf-sheet-section">{ActivePageSection}</text>
+              }
+              <text class="arc-pdf-sheet-title" style:fontSize={TitleFontSizePx}>{ActivePageTitle}</text>
+              <div class="arc-pdf-sheet-divider" />
+              <div class="arc-pdf-sheet-body">
+                @for (var para in ActiveParagraphs; key: para.Index) {
+                  <text class="arc-pdf-sheet-para" style:fontSize={BodyFontSizePx}>{para.Text}</text>
+                }
+              </div>
+              <div class="arc-pdf-sheet-footer">
+                <text class="arc-pdf-sheet-footer-text">{DocumentTitle}</text>
+                <text class="arc-pdf-sheet-footer-text">{PageIndicatorText}</text>
+              </div>
+            </div>
+          }
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-pdf {
+  display: flex;
+  flex-direction: column;
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+}
+
+.arc-pdf-toolbar {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Space2} {token.Space3};
+  gap: {token.Space2};
+  background: {token.Surface};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.Border};
+}
+
+.arc-pdf-title-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  color: {token.TextSecondary};
+}
+
+.arc-pdf-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-pdf-search-badge {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  padding: 1px {token.Space2};
+  background: {token.AccentSubtle};
+  border-radius: {token.RadiusSM};
+  color: {token.AccentStrong};
+}
+
+.arc-pdf-search-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.AccentStrong};
+}
+
+.arc-pdf-controls {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+}
+
+.arc-pdf-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeSM};
+  height: {token.ControlSizeSM};
+  background: transparent;
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusControl};
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    border-color: {token.Border};
+    color: {token.Foreground};
+  }
+
+  &.arc-pdf-btn-active {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+    color: {token.AccentStrong};
+  }
+
+  &:disabled {
+    opacity: 0.4;
+  }
+}
+
+.arc-pdf-zoom-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+}
+
+.arc-pdf-zoom-text {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-pdf-page-indicator {
+  min-width: 56px;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-pdf-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0px {token.Space1};
+  background: {token.Border};
+  flex-shrink: 0;
+}
+
+.arc-pdf-workspace {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  min-height: 280px;
+}
+
+.arc-pdf-thumbs {
+  display: flex;
+  flex-direction: column;
+  width: 128px;
+  padding: {token.Space2};
+  gap: {token.Space2};
+  background: {token.Surface};
+  border-width: 0px 1px 0px 0px;
+  border-color: {token.Border};
+  overflow-y: scroll;
+  flex-shrink: 0;
+}
+
+.arc-pdf-thumb {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space2};
+  gap: {token.Space1};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &.arc-pdf-thumb-active {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+  }
+}
+
+.arc-pdf-thumb-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.arc-pdf-thumb-num {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.TextSecondary};
+}
+
+.arc-pdf-hit-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: {token.RadiusPill};
+  background: {token.Warning};
+}
+
+.arc-pdf-thumb-title {
+  font-size: {token.TypeXS};
+  color: {token.Foreground};
+}
+
+.arc-pdf-outline {
+  display: flex;
+  flex-direction: column;
+  width: 176px;
+  padding: {token.Space2};
+  gap: {token.Space1};
+  background: {token.Surface};
+  border-width: 0px 1px 0px 0px;
+  border-color: {token.Border};
+  overflow-y: scroll;
+  flex-shrink: 0;
+}
+
+.arc-pdf-outline-heading {
+  padding: {token.Space1} {token.Space2};
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.TextMuted};
+}
+
+.arc-pdf-outline-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Space1} {token.Space2};
+  gap: {token.Space2};
+  background: transparent;
+  border-radius: {token.RadiusSM};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+  }
+
+  &.arc-pdf-outline-active {
+    background: {token.AccentSubtle};
+  }
+}
+
+.arc-pdf-outline-label {
+  font-size: {token.TypeXS};
+  color: {token.Foreground};
+}
+
+.arc-pdf-outline-page {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+  flex-shrink: 0;
+}
+
+.arc-pdf-canvas {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-grow: 1;
+  padding: {token.Space4};
+  overflow-x: scroll;
+  overflow-y: scroll;
+}
+
+.arc-pdf-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Space6};
+  gap: {token.Space2};
+  color: {token.TextMuted};
+}
+
+.arc-pdf-empty-text {
+  font-size: {token.TypeSM};
+  color: {token.TextMuted};
+}
+
+.arc-pdf-sheet {
+  display: flex;
+  flex-direction: column;
+  min-height: 240px;
+  padding: {token.Space6};
+  gap: {token.Space3};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusSM};
+  box-shadow: {token.ShadowRaised};
+}
+
+.arc-pdf-sheet-section {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Accent};
+}
+
+.arc-pdf-sheet-title {
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-pdf-sheet-divider {
+  height: 1px;
+  background: {token.BorderSubtle};
+}
+
+.arc-pdf-sheet-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: {token.Space2};
+}
+
+.arc-pdf-sheet-para {
+  line-height: {token.LeadingBody};
+  color: {token.TextSecondary};
+}
+
+.arc-pdf-sheet-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Space2} 0px 0px 0px;
+  border-width: 1px 0px 0px 0px;
+  border-color: {token.BorderSubtle};
+}
+
+.arc-pdf-sheet-footer-text {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+</style>

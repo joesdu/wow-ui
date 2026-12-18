@@ -1,0 +1,205 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTreeTable"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTreeTable(
+  IReadOnlyList<ArcTreeTableColumn>? Columns = null,
+  IReadOnlyList<ArcTreeTableRow>? Rows = null,
+  IReadOnlyList<string>? ExpandedKeys = null,
+  string? SelectedKey = null,
+  bool Compact = false,
+  bool Bordered = true,
+  string EmptyText = "No data",
+  Action<string, bool>? OnToggleExpand = null,
+  Action<ArcTreeTableRow>? OnRowSelect = null
+) {
+  return (
+    <div class="arc-treetable"
+         class:arc-treetable-bordered={Bordered}
+         class:arc-treetable-compact={Compact}>
+      <div class="arc-treetable-head">
+        @for (var col in SafeColumns; key: col.Key) {
+          <div class="arc-treetable-th"
+               class:arc-treetable-col-flex={col.Width <= 0f}
+               class:arc-treetable-align-right={col.AlignRight}
+               style:width={col.Width > 0f ? CssLength.Px(col.Width) : CssLength.Auto}>
+            <text class="arc-treetable-th-text">{col.Title}</text>
+          </div>
+        }
+      </div>
+      <div class="arc-treetable-body">
+        @if (VisibleRows.Count == 0) {
+          <div class="arc-treetable-empty">
+            <text class="arc-treetable-empty-text">{EmptyText}</text>
+          </div>
+        } @else {
+          @for (var row in VisibleRows; key: row.Row.Key) {
+            <div class="arc-treetable-row"
+                 class:arc-treetable-row-selected={row.IsSelected}
+                 class:arc-treetable-row-disabled={row.Row.Disabled}
+                 onClick={() => SelectRow(row.Row.Key)}>
+              @for (var cell in row.Cells; key: cell.CellKey) {
+                <div class="arc-treetable-cell"
+                     class:arc-treetable-col-flex={cell.Width <= 0f}
+                     class:arc-treetable-align-right={cell.AlignRight}
+                     style:width={cell.Width > 0f ? CssLength.Px(cell.Width) : CssLength.Auto}
+                     style:padding={cell.Padding}>
+                  @if (cell.IsTreeColumn) {
+                    <button class="arc-treetable-expander"
+                            tabindex={row.HasChildren ? 0 : -1}
+                            onClick={(RoutedEvent evt) => HandleToggleClick(evt, row.Row.Key, row.HasChildren)}>
+                      @if (row.HasChildren) {
+                        <ArcIcon Name={row.IsExpanded ? ArcIconName.ChevronDown : ArcIconName.ChevronRight} Size={13f} />
+                      }
+                    </button>
+                    @if (row.Row.Icon != ArcIconName.None) {
+                      <ArcIcon Name={row.Row.Icon} Size={14f} />
+                    }
+                  }
+                  <text class="arc-treetable-cell-text">{cell.Text}</text>
+                </div>
+              }
+            </div>
+          }
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcTableToken">
+.arc-treetable {
+  display: flex;
+  flex-direction: column;
+  background: {token.Surface};
+  color: {token.Foreground};
+  border-radius: {token.RadiusPanel};
+  overflow: hidden;
+
+  &.arc-treetable-bordered {
+    border-width: {token.EdgeWidth};
+    border-color: {token.Border};
+  }
+}
+
+.arc-treetable-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: {token.HeaderHeight};
+  background: {token.HeaderBg};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.Border};
+  flex-shrink: 0;
+}
+
+.arc-treetable-compact .arc-treetable-head {
+  min-height: {token.RowHeightCompact};
+}
+
+.arc-treetable-th {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 0px {token.Space3};
+  flex-shrink: 0;
+}
+
+.arc-treetable-th-text {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.TextSecondary};
+}
+
+.arc-treetable-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.arc-treetable-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: {token.TableRowHeight};
+  background: {token.Surface};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.BorderSubtle};
+
+  &:hover {
+    background: {token.RowHoverBg};
+  }
+
+  &.arc-treetable-row-selected {
+    background: {token.RowSelectedBg};
+  }
+
+  &.arc-treetable-row-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-treetable-compact .arc-treetable-row {
+  min-height: {token.RowHeightCompact};
+}
+
+.arc-treetable-cell {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  padding: 0px {token.Space3};
+  flex-shrink: 0;
+}
+
+.arc-treetable-col-flex {
+  flex-grow: 1;
+  flex-shrink: 1;
+  min-width: 64px;
+}
+
+.arc-treetable-align-right {
+  justify-content: flex-end;
+}
+
+.arc-treetable-expander {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextSecondary};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.HeaderHoverBg};
+    color: {token.Foreground};
+  }
+}
+
+.arc-treetable-cell-text {
+  font-size: {token.TypeBase};
+  color: {token.Foreground};
+}
+
+.arc-treetable-compact .arc-treetable-cell-text {
+  font-size: {token.TypeSM};
+}
+
+.arc-treetable-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Space4};
+}
+
+.arc-treetable-empty-text {
+  font-size: {token.TypeSM};
+  color: {token.TextMuted};
+}
+</style>

@@ -1,0 +1,171 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcBranchGraph"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcBranchGraph(
+  IReadOnlyList<ArcBranchCommit>? Commits = null,
+  float WidthPx = 460f,
+  float HeightPx = 220f,
+  string? SelectedSha = null,
+  Action<string>? OnSelectCommit = null
+) {
+  return (
+    <div class="arc-branch-graph" style:width={SafeWidthPx}>
+      <div class="arc-branch-graph-canvas-wrap"
+           style:width={GraphRailWidth}
+           style:height={SafeHeightPx}
+           onPointerDown={HandleCanvasPointerDown}>
+        <path ref={_graphNode}
+              class="arc-branch-graph-canvas"
+              style:width={GraphRailWidth}
+              style:height={SafeHeightPx} />
+      </div>
+      <div class="arc-branch-graph-list">
+        @for (var row in CommitRows; key: row.Commit.Sha) {
+          <button class="arc-branch-commit-row"
+                  class:arc-branch-commit-selected={row.Selected}
+                  state:selected={row.Selected}
+                  tabindex="0"
+                  onClick={() => SelectCommit(row.Commit.Sha)}>
+            <div class="arc-branch-commit-top">
+              <div class="arc-branch-sha-pill">
+                <text class="arc-branch-sha-text">{row.ShortSha}</text>
+              </div>
+              @if (!string.IsNullOrEmpty(row.Commit.Branch)) {
+                <div class="arc-branch-pill" style:background={row.BranchBg}>
+                  <text class="arc-branch-pill-text" style:color={row.LaneColor}>{row.Commit.Branch}</text>
+                </div>
+              }
+              @if (!string.IsNullOrEmpty(row.Commit.Timestamp)) {
+                <text class="arc-branch-time">{row.Commit.Timestamp}</text>
+              }
+            </div>
+            <text class="arc-branch-message">{row.Commit.Message}</text>
+            @if (!string.IsNullOrEmpty(row.Commit.Author)) {
+              <text class="arc-branch-author">{row.Commit.Author}</text>
+            }
+          </button>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-branch-graph {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: {token.Space2};
+  padding: {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.Surface};
+  color: {token.Foreground};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+}
+
+.arc-branch-graph-canvas-wrap {
+  display: flex;
+  position: relative;
+  flex-shrink: 0;
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMuted};
+}
+
+.arc-branch-graph-canvas {
+  display: flex;
+}
+
+.arc-branch-graph-list {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: {token.Space1};
+  min-width: 0px;
+}
+
+.arc-branch-commit-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: {token.Space1} {token.Space2};
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-branch-commit-selected {
+    border-color: {token.Accent};
+    background: {token.AccentSubtle};
+  }
+}
+
+.arc-branch-commit-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  width: 100%;
+}
+
+.arc-branch-sha-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: {token.RadiusXS};
+  background: {token.SurfaceMuted};
+}
+
+.arc-branch-sha-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.TextSecondary};
+}
+
+.arc-branch-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: {token.RadiusPill};
+}
+
+.arc-branch-pill-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+}
+
+.arc-branch-time {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-branch-message {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-branch-author {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+</style>

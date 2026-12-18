@@ -1,23 +1,25 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param int? MaxCount
-@param AntAvatarSize Size = AntAvatarSize.Default
-@param AntAvatarShape Shape = AntAvatarShape.Circle
-
-<template>
-  <div class="ant-avatar-group">
-    @for (var item in VisibleItems; key: item.Key) {
-      <AntAvatar Text={item.Text} Icon={item.Icon} Size={Size} Shape={Shape} BackgroundColor={item.BackgroundColor} />
-    }
-    @if (OverflowCount > 0) {
-      <AntAvatar Text={OverflowLabel} Size={Size} Shape={Shape} />
-    }
-  </div>
-</template>
+@component AntAvatarGroup(
+  int? MaxCount,
+  AntAvatarSize Size = AntAvatarSize.Default,
+  AntAvatarShape Shape = AntAvatarShape.Circle
+) {
+  return (
+    <div class="ant-avatar-group">
+      @for (var item in VisibleItems; key: item.Key) {
+        <AntAvatar Text={item.Text} Icon={item.Icon} Size={Size} Shape={Shape} BackgroundColor={item.BackgroundColor} />
+      }
+      @if (OverflowCount > 0) {
+        <AntAvatar Text={OverflowLabel} Size={Size} Shape={Shape} />
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="AvatarToken">
 .ant-avatar-group {

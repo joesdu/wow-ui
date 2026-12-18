@@ -710,8 +710,9 @@ WowUI/
 │   └── WowUI.DevTools/              # F12 运行时 Agent、零分配帧/内存采样器、BoxModel 高亮叠加层与远程服务
 ├── tooling/
 │   ├── grammars/                    # VS Code 与 Visual Studio 共享的 TextMate 语法与语言配置
-│   ├── vscode-wowui/                # VS Code 语法高亮 + LSP 客户端 + DevTools 集成扩展
-│   └── vs-wowui/                    # Visual Studio VSIX 扩展 (ILanguageClient + .pkgdef TextMate 注册)
+│   ├── WowUI.PreviewHost/           # 独立双模 IDE 实时预览宿主（运行态影子拷贝 ALC + 样式热修 + 静态 AST 兜底，--stdio/--snapshot）
+│   ├── vscode-wowui/                # VS Code 语法高亮 + LSP 客户端 + 双模 Webview 实时交互预览 + DevTools 集成扩展
+│   └── vs-wowui/                    # Visual Studio VSIX 扩展 (ILanguageClient + MEF 右侧 WPF 实时预览分栏 + .pkgdef TextMate 注册)
 ├── benchmarks/
 │   └── WowUI.Benchmarks/            # BenchmarkDotNet 微基准套件（10k 布局/样式/换肤、100k 虚拟列表）
 ├── samples/
@@ -722,8 +723,18 @@ WowUI/
 │   ├── WowUI.Demo.Mobile/           # Android / iOS 跨平台移动端 Showcase 宿主
 │   └── WowUI.Demo.Browser/          # WebAssembly (Skwasm) 浏览器 Showcase 宿主与 Bun JS 测试
 └── tests/
-    └── WowUI.Tests/                 # 覆盖 Compiler / Reactive / Style / Layout / Platforms / DevTools / LSP 的单元测试
+    ├── WowUI.Tests/                 # 覆盖 Compiler / Reactive / Style / Layout / Platforms / DevTools / LSP 的单元测试
+    ├── WowUI.ArcDesign.Tests/       # ArcDesign 160 组件与主题引擎测试
+    └── WowUI.PreviewHost.Tests/     # IDE 双模实时预览引擎、[WowPreview] 场景、静态 AST 兜底与 stdio 协议测试
 ```
+
+### 10.1 IDE 双模实时交互预览架构（`M19`）
+
+为了在不影响 `wowui-lsp` Native AOT 体积预算与桌面应用零 `SkiaSharp` 隔离约束的前提下为 VS Code 与 Visual Studio 提供统一的可视化实时预览体验，预览引擎以独立进程 `tooling/WowUI.PreviewHost`（`wowui-preview-host --stdio`）运行，并采用三层双模混合渲染策略：
+
+1. **运行态真实渲染（Live 主模式）**：向上定位 `.wowui` 所属 `.csproj`，以内存影子拷贝（`File.ReadAllBytes` → `AssemblyLoadContext.LoadFromStream`）方式载入目标程序集及非共享依赖（零 Windows DLL 文件锁），核心运行时程序集共享默认上下文保证 `WowComponent` 类型同一性；自动探测无参/默认参数构造及 `[WowPreview]` 类特性/静态工厂场景，自动注册 AntDesign / ArcDesign 及插槽子组件作用域样式表，并经 `SkiaWasmRenderBackend(CpuRaster)` 离屏光栅输出无损 PNG 帧与实时鼠键/滚轮交互。
+2. **热重载亚 50ms 原地补丁（Hot Patch 快路径）**：复用 `WowUI.HotReload` 的 `HotReloadStyleEvaluator` 与 `HotReloadStyleApplier` 及静态文本/类名差分补丁，修改 `<style>` 或静态文本时原地刷新活实例并保留 `Signal` 运行状态。
+3. **零编译静态 AST 兜底（Static AST 模式）**：当项目尚未构建、打开孤立 `.wowui` 文件或存在编译错误时，自动降级为基于 `WowUI.Compiler.Core` AST、`WowUI.Style` 与 `WowUI.Layout` 的纯静态渲染（支持局部 `@import` 组件递归展开、`<slot>` 投影、LESS、`.svg` 矢量与 `Signal`/`@param` 初值推断），并通过 `PreviewSourceMapper` 在双模式下统一支持 Inspect 盒模型叠加与 1-based `.wowui` 源码行列双向定位。
 
 ---
 

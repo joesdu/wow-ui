@@ -1,0 +1,111 @@
+@namespace WowUI.AntDesign.X;
+@inherits XComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component XWelcome(
+  XWelcomeVariant Variant = XWelcomeVariant.Filled,
+  string? IconGlyph,
+  string Title = "",
+  string? Description
+) {
+  return (
+    <div class="x-welcome"
+         class:x-welcome-filled={Variant == XWelcomeVariant.Filled}
+         class:x-welcome-borderless={Variant == XWelcomeVariant.Borderless}
+         data-variant={Variant == XWelcomeVariant.Borderless ? "borderless" : "filled"}>
+      @if (HasSlot("icon") || !string.IsNullOrEmpty(IconGlyph)) {
+        <div class="x-welcome-icon">
+          @if (HasSlot("icon")) {
+            <slot name="icon" />
+          } @else {
+            <text class="x-welcome-icon-glyph">{IconGlyph}</text>
+          }
+        </div>
+      }
+      <div class="x-welcome-content">
+        <div class="x-welcome-header-row">
+          @if (!string.IsNullOrEmpty(Title)) {
+            <text class="x-welcome-title">{Title}</text>
+          }
+          @if (HasSlot("extra")) {
+            <div class="x-welcome-extra">
+              <slot name="extra" />
+            </div>
+          }
+        </div>
+        @if (!string.IsNullOrEmpty(Description)) {
+          <text class="x-welcome-description">{Description}</text>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="XThemeToken">
+.x-welcome {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 16px 20px;
+  border-radius: {token.BubbleRadius};
+  background: {token.BubbleBgAssistant};
+
+  &.x-welcome-borderless {
+    background: transparent;
+    padding: 8px 0px;
+  }
+}
+
+.x-welcome-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: {token.Alias.ColorPrimaryBg};
+  color: {token.Alias.ColorPrimary};
+  flex-shrink: 0;
+}
+
+.x-welcome-icon-glyph {
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.x-welcome-content {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 6px;
+}
+
+.x-welcome-header-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.x-welcome-title {
+  font-size: {token.Alias.FontSizeHeading4};
+  font-weight: 600;
+  color: {token.Alias.ColorTextHeading};
+}
+
+.x-welcome-description {
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorTextSecondary};
+  line-height: {token.Alias.LineHeight};
+}
+
+.x-welcome-extra {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+</style>

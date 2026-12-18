@@ -1,40 +1,42 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param int Count = 5
-@param float? Value
-@param float DefaultValue = 0f
-@param bool AllowHalf = false
-@param bool AllowClear = true
-@param bool Disabled = false
-@param AntIconName CharacterIcon = AntIconName.StarFilled
-@param Action<float>? OnChange
-@param Action<float>? OnHoverChange
-
-<template>
-  <div class="ant-rate"
-       class:ant-rate-disabled={Disabled}
-       state:disabled={Disabled}
-       tabindex={Disabled ? -1 : 0}
-       onKeyDown={HandleKeyDown}
-       onPointerLeave={HandlePointerLeave}>
-    @for (var star in Stars; key: star.Index) {
-      <button class="ant-rate-star"
-              class:ant-rate-star-full={star.IsFull}
-              class:ant-rate-star-half={star.IsHalf}
-              state:disabled={Disabled}
-              tabindex="-1"
-              onClick={e => HandleStarPointerClick(star.Index, e)}
-              onPointerMove={e => HandleStarPointerMove(star.Index, e)}
-              onPointerEnter={e => HandleStarPointerMove(star.Index, e)}>
-        <AntIcon Name={CharacterIcon} Size={20f} Color={star.FillColor} />
-      </button>
-    }
-  </div>
-</template>
+@component AntRate(
+  int Count = 5,
+  float? Value,
+  float DefaultValue = 0f,
+  bool AllowHalf = false,
+  bool AllowClear = true,
+  bool Disabled = false,
+  AntIconName CharacterIcon = AntIconName.StarFilled,
+  Action<float>? OnChange,
+  Action<float>? OnHoverChange
+) {
+  return (
+    <div class="ant-rate"
+         class:ant-rate-disabled={Disabled}
+         state:disabled={Disabled}
+         tabindex={Disabled ? -1 : 0}
+         onKeyDown={HandleKeyDown}
+         onPointerLeave={HandlePointerLeave}>
+      @for (var star in Stars; key: star.Index) {
+        <button class="ant-rate-star"
+                class:ant-rate-star-full={star.IsFull}
+                class:ant-rate-star-half={star.IsHalf}
+                state:disabled={Disabled}
+                tabindex="-1"
+                onClick={e => HandleStarPointerClick(star.Index, e)}
+                onPointerMove={e => HandleStarPointerMove(star.Index, e)}
+                onPointerEnter={e => HandleStarPointerMove(star.Index, e)}>
+          <AntIcon Name={CharacterIcon} Size={20f} Color={star.FillColor} />
+        </button>
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="RateToken">
 .ant-rate {

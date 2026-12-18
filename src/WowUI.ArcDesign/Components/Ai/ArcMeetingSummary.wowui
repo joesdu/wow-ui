@@ -1,0 +1,310 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMeetingSummary"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMeetingSummary(
+  string Title = "Meeting Summary",
+  string DateLabel = "",
+  string Summary = "",
+  IReadOnlyList<string>? KeyDecisions = null,
+  IReadOnlyList<ArcMeetingActionItem>? ActionItems = null,
+  Action<ArcMeetingActionItem, bool>? OnToggleActionItem = null
+) {
+  return (
+    <div class="arc-meeting">
+      <div class="arc-meeting-header">
+        <div class="arc-meeting-title-group">
+          <div class="arc-meeting-icon">
+            <ArcIcon Name={ArcIconName.FileText} Size={14f} />
+          </div>
+          <text class="arc-meeting-title">{Title}</text>
+        </div>
+        @if (!string.IsNullOrEmpty(DateLabel)) {
+          <span class="arc-meeting-date">
+            <ArcIcon Name={ArcIconName.Calendar} Size={11f} />
+            <text class="arc-meeting-date-text">{DateLabel}</text>
+          </span>
+        }
+      </div>
+
+      @if (!string.IsNullOrEmpty(Summary)) {
+        <div class="arc-meeting-section">
+          <text class="arc-meeting-section-label">Executive Summary</text>
+          <text class="arc-meeting-summary-text">{Summary}</text>
+        </div>
+      }
+
+      @if (DecisionRows.Length > 0) {
+        <div class="arc-meeting-section">
+          <text class="arc-meeting-section-label">Key Decisions</text>
+          <div class="arc-meeting-decisions">
+            @for (var dec in DecisionRows; key: dec.Key) {
+              <div class="arc-meeting-decision-row">
+                <div class="arc-meeting-decision-bullet">
+                  <ArcIcon Name={ArcIconName.Check} Size={11f} />
+                </div>
+                <text class="arc-meeting-decision-text">{dec.Text}</text>
+              </div>
+            }
+          </div>
+        </div>
+      }
+
+      @if (ResolvedActions.Length > 0) {
+        <div class="arc-meeting-divider" />
+        <div class="arc-meeting-section">
+          <div class="arc-meeting-actions-head">
+            <text class="arc-meeting-section-label">Action Items</text>
+            <text class="arc-meeting-progress">{ActionSummaryLabel}</text>
+          </div>
+          <div class="arc-meeting-actions">
+            @for (var row in ResolvedActions; key: row.RowKey) {
+              <button class="arc-meeting-action-row"
+                      class:arc-meeting-action-done={row.IsCompleted}
+                      state:checked={row.IsCompleted}
+                      tabindex="0"
+                      onClick={() => ToggleActionItem(row.Item.Id)}
+                      onKeyDown={(RoutedEvent e) => HandleActionKeyDown(e, row.Item.Id)}>
+                <span class="arc-meeting-checkbox" class:arc-meeting-checkbox-done={row.IsCompleted}>
+                  @if (row.IsCompleted) {
+                    <ArcIcon Name={ArcIconName.Check} Size={11f} />
+                  }
+                </span>
+                <text class="arc-meeting-action-text">{row.Item.Text}</text>
+                <div class="arc-meeting-action-meta">
+                  @if (!string.IsNullOrEmpty(row.Item.Owner)) {
+                    <span class="arc-meeting-owner-chip">
+                      <text class="arc-meeting-owner-text">{row.Item.Owner}</text>
+                    </span>
+                  }
+                  @if (!string.IsNullOrEmpty(row.Item.DueLabel)) {
+                    <text class="arc-meeting-due">{row.Item.DueLabel}</text>
+                  }
+                </div>
+              </button>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-meeting {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapMD};
+  padding: {token.CardPadding};
+  background: {token.SurfaceBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  color: {token.Foreground};
+}
+
+.arc-meeting-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapSM};
+}
+
+.arc-meeting-title-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+}
+
+.arc-meeting-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusControl};
+  background: {token.AccentSubtleColor};
+  color: {token.AccentColor};
+}
+
+.arc-meeting-title {
+  font-size: {token.Global.TypeBase};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-meeting-date {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+}
+
+.arc-meeting-date-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-meeting-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.arc-meeting-section-label {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.TextMuted};
+}
+
+.arc-meeting-summary-text {
+  font-size: {token.Global.TypeSM};
+  line-height: {token.Global.LeadingBody};
+  color: {token.Foreground};
+}
+
+.arc-meeting-decisions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.arc-meeting-decision-row {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.arc-meeting-decision-bullet {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0px 0px 0px;
+  border-radius: {token.RadiusPill};
+  background: {token.SuccessSubtleColor};
+  color: {token.SuccessColor};
+  flex-shrink: 0;
+}
+
+.arc-meeting-decision-text {
+  font-size: {token.Global.TypeSM};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondary};
+}
+
+.arc-meeting-divider {
+  height: {token.EdgeWidth};
+  background: {token.BorderSubtleColor};
+}
+
+.arc-meeting-actions-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.arc-meeting-progress {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-meeting-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.arc-meeting-action-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+  padding: {token.Global.Space2} {token.Global.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtleColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceRaisedBg};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderColor};
+  }
+
+  &.arc-meeting-action-done {
+    background: {token.SurfaceMutedBg};
+  }
+}
+
+.arc-meeting-checkbox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderStrongColor};
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceBg};
+  color: {token.AccentForegroundColor};
+  flex-shrink: 0;
+
+  &.arc-meeting-checkbox-done {
+    border-color: {token.SuccessColor};
+    background: {token.SuccessColor};
+    color: #FFFFFF;
+  }
+}
+
+.arc-meeting-action-text {
+  font-size: {token.Global.TypeSM};
+  color: {token.Foreground};
+  flex-grow: 1;
+}
+
+.arc-meeting-action-done .arc-meeting-action-text {
+  color: {token.TextMuted};
+}
+
+.arc-meeting-action-meta {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.arc-meeting-owner-chip {
+  display: flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: {token.RadiusSM};
+  background: {token.CitationChipBg};
+  color: {token.CitationChipText};
+}
+
+.arc-meeting-owner-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-meeting-due {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMuted};
+}
+</style>

@@ -1,0 +1,111 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcChipGroup"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcChipGroup(
+  IReadOnlyList<ArcChipItem>? Items = null,
+  bool Multiple = true,
+  IReadOnlyList<string>? SelectedKeys = null,
+  bool Removable = false,
+  bool Disabled = false,
+  Action<IReadOnlyList<string>>? OnSelectionChange = null,
+  Action<string>? OnRemove = null
+) {
+  return (
+    <div class="arc-chip-group" class:arc-chip-group-disabled={Disabled}>
+      @for (var row in ChipRows; key: row.Item.Key) {
+        <button class="arc-chip"
+                class:arc-chip-selected={row.IsSelected}
+                state:disabled={Disabled || row.Item.Disabled}
+                state:selected={row.IsSelected}
+                tabindex={Disabled || row.Item.Disabled ? -1 : 0}
+                onClick={() => ToggleKey(row.Item.Key)}>
+          @if (row.Item.Icon != ArcIconName.None) {
+            <ArcIcon Name={row.Item.Icon} Size={13f} />
+          } @else if (row.IsSelected) {
+            <ArcIcon Name={ArcIconName.Check} Size={12f} />
+          }
+          <text class="arc-chip-label">{row.Item.Label}</text>
+          @if (Removable && !Disabled && !row.Item.Disabled) {
+            <button class="arc-chip-remove"
+                    tabindex="-1"
+                    onClick={CreateRemoveHandler(row.Item.Key)}>
+              <ArcIcon Name={ArcIconName.X} Size={11f} />
+            </button>
+          }
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSelectToken">
+.arc-chip-group {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: {token.Global.Space2};
+
+  &.arc-chip-group-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: {token.ControlHeightSM};
+  padding: 0px {token.Global.Space3};
+  gap: {token.Global.Space1};
+  background: {token.ChipBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.ChipBorder};
+  border-radius: {token.ControlRadius};
+  color: {token.ChipFg};
+
+  &:hover {
+    border-color: {token.TriggerHoverBorder};
+  }
+
+  &.arc-chip-selected {
+    background: {token.OptionSelectedBg};
+    border-color: {token.TriggerFocusBorder};
+    color: {token.OptionSelectedFg};
+    font-weight: {token.Global.WeightMedium};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-chip-label {
+  font-size: {token.Global.TypeSM};
+  color: {token.ChipFg};
+}
+
+.arc-chip-selected .arc-chip-label {
+  color: {token.OptionSelectedFg};
+}
+
+.arc-chip-remove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: {token.Global.RadiusXS};
+  background: transparent;
+  color: {token.Global.TextMuted};
+
+  &:hover {
+    background: {token.OptionHoverBg};
+    color: {token.Global.Foreground};
+  }
+}
+</style>

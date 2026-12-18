@@ -1,0 +1,278 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcRichTextEditor"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcRichTextEditor(
+  string MarkdownValue = "",
+  string Placeholder = "Write formatted content...",
+  bool ReadOnly = false,
+  bool Compact = false,
+  Action<string>? OnChange = null
+) {
+  return (
+    <div class="arc-rte"
+         class:arc-rte-compact={Compact}
+         class:arc-rte-focused={IsFocused}
+         class:arc-rte-readonly={ReadOnly}>
+      <div class="arc-rte-toolbar">
+        <div class="arc-rte-tools">
+          <button class="arc-rte-tool"
+                  state:disabled={ReadOnly}
+                  tabindex={ReadOnly ? -1 : 0}
+                  onClick={() => ApplyFormat(ArcRichFormat.Bold)}>
+            <ArcIcon Name={ArcIconName.Bold} Size={14f} />
+          </button>
+          <button class="arc-rte-tool"
+                  state:disabled={ReadOnly}
+                  tabindex={ReadOnly ? -1 : 0}
+                  onClick={() => ApplyFormat(ArcRichFormat.Italic)}>
+            <ArcIcon Name={ArcIconName.Italic} Size={14f} />
+          </button>
+          <button class="arc-rte-tool"
+                  state:disabled={ReadOnly}
+                  tabindex={ReadOnly ? -1 : 0}
+                  onClick={() => ApplyFormat(ArcRichFormat.Heading)}>
+            <ArcIcon Name={ArcIconName.Heading2} Size={14f} />
+          </button>
+          <button class="arc-rte-tool"
+                  state:disabled={ReadOnly}
+                  tabindex={ReadOnly ? -1 : 0}
+                  onClick={() => ApplyFormat(ArcRichFormat.BulletList)}>
+            <ArcIcon Name={ArcIconName.List} Size={14f} />
+          </button>
+          <button class="arc-rte-tool"
+                  state:disabled={ReadOnly}
+                  tabindex={ReadOnly ? -1 : 0}
+                  onClick={() => ApplyFormat(ArcRichFormat.Quote)}>
+            <ArcIcon Name={ArcIconName.Quote} Size={14f} />
+          </button>
+          <button class="arc-rte-tool"
+                  state:disabled={ReadOnly}
+                  tabindex={ReadOnly ? -1 : 0}
+                  onClick={() => ApplyFormat(ArcRichFormat.InlineCode)}>
+            <ArcIcon Name={ArcIconName.Code} Size={14f} />
+          </button>
+          <button class="arc-rte-tool"
+                  state:disabled={ReadOnly}
+                  tabindex={ReadOnly ? -1 : 0}
+                  onClick={() => ApplyFormat(ArcRichFormat.Link)}>
+            <ArcIcon Name={ArcIconName.Link} Size={14f} />
+          </button>
+          <span class="arc-rte-sep" />
+          <button class="arc-rte-tool"
+                  state:disabled={ReadOnly || !CanUndo}
+                  tabindex={ReadOnly || !CanUndo ? -1 : 0}
+                  onClick={() => ApplyFormat(ArcRichFormat.Undo)}>
+            <ArcIcon Name={ArcIconName.Undo2} Size={14f} />
+          </button>
+          <button class="arc-rte-tool"
+                  state:disabled={ReadOnly || !CanRedo}
+                  tabindex={ReadOnly || !CanRedo ? -1 : 0}
+                  onClick={() => ApplyFormat(ArcRichFormat.Redo)}>
+            <ArcIcon Name={ArcIconName.Redo2} Size={14f} />
+          </button>
+        </div>
+
+        <div class="arc-rte-meta">
+          <div class="arc-rte-block-pill">
+            <text class="arc-rte-block-text">{BlockSummaryText}</text>
+          </div>
+          <button class="arc-rte-preview-btn"
+                  class:arc-rte-preview-active={ShowPreview}
+                  tabindex="0"
+                  onClick={TogglePreview}>
+            <ArcIcon Name={ShowPreview ? ArcIconName.Eye : ArcIconName.EyeOff} Size={13f} />
+            <text class="arc-rte-preview-label">{ShowPreview ? "Preview" : "Source"}</text>
+          </button>
+        </div>
+      </div>
+
+      <div class="arc-rte-editor-pane">
+        <input ref={_inputNode}
+               class="arc-rte-input"
+               class:arc-rte-placeholder={IsShowingPlaceholder}
+               state:disabled={ReadOnly}
+               tabindex={ReadOnly ? -1 : 0}
+               onFocus={HandleFocus}
+               onBlur={HandleBlur}
+               onKeyDown={HandleKeyDown} />
+      </div>
+
+      @if (ShowPreview && BlockCount > 0) {
+        <div class="arc-rte-preview-pane">
+          <ArcMarkdown Content={MarkdownValue} Compact={Compact} />
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcCodeEditorToken">
+.arc-rte {
+  display: flex;
+  flex-direction: column;
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+
+  &.arc-rte-focused {
+    border-color: {token.Accent};
+  }
+}
+
+.arc-rte-toolbar {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Space2} {token.Space3};
+  gap: {token.Space2};
+  background: {token.EditorHeaderBg};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.Border};
+}
+
+.arc-rte-compact .arc-rte-toolbar {
+  padding: {token.Space1} {token.Space2};
+}
+
+.arc-rte-tools {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+
+.arc-rte-tool {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeSM};
+  height: {token.ControlSizeSM};
+  background: transparent;
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusControl};
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.Surface};
+    border-color: {token.Border};
+    color: {token.Foreground};
+  }
+
+  &:disabled {
+    opacity: 0.4;
+  }
+}
+
+.arc-rte-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0px {token.Space1};
+  background: {token.Border};
+  flex-shrink: 0;
+}
+
+.arc-rte-meta {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-rte-block-pill {
+  display: flex;
+  align-items: center;
+  padding: 1px {token.Space2};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusSM};
+}
+
+.arc-rte-block-text {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-rte-preview-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  padding: 2px {token.Space2};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  color: {token.TextSecondary};
+
+  &:hover {
+    color: {token.Foreground};
+    border-color: {token.BorderStrong};
+  }
+
+  &.arc-rte-preview-active {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+    color: {token.AccentStrong};
+  }
+}
+
+.arc-rte-preview-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-rte-editor-pane {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space3};
+  background: {token.EditorBg};
+}
+
+.arc-rte-compact .arc-rte-editor-pane {
+  padding: {token.Space2};
+}
+
+.arc-rte-input {
+  display: flex;
+  flex-direction: column;
+  min-height: 92px;
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.TypeBase};
+  line-height: {token.LeadingBody};
+
+  &.arc-rte-placeholder {
+    color: {token.TextMuted};
+  }
+}
+
+.arc-rte-compact .arc-rte-input {
+  min-height: 64px;
+  font-size: {token.TypeSM};
+}
+
+.arc-rte-preview-pane {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space3};
+  background: {token.Surface};
+  border-width: 1px 0px 0px 0px;
+  border-color: {token.BorderSubtle};
+}
+
+.arc-rte-compact .arc-rte-preview-pane {
+  padding: {token.Space2};
+}
+</style>

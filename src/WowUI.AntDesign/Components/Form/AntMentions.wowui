@@ -1,35 +1,37 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param string? Value
-@param string DefaultValue = ""
-@param string? Placeholder
-@param string Split = " "
-@param bool Disabled = false
-@param bool ReadOnly = false
-@param AntFormStatus Status = AntFormStatus.Default
-@param Action<string>? OnChange
-@param Action<AntMentionOption, string>? OnSelect
-@param Action<string, string>? OnSearch
-
-<template>
-  <div ref={_anchorNode}
-       class="ant-mentions"
-       class:ant-mentions-focused={IsFocused}
-       class:ant-mentions-error={Status == AntFormStatus.Error}
-       class:ant-mentions-warning={Status == AntFormStatus.Warning}
-       state:disabled={Disabled}>
-    <input ref={_inputNode}
-           class="ant-mentions-input"
-           class:ant-mentions-placeholder={IsShowingPlaceholder}
-           state:disabled={Disabled}
-           onFocus={HandleFocus}
-           onBlur={HandleBlur}
-           onKeyDown={HandleKeyDown} />
-  </div>
-</template>
+@component AntMentions(
+  string? Value,
+  string DefaultValue = "",
+  string? Placeholder,
+  string Split = " ",
+  bool Disabled = false,
+  bool ReadOnly = false,
+  AntFormStatus Status = AntFormStatus.Default,
+  Action<string>? OnChange,
+  Action<AntMentionOption, string>? OnSelect,
+  Action<string, string>? OnSearch
+) {
+  return (
+    <div ref={_anchorNode}
+         class="ant-mentions"
+         class:ant-mentions-focused={IsFocused}
+         class:ant-mentions-error={Status == AntFormStatus.Error}
+         class:ant-mentions-warning={Status == AntFormStatus.Warning}
+         state:disabled={Disabled}>
+      <input ref={_inputNode}
+             class="ant-mentions-input"
+             class:ant-mentions-placeholder={IsShowingPlaceholder}
+             state:disabled={Disabled}
+             onFocus={HandleFocus}
+             onBlur={HandleBlur}
+             onKeyDown={HandleKeyDown} />
+    </div>
+  );
+}
 
 <style scoped lang="less" token="InputToken">
 .ant-mentions {

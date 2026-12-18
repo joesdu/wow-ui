@@ -1,0 +1,196 @@
+@namespace WowUI.AntDesign.X;
+@inherits XComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component XSender(
+  string? Value,
+  string DefaultValue = "",
+  string? Placeholder,
+  bool Loading = false,
+  bool Disabled = false,
+  bool ReadOnly = false,
+  bool AllowSpeech = false,
+  Action<string>? OnSubmit,
+  Action? OnCancel,
+  Action<string>? OnChange,
+  Action<bool>? OnSpeechToggle
+) {
+  return (
+    <div class="x-sender"
+         class:x-sender-focused={IsFocused}
+         class:x-sender-disabled={Disabled}
+         class:x-sender-loading={Loading}
+         data-loading={Loading ? "true" : "false"}
+         data-recording={IsRecording ? "true" : "false"}
+         state:disabled={Disabled}>
+      @if (HasSlot("header")) {
+        <div class="x-sender-header">
+          <slot name="header" />
+        </div>
+      }
+      <div class="x-sender-main">
+        @if (HasSlot("prefix")) {
+          <div class="x-sender-prefix">
+            <slot name="prefix" />
+          </div>
+        }
+        <input ref={_inputNode}
+               class="x-sender-input"
+               class:x-sender-placeholder={IsShowingPlaceholder}
+               state:disabled={Disabled}
+               onFocus={HandleFocus}
+               onBlur={HandleBlur}
+               onKeyDown={HandleKeyDown} />
+        <div class="x-sender-actions">
+          @if (AllowSpeech) {
+            <button ref={_speechBtnNode}
+                    class="x-sender-speech-btn"
+                    class:x-sender-speech-active={IsRecording}
+                    data-action="speech"
+                    state:disabled={Disabled}
+                    tabindex={Disabled ? -1 : 0}
+                    onClick={HandleSpeechClick}>
+              <text class="x-sender-btn-text">{SpeechButtonText}</text>
+            </button>
+          }
+          <button ref={_actionBtnNode}
+                  class="x-sender-action-btn"
+                  class:x-sender-stop-btn={Loading}
+                  class:x-sender-submit-btn={!Loading}
+                  data-action={Loading ? "cancel" : "submit"}
+                  state:disabled={IsActionDisabled}
+                  tabindex={IsActionDisabled ? -1 : 0}
+                  onClick={HandleActionClick}>
+            <text class="x-sender-action-text">{ActionButtonText}</text>
+          </button>
+        </div>
+      </div>
+      @if (HasSlot("footer")) {
+        <div class="x-sender-footer">
+          <slot name="footer" />
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="XThemeToken">
+.x-sender {
+  display: flex;
+  flex-direction: column;
+  background: {token.SenderBg};
+  border-width: 1px;
+  border-color: {token.SenderBorderColor};
+  border-radius: {token.BubbleRadius};
+  padding: 10px 12px;
+  gap: 8px;
+
+  &.x-sender-focused {
+    border-color: {token.SenderFocusBorderColor};
+    box-shadow: {token.Alias.BoxShadowTertiary};
+  }
+
+  &.x-sender-disabled {
+    background: {token.Alias.ColorBgContainerDisabled};
+    opacity: 0.65;
+  }
+}
+
+.x-sender-header {
+  display: flex;
+  flex-direction: column;
+  padding: 0px 0px 8px 0px;
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.Alias.ColorSplit};
+}
+
+.x-sender-main {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.x-sender-prefix {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.x-sender-input {
+  flex-grow: 1;
+  min-height: 28px;
+  color: {token.Alias.ColorText};
+  font-size: {token.Alias.FontSize};
+  line-height: {token.Alias.LineHeight};
+
+  &.x-sender-placeholder {
+    color: {token.Alias.ColorTextPlaceholder};
+  }
+}
+
+.x-sender-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.x-sender-speech-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0px 10px;
+  border-radius: 16px;
+  background: {token.Alias.ColorFillSecondary};
+  color: {token.Alias.ColorText};
+
+  &.x-sender-speech-active {
+    background: {token.Alias.ColorErrorBg};
+    color: {token.Alias.ColorError};
+  }
+}
+
+.x-sender-action-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0px 14px;
+  border-radius: 16px;
+  background: {token.Alias.ColorPrimary};
+  color: {token.Alias.ColorTextLightSolid};
+
+  &.x-sender-stop-btn {
+    background: {token.Alias.ColorError};
+    color: {token.Alias.ColorTextLightSolid};
+  }
+
+  &:disabled {
+    background: {token.Alias.ColorBgContainerDisabled};
+    color: {token.Alias.ColorTextDisabled};
+  }
+}
+
+.x-sender-btn-text {
+  font-size: {token.Alias.FontSizeSM};
+}
+
+.x-sender-action-text {
+  font-size: {token.Alias.FontSizeSM};
+  font-weight: 600;
+}
+
+.x-sender-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+</style>

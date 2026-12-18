@@ -1,0 +1,285 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcCookieConsent"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcCookieConsent(
+  bool Visible = true,
+  string Title = "Cookie preferences",
+  string Description = "We use cookies to improve performance and personalize your experience.",
+  string AcceptAllText = "Accept all",
+  string EssentialOnlyText = "Essential only",
+  string ManageText = "Manage preferences",
+  bool AnalyticsEnabled = false,
+  bool MarketingEnabled = false,
+  Action? OnAcceptAll = null,
+  Action? OnAcceptEssential = null,
+  Action<ArcCookiePreferences>? OnSavePreferences = null
+) {
+  return (
+    <div class="arc-cookie-host">
+      @if (Visible) {
+        <div class="arc-cookie-card">
+          <div class="arc-cookie-header">
+            <div class="arc-cookie-icon">
+              <ArcIcon Name={ArcIconName.Cookie} Size={18f} />
+            </div>
+            <div class="arc-cookie-copy">
+              <text class="arc-cookie-title">{Title}</text>
+              @if (!string.IsNullOrEmpty(Description)) {
+                <text class="arc-cookie-desc">{Description}</text>
+              }
+            </div>
+          </div>
+
+          @if (IsManaging) {
+            <div class="arc-cookie-prefs">
+              <div class="arc-cookie-pref-row">
+                <div class="arc-cookie-pref-text">
+                  <text class="arc-cookie-pref-name">Essential cookies</text>
+                  <text class="arc-cookie-pref-hint">Required for core site functionality</text>
+                </div>
+                <div class="arc-cookie-switch arc-cookie-switch-on arc-cookie-switch-locked">
+                  <div class="arc-cookie-switch-thumb" style:translateX={14f} />
+                </div>
+              </div>
+
+              <div class="arc-cookie-pref-row">
+                <div class="arc-cookie-pref-text">
+                  <text class="arc-cookie-pref-name">Analytics</text>
+                  <text class="arc-cookie-pref-hint">Helps us understand feature usage</text>
+                </div>
+                <button class="arc-cookie-switch"
+                        class:arc-cookie-switch-on={AnalyticsEnabled}
+                        state:checked={AnalyticsEnabled}
+                        tabindex="0"
+                        onClick={ToggleAnalytics}>
+                  <div class="arc-cookie-switch-thumb" style:translateX={AnalyticsEnabled ? 14f : 0f} />
+                </button>
+              </div>
+
+              <div class="arc-cookie-pref-row">
+                <div class="arc-cookie-pref-text">
+                  <text class="arc-cookie-pref-name">Marketing</text>
+                  <text class="arc-cookie-pref-hint">Used to deliver relevant updates</text>
+                </div>
+                <button class="arc-cookie-switch"
+                        class:arc-cookie-switch-on={MarketingEnabled}
+                        state:checked={MarketingEnabled}
+                        tabindex="0"
+                        onClick={ToggleMarketing}>
+                  <div class="arc-cookie-switch-thumb" style:translateX={MarketingEnabled ? 14f : 0f} />
+                </button>
+              </div>
+            </div>
+          }
+
+          <div class="arc-cookie-footer">
+            <button class="arc-cookie-btn arc-cookie-btn-ghost" tabindex="0" onClick={ToggleManage}>
+              <text class="arc-cookie-btn-text">{ManageText}</text>
+            </button>
+            <div class="arc-cookie-footer-right">
+              <button class="arc-cookie-btn" tabindex="0" onClick={AcceptEssential}>
+                <text class="arc-cookie-btn-text">{EssentialOnlyText}</text>
+              </button>
+              @if (IsManaging) {
+                <button class="arc-cookie-btn arc-cookie-btn-primary" tabindex="0" onClick={SavePreferences}>
+                  <text class="arc-cookie-btn-primary-text">Save preferences</text>
+                </button>
+              } @else {
+                <button class="arc-cookie-btn arc-cookie-btn-primary" tabindex="0" onClick={AcceptAll}>
+                  <text class="arc-cookie-btn-primary-text">{AcceptAllText}</text>
+                </button>
+              }
+            </div>
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMessageToken">
+.arc-cookie-host {
+  display: flex;
+  flex-direction: column;
+}
+
+.arc-cookie-card {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Global.CardPadding};
+  gap: {token.Gap};
+  background: {token.SurfaceRaisedBg};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.PanelRadius};
+  box-shadow: {token.FloatingShadow};
+  color: {token.ForegroundColor};
+}
+
+.arc-cookie-header {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: {token.Gap};
+}
+
+.arc-cookie-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: {token.ControlRadius};
+  background: {token.AccentSubtleColor};
+  color: {token.AccentColor};
+}
+
+.arc-cookie-copy {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: {token.Global.Space1};
+}
+
+.arc-cookie-title {
+  font-size: {token.FontSize};
+  font-weight: {token.Global.WeightSemibold};
+  line-height: {token.Global.LeadingDisplay};
+  color: {token.ForegroundColor};
+}
+
+.arc-cookie-desc {
+  font-size: {token.SmallFontSize};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondaryColor};
+}
+
+.arc-cookie-prefs {
+  display: flex;
+  flex-direction: column;
+  padding: {token.PaddingY};
+  gap: {token.Global.Space2};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.ControlRadius};
+  background: {token.SurfaceMutedBg};
+}
+
+.arc-cookie-pref-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Gap};
+}
+
+.arc-cookie-pref-text {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 2px;
+}
+
+.arc-cookie-pref-name {
+  font-size: {token.SmallFontSize};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.ForegroundColor};
+}
+
+.arc-cookie-pref-hint {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMutedColor};
+}
+
+.arc-cookie-switch {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 20px;
+  padding: 2px;
+  border-radius: {token.PillRadius};
+  background: {token.SwitchTrackBg};
+
+  &.arc-cookie-switch-on {
+    background: {token.SwitchOnBg};
+  }
+
+  &.arc-cookie-switch-locked {
+    opacity: 0.65;
+  }
+}
+
+.arc-cookie-switch-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: {token.PillRadius};
+  background: {token.SwitchThumbBg};
+}
+
+.arc-cookie-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: {token.Global.Space2};
+}
+
+.arc-cookie-footer-right {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space2};
+}
+
+.arc-cookie-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: {token.Global.ControlSizeMD};
+  padding: 0px {token.PaddingX};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.ControlRadius};
+  background: {token.SurfaceBg};
+  color: {token.ForegroundColor};
+
+  &:hover {
+    background: {token.SurfaceMutedBg};
+  }
+}
+
+.arc-cookie-btn-ghost {
+  background: transparent;
+  border-color: transparent;
+}
+
+.arc-cookie-btn-primary {
+  background: {token.AccentColor};
+  border-color: {token.AccentColor};
+  color: {token.AccentForegroundColor};
+
+  &:hover {
+    background: {token.AccentStrongColor};
+    border-color: {token.AccentStrongColor};
+  }
+}
+
+.arc-cookie-btn-text {
+  font-size: {token.SmallFontSize};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.ForegroundColor};
+}
+
+.arc-cookie-btn-primary-text {
+  font-size: {token.SmallFontSize};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.AccentForegroundColor};
+}
+</style>

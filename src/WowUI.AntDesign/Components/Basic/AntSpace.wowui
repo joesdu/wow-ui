@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@stylekey "AntSpace"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@stylekey "AntSpace";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div class="ant-space" />
-</template>
+@component AntSpace() {
+  return (
+    <div class="ant-space" />
+  );
+}
 
 <style scoped lang="less" token="SpaceToken">
 .ant-space {

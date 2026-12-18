@@ -1,0 +1,228 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcPromptCache"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcPromptCache(
+  int CachedTokens = 0,
+  int UncachedTokens = 0,
+  double SavedCostUsd = 0.0,
+  string TtlLabel = "5m TTL",
+  string Title = "Prompt Cache",
+  bool Compact = false
+) {
+  return (
+    <div class="arc-pcache" class:arc-pcache-compact={Compact}>
+      <div class="arc-pcache-header">
+        <div class="arc-pcache-title-group">
+          <div class="arc-pcache-icon">
+            <ArcIcon Name={ArcIconName.Database} Size={14f} />
+          </div>
+          <text class="arc-pcache-title">{Title}</text>
+        </div>
+        @if (!string.IsNullOrEmpty(TtlLabel)) {
+          <span class="arc-pcache-ttl">
+            <ArcIcon Name={ArcIconName.Clock} Size={10f} />
+            <text class="arc-pcache-ttl-text">{TtlLabel}</text>
+          </span>
+        }
+      </div>
+      <div class="arc-pcache-hero">
+        <div class="arc-pcache-rate-group">
+          <text class="arc-pcache-rate">{HitRateLabel}</text>
+          <text class="arc-pcache-rate-sub">cache hit rate</text>
+        </div>
+        <div class="arc-pcache-savings-chip">
+          <ArcIcon Name={ArcIconName.Zap} Size={11f} />
+          <text class="arc-pcache-savings-text">{SavingsLabel}</text>
+        </div>
+      </div>
+      <div class="arc-pcache-track">
+        <div ref={_hitFillNode} class="arc-pcache-fill" />
+      </div>
+      <div class="arc-pcache-stats">
+        <div class="arc-pcache-stat">
+          <span class="arc-pcache-dot arc-pcache-dot-hit" />
+          <text class="arc-pcache-stat-label">Cached</text>
+          <text class="arc-pcache-stat-val">{CachedLabel}</text>
+        </div>
+        <div class="arc-pcache-stat">
+          <span class="arc-pcache-dot arc-pcache-dot-miss" />
+          <text class="arc-pcache-stat-label">Uncached</text>
+          <text class="arc-pcache-stat-val">{UncachedLabel}</text>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-pcache {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapMD};
+  padding: {token.CardPadding};
+  background: {token.SurfaceBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  color: {token.Foreground};
+
+  &.arc-pcache-compact {
+    padding: {token.CompactPadding};
+    gap: {token.GapSM};
+  }
+}
+
+.arc-pcache-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapSM};
+}
+
+.arc-pcache-title-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+}
+
+.arc-pcache-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusControl};
+  background: {token.SuccessSubtleColor};
+  color: {token.SuccessColor};
+}
+
+.arc-pcache-title {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-pcache-ttl {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+}
+
+.arc-pcache-ttl-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-pcache-hero {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: {token.GapSM};
+}
+
+.arc-pcache-rate-group {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.arc-pcache-rate {
+  font-size: {token.Global.TypeXL};
+  font-weight: {token.Global.WeightSemibold};
+  line-height: {token.Global.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-pcache-rate-sub {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-pcache-savings-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: {token.RadiusPill};
+  background: {token.SuccessSubtleColor};
+  color: {token.SuccessColor};
+}
+
+.arc-pcache-savings-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-pcache-track {
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  height: 8px;
+  border-radius: {token.RadiusPill};
+  background: {token.SegmentTrack};
+  overflow: hidden;
+}
+
+.arc-pcache-fill {
+  height: 100%;
+  border-radius: {token.RadiusPill};
+  background: {token.SuccessColor};
+}
+
+.arc-pcache-stats {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapMD};
+}
+
+.arc-pcache-stat {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.arc-pcache-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusPill};
+  flex-shrink: 0;
+
+  &.arc-pcache-dot-hit {
+    background: {token.SuccessColor};
+  }
+
+  &.arc-pcache-dot-miss {
+    background: {token.BorderStrongColor};
+  }
+}
+
+.arc-pcache-stat-label {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-pcache-stat-val {
+  font-family: monospace;
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+</style>

@@ -1,0 +1,395 @@
+using WowUI.Controls;
+using WowUI.Core;
+using WowUI.Layout;
+using WowUI.Reactive;
+using WowUI.Style;
+
+namespace WowUI.ArcDesign;
+
+/// <summary>
+/// Touch-first left/right slide-over mobile navigation drawer (<c>ArcMobileSideDrawer.wowui</c> + <c>ArcMobileSideDrawer.wowui.cs</c>)
+/// with backdrop scrim, edge swipe-to-dismiss gesture, 44px touch close target, iOS rubber-band scrollable slot body,
+/// and <see cref="PortalOverlayManager"/> integration.
+/// </summary>
+public partial class ArcMobileSideDrawer
+{
+    private const float SwipeDismissThresholdPx = 56f;
+
+    private static readonly ushort ClsPanel = CssAtomRegistry.Intern("arc-mobile-drawer-panel");
+    private static readonly ushort ClsHeader = CssAtomRegistry.Intern("arc-mobile-drawer-header");
+    private static readonly ushort ClsTitle = CssAtomRegistry.Intern("arc-mobile-drawer-title");
+    private static readonly ushort ClsClose = CssAtomRegistry.Intern("arc-mobile-drawer-close");
+    private static readonly ushort ClsDivider = CssAtomRegistry.Intern("arc-mobile-drawer-divider");
+    private static readonly ushort ClsBody = CssAtomRegistry.Intern("arc-mobile-drawer-body");
+
+    private PortalOverlayManager? _overlayManager;
+    private PortalOverlayManager? _activeOverlays;
+    private NodeId _ownedPortalRoot = NodeId.None;
+    private OverlayEntry? _openEntry;
+    private ColorRgba _scrimBg = ArcNeutralColors.Light.Scrim;
+    private bool _closingInternally;
+    private bool _dragging;
+    private float _dragStartX;
+    private float _dragOffsetX;
+
+    /// <summary>Optional external <see cref="PortalOverlayManager"/>; creates an isolated fallback host when unset.</summary>
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _overlayManager;
+        set
+        {
+            if (ReferenceEquals(_overlayManager, value)) return;
+            _overlayManager = value;
+            if (MountedArena is { } arena && value is not null && !ReferenceEquals(_activeOverlays, value))
+            {
+                CloseOverlayCore();
+                _activeOverlays = value;
+                if (!_ownedPortalRoot.IsNone && arena.IsAlive(_ownedPortalRoot))
+                {
+                    arena.DestroySubtree(_ownedPortalRoot);
+                    _ownedPortalRoot = NodeId.None;
+                }
+            }
+        }
+    }
+
+    /// <summary>Optional explicit viewport bounds; auto-resolved from arena root when unset.</summary>
+    public LayoutRect ViewportRect { get; set; }
+
+    /// <summary>Whether backdrop tap, Escape, and edge swipe dismiss this drawer (default <see langword="true"/>).</summary>
+    public bool Dismissible { get; set; } = true;
+
+    /// <summary>Optional callback raised whenever open state changes.</summary>
+    public Action<bool>? OnOpenChange { get; set; }
+
+    /// <summary>Active portal overlay entry while open, or <see langword="null"/>.</summary>
+    public OverlayEntry? ActiveOverlay => _openEntry;
+
+    /// <summary>Mounted drawer panel node while open, or <see cref="NodeId.None"/>.</summary>
+    public NodeId DrawerNode { get; private set; } = NodeId.None;
+
+    /// <summary>Scrollable drawer body node while open, or <see cref="NodeId.None"/>.</summary>
+    public NodeId BodyNode { get; private set; } = NodeId.None;
+
+    /// <summary>Drawer close button node while open, or <see cref="NodeId.None"/>.</summary>
+    public NodeId CloseButtonNode { get; private set; } = NodeId.None;
+
+    /// <summary>Programmatically opens or closes the mobile side drawer.</summary>
+    public void SetOpen(bool open)
+    {
+        var prev = Open;
+        Open = open;
+        if (prev != open)
+        {
+            OnOpenChange?.Invoke(open);
+        }
+    }
+
+    /// <summary>Closes the side drawer and invokes <see cref="OnClose"/>.</summary>
+    public void Close()
+    {
+        CloseOverlayCore();
+        var wasOpen = Open;
+        Open = false;
+        OnClose?.Invoke();
+        if (wasOpen)
+        {
+            OnOpenChange?.Invoke(false);
+        }
+    }
+
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    {
+        AttachArena(ctx.Arena);
+    }
+
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        var arena = ctx.Arena;
+        if (_overlayManager is not null)
+        {
+            _activeOverlays = _overlayManager;
+        }
+        else
+        {
+            _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "arc-mobile-drawer-portal");
+            arena.AppendChild(rootNode, _ownedPortalRoot);
+            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+        }
+
+        var scheduler = ReactiveScheduler.Current;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var isOpen = Open;
+            _ = FromRight;
+            _ = WidthPx;
+            if (!arena.IsAlive(rootNode)) return;
+            CloseOverlayCore();
+            if (isOpen) OpenOverlayCore();
+        }, scheduler));
+
+        disposables.Add(new ActionDisposable(() =>
+        {
+            CloseOverlayCore();
+            _activeOverlays = null;
+            _ownedPortalRoot = NodeId.None;
+        }));
+
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    protected override void RegisterOwnStyleSheet(
+        NodeArena arena,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        ArcConfigProvider? config)
+    {
+        var global = ResolveArcToken(in theme, config, out var patchHash);
+        var token = ArcMobileToken.FromGlobal(in global);
+        _scrimBg = token.Scrim;
+        ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+
+        if (_openEntry is { IsOpen: true } entry)
+        {
+            if (!entry.BackdropNode.IsNone && arena.IsAlive(entry.BackdropNode))
+            {
+                arena.GetVisualStyle(entry.BackdropNode).BackgroundRgba = _scrimBg.Packed;
+                arena.MarkDirty(entry.BackdropNode, DirtyFlags.Paint);
+            }
+            if (!DrawerNode.IsNone && arena.IsAlive(DrawerNode))
+            {
+                var rect = ComputeDrawerRect();
+                ApplyExtendedLayoutTree(arena, DrawerNode, in token);
+                ref var panelExt = ref LayoutStyleTable.Edit(arena, DrawerNode);
+                panelExt.Width = LayoutLength.Px(rect.Width);
+                panelExt.Height = LayoutLength.Px(rect.Height);
+                StyleResolver.ResolveTree(arena, DrawerNode);
+            }
+        }
+    }
+
+    private LayoutRect ComputeDrawerRect()
+    {
+        var vp = ResolveViewportRect(ViewportRect);
+        var targetW = float.IsFinite(WidthPx) && WidthPx > 0f ? WidthPx : 300f;
+        var clampedW = MathF.Min(targetW, MathF.Max(180f, vp.Width));
+        var x = FromRight ? vp.X + MathF.Max(0f, vp.Width - clampedW) : vp.X;
+        return new LayoutRect(x, vp.Y, clampedW, vp.Height);
+    }
+
+    private void OpenOverlayCore()
+    {
+        if (_openEntry is { IsOpen: true } || MountedArena is not { } arena || _activeOverlays is null)
+        {
+            return;
+        }
+
+        var theme = CurrentTheme;
+        var global = ResolveArcToken(in theme, Config, out _);
+        var token = ArcMobileToken.FromGlobal(in global);
+        _scrimBg = token.Scrim;
+        var cache = ResolveStyleCache();
+        var scopeId = StyleKey.ScopeId;
+        var locale = AmbientLocale;
+        var rect = ComputeDrawerRect();
+        var isRight = FromRight;
+
+        var options = new OverlayOptions
+        {
+            Kind = OverlayKind.Drawer,
+            DebugName = "ArcMobileSideDrawerPortal",
+            ShowBackdrop = true,
+            BackdropColor = _scrimBg,
+            DismissOnClickOutside = Dismissible,
+            DismissOnEscape = Dismissible,
+            BlockUnderlyingPointerEvents = true,
+            RestoreFocusOnClose = true,
+            AutoFocusFirstTabbable = true,
+            InitialRect = rect,
+            Width = rect.Width,
+            Height = rect.Height,
+            OnClosed = (entry, reason) =>
+            {
+                if (ReferenceEquals(_openEntry, entry))
+                {
+                    _openEntry = null;
+                    ClearHandles();
+                }
+
+                if (!_closingInternally && reason != OverlayDismissReason.Programmatic && reason != OverlayDismissReason.OverlayLayerDisposed)
+                {
+                    Open = false;
+                    OnClose?.Invoke();
+                    OnOpenChange?.Invoke(false);
+                }
+            }
+        };
+
+        _openEntry = _activeOverlays.Open(options, (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
+        {
+            var panel = c.CreateElement(ElementTag.Div, "arc-mobile-drawer-panel");
+            StyleResolver.SetNodeScope(arena, panel, scopeId);
+            arena.ToggleClass(panel, ClsPanel, true);
+            c.AttachChild(host, panel, before);
+            DrawerNode = panel;
+
+            SemanticsTree.SetSemantics(
+                arena,
+                panel,
+                role: AriaRole ?? SemanticsRole.Dialog,
+                name: AriaLabel ?? (!string.IsNullOrEmpty(Title) ? Title : "Navigation drawer"),
+                helpText: AriaHelpText);
+
+            void OnPanelDown(RoutedEvent evt)
+            {
+                if (!Dismissible) return;
+                _dragging = true;
+                _dragStartX = evt.PointerX;
+                _dragOffsetX = 0f;
+            }
+
+            void OnPanelMove(RoutedEvent evt)
+            {
+                if (!_dragging || !Dismissible) return;
+                var delta = evt.PointerX - _dragStartX;
+                _dragOffsetX = isRight ? MathF.Max(0f, delta) : MathF.Min(0f, delta);
+                StyleResolver.SetInlineTransform(arena, panel, _dragOffsetX, 0f, 1f);
+            }
+
+            void OnPanelUp(RoutedEvent _)
+            {
+                if (!_dragging) return;
+                var dragged = MathF.Abs(_dragOffsetX);
+                _dragging = false;
+                _dragOffsetX = 0f;
+                if (Dismissible && dragged >= SwipeDismissThresholdPx)
+                {
+                    Close();
+                }
+                else if (arena.IsAlive(panel))
+                {
+                    StyleResolver.SetInlineTransform(arena, panel, 0f, 0f, 1f);
+                }
+            }
+
+            arena.AddEventListener(panel, EventKind.PointerDown, OnPanelDown);
+            arena.AddEventListener(panel, EventKind.PointerMove, OnPanelMove);
+            arena.AddEventListener(panel, EventKind.PointerUp, OnPanelUp);
+            d.Add(new ActionDisposable(() =>
+            {
+                _dragging = false;
+                _dragOffsetX = 0f;
+                if (arena.IsAlive(panel))
+                {
+                    arena.RemoveEventListener(panel, EventKind.PointerDown, OnPanelDown);
+                    arena.RemoveEventListener(panel, EventKind.PointerMove, OnPanelMove);
+                    arena.RemoveEventListener(panel, EventKind.PointerUp, OnPanelUp);
+                }
+            }));
+
+            var header = c.CreateElement(ElementTag.Div, "arc-mobile-drawer-header");
+            StyleResolver.SetNodeScope(arena, header, scopeId);
+            arena.ToggleClass(header, ClsHeader, true);
+            arena.AppendChild(panel, header);
+
+            var titleNode = c.CreateText(header, Title, "arc-mobile-drawer-title");
+            StyleResolver.SetNodeScope(arena, titleNode, scopeId);
+            arena.ToggleClass(titleNode, ClsTitle, true);
+
+            if (Dismissible)
+            {
+                var closeBtn = c.CreateElement(ElementTag.Button, "arc-mobile-drawer-close");
+                StyleResolver.SetNodeScope(arena, closeBtn, scopeId);
+                arena.ToggleClass(closeBtn, ClsClose, true);
+                arena.SetTabIndex(closeBtn, 0);
+                arena.AppendChild(header, closeBtn);
+                CloseButtonNode = closeBtn;
+                SemanticsTree.SetSemantics(arena, closeBtn, role: SemanticsRole.Button, name: locale.CloseText, isFocusable: true);
+
+                var closeIcon = new ArcIcon { Name = ArcIconName.X, Size = 18f };
+                c.MountChild(closeIcon, closeBtn, ref d);
+                closeIcon.ApplyTheme(arena, in theme, cache);
+
+                void HandleCloseClick(RoutedEvent _) => Close();
+                arena.AddEventListener(closeBtn, EventKind.Click, HandleCloseClick);
+                d.Add(new ActionDisposable(() =>
+                {
+                    if (arena.IsAlive(closeBtn)) arena.RemoveEventListener(closeBtn, EventKind.Click, HandleCloseClick);
+                }));
+            }
+
+            var divider = c.CreateElement(ElementTag.Div, "arc-mobile-drawer-divider");
+            StyleResolver.SetNodeScope(arena, divider, scopeId);
+            arena.ToggleClass(divider, ClsDivider, true);
+            arena.AppendChild(panel, divider);
+
+            var body = c.CreateElement(ElementTag.ScrollView, "arc-mobile-drawer-body");
+            StyleResolver.SetNodeScope(arena, body, scopeId);
+            arena.ToggleClass(body, ClsBody, true);
+            arena.AppendChild(panel, body);
+            BodyNode = body;
+
+            var scroller = new ScrollViewController(
+                arena,
+                body,
+                ScrollPhysicsProfile.IosRubberBand,
+                OverflowMode.Hidden,
+                OverflowMode.Scroll,
+                attachWheelListener: false);
+            d.Add(scroller);
+
+            void OnBodyScroll(RoutedEvent evt)
+            {
+                if (evt.DeltaY == 0f) return;
+                scroller.ScrollTo(0f, scroller.ScrollOffsetY + evt.DeltaY, animated: false);
+                evt.StopPropagation();
+            }
+
+            arena.AddEventListener(body, EventKind.Scroll, OnBodyScroll);
+            d.Add(new ActionDisposable(() =>
+            {
+                if (arena.IsAlive(body)) arena.RemoveEventListener(body, EventKind.Scroll, OnBodyScroll);
+            }));
+
+            if (HasSlot())
+            {
+                var bodyCtx = c.ForChildContainer();
+                MountSlot(ref bodyCtx, body, ref d);
+            }
+
+            ApplyExtendedLayoutTree(arena, panel, in token);
+            ref var panelExt = ref LayoutStyleTable.Edit(arena, panel);
+            panelExt.Width = LayoutLength.Px(rect.Width);
+            panelExt.Height = LayoutLength.Px(rect.Height);
+            StyleResolver.ResolveTree(arena, panel);
+            d.Add(new ActionDisposable(ClearHandles));
+        });
+    }
+
+    private void CloseOverlayCore()
+    {
+        if (_openEntry is { IsOpen: true } entry && _activeOverlays is not null)
+        {
+            _closingInternally = true;
+            try
+            {
+                _activeOverlays.Close(entry, OverlayDismissReason.Programmatic);
+            }
+            finally
+            {
+                _closingInternally = false;
+            }
+        }
+        _openEntry = null;
+        ClearHandles();
+    }
+
+    private void ClearHandles()
+    {
+        _dragging = false;
+        _dragOffsetX = 0f;
+        DrawerNode = NodeId.None;
+        BodyNode = NodeId.None;
+        CloseButtonNode = NodeId.None;
+    }
+}

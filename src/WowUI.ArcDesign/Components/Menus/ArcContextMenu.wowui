@@ -1,0 +1,100 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcContextMenu"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcContextMenu(
+  IReadOnlyList<ArcMenuItem>? Items = null,
+  bool? Open = null,
+  float AnchorX = 0f,
+  float AnchorY = 0f,
+  Action<ArcMenuItem>? OnItemSelect = null,
+  Action<bool>? OnOpenChange = null
+) {
+  return (
+    <div ref={_regionNode}
+         class="arc-context-menu-region"
+         onPointerDown={HandlePointerDown}>
+      <slot />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMenuToken">
+.arc-context-menu-region {
+  display: flex;
+  flex-direction: column;
+}
+
+.arc-context-menu-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 196px;
+  padding: {token.Global.Space1};
+  background: {token.SurfaceBg};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.PanelRadius};
+  box-shadow: {token.FloatingShadow};
+  gap: 2px;
+}
+
+.arc-context-menu-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: {token.ItemHeight};
+  padding: {token.ItemPaddingY} {token.ItemPaddingX};
+  border-radius: {token.ItemRadius};
+  background: transparent;
+  color: {token.ForegroundColor};
+  gap: {token.Global.Space2};
+
+  &:hover {
+    background: {token.ItemHoverBg};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+
+  &.arc-context-menu-item-highlight {
+    background: {token.ItemHoverBg};
+  }
+
+  &.arc-context-menu-item-danger {
+    color: {token.DangerColor};
+
+    &:hover {
+      background: {token.DangerSubtleColor};
+    }
+  }
+}
+
+.arc-context-menu-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.arc-context-menu-label {
+  flex-grow: 1;
+  font-size: {token.FontSize};
+  font-weight: {token.Global.WeightRegular};
+}
+
+.arc-context-menu-shortcut {
+  font-size: {token.SmallFontSize};
+  color: {token.TextMutedColor};
+  flex-shrink: 0;
+}
+
+.arc-context-menu-sep {
+  height: {token.BorderWidth};
+  margin: {token.Global.Space1} {token.Global.Space2};
+  background: {token.SeparatorColor};
+}
+</style>

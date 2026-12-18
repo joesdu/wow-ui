@@ -1,0 +1,47 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcForm"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcForm(
+  ArcFormLayout Layout = ArcFormLayout.Vertical,
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool Disabled = false,
+  bool Colon = false,
+  float LabelWidth = 120f,
+  Action? OnSubmit = null,
+  Action<IReadOnlyDictionary<string, string>>? OnSubmitFailed = null
+) {
+  return (
+    <div class="arc-form"
+         class:arc-form-horizontal={Layout == ArcFormLayout.Horizontal}
+         class:arc-form-inline={Layout == ArcFormLayout.Inline}
+         state:disabled={Disabled}>
+      <slot />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFormToken">
+.arc-form {
+  display: flex;
+  flex-direction: column;
+  gap: {token.ItemGap};
+  color: {token.Foreground};
+  font-size: {token.LabelFontSize};
+  line-height: {token.LineHeight};
+
+  &.arc-form-inline {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: {token.InlineGap};
+  }
+
+  &:disabled {
+    opacity: 0.65;
+  }
+}
+</style>

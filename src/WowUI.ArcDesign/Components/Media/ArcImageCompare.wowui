@@ -1,0 +1,149 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcImageCompare"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcImageCompare(
+  string BeforeLabel = "Before",
+  string AfterLabel = "After",
+  ColorRgba? BeforeColor = null,
+  ColorRgba? AfterColor = null,
+  float SplitRatio = 0.5f,
+  ArcImageCompareOrientation Orientation = ArcImageCompareOrientation.Horizontal,
+  float HeightPx = 240f,
+  float KeyboardStep = 0.05f,
+  Action<float>? OnSplitChange = null
+) {
+  return (
+    <div ref={_frameNode}
+         class="arc-image-compare"
+         data-orientation={OrientationAttr}
+         style:height={SafeHeightPx}
+         tabindex="0"
+         onPointerDown={HandlePointerDown}
+         onPointerMove={HandlePointerMove}
+         onPointerUp={HandlePointerUp}
+         onPointerCancel={HandlePointerCancel}
+         onKeyDown={HandleKeyDown}>
+      <div ref={_afterNode} class="arc-compare-layer arc-compare-after">
+        <div class="arc-compare-slot">
+          <slot name="after" />
+        </div>
+        @if (!string.IsNullOrEmpty(AfterLabel)) {
+          <div class="arc-compare-badge arc-compare-badge-after">
+            <text class="arc-compare-badge-text">{AfterLabel}</text>
+          </div>
+        }
+      </div>
+      <div ref={_beforeClipNode} class="arc-compare-layer arc-compare-before">
+        <div class="arc-compare-slot">
+          <slot name="before" />
+        </div>
+        @if (!string.IsNullOrEmpty(BeforeLabel)) {
+          <div class="arc-compare-badge arc-compare-badge-before">
+            <text class="arc-compare-badge-text">{BeforeLabel}</text>
+          </div>
+        }
+      </div>
+      <div ref={_dividerNode} class="arc-compare-divider">
+        <div class="arc-compare-handle">
+          <ArcIcon Name={HandleIcon} Size={14f} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMediaToken">
+.arc-image-compare {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border-width: 1px;
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.SurfaceMuted};
+  overflow: hidden;
+
+  &:focus-visible {
+    border-width: 2px;
+    border-color: {token.FocusRing};
+  }
+}
+
+.arc-compare-layer {
+  position: absolute;
+  inset: 0px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.arc-compare-before {
+  background: {token.AccentSubtle};
+}
+
+.arc-compare-after {
+  background: {token.SurfaceMuted};
+}
+
+.arc-compare-slot {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  align-items: center;
+  justify-content: center;
+}
+
+.arc-compare-badge {
+  position: absolute;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 3px {token.Space2};
+  border-radius: {token.RadiusSM};
+  background: {token.BadgeBg};
+}
+
+.arc-compare-badge-before {
+  top: {token.Space3};
+  left: {token.Space3};
+}
+
+.arc-compare-badge-after {
+  top: {token.Space3};
+  right: {token.Space3};
+}
+
+.arc-compare-badge-text {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightMedium};
+  color: #FFFFFF;
+}
+
+.arc-compare-divider {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: {token.DividerLineColor};
+  z-index: 5;
+}
+
+.arc-compare-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.DividerHandleSize};
+  height: {token.DividerHandleSize};
+  flex-shrink: 0;
+  border-width: 1px;
+  border-color: {token.Border};
+  border-radius: {token.RadiusPill};
+  background: {token.DividerHandleBg};
+  color: {token.Foreground};
+  box-shadow: {token.ShadowRaised};
+}
+</style>

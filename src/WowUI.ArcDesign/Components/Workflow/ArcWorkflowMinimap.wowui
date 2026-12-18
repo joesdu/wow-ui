@@ -1,0 +1,52 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcWorkflowMinimap"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcWorkflowMinimap(
+  IReadOnlyList<ArcWorkflowNode>? Nodes = null,
+  float CanvasWidth = 720f,
+  float CanvasHeight = 440f,
+  float PanX = 0f,
+  float PanY = 0f,
+  float Zoom = 1.0f,
+  float WidthPx = 180f,
+  float HeightPx = 110f,
+  Action<float, float>? OnNavigate = null
+) {
+  return (
+    <div ref={_hostNode}
+         class="arc-workflow-minimap"
+         style:width={ResolvedWidth}
+         style:height={ResolvedHeight}
+         onPointerDown={HandlePointerDown}
+         onPointerMove={HandlePointerMove}
+         onPointerUp={HandlePointerUp}>
+      <path ref={_minimapPathNode}
+            class="arc-workflow-minimap-canvas"
+            style:width={ResolvedWidth}
+            style:height={ResolvedHeight} />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcWorkflowToken">
+.arc-workflow-minimap {
+  display: flex;
+  flex-direction: column;
+  background: {token.MinimapBg};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ToolbarShadow};
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.arc-workflow-minimap-canvas {
+  display: flex;
+  flex-shrink: 0;
+}
+</style>

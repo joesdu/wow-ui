@@ -1,0 +1,170 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSignUpBlock"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSignUpBlock(
+  string Title = "Create your account",
+  string FullName = "",
+  string Email = "",
+  string Password = "",
+  bool AcceptedTerms = false,
+  string? ErrorMessage = null,
+  Action<string, string, string>? OnSignUp = null
+) {
+  return (
+    <div class="arc-signup-block">
+      <div class="arc-signup-header">
+        <div class="arc-signup-brand-mark">
+          <ArcIcon Name={ArcIconName.User} Size={18f} />
+        </div>
+        <div class="arc-signup-heading">
+          <text class="arc-signup-title">{Title}</text>
+          <text class="arc-signup-subtitle">Start your workspace in seconds with enterprise-grade security.</text>
+        </div>
+      </div>
+
+      @if (!string.IsNullOrEmpty(EffectiveError)) {
+        <ArcAlert Status={ArcStatus.Danger} Title="Registration issue" Description={EffectiveError} />
+      }
+
+      <div class="arc-signup-fields">
+        <div class="arc-signup-field">
+          <text class="arc-signup-label">Full name</text>
+          <ArcInput Value={FullName}
+                    Placeholder="Alex Rivera"
+                    PrefixIcon={ArcIconName.User}
+                    Status={HasNameError ? ArcStatus.Danger : ArcStatus.Default}
+                    OnChange={HandleNameChange} />
+        </div>
+
+        <div class="arc-signup-field">
+          <text class="arc-signup-label">Work email</text>
+          <ArcInput Value={Email}
+                    Placeholder="alex@company.com"
+                    PrefixIcon={ArcIconName.Mail}
+                    Status={HasEmailError ? ArcStatus.Danger : ArcStatus.Default}
+                    OnChange={HandleEmailChange} />
+        </div>
+
+        <div class="arc-signup-field">
+          <text class="arc-signup-label">Password</text>
+          <ArcPasswordField Value={Password}
+                            Placeholder="At least 8 characters"
+                            Status={HasPasswordError ? ArcStatus.Danger : ArcStatus.Default}
+                            OnChange={HandlePasswordChange}
+                            OnSubmit={HandlePasswordSubmit} />
+          <div class="arc-signup-strength-wrap">
+            <ArcPasswordStrength Password={Password} MinLength={8} ShowRules={true} />
+          </div>
+        </div>
+
+        <div class="arc-signup-terms">
+          <ArcCheckbox Checked={AcceptedTerms}
+                       Label="I agree to the Terms of Service and Privacy Policy"
+                       Size={ArcControlSize.Small}
+                       OnChange={HandleTermsChange} />
+        </div>
+      </div>
+
+      <ArcButton Text="Create account"
+                 Variant={ArcButtonVariant.Primary}
+                 Block={true}
+                 IconTrailing={ArcIconName.ArrowRight}
+                 OnClick={HandleSubmitClick} />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcBlockToken">
+.arc-signup-block {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: {token.AuthCardMaxWidth};
+  padding: {token.BlockPadding};
+  gap: {token.SectionGap};
+  background: {token.Surface};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusSurface};
+  box-shadow: {token.ShadowRaised};
+}
+
+.arc-signup-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+}
+
+.arc-signup-brand-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: {token.RadiusPanel};
+  background: {token.AccentSubtle};
+  color: {token.Accent};
+  flex-shrink: 0;
+}
+
+.arc-signup-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0px;
+  flex-grow: 1;
+}
+
+.arc-signup-title {
+  font-size: {token.TypeXL};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-signup-subtitle {
+  font-size: {token.TypeSM};
+  line-height: {token.LeadingBody};
+  color: {token.TextSecondary};
+}
+
+.arc-signup-fields {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+}
+
+.arc-signup-field {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+}
+
+.arc-signup-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-signup-strength-wrap {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space2};
+  background: {token.SurfaceMuted};
+  border-radius: {token.RadiusControl};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+}
+
+.arc-signup-terms {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+}
+</style>

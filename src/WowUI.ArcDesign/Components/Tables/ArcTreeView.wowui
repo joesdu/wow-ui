@@ -1,0 +1,160 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTreeView"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTreeView(
+  IReadOnlyList<ArcTreeNode>? Nodes = null,
+  IReadOnlyList<string>? ExpandedKeys = null,
+  string? SelectedKey = null,
+  bool Checkable = false,
+  IReadOnlyList<string>? CheckedKeys = null,
+  bool ShowIcons = true,
+  bool Compact = false,
+  Action<ArcTreeNode>? OnSelect = null,
+  Action<string, bool>? OnToggleExpand = null,
+  Action<IReadOnlyList<string>>? OnCheckChange = null
+) {
+  return (
+    <div class="arc-treeview" class:arc-treeview-compact={Compact}>
+      @for (var row in VisibleRows; key: row.Node.Key) {
+        <div class="arc-treeview-row"
+             class:arc-treeview-row-selected={row.IsSelected}
+             class:arc-treeview-row-disabled={row.Node.Disabled}
+             style:padding={row.IndentPadding}>
+          <button class="arc-treeview-toggle"
+                  tabindex={row.HasChildren ? 0 : -1}
+                  onClick={() => HandleToggle(row.Node.Key, row.HasChildren)}>
+            @if (row.HasChildren) {
+              <ArcIcon Name={row.IsExpanded ? ArcIconName.ChevronDown : ArcIconName.ChevronRight} Size={13f} />
+            }
+          </button>
+          @if (Checkable) {
+            <button class="arc-treeview-checkbox"
+                    class:arc-treeview-checkbox-checked={row.IsChecked}
+                    class:arc-treeview-checkbox-indeterminate={row.IsHalfChecked}
+                    state:disabled={row.Node.Disabled || row.Node.DisableCheckbox}
+                    tabindex={row.Node.Disabled || row.Node.DisableCheckbox ? -1 : 0}
+                    onClick={() => ToggleCheck(row.Node.Key)}>
+              @if (row.IsChecked) {
+                <ArcIcon Name={ArcIconName.Check} Size={11f} />
+              } @else if (row.IsHalfChecked) {
+                <span class="arc-treeview-checkbox-half" />
+              }
+            </button>
+          }
+          <button class="arc-treeview-label-btn"
+                  state:disabled={row.Node.Disabled}
+                  tabindex={row.Node.Disabled ? -1 : 0}
+                  onClick={() => SelectNode(row.Node.Key)}
+                  onKeyDown={(RoutedEvent evt) => HandleNodeKeyDown(evt, row)}>
+            @if (ShowIcons) {
+              <ArcIcon Name={ResolveIcon(row)} Size={14f} />
+            }
+            <text class="arc-treeview-label">{row.Node.Label}</text>
+          </button>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcTableToken">
+.arc-treeview {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: {token.Foreground};
+}
+
+.arc-treeview-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: 30px;
+  gap: {token.Space1};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    background: {token.RowHoverBg};
+  }
+
+  &.arc-treeview-row-selected {
+    background: {token.RowSelectedBg};
+  }
+
+  &.arc-treeview-row-disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-treeview-compact .arc-treeview-row {
+  min-height: 24px;
+}
+
+.arc-treeview-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextSecondary};
+  flex-shrink: 0;
+}
+
+.arc-treeview-checkbox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderStrong};
+  border-radius: {token.RadiusSM};
+  background: {token.Surface};
+  color: {token.AccentForeground};
+  flex-shrink: 0;
+
+  &.arc-treeview-checkbox-checked {
+    background: {token.Accent};
+    border-color: {token.Accent};
+  }
+
+  &.arc-treeview-checkbox-indeterminate {
+    border-color: {token.Accent};
+  }
+}
+
+.arc-treeview-checkbox-half {
+  width: 8px;
+  height: 2px;
+  border-radius: {token.RadiusXS};
+  background: {token.Accent};
+}
+
+.arc-treeview-label-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  gap: {token.Space2};
+  padding: 3px {token.Space2};
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.Foreground};
+}
+
+.arc-treeview-label {
+  font-size: {token.TypeBase};
+  color: {token.Foreground};
+}
+
+.arc-treeview-compact .arc-treeview-label {
+  font-size: {token.TypeSM};
+}
+</style>

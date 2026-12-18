@@ -1,0 +1,184 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMorphSelect"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMorphSelect(
+  IReadOnlyList<ArcMorphSelectOption>? Options = null,
+  string? SelectedValue = null,
+  bool Expanded = false,
+  bool Disabled = false,
+  Action<string>? OnChange = null
+) {
+  return (
+    <div class="arc-morph-select"
+         class:arc-morph-select-expanded={Expanded}
+         class:arc-morph-select-disabled={Disabled}
+         onKeyDown={HandleKeyDown}>
+      @if (!Expanded) {
+        <button class="arc-morph-badge"
+                state:disabled={Disabled}
+                tabindex={Disabled ? -1 : 0}
+                onClick={Expand}>
+          @if (SelectedIcon != ArcIconName.None) {
+            <ArcIcon Name={SelectedIcon} Size={14f} />
+          }
+          <text class="arc-morph-badge-label">{SelectedLabel}</text>
+          <ArcIcon Name={ArcIconName.ChevronsUpDown} Size={13f} />
+        </button>
+      } @else {
+        <div class="arc-morph-panel">
+          <div class="arc-morph-header">
+            <text class="arc-morph-header-title">{SelectedLabel}</text>
+            <button class="arc-morph-collapse"
+                    state:disabled={Disabled}
+                    tabindex="0"
+                    onClick={Collapse}>
+              <ArcIcon Name={ArcIconName.X} Size={13f} />
+            </button>
+          </div>
+          <div class="arc-morph-options">
+            @for (var row in OptionRows; key: row.Option.Value) {
+              <button class="arc-morph-option"
+                      class:arc-morph-option-selected={row.IsSelected}
+                      state:disabled={Disabled || row.Option.Disabled}
+                      tabindex={Disabled || row.Option.Disabled ? -1 : 0}
+                      onClick={() => SelectOption(row.Option)}>
+                @if (row.Option.Icon != ArcIconName.None) {
+                  <ArcIcon Name={row.Option.Icon} Size={14f} />
+                }
+                <text class="arc-morph-option-label">{row.Option.Label}</text>
+                @if (row.IsSelected) {
+                  <ArcIcon Name={ArcIconName.Check} Size={13f} />
+                }
+              </button>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSelectToken">
+.arc-morph-select {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+
+  &.arc-morph-select-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-morph-badge {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: {token.ControlHeightSM};
+  padding: 0px {token.Global.Space3};
+  gap: {token.Global.Space2};
+  background: {token.TriggerBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.TriggerBorder};
+  border-radius: {token.Global.RadiusPill};
+  color: {token.Global.Foreground};
+  box-shadow: {token.Global.ShadowResting};
+
+  &:hover {
+    border-color: {token.TriggerHoverBorder};
+    background: {token.OptionHoverBg};
+  }
+}
+
+.arc-morph-badge-label {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.Foreground};
+}
+
+.arc-morph-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 196px;
+  padding: {token.Global.Space2};
+  gap: {token.Global.Space1};
+  background: {token.DropdownBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.TriggerFocusBorder};
+  border-radius: {token.PanelRadius};
+  box-shadow: {token.DropdownShadow};
+}
+
+.arc-morph-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Global.Space1} {token.Global.Space2};
+  gap: {token.Global.Space2};
+}
+
+.arc-morph-header-title {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Global.TextMuted};
+}
+
+.arc-morph-collapse {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: {token.Global.RadiusSM};
+  background: transparent;
+  color: {token.Global.TextMuted};
+
+  &:hover {
+    background: {token.OptionHoverBg};
+    color: {token.Global.Foreground};
+  }
+}
+
+.arc-morph-options {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.arc-morph-option {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: {token.OptionHeight};
+  padding: {token.OptionPaddingY} {token.OptionPaddingX};
+  gap: {token.Global.Space2};
+  border-radius: {token.Global.RadiusSM};
+  background: transparent;
+  color: {token.Global.Foreground};
+
+  &:hover {
+    background: {token.OptionHoverBg};
+  }
+
+  &.arc-morph-option-selected {
+    background: {token.OptionSelectedBg};
+    color: {token.OptionSelectedFg};
+    font-weight: {token.Global.WeightMedium};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-morph-option-label {
+  flex-grow: 1;
+  font-size: {token.Global.TypeSM};
+  color: {token.Global.Foreground};
+}
+</style>

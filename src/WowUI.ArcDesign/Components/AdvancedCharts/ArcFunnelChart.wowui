@@ -1,0 +1,147 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcFunnelChart"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcFunnelChart(
+  string Title = "",
+  IReadOnlyList<ArcChartPoint>? Stages = null,
+  float WidthPx = 340f,
+  float HeightPx = 220f,
+  bool ShowPercent = true,
+  bool ShowLegend = true
+) {
+  return (
+    <div class="arc-funnel-chart">
+      @if (!string.IsNullOrWhiteSpace(Title) || ShowPercent) {
+        <div class="arc-funnel-header">
+          @if (!string.IsNullOrWhiteSpace(Title)) {
+            <text class="arc-funnel-title">{Title}</text>
+          }
+          @if (ShowPercent && HasStages) {
+            <text class="arc-funnel-rate">{OverallConversionText}</text>
+          }
+        </div>
+      }
+      <div class="arc-funnel-stage" style:width={ResolvedWidth} style:height={ResolvedHeight}>
+        <path ref={_canvasNode}
+              class="arc-funnel-canvas"
+              style:width={ResolvedWidth}
+              style:height={ResolvedHeight}
+              onPointerDown={HandleCanvasPointerDown} />
+      </div>
+      @if (ShowLegend && LegendItems.Length > 0) {
+        <div class="arc-funnel-legend">
+          @for (var item in LegendItems; key: item.Index) {
+            <button class="arc-funnel-legend-row"
+                    class:arc-funnel-legend-row-selected={item.Selected}
+                    onClick={() => SelectStage(item.Index)}>
+              <span class="arc-funnel-swatch" style:background={item.SwatchColor} />
+              <text class="arc-funnel-legend-label">{item.Label}</text>
+              <text class="arc-funnel-legend-val">{item.ValueText}</text>
+            </button>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-funnel-chart {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  padding: {token.CardPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-funnel-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-funnel-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-funnel-rate {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Accent};
+  padding: 2px {token.Space2};
+  background: {token.AccentSubtle};
+  border-radius: {token.RadiusControl};
+}
+
+.arc-funnel-stage {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.arc-funnel-canvas {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.arc-funnel-legend {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+}
+
+.arc-funnel-legend-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  padding: {token.Space1} {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &.arc-funnel-legend-row-selected {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+  }
+}
+
+.arc-funnel-swatch {
+  display: flex;
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusXS};
+  flex-shrink: 0;
+}
+
+.arc-funnel-legend-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+  flex-grow: 1;
+}
+
+.arc-funnel-legend-val {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+</style>

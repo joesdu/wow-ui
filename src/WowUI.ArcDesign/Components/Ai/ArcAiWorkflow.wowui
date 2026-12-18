@@ -1,0 +1,257 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAiWorkflow"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAiWorkflow(
+  string Title = "AI Pipeline",
+  IReadOnlyList<ArcAiWorkflowStage>? Stages = null,
+  int ActiveStageIndex = 0,
+  bool Running = false,
+  bool Compact = false,
+  Action<ArcAiWorkflowStage, int>? OnSelectStage = null
+) {
+  return (
+    <div class="arc-workflow" class:arc-workflow-compact={Compact}>
+      <div class="arc-workflow-header">
+        <div class="arc-workflow-title-group">
+          <div class="arc-workflow-icon">
+            <ArcIcon Name={ArcIconName.Layers} Size={14f} />
+          </div>
+          <text class="arc-workflow-title">{Title}</text>
+          <span class="arc-workflow-state" class:arc-workflow-state-running={Running}>
+            <ArcIcon Name={Running ? ArcIconName.LoaderCircle : ArcIconName.CircleDot}
+                     Size={10f}
+                     Spin={Running} />
+            <text class="arc-workflow-state-text">{Running ? "Running" : "Idle"}</text>
+          </span>
+        </div>
+        <text class="arc-workflow-position">{StagePositionLabel}</text>
+      </div>
+
+      <div class="arc-workflow-strip">
+        @for (var row in StageRows; key: row.RowKey) {
+          <div class="arc-workflow-slot">
+            <button class="arc-workflow-stage"
+                    class:arc-workflow-stage-active={row.IsActive}
+                    class:arc-workflow-stage-running={row.Stage.Status == ArcAgentStepStatus.Running}
+                    class:arc-workflow-stage-done={row.Stage.Status == ArcAgentStepStatus.Done}
+                    class:arc-workflow-stage-failed={row.Stage.Status == ArcAgentStepStatus.Failed}
+                    state:selected={row.IsActive}
+                    tabindex="0"
+                    onClick={() => SelectStage(row.Index)}
+                    onKeyDown={(RoutedEvent e) => HandleStageKeyDown(e, row.Index)}>
+              <div class="arc-workflow-stage-badge"
+                   class:arc-workflow-badge-running={row.Stage.Status == ArcAgentStepStatus.Running}
+                   class:arc-workflow-badge-done={row.Stage.Status == ArcAgentStepStatus.Done}
+                   class:arc-workflow-badge-failed={row.Stage.Status == ArcAgentStepStatus.Failed}>
+                <ArcIcon Name={row.StatusIcon}
+                         Size={12f}
+                         Spin={row.Stage.Status == ArcAgentStepStatus.Running} />
+              </div>
+              <div class="arc-workflow-stage-copy">
+                <text class="arc-workflow-stage-title">{row.Stage.Title}</text>
+                @if (!string.IsNullOrEmpty(row.Stage.Subtitle) && !Compact) {
+                  <text class="arc-workflow-stage-sub">{row.Stage.Subtitle}</text>
+                }
+              </div>
+              @if (row.DurationLabel is not null) {
+                <text class="arc-workflow-stage-dur">{row.DurationLabel}</text>
+              }
+            </button>
+            @if (!row.IsLast) {
+              <div class="arc-workflow-arrow">
+                <ArcIcon Name={ArcIconName.ChevronRight} Size={13f} />
+              </div>
+            }
+          </div>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-workflow {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapMD};
+  padding: {token.CardPadding};
+  background: {token.SurfaceBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  color: {token.Foreground};
+
+  &.arc-workflow-compact {
+    padding: {token.CompactPadding};
+    gap: {token.GapSM};
+  }
+}
+
+.arc-workflow-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapSM};
+}
+
+.arc-workflow-title-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.arc-workflow-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusControl};
+  background: {token.AccentSubtleColor};
+  color: {token.AccentColor};
+}
+
+.arc-workflow-title {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-workflow-state {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: {token.RadiusPill};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+
+  &.arc-workflow-state-running {
+    background: {token.InfoSubtleColor};
+    color: {token.InfoColor};
+  }
+}
+
+.arc-workflow-state-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-workflow-position {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-workflow-strip {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.arc-workflow-slot {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.arc-workflow-stage {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceRaisedBg};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderStrongColor};
+  }
+
+  &.arc-workflow-stage-active {
+    border-color: {token.AccentColor};
+    background: {token.AccentSubtleColor};
+  }
+
+  &.arc-workflow-stage-failed {
+    border-color: {token.DangerColor};
+  }
+}
+
+.arc-workflow-compact .arc-workflow-stage {
+  padding: 4px 8px;
+  gap: 6px;
+}
+
+.arc-workflow-stage-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextMuted};
+  flex-shrink: 0;
+
+  &.arc-workflow-badge-running {
+    background: {token.InfoSubtleColor};
+    color: {token.InfoColor};
+  }
+
+  &.arc-workflow-badge-done {
+    background: {token.SuccessSubtleColor};
+    color: {token.SuccessColor};
+  }
+
+  &.arc-workflow-badge-failed {
+    background: {token.DangerSubtleColor};
+    color: {token.DangerColor};
+  }
+}
+
+.arc-workflow-stage-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.arc-workflow-stage-title {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-workflow-stage-sub {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-workflow-stage-dur {
+  font-family: monospace;
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-workflow-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: {token.TextMuted};
+  flex-shrink: 0;
+}
+</style>

@@ -1,0 +1,437 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcDataGrid"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcDataGrid(
+  IReadOnlyList<ArcDataGridColumn>? Columns = null,
+  IReadOnlyList<ArcDataGridRow>? Rows = null,
+  bool Compact = false,
+  bool Editable = true,
+  bool ShowRowNumbers = true,
+  string? GroupByColumnKey = null,
+  Action<int, int, string>? OnCellEdited = null,
+  Action<int, int, int, int>? OnSelectionChanged = null
+) {
+  return (
+    <div class="arc-datagrid"
+         class:arc-datagrid-compact={Compact}
+         tabindex="0"
+         onKeyDown={HandleGridKeyDown}>
+      <div class="arc-datagrid-toolbar">
+        <div class="arc-datagrid-status-group">
+          <text class="arc-datagrid-coord">{SelectionBadgeText}</text>
+          @if (!string.IsNullOrEmpty(ActiveCellPreview)) {
+            <text class="arc-datagrid-preview">{ActiveCellPreview}</text>
+          }
+        </div>
+        <div class="arc-datagrid-actions">
+          @if (CanFillDown) {
+            <button class="arc-datagrid-action-btn" tabindex="0" onClick={() => FillDown()}>
+              <ArcIcon Name={ArcIconName.ArrowDown} Size={12f} />
+              <text class="arc-datagrid-action-label">Fill Down</text>
+            </button>
+          }
+          <text class="arc-datagrid-summary">{GridSummaryText}</text>
+        </div>
+      </div>
+
+      <div class="arc-datagrid-head">
+        @if (ShowRowNumbers) {
+          <div class="arc-datagrid-rownum-head">
+            <text class="arc-datagrid-rownum-text">#</text>
+          </div>
+        }
+        @for (var col in HeaderCells; key: col.Key) {
+          <button class="arc-datagrid-th"
+                  class:arc-datagrid-th-sortable={col.Sortable}
+                  class:arc-datagrid-th-sorted={col.IsSorted}
+                  class:arc-datagrid-align-right={col.AlignRight}
+                  class:arc-datagrid-align-center={col.AlignCenter}
+                  style:width={col.WidthPx}
+                  tabindex={col.Sortable ? 0 : -1}
+                  onClick={() => SortBy(col.Key)}>
+            <text class="arc-datagrid-th-title">{col.Title}</text>
+            @if (!string.IsNullOrEmpty(col.SortIndicator)) {
+              <text class="arc-datagrid-th-sort">{col.SortIndicator}</text>
+            }
+          </button>
+        }
+      </div>
+
+      <scroll-view class="arc-datagrid-body">
+        @if (VisualRows.Length == 0) {
+          <div class="arc-datagrid-empty">
+            <text class="arc-datagrid-empty-text">No rows</text>
+          </div>
+        } @else {
+          @for (var vrow in VisualRows; key: vrow.Key) {
+            @if (vrow.IsGroupHeader) {
+              <button class="arc-datagrid-group-row"
+                      tabindex="0"
+                      onClick={() => ToggleGroup(vrow.GroupKey)}>
+                <ArcIcon Name={vrow.IsCollapsed ? ArcIconName.ChevronRight : ArcIconName.ChevronDown} Size={12f} />
+                <text class="arc-datagrid-group-title">{vrow.GroupTitle}</text>
+                <text class="arc-datagrid-group-count">{vrow.GroupCount}</text>
+              </button>
+            } @else {
+              <div class="arc-datagrid-row"
+                   class:arc-datagrid-row-selected={vrow.IsRowSelected}>
+                @if (ShowRowNumbers) {
+                  <div class="arc-datagrid-rownum-cell">
+                    <text class="arc-datagrid-rownum-text">{vrow.RowNumberText}</text>
+                  </div>
+                }
+                @for (var cell in vrow.Cells; key: cell.CellKey) {
+                  <div class="arc-datagrid-cell"
+                       class:arc-datagrid-cell-range={cell.IsInRange}
+                       class:arc-datagrid-cell-active={cell.IsActive}
+                       class:arc-datagrid-cell-editing={cell.IsEditing}
+                       class:arc-datagrid-align-right={cell.AlignRight}
+                       class:arc-datagrid-align-center={cell.AlignCenter}
+                       style:width={cell.WidthPx}
+                       onClick={(RoutedEvent evt) => HandleCellClick(evt, cell.RowIndex, cell.ColIndex)}
+                       onDoubleClick={() => BeginEdit(cell.RowIndex, cell.ColIndex)}>
+                    @if (cell.IsEditing) {
+                      <input class="arc-datagrid-editor"
+                             tabindex="0"
+                             onTextInput={HandleEditorTextInput}
+                             onKeyDown={HandleEditorKeyDown}>{EditDraft}</input>
+                    } @else {
+                      <text class="arc-datagrid-cell-text">{cell.Value}</text>
+                    }
+                  </div>
+                }
+              </div>
+            }
+          }
+        }
+      </scroll-view>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcDataGridToken">
+.arc-datagrid {
+  display: flex;
+  flex-direction: column;
+  background: {token.Surface};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+
+  &:focus {
+    border-color: {token.SelectionRingColor};
+  }
+}
+
+.arc-datagrid-toolbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  height: {token.ToolbarHeight};
+  padding: 0px {token.Space3};
+  gap: {token.Space2};
+  background: {token.HeaderBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  flex-shrink: 0;
+}
+
+.arc-datagrid-compact .arc-datagrid-toolbar {
+  height: 30px;
+  padding: 0px {token.Space2};
+}
+
+.arc-datagrid-status-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-datagrid-coord {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.AccentStrong};
+  padding: 2px {token.Space2};
+  background: {token.SelectionRangeBg};
+  border-radius: {token.RadiusXS};
+}
+
+.arc-datagrid-preview {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightRegular};
+  color: {token.TextSecondary};
+}
+
+.arc-datagrid-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-datagrid-action-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  padding: 2px {token.Space2};
+  background: {token.Surface};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.SelectionRingColor};
+    color: {token.AccentStrong};
+  }
+}
+
+.arc-datagrid-action-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-datagrid-summary {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-datagrid-head {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  height: {token.HeaderHeight};
+  background: {token.HeaderBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  flex-shrink: 0;
+}
+
+.arc-datagrid-compact .arc-datagrid-head {
+  height: {token.RowHeightCompact};
+}
+
+.arc-datagrid-rownum-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.RowNumberWidth};
+  background: {token.HeaderBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  flex-shrink: 0;
+}
+
+.arc-datagrid-th {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: {token.Space1};
+  padding: 0px {token.Space2};
+  background: {token.HeaderBg};
+  color: {token.TextSecondary};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  flex-shrink: 0;
+
+  &.arc-datagrid-th-sortable:hover {
+    background: {token.HeaderHoverBg};
+    color: {token.Foreground};
+  }
+
+  &.arc-datagrid-th-sorted {
+    background: {token.SelectionRangeBg};
+    color: {token.AccentStrong};
+  }
+}
+
+.arc-datagrid-th-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  flex-grow: 1;
+}
+
+.arc-datagrid-compact .arc-datagrid-th-title {
+  font-size: {token.TypeXS};
+}
+
+.arc-datagrid-th-sort {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.AccentStrong};
+}
+
+.arc-datagrid-body {
+  display: flex;
+  flex-direction: column;
+  overflow-x: auto;
+  overflow-y: auto;
+  max-height: 440px;
+}
+
+.arc-datagrid-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 72px;
+  padding: {token.Space4};
+}
+
+.arc-datagrid-empty-text {
+  font-size: {token.TypeSM};
+  color: {token.TextMuted};
+}
+
+.arc-datagrid-group-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: {token.GroupHeaderHeight};
+  padding: 0px {token.Space3};
+  gap: {token.Space2};
+  background: {token.GroupHeaderBg};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.HeaderHoverBg};
+  }
+}
+
+.arc-datagrid-compact .arc-datagrid-group-row {
+  height: 28px;
+  padding: 0px {token.Space2};
+}
+
+.arc-datagrid-group-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+  flex-grow: 1;
+}
+
+.arc-datagrid-group-count {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextMuted};
+  padding: 1px {token.Space2};
+  background: {token.Surface};
+  border-radius: {token.RadiusXS};
+}
+
+.arc-datagrid-row {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  height: {token.RowHeight};
+  background: {token.Surface};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.RowHoverBg};
+  }
+
+  &.arc-datagrid-row-selected {
+    background: {token.RowHoverBg};
+  }
+}
+
+.arc-datagrid-compact .arc-datagrid-row {
+  height: {token.RowHeightCompact};
+}
+
+.arc-datagrid-rownum-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.RowNumberWidth};
+  background: {token.HeaderBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  flex-shrink: 0;
+}
+
+.arc-datagrid-rownum-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextMuted};
+}
+
+.arc-datagrid-cell {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0px {token.Space2};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  flex-shrink: 0;
+  overflow: hidden;
+
+  &.arc-datagrid-cell-range {
+    background: {token.SelectionRangeBg};
+  }
+
+  &.arc-datagrid-cell-active {
+    background: {token.ActiveCellBg};
+    border-width: 2px;
+    border-color: {token.SelectionRingColor};
+  }
+
+  &.arc-datagrid-cell-editing {
+    padding: 0px 2px;
+    background: {token.Surface};
+    border-width: 2px;
+    border-color: {token.SelectionRingColor};
+  }
+}
+
+.arc-datagrid-align-right {
+  justify-content: flex-end;
+}
+
+.arc-datagrid-align-center {
+  justify-content: center;
+}
+
+.arc-datagrid-cell-text {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightRegular};
+  color: {token.Foreground};
+}
+
+.arc-datagrid-compact .arc-datagrid-cell-text {
+  font-size: {token.TypeXS};
+}
+
+.arc-datagrid-editor {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  height: 100%;
+  padding: 0px {token.Space1};
+  background: {token.Surface};
+  color: {token.Foreground};
+  font-size: {token.TypeSM};
+  border-width: 0px;
+}
+
+.arc-datagrid-compact .arc-datagrid-editor {
+  font-size: {token.TypeXS};
+}
+</style>

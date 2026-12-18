@@ -1,0 +1,281 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcModelComparisonBlock"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcModelComparisonBlock(
+  string Prompt = "",
+  string LeftModel = "Model A",
+  string LeftResponse = "",
+  string RightModel = "Model B",
+  string RightResponse = "",
+  ArcModelWinner Winner = ArcModelWinner.None,
+  Action<ArcModelWinner>? OnVote = null
+) {
+  return (
+    <div class="arc-cmp-root">
+      <div class="arc-cmp-prompt-bar">
+        <div class="arc-cmp-prompt-left">
+          <div class="arc-cmp-prompt-icon">
+            <ArcIcon Name={ArcIconName.GitCompareArrows} Size={15f} />
+          </div>
+          <div class="arc-cmp-prompt-copy">
+            <text class="arc-cmp-prompt-label">Evaluation Prompt</text>
+            <text class="arc-cmp-prompt-text">{ResolvedPrompt}</text>
+          </div>
+        </div>
+        <ArcBadge Text={VerdictLabel}
+                  Status={VerdictStatus}
+                  Icon={Winner != ArcModelWinner.None ? ArcIconName.Trophy : ArcIconName.CircleHelp} />
+      </div>
+
+      <div class="arc-cmp-grid">
+        <div class="arc-cmp-card"
+             class:arc-cmp-card-winner={Winner == ArcModelWinner.Left || Winner == ArcModelWinner.Tie}>
+          <div class="arc-cmp-card-head">
+            <div class="arc-cmp-model-id">
+              <ArcIcon Name={ArcIconName.Sparkles} Size={14f} />
+              <text class="arc-cmp-model-name">{LeftModel}</text>
+            </div>
+            @if (Winner == ArcModelWinner.Left) {
+              <ArcBadge Text="Winner" Status={ArcStatus.Success} Variant={ArcBadgeVariant.Solid} Icon={ArcIconName.Trophy} />
+            } @else if (Winner == ArcModelWinner.Tie) {
+              <ArcBadge Text="Tie" Status={ArcStatus.Info} />
+            }
+          </div>
+          <div class="arc-cmp-divider" />
+          <div class="arc-cmp-response-body">
+            <text class="arc-cmp-response-text">{ResolvedLeftResponse}</text>
+          </div>
+          <div class="arc-cmp-card-foot">
+            <text class="arc-cmp-meta">{LeftStats}</text>
+          </div>
+        </div>
+
+        <div class="arc-cmp-card"
+             class:arc-cmp-card-winner={Winner == ArcModelWinner.Right || Winner == ArcModelWinner.Tie}>
+          <div class="arc-cmp-card-head">
+            <div class="arc-cmp-model-id">
+              <ArcIcon Name={ArcIconName.Cpu} Size={14f} />
+              <text class="arc-cmp-model-name">{RightModel}</text>
+            </div>
+            @if (Winner == ArcModelWinner.Right) {
+              <ArcBadge Text="Winner" Status={ArcStatus.Success} Variant={ArcBadgeVariant.Solid} Icon={ArcIconName.Trophy} />
+            } @else if (Winner == ArcModelWinner.Tie) {
+              <ArcBadge Text="Tie" Status={ArcStatus.Info} />
+            }
+          </div>
+          <div class="arc-cmp-divider" />
+          <div class="arc-cmp-response-body">
+            <text class="arc-cmp-response-text">{ResolvedRightResponse}</text>
+          </div>
+          <div class="arc-cmp-card-foot">
+            <text class="arc-cmp-meta">{RightStats}</text>
+          </div>
+        </div>
+      </div>
+
+      <div class="arc-cmp-vote-bar">
+        <text class="arc-cmp-vote-hint">Select which response better answers the prompt:</text>
+        <div class="arc-cmp-vote-actions">
+          <ArcButton Text={LeftVoteLabel}
+                     Variant={Winner == ArcModelWinner.Left ? ArcButtonVariant.Primary : ArcButtonVariant.Outline}
+                     Size={ArcControlSize.Small}
+                     Icon={ArcIconName.ThumbsUp}
+                     OnClick={() => Vote(ArcModelWinner.Left)} />
+          <ArcButton Text="Tie"
+                     Variant={Winner == ArcModelWinner.Tie ? ArcButtonVariant.Primary : ArcButtonVariant.Outline}
+                     Size={ArcControlSize.Small}
+                     Icon={ArcIconName.Equal}
+                     OnClick={() => Vote(ArcModelWinner.Tie)} />
+          <ArcButton Text={RightVoteLabel}
+                     Variant={Winner == ArcModelWinner.Right ? ArcButtonVariant.Primary : ArcButtonVariant.Outline}
+                     Size={ArcControlSize.Small}
+                     Icon={ArcIconName.ThumbsUp}
+                     OnClick={() => Vote(ArcModelWinner.Right)} />
+          @if (Winner != ArcModelWinner.None) {
+            <ArcButton Text="Clear"
+                       Variant={ArcButtonVariant.Ghost}
+                       Size={ArcControlSize.Small}
+                       OnClick={() => Vote(ArcModelWinner.None)} />
+          }
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcBlockToken">
+.arc-cmp-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: {token.CardGap};
+  color: {token.Foreground};
+}
+
+.arc-cmp-prompt-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space3};
+  padding: {token.BlockPaddingCompact} {token.BlockPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-cmp-prompt-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+  min-width: 0px;
+  flex-grow: 1;
+}
+
+.arc-cmp-prompt-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: {token.RadiusControl};
+  background: {token.AccentSubtle};
+  color: {token.Accent};
+  flex-shrink: 0;
+}
+
+.arc-cmp-prompt-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0px;
+  flex-grow: 1;
+}
+
+.arc-cmp-prompt-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextMuted};
+}
+
+.arc-cmp-prompt-text {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightMedium};
+  line-height: {token.LeadingBody};
+  color: {token.Foreground};
+}
+
+.arc-cmp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: {token.CardGap};
+}
+
+.arc-cmp-card {
+  display: flex;
+  flex-direction: column;
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+
+  &.arc-cmp-card-winner {
+    border-color: {token.Accent};
+    box-shadow: {token.ShadowRaised};
+  }
+}
+
+.arc-cmp-card-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+  padding: {token.BlockPaddingCompact} {token.BlockPadding};
+  background: {token.SurfaceMuted};
+}
+
+.arc-cmp-model-id {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  color: {token.Accent};
+}
+
+.arc-cmp-model-name {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-cmp-divider {
+  height: 1px;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-cmp-response-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-height: 140px;
+  padding: {token.BlockPadding};
+}
+
+.arc-cmp-response-text {
+  font-size: {token.TypeBase};
+  line-height: {token.LeadingBody};
+  color: {token.Foreground};
+}
+
+.arc-cmp-card-foot {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  padding: {token.Space2} {token.BlockPadding};
+  background: {token.SurfaceMuted};
+}
+
+.arc-cmp-meta {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-cmp-vote-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: {token.Space3};
+  padding: {token.BlockPaddingCompact} {token.BlockPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+}
+
+.arc-cmp-vote-hint {
+  font-size: {token.TypeSM};
+  color: {token.TextSecondary};
+}
+
+.arc-cmp-vote-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  flex-wrap: wrap;
+}
+</style>

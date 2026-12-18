@@ -1,0 +1,113 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcBreadcrumb"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcBreadcrumb(
+  IReadOnlyList<ArcBreadcrumbItem>? Items = null,
+  string Separator = "/",
+  int MaxItems = 0,
+  Action<ArcBreadcrumbItem>? OnNavigate = null
+) {
+  return (
+    <div class="arc-breadcrumb">
+      @for (var entry in VisibleEntries; key: entry.Key) {
+        <div class="arc-breadcrumb-entry">
+          @if (entry.Index > 0) {
+            <text class="arc-breadcrumb-sep">{Separator}</text>
+          }
+          @if (entry.IsEllipsis) {
+            <button class="arc-breadcrumb-ellipsis" tabindex="0" onClick={Expand}>
+              <ArcIcon Name={ArcIconName.Ellipsis} Size={14f} />
+            </button>
+          } @else {
+            <button class="arc-breadcrumb-item"
+                    class:arc-breadcrumb-current={entry.IsLast}
+                    state:disabled={entry.Item!.Disabled}
+                    tabindex={entry.IsLast || entry.Item!.Disabled ? -1 : 0}
+                    onClick={() => HandleItemClick(entry.Item!, entry.IsLast)}>
+              @if (entry.Item!.Icon != ArcIconName.None) {
+                <ArcIcon Name={entry.Item!.Icon} Size={14f} />
+              }
+              <text class="arc-breadcrumb-label">{entry.Item!.Label}</text>
+            </button>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcNavigationToken">
+.arc-breadcrumb {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  color: {token.TextSecondaryColor};
+  font-size: {token.FontSizeSM};
+}
+
+.arc-breadcrumb-entry {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.arc-breadcrumb-sep {
+  margin: 0px {token.Global.Space1};
+  color: {token.TextMutedColor};
+  font-size: {token.FontSizeSM};
+}
+
+.arc-breadcrumb-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space1};
+  padding: 2px {token.Global.Space2};
+  border-radius: {token.SmallRadius};
+  background: transparent;
+  color: {token.TextSecondaryColor};
+
+  &:hover {
+    background: {token.ItemHoverBg};
+    color: {token.ForegroundColor};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+
+  &.arc-breadcrumb-current {
+    color: {token.ForegroundColor};
+    font-weight: {token.Global.WeightMedium};
+
+    &:hover {
+      background: transparent;
+    }
+  }
+}
+
+.arc-breadcrumb-ellipsis {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px {token.Global.Space2};
+  border-radius: {token.SmallRadius};
+  background: transparent;
+  color: {token.TextMutedColor};
+
+  &:hover {
+    background: {token.ItemHoverBg};
+    color: {token.ForegroundColor};
+  }
+}
+
+.arc-breadcrumb-label {
+  font-size: {token.FontSizeSM};
+}
+</style>

@@ -1,21 +1,23 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param ThemeConfig? Theme
-@param AntControlSize ComponentSize = AntControlSize.Middle
-@param bool ComponentDisabled = false
-@param AntDirection Direction = AntDirection.Ltr
-@param AntLocale? Locale
-
-<template>
-  <div class="ant-config-provider"
-       data-dir={Direction == AntDirection.Rtl ? "rtl" : "ltr"}
-       data-size={SizeName}>
-    <slot />
-  </div>
-</template>
+@component AntConfigProvider(
+  ThemeConfig? Theme,
+  AntControlSize ComponentSize = AntControlSize.Middle,
+  bool ComponentDisabled = false,
+  AntDirection Direction = AntDirection.Ltr,
+  AntLocale? Locale
+) {
+  return (
+    <div class="ant-config-provider"
+         data-dir={Direction == AntDirection.Rtl ? "rtl" : "ltr"}
+         data-size={SizeName}>
+      <slot />
+    </div>
+  );
+}
 
 <style scoped lang="less" token="AliasToken">
 .ant-config-provider {

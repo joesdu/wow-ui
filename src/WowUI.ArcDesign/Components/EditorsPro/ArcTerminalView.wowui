@@ -1,0 +1,262 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTerminalView"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTerminalView(
+  string Title = "Terminal",
+  string Prompt = "$",
+  int MaxLines = 500,
+  bool Compact = false,
+  Action<string>? OnCommand = null
+) {
+  return (
+    <div class="arc-term"
+         class:arc-term-compact={Compact}
+         class:arc-term-focused={IsFocused}>
+      <div class="arc-term-header">
+        <div class="arc-term-title-group">
+          <ArcIcon Name={ArcIconName.Terminal} Size={14f} />
+          <text class="arc-term-title">{Title}</text>
+          <text class="arc-term-stats">{StatsText}</text>
+        </div>
+        <button class="arc-term-clear-btn" tabindex="0" onClick={Clear}>
+          <ArcIcon Name={ArcIconName.Trash2} Size={12f} />
+          <text class="arc-term-clear-text">Clear</text>
+        </button>
+      </div>
+
+      <div class="arc-term-output">
+        @if (RenderedLines.Count == 0) {
+          <text class="arc-term-empty">Ready. Enter a command below.</text>
+        } @else {
+          @for (var line in RenderedLines; key: line.Sequence) {
+            <div class="arc-term-line" class:arc-term-line-cmd={line.IsCommand}>
+              @if (line.Spans.Count == 0) {
+                <text class="arc-term-span"> </text>
+              } @else {
+                @for (var span in line.Spans; key: span.SpanKey) {
+                  <text class="arc-term-span"
+                        class:arc-term-bold={span.Bold}
+                        class:arc-term-dim={span.Dim}
+                        style:color={span.Color}>{span.Text}</text>
+                }
+              }
+            </div>
+          }
+        }
+      </div>
+
+      <div class="arc-term-input-bar">
+        <text class="arc-term-prompt">{Prompt}</text>
+        <input ref={_inputNode}
+               class="arc-term-input"
+               class:arc-term-placeholder={IsShowingPlaceholder}
+               tabindex="0"
+               onFocus={HandleFocus}
+               onBlur={HandleBlur}
+               onKeyDown={HandleKeyDown} />
+        <button class="arc-term-run-btn" tabindex="0" onClick={HandleSubmitInput}>
+          <ArcIcon Name={ArcIconName.CornerDownLeft} Size={13f} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcCodeEditorToken">
+.arc-term {
+  display: flex;
+  flex-direction: column;
+  background: {token.TerminalBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.TerminalBorder};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+
+  &.arc-term-focused {
+    border-color: {token.Accent};
+  }
+}
+
+.arc-term-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Space2} {token.Space3};
+  gap: {token.Space2};
+  background: {token.TerminalHeaderBg};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.TerminalBorder};
+}
+
+.arc-term-compact .arc-term-header {
+  padding: {token.Space1} {token.Space2};
+}
+
+.arc-term-title-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  color: {token.TerminalPrompt};
+}
+
+.arc-term-title {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.TerminalText};
+}
+
+.arc-term-stats {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.TerminalMuted};
+}
+
+.arc-term-clear-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  padding: 2px {token.Space2};
+  background: transparent;
+  border-width: {token.EdgeWidth};
+  border-color: {token.TerminalBorder};
+  border-radius: {token.RadiusControl};
+  color: {token.TerminalMuted};
+
+  &:hover {
+    color: {token.TerminalText};
+    border-color: {token.TerminalMuted};
+  }
+}
+
+.arc-term-clear-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-term-output {
+  display: flex;
+  flex-direction: column;
+  min-height: 140px;
+  max-height: 360px;
+  padding: {token.Space3};
+  gap: 2px;
+  overflow-x: scroll;
+  overflow-y: scroll;
+}
+
+.arc-term-compact .arc-term-output {
+  min-height: 100px;
+  padding: {token.Space2};
+}
+
+.arc-term-empty {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.CodeFontSize};
+  color: {token.TerminalMuted};
+}
+
+.arc-term-line {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  min-height: {token.CodeLineHeight};
+}
+
+.arc-term-compact .arc-term-line {
+  min-height: {token.CodeLineHeightCompact};
+}
+
+.arc-term-span {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.CodeFontSize};
+  line-height: {token.LeadingBody};
+  color: {token.TerminalText};
+
+  &.arc-term-bold {
+    font-weight: {token.WeightSemibold};
+  }
+
+  &.arc-term-dim {
+    opacity: 0.65;
+  }
+}
+
+.arc-term-compact .arc-term-span {
+  font-size: {token.CodeFontSizeCompact};
+}
+
+.arc-term-input-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: {token.Space2} {token.Space3};
+  gap: {token.Space2};
+  background: {token.TerminalHeaderBg};
+  border-width: 1px 0px 0px 0px;
+  border-color: {token.TerminalBorder};
+}
+
+.arc-term-compact .arc-term-input-bar {
+  padding: {token.Space1} {token.Space2};
+}
+
+.arc-term-prompt {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.CodeFontSize};
+  font-weight: {token.WeightSemibold};
+  color: {token.TerminalPrompt};
+  flex-shrink: 0;
+}
+
+.arc-term-input {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  min-height: {token.ControlSizeSM};
+  padding: 2px {token.Space2};
+  background: {token.TerminalBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.TerminalBorder};
+  border-radius: {token.RadiusControl};
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.CodeFontSize};
+  color: {token.TerminalText};
+
+  &.arc-term-placeholder {
+    color: {token.TerminalMuted};
+  }
+}
+
+.arc-term-compact .arc-term-input {
+  font-size: {token.CodeFontSizeCompact};
+}
+
+.arc-term-run-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeSM};
+  height: {token.ControlSizeSM};
+  background: transparent;
+  border-width: {token.EdgeWidth};
+  border-color: {token.TerminalBorder};
+  border-radius: {token.RadiusControl};
+  color: {token.TerminalPrompt};
+  flex-shrink: 0;
+
+  &:hover {
+    border-color: {token.TerminalPrompt};
+  }
+}
+</style>

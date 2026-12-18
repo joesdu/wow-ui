@@ -268,14 +268,20 @@ public static class WowUiVsixContractResolver
     $extDll = Join-Path $extractDir 'WowUI.VisualStudio.dll'
     $extAsm = [System.Reflection.Assembly]::LoadFrom($extDll)
 
-    # Verify MEF Export & ContentType metadata
+    # Verify MEF Export & ContentType metadata for both LSP client and Live Preview split margin
     $clientType = $extAsm.GetType('WowUI.VisualStudio.WowUiLanguageClient', $true)
     $ctDefType = $extAsm.GetType('WowUI.VisualStudio.WowUiContentTypeDefinitions', $true)
+    $marginProviderType = $extAsm.GetType('WowUI.VisualStudio.WowUiPreviewMarginProvider', $true)
 
     $exportAttr = $clientType.GetCustomAttributes($false) | Where-Object { $_.GetType().Name -eq 'ExportAttribute' } | Select-Object -First 1
     $ctAttr = $clientType.GetCustomAttributes($false) | Where-Object { $_.GetType().Name -eq 'ContentTypeAttribute' } | Select-Object -First 1
     if (-not $exportAttr -or -not $ctAttr) {
         throw 'WowUiLanguageClient is missing required MEF [Export] or [ContentType] attributes.'
+    }
+    $marginExportAttr = $marginProviderType.GetCustomAttributes($false) | Where-Object { $_.GetType().Name -eq 'ExportAttribute' } | Select-Object -First 1
+    $marginCtAttr = $marginProviderType.GetCustomAttributes($false) | Where-Object { $_.GetType().Name -eq 'ContentTypeAttribute' } | Select-Object -First 1
+    if (-not $marginExportAttr -or -not $marginCtAttr) {
+        throw 'WowUiPreviewMarginProvider is missing required MEF [Export] or [ContentType] attributes.'
     }
     $extProp = $ctDefType.GetProperty('WowUiFileExtension', [System.Reflection.BindingFlags]::Static -bor [System.Reflection.BindingFlags]::NonPublic)
     $feAttr = $extProp.GetCustomAttributes($false) | Where-Object { $_.GetType().Name -eq 'FileExtensionAttribute' } | Select-Object -First 1
@@ -476,6 +482,68 @@ public static class WowUiVsixContractResolver
     }
 
     Write-Host '    PASS - Live WowUiLanguageClient.ActivateAsync() verified (MEF exports, FilesToWatch globs, referencesProvider, classic + C+D @component projections & fallback, clean exit)' -ForegroundColor Green
+
+    # 7. Live .NET Framework end-to-end verification of WowUiPreviewHostClient against WowUI.PreviewHost --stdio
+    $previewHostExe = Join-Path $repoRoot 'tooling\WowUI.PreviewHost\bin\Debug\net11.0\wowui-preview-host.exe'
+    if (-not (Test-Path $previewHostExe)) {
+        $previewHostExe = Join-Path $repoRoot 'tooling\WowUI.PreviewHost\bin\Release\net11.0\wowui-preview-host.exe'
+    }
+    if (-not (Test-Path $previewHostExe)) {
+        throw "wowui-preview-host.exe not found; build tooling/WowUI.PreviewHost first."
+    }
+
+    $previewClientType = $extAsm.GetType('WowUI.VisualStudio.WowUiPreviewHostClient', $true)
+    $previewOptionsType = $extAsm.GetType('WowUI.VisualStudio.WowUiPreviewOptions', $true)
+    $previewClient = [Activator]::CreateInstance($previewClientType)
+    $showcasePath = Join-Path $repoRoot 'samples\WowUI.Demo.Shared\ShowcaseApp.wowui'
+    $showcaseSource = [System.IO.File]::ReadAllText($showcasePath)
+
+    try {
+        $initPreview = $previewClient.StartAsync($showcasePath, $previewHostExe, [System.Threading.CancellationToken]::None).GetAwaiter().GetResult()
+        if ($null -eq $initPreview -or $initPreview.Name -ne 'wowui-preview-host' -or -not $initPreview.SupportsLiveMode -or -not $initPreview.SupportsStaticFallback) {
+            throw "Unexpected preview/initialize result from WowUiPreviewHostClient."
+        }
+
+        $opts = [Activator]::CreateInstance($previewOptionsType)
+        $opts.Theme = 'light'
+        $opts.Width = 900
+        $opts.Height = 560
+        $opts.Scale = 1.0
+        $opts.Mode = 'auto'
+
+        $frameLight = $previewClient.OpenAsync('vs-smoke', $showcasePath, $showcaseSource, $repoRoot, $opts, [System.Threading.CancellationToken]::None).GetAwaiter().GetResult()
+        if ($null -eq $frameLight -or $frameLight.Mode -ne 'live' -or $frameLight.NodeCount -lt 10 -or [string]::IsNullOrEmpty($frameLight.PngBase64)) {
+            throw "Expected live PreviewFrame from ShowcaseApp.wowui, got mode=$($frameLight.Mode), nodes=$($frameLight.NodeCount)."
+        }
+        $pngBytes = [Convert]::FromBase64String($frameLight.PngBase64)
+        if ($pngBytes.Length -lt 100 -or $pngBytes[0] -ne 0x89 -or $pngBytes[1] -ne 0x50 -or $pngBytes[2] -ne 0x4E -or $pngBytes[3] -ne 0x47) {
+            throw "Preview frame did not contain valid PNG header bytes."
+        }
+
+        $inspectRes = $previewClient.InspectAtAsync('vs-smoke', 80.0, 140.0, $true, [System.Threading.CancellationToken]::None).GetAwaiter().GetResult()
+        if ($null -eq $inspectRes -or -not $inspectRes.Hit -or $null -eq $inspectRes.Source -or $inspectRes.Source.Line -lt 25) {
+            throw "Expected InspectAtAsync hit on ShowcaseApp.wowui primary button."
+        }
+
+        $opts.Theme = 'dark'
+        $opts.PrimaryColor = '#722ED1'
+        $frameDark = $previewClient.SetOptionsAsync('vs-smoke', $opts, [System.Threading.CancellationToken]::None).GetAwaiter().GetResult()
+        if ($null -eq $frameDark -or $frameDark.Theme -ne 'dark' -or $frameDark.PngBase64 -eq $frameLight.PngBase64) {
+            throw "Expected dark theme switch to produce a distinct rendered PNG frame."
+        }
+
+        $patchedSource = $showcaseSource.Replace('border-radius: {token.BorderRadiusLG};', 'border-radius: 20px;')
+        $frameHot = $previewClient.UpdateDocumentAsync('vs-smoke', $showcasePath, $patchedSource, $false, [System.Threading.CancellationToken]::None).GetAwaiter().GetResult()
+        if ($null -eq $frameHot -or $frameHot.Mode -ne 'hot-patched') {
+            throw "Expected sub-50ms hot-patched mode on style-only edit, got mode=$($frameHot.Mode)."
+        }
+
+        $previewClient.ShutdownAsync().GetAwaiter().GetResult()
+    } finally {
+        $previewClient.Dispose()
+    }
+
+    Write-Host '    PASS - Live WowUiPreviewHostClient (.NET Framework) verified (MEF WowUiPreviewMarginProvider, live ShowcaseApp PNG, Inspect source mapping, dark theme switch, hot-patched style, clean shutdown)' -ForegroundColor Green
 } finally {
     if ('WowUiVsixContractResolver' -as [type]) {
         [WowUiVsixContractResolver]::Clear()

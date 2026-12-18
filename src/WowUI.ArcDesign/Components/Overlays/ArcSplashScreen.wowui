@@ -1,0 +1,143 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSplashScreen"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSplashScreen(
+  bool Visible = true,
+  string Title = "",
+  string? Subtitle = null,
+  float Progress = 0f,
+  bool ShowProgress = true,
+  ArcIconName LogoIcon = ArcIconName.Sparkles
+) {
+  return (
+    <div class="arc-splash-host">
+      @if (Visible) {
+        <div class="arc-splash-backdrop">
+          <div class="arc-splash-card">
+            @if (LogoIcon != ArcIconName.None) {
+              <div class="arc-splash-logo">
+                <ArcIcon Name={LogoIcon} Size={28f} />
+              </div>
+            }
+            @if (!string.IsNullOrEmpty(Title)) {
+              <text class="arc-splash-title">{Title}</text>
+            }
+            @if (!string.IsNullOrEmpty(Subtitle)) {
+              <text class="arc-splash-subtitle">{Subtitle}</text>
+            }
+            @if (ShowProgress) {
+              <div class="arc-splash-progress-wrap">
+                <div class="arc-splash-progress-track">
+                  <div class="arc-splash-progress-fill" style:width={ProgressWidthPx} />
+                </div>
+                <text class="arc-splash-progress-label">{ProgressLabel}</text>
+              </div>
+            }
+            <div class="arc-splash-slot">
+              <slot />
+            </div>
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcOverlayToken">
+.arc-splash-host {
+  display: flex;
+  width: 0px;
+  height: 0px;
+}
+
+.arc-splash-backdrop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: fixed;
+  inset: 0px;
+  z-index: 2000;
+  background: {token.Global.Background};
+  padding: {token.Global.Space6};
+}
+
+.arc-splash-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Gap};
+  padding: {token.Global.Space8} {token.Global.Space6};
+  min-width: 280px;
+  max-width: 420px;
+  background: {token.SurfaceRaisedBg};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.DialogRadius};
+  box-shadow: {token.FloatingShadow};
+}
+
+.arc-splash-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: {token.PanelRadius};
+  background: {token.AccentSubtleColor};
+  color: {token.AccentColor};
+}
+
+.arc-splash-title {
+  font-size: {token.Global.TypeXL};
+  font-weight: {token.Global.WeightSemibold};
+  line-height: {token.Global.LeadingDisplay};
+  color: {token.ForegroundColor};
+}
+
+.arc-splash-subtitle {
+  font-size: {token.BodyFontSize};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondaryColor};
+}
+
+.arc-splash-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: {token.Global.Space1};
+  width: 220px;
+}
+
+.arc-splash-progress-track {
+  display: flex;
+  flex-direction: row;
+  width: 220px;
+  height: 6px;
+  border-radius: {token.PillRadius};
+  background: {token.SurfaceMutedBg};
+  overflow: hidden;
+}
+
+.arc-splash-progress-fill {
+  height: 6px;
+  border-radius: {token.PillRadius};
+  background: {token.AccentColor};
+}
+
+.arc-splash-progress-label {
+  font-size: {token.SmallFontSize};
+  color: {token.TextMutedColor};
+}
+
+.arc-splash-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: {token.Global.Space2};
+}
+</style>

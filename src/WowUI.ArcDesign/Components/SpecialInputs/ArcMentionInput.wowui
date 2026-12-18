@@ -1,0 +1,189 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMentionInput"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMentionInput(
+  string Value = "",
+  char TriggerChar = '@',
+  IReadOnlyList<ArcMentionSuggestion>? Suggestions = null,
+  string Placeholder = "Type @ to mention...",
+  bool Disabled = false,
+  bool ReadOnly = false,
+  ArcStatus Status = ArcStatus.Default,
+  Action<string>? OnChange = null,
+  Action<ArcMentionSuggestion>? OnMentionSelect = null
+) {
+  return (
+    <div class="arc-mention-root">
+      <div class="arc-mention-wrapper"
+           class:arc-mention-focused={IsFocused}
+           class:arc-mention-status-warning={Status == ArcStatus.Warning}
+           class:arc-mention-status-danger={Status == ArcStatus.Danger}
+           class:arc-mention-status-success={Status == ArcStatus.Success}
+           state:disabled={Disabled}>
+        <div class="arc-mention-trigger-icon">
+          <ArcIcon Name={TriggerChar == '#' ? ArcIconName.Hash : ArcIconName.AtSign} Size={14f} />
+        </div>
+        <input ref={_inputNode}
+               class="arc-mention-control"
+               class:arc-mention-placeholder={IsShowingPlaceholder}
+               state:disabled={Disabled}
+               onFocus={HandleFocus}
+               onBlur={HandleBlur}
+               onKeyDown={HandleKeyDown}
+               onTextInput={HandleTextInput}
+               onPointerDown={HandlePointerDown} />
+      </div>
+      @if (IsPopupOpen) {
+        <div class="arc-mention-dropdown">
+          @for (var entry in IndexedSuggestions; key: entry.Key) {
+            <button class="arc-mention-item"
+                    class:arc-mention-item-active={entry.Index == HighlightedIndex}
+                    state:disabled={entry.Suggestion.Disabled}
+                    tabindex="-1"
+                    onClick={() => SelectSuggestion(entry.Suggestion)}>
+              <text class="arc-mention-item-label">{entry.Suggestion.Label}</text>
+              @if (!string.IsNullOrEmpty(entry.Suggestion.Detail)) {
+                <text class="arc-mention-item-detail">{entry.Suggestion.Detail}</text>
+              }
+            </button>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFieldToken">
+.arc-mention-root {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.arc-mention-wrapper {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+  min-height: {token.ControlHeightMD};
+  padding: 4px {token.PaddingXMD};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderHover};
+  }
+
+  &.arc-mention-focused {
+    border-color: {token.BorderFocus};
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-mention-status-warning {
+    border-color: {token.Warning};
+  }
+
+  &.arc-mention-status-danger {
+    border-color: {token.Danger};
+
+    &.arc-mention-focused {
+      box-shadow: {token.DangerFocusShadow};
+    }
+  }
+
+  &.arc-mention-status-success {
+    border-color: {token.Success};
+  }
+
+  &:disabled {
+    background: {token.DisabledBg};
+    border-color: {token.BorderSubtle};
+    opacity: 0.6;
+    box-shadow: none;
+  }
+}
+
+.arc-mention-trigger-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: {token.IconColor};
+}
+
+.arc-mention-control {
+  flex-grow: 1;
+  min-width: 0px;
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.FontSizeMD};
+  line-height: {token.LineHeight};
+
+  &.arc-mention-placeholder {
+    color: {token.PlaceholderColor};
+  }
+}
+
+.arc-mention-dropdown {
+  display: flex;
+  flex-direction: column;
+  position: absolute;
+  top: 100%;
+  left: 0px;
+  right: 0px;
+  z-index: 60;
+  max-height: 200px;
+  overflow-y: auto;
+  margin: 4px 0px 0px 0px;
+  padding: {token.Space1};
+  gap: 2px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.SurfaceRaised};
+  box-shadow: {token.ShadowFloating};
+}
+
+.arc-mention-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+  height: 30px;
+  padding: 0px {token.Space2};
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+  }
+
+  &.arc-mention-item-active {
+    background: {token.AccentSubtle};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-mention-item-label {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-mention-item-detail {
+  font-size: {token.FontSizeXS};
+  color: {token.TextSecondary};
+}
+</style>

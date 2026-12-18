@@ -1,0 +1,545 @@
+using WowUI.Controls;
+using WowUI.Core;
+using WowUI.Layout;
+using WowUI.Reactive;
+using WowUI.Style;
+
+namespace WowUI.ArcDesign;
+
+/// <summary>Typed option descriptor used by <see cref="ArcSelect{TValue}"/> and <see cref="ArcMultiSelect{TValue}"/>.</summary>
+public readonly record struct ArcSelectOption<TValue>(
+    TValue Value,
+    string Label,
+    string? Description = null,
+    ArcIconName Icon = ArcIconName.None,
+    bool Disabled = false);
+
+/// <summary>
+/// Generic single-select dropdown (<c>ArcSelect.wowui</c> + <c>ArcSelect.wowui.cs</c>) supporting
+/// typed values, live search filtering, clear action, keyboard navigation, semantic statuses,
+/// compact density, and optional <see cref="PortalOverlayManager"/> anchored popup mounting.
+/// </summary>
+public partial class ArcSelect<TValue>
+{
+    internal readonly record struct SelectOptionRow(
+        int Index,
+        int FilteredIndex,
+        ArcSelectOption<TValue> Option,
+        bool IsSelected,
+        bool IsHighlighted);
+
+    private readonly ArcScopedState<string> _searchQuery = new(string.Empty);
+    private readonly ArcScopedState<int> _highlightedIndex = new(-1);
+    private readonly ArcScopedState<bool> _cleared = new(false);
+
+    private NodeId _triggerNode = NodeId.None;
+    private OverlayEntry? _openEntry;
+    private NodeId _portalDropdownNode = NodeId.None;
+
+    /// <summary>Equality comparer used to match <see cref="Value"/> against <see cref="Options"/>.</summary>
+    public IEqualityComparer<TValue> Comparer { get; set; } = EqualityComparer<TValue>.Default;
+
+    /// <summary>Empty state message shown when no options match the search filter.</summary>
+    public string EmptyText { get; set; } = "No options";
+
+    /// <summary>Optional viewport rectangle for <see cref="PortalOverlayManager"/> popup placement.</summary>
+    public LayoutRect ViewportRect { get; set; }
+
+    /// <summary>Optional custom filter predicate receiving the query and candidate option.</summary>
+    public Func<string, ArcSelectOption<TValue>, bool>? FilterOption { get; set; }
+
+    /// <summary>Callback invoked when the dropdown opens or closes.</summary>
+    public Action<bool>? OnOpenChange { get; set; }
+
+    /// <summary>Callback invoked when the search filter text changes.</summary>
+    public Action<string>? OnSearch { get; set; }
+
+    /// <summary>Trigger button node in <see cref="NodeArena"/>.</summary>
+    public NodeId TriggerNode => _triggerNode;
+
+    /// <summary>Active search query string.</summary>
+    public string SearchQuery
+    {
+        get => _searchQuery.Value;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (string.Equals(_searchQuery.Peek(), next, StringComparison.Ordinal)) return;
+            _searchQuery.Value = next;
+            _highlightedIndex.Value = 0;
+            OnSearch?.Invoke(next);
+            if (_openEntry is not null)
+            {
+                RefreshPortalDropdown();
+            }
+        }
+    }
+
+    /// <summary>True when a valid selection matches an option or a non-null value is set.</summary>
+    public bool HasSelection
+    {
+        get
+        {
+            if (_cleared.Value) return false;
+            var current = Value;
+            if (TryFindOptionIndex(current, out _)) return true;
+            return current is not null;
+        }
+    }
+
+    /// <summary>Display label for the active selection, or <see langword="null"/> when empty.</summary>
+    public string? SelectedLabel
+    {
+        get
+        {
+            if (!HasSelection) return null;
+            var current = Value;
+            var opts = Options;
+            if (opts is not null)
+            {
+                for (var i = 0; i < opts.Count; i++)
+                {
+                    if (Comparer.Equals(opts[i].Value, current!))
+                    {
+                        return opts[i].Label;
+                    }
+                }
+            }
+            return current?.ToString();
+        }
+    }
+
+    private string DisplayLabel => SelectedLabel ?? (string.IsNullOrEmpty(Placeholder) ? AmbientLocale.SelectPlaceholder : Placeholder);
+
+    private bool ShowClearButton => AllowClear && !Disabled && HasSelection;
+
+    internal IReadOnlyList<SelectOptionRow> FilteredRows
+    {
+        get
+        {
+            var opts = Options;
+            if (opts is null || opts.Count == 0) return Array.Empty<SelectOptionRow>();
+            var query = _searchQuery.Value;
+            var hasQuery = Searchable && !string.IsNullOrWhiteSpace(query);
+            var hasSelection = HasSelection;
+            var current = Value;
+            var highlighted = _highlightedIndex.Value;
+            var rows = new List<SelectOptionRow>(opts.Count);
+            var filteredIdx = 0;
+            for (var i = 0; i < opts.Count; i++)
+            {
+                var opt = opts[i];
+                if (hasQuery && !MatchesFilter(query, in opt))
+                {
+                    continue;
+                }
+                var selected = hasSelection && Comparer.Equals(opt.Value, current!);
+                rows.Add(new SelectOptionRow(i, filteredIdx, opt, selected, filteredIdx == highlighted));
+                filteredIdx++;
+            }
+            return rows;
+        }
+    }
+
+    /// <summary>Selects <paramref name="value"/> programmatically and closes the dropdown.</summary>
+    public void SelectValue(TValue? value)
+    {
+        if (Disabled) return;
+        _cleared.Value = value is null && !TryFindOptionIndex(value, out _);
+        Value = value;
+        CloseDropdown();
+        OnChange?.Invoke(value);
+    }
+
+    /// <summary>Clears the current selection when enabled.</summary>
+    public void Clear()
+    {
+        if (Disabled || !HasSelection) return;
+        _cleared.Value = true;
+        Value = default;
+        OnChange?.Invoke(default);
+    }
+
+    /// <summary>Toggles the dropdown open or closed.</summary>
+    public void ToggleOpen()
+    {
+        if (Disabled) return;
+        if (Open) CloseDropdown();
+        else OpenDropdown();
+    }
+
+    /// <summary>Opens the dropdown list.</summary>
+    public void OpenDropdown()
+    {
+        if (Disabled || Open) return;
+        _highlightedIndex.Value = FindInitialHighlightIndex();
+        Open = true;
+        OnOpenChange?.Invoke(true);
+    }
+
+    /// <summary>Closes the dropdown list and resets search query.</summary>
+    public void CloseDropdown()
+    {
+        if (!Open && _openEntry is null) return;
+        _searchQuery.Value = string.Empty;
+        _highlightedIndex.Value = -1;
+        ClosePortalOverlay();
+        if (Open)
+        {
+            Open = false;
+            OnOpenChange?.Invoke(false);
+        }
+    }
+
+    private void SelectFilteredIndex(int filteredIndex)
+    {
+        var rows = FilteredRows;
+        if (filteredIndex < 0 || filteredIndex >= rows.Count) return;
+        var opt = rows[filteredIndex].Option;
+        if (opt.Disabled) return;
+        _cleared.Value = false;
+        Value = opt.Value;
+        CloseDropdown();
+        OnChange?.Invoke(opt.Value);
+    }
+
+    private void HandleTriggerClick(RoutedEvent evt)
+    {
+        if (Disabled) return;
+        evt.StopPropagation();
+        ToggleOpen();
+    }
+
+    private void HandleClearClick(RoutedEvent evt)
+    {
+        evt.StopPropagation();
+        Clear();
+    }
+
+    private void HandleKeyDown(RoutedEvent evt)
+    {
+        if (Disabled) return;
+        var key = (VirtualKey)evt.KeyCode;
+        switch (key)
+        {
+            case VirtualKey.Escape:
+                if (Open)
+                {
+                    CloseDropdown();
+                    evt.PreventDefault();
+                }
+                break;
+            case VirtualKey.Down:
+                if (!Open)
+                {
+                    OpenDropdown();
+                }
+                else
+                {
+                    MoveHighlight(1);
+                }
+                evt.PreventDefault();
+                break;
+            case VirtualKey.Up:
+                if (Open)
+                {
+                    MoveHighlight(-1);
+                    evt.PreventDefault();
+                }
+                break;
+            case VirtualKey.Home:
+                if (Open)
+                {
+                    _highlightedIndex.Value = FindFirstEnabledFilteredIndex();
+                    evt.PreventDefault();
+                }
+                break;
+            case VirtualKey.End:
+                if (Open)
+                {
+                    _highlightedIndex.Value = FindLastEnabledFilteredIndex();
+                    evt.PreventDefault();
+                }
+                break;
+            case VirtualKey.Enter:
+            case VirtualKey.Space:
+                if (!Open)
+                {
+                    OpenDropdown();
+                }
+                else if (_highlightedIndex.Peek() >= 0)
+                {
+                    SelectFilteredIndex(_highlightedIndex.Peek());
+                }
+                evt.PreventDefault();
+                break;
+        }
+    }
+
+    private void MoveHighlight(int delta)
+    {
+        var rows = FilteredRows;
+        if (rows.Count == 0)
+        {
+            _highlightedIndex.Value = -1;
+            return;
+        }
+        var current = _highlightedIndex.Peek();
+        var start = current < 0 ? (delta > 0 ? -1 : rows.Count) : current;
+        for (var step = 1; step <= rows.Count; step++)
+        {
+            var idx = (start + delta * step + rows.Count * 2) % rows.Count;
+            if (!rows[idx].Option.Disabled)
+            {
+                _highlightedIndex.Value = idx;
+                return;
+            }
+        }
+    }
+
+    private int FindInitialHighlightIndex()
+    {
+        var rows = FilteredRows;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (rows[i].IsSelected && !rows[i].Option.Disabled) return i;
+        }
+        return FindFirstEnabledFilteredIndex();
+    }
+
+    private int FindFirstEnabledFilteredIndex()
+    {
+        var rows = FilteredRows;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (!rows[i].Option.Disabled) return i;
+        }
+        return -1;
+    }
+
+    private int FindLastEnabledFilteredIndex()
+    {
+        var rows = FilteredRows;
+        for (var i = rows.Count - 1; i >= 0; i--)
+        {
+            if (!rows[i].Option.Disabled) return i;
+        }
+        return -1;
+    }
+
+    private bool MatchesFilter(string query, in ArcSelectOption<TValue> option)
+    {
+        if (FilterOption is not null) return FilterOption(query, option);
+        if (option.Label.Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
+        return !string.IsNullOrEmpty(option.Description)
+            && option.Description.Contains(query, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool TryFindOptionIndex(TValue? value, out int index)
+    {
+        var opts = Options;
+        if (opts is not null)
+        {
+            for (var i = 0; i < opts.Count; i++)
+            {
+                if (Comparer.Equals(opts[i].Value, value!))
+                {
+                    index = i;
+                    return true;
+                }
+            }
+        }
+        index = -1;
+        return false;
+    }
+
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    {
+        AttachArena(ctx.Arena);
+        _searchQuery.Attach(ref disposables);
+        _highlightedIndex.Attach(ref disposables);
+        _cleared.Attach(ref disposables);
+    }
+
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        var arena = ctx.Arena;
+        var scheduler = ReactiveScheduler.Current;
+
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var isOpen = Open;
+            var mgr = OverlayManager;
+            if (!arena.IsAlive(rootNode)) return;
+            if (isOpen && mgr is not null)
+            {
+                OpenPortalOverlay(arena, mgr);
+            }
+            else
+            {
+                ClosePortalOverlay();
+            }
+        }, scheduler));
+
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            if (!arena.IsAlive(rootNode)) return;
+            ApplyRootSemantics(
+                arena,
+                rootNode,
+                role: SemanticsRole.Button,
+                name: string.IsNullOrEmpty(Placeholder) ? "Select" : Placeholder,
+                value: SelectedLabel ?? string.Empty,
+                isEnabled: !Disabled,
+                isFocusable: !Disabled);
+        }, scheduler));
+
+        disposables.Add(new ActionDisposable(ClosePortalOverlay));
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    protected override void RegisterOwnStyleSheet(
+        NodeArena arena,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        ArcConfigProvider? config)
+    {
+        var globalToken = ResolveArcToken(in theme, config, out var patchHash);
+        var token = ArcSelectToken.FromGlobal(in globalToken);
+        ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+        if (!_portalDropdownNode.IsNone && arena.IsAlive(_portalDropdownNode))
+        {
+            StyleResolver.ResolveTree(arena, _portalDropdownNode);
+        }
+    }
+
+    protected override void OnUnmounting()
+    {
+        ClosePortalOverlay();
+        base.OnUnmounting();
+    }
+
+    private void OpenPortalOverlay(NodeArena arena, PortalOverlayManager manager)
+    {
+        if (_openEntry is not null || _triggerNode.IsNone || !arena.IsAlive(_triggerNode)) return;
+        var anchorRect = OverlayPositioner.ComputeNodeViewportRect(arena, _triggerNode);
+        var popupWidth = MathF.Max(180f, anchorRect.Width > 1f ? anchorRect.Width : 220f);
+        var rows = FilteredRows;
+        var popupHeight = MathF.Min(280f, MathF.Max(56f, rows.Count * 36f + (Searchable ? 44f : 12f)));
+
+        _openEntry = manager.OpenAnchored(
+            kind: OverlayKind.Dropdown,
+            anchorNode: _triggerNode,
+            viewportRect: ResolveViewportRect(ViewportRect),
+            popupWidth: popupWidth,
+            popupHeight: popupHeight,
+            placement: OverlayPlacement.BottomLeft,
+            offset: 4f,
+            renderContent: (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
+            {
+                MountPortalDropdown(ref c, host, before, ref d, arena, popupWidth);
+            },
+            onClosed: (_, _) =>
+            {
+                _openEntry = null;
+                _portalDropdownNode = NodeId.None;
+                if (Open)
+                {
+                    Open = false;
+                    OnOpenChange?.Invoke(false);
+                }
+            });
+    }
+
+    private void MountPortalDropdown(
+        ref ComponentMountContext c,
+        NodeId host,
+        NodeId before,
+        ref DisposableBag d,
+        NodeArena arena,
+        float popupWidth)
+    {
+        var scopeId = ArcSelectStyles.StyleKey.ScopeId;
+        var clsDropdown = CssAtomRegistry.Intern("arc-select-dropdown");
+        var clsList = CssAtomRegistry.Intern("arc-select-list");
+        var clsOption = CssAtomRegistry.Intern("arc-select-option");
+        var clsOptionSelected = CssAtomRegistry.Intern("arc-select-option-selected");
+        var clsOptionLabel = CssAtomRegistry.Intern("arc-select-option-label");
+        var clsEmpty = CssAtomRegistry.Intern("arc-select-empty");
+        var clsEmptyText = CssAtomRegistry.Intern("arc-select-empty-text");
+
+        var dropdown = c.CreateElement(ElementTag.Div, "arc-select-portal-dropdown");
+        StyleResolver.SetNodeScope(arena, dropdown, scopeId);
+        arena.ToggleClass(dropdown, clsDropdown, true);
+        LayoutStyleTable.Edit(arena, dropdown).Width = LayoutLength.Px(popupWidth);
+        c.AttachChild(host, dropdown, before);
+        _portalDropdownNode = dropdown;
+
+        var list = c.CreateElement(ElementTag.ScrollView, "arc-select-portal-list");
+        StyleResolver.SetNodeScope(arena, list, scopeId);
+        arena.ToggleClass(list, clsList, true);
+        arena.AppendChild(dropdown, list);
+
+        var rows = FilteredRows;
+        if (rows.Count == 0)
+        {
+            var empty = c.CreateElement(ElementTag.Div, "arc-select-portal-empty");
+            StyleResolver.SetNodeScope(arena, empty, scopeId);
+            arena.ToggleClass(empty, clsEmpty, true);
+            arena.AppendChild(list, empty);
+
+            var emptyText = c.CreateText(empty, EmptyText, "arc-select-portal-empty-text");
+            StyleResolver.SetNodeScope(arena, emptyText, scopeId);
+            arena.ToggleClass(emptyText, clsEmptyText, true);
+        }
+        else
+        {
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                var btn = c.CreateElement(ElementTag.Button, "arc-select-portal-option");
+                StyleResolver.SetNodeScope(arena, btn, scopeId);
+                arena.ToggleClass(btn, clsOption, true);
+                arena.ToggleClass(btn, clsOptionSelected, row.IsSelected);
+                arena.SetStateFlag(btn, ElementStateFlags.Disabled, row.Option.Disabled);
+                arena.AppendChild(list, btn);
+
+                var lbl = c.CreateText(btn, row.Option.Label, "arc-select-portal-option-label");
+                StyleResolver.SetNodeScope(arena, lbl, scopeId);
+                arena.ToggleClass(lbl, clsOptionLabel, true);
+
+                var capturedIdx = row.FilteredIndex;
+                void OnPick(RoutedEvent evt)
+                {
+                    evt.StopPropagation();
+                    SelectFilteredIndex(capturedIdx);
+                }
+                arena.AddEventListener(btn, EventKind.Click, OnPick);
+                d.Add(new ActionDisposable(() =>
+                {
+                    if (arena.IsAlive(btn)) arena.RemoveEventListener(btn, EventKind.Click, OnPick);
+                }));
+            }
+        }
+
+        StyleResolver.ResolveTree(arena, dropdown);
+    }
+
+    private void RefreshPortalDropdown()
+    {
+        if (MountedArena is not { } arena || OverlayManager is not { } mgr || !Open) return;
+        ClosePortalOverlay();
+        OpenPortalOverlay(arena, mgr);
+    }
+
+    private void ClosePortalOverlay()
+    {
+        var entry = _openEntry;
+        _openEntry = null;
+        _portalDropdownNode = NodeId.None;
+        if (entry is { IsOpen: true })
+        {
+            _ = entry.Close(OverlayDismissReason.Programmatic);
+        }
+    }
+}

@@ -1,0 +1,161 @@
+@namespace WowUI.AntDesign.X;
+@inherits XComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component XNotification(
+  string Title = "",
+  string? Description,
+  XNotificationStatus Status = XNotificationStatus.Info,
+  bool Closeable = true,
+  Action? OnClose
+) {
+  return (
+    <div class="x-notification-host" data-closed={IsClosed ? "true" : "false"}>
+      @if (!IsClosed) {
+        <div class="x-notification"
+             class:x-notification-info={Status == XNotificationStatus.Info}
+             class:x-notification-success={Status == XNotificationStatus.Success}
+             class:x-notification-warning={Status == XNotificationStatus.Warning}
+             class:x-notification-error={Status == XNotificationStatus.Error}
+             class:x-notification-loading={Status == XNotificationStatus.Loading}
+             data-status={StatusName}>
+          <div class="x-notification-badge">
+            <text class="x-notification-badge-text">{StatusGlyph}</text>
+          </div>
+          <div class="x-notification-body">
+            @if (!string.IsNullOrEmpty(Title)) {
+              <text class="x-notification-title">{Title}</text>
+            }
+            @if (!string.IsNullOrEmpty(Description)) {
+              <text class="x-notification-description">{Description}</text>
+            }
+          </div>
+          @if (HasSlot("extra")) {
+            <div class="x-notification-extra">
+              <slot name="extra" />
+            </div>
+          }
+          @if (Closeable) {
+            <button ref={_closeBtnNode}
+                    class="x-notification-close"
+                    data-action="close"
+                    tabindex="0"
+                    onClick={Close}>
+              <text class="x-notification-close-text">x</text>
+            </button>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="XThemeToken">
+.x-notification-host {
+  display: flex;
+  flex-direction: column;
+}
+
+.x-notification {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: {token.BubbleRadius};
+  border-width: 1px;
+  border-color: {token.Alias.ColorInfoBorder};
+  background: {token.Alias.ColorInfoBg};
+
+  &.x-notification-success {
+    border-color: {token.Alias.ColorSuccessBorder};
+    background: {token.Alias.ColorSuccessBg};
+  }
+
+  &.x-notification-warning {
+    border-color: {token.Alias.ColorWarningBorder};
+    background: {token.Alias.ColorWarningBg};
+  }
+
+  &.x-notification-error {
+    border-color: {token.Alias.ColorErrorBorder};
+    background: {token.Alias.ColorErrorBg};
+  }
+
+  &.x-notification-loading {
+    border-color: {token.Alias.ColorPrimaryBorder};
+    background: {token.Alias.ColorPrimaryBg};
+  }
+}
+
+.x-notification-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  background: {token.Alias.ColorInfo};
+  color: {token.Alias.ColorTextLightSolid};
+  flex-shrink: 0;
+}
+
+.x-notification-success .x-notification-badge { background: {token.Alias.ColorSuccess}; }
+.x-notification-warning .x-notification-badge { background: {token.Alias.ColorWarning}; }
+.x-notification-error .x-notification-badge { background: {token.Alias.ColorError}; }
+.x-notification-loading .x-notification-badge { background: {token.Alias.ColorPrimary}; }
+
+.x-notification-badge-text {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.x-notification-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 4px;
+}
+
+.x-notification-title {
+  font-size: {token.Alias.FontSize};
+  font-weight: 600;
+  color: {token.Alias.ColorTextHeading};
+}
+
+.x-notification-description {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorTextSecondary};
+  line-height: {token.Alias.LineHeight};
+}
+
+.x-notification-extra {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.x-notification-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  background: transparent;
+  color: {token.Alias.ColorTextSecondary};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.Alias.ColorFillSecondary};
+    color: {token.Alias.ColorText};
+  }
+}
+
+.x-notification-close-text {
+  font-size: {token.Alias.FontSizeSM};
+  font-weight: 600;
+}
+</style>

@@ -1,0 +1,205 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcConfirmMorph"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcConfirmMorph(
+  bool Confirming = false,
+  string PromptText = "Delete",
+  string ConfirmText = "Confirm?",
+  string CancelText = "Cancel",
+  ArcIconName Icon = ArcIconName.Trash2,
+  ArcIconName ConfirmIcon = ArcIconName.Check,
+  bool Danger = true,
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool Disabled = false,
+  Action? OnConfirm = null,
+  Action? OnCancel = null
+) {
+  return (
+    <div class="arc-confirm-morph"
+         class:arc-confirm-morph-confirming={Confirming}
+         class:arc-confirm-morph-sm={Size == ArcControlSize.Small}
+         class:arc-confirm-morph-lg={Size == ArcControlSize.Large}
+         data-confirming={Confirming ? "true" : "false"}
+         onKeyDown={HandleKeyDown}>
+      @if (!Confirming) {
+        <button class="arc-confirm-prompt"
+                class:arc-confirm-prompt-danger={Danger}
+                class:arc-confirm-btn-sm={Size == ArcControlSize.Small}
+                class:arc-confirm-btn-lg={Size == ArcControlSize.Large}
+                state:disabled={EffectiveDisabled}
+                tabindex={EffectiveDisabled ? -1 : 0}
+                onClick={HandlePromptClick}>
+          @if (Icon != ArcIconName.None) {
+            <ArcIcon Name={Icon} Size={ResolvedIconSize} />
+          }
+          <text class="arc-confirm-label">{PromptText}</text>
+        </button>
+      }
+      @else {
+        <div class="arc-confirm-actions">
+          <button class="arc-confirm-accept"
+                  class:arc-confirm-accept-danger={Danger}
+                  class:arc-confirm-btn-sm={Size == ArcControlSize.Small}
+                  class:arc-confirm-btn-lg={Size == ArcControlSize.Large}
+                  state:disabled={EffectiveDisabled}
+                  tabindex={EffectiveDisabled ? -1 : 0}
+                  onClick={HandleConfirmClick}>
+            @if (ConfirmIcon != ArcIconName.None) {
+              <ArcIcon Name={ConfirmIcon} Size={ResolvedIconSize} />
+            }
+            <text class="arc-confirm-label">{ConfirmText}</text>
+          </button>
+          <button class="arc-confirm-cancel"
+                  class:arc-confirm-btn-sm={Size == ArcControlSize.Small}
+                  class:arc-confirm-btn-lg={Size == ArcControlSize.Large}
+                  state:disabled={EffectiveDisabled}
+                  tabindex={EffectiveDisabled ? -1 : 0}
+                  onClick={HandleCancelClick}>
+            <ArcIcon Name={ArcIconName.X} Size={ResolvedIconSize} />
+            @if (!string.IsNullOrEmpty(CancelText)) {
+              <text class="arc-confirm-label">{CancelText}</text>
+            }
+          </button>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcButtonToken">
+.arc-confirm-morph {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.arc-confirm-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space1};
+  padding: 2px;
+  border-radius: {token.RadiusControl};
+  border-width: {token.EdgeWidth};
+  border-color: {token.DefaultBorder};
+  background: {token.SecondaryBg};
+}
+
+.arc-confirm-prompt {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Gap};
+  height: {token.HeightMD};
+  padding: 0px {token.PaddingXMD};
+  border-radius: {token.RadiusControl};
+  border-width: {token.EdgeWidth};
+  border-color: {token.DefaultBorder};
+  background: {token.DefaultBg};
+  color: {token.DefaultColor};
+  font-size: {token.FontSizeMD};
+  font-weight: {token.FontWeight};
+
+  &:hover {
+    background: {token.DefaultBgHover};
+    border-color: {token.DefaultBorderHover};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-confirm-prompt-danger {
+    color: {token.DangerText};
+    border-color: {token.DefaultBorder};
+
+    &:hover {
+      background: {token.DangerSubtle};
+      border-color: {token.DangerBg};
+    }
+  }
+}
+
+.arc-confirm-accept {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Global.Space1};
+  height: {token.HeightMD};
+  padding: 0px {token.PaddingXMD};
+  border-radius: {token.Global.RadiusSM};
+  border-width: 0px;
+  background: {token.PrimaryBg};
+  color: {token.PrimaryColor};
+  font-size: {token.FontSizeMD};
+  font-weight: {token.FontWeight};
+
+  &:hover {
+    background: {token.PrimaryBgHover};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-confirm-accept-danger {
+    background: {token.DangerBg};
+    color: {token.DangerColor};
+
+    &:hover {
+      background: {token.DangerBgHover};
+    }
+  }
+}
+
+.arc-confirm-cancel {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Global.Space1};
+  height: {token.HeightMD};
+  padding: 0px {token.PaddingXSM};
+  border-radius: {token.Global.RadiusSM};
+  border-width: 0px;
+  background: transparent;
+  color: {token.TextSecondary};
+  font-size: {token.FontSizeSM};
+  font-weight: {token.FontWeight};
+
+  &:hover {
+    background: {token.GhostBgHover};
+    color: {token.DefaultColor};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-confirm-btn-sm {
+  height: {token.HeightSM};
+  padding: 0px {token.PaddingXSM};
+  font-size: {token.FontSizeSM};
+}
+
+.arc-confirm-btn-lg {
+  height: {token.HeightLG};
+  padding: 0px {token.PaddingXLG};
+  font-size: {token.FontSizeLG};
+}
+
+.arc-confirm-label {
+  font-weight: {token.FontWeight};
+  line-height: 1.2;
+}
+</style>

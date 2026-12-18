@@ -1,0 +1,172 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMobileBannerNotification"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMobileBannerNotification(
+  bool Visible = false,
+  string Title = "",
+  string Message = "",
+  ArcIconName Icon = ArcIconName.None,
+  ArcStatus Status = ArcStatus.Default,
+  string? Timestamp = null,
+  Action? OnTap = null,
+  Action? OnDismiss = null
+) {
+  return (
+    <div class="arc-mobile-banner-host">
+      @if (Visible) {
+        <div class="arc-mobile-banner"
+             class:arc-mobile-banner-info={Status == ArcStatus.Info}
+             class:arc-mobile-banner-success={Status == ArcStatus.Success}
+             class:arc-mobile-banner-warning={Status == ArcStatus.Warning}
+             class:arc-mobile-banner-danger={Status == ArcStatus.Danger}
+             tabindex="0"
+             onClick={HandleTap}
+             onKeyDown={HandleKeyDown}
+             onPointerDown={HandlePointerDown}
+             onPointerMove={HandlePointerMove}
+             onPointerUp={HandlePointerUp}
+             onPointerCancel={HandlePointerCancel}>
+          <div class="arc-mobile-banner-icon-badge">
+            <ArcIcon Name={EffectiveIcon} Size={18f} />
+          </div>
+          <div class="arc-mobile-banner-content">
+            <div class="arc-mobile-banner-header">
+              @if (!string.IsNullOrEmpty(Title)) {
+                <text class="arc-mobile-banner-title">{Title}</text>
+              }
+              @if (!string.IsNullOrEmpty(Timestamp)) {
+                <text class="arc-mobile-banner-time">{Timestamp}</text>
+              }
+            </div>
+            @if (!string.IsNullOrEmpty(Message)) {
+              <text class="arc-mobile-banner-message">{Message}</text>
+            }
+          </div>
+          <button ref={_dismissButtonNode}
+                  class="arc-mobile-banner-dismiss"
+                  tabindex="0"
+                  onClick={HandleDismissClick}
+                  onKeyDown={HandleDismissKeyDown}>
+            <ArcIcon Name={ArcIconName.X} Size={15f} />
+          </button>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMobileToken">
+.arc-mobile-banner-host {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.arc-mobile-banner {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  width: 100%;
+  padding: {token.PaddingY} {token.PaddingX};
+  gap: {token.PaddingY};
+  background: {token.SurfaceRaised};
+  border-width: {token.BorderWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowFloating};
+  color: {token.Foreground};
+  overflow: hidden;
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+}
+
+.arc-mobile-banner-icon-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: {token.RadiusControl};
+  background: {token.AccentSubtle};
+  color: {token.Accent};
+}
+
+.arc-mobile-banner-info .arc-mobile-banner-icon-badge {
+  background: {token.InfoSubtle};
+  color: {token.Info};
+}
+
+.arc-mobile-banner-success .arc-mobile-banner-icon-badge {
+  background: {token.SuccessSubtle};
+  color: {token.Success};
+}
+
+.arc-mobile-banner-warning .arc-mobile-banner-icon-badge {
+  background: {token.WarningSubtle};
+  color: {token.Warning};
+}
+
+.arc-mobile-banner-danger .arc-mobile-banner-icon-badge {
+  background: {token.DangerSubtle};
+  color: {token.Danger};
+}
+
+.arc-mobile-banner-content {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 0px;
+  gap: 2px;
+}
+
+.arc-mobile-banner-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Gap};
+}
+
+.arc-mobile-banner-title {
+  flex-grow: 1;
+  font-size: {token.FontSizeBase};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-mobile-banner-time {
+  flex-shrink: 0;
+  font-size: {token.FontSizeXS};
+  color: {token.TextMuted};
+}
+
+.arc-mobile-banner-message {
+  font-size: {token.FontSizeSM};
+  line-height: {token.LeadingBody};
+  color: {token.TextSecondary};
+}
+
+.arc-mobile-banner-dismiss {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.TextMuted};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    color: {token.Foreground};
+  }
+}
+</style>

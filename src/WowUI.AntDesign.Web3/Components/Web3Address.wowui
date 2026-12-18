@@ -1,0 +1,74 @@
+@namespace WowUI.AntDesign.Web3;
+@inherits AntComponentBase;
+@using WowUI.AntDesign;
+@using WowUI.Core;
+@using WowUI.Platform.Abstractions;
+@using WowUI.Style;
+
+@component Web3Address(
+  string Address = "",
+  bool Ellipsis = true,
+  int HeadChars = 6,
+  int TailChars = 4,
+  bool Copyable = false,
+  bool Tooltip = true,
+  Func<string, string>? Format,
+  IClipboard? Clipboard,
+  Action<string>? OnCopy
+) {
+  return (
+    <div class="ant-web3-address"
+         data-tooltip={TooltipText}
+         data-copied={HasCopied ? "true" : "false"}>
+      <text ref={_textNode} class="ant-web3-address-text">{DisplayText}</text>
+      @if (Copyable) {
+        <button ref={_copyButtonNode}
+                class="ant-web3-address-copy-btn"
+                class:ant-web3-address-copied={HasCopied}
+                onClick={HandleCopyClick}>
+          <AntIcon Name={HasCopied ? AntIconName.Check : AntIconName.Copy} Size={13f} />
+          <text class="ant-web3-address-copy-label">{CopyLabel}</text>
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="Web3ThemeToken">
+.ant-web3-address {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: {token.Alias.BorderRadiusSM};
+  background: {token.AddressBg};
+  color: {token.Alias.ColorText};
+}
+
+.ant-web3-address-text {
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorText};
+}
+
+.ant-web3-address-copy-btn {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: {token.Alias.BorderRadiusXS};
+  background: transparent;
+  color: {token.Alias.ColorTextSecondary};
+
+  &:hover {
+    color: {token.Alias.ColorPrimary};
+  }
+
+  &.ant-web3-address-copied {
+    color: {token.PricePositiveColor};
+  }
+}
+
+.ant-web3-address-copy-label {
+  font-size: {token.Alias.FontSizeSM};
+}
+</style>

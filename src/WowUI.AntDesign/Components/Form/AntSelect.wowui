@@ -1,13 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@typeparam TValue
-@stylekey "AntSelect"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@stylekey "AntSelect";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div class="ant-select" />
-</template>
+@component AntSelect<TValue>() {
+  return (
+    <div class="ant-select" />
+  );
+}
 
 <style scoped lang="less" token="SelectToken">
 .ant-select {

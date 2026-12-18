@@ -1,0 +1,91 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcQuickAccessToolBar"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcQuickAccessToolBar(
+  IReadOnlyList<ArcRibbonCommandItem>? Items = null,
+  Action<ArcRibbonCommandItem>? OnItemClick = null
+) {
+  return (
+    <div class="arc-qat">
+      @for (var item in SafeItems; key: item.Key) {
+        <button class="arc-qat-btn"
+                class:arc-qat-btn-active={item.Active}
+                state:selected={item.Active}
+                state:disabled={item.Disabled}
+                tabindex={item.Disabled ? -1 : 0}
+                onClick={() => InvokeItem(item)}
+                onKeyDown={(RoutedEvent e) => HandleItemKeyDown(e, item)}>
+          @if (item.Icon != ArcIconName.None) {
+            <ArcIcon Name={item.Icon} Size={13f} />
+          }
+          @if (item.Icon == ArcIconName.None && !string.IsNullOrEmpty(item.Label)) {
+            <text class="arc-qat-label">{item.Label}</text>
+          }
+          @if (item.Dropdown) {
+            <ArcIcon Name={ArcIconName.ChevronDown} Size={10f} />
+          }
+        </button>
+      }
+      <slot />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcRibbonToken">
+.arc-qat {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: {token.QuickAccessHeight};
+  gap: 2px;
+  padding: 2px {token.SmallGap};
+  background: {token.QuickAccessBg};
+  color: {token.ForegroundColor};
+  border-radius: {token.RadiusSM};
+  flex-shrink: 0;
+}
+
+.arc-qat-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0px 4px;
+  gap: 2px;
+  border-width: {token.BorderWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextSecondaryColor};
+
+  &:hover {
+    background: {token.ButtonHoverBg};
+    color: {token.ForegroundColor};
+  }
+
+  &:active {
+    background: {token.ButtonActiveBg};
+  }
+
+  &:disabled {
+    opacity: 0.4;
+  }
+
+  &.arc-qat-btn-active {
+    background: {token.ButtonSelectedBg};
+    border-color: {token.ButtonSelectedBorderColor};
+    color: {token.AccentColor};
+  }
+}
+
+.arc-qat-label {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+</style>

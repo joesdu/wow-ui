@@ -1,0 +1,84 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcInViewTitle"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcInViewTitle(
+  string Text = "",
+  int Level = 2,
+  bool InView = true,
+  string? Subtitle = null,
+  bool RevealOnce = true,
+  Action<bool>? OnRevealChange = null
+) {
+  return (
+    <div class="arc-inview-title"
+         class:arc-inview-revealed={Revealed}
+         data-level={ClampedLevelAttr}
+         data-revealed={Revealed ? "true" : "false"}>
+      <div ref={_headingNode}
+           class="arc-inview-heading-wrap"
+           style:translate-y={HeadingOffsetY}
+           style:opacity={HeadingOpacity}>
+        <text class="arc-inview-heading" data-level={ClampedLevelAttr}>{Text}</text>
+      </div>
+      @if (!string.IsNullOrEmpty(Subtitle)) {
+        <div class="arc-inview-subtitle-wrap"
+             style:translate-y={SubtitleOffsetY}
+             style:opacity={SubtitleOpacity}>
+          <text class="arc-inview-subtitle">{Subtitle}</text>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-inview-title {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+}
+
+.arc-inview-heading-wrap {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.arc-inview-heading {
+  font-size: {token.Type3XL};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+
+  &[data-level="1"] {
+    font-size: {token.Type4XL};
+  }
+
+  &[data-level="2"] {
+    font-size: {token.Type3XL};
+  }
+
+  &[data-level="3"] {
+    font-size: {token.Type2XL};
+  }
+
+  &[data-level="4"] {
+    font-size: {token.TypeXL};
+  }
+}
+
+.arc-inview-subtitle-wrap {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.arc-inview-subtitle {
+  font-size: {token.TypeBase};
+  line-height: {token.LeadingBody};
+  color: {token.TextSecondary};
+}
+</style>

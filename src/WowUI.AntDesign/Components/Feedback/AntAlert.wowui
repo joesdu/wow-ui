@@ -1,54 +1,56 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param AntAlertType Type = AntAlertType.Info
-@param string Message = ""
-@param string? Description
-@param bool ShowIcon = false
-@param bool Closable = false
-@param bool Banner = false
-@param string? CloseText
-@param AntIconName? Icon
-@param Action? OnClose
-@param Action? AfterClose
-
-<template>
-  <div class="ant-alert-host">
-    @if (!IsClosed) {
-      <div class="ant-alert"
-           class:ant-alert-success={EffectiveType == AntAlertType.Success}
-           class:ant-alert-info={EffectiveType == AntAlertType.Info}
-           class:ant-alert-warning={EffectiveType == AntAlertType.Warning}
-           class:ant-alert-error={EffectiveType == AntAlertType.Error}
-           class:ant-alert-with-description={!string.IsNullOrEmpty(Description)}
-           class:ant-alert-banner={Banner}>
-        @if (EffectiveShowIcon) {
-          <div class="ant-alert-icon">
-            <AntIcon Name={EffectiveIcon} Size={string.IsNullOrEmpty(Description) ? 16f : 24f} />
+@component AntAlert(
+  AntAlertType Type = AntAlertType.Info,
+  string Message = "",
+  string? Description,
+  bool ShowIcon = false,
+  bool Closable = false,
+  bool Banner = false,
+  string? CloseText,
+  AntIconName? Icon,
+  Action? OnClose,
+  Action? AfterClose
+) {
+  return (
+    <div class="ant-alert-host">
+      @if (!IsClosed) {
+        <div class="ant-alert"
+             class:ant-alert-success={EffectiveType == AntAlertType.Success}
+             class:ant-alert-info={EffectiveType == AntAlertType.Info}
+             class:ant-alert-warning={EffectiveType == AntAlertType.Warning}
+             class:ant-alert-error={EffectiveType == AntAlertType.Error}
+             class:ant-alert-with-description={!string.IsNullOrEmpty(Description)}
+             class:ant-alert-banner={Banner}>
+          @if (EffectiveShowIcon) {
+            <div class="ant-alert-icon">
+              <AntIcon Name={EffectiveIcon} Size={string.IsNullOrEmpty(Description) ? 16f : 24f} />
+            </div>
+          }
+          <div class="ant-alert-content">
+            <text class="ant-alert-message">{Message}</text>
+            @if (!string.IsNullOrEmpty(Description)) {
+              <text class="ant-alert-description">{Description}</text>
+            }
           </div>
-        }
-        <div class="ant-alert-content">
-          <text class="ant-alert-message">{Message}</text>
-          @if (!string.IsNullOrEmpty(Description)) {
-            <text class="ant-alert-description">{Description}</text>
+          <slot name="action" />
+          @if (Closable || !string.IsNullOrEmpty(CloseText)) {
+            <button class="ant-alert-close-icon" tabindex="0" onClick={HandleClose}>
+              @if (!string.IsNullOrEmpty(CloseText)) {
+                <text class="ant-alert-close-text">{CloseText}</text>
+              } @else {
+                <AntIcon Name={AntIconName.Close} Size={12f} />
+              }
+            </button>
           }
         </div>
-        <slot name="action" />
-        @if (Closable || !string.IsNullOrEmpty(CloseText)) {
-          <button class="ant-alert-close-icon" tabindex="0" onClick={HandleClose}>
-            @if (!string.IsNullOrEmpty(CloseText)) {
-              <text class="ant-alert-close-text">{CloseText}</text>
-            } @else {
-              <AntIcon Name={AntIconName.Close} Size={12f} />
-            }
-          </button>
-        }
-      </div>
-    }
-  </div>
-</template>
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="AlertToken">
 .ant-alert-host {

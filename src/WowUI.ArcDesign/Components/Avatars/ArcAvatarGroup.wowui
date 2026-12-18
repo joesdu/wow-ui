@@ -1,0 +1,92 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAvatarGroup"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAvatarGroup(
+  int MaxVisible = 4,
+  ArcAvatarSize Size = ArcAvatarSize.MD,
+  ArcAvatarShape Shape = ArcAvatarShape.Circle,
+  Action<int>? OnOverflowClick = null
+) {
+  return (
+    <div class="arc-avatar-group">
+      @for (var entry in VisibleEntries; key: entry.Item.Key) {
+        <div class="arc-avatar-group-slot"
+             class:arc-avatar-group-slot-rounded={Shape == ArcAvatarShape.Rounded}
+             style:margin={entry.Margin}>
+          <ArcAvatar Initials={entry.Item.Initials}
+                     Name={entry.Item.Name}
+                     ImageUrl={entry.Item.ImageUrl}
+                     Icon={entry.Item.Icon}
+                     Size={Size}
+                     Shape={Shape}
+                     StatusDot={entry.Item.StatusDot}
+                     BackgroundColor={entry.Item.BackgroundColor} />
+        </div>
+      }
+      @if (OverflowCount > 0) {
+        <button class="arc-avatar-overflow"
+                class:arc-avatar-overflow-rounded={Shape == ArcAvatarShape.Rounded}
+                style:width={OverflowSizePx}
+                style:height={OverflowSizePx}
+                style:margin={OverflowMargin}
+                tabindex="0"
+                onClick={HandleOverflowClick}
+                onKeyDown={HandleOverflowKeyDown}>
+          <text class="arc-avatar-overflow-text" style:fontSize={OverflowFontSizePx}>{OverflowLabel}</text>
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-avatar-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.arc-avatar-group-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: {token.RadiusPill};
+  border-width: 2px;
+  border-color: {token.Surface};
+  flex-shrink: 0;
+
+  &.arc-avatar-group-slot-rounded {
+    border-radius: {token.RadiusControl};
+  }
+}
+
+.arc-avatar-overflow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: {token.RadiusPill};
+  border-width: 2px;
+  border-color: {token.Surface};
+  background: {token.SurfaceMuted};
+  color: {token.TextSecondary};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.Border};
+    color: {token.Foreground};
+  }
+
+  &.arc-avatar-overflow-rounded {
+    border-radius: {token.RadiusControl};
+  }
+}
+
+.arc-avatar-overflow-text {
+  font-weight: {token.WeightSemibold};
+  color: {token.TextSecondary};
+}
+</style>

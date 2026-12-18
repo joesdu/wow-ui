@@ -1,0 +1,317 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcVideoPlayer"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcVideoPlayer(
+  string Title = "",
+  double DurationSeconds = 0d,
+  double PositionSeconds = 0d,
+  bool Playing = false,
+  double Volume = 0.8d,
+  bool Muted = false,
+  bool CaptionsEnabled = false,
+  string ActiveCaption = "",
+  double PlaybackRate = 1.0d,
+  bool IsFullScreen = false,
+  float WidthPx = 480f,
+  float HeightPx = 270f,
+  Action<bool>? OnPlayStateChange = null,
+  Action<double>? OnSeek = null,
+  Action<bool>? OnFullScreenChange = null
+) {
+  return (
+    <div class="arc-video"
+         class:arc-video-fullscreen={IsFullScreen}
+         tabindex="0"
+         onKeyDown={HandleKeyDown}>
+      <div class="arc-video-stage"
+           style:width={ResolvedWidth}
+           style:height={ResolvedHeight}
+           onClick={TogglePlay}>
+        <div class="arc-video-slot-host">
+          <slot />
+        </div>
+
+        @if (!string.IsNullOrEmpty(Title)) {
+          <div class="arc-video-top-overlay">
+            <ArcIcon Name={ArcIconName.FilePlay} Size={13f} />
+            <text class="arc-video-title">{Title}</text>
+          </div>
+        }
+
+        @if (!Playing) {
+          <div class="arc-video-center-overlay">
+            <div class="arc-video-center-play">
+              <ArcIcon Name={ArcIconName.Play} Size={22f} />
+            </div>
+          </div>
+        }
+
+        @if (CaptionsEnabled && !string.IsNullOrEmpty(ActiveCaption)) {
+          <div class="arc-video-caption-wrap">
+            <div class="arc-video-caption-pill">
+              <text class="arc-video-caption-text">{ActiveCaption}</text>
+            </div>
+          </div>
+        }
+      </div>
+
+      <div class="arc-video-controls-panel">
+        <div ref={_scrubTrackNode}
+             class="arc-video-scrub-track"
+             onPointerDown={HandleScrubPointerDown}>
+          <div class="arc-video-scrub-fill" style:width={ProgressWidthLength} />
+        </div>
+
+        <div class="arc-video-bar">
+          <div class="arc-video-bar-left">
+            <button class="arc-video-btn arc-video-play-btn" tabindex="0" onClick={TogglePlay}>
+              <ArcIcon Name={Playing ? ArcIconName.Pause : ArcIconName.Play} Size={14f} />
+            </button>
+            <text class="arc-video-time">{TimeSummaryText}</text>
+          </div>
+
+          <div class="arc-video-bar-right">
+            <button class="arc-video-chip" tabindex="0" onClick={CyclePlaybackRate}>
+              <text class="arc-video-chip-text">{PlaybackRateText}</text>
+            </button>
+            <button class="arc-video-chip"
+                    class:arc-video-chip-active={CaptionsEnabled}
+                    tabindex="0"
+                    onClick={ToggleCaptions}>
+              <text class="arc-video-chip-text">CC</text>
+            </button>
+            <button class="arc-video-btn"
+                    class:arc-video-muted={Muted}
+                    tabindex="0"
+                    onClick={ToggleMute}>
+              <ArcIcon Name={ArcIconName.Volume2} Size={14f} />
+            </button>
+            <button class="arc-video-btn" tabindex="0" onClick={ToggleFullScreen}>
+              <ArcIcon Name={IsFullScreen ? ArcIconName.Minimize2 : ArcIconName.Maximize2} Size={14f} />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-video {
+  display: flex;
+  flex-direction: column;
+  background: #0B0D12;
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowRaised};
+  overflow: hidden;
+}
+
+.arc-video-stage {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: #0F1219;
+  overflow: hidden;
+}
+
+.arc-video-slot-host {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-grow: 1;
+  width: 100%;
+  height: 100%;
+}
+
+.arc-video-top-overlay {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  position: absolute;
+  top: {token.Space2};
+  left: {token.Space3};
+  padding: 3px {token.Space2};
+  gap: {token.Space1};
+  background: rgba(11, 13, 18, 0.72);
+  border-radius: {token.RadiusSM};
+  color: #F3F4F6;
+  z-index: 2;
+}
+
+.arc-video-title {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: #F3F4F6;
+}
+
+.arc-video-center-overlay {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  inset: 0px;
+  z-index: 1;
+}
+
+.arc-video-center-play {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  background: rgba(11, 13, 18, 0.75);
+  border-width: 1px;
+  border-color: rgba(255, 255, 255, 0.25);
+  border-radius: {token.RadiusPill};
+  color: #FFFFFF;
+}
+
+.arc-video-caption-wrap {
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  position: absolute;
+  left: {token.Space3};
+  right: {token.Space3};
+  bottom: {token.Space3};
+  z-index: 2;
+}
+
+.arc-video-caption-pill {
+  display: flex;
+  align-items: center;
+  padding: {token.Space1} {token.Space3};
+  background: rgba(9, 10, 14, 0.86);
+  border-radius: {token.RadiusSM};
+}
+
+.arc-video-caption-text {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: #FFFFFF;
+}
+
+.arc-video-controls-panel {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space2} {token.Space3};
+  gap: {token.Space2};
+  background: #141720;
+  border-width: 1px 0px 0px 0px;
+  border-color: #262A36;
+}
+
+.arc-video-scrub-track {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+  height: 6px;
+  background: #2C3140;
+  border-radius: {token.RadiusPill};
+  overflow: hidden;
+}
+
+.arc-video-scrub-fill {
+  display: flex;
+  height: 6px;
+  background: {token.Accent};
+  border-radius: {token.RadiusPill};
+}
+
+.arc-video-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-video-bar-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-video-bar-right {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+}
+
+.arc-video-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeSM};
+  height: {token.ControlSizeSM};
+  background: transparent;
+  border-radius: {token.RadiusControl};
+  color: #E5E7EB;
+
+  &:hover {
+    background: #242938;
+    color: #FFFFFF;
+  }
+
+  &.arc-video-muted {
+    color: {token.Danger};
+    opacity: 0.7;
+  }
+}
+
+.arc-video-play-btn {
+  background: {token.Accent};
+  color: {token.AccentForeground};
+
+  &:hover {
+    background: {token.AccentStrong};
+    color: {token.AccentForeground};
+  }
+}
+
+.arc-video-time {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: #D1D5DB;
+}
+
+.arc-video-chip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space2};
+  background: #1F2430;
+  border-width: 1px;
+  border-color: #32384A;
+  border-radius: {token.RadiusControl};
+  color: #D1D5DB;
+
+  &:hover {
+    border-color: #6B7280;
+    color: #FFFFFF;
+  }
+
+  &.arc-video-chip-active {
+    background: {token.Accent};
+    border-color: {token.Accent};
+    color: {token.AccentForeground};
+  }
+}
+
+.arc-video-chip-text {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+}
+</style>

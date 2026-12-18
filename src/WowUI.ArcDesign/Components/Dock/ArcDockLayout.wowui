@@ -1,0 +1,145 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcDockLayout"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcDockLayout(
+  IReadOnlyList<ArcDockGroupModel>? Groups = null,
+  ArcDockSplitOrientation SplitOrientation = ArcDockSplitOrientation.Horizontal,
+  float SplitRatio = 0.5f,
+  string? ActiveGroupId = null,
+  IReadOnlyList<ArcDockPaneModel>? AutoHidePanes = null,
+  Action<ArcDockLayoutSnapshot>? OnLayoutChanged = null
+) {
+  return (
+    <div class="arc-dock-layout"
+         tabindex="0"
+         onKeyDown={HandleWorkspaceKeyDown}
+         onPointerMove={HandleSplitterMove}
+         onPointerUp={HandleSplitterUp}>
+      @if (HasAutoHidePanes) {
+        <ArcDockAutoHide Edge={AutoHideEdge}
+                         Panes={AutoHidePanes}
+                         ExpandedPaneId={_expandedAutoHideId.Value}
+                         OnTogglePane={HandleAutoHideToggle}
+                         OnPinPane={HandleAutoHidePin} />
+      }
+      <div class="arc-dock-layout-main">
+        @if (IndexedGroups.Length > 0) {
+          <div ref={_splitHostNode}
+               class="arc-dock-layout-split"
+               class:arc-dock-layout-split-vertical={SplitOrientation == ArcDockSplitOrientation.Vertical}>
+            @for (var entry in IndexedGroups; key: entry.Group.GroupId) {
+              @if (entry.Index > 0) {
+                <div class="arc-dock-layout-splitter"
+                     class:arc-dock-layout-splitter-vertical={SplitOrientation == ArcDockSplitOrientation.Vertical}
+                     class:arc-dock-layout-splitter-dragging={_isDraggingSplitter.Value}
+                     onPointerDown={(RoutedEvent e) => HandleSplitterDown(e)} />
+              }
+              <div class="arc-dock-layout-cell">
+                <ArcDockGroupView GroupId={entry.Group.GroupId}
+                                  Panes={entry.Group.Panes}
+                                  ActivePaneId={entry.Group.ActivePaneId}
+                                  Focused={entry.IsFocused}
+                                  OnSelectPane={HandleSelectPane}
+                                  OnClosePane={HandleClosePane}
+                                  OnPinPane={HandlePinPane}
+                                  OnSplitGroup={HandleSplitGroup}
+                                  OnFocusGroup={HandleFocusGroup} />
+              </div>
+            }
+          </div>
+        }
+        @if (HasSlot()) {
+          <div class="arc-dock-layout-slot">
+            <slot />
+          </div>
+        }
+      </div>
+      <ArcDockPaneSwitcher Open={_switcherOpen.Value}
+                           Panes={AllDockedPanes}
+                           SelectedIndex={_switcherIndex.Value}
+                           OnSelectPane={HandleSwitcherSelect}
+                           OnOpenChange={HandleSwitcherOpenChange} />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcDockToken">
+.arc-dock-layout {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  flex-grow: 1;
+  gap: {token.SmallGap};
+  padding: {token.SmallGap};
+  background: {token.WorkspaceBg};
+  color: {token.ForegroundColor};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderSubtleColor};
+  border-radius: {token.RadiusSurface};
+  overflow: hidden;
+}
+
+.arc-dock-layout-main {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: {token.SmallGap};
+  overflow: hidden;
+}
+
+.arc-dock-layout-split {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  flex-grow: 1;
+  gap: 0px;
+  overflow: hidden;
+
+  &.arc-dock-layout-split-vertical {
+    flex-direction: column;
+  }
+}
+
+.arc-dock-layout-cell {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-width: 100px;
+  min-height: 80px;
+  overflow: hidden;
+}
+
+.arc-dock-layout-splitter {
+  display: flex;
+  width: {token.SplitterThickness};
+  background: {token.SplitterColor};
+  border-radius: {token.RadiusXS};
+  margin: 0px 2px;
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.SplitterHoverColor};
+  }
+
+  &.arc-dock-layout-splitter-dragging {
+    background: {token.AccentColor};
+  }
+
+  &.arc-dock-layout-splitter-vertical {
+    width: auto;
+    height: {token.SplitterThickness};
+    margin: 2px 0px;
+  }
+}
+
+.arc-dock-layout-slot {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+}
+</style>

@@ -1,0 +1,141 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMetricTicker"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMetricTicker(
+  bool Compact = false,
+  Action<ArcTickerMetric>? OnItemClick = null
+) {
+  return (
+    <div class="arc-metric-ticker" class:arc-metric-ticker-compact={Compact}>
+      @for (var item in Items; key: item.Key) {
+        <button class="arc-ticker-item"
+                class:arc-ticker-item-selected={string.Equals(SelectedKey, item.Key, StringComparison.Ordinal)}
+                tabindex="0"
+                onClick={() => HandleItemClick(item)}
+                onKeyDown={(RoutedEvent e) => HandleItemKeyDown(e, item)}>
+          <div class="arc-ticker-head">
+            @if (item.Icon != ArcIconName.None) {
+              <ArcIcon Name={item.Icon} Size={13f} />
+            }
+            <text class="arc-ticker-label">{item.Label}</text>
+          </div>
+          <div class="arc-ticker-metrics">
+            <text class="arc-ticker-value">{item.Value}</text>
+            @if (!string.IsNullOrEmpty(item.Delta)) {
+              <span class="arc-ticker-delta"
+                    class:arc-ticker-delta-up={item.Trend == ArcMetricTrend.Up}
+                    class:arc-ticker-delta-down={item.Trend == ArcMetricTrend.Down}>
+                <text class="arc-ticker-delta-text">{item.Delta}</text>
+              </span>
+            }
+          </div>
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcCardToken">
+.arc-metric-ticker {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: {token.Global.Space2};
+  padding: {token.Global.Space2};
+  background: {token.SurfaceMutedBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+
+  &.arc-metric-ticker-compact {
+    gap: {token.Global.Space1};
+    padding: {token.Global.Space1};
+  }
+}
+
+.arc-ticker-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  flex-grow: 1;
+  min-width: 112px;
+  padding: {token.Global.Space2} {token.Global.Space3};
+  border-radius: {token.RadiusControl};
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  background: {token.SurfaceBg};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderHoverColor};
+  }
+
+  &.arc-ticker-item-selected {
+    border-color: {token.Global.Accent};
+  }
+}
+
+.arc-metric-ticker-compact .arc-ticker-item {
+  min-width: 96px;
+  padding: {token.Global.Space1} {token.Global.Space2};
+}
+
+.arc-ticker-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  color: {token.MutedText};
+}
+
+.arc-ticker-label {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.SecondaryText};
+}
+
+.arc-ticker-metrics {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space2};
+}
+
+.arc-ticker-value {
+  font-size: {token.Global.TypeBase};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-ticker-delta {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: {token.Global.RadiusSM};
+  background: {token.SurfaceMutedBg};
+  color: {token.SecondaryText};
+
+  &.arc-ticker-delta-up {
+    background: {token.Global.SuccessSubtle};
+    color: {token.Global.Success};
+  }
+
+  &.arc-ticker-delta-down {
+    background: {token.Global.DangerSubtle};
+    color: {token.Global.Danger};
+  }
+}
+
+.arc-ticker-delta-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+</style>

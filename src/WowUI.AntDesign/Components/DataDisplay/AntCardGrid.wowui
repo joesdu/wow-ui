@@ -1,16 +1,18 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param bool Hoverable = true
-@param Action? OnClick
-
-<template>
-  <div class="ant-card-grid" class:ant-card-grid-hoverable={Hoverable} onClick={HandleClick}>
-    <slot />
-  </div>
-</template>
+@component AntCardGrid(
+  bool Hoverable = true,
+  Action? OnClick
+) {
+  return (
+    <div class="ant-card-grid" class:ant-card-grid-hoverable={Hoverable} onClick={HandleClick}>
+      <slot />
+    </div>
+  );
+}
 
 <style scoped lang="less" token="CardToken">
 .ant-card-grid {

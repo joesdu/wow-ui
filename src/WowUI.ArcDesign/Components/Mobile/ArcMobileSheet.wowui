@@ -1,0 +1,111 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMobileSheet"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMobileSheet(
+  bool Open = false,
+  string Title = "",
+  float HeightPx = 360f,
+  bool ShowHandle = true,
+  bool Dismissible = true,
+  Action? OnClose = null
+) {
+  return (
+    <div class="arc-mobile-sheet-anchor" />
+  );
+}
+
+<style scoped lang="less" token="ArcMobileToken">
+.arc-mobile-sheet-anchor {
+  display: flex;
+  width: 0px;
+  height: 0px;
+}
+
+.arc-mobile-sheet-surface {
+  display: flex;
+  flex-direction: column;
+  background: {token.SurfaceRaised};
+  border-width: {token.BorderWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusSurface};
+  box-shadow: {token.ShadowFloating};
+  color: {token.Foreground};
+  overflow: hidden;
+}
+
+.arc-mobile-sheet-handle-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: {token.CompactPadding} 0px {token.Global.Space1} 0px;
+  flex-shrink: 0;
+}
+
+.arc-mobile-sheet-handle-pill {
+  width: 36px;
+  height: 4px;
+  border-radius: {token.RadiusPill};
+  background: {token.HandleColor};
+}
+
+.arc-mobile-sheet-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: {token.TouchTargetHeight};
+  padding: {token.Global.Space1} {token.PaddingX};
+  gap: {token.Gap};
+  flex-shrink: 0;
+}
+
+.arc-mobile-sheet-title {
+  flex-grow: 1;
+  font-size: {token.FontSizeLG};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-mobile-sheet-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: {token.TouchTargetHeight};
+  height: {token.TouchTargetHeight};
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.TextMuted};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    color: {token.Foreground};
+  }
+}
+
+.arc-mobile-sheet-divider {
+  height: {token.BorderWidth};
+  width: 100%;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-mobile-sheet-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-height: 0px;
+  padding: {token.PaddingY} {token.PaddingX};
+  overflow-y: scroll;
+  overflow-x: hidden;
+  color: {token.Foreground};
+  font-size: {token.FontSizeBase};
+  line-height: {token.LeadingBody};
+}
+</style>

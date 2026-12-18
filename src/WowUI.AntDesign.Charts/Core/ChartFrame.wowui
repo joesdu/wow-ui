@@ -1,0 +1,72 @@
+@namespace WowUI.AntDesign.Charts;
+@using WowUI.Style;
+
+@component ChartContainer(
+  string Title = "",
+  string Subtitle = "",
+  bool Bordered = true
+) {
+  return (
+    <div class="wow-chart-container" class:bordered={Bordered}>
+      @if (!string.IsNullOrEmpty(Title) || !string.IsNullOrEmpty(Subtitle)) {
+        <div class="wow-chart-container-header">
+          <div class="wow-chart-container-titles">
+            @if (!string.IsNullOrEmpty(Title)) {
+              <text class="wow-chart-container-title">{Title}</text>
+            }
+            @if (!string.IsNullOrEmpty(Subtitle)) {
+              <text class="wow-chart-container-subtitle">{Subtitle}</text>
+            }
+          </div>
+          <slot name="extra" />
+        </div>
+      }
+      <div class="wow-chart-container-body">
+        <slot />
+      </div>
+    </div>
+  );
+}
+
+<style scoped token="ChartThemeToken">
+.wow-chart-container {
+  flex-direction: column;
+  gap: {token.Alias.MarginSM};
+  padding: {token.Padding};
+  background: {token.BackgroundColor};
+  border-radius: {token.BorderRadius};
+
+  &.bordered {
+    border-width: {token.Alias.LineWidth};
+    border-color: {token.Alias.ColorBorderSecondary};
+  }
+}
+
+.wow-chart-container-header {
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Alias.MarginSM};
+}
+
+.wow-chart-container-titles {
+  flex-direction: column;
+  gap: 2px;
+  flex-grow: 1;
+}
+
+.wow-chart-container-title {
+  font-size: {token.Alias.FontSizeLG};
+  font-weight: 600;
+  color: {token.TitleColor};
+}
+
+.wow-chart-container-subtitle {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.LabelColor};
+}
+
+.wow-chart-container-body {
+  flex-direction: column;
+  gap: {token.Alias.MarginXS};
+}
+</style>

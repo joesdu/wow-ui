@@ -1,0 +1,25 @@
+// Shared LESS mixins for WowUI.ArcDesign C+D components.
+// Import via `@import "../../Styles/arc-shared.less";` inside `.wowui` files.
+
+.arc-surface-card() {
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+}
+
+.arc-control-base() {
+  flex-direction: row;
+  align-items: center;
+  border-radius: {token.RadiusControl};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+}
+
+.arc-floating-panel() {
+  background: {token.SurfaceRaised};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowFloating};
+}

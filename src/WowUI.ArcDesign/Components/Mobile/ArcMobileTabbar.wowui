@@ -1,0 +1,173 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMobileTabbar"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMobileTabbar(
+  IReadOnlyList<ArcMobileTabItem>? Items = null,
+  string? ActiveKey = null,
+  float SafeAreaBottom = 0f,
+  Action<string>? OnChange = null
+) {
+  return (
+    <div class="arc-mobile-tabbar-wrap">
+      <div class="arc-mobile-tabbar-divider" />
+      <div ref={_tabListNode} class="arc-mobile-tabbar" onKeyDown={HandleKeyDown}>
+        @for (var entry in IndexedItems; key: entry.Item.Key) {
+          <button class="arc-mobile-tabbar-item"
+                  class:arc-mobile-tabbar-item-active={entry.IsActive}
+                  state:selected={entry.IsActive}
+                  state:disabled={entry.Item.Disabled}
+                  tabindex={entry.Item.Disabled ? -1 : 0}
+                  onClick={() => SelectTab(entry.Item.Key)}>
+            <div class="arc-mobile-tabbar-indicator"
+                 class:arc-mobile-tabbar-indicator-active={entry.IsActive} />
+            <div class="arc-mobile-tabbar-icon-wrap">
+              @if (entry.Item.Icon != ArcIconName.None) {
+                <ArcIcon Name={entry.Item.Icon} Size={20f} />
+              }
+              @if (entry.Item.BadgeCount > 0) {
+                <div class="arc-mobile-tabbar-badge">
+                  <text class="arc-mobile-tabbar-badge-text">{entry.BadgeText}</text>
+                </div>
+              } @else if (entry.Item.BadgeDot) {
+                <div class="arc-mobile-tabbar-dot" />
+              }
+            </div>
+            @if (!string.IsNullOrEmpty(entry.Item.Label)) {
+              <text class="arc-mobile-tabbar-label"
+                    class:arc-mobile-tabbar-label-active={entry.IsActive}>{entry.Item.Label}</text>
+            }
+          </button>
+        }
+      </div>
+      @if (SafeAreaBottom > 0f) {
+        <div class="arc-mobile-tabbar-safe-bottom" style:height={SafeAreaBottom} />
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMobileToken">
+.arc-mobile-tabbar-wrap {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  flex-shrink: 0;
+  background: {token.Surface};
+  color: {token.Foreground};
+}
+
+.arc-mobile-tabbar-divider {
+  height: {token.BorderWidth};
+  width: 100%;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-mobile-tabbar {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  width: 100%;
+  min-height: {token.TabbarHeight};
+}
+
+.arc-mobile-tabbar-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-grow: 1;
+  min-height: {token.TouchTargetHeight};
+  padding: {token.Global.Space1} {token.Global.Space1};
+  gap: 2px;
+  background: transparent;
+  color: {token.TextMuted};
+
+  &:hover {
+    color: {token.Foreground};
+    background: {token.SurfaceMuted};
+  }
+
+  &.arc-mobile-tabbar-item-active {
+    color: {token.Accent};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+}
+
+.arc-mobile-tabbar-indicator {
+  width: 24px;
+  height: 2px;
+  border-radius: {token.RadiusPill};
+  background: transparent;
+
+  &.arc-mobile-tabbar-indicator-active {
+    background: {token.Accent};
+  }
+}
+
+.arc-mobile-tabbar-icon-wrap {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  min-width: 26px;
+  min-height: 22px;
+}
+
+.arc-mobile-tabbar-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  top: -4px;
+  right: -10px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0px 4px;
+  border-radius: {token.RadiusPill};
+  background: {token.BadgeBg};
+}
+
+.arc-mobile-tabbar-badge-text {
+  font-size: 10px;
+  font-weight: {token.WeightSemibold};
+  color: {token.BadgeForeground};
+}
+
+.arc-mobile-tabbar-dot {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  width: 7px;
+  height: 7px;
+  border-radius: {token.RadiusPill};
+  background: {token.BadgeBg};
+}
+
+.arc-mobile-tabbar-label {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightRegular};
+  line-height: {token.LeadingDisplay};
+  color: {token.TextMuted};
+
+  &.arc-mobile-tabbar-label-active {
+    font-weight: {token.WeightSemibold};
+    color: {token.Accent};
+  }
+}
+
+.arc-mobile-tabbar-safe-bottom {
+  display: flex;
+  flex-shrink: 0;
+  width: 100%;
+  background: {token.Surface};
+}
+</style>

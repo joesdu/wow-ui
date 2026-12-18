@@ -1,0 +1,142 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSlideToConfirm"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSlideToConfirm(
+  string Label = "Slide to confirm",
+  string ConfirmedLabel = "Confirmed",
+  float Progress = 0f,
+  bool Confirmed = false,
+  bool Danger = false,
+  Action? OnConfirmed = null
+) {
+  return (
+    <div ref={_trackNode}
+         class="arc-slide-confirm"
+         class:arc-slide-confirm-danger={Danger}
+         class:arc-slide-confirm-confirmed={Confirmed}
+         class:arc-slide-confirm-dragging={IsDragging}
+         tabindex="0"
+         onPointerDown={HandlePointerDown}
+         onPointerMove={HandlePointerMove}
+         onPointerUp={HandlePointerUp}
+         onPointerCancel={HandlePointerUp}
+         onKeyDown={HandleKeyDown}>
+      <div ref={_fillNode} class="arc-slide-confirm-fill" />
+      <div class="arc-slide-confirm-label-layer">
+        <text class="arc-slide-confirm-label">{ActiveLabel}</text>
+      </div>
+      <div class="arc-slide-confirm-thumb" style:translateX={ThumbTranslateX}>
+        <ArcIcon Name={Confirmed ? ArcIconName.Check : ArcIconName.ArrowRight} Size={15f} />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-slide-confirm {
+  display: flex;
+  position: relative;
+  flex-direction: row;
+  align-items: center;
+  width: 248px;
+  height: {token.ControlSizeLG};
+  padding: 3px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMuted};
+  color: {token.Foreground};
+  overflow: hidden;
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-slide-confirm-dragging {
+    border-color: {token.Accent};
+  }
+
+  &.arc-slide-confirm-danger {
+    border-color: {token.Danger};
+    background: {token.DangerSubtle};
+  }
+
+  &.arc-slide-confirm-confirmed {
+    border-color: {token.Success};
+    background: {token.SuccessSubtle};
+  }
+}
+
+.arc-slide-confirm-fill {
+  position: absolute;
+  top: 0px;
+  bottom: 0px;
+  left: 0px;
+  z-index: 0;
+  background: {token.AccentSubtle};
+}
+
+.arc-slide-confirm-danger .arc-slide-confirm-fill {
+  background: fade({token.Danger}, 26%);
+}
+
+.arc-slide-confirm-confirmed .arc-slide-confirm-fill {
+  background: {token.SuccessSubtle};
+}
+
+.arc-slide-confirm-label-layer {
+  display: flex;
+  position: absolute;
+  inset: 0px;
+  z-index: 1;
+  align-items: center;
+  justify-content: center;
+  padding: 0px {token.Space6};
+}
+
+.arc-slide-confirm-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-slide-confirm-danger .arc-slide-confirm-label {
+  color: {token.Danger};
+}
+
+.arc-slide-confirm-confirmed .arc-slide-confirm-label {
+  color: {token.Success};
+  font-weight: {token.WeightSemibold};
+}
+
+.arc-slide-confirm-thumb {
+  display: flex;
+  position: relative;
+  z-index: 2;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceRaised};
+  color: {token.Accent};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-slide-confirm-danger .arc-slide-confirm-thumb {
+  background: {token.Danger};
+  border-color: {token.Danger};
+  color: {token.DangerForeground};
+}
+
+.arc-slide-confirm-confirmed .arc-slide-confirm-thumb {
+  background: {token.Success};
+  border-color: {token.Success};
+  color: {token.AccentForeground};
+}
+</style>

@@ -1,16 +1,18 @@
 {
   "name": "wowui-vscode",
-  "displayName": "WowUI (.wowui) Language & DevTools",
-  "description": "Syntax highlighting, incremental LSP v2 Token-CSS/LESS/C# IntelliSense, Go-to-Definition, Document Outline, virtual C# projection (via shared Native AOT wowui-lsp), and F12 DevTools integration for WowUI .wowui files.",
-  "version": "0.2.1",
+  "displayName": "WowUI (.wowui) Language, Live Preview & DevTools",
+  "description": "Syntax highlighting, incremental LSP v2 Token-CSS/LESS/C# IntelliSense, dual-mode interactive Live Preview (live runtime + hot-patch + Static AST fallback + click-to-source inspect), and F12 DevTools integration for WowUI .wowui files.",
+  "version": "0.3.0",
   "publisher": "wowui",
   "engines": {
     "vscode": "^1.95.0"
   },
-  "categories": ["Programming Languages", "Debuggers"],
+  "categories": ["Programming Languages", "Debuggers", "Visualization"],
   "activationEvents": [
     "onLanguage:wowui",
     "workspaceContains:**/*.wowui",
+    "onCommand:wowui.openPreviewToSide",
+    "onCommand:wowui.openPreview",
     "onCommand:wowui.openDevTools",
     "onCommand:wowui.showProjectedCSharp"
   ],
@@ -53,6 +55,15 @@
     },
     "commands": [
       {
+        "command": "wowui.openPreviewToSide",
+        "title": "WowUI: Open Live Preview to the Side",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "wowui.openPreview",
+        "title": "WowUI: Open Live Preview"
+      },
+      {
         "command": "wowui.openDevTools",
         "title": "WowUI: Open F12 DevTools Inspector"
       },
@@ -61,6 +72,15 @@
         "title": "WowUI: Show Virtual Projected C# (.g.cs)"
       }
     ],
+    "menus": {
+      "editor/title": [
+        {
+          "when": "resourceLangId == wowui",
+          "command": "wowui.openPreviewToSide",
+          "group": "navigation"
+        }
+      ]
+    },
     "configuration": {
       "title": "WowUI",
       "properties": {
@@ -68,6 +88,22 @@
           "type": "string",
           "default": "",
           "description": "Path to compiled Native AOT wowui-lsp executable. Leave empty to auto-detect bundled/published wowui-lsp.exe or fall back to 'dotnet run --project src/WowUI.LanguageServer'."
+        },
+        "wowui.preview.hostPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to compiled wowui-preview-host executable or dll. Leave empty to auto-detect bundled/built WowUI.PreviewHost or fall back to 'dotnet run --project tooling/WowUI.PreviewHost'."
+        },
+        "wowui.preview.defaultTheme": {
+          "type": "string",
+          "enum": ["light", "dark", "compact", "dark-compact"],
+          "default": "light",
+          "description": "Default Design Token theme preset used when opening a WowUI Live Preview."
+        },
+        "wowui.preview.autoRebuildOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically run incremental 'dotnet build' when saving structural .wowui or .cs edits while Live Preview is open."
         },
         "wowui.devtools.url": {
           "type": "string",

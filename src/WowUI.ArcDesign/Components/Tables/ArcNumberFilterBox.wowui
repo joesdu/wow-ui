@@ -1,0 +1,150 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcNumberFilterBox"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcNumberFilterBox(
+  ArcNumberFilterOperator Operator = ArcNumberFilterOperator.Equals,
+  double? MinValue = null,
+  double? MaxValue = null,
+  string MinPlaceholder = "Value",
+  string MaxPlaceholder = "Max",
+  bool Disabled = false,
+  bool Compact = false,
+  Action<ArcNumberFilterOperator, double?, double?>? OnFilterChange = null
+) {
+  return (
+    <div class="arc-number-filter"
+         class:arc-number-filter-compact={Compact}
+         class:arc-number-filter-focused={IsFocused}
+         class:arc-number-filter-disabled={Disabled}>
+      <button class="arc-number-filter-op"
+              state:disabled={Disabled}
+              tabindex={Disabled ? -1 : 0}
+              onClick={CycleOperator}>
+        <ArcIcon Name={ArcIconName.Hash} Size={12f} />
+        <text class="arc-number-filter-op-label">{OperatorLabel}</text>
+      </button>
+      <input ref={_minInputNode}
+             class="arc-number-filter-input"
+             class:arc-number-filter-placeholder={IsMinShowingPlaceholder}
+             state:disabled={Disabled}
+             tabindex={Disabled ? -1 : 0}
+             onFocus={HandleFocus}
+             onBlur={HandleBlur}
+             onKeyDown={HandleMinKeyDown}
+             onTextInput={HandleMinTextInput} />
+      @if (CurrentOperator == ArcNumberFilterOperator.Between) {
+        <text class="arc-number-filter-sep">–</text>
+        <input ref={_maxInputNode}
+               class="arc-number-filter-input"
+               class:arc-number-filter-placeholder={IsMaxShowingPlaceholder}
+               state:disabled={Disabled}
+               tabindex={Disabled ? -1 : 0}
+               onFocus={HandleFocus}
+               onBlur={HandleBlur}
+               onKeyDown={HandleMaxKeyDown}
+               onTextInput={HandleMaxTextInput} />
+      }
+      @if (!Disabled && HasAnyValue) {
+        <button class="arc-number-filter-clear" tabindex="-1" onClick={Clear}>
+          <ArcIcon Name={ArcIconName.X} Size={12f} />
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcTableToken">
+.arc-number-filter {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: {token.ControlSizeMD};
+  padding: 0px {token.Space1};
+  gap: {token.Space1};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &.arc-number-filter-focused {
+    border-color: {token.Accent};
+  }
+
+  &.arc-number-filter-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-number-filter-compact {
+  height: {token.ControlSizeSM};
+}
+
+.arc-number-filter-op {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  padding: 2px {token.Space2};
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMuted};
+  color: {token.TextSecondary};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.HeaderHoverBg};
+    color: {token.Foreground};
+  }
+}
+
+.arc-number-filter-op-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-number-filter-input {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  min-width: 48px;
+  padding: 0px {token.Space1};
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.TypeSM};
+
+  &.arc-number-filter-placeholder {
+    color: {token.TextMuted};
+  }
+}
+
+.arc-number-filter-sep {
+  font-size: {token.TypeSM};
+  color: {token.TextMuted};
+  flex-shrink: 0;
+}
+
+.arc-number-filter-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextMuted};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.HeaderHoverBg};
+    color: {token.Foreground};
+  }
+}
+</style>

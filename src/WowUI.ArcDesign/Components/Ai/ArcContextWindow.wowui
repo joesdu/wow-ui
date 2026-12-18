@@ -1,0 +1,181 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcContextWindow"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcContextWindow(
+  int MaxTokens = 128000,
+  int SystemTokens = 0,
+  int HistoryTokens = 0,
+  int ToolTokens = 0,
+  int ResponseTokens = 0,
+  bool Compact = false,
+  float BarWidthPx = 320f,
+  string Title = "Context Window"
+) {
+  return (
+    <div class="arc-ctxwin" class:arc-ctxwin-compact={Compact}>
+      <div class="arc-ctxwin-header">
+        <div class="arc-ctxwin-title-group">
+          <ArcIcon Name={ArcIconName.Layers} Size={Compact ? 13f : 15f} />
+          <text class="arc-ctxwin-title">{Title}</text>
+          <span class="arc-ctxwin-pct-chip"
+                class:arc-ctxwin-pct-warning={IsWarning}
+                class:arc-ctxwin-pct-danger={IsDanger}>
+            <text class="arc-ctxwin-pct-text">{PercentLabel}</text>
+          </span>
+        </div>
+        <text class="arc-ctxwin-budget">{BudgetSummary}</text>
+      </div>
+      <div class="arc-ctxwin-bar-wrap" style:width={ResolvedBarWidth} style:height={ResolvedBarHeight}>
+        <path ref={_barCanvasNode}
+              class="arc-ctxwin-bar-canvas"
+              style:width={ResolvedBarWidth}
+              style:height={ResolvedBarHeight} />
+      </div>
+      <div class="arc-ctxwin-legend">
+        @for (var seg in BreakdownSegments; key: seg.Key) {
+          <div class="arc-ctxwin-legend-item">
+            <span class="arc-ctxwin-swatch" style:background={seg.SwatchColor} />
+            <text class="arc-ctxwin-seg-name">{seg.Label}</text>
+            <text class="arc-ctxwin-seg-count">{seg.CountText}</text>
+          </div>
+        }
+        @if (!Compact) {
+          <div class="arc-ctxwin-legend-item arc-ctxwin-remaining">
+            <text class="arc-ctxwin-seg-name">Free</text>
+            <text class="arc-ctxwin-seg-count">{RemainingLabel}</text>
+          </div>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-ctxwin {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapMD};
+  padding: {token.CardPadding};
+  background: {token.SurfaceBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  color: {token.Foreground};
+
+  &.arc-ctxwin-compact {
+    padding: {token.CompactPadding};
+    gap: {token.GapSM};
+  }
+}
+
+.arc-ctxwin-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapSM};
+}
+
+.arc-ctxwin-title-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: {token.TextSecondary};
+}
+
+.arc-ctxwin-title {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-ctxwin-pct-chip {
+  display: flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: {token.RadiusPill};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+
+  &.arc-ctxwin-pct-warning {
+    background: {token.WarningSubtleColor};
+    color: {token.WarningColor};
+  }
+
+  &.arc-ctxwin-pct-danger {
+    background: {token.DangerSubtleColor};
+    color: {token.DangerColor};
+  }
+}
+
+.arc-ctxwin-pct-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-ctxwin-budget {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-ctxwin-bar-wrap {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  overflow: hidden;
+}
+
+.arc-ctxwin-bar-canvas {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.arc-ctxwin-legend {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: {token.GapMD};
+}
+
+.arc-ctxwin-compact .arc-ctxwin-legend {
+  gap: {token.GapSM};
+}
+
+.arc-ctxwin-legend-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+}
+
+.arc-ctxwin-remaining {
+  margin: 0px 0px 0px auto;
+}
+
+.arc-ctxwin-swatch {
+  display: flex;
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusXS};
+  flex-shrink: 0;
+}
+
+.arc-ctxwin-seg-name {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-ctxwin-seg-count {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+</style>

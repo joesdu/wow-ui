@@ -1,0 +1,175 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcFluidTabControl"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcFluidTabControl(
+  IReadOnlyList<ArcTabItem>? Items = null,
+  string? ActiveKey = null,
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool FullWidth = false,
+  Action<string>? OnChange = null
+) {
+  return (
+    <div class="arc-fluid-tabs"
+         class:arc-fluid-tabs-full={FullWidth}
+         class:arc-fluid-tabs-sm={Size == ArcControlSize.Small}
+         class:arc-fluid-tabs-md={Size == ArcControlSize.Medium}
+         class:arc-fluid-tabs-lg={Size == ArcControlSize.Large}>
+      <div ref={_trackNode}
+           class="arc-fluid-tabs-track"
+           onKeyDown={HandleTrackKeyDown}>
+        @if (ActiveIndex >= 0) {
+          <div ref={_indicatorNode}
+               class="arc-fluid-tabs-indicator"
+               style:translateX={IndicatorX}
+               style:width={IndicatorWidth} />
+        }
+        @for (var entry in IndexedItems; key: entry.Item.Key) {
+          <button class="arc-fluid-tab-btn"
+                  class:arc-fluid-tab-active={entry.IsActive}
+                  state:selected={entry.IsActive}
+                  state:disabled={entry.Item.Disabled}
+                  tabindex={entry.Item.Disabled ? -1 : 0}
+                  onClick={() => SelectTab(entry.Item.Key)}>
+            @if (entry.Item.Icon != ArcIconName.None) {
+              <ArcIcon Name={entry.Item.Icon} Size={IconSizePx} />
+            }
+            <text class="arc-fluid-tab-label">{entry.Item.Label}</text>
+            @if (!string.IsNullOrEmpty(entry.Item.Badge)) {
+              <div class="arc-fluid-tab-badge">
+                <text class="arc-fluid-tab-badge-text">{entry.Item.Badge}</text>
+              </div>
+            }
+          </button>
+        }
+      </div>
+
+      <div class="arc-fluid-tabs-body">
+        <slot />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcNavigationToken">
+.arc-fluid-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Global.Space3};
+  color: {token.ForegroundColor};
+
+  &.arc-fluid-tabs-full {
+    width: 100%;
+  }
+}
+
+.arc-fluid-tabs-track {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  position: relative;
+  padding: 3px;
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderSubtleColor};
+  border-radius: {token.PanelRadius};
+  background: {token.TrackBg};
+  overflow: hidden;
+}
+
+.arc-fluid-tabs-full .arc-fluid-tabs-track {
+  width: 100%;
+}
+
+.arc-fluid-tabs-indicator {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0px;
+  z-index: 1;
+  border-radius: {token.ControlRadius};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderSubtleColor};
+  background: {token.IndicatorBg};
+  box-shadow: {token.IndicatorShadow};
+}
+
+.arc-fluid-tab-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  z-index: 2;
+  min-width: 96px;
+  height: {token.ItemHeightMD};
+  padding: 0px {token.PaddingX};
+  gap: {token.Global.Space2};
+  border-radius: {token.ControlRadius};
+  background: transparent;
+  color: {token.TextSecondaryColor};
+
+  &:hover {
+    color: {token.ForegroundColor};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+
+  &.arc-fluid-tab-active {
+    color: {token.ForegroundColor};
+    font-weight: {token.Global.WeightSemibold};
+  }
+}
+
+.arc-fluid-tabs-full .arc-fluid-tab-btn {
+  flex-grow: 1;
+}
+
+.arc-fluid-tabs-sm .arc-fluid-tab-btn {
+  height: {token.ItemHeightSM};
+  min-width: 78px;
+  padding: 0px {token.Global.Space2};
+}
+
+.arc-fluid-tabs-lg .arc-fluid-tab-btn {
+  height: {token.ItemHeightLG};
+  min-width: 112px;
+  padding: 0px {token.Global.Space4};
+}
+
+.arc-fluid-tab-label {
+  font-size: {token.FontSizeMD};
+}
+
+.arc-fluid-tabs-sm .arc-fluid-tab-label {
+  font-size: {token.FontSizeSM};
+}
+
+.arc-fluid-tabs-lg .arc-fluid-tab-label {
+  font-size: {token.FontSizeLG};
+}
+
+.arc-fluid-tab-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: {token.PillRadius};
+  background: {token.AccentSubtleColor};
+}
+
+.arc-fluid-tab-badge-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.AccentColor};
+}
+
+.arc-fluid-tabs-body {
+  display: flex;
+  flex-direction: column;
+}
+</style>

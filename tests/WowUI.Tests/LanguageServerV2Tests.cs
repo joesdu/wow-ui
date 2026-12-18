@@ -425,38 +425,38 @@ public sealed class LanguageServerV2Tests
         Assert.Empty(lsp.OpenDocument(demoUri, demoText, version: 1));
 
         // 1. Template tag completions include workspace PascalCase components + @import aliases
-        var tagCompletions = lsp.GetCompletions(demoUri, new LspPosition(34, 4));
+        var tagCompletions = lsp.GetCompletions(demoUri, new LspPosition(33, 6));
         Assert.Contains(tagCompletions, c => c.Label == "ActionBtn");
         Assert.Contains(tagCompletions, c => c.Label == "PanelCard");
         Assert.Contains(tagCompletions, c => c.Label == "WowButton");
         Assert.Contains(tagCompletions, c => c.Label == "WowCard");
 
-        // 2. Attribute completions inside <ActionBtn ... /> include WowButton's @param properties
-        // Line 46 (0-based): "        <ActionBtn ref={SaveButtonRef} Variant=\"primary\" ..."
-        var btnPropCompletions = lsp.GetCompletions(demoUri, new LspPosition(46, 19));
+        // 2. Attribute completions inside <ActionBtn ... /> include WowButton's parameter properties
+        // Line 45 (0-based): "          <ActionBtn ref={SaveButtonRef} Variant=\"primary\" ..."
+        var btnPropCompletions = lsp.GetCompletions(demoUri, new LspPosition(45, 21));
         Assert.Contains(btnPropCompletions, c => c.Label == "Label");
         Assert.Contains(btnPropCompletions, c => c.Label == "Variant");
         Assert.Contains(btnPropCompletions, c => c.Label == "Disabled");
         Assert.Contains(btnPropCompletions, c => c.Label == "OnClick");
 
         // 3. Go-to-Definition on aliased <ActionBtn ... /> jumps to WowButton.wowui
-        var defActionBtn = lsp.GetDefinition(demoUri, new LspPosition(46, 12));
+        var defActionBtn = lsp.GetDefinition(demoUri, new LspPosition(45, 14));
         Assert.NotNull(defActionBtn);
         Assert.Equal(expectedBtnUri, defActionBtn!.Uri, StringComparer.OrdinalIgnoreCase);
 
-        // 4. Go-to-Definition on prop attribute 'Variant' inside <ActionBtn Variant="primary" ... /> jumps to @param string Variant in WowButton.wowui (line 4, 0-based)
-        var defVariantProp = lsp.GetDefinition(demoUri, new LspPosition(46, 42));
+        // 4. Go-to-Definition on prop attribute 'Variant' inside <ActionBtn Variant="primary" ... /> jumps to `string Variant` parameter in WowButton.wowui (line 5, 0-based)
+        var defVariantProp = lsp.GetDefinition(demoUri, new LspPosition(45, 44));
         Assert.NotNull(defVariantProp);
         Assert.Equal(expectedBtnUri, defVariantProp!.Uri, StringComparer.OrdinalIgnoreCase);
-        Assert.Equal(4, defVariantProp.Range.Start.Line);
+        Assert.Equal(5, defVariantProp.Range.Start.Line);
 
-        // 5. Go-to-Definition on direct <WowCard Title="Fallback Card" /> (line 51, 0-based) jumps to WowCard.wowui
-        var defCard = lsp.GetDefinition(demoUri, new LspPosition(51, 7));
+        // 5. Go-to-Definition on direct <WowCard Title="Fallback Card" /> (line 50, 0-based) jumps to WowCard.wowui
+        var defCard = lsp.GetDefinition(demoUri, new LspPosition(50, 9));
         Assert.NotNull(defCard);
         Assert.Equal(expectedCardUri, defCard!.Uri, StringComparer.OrdinalIgnoreCase);
 
         // 6. Hover on <ActionBtn> shows WowButton component documentation and parameters
-        var hoverBtn = lsp.GetHover(demoUri, new LspPosition(46, 12));
+        var hoverBtn = lsp.GetHover(demoUri, new LspPosition(45, 14));
         Assert.NotNull(hoverBtn);
         Assert.Contains("WowUI.Demo.Shared.WowButton", hoverBtn!.Contents, StringComparison.Ordinal);
         Assert.Contains("Variant", hoverBtn.Contents, StringComparison.Ordinal);
@@ -478,16 +478,16 @@ public sealed class LanguageServerV2Tests
 
         var symbols = lsp.GetDocumentSymbols(uri);
         Assert.Contains(symbols, s => s.Name == "WowUI.Demo.Shared" && s.Detail == "@namespace");
-        Assert.Contains(symbols, s => s.Name == "Heading" && s.Kind == 7);
 
-        var scriptSym = Assert.Single(symbols, s => s.Name == "<script>");
-        Assert.NotNull(scriptSym.Children);
-        Assert.Contains(scriptSym.Children!, c => c.Name == "IsActive");
-        Assert.Contains(scriptSym.Children!, c => c.Name == "Toggle");
+        var compSym = Assert.Single(symbols, s => s.Name == "LessCardDemo" && s.Detail == "@component");
+        Assert.NotNull(compSym.Children);
+        Assert.Contains(compSym.Children!, c => c.Name == "Heading" && c.Kind == 7);
+        Assert.Contains(compSym.Children!, c => c.Name == "IsActive");
+        Assert.Contains(compSym.Children!, c => c.Name == "Toggle");
 
-        var tmplSym = Assert.Single(symbols, s => s.Name == "<template>");
-        Assert.NotNull(tmplSym.Children);
-        Assert.NotEmpty(tmplSym.Children!);
+        var returnSym = Assert.Single(compSym.Children!, c => c.Name == "return");
+        Assert.NotNull(returnSym.Children);
+        Assert.NotEmpty(returnSym.Children!);
 
         var styleSym = Assert.Single(symbols, s => s.Name == "<style>");
         Assert.NotNull(styleSym.Children);

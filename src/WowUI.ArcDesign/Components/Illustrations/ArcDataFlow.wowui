@@ -1,0 +1,133 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcDataFlow"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcDataFlow(
+  string Title = "Data Pipeline",
+  string Subtitle = "",
+  float WidthPx = 360f,
+  float HeightPx = 160f,
+  bool Animated = true
+) {
+  return (
+    <div class="arc-data-flow" data-animated={Animated ? "true" : "false"}>
+      @if (!string.IsNullOrWhiteSpace(Title) || !string.IsNullOrWhiteSpace(Subtitle)) {
+        <div class="arc-data-flow-header">
+          <div class="arc-data-flow-titles">
+            @if (!string.IsNullOrWhiteSpace(Title)) {
+              <text class="arc-data-flow-title">{Title}</text>
+            }
+            @if (!string.IsNullOrWhiteSpace(Subtitle)) {
+              <text class="arc-data-flow-subtitle">{Subtitle}</text>
+            }
+          </div>
+          <span class="arc-data-flow-badge" class:arc-data-flow-badge-live={Animated}>
+            <text class="arc-data-flow-badge-text">{Animated ? "Live" : "Paused"}</text>
+          </span>
+        </div>
+      }
+      <div class="arc-data-flow-stage" style:width={ResolvedWidth} style:height={ResolvedHeight}>
+        <path ref={_canvasNode}
+              class="arc-data-flow-canvas"
+              style:width={ResolvedWidth}
+              style:height={ResolvedHeight} />
+      </div>
+      <div class="arc-data-flow-captions">
+        <text class="arc-data-flow-caption">Ingest</text>
+        <text class="arc-data-flow-caption">Transform</text>
+        <text class="arc-data-flow-caption">Deliver</text>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-data-flow {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+  padding: {token.CardPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-data-flow-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-data-flow-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.arc-data-flow-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-data-flow-subtitle {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-data-flow-badge {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 2px {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPill};
+
+  &.arc-data-flow-badge-live {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+  }
+}
+
+.arc-data-flow-badge-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-data-flow-stage {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: {token.RadiusControl};
+}
+
+.arc-data-flow-canvas {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.arc-data-flow-captions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0px {token.Space2};
+}
+
+.arc-data-flow-caption {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextMuted};
+}
+</style>

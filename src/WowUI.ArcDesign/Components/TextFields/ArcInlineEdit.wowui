@@ -1,0 +1,163 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcInlineEdit"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcInlineEdit(
+  string Value = "",
+  bool Editing = false,
+  string Placeholder = "Click to edit",
+  bool Disabled = false,
+  Action<string>? OnCommit = null,
+  Action? OnCancel = null
+) {
+  return (
+    <div class="arc-inline-edit"
+         class:arc-inline-edit-active={Editing}
+         state:disabled={Disabled}>
+      @if (!Editing) {
+        <button class="arc-inline-edit-display"
+                tabindex={Disabled ? -1 : 0}
+                state:disabled={Disabled}
+                onClick={BeginEdit}>
+          <text class="arc-inline-edit-text"
+                class:arc-inline-edit-empty={string.IsNullOrEmpty(Value)}>{DisplayText}</text>
+          <div class="arc-inline-edit-pencil">
+            <ArcIcon Name={ArcIconName.Pencil} Size={13f} />
+          </div>
+        </button>
+      } @else {
+        <div class="arc-inline-edit-editor" class:arc-inline-edit-focused={IsFocused}>
+          <input ref={_inputNode}
+                 class="arc-inline-edit-input"
+                 class:arc-inline-edit-placeholder={IsShowingPlaceholder}
+                 state:disabled={Disabled}
+                 onFocus={HandleFocus}
+                 onBlur={HandleBlur}
+                 onKeyDown={HandleKeyDown}
+                 onTextInput={HandleTextInput}
+                 onPointerDown={HandlePointerDown}>{EditorDisplayText}</input>
+          <button class="arc-inline-edit-btn arc-inline-edit-confirm"
+                  tabindex="0"
+                  state:disabled={Disabled}
+                  onClick={HandleConfirmClick}>
+            <ArcIcon Name={ArcIconName.Check} Size={14f} />
+          </button>
+          <button class="arc-inline-edit-btn arc-inline-edit-cancel"
+                  tabindex="0"
+                  state:disabled={Disabled}
+                  onClick={HandleCancelClick}>
+            <ArcIcon Name={ArcIconName.X} Size={14f} />
+          </button>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFieldToken">
+.arc-inline-edit {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: {token.ControlHeightMD};
+
+  &:disabled {
+    opacity: 0.6;
+  }
+}
+
+.arc-inline-edit-display {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapMD};
+  min-height: {token.ControlHeightMD};
+  padding: 0px {token.PaddingXSM};
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    border-color: {token.BorderSubtle};
+  }
+}
+
+.arc-inline-edit-text {
+  font-size: {token.FontSizeMD};
+  color: {token.Foreground};
+  line-height: {token.LineHeight};
+
+  &.arc-inline-edit-empty {
+    color: {token.PlaceholderColor};
+  }
+}
+
+.arc-inline-edit-pencil {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: {token.IconColor};
+}
+
+.arc-inline-edit-editor {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  gap: {token.Space1};
+  height: {token.ControlHeightMD};
+  padding: 0px {token.Space1} 0px {token.PaddingXSM};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderFocus};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+
+  &.arc-inline-edit-focused {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-inline-edit-input {
+  flex-grow: 1;
+  min-width: 0px;
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.FontSizeMD};
+  line-height: {token.LineHeight};
+
+  &.arc-inline-edit-placeholder {
+    color: {token.PlaceholderColor};
+  }
+}
+
+.arc-inline-edit-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMuted};
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.ControlTrack};
+  }
+
+  &.arc-inline-edit-confirm {
+    background: {token.Accent};
+    color: {token.AccentForeground};
+
+    &:hover {
+      background: {token.AccentStrong};
+    }
+  }
+}
+</style>

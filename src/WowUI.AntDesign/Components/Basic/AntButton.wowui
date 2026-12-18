@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@stylekey "AntButton"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@stylekey "AntButton";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <button class="ant-btn" />
-</template>
+@component AntButton() {
+  return (
+    <button class="ant-btn" />
+  );
+}
 
 <style scoped lang="less" token="ButtonToken">
 .ant-btn {

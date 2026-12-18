@@ -17,6 +17,7 @@
 
 - **执行计划**：[docs/ROADMAP.md](docs/ROADMAP.md)（任务顺序、状态、验收标准、技术债、待决策事项）
 - **架构设计**：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **组件与图标指南**：[docs/COMPONENTS.md](docs/COMPONENTS.md) · [docs/LUCIDE_ICONS.md](docs/LUCIDE_ICONS.md)（Lucide v1.94.0 原生 GPU 矢量图标库）
 - **代理与贡献者约束**：[AGENTS.md](AGENTS.md)（包含禁止在 git 提交记录中写入作者署名的规定）
 - 克隆后启用提交钩子：`git config core.hooksPath .githooks`
 
@@ -62,7 +63,8 @@ dotnet build src/WowUI.Platform.Browser -p:EnableWasmTarget=true
 - `src/WowUI.Layout`：纯 C# 高性能 Flexbox 布局引擎原型（支持 `RelayoutBoundary`）。
 - `src/WowUI.Rendering.*`：`DisplayList IR`、6 阶段帧管线、NImpeller 原生渲染桥接与 WebGPU 二进制指令编码器。
 - `src/WowUI.Platform.*`：六端抽象层与平台宿主骨架。
-- `src/WowUI.Controls` / `src/WowUI.AntDesign`：基础原生控件原语与 Ant Design Token 风格组件起手式。
+- `src/WowUI.Controls` / `src/WowUI.AntDesign`：基础原生控件原语与 Ant Design v5/v6 完整 70 组件库（详见 [docs/COMPONENTS.md](docs/COMPONENTS.md)）。
+- `src/WowUI.Lucide.Icons`：基于 Lucide `v1.94.0` 的 2,199 个原生 GPU 矢量图标库（+ 325 别名），零运行时 XML/反射、三层按需 Native AOT Tree-Shaking（详见 [docs/LUCIDE_ICONS.md](docs/LUCIDE_ICONS.md)）。
 - `src/WowUI.Compiler.Core` / `src/WowUI.Compiler`：共享 `.wowui` 词法/语法/Token-CSS 解析器与 Roslyn Incremental Source Generator。
 - `src/WowUI.LanguageServer`：Native AOT 兼容的 LSP（`--stdio`）服务器。
 - `src/WowUI.DevTools.Protocol` / `src/WowUI.DevTools`：F12 调试协议、零分配帧/内存采样器、盒模型高亮渲染器及本地调试服务。

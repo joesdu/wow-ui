@@ -1,0 +1,113 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAvatar"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAvatar(
+  string? Initials = null,
+  string? Name = null,
+  string? ImageUrl = null,
+  ArcIconName Icon = ArcIconName.None,
+  ArcAvatarSize Size = ArcAvatarSize.MD,
+  ArcAvatarShape Shape = ArcAvatarShape.Circle,
+  ArcPresenceStatus StatusDot = ArcPresenceStatus.None,
+  ColorRgba? BackgroundColor = null,
+  Action? OnClick = null
+) {
+  return (
+    <div class="arc-avatar-wrap"
+         tabindex={OnClick is not null ? 0 : -1}
+         onClick={HandleClick}
+         onKeyDown={HandleKeyDown}>
+      <div ref={_frameNode}
+           class="arc-avatar"
+           class:arc-avatar-rounded={Shape == ArcAvatarShape.Rounded}>
+        @if (!string.IsNullOrWhiteSpace(ImageUrl)) {
+          <img ref={_imageNode} class="arc-avatar-image" style:width={EffectiveSizePx} style:height={EffectiveSizePx} />
+        }
+        @if (Icon != ArcIconName.None) {
+          <ArcIcon Name={Icon} Size={IconSizePx} />
+        } @else if (!string.IsNullOrEmpty(ResolvedInitials)) {
+          <text class="arc-avatar-initials" style:fontSize={FontSizePx}>{ResolvedInitials}</text>
+        } @else {
+          <ArcIcon Name={ArcIconName.User} Size={IconSizePx} />
+        }
+      </div>
+      @if (StatusDot != ArcPresenceStatus.None) {
+        <span class="arc-avatar-status"
+              class:arc-avatar-status-online={StatusDot == ArcPresenceStatus.Online}
+              class:arc-avatar-status-busy={StatusDot == ArcPresenceStatus.Busy}
+              class:arc-avatar-status-away={StatusDot == ArcPresenceStatus.Away}
+              class:arc-avatar-status-offline={StatusDot == ArcPresenceStatus.Offline}
+              style:width={StatusDotSizePx}
+              style:height={StatusDotSizePx} />
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-avatar-wrap {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.arc-avatar {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  border-radius: {token.RadiusPill};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  color: {token.Foreground};
+  overflow: hidden;
+  flex-shrink: 0;
+
+  &.arc-avatar-rounded {
+    border-radius: {token.RadiusControl};
+  }
+}
+
+.arc-avatar-image {
+  position: absolute;
+  inset: 0px;
+}
+
+.arc-avatar-initials {
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-avatar-status {
+  position: absolute;
+  right: 0px;
+  bottom: 0px;
+  border-radius: {token.RadiusPill};
+  border-width: 2px;
+  border-color: {token.Surface};
+  background: {token.TextMuted};
+  z-index: 2;
+
+  &.arc-avatar-status-online {
+    background: {token.Success};
+  }
+
+  &.arc-avatar-status-busy {
+    background: {token.Danger};
+  }
+
+  &.arc-avatar-status-away {
+    background: {token.Warning};
+  }
+
+  &.arc-avatar-status-offline {
+    background: {token.TextMuted};
+  }
+}
+</style>

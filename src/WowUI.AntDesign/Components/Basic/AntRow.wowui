@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@stylekey "AntGrid"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@stylekey "AntGrid";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div class="ant-row" />
-</template>
+@component AntRow() {
+  return (
+    <div class="ant-row" />
+  );
+}
 
 <style scoped lang="less" token="AliasToken">
 .ant-row {

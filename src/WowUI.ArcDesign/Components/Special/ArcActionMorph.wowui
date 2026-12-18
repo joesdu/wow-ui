@@ -1,0 +1,106 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcActionMorph"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcActionMorph(
+  ArcActionMorphState State = ArcActionMorphState.Idle,
+  string IdleLabel = "Run action",
+  string RunningLabel = "Running...",
+  string DoneLabel = "Completed",
+  string ErrorLabel = "Failed",
+  Action? OnTrigger = null
+) {
+  return (
+    <button class="arc-action-morph"
+            class:arc-action-morph-running={State == ArcActionMorphState.Running}
+            class:arc-action-morph-done={State == ArcActionMorphState.Done}
+            class:arc-action-morph-error={State == ArcActionMorphState.Error}
+            state:loading={State == ArcActionMorphState.Running}
+            state:disabled={State == ArcActionMorphState.Running}
+            tabindex={State == ArcActionMorphState.Running ? -1 : 0}
+            onClick={Trigger}
+            onKeyDown={HandleKeyDown}>
+      <ArcIcon Name={ActiveIcon} Size={15f} Spin={State == ArcActionMorphState.Running} />
+      <text class="arc-action-morph-label">{ActiveLabel}</text>
+      <div class="arc-action-morph-stage-dots">
+        <div class="arc-action-morph-dot" class:arc-action-morph-dot-on={State == ArcActionMorphState.Idle} />
+        <div class="arc-action-morph-dot" class:arc-action-morph-dot-on={State == ArcActionMorphState.Running} />
+        <div class="arc-action-morph-dot" class:arc-action-morph-dot-on={State == ArcActionMorphState.Done || State == ArcActionMorphState.Error} />
+      </div>
+    </button>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-action-morph {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space2};
+  height: {token.ControlSizeMD};
+  min-width: 140px;
+  padding: 0px {token.Space4};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Accent};
+  border-radius: {token.RadiusControl};
+  background: {token.Accent};
+  color: {token.AccentForeground};
+  box-shadow: {token.ShadowResting};
+
+  &:hover {
+    background: {token.AccentStrong};
+    border-color: {token.AccentStrong};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-action-morph-running {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+    color: {token.Accent};
+  }
+
+  &.arc-action-morph-done {
+    background: {token.SuccessSubtle};
+    border-color: {token.Success};
+    color: {token.Success};
+  }
+
+  &.arc-action-morph-error {
+    background: {token.DangerSubtle};
+    border-color: {token.Danger};
+    color: {token.Danger};
+  }
+}
+
+.arc-action-morph-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+}
+
+.arc-action-morph-stage-dots {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 3px;
+}
+
+.arc-action-morph-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: {token.RadiusPill};
+  background: {token.GlassBorder};
+  opacity: 0.45;
+
+  &.arc-action-morph-dot-on {
+    opacity: 1;
+    background: {token.GlassSheen};
+  }
+}
+</style>

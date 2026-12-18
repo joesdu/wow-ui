@@ -1,0 +1,174 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcArmingSwitch"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcArmingSwitch(
+  bool Armed = false,
+  bool Fired = false,
+  string ArmLabel = "Arm safety",
+  string FireLabel = "Execute",
+  bool Danger = true,
+  Action? OnFire = null
+) {
+  return (
+    <div class="arc-arming-switch"
+         class:arc-arming-danger={Danger}
+         class:arc-arming-armed={Armed}
+         class:arc-arming-fired={Fired}>
+      <button class="arc-arming-latch"
+              class:arc-arming-latch-armed={Armed}
+              state:checked={Armed}
+              tabindex="0"
+              onClick={ToggleArm}>
+        <ArcIcon Name={Armed ? ArcIconName.ShieldCheck : ArcIconName.Shield} Size={15f} />
+        <text class="arc-arming-latch-label">{Armed ? "Armed" : ArmLabel}</text>
+        <div class="arc-arming-led"
+             class:arc-arming-led-armed={Armed && !Fired}
+             class:arc-arming-led-fired={Fired} />
+      </button>
+      <button class="arc-arming-fire"
+              class:arc-arming-fire-ready={Armed && !Fired}
+              class:arc-arming-fire-done={Fired}
+              state:disabled={!Armed || Fired}
+              tabindex={Armed && !Fired ? 0 : -1}
+              onClick={Fire}>
+        <ArcIcon Name={Fired ? ArcIconName.Check : (Danger ? ArcIconName.TriangleAlert : ArcIconName.Zap)} Size={15f} />
+        <text class="arc-arming-fire-label">{Fired ? "Fired" : FireLabel}</text>
+      </button>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-arming-switch {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  padding: {token.Space1};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.Surface};
+  box-shadow: {token.ShadowResting};
+
+  &.arc-arming-armed {
+    border-color: {token.Warning};
+    background: {token.WarningSubtle};
+  }
+
+  &.arc-arming-danger.arc-arming-armed {
+    border-color: {token.Danger};
+    background: {token.DangerSubtle};
+  }
+
+  &.arc-arming-fired {
+    border-color: {token.Success};
+    background: {token.SuccessSubtle};
+  }
+}
+
+.arc-arming-latch {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  height: {token.ControlSizeMD};
+  padding: 0px {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceRaised};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-arming-latch-armed {
+    border-color: {token.Warning};
+    color: {token.Warning};
+  }
+}
+
+.arc-arming-danger .arc-arming-latch-armed {
+  border-color: {token.Danger};
+  color: {token.Danger};
+}
+
+.arc-arming-latch-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-arming-led {
+  width: 7px;
+  height: 7px;
+  border-radius: {token.RadiusPill};
+  background: {token.ControlTrack};
+
+  &.arc-arming-led-armed {
+    background: {token.Warning};
+  }
+
+  &.arc-arming-led-fired {
+    background: {token.Success};
+  }
+}
+
+.arc-arming-danger .arc-arming-led-armed {
+  background: {token.Danger};
+}
+
+.arc-arming-fire {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space2};
+  height: {token.ControlSizeMD};
+  padding: 0px {token.Space4};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMuted};
+  color: {token.TextMuted};
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-arming-fire-ready {
+    background: {token.Accent};
+    border-color: {token.Accent};
+    color: {token.AccentForeground};
+  }
+
+  &.arc-arming-fire-done {
+    background: {token.Success};
+    border-color: {token.Success};
+    color: {token.AccentForeground};
+  }
+}
+
+.arc-arming-danger .arc-arming-fire-ready {
+  background: {token.Danger};
+  border-color: {token.Danger};
+  color: {token.DangerForeground};
+}
+
+.arc-arming-fire-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+}
+</style>

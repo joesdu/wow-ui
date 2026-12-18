@@ -1,0 +1,166 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSwitch"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSwitch(
+  bool Checked = false,
+  bool Disabled = false,
+  bool Loading = false,
+  string Label = "",
+  string Description = "",
+  ArcControlSize Size = ArcControlSize.Medium,
+  Action<bool>? OnChange = null
+) {
+  return (
+    <div class="arc-switch-wrap"
+         class:arc-switch-wrap-sm={Size == ArcControlSize.Small}
+         class:arc-switch-wrap-lg={Size == ArcControlSize.Large}
+         state:checked={Checked}
+         state:disabled={EffectiveDisabled}
+         state:loading={Loading}
+         data-role="switch"
+         data-checked={Checked ? "true" : "false"}
+         tabindex={EffectiveDisabled || Loading ? -1 : 0}
+         onClick={HandleClick}
+         onKeyDown={HandleKeyDown}>
+      <div class="arc-switch-track"
+           class:arc-switch-track-checked={Checked}
+           class:arc-switch-track-sm={Size == ArcControlSize.Small}
+           class:arc-switch-track-lg={Size == ArcControlSize.Large}
+           state:checked={Checked}
+           state:disabled={EffectiveDisabled}
+           state:loading={Loading}>
+        <div class="arc-switch-thumb"
+             class:arc-switch-thumb-checked={Checked}
+             class:arc-switch-thumb-sm={Size == ArcControlSize.Small}
+             class:arc-switch-thumb-lg={Size == ArcControlSize.Large}
+             ref={_thumbNode}>
+          @if (Loading) {
+            <ArcIcon Name={ArcIconName.LoaderCircle} Size={ResolvedSpinnerSize} Spin={true} />
+          }
+        </div>
+      </div>
+      @if (!string.IsNullOrEmpty(Label) || !string.IsNullOrEmpty(Description)) {
+        <div class="arc-switch-content">
+          @if (!string.IsNullOrEmpty(Label)) {
+            <text class="arc-switch-label">{Label}</text>
+          }
+          @if (!string.IsNullOrEmpty(Description)) {
+            <text class="arc-switch-desc">{Description}</text>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcToggleToken">
+.arc-switch-wrap {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space2};
+  color: {token.Foreground};
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &:focus-visible .arc-switch-track {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-switch-track {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  position: relative;
+  flex-shrink: 0;
+  width: {token.SwitchWidthMD};
+  height: {token.SwitchHeightMD};
+  border-radius: {token.RadiusPill};
+  background: {token.ControlTrack};
+
+  &:hover {
+    background: {token.ControlTrackHover};
+  }
+
+  &.arc-switch-track-sm {
+    width: {token.SwitchWidthSM};
+    height: {token.SwitchHeightSM};
+  }
+
+  &.arc-switch-track-lg {
+    width: {token.SwitchWidthLG};
+    height: {token.SwitchHeightLG};
+  }
+
+  &.arc-switch-track-checked {
+    background: {token.ControlOn};
+
+    &:hover {
+      background: {token.ControlOnHover};
+    }
+  }
+}
+
+.arc-switch-thumb {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  top: {token.SwitchPadding};
+  left: {token.SwitchPadding};
+  width: {token.SwitchThumbMD};
+  height: {token.SwitchThumbMD};
+  border-radius: {token.RadiusPill};
+  background: {token.ControlThumb};
+  color: {token.ControlOn};
+  box-shadow: {token.ControlThumbShadow};
+
+  &.arc-switch-thumb-sm {
+    width: {token.SwitchThumbSM};
+    height: {token.SwitchThumbSM};
+  }
+
+  &.arc-switch-thumb-lg {
+    width: {token.SwitchThumbLG};
+    height: {token.SwitchThumbLG};
+  }
+
+  &.arc-switch-thumb-checked {
+    background: {token.ControlThumbOn};
+  }
+}
+
+.arc-switch-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.arc-switch-label {
+  font-size: {token.Global.TypeBase};
+  font-weight: {token.Global.WeightRegular};
+  line-height: {token.Global.LeadingBody};
+  color: {token.Foreground};
+}
+
+.arc-switch-wrap-sm .arc-switch-label {
+  font-size: {token.Global.TypeSM};
+}
+
+.arc-switch-wrap-lg .arc-switch-label {
+  font-size: {token.Global.TypeLG};
+}
+
+.arc-switch-desc {
+  font-size: {token.Global.TypeSM};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondary};
+}
+</style>

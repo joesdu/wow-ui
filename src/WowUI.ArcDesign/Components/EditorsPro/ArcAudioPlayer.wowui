@@ -1,0 +1,228 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAudioPlayer"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAudioPlayer(
+  string Title = "Untitled Track",
+  string Artist = "",
+  double DurationSeconds = 0d,
+  double PositionSeconds = 0d,
+  bool Playing = false,
+  double Volume = 0.8d,
+  bool Muted = false,
+  double PlaybackRate = 1.0d,
+  IReadOnlyList<float>? WaveformPeaks = null,
+  Action<bool>? OnPlayStateChange = null,
+  Action<double>? OnSeek = null
+) {
+  return (
+    <div class="arc-audio" tabindex="0" onKeyDown={HandleKeyDown}>
+      <div class="arc-audio-top">
+        <div class="arc-audio-art">
+          <ArcIcon Name={ArcIconName.Music} Size={18f} />
+        </div>
+        <div class="arc-audio-meta">
+          <text class="arc-audio-title">{Title}</text>
+          @if (!string.IsNullOrEmpty(Artist)) {
+            <text class="arc-audio-artist">{Artist}</text>
+          }
+        </div>
+        <div class="arc-audio-badges">
+          <button class="arc-audio-chip" tabindex="0" onClick={CyclePlaybackRate}>
+            <text class="arc-audio-chip-text">{PlaybackRateText}</text>
+          </button>
+          <button class="arc-audio-mute-btn"
+                  class:arc-audio-muted={Muted}
+                  tabindex="0"
+                  onClick={ToggleMute}>
+            <ArcIcon Name={ArcIconName.Volume2} Size={14f} />
+            <text class="arc-audio-vol-text">{VolumePercentText}</text>
+          </button>
+        </div>
+      </div>
+
+      <div class="arc-audio-deck">
+        <button class="arc-audio-play-btn"
+                class:arc-audio-playing={Playing}
+                tabindex="0"
+                onClick={TogglePlay}>
+          <ArcIcon Name={Playing ? ArcIconName.Pause : ArcIconName.Play} Size={16f} />
+        </button>
+
+        <div class="arc-audio-wave-wrap">
+          <path ref={_waveformNode}
+                class="arc-audio-waveform"
+                style:width={WaveformWidthPx}
+                style:height={WaveformHeightPx}
+                onPointerDown={HandleWaveformPointerDown} />
+          <div class="arc-audio-times">
+            <text class="arc-audio-time">{FormattedPosition}</text>
+            <text class="arc-audio-time">{FormattedDuration}</text>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-audio {
+  display: flex;
+  flex-direction: column;
+  padding: {token.CardPadding};
+  gap: {token.Space3};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-audio-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+}
+
+.arc-audio-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeLG};
+  height: {token.ControlSizeLG};
+  background: {token.AccentSubtle};
+  border-radius: {token.RadiusControl};
+  color: {token.AccentStrong};
+  flex-shrink: 0;
+}
+
+.arc-audio-meta {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 2px;
+}
+
+.arc-audio-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-audio-artist {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-audio-badges {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  flex-shrink: 0;
+}
+
+.arc-audio-chip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.Accent};
+  }
+}
+
+.arc-audio-chip-text {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-audio-mute-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  padding: 2px {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  color: {token.TextSecondary};
+
+  &:hover {
+    color: {token.Foreground};
+    border-color: {token.BorderStrong};
+  }
+
+  &.arc-audio-muted {
+    opacity: 0.55;
+    color: {token.Danger};
+  }
+}
+
+.arc-audio-vol-text {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+}
+
+.arc-audio-deck {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+}
+
+.arc-audio-play-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeMD};
+  height: {token.ControlSizeMD};
+  background: {token.Accent};
+  border-radius: {token.RadiusPill};
+  color: {token.AccentForeground};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.AccentStrong};
+  }
+}
+
+.arc-audio-wave-wrap {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: {token.Space1};
+}
+
+.arc-audio-waveform {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.arc-audio-times {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.arc-audio-time {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+</style>

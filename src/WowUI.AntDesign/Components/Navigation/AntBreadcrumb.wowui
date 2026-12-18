@@ -1,35 +1,37 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param string Separator = "/"
-@param Action<AntBreadcrumbItem>? OnItemClick
-
-<template>
-  <div class="ant-breadcrumb">
-    @for (var entry in IndexedItems; key: entry.Key) {
-      <div class="ant-breadcrumb-item-wrap">
-        @if (entry.Index > 0) {
-          <text class="ant-breadcrumb-separator">{Separator}</text>
-        }
-        <button class="ant-breadcrumb-link"
-                class:ant-breadcrumb-last={entry.IsLast}
-                tabindex={entry.IsLast ? -1 : 0}
-                onClick={() => HandleClick(entry.Item)}>
-          @if (entry.Item.Icon != AntIconName.None) {
-            <AntIcon Name={entry.Item.Icon} Size={14f} />
+@component AntBreadcrumb(
+  string Separator = "/",
+  Action<AntBreadcrumbItem>? OnItemClick
+) {
+  return (
+    <div class="ant-breadcrumb">
+      @for (var entry in IndexedItems; key: entry.Key) {
+        <div class="ant-breadcrumb-item-wrap">
+          @if (entry.Index > 0) {
+            <text class="ant-breadcrumb-separator">{Separator}</text>
           }
-          <text class="ant-breadcrumb-label">{entry.Item.Title}</text>
-          @if (entry.Item.HasDropdown) {
-            <AntIcon Name={AntIconName.Down} Size={12f} />
-          }
-        </button>
-      </div>
-    }
-  </div>
-</template>
+          <button class="ant-breadcrumb-link"
+                  class:ant-breadcrumb-last={entry.IsLast}
+                  tabindex={entry.IsLast ? -1 : 0}
+                  onClick={() => HandleClick(entry.Item)}>
+            @if (entry.Item.Icon != AntIconName.None) {
+              <AntIcon Name={entry.Item.Icon} Size={14f} />
+            }
+            <text class="ant-breadcrumb-label">{entry.Item.Title}</text>
+            @if (entry.Item.HasDropdown) {
+              <AntIcon Name={AntIconName.Down} Size={12f} />
+            }
+          </button>
+        </div>
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="BreadcrumbToken">
 .ant-breadcrumb {

@@ -1,52 +1,54 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param AntUploadListType ListType = AntUploadListType.Text
-@param bool Multiple = false
-@param string? Accept
-@param int? MaxCount
-@param bool Disabled = false
-@param bool ShowUploadList = true
-@param Func<AntUploadFile, bool>? BeforeUpload
-@param Action<AntUploadRequestContext>? CustomRequest
-@param Action<AntUploadFile, IReadOnlyList<AntUploadFile>>? OnChange
-@param Func<AntUploadFile, bool>? OnRemove
-@param Action<AntUploadFile>? OnPreview
-
-<template>
-  <div class="ant-upload-wrapper" class:ant-upload-disabled={Disabled}>
-    <div class="ant-upload-select" onClick={HandleSelectClick}>
-      <slot>
-        <AntButton Text="Click to Upload" Disabled={Disabled} />
-      </slot>
-    </div>
-    @if (ShowUploadList && FileList.Count > 0) {
-      <div class="ant-upload-list" class:ant-upload-list-picture-card={ListType == AntUploadListType.PictureCard}>
-        @for (var file in FileList; key: file.Uid) {
-          <div class="ant-upload-list-item"
-               class:ant-upload-list-item-error={file.Status == AntUploadFileStatus.Error}
-               class:ant-upload-list-item-done={file.Status == AntUploadFileStatus.Done}>
-            <AntIcon Name={file.Status == AntUploadFileStatus.Uploading ? AntIconName.Loading : AntIconName.FileText}
-                     Size={14f}
-                     Spin={file.Status == AntUploadFileStatus.Uploading} />
-            <button class="ant-upload-list-item-name" tabindex="0" onClick={() => HandlePreview(file)}>
-              <text class="ant-upload-file-label">{file.Name}</text>
-            </button>
-            @if (file.Status == AntUploadFileStatus.Uploading) {
-              <text class="ant-upload-percent">{MathF.Round(file.Percent)}%</text>
-            }
-            <button class="ant-upload-remove-btn" state:disabled={Disabled} tabindex="0" onClick={() => RemoveFile(file.Uid)}>
-              <AntIcon Name={AntIconName.Delete} Size={13f} />
-            </button>
-          </div>
-        }
+@component AntUpload(
+  AntUploadListType ListType = AntUploadListType.Text,
+  bool Multiple = false,
+  string? Accept,
+  int? MaxCount,
+  bool Disabled = false,
+  bool ShowUploadList = true,
+  Func<AntUploadFile, bool>? BeforeUpload,
+  Action<AntUploadRequestContext>? CustomRequest,
+  Action<AntUploadFile, IReadOnlyList<AntUploadFile>>? OnChange,
+  Func<AntUploadFile, bool>? OnRemove,
+  Action<AntUploadFile>? OnPreview
+) {
+  return (
+    <div class="ant-upload-wrapper" class:ant-upload-disabled={Disabled}>
+      <div class="ant-upload-select" onClick={HandleSelectClick}>
+        <slot>
+          <AntButton Text="Click to Upload" Disabled={Disabled} />
+        </slot>
       </div>
-    }
-  </div>
-</template>
+      @if (ShowUploadList && FileList.Count > 0) {
+        <div class="ant-upload-list" class:ant-upload-list-picture-card={ListType == AntUploadListType.PictureCard}>
+          @for (var file in FileList; key: file.Uid) {
+            <div class="ant-upload-list-item"
+                 class:ant-upload-list-item-error={file.Status == AntUploadFileStatus.Error}
+                 class:ant-upload-list-item-done={file.Status == AntUploadFileStatus.Done}>
+              <AntIcon Name={file.Status == AntUploadFileStatus.Uploading ? AntIconName.Loading : AntIconName.FileText}
+                       Size={14f}
+                       Spin={file.Status == AntUploadFileStatus.Uploading} />
+              <button class="ant-upload-list-item-name" tabindex="0" onClick={() => HandlePreview(file)}>
+                <text class="ant-upload-file-label">{file.Name}</text>
+              </button>
+              @if (file.Status == AntUploadFileStatus.Uploading) {
+                <text class="ant-upload-percent">{MathF.Round(file.Percent)}%</text>
+              }
+              <button class="ant-upload-remove-btn" state:disabled={Disabled} tabindex="0" onClick={() => RemoveFile(file.Uid)}>
+                <AntIcon Name={AntIconName.Delete} Size={13f} />
+              </button>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="UploadToken">
 .ant-upload-wrapper {

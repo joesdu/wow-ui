@@ -1,0 +1,99 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcCelebrateButton"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcCelebrateButton(
+  string Label = "Celebrate",
+  int BurstCount = 16,
+  int TriggerCount = 0,
+  Action? OnCelebrate = null
+) {
+  return (
+    <div class="arc-celebrate-wrap">
+      <path ref={_burstNode} class="arc-celebrate-canvas" />
+      <button class="arc-celebrate-btn"
+              class:arc-celebrate-btn-active={TriggerCount > 0}
+              tabindex="0"
+              onClick={Celebrate}
+              onKeyDown={HandleKeyDown}>
+        <ArcIcon Name={ArcIconName.Sparkles} Size={15f} />
+        <text class="arc-celebrate-label">{Label}</text>
+        @if (TriggerCount > 0) {
+          <div class="arc-celebrate-count">
+            <text class="arc-celebrate-count-text">{CountLabel}</text>
+          </div>
+        }
+      </button>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-celebrate-wrap {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Space4} {token.Space6};
+}
+
+.arc-celebrate-canvas {
+  display: flex;
+  position: absolute;
+  inset: 0px;
+  z-index: 2;
+}
+
+.arc-celebrate-btn {
+  display: flex;
+  position: relative;
+  z-index: 1;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space2};
+  height: {token.ControlSizeMD};
+  padding: 0px {token.Space4};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Accent};
+  border-radius: {token.RadiusControl};
+  background: {token.Accent};
+  color: {token.AccentForeground};
+  box-shadow: {token.ShadowResting};
+
+  &:hover {
+    background: {token.AccentStrong};
+    border-color: {token.AccentStrong};
+    box-shadow: {token.GlowShadow};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-celebrate-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+}
+
+.arc-celebrate-count {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0px 5px;
+  border-radius: {token.RadiusPill};
+  background: {token.GlassHoverBg};
+}
+
+.arc-celebrate-count-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.AccentForeground};
+}
+</style>

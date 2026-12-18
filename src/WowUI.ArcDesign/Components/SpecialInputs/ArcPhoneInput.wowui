@@ -1,0 +1,236 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcPhoneInput"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcPhoneInput(
+  string DialCode = "+1",
+  string Number = "",
+  string Placeholder = "Phone number",
+  ArcControlSize Size = ArcControlSize.Medium,
+  ArcStatus Status = ArcStatus.Default,
+  bool Disabled = false,
+  bool ReadOnly = false,
+  Action<string>? OnChange = null,
+  Action<string>? OnDialCodeChange = null
+) {
+  return (
+    <div class="arc-phone-root">
+      <div class="arc-phone-wrapper"
+           class:arc-phone-sm={Size == ArcControlSize.Small}
+           class:arc-phone-lg={Size == ArcControlSize.Large}
+           class:arc-phone-focused={IsFocused || IsDropdownOpen}
+           class:arc-phone-status-warning={Status == ArcStatus.Warning}
+           class:arc-phone-status-danger={Status == ArcStatus.Danger}
+           class:arc-phone-status-success={Status == ArcStatus.Success}
+           state:disabled={Disabled}>
+        <button class="arc-phone-dial-btn"
+                tabindex={Disabled ? -1 : 0}
+                state:disabled={Disabled || ReadOnly}
+                onClick={ToggleDropdown}>
+          <ArcIcon Name={ArcIconName.Phone} Size={13f} />
+          <text class="arc-phone-dial-text">{DialCode}</text>
+          <ArcIcon Name={ArcIconName.ChevronDown} Size={12f} />
+        </button>
+        <div class="arc-phone-sep" />
+        <input ref={_inputNode}
+               class="arc-phone-control"
+               class:arc-phone-placeholder={IsShowingPlaceholder}
+               state:disabled={Disabled}
+               onFocus={HandleFocus}
+               onBlur={HandleBlur}
+               onKeyDown={HandleKeyDown}
+               onTextInput={HandleTextInput}
+               onPointerDown={HandlePointerDown} />
+      </div>
+      @if (IsDropdownOpen) {
+        <div class="arc-phone-dropdown">
+          @for (var opt in DialCodeOptions; key: opt.CountryCode) {
+            <button class="arc-phone-option"
+                    class:arc-phone-option-selected={string.Equals(opt.DialCode, DialCode, StringComparison.Ordinal)}
+                    tabindex="0"
+                    onClick={() => SelectDialCode(opt.DialCode)}>
+              <text class="arc-phone-option-country">{opt.CountryCode}</text>
+              <text class="arc-phone-option-name">{opt.CountryName}</text>
+              <text class="arc-phone-option-code">{opt.DialCode}</text>
+            </button>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFieldToken">
+.arc-phone-root {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.arc-phone-wrapper {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+  height: {token.ControlHeightMD};
+  padding: 0px {token.PaddingXMD} 0px {token.Space1};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderHover};
+  }
+
+  &.arc-phone-sm {
+    height: {token.ControlHeightSM};
+    padding: 0px {token.PaddingXSM} 0px {token.Space1};
+  }
+
+  &.arc-phone-lg {
+    height: {token.ControlHeightLG};
+    padding: 0px {token.PaddingXLG} 0px {token.Space2};
+  }
+
+  &.arc-phone-focused {
+    border-color: {token.BorderFocus};
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-phone-status-warning {
+    border-color: {token.Warning};
+
+    &.arc-phone-focused {
+      box-shadow: {token.WarningFocusShadow};
+    }
+  }
+
+  &.arc-phone-status-danger {
+    border-color: {token.Danger};
+
+    &.arc-phone-focused {
+      box-shadow: {token.DangerFocusShadow};
+    }
+  }
+
+  &.arc-phone-status-success {
+    border-color: {token.Success};
+  }
+
+  &:disabled {
+    background: {token.DisabledBg};
+    border-color: {token.BorderSubtle};
+    opacity: 0.6;
+    box-shadow: none;
+  }
+}
+
+.arc-phone-dial-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+  }
+}
+
+.arc-phone-dial-text {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-phone-sep {
+  width: 1px;
+  height: 16px;
+  flex-shrink: 0;
+  background: {token.BorderSubtle};
+}
+
+.arc-phone-control {
+  flex-grow: 1;
+  min-width: 0px;
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.FontSizeMD};
+  line-height: {token.LineHeight};
+
+  &.arc-phone-placeholder {
+    color: {token.PlaceholderColor};
+  }
+
+  &:disabled {
+    color: {token.DisabledText};
+  }
+}
+
+.arc-phone-dropdown {
+  display: flex;
+  flex-direction: column;
+  position: absolute;
+  top: 100%;
+  left: 0px;
+  z-index: 60;
+  min-width: 210px;
+  max-height: 220px;
+  overflow-y: auto;
+  margin: 4px 0px 0px 0px;
+  padding: {token.Space1};
+  gap: 2px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.SurfaceRaised};
+  box-shadow: {token.ShadowFloating};
+}
+
+.arc-phone-option {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  height: 30px;
+  padding: 0px {token.Space2};
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+  }
+
+  &.arc-phone-option-selected {
+    background: {token.AccentSubtle};
+  }
+}
+
+.arc-phone-option-country {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.TextSecondary};
+  width: 24px;
+}
+
+.arc-phone-option-name {
+  flex-grow: 1;
+  font-size: {token.FontSizeSM};
+  color: {token.Foreground};
+}
+
+.arc-phone-option-code {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+</style>

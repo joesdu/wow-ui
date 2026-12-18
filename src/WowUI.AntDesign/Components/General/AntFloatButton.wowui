@@ -1,41 +1,43 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param AntFloatButtonType Type = AntFloatButtonType.Default
-@param AntFloatButtonShape Shape = AntFloatButtonShape.Circle
-@param AntIconName Icon = AntIconName.FileText
-@param string? Description
-@param string? Tooltip
-@param int? BadgeCount
-@param bool BadgeDot = false
-@param bool Disabled = false
-@param Action? OnClick
-
-<template>
-  <button class="ant-float-btn"
-          class:ant-float-btn-primary={Type == AntFloatButtonType.Primary}
-          class:ant-float-btn-square={Shape == AntFloatButtonShape.Square}
-          state:disabled={Disabled}
-          tabindex="0"
-          onClick={HandleClick}
-          onKeyDown={HandleKeyDown}>
-    @if (Icon != AntIconName.None) {
-      <AntIcon ref={_iconRef} Name={Icon} Size={18f} />
-    }
-    @if (!string.IsNullOrEmpty(Description)) {
-      <text class="ant-float-btn-description">{Description}</text>
-    }
-    @if (BadgeDot) {
-      <span class="ant-float-btn-badge-dot" />
-    } @else if (BadgeCount.GetValueOrDefault() > 0) {
-      <span class="ant-float-btn-badge-count">
-        <text class="ant-float-btn-badge-text">{BadgeCount.GetValueOrDefault() > 99 ? "99+" : BadgeCount.GetValueOrDefault().ToString()}</text>
-      </span>
-    }
-  </button>
-</template>
+@component AntFloatButton(
+  AntFloatButtonType Type = AntFloatButtonType.Default,
+  AntFloatButtonShape Shape = AntFloatButtonShape.Circle,
+  AntIconName Icon = AntIconName.FileText,
+  string? Description,
+  string? Tooltip,
+  int? BadgeCount,
+  bool BadgeDot = false,
+  bool Disabled = false,
+  Action? OnClick
+) {
+  return (
+    <button class="ant-float-btn"
+            class:ant-float-btn-primary={Type == AntFloatButtonType.Primary}
+            class:ant-float-btn-square={Shape == AntFloatButtonShape.Square}
+            state:disabled={Disabled}
+            tabindex="0"
+            onClick={HandleClick}
+            onKeyDown={HandleKeyDown}>
+      @if (Icon != AntIconName.None) {
+        <AntIcon ref={_iconRef} Name={Icon} Size={18f} />
+      }
+      @if (!string.IsNullOrEmpty(Description)) {
+        <text class="ant-float-btn-description">{Description}</text>
+      }
+      @if (BadgeDot) {
+        <span class="ant-float-btn-badge-dot" />
+      } @else if (BadgeCount.GetValueOrDefault() > 0) {
+        <span class="ant-float-btn-badge-count">
+          <text class="ant-float-btn-badge-text">{BadgeCount.GetValueOrDefault() > 99 ? "99+" : BadgeCount.GetValueOrDefault().ToString()}</text>
+        </span>
+      }
+    </button>
+  );
+}
 
 <style scoped lang="less" token="FloatButtonToken">
 .ant-float-btn {

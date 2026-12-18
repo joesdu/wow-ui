@@ -1,0 +1,97 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMobilePullToRefresh"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMobilePullToRefresh(
+  ArcMobilePullState State = ArcMobilePullState.Idle,
+  float PullDistancePx = 0f,
+  float ThresholdPx = 56f,
+  string PullLabel = "Pull to refresh",
+  string RefreshingLabel = "Refreshing...",
+  Action? OnRefresh = null
+) {
+  return (
+    <div class="arc-mobile-ptr"
+         class:arc-mobile-ptr-pulling={State == ArcMobilePullState.Pulling}
+         class:arc-mobile-ptr-refreshing={State == ArcMobilePullState.Refreshing}
+         class:arc-mobile-ptr-done={State == ArcMobilePullState.Done}>
+      @if (ShowHeader) {
+        <div class="arc-mobile-ptr-header" style:height={HeaderHeightPx}>
+          <div class="arc-mobile-ptr-indicator">
+            @if (State == ArcMobilePullState.Refreshing) {
+              <ArcIcon Name={ArcIconName.LoaderCircle} Size={18f} Spin={true} />
+            } @else if (State == ArcMobilePullState.Done) {
+              <ArcIcon Name={ArcIconName.CircleCheck} Size={18f} />
+            } @else {
+              <ArcIcon Name={ArcIconName.ArrowDown} Size={18f} Rotate={IsPastThreshold ? 180f : 0f} />
+            }
+          </div>
+          <text class="arc-mobile-ptr-label">{StatusText}</text>
+        </div>
+      }
+      <div class="arc-mobile-ptr-body"
+           onPointerDown={HandlePointerDown}
+           onPointerMove={HandlePointerMove}
+           onPointerUp={HandlePointerUp}
+           onPointerCancel={HandlePointerCancel}>
+        <slot />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMobileToken">
+.arc-mobile-ptr {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  background: {token.Background};
+  color: {token.Foreground};
+  overflow: hidden;
+}
+
+.arc-mobile-ptr-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  gap: {token.Gap};
+  padding: 0px {token.PaddingX};
+  background: {token.SurfaceMuted};
+  color: {token.TextSecondary};
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.arc-mobile-ptr-refreshing .arc-mobile-ptr-header {
+  color: {token.Accent};
+}
+
+.arc-mobile-ptr-done .arc-mobile-ptr-header {
+  color: {token.Success};
+}
+
+.arc-mobile-ptr-indicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.arc-mobile-ptr-label {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.WeightMedium};
+  line-height: {token.LeadingDisplay};
+  color: {token.TextSecondary};
+}
+
+.arc-mobile-ptr-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  width: 100%;
+}
+</style>

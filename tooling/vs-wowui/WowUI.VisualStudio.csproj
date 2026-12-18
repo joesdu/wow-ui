@@ -7,7 +7,7 @@
     <TargetFramework>net472</TargetFramework>
     <RootNamespace>WowUI.VisualStudio</RootNamespace>
     <AssemblyName>WowUI.VisualStudio</AssemblyName>
-    <Version>0.2.1</Version>
+    <Version>0.3.0</Version>
     <GeneratePkgDefFile>false</GeneratePkgDefFile>
     <CreateVsixContainer>true</CreateVsixContainer>
     <DeployExtension>false</DeployExtension>
@@ -22,6 +22,11 @@
 
   <ItemGroup>
     <Reference Include="System.ComponentModel.Composition" />
+    <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="PresentationCore" />
+    <Reference Include="PresentationFramework" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="System.Xaml" />
   </ItemGroup>
 
   <ItemGroup>
@@ -48,6 +53,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.VisualStudio.LanguageServer.Client" Version="17.12.48" ExcludeAssets="runtime" />
+    <PackageReference Include="Microsoft.VisualStudio.Text.UI.Wpf" Version="17.12.215" ExcludeAssets="runtime" />
     <PackageReference Include="System.Text.Json" Version="8.0.5" ExcludeAssets="runtime" />
     <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="17.12.2069" PrivateAssets="all" />
   </ItemGroup>

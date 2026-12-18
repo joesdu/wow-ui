@@ -1,0 +1,229 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcInput"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcInput(
+  string Value = "",
+  string? Placeholder = null,
+  ArcFieldVariant Variant = ArcFieldVariant.Default,
+  ArcControlSize Size = ArcControlSize.Medium,
+  ArcStatus Status = ArcStatus.Default,
+  bool Disabled = false,
+  bool ReadOnly = false,
+  bool AllowClear = false,
+  int? MaxLength = null,
+  ArcIconName PrefixIcon = ArcIconName.None,
+  ArcIconName SuffixIcon = ArcIconName.None,
+  Action<string>? OnChange = null,
+  Action<string>? OnSubmit = null,
+  Action? OnClear = null
+) {
+  return (
+    <div class="arc-input-wrapper"
+         class:arc-input-sm={Size == ArcControlSize.Small}
+         class:arc-input-lg={Size == ArcControlSize.Large}
+         class:arc-input-filled={Variant == ArcFieldVariant.Filled}
+         class:arc-input-borderless={Variant == ArcFieldVariant.Borderless}
+         class:arc-input-ghost={Variant == ArcFieldVariant.Ghost}
+         class:arc-input-focused={IsFocused}
+         class:arc-input-readonly={ReadOnly}
+         class:arc-input-status-info={Status == ArcStatus.Info}
+         class:arc-input-status-success={Status == ArcStatus.Success}
+         class:arc-input-status-warning={Status == ArcStatus.Warning}
+         class:arc-input-status-danger={Status == ArcStatus.Danger}
+         state:disabled={Disabled}
+         state:focus={IsFocused}
+         onPointerDown={HandleWrapperPointerDown}>
+      @if (PrefixIcon != ArcIconName.None) {
+        <div class="arc-input-affix">
+          <ArcIcon Name={PrefixIcon} Size={EffectiveIconSize} />
+        </div>
+      }
+      <input ref={_inputNode}
+             class="arc-input-control"
+             class:arc-input-placeholder={IsShowingPlaceholder}
+             state:disabled={Disabled}
+             onFocus={HandleFocus}
+             onBlur={HandleBlur}
+             onKeyDown={HandleKeyDown}
+             onTextInput={HandleTextInput}
+             onPointerDown={HandleInputPointerDown} />
+      @if (IsClearVisible) {
+        <button class="arc-input-clear"
+                tabindex="-1"
+                state:disabled={Disabled}
+                onClick={HandleClearClick}>
+          <ArcIcon Name={ArcIconName.X} Size={13f} />
+        </button>
+      }
+      @if (SuffixIcon != ArcIconName.None) {
+        <div class="arc-input-affix">
+          <ArcIcon Name={SuffixIcon} Size={EffectiveIconSize} />
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFieldToken">
+.arc-input-wrapper {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapMD};
+  height: {token.ControlHeightMD};
+  padding: 0px {token.PaddingXMD};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+  font-size: {token.FontSizeMD};
+  line-height: {token.LineHeight};
+
+  &:hover {
+    border-color: {token.BorderHover};
+  }
+
+  &.arc-input-filled {
+    background: {token.SurfaceMuted};
+    border-color: transparent;
+
+    &:hover {
+      background: {token.ControlTrack};
+    }
+
+    &.arc-input-focused {
+      background: {token.Surface};
+      border-color: {token.BorderFocus};
+    }
+  }
+
+  &.arc-input-borderless {
+    background: transparent;
+    border-width: 0px;
+    border-color: transparent;
+    padding: 0px {token.Space1};
+  }
+
+  &.arc-input-ghost {
+    background: transparent;
+    border-color: transparent;
+
+    &:hover {
+      background: {token.SurfaceMuted};
+      border-color: {token.BorderSubtle};
+    }
+
+    &.arc-input-focused {
+      background: {token.Surface};
+      border-color: {token.BorderFocus};
+    }
+  }
+
+  &.arc-input-sm {
+    height: {token.ControlHeightSM};
+    padding: 0px {token.PaddingXSM};
+    font-size: {token.FontSizeSM};
+    gap: {token.GapSM};
+  }
+
+  &.arc-input-lg {
+    height: {token.ControlHeightLG};
+    padding: 0px {token.PaddingXLG};
+    font-size: {token.FontSizeLG};
+  }
+
+  &.arc-input-focused {
+    border-color: {token.BorderFocus};
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-input-status-info {
+    border-color: {token.Info};
+  }
+
+  &.arc-input-status-success {
+    border-color: {token.Success};
+
+    &.arc-input-focused {
+      border-color: {token.Success};
+      box-shadow: {token.SuccessFocusShadow};
+    }
+  }
+
+  &.arc-input-status-warning {
+    border-color: {token.Warning};
+
+    &.arc-input-focused {
+      border-color: {token.Warning};
+      box-shadow: {token.WarningFocusShadow};
+    }
+  }
+
+  &.arc-input-status-danger {
+    border-color: {token.Danger};
+
+    &.arc-input-focused {
+      border-color: {token.Danger};
+      box-shadow: {token.DangerFocusShadow};
+    }
+  }
+
+  &.arc-input-readonly {
+    background: {token.SurfaceMuted};
+  }
+
+  &:disabled {
+    background: {token.DisabledBg};
+    border-color: {token.BorderSubtle};
+    color: {token.DisabledText};
+    opacity: 0.6;
+    box-shadow: none;
+  }
+}
+
+.arc-input-control {
+  flex-grow: 1;
+  min-width: 0px;
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.FontSizeMD};
+  line-height: {token.LineHeight};
+
+  &.arc-input-placeholder {
+    color: {token.PlaceholderColor};
+  }
+
+  &:disabled {
+    color: {token.DisabledText};
+  }
+}
+
+.arc-input-affix {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: {token.IconColor};
+}
+
+.arc-input-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.IconColor};
+
+  &:hover {
+    background: {token.ControlTrack};
+    color: {token.IconHoverColor};
+  }
+}
+</style>

@@ -1,0 +1,126 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMobileToolbar"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMobileToolbar(
+  IReadOnlyList<ArcMobileToolbarItem>? Items = null,
+  bool Compact = false,
+  Action<string>? OnItemClick = null
+) {
+  return (
+    <div class="arc-mobile-toolbar-wrap"
+         class:arc-mobile-toolbar-compact={Compact}>
+      <div class="arc-mobile-toolbar-divider" />
+      <div ref={_barNode} class="arc-mobile-toolbar" onKeyDown={HandleKeyDown}>
+        @for (var item in EffectiveItems; key: item.Key) {
+          <button class="arc-mobile-toolbar-btn"
+                  class:arc-mobile-toolbar-btn-active={item.Active}
+                  class:arc-mobile-toolbar-btn-danger={item.Destructive}
+                  state:selected={item.Active}
+                  state:disabled={item.Disabled}
+                  tabindex={item.Disabled ? -1 : 0}
+                  onClick={() => TriggerItem(item.Key)}>
+            @if (item.Icon != ArcIconName.None) {
+              <ArcIcon Name={item.Icon} Size={EffectiveIconSize} />
+            }
+            @if (!Compact && !string.IsNullOrEmpty(item.Label)) {
+              <text class="arc-mobile-toolbar-label"
+                    class:arc-mobile-toolbar-label-active={item.Active}
+                    class:arc-mobile-toolbar-label-danger={item.Destructive}>{item.Label}</text>
+            }
+          </button>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMobileToken">
+.arc-mobile-toolbar-wrap {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  flex-shrink: 0;
+  background: {token.Surface};
+  color: {token.Foreground};
+}
+
+.arc-mobile-toolbar-divider {
+  height: {token.BorderWidth};
+  width: 100%;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-mobile-toolbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-around;
+  width: 100%;
+  min-height: {token.ToolbarHeight};
+  padding: {token.Global.Space1} {token.CompactPadding};
+  gap: {token.Global.Space1};
+}
+
+.arc-mobile-toolbar-compact .arc-mobile-toolbar {
+  min-height: 40px;
+  padding: 2px {token.CompactPadding};
+}
+
+.arc-mobile-toolbar-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: {token.TouchTargetHeight};
+  min-height: {token.TouchTargetHeight};
+  padding: {token.Global.Space1} {token.CompactPadding};
+  gap: 2px;
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+  }
+
+  &.arc-mobile-toolbar-btn-active {
+    background: {token.AccentSubtle};
+    color: {token.Accent};
+  }
+
+  &.arc-mobile-toolbar-btn-danger {
+    color: {token.Danger};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+}
+
+.arc-mobile-toolbar-compact .arc-mobile-toolbar-btn {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 2px 6px;
+}
+
+.arc-mobile-toolbar-label {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightMedium};
+  line-height: {token.LeadingDisplay};
+  color: {token.TextSecondary};
+
+  &.arc-mobile-toolbar-label-active {
+    color: {token.Accent};
+    font-weight: {token.WeightSemibold};
+  }
+
+  &.arc-mobile-toolbar-label-danger {
+    color: {token.Danger};
+  }
+}
+</style>

@@ -1,0 +1,170 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSourceCards"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSourceCards(
+  IReadOnlyList<ArcCitationSource>? Sources = null,
+  int SelectedIndex = -1,
+  bool Compact = false,
+  string? Heading = null,
+  Action<ArcCitationSource, int>? OnOpenSource = null
+) {
+  return (
+    <div class="arc-sources" class:arc-sources-compact={Compact}>
+      @if (!string.IsNullOrEmpty(Heading)) {
+        <div class="arc-sources-heading">
+          <ArcIcon Name={ArcIconName.Globe} Size={13f} />
+          <text class="arc-sources-heading-text">{Heading}</text>
+        </div>
+      }
+      <div class="arc-sources-grid">
+        @for (var row in SourceRows; key: row.RowKey) {
+          <button class="arc-source-card"
+                  class:arc-source-card-selected={row.IsSelected}
+                  state:selected={row.IsSelected}
+                  tabindex="0"
+                  onClick={() => OpenSource(row.Index)}
+                  onKeyDown={(RoutedEvent e) => HandleSourceKeyDown(e, row.Index)}>
+            <div class="arc-source-top">
+              <span class="arc-source-index-chip">
+                <text class="arc-source-index-text">{row.IndexLabel}</text>
+              </span>
+              <text class="arc-source-domain">{row.Source.Domain}</text>
+              <div class="arc-source-ext-icon">
+                <ArcIcon Name={ArcIconName.ExternalLink} Size={11f} />
+              </div>
+            </div>
+            <text class="arc-source-title">{row.Source.Title}</text>
+            @if (!string.IsNullOrEmpty(row.Source.Snippet) && !Compact) {
+              <text class="arc-source-snippet">{row.Source.Snippet}</text>
+            }
+            @if (!string.IsNullOrEmpty(row.Source.PublishedAt) && !Compact) {
+              <text class="arc-source-date">{row.Source.PublishedAt}</text>
+            }
+          </button>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-sources {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapSM};
+  color: {token.Foreground};
+}
+
+.arc-sources-heading {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: {token.TextSecondary};
+}
+
+.arc-sources-heading-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.TextSecondary};
+}
+
+.arc-sources-grid {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: {token.GapSM};
+}
+
+.arc-source-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 180px;
+  max-width: 260px;
+  flex-grow: 1;
+  padding: {token.CompactPadding};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceBg};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.CitationChipBorder};
+    background: {token.SurfaceRaisedBg};
+  }
+
+  &.arc-source-card-selected {
+    border-color: {token.AccentColor};
+    background: {token.CitationChipBg};
+  }
+}
+
+.arc-sources-compact .arc-source-card {
+  min-width: 148px;
+  max-width: 220px;
+  padding: 6px 10px;
+  gap: 3px;
+}
+
+.arc-source-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.arc-source-index-chip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 5px;
+  border-radius: {token.RadiusXS};
+  background: {token.CitationChipBg};
+  color: {token.CitationChipText};
+  flex-shrink: 0;
+}
+
+.arc-source-index-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-source-domain {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMuted};
+  flex-grow: 1;
+  min-width: 0px;
+}
+
+.arc-source-ext-icon {
+  display: flex;
+  align-items: center;
+  color: {token.TextMuted};
+  flex-shrink: 0;
+}
+
+.arc-source-title {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  line-height: {token.Global.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-source-snippet {
+  font-size: {token.Global.TypeXS};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondary};
+}
+
+.arc-source-date {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMuted};
+}
+</style>

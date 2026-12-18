@@ -1,0 +1,130 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcDockPaneSwitcher"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcDockPaneSwitcher(
+  bool Open = false,
+  IReadOnlyList<ArcDockPaneModel>? Panes = null,
+  int SelectedIndex = 0,
+  Action<string>? OnSelectPane = null
+) {
+  return (
+    <div class="arc-dock-switcher-anchor" />
+  );
+}
+
+<style scoped lang="less" token="ArcDockToken">
+.arc-dock-switcher-anchor {
+  display: flex;
+  width: 0px;
+  height: 0px;
+}
+
+.arc-dock-switcher-surface {
+  display: flex;
+  flex-direction: column;
+  background: {token.SurfaceRaisedBg};
+  color: {token.ForegroundColor};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusSurface};
+  box-shadow: {token.FloatingShadow};
+  overflow: hidden;
+}
+
+.arc-dock-switcher-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Gap} {token.PanePadding};
+  background: {token.HeaderBg};
+}
+
+.arc-dock-switcher-heading {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.ForegroundColor};
+}
+
+.arc-dock-switcher-hint {
+  font-size: {token.FontSizeXS};
+  color: {token.TextMutedColor};
+}
+
+.arc-dock-switcher-divider {
+  height: {token.BorderWidth};
+  background: {token.BorderSubtleColor};
+}
+
+.arc-dock-switcher-list {
+  display: flex;
+  flex-direction: column;
+  padding: {token.SmallGap};
+  gap: 2px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.arc-dock-switcher-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.SmallGap} {token.Gap};
+  gap: {token.Gap};
+  border-width: {token.BorderWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.ForegroundColor};
+
+  &:hover {
+    background: {token.TabHoverBg};
+  }
+
+  &.arc-dock-switcher-item-selected {
+    background: {token.AccentSubtleColor};
+    border-color: {token.AccentColor};
+    color: {token.AccentColor};
+  }
+}
+
+.arc-dock-switcher-item-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Gap};
+}
+
+.arc-dock-switcher-item-title {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-dock-switcher-item-sub {
+  font-size: {token.FontSizeXS};
+  color: {token.TextMutedColor};
+}
+
+.arc-dock-switcher-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.SmallGap} {token.PanePadding};
+  background: {token.SurfaceMutedBg};
+}
+
+.arc-dock-switcher-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Global.Space4};
+  color: {token.TextMutedColor};
+  font-size: {token.FontSizeSM};
+}
+</style>

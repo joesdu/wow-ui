@@ -1,0 +1,194 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcWorkflowCanvas"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcWorkflowCanvas(
+  IReadOnlyList<ArcWorkflowNode>? Nodes = null,
+  IReadOnlyList<ArcWorkflowEdge>? Edges = null,
+  string? SelectedNodeId = null,
+  float PanX = 0f,
+  float PanY = 0f,
+  float Zoom = 1.0f,
+  float WidthPx = 720f,
+  float HeightPx = 440f,
+  bool ShowGrid = true,
+  Action<string?>? OnNodeSelect = null,
+  Action<IReadOnlyList<ArcWorkflowNode>, IReadOnlyList<ArcWorkflowEdge>>? OnGraphChanged = null
+) {
+  return (
+    <div ref={_viewportNode}
+         class="arc-workflow-canvas"
+         style:width={ResolvedWidth}
+         style:height={ResolvedHeight}
+         tabindex="0"
+         onPointerDown={HandleCanvasPointerDown}
+         onPointerMove={HandleCanvasPointerMove}
+         onPointerUp={HandleCanvasPointerUp}
+         onScroll={HandleCanvasScroll}
+         onKeyDown={HandleCanvasKeyDown}>
+      <path ref={_canvasPathNode}
+            class="arc-workflow-vector-layer"
+            style:width={ResolvedWidth}
+            style:height={ResolvedHeight} />
+      <div class="arc-workflow-nodes-layer">
+        @for (var item in ProjectedNodes; key: item.Node.Id) {
+          <div class="arc-workflow-node"
+               class:arc-workflow-node-selected={item.IsSelected}
+               state:selected={item.IsSelected}
+               style:translateX={item.ScreenX}
+               style:translateY={item.ScreenY}
+               style:width={item.ScreenWidth}
+               style:height={item.ScreenHeight}
+               tabindex="0"
+               onPointerDown={(RoutedEvent e) => HandleNodePointerDown(e, item.Node.Id)}
+               onClick={(RoutedEvent e) => HandleNodeClick(e, item.Node.Id)}>
+            <span class="arc-workflow-node-stripe" style:background={item.AccentColor} />
+            <div class="arc-workflow-node-content">
+              <div class="arc-workflow-node-header">
+                @if (item.Node.Icon != ArcIconName.None) {
+                  <ArcIcon Name={item.Node.Icon} Size={14f} />
+                }
+                <text class="arc-workflow-node-title">{item.Node.Title}</text>
+                @if (!string.IsNullOrWhiteSpace(item.Node.Badge)) {
+                  <div class="arc-workflow-node-badge">
+                    <text class="arc-workflow-node-badge-text">{item.Node.Badge ?? string.Empty}</text>
+                  </div>
+                }
+              </div>
+              @if (!string.IsNullOrWhiteSpace(item.Node.Subtitle)) {
+                <text class="arc-workflow-node-subtitle">{item.Node.Subtitle ?? string.Empty}</text>
+              }
+            </div>
+          </div>
+        }
+      </div>
+      @if (HasSlot()) {
+        <div class="arc-workflow-overlay-slot">
+          <slot />
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcWorkflowToken">
+.arc-workflow-canvas {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: {token.CanvasBg};
+  color: {token.ForegroundColor};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  overflow: hidden;
+}
+
+.arc-workflow-vector-layer {
+  display: flex;
+  position: absolute;
+  top: 0px;
+  left: 0px;
+  flex-shrink: 0;
+}
+
+.arc-workflow-nodes-layer {
+  display: flex;
+  position: absolute;
+  inset: 0px;
+  overflow: hidden;
+}
+
+.arc-workflow-node {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  position: absolute;
+  top: 0px;
+  left: 0px;
+  background: {token.NodeBg};
+  border-width: {token.BorderWidth};
+  border-color: {token.NodeBorderColor};
+  border-radius: {token.RadiusControl};
+  box-shadow: {token.NodeShadow};
+  overflow: hidden;
+
+  &:hover {
+    border-color: {token.BorderStrongColor};
+  }
+
+  &.arc-workflow-node-selected {
+    background: {token.NodeSelectedBg};
+    border-color: {token.NodeSelectedBorderColor};
+    box-shadow: {token.NodeSelectedShadow};
+  }
+}
+
+.arc-workflow-node-stripe {
+  display: flex;
+  width: 4px;
+  flex-shrink: 0;
+}
+
+.arc-workflow-node-content {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex-grow: 1;
+  padding: {token.NodePaddingY} {token.NodePaddingX};
+  gap: 2px;
+  overflow: hidden;
+}
+
+.arc-workflow-node-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.SmallGap};
+}
+
+.arc-workflow-node-title {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.Global.WeightSemibold};
+  line-height: 1.25;
+  color: {token.ForegroundColor};
+  flex-grow: 1;
+}
+
+.arc-workflow-node-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 5px;
+  border-radius: {token.RadiusSM};
+  background: {token.AccentSubtleColor};
+  flex-shrink: 0;
+}
+
+.arc-workflow-node-badge-text {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.AccentColor};
+}
+
+.arc-workflow-node-subtitle {
+  font-size: {token.FontSizeXS};
+  line-height: 1.3;
+  color: {token.TextSecondaryColor};
+}
+
+.arc-workflow-overlay-slot {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  justify-content: space-between;
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  left: 12px;
+  gap: {token.Gap};
+}
+</style>

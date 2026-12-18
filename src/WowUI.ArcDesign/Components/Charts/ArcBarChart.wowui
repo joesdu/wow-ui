@@ -1,0 +1,145 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcBarChart"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcBarChart(
+  string Title = "",
+  IReadOnlyList<ArcChartPoint>? Points = null,
+  float WidthPx = 320f,
+  float HeightPx = 180f,
+  bool Horizontal = false,
+  bool ShowLegend = true,
+  int SelectedIndex = -1,
+  Action<int, ArcChartPoint>? OnPointSelect = null
+) {
+  return (
+    <div class="arc-bar-chart"
+         data-orientation={Horizontal ? "horizontal" : "vertical"}>
+      @if (!string.IsNullOrWhiteSpace(Title)) {
+        <div class="arc-bar-header">
+          <text class="arc-bar-title">{Title}</text>
+          @if (!string.IsNullOrEmpty(SelectedSummary)) {
+            <text class="arc-bar-selected">{SelectedSummary}</text>
+          }
+        </div>
+      }
+      <div class="arc-bar-stage" style:width={ResolvedWidth} style:height={ResolvedHeight}>
+        <path ref={_canvasNode}
+              class="arc-bar-canvas"
+              style:width={ResolvedWidth}
+              style:height={ResolvedHeight}
+              onPointerDown={HandleCanvasPointerDown} />
+      </div>
+      @if (ShowLegend && LegendItems.Count > 0) {
+        <div class="arc-bar-legend">
+          @for (var item in LegendItems; key: item.Index) {
+            <button class="arc-bar-legend-item"
+                    class:arc-bar-legend-item-selected={item.Selected}
+                    onClick={() => SelectPoint(item.Index)}>
+              <span class="arc-bar-swatch" style:background={item.SwatchColor} />
+              <text class="arc-bar-legend-label">{item.Label}</text>
+              <text class="arc-bar-legend-val">{item.ValueText}</text>
+            </button>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-bar-chart {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  padding: {token.CardPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-bar-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-bar-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-bar-selected {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Accent};
+}
+
+.arc-bar-stage {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.arc-bar-canvas {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.arc-bar-legend {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: {token.Space2};
+}
+
+.arc-bar-legend-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  padding: {token.Space1} {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &.arc-bar-legend-item-selected {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+  }
+}
+
+.arc-bar-swatch {
+  display: flex;
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusXS};
+  flex-shrink: 0;
+}
+
+.arc-bar-legend-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-bar-legend-val {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+</style>

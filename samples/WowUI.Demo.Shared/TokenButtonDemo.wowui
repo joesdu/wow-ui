@@ -1,11 +1,11 @@
-@namespace WowUI.Demo.Shared
-@using WowUI.AntDesign
+@namespace WowUI.Demo.Shared;
+@using WowUI.AntDesign;
 
-@param string Label = "AntD Token Button"
-
-<template>
-  <button class="ant-demo-btn">{Label}</button>
-</template>
+@component TokenButtonDemo(string Label = "AntD Token Button") {
+  return (
+    <button class="ant-demo-btn">{Label}</button>
+  );
+}
 
 <style scoped token="ButtonToken">
 .ant-demo-btn {

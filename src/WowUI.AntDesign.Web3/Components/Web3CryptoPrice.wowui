@@ -1,0 +1,68 @@
+@namespace WowUI.AntDesign.Web3;
+@inherits AntComponentBase;
+@using System.Numerics;
+@using WowUI.AntDesign;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component Web3CryptoPrice(
+  BigInteger Value = default,
+  Web3Balance? Balance,
+  int Decimals = 18,
+  string Symbol = "ETH",
+  int Fixed = 4,
+  bool TrimTrailingZeros = true,
+  decimal? FiatUnitPriceUsd,
+  bool ShowFiat = false,
+  string CurrencySymbol = "$",
+  bool ShowIcon = false
+) {
+  return (
+    <div class="ant-web3-crypto-price"
+         data-symbol={EffectiveSymbol}>
+      @if (ShowIcon) {
+        <span class="ant-web3-crypto-price-icon" />
+      }
+      <text ref={_amountNode} class="ant-web3-crypto-price-amount">{FormattedAmount}</text>
+      @if (!string.IsNullOrEmpty(EffectiveSymbol)) {
+        <text ref={_symbolNode} class="ant-web3-crypto-price-symbol">{EffectiveSymbol}</text>
+      }
+      @if (HasFiatText) {
+        <text ref={_fiatNode} class="ant-web3-crypto-price-fiat">{FormattedFiatParenthesized}</text>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="Web3ThemeToken">
+.ant-web3-crypto-price {
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  color: {token.Alias.ColorText};
+}
+
+.ant-web3-crypto-price-icon {
+  width: 14px;
+  height: 14px;
+  border-radius: 7px;
+  background: {token.Alias.ColorPrimary};
+}
+
+.ant-web3-crypto-price-amount {
+  font-size: {token.Alias.FontSize};
+  font-weight: 600;
+  color: {token.Alias.ColorText};
+}
+
+.ant-web3-crypto-price-symbol {
+  font-size: {token.Alias.FontSizeSM};
+  font-weight: 500;
+  color: {token.Alias.ColorTextSecondary};
+}
+
+.ant-web3-crypto-price-fiat {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorTextDescription};
+}
+</style>

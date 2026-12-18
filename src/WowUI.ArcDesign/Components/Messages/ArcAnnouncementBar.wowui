@@ -1,0 +1,169 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAnnouncementBar"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAnnouncementBar(
+  string Text = "",
+  string? ActionLabel = null,
+  ArcStatus Status = ArcStatus.Default,
+  bool Closable = true,
+  bool? Dismissed = null,
+  Action? OnAction = null,
+  Action? OnDismiss = null
+) {
+  return (
+    <div class="arc-announce-host">
+      @if (!IsDismissed) {
+        <div class="arc-announce-bar"
+             class:arc-announce-default={Status == ArcStatus.Default}
+             class:arc-announce-info={Status == ArcStatus.Info}
+             class:arc-announce-success={Status == ArcStatus.Success}
+             class:arc-announce-warning={Status == ArcStatus.Warning}
+             class:arc-announce-danger={Status == ArcStatus.Danger}>
+          <div class="arc-announce-center">
+            <div class="arc-announce-icon">
+              <ArcIcon Name={StatusIcon} Size={15f} />
+            </div>
+            <text class="arc-announce-text">{Text}</text>
+            @if (!string.IsNullOrEmpty(ActionLabel)) {
+              <button class="arc-announce-action" tabindex="0" onClick={TriggerAction}>
+                <text class="arc-announce-action-label">{ActionLabel}</text>
+              </button>
+            }
+          </div>
+          @if (Closable) {
+            <button class="arc-announce-close" tabindex="0" onClick={Dismiss}>
+              <ArcIcon Name={ArcIconName.X} Size={14f} />
+            </button>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMessageToken">
+.arc-announce-host {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.arc-announce-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: {token.Global.Space2} {token.PaddingX};
+  gap: {token.Gap};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  background: {token.SurfaceMutedBg};
+  color: {token.ForegroundColor};
+
+  &.arc-announce-default {
+    background: {token.AccentColor};
+    border-color: {token.AccentColor};
+    color: {token.AccentForegroundColor};
+  }
+
+  &.arc-announce-info {
+    background: {token.InfoBg};
+    border-color: {token.InfoColor};
+  }
+
+  &.arc-announce-success {
+    background: {token.SuccessBg};
+    border-color: {token.SuccessColor};
+  }
+
+  &.arc-announce-warning {
+    background: {token.WarningBg};
+    border-color: {token.WarningColor};
+  }
+
+  &.arc-announce-danger {
+    background: {token.DangerBg};
+    border-color: {token.DangerColor};
+  }
+}
+
+.arc-announce-center {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex-grow: 1;
+  gap: {token.Global.Space2};
+}
+
+.arc-announce-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.arc-announce-default .arc-announce-icon,
+.arc-announce-default .arc-announce-text {
+  color: {token.AccentForegroundColor};
+}
+
+.arc-announce-info .arc-announce-icon { color: {token.InfoColor}; }
+.arc-announce-success .arc-announce-icon { color: {token.SuccessColor}; }
+.arc-announce-warning .arc-announce-icon { color: {token.WarningColor}; }
+.arc-announce-danger .arc-announce-icon { color: {token.DangerColor}; }
+
+.arc-announce-text {
+  font-size: {token.SmallFontSize};
+  font-weight: {token.Global.WeightMedium};
+  line-height: {token.Global.LeadingBody};
+  color: {token.ForegroundColor};
+}
+
+.arc-announce-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: {token.ControlHeightSM};
+  padding: 0px {token.Global.Space3};
+  border-radius: {token.ControlRadius};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  background: {token.SurfaceBg};
+  color: {token.ForegroundColor};
+
+  &:hover {
+    background: {token.SurfaceMutedBg};
+  }
+}
+
+.arc-announce-action-label {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.ForegroundColor};
+}
+
+.arc-announce-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: {token.ControlHeightSM};
+  height: {token.ControlHeightSM};
+  border-radius: {token.ControlRadius};
+  background: transparent;
+  color: {token.TextMutedColor};
+
+  &:hover {
+    opacity: 0.75;
+  }
+}
+
+.arc-announce-default .arc-announce-close {
+  color: {token.AccentForegroundColor};
+}
+</style>

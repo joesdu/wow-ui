@@ -1,0 +1,332 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAiCommandPalette"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAiCommandPalette(
+  bool Open = false,
+  string Query = "",
+  IReadOnlyList<ArcAiCommandItem>? Commands = null,
+  int SelectedIndex = 0,
+  string Placeholder = "Ask AI or search commands...",
+  string ShortcutHint = "Ctrl+K",
+  Action<ArcAiCommandItem>? OnExecute = null,
+  Action<bool>? OnOpenChange = null,
+  Action<string>? OnQueryChange = null
+) {
+  return (
+    <div class="arc-cmd-host" onKeyDown={HandleHostKeyDown}>
+      @if (Open) {
+        <div class="arc-cmd-backdrop" onClick={HandleBackdropClick}>
+          <div class="arc-cmd-surface" onClick={HandleSurfaceClick}>
+            <div class="arc-cmd-search-row">
+              <div class="arc-cmd-search-icon">
+                <ArcIcon Name={ArcIconName.Search} Size={15f} />
+              </div>
+              <input ref={_inputNode}
+                     class="arc-cmd-input"
+                     class:arc-cmd-input-placeholder={IsShowingPlaceholder}
+                     tabindex="0"
+                     onFocus={HandleInputFocus}
+                     onBlur={HandleInputBlur}
+                     onKeyDown={HandleInputKeyDown}
+                     onTextInput={HandleTextInput}
+                     onPointerDown={HandleInputPointerDown} />
+              @if (!string.IsNullOrEmpty(Query)) {
+                <button class="arc-cmd-clear-btn" tabindex="-1" onClick={HandleClearQuery}>
+                  <ArcIcon Name={ArcIconName.X} Size={13f} />
+                </button>
+              }
+              <div class="arc-cmd-kbd-chip">
+                <text class="arc-cmd-kbd-text">Esc</text>
+              </div>
+            </div>
+            <div class="arc-cmd-divider" />
+            <div class="arc-cmd-list">
+              @if (DisplayRows.Length == 0) {
+                <div class="arc-cmd-empty">
+                  <ArcIcon Name={ArcIconName.Sparkles} Size={16f} />
+                  <text class="arc-cmd-empty-text">No matching AI commands</text>
+                </div>
+              } @else {
+                @for (var row in DisplayRows; key: row.RowKey) {
+                  @if (row.IsHeader) {
+                    <div class="arc-cmd-group-header">
+                      <text class="arc-cmd-group-title">{row.GroupName}</text>
+                    </div>
+                  } @else {
+                    <button class="arc-cmd-item"
+                            class:arc-cmd-item-selected={row.FlatIndex == EffectiveSelectedIndex}
+                            class:arc-cmd-item-disabled={row.Item!.Disabled}
+                            state:selected={row.FlatIndex == EffectiveSelectedIndex}
+                            state:disabled={row.Item!.Disabled}
+                            tabindex={row.Item!.Disabled ? -1 : 0}
+                            onClick={() => ExecuteCommand(row.Item!)}>
+                      <div class="arc-cmd-item-icon">
+                        <ArcIcon Name={row.Item!.Icon} Size={14f} />
+                      </div>
+                      <div class="arc-cmd-item-copy">
+                        <text class="arc-cmd-item-title">{row.Item!.Title}</text>
+                        @if (!string.IsNullOrEmpty(row.Item!.Description)) {
+                          <text class="arc-cmd-item-desc">{row.Item!.Description}</text>
+                        }
+                      </div>
+                      @if (!string.IsNullOrEmpty(row.Item!.Shortcut)) {
+                        <div class="arc-cmd-kbd-chip">
+                          <text class="arc-cmd-kbd-text">{row.Item!.Shortcut}</text>
+                        </div>
+                      }
+                    </button>
+                  }
+                }
+              }
+            </div>
+            <div class="arc-cmd-divider" />
+            <div class="arc-cmd-footer">
+              <div class="arc-cmd-footer-hints">
+                <text class="arc-cmd-hint">Up/Down Navigate</text>
+                <text class="arc-cmd-hint">Enter Run</text>
+                <text class="arc-cmd-hint">Esc Close</text>
+              </div>
+              @if (!string.IsNullOrEmpty(ShortcutHint)) {
+                <div class="arc-cmd-kbd-chip">
+                  <text class="arc-cmd-kbd-text">{ShortcutHint}</text>
+                </div>
+              }
+            </div>
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-cmd-host {
+  display: flex;
+  flex-direction: column;
+}
+
+.arc-cmd-backdrop {
+  display: flex;
+  position: fixed;
+  inset: 0px;
+  z-index: 1000;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 64px {token.Global.Space4} {token.Global.Space6} {token.Global.Space4};
+  background: {token.PaletteScrimBg};
+}
+
+.arc-cmd-surface {
+  display: flex;
+  flex-direction: column;
+  width: 560px;
+  max-width: 100%;
+  max-height: 460px;
+  background: {token.SurfaceRaisedBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowFloating};
+  color: {token.Foreground};
+  overflow: hidden;
+}
+
+.arc-cmd-search-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+  padding: {token.CompactPadding} {token.CardPadding};
+}
+
+.arc-cmd-search-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: {token.TextMuted};
+  flex-shrink: 0;
+}
+
+.arc-cmd-input {
+  flex-grow: 1;
+  min-width: 0px;
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.Global.TypeBase};
+  line-height: {token.Global.LeadingBody};
+
+  &.arc-cmd-input-placeholder {
+    color: {token.TextMuted};
+  }
+}
+
+.arc-cmd-clear-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextMuted};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.SurfaceMutedBg};
+    color: {token.Foreground};
+  }
+}
+
+.arc-cmd-divider {
+  height: {token.EdgeWidth};
+  background: {token.BorderSubtleColor};
+  flex-shrink: 0;
+}
+
+.arc-cmd-list {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Global.Space2};
+  gap: 2px;
+  overflow-y: auto;
+  flex-grow: 1;
+}
+
+.arc-cmd-group-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: {token.Global.Space2} {token.Global.Space2} {token.Global.Space1} {token.Global.Space2};
+}
+
+.arc-cmd-group-title {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.TextMuted};
+}
+
+.arc-cmd-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+  padding: {token.Global.ListItemPaddingY} {token.Global.ListItemPaddingX};
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.SurfaceMutedBg};
+  }
+
+  &.arc-cmd-item-selected {
+    background: {token.AccentSubtleColor};
+    color: {token.AccentColor};
+  }
+
+  &.arc-cmd-item-disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-cmd-item-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+  flex-shrink: 0;
+}
+
+.arc-cmd-item-selected .arc-cmd-item-icon {
+  background: {token.SurfaceRaisedBg};
+  color: {token.AccentColor};
+}
+
+.arc-cmd-item-copy {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 0px;
+  gap: 1px;
+}
+
+.arc-cmd-item-title {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-cmd-item-selected .arc-cmd-item-title {
+  color: {token.AccentColor};
+}
+
+.arc-cmd-item-desc {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-cmd-kbd-chip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMutedBg};
+  flex-shrink: 0;
+}
+
+.arc-cmd-kbd-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-cmd-empty {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.GapSM};
+  padding: {token.Global.Space6} {token.Global.Space4};
+  color: {token.TextMuted};
+}
+
+.arc-cmd-empty-text {
+  font-size: {token.Global.TypeSM};
+  color: {token.TextMuted};
+}
+
+.arc-cmd-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Global.Space2} {token.CardPadding};
+  background: {token.SurfaceMutedBg};
+  flex-shrink: 0;
+}
+
+.arc-cmd-footer-hints {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapMD};
+}
+
+.arc-cmd-hint {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMuted};
+}
+</style>

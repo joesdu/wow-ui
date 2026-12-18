@@ -1,29 +1,31 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Controls
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param string Text = "Dropdown"
-@param AntButtonType Type = AntButtonType.Default
-@param AntButtonSize Size = AntButtonSize.Middle
-@param bool Disabled = false
-@param bool Danger = false
-@param bool Loading = false
-@param OverlayPlacement Placement = OverlayPlacement.BottomRight
-@param Action? OnClick
-@param Action<AntMenuClickInfo>? OnMenuClick
-
-<template>
-  <div class="ant-dropdown-button">
-    <AntButton Text={Text} Type={Type} Size={Size} Disabled={Disabled} Danger={Danger} Loading={Loading} OnClick={OnClick} />
-    <AntDropdown ref={_dropdownRef} Trigger={AntDropdownTrigger.Click} Placement={Placement} Disabled={Disabled} OnMenuClick={OnMenuClick}>
-      <AntButton Type={Type} Size={Size} Disabled={Disabled} Danger={Danger}>
-        <AntIcon Name={AntIconName.Ellipsis} Size={14f} />
-      </AntButton>
-    </AntDropdown>
-  </div>
-</template>
+@component AntDropdownButton(
+  string Text = "Dropdown",
+  AntButtonType Type = AntButtonType.Default,
+  AntButtonSize Size = AntButtonSize.Middle,
+  bool Disabled = false,
+  bool Danger = false,
+  bool Loading = false,
+  OverlayPlacement Placement = OverlayPlacement.BottomRight,
+  Action? OnClick,
+  Action<AntMenuClickInfo>? OnMenuClick
+) {
+  return (
+    <div class="ant-dropdown-button">
+      <AntButton Text={Text} Type={Type} Size={Size} Disabled={Disabled} Danger={Danger} Loading={Loading} OnClick={OnClick} />
+      <AntDropdown ref={_dropdownRef} Trigger={AntDropdownTrigger.Click} Placement={Placement} Disabled={Disabled} OnMenuClick={OnMenuClick}>
+        <AntButton Type={Type} Size={Size} Disabled={Disabled} Danger={Danger}>
+          <AntIcon Name={AntIconName.Ellipsis} Size={14f} />
+        </AntButton>
+      </AntDropdown>
+    </div>
+  );
+}
 
 <style scoped lang="less" token="DropdownToken">
 .ant-dropdown-button {

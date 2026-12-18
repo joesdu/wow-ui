@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits WowComponent
-@stylekey "AntTag"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits WowComponent;
+@stylekey "AntTag";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <span class="ant-tag" />
-</template>
+@component AntTag() {
+  return (
+    <span class="ant-tag" />
+  );
+}
 
 <style scoped lang="less" token="TagToken">
 .ant-tag {

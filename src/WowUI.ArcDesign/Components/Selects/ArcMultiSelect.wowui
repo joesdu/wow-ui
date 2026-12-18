@@ -1,0 +1,406 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMultiSelect"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMultiSelect<TValue>(
+  IReadOnlyList<ArcSelectOption<TValue>>? Options = null,
+  IReadOnlyList<TValue>? SelectedValues = null,
+  int MaxDisplayTags = 3,
+  string Placeholder = "Select items...",
+  bool Disabled = false,
+  bool Open = false,
+  Action<IReadOnlyList<TValue>>? OnChange = null
+) {
+  return (
+    <div class="arc-multiselect"
+         class:arc-multiselect-open={Open}
+         class:arc-multiselect-disabled={Disabled}>
+      <button ref={_triggerNode}
+              class="arc-multiselect-trigger"
+              class:arc-multiselect-open={Open}
+              state:disabled={Disabled}
+              tabindex={Disabled ? -1 : 0}
+              onClick={HandleTriggerClick}
+              onKeyDown={HandleKeyDown}>
+        <div class="arc-multiselect-tags">
+          @if (SelectedEntries.Count == 0) {
+            <text class="arc-multiselect-placeholder">{Placeholder}</text>
+          } @else {
+            @for (var chip in VisibleChips; key: chip.Index) {
+              <div class="arc-multiselect-chip">
+                <text class="arc-multiselect-chip-label">{chip.Label}</text>
+                @if (!Disabled) {
+                  <button class="arc-multiselect-chip-remove"
+                          tabindex="-1"
+                          onClick={CreateRemoveChipHandler(chip.Value)}>
+                    <ArcIcon Name={ArcIconName.X} Size={11f} />
+                  </button>
+                }
+              </div>
+            }
+            @if (OverflowTagCount > 0) {
+              <div class="arc-multiselect-overflow">
+                <text class="arc-multiselect-overflow-text">{OverflowTagLabel}</text>
+              </div>
+            }
+          }
+        </div>
+        <div class="arc-multiselect-suffix">
+          @if (!Disabled && SelectedEntries.Count > 0) {
+            <button class="arc-multiselect-clear" tabindex="-1" onClick={HandleClearClick}>
+              <ArcIcon Name={ArcIconName.X} Size={13f} />
+            </button>
+          }
+          <ArcIcon Name={Open ? ArcIconName.ChevronUp : ArcIconName.ChevronDown} Size={14f} />
+        </div>
+      </button>
+
+      @if (Open) {
+        <div class="arc-multiselect-dropdown">
+          <div class="arc-multiselect-toolbar">
+            <div class="arc-multiselect-search-row">
+              <ArcIcon Name={ArcIconName.Search} Size={13f} />
+              <input class="arc-multiselect-search"
+                     bind:value={SearchQuery}
+                     onKeyDown={HandleKeyDown} />
+            </div>
+            <div class="arc-multiselect-actions">
+              <button class="arc-multiselect-action-btn"
+                      state:disabled={Disabled}
+                      tabindex="0"
+                      onClick={SelectAll}>
+                <text class="arc-multiselect-action-text">All</text>
+              </button>
+              <button class="arc-multiselect-action-btn"
+                      state:disabled={Disabled || SelectedEntries.Count == 0}
+                      tabindex="0"
+                      onClick={ClearAll}>
+                <text class="arc-multiselect-action-text">Clear</text>
+              </button>
+            </div>
+          </div>
+
+          <scroll-view class="arc-multiselect-list">
+            @if (FilteredRows.Count == 0) {
+              <div class="arc-multiselect-empty">
+                <text class="arc-multiselect-empty-text">{EmptyText}</text>
+              </div>
+            } @else {
+              @for (var row in FilteredRows; key: row.Index) {
+                <button class="arc-multiselect-option"
+                        class:arc-multiselect-option-selected={row.IsSelected}
+                        state:disabled={Disabled || row.Option.Disabled}
+                        tabindex={Disabled || row.Option.Disabled ? -1 : 0}
+                        onClick={() => ToggleValue(row.Option.Value)}>
+                  <div class="arc-multiselect-checkbox" class:arc-multiselect-checkbox-checked={row.IsSelected}>
+                    @if (row.IsSelected) {
+                      <ArcIcon Name={ArcIconName.Check} Size={11f} />
+                    }
+                  </div>
+                  <div class="arc-multiselect-option-body">
+                    <text class="arc-multiselect-option-label">{row.Option.Label}</text>
+                    @if (!string.IsNullOrEmpty(row.Option.Description)) {
+                      <text class="arc-multiselect-option-desc">{row.Option.Description}</text>
+                    }
+                  </div>
+                </button>
+              }
+            }
+          </scroll-view>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSelectToken">
+.arc-multiselect {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  min-width: 220px;
+  gap: {token.Global.Space1};
+
+  &.arc-multiselect-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-multiselect-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: {token.ControlHeightMD};
+  padding: {token.Global.Space1} {token.Global.Space2};
+  gap: {token.Global.Space2};
+  background: {token.TriggerBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.TriggerBorder};
+  border-radius: {token.ControlRadius};
+  color: {token.Global.Foreground};
+
+  &:hover {
+    border-color: {token.TriggerHoverBorder};
+  }
+
+  &.arc-multiselect-open {
+    border-color: {token.TriggerFocusBorder};
+  }
+
+  &:disabled {
+    opacity: 0.55;
+  }
+}
+
+.arc-multiselect-tags {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  flex-grow: 1;
+  gap: {token.Global.Space1};
+}
+
+.arc-multiselect-placeholder {
+  font-size: {token.Global.TypeBase};
+  color: {token.Global.TextMuted};
+}
+
+.arc-multiselect-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: {token.ChipHeight};
+  padding: 0px {token.Global.Space2};
+  gap: {token.Global.Space1};
+  background: {token.ChipBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.ChipBorder};
+  border-radius: {token.Global.RadiusSM};
+  color: {token.ChipFg};
+}
+
+.arc-multiselect-chip-label {
+  font-size: {token.Global.TypeXS};
+  color: {token.ChipFg};
+}
+
+.arc-multiselect-chip-remove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: {token.Global.RadiusXS};
+  background: transparent;
+  color: {token.Global.TextMuted};
+
+  &:hover {
+    color: {token.Global.Foreground};
+  }
+}
+
+.arc-multiselect-overflow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: {token.ChipHeight};
+  padding: 0px {token.Global.Space2};
+  border-radius: {token.Global.RadiusSM};
+  background: {token.OptionSelectedBg};
+}
+
+.arc-multiselect-overflow-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.OptionSelectedFg};
+}
+
+.arc-multiselect-suffix {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: {token.Global.Space1};
+  color: {token.Global.TextMuted};
+}
+
+.arc-multiselect-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: {token.Global.RadiusXS};
+  background: transparent;
+  color: {token.Global.TextMuted};
+
+  &:hover {
+    background: {token.OptionHoverBg};
+    color: {token.Global.Foreground};
+  }
+}
+
+.arc-multiselect-dropdown {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Global.Space2};
+  gap: {token.Global.Space2};
+  background: {token.DropdownBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.PanelRadius};
+  box-shadow: {token.DropdownShadow};
+  z-index: 40;
+}
+
+.arc-multiselect-toolbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space2};
+}
+
+.arc-multiselect-search-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  height: {token.ControlHeightSM};
+  padding: 0px {token.Global.Space2};
+  gap: {token.Global.Space1};
+  background: {token.Global.SurfaceMuted};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.Global.RadiusSM};
+  color: {token.Global.TextMuted};
+}
+
+.arc-multiselect-search {
+  flex-grow: 1;
+  height: 20px;
+  background: transparent;
+  color: {token.Global.Foreground};
+  font-size: {token.Global.TypeSM};
+}
+
+.arc-multiselect-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: {token.Global.Space1};
+}
+
+.arc-multiselect-action-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: {token.ControlHeightSM};
+  padding: 0px {token.Global.Space2};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.Global.RadiusSM};
+  background: {token.Global.Surface};
+  color: {token.Global.Foreground};
+
+  &:hover {
+    background: {token.OptionHoverBg};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-multiselect-action-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.Foreground};
+}
+
+.arc-multiselect-list {
+  display: flex;
+  flex-direction: column;
+  max-height: {token.DropdownMaxHeight};
+  overflow-y: scroll;
+  gap: 2px;
+}
+
+.arc-multiselect-option {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: {token.OptionHeight};
+  padding: {token.OptionPaddingY} {token.OptionPaddingX};
+  gap: {token.Global.Space2};
+  border-radius: {token.Global.RadiusSM};
+  background: transparent;
+  color: {token.Global.Foreground};
+
+  &:hover {
+    background: {token.OptionHoverBg};
+  }
+
+  &.arc-multiselect-option-selected {
+    background: {token.OptionSelectedBg};
+    color: {token.OptionSelectedFg};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-multiselect-checkbox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.BorderStrong};
+  border-radius: {token.Global.RadiusSM};
+  background: {token.Global.Surface};
+  color: {token.Global.ControlGlyph};
+
+  &.arc-multiselect-checkbox-checked {
+    background: {token.Global.ControlOn};
+    border-color: {token.Global.ControlOn};
+  }
+}
+
+.arc-multiselect-option-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 2px;
+}
+
+.arc-multiselect-option-label {
+  font-size: {token.Global.TypeBase};
+  color: {token.Global.Foreground};
+}
+
+.arc-multiselect-option-desc {
+  font-size: {token.Global.TypeXS};
+  color: {token.Global.TextMuted};
+}
+
+.arc-multiselect-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Global.Space4} {token.Global.Space3};
+}
+
+.arc-multiselect-empty-text {
+  font-size: {token.Global.TypeSM};
+  color: {token.Global.TextMuted};
+}
+</style>

@@ -1,68 +1,70 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param AntMenuMode Mode = AntMenuMode.Vertical
-@param AntSiderTheme Theme = AntSiderTheme.Light
-@param bool InlineCollapsed = false
-@param float InlineIndent = 24f
-@param bool Selectable = true
-@param bool Multiple = false
-@param Action<AntMenuClickInfo>? OnClick
-@param Action<IReadOnlyList<string>>? OnSelect
-@param Action<IReadOnlyList<string>>? OnOpenChange
-
-<template>
-  <div class="ant-menu"
-       class:ant-menu-horizontal={Mode == AntMenuMode.Horizontal}
-       class:ant-menu-inline={Mode == AntMenuMode.Inline}
-       class:ant-menu-dark={Theme == AntSiderTheme.Dark}
-       class:ant-menu-inline-collapsed={InlineCollapsed}
-       onKeyDown={HandleKeyDown}>
-    @for (var row in VisibleRows; key: row.Key) {
-      @if (row.Item.Kind == AntMenuItemKind.Divider) {
-        <div class="ant-menu-divider" />
-      } @else if (row.Item.Kind == AntMenuItemKind.Group) {
-        <div class="ant-menu-group-title" style:padding={row.Padding}>
-          <text class="ant-menu-group-text">{row.Item.Label}</text>
-        </div>
-      } @else if (row.Item.Kind == AntMenuItemKind.SubMenu) {
-        <button class="ant-menu-submenu-title"
-                class:ant-menu-item-open={row.IsOpen}
-                state:disabled={row.Item.Disabled}
-                style:padding={row.Padding}
-                tabindex={row.Item.Disabled ? -1 : 0}
-                onClick={() => ToggleSubMenu(row.Item.Key)}>
-          @if (row.Item.Icon != AntIconName.None) {
-            <AntIcon Name={row.Item.Icon} Size={15f} />
-          }
-          @if (!InlineCollapsed || row.Depth > 0) {
-            <text class="ant-menu-title-content">{row.Item.Label}</text>
-            <AntIcon Name={row.IsOpen ? AntIconName.Up : AntIconName.Down} Size={12f} />
-          }
-        </button>
-      } @else {
-        <button class="ant-menu-item"
-                class:ant-menu-item-selected={row.IsSelected}
-                class:ant-menu-item-danger={row.Item.Danger}
-                state:disabled={row.Item.Disabled}
-                state:selected={row.IsSelected}
-                style:padding={row.Padding}
-                tabindex={row.Item.Disabled ? -1 : 0}
-                onClick={() => HandleItemClick(row.Item, row.KeyPath)}>
-          @if (row.Item.Icon != AntIconName.None) {
-            <AntIcon Name={row.Item.Icon} Size={15f} />
-          }
-          @if (!InlineCollapsed || row.Depth > 0) {
-            <text class="ant-menu-title-content">{row.Item.Label}</text>
-          }
-        </button>
+@component AntMenu(
+  AntMenuMode Mode = AntMenuMode.Vertical,
+  AntSiderTheme Theme = AntSiderTheme.Light,
+  bool InlineCollapsed = false,
+  float InlineIndent = 24f,
+  bool Selectable = true,
+  bool Multiple = false,
+  Action<AntMenuClickInfo>? OnClick,
+  Action<IReadOnlyList<string>>? OnSelect,
+  Action<IReadOnlyList<string>>? OnOpenChange
+) {
+  return (
+    <div class="ant-menu"
+         class:ant-menu-horizontal={Mode == AntMenuMode.Horizontal}
+         class:ant-menu-inline={Mode == AntMenuMode.Inline}
+         class:ant-menu-dark={Theme == AntSiderTheme.Dark}
+         class:ant-menu-inline-collapsed={InlineCollapsed}
+         onKeyDown={HandleKeyDown}>
+      @for (var row in VisibleRows; key: row.Key) {
+        @if (row.Item.Kind == AntMenuItemKind.Divider) {
+          <div class="ant-menu-divider" />
+        } @else if (row.Item.Kind == AntMenuItemKind.Group) {
+          <div class="ant-menu-group-title" style:padding={row.Padding}>
+            <text class="ant-menu-group-text">{row.Item.Label}</text>
+          </div>
+        } @else if (row.Item.Kind == AntMenuItemKind.SubMenu) {
+          <button class="ant-menu-submenu-title"
+                  class:ant-menu-item-open={row.IsOpen}
+                  state:disabled={row.Item.Disabled}
+                  style:padding={row.Padding}
+                  tabindex={row.Item.Disabled ? -1 : 0}
+                  onClick={() => ToggleSubMenu(row.Item.Key)}>
+            @if (row.Item.Icon != AntIconName.None) {
+              <AntIcon Name={row.Item.Icon} Size={15f} />
+            }
+            @if (!InlineCollapsed || row.Depth > 0) {
+              <text class="ant-menu-title-content">{row.Item.Label}</text>
+              <AntIcon Name={row.IsOpen ? AntIconName.Up : AntIconName.Down} Size={12f} />
+            }
+          </button>
+        } @else {
+          <button class="ant-menu-item"
+                  class:ant-menu-item-selected={row.IsSelected}
+                  class:ant-menu-item-danger={row.Item.Danger}
+                  state:disabled={row.Item.Disabled}
+                  state:selected={row.IsSelected}
+                  style:padding={row.Padding}
+                  tabindex={row.Item.Disabled ? -1 : 0}
+                  onClick={() => HandleItemClick(row.Item, row.KeyPath)}>
+            @if (row.Item.Icon != AntIconName.None) {
+              <AntIcon Name={row.Item.Icon} Size={15f} />
+            }
+            @if (!InlineCollapsed || row.Depth > 0) {
+              <text class="ant-menu-title-content">{row.Item.Label}</text>
+            }
+          </button>
+        }
       }
-    }
-  </div>
-</template>
+    </div>
+  );
+}
 
 <style scoped lang="less" token="MenuToken">
 .ant-menu {

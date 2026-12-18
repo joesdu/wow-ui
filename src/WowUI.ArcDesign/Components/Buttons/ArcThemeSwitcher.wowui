@@ -1,0 +1,125 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcThemeSwitcher"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcThemeSwitcher(
+  ArcConfigProvider? TargetConfig = null,
+  bool ShowCompactToggle = true,
+  bool ShowAccentCycle = false,
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool Disabled = false,
+  Action<ArcThemeConfig>? OnAppearanceChanged = null
+) {
+  return (
+    <div class="arc-theme-switcher"
+         class:arc-theme-switcher-sm={Size == ArcControlSize.Small}
+         class:arc-theme-switcher-lg={Size == ArcControlSize.Large}
+         data-appearance={IsDark ? "dark" : "light"}
+         data-density={IsCompact ? "compact" : "default"}>
+      <button class="arc-theme-sw-btn"
+              class:arc-theme-sw-btn-active={IsDark}
+              class:arc-theme-sw-btn-sm={Size == ArcControlSize.Small}
+              class:arc-theme-sw-btn-lg={Size == ArcControlSize.Large}
+              state:disabled={EffectiveDisabled}
+              tabindex={EffectiveDisabled ? -1 : 0}
+              onClick={ToggleAppearance}
+              onKeyDown={HandleAppearanceKeyDown}>
+        <ArcIcon Name={IsDark ? ArcIconName.Moon : ArcIconName.Sun} Size={ResolvedIconSize} />
+        <text class="arc-theme-sw-label">{IsDark ? "Dark" : "Light"}</text>
+      </button>
+      @if (ShowCompactToggle) {
+        <button class="arc-theme-sw-btn"
+                class:arc-theme-sw-btn-active={IsCompact}
+                class:arc-theme-sw-btn-sm={Size == ArcControlSize.Small}
+                class:arc-theme-sw-btn-lg={Size == ArcControlSize.Large}
+                state:disabled={EffectiveDisabled}
+                tabindex={EffectiveDisabled ? -1 : 0}
+                onClick={ToggleDensity}
+                onKeyDown={HandleDensityKeyDown}>
+          <ArcIcon Name={IsCompact ? ArcIconName.Minimize2 : ArcIconName.Maximize2} Size={ResolvedIconSize} />
+          <text class="arc-theme-sw-label">{IsCompact ? "Compact" : "Default"}</text>
+        </button>
+      }
+      @if (ShowAccentCycle) {
+        <button class="arc-theme-sw-btn"
+                class:arc-theme-sw-btn-sm={Size == ArcControlSize.Small}
+                class:arc-theme-sw-btn-lg={Size == ArcControlSize.Large}
+                state:disabled={EffectiveDisabled}
+                tabindex={EffectiveDisabled ? -1 : 0}
+                onClick={CycleAccent}
+                onKeyDown={HandleAccentKeyDown}>
+          <ArcIcon Name={ArcIconName.Palette} Size={ResolvedIconSize} />
+          <text class="arc-theme-sw-label">{AccentLabel}</text>
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcButtonToken">
+.arc-theme-switcher {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space1};
+  padding: 2px;
+  border-radius: {token.RadiusControl};
+  border-width: {token.EdgeWidth};
+  border-color: {token.DefaultBorder};
+  background: {token.SecondaryBg};
+}
+
+.arc-theme-sw-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Global.Space1};
+  height: {token.HeightMD};
+  padding: 0px {token.PaddingXSM};
+  border-radius: {token.Global.RadiusSM};
+  border-width: 0px;
+  background: transparent;
+  color: {token.TextSecondary};
+  font-size: {token.FontSizeSM};
+  font-weight: {token.FontWeight};
+
+  &:hover {
+    background: {token.GhostBgHover};
+    color: {token.DefaultColor};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-theme-sw-btn-active {
+    background: {token.DefaultBg};
+    color: {token.DefaultColor};
+    box-shadow: {token.RestingShadow};
+  }
+
+  &.arc-theme-sw-btn-sm {
+    height: {token.HeightSM};
+    padding: 0px 6px;
+    font-size: {token.Global.TypeXS};
+  }
+
+  &.arc-theme-sw-btn-lg {
+    height: {token.HeightLG};
+    padding: 0px {token.PaddingXMD};
+    font-size: {token.FontSizeMD};
+  }
+}
+
+.arc-theme-sw-label {
+  font-weight: {token.FontWeight};
+  line-height: 1.2;
+}
+</style>

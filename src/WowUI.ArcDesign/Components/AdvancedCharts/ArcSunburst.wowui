@@ -1,0 +1,163 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSunburst"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSunburst(
+  string Title = "",
+  ArcSunburstNode? Root = null,
+  float SizePx = 220f,
+  bool ShowLegend = true
+) {
+  return (
+    <div class="arc-sunburst">
+      @if (!string.IsNullOrWhiteSpace(Title)) {
+        <text class="arc-sunburst-title">{Title}</text>
+      }
+      <div class="arc-sunburst-body">
+        <div class="arc-sunburst-stage" style:width={ResolvedSize} style:height={ResolvedSize}>
+          <path ref={_canvasNode}
+                class="arc-sunburst-canvas"
+                style:width={ResolvedSize}
+                style:height={ResolvedSize} />
+          @if (ShowCenterReadout) {
+            <div class="arc-sunburst-center">
+              <text class="arc-sunburst-center-val">{CenterValueText}</text>
+              @if (!string.IsNullOrWhiteSpace(ActiveLabel)) {
+                <text class="arc-sunburst-center-label">{ActiveLabel}</text>
+              }
+            </div>
+          }
+        </div>
+        @if (ShowLegend && LegendItems.Length > 0) {
+          <div class="arc-sunburst-legend">
+            @for (var item in LegendItems; key: item.Index) {
+              <button class="arc-sunburst-legend-row"
+                      class:arc-sunburst-legend-row-selected={item.Selected}
+                      onClick={() => FocusBranch(item.Index)}>
+                <span class="arc-sunburst-swatch" style:background={item.SwatchColor} />
+                <text class="arc-sunburst-legend-label">{item.Label}</text>
+                <text class="arc-sunburst-legend-val">{item.ValueText}</text>
+              </button>
+            }
+          </div>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-sunburst {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  padding: {token.CardPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-sunburst-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-sunburst-body {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: {token.Space4};
+}
+
+.arc-sunburst-stage {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.arc-sunburst-canvas {
+  display: flex;
+  position: absolute;
+  inset: 0px;
+}
+
+.arc-sunburst-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.arc-sunburst-center-val {
+  font-size: {token.TypeLG};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-sunburst-center-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightRegular};
+  color: {token.TextMuted};
+}
+
+.arc-sunburst-legend {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+  flex-grow: 1;
+}
+
+.arc-sunburst-legend-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  padding: {token.Space1} {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &.arc-sunburst-legend-row-selected {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+  }
+}
+
+.arc-sunburst-swatch {
+  display: flex;
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusPill};
+  flex-shrink: 0;
+}
+
+.arc-sunburst-legend-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+  flex-grow: 1;
+}
+
+.arc-sunburst-legend-val {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+</style>

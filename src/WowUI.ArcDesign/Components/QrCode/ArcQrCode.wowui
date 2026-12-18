@@ -1,0 +1,139 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcQrCode"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcQrCode(
+  string Value = "",
+  float SizePx = 160f,
+  int QuietZoneModules = 2,
+  ColorRgba? ForegroundColor = null,
+  ColorRgba? BackgroundColor = null,
+  ArcQrCodeStatus Status = ArcQrCodeStatus.Active,
+  ArcQrErrorLevel ErrorLevel = ArcQrErrorLevel.M,
+  bool Bordered = true,
+  string RefreshLabel = "Refresh",
+  Action? OnRefresh = null
+) {
+  return (
+    <div ref={_containerNode}
+         class="arc-qrcode"
+         class:arc-qrcode-borderless={!Bordered}
+         data-status={StatusAttr}>
+      <path ref={_qrPathNode}
+            class="arc-qrcode-canvas"
+            style:width={InnerCanvasSizePx}
+            style:height={InnerCanvasSizePx} />
+      @if (Status != ArcQrCodeStatus.Active) {
+        <div class="arc-qrcode-overlay">
+          @if (Status == ArcQrCodeStatus.Loading) {
+            <ArcIcon Name={ArcIconName.LoaderCircle} Size={24f} Spin />
+            <text class="arc-qrcode-status-text">Loading...</text>
+          } @else if (Status == ArcQrCodeStatus.Expired) {
+            <div class="arc-qrcode-icon-warn">
+              <ArcIcon Name={ArcIconName.CircleAlert} Size={22f} />
+            </div>
+            <text class="arc-qrcode-status-text">QR code expired</text>
+            <button class="arc-qrcode-refresh" tabindex="0" onClick={HandleRefresh}>
+              <ArcIcon Name={ArcIconName.RefreshCw} Size={13f} />
+              <text class="arc-qrcode-refresh-text">{EffectiveRefreshLabel}</text>
+            </button>
+          } @else if (Status == ArcQrCodeStatus.Scanned) {
+            <div class="arc-qrcode-icon-success">
+              <ArcIcon Name={ArcIconName.CircleCheck} Size={24f} />
+            </div>
+            <text class="arc-qrcode-status-text">Scanned</text>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-qrcode {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Space3};
+  border-width: 1px;
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.Surface};
+  box-shadow: {token.ShadowResting};
+
+  &.arc-qrcode-borderless {
+    border-width: 0px;
+    box-shadow: none;
+  }
+}
+
+.arc-qrcode-canvas {
+  display: flex;
+  color: {token.Foreground};
+}
+
+.arc-qrcode-overlay {
+  position: absolute;
+  inset: 0px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space2};
+  padding: {token.Space3};
+  border-radius: {token.RadiusPanel};
+  background: fade({token.Surface}, 92%);
+  color: {token.Foreground};
+}
+
+.arc-qrcode-icon-warn {
+  display: flex;
+  color: {token.Warning};
+}
+
+.arc-qrcode-icon-success {
+  display: flex;
+  color: {token.Success};
+}
+
+.arc-qrcode-status-text {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-qrcode-refresh {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space1};
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space3};
+  border-width: 1px;
+  border-color: {token.Accent};
+  border-radius: {token.RadiusControl};
+  background: {token.Accent};
+  color: {token.AccentForeground};
+
+  &:hover {
+    background: {token.AccentStrong};
+    border-color: {token.AccentStrong};
+  }
+
+  &:focus-visible {
+    border-width: 2px;
+    border-color: {token.FocusRing};
+  }
+}
+
+.arc-qrcode-refresh-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.AccentForeground};
+}
+</style>

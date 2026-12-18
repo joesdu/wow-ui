@@ -1,0 +1,44 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTextMorph"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTextMorph(
+  IReadOnlyList<string>? Texts = null,
+  int ActiveIndex = 0,
+  int IntervalMs = 2600,
+  bool AutoCycle = false,
+  Action<int>? OnIndexChange = null
+) {
+  return (
+    <div class="arc-text-morph" data-index={NormalizedIndexAttr}>
+      <div ref={_phraseNode} class="arc-text-morph-phrase">
+        <text class="arc-text-morph-label">{CurrentText}</text>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-text-morph {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  overflow: hidden;
+}
+
+.arc-text-morph-phrase {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.arc-text-morph-label {
+  font-size: {token.Type2XL};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+</style>

@@ -1,0 +1,101 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcGauge"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcGauge(
+  double Value = 0.0,
+  double Min = 0.0,
+  double Max = 100.0,
+  string Label = "",
+  string Unit = "",
+  float SizePx = 160f,
+  ArcStatus Status = ArcStatus.Default
+) {
+  return (
+    <div class="arc-gauge" data-status={StatusName}>
+      <div class="arc-gauge-stage" style:width={ResolvedSize} style:height={ResolvedSize}>
+        <path ref={_canvasNode}
+              class="arc-gauge-canvas"
+              style:width={ResolvedSize}
+              style:height={ResolvedSize} />
+        <div class="arc-gauge-readout">
+          <div class="arc-gauge-number-row">
+            <text class="arc-gauge-value">{FormattedValue}</text>
+            @if (!string.IsNullOrEmpty(Unit)) {
+              <text class="arc-gauge-unit">{Unit}</text>
+            }
+          </div>
+          @if (!string.IsNullOrWhiteSpace(Label)) {
+            <text class="arc-gauge-label">{Label}</text>
+          }
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-gauge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: {token.CardPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-gauge-stage {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.arc-gauge-canvas {
+  display: flex;
+  position: absolute;
+  inset: 0px;
+}
+
+.arc-gauge-readout {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: {token.Space2} 0px 0px 0px;
+}
+
+.arc-gauge-number-row {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.arc-gauge-value {
+  font-size: {token.Type2XL};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-gauge-unit {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-gauge-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextMuted};
+}
+</style>

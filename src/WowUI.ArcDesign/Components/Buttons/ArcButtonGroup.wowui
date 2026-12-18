@@ -1,0 +1,51 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcButtonGroup"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcButtonGroup(
+  ArcOrientation Orientation = ArcOrientation.Horizontal,
+  bool Attached = true,
+  bool Compact = false,
+  IReadOnlyList<WowComponent>? Children = null
+) {
+  return (
+    <div class="arc-btn-group"
+         class:arc-btn-group-vertical={Orientation == ArcOrientation.Vertical}
+         class:arc-btn-group-attached={Attached}
+         class:arc-btn-group-compact={Compact}
+         data-orientation={Orientation == ArcOrientation.Vertical ? "vertical" : "horizontal"}
+         data-attached={Attached ? "true" : "false"}>
+      <slot />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcButtonToken">
+.arc-btn-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GroupGap};
+
+  &.arc-btn-group-vertical {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  &.arc-btn-group-compact {
+    gap: {token.Global.Space1};
+  }
+
+  &.arc-btn-group-attached {
+    gap: 0px;
+    padding: 2px;
+    background: {token.SecondaryBg};
+    border-width: {token.EdgeWidth};
+    border-color: {token.DefaultBorder};
+    border-radius: {token.RadiusControl};
+  }
+}
+</style>

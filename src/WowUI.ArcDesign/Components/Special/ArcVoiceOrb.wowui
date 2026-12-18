@@ -1,0 +1,111 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcVoiceOrb"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcVoiceOrb(
+  ArcVoiceOrbState State = ArcVoiceOrbState.Idle,
+  float Level = 0f,
+  float SizePx = 120f,
+  Action? OnClick = null
+) {
+  return (
+    <button class="arc-voice-orb"
+            class:arc-voice-orb-listening={State == ArcVoiceOrbState.Listening}
+            class:arc-voice-orb-thinking={State == ArcVoiceOrbState.Thinking}
+            class:arc-voice-orb-speaking={State == ArcVoiceOrbState.Speaking}
+            tabindex="0"
+            onClick={HandleClick}
+            onKeyDown={HandleKeyDown}>
+      <div class="arc-voice-orb-stage" style:width={ResolvedSize} style:height={ResolvedSize}>
+        <path ref={_orbNode}
+              class="arc-voice-orb-canvas"
+              style:width={ResolvedSize}
+              style:height={ResolvedSize} />
+        <div class="arc-voice-orb-glyph">
+          <ArcIcon Name={ActiveIcon} Size={GlyphSize} />
+        </div>
+      </div>
+      <div class="arc-voice-orb-pill">
+        <text class="arc-voice-orb-status">{StateLabel}</text>
+      </div>
+    </button>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-voice-orb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space2};
+  padding: {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusSurface};
+  background: {token.GlassBg};
+  color: {token.Foreground};
+  box-shadow: {token.GlassShadow};
+
+  &:hover {
+    border-color: {token.Accent};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-voice-orb-listening {
+    border-color: {token.Accent};
+    box-shadow: {token.GlowShadow};
+  }
+
+  &.arc-voice-orb-thinking {
+    border-color: {token.Warning};
+  }
+
+  &.arc-voice-orb-speaking {
+    border-color: {token.Success};
+  }
+}
+
+.arc-voice-orb-stage {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.arc-voice-orb-canvas {
+  display: flex;
+  position: absolute;
+  inset: 0px;
+}
+
+.arc-voice-orb-glyph {
+  display: flex;
+  position: relative;
+  z-index: 1;
+  align-items: center;
+  justify-content: center;
+  color: {token.AccentForeground};
+}
+
+.arc-voice-orb-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 10px;
+  border-radius: {token.RadiusPill};
+  background: {token.SurfaceMuted};
+}
+
+.arc-voice-orb-status {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.TextSecondary};
+}
+</style>

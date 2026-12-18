@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>WowUI.AntDesign.Mobile</RootNamespace>
+    <Description>Ant Design Mobile v5 touch-first component library (69 components across 8 categories), mobile [DesignToken] theming, SafeArea/gesture primitives, and AdmConfigProvider for WowUI.</Description>
+    <PackageTags>wowui;antd-mobile;ant-design-mobile;mobile;components;design-tokens;ui;aot;dotnet</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <AdditionalFiles Include="**\*.wowui" />
+    <AdditionalFiles Include="**\*.css;**\*.less;**\*.svg" Exclude="bin\**;obj\**" />
+    <Watch Include="**\*.wowui;**\*.css;**\*.less;**\*.svg" Exclude="bin\**;obj\**" />
+    <CompilerVisibleProperty Include="ProjectDir" />
+    <CompilerVisibleProperty Include="MSBuildProjectDirectory" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Controls\WowUI.Controls.csproj" />
+    <ProjectReference Include="..\WowUI.Compiler\WowUI.Compiler.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all" />
+  </ItemGroup>
+</Project>

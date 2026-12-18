@@ -1,0 +1,147 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcRadialMenu"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcRadialMenu(
+  IReadOnlyList<ArcMenuItem>? Items = null,
+  bool? Open = null,
+  float RadiusPx = 76f,
+  int SelectedIndex = -1,
+  Action<ArcMenuItem>? OnItemSelect = null,
+  Action<bool>? OnOpenChange = null
+) {
+  return (
+    <div class="arc-radial-root"
+         style:width={DiameterPx}
+         style:height={DiameterPx}
+         onKeyDown={HandleKeyDown}>
+      <path ref={_ringNode}
+            class="arc-radial-ring"
+            style:width={DiameterPx}
+            style:height={DiameterPx} />
+
+      <button class="arc-radial-center"
+              class:arc-radial-center-open={IsOpen}
+              tabindex="0"
+              onClick={Toggle}>
+        <ArcIcon Name={IsOpen ? ArcIconName.X : ArcIconName.Plus} Size={18f} />
+      </button>
+
+      @if (IsOpen) {
+        @for (var slotItem in PositionedItems; key: slotItem.Key) {
+          <button class="arc-radial-item"
+                  class:arc-radial-item-active={slotItem.Index == EffectiveActiveIndex}
+                  class:arc-radial-item-danger={slotItem.Item.Danger}
+                  state:disabled={slotItem.Item.Disabled}
+                  style:translateX={slotItem.OffsetX}
+                  style:translateY={slotItem.OffsetY}
+                  tabindex={slotItem.Item.Disabled ? -1 : 0}
+                  onPointerEnter={() => HoverIndex(slotItem.Index)}
+                  onPointerLeave={ClearHover}
+                  onClick={() => SelectIndex(slotItem.Index)}>
+            @if (slotItem.Item.Icon != ArcIconName.None) {
+              <ArcIcon Name={slotItem.Item.Icon} Size={16f} />
+            } @else {
+              <text class="arc-radial-item-short">{slotItem.ShortLabel}</text>
+            }
+          </button>
+        }
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMenuToken">
+.arc-radial-root {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.arc-radial-ring {
+  display: flex;
+  position: absolute;
+  top: 0px;
+  left: 0px;
+  z-index: 1;
+}
+
+.arc-radial-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  z-index: 3;
+  width: 48px;
+  height: 48px;
+  border-radius: {token.PillRadius};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  background: {token.SurfaceBg};
+  color: {token.ForegroundColor};
+  box-shadow: {token.RaisedShadow};
+
+  &:hover {
+    background: {token.ItemHoverBg};
+    border-color: {token.AccentColor};
+  }
+
+  &.arc-radial-center-open {
+    background: {token.AccentColor};
+    border-color: {token.AccentColor};
+    color: {token.AccentForegroundColor};
+  }
+}
+
+.arc-radial-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  top: 0px;
+  left: 0px;
+  z-index: 2;
+  width: 44px;
+  height: 44px;
+  border-radius: {token.PillRadius};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  background: {token.SurfaceBg};
+  color: {token.ForegroundColor};
+  box-shadow: {token.RaisedShadow};
+
+  &:hover {
+    border-color: {token.AccentColor};
+    background: {token.ItemHoverBg};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+
+  &.arc-radial-item-active {
+    background: {token.AccentColor};
+    border-color: {token.AccentColor};
+    color: {token.AccentForegroundColor};
+  }
+
+  &.arc-radial-item-danger {
+    color: {token.DangerColor};
+
+    &:hover {
+      background: {token.DangerSubtleColor};
+      border-color: {token.DangerColor};
+    }
+  }
+}
+
+.arc-radial-item-short {
+  font-size: {token.SmallFontSize};
+  font-weight: {token.Global.WeightSemibold};
+}
+</style>

@@ -1,0 +1,137 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSwipeActions"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSwipeActions(
+  ArcSwipeSide RevealedSide = ArcSwipeSide.None,
+  float SwipeThresholdPx = 36f,
+  Action<ArcSwipeAction>? OnAction = null
+) {
+  return (
+    <div class="arc-swipe-actions"
+         class:arc-swipe-leading-open={RevealedSide == ArcSwipeSide.Leading}
+         class:arc-swipe-trailing-open={RevealedSide == ArcSwipeSide.Trailing}>
+      @if (RevealedSide == ArcSwipeSide.Leading && LeadingActions.Count > 0) {
+        <div class="arc-swipe-tray arc-swipe-tray-leading">
+          @for (var action in LeadingActions; key: action.Key) {
+            <button class="arc-swipe-btn"
+                    class:arc-swipe-btn-info={action.Status == ArcStatus.Info}
+                    class:arc-swipe-btn-success={action.Status == ArcStatus.Success}
+                    class:arc-swipe-btn-warning={action.Status == ArcStatus.Warning}
+                    class:arc-swipe-btn-danger={action.Status == ArcStatus.Danger}
+                    tabindex="0"
+                    onClick={() => TriggerAction(action)}
+                    onKeyDown={(RoutedEvent e) => HandleActionKeyDown(e, action)}>
+              @if (action.Icon != ArcIconName.None) {
+                <ArcIcon Name={action.Icon} Size={14f} />
+              }
+              <text class="arc-swipe-btn-label">{action.Label}</text>
+            </button>
+          }
+        </div>
+      }
+      <div class="arc-swipe-content"
+           tabindex="0"
+           onPointerDown={HandlePointerDown}
+           onPointerMove={HandlePointerMove}
+           onPointerUp={HandlePointerUp}
+           onPointerCancel={HandlePointerCancel}
+           onKeyDown={HandleKeyDown}>
+        <slot />
+      </div>
+      @if (RevealedSide == ArcSwipeSide.Trailing && TrailingActions.Count > 0) {
+        <div class="arc-swipe-tray arc-swipe-tray-trailing">
+          @for (var action in TrailingActions; key: action.Key) {
+            <button class="arc-swipe-btn"
+                    class:arc-swipe-btn-info={action.Status == ArcStatus.Info}
+                    class:arc-swipe-btn-success={action.Status == ArcStatus.Success}
+                    class:arc-swipe-btn-warning={action.Status == ArcStatus.Warning}
+                    class:arc-swipe-btn-danger={action.Status == ArcStatus.Danger}
+                    tabindex="0"
+                    onClick={() => TriggerAction(action)}
+                    onKeyDown={(RoutedEvent e) => HandleActionKeyDown(e, action)}>
+              @if (action.Icon != ArcIconName.None) {
+                <ArcIcon Name={action.Icon} Size={14f} />
+              }
+              <text class="arc-swipe-btn-label">{action.Label}</text>
+            </button>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-swipe-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  border-radius: {token.RadiusPanel};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  background: {token.Surface};
+  overflow: hidden;
+  color: {token.Foreground};
+}
+
+.arc-swipe-content {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  padding: {token.ListItemPaddingY} {token.ListItemPaddingX};
+  background: {token.Surface};
+}
+
+.arc-swipe-tray {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+
+.arc-swipe-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 68px;
+  padding: 0px {token.Space3};
+  background: {token.SurfaceMuted};
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.Border};
+  }
+
+  &.arc-swipe-btn-info {
+    background: {token.Info};
+    color: #FFFFFF;
+  }
+
+  &.arc-swipe-btn-success {
+    background: {token.Success};
+    color: #FFFFFF;
+  }
+
+  &.arc-swipe-btn-warning {
+    background: {token.Warning};
+    color: #FFFFFF;
+  }
+
+  &.arc-swipe-btn-danger {
+    background: {token.Danger};
+    color: #FFFFFF;
+  }
+}
+
+.arc-swipe-btn-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+}
+</style>

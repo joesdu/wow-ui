@@ -1,30 +1,30 @@
-@namespace WowUI.Demo.Shared
+@namespace WowUI.Demo.Shared;
 
-@param string Title = "Card"
-@param bool Elevated = false
+@component WowCard(
+  string Title = "Card",
+  bool Elevated = false
+) {
+  public int ParameterUpdateCount { get; private set; }
 
-<script>
-public int ParameterUpdateCount { get; private set; }
-
-public override void OnParametersUpdated()
-{
+  public override void OnParametersUpdated()
+  {
     ParameterUpdateCount++;
-}
-</script>
+  }
 
-<template>
-  <div class="wow-card" class:elevated={Elevated}>
-    <div class="wow-card-header">
-      <slot name="header"><text class="wow-card-title">{Title}</text></slot>
+  return (
+    <div class="wow-card" class:elevated={Elevated}>
+      <div class="wow-card-header">
+        <slot name="header"><text class="wow-card-title">{Title}</text></slot>
+      </div>
+      <div class="wow-card-body">
+        <slot><text class="wow-card-empty">Empty Card</text></slot>
+      </div>
+      <div class="wow-card-footer">
+        <slot name="footer" />
+      </div>
     </div>
-    <div class="wow-card-body">
-      <slot><text class="wow-card-empty">Empty Card</text></slot>
-    </div>
-    <div class="wow-card-footer">
-      <slot name="footer" />
-    </div>
-  </div>
-</template>
+  );
+}
 
 <style scoped lang="less" token="AliasToken">
 @pad: {token.PaddingMD};

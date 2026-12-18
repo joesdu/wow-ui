@@ -1,0 +1,143 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcGlassTabBar"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcGlassTabBar(
+  IReadOnlyList<ArcSpecialTabItem>? Items = null,
+  string? ActiveKey = null,
+  Action<string>? OnChange = null
+) {
+  return (
+    <div class="arc-glass-tabbar" tabindex="0" onKeyDown={HandleKeyDown}>
+      <div class="arc-glass-tabbar-sheen" />
+      <div class="arc-glass-tabbar-row">
+        @for (var tab in TabViews; key: tab.Item.Key) {
+          <button class="arc-glass-tab"
+                  class:arc-glass-tab-active={tab.Active}
+                  state:selected={tab.Active}
+                  state:disabled={tab.Item.Disabled}
+                  tabindex={tab.Item.Disabled ? -1 : 0}
+                  onClick={() => SelectTab(tab.Item.Key)}>
+            <div class="arc-glass-tab-inner">
+              @if (tab.Item.Icon != ArcIconName.None) {
+                <ArcIcon Name={tab.Item.Icon} Size={15f} />
+              }
+              <text class="arc-glass-tab-label">{tab.Item.Label}</text>
+              @if (!string.IsNullOrEmpty(tab.Item.Badge)) {
+                <div class="arc-glass-tab-badge">
+                  <text class="arc-glass-tab-badge-text">{tab.Item.Badge}</text>
+                </div>
+              }
+            </div>
+            @if (tab.Active) {
+              <div class="arc-glass-tab-indicator" />
+            }
+          </button>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-glass-tabbar {
+  display: flex;
+  flex-direction: column;
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusPanel};
+  background: {token.GlassBg};
+  box-shadow: {token.GlassShadow};
+  overflow: hidden;
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-glass-tabbar-sheen {
+  height: 1px;
+  background: {token.GlassSheen};
+  flex-shrink: 0;
+}
+
+.arc-glass-tabbar-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  padding: {token.Space1};
+}
+
+.arc-glass-tab {
+  display: flex;
+  position: relative;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: {token.ControlSizeMD};
+  padding: 0px {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.GlassHoverBg};
+    color: {token.Foreground};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-glass-tab-active {
+    background: {token.GlassActiveBg};
+    border-color: {token.GlassBorder};
+    color: {token.Foreground};
+    box-shadow: {token.ShadowResting};
+  }
+}
+
+.arc-glass-tab-inner {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-glass-tab-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  line-height: {token.LeadingDisplay};
+}
+
+.arc-glass-tab-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: {token.RadiusPill};
+  background: {token.AccentSubtle};
+}
+
+.arc-glass-tab-badge-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Accent};
+}
+
+.arc-glass-tab-indicator {
+  position: absolute;
+  bottom: 2px;
+  left: 10px;
+  right: 10px;
+  height: 2px;
+  border-radius: {token.RadiusPill};
+  background: {token.Accent};
+}
+</style>

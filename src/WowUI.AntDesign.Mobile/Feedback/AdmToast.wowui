@@ -1,0 +1,81 @@
+@namespace WowUI.AntDesign.Mobile;
+@inherits AdmWowComponentBase;
+@using System;
+
+@component AdmToast(
+  bool Visible = false,
+  string Content = "",
+  AdmToastIcon Icon = AdmToastIcon.None,
+  AdmToastPosition Position = AdmToastPosition.Center,
+  int Duration = 2000,
+  Action? OnClose = null
+) {
+  return (
+    <div class="adm-toast-host">
+      @if (Visible) {
+        <div
+          class="adm-toast-overlay"
+          class:adm-toast-top={Position == AdmToastPosition.Top}
+          class:adm-toast-center={Position == AdmToastPosition.Center}
+          class:adm-toast-bottom={Position == AdmToastPosition.Bottom}
+        >
+          <div class="adm-toast-main">
+            @if (Icon != AdmToastIcon.None) {
+              <div class="adm-toast-icon">
+                <AdmIcon Name={ResolveIconName()} Size={32f} />
+              </div>
+            }
+            @if (!string.IsNullOrEmpty(Content)) {
+              <text class="adm-toast-text">{Content}</text>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.adm-toast-host {
+  flex-direction: column;
+}
+.adm-toast-overlay {
+  position: fixed;
+  inset: 0px;
+  flex-direction: column;
+  align-items: center;
+  padding: 64px 24px;
+  z-index: 1200;
+}
+.adm-toast-top {
+  justify-content: flex-start;
+}
+.adm-toast-center {
+  justify-content: center;
+}
+.adm-toast-bottom {
+  justify-content: flex-end;
+}
+.adm-toast-main {
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  min-width: 96px;
+  max-width: 240px;
+  padding: 12px 16px;
+  border-radius: {token.RadiusM};
+  background: #000000B3;
+  color: {token.ColorWhite};
+}
+.adm-toast-icon {
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  color: {token.ColorWhite};
+}
+.adm-toast-text {
+  font-size: {token.FontSizeMD};
+  color: {token.ColorWhite};
+}
+</style>

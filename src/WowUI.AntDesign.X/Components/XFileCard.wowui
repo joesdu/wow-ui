@@ -1,0 +1,135 @@
+@namespace WowUI.AntDesign.X;
+@inherits XComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component XFileCard(
+  XAttachmentItem? Item,
+  XFileCardSize Size = XFileCardSize.Default,
+  bool Removable = true,
+  Action<XAttachmentItem>? OnRemove,
+  Action<XAttachmentItem>? OnClick
+) {
+  return (
+    <div ref={_cardNode}
+         class="x-file-card"
+         class:x-file-card-sm={Size == XFileCardSize.Small}
+         class:x-file-card-uploading={EffectiveItem.Status == XAttachmentStatus.Uploading}
+         class:x-file-card-error={EffectiveItem.Status == XAttachmentStatus.Error}
+         data-uid={EffectiveItem.Uid}
+         data-status={StatusName}
+         onClick={HandleCardClick}>
+      <div class="x-file-card-badge">
+        <text class="x-file-card-ext">{FileExtensionBadge}</text>
+      </div>
+      <div class="x-file-card-info">
+        <text class="x-file-card-name">{EffectiveItem.Name}</text>
+        <text class="x-file-card-meta">{MetaSummary}</text>
+      </div>
+      @if (Removable) {
+        <button ref={_removeBtnNode}
+                class="x-file-card-remove"
+                data-action="remove"
+                tabindex="0"
+                onClick={HandleRemoveClick}>
+          <text class="x-file-card-remove-text">x</text>
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="XThemeToken">
+.x-file-card {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: {token.Alias.BorderRadiusLG};
+  border-width: 1px;
+  border-color: {token.BubbleBorderColor};
+  background: {token.Alias.ColorBgContainer};
+
+  &.x-file-card-sm {
+    padding: 4px 8px;
+    gap: 6px;
+  }
+
+  &.x-file-card-uploading {
+    border-color: {token.Alias.ColorPrimaryBorder};
+    background: {token.Alias.ColorPrimaryBg};
+  }
+
+  &.x-file-card-error {
+    border-color: {token.Alias.ColorErrorBorder};
+    background: {token.Alias.ColorErrorBg};
+  }
+}
+
+.x-file-card-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  background: {token.SourceChipBg};
+  color: {token.Alias.ColorPrimary};
+  flex-shrink: 0;
+}
+
+.x-file-card-sm .x-file-card-badge {
+  width: 24px;
+  height: 24px;
+}
+
+.x-file-card-ext {
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.x-file-card-info {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 2px;
+}
+
+.x-file-card-name {
+  font-size: {token.Alias.FontSize};
+  font-weight: 500;
+  color: {token.Alias.ColorText};
+}
+
+.x-file-card-meta {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorTextSecondary};
+}
+
+.x-file-card-error .x-file-card-meta {
+  color: {token.Alias.ColorError};
+}
+
+.x-file-card-remove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  background: transparent;
+  color: {token.Alias.ColorTextTertiary};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.Alias.ColorFillSecondary};
+    color: {token.Alias.ColorText};
+  }
+}
+
+.x-file-card-remove-text {
+  font-size: {token.Alias.FontSizeSM};
+  font-weight: 600;
+}
+</style>

@@ -1,0 +1,246 @@
+using System.Globalization;
+using WowUI.Core;
+using WowUI.Reactive;
+using WowUI.Style;
+
+namespace WowUI.ArcDesign;
+
+/// <summary>Uploaded or queued file entry managed by <see cref="ArcFileDropzone"/>.</summary>
+public sealed record ArcUploadedFile(
+    string Id,
+    string Name,
+    long SizeBytes,
+    string? ContentType = null,
+    string? Error = null);
+
+/// <summary>
+/// File drop and browse zone (<c>ArcFileDropzone.wowui</c> + <c>ArcFileDropzone.wowui.cs</c>)
+/// with extension filtering, file-size validation, multi-file management, and removable file list.
+/// </summary>
+public partial class ArcFileDropzone
+{
+    private readonly ArcScopedState<ArcUploadedFile[]> _localFiles = new(Array.Empty<ArcUploadedFile>());
+    private readonly ArcScopedState<bool> _dragActive = new(false);
+    private readonly ArcScopedState<string?> _validationError = new(null);
+    private IReadOnlyList<ArcUploadedFile>? _lastSyncedFiles;
+
+    /// <summary>Currently managed files in the dropzone.</summary>
+    public IReadOnlyList<ArcUploadedFile> CurrentFiles => _localFiles.Value;
+
+    /// <summary>True while a file drag gesture is active over the dropzone.</summary>
+    public bool IsDragActive => _dragActive.Value;
+
+    /// <summary>Latest validation error message produced by <see cref="AddFiles"/>, if any.</summary>
+    public string? ValidationError => _validationError.Value;
+
+    internal string EffectiveHint
+    {
+        get
+        {
+            if (!string.IsNullOrEmpty(Hint)) return Hint;
+            var parts = new List<string>(2);
+            if (AcceptExtensions is { Count: > 0 } exts)
+            {
+                parts.Add("Accepts " + string.Join(", ", exts));
+            }
+            if (MaxFileSizeBytes > 0)
+            {
+                parts.Add("Max " + FormatByteSize(MaxFileSizeBytes));
+            }
+            return parts.Count > 0 ? string.Join(" · ", parts) : string.Empty;
+        }
+    }
+
+    /// <summary>Updates the visual drag-over active state (e.g. from host OS drag/drop hooks).</summary>
+    public void SetDragActive(bool active)
+    {
+        if (!Disabled)
+        {
+            _dragActive.Value = active;
+        }
+    }
+
+    /// <summary>
+    /// Validates and adds <paramref name="incoming"/> files against <see cref="AcceptExtensions"/>,
+    /// <see cref="MaxFileSizeBytes"/>, and <see cref="Multiple"/>. Returns the accepted files.
+    /// </summary>
+    public IReadOnlyList<ArcUploadedFile> AddFiles(IReadOnlyList<ArcUploadedFile> incoming)
+    {
+        ArgumentNullException.ThrowIfNull(incoming);
+        if (Disabled || incoming.Count == 0)
+        {
+            return Array.Empty<ArcUploadedFile>();
+        }
+
+        var accepted = new List<ArcUploadedFile>(incoming.Count);
+        string? firstError = null;
+
+        for (var i = 0; i < incoming.Count; i++)
+        {
+            var file = incoming[i];
+            if (!IsExtensionAllowed(file.Name, AcceptExtensions))
+            {
+                firstError ??= $"File '{file.Name}' has an unsupported extension.";
+                continue;
+            }
+            if (MaxFileSizeBytes > 0 && file.SizeBytes > MaxFileSizeBytes)
+            {
+                firstError ??= $"File '{file.Name}' exceeds maximum size of {FormatByteSize(MaxFileSizeBytes)}.";
+                continue;
+            }
+
+            accepted.Add(file);
+            if (!Multiple)
+            {
+                break;
+            }
+        }
+
+        _validationError.Value = firstError;
+
+        if (accepted.Count == 0)
+        {
+            return Array.Empty<ArcUploadedFile>();
+        }
+
+        ArcUploadedFile[] nextList;
+        if (Multiple)
+        {
+            var prev = _localFiles.Peek();
+            nextList = new ArcUploadedFile[prev.Length + accepted.Count];
+            Array.Copy(prev, nextList, prev.Length);
+            for (var i = 0; i < accepted.Count; i++)
+            {
+                nextList[prev.Length + i] = accepted[i];
+            }
+        }
+        else
+        {
+            nextList = [accepted[0]];
+        }
+
+        _localFiles.Value = nextList;
+        OnFilesAdded?.Invoke(accepted);
+        return accepted;
+    }
+
+    /// <summary>Removes the file with identifier <paramref name="id"/> and invokes <see cref="OnFileRemoved"/>.</summary>
+    public bool RemoveFile(string id)
+    {
+        if (Disabled || string.IsNullOrEmpty(id)) return false;
+        var current = _localFiles.Peek();
+        var index = -1;
+        for (var i = 0; i < current.Length; i++)
+        {
+            if (string.Equals(current[i].Id, id, StringComparison.Ordinal))
+            {
+                index = i;
+                break;
+            }
+        }
+        if (index < 0) return false;
+
+        var removed = current[index];
+        var next = new ArcUploadedFile[current.Length - 1];
+        if (index > 0) Array.Copy(current, 0, next, 0, index);
+        if (index + 1 < current.Length) Array.Copy(current, index + 1, next, index, current.Length - index - 1);
+
+        _localFiles.Value = next;
+        OnFileRemoved?.Invoke(removed);
+        return true;
+    }
+
+    /// <summary>Clears all files and validation error messages.</summary>
+    public void ClearFiles()
+    {
+        _localFiles.Value = Array.Empty<ArcUploadedFile>();
+        _validationError.Value = null;
+    }
+
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    {
+        AttachArena(ctx.Arena);
+        _lastSyncedFiles = Files;
+        _localFiles.Value = Files is not null ? [.. Files] : Array.Empty<ArcUploadedFile>();
+        _localFiles.Attach(ref disposables);
+        _dragActive.Attach(ref disposables);
+        _validationError.Attach(ref disposables);
+    }
+
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        var scheduler = ReactiveScheduler.Current;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var next = Files;
+            if (!ReferenceEquals(next, _lastSyncedFiles))
+            {
+                _lastSyncedFiles = next;
+                _localFiles.Value = next is not null ? [.. next] : Array.Empty<ArcUploadedFile>();
+            }
+        }, scheduler));
+
+        ApplyRootSemantics(ctx.Arena, rootNode, role: SemanticsRole.Group, name: "File Dropzone", isEnabled: !Disabled);
+        BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+    }
+
+    protected override void RegisterOwnStyleSheet(
+        NodeArena arena,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        ArcConfigProvider? config)
+    {
+        var global = ResolveArcToken(in theme, config, out var patchHash);
+        var token = ArcEditorToken.FromGlobal(in global);
+        ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+    }
+
+    private void HandleBrowseClick()
+    {
+        if (Disabled) return;
+        OnBrowseRequest?.Invoke();
+    }
+
+    private void HandleZoneEnter()
+    {
+        if (!Disabled) _dragActive.Value = true;
+    }
+
+    private void HandleZoneLeave() => _dragActive.Value = false;
+
+    private static bool IsExtensionAllowed(string fileName, IReadOnlyList<string>? allowed)
+    {
+        if (allowed is null || allowed.Count == 0) return true;
+        var ext = Path.GetExtension(fileName);
+        if (string.IsNullOrEmpty(ext)) return false;
+
+        for (var i = 0; i < allowed.Count; i++)
+        {
+            var candidate = allowed[i]?.Trim();
+            if (string.IsNullOrEmpty(candidate)) continue;
+            if (string.Equals(candidate, "*", StringComparison.Ordinal) || string.Equals(candidate, ".*", StringComparison.Ordinal))
+            {
+                return true;
+            }
+            var normalized = candidate.StartsWith('.') ? candidate : "." + candidate;
+            if (string.Equals(ext, normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static string FormatFileMeta(ArcUploadedFile file)
+        => string.IsNullOrEmpty(file.Error) ? FormatByteSize(file.SizeBytes) : file.Error;
+
+    /// <summary>Formats a byte count into a compact human-readable label (e.g. <c>1.4 MB</c>).</summary>
+    public static string FormatByteSize(long bytes)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        if (bytes < 1024L) return string.Create(inv, $"{Math.Max(0L, bytes)} B");
+        if (bytes < 1024L * 1024L) return string.Create(inv, $"{bytes / 1024.0:0.#} KB");
+        if (bytes < 1024L * 1024L * 1024L) return string.Create(inv, $"{bytes / (1024.0 * 1024.0):0.##} MB");
+        return string.Create(inv, $"{bytes / (1024.0 * 1024.0 * 1024.0):0.##} GB");
+    }
+}

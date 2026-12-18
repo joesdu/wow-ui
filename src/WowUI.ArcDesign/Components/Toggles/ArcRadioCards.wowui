@@ -1,0 +1,189 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcRadioCards"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcRadioCards<TValue>(
+  IReadOnlyList<ArcRadioCardOption<TValue>>? Options = null,
+  TValue? Value = default,
+  int Columns = 2,
+  bool Disabled = false,
+  Action<TValue>? OnChange = null
+) {
+  return (
+    <div class="arc-radio-cards"
+         class:arc-radio-cards-cols-1={Columns <= 1}
+         class:arc-radio-cards-cols-2={Columns == 2}
+         class:arc-radio-cards-cols-3={Columns == 3}
+         class:arc-radio-cards-cols-4={Columns == 4}
+         state:disabled={EffectiveDisabled}
+         onKeyDown={HandleKeyDown}>
+      @for (var card in CardViews; key: card.Index) {
+        <button class="arc-radio-card"
+                class:arc-radio-card-selected={card.Selected}
+                state:checked={card.Selected}
+                state:selected={card.Selected}
+                state:disabled={card.Disabled}
+                tabindex={card.Disabled ? -1 : 0}
+                onClick={() => SelectIndex(card.Index)}>
+          <div class="arc-radio-card-header">
+            <div class="arc-radio-card-title-row">
+              @if (card.Icon != ArcIconName.None) {
+                <div class="arc-radio-card-icon" class:arc-radio-card-icon-selected={card.Selected}>
+                  <ArcIcon Name={card.Icon} Size={16f} />
+                </div>
+              }
+              <text class="arc-radio-card-title">{card.Title}</text>
+              @if (!string.IsNullOrEmpty(card.Badge)) {
+                <span class="arc-radio-card-badge">{card.Badge}</span>
+              }
+            </div>
+            <div class="arc-radio-card-indicator" class:arc-radio-card-indicator-selected={card.Selected}>
+              @if (card.Selected) {
+                <div class="arc-radio-card-dot" />
+              }
+            </div>
+          </div>
+          @if (!string.IsNullOrEmpty(card.Description)) {
+            <text class="arc-radio-card-desc">{card.Description}</text>
+          }
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcToggleToken">
+.arc-radio-cards {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: {token.Global.Space3};
+  width: 100%;
+
+  &.arc-radio-cards-cols-1 {
+    grid-template-columns: repeat(1, 1fr);
+  }
+
+  &.arc-radio-cards-cols-2 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  &.arc-radio-cards-cols-3 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  &.arc-radio-cards-cols-4 {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.arc-radio-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: {token.Global.Space2};
+  padding: {token.Global.CardPadding};
+  border-radius: {token.RadiusPanel};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+    background: {token.SurfaceMuted};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-radio-card-selected {
+    border-color: {token.Accent};
+    background: {token.AccentSubtle};
+  }
+}
+
+.arc-radio-card-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Global.Space2};
+  width: 100%;
+}
+
+.arc-radio-card-title-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space2};
+  flex-grow: 1;
+}
+
+.arc-radio-card-icon {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  color: {token.TextSecondary};
+
+  &.arc-radio-card-icon-selected {
+    color: {token.Accent};
+  }
+}
+
+.arc-radio-card-title {
+  font-size: {token.Global.TypeBase};
+  font-weight: {token.Global.WeightSemibold};
+  line-height: 1.3;
+  color: {token.Foreground};
+}
+
+.arc-radio-card-badge {
+  padding: 2px 6px;
+  border-radius: {token.RadiusPill};
+  background: {token.AccentSubtle};
+  color: {token.Accent};
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-radio-card-indicator {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: {token.RadioSize};
+  height: {token.RadioSize};
+  border-radius: {token.RadiusPill};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderStrong};
+  background: {token.Surface};
+
+  &.arc-radio-card-indicator-selected {
+    border-color: {token.ControlOn};
+    background: {token.ControlOn};
+  }
+}
+
+.arc-radio-card-dot {
+  width: {token.RadioDotSize};
+  height: {token.RadioDotSize};
+  border-radius: {token.RadiusPill};
+  background: {token.ControlGlyph};
+}
+
+.arc-radio-card-desc {
+  font-size: {token.Global.TypeSM};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondary};
+}
+</style>

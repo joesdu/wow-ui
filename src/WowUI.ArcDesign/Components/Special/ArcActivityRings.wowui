@@ -1,0 +1,122 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcActivityRings"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcActivityRings(
+  IReadOnlyList<ArcRingMetric>? Rings = null,
+  float SizePx = 168f,
+  bool ShowLegend = true
+) {
+  return (
+    <div class="arc-activity-rings">
+      <div class="arc-activity-rings-stage" style:width={ResolvedSize} style:height={ResolvedSize}>
+        <path ref={_canvasNode}
+              class="arc-activity-rings-canvas"
+              style:width={ResolvedSize}
+              style:height={ResolvedSize} />
+        <div class="arc-activity-rings-center">
+          <text class="arc-activity-rings-avg">{AverageLabel}</text>
+          <text class="arc-activity-rings-sub">AVG</text>
+        </div>
+      </div>
+      @if (ShowLegend && LegendViews.Length > 0) {
+        <div class="arc-activity-rings-legend">
+          @for (var item in LegendViews; key: item.Index) {
+            <div class="arc-activity-rings-legend-row">
+              <div class="arc-activity-rings-swatch" style:background={item.Color} />
+              <text class="arc-activity-rings-legend-label">{item.Label}</text>
+              <text class="arc-activity-rings-legend-value">{item.ValueText}</text>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-activity-rings {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space4};
+  padding: {token.CardPadding};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.Surface};
+  color: {token.Foreground};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-activity-rings-stage {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.arc-activity-rings-canvas {
+  display: flex;
+  position: absolute;
+  inset: 0px;
+}
+
+.arc-activity-rings-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.arc-activity-rings-avg {
+  font-size: {token.TypeLG};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-activity-rings-sub {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextMuted};
+}
+
+.arc-activity-rings-legend {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: {token.Space2};
+}
+
+.arc-activity-rings-legend-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-activity-rings-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: {token.RadiusPill};
+  flex-shrink: 0;
+}
+
+.arc-activity-rings-legend-label {
+  flex-grow: 1;
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-activity-rings-legend-value {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.TextSecondary};
+}
+</style>

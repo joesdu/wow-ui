@@ -1,0 +1,164 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcBadge"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcBadge(
+  string? Text = null,
+  ArcStatus Status = ArcStatus.Default,
+  ArcBadgeVariant Variant = ArcBadgeVariant.Subtle,
+  bool Dot = false,
+  bool Pill = false,
+  int? Count = null,
+  int OverflowCount = 99,
+  ArcIconName Icon = ArcIconName.None
+) {
+  return (
+    <span class="arc-badge"
+          class:arc-badge-pill={Pill}
+          class:arc-badge-solid={Variant == ArcBadgeVariant.Solid}
+          class:arc-badge-outline={Variant == ArcBadgeVariant.Outline}
+          class:arc-badge-info={Status == ArcStatus.Info}
+          class:arc-badge-success={Status == ArcStatus.Success}
+          class:arc-badge-warning={Status == ArcStatus.Warning}
+          class:arc-badge-danger={Status == ArcStatus.Danger}>
+      @if (Dot) {
+        <span class="arc-badge-dot" />
+      }
+      @if (Icon != ArcIconName.None) {
+        <ArcIcon Name={Icon} Size={12f} />
+      }
+      @if (!string.IsNullOrEmpty(DisplayLabel)) {
+        <text class="arc-badge-text">{DisplayLabel}</text>
+      }
+      <slot />
+    </span>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-badge {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: {token.RadiusSM};
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  background: {token.SurfaceMuted};
+  color: {token.Foreground};
+  flex-shrink: 0;
+
+  &.arc-badge-pill {
+    border-radius: {token.RadiusPill};
+  }
+
+  &.arc-badge-info {
+    background: {token.InfoSubtle};
+    color: {token.Info};
+  }
+
+  &.arc-badge-success {
+    background: {token.SuccessSubtle};
+    color: {token.Success};
+  }
+
+  &.arc-badge-warning {
+    background: {token.WarningSubtle};
+    color: {token.Warning};
+  }
+
+  &.arc-badge-danger {
+    background: {token.DangerSubtle};
+    color: {token.Danger};
+  }
+
+  &.arc-badge-solid {
+    background: {token.Accent};
+    color: {token.AccentForeground};
+
+    &.arc-badge-info {
+      background: {token.Info};
+      color: #FFFFFF;
+    }
+
+    &.arc-badge-success {
+      background: {token.Success};
+      color: #FFFFFF;
+    }
+
+    &.arc-badge-warning {
+      background: {token.Warning};
+      color: #FFFFFF;
+    }
+
+    &.arc-badge-danger {
+      background: {token.Danger};
+      color: #FFFFFF;
+    }
+  }
+
+  &.arc-badge-outline {
+    background: transparent;
+    border-color: {token.Border};
+    color: {token.Foreground};
+
+    &.arc-badge-info {
+      border-color: {token.Info};
+      color: {token.Info};
+    }
+
+    &.arc-badge-success {
+      border-color: {token.Success};
+      color: {token.Success};
+    }
+
+    &.arc-badge-warning {
+      border-color: {token.Warning};
+      color: {token.Warning};
+    }
+
+    &.arc-badge-danger {
+      border-color: {token.Danger};
+      color: {token.Danger};
+    }
+  }
+}
+
+.arc-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: {token.RadiusPill};
+  background: {token.TextSecondary};
+  flex-shrink: 0;
+}
+
+.arc-badge-info .arc-badge-dot {
+  background: {token.Info};
+}
+
+.arc-badge-success .arc-badge-dot {
+  background: {token.Success};
+}
+
+.arc-badge-warning .arc-badge-dot {
+  background: {token.Warning};
+}
+
+.arc-badge-danger .arc-badge-dot {
+  background: {token.Danger};
+}
+
+.arc-badge-solid .arc-badge-dot {
+  background: {token.AccentForeground};
+}
+
+.arc-badge-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  line-height: {token.LeadingDisplay};
+}
+</style>

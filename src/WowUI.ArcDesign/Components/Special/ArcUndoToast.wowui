@@ -1,0 +1,143 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcUndoToast"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcUndoToast(
+  string Message = "",
+  string UndoLabel = "Undo",
+  int RemainingMs = 5000,
+  int DurationMs = 5000,
+  bool Visible = true,
+  TimeProvider? TimeProvider = null,
+  Action? OnUndo = null,
+  Action? OnExpire = null
+) {
+  return (
+    <div class="arc-undo-toast-host">
+      @if (Visible) {
+        <div class="arc-undo-toast">
+          <div class="arc-undo-toast-row">
+            <div class="arc-undo-toast-icon">
+              <ArcIcon Name={ArcIconName.Info} Size={15f} />
+            </div>
+            <text class="arc-undo-toast-message">{Message}</text>
+            <button class="arc-undo-toast-undo" tabindex="0" onClick={TriggerUndo}>
+              <ArcIcon Name={ArcIconName.Undo2} Size={13f} />
+              <text class="arc-undo-toast-undo-label">{UndoLabel}</text>
+            </button>
+            <button class="arc-undo-toast-close" tabindex="0" onClick={Dismiss}>
+              <ArcIcon Name={ArcIconName.X} Size={13f} />
+            </button>
+          </div>
+          <div class="arc-undo-toast-bar-track">
+            <div class="arc-undo-toast-bar-fill" style:width={BarWidthLength} />
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-undo-toast-host {
+  display: flex;
+  flex-direction: column;
+}
+
+.arc-undo-toast {
+  display: flex;
+  flex-direction: column;
+  min-width: 280px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusPanel};
+  background: {token.GlassBgStrong};
+  color: {token.Foreground};
+  box-shadow: {token.ShadowFloating};
+  overflow: hidden;
+}
+
+.arc-undo-toast-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+  padding: {token.Space3} {token.Space4};
+}
+
+.arc-undo-toast-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: {token.Accent};
+  flex-shrink: 0;
+}
+
+.arc-undo-toast-message {
+  flex-grow: 1;
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  line-height: {token.LeadingBody};
+  color: {token.Foreground};
+}
+
+.arc-undo-toast-undo {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Accent};
+  border-radius: {token.RadiusControl};
+  background: {token.AccentSubtle};
+  color: {token.Accent};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.Accent};
+    color: {token.AccentForeground};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-undo-toast-undo-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+}
+
+.arc-undo-toast-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextMuted};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.GlassHoverBg};
+    color: {token.Foreground};
+  }
+}
+
+.arc-undo-toast-bar-track {
+  display: flex;
+  height: 3px;
+  width: 100%;
+  background: {token.ControlTrack};
+}
+
+.arc-undo-toast-bar-fill {
+  height: 100%;
+  background: {token.Accent};
+}
+</style>

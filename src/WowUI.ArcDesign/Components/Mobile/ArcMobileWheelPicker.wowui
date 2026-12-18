@@ -1,0 +1,174 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMobileWheelPicker"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMobileWheelPicker(
+  string Title = "",
+  IReadOnlyList<string>? Options = null,
+  int SelectedIndex = 0,
+  int VisibleRows = 5,
+  Action<int>? OnChange = null
+) {
+  return (
+    <div class="arc-mobile-wheel"
+         tabindex="0"
+         onKeyDown={HandleKeyDown}
+         onScroll={HandleScroll}
+         onPointerDown={HandlePointerDown}
+         onPointerMove={HandlePointerMove}
+         onPointerUp={HandlePointerUp}
+         onPointerCancel={HandlePointerCancel}>
+      <div class="arc-mobile-wheel-header">
+        <button class="arc-mobile-wheel-step-btn"
+                tabindex="0"
+                state:disabled={!CanSelectPrevious}
+                onClick={SelectPrevious}>
+          <ArcIcon Name={ArcIconName.ChevronUp} Size={18f} />
+        </button>
+        <text class="arc-mobile-wheel-title">{Title}</text>
+        <button class="arc-mobile-wheel-step-btn"
+                tabindex="0"
+                state:disabled={!CanSelectNext}
+                onClick={SelectNext}>
+          <ArcIcon Name={ArcIconName.ChevronDown} Size={18f} />
+        </button>
+      </div>
+      <div class="arc-mobile-wheel-divider" />
+      <div class="arc-mobile-wheel-viewport">
+        @for (var row in VisibleSlots; key: row.SlotKey) {
+          @if (row.IsValid) {
+            <button class="arc-mobile-wheel-row"
+                    class:arc-mobile-wheel-row-selected={row.Distance == 0}
+                    class:arc-mobile-wheel-row-near={row.Distance == 1}
+                    class:arc-mobile-wheel-row-far={row.Distance >= 2}
+                    state:selected={row.Distance == 0}
+                    tabindex="-1"
+                    onClick={() => SelectIndex(row.OptionIndex)}>
+              <text class="arc-mobile-wheel-row-label"
+                    class:arc-mobile-wheel-row-label-selected={row.Distance == 0}>{row.Label}</text>
+            </button>
+          } @else {
+            <div class="arc-mobile-wheel-row arc-mobile-wheel-row-empty" />
+          }
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMobileToken">
+.arc-mobile-wheel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  background: {token.Surface};
+  border-width: {token.BorderWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  color: {token.Foreground};
+  overflow: hidden;
+}
+
+.arc-mobile-wheel-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: {token.TouchTargetHeight};
+  padding: 0px {token.CompactPadding};
+  gap: {token.Gap};
+  background: {token.SurfaceRaised};
+}
+
+.arc-mobile-wheel-title {
+  flex-grow: 1;
+  font-size: {token.FontSizeBase};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-mobile-wheel-step-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: {token.TouchTargetHeight};
+  height: {token.TouchTargetHeight};
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.Accent};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+}
+
+.arc-mobile-wheel-divider {
+  height: {token.BorderWidth};
+  width: 100%;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-mobile-wheel-viewport {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: {token.CompactPadding} {token.PaddingX};
+  gap: 2px;
+}
+
+.arc-mobile-wheel-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: {token.WheelRowHeight};
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.TextMuted};
+
+  &.arc-mobile-wheel-row-selected {
+    background: {token.AccentSubtle};
+    color: {token.Foreground};
+    opacity: 1;
+  }
+
+  &.arc-mobile-wheel-row-near {
+    color: {token.TextSecondary};
+    opacity: 0.72;
+  }
+
+  &.arc-mobile-wheel-row-far {
+    color: {token.TextMuted};
+    opacity: 0.42;
+  }
+}
+
+.arc-mobile-wheel-row-empty {
+  opacity: 0;
+}
+
+.arc-mobile-wheel-row-label {
+  font-size: {token.FontSizeBase};
+  font-weight: {token.WeightRegular};
+  line-height: {token.LeadingDisplay};
+  color: {token.TextSecondary};
+
+  &.arc-mobile-wheel-row-label-selected {
+    font-size: {token.FontSizeLG};
+    font-weight: {token.WeightSemibold};
+    color: {token.Foreground};
+  }
+}
+</style>

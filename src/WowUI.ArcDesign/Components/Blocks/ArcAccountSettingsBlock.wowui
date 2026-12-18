@@ -1,0 +1,320 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAccountSettingsBlock"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAccountSettingsBlock(
+  string DisplayName = "Alex Rivera",
+  string Email = "alex@company.com",
+  string Role = "Workspace Admin",
+  bool EmailNotifications = true,
+  bool CompactUi = false,
+  bool DarkMode = false,
+  bool Dirty = false,
+  Action? OnSave = null,
+  Action? OnReset = null
+) {
+  return (
+    <div class="arc-acct-root">
+      <div class="arc-acct-header">
+        <div class="arc-acct-identity">
+          <ArcAvatar Name={DisplayName} Size={ArcAvatarSize.LG} StatusDot={ArcPresenceStatus.Online} />
+          <div class="arc-acct-identity-meta">
+            <div class="arc-acct-name-row">
+              <text class="arc-acct-name">{ResolvedDisplayName}</text>
+              @if (!string.IsNullOrEmpty(Role)) {
+                <ArcBadge Text={Role} Status={ArcStatus.Info} Variant={ArcBadgeVariant.Subtle} />
+              }
+            </div>
+            <text class="arc-acct-email">{Email}</text>
+          </div>
+        </div>
+        @if (Dirty) {
+          <ArcBadge Text="Unsaved changes" Status={ArcStatus.Warning} Dot={true} />
+        } @else if (HasJustSaved) {
+          <ArcBadge Text="Saved" Status={ArcStatus.Success} Icon={ArcIconName.Check} />
+        }
+      </div>
+
+      <div class="arc-acct-section">
+        <div class="arc-acct-section-head">
+          <ArcIcon Name={ArcIconName.User} Size={15f} />
+          <div class="arc-acct-section-copy">
+            <text class="arc-acct-section-title">Profile</text>
+            <text class="arc-acct-section-desc">Update your display name, contact address, and workspace title.</text>
+          </div>
+        </div>
+        <div class="arc-acct-divider" />
+        <div class="arc-acct-grid">
+          <div class="arc-acct-field">
+            <text class="arc-acct-label">Display name</text>
+            <ArcInput Value={DisplayName}
+                      Placeholder="Your name"
+                      PrefixIcon={ArcIconName.User}
+                      OnChange={HandleDisplayNameChange} />
+          </div>
+          <div class="arc-acct-field">
+            <text class="arc-acct-label">Email address</text>
+            <ArcInput Value={Email}
+                      Placeholder="name@company.com"
+                      PrefixIcon={ArcIconName.Mail}
+                      OnChange={HandleEmailChange} />
+          </div>
+          <div class="arc-acct-field">
+            <text class="arc-acct-label">Role</text>
+            <ArcInput Value={Role}
+                      Placeholder="Product Engineer"
+                      PrefixIcon={ArcIconName.Shield}
+                      OnChange={HandleRoleChange} />
+          </div>
+        </div>
+      </div>
+
+      <div class="arc-acct-section">
+        <div class="arc-acct-section-head">
+          <ArcIcon Name={ArcIconName.SlidersHorizontal} Size={15f} />
+          <div class="arc-acct-section-copy">
+            <text class="arc-acct-section-title">Preferences</text>
+            <text class="arc-acct-section-desc">Control desktop density and appearance across all views.</text>
+          </div>
+        </div>
+        <div class="arc-acct-divider" />
+        <div class="arc-acct-toggle-list">
+          <div class="arc-acct-toggle-row">
+            <div class="arc-acct-toggle-copy">
+              <text class="arc-acct-toggle-title">Compact UI density</text>
+              <text class="arc-acct-toggle-desc">Tightens control heights, table rows, and corner radii for dense desktop workspaces.</text>
+            </div>
+            <ArcSwitch Checked={CompactUi} OnChange={HandleCompactChange} />
+          </div>
+          <div class="arc-acct-divider" />
+          <div class="arc-acct-toggle-row">
+            <div class="arc-acct-toggle-copy">
+              <text class="arc-acct-toggle-title">Dark mode</text>
+              <text class="arc-acct-toggle-desc">Switch to low-glare dark surfaces calibrated with OKLCH contrast ratios.</text>
+            </div>
+            <ArcSwitch Checked={DarkMode} OnChange={HandleDarkModeChange} />
+          </div>
+        </div>
+      </div>
+
+      <div class="arc-acct-section">
+        <div class="arc-acct-section-head">
+          <ArcIcon Name={ArcIconName.Bell} Size={15f} />
+          <div class="arc-acct-section-copy">
+            <text class="arc-acct-section-title">Notifications</text>
+            <text class="arc-acct-section-desc">Choose how workspace alerts and summaries reach you.</text>
+          </div>
+        </div>
+        <div class="arc-acct-divider" />
+        <div class="arc-acct-toggle-row">
+          <div class="arc-acct-toggle-copy">
+            <text class="arc-acct-toggle-title">Email notifications</text>
+            <text class="arc-acct-toggle-desc">Receive daily digests, security alerts, and direct mention emails.</text>
+          </div>
+          <ArcSwitch Checked={EmailNotifications} OnChange={HandleNotificationsChange} />
+        </div>
+      </div>
+
+      <div class="arc-acct-bar">
+        <text class="arc-acct-bar-hint">{StatusSummary}</text>
+        <div class="arc-acct-bar-actions">
+          <ArcButton Text="Reset"
+                     Variant={ArcButtonVariant.Outline}
+                     Disabled={!Dirty}
+                     Icon={ArcIconName.RotateCcw}
+                     OnClick={Reset} />
+          <ArcButton Text="Save changes"
+                     Variant={ArcButtonVariant.Primary}
+                     Disabled={!Dirty}
+                     Icon={ArcIconName.Check}
+                     OnClick={Save} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcBlockToken">
+.arc-acct-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: {token.SectionGap};
+  color: {token.Foreground};
+}
+
+.arc-acct-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space3};
+  padding: {token.BlockPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-acct-identity {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+  min-width: 0px;
+}
+
+.arc-acct-identity-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0px;
+}
+
+.arc-acct-name-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  flex-wrap: wrap;
+}
+
+.arc-acct-name {
+  font-size: {token.TypeLG};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-acct-email {
+  font-size: {token.TypeSM};
+  color: {token.TextSecondary};
+}
+
+.arc-acct-section {
+  display: flex;
+  flex-direction: column;
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+}
+
+.arc-acct-section-head {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: {token.Space3};
+  padding: {token.BlockPaddingCompact} {token.BlockPadding};
+  color: {token.Accent};
+}
+
+.arc-acct-section-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-grow: 1;
+}
+
+.arc-acct-section-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-acct-section-desc {
+  font-size: {token.TypeSM};
+  color: {token.TextSecondary};
+}
+
+.arc-acct-divider {
+  height: 1px;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-acct-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: {token.Space3};
+  padding: {token.BlockPadding};
+}
+
+.arc-acct-field {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+}
+
+.arc-acct-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-acct-toggle-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.arc-acct-toggle-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space4};
+  padding: {token.BlockPaddingCompact} {token.BlockPadding};
+}
+
+.arc-acct-toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-grow: 1;
+  min-width: 0px;
+}
+
+.arc-acct-toggle-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-acct-toggle-desc {
+  font-size: {token.TypeSM};
+  line-height: {token.LeadingBody};
+  color: {token.TextSecondary};
+}
+
+.arc-acct-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space3};
+  padding: {token.BlockPaddingCompact} {token.BlockPadding};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+}
+
+.arc-acct-bar-hint {
+  font-size: {token.TypeSM};
+  color: {token.TextSecondary};
+}
+
+.arc-acct-bar-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  flex-shrink: 0;
+}
+</style>

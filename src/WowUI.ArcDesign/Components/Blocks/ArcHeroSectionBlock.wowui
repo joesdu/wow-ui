@@ -1,0 +1,153 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcHeroSectionBlock"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcHeroSectionBlock(
+  string Eyebrow = "Introducing Arc Design",
+  string Headline = "Build native GPU interfaces at desktop speed",
+  string Subtitle = "Crisp AntD-calibrated surfaces, OKLCH themes, and zero-reflection Native AOT components ready for production.",
+  string PrimaryCta = "Get started",
+  string SecondaryCta = "View documentation",
+  IReadOnlyList<ArcHeroMetric>? Metrics = null,
+  Action? OnPrimaryClick = null,
+  Action? OnSecondaryClick = null
+) {
+  return (
+    <div class="arc-hero-root">
+      <div class="arc-hero-accent-bar" />
+      <div class="arc-hero-inner">
+        @if (!string.IsNullOrEmpty(Eyebrow)) {
+          <ArcBadge Text={Eyebrow}
+                    Status={ArcStatus.Info}
+                    Icon={ArcIconName.Sparkles}
+                    Pill={true} />
+        }
+
+        <text class="arc-hero-headline">{Headline}</text>
+
+        @if (!string.IsNullOrEmpty(Subtitle)) {
+          <text class="arc-hero-subtitle">{Subtitle}</text>
+        }
+
+        <div class="arc-hero-actions">
+          @if (!string.IsNullOrEmpty(PrimaryCta)) {
+            <ArcButton Text={PrimaryCta}
+                       Variant={ArcButtonVariant.Primary}
+                       Size={ArcControlSize.Large}
+                       IconTrailing={ArcIconName.ArrowRight}
+                       OnClick={TriggerPrimary} />
+          }
+          @if (!string.IsNullOrEmpty(SecondaryCta)) {
+            <ArcButton Text={SecondaryCta}
+                       Variant={ArcButtonVariant.Outline}
+                       Size={ArcControlSize.Large}
+                       Icon={ArcIconName.BookOpen}
+                       OnClick={TriggerSecondary} />
+          }
+        </div>
+      </div>
+
+      <div class="arc-hero-divider" />
+
+      <div class="arc-hero-metrics">
+        @for (var item in IndexedMetrics; key: item.Index) {
+          <div class="arc-hero-metric">
+            <text class="arc-hero-metric-val">{item.Metric.Value}</text>
+            <text class="arc-hero-metric-label">{item.Metric.Label}</text>
+          </div>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcBlockToken">
+.arc-hero-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  background: {token.Surface};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusSurface};
+  box-shadow: {token.ShadowRaised};
+  overflow: hidden;
+}
+
+.arc-hero-accent-bar {
+  height: 3px;
+  background: {token.Accent};
+  flex-shrink: 0;
+}
+
+.arc-hero-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: {token.HeroPaddingY} {token.HeroPaddingX};
+  gap: {token.Space4};
+}
+
+.arc-hero-headline {
+  font-size: {token.HeroHeadlineSize};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+  max-width: 720px;
+}
+
+.arc-hero-subtitle {
+  font-size: {token.HeroSubtitleSize};
+  line-height: {token.LeadingBody};
+  color: {token.TextSecondary};
+  max-width: 600px;
+}
+
+.arc-hero-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: {token.Space3};
+  padding: {token.Space2} 0px 0px 0px;
+}
+
+.arc-hero-divider {
+  height: 1px;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-hero-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: {token.BlockPaddingCompact} {token.HeroPaddingX};
+  gap: {token.CardGap};
+  background: {token.SurfaceMuted};
+}
+
+.arc-hero-metric {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.arc-hero-metric-val {
+  font-size: {token.TypeXL};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-hero-metric-label {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+</style>

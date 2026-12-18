@@ -1,38 +1,38 @@
-@namespace WowUI.Demo.Shared
-@using System.Collections.Generic
-@using WowUI.Mvvm
-@using WowUI.Reactive
-@using WowUI.Style
+@namespace WowUI.Demo.Shared;
+@using System.Collections.Generic;
+@using WowUI.Mvvm;
+@using WowUI.Reactive;
+@using WowUI.Style;
 
-<script>
-public sealed class SaveFormViewModel : ObservableObject
-{
+@component BindingsDemo {
+  public sealed class SaveFormViewModel : ObservableObject
+  {
     private string _title = "Initial Title";
     private int _count = 7;
     private bool _canSave;
 
     public string Title
     {
-        get => _title;
-        set => SetProperty(ref _title, value);
+      get => _title;
+      set => SetProperty(ref _title, value);
     }
 
     public int Count
     {
-        get => _count;
-        set => SetProperty(ref _count, value);
+      get => _count;
+      set => SetProperty(ref _count, value);
     }
 
     public bool CanSave
     {
-        get => _canSave;
-        set
+      get => _canSave;
+      set
+      {
+        if (SetProperty(ref _canSave, value))
         {
-            if (SetProperty(ref _canSave, value))
-            {
-                SaveCommand.NotifyCanExecuteChanged();
-            }
+          SaveCommand.NotifyCanExecuteChanged();
         }
+      }
     }
 
     public int SaveExecutions { get; private set; }
@@ -40,64 +40,64 @@ public sealed class SaveFormViewModel : ObservableObject
 
     public SaveFormViewModel()
     {
-        SaveCommand = new RelayCommand(() => SaveExecutions++, () => CanSave);
+      SaveCommand = new RelayCommand(() => SaveExecutions++, () => CanSave);
     }
-}
+  }
 
-public Signal<string> UserName { get; } = new("Alice");
-public Signal<int> Age { get; } = new(30);
-public SaveFormViewModel Vm { get; } = new();
+  public Signal<string> UserName { get; } = new("Alice");
+  public Signal<int> Age { get; } = new(30);
+  public SaveFormViewModel Vm { get; } = new();
 
-public Signal<float> BoxWidth { get; } = new(180f);
-public Signal<float> BoxHeight { get; } = new(64f);
-public Signal<ColorRgba> BoxBg { get; } = new(ColorRgba.FromHex("#1677FF"));
-public Signal<ColorRgba> BoxColor { get; } = new(ColorRgba.FromHex("#FFFFFF"));
-public Signal<float> BoxRadius { get; } = new(8f);
-public Signal<float> BoxFontSize { get; } = new(16f);
-public Signal<float> Tx { get; } = new(0f);
-public Signal<float> Ty { get; } = new(0f);
-public Signal<float> Alpha { get; } = new(1f);
+  public Signal<float> BoxWidth { get; } = new(180f);
+  public Signal<float> BoxHeight { get; } = new(64f);
+  public Signal<ColorRgba> BoxBg { get; } = new(ColorRgba.FromHex("#1677FF"));
+  public Signal<ColorRgba> BoxColor { get; } = new(ColorRgba.FromHex("#FFFFFF"));
+  public Signal<float> BoxRadius { get; } = new(8f);
+  public Signal<float> BoxFontSize { get; } = new(16f);
+  public Signal<float> Tx { get; } = new(0f);
+  public Signal<float> Ty { get; } = new(0f);
+  public Signal<float> Alpha { get; } = new(1f);
 
-public List<string> EventLog { get; } = new();
+  public List<string> EventLog { get; } = new();
 
-public void OnPlainClick() => EventLog.Add("click:plain");
-public void OnRoutedClick(RoutedEvent e)
-{
+  public void OnPlainClick() => EventLog.Add("click:plain");
+  public void OnRoutedClick(RoutedEvent e)
+  {
     EventLog.Add($"click:routed:{(int)e.PointerX}");
     e.StopPropagation();
+  }
+  public void OnDblClick(RoutedEvent e) => EventLog.Add($"dblclick:{e.ClickCount}");
+  public void OnPtrDown(RoutedEvent e) => EventLog.Add($"down:{(int)e.PointerX}");
+  public void OnPtrUp() => EventLog.Add("up:plain");
+  public void OnPtrEnter() => EventLog.Add("enter");
+  public void OnPtrLeave() => EventLog.Add("leave");
+  public void OnKey(RoutedEvent e) => EventLog.Add($"key:{(VirtualKey)e.KeyCode}:{e.Modifiers}");
+
+  return (
+    <div class="bindings-root" onClick={() => EventLog.Add("root:bubble")}>
+      <input class="sig-str-input" bind:value={UserName} />
+      <input class="sig-int-input" bind:value={Age.Value} />
+      <input class="vm-str-input" bind:value={Vm.Title} />
+      <input class="vm-int-input" bind:value={Vm.Count} />
+
+      <div class="compositor-only" style:translateX={Tx.Value} style:translateY={Ty.Value} style:opacity={Alpha.Value} />
+
+      <div class="styled-box"
+           style:width={BoxWidth.Value}
+           style:height={BoxHeight.Value}
+           style:background={BoxBg.Value}
+           style:color={BoxColor.Value}
+           style:borderRadius={BoxRadius.Value}
+           style:fontSize={BoxFontSize.Value}
+           style:translateX={Tx.Value}
+           style:opacity={Alpha.Value} />
+
+      <button class="plain-btn" onClick={OnPlainClick} onPointerUp={OnPtrUp} onPointerEnter={OnPtrEnter} onPointerLeave={OnPtrLeave}>Plain</button>
+      <button class="routed-btn" onClick={OnRoutedClick} onDoubleClick={OnDblClick} onPointerDown={OnPtrDown} onKeyDown={OnKey}>Routed</button>
+      <button class="cmd-btn" command={Vm.SaveCommand}>Save</button>
+    </div>
+  );
 }
-public void OnDblClick(RoutedEvent e) => EventLog.Add($"dblclick:{e.ClickCount}");
-public void OnPtrDown(RoutedEvent e) => EventLog.Add($"down:{(int)e.PointerX}");
-public void OnPtrUp() => EventLog.Add("up:plain");
-public void OnPtrEnter() => EventLog.Add("enter");
-public void OnPtrLeave() => EventLog.Add("leave");
-public void OnKey(RoutedEvent e) => EventLog.Add($"key:{(VirtualKey)e.KeyCode}:{e.Modifiers}");
-</script>
-
-<template>
-  <div class="bindings-root" onClick={() => EventLog.Add("root:bubble")}>
-    <input class="sig-str-input" bind:value={UserName} />
-    <input class="sig-int-input" bind:value={Age.Value} />
-    <input class="vm-str-input" bind:value={Vm.Title} />
-    <input class="vm-int-input" bind:value={Vm.Count} />
-
-    <div class="compositor-only" style:translateX={Tx.Value} style:translateY={Ty.Value} style:opacity={Alpha.Value} />
-
-    <div class="styled-box"
-         style:width={BoxWidth.Value}
-         style:height={BoxHeight.Value}
-         style:background={BoxBg.Value}
-         style:color={BoxColor.Value}
-         style:borderRadius={BoxRadius.Value}
-         style:fontSize={BoxFontSize.Value}
-         style:translateX={Tx.Value}
-         style:opacity={Alpha.Value} />
-
-    <button class="plain-btn" onClick={OnPlainClick} onPointerUp={OnPtrUp} onPointerEnter={OnPtrEnter} onPointerLeave={OnPtrLeave}>Plain</button>
-    <button class="routed-btn" onClick={OnRoutedClick} onDoubleClick={OnDblClick} onPointerDown={OnPtrDown} onKeyDown={OnKey}>Routed</button>
-    <button class="cmd-btn" command={Vm.SaveCommand}>Save</button>
-  </div>
-</template>
 
 <style scoped token="AliasToken">
 .bindings-root {

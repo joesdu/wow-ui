@@ -1,0 +1,311 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcProviderKeys"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcProviderKeys(
+  IReadOnlyList<ArcProviderKeyItem>? Keys = null,
+  string Title = "API Keys",
+  string AddButtonLabel = "Add Key",
+  Action<ArcProviderKeyItem, bool>? OnRevealToggle = null,
+  Action<ArcProviderKeyItem>? OnCopy = null,
+  Action<ArcProviderKeyItem>? OnRotate = null,
+  Action<ArcProviderKeyItem>? OnRevoke = null,
+  Action? OnAddKey = null
+) {
+  return (
+    <div class="arc-pkeys">
+      <div class="arc-pkeys-header">
+        <div class="arc-pkeys-title-group">
+          <div class="arc-pkeys-icon">
+            <ArcIcon Name={ArcIconName.Key} Size={14f} />
+          </div>
+          <text class="arc-pkeys-title">{Title}</text>
+          <span class="arc-pkeys-count-chip">
+            <text class="arc-pkeys-count-text">{ActiveCountLabel}</text>
+          </span>
+        </div>
+        @if (OnAddKey is not null) {
+          <button class="arc-pkeys-add-btn"
+                  tabindex="0"
+                  onClick={TriggerAddKey}>
+            <ArcIcon Name={ArcIconName.Plus} Size={12f} />
+            <text class="arc-pkeys-add-text">{AddButtonLabel}</text>
+          </button>
+        }
+      </div>
+
+      <div class="arc-pkeys-list">
+        @if (KeyRows.Length == 0) {
+          <div class="arc-pkeys-empty">
+            <ArcIcon Name={ArcIconName.Key} Size={15f} />
+            <text class="arc-pkeys-empty-text">No provider API keys configured</text>
+          </div>
+        } @else {
+          @for (var row in KeyRows; key: row.RowKey) {
+            <div class="arc-pkey-row" class:arc-pkey-row-inactive={!row.Item.Active}>
+              <div class="arc-pkey-info">
+                <div class="arc-pkey-head">
+                  <span class="arc-pkey-status-dot" class:arc-pkey-dot-active={row.Item.Active} />
+                  <text class="arc-pkey-provider">{row.Item.Provider}</text>
+                  <text class="arc-pkey-label">{row.Item.Label}</text>
+                  @if (!string.IsNullOrEmpty(row.Item.LastUsed)) {
+                    <text class="arc-pkey-used">{row.Item.LastUsed}</text>
+                  }
+                </div>
+                <div class="arc-pkey-secret-box">
+                  <text class="arc-pkey-secret-text">{row.DisplaySecret}</text>
+                </div>
+              </div>
+              <div class="arc-pkey-actions">
+                <button class="arc-pkey-action-btn"
+                        tabindex="0"
+                        onClick={() => ToggleReveal(row.Item.Id)}>
+                  <ArcIcon Name={row.IsRevealed ? ArcIconName.EyeOff : ArcIconName.Eye} Size={13f} />
+                </button>
+                <button class="arc-pkey-action-btn"
+                        class:arc-pkey-action-copied={row.IsCopied}
+                        tabindex="0"
+                        onClick={() => CopyKey(row.Item.Id)}>
+                  <ArcIcon Name={row.IsCopied ? ArcIconName.CopyCheck : ArcIconName.Copy} Size={13f} />
+                </button>
+                @if (OnRotate is not null) {
+                  <button class="arc-pkey-action-btn"
+                          tabindex="0"
+                          onClick={() => RotateKey(row.Item.Id)}>
+                    <ArcIcon Name={ArcIconName.RotateCw} Size={13f} />
+                  </button>
+                }
+                <button class="arc-pkey-action-btn arc-pkey-action-danger"
+                        tabindex="0"
+                        onClick={() => RevokeKey(row.Item.Id)}>
+                  <ArcIcon Name={ArcIconName.Trash2} Size={13f} />
+                </button>
+              </div>
+            </div>
+          }
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-pkeys {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapMD};
+  padding: {token.CardPadding};
+  background: {token.SurfaceBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  color: {token.Foreground};
+}
+
+.arc-pkeys-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapSM};
+}
+
+.arc-pkeys-title-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.arc-pkeys-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusControl};
+  background: {token.AccentSubtleColor};
+  color: {token.AccentColor};
+}
+
+.arc-pkeys-title {
+  font-size: {token.Global.TypeBase};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-pkeys-count-chip {
+  display: flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: {token.RadiusPill};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+}
+
+.arc-pkeys-count-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-pkeys-add-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  height: {token.ControlHeightSM};
+  padding: 0px 10px;
+  border-radius: {token.RadiusControl};
+  background: {token.AccentColor};
+  color: {token.AccentForegroundColor};
+
+  &:hover {
+    background: {token.AccentStrongColor};
+  }
+}
+
+.arc-pkeys-add-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-pkeys-list {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapSM};
+}
+
+.arc-pkeys-empty {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.GapSM};
+  padding: {token.CardPadding};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextMuted};
+}
+
+.arc-pkeys-empty-text {
+  font-size: {token.Global.TypeSM};
+  color: {token.TextMuted};
+}
+
+.arc-pkey-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapMD};
+  padding: {token.Global.Space2} {token.Global.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtleColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceRaisedBg};
+
+  &.arc-pkey-row-inactive {
+    opacity: 0.55;
+  }
+}
+
+.arc-pkey-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-grow: 1;
+  min-width: 0px;
+}
+
+.arc-pkey-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.arc-pkey-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: {token.RadiusPill};
+  background: {token.BorderStrongColor};
+  flex-shrink: 0;
+
+  &.arc-pkey-dot-active {
+    background: {token.SuccessColor};
+  }
+}
+
+.arc-pkey-provider {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-pkey-label {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-pkey-used {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-pkey-secret-box {
+  display: flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: {token.RadiusSM};
+  background: {token.CodeSurfaceBg};
+}
+
+.arc-pkey-secret-text {
+  font-family: monospace;
+  font-size: {token.Global.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-pkey-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.arc-pkey-action-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtleColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceBg};
+  color: {token.TextSecondary};
+
+  &:hover {
+    border-color: {token.BorderStrongColor};
+    color: {token.Foreground};
+  }
+
+  &.arc-pkey-action-copied {
+    border-color: {token.SuccessColor};
+    color: {token.SuccessColor};
+  }
+
+  &.arc-pkey-action-danger:hover {
+    border-color: {token.DangerColor};
+    background: {token.DangerSubtleColor};
+    color: {token.DangerColor};
+  }
+}
+</style>

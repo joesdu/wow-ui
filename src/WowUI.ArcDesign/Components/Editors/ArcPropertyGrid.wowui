@@ -1,0 +1,325 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcPropertyGrid"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcPropertyGrid(
+  IReadOnlyList<ArcPropertyEntry>? Entries = null,
+  string SearchQuery = "",
+  bool Compact = false,
+  Action<string, string>? OnPropertyChanged = null
+) {
+  return (
+    <div class="arc-propgrid" class:arc-propgrid-compact={Compact}>
+      @if (VisibleGroups.Count == 0) {
+        <div class="arc-propgrid-empty">
+          <text class="arc-propgrid-empty-text">No matching properties</text>
+        </div>
+      } @else {
+        @for (var group in VisibleGroups; key: group.Category) {
+          <div class="arc-propgrid-section">
+            <button class="arc-propgrid-cat" tabindex="0" onClick={() => ToggleCategory(group.Category)}>
+              <ArcIcon Name={group.IsCollapsed ? ArcIconName.ChevronRight : ArcIconName.ChevronDown} Size={12f} />
+              <text class="arc-propgrid-cat-title">{group.Category}</text>
+              <text class="arc-propgrid-cat-count">{group.Rows.Count}</text>
+            </button>
+            @if (!group.IsCollapsed) {
+              <div class="arc-propgrid-rows">
+                @for (var row in group.Rows; key: row.Entry.Key) {
+                  <div class="arc-propgrid-row">
+                    <div class="arc-propgrid-label-col">
+                      <text class="arc-propgrid-label">{row.Entry.Label}</text>
+                      @if (!string.IsNullOrEmpty(row.Entry.Description)) {
+                        <text class="arc-propgrid-desc">{row.Entry.Description}</text>
+                      }
+                    </div>
+                    <div class="arc-propgrid-editor-col">
+                      @if (row.Entry.Kind == ArcPropertyValueKind.Boolean) {
+                        <button class="arc-propgrid-bool"
+                                class:arc-propgrid-bool-on={row.BoolValue}
+                                state:disabled={row.Entry.ReadOnly}
+                                tabindex={row.Entry.ReadOnly ? -1 : 0}
+                                onClick={() => ToggleBool(row.Entry.Key)}>
+                          <span class="arc-propgrid-bool-thumb" />
+                          <text class="arc-propgrid-bool-text">{row.BoolValue ? "True" : "False"}</text>
+                        </button>
+                      } @else if (row.Entry.Kind == ArcPropertyValueKind.Choice) {
+                        <div class="arc-propgrid-choices">
+                          @for (var option in row.Choices; key: option.OptionKey) {
+                            <button class="arc-propgrid-choice"
+                                    class:arc-propgrid-choice-active={option.IsSelected}
+                                    state:disabled={row.Entry.ReadOnly}
+                                    tabindex={row.Entry.ReadOnly ? -1 : 0}
+                                    onClick={() => SetValue(row.Entry.Key, option.Label)}>
+                              <text class="arc-propgrid-choice-text">{option.Label}</text>
+                            </button>
+                          }
+                        </div>
+                      } @else if (row.Entry.Kind == ArcPropertyValueKind.Number) {
+                        <div class="arc-propgrid-number">
+                          <button class="arc-propgrid-step"
+                                  state:disabled={row.Entry.ReadOnly}
+                                  tabindex={row.Entry.ReadOnly ? -1 : 0}
+                                  onClick={() => StepNumber(row.Entry.Key, -1.0)}>
+                            <ArcIcon Name={ArcIconName.Minus} Size={11f} />
+                          </button>
+                          <input class="arc-propgrid-input"
+                                 state:disabled={row.Entry.ReadOnly}
+                                 tabindex={row.Entry.ReadOnly ? -1 : 0}
+                                 onTextInput={(RoutedEvent evt) => HandleTextInput(evt, row.Entry.Key, true)}
+                                 onKeyDown={(RoutedEvent evt) => HandleKeyDown(evt, row.Entry.Key, true)}>{row.CurrentValue}</input>
+                          <button class="arc-propgrid-step"
+                                  state:disabled={row.Entry.ReadOnly}
+                                  tabindex={row.Entry.ReadOnly ? -1 : 0}
+                                  onClick={() => StepNumber(row.Entry.Key, 1.0)}>
+                            <ArcIcon Name={ArcIconName.Plus} Size={11f} />
+                          </button>
+                        </div>
+                      } @else {
+                        <input class="arc-propgrid-input arc-propgrid-text-input"
+                               state:disabled={row.Entry.ReadOnly}
+                               tabindex={row.Entry.ReadOnly ? -1 : 0}
+                               onTextInput={(RoutedEvent evt) => HandleTextInput(evt, row.Entry.Key, false)}
+                               onKeyDown={(RoutedEvent evt) => HandleKeyDown(evt, row.Entry.Key, false)}>{row.CurrentValue}</input>
+                      }
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+          </div>
+        }
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcEditorToken">
+.arc-propgrid {
+  display: flex;
+  flex-direction: column;
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  overflow: hidden;
+}
+
+.arc-propgrid-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Space4};
+}
+
+.arc-propgrid-empty-text {
+  font-size: {token.TypeSM};
+  color: {token.TextMuted};
+}
+
+.arc-propgrid-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.arc-propgrid-cat {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: {token.Space2} {token.Space3};
+  gap: {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.Border};
+  color: {token.TextSecondary};
+
+  &:hover {
+    color: {token.Foreground};
+  }
+}
+
+.arc-propgrid-compact .arc-propgrid-cat {
+  padding: {token.Space1} {token.Space2};
+}
+
+.arc-propgrid-cat-title {
+  flex-grow: 1;
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-propgrid-cat-count {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-propgrid-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.arc-propgrid-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: {token.Space2} {token.Space3};
+  gap: {token.Space3};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.BorderSubtle};
+}
+
+.arc-propgrid-compact .arc-propgrid-row {
+  padding: {token.Space1} {token.Space2};
+  gap: {token.Space2};
+}
+
+.arc-propgrid-label-col {
+  display: flex;
+  flex-direction: column;
+  width: 42%;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.arc-propgrid-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-propgrid-desc {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-propgrid-editor-col {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+}
+
+.arc-propgrid-input {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space2};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  color: {token.Foreground};
+  font-size: {token.TypeSM};
+
+  &:focus {
+    border-color: {token.Accent};
+  }
+
+  &:disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-propgrid-number {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  gap: {token.Space1};
+}
+
+.arc-propgrid-step {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeSM};
+  height: {token.ControlSizeSM};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMuted};
+  color: {token.TextSecondary};
+  flex-shrink: 0;
+
+  &:hover {
+    border-color: {token.BorderStrong};
+    color: {token.Foreground};
+  }
+}
+
+.arc-propgrid-bool {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space2};
+  gap: {token.Space2};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPill};
+  background: {token.SurfaceMuted};
+  color: {token.TextSecondary};
+
+  &.arc-propgrid-bool-on {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+    color: {token.AccentStrong};
+  }
+}
+
+.arc-propgrid-bool-thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: {token.RadiusPill};
+  background: {token.ControlTrack};
+}
+
+.arc-propgrid-bool-on .arc-propgrid-bool-thumb {
+  background: {token.ControlOn};
+}
+
+.arc-propgrid-bool-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-propgrid-choices {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: {token.Space1};
+}
+
+.arc-propgrid-choice {
+  display: flex;
+  align-items: center;
+  padding: 2px {token.Space2};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.TextSecondary};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+    color: {token.Foreground};
+  }
+
+  &.arc-propgrid-choice-active {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+    color: {token.AccentStrong};
+  }
+}
+
+.arc-propgrid-choice-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+}
+</style>

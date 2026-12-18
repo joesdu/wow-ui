@@ -1,0 +1,115 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcCountdown"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcCountdown(
+  DateTimeOffset? TargetUtc = null,
+  TimeSpan? Remaining = null,
+  string? Label = null,
+  bool ShowDays = false,
+  bool Running = true,
+  Action? OnFinished = null
+) {
+  return (
+    <div class="arc-countdown"
+         class:arc-countdown-paused={!IsRunning && !IsFinished}
+         class:arc-countdown-finished={IsFinished}>
+      @if (!string.IsNullOrEmpty(Label)) {
+        <text class="arc-countdown-label">{Label}</text>
+      }
+      <div class="arc-countdown-segments">
+        @if (ShowDaysSegment) {
+          <div class="arc-countdown-unit">
+            <text class="arc-countdown-digits">{DaysText}</text>
+            <text class="arc-countdown-unit-label">d</text>
+          </div>
+          <text class="arc-countdown-sep">:</text>
+        }
+        <div class="arc-countdown-unit">
+          <text class="arc-countdown-digits">{HoursText}</text>
+          <text class="arc-countdown-unit-label">h</text>
+        </div>
+        <text class="arc-countdown-sep">:</text>
+        <div class="arc-countdown-unit">
+          <text class="arc-countdown-digits">{MinutesText}</text>
+          <text class="arc-countdown-unit-label">m</text>
+        </div>
+        <text class="arc-countdown-sep">:</text>
+        <div class="arc-countdown-unit">
+          <text class="arc-countdown-digits">{SecondsText}</text>
+          <text class="arc-countdown-unit-label">s</text>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcProgressToken">
+.arc-countdown {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Global.Space2};
+  color: {token.Global.Foreground};
+
+  &.arc-countdown-paused {
+    opacity: 0.72;
+  }
+}
+
+.arc-countdown-label {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.TextSecondary};
+}
+
+.arc-countdown-segments {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space1};
+}
+
+.arc-countdown-unit {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 44px;
+  padding: {token.Global.Space1} {token.Global.Space2};
+  border-radius: {token.Global.RadiusControl};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  background: {token.Global.SurfaceMuted};
+}
+
+.arc-countdown-finished .arc-countdown-unit {
+  border-color: {token.SuccessBg};
+  background: {token.Global.SuccessSubtle};
+}
+
+.arc-countdown-digits {
+  font-size: {token.Global.TypeLG};
+  font-weight: {token.Global.WeightSemibold};
+  line-height: {token.Global.LeadingDisplay};
+  color: {token.Global.Foreground};
+}
+
+.arc-countdown-finished .arc-countdown-digits {
+  color: {token.SuccessBg};
+}
+
+.arc-countdown-unit-label {
+  font-size: {token.Global.TypeXS};
+  color: {token.Global.TextMuted};
+}
+
+.arc-countdown-sep {
+  font-size: {token.Global.TypeBase};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Global.TextMuted};
+}
+</style>

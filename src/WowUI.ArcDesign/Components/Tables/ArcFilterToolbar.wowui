@@ -1,0 +1,231 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcFilterToolbar"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcFilterToolbar(
+  string Query = "",
+  string Placeholder = "Search...",
+  IReadOnlyList<ArcFilterChip>? ActiveFilters = null,
+  int TotalCount = 0,
+  int FilteredCount = 0,
+  bool Compact = false,
+  Action<string>? OnQueryChange = null,
+  Action<string>? OnRemoveFilter = null,
+  Action? OnClearAll = null
+) {
+  return (
+    <div class="arc-filter-toolbar" class:arc-filter-toolbar-compact={Compact}>
+      <div class="arc-filter-toolbar-top">
+        <div class="arc-filter-search-box" class:arc-filter-search-focused={IsFocused}>
+          <ArcIcon Name={ArcIconName.Search} Size={14f} />
+          <input ref={_inputNode}
+                 class="arc-filter-search-input"
+                 class:arc-filter-search-placeholder={IsShowingPlaceholder}
+                 tabindex="0"
+                 onFocus={HandleFocus}
+                 onBlur={HandleBlur}
+                 onKeyDown={HandleKeyDown} />
+          @if (!string.IsNullOrEmpty(CurrentQuery)) {
+            <button class="arc-filter-icon-btn" tabindex="-1" onClick={ClearQuery}>
+              <ArcIcon Name={ArcIconName.X} Size={12f} />
+            </button>
+          }
+        </div>
+        @if (TotalCount > 0 || FilteredCount > 0) {
+          <div class="arc-filter-count">
+            <text class="arc-filter-count-text">{CountSummary}</text>
+          </div>
+        }
+        @if (HasActiveCriteria) {
+          <button class="arc-filter-clear-btn" tabindex="0" onClick={ClearAll}>
+            <ArcIcon Name={ArcIconName.FilterX} Size={13f} />
+            <text class="arc-filter-clear-label">Clear all</text>
+          </button>
+        }
+      </div>
+      @if (SafeFilters.Count > 0) {
+        <div class="arc-filter-chips">
+          @for (var chip in SafeFilters; key: chip.Key) {
+            <div class="arc-filter-chip">
+              <text class="arc-filter-chip-label">{FormatChipText(chip)}</text>
+              <button class="arc-filter-chip-remove" tabindex="0" onClick={() => RemoveFilter(chip.Key)}>
+                <ArcIcon Name={ArcIconName.X} Size={11f} />
+              </button>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcTableToken">
+.arc-filter-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+  padding: {token.Space2} {token.Space3};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+}
+
+.arc-filter-toolbar-compact {
+  padding: {token.Space1} {token.Space2};
+  gap: {token.Space1};
+}
+
+.arc-filter-toolbar-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-filter-search-box {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  height: {token.ControlSizeMD};
+  padding: 0px {token.Space2};
+  gap: {token.Space2};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  color: {token.TextMuted};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &.arc-filter-search-focused {
+    border-color: {token.Accent};
+  }
+}
+
+.arc-filter-toolbar-compact .arc-filter-search-box {
+  height: {token.ControlSizeSM};
+}
+
+.arc-filter-search-input {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.TypeBase};
+
+  &.arc-filter-search-placeholder {
+    color: {token.TextMuted};
+  }
+}
+
+.arc-filter-toolbar-compact .arc-filter-search-input {
+  font-size: {token.TypeSM};
+}
+
+.arc-filter-icon-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextMuted};
+
+  &:hover {
+    background: {token.HeaderHoverBg};
+    color: {token.Foreground};
+  }
+}
+
+.arc-filter-count {
+  display: flex;
+  align-items: center;
+  padding: 2px {token.Space2};
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMuted};
+  flex-shrink: 0;
+}
+
+.arc-filter-count-text {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-filter-clear-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space2};
+  gap: {token.Space1};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.TextSecondary};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.HeaderHoverBg};
+    color: {token.Foreground};
+  }
+}
+
+.arc-filter-clear-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-filter-chips {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: {token.Space1};
+}
+
+.arc-filter-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  padding: 2px {token.Space2};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPill};
+  background: {token.AccentSubtle};
+  color: {token.Foreground};
+}
+
+.arc-filter-chip-label {
+  font-size: {token.TypeXS};
+  color: {token.Foreground};
+}
+
+.arc-filter-chip-remove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: {token.RadiusPill};
+  background: transparent;
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.HeaderHoverBg};
+    color: {token.Foreground};
+  }
+}
+</style>

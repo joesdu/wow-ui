@@ -1,0 +1,90 @@
+@namespace WowUI.AntDesign.Mobile;
+@inherits AdmWowComponentBase;
+
+@component AdmTag(
+  AdmTagColor Color = AdmTagColor.Default,
+  AdmTagFill Fill = AdmTagFill.Solid,
+  bool Round = false,
+  string? Text = null
+) {
+  return (
+    <span
+      class="adm-tag"
+      class:adm-tag-fill-solid={Fill == AdmTagFill.Solid}
+      class:adm-tag-fill-outline={Fill == AdmTagFill.Outline}
+      class:adm-tag-color-default={Color == AdmTagColor.Default}
+      class:adm-tag-color-primary={Color == AdmTagColor.Primary}
+      class:adm-tag-color-success={Color == AdmTagColor.Success}
+      class:adm-tag-color-warning={Color == AdmTagColor.Warning}
+      class:adm-tag-color-danger={Color == AdmTagColor.Danger}
+      class:adm-tag-round={Round}
+    >
+      @if (!string.IsNullOrEmpty(Text)) {
+        <text class="adm-tag-text">{Text}</text>
+      }
+      <slot />
+    </span>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.adm-tag {
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 2px;
+  border-width: {token.HairlineWidth};
+  border-color: {token.ColorWeak};
+  background: {token.ColorWeak};
+  color: {token.ColorWhite};
+  font-size: {token.FontSizeXS};
+}
+.adm-tag-round {
+  border-radius: {token.RadiusPill};
+  padding: 2px 8px;
+}
+.adm-tag-fill-solid.adm-tag-color-primary {
+  background: {token.ColorPrimary};
+  border-color: {token.ColorPrimary};
+  color: {token.ColorWhite};
+}
+.adm-tag-fill-solid.adm-tag-color-success {
+  background: {token.ColorSuccess};
+  border-color: {token.ColorSuccess};
+  color: {token.ColorWhite};
+}
+.adm-tag-fill-solid.adm-tag-color-warning {
+  background: {token.ColorWarning};
+  border-color: {token.ColorWarning};
+  color: {token.ColorWhite};
+}
+.adm-tag-fill-solid.adm-tag-color-danger {
+  background: {token.ColorDanger};
+  border-color: {token.ColorDanger};
+  color: {token.ColorWhite};
+}
+.adm-tag-fill-outline {
+  background: transparent;
+  color: {token.ColorWeak};
+}
+.adm-tag-fill-outline.adm-tag-color-primary {
+  border-color: {token.ColorPrimary};
+  color: {token.ColorPrimary};
+}
+.adm-tag-fill-outline.adm-tag-color-success {
+  border-color: {token.ColorSuccess};
+  color: {token.ColorSuccess};
+}
+.adm-tag-fill-outline.adm-tag-color-warning {
+  border-color: {token.ColorWarning};
+  color: {token.ColorWarning};
+}
+.adm-tag-fill-outline.adm-tag-color-danger {
+  border-color: {token.ColorDanger};
+  color: {token.ColorDanger};
+}
+.adm-tag-text {
+  font-size: {token.FontSizeXS};
+}
+</style>

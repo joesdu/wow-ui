@@ -1,0 +1,372 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcA2UiRenderer"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcA2UiRenderer(
+  string ProtocolJson = "{}",
+  bool Compact = false,
+  Action<string, string?>? OnAction = null
+) {
+  return (
+    <div class="arc-a2ui" class:arc-a2ui-compact={Compact}>
+      @if (!string.IsNullOrEmpty(ParseError)) {
+        <div class="arc-a2ui-error">
+          <ArcIcon Name={ArcIconName.CircleAlert} Size={15f} />
+          <text class="arc-a2ui-error-text">{ParseError}</text>
+        </div>
+      }
+      <div ref={_hostNode} class="arc-a2ui-host" />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-a2ui {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  color: {token.Foreground};
+}
+
+.arc-a2ui-compact {
+  gap: {token.Space2};
+}
+
+.arc-a2ui-error {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: {token.Space2} {token.Space3};
+  gap: {token.Space2};
+  background: {token.DangerSubtle};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Danger};
+  border-radius: {token.RadiusControl};
+  color: {token.Danger};
+}
+
+.arc-a2ui-error-text {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.Danger};
+}
+
+.arc-a2ui-host {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+}
+
+.arc-a2ui-compact .arc-a2ui-host {
+  gap: {token.Space2};
+}
+
+.arc-a2ui-column {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+}
+
+.arc-a2ui-compact .arc-a2ui-column {
+  gap: {token.Space2};
+}
+
+.arc-a2ui-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-a2ui-compact .arc-a2ui-row {
+  gap: {token.Space1};
+}
+
+.arc-a2ui-card {
+  display: flex;
+  flex-direction: column;
+  padding: {token.CardPadding};
+  gap: {token.Space2};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-a2ui-compact .arc-a2ui-card {
+  padding: {token.Space2} {token.Space3};
+}
+
+.arc-a2ui-card-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-a2ui-card-subtitle {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-a2ui-text {
+  font-size: {token.TypeBase};
+  line-height: {token.LeadingBody};
+  color: {token.Foreground};
+
+  &.arc-a2ui-text-muted {
+    color: {token.TextSecondary};
+  }
+}
+
+.arc-a2ui-compact .arc-a2ui-text {
+  font-size: {token.TypeSM};
+}
+
+.arc-a2ui-heading {
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+
+  &.arc-a2ui-h1 {
+    font-size: {token.Type2XL};
+  }
+
+  &.arc-a2ui-h2 {
+    font-size: {token.TypeXL};
+  }
+
+  &.arc-a2ui-h3 {
+    font-size: {token.TypeLG};
+  }
+}
+
+.arc-a2ui-compact .arc-a2ui-heading.arc-a2ui-h1 {
+  font-size: {token.TypeXL};
+}
+
+.arc-a2ui-compact .arc-a2ui-heading.arc-a2ui-h2 {
+  font-size: {token.TypeLG};
+}
+
+.arc-a2ui-compact .arc-a2ui-heading.arc-a2ui-h3 {
+  font-size: {token.TypeBase};
+}
+
+.arc-a2ui-badge {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  align-self: flex-start;
+  padding: 2px {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusSM};
+
+  &.arc-a2ui-tone-info {
+    background: {token.InfoSubtle};
+    border-color: {token.Info};
+  }
+
+  &.arc-a2ui-tone-success {
+    background: {token.SuccessSubtle};
+    border-color: {token.Success};
+  }
+
+  &.arc-a2ui-tone-warning {
+    background: {token.WarningSubtle};
+    border-color: {token.Warning};
+  }
+
+  &.arc-a2ui-tone-danger {
+    background: {token.DangerSubtle};
+    border-color: {token.Danger};
+  }
+}
+
+.arc-a2ui-badge-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-a2ui-tone-info .arc-a2ui-badge-text {
+  color: {token.Info};
+}
+
+.arc-a2ui-tone-success .arc-a2ui-badge-text {
+  color: {token.Success};
+}
+
+.arc-a2ui-tone-warning .arc-a2ui-badge-text {
+  color: {token.Warning};
+}
+
+.arc-a2ui-tone-danger .arc-a2ui-badge-text {
+  color: {token.Danger};
+}
+
+.arc-a2ui-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  min-height: {token.ControlSizeSM};
+  padding: {token.Space1} {token.Space3};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+    background: {token.SurfaceMuted};
+  }
+
+  &.arc-a2ui-btn-primary {
+    background: {token.Accent};
+    border-color: {token.Accent};
+    color: {token.AccentForeground};
+
+    &:hover {
+      background: {token.AccentStrong};
+      border-color: {token.AccentStrong};
+    }
+  }
+
+  &.arc-a2ui-btn-danger {
+    background: {token.Danger};
+    border-color: {token.Danger};
+    color: #FFFFFF;
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-a2ui-btn-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-a2ui-btn-primary .arc-a2ui-btn-label {
+  color: {token.AccentForeground};
+}
+
+.arc-a2ui-btn-danger .arc-a2ui-btn-label {
+  color: #FFFFFF;
+}
+
+.arc-a2ui-divider {
+  height: {token.EdgeWidth};
+  background: {token.Border};
+  flex-shrink: 0;
+}
+
+.arc-a2ui-progress {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+}
+
+.arc-a2ui-progress-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-a2ui-progress-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-a2ui-progress-pct {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-a2ui-progress-track {
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  height: 6px;
+  background: {token.ControlTrack};
+  border-radius: {token.RadiusPill};
+  overflow: hidden;
+}
+
+.arc-a2ui-progress-fill {
+  display: flex;
+  height: 6px;
+  background: {token.Accent};
+  border-radius: {token.RadiusPill};
+
+  &.arc-a2ui-tone-info {
+    background: {token.Info};
+  }
+
+  &.arc-a2ui-tone-success {
+    background: {token.Success};
+  }
+
+  &.arc-a2ui-tone-warning {
+    background: {token.Warning};
+  }
+
+  &.arc-a2ui-tone-danger {
+    background: {token.Danger};
+  }
+}
+
+.arc-a2ui-alert {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space2} {token.Space3};
+  gap: 2px;
+  background: {token.InfoSubtle};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Info};
+  border-radius: {token.RadiusControl};
+
+  &.arc-a2ui-tone-success {
+    background: {token.SuccessSubtle};
+    border-color: {token.Success};
+  }
+
+  &.arc-a2ui-tone-warning {
+    background: {token.WarningSubtle};
+    border-color: {token.Warning};
+  }
+
+  &.arc-a2ui-tone-danger {
+    background: {token.DangerSubtle};
+    border-color: {token.Danger};
+  }
+}
+
+.arc-a2ui-alert-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-a2ui-alert-msg {
+  font-size: {token.TypeXS};
+  line-height: {token.LeadingBody};
+  color: {token.TextSecondary};
+}
+</style>

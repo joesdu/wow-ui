@@ -1,0 +1,330 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAppShellBlock"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAppShellBlock(
+  string AppTitle = "Arc Studio",
+  IReadOnlyList<ArcAppNavItem>? NavItems = null,
+  string? ActiveNavKey = null,
+  bool SidebarCollapsed = false,
+  bool Compact = false,
+  Action<string>? OnNavigate = null,
+  Action<bool>? OnToggleSidebar = null
+) {
+  return (
+    <div class="arc-shell-root"
+         class:arc-shell-compact={Compact}
+         class:arc-shell-collapsed={SidebarCollapsed}>
+      <div class="arc-shell-sidebar">
+        <div class="arc-shell-brand">
+          <div class="arc-shell-brand-mark">
+            <ArcIcon Name={ArcIconName.Layers} Size={16f} />
+          </div>
+          @if (!SidebarCollapsed) {
+            <text class="arc-shell-brand-title">{AppTitle}</text>
+          }
+        </div>
+        <div class="arc-shell-divider" />
+
+        <div class="arc-shell-nav-list">
+          @for (var entry in IndexedNavItems; key: entry.Item.Key) {
+            <button class="arc-shell-nav-item"
+                    class:arc-shell-nav-active={entry.IsActive}
+                    state:selected={entry.IsActive}
+                    state:disabled={entry.Item.Disabled}
+                    tabindex={entry.Item.Disabled ? -1 : 0}
+                    onClick={() => SelectNav(entry.Item.Key)}>
+              <ArcIcon Name={entry.Item.Icon} Size={16f} />
+              @if (!SidebarCollapsed) {
+                <text class="arc-shell-nav-label">{entry.Item.Label}</text>
+                @if (!string.IsNullOrEmpty(entry.Item.Badge)) {
+                  <ArcBadge Text={entry.Item.Badge} Status={entry.IsActive ? ArcStatus.Info : ArcStatus.Default} Pill={true} />
+                }
+              }
+            </button>
+          }
+        </div>
+
+        <div class="arc-shell-divider" />
+        <div class="arc-shell-sidebar-foot">
+          <button class="arc-shell-collapse-btn"
+                  tabindex="0"
+                  onClick={ToggleSidebar}>
+            <ArcIcon Name={SidebarCollapsed ? ArcIconName.ChevronsRight : ArcIconName.ChevronsLeft} Size={15f} />
+            @if (!SidebarCollapsed) {
+              <text class="arc-shell-collapse-label">Collapse sidebar</text>
+            }
+          </button>
+        </div>
+      </div>
+
+      <div class="arc-shell-vdivider" />
+
+      <div class="arc-shell-main">
+        <div class="arc-shell-header">
+          <div class="arc-shell-header-left">
+            <button class="arc-shell-menu-btn"
+                    tabindex="0"
+                    onClick={ToggleSidebar}>
+              <ArcIcon Name={ArcIconName.PanelLeft} Size={16f} />
+            </button>
+            <text class="arc-shell-header-title">{ActiveNavLabel}</text>
+          </div>
+          <div class="arc-shell-header-actions">
+            <slot name="header-actions" />
+          </div>
+        </div>
+        <div class="arc-shell-divider" />
+        <div class="arc-shell-content">
+          <slot />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcBlockToken">
+.arc-shell-root {
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  min-height: 460px;
+  background: {token.Background};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+}
+
+.arc-shell-sidebar {
+  display: flex;
+  flex-direction: column;
+  width: {token.SidebarWidth};
+  flex-shrink: 0;
+  background: {token.Surface};
+}
+
+.arc-shell-collapsed .arc-shell-sidebar {
+  width: {token.SidebarCollapsedWidth};
+}
+
+.arc-shell-brand {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  height: {token.HeaderHeight};
+  padding: 0px {token.Space3};
+}
+
+.arc-shell-compact .arc-shell-brand {
+  height: {token.HeaderHeightCompact};
+}
+
+.arc-shell-collapsed .arc-shell-brand {
+  justify-content: center;
+  padding: 0px {token.Space2};
+}
+
+.arc-shell-brand-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: {token.RadiusControl};
+  background: {token.Accent};
+  color: {token.AccentForeground};
+  flex-shrink: 0;
+}
+
+.arc-shell-brand-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-shell-nav-list {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: {token.Space2};
+  gap: {token.Space1};
+  overflow-y: auto;
+}
+
+.arc-shell-nav-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  height: {token.ControlSizeMD};
+  padding: 0px {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    color: {token.Foreground};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+
+  &.arc-shell-nav-active {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+    color: {token.Accent};
+  }
+}
+
+.arc-shell-compact .arc-shell-nav-item {
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space2};
+}
+
+.arc-shell-collapsed .arc-shell-nav-item {
+  justify-content: center;
+  padding: 0px;
+}
+
+.arc-shell-nav-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+  flex-grow: 1;
+}
+
+.arc-shell-nav-active .arc-shell-nav-label {
+  color: {token.Accent};
+  font-weight: {token.WeightSemibold};
+}
+
+.arc-shell-sidebar-foot {
+  display: flex;
+  flex-direction: row;
+  padding: {token.Space2};
+}
+
+.arc-shell-collapse-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space2};
+  width: 100%;
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space2};
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    color: {token.Foreground};
+  }
+}
+
+.arc-shell-collapse-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-shell-divider {
+  height: 1px;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-shell-vdivider {
+  width: 1px;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-shell-main {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 0px;
+}
+
+.arc-shell-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space3};
+  height: {token.HeaderHeight};
+  padding: 0px {token.BlockPadding};
+  background: {token.Surface};
+}
+
+.arc-shell-compact .arc-shell-header {
+  height: {token.HeaderHeightCompact};
+  padding: 0px {token.BlockPaddingCompact};
+}
+
+.arc-shell-header-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  min-width: 0px;
+}
+
+.arc-shell-menu-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeSM};
+  height: {token.ControlSizeSM};
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    color: {token.Foreground};
+  }
+}
+
+.arc-shell-header-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-shell-header-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  flex-shrink: 0;
+}
+
+.arc-shell-content {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: {token.BlockPadding};
+  gap: {token.SectionGap};
+  overflow-y: auto;
+}
+
+.arc-shell-compact .arc-shell-content {
+  padding: {token.BlockPaddingCompact};
+  gap: {token.SectionGapCompact};
+}
+</style>

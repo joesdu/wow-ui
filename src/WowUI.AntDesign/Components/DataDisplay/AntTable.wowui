@@ -1,14 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits WowComponent
-@typeparam TRow
-@typeparam TKey where TKey : notnull
-@stylekey "AntTable"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits WowComponent;
+@stylekey "AntTable";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div class="ant-table" />
-</template>
+@component AntTable<TRow, TKey>() where TKey : notnull {
+  return (
+    <div class="ant-table" />
+  );
+}
 
 <style scoped lang="less" token="TableToken">
 .ant-table {

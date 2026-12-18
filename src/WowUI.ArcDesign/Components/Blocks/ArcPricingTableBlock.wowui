@@ -1,0 +1,224 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcPricingTableBlock"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcPricingTableBlock(
+  string Title = "Simple, predictable pricing",
+  bool IsAnnual = false,
+  IReadOnlyList<ArcPricingTier>? Tiers = null,
+  string CurrencySymbol = "$",
+  Action<ArcPricingTier, bool>? OnSelectTier = null
+) {
+  return (
+    <div class="arc-pricing-root">
+      <div class="arc-pricing-header">
+        <text class="arc-pricing-title">{Title}</text>
+        <ArcBillingToggle IsAnnual={IsAnnual}
+                          MonthlyLabel="Monthly"
+                          AnnualLabel="Annual"
+                          BadgeText="Save 20%"
+                          OnChange={HandleBillingChange} />
+      </div>
+
+      <div class="arc-pricing-grid"
+           class:arc-pricing-cols-1={IndexedTiers.Length == 1}
+           class:arc-pricing-cols-2={IndexedTiers.Length == 2}
+           class:arc-pricing-cols-4={IndexedTiers.Length >= 4}>
+        @for (var entry in IndexedTiers; key: entry.Tier.Id) {
+          <div class="arc-pricing-card"
+               class:arc-pricing-card-rec={entry.Tier.Recommended}
+               class:arc-pricing-card-selected={entry.IsSelected}>
+            <div class="arc-pricing-card-head">
+              <div class="arc-pricing-tier-row">
+                <text class="arc-pricing-tier-name">{entry.Tier.Name}</text>
+                @if (entry.Tier.Recommended || !string.IsNullOrEmpty(entry.Tier.BadgeText)) {
+                  <ArcBadge Text={string.IsNullOrEmpty(entry.Tier.BadgeText) ? "Recommended" : entry.Tier.BadgeText}
+                            Status={entry.Tier.Recommended ? ArcStatus.Info : ArcStatus.Default}
+                            Variant={entry.Tier.Recommended ? ArcBadgeVariant.Solid : ArcBadgeVariant.Subtle}
+                            Pill={true} />
+                }
+              </div>
+              <text class="arc-pricing-tier-desc">{entry.Tier.Description}</text>
+            </div>
+
+            <div class="arc-pricing-price-row">
+              <text class="arc-pricing-price-val">{entry.FormattedPrice}</text>
+              <text class="arc-pricing-price-cadence">{entry.CadenceLabel}</text>
+            </div>
+
+            <ArcButton Text={entry.Tier.CtaText}
+                       Variant={entry.Tier.Recommended ? ArcButtonVariant.Primary : ArcButtonVariant.Outline}
+                       Block={true}
+                       IconTrailing={ArcIconName.ArrowRight}
+                       OnClick={() => SelectTier(entry.Tier)} />
+
+            <div class="arc-pricing-divider" />
+
+            <div class="arc-pricing-features">
+              @for (var feat in entry.Features; key: feat.Index) {
+                <div class="arc-pricing-feat-row">
+                  <div class="arc-pricing-feat-icon">
+                    <ArcIcon Name={ArcIconName.Check} Size={13f} />
+                  </div>
+                  <text class="arc-pricing-feat-text">{feat.Text}</text>
+                </div>
+              }
+            </div>
+          </div>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcBlockToken">
+.arc-pricing-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: {token.SectionGap};
+  color: {token.Foreground};
+}
+
+.arc-pricing-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: {token.Space3};
+}
+
+.arc-pricing-title {
+  font-size: {token.Type2XL};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  width: 100%;
+  gap: {token.CardGap};
+
+  &.arc-pricing-cols-1 {
+    grid-template-columns: repeat(1, 1fr);
+  }
+
+  &.arc-pricing-cols-2 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  &.arc-pricing-cols-4 {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.arc-pricing-card {
+  display: flex;
+  flex-direction: column;
+  padding: {token.BlockPadding};
+  gap: {token.Space4};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+
+  &.arc-pricing-card-rec {
+    background: {token.SurfaceRaised};
+    border-color: {token.Accent};
+    box-shadow: {token.ShadowRaised};
+  }
+
+  &.arc-pricing-card-selected {
+    border-color: {token.AccentStrong};
+  }
+}
+
+.arc-pricing-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+}
+
+.arc-pricing-tier-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-pricing-tier-name {
+  font-size: {token.TypeLG};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-pricing-tier-desc {
+  font-size: {token.TypeSM};
+  line-height: {token.LeadingBody};
+  color: {token.TextSecondary};
+}
+
+.arc-pricing-price-row {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  gap: {token.Space1};
+}
+
+.arc-pricing-price-val {
+  font-size: {token.Type3XL};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-pricing-price-cadence {
+  font-size: {token.TypeSM};
+  color: {token.TextMuted};
+  padding: 0px 0px 4px 0px;
+}
+
+.arc-pricing-divider {
+  height: 1px;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-pricing-features {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+}
+
+.arc-pricing-feat-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-pricing-feat-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: {token.RadiusPill};
+  background: {token.SuccessSubtle};
+  color: {token.Success};
+  flex-shrink: 0;
+}
+
+.arc-pricing-feat-text {
+  font-size: {token.TypeSM};
+  line-height: {token.LeadingBody};
+  color: {token.Foreground};
+}
+</style>

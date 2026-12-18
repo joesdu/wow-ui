@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@stylekey "AntCheckbox"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@stylekey "AntCheckbox";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div class="ant-checkbox-wrapper" />
-</template>
+@component AntCheckbox() {
+  return (
+    <div class="ant-checkbox-wrapper" />
+  );
+}
 
 <style scoped lang="less" token="CheckboxToken">
 .ant-checkbox-wrapper {

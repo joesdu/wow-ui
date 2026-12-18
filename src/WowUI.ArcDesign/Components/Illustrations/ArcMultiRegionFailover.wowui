@@ -1,0 +1,174 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMultiRegionFailover"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMultiRegionFailover(
+  string PrimaryRegion = "us-east-1",
+  string SecondaryRegion = "eu-west-1",
+  bool FailedOver = false,
+  float WidthPx = 360f,
+  float HeightPx = 170f
+) {
+  return (
+    <div class="arc-failover" data-failed-over={FailedOver ? "true" : "false"}>
+      <div class="arc-failover-header">
+        <div class="arc-failover-status" class:arc-failover-status-alert={FailedOver}>
+          <span class="arc-failover-dot" class:arc-failover-dot-alert={FailedOver} />
+          <text class="arc-failover-status-text">{ActiveRouteSummary}</text>
+        </div>
+        <button class="arc-failover-toggle" onClick={HandleToggleClick}>
+          <text class="arc-failover-toggle-text">{FailedOver ? "Restore Primary" : "Simulate Failover"}</text>
+        </button>
+      </div>
+      <div class="arc-failover-stage" style:width={ResolvedWidth} style:height={ResolvedHeight}>
+        <path ref={_canvasNode}
+              class="arc-failover-canvas"
+              style:width={ResolvedWidth}
+              style:height={ResolvedHeight} />
+      </div>
+      <div class="arc-failover-regions">
+        <div class="arc-failover-region-chip" class:arc-failover-region-down={FailedOver}>
+          <text class="arc-failover-region-role">Primary</text>
+          <text class="arc-failover-region-name">{PrimaryRegion}</text>
+        </div>
+        <div class="arc-failover-region-chip" class:arc-failover-region-promoted={FailedOver}>
+          <text class="arc-failover-region-role">{FailedOver ? "Active" : "Standby"}</text>
+          <text class="arc-failover-region-name">{SecondaryRegion}</text>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-failover {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+  padding: {token.CardPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-failover-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-failover-status {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  padding: 2px {token.Space2};
+  background: {token.SuccessSubtle};
+  border-radius: {token.RadiusPill};
+
+  &.arc-failover-status-alert {
+    background: {token.WarningSubtle};
+  }
+}
+
+.arc-failover-dot {
+  display: flex;
+  width: 7px;
+  height: 7px;
+  border-radius: {token.RadiusPill};
+  background: {token.Success};
+  flex-shrink: 0;
+
+  &.arc-failover-dot-alert {
+    background: {token.Warning};
+  }
+}
+
+.arc-failover-status-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-failover-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: {token.Space1} {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderStrong};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+  }
+}
+
+.arc-failover-toggle-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-failover-stage {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: {token.RadiusControl};
+}
+
+.arc-failover-canvas {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.arc-failover-regions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-failover-region-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  padding: {token.Space1} {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusSM};
+
+  &.arc-failover-region-down {
+    background: {token.DangerSubtle};
+    border-color: {token.Danger};
+  }
+
+  &.arc-failover-region-promoted {
+    background: {token.SuccessSubtle};
+    border-color: {token.Success};
+  }
+}
+
+.arc-failover-region-role {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextMuted};
+}
+
+.arc-failover-region-name {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+</style>

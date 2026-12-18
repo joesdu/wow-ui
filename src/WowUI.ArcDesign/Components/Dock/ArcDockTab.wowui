@@ -1,0 +1,129 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcDockTab"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcDockTab(
+  string PaneId = "",
+  string Title = "",
+  ArcIconName Icon = ArcIconName.None,
+  bool Active = false,
+  bool Modified = false,
+  bool CanClose = true,
+  Action<string>? OnSelect = null,
+  Action<string>? OnClose = null
+) {
+  return (
+    <div class="arc-dock-tab"
+         class:arc-dock-tab-active={Active}
+         state:selected={Active}
+         tabindex="0"
+         onClick={HandleSelect}
+         onKeyDown={HandleKeyDown}>
+      <span class="arc-dock-tab-indicator"
+            class:arc-dock-tab-indicator-active={Active} />
+      <div class="arc-dock-tab-inner">
+        @if (Icon != ArcIconName.None) {
+          <ArcIcon Name={Icon} Size={13f} />
+        }
+        <text class="arc-dock-tab-title">{Title}</text>
+        @if (Modified) {
+          <span class="arc-dock-tab-dot" />
+        }
+        @if (CanClose) {
+          <button class="arc-dock-tab-close"
+                  tabindex="-1"
+                  onClick={HandleCloseClick}>
+            <ArcIcon Name={ArcIconName.X} Size={11f} />
+          </button>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcDockToken">
+.arc-dock-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  height: {token.TabStripHeight};
+  background: transparent;
+  color: {token.TextSecondaryColor};
+  border-width: {token.BorderWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusSM};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.TabHoverBg};
+    color: {token.ForegroundColor};
+  }
+
+  &.arc-dock-tab-active {
+    background: {token.TabActiveBg};
+    border-color: {token.BorderSubtleColor};
+    color: {token.ForegroundColor};
+  }
+}
+
+.arc-dock-tab-indicator {
+  display: flex;
+  height: 2px;
+  border-radius: {token.RadiusPill};
+  background: transparent;
+  flex-shrink: 0;
+
+  &.arc-dock-tab-indicator-active {
+    background: {token.AccentColor};
+  }
+}
+
+.arc-dock-tab-inner {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.SmallGap};
+  padding: 0px {token.TabPaddingX};
+  flex-grow: 1;
+}
+
+.arc-dock-tab-title {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.Global.WeightMedium};
+  line-height: 1.2;
+}
+
+.arc-dock-tab-active .arc-dock-tab-title {
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.ForegroundColor};
+}
+
+.arc-dock-tab-dot {
+  display: flex;
+  width: 6px;
+  height: 6px;
+  border-radius: {token.RadiusPill};
+  background: {token.ModifiedDotColor};
+  flex-shrink: 0;
+}
+
+.arc-dock-tab-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: {token.RadiusXS};
+  background: transparent;
+  color: {token.TextMutedColor};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.SurfaceMutedBg};
+    color: {token.ForegroundColor};
+  }
+}
+</style>

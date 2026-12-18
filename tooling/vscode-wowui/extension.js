@@ -6,6 +6,8 @@
 const cp = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { WowUiPreviewController, buildPreviewWebviewHtml } = require('./previewPanel');
+const { PreviewHostClient, resolvePreviewHostLaunchSpec } = require('./previewClient');
 
 const SYNCED_LANGUAGE_IDS = new Set(['wowui', 'csharp', 'css', 'less', 'svg']);
 const SYNCED_EXTENSIONS = new Set(['.wowui', '.cs', '.css', '.less', '.svg']);
@@ -37,6 +39,7 @@ let diagnosticsCollection = null;
 let rxBuffer = Buffer.alloc(0);
 let initializedPromise = null;
 let activeVscode = null;
+let previewController = null;
 
 function getVscode() {
   if (activeVscode) return activeVscode;
@@ -503,6 +506,10 @@ function activate(context, vscodeOverride) {
     return result;
   });
 
+  const folders = vscode.workspace.workspaceFolders || [];
+  const previewWorkspaceRoot = folders[0]?.uri?.fsPath || path.resolve(context.extensionPath, '..', '..');
+  previewController = new WowUiPreviewController(getVscode, context.extensionPath, previewWorkspaceRoot);
+
   if (typeof vscode.workspace.createFileSystemWatcher === 'function') {
     const watcher = vscode.workspace.createFileSystemWatcher(WATCHED_FILES_GLOB);
     if (watcher) {
@@ -562,6 +569,9 @@ function activate(context, vscodeOverride) {
           },
           contentChanges: mapContentChanges(evt)
         });
+        if (previewController) {
+          previewController.onDocumentChanged(evt.document);
+        }
       }
     }),
     vscode.workspace.onDidSaveTextDocument((doc) => {
@@ -570,8 +580,20 @@ function activate(context, vscodeOverride) {
           textDocument: { uri: doc.uri.toString() },
           text: doc.getText()
         });
+        if (previewController) {
+          previewController.onDocumentSaved(doc);
+        }
       }
     }),
+    ...(typeof vscode.window?.onDidChangeActiveTextEditor === 'function'
+      ? [
+          vscode.window.onDidChangeActiveTextEditor((editor) => {
+            if (previewController) {
+              previewController.onActiveEditorChanged(editor);
+            }
+          })
+        ]
+      : []),
     vscode.workspace.onDidCloseTextDocument((doc) => {
       if (isSyncedDocument(doc)) {
         sendLspNotification('textDocument/didClose', {
@@ -671,6 +693,16 @@ function activate(context, vscodeOverride) {
           )
         ]
       : []),
+    vscode.commands.registerCommand('wowui.openPreviewToSide', async () => {
+      const editor = vscode.window?.activeTextEditor;
+      if (!editor || !previewController) return null;
+      return previewController.openPreview(editor.document, true);
+    }),
+    vscode.commands.registerCommand('wowui.openPreview', async () => {
+      const editor = vscode.window?.activeTextEditor;
+      if (!editor || !previewController) return null;
+      return previewController.openPreview(editor.document, false);
+    }),
     vscode.commands.registerCommand('wowui.openDevTools', () => {
       const url = vscode.workspace.getConfiguration('wowui').get('devtools.url') || 'http://127.0.0.1:9229/';
       vscode.env.openExternal(vscode.Uri.parse(url));
@@ -703,6 +735,14 @@ function activate(context, vscodeOverride) {
 }
 
 async function deactivate() {
+  if (previewController) {
+    try {
+      await previewController.dispose();
+    } catch {
+      // Ignore preview cleanup errors during deactivation.
+    }
+    previewController = null;
+  }
   const proc = lspProcess;
   if (proc) {
     let exited = proc.exitCode !== null || proc.signalCode !== null;
@@ -792,5 +832,10 @@ module.exports = {
   isWatchedUri,
   WATCHED_FILES_GLOB,
   getProjectedDocument,
-  toVirtualProjectedUriString
+  toVirtualProjectedUriString,
+  resolvePreviewHostLaunchSpec,
+  PreviewHostClient,
+  WowUiPreviewController,
+  buildPreviewWebviewHtml,
+  getPreviewController: () => previewController
 };

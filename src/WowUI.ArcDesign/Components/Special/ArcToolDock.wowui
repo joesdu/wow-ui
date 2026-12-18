@@ -1,0 +1,134 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcToolDock"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcToolDock(
+  IReadOnlyList<ArcDockIconItem>? Tools = null,
+  string? ActiveToolKey = null,
+  bool Vertical = true,
+  Action<string>? OnToolSelect = null
+) {
+  return (
+    <div class="arc-tool-dock"
+         class:arc-tool-dock-vertical={Vertical}
+         class:arc-tool-dock-horizontal={!Vertical}
+         tabindex="0"
+         onKeyDown={HandleKeyDown}>
+      @for (var tool in ToolViews; key: tool.Item.Key) {
+        <button class="arc-tool-dock-btn"
+                class:arc-tool-dock-btn-active={tool.Active}
+                state:selected={tool.Active}
+                state:disabled={tool.Item.Disabled}
+                tabindex={tool.Item.Disabled ? -1 : 0}
+                onClick={() => SelectTool(tool.Item.Key)}>
+          @if (tool.Active) {
+            <div class="arc-tool-dock-bar" />
+          }
+          <ArcIcon Name={tool.Item.Icon} Size={16f} />
+          @if (!string.IsNullOrEmpty(tool.Item.Badge)) {
+            <div class="arc-tool-dock-badge">
+              <text class="arc-tool-dock-badge-text">{tool.Item.Badge}</text>
+            </div>
+          }
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-tool-dock {
+  display: flex;
+  align-items: center;
+  gap: {token.Space1};
+  padding: {token.Space1};
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusPanel};
+  background: {token.GlassBgStrong};
+  box-shadow: {token.GlassShadow};
+
+  &.arc-tool-dock-vertical {
+    flex-direction: column;
+  }
+
+  &.arc-tool-dock-horizontal {
+    flex-direction: row;
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-tool-dock-btn {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeMD};
+  height: {token.ControlSizeMD};
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.GlassHoverBg};
+    color: {token.Foreground};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-tool-dock-btn-active {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+    color: {token.Accent};
+  }
+}
+
+.arc-tool-dock-bar {
+  position: absolute;
+  left: 2px;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: {token.RadiusPill};
+  background: {token.Accent};
+}
+
+.arc-tool-dock-horizontal .arc-tool-dock-bar {
+  left: 8px;
+  right: 8px;
+  top: auto;
+  bottom: 2px;
+  width: auto;
+  height: 2px;
+}
+
+.arc-tool-dock-badge {
+  display: flex;
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0px 3px;
+  border-radius: {token.RadiusPill};
+  background: {token.Accent};
+}
+
+.arc-tool-dock-badge-text {
+  font-size: 9px;
+  font-weight: {token.WeightSemibold};
+  color: {token.AccentForeground};
+}
+</style>

@@ -1,43 +1,45 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param string? Value
-@param string DefaultValue = ""
-@param string? Placeholder
-@param bool AllowClear = false
-@param bool Disabled = false
-@param AntControlSize Size = AntControlSize.Middle
-@param AntFormStatus Status = AntFormStatus.Default
-@param Action<string>? OnSearch
-@param Action<string, AntAutoCompleteOption>? OnSelect
-@param Action<string>? OnChange
-
-<template>
-  <div ref={_anchorNode}
-       class="ant-autocomplete"
-       class:ant-autocomplete-focused={IsFocused}
-       class:ant-autocomplete-sm={Size == AntControlSize.Small}
-       class:ant-autocomplete-lg={Size == AntControlSize.Large}
-       class:ant-autocomplete-error={Status == AntFormStatus.Error}
-       class:ant-autocomplete-warning={Status == AntFormStatus.Warning}
-       state:disabled={Disabled}>
-    <input ref={_inputNode}
-           class="ant-autocomplete-input"
-           class:ant-autocomplete-placeholder={IsShowingPlaceholder}
-           state:disabled={Disabled}
-           onFocus={HandleFocus}
-           onBlur={HandleBlur}
-           onClick={HandleInputClick}
-           onKeyDown={HandleKeyDown} />
-    @if (AllowClear && !Disabled && !string.IsNullOrEmpty(TextValue)) {
-      <button class="ant-autocomplete-clear" tabindex="-1" onClick={HandleClearClick}>
-        <AntIcon Name={AntIconName.CloseCircleFilled} Size={12f} />
-      </button>
-    }
-  </div>
-</template>
+@component AntAutoComplete(
+  string? Value,
+  string DefaultValue = "",
+  string? Placeholder,
+  bool AllowClear = false,
+  bool Disabled = false,
+  AntControlSize Size = AntControlSize.Middle,
+  AntFormStatus Status = AntFormStatus.Default,
+  Action<string>? OnSearch,
+  Action<string, AntAutoCompleteOption>? OnSelect,
+  Action<string>? OnChange
+) {
+  return (
+    <div ref={_anchorNode}
+         class="ant-autocomplete"
+         class:ant-autocomplete-focused={IsFocused}
+         class:ant-autocomplete-sm={Size == AntControlSize.Small}
+         class:ant-autocomplete-lg={Size == AntControlSize.Large}
+         class:ant-autocomplete-error={Status == AntFormStatus.Error}
+         class:ant-autocomplete-warning={Status == AntFormStatus.Warning}
+         state:disabled={Disabled}>
+      <input ref={_inputNode}
+             class="ant-autocomplete-input"
+             class:ant-autocomplete-placeholder={IsShowingPlaceholder}
+             state:disabled={Disabled}
+             onFocus={HandleFocus}
+             onBlur={HandleBlur}
+             onClick={HandleInputClick}
+             onKeyDown={HandleKeyDown} />
+      @if (AllowClear && !Disabled && !string.IsNullOrEmpty(TextValue)) {
+        <button class="ant-autocomplete-clear" tabindex="-1" onClick={HandleClearClick}>
+          <AntIcon Name={AntIconName.CloseCircleFilled} Size={12f} />
+        </button>
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="InputToken">
 .ant-autocomplete {

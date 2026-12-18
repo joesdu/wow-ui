@@ -1,0 +1,105 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcVectorSearch"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcVectorSearch(
+  string QueryLabel = "semantic query",
+  int MatchCount = 5,
+  float WidthPx = 360f,
+  float HeightPx = 190f
+) {
+  return (
+    <div class="arc-vector-search">
+      <div class="arc-vector-search-header">
+        <div class="arc-vector-search-query">
+          <span class="arc-vector-search-star-dot" />
+          <text class="arc-vector-search-label">{QueryLabel}</text>
+        </div>
+        <span class="arc-vector-search-pill">
+          <text class="arc-vector-search-pill-text">{MatchBadgeText}</text>
+        </span>
+      </div>
+      <div class="arc-vector-search-stage" style:width={ResolvedWidth} style:height={ResolvedHeight}>
+        <path ref={_canvasNode}
+              class="arc-vector-search-canvas"
+              style:width={ResolvedWidth}
+              style:height={ResolvedHeight} />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-vector-search {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+  padding: {token.CardPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-vector-search-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-vector-search-query {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-vector-search-star-dot {
+  display: flex;
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusPill};
+  background: {token.Accent};
+  flex-shrink: 0;
+}
+
+.arc-vector-search-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-vector-search-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 2px {token.Space2};
+  background: {token.AccentSubtle};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Accent};
+  border-radius: {token.RadiusPill};
+}
+
+.arc-vector-search-pill-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-vector-search-stage {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: {token.RadiusControl};
+}
+
+.arc-vector-search-canvas {
+  display: flex;
+  flex-shrink: 0;
+}
+</style>

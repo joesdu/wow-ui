@@ -1,20 +1,22 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param float? OffsetTop = 0f
-@param float? OffsetBottom
-@param float AnchorY = 0f
-@param Action<bool>? OnChange
-
-<template>
-  <div class="ant-affix-wrapper">
-    <div ref={_contentNode} class="ant-affix" class:ant-affix-fixed={IsAffixed}>
-      <slot />
+@component AntAffix(
+  float? OffsetTop = 0f,
+  float? OffsetBottom,
+  float AnchorY = 0f,
+  Action<bool>? OnChange
+) {
+  return (
+    <div class="ant-affix-wrapper">
+      <div ref={_contentNode} class="ant-affix" class:ant-affix-fixed={IsAffixed}>
+        <slot />
+      </div>
     </div>
-  </div>
-</template>
+  );
+}
 
 <style scoped lang="less" token="AliasToken">
 .ant-affix-wrapper {

@@ -575,20 +575,30 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         return (span[offset], span[offset + 1], span[offset + 2], span[offset + 3]);
     }
 
+    /// <summary>Encodes the most recent rendered Skia surface as lossless PNG bytes in memory.</summary>
+    public byte[]? EncodeSnapshotPngBytes()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_surface is null || _surfacePhysicalWidth <= 0 || _surfacePhysicalHeight <= 0)
+        {
+            return null;
+        }
+
+        using var snapshot = _surface.Snapshot();
+        if (snapshot is null) return null;
+        using var data = snapshot.Encode(SKEncodedImageFormat.Png, 100);
+        return data?.ToArray();
+    }
+
     /// <summary>Encodes the most recent rendered Skia surface as a lossless PNG file at <paramref name="path"/>.</summary>
     public bool SaveSnapshotPng(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_surface is null || _surfacePhysicalWidth <= 0 || _surfacePhysicalHeight <= 0)
+        var bytes = EncodeSnapshotPngBytes();
+        if (bytes is null || bytes.Length == 0)
         {
             return false;
         }
-
-        using var snapshot = _surface.Snapshot();
-        if (snapshot is null) return false;
-        using var data = snapshot.Encode(SKEncodedImageFormat.Png, 100);
-        if (data is null) return false;
 
         var fullPath = Path.GetFullPath(path);
         var dir = Path.GetDirectoryName(fullPath);
@@ -597,8 +607,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
             Directory.CreateDirectory(dir);
         }
 
-        using var fs = File.Open(fullPath, FileMode.Create, FileAccess.Write, FileShare.None);
-        data.SaveTo(fs);
+        File.WriteAllBytes(fullPath, bytes);
         return true;
     }
 

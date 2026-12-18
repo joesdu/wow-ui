@@ -1,0 +1,154 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSearchBox"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSearchBox(
+  string Query = "",
+  string Placeholder = "Search...",
+  string ShortcutHint = "Ctrl+K",
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool Disabled = false,
+  Action<string>? OnSearch = null,
+  Action<string>? OnChange = null
+) {
+  return (
+    <div class="arc-search-box"
+         class:arc-search-box-sm={Size == ArcControlSize.Small}
+         class:arc-search-box-lg={Size == ArcControlSize.Large}
+         class:arc-search-box-focused={IsFocused}
+         state:disabled={Disabled}>
+      <div class="arc-search-box-icon">
+        <ArcIcon Name={ArcIconName.Search} Size={EffectiveIconSize} />
+      </div>
+      <input ref={_inputNode}
+             class="arc-search-box-input"
+             class:arc-search-box-placeholder={IsShowingPlaceholder}
+             state:disabled={Disabled}
+             onFocus={HandleFocus}
+             onBlur={HandleBlur}
+             onKeyDown={HandleKeyDown}
+             onTextInput={HandleTextInput}
+             onPointerDown={HandlePointerDown} />
+      @if (IsClearVisible) {
+        <button class="arc-search-box-clear"
+                tabindex="-1"
+                state:disabled={Disabled}
+                onClick={HandleClearClick}>
+          <ArcIcon Name={ArcIconName.X} Size={13f} />
+        </button>
+      } @else if (ShowShortcutBadge) {
+        <div class="arc-search-box-shortcut">
+          <text class="arc-search-box-shortcut-text">{ShortcutHint}</text>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFieldToken">
+.arc-search-box {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapMD};
+  height: {token.ControlHeightMD};
+  padding: 0px {token.PaddingXMD};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+  font-size: {token.FontSizeMD};
+
+  &:hover {
+    border-color: {token.BorderHover};
+  }
+
+  &.arc-search-box-sm {
+    height: {token.ControlHeightSM};
+    padding: 0px {token.PaddingXSM};
+    font-size: {token.FontSizeSM};
+    gap: {token.GapSM};
+  }
+
+  &.arc-search-box-lg {
+    height: {token.ControlHeightLG};
+    padding: 0px {token.PaddingXLG};
+    font-size: {token.FontSizeLG};
+  }
+
+  &.arc-search-box-focused {
+    border-color: {token.BorderFocus};
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    background: {token.DisabledBg};
+    border-color: {token.BorderSubtle};
+    opacity: 0.6;
+    box-shadow: none;
+  }
+}
+
+.arc-search-box-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: {token.IconColor};
+}
+
+.arc-search-box-input {
+  flex-grow: 1;
+  min-width: 0px;
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.FontSizeMD};
+  line-height: {token.LineHeight};
+
+  &.arc-search-box-placeholder {
+    color: {token.PlaceholderColor};
+  }
+
+  &:disabled {
+    color: {token.DisabledText};
+  }
+}
+
+.arc-search-box-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.IconColor};
+
+  &:hover {
+    background: {token.ControlTrack};
+    color: {token.IconHoverColor};
+  }
+}
+
+.arc-search-box-shortcut {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMuted};
+}
+
+.arc-search-box-shortcut-text {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+</style>

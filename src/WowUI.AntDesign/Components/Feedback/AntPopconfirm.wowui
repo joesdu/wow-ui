@@ -1,28 +1,30 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Controls
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param string Title = ""
-@param string? Description
-@param string? OkText
-@param string? CancelText
-@param AntButtonType OkType = AntButtonType.Primary
-@param bool ShowCancel = true
-@param AntIconName Icon = AntIconName.ExclamationCircleFilled
-@param OverlayPlacement Placement = OverlayPlacement.Top
-@param bool Disabled = false
-@param bool? Open
-@param Action? OnConfirm
-@param Action? OnCancel
-@param Action<bool>? OnOpenChange
-
-<template>
-  <div ref={_triggerNode} class="ant-popconfirm-trigger" onClick={HandleTriggerClick}>
-    <slot />
-  </div>
-</template>
+@component AntPopconfirm(
+  string Title = "",
+  string? Description,
+  string? OkText,
+  string? CancelText,
+  AntButtonType OkType = AntButtonType.Primary,
+  bool ShowCancel = true,
+  AntIconName Icon = AntIconName.ExclamationCircleFilled,
+  OverlayPlacement Placement = OverlayPlacement.Top,
+  bool Disabled = false,
+  bool? Open,
+  Action? OnConfirm,
+  Action? OnCancel,
+  Action<bool>? OnOpenChange
+) {
+  return (
+    <div ref={_triggerNode} class="ant-popconfirm-trigger" onClick={HandleTriggerClick}>
+      <slot />
+    </div>
+  );
+}
 
 <style scoped lang="less" token="PopconfirmToken">
 .ant-popconfirm-trigger {

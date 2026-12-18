@@ -1,0 +1,28 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTilePanel"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTilePanel(
+  int Columns = 3,
+  float GapPx = 12f,
+  float MinTileWidthPx = 0f,
+  float ViewportWidthPx = 0f
+) {
+  return (
+    <div ref={_gridNode} class="arc-tile-panel" style:gap={EffectiveGapPx}>
+      <slot />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcLayoutToken">
+.arc-tile-panel {
+  display: grid;
+  grid-auto-flow: row;
+  align-items: stretch;
+  justify-items: stretch;
+  width: 100%;
+}
+</style>

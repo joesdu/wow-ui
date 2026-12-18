@@ -1,41 +1,43 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param string? Value
-@param string DefaultValue = ""
-@param string? Placeholder
-@param string? EnterButtonText
-@param bool Loading = false
-@param bool AllowClear = false
-@param bool Disabled = false
-@param AntControlSize Size = AntControlSize.Middle
-@param Action<string>? OnSearch
-@param Action<string>? OnChange
-
-<template>
-  <div class="ant-input-search">
-    <input ref={_inputNode}
-           class="ant-input-search-input"
-           class:ant-input-search-focused={IsFocused}
-           class:ant-input-search-placeholder={IsShowingPlaceholder}
-           state:disabled={Disabled}
-           onFocus={HandleFocus}
-           onBlur={HandleBlur}
-           onKeyDown={HandleKeyDown} />
-    @if (AllowClear && !Disabled && !string.IsNullOrEmpty(Query)) {
-      <button class="ant-input-search-clear" tabindex="-1" onClick={Clear}>
-        <AntIcon Name={AntIconName.CloseCircleFilled} Size={12f} />
-      </button>
-    }
-    <AntButton Type={!string.IsNullOrEmpty(EnterButtonText) ? AntButtonType.Primary : AntButtonType.Default}
-               Text={EnterButtonText ?? "Search"}
-               Loading={Loading}
-               Disabled={Disabled}
-               OnClick={SubmitSearch} />
-  </div>
-</template>
+@component AntInputSearch(
+  string? Value,
+  string DefaultValue = "",
+  string? Placeholder,
+  string? EnterButtonText,
+  bool Loading = false,
+  bool AllowClear = false,
+  bool Disabled = false,
+  AntControlSize Size = AntControlSize.Middle,
+  Action<string>? OnSearch,
+  Action<string>? OnChange
+) {
+  return (
+    <div class="ant-input-search">
+      <input ref={_inputNode}
+             class="ant-input-search-input"
+             class:ant-input-search-focused={IsFocused}
+             class:ant-input-search-placeholder={IsShowingPlaceholder}
+             state:disabled={Disabled}
+             onFocus={HandleFocus}
+             onBlur={HandleBlur}
+             onKeyDown={HandleKeyDown} />
+      @if (AllowClear && !Disabled && !string.IsNullOrEmpty(Query)) {
+        <button class="ant-input-search-clear" tabindex="-1" onClick={Clear}>
+          <AntIcon Name={AntIconName.CloseCircleFilled} Size={12f} />
+        </button>
+      }
+      <AntButton Type={!string.IsNullOrEmpty(EnterButtonText) ? AntButtonType.Primary : AntButtonType.Default}
+                 Text={EnterButtonText ?? "Search"}
+                 Loading={Loading}
+                 Disabled={Disabled}
+                 OnClick={SubmitSearch} />
+    </div>
+  );
+}
 
 <style scoped lang="less" token="InputToken">
 .ant-input-search {

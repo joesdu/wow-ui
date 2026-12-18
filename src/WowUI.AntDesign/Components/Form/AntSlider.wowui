@@ -1,56 +1,58 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param float Min = 0f
-@param float Max = 100f
-@param float Step = 1f
-@param float? Value
-@param float DefaultValue = 0f
-@param bool Range = false
-@param bool Vertical = false
-@param bool Disabled = false
-@param bool Included = true
-@param float TrackLengthPx = 240f
-@param Action<float>? OnChange
-@param Action<(float Start, float End)>? OnRangeChange
-@param Action<float>? OnChangeComplete
-
-<template>
-  <div ref={_sliderNode}
-       class="ant-slider"
-       class:ant-slider-vertical={Vertical}
-       class:ant-slider-disabled={Disabled}
-       state:disabled={Disabled}
-       tabindex={Disabled ? -1 : 0}
-       onPointerDown={HandlePointerDown}
-       onPointerMove={HandlePointerMove}
-       onPointerUp={HandlePointerUp}
-       onKeyDown={HandleKeyDown}>
-    <div ref={_railNode} class="ant-slider-rail" style:width={RailWidth} style:height={RailHeight}>
-      @if (Included) {
-        <div class="ant-slider-track"
-             style:translateX={TrackOffsetX}
-             style:translateY={TrackOffsetY}
-             style:width={TrackWidth}
-             style:height={TrackHeight} />
-      }
-      @if (Range) {
-        <div class="ant-slider-handle" style:translateX={StartHandleX} style:translateY={StartHandleY} />
-      }
-      <div class="ant-slider-handle" style:translateX={EndHandleX} style:translateY={EndHandleY} />
-    </div>
-    @if (HasMarks) {
-      <div class="ant-slider-marks" style:width={RailWidth}>
-        @for (var mark in MarkEntries; key: mark.Key) {
-          <text class="ant-slider-mark-text" style:translateX={mark.OffsetX}>{mark.Label}</text>
+@component AntSlider(
+  float Min = 0f,
+  float Max = 100f,
+  float Step = 1f,
+  float? Value,
+  float DefaultValue = 0f,
+  bool Range = false,
+  bool Vertical = false,
+  bool Disabled = false,
+  bool Included = true,
+  float TrackLengthPx = 240f,
+  Action<float>? OnChange,
+  Action<(float Start, float End)>? OnRangeChange,
+  Action<float>? OnChangeComplete
+) {
+  return (
+    <div ref={_sliderNode}
+         class="ant-slider"
+         class:ant-slider-vertical={Vertical}
+         class:ant-slider-disabled={Disabled}
+         state:disabled={Disabled}
+         tabindex={Disabled ? -1 : 0}
+         onPointerDown={HandlePointerDown}
+         onPointerMove={HandlePointerMove}
+         onPointerUp={HandlePointerUp}
+         onKeyDown={HandleKeyDown}>
+      <div ref={_railNode} class="ant-slider-rail" style:width={RailWidth} style:height={RailHeight}>
+        @if (Included) {
+          <div class="ant-slider-track"
+               style:translateX={TrackOffsetX}
+               style:translateY={TrackOffsetY}
+               style:width={TrackWidth}
+               style:height={TrackHeight} />
         }
+        @if (Range) {
+          <div class="ant-slider-handle" style:translateX={StartHandleX} style:translateY={StartHandleY} />
+        }
+        <div class="ant-slider-handle" style:translateX={EndHandleX} style:translateY={EndHandleY} />
       </div>
-    }
-  </div>
-</template>
+      @if (HasMarks) {
+        <div class="ant-slider-marks" style:width={RailWidth}>
+          @for (var mark in MarkEntries; key: mark.Key) {
+            <text class="ant-slider-mark-text" style:translateX={mark.OffsetX}>{mark.Label}</text>
+          }
+        </div>
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="SliderToken">
 .ant-slider {

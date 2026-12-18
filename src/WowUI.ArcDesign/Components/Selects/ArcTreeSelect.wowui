@@ -1,0 +1,303 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTreeSelect"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTreeSelect(
+  IReadOnlyList<ArcTreeSelectNode>? Nodes = null,
+  IReadOnlyList<string>? SelectedKeys = null,
+  bool Checkable = false,
+  bool Open = false,
+  string SearchQuery = "",
+  bool Disabled = false,
+  Action<IReadOnlyList<string>>? OnChange = null
+) {
+  return (
+    <div class="arc-tree-select"
+         class:arc-tree-select-open={Open}
+         class:arc-tree-select-disabled={Disabled}>
+      <button ref={_triggerNode}
+              class="arc-tree-select-trigger"
+              class:arc-tree-select-open={Open}
+              state:disabled={Disabled}
+              tabindex={Disabled ? -1 : 0}
+              onClick={HandleTriggerClick}
+              onKeyDown={HandleKeyDown}>
+        <text class="arc-tree-select-value" class:arc-tree-select-placeholder={!HasSelection}>{DisplayText}</text>
+        <div class="arc-tree-select-suffix">
+          @if (AllowClear && !Disabled && HasSelection) {
+            <button class="arc-tree-select-clear" tabindex="-1" onClick={HandleClearClick}>
+              <ArcIcon Name={ArcIconName.X} Size={13f} />
+            </button>
+          }
+          <ArcIcon Name={Open ? ArcIconName.ChevronUp : ArcIconName.ChevronDown} Size={14f} />
+        </div>
+      </button>
+
+      @if (Open) {
+        <div class="arc-tree-select-dropdown">
+          <div class="arc-tree-select-search-row">
+            <ArcIcon Name={ArcIconName.Search} Size={13f} />
+            <input class="arc-tree-select-search"
+                   bind:value={LiveSearchQuery}
+                   onKeyDown={HandleKeyDown} />
+          </div>
+          <scroll-view class="arc-tree-select-list">
+            @if (VisibleRows.Count == 0) {
+              <div class="arc-tree-select-empty">
+                <text class="arc-tree-select-empty-text">No matching nodes</text>
+              </div>
+            } @else {
+              @for (var row in VisibleRows; key: row.Node.Key) {
+                <div class="arc-tree-select-row"
+                     class:arc-tree-select-row-selected={row.IsSelected}>
+                  @if (row.IndentPx > 0f) {
+                    <div class="arc-tree-select-indent" style:width={row.IndentPx} />
+                  }
+                  @if (row.HasChildren) {
+                    <button class="arc-tree-select-expander"
+                            tabindex="-1"
+                            onClick={() => ToggleExpand(row.Node.Key)}>
+                      <ArcIcon Name={row.IsExpanded ? ArcIconName.ChevronDown : ArcIconName.ChevronRight} Size={13f} />
+                    </button>
+                  } @else {
+                    <div class="arc-tree-select-expander-placeholder" />
+                  }
+                  <button class="arc-tree-select-node-btn"
+                          state:disabled={Disabled || row.Node.Disabled}
+                          tabindex={Disabled || row.Node.Disabled ? -1 : 0}
+                          onClick={() => ToggleSelect(row.Node.Key)}>
+                    @if (Checkable) {
+                      <div class="arc-tree-select-check" class:arc-tree-select-check-on={row.IsSelected}>
+                        @if (row.IsSelected) {
+                          <ArcIcon Name={ArcIconName.Check} Size={11f} />
+                        }
+                      </div>
+                    }
+                    @if (row.Node.Icon != ArcIconName.None) {
+                      <ArcIcon Name={row.Node.Icon} Size={14f} />
+                    }
+                    <text class="arc-tree-select-node-label">{row.Node.Label}</text>
+                  </button>
+                </div>
+              }
+            }
+          </scroll-view>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSelectToken">
+.arc-tree-select {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  min-width: 220px;
+  gap: {token.Global.Space1};
+
+  &.arc-tree-select-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-tree-select-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  height: {token.ControlHeightMD};
+  padding: 0px {token.OptionPaddingX};
+  gap: {token.Global.Space2};
+  background: {token.TriggerBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.TriggerBorder};
+  border-radius: {token.ControlRadius};
+  color: {token.Global.Foreground};
+
+  &:hover {
+    border-color: {token.TriggerHoverBorder};
+  }
+
+  &.arc-tree-select-open {
+    border-color: {token.TriggerFocusBorder};
+  }
+
+  &:disabled {
+    opacity: 0.55;
+  }
+}
+
+.arc-tree-select-value {
+  flex-grow: 1;
+  font-size: {token.Global.TypeBase};
+  color: {token.Global.Foreground};
+
+  &.arc-tree-select-placeholder {
+    color: {token.Global.TextMuted};
+  }
+}
+
+.arc-tree-select-suffix {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: {token.Global.Space1};
+  color: {token.Global.TextMuted};
+}
+
+.arc-tree-select-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: {token.Global.RadiusXS};
+  background: transparent;
+  color: {token.Global.TextMuted};
+
+  &:hover {
+    background: {token.OptionHoverBg};
+    color: {token.Global.Foreground};
+  }
+}
+
+.arc-tree-select-dropdown {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Global.Space2};
+  gap: {token.Global.Space2};
+  background: {token.DropdownBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.PanelRadius};
+  box-shadow: {token.DropdownShadow};
+  z-index: 40;
+}
+
+.arc-tree-select-search-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: {token.ControlHeightSM};
+  padding: 0px {token.Global.Space2};
+  gap: {token.Global.Space1};
+  background: {token.Global.SurfaceMuted};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.Global.RadiusSM};
+  color: {token.Global.TextMuted};
+}
+
+.arc-tree-select-search {
+  flex-grow: 1;
+  height: 20px;
+  background: transparent;
+  color: {token.Global.Foreground};
+  font-size: {token.Global.TypeSM};
+}
+
+.arc-tree-select-list {
+  display: flex;
+  flex-direction: column;
+  max-height: {token.DropdownMaxHeight};
+  overflow-y: scroll;
+  gap: 2px;
+}
+
+.arc-tree-select-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: {token.OptionHeight};
+  padding: 2px {token.Global.Space1};
+  gap: {token.Global.Space1};
+  border-radius: {token.Global.RadiusSM};
+
+  &:hover {
+    background: {token.OptionHoverBg};
+  }
+
+  &.arc-tree-select-row-selected {
+    background: {token.OptionSelectedBg};
+  }
+}
+
+.arc-tree-select-indent {
+  height: 1px;
+  flex-shrink: 0;
+}
+
+.arc-tree-select-expander,
+.arc-tree-select-expander-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: {token.Global.RadiusXS};
+  background: transparent;
+  color: {token.Global.TextMuted};
+}
+
+.arc-tree-select-expander:hover {
+  background: {token.Global.SurfaceMuted};
+  color: {token.Global.Foreground};
+}
+
+.arc-tree-select-node-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  padding: 2px {token.Global.Space1};
+  gap: {token.Global.Space2};
+  background: transparent;
+  color: {token.Global.Foreground};
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-tree-select-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.BorderStrong};
+  border-radius: {token.Global.RadiusSM};
+  background: {token.Global.Surface};
+  color: {token.Global.ControlGlyph};
+
+  &.arc-tree-select-check-on {
+    background: {token.Global.ControlOn};
+    border-color: {token.Global.ControlOn};
+  }
+}
+
+.arc-tree-select-node-label {
+  font-size: {token.Global.TypeSM};
+  color: {token.Global.Foreground};
+}
+
+.arc-tree-select-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Global.Space4};
+}
+
+.arc-tree-select-empty-text {
+  font-size: {token.Global.TypeSM};
+  color: {token.Global.TextMuted};
+}
+</style>

@@ -1,22 +1,24 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param float ItemWidth = 120f
-@param float ItemHeight = 90f
-@param Action<int>? OnChange
-
-<template>
-  <div class="ant-image-preview-group">
-    @for (var item in IndexedSources; key: item.Key) {
-      <div class="ant-image-preview-group-item" onClick={() => HandleItemClick(item.Index)}>
-        <AntImage Src={item.Src} Alt={item.Alt} Width={ItemWidth} Height={ItemHeight} Preview={false} />
-      </div>
-    }
-  </div>
-</template>
+@component AntImagePreviewGroup(
+  float ItemWidth = 120f,
+  float ItemHeight = 90f,
+  Action<int>? OnChange
+) {
+  return (
+    <div class="ant-image-preview-group">
+      @for (var item in IndexedSources; key: item.Key) {
+        <div class="ant-image-preview-group-item" onClick={() => HandleItemClick(item.Index)}>
+          <AntImage Src={item.Src} Alt={item.Alt} Width={ItemWidth} Height={ItemHeight} Preview={false} />
+        </div>
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="ImageToken">
 .ant-image-preview-group {

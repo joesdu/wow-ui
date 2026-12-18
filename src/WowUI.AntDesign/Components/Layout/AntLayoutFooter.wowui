@@ -1,13 +1,15 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div class="ant-layout-footer">
-    <slot />
-  </div>
-</template>
+@component AntLayoutFooter() {
+  return (
+    <div class="ant-layout-footer">
+      <slot />
+    </div>
+  );
+}
 
 <style scoped lang="less" token="LayoutToken">
 .ant-layout-footer {

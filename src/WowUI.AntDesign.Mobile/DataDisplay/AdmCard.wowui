@@ -1,0 +1,70 @@
+@namespace WowUI.AntDesign.Mobile;
+@inherits AdmWowComponentBase;
+@using System;
+
+@component AdmCard(
+  string? Title = null,
+  Action? OnHeaderClick = null,
+  Action? OnBodyClick = null
+) {
+  return (
+    <div class="adm-card">
+      @if (HasHeader()) {
+        <div class="adm-card-header" onClick={HandleHeaderClick}>
+          <div class="adm-card-header-title">
+            @if (!string.IsNullOrEmpty(Title)) {
+              <text class="adm-card-title-text">{Title}</text>
+            }
+            <slot name="title" />
+          </div>
+          <div class="adm-card-header-extra">
+            <slot name="extra" />
+          </div>
+        </div>
+      }
+      <div class="adm-card-body" onClick={HandleBodyClick}>
+        <slot />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.adm-card {
+  flex-direction: column;
+  width: 100%;
+  background: {token.ColorBackground};
+  border-radius: {token.RadiusM};
+  padding: 0px 12px;
+}
+.adm-card-header {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 12px 0px;
+  border-width: {token.HairlineWidth};
+  border-color: {token.ColorBorder};
+}
+.adm-card-header-title {
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+}
+.adm-card-title-text {
+  font-size: {token.FontSizeBase};
+  font-weight: 600;
+  color: {token.ColorText};
+}
+.adm-card-header-extra {
+  flex-direction: row;
+  align-items: center;
+  color: {token.ColorWeak};
+  font-size: {token.FontSizeMD};
+}
+.adm-card-body {
+  flex-direction: column;
+  padding: 12px 0px;
+  color: {token.ColorText};
+}
+</style>

@@ -1,42 +1,44 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param string? Value
-@param string? DefaultValue
-@param bool Block = false
-@param bool Vertical = false
-@param AntControlSize Size = AntControlSize.Middle
-@param bool Disabled = false
-@param Action<string>? OnChange
-
-<template>
-  <div class="ant-segmented"
-       class:ant-segmented-block={Block}
-       class:ant-segmented-vertical={Vertical}
-       class:ant-segmented-sm={Size == AntControlSize.Small}
-       class:ant-segmented-lg={Size == AntControlSize.Large}
-       state:disabled={Disabled}
-       onKeyDown={HandleKeyDown}>
-    @for (var opt in Options; key: opt.Value) {
-      <button class="ant-segmented-item"
-              class:ant-segmented-item-selected={string.Equals(SelectedValue, opt.Value, StringComparison.Ordinal)}
-              state:disabled={Disabled || opt.Disabled}
-              state:selected={string.Equals(SelectedValue, opt.Value, StringComparison.Ordinal)}
-              tabindex={Disabled || opt.Disabled ? -1 : 0}
-              onClick={() => Select(opt.Value)}>
-        @if (opt.Icon != AntIconName.None) {
-          <AntIcon Name={opt.Icon} Size={14f} />
-        }
-        @if (!string.IsNullOrEmpty(opt.Label)) {
-          <text class="ant-segmented-item-label">{opt.Label}</text>
-        }
-      </button>
-    }
-  </div>
-</template>
+@component AntSegmented(
+  string? Value,
+  string? DefaultValue,
+  bool Block = false,
+  bool Vertical = false,
+  AntControlSize Size = AntControlSize.Middle,
+  bool Disabled = false,
+  Action<string>? OnChange
+) {
+  return (
+    <div class="ant-segmented"
+         class:ant-segmented-block={Block}
+         class:ant-segmented-vertical={Vertical}
+         class:ant-segmented-sm={Size == AntControlSize.Small}
+         class:ant-segmented-lg={Size == AntControlSize.Large}
+         state:disabled={Disabled}
+         onKeyDown={HandleKeyDown}>
+      @for (var opt in Options; key: opt.Value) {
+        <button class="ant-segmented-item"
+                class:ant-segmented-item-selected={string.Equals(SelectedValue, opt.Value, StringComparison.Ordinal)}
+                state:disabled={Disabled || opt.Disabled}
+                state:selected={string.Equals(SelectedValue, opt.Value, StringComparison.Ordinal)}
+                tabindex={Disabled || opt.Disabled ? -1 : 0}
+                onClick={() => Select(opt.Value)}>
+          @if (opt.Icon != AntIconName.None) {
+            <AntIcon Name={opt.Icon} Size={14f} />
+          }
+          @if (!string.IsNullOrEmpty(opt.Label)) {
+            <text class="ant-segmented-item-label">{opt.Label}</text>
+          }
+        </button>
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="SegmentedToken">
 .ant-segmented {

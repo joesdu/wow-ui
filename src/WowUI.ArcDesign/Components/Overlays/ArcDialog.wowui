@@ -1,0 +1,159 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcDialog"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcDialog(
+  bool Open = false,
+  string Title = "",
+  string? Description = null,
+  float Width = 460f,
+  bool Closable = true,
+  bool MaskClosable = true,
+  string? ConfirmText = null,
+  string? CancelText = null,
+  bool Danger = false,
+  bool ShowFooter = true,
+  Action? OnConfirm = null,
+  Action? OnCancel = null,
+  Action<bool>? OnOpenChange = null
+) {
+  return (
+    <div class="arc-dialog-anchor" />
+  );
+}
+
+<style scoped lang="less" token="ArcOverlayToken">
+.arc-dialog-anchor {
+  display: flex;
+  width: 0px;
+  height: 0px;
+}
+
+.arc-dialog-surface {
+  display: flex;
+  flex-direction: column;
+  background: {token.SurfaceRaisedBg};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.DialogRadius};
+  box-shadow: {token.FloatingShadow};
+  color: {token.ForegroundColor};
+  overflow: hidden;
+}
+
+.arc-dialog-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Padding};
+  gap: {token.Gap};
+}
+
+.arc-dialog-header-text {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: {token.Global.Space1};
+}
+
+.arc-dialog-title {
+  font-size: {token.HeaderFontSize};
+  font-weight: {token.Global.WeightSemibold};
+  line-height: {token.Global.LeadingDisplay};
+  color: {token.ForegroundColor};
+}
+
+.arc-dialog-description {
+  font-size: {token.BodyFontSize};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondaryColor};
+}
+
+.arc-dialog-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: {token.ControlHeightSM};
+  height: {token.ControlHeightSM};
+  border-radius: {token.ControlRadius};
+  background: transparent;
+  color: {token.TextMutedColor};
+
+  &:hover {
+    background: {token.SurfaceMutedBg};
+    color: {token.ForegroundColor};
+  }
+}
+
+.arc-dialog-divider {
+  height: {token.BorderWidth};
+  background: {token.BorderSubtleColor};
+}
+
+.arc-dialog-body {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Padding};
+  gap: {token.Gap};
+  color: {token.ForegroundColor};
+  font-size: {token.BodyFontSize};
+  line-height: {token.Global.LeadingBody};
+}
+
+.arc-dialog-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  padding: {token.CompactPadding} {token.Padding};
+  gap: {token.Global.Space2};
+  background: {token.SurfaceMutedBg};
+}
+
+.arc-dialog-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  height: {token.ControlHeightMD};
+  padding: 0px {token.Global.Space4};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.ControlRadius};
+  background: {token.SurfaceBg};
+  color: {token.ForegroundColor};
+  font-size: {token.BodyFontSize};
+  font-weight: {token.Global.WeightMedium};
+
+  &:hover {
+    background: {token.SurfaceMutedBg};
+    border-color: {token.Global.BorderStrong};
+  }
+}
+
+.arc-dialog-btn-primary {
+  background: {token.AccentColor};
+  border-color: {token.AccentColor};
+  color: {token.AccentForegroundColor};
+
+  &:hover {
+    background: {token.AccentStrongColor};
+    border-color: {token.AccentStrongColor};
+    color: {token.AccentForegroundColor};
+  }
+}
+
+.arc-dialog-btn-danger {
+  background: {token.DangerColor};
+  border-color: {token.DangerColor};
+  color: {token.DangerForegroundColor};
+
+  &:hover {
+    opacity: 0.9;
+  }
+}
+</style>

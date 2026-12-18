@@ -1,61 +1,63 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param bool Loading = true
-@param bool Active = false
-@param bool Avatar = false
-@param AntSkeletonAvatarShape AvatarShape = AntSkeletonAvatarShape.Circle
-@param float AvatarSize = 32f
-@param bool Title = true
-@param bool Paragraph = true
-@param int ParagraphRows = 3
-@param bool Round = false
-@param AntSkeletonVariant Variant = AntSkeletonVariant.Default
-
-<template>
-  <div ref={_skeletonRoot} class="ant-skeleton" class:ant-skeleton-active={Active} class:ant-skeleton-round={Round}>
-    @if (!Loading) {
-      <slot />
-    } @else if (Variant == AntSkeletonVariant.Button) {
-      <div class="ant-skeleton-element ant-skeleton-button" />
-    } @else if (Variant == AntSkeletonVariant.Input) {
-      <div class="ant-skeleton-element ant-skeleton-input" />
-    } @else if (Variant == AntSkeletonVariant.Avatar) {
-      <div class="ant-skeleton-element ant-skeleton-avatar"
-           class:ant-skeleton-avatar-square={AvatarShape == AntSkeletonAvatarShape.Square}
-           style:width={AvatarSize}
-           style:height={AvatarSize} />
-    } @else if (Variant == AntSkeletonVariant.Image) {
-      <div class="ant-skeleton-element ant-skeleton-image">
-        <AntIcon Name={AntIconName.Picture} Size={32f} />
-      </div>
-    } @else {
-      <div class="ant-skeleton-row">
-        @if (Avatar) {
-          <div class="ant-skeleton-element ant-skeleton-avatar"
-               class:ant-skeleton-avatar-square={AvatarShape == AntSkeletonAvatarShape.Square}
-               style:width={AvatarSize}
-               style:height={AvatarSize} />
-        }
-        <div class="ant-skeleton-content">
-          @if (Title) {
-            <div ref={_titleNode} class="ant-skeleton-element ant-skeleton-title" />
-          }
-          @if (Paragraph) {
-            <div ref={_paragraphNode} class="ant-skeleton-paragraph">
-              @for (var row in ParagraphRowIndices; key: row.Index) {
-                <div class="ant-skeleton-element ant-skeleton-line" />
-              }
-            </div>
-          }
+@component AntSkeleton(
+  bool Loading = true,
+  bool Active = false,
+  bool Avatar = false,
+  AntSkeletonAvatarShape AvatarShape = AntSkeletonAvatarShape.Circle,
+  float AvatarSize = 32f,
+  bool Title = true,
+  bool Paragraph = true,
+  int ParagraphRows = 3,
+  bool Round = false,
+  AntSkeletonVariant Variant = AntSkeletonVariant.Default
+) {
+  return (
+    <div ref={_skeletonRoot} class="ant-skeleton" class:ant-skeleton-active={Active} class:ant-skeleton-round={Round}>
+      @if (!Loading) {
+        <slot />
+      } @else if (Variant == AntSkeletonVariant.Button) {
+        <div class="ant-skeleton-element ant-skeleton-button" />
+      } @else if (Variant == AntSkeletonVariant.Input) {
+        <div class="ant-skeleton-element ant-skeleton-input" />
+      } @else if (Variant == AntSkeletonVariant.Avatar) {
+        <div class="ant-skeleton-element ant-skeleton-avatar"
+             class:ant-skeleton-avatar-square={AvatarShape == AntSkeletonAvatarShape.Square}
+             style:width={AvatarSize}
+             style:height={AvatarSize} />
+      } @else if (Variant == AntSkeletonVariant.Image) {
+        <div class="ant-skeleton-element ant-skeleton-image">
+          <AntIcon Name={AntIconName.Picture} Size={32f} />
         </div>
-      </div>
-    }
-  </div>
-</template>
+      } @else {
+        <div class="ant-skeleton-row">
+          @if (Avatar) {
+            <div class="ant-skeleton-element ant-skeleton-avatar"
+                 class:ant-skeleton-avatar-square={AvatarShape == AntSkeletonAvatarShape.Square}
+                 style:width={AvatarSize}
+                 style:height={AvatarSize} />
+          }
+          <div class="ant-skeleton-content">
+            @if (Title) {
+              <div ref={_titleNode} class="ant-skeleton-element ant-skeleton-title" />
+            }
+            @if (Paragraph) {
+              <div ref={_paragraphNode} class="ant-skeleton-paragraph">
+                @for (var row in ParagraphRowIndices; key: row.Index) {
+                  <div class="ant-skeleton-element ant-skeleton-line" />
+                }
+              </div>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="SkeletonToken">
 .ant-skeleton {

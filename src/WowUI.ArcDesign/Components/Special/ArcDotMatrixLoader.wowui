@@ -1,0 +1,78 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcDotMatrixLoader"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcDotMatrixLoader(
+  string Label = "Loading...",
+  int Rows = 3,
+  int Columns = 5,
+  bool Active = true,
+  int Phase = 0
+) {
+  return (
+    <div class="arc-dot-matrix-loader" class:arc-dot-matrix-inactive={!Active}>
+      <div class="arc-dot-matrix-grid">
+        @for (var row in MatrixRows; key: row.RowIndex) {
+          <div class="arc-dot-matrix-row">
+            @for (var cell in row.Cells; key: cell.Key) {
+              <div class="arc-dot-matrix-dot"
+                   style:opacity={cell.Opacity}
+                   style:scaleX={cell.Scale}
+                   style:scaleY={cell.Scale} />
+            }
+          </div>
+        }
+      </div>
+      @if (!string.IsNullOrEmpty(Label)) {
+        <text class="arc-dot-matrix-label">{Label}</text>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-dot-matrix-loader {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+  padding: {token.Space2} {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &.arc-dot-matrix-inactive {
+    opacity: 0.65;
+  }
+}
+
+.arc-dot-matrix-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.arc-dot-matrix-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+}
+
+.arc-dot-matrix-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: {token.RadiusPill};
+  background: {token.Accent};
+}
+
+.arc-dot-matrix-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+</style>

@@ -1,0 +1,398 @@
+using WowUI.Controls;
+using WowUI.Core;
+using WowUI.Layout;
+using WowUI.Reactive;
+using WowUI.Style;
+
+namespace WowUI.ArcDesign;
+
+/// <summary>
+/// Arc Design bottom-anchored sheet (<c>ArcBottomSheet.wowui</c> + <c>ArcBottomSheet.wowui.cs</c>)
+/// with centered drag-handle pill, swipe-down dismiss gesture, backdrop scrim, scrollable content area,
+/// and <see cref="PortalOverlayManager"/> integration.
+/// </summary>
+public partial class ArcBottomSheet
+{
+    private const float DragDismissThresholdPx = 56f;
+
+    private static readonly ushort ClsSurface = CssAtomRegistry.Intern("arc-sheet-surface");
+    private static readonly ushort ClsHandleBar = CssAtomRegistry.Intern("arc-sheet-handle-bar");
+    private static readonly ushort ClsHandlePill = CssAtomRegistry.Intern("arc-sheet-handle-pill");
+    private static readonly ushort ClsHeader = CssAtomRegistry.Intern("arc-sheet-header");
+    private static readonly ushort ClsTitle = CssAtomRegistry.Intern("arc-sheet-title");
+    private static readonly ushort ClsClose = CssAtomRegistry.Intern("arc-sheet-close");
+    private static readonly ushort ClsDivider = CssAtomRegistry.Intern("arc-sheet-divider");
+    private static readonly ushort ClsBody = CssAtomRegistry.Intern("arc-sheet-body");
+
+    private PortalOverlayManager? _overlayManager;
+    private PortalOverlayManager? _activeOverlays;
+    private NodeId _ownedPortalRoot = NodeId.None;
+    private OverlayEntry? _openEntry;
+    private ColorRgba _scrimBg = ArcNeutralColors.Light.Scrim;
+    private bool _closingInternally;
+    private bool _dragging;
+    private float _dragStartY;
+    private float _dragOffsetY;
+
+    /// <summary>Optional external <see cref="PortalOverlayManager"/>; creates an isolated fallback host when unset.</summary>
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _overlayManager;
+        set
+        {
+            if (ReferenceEquals(_overlayManager, value)) return;
+            _overlayManager = value;
+            if (MountedArena is { } arena && value is not null && !ReferenceEquals(_activeOverlays, value))
+            {
+                CloseOverlayCore();
+                _activeOverlays = value;
+                if (!_ownedPortalRoot.IsNone && arena.IsAlive(_ownedPortalRoot))
+                {
+                    arena.DestroySubtree(_ownedPortalRoot);
+                    _ownedPortalRoot = NodeId.None;
+                }
+            }
+        }
+    }
+
+    /// <summary>Optional explicit viewport bounds; auto-resolved from arena root when unset.</summary>
+    public LayoutRect ViewportRect { get; set; }
+
+    /// <summary>Optional callback raised when open state changes.</summary>
+    public Action<bool>? OnOpenChange { get; set; }
+
+    /// <summary>Active portal entry while open, or <see langword="null"/>.</summary>
+    public OverlayEntry? ActiveOverlay => _openEntry;
+
+    /// <summary>Mounted bottom-sheet surface node while open, or <see cref="NodeId.None"/>.</summary>
+    public NodeId SheetNode { get; private set; } = NodeId.None;
+
+    /// <summary>Drag-handle bar node while open and <see cref="ShowHandle"/> is true, or <see cref="NodeId.None"/>.</summary>
+    public NodeId HandleNode { get; private set; } = NodeId.None;
+
+    /// <summary>Scrollable body node while open, or <see cref="NodeId.None"/>.</summary>
+    public NodeId BodyNode { get; private set; } = NodeId.None;
+
+    /// <summary>Programmatically opens or closes the bottom sheet.</summary>
+    public void SetOpen(bool open)
+    {
+        var prev = Open;
+        Open = open;
+        if (prev != open)
+        {
+            OnOpenChange?.Invoke(open);
+        }
+    }
+
+    /// <summary>Dismisses the bottom sheet and notifies <see cref="OnClose"/>.</summary>
+    public void Close()
+    {
+        CloseOverlayCore();
+        var wasOpen = Open;
+        Open = false;
+        OnClose?.Invoke();
+        if (wasOpen)
+        {
+            OnOpenChange?.Invoke(false);
+        }
+    }
+
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    {
+        AttachArena(ctx.Arena);
+    }
+
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        var arena = ctx.Arena;
+        if (_overlayManager is not null)
+        {
+            _activeOverlays = _overlayManager;
+        }
+        else
+        {
+            _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "arc-sheet-portal");
+            arena.AppendChild(rootNode, _ownedPortalRoot);
+            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+        }
+
+        var scheduler = ReactiveScheduler.Current;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var isOpen = Open;
+            if (!arena.IsAlive(rootNode)) return;
+            if (isOpen) OpenOverlayCore();
+            else CloseOverlayCore();
+        }, scheduler));
+
+        disposables.Add(new ActionDisposable(() =>
+        {
+            CloseOverlayCore();
+            _activeOverlays = null;
+            _ownedPortalRoot = NodeId.None;
+        }));
+
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    protected override void RegisterOwnStyleSheet(
+        NodeArena arena,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        ArcConfigProvider? config)
+    {
+        var global = ResolveArcToken(in theme, config, out var patchHash);
+        var token = ArcOverlayToken.FromGlobal(in global);
+        _scrimBg = token.ScrimBg;
+        ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+
+        if (_openEntry is { IsOpen: true } entry)
+        {
+            if (!entry.BackdropNode.IsNone && arena.IsAlive(entry.BackdropNode))
+            {
+                arena.GetVisualStyle(entry.BackdropNode).BackgroundRgba = _scrimBg.Packed;
+                arena.MarkDirty(entry.BackdropNode, DirtyFlags.Paint);
+            }
+            if (!SheetNode.IsNone && arena.IsAlive(SheetNode))
+            {
+                var rect = ComputeSheetRect();
+                ApplyExtendedLayoutTree(arena, SheetNode, in token);
+                ref var sheetExt = ref LayoutStyleTable.Edit(arena, SheetNode);
+                sheetExt.Width = LayoutLength.Px(rect.Width);
+                sheetExt.Height = LayoutLength.Px(rect.Height);
+                StyleResolver.ResolveTree(arena, SheetNode);
+            }
+        }
+    }
+
+    private LayoutRect ComputeSheetRect()
+    {
+        var vp = ResolveViewportRect(ViewportRect);
+        var targetH = float.IsFinite(HeightPx) && HeightPx > 0f ? HeightPx : 360f;
+        var clampedH = MathF.Min(targetH, MathF.Max(120f, vp.Height));
+        return new LayoutRect(vp.X, vp.Y + MathF.Max(0f, vp.Height - clampedH), vp.Width, clampedH);
+    }
+
+    private void OpenOverlayCore()
+    {
+        if (_openEntry is { IsOpen: true } || MountedArena is not { } arena || _activeOverlays is null)
+        {
+            return;
+        }
+
+        var theme = CurrentTheme;
+        var global = ResolveArcToken(in theme, Config, out _);
+        var token = ArcOverlayToken.FromGlobal(in global);
+        _scrimBg = token.ScrimBg;
+        var cache = ResolveStyleCache();
+        var scopeId = StyleKey.ScopeId;
+        var locale = AmbientLocale;
+        var rect = ComputeSheetRect();
+
+        var options = new OverlayOptions
+        {
+            Kind = OverlayKind.Drawer,
+            DebugName = "ArcBottomSheetPortal",
+            ShowBackdrop = true,
+            BackdropColor = _scrimBg,
+            DismissOnClickOutside = Dismissible,
+            DismissOnEscape = Dismissible,
+            BlockUnderlyingPointerEvents = true,
+            RestoreFocusOnClose = true,
+            AutoFocusFirstTabbable = true,
+            InitialRect = rect,
+            Width = rect.Width,
+            Height = rect.Height,
+            OnClosed = (entry, reason) =>
+            {
+                if (ReferenceEquals(_openEntry, entry))
+                {
+                    _openEntry = null;
+                    ClearHandles();
+                }
+
+                if (!_closingInternally && reason != OverlayDismissReason.Programmatic && reason != OverlayDismissReason.OverlayLayerDisposed)
+                {
+                    Open = false;
+                    OnClose?.Invoke();
+                    OnOpenChange?.Invoke(false);
+                }
+            }
+        };
+
+        _openEntry = _activeOverlays.Open(options, (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
+        {
+            var sheet = c.CreateElement(ElementTag.Div, "arc-sheet-surface");
+            StyleResolver.SetNodeScope(arena, sheet, scopeId);
+            arena.ToggleClass(sheet, ClsSurface, true);
+            c.AttachChild(host, sheet, before);
+            SheetNode = sheet;
+
+            SemanticsTree.SetSemantics(
+                arena,
+                sheet,
+                role: AriaRole ?? SemanticsRole.Dialog,
+                name: AriaLabel ?? (!string.IsNullOrEmpty(Title) ? Title : "Bottom sheet"),
+                helpText: AriaHelpText);
+
+            if (ShowHandle)
+            {
+                var handleBar = c.CreateElement(ElementTag.Div, "arc-sheet-handle-bar");
+                StyleResolver.SetNodeScope(arena, handleBar, scopeId);
+                arena.ToggleClass(handleBar, ClsHandleBar, true);
+                arena.AppendChild(sheet, handleBar);
+                HandleNode = handleBar;
+
+                var pill = c.CreateElement(ElementTag.Div, "arc-sheet-handle-pill");
+                StyleResolver.SetNodeScope(arena, pill, scopeId);
+                arena.ToggleClass(pill, ClsHandlePill, true);
+                arena.AppendChild(handleBar, pill);
+
+                void OnHandleDown(RoutedEvent evt)
+                {
+                    if (!Dismissible) return;
+                    _dragging = true;
+                    _dragStartY = evt.PointerY;
+                    _dragOffsetY = 0f;
+                    evt.StopPropagation();
+                }
+
+                void OnHandleMove(RoutedEvent evt)
+                {
+                    if (!_dragging || !Dismissible) return;
+                    _dragOffsetY = MathF.Max(0f, evt.PointerY - _dragStartY);
+                    StyleResolver.SetInlineTransform(arena, sheet, 0f, _dragOffsetY, 1f);
+                }
+
+                void OnHandleUp(RoutedEvent _)
+                {
+                    if (!_dragging) return;
+                    var dragged = _dragOffsetY;
+                    _dragging = false;
+                    _dragOffsetY = 0f;
+                    if (Dismissible && dragged >= DragDismissThresholdPx)
+                    {
+                        Close();
+                    }
+                    else if (arena.IsAlive(sheet))
+                    {
+                        StyleResolver.SetInlineTransform(arena, sheet, 0f, 0f, 1f);
+                    }
+                }
+
+                arena.AddEventListener(handleBar, EventKind.PointerDown, OnHandleDown);
+                arena.AddEventListener(handleBar, EventKind.PointerMove, OnHandleMove);
+                arena.AddEventListener(handleBar, EventKind.PointerUp, OnHandleUp);
+                d.Add(new ActionDisposable(() =>
+                {
+                    _dragging = false;
+                    _dragOffsetY = 0f;
+                    if (arena.IsAlive(handleBar))
+                    {
+                        arena.RemoveEventListener(handleBar, EventKind.PointerDown, OnHandleDown);
+                        arena.RemoveEventListener(handleBar, EventKind.PointerMove, OnHandleMove);
+                        arena.RemoveEventListener(handleBar, EventKind.PointerUp, OnHandleUp);
+                    }
+                }));
+            }
+
+            if (!string.IsNullOrEmpty(Title) || Dismissible)
+            {
+                var header = c.CreateElement(ElementTag.Div, "arc-sheet-header");
+                StyleResolver.SetNodeScope(arena, header, scopeId);
+                arena.ToggleClass(header, ClsHeader, true);
+                arena.AppendChild(sheet, header);
+
+                var titleNode = c.CreateText(header, Title, "arc-sheet-title");
+                StyleResolver.SetNodeScope(arena, titleNode, scopeId);
+                arena.ToggleClass(titleNode, ClsTitle, true);
+
+                if (Dismissible)
+                {
+                    var closeBtn = c.CreateElement(ElementTag.Button, "arc-sheet-close");
+                    StyleResolver.SetNodeScope(arena, closeBtn, scopeId);
+                    arena.ToggleClass(closeBtn, ClsClose, true);
+                    arena.SetTabIndex(closeBtn, 0);
+                    arena.AppendChild(header, closeBtn);
+                    SemanticsTree.SetSemantics(arena, closeBtn, role: SemanticsRole.Button, name: locale.CloseText, isFocusable: true);
+
+                    var closeIcon = new ArcIcon { Name = ArcIconName.X, Size = 15f };
+                    c.MountChild(closeIcon, closeBtn, ref d);
+                    closeIcon.ApplyTheme(arena, in theme, cache);
+
+                    void HandleCloseClick(RoutedEvent _) => Close();
+                    arena.AddEventListener(closeBtn, EventKind.Click, HandleCloseClick);
+                    d.Add(new ActionDisposable(() =>
+                    {
+                        if (arena.IsAlive(closeBtn)) arena.RemoveEventListener(closeBtn, EventKind.Click, HandleCloseClick);
+                    }));
+                }
+
+                var divider = c.CreateElement(ElementTag.Div, "arc-sheet-divider");
+                StyleResolver.SetNodeScope(arena, divider, scopeId);
+                arena.ToggleClass(divider, ClsDivider, true);
+                arena.AppendChild(sheet, divider);
+            }
+
+            var body = c.CreateElement(ElementTag.ScrollView, "arc-sheet-body");
+            StyleResolver.SetNodeScope(arena, body, scopeId);
+            arena.ToggleClass(body, ClsBody, true);
+            arena.AppendChild(sheet, body);
+            BodyNode = body;
+
+            var scroller = new ScrollViewController(arena, body, ScrollPhysicsProfile.DesktopSmooth, OverflowMode.Hidden, OverflowMode.Scroll, attachWheelListener: false);
+            d.Add(scroller);
+            void OnBodyWheel(RoutedEvent evt)
+            {
+                if (evt.DeltaY == 0f) return;
+                scroller.ScrollTo(0f, scroller.ScrollOffsetY + evt.DeltaY, animated: false);
+                evt.StopPropagation();
+            }
+            arena.AddEventListener(body, EventKind.Scroll, OnBodyWheel);
+            d.Add(new ActionDisposable(() =>
+            {
+                if (arena.IsAlive(body)) arena.RemoveEventListener(body, EventKind.Scroll, OnBodyWheel);
+            }));
+
+            if (HasSlot())
+            {
+                var bodyCtx = c.ForChildContainer();
+                MountSlot(ref bodyCtx, body, ref d);
+            }
+
+            ApplyExtendedLayoutTree(arena, sheet, in token);
+            ref var sheetExt = ref LayoutStyleTable.Edit(arena, sheet);
+            sheetExt.Width = LayoutLength.Px(rect.Width);
+            sheetExt.Height = LayoutLength.Px(rect.Height);
+            StyleResolver.ResolveTree(arena, sheet);
+            d.Add(new ActionDisposable(ClearHandles));
+        });
+    }
+
+    private void CloseOverlayCore()
+    {
+        if (_openEntry is { IsOpen: true } entry && _activeOverlays is not null)
+        {
+            _closingInternally = true;
+            try
+            {
+                _activeOverlays.Close(entry, OverlayDismissReason.Programmatic);
+            }
+            finally
+            {
+                _closingInternally = false;
+            }
+        }
+        _openEntry = null;
+        ClearHandles();
+    }
+
+    private void ClearHandles()
+    {
+        _dragging = false;
+        _dragOffsetY = 0f;
+        SheetNode = NodeId.None;
+        HandleNode = NodeId.None;
+        BodyNode = NodeId.None;
+    }
+}

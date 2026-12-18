@@ -1,0 +1,305 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcLightboxGallery"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcLightboxGallery(
+  IReadOnlyList<ArcGalleryPhoto>? Items = null,
+  int ActiveIndex = 0,
+  bool LightboxOpen = false
+) {
+  return (
+    <div class="arc-lightbox-gallery" tabindex="0" onKeyDown={HandleKeyDown}>
+      <div class="arc-lightbox-grid">
+        @for (var thumb in ThumbViews; key: thumb.Photo.Key) {
+          <button class="arc-lightbox-thumb"
+                  class:arc-lightbox-thumb-active={thumb.Active}
+                  state:selected={thumb.Active}
+                  tabindex="0"
+                  onClick={() => OpenAt(thumb.Index)}>
+            <div class="arc-lightbox-thumb-art" style:background={thumb.TileBg}>
+              <ArcIcon Name={ArcIconName.Image} Size={20f} />
+              @if (!string.IsNullOrEmpty(thumb.Photo.AspectLabel)) {
+                <div class="arc-lightbox-aspect">
+                  <text class="arc-lightbox-aspect-text">{thumb.Photo.AspectLabel}</text>
+                </div>
+              }
+            </div>
+            <text class="arc-lightbox-thumb-title">{thumb.Photo.Title}</text>
+          </button>
+        }
+      </div>
+
+      @if (LightboxOpen && HasActivePhoto) {
+        <div class="arc-lightbox-panel">
+          <div class="arc-lightbox-topbar">
+            <div class="arc-lightbox-meta">
+              <text class="arc-lightbox-title">{ActivePhotoTitle}</text>
+              <text class="arc-lightbox-counter">{CounterLabel}</text>
+            </div>
+            <div class="arc-lightbox-actions">
+              <button class="arc-lightbox-icon-btn" tabindex="0" onClick={ZoomOut}>
+                <ArcIcon Name={ArcIconName.ZoomOut} Size={15f} />
+              </button>
+              <text class="arc-lightbox-zoom-label">{ZoomLabel}</text>
+              <button class="arc-lightbox-icon-btn" tabindex="0" onClick={ZoomIn}>
+                <ArcIcon Name={ArcIconName.ZoomIn} Size={15f} />
+              </button>
+              <button class="arc-lightbox-icon-btn" tabindex="0" onClick={CloseLightbox}>
+                <ArcIcon Name={ArcIconName.X} Size={15f} />
+              </button>
+            </div>
+          </div>
+
+          <div class="arc-lightbox-stage">
+            <button class="arc-lightbox-nav-btn" tabindex="0" onClick={Previous}>
+              <ArcIcon Name={ArcIconName.ChevronLeft} Size={18f} />
+            </button>
+            <div class="arc-lightbox-viewport">
+              <div class="arc-lightbox-frame"
+                   style:background={ActivePhotoBg}
+                   style:scaleX={ZoomLevel}
+                   style:scaleY={ZoomLevel}>
+                <ArcIcon Name={ArcIconName.Image} Size={32f} />
+                <text class="arc-lightbox-frame-title">{ActivePhotoTitle}</text>
+                @if (!string.IsNullOrEmpty(ActivePhotoUrl)) {
+                  <text class="arc-lightbox-frame-url">{ActivePhotoUrl}</text>
+                }
+              </div>
+            </div>
+            <button class="arc-lightbox-nav-btn" tabindex="0" onClick={Next}>
+              <ArcIcon Name={ArcIconName.ChevronRight} Size={18f} />
+            </button>
+          </div>
+
+          @if (!string.IsNullOrEmpty(ActivePhotoCaption)) {
+            <div class="arc-lightbox-caption-bar">
+              <text class="arc-lightbox-caption">{ActivePhotoCaption}</text>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-lightbox-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  color: {token.Foreground};
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-lightbox-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: {token.Space2};
+}
+
+.arc-lightbox-thumb {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+  padding: {token.Space1};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+    box-shadow: {token.ShadowResting};
+  }
+
+  &.arc-lightbox-thumb-active {
+    border-color: {token.Accent};
+    box-shadow: {token.GlowShadow};
+  }
+}
+
+.arc-lightbox-thumb-art {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  height: 76px;
+  border-radius: {token.RadiusControl};
+  color: {token.TextSecondary};
+}
+
+.arc-lightbox-aspect {
+  display: flex;
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  padding: 1px 5px;
+  border-radius: {token.RadiusXS};
+  background: {token.GlassBgStrong};
+}
+
+.arc-lightbox-aspect-text {
+  font-size: 10px;
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-lightbox-thumb-title {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+  padding: 0px 2px;
+}
+
+.arc-lightbox-panel {
+  display: flex;
+  flex-direction: column;
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusSurface};
+  background: {token.GlassBgStrong};
+  box-shadow: {token.ShadowFloating};
+  overflow: hidden;
+}
+
+.arc-lightbox-topbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space3};
+  padding: {token.Space2} {token.Space3};
+  background: {token.GlassBgSubtle};
+}
+
+.arc-lightbox-meta {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-lightbox-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-lightbox-counter {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextMuted};
+}
+
+.arc-lightbox-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+}
+
+.arc-lightbox-icon-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeSM};
+  height: {token.ControlSizeSM};
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.GlassHoverBg};
+  }
+}
+
+.arc-lightbox-zoom-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.TextSecondary};
+  min-width: 38px;
+}
+
+.arc-lightbox-stage {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+  padding: {token.Space3};
+  min-height: 200px;
+  background: {token.SurfaceMuted};
+}
+
+.arc-lightbox-nav-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeMD};
+  height: {token.ControlSizeMD};
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusPill};
+  background: {token.GlassBgStrong};
+  color: {token.Foreground};
+  flex-shrink: 0;
+
+  &:hover {
+    border-color: {token.Accent};
+    color: {token.Accent};
+  }
+}
+
+.arc-lightbox-viewport {
+  display: flex;
+  flex-grow: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 176px;
+  overflow: hidden;
+  border-radius: {token.RadiusControl};
+}
+
+.arc-lightbox-frame {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space2};
+  width: 240px;
+  height: 164px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusPanel};
+  color: {token.Foreground};
+}
+
+.arc-lightbox-frame-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-lightbox-frame-url {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-lightbox-caption-bar {
+  display: flex;
+  padding: {token.Space2} {token.Space3};
+  background: {token.Surface};
+}
+
+.arc-lightbox-caption {
+  font-size: {token.TypeSM};
+  color: {token.TextSecondary};
+}
+</style>

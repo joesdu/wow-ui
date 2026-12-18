@@ -1,0 +1,143 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcLensRange"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcLensRange(
+  double Start = 25.0,
+  double End = 75.0,
+  double Min = 0.0,
+  double Max = 100.0,
+  double Step = 1.0,
+  bool Disabled = false,
+  Action<double, double>? OnRangeChange = null
+) {
+  return (
+    <div ref={_rootNode}
+         class="arc-lens-range"
+         class:arc-lens-range-disabled={Disabled}
+         state:disabled={Disabled}
+         tabindex={Disabled ? -1 : 0}
+         onPointerDown={HandlePointerDown}
+         onPointerMove={HandlePointerMove}
+         onPointerUp={HandlePointerUp}
+         onKeyDown={HandleKeyDown}>
+      <div class="arc-lens-header">
+        <text class="arc-lens-range-text">{RangeLabel}</text>
+        <text class="arc-lens-span-text">{SpanLabel}</text>
+      </div>
+      <div ref={_trackNode} class="arc-lens-track" style:width={TrackLengthPx}>
+        <div class="arc-lens-rail" style:width={TrackLengthPx} />
+        <div class="arc-lens-window"
+             style:translateX={WindowOffsetX}
+             style:width={WindowWidth}>
+          <div class="arc-lens-grip" />
+          <text class="arc-lens-window-badge">{SpanLabel}</text>
+          <div class="arc-lens-grip" />
+        </div>
+        <div class="arc-lens-thumb"
+             class:arc-lens-thumb-active={DragMode == 0}
+             style:translateX={StartThumbX} />
+        <div class="arc-lens-thumb"
+             class:arc-lens-thumb-active={DragMode == 1}
+             style:translateX={EndThumbX} />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSliderToken">
+.arc-lens-range {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Global.Space2};
+  gap: {token.Global.Space2};
+
+  &.arc-lens-range-disabled {
+    opacity: 0.48;
+  }
+}
+
+.arc-lens-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Global.Space2};
+}
+
+.arc-lens-range-text {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.Foreground};
+}
+
+.arc-lens-span-text {
+  font-size: {token.Global.TypeXS};
+  color: {token.Global.TextMuted};
+}
+
+.arc-lens-track {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  position: relative;
+  height: 32px;
+}
+
+.arc-lens-rail {
+  position: relative;
+  height: {token.TrackHeight};
+  border-radius: {token.TrackRadius};
+  background: {token.TrackBg};
+}
+
+.arc-lens-window {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  position: absolute;
+  top: 2px;
+  left: 0px;
+  height: 28px;
+  padding: 0px {token.Global.Space2};
+  background: {token.LensBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.LensBorder};
+  border-radius: {token.Global.RadiusControl};
+  overflow: hidden;
+}
+
+.arc-lens-grip {
+  width: 2px;
+  height: 12px;
+  flex-shrink: 0;
+  border-radius: {token.TrackRadius};
+  background: {token.LensBorder};
+}
+
+.arc-lens-window-badge {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.LensBorder};
+}
+
+.arc-lens-thumb {
+  position: absolute;
+  top: 8px;
+  left: -8px;
+  width: {token.ThumbSize};
+  height: {token.ThumbSize};
+  border-width: {token.ThumbBorderWidth};
+  border-color: {token.ThumbBorder};
+  border-radius: {token.ThumbRadius};
+  background: {token.ThumbBg};
+  box-shadow: {token.ThumbShadow};
+
+  &.arc-lens-thumb-active {
+    border-color: {token.ThumbActiveBorder};
+  }
+}
+</style>

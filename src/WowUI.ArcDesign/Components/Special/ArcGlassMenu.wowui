@@ -1,0 +1,185 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcGlassMenu"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcGlassMenu(
+  IReadOnlyList<ArcSpecialMenuItem>? Items = null,
+  string? SelectedKey = null,
+  Action<string>? OnSelect = null
+) {
+  return (
+    <div class="arc-glass-menu" tabindex="0" onKeyDown={HandleKeyDown}>
+      <div class="arc-glass-menu-sheen" />
+      <div class="arc-glass-menu-list">
+        @for (var row in MenuRows; key: row.Key) {
+          @if (row.IsDivider) {
+            <div class="arc-glass-menu-divider" />
+          } @else {
+            <button class="arc-glass-menu-item"
+                    class:arc-glass-menu-item-selected={row.Selected}
+                    class:arc-glass-menu-item-danger={row.Danger}
+                    state:selected={row.Selected}
+                    state:disabled={row.Disabled}
+                    tabindex={row.Disabled ? -1 : 0}
+                    onClick={() => SelectItem(row.Key)}>
+              @if (row.Icon != ArcIconName.None) {
+                <div class="arc-glass-menu-icon">
+                  <ArcIcon Name={row.Icon} Size={15f} />
+                </div>
+              }
+              <div class="arc-glass-menu-text">
+                <text class="arc-glass-menu-label">{row.Label}</text>
+                @if (!string.IsNullOrEmpty(row.Description)) {
+                  <text class="arc-glass-menu-desc">{row.Description}</text>
+                }
+              </div>
+              @if (!string.IsNullOrEmpty(row.Shortcut)) {
+                <div class="arc-glass-menu-shortcut">
+                  <text class="arc-glass-menu-shortcut-text">{row.Shortcut}</text>
+                </div>
+              }
+              @if (row.Selected) {
+                <div class="arc-glass-menu-check">
+                  <ArcIcon Name={ArcIconName.Check} Size={13f} />
+                </div>
+              }
+            </button>
+          }
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-glass-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  background: {token.GlassBgStrong};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.GlassShadow};
+  overflow: hidden;
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-glass-menu-sheen {
+  height: 2px;
+  background: {token.GlassSheen};
+  flex-shrink: 0;
+}
+
+.arc-glass-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: {token.Space2};
+}
+
+.arc-glass-menu-divider {
+  height: 1px;
+  margin: {token.Space1} {token.Space2};
+  background: {token.GlassBorder};
+  flex-shrink: 0;
+}
+
+.arc-glass-menu-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  min-height: {token.ControlSizeMD};
+  padding: {token.Space1} {token.Space3};
+  border-radius: {token.RadiusControl};
+  border-width: 0px;
+  background: transparent;
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.GlassHoverBg};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-glass-menu-item-selected {
+    background: {token.AccentSubtle};
+    color: {token.Accent};
+  }
+
+  &.arc-glass-menu-item-danger {
+    color: {token.Danger};
+
+    &:hover {
+      background: {token.DangerSubtle};
+      color: {token.Danger};
+    }
+  }
+}
+
+.arc-glass-menu-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.arc-glass-menu-text {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 1px;
+}
+
+.arc-glass-menu-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  line-height: {token.LeadingDisplay};
+}
+
+.arc-glass-menu-desc {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+  line-height: {token.LeadingBody};
+}
+
+.arc-glass-menu-shortcut {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: {token.RadiusXS};
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  background: {token.GlassBgSubtle};
+  flex-shrink: 0;
+}
+
+.arc-glass-menu-shortcut-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-glass-menu-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: {token.Accent};
+}
+</style>

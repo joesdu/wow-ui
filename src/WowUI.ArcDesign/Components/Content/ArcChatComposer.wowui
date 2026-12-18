@@ -1,0 +1,235 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcChatComposer"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcChatComposer(
+  string Value = "",
+  string Placeholder = "Message...",
+  bool Generating = false,
+  bool Disabled = false,
+  bool Compact = false,
+  IReadOnlyList<ArcChatAttachment>? Attachments = null,
+  Action<string>? OnValueChange = null,
+  Action<string>? OnSend = null,
+  Action? OnStop = null,
+  Action? OnAttach = null,
+  Action<string>? OnRemoveAttachment = null
+) {
+  return (
+    <div class="arc-composer"
+         class:arc-composer-focused={IsFocused}
+         class:arc-composer-compact={Compact}
+         class:arc-composer-disabled={Disabled}>
+      @if (SafeAttachments.Count > 0) {
+        <div class="arc-composer-attachments">
+          @for (var att in SafeAttachments; key: att.Id) {
+            <div class="arc-composer-chip">
+              <ArcIcon Name={ArcIconName.Paperclip} Size={11f} />
+              <text class="arc-composer-chip-name">{att.Name}</text>
+              @if (!string.IsNullOrEmpty(att.Detail)) {
+                <text class="arc-composer-chip-detail">{att.Detail}</text>
+              }
+              <button class="arc-composer-chip-remove"
+                      state:disabled={Disabled}
+                      tabindex={Disabled ? -1 : 0}
+                      onClick={() => RemoveAttachment(att.Id)}>
+                <ArcIcon Name={ArcIconName.X} Size={11f} />
+              </button>
+            </div>
+          }
+        </div>
+      }
+      <div class="arc-composer-row">
+        <button class="arc-composer-attach-btn"
+                state:disabled={Disabled || Generating}
+                tabindex={Disabled || Generating ? -1 : 0}
+                onClick={HandleAttachClick}>
+          <ArcIcon Name={ArcIconName.Paperclip} Size={15f} />
+        </button>
+        <input ref={_inputNode}
+               class="arc-composer-input"
+               class:arc-composer-placeholder={IsShowingPlaceholder}
+               state:disabled={Disabled}
+               tabindex={Disabled ? -1 : 0}
+               onFocus={HandleFocus}
+               onBlur={HandleBlur}
+               onKeyDown={HandleKeyDown} />
+        @if (Generating) {
+          <button class="arc-composer-action-btn arc-composer-stop-btn"
+                  state:disabled={Disabled}
+                  tabindex={Disabled ? -1 : 0}
+                  onClick={Stop}>
+            <ArcIcon Name={ArcIconName.Square} Size={13f} />
+          </button>
+        } @else {
+          <button class="arc-composer-action-btn arc-composer-send-btn"
+                  state:disabled={!CanSend}
+                  tabindex={!CanSend ? -1 : 0}
+                  onClick={Send}>
+            <ArcIcon Name={ArcIconName.SendHorizontal} Size={15f} />
+          </button>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-composer {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space2};
+  gap: {token.Space2};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+
+  &.arc-composer-focused {
+    border-color: {token.Accent};
+  }
+
+  &.arc-composer-disabled {
+    opacity: 0.55;
+  }
+}
+
+.arc-composer-compact {
+  padding: {token.Space1};
+  gap: {token.Space1};
+}
+
+.arc-composer-attachments {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: {token.Space1};
+}
+
+.arc-composer-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 2px {token.Space2};
+  gap: {token.Space1};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  color: {token.TextSecondary};
+}
+
+.arc-composer-chip-name {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-composer-chip-detail {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-composer-chip-remove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: {token.RadiusPill};
+  background: transparent;
+  color: {token.TextMuted};
+
+  &:hover {
+    color: {token.Danger};
+  }
+}
+
+.arc-composer-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-composer-attach-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeSM};
+  height: {token.ControlSizeSM};
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.TextSecondary};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    color: {token.Foreground};
+  }
+
+  &:disabled {
+    opacity: 0.4;
+  }
+}
+
+.arc-composer-input {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  min-height: {token.ControlSizeSM};
+  padding: {token.Space1} {token.Space2};
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.TypeBase};
+  line-height: {token.LeadingBody};
+
+  &.arc-composer-placeholder {
+    color: {token.TextMuted};
+  }
+}
+
+.arc-composer-compact .arc-composer-input {
+  font-size: {token.TypeSM};
+}
+
+.arc-composer-action-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeMD};
+  height: {token.ControlSizeMD};
+  border-radius: {token.RadiusControl};
+  flex-shrink: 0;
+
+  &.arc-composer-send-btn {
+    background: {token.Accent};
+    color: {token.AccentForeground};
+
+    &:hover {
+      background: {token.AccentStrong};
+    }
+
+    &:disabled {
+      opacity: 0.4;
+    }
+  }
+
+  &.arc-composer-stop-btn {
+    background: {token.Danger};
+    color: #FFFFFF;
+  }
+}
+
+.arc-composer-compact .arc-composer-action-btn {
+  width: {token.ControlSizeSM};
+  height: {token.ControlSizeSM};
+}
+</style>

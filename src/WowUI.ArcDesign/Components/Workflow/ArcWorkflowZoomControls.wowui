@@ -1,0 +1,118 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcWorkflowZoomControls"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcWorkflowZoomControls(
+  float Zoom = 1.0f,
+  bool CanUndo = false,
+  bool CanRedo = false,
+  Action? OnZoomIn = null,
+  Action? OnZoomOut = null,
+  Action? OnFitView = null,
+  Action? OnAutoArrange = null,
+  Action? OnUndo = null,
+  Action? OnRedo = null
+) {
+  return (
+    <div class="arc-workflow-zoom-controls">
+      <button class="arc-wf-ctrl-btn" tabindex="0" onClick={HandleZoomOut}>
+        <ArcIcon Name={ArcIconName.ZoomOut} Size={14f} />
+      </button>
+      <button class="arc-wf-ctrl-readout" tabindex="0" onClick={HandleFitView}>
+        <text class="arc-wf-ctrl-label">{ZoomPercentLabel}</text>
+      </button>
+      <button class="arc-wf-ctrl-btn" tabindex="0" onClick={HandleZoomIn}>
+        <ArcIcon Name={ArcIconName.ZoomIn} Size={14f} />
+      </button>
+      <span class="arc-wf-ctrl-sep" />
+      <button class="arc-wf-ctrl-btn" tabindex="0" onClick={HandleFitView}>
+        <ArcIcon Name={ArcIconName.Maximize2} Size={14f} />
+      </button>
+      <button class="arc-wf-ctrl-btn" tabindex="0" onClick={HandleAutoArrange}>
+        <ArcIcon Name={ArcIconName.LayoutGrid} Size={14f} />
+      </button>
+      <span class="arc-wf-ctrl-sep" />
+      <button class="arc-wf-ctrl-btn"
+              state:disabled={!CanUndo}
+              tabindex={CanUndo ? 0 : -1}
+              onClick={HandleUndo}>
+        <ArcIcon Name={ArcIconName.Undo2} Size={14f} />
+      </button>
+      <button class="arc-wf-ctrl-btn"
+              state:disabled={!CanRedo}
+              tabindex={CanRedo ? 0 : -1}
+              onClick={HandleRedo}>
+        <ArcIcon Name={ArcIconName.Redo2} Size={14f} />
+      </button>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcWorkflowToken">
+.arc-workflow-zoom-controls {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: {token.ToolbarBg};
+  color: {token.ForegroundColor};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ToolbarShadow};
+  flex-shrink: 0;
+}
+
+.arc-wf-ctrl-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ToolbarButtonSize};
+  height: {token.ToolbarButtonSize};
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.ForegroundColor};
+
+  &:hover {
+    background: {token.ToolbarHoverBg};
+  }
+
+  &:disabled {
+    opacity: 0.4;
+  }
+}
+
+.arc-wf-ctrl-readout {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: {token.ToolbarButtonSize};
+  padding: 0px {token.SmallGap};
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.TextSecondaryColor};
+
+  &:hover {
+    background: {token.ToolbarHoverBg};
+    color: {token.ForegroundColor};
+  }
+}
+
+.arc-wf-ctrl-label {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-wf-ctrl-sep {
+  display: flex;
+  width: 1px;
+  height: 16px;
+  margin: 0px 2px;
+  background: {token.BorderSubtleColor};
+  flex-shrink: 0;
+}
+</style>

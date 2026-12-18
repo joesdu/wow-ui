@@ -1,23 +1,25 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param bool Multiple = false
-@param bool DefaultExpandAll = false
-@param Action<IReadOnlyList<string>>? OnSelect
-@param Action<IReadOnlyList<string>>? OnExpand
-
-<template>
-  <AntTree ref={_innerTree}
-           DirectoryStyle
-           ShowIcon
-           Multiple={Multiple}
-           DefaultExpandAll={DefaultExpandAll}
-           OnSelect={OnSelect}
-           OnExpand={OnExpand} />
-</template>
+@component AntDirectoryTree(
+  bool Multiple = false,
+  bool DefaultExpandAll = false,
+  Action<IReadOnlyList<string>>? OnSelect,
+  Action<IReadOnlyList<string>>? OnExpand
+) {
+  return (
+    <AntTree ref={_innerTree}
+             DirectoryStyle
+             ShowIcon
+             Multiple={Multiple}
+             DefaultExpandAll={DefaultExpandAll}
+             OnSelect={OnSelect}
+             OnExpand={OnExpand} />
+  );
+}
 
 <style scoped lang="less" token="TreeToken">
 </style>

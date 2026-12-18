@@ -1,0 +1,352 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcProjectBoardScreen"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcProjectBoardScreen(
+  string Title = "Project Board",
+  IReadOnlyList<ArcKanbanColumn>? Columns = null,
+  bool Compact = false,
+  Action<ArcKanbanCard>? OnCardClick = null,
+  Action<string>? OnAddCard = null
+) {
+  return (
+    <div class="arc-board-screen" class:arc-board-compact={Compact}>
+      <div class="arc-board-header">
+        <div class="arc-board-header-left">
+          <div class="arc-board-mark">
+            <ArcIcon Name={ArcIconName.Columns2} Size={15f} />
+          </div>
+          <text class="arc-board-title">{Title}</text>
+          <ArcBadge Text={BoardSummaryLabel} Status={ArcStatus.Default} />
+        </div>
+      </div>
+
+      @if (IndexedColumns.Length == 0) {
+        <div class="arc-board-empty">
+          <text class="arc-board-empty-text">No workflow columns configured.</text>
+        </div>
+      } @else {
+        <div class="arc-board-lanes">
+          @for (var col in IndexedColumns; key: col.Column.Id) {
+            <div class="arc-board-lane">
+              <div class="arc-board-lane-accent"
+                   class:arc-board-accent-info={col.Column.Accent == ArcStatus.Info}
+                   class:arc-board-accent-success={col.Column.Accent == ArcStatus.Success}
+                   class:arc-board-accent-warning={col.Column.Accent == ArcStatus.Warning}
+                   class:arc-board-accent-danger={col.Column.Accent == ArcStatus.Danger} />
+              <div class="arc-board-lane-head">
+                <div class="arc-board-lane-title-row">
+                  <text class="arc-board-lane-title">{col.Column.Title}</text>
+                  <ArcBadge Count={col.Cards.Length} Status={col.Column.Accent} Pill={true} />
+                </div>
+                <button class="arc-board-add-icon"
+                        tabindex="0"
+                        onClick={() => AddCard(col.Column.Id)}>
+                  <ArcIcon Name={ArcIconName.Plus} Size={14f} />
+                </button>
+              </div>
+              <div class="arc-board-divider" />
+
+              <div class="arc-board-cards">
+                @if (col.Cards.Length == 0) {
+                  <div class="arc-board-lane-empty">
+                    <text class="arc-board-lane-empty-text">No items in this stage</text>
+                  </div>
+                } @else {
+                  @for (var entry in col.Cards; key: entry.Card.Id) {
+                    <button class="arc-board-card"
+                            class:arc-board-card-selected={entry.IsSelected}
+                            state:selected={entry.IsSelected}
+                            tabindex="0"
+                            onClick={() => SelectCard(entry.Card)}>
+                      <div class="arc-board-card-top">
+                        @if (!string.IsNullOrEmpty(entry.Card.Tag)) {
+                          <ArcBadge Text={entry.Card.Tag} Status={entry.Card.Priority} />
+                        } @else {
+                          <ArcBadge Text={FormatPriority(entry.Card.Priority)} Status={entry.Card.Priority} Dot={true} />
+                        }
+                        @if (!string.IsNullOrEmpty(entry.Card.DueText)) {
+                          <div class="arc-board-due">
+                            <ArcIcon Name={ArcIconName.Clock} Size={11f} />
+                            <text class="arc-board-due-text">{entry.Card.DueText}</text>
+                          </div>
+                        }
+                      </div>
+                      <text class="arc-board-card-title">{entry.Card.Title}</text>
+                      @if (!string.IsNullOrEmpty(entry.Card.Assignee)) {
+                        <div class="arc-board-card-foot">
+                          <ArcAvatar Name={entry.Card.Assignee} Size={ArcAvatarSize.SM} />
+                          <text class="arc-board-assignee">{entry.Card.Assignee}</text>
+                        </div>
+                      }
+                    </button>
+                  }
+                }
+              </div>
+
+              <div class="arc-board-lane-foot">
+                <ArcButton Text="Add card"
+                           Variant={ArcButtonVariant.Ghost}
+                           Size={ArcControlSize.Small}
+                           Block={true}
+                           Icon={ArcIconName.Plus}
+                           OnClick={() => AddCard(col.Column.Id)} />
+              </div>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcBlockToken">
+.arc-board-screen {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: {token.SectionGapCompact};
+  color: {token.Foreground};
+}
+
+.arc-board-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space3};
+}
+
+.arc-board-header-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-board-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: {token.RadiusControl};
+  background: {token.AccentSubtle};
+  color: {token.Accent};
+  flex-shrink: 0;
+}
+
+.arc-board-title {
+  font-size: {token.TypeXL};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-board-lanes {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: {token.CardGap};
+  overflow-x: auto;
+  padding: 0px 0px {token.Space2} 0px;
+}
+
+.arc-board-compact .arc-board-lanes {
+  gap: {token.CardGapCompact};
+}
+
+.arc-board-lane {
+  display: flex;
+  flex-direction: column;
+  width: {token.KanbanColumnWidth};
+  flex-shrink: 0;
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  overflow: hidden;
+}
+
+.arc-board-lane-accent {
+  height: 3px;
+  background: {token.BorderStrong};
+
+  &.arc-board-accent-info {
+    background: {token.Info};
+  }
+
+  &.arc-board-accent-success {
+    background: {token.Success};
+  }
+
+  &.arc-board-accent-warning {
+    background: {token.Warning};
+  }
+
+  &.arc-board-accent-danger {
+    background: {token.Danger};
+  }
+}
+
+.arc-board-lane-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+  padding: {token.Space2} {token.Space3};
+}
+
+.arc-board-lane-title-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-board-lane-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-board-add-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.Surface};
+    color: {token.Foreground};
+  }
+}
+
+.arc-board-divider {
+  height: 1px;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-board-cards {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space2};
+  gap: {token.Space2};
+}
+
+.arc-board-compact .arc-board-cards {
+  gap: {token.Space1};
+}
+
+.arc-board-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: {token.Space3};
+  gap: {token.Space2};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  box-shadow: {token.ShadowResting};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+    box-shadow: {token.ShadowRaised};
+  }
+
+  &.arc-board-card-selected {
+    border-color: {token.Accent};
+  }
+}
+
+.arc-board-compact .arc-board-card {
+  padding: {token.Space2};
+  gap: {token.Space1};
+}
+
+.arc-board-card-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-board-due {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  color: {token.TextMuted};
+}
+
+.arc-board-due-text {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-board-card-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  line-height: {token.LeadingBody};
+  color: {token.Foreground};
+}
+
+.arc-board-card-foot {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-board-assignee {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-board-lane-foot {
+  display: flex;
+  flex-direction: row;
+  padding: 0px {token.Space2} {token.Space2} {token.Space2};
+}
+
+.arc-board-lane-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Space4} {token.Space2};
+}
+
+.arc-board-lane-empty-text {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-board-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Space6};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+}
+
+.arc-board-empty-text {
+  font-size: {token.TypeSM};
+  color: {token.TextMuted};
+}
+</style>

@@ -1,0 +1,199 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcRaceBarChart"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcRaceBarChart(
+  string Title = "",
+  IReadOnlyList<ArcRaceFrame>? Frames = null,
+  int FrameIndex = 0,
+  float WidthPx = 360f,
+  float HeightPx = 220f,
+  int MaxBars = 6,
+  bool Playing = false,
+  TimeProvider? TimeProvider = null
+) {
+  return (
+    <div class="arc-race-chart">
+      <div class="arc-race-header">
+        <div class="arc-race-title-group">
+          @if (!string.IsNullOrWhiteSpace(Title)) {
+            <text class="arc-race-title">{Title}</text>
+          }
+          @if (!string.IsNullOrEmpty(CurrentFrameLabel)) {
+            <text class="arc-race-frame-badge">{CurrentFrameLabel}</text>
+          }
+        </div>
+        @if (FrameCount > 0) {
+          <div class="arc-race-controls">
+            <button class="arc-race-btn" tabindex="0" onClick={() => PrevFrame()}>
+              <ArcIcon Name={ArcIconName.ChevronLeft} Size={13f} />
+            </button>
+            <button class="arc-race-btn arc-race-btn-play"
+                    class:arc-race-btn-active={IsPlaying}
+                    tabindex="0"
+                    onClick={() => TogglePlay()}>
+              <ArcIcon Name={IsPlaying ? ArcIconName.Pause : ArcIconName.Play} Size={13f} />
+            </button>
+            <button class="arc-race-btn" tabindex="0" onClick={() => NextFrame()}>
+              <ArcIcon Name={ArcIconName.ChevronRight} Size={13f} />
+            </button>
+          </div>
+        }
+      </div>
+      <div class="arc-race-stage" style:width={ResolvedWidth} style:height={ResolvedHeight}>
+        <path ref={_canvasNode}
+              class="arc-race-canvas"
+              style:width={ResolvedWidth}
+              style:height={ResolvedHeight} />
+      </div>
+      @if (RankedEntries.Length > 0) {
+        <div class="arc-race-ranks">
+          @for (var row in RankedEntries; key: row.Key) {
+            <div class="arc-race-rank-chip">
+              <text class="arc-race-rank-num">{row.Rank}</text>
+              <span class="arc-race-swatch" style:background={row.SwatchColor} />
+              <text class="arc-race-rank-label">{row.Label}</text>
+              <text class="arc-race-rank-val">{row.ValueText}</text>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-race-chart {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  padding: {token.CardPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-race-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-race-title-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-race-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-race-frame-badge {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.AccentStrong};
+  padding: 2px {token.Space2};
+  background: {token.AccentSubtle};
+  border-radius: {token.RadiusControl};
+}
+
+.arc-race-controls {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+}
+
+.arc-race-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeSM};
+  height: {token.ControlSizeSM};
+  background: {token.SurfaceMuted};
+  color: {token.TextSecondary};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+    color: {token.Foreground};
+  }
+
+  &.arc-race-btn-active {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+    color: {token.AccentStrong};
+  }
+}
+
+.arc-race-stage {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.arc-race-canvas {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.arc-race-ranks {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: {token.Space2};
+}
+
+.arc-race-rank-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  padding: {token.Space1} {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+}
+
+.arc-race-rank-num {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.TextMuted};
+}
+
+.arc-race-swatch {
+  display: flex;
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusXS};
+  flex-shrink: 0;
+}
+
+.arc-race-rank-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-race-rank-val {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+</style>

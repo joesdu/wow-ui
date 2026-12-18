@@ -1,0 +1,286 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAgentHandoff"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAgentHandoff(
+  string FromAgent = "",
+  string ToAgent = "",
+  string Reason = "",
+  ArcAgentStepStatus Status = ArcAgentStepStatus.Running,
+  string? ContextSummary = null,
+  bool Compact = false,
+  Action? OnInspect = null
+) {
+  return (
+    <div class="arc-handoff" class:arc-handoff-compact={Compact}>
+      <div class="arc-handoff-header">
+        <div class="arc-handoff-eyebrow-group">
+          <div class="arc-handoff-icon">
+            <ArcIcon Name={ArcIconName.GitCompareArrows} Size={14f} />
+          </div>
+          <text class="arc-handoff-eyebrow">Agent Handoff</text>
+        </div>
+        <div class="arc-handoff-status"
+             class:arc-handoff-status-running={Status == ArcAgentStepStatus.Running}
+             class:arc-handoff-status-done={Status == ArcAgentStepStatus.Done}
+             class:arc-handoff-status-failed={Status == ArcAgentStepStatus.Failed}>
+          <ArcIcon Name={ArcAiHelper.StepStatusIcon(Status)}
+                   Size={11f}
+                   Spin={Status == ArcAgentStepStatus.Running} />
+          <text class="arc-handoff-status-text">{StatusLabel}</text>
+        </div>
+      </div>
+      <div class="arc-handoff-route">
+        <div class="arc-handoff-agent-chip">
+          <div class="arc-handoff-avatar">
+            <text class="arc-handoff-avatar-text">{FromInitials}</text>
+          </div>
+          <text class="arc-handoff-agent-name">{FromDisplay}</text>
+        </div>
+        <div class="arc-handoff-arrow-rail">
+          <div class="arc-handoff-line" />
+          <ArcIcon Name={ArcIconName.ArrowRight} Size={14f} />
+          <div class="arc-handoff-line" />
+        </div>
+        <div class="arc-handoff-agent-chip arc-handoff-agent-target">
+          <div class="arc-handoff-avatar arc-handoff-avatar-target">
+            <text class="arc-handoff-avatar-text">{ToInitials}</text>
+          </div>
+          <text class="arc-handoff-agent-name">{ToDisplay}</text>
+        </div>
+      </div>
+      @if (!string.IsNullOrEmpty(Reason)) {
+        <text class="arc-handoff-reason">{Reason}</text>
+      }
+      @if (!string.IsNullOrEmpty(ContextSummary) && !Compact) {
+        <div class="arc-handoff-context">
+          <text class="arc-handoff-context-label">Transferred Context</text>
+          <text class="arc-handoff-context-text">{ContextSummary}</text>
+        </div>
+      }
+      @if (OnInspect is not null) {
+        <div class="arc-handoff-footer">
+          <button class="arc-handoff-inspect-btn"
+                  tabindex="0"
+                  onClick={Inspect}
+                  onKeyDown={HandleInspectKeyDown}>
+            <ArcIcon Name={ArcIconName.Eye} Size={12f} />
+            <text class="arc-handoff-inspect-text">Inspect Handoff</text>
+          </button>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-handoff {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapMD};
+  padding: {token.CardPadding};
+  background: {token.SurfaceBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  color: {token.Foreground};
+
+  &.arc-handoff-compact {
+    padding: {token.CompactPadding};
+    gap: {token.GapSM};
+  }
+}
+
+.arc-handoff-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapSM};
+}
+
+.arc-handoff-eyebrow-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.arc-handoff-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: {token.RadiusSM};
+  background: {token.AccentSubtleColor};
+  color: {token.AccentColor};
+}
+
+.arc-handoff-eyebrow {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.TextSecondary};
+}
+
+.arc-handoff-status {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: {token.RadiusPill};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+
+  &.arc-handoff-status-running {
+    background: {token.InfoSubtleColor};
+    color: {token.InfoColor};
+  }
+
+  &.arc-handoff-status-done {
+    background: {token.SuccessSubtleColor};
+    color: {token.SuccessColor};
+  }
+
+  &.arc-handoff-status-failed {
+    background: {token.DangerSubtleColor};
+    color: {token.DangerColor};
+  }
+}
+
+.arc-handoff-status-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-handoff-route {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+}
+
+.arc-handoff-agent-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMutedBg};
+
+  &.arc-handoff-agent-target {
+    border-color: {token.AccentColor};
+    background: {token.AccentSubtleColor};
+  }
+}
+
+.arc-handoff-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: {token.RadiusPill};
+  background: {token.SurfaceBg};
+  color: {token.Foreground};
+  flex-shrink: 0;
+
+  &.arc-handoff-avatar-target {
+    background: {token.AccentColor};
+    color: {token.AccentForegroundColor};
+  }
+}
+
+.arc-handoff-avatar-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-handoff-agent-name {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-handoff-arrow-rail {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  gap: 4px;
+  color: {token.TextMuted};
+}
+
+.arc-handoff-line {
+  height: 1px;
+  flex-grow: 1;
+  background: {token.BorderColor};
+}
+
+.arc-handoff-reason {
+  font-size: {token.Global.TypeSM};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondary};
+}
+
+.arc-handoff-context {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: {token.Global.Space2} {token.Global.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtleColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMutedBg};
+}
+
+.arc-handoff-context-label {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.TextMuted};
+}
+
+.arc-handoff-context-text {
+  font-size: {token.Global.TypeXS};
+  line-height: {token.Global.LeadingBody};
+  color: {token.Foreground};
+}
+
+.arc-handoff-footer {
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-end;
+}
+
+.arc-handoff-inspect-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  height: {token.ControlHeightSM};
+  padding: 0px 10px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceBg};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.AccentColor};
+    color: {token.AccentColor};
+  }
+}
+
+.arc-handoff-inspect-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+</style>

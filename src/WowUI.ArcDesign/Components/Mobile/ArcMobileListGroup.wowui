@@ -1,0 +1,87 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMobileListGroup"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMobileListGroup(
+  string? Header = null,
+  string? Footer = null,
+  bool Inset = true
+) {
+  return (
+    <div class="arc-mobile-list-group"
+         class:arc-mobile-list-group-inset={Inset}>
+      @if (!string.IsNullOrEmpty(Header)) {
+        <div class="arc-mobile-list-group-header">
+          <text class="arc-mobile-list-group-header-text">{Header}</text>
+        </div>
+      }
+      <div class="arc-mobile-list-group-surface"
+           class:arc-mobile-list-group-surface-inset={Inset}>
+        <slot />
+      </div>
+      @if (!string.IsNullOrEmpty(Footer)) {
+        <div class="arc-mobile-list-group-footer">
+          <text class="arc-mobile-list-group-footer-text">{Footer}</text>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMobileToken">
+.arc-mobile-list-group {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: {token.Global.Space1};
+
+  &.arc-mobile-list-group-inset {
+    padding: 0px {token.PaddingX};
+  }
+}
+
+.arc-mobile-list-group-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: {token.CompactPadding} {token.PaddingX} {token.Global.Space1} {token.PaddingX};
+}
+
+.arc-mobile-list-group-header-text {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.TextMuted};
+}
+
+.arc-mobile-list-group-surface {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  background: {token.Surface};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: 0px;
+  overflow: hidden;
+
+  &.arc-mobile-list-group-surface-inset {
+    border-radius: {token.RadiusPanel};
+    box-shadow: {token.ShadowResting};
+  }
+}
+
+.arc-mobile-list-group-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: {token.Global.Space1} {token.PaddingX} {token.CompactPadding} {token.PaddingX};
+}
+
+.arc-mobile-list-group-footer-text {
+  font-size: {token.FontSizeXS};
+  line-height: {token.LeadingBody};
+  color: {token.TextMuted};
+}
+</style>

@@ -1,0 +1,319 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcDateTimePicker"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcDateTimePicker(
+  DateTime? Value = null,
+  bool ShowSeconds = false,
+  bool Open = false,
+  bool Disabled = false,
+  Action<DateTime?>? OnChange = null
+) {
+  return (
+    <div class="arc-datetime-picker"
+         class:arc-datetime-picker-open={Open}
+         class:arc-datetime-picker-disabled={Disabled}>
+      <button ref={_triggerNode}
+              class="arc-datetime-trigger"
+              class:arc-datetime-sm={Size == ArcControlSize.Small}
+              class:arc-datetime-lg={Size == ArcControlSize.Large}
+              class:arc-datetime-open={Open}
+              state:disabled={Disabled}
+              tabindex={Disabled ? -1 : 0}
+              onClick={HandleTriggerClick}
+              onKeyDown={HandleKeyDown}>
+        <text class="arc-datetime-text" class:arc-datetime-placeholder={!Value.HasValue}>{DisplayText}</text>
+        <div class="arc-datetime-suffix">
+          @if (AllowClear && !Disabled && Value.HasValue) {
+            <button class="arc-datetime-clear" tabindex="-1" onClick={HandleClearClick}>
+              <ArcIcon Name={ArcIconName.X} Size={13f} />
+            </button>
+          }
+          <ArcIcon Name={ArcIconName.CalendarDays} Size={14f} />
+        </div>
+      </button>
+
+      @if (Open) {
+        <div class="arc-datetime-popup">
+          <div class="arc-datetime-body">
+            <ArcCalendar SelectedDate={ActiveDateOnly}
+                         DisplayMonth={ActiveDateOnly ?? TodayDate}
+                         MinDate={MinDate}
+                         MaxDate={MaxDate}
+                         TimeProvider={TimeProvider}
+                         ShowHeader={true}
+                         OnSelect={SelectDate} />
+            <div class="arc-datetime-time-pane">
+              <div class="arc-datetime-time-header">
+                <ArcIcon Name={ArcIconName.Clock} Size={13f} />
+                <text class="arc-datetime-time-title">{TimeHeaderText}</text>
+              </div>
+              <div class="arc-datetime-time-cols">
+                <scroll-view class="arc-datetime-time-col">
+                  @for (var h in HourItems; key: h.Value) {
+                    <button class="arc-datetime-time-cell"
+                            class:arc-datetime-time-cell-selected={h.IsSelected}
+                            tabindex="0"
+                            onClick={() => SelectHour(h.Value)}>
+                      <text class="arc-datetime-time-cell-text" class:arc-datetime-time-cell-text-selected={h.IsSelected}>{h.Label}</text>
+                    </button>
+                  }
+                </scroll-view>
+                <scroll-view class="arc-datetime-time-col">
+                  @for (var m in MinuteItems; key: m.Value) {
+                    <button class="arc-datetime-time-cell"
+                            class:arc-datetime-time-cell-selected={m.IsSelected}
+                            tabindex="0"
+                            onClick={() => SelectMinute(m.Value)}>
+                      <text class="arc-datetime-time-cell-text" class:arc-datetime-time-cell-text-selected={m.IsSelected}>{m.Label}</text>
+                    </button>
+                  }
+                </scroll-view>
+                @if (ShowSeconds) {
+                  <scroll-view class="arc-datetime-time-col">
+                    @for (var s in SecondItems; key: s.Value) {
+                      <button class="arc-datetime-time-cell"
+                              class:arc-datetime-time-cell-selected={s.IsSelected}
+                              tabindex="0"
+                              onClick={() => SelectSecond(s.Value)}>
+                        <text class="arc-datetime-time-cell-text" class:arc-datetime-time-cell-text-selected={s.IsSelected}>{s.Label}</text>
+                      </button>
+                    }
+                  </scroll-view>
+                }
+              </div>
+            </div>
+          </div>
+
+          <div class="arc-datetime-footer">
+            <button class="arc-datetime-now-btn" tabindex="0" onClick={SelectNow}>
+              <text class="arc-datetime-now-text">{NowLabel}</text>
+            </button>
+            <button class="arc-datetime-ok-btn" tabindex="0" onClick={Confirm}>
+              <text class="arc-datetime-ok-text">{OkLabel}</text>
+            </button>
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcPickerToken">
+.arc-datetime-picker {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  min-width: 224px;
+  gap: {token.Global.Space1};
+
+  &.arc-datetime-picker-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-datetime-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  height: {token.ControlHeightMD};
+  padding: 0px {token.Global.Space3};
+  gap: {token.Global.Space2};
+  background: {token.TriggerBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.TriggerBorder};
+  border-radius: {token.ControlRadius};
+  color: {token.Global.Foreground};
+
+  &:hover {
+    border-color: {token.TriggerHoverBorder};
+  }
+
+  &.arc-datetime-open {
+    border-color: {token.Global.Accent};
+  }
+
+  &.arc-datetime-sm {
+    height: {token.ControlHeightSM};
+  }
+
+  &.arc-datetime-lg {
+    height: {token.ControlHeightLG};
+  }
+
+  &:disabled {
+    opacity: 0.55;
+  }
+}
+
+.arc-datetime-text {
+  flex-grow: 1;
+  font-size: {token.Global.TypeSM};
+  color: {token.Global.Foreground};
+
+  &.arc-datetime-placeholder {
+    color: {token.Global.TextMuted};
+  }
+}
+
+.arc-datetime-suffix {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: {token.Global.Space1};
+  color: {token.Global.TextMuted};
+}
+
+.arc-datetime-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: {token.Global.RadiusXS};
+  background: transparent;
+  color: {token.Global.TextMuted};
+
+  &:hover {
+    background: {token.CellHoverBg};
+    color: {token.Global.Foreground};
+  }
+}
+
+.arc-datetime-popup {
+  display: flex;
+  flex-direction: column;
+  background: {token.PanelBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.PanelRadius};
+  box-shadow: {token.PanelShadow};
+  overflow: hidden;
+  z-index: 40;
+}
+
+.arc-datetime-body {
+  display: flex;
+  flex-direction: row;
+}
+
+.arc-datetime-time-pane {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Global.Space2};
+  gap: {token.Global.Space2};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.BorderSubtle};
+}
+
+.arc-datetime-time-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  gap: {token.Global.Space1};
+  color: {token.Global.TextSecondary};
+}
+
+.arc-datetime-time-title {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Global.Foreground};
+}
+
+.arc-datetime-time-cols {
+  display: flex;
+  flex-direction: row;
+  gap: {token.Global.Space1};
+}
+
+.arc-datetime-time-col {
+  display: flex;
+  flex-direction: column;
+  width: 46px;
+  height: {token.TimeColumnHeight};
+  max-height: {token.TimeColumnHeight};
+  overflow-y: scroll;
+  gap: 2px;
+}
+
+.arc-datetime-time-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: {token.CellSize};
+  flex-shrink: 0;
+  border-radius: {token.CellRadius};
+  background: transparent;
+
+  &:hover {
+    background: {token.CellHoverBg};
+  }
+
+  &.arc-datetime-time-cell-selected {
+    background: {token.CellSelectedBg};
+  }
+}
+
+.arc-datetime-time-cell-text {
+  font-size: {token.Global.TypeSM};
+  color: {token.Global.Foreground};
+
+  &.arc-datetime-time-cell-text-selected {
+    color: {token.CellSelectedFg};
+    font-weight: {token.Global.WeightSemibold};
+  }
+}
+
+.arc-datetime-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Global.Space2} {token.Global.Space3};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.BorderSubtle};
+}
+
+.arc-datetime-now-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0px {token.Global.Space2};
+  border-radius: {token.CellRadius};
+  background: transparent;
+
+  &:hover {
+    background: {token.CellHoverBg};
+  }
+}
+
+.arc-datetime-now-text {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.Accent};
+}
+
+.arc-datetime-ok-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0px {token.Global.Space3};
+  border-radius: {token.CellRadius};
+  background: {token.CellSelectedBg};
+}
+
+.arc-datetime-ok-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.CellSelectedFg};
+}
+</style>

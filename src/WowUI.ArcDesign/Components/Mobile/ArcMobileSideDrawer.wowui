@@ -1,0 +1,92 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMobileSideDrawer"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMobileSideDrawer(
+  bool Open = false,
+  string Title = "",
+  bool FromRight = false,
+  float WidthPx = 300f,
+  Action? OnClose = null
+) {
+  return (
+    <div class="arc-mobile-drawer-anchor" />
+  );
+}
+
+<style scoped lang="less" token="ArcMobileToken">
+.arc-mobile-drawer-anchor {
+  display: flex;
+  width: 0px;
+  height: 0px;
+}
+
+.arc-mobile-drawer-panel {
+  display: flex;
+  flex-direction: column;
+  background: {token.SurfaceRaised};
+  border-width: {token.BorderWidth};
+  border-color: {token.Border};
+  box-shadow: {token.ShadowFloating};
+  color: {token.Foreground};
+  overflow: hidden;
+}
+
+.arc-mobile-drawer-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: {token.NavbarHeight};
+  padding: {token.Global.Space1} {token.PaddingX};
+  gap: {token.Gap};
+  flex-shrink: 0;
+}
+
+.arc-mobile-drawer-title {
+  flex-grow: 1;
+  font-size: {token.FontSizeLG};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-mobile-drawer-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: {token.TouchTargetHeight};
+  height: {token.TouchTargetHeight};
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.TextMuted};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    color: {token.Foreground};
+  }
+}
+
+.arc-mobile-drawer-divider {
+  height: {token.BorderWidth};
+  width: 100%;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-mobile-drawer-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-height: 0px;
+  padding: {token.PaddingY} {token.PaddingX};
+  overflow-y: scroll;
+  overflow-x: hidden;
+  color: {token.Foreground};
+  font-size: {token.FontSizeBase};
+  line-height: {token.LeadingBody};
+}
+</style>

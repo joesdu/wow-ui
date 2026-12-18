@@ -1,0 +1,166 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcPagination"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcPagination(
+  int? CurrentPage = null,
+  int TotalItems = 0,
+  int PageSize = 10,
+  int SiblingCount = 1,
+  bool Compact = false,
+  bool Disabled = false,
+  Action<int>? OnPageChange = null
+) {
+  return (
+    <div class="arc-pagination"
+         class:arc-pagination-compact={Compact}
+         class:arc-pagination-disabled={Disabled}>
+      <text class="arc-pagination-info">{PageSummaryText}</text>
+
+      <div class="arc-pagination-controls">
+        <button class="arc-pagination-btn"
+                state:disabled={Disabled || ActivePage <= 1}
+                tabindex={Disabled || ActivePage <= 1 ? -1 : 0}
+                onClick={GoPrev}>
+          <ArcIcon Name={ArcIconName.ChevronLeft} Size={14f} />
+        </button>
+
+        @if (Compact) {
+          <div class="arc-pagination-compact-badge">
+            <text class="arc-pagination-compact-text">{ActivePage} / {TotalPages}</text>
+          </div>
+        } @else {
+          @for (var item in PageTokens; key: item.Key) {
+            @if (item.IsJumpPrev) {
+              <button class="arc-pagination-btn arc-pagination-ellipsis"
+                      state:disabled={Disabled}
+                      tabindex={Disabled ? -1 : 0}
+                      onClick={JumpPrev}>
+                <ArcIcon Name={ArcIconName.Ellipsis} Size={14f} />
+              </button>
+            } @else if (item.IsJumpNext) {
+              <button class="arc-pagination-btn arc-pagination-ellipsis"
+                      state:disabled={Disabled}
+                      tabindex={Disabled ? -1 : 0}
+                      onClick={JumpNext}>
+                <ArcIcon Name={ArcIconName.Ellipsis} Size={14f} />
+              </button>
+            } @else {
+              <button class="arc-pagination-btn"
+                      class:arc-pagination-active={item.PageNumber == ActivePage}
+                      state:disabled={Disabled}
+                      state:selected={item.PageNumber == ActivePage}
+                      tabindex={Disabled ? -1 : 0}
+                      onClick={() => GoToPage(item.PageNumber)}>
+                <text class="arc-pagination-num">{item.PageNumber}</text>
+              </button>
+            }
+          }
+        }
+
+        <button class="arc-pagination-btn"
+                state:disabled={Disabled || ActivePage >= TotalPages}
+                tabindex={Disabled || ActivePage >= TotalPages ? -1 : 0}
+                onClick={GoNext}>
+          <ArcIcon Name={ArcIconName.ChevronRight} Size={14f} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcNavigationToken">
+.arc-pagination {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: {token.Global.Space3};
+  color: {token.ForegroundColor};
+
+  &.arc-pagination-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-pagination-info {
+  font-size: {token.FontSizeSM};
+  color: {token.TextSecondaryColor};
+}
+
+.arc-pagination-controls {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space1};
+}
+
+.arc-pagination-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: {token.ItemHeightMD};
+  height: {token.ItemHeightMD};
+  padding: 0px {token.Global.Space2};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.ControlRadius};
+  background: {token.SurfaceBg};
+  color: {token.ForegroundColor};
+
+  &:hover {
+    background: {token.ItemHoverBg};
+    border-color: {token.Global.BorderStrong};
+  }
+
+  &:disabled {
+    opacity: 0.4;
+  }
+
+  &.arc-pagination-active {
+    background: {token.AccentColor};
+    border-color: {token.AccentColor};
+    color: {token.AccentForegroundColor};
+    font-weight: {token.Global.WeightSemibold};
+  }
+}
+
+.arc-pagination-compact .arc-pagination-btn {
+  min-width: {token.ItemHeightSM};
+  height: {token.ItemHeightSM};
+  padding: 0px {token.Global.Space1};
+}
+
+.arc-pagination-ellipsis {
+  border-color: transparent;
+  background: transparent;
+  color: {token.TextMutedColor};
+}
+
+.arc-pagination-num {
+  font-size: {token.FontSizeSM};
+}
+
+.arc-pagination-active .arc-pagination-num {
+  color: {token.AccentForegroundColor};
+}
+
+.arc-pagination-compact-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: {token.ItemHeightSM};
+  padding: 0px {token.Global.Space2};
+  border-radius: {token.SmallRadius};
+  background: {token.SurfaceMutedBg};
+}
+
+.arc-pagination-compact-text {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.ForegroundColor};
+}
+</style>

@@ -247,6 +247,8 @@ function packageVsix(options = {}) {
   const relativeFiles = [
     'package.json',
     'extension.js',
+    'previewClient.js',
+    'previewPanel.js',
     'README.md',
     'language-configuration.json',
     'syntaxes/wowui.tmLanguage.json',
@@ -301,6 +303,8 @@ function packageVsix(options = {}) {
     'extension.vsixmanifest',
     'extension/package.json',
     'extension/extension.js',
+    'extension/previewClient.js',
+    'extension/previewPanel.js',
     'extension/README.md',
     'extension/language-configuration.json',
     'extension/syntaxes/wowui.tmLanguage.json',

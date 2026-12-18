@@ -1,0 +1,203 @@
+@namespace WowUI.AntDesign.Web3;
+@inherits AntComponentBase;
+@using WowUI.AntDesign;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component Web3ConnectButton(
+  Web3Account? Account,
+  Web3Balance? Balance,
+  Web3Chain? Chain,
+  bool Connecting = false,
+  bool ShowBalance = true,
+  bool ShowChainSelector = true,
+  bool QuickConnect = false,
+  bool Disabled = false,
+  string? ConnectText,
+  IReadOnlyList<Web3Chain>? AvailableChains,
+  Action? OnConnectClick,
+  Action? OnDisconnectClick,
+  Action<Web3Chain>? OnSwitchChain
+) {
+  return (
+    <div class="ant-web3-connect-button-wrap"
+         data-status={ConnectionStatusAttr}>
+      @if (IsConnecting) {
+        <button ref={_actionButtonNode}
+                class="ant-web3-connect-btn ant-web3-connect-btn-loading"
+                state:disabled={true}
+                state:loading={true}
+                tabindex={-1}>
+          <AntIcon Name={AntIconName.Loading} Size={14f} Spin />
+          <text ref={_labelNode} class="ant-web3-connect-btn-text">{ConnectingLabel}</text>
+        </button>
+      } @else if (IsConnected) {
+        <div class="ant-web3-connect-connected">
+          @if (ShowChainSelector && EffectiveChain is not null) {
+            <button ref={_chainPillNode}
+                    class="ant-web3-connect-chain-pill"
+                    state:disabled={Disabled}
+                    onClick={HandleChainPillClick}>
+              <span class="ant-web3-chain-dot" />
+              <text class="ant-web3-connect-chain-text">{ChainLabel}</text>
+            </button>
+          }
+          @if (ShowBalance && EffectiveBalance is not null) {
+            <div class="ant-web3-connect-balance-pill">
+              <text ref={_balanceNode} class="ant-web3-connect-balance-text">{FormattedBalance}</text>
+            </div>
+          }
+          <button ref={_profileButtonNode}
+                  class="ant-web3-connect-profile-btn"
+                  state:disabled={Disabled}
+                  onClick={HandleProfileClick}>
+            <text ref={_labelNode} class="ant-web3-connect-profile-text">{AccountLabel}</text>
+          </button>
+          <button ref={_disconnectButtonNode}
+                  class="ant-web3-connect-disconnect-btn"
+                  state:disabled={Disabled}
+                  onClick={HandleDisconnectClick}>
+            <text class="ant-web3-connect-disconnect-text">{DisconnectLabel}</text>
+          </button>
+        </div>
+      } @else {
+        <button ref={_actionButtonNode}
+                class="ant-web3-connect-btn ant-web3-connect-btn-disconnected"
+                class:ant-web3-connect-btn-quick={QuickConnect}
+                state:disabled={Disabled}
+                tabindex={Disabled ? -1 : 0}
+                onClick={HandleConnectClick}>
+          <text ref={_labelNode} class="ant-web3-connect-btn-text">{ResolvedConnectLabel}</text>
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="Web3ThemeToken">
+.ant-web3-connect-button-wrap {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.ant-web3-connect-btn {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: {token.Alias.ControlHeight};
+  padding: 0px 16px;
+  border-radius: {token.Alias.BorderRadius};
+  border-width: 1px;
+  border-color: {token.Alias.ColorPrimary};
+  background: {token.Alias.ColorPrimary};
+  color: {token.Alias.ColorTextLightSolid};
+  font-size: {token.Alias.FontSize};
+  font-weight: 500;
+
+  &:hover {
+    background: {token.Alias.ColorPrimaryHover};
+    border-color: {token.Alias.ColorPrimaryHover};
+  }
+
+  &:disabled {
+    opacity: {token.Alias.OpacityLoading};
+  }
+}
+
+.ant-web3-connect-btn-loading {
+  opacity: {token.Alias.OpacityLoading};
+}
+
+.ant-web3-connect-btn-text {
+  color: {token.Alias.ColorTextLightSolid};
+  font-size: {token.Alias.FontSize};
+  font-weight: 500;
+}
+
+.ant-web3-connect-connected {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: {token.Alias.BorderRadiusLG};
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorder};
+  background: {token.ConnectButtonBg};
+}
+
+.ant-web3-connect-chain-pill {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0px 10px;
+  border-radius: {token.Alias.BorderRadius};
+  background: {token.BadgeChainBg};
+  color: {token.Alias.ColorText};
+}
+
+.ant-web3-chain-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: {token.Alias.ColorPrimary};
+}
+
+.ant-web3-connect-chain-text {
+  font-size: {token.Alias.FontSizeSM};
+  font-weight: 500;
+  color: {token.Alias.ColorText};
+}
+
+.ant-web3-connect-balance-pill {
+  flex-direction: row;
+  align-items: center;
+  padding: 0px 8px;
+}
+
+.ant-web3-connect-balance-text {
+  font-size: {token.Alias.FontSizeSM};
+  font-weight: 600;
+  color: {token.Alias.ColorText};
+}
+
+.ant-web3-connect-profile-btn {
+  flex-direction: row;
+  align-items: center;
+  height: 28px;
+  padding: 0px 10px;
+  border-radius: {token.Alias.BorderRadius};
+  background: {token.AddressBg};
+  color: {token.Alias.ColorText};
+}
+
+.ant-web3-connect-profile-text {
+  font-size: {token.Alias.FontSizeSM};
+  font-weight: 500;
+  color: {token.Alias.ColorText};
+}
+
+.ant-web3-connect-disconnect-btn {
+  flex-direction: row;
+  align-items: center;
+  height: 28px;
+  padding: 0px 10px;
+  border-radius: {token.Alias.BorderRadius};
+  background: transparent;
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorderSecondary};
+  color: {token.Alias.ColorTextSecondary};
+
+  &:hover {
+    border-color: {token.Alias.ColorError};
+    color: {token.Alias.ColorError};
+  }
+}
+
+.ant-web3-connect-disconnect-text {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorTextSecondary};
+}
+</style>

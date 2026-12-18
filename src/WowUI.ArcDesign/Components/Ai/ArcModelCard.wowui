@@ -1,0 +1,227 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcModelCard"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcModelCard(
+  string ModelName = "",
+  string Provider = "",
+  string Description = "",
+  string ContextWindowLabel = "",
+  string CostLabel = "",
+  string? LatencyLabel = null,
+  IReadOnlyList<string>? Tags = null,
+  bool Selected = false,
+  bool Disabled = false,
+  Action? OnSelect = null
+) {
+  return (
+    <div class="arc-model-card"
+         class:arc-model-card-selected={Selected}
+         class:arc-model-card-disabled={Disabled}
+         state:selected={Selected}
+         state:disabled={Disabled}
+         tabindex={Disabled ? -1 : 0}
+         onClick={Select}
+         onKeyDown={HandleKeyDown}>
+      <div class="arc-model-header">
+        <div class="arc-model-identity">
+          <div class="arc-model-icon" class:arc-model-icon-selected={Selected}>
+            <ArcIcon Name={ArcIconName.Cpu} Size={15f} />
+          </div>
+          <div class="arc-model-titles">
+            <text class="arc-model-name">{DisplayModelName}</text>
+            @if (!string.IsNullOrEmpty(Provider)) {
+              <text class="arc-model-provider">{Provider}</text>
+            }
+          </div>
+        </div>
+        <div class="arc-model-check" class:arc-model-check-selected={Selected}>
+          <ArcIcon Name={Selected ? ArcIconName.CircleCheck : ArcIconName.Circle} Size={16f} />
+        </div>
+      </div>
+      @if (!string.IsNullOrEmpty(Description)) {
+        <text class="arc-model-desc">{Description}</text>
+      }
+      @if (HasMetrics) {
+        <div class="arc-model-metrics">
+          @if (!string.IsNullOrEmpty(ContextWindowLabel)) {
+            <span class="arc-model-metric-pill">
+              <ArcIcon Name={ArcIconName.Layers} Size={11f} />
+              <text class="arc-model-metric-text">{ContextWindowLabel}</text>
+            </span>
+          }
+          @if (!string.IsNullOrEmpty(CostLabel)) {
+            <span class="arc-model-metric-pill">
+              <ArcIcon Name={ArcIconName.DollarSign} Size={11f} />
+              <text class="arc-model-metric-text">{CostLabel}</text>
+            </span>
+          }
+          @if (!string.IsNullOrEmpty(LatencyLabel)) {
+            <span class="arc-model-metric-pill">
+              <ArcIcon Name={ArcIconName.Zap} Size={11f} />
+              <text class="arc-model-metric-text">{LatencyLabel}</text>
+            </span>
+          }
+        </div>
+      }
+      @if (SafeTags.Length > 0) {
+        <div class="arc-model-tags">
+          @for (var tag in SafeTags; key: tag.Key) {
+            <span class="arc-model-tag">
+              <text class="arc-model-tag-text">{tag.Label}</text>
+            </span>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-model-card {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapSM};
+  padding: {token.CardPadding};
+  background: {token.SurfaceBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderStrongColor};
+    background: {token.SurfaceRaisedBg};
+  }
+
+  &.arc-model-card-selected {
+    border-color: {token.AccentColor};
+    background: {token.AccentSubtleColor};
+  }
+
+  &.arc-model-card-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-model-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapSM};
+}
+
+.arc-model-identity {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+  min-width: 0px;
+}
+
+.arc-model-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+  flex-shrink: 0;
+
+  &.arc-model-icon-selected {
+    background: {token.AccentColor};
+    color: {token.AccentForegroundColor};
+  }
+}
+
+.arc-model-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0px;
+}
+
+.arc-model-name {
+  font-size: {token.Global.TypeBase};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-model-provider {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-model-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: {token.BorderStrongColor};
+  flex-shrink: 0;
+
+  &.arc-model-check-selected {
+    color: {token.AccentColor};
+  }
+}
+
+.arc-model-desc {
+  font-size: {token.Global.TypeSM};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondary};
+}
+
+.arc-model-metrics {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.arc-model-metric-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtleColor};
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+}
+
+.arc-model-metric-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-model-tags {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.arc-model-tag {
+  display: flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: {token.RadiusPill};
+  background: {token.CitationChipBg};
+  color: {token.CitationChipText};
+}
+
+.arc-model-tag-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+</style>

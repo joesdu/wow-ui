@@ -1,0 +1,133 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSegmentedControl"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSegmentedControl(
+  IReadOnlyList<ArcSegmentedOption>? Options = null,
+  int SelectedIndex = 0,
+  string? SelectedValue = null,
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool Block = false,
+  bool Pill = false,
+  bool Disabled = false,
+  Action<int>? OnIndexChange = null,
+  Action<string>? OnChange = null
+) {
+  return (
+    <div class="arc-segmented"
+         class:arc-segmented-block={Block}
+         class:arc-segmented-pill={Pill}
+         class:arc-segmented-sm={Size == ArcControlSize.Small}
+         class:arc-segmented-lg={Size == ArcControlSize.Large}
+         state:disabled={EffectiveDisabled}
+         onKeyDown={HandleKeyDown}>
+      @for (var opt in OptionViews; key: opt.Index) {
+        <button class="arc-segmented-item"
+                class:arc-segmented-item-selected={opt.Selected}
+                class:arc-segmented-item-pill={Pill}
+                class:arc-segmented-item-sm={Size == ArcControlSize.Small}
+                class:arc-segmented-item-lg={Size == ArcControlSize.Large}
+                state:selected={opt.Selected}
+                state:disabled={opt.Disabled}
+                tabindex={opt.Disabled ? -1 : 0}
+                onClick={() => SelectIndex(opt.Index)}>
+          @if (opt.Icon != ArcIconName.None) {
+            <ArcIcon Name={opt.Icon} Size={ResolvedIconSize} />
+          }
+          @if (!string.IsNullOrEmpty(opt.Label)) {
+            <text class="arc-segmented-label">{opt.Label}</text>
+          }
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcToggleToken">
+.arc-segmented {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  padding: {token.TrackPadding};
+  border-radius: {token.TrackRadius};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  background: {token.TrackBg};
+
+  &.arc-segmented-pill {
+    border-radius: {token.RadiusPill};
+  }
+
+  &.arc-segmented-block {
+    width: 100%;
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+}
+
+.arc-segmented-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Global.Space1};
+  height: 28px;
+  padding: 0px {token.Global.Space3};
+  border-radius: {token.ItemRadius};
+  border-width: 0px;
+  background: transparent;
+  color: {token.ItemColor};
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+
+  &:hover {
+    color: {token.ItemHoverColor};
+    background: {token.ItemHoverBg};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-segmented-item-selected {
+    background: {token.ItemSelectedBg};
+    color: {token.ItemSelectedColor};
+    box-shadow: {token.ItemSelectedShadow};
+    font-weight: {token.Global.WeightSemibold};
+  }
+
+  &.arc-segmented-item-pill {
+    border-radius: {token.RadiusPill};
+  }
+
+  &.arc-segmented-item-sm {
+    height: 22px;
+    padding: 0px {token.Global.Space2};
+    font-size: {token.Global.TypeXS};
+  }
+
+  &.arc-segmented-item-lg {
+    height: 36px;
+    padding: 0px {token.Global.Space4};
+    font-size: {token.Global.TypeBase};
+  }
+}
+
+.arc-segmented-block .arc-segmented-item {
+  flex-grow: 1;
+}
+
+.arc-segmented-label {
+  line-height: 1.2;
+}
+</style>

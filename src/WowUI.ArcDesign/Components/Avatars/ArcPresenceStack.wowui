@@ -1,0 +1,111 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcPresenceStack"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcPresenceStack(
+  int MaxVisible = 4,
+  string? Label = null,
+  ArcAvatarSize Size = ArcAvatarSize.SM,
+  Action<ArcPresenceMember>? OnMemberClick = null
+) {
+  return (
+    <div class="arc-presence-stack">
+      <div class="arc-presence-avatars">
+        @for (var entry in VisibleEntries; key: entry.Member.Key) {
+          <div class="arc-presence-slot" style:margin={entry.Margin}>
+            <ArcAvatar Initials={entry.Member.Initials}
+                       Name={entry.Member.Name}
+                       ImageUrl={entry.Member.ImageUrl}
+                       Size={Size}
+                       Shape={ArcAvatarShape.Circle}
+                       StatusDot={entry.Member.Status}
+                       BackgroundColor={entry.Member.BackgroundColor}
+                       OnClick={() => HandleMemberClick(entry.Member)} />
+          </div>
+        }
+        @if (OverflowCount > 0) {
+          <span class="arc-presence-overflow" style:margin={OverflowMargin}>
+            <text class="arc-presence-overflow-text">{OverflowLabel}</text>
+          </span>
+        }
+      </div>
+      <div class="arc-presence-summary">
+        <span class="arc-presence-live-dot" class:arc-presence-live-dot-idle={OnlineCount == 0} />
+        <text class="arc-presence-label">{SummaryLabel}</text>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-presence-stack {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+}
+
+.arc-presence-avatars {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.arc-presence-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: {token.RadiusPill};
+  border-width: 2px;
+  border-color: {token.Surface};
+  flex-shrink: 0;
+}
+
+.arc-presence-overflow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0px 6px;
+  border-radius: {token.RadiusPill};
+  border-width: 2px;
+  border-color: {token.Surface};
+  background: {token.SurfaceMuted};
+  flex-shrink: 0;
+}
+
+.arc-presence-overflow-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.TextSecondary};
+}
+
+.arc-presence-summary {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.arc-presence-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: {token.RadiusPill};
+  background: {token.Success};
+  flex-shrink: 0;
+
+  &.arc-presence-live-dot-idle {
+    background: {token.TextMuted};
+  }
+}
+
+.arc-presence-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+</style>

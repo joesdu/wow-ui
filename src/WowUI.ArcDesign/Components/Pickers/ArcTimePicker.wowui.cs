@@ -1,0 +1,247 @@
+using System.Globalization;
+using WowUI.Core;
+using WowUI.Reactive;
+using WowUI.Style;
+
+namespace WowUI.ArcDesign;
+
+/// <summary>
+/// Scrollable column time picker (<c>ArcTimePicker.wowui</c> + <c>ArcTimePicker.wowui.cs</c>)
+/// supporting <c>HH:mm</c> and <c>HH:mm:ss</c> precision, 12-hour AM/PM or 24-hour format, and a <c>Now</c> shortcut.
+/// </summary>
+public partial class ArcTimePicker
+{
+    internal readonly record struct TimeUnitItem(int Value, string Label, bool IsSelected);
+
+    private NodeId _triggerNode = NodeId.None;
+
+    /// <summary>Placeholder text displayed when <see cref="Value"/> is <see langword="null"/>.</summary>
+    public string Placeholder { get; set; } = "Select time";
+
+    /// <summary>When true, displays a clear action button when a time is selected.</summary>
+    public bool AllowClear { get; set; } = true;
+
+    /// <summary>Trigger size preset.</summary>
+    public ArcControlSize Size { get; set; } = ArcControlSize.Medium;
+
+    /// <summary>Optional deterministic <see cref="TimeProvider"/> used by <see cref="SelectNow"/>.</summary>
+    public TimeProvider? TimeProvider { get; set; }
+
+    /// <summary>Callback invoked when the time popup opens or closes.</summary>
+    public Action<bool>? OnOpenChange { get; set; }
+
+    /// <summary>Trigger node in <see cref="NodeArena"/>.</summary>
+    public NodeId TriggerNode => _triggerNode;
+
+    private TimeOnly ActiveTime => Value ?? new TimeOnly(0, 0, 0);
+    private bool IsPm => ActiveTime.Hour >= 12;
+
+    /// <summary>Formatted active time string, or empty when <see cref="Value"/> is unset.</summary>
+    public string FormattedValue
+    {
+        get
+        {
+            if (!Value.HasValue) return string.Empty;
+            var t = Value.Value;
+            if (Use12Hour)
+            {
+                return t.ToString(ShowSeconds ? "hh:mm:ss tt" : "hh:mm tt", CultureInfo.InvariantCulture);
+            }
+            return t.ToString(ShowSeconds ? "HH:mm:ss" : "HH:mm", CultureInfo.InvariantCulture);
+        }
+    }
+
+    private string DisplayText => Value.HasValue ? FormattedValue : Placeholder;
+    private string NowLabel => AmbientLocale.NowText;
+    private string OkLabel => AmbientLocale.OkText;
+
+    internal IReadOnlyList<TimeUnitItem> HourItems
+    {
+        get
+        {
+            var cur = ActiveTime.Hour;
+            if (Use12Hour)
+            {
+                var cur12 = cur % 12;
+                if (cur12 == 0) cur12 = 12;
+                var items = new TimeUnitItem[12];
+                for (var h = 1; h <= 12; h++)
+                {
+                    items[h - 1] = new TimeUnitItem(h, h.ToString("00", CultureInfo.InvariantCulture), h == cur12);
+                }
+                return items;
+            }
+            else
+            {
+                var items = new TimeUnitItem[24];
+                for (var h = 0; h < 24; h++)
+                {
+                    items[h] = new TimeUnitItem(h, h.ToString("00", CultureInfo.InvariantCulture), h == cur);
+                }
+                return items;
+            }
+        }
+    }
+
+    internal IReadOnlyList<TimeUnitItem> MinuteItems => BuildSixtyItems(ActiveTime.Minute);
+    internal IReadOnlyList<TimeUnitItem> SecondItems => BuildSixtyItems(ActiveTime.Second);
+
+    private static TimeUnitItem[] BuildSixtyItems(int selected)
+    {
+        var items = new TimeUnitItem[60];
+        for (var i = 0; i < 60; i++)
+        {
+            items[i] = new TimeUnitItem(i, i.ToString("00", CultureInfo.InvariantCulture), i == selected);
+        }
+        return items;
+    }
+
+    /// <summary>Updates the selected hour (<c>0..23</c> in 24h mode, <c>1..12</c> in 12h mode).</summary>
+    public void SelectHour(int hour)
+    {
+        if (Disabled) return;
+        var cur = ActiveTime;
+        int hour24;
+        if (Use12Hour)
+        {
+            var h12 = Math.Clamp(hour, 1, 12) % 12;
+            hour24 = IsPm ? h12 + 12 : h12;
+        }
+        else
+        {
+            hour24 = Math.Clamp(hour, 0, 23);
+        }
+        CommitTime(new TimeOnly(hour24, cur.Minute, ShowSeconds ? cur.Second : 0));
+    }
+
+    /// <summary>Updates the selected minute (<c>0..59</c>).</summary>
+    public void SelectMinute(int minute)
+    {
+        if (Disabled) return;
+        var cur = ActiveTime;
+        CommitTime(new TimeOnly(cur.Hour, Math.Clamp(minute, 0, 59), ShowSeconds ? cur.Second : 0));
+    }
+
+    /// <summary>Updates the selected second (<c>0..59</c>).</summary>
+    public void SelectSecond(int second)
+    {
+        if (Disabled) return;
+        var cur = ActiveTime;
+        CommitTime(new TimeOnly(cur.Hour, cur.Minute, Math.Clamp(second, 0, 59)));
+    }
+
+    /// <summary>Switches AM/PM period when <see cref="Use12Hour"/> is enabled.</summary>
+    public void SelectPeriod(bool pm)
+    {
+        if (Disabled) return;
+        var cur = ActiveTime;
+        var h12 = cur.Hour % 12;
+        var nextHour = pm ? h12 + 12 : h12;
+        CommitTime(new TimeOnly(nextHour, cur.Minute, ShowSeconds ? cur.Second : 0));
+    }
+
+    /// <summary>Sets the active time to the current clock time from <see cref="TimeProvider"/> and closes the popup.</summary>
+    public void SelectNow()
+    {
+        if (Disabled) return;
+        var now = (TimeProvider ?? global::System.TimeProvider.System).GetLocalNow().DateTime;
+        CommitTime(new TimeOnly(now.Hour, now.Minute, ShowSeconds ? now.Second : 0));
+        Open = false;
+        OnOpenChange?.Invoke(false);
+    }
+
+    /// <summary>Confirms the active time (defaulting to 00:00 if unset) and closes the popup.</summary>
+    public void Confirm()
+    {
+        if (Disabled) return;
+        if (!Value.HasValue) CommitTime(new TimeOnly(0, 0, 0));
+        Open = false;
+        OnOpenChange?.Invoke(false);
+    }
+
+    /// <summary>Clears the selected time.</summary>
+    public void Clear()
+    {
+        if (Disabled) return;
+        Value = null;
+        OnChange?.Invoke(null);
+    }
+
+    /// <summary>Toggles the time picker popup open or closed.</summary>
+    public void ToggleOpen()
+    {
+        if (Disabled) return;
+        var next = !Open;
+        Open = next;
+        OnOpenChange?.Invoke(next);
+    }
+
+    private void SelectAm() => SelectPeriod(pm: false);
+    private void SelectPm() => SelectPeriod(pm: true);
+
+    private void CommitTime(TimeOnly next)
+    {
+        Value = next;
+        OnChange?.Invoke(next);
+    }
+
+    private void HandleTriggerClick(RoutedEvent evt)
+    {
+        if (Disabled) return;
+        evt.StopPropagation();
+        ToggleOpen();
+    }
+
+    private void HandleClearClick(RoutedEvent evt)
+    {
+        evt.StopPropagation();
+        Clear();
+    }
+
+    private void HandleKeyDown(RoutedEvent evt)
+    {
+        if (Disabled) return;
+        if ((VirtualKey)evt.KeyCode == VirtualKey.Escape && Open)
+        {
+            Open = false;
+            OnOpenChange?.Invoke(false);
+            evt.PreventDefault();
+        }
+    }
+
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    {
+        AttachArena(ctx.Arena);
+    }
+
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        var arena = ctx.Arena;
+        var scheduler = ReactiveScheduler.Current;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            if (!arena.IsAlive(rootNode)) return;
+            ApplyRootSemantics(
+                arena,
+                rootNode,
+                role: SemanticsRole.Button,
+                name: Placeholder,
+                value: FormattedValue,
+                isEnabled: !Disabled,
+                isFocusable: !Disabled);
+        }, scheduler));
+
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    protected override void RegisterOwnStyleSheet(
+        NodeArena arena,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        ArcConfigProvider? config)
+    {
+        var globalToken = ResolveArcToken(in theme, config, out var patchHash);
+        var token = ArcPickerToken.FromGlobal(in globalToken);
+        ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+    }
+}

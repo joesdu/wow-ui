@@ -1,0 +1,279 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcProviderStatus"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcProviderStatus(
+  IReadOnlyList<ArcProviderHealth>? Providers = null,
+  bool Compact = false,
+  string Title = "Provider Status",
+  string? SelectedProviderId = null,
+  Action<ArcProviderHealth>? OnSelectProvider = null
+) {
+  return (
+    <div class="arc-pstatus" class:arc-pstatus-compact={Compact}>
+      <div class="arc-pstatus-header">
+        <div class="arc-pstatus-title-group">
+          <div class="arc-pstatus-icon">
+            <ArcIcon Name={ArcIconName.Activity} Size={14f} />
+          </div>
+          <text class="arc-pstatus-title">{Title}</text>
+        </div>
+        <span class="arc-pstatus-summary-chip"
+              class:arc-pstatus-summary-ok={AllOperational}
+              class:arc-pstatus-summary-warn={HasIssues}>
+          <text class="arc-pstatus-summary-text">{SummaryLabel}</text>
+        </span>
+      </div>
+      <div class="arc-pstatus-list">
+        @for (var row in ProviderRows; key: row.RowKey) {
+          <button class="arc-pstatus-row"
+                  class:arc-pstatus-row-selected={row.IsSelected}
+                  state:selected={row.IsSelected}
+                  tabindex="0"
+                  onClick={() => SelectProvider(row.Item)}
+                  onKeyDown={(RoutedEvent e) => HandleRowKeyDown(e, row.Item)}>
+            <div class="arc-pstatus-left">
+              <span class="arc-pstatus-dot"
+                    class:arc-pstatus-dot-ok={row.Item.Status == ArcProviderHealthStatus.Operational}
+                    class:arc-pstatus-dot-degraded={row.Item.Status == ArcProviderHealthStatus.Degraded}
+                    class:arc-pstatus-dot-outage={row.Item.Status == ArcProviderHealthStatus.Outage} />
+              <div class="arc-pstatus-names">
+                <text class="arc-pstatus-name">{row.Item.Provider}</text>
+                @if (!string.IsNullOrEmpty(row.Subtitle) && !Compact) {
+                  <text class="arc-pstatus-sub">{row.Subtitle}</text>
+                }
+              </div>
+            </div>
+            <div class="arc-pstatus-metrics">
+              <span class="arc-pstatus-badge"
+                    class:arc-pstatus-badge-ok={row.Item.Status == ArcProviderHealthStatus.Operational}
+                    class:arc-pstatus-badge-degraded={row.Item.Status == ArcProviderHealthStatus.Degraded}
+                    class:arc-pstatus-badge-outage={row.Item.Status == ArcProviderHealthStatus.Outage}>
+                <text class="arc-pstatus-badge-text">{row.StatusLabel}</text>
+              </span>
+              <text class="arc-pstatus-latency">{row.LatencyLabel}</text>
+              @if (!Compact) {
+                <text class="arc-pstatus-uptime">{row.UptimeLabel}</text>
+              }
+            </div>
+          </button>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-pstatus {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapMD};
+  padding: {token.CardPadding};
+  background: {token.SurfaceBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  color: {token.Foreground};
+
+  &.arc-pstatus-compact {
+    padding: {token.CompactPadding};
+    gap: {token.GapSM};
+  }
+}
+
+.arc-pstatus-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapSM};
+}
+
+.arc-pstatus-title-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.arc-pstatus-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusControl};
+  background: {token.InfoSubtleColor};
+  color: {token.InfoColor};
+}
+
+.arc-pstatus-title {
+  font-size: {token.Global.TypeBase};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-pstatus-compact .arc-pstatus-title {
+  font-size: {token.Global.TypeSM};
+}
+
+.arc-pstatus-summary-chip {
+  display: flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: {token.RadiusPill};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+
+  &.arc-pstatus-summary-ok {
+    background: {token.SuccessSubtleColor};
+    color: {token.SuccessColor};
+  }
+
+  &.arc-pstatus-summary-warn {
+    background: {token.WarningSubtleColor};
+    color: {token.WarningColor};
+  }
+}
+
+.arc-pstatus-summary-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-pstatus-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.arc-pstatus-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapSM};
+  padding: {token.Global.Space2} {token.Global.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtleColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceRaisedBg};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderColor};
+  }
+
+  &.arc-pstatus-row-selected {
+    border-color: {token.AccentColor};
+    background: {token.AccentSubtleColor};
+  }
+}
+
+.arc-pstatus-compact .arc-pstatus-row {
+  padding: 5px 8px;
+}
+
+.arc-pstatus-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0px;
+}
+
+.arc-pstatus-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusPill};
+  background: {token.BorderStrongColor};
+  flex-shrink: 0;
+
+  &.arc-pstatus-dot-ok {
+    background: {token.SuccessColor};
+  }
+
+  &.arc-pstatus-dot-degraded {
+    background: {token.WarningColor};
+  }
+
+  &.arc-pstatus-dot-outage {
+    background: {token.DangerColor};
+  }
+}
+
+.arc-pstatus-names {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0px;
+}
+
+.arc-pstatus-name {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-pstatus-sub {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-pstatus-metrics {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+  flex-shrink: 0;
+}
+
+.arc-pstatus-badge {
+  display: flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+
+  &.arc-pstatus-badge-ok {
+    background: {token.SuccessSubtleColor};
+    color: {token.SuccessColor};
+  }
+
+  &.arc-pstatus-badge-degraded {
+    background: {token.WarningSubtleColor};
+    color: {token.WarningColor};
+  }
+
+  &.arc-pstatus-badge-outage {
+    background: {token.DangerSubtleColor};
+    color: {token.DangerColor};
+  }
+}
+
+.arc-pstatus-badge-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-pstatus-latency {
+  font-family: monospace;
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Foreground};
+  min-width: 44px;
+}
+
+.arc-pstatus-uptime {
+  font-family: monospace;
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMuted};
+  min-width: 48px;
+}
+</style>

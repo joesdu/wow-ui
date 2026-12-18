@@ -1,0 +1,164 @@
+@namespace WowUI.AntDesign.Mobile;
+@inherits AdmWowComponentBase;
+@using System;
+@using WowUI.Controls;
+
+@component AdmButton(
+  AdmButtonFill Fill = AdmButtonFill.Solid,
+  AdmButtonColor Color = AdmButtonColor.Default,
+  AdmButtonSize Size = AdmButtonSize.Middle,
+  AdmButtonShape Shape = AdmButtonShape.Default,
+  bool Block = false,
+  bool Disabled = false,
+  bool Loading = false,
+  string? Text = null,
+  Action? OnClick = null
+) {
+  return (
+    <button
+      class="adm-button"
+      class:adm-button-fill-solid={Fill == AdmButtonFill.Solid}
+      class:adm-button-fill-outline={Fill == AdmButtonFill.Outline}
+      class:adm-button-fill-none={Fill == AdmButtonFill.None}
+      class:adm-button-color-default={Color == AdmButtonColor.Default}
+      class:adm-button-color-primary={Color == AdmButtonColor.Primary}
+      class:adm-button-color-success={Color == AdmButtonColor.Success}
+      class:adm-button-color-warning={Color == AdmButtonColor.Warning}
+      class:adm-button-color-danger={Color == AdmButtonColor.Danger}
+      class:adm-button-mini={Size == AdmButtonSize.Mini}
+      class:adm-button-small={Size == AdmButtonSize.Small}
+      class:adm-button-middle={Size == AdmButtonSize.Middle}
+      class:adm-button-large={Size == AdmButtonSize.Large}
+      class:adm-button-shape-rounded={Shape == AdmButtonShape.Rounded}
+      class:adm-button-shape-rectangular={Shape == AdmButtonShape.Rectangular}
+      class:adm-button-block={Block}
+      class:adm-button-loading={Loading}
+      state:disabled={Disabled || Loading}
+      state:loading={Loading}
+      onClick={HandleClick}
+    >
+      @if (Loading) {
+        <text class="adm-button-spinner">...</text>
+      }
+      @if (!string.IsNullOrEmpty(Text)) {
+        <text class="adm-button-text">{Text}</text>
+      }
+      <slot />
+    </button>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.adm-button {
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  padding: 0px 12px;
+  height: {token.ButtonHeightMiddle};
+  min-width: {token.TouchTargetMin};
+  border-radius: {token.RadiusS};
+  border-width: {token.HairlineWidth};
+  border-color: {token.ColorBorder};
+  background: {token.ColorBackground};
+  color: {token.ColorText};
+  font-size: {token.FontSizeBase};
+  font-weight: 500;
+}
+.adm-button-mini {
+  height: {token.ButtonHeightMini};
+  padding: 0px 8px;
+  font-size: {token.FontSizeSM};
+}
+.adm-button-small {
+  height: {token.ButtonHeightSmall};
+  padding: 0px 10px;
+  font-size: {token.FontSizeMD};
+}
+.adm-button-middle {
+  height: {token.ButtonHeightMiddle};
+  padding: 0px 14px;
+  font-size: {token.FontSizeBase};
+}
+.adm-button-large {
+  height: {token.ButtonHeightLarge};
+  padding: 0px 18px;
+  font-size: {token.FontSizeLG};
+}
+.adm-button-shape-rounded {
+  border-radius: {token.RadiusPill};
+}
+.adm-button-shape-rectangular {
+  border-radius: 0px;
+}
+.adm-button-block {
+  width: 100%;
+}
+.adm-button-fill-solid.adm-button-color-primary {
+  background: {token.ColorPrimary};
+  border-color: {token.ColorPrimary};
+  color: {token.ColorWhite};
+}
+.adm-button-fill-solid.adm-button-color-success {
+  background: {token.ColorSuccess};
+  border-color: {token.ColorSuccess};
+  color: {token.ColorWhite};
+}
+.adm-button-fill-solid.adm-button-color-warning {
+  background: {token.ColorWarning};
+  border-color: {token.ColorWarning};
+  color: {token.ColorWhite};
+}
+.adm-button-fill-solid.adm-button-color-danger {
+  background: {token.ColorDanger};
+  border-color: {token.ColorDanger};
+  color: {token.ColorWhite};
+}
+.adm-button-fill-outline {
+  background: {token.ColorBackground};
+}
+.adm-button-fill-outline.adm-button-color-primary {
+  border-color: {token.ColorPrimary};
+  color: {token.ColorPrimary};
+}
+.adm-button-fill-outline.adm-button-color-success {
+  border-color: {token.ColorSuccess};
+  color: {token.ColorSuccess};
+}
+.adm-button-fill-outline.adm-button-color-warning {
+  border-color: {token.ColorWarning};
+  color: {token.ColorWarning};
+}
+.adm-button-fill-outline.adm-button-color-danger {
+  border-color: {token.ColorDanger};
+  color: {token.ColorDanger};
+}
+.adm-button-fill-none {
+  background: transparent;
+  border-width: 0px;
+}
+.adm-button-fill-none.adm-button-color-primary {
+  color: {token.ColorPrimary};
+}
+.adm-button-fill-none.adm-button-color-success {
+  color: {token.ColorSuccess};
+}
+.adm-button-fill-none.adm-button-color-warning {
+  color: {token.ColorWarning};
+}
+.adm-button-fill-none.adm-button-color-danger {
+  color: {token.ColorDanger};
+}
+.adm-button:disabled {
+  opacity: 0.4;
+}
+.adm-button:active {
+  opacity: 0.8;
+}
+.adm-button-text {
+  font-weight: 500;
+}
+.adm-button-spinner {
+  font-weight: 600;
+}
+</style>

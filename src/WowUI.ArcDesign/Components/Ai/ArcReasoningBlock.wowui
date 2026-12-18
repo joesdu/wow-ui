@@ -1,0 +1,209 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcReasoningBlock"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcReasoningBlock(
+  string Title = "Reasoning",
+  string Content = "",
+  bool Streaming = false,
+  bool Expanded = false,
+  double DurationSeconds = 0.0,
+  int TokenCount = 0,
+  Action<bool>? OnExpandedChange = null
+) {
+  return (
+    <div class="arc-reasoning"
+         class:arc-reasoning-expanded={Expanded}
+         class:arc-reasoning-streaming={Streaming}>
+      <button class="arc-reasoning-header"
+              tabindex="0"
+              onClick={Toggle}
+              onKeyDown={HandleHeaderKeyDown}>
+        <div class="arc-reasoning-left">
+          <div class="arc-reasoning-icon">
+            <ArcIcon Name={Streaming ? ArcIconName.LoaderCircle : ArcIconName.Brain}
+                     Size={14f}
+                     Spin={Streaming} />
+          </div>
+          <text class="arc-reasoning-title">{Title}</text>
+          @if (Streaming) {
+            <span class="arc-reasoning-live-chip">
+              <text class="arc-reasoning-live-text">Thinking</text>
+            </span>
+          }
+        </div>
+        <div class="arc-reasoning-right">
+          @if (DurationSeconds > 0.0) {
+            <span class="arc-reasoning-meta-chip">
+              <ArcIcon Name={ArcIconName.Clock} Size={10f} />
+              <text class="arc-reasoning-meta-text">{DurationLabel}</text>
+            </span>
+          }
+          @if (TokenCount > 0) {
+            <span class="arc-reasoning-meta-chip">
+              <ArcIcon Name={ArcIconName.Hash} Size={10f} />
+              <text class="arc-reasoning-meta-text">{TokenLabel}</text>
+            </span>
+          }
+          <div class="arc-reasoning-chevron">
+            <ArcIcon Name={Expanded ? ArcIconName.ChevronDown : ArcIconName.ChevronRight} Size={14f} />
+          </div>
+        </div>
+      </button>
+      @if (Expanded) {
+        <div class="arc-reasoning-divider" />
+        <div class="arc-reasoning-body">
+          <div class="arc-reasoning-rail" />
+          <div class="arc-reasoning-content-wrap">
+            <text class="arc-reasoning-content">{Content}</text>
+            @if (Streaming) {
+              <span class="arc-reasoning-cursor" />
+            }
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-reasoning {
+  display: flex;
+  flex-direction: column;
+  border-width: {token.EdgeWidth};
+  border-color: {token.ReasoningBorderColor};
+  border-radius: {token.RadiusPanel};
+  background: {token.ReasoningSurfaceBg};
+  color: {token.Foreground};
+  overflow: hidden;
+}
+
+.arc-reasoning-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapSM};
+  padding: {token.Global.Space2} {token.Global.Space3};
+  background: transparent;
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.SurfaceMutedBg};
+  }
+}
+
+.arc-reasoning-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+  min-width: 0px;
+}
+
+.arc-reasoning-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: {token.InfoColor};
+  flex-shrink: 0;
+}
+
+.arc-reasoning-title {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-reasoning-live-chip {
+  display: flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: {token.RadiusPill};
+  background: {token.InfoSubtleColor};
+  color: {token.InfoColor};
+}
+
+.arc-reasoning-live-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-reasoning-right {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.arc-reasoning-meta-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceBg};
+  color: {token.TextSecondary};
+}
+
+.arc-reasoning-meta-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-reasoning-chevron {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: {token.TextMuted};
+}
+
+.arc-reasoning-divider {
+  height: {token.EdgeWidth};
+  background: {token.BorderSubtleColor};
+}
+
+.arc-reasoning-body {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: {token.GapSM};
+  padding: {token.CompactPadding} {token.CardPadding};
+}
+
+.arc-reasoning-rail {
+  width: 2px;
+  border-radius: {token.RadiusXS};
+  background: {token.InfoColor};
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+
+.arc-reasoning-content-wrap {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 4px;
+  flex-grow: 1;
+  min-width: 0px;
+}
+
+.arc-reasoning-content {
+  font-size: {token.Global.TypeSM};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondary};
+}
+
+.arc-reasoning-cursor {
+  width: 6px;
+  height: 14px;
+  border-radius: {token.RadiusXS};
+  background: {token.InfoColor};
+}
+</style>

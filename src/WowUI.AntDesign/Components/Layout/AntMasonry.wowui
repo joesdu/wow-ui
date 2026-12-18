@@ -1,18 +1,19 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@typeparam TItem
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param int Columns = 3
-@param float Gutter = 16f
-@param float? RowGutter
-
-<template>
-  <div ref={_gridRoot} class="ant-masonry" style:gap={Gutter}>
-  </div>
-</template>
+@component AntMasonry<TItem>(
+  int Columns = 3,
+  float Gutter = 16f,
+  float? RowGutter
+) {
+  return (
+    <div ref={_gridRoot} class="ant-masonry" style:gap={Gutter}>
+    </div>
+  );
+}
 
 <style scoped lang="less" token="AliasToken">
 .ant-masonry {

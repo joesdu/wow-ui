@@ -1,0 +1,290 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMorphNav"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMorphNav(
+  IReadOnlyList<ArcSpecialTabItem>? Items = null,
+  string? ActiveKey = null,
+  bool Expanded = false,
+  Action<string>? OnNavigate = null
+) {
+  return (
+    <div class="arc-morph-nav"
+         class:arc-morph-nav-expanded={Expanded}
+         tabindex="0"
+         onKeyDown={HandleKeyDown}>
+      <div class="arc-morph-nav-bar">
+        <div class="arc-morph-nav-items">
+          @for (var item in NavItems; key: item.Item.Key) {
+            <button class="arc-morph-nav-btn"
+                    class:arc-morph-nav-btn-active={item.Active}
+                    state:selected={item.Active}
+                    state:disabled={item.Item.Disabled}
+                    tabindex={item.Item.Disabled ? -1 : 0}
+                    onClick={() => Navigate(item.Item.Key)}>
+              @if (item.Item.Icon != ArcIconName.None) {
+                <ArcIcon Name={item.Item.Icon} Size={15f} />
+              }
+              <text class="arc-morph-nav-label">{item.Item.Label}</text>
+              @if (!string.IsNullOrEmpty(item.Item.Badge)) {
+                <div class="arc-morph-nav-badge">
+                  <text class="arc-morph-nav-badge-text">{item.Item.Badge}</text>
+                </div>
+              }
+            </button>
+          }
+        </div>
+        <button class="arc-morph-nav-toggle"
+                tabindex="0"
+                onClick={ToggleExpanded}>
+          <ArcIcon Name={Expanded ? ArcIconName.ChevronUp : ArcIconName.ChevronDown} Size={15f} />
+        </button>
+      </div>
+      @if (Expanded) {
+        <div class="arc-morph-nav-divider" />
+        <div class="arc-morph-nav-panel">
+          @if (HasActiveItem) {
+            <div class="arc-morph-nav-preview">
+              <div class="arc-morph-nav-preview-head">
+                @if (ActiveItemIcon != ArcIconName.None) {
+                  <div class="arc-morph-nav-preview-icon">
+                    <ArcIcon Name={ActiveItemIcon} Size={18f} />
+                  </div>
+                }
+                <div class="arc-morph-nav-preview-meta">
+                  <text class="arc-morph-nav-preview-title">{ActiveItemLabel}</text>
+                  @if (!string.IsNullOrEmpty(ActiveItemDescription)) {
+                    <text class="arc-morph-nav-preview-desc">{ActiveItemDescription}</text>
+                  }
+                </div>
+              </div>
+              <div class="arc-morph-nav-slot">
+                <slot />
+              </div>
+            </div>
+          }
+          <div class="arc-morph-nav-grid">
+            @for (var card in NavItems; key: card.Item.Key) {
+              <button class="arc-morph-nav-card"
+                      class:arc-morph-nav-card-active={card.Active}
+                      state:disabled={card.Item.Disabled}
+                      tabindex={card.Item.Disabled ? -1 : 0}
+                      onClick={() => Navigate(card.Item.Key)}>
+                <text class="arc-morph-nav-card-title">{card.Item.Label}</text>
+                @if (!string.IsNullOrEmpty(card.Item.Description)) {
+                  <text class="arc-morph-nav-card-desc">{card.Item.Description}</text>
+                }
+              </button>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-morph-nav {
+  display: flex;
+  flex-direction: column;
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusPanel};
+  background: {token.GlassBgStrong};
+  color: {token.Foreground};
+  box-shadow: {token.GlassShadow};
+  overflow: hidden;
+
+  &.arc-morph-nav-expanded {
+    border-color: {token.Accent};
+    box-shadow: {token.ShadowFloating};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-morph-nav-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+  padding: {token.Space1} {token.Space2};
+}
+
+.arc-morph-nav-items {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  flex-wrap: wrap;
+}
+
+.arc-morph-nav-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  height: {token.ControlSizeMD};
+  padding: 0px {token.Space3};
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.GlassHoverBg};
+    color: {token.Foreground};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-morph-nav-btn-active {
+    background: {token.AccentSubtle};
+    color: {token.Accent};
+  }
+}
+
+.arc-morph-nav-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-morph-nav-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: {token.RadiusPill};
+  background: {token.Accent};
+}
+
+.arc-morph-nav-badge-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.AccentForeground};
+}
+
+.arc-morph-nav-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeSM};
+  height: {token.ControlSizeSM};
+  border-radius: {token.RadiusControl};
+  background: {token.GlassBgSubtle};
+  color: {token.TextSecondary};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.GlassHoverBg};
+    color: {token.Foreground};
+  }
+}
+
+.arc-morph-nav-divider {
+  height: 1px;
+  background: {token.GlassBorder};
+}
+
+.arc-morph-nav-panel {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  padding: {token.CardPadding};
+  background: {token.GlassBgSubtle};
+}
+
+.arc-morph-nav-preview {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+}
+
+.arc-morph-nav-preview-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+}
+
+.arc-morph-nav-preview-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeMD};
+  height: {token.ControlSizeMD};
+  border-radius: {token.RadiusControl};
+  background: {token.AccentSubtle};
+  color: {token.Accent};
+  flex-shrink: 0;
+}
+
+.arc-morph-nav-preview-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.arc-morph-nav-preview-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-morph-nav-preview-desc {
+  font-size: {token.TypeSM};
+  color: {token.TextSecondary};
+}
+
+.arc-morph-nav-slot {
+  display: flex;
+  flex-direction: column;
+}
+
+.arc-morph-nav-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: {token.Space2};
+}
+
+.arc-morph-nav-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: {token.Space2} {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+    background: {token.SurfaceRaised};
+  }
+
+  &.arc-morph-nav-card-active {
+    border-color: {token.Accent};
+    background: {token.AccentSubtle};
+  }
+}
+
+.arc-morph-nav-card-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-morph-nav-card-desc {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+</style>

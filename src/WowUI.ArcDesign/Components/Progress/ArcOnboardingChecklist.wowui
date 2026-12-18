@@ -1,0 +1,184 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcOnboardingChecklist"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcOnboardingChecklist(
+  string Title = "Getting started",
+  Action<ArcChecklistStep, bool>? OnToggleStep = null,
+  Action<ArcChecklistStep>? OnActionStep = null
+) {
+  return (
+    <div class="arc-checklist">
+      <div class="arc-checklist-header">
+        <text class="arc-checklist-title">{Title}</text>
+        <text class="arc-checklist-summary">{SummaryText}</text>
+      </div>
+      <ArcProgress Value={CompletedCount}
+                   Max={ProgressMax}
+                   Status={AllCompleted ? ArcStatus.Success : ArcStatus.Default}
+                   Size={ArcControlSize.Small} />
+      <div class="arc-checklist-items">
+        @for (var row in ResolvedSteps; key: row.Step.Key) {
+          <div class="arc-checklist-row" class:arc-checklist-row-done={row.IsCompleted}>
+            <button class="arc-checklist-toggle"
+                    class:arc-checklist-toggle-done={row.IsCompleted}
+                    tabindex="0"
+                    onClick={() => ToggleStep(row.Step.Key)}
+                    onKeyDown={(RoutedEvent e) => HandleToggleKeyDown(e, row.Step.Key)}>
+              @if (row.IsCompleted) {
+                <ArcIcon Name={ArcIconName.Check} Size={12f} />
+              } @else if (row.Step.Icon != ArcIconName.None) {
+                <ArcIcon Name={row.Step.Icon} Size={12f} />
+              }
+            </button>
+            <div class="arc-checklist-copy">
+              <text class="arc-checklist-step-title">{row.Step.Title}</text>
+              @if (!string.IsNullOrEmpty(row.Step.Description)) {
+                <text class="arc-checklist-step-desc">{row.Step.Description}</text>
+              }
+            </div>
+            @if (!string.IsNullOrEmpty(row.Step.ActionLabel) && !row.IsCompleted) {
+              <button class="arc-checklist-action"
+                      tabindex="0"
+                      onClick={() => TriggerAction(row.Step.Key)}>
+                <text class="arc-checklist-action-text">{row.Step.ActionLabel}</text>
+                <ArcIcon Name={ArcIconName.ChevronRight} Size={12f} />
+              </button>
+            }
+          </div>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcProgressToken">
+.arc-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Global.Space3};
+  padding: {token.Global.CardPadding};
+  background: {token.Global.Surface};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.Global.RadiusPanel};
+  box-shadow: {token.Global.ShadowResting};
+  color: {token.Global.Foreground};
+}
+
+.arc-checklist-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Global.Space2};
+}
+
+.arc-checklist-title {
+  font-size: {token.Global.TypeBase};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Global.Foreground};
+}
+
+.arc-checklist-summary {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.TextSecondary};
+}
+
+.arc-checklist-items {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Global.Space2};
+}
+
+.arc-checklist-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space3};
+  padding: {token.Global.Space2} {token.Global.Space3};
+  border-radius: {token.Global.RadiusControl};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.BorderSubtle};
+  background: {token.Global.Surface};
+
+  &:hover {
+    border-color: {token.Global.Border};
+  }
+
+  &.arc-checklist-row-done {
+    background: {token.Global.SurfaceMuted};
+  }
+}
+
+.arc-checklist-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: {token.Global.RadiusPill};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.BorderStrong};
+  background: {token.Global.Surface};
+  color: {token.Global.TextMuted};
+  flex-shrink: 0;
+
+  &.arc-checklist-toggle-done {
+    background: {token.SuccessBg};
+    border-color: {token.SuccessBg};
+    color: #FFFFFF;
+  }
+}
+
+.arc-checklist-copy {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 2px;
+}
+
+.arc-checklist-step-title {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.Foreground};
+}
+
+.arc-checklist-row-done .arc-checklist-step-title {
+  color: {token.Global.TextMuted};
+}
+
+.arc-checklist-step-desc {
+  font-size: {token.Global.TypeXS};
+  line-height: {token.Global.LeadingBody};
+  color: {token.Global.TextSecondary};
+}
+
+.arc-checklist-action {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 10px;
+  border-radius: {token.Global.RadiusControl};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  background: {token.Global.SurfaceRaised};
+  color: {token.Global.Foreground};
+  flex-shrink: 0;
+
+  &:hover {
+    border-color: {token.Global.Accent};
+    color: {token.Global.Accent};
+  }
+}
+
+.arc-checklist-action-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+</style>

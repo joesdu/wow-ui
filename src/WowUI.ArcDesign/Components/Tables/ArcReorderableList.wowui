@@ -1,0 +1,181 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcReorderableList"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcReorderableList(
+  IReadOnlyList<ArcReorderableItem>? Items = null,
+  bool Disabled = false,
+  bool Compact = false,
+  Action<IReadOnlyList<ArcReorderableItem>, int, int>? OnReorder = null
+) {
+  return (
+    <div ref={_listNode}
+         class="arc-reorderable-list"
+         class:arc-reorderable-list-compact={Compact}
+         class:arc-reorderable-list-disabled={Disabled}
+         onPointerMove={HandlePointerMove}
+         onPointerUp={HandlePointerUp}
+         onPointerCancel={HandlePointerCancel}>
+      @for (var entry in DisplayEntries; key: entry.Item.Key) {
+        <div class="arc-reorderable-row"
+             class:arc-reorderable-row-dragging={entry.IsDragging}
+             class:arc-reorderable-row-disabled={Disabled || entry.Item.Disabled}
+             tabindex={Disabled || entry.Item.Disabled ? -1 : 0}
+             onKeyDown={(RoutedEvent evt) => HandleRowKeyDown(evt, entry.Index)}>
+          <button class="arc-reorderable-handle"
+                  state:disabled={Disabled || entry.Item.Disabled}
+                  tabindex="-1"
+                  onPointerDown={(RoutedEvent evt) => HandleGripPointerDown(evt, entry.Index)}>
+            <ArcIcon Name={ArcIconName.GripVertical} Size={14f} />
+          </button>
+          @if (entry.Item.Icon != ArcIconName.None) {
+            <ArcIcon Name={entry.Item.Icon} Size={15f} />
+          }
+          <div class="arc-reorderable-body">
+            <text class="arc-reorderable-label">{entry.Item.Label}</text>
+            @if (!string.IsNullOrEmpty(entry.Item.Description)) {
+              <text class="arc-reorderable-desc">{entry.Item.Description}</text>
+            }
+          </div>
+          <div class="arc-reorderable-actions">
+            <button class="arc-reorderable-btn"
+                    state:disabled={Disabled || entry.Item.Disabled || !entry.CanMoveUp}
+                    tabindex={Disabled || entry.Item.Disabled || !entry.CanMoveUp ? -1 : 0}
+                    onClick={() => MoveItem(entry.Index, entry.Index - 1)}>
+              <ArcIcon Name={ArcIconName.ChevronUp} Size={13f} />
+            </button>
+            <button class="arc-reorderable-btn"
+                    state:disabled={Disabled || entry.Item.Disabled || !entry.CanMoveDown}
+                    tabindex={Disabled || entry.Item.Disabled || !entry.CanMoveDown ? -1 : 0}
+                    onClick={() => MoveItem(entry.Index, entry.Index + 1)}>
+              <ArcIcon Name={ArcIconName.ChevronDown} Size={13f} />
+            </button>
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcTableToken">
+.arc-reorderable-list {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+  padding: {token.Space1};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+
+  &.arc-reorderable-list-disabled {
+    opacity: 0.6;
+  }
+}
+
+.arc-reorderable-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: {token.TableRowHeight};
+  padding: {token.Space1} {token.Space2};
+  gap: {token.Space2};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    background: {token.RowHoverBg};
+    border-color: {token.Border};
+  }
+
+  &.arc-reorderable-row-dragging {
+    background: {token.RowSelectedBg};
+    border-color: {token.Accent};
+    box-shadow: {token.ShadowResting};
+  }
+
+  &.arc-reorderable-row-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-reorderable-list-compact .arc-reorderable-row {
+  min-height: {token.RowHeightCompact};
+  padding: 2px {token.Space2};
+}
+
+.arc-reorderable-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextMuted};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.HeaderHoverBg};
+    color: {token.Foreground};
+  }
+}
+
+.arc-reorderable-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 2px;
+}
+
+.arc-reorderable-label {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-reorderable-list-compact .arc-reorderable-label {
+  font-size: {token.TypeSM};
+}
+
+.arc-reorderable-desc {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-reorderable-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  flex-shrink: 0;
+}
+
+.arc-reorderable-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusSM};
+  background: {token.Surface};
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.HeaderHoverBg};
+    color: {token.Foreground};
+  }
+
+  &:disabled {
+    opacity: 0.35;
+  }
+}
+</style>

@@ -1,0 +1,41 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSparkline"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSparkline(
+  IReadOnlyList<double>? Values = null,
+  float WidthPx = 120f,
+  float HeightPx = 32f,
+  bool ShowArea = true,
+  ArcStatus Status = ArcStatus.Default
+) {
+  return (
+    <div class="arc-sparkline"
+         style:width={ResolvedWidth}
+         style:height={ResolvedHeight}>
+      <path ref={_canvasNode}
+            class="arc-sparkline-canvas"
+            style:width={ResolvedWidth}
+            style:height={ResolvedHeight} />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-sparkline {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.arc-sparkline-canvas {
+  display: flex;
+  flex-shrink: 0;
+}
+</style>

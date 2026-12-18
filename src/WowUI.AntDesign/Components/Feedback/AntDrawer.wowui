@@ -1,23 +1,25 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param bool Open = false
-@param string? Title
-@param AntDrawerPlacement Placement = AntDrawerPlacement.Right
-@param AntDrawerSize Size = AntDrawerSize.Default
-@param float? Width
-@param float? Height
-@param bool Closable = true
-@param bool Mask = true
-@param bool MaskClosable = true
-@param bool Keyboard = true
-@param Action? OnClose
-
-<template>
-  <div class="ant-drawer-anchor" />
-</template>
+@component AntDrawer(
+  bool Open = false,
+  string? Title,
+  AntDrawerPlacement Placement = AntDrawerPlacement.Right,
+  AntDrawerSize Size = AntDrawerSize.Default,
+  float? Width,
+  float? Height,
+  bool Closable = true,
+  bool Mask = true,
+  bool MaskClosable = true,
+  bool Keyboard = true,
+  Action? OnClose
+) {
+  return (
+    <div class="ant-drawer-anchor" />
+  );
+}
 
 <style scoped lang="less" token="DrawerToken">
 .ant-drawer-anchor {

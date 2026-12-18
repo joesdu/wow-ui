@@ -1,38 +1,36 @@
-@namespace WowUI.Demo.Shared
-@using WowUI.Style
+@namespace WowUI.Demo.Shared;
+@using WowUI.Style;
 
-@param ToolkitProfileViewModel ViewModel = new()
+@component ToolkitProfileCard(ToolkitProfileViewModel ViewModel = new()) {
+  public NodeId CardRef { get; private set; }
+  public NodeId FullNameRef { get; private set; }
+  public NodeId ProfileNameRef { get; private set; }
+  public NodeId StatusRef { get; private set; }
+  public NodeId FirstNameInputRef { get; private set; }
+  public NodeId ProfileNameInputRef { get; private set; }
+  public NodeId SaveBtnRef { get; private set; }
+  public NodeId TagBtnRef { get; private set; }
+  public NodeId SyncBtnRef { get; private set; }
+  public NodeId CancelBtnRef { get; private set; }
 
-<script>
-public NodeId CardRef { get; private set; }
-public NodeId FullNameRef { get; private set; }
-public NodeId ProfileNameRef { get; private set; }
-public NodeId StatusRef { get; private set; }
-public NodeId FirstNameInputRef { get; private set; }
-public NodeId ProfileNameInputRef { get; private set; }
-public NodeId SaveBtnRef { get; private set; }
-public NodeId TagBtnRef { get; private set; }
-public NodeId SyncBtnRef { get; private set; }
-public NodeId CancelBtnRef { get; private set; }
-</script>
+  return (
+    <div class="profile-card" class:loading={ViewModel.SyncAsyncCommand.IsRunning} ref={CardRef}>
+      <text class="full-name" ref={FullNameRef}>{ViewModel.FullName}</text>
+      <text class="profile-name" ref={ProfileNameRef}>{ViewModel.Profile?.DisplayName ?? "(no profile)"}</text>
+      <text class="status-text" ref={StatusRef}>{ViewModel.StatusText} (saves: {ViewModel.SaveCount}, syncs: {ViewModel.SyncCount})</text>
 
-<template>
-  <div class="profile-card" class:loading={ViewModel.SyncAsyncCommand.IsRunning} ref={CardRef}>
-    <text class="full-name" ref={FullNameRef}>{ViewModel.FullName}</text>
-    <text class="profile-name" ref={ProfileNameRef}>{ViewModel.Profile?.DisplayName ?? "(no profile)"}</text>
-    <text class="status-text" ref={StatusRef}>{ViewModel.StatusText} (saves: {ViewModel.SaveCount}, syncs: {ViewModel.SyncCount})</text>
+      <input class="first-name-input" bind:value={ViewModel.FirstName} ref={FirstNameInputRef} />
+      <input class="profile-name-input" bind:value={ViewModel.Profile.DisplayName} ref={ProfileNameInputRef} />
 
-    <input class="first-name-input" bind:value={ViewModel.FirstName} ref={FirstNameInputRef} />
-    <input class="profile-name-input" bind:value={ViewModel.Profile.DisplayName} ref={ProfileNameInputRef} />
-
-    <div class="actions">
-      <button class="save-btn" command={ViewModel.SaveCommand} ref={SaveBtnRef}>Save Profile</button>
-      <button class="tag-btn" command={ViewModel.ApplyTagCommand} commandParameter={ViewModel.SelectedTag} ref={TagBtnRef}>Apply Tag</button>
-      <button class="sync-btn" command={ViewModel.SyncAsyncCommand} ref={SyncBtnRef}>Sync Cloud</button>
-      <button class="cancel-btn" command={ViewModel.SyncAsyncCancelCommand} ref={CancelBtnRef}>Cancel Sync</button>
+      <div class="actions">
+        <button class="save-btn" command={ViewModel.SaveCommand} ref={SaveBtnRef}>Save Profile</button>
+        <button class="tag-btn" command={ViewModel.ApplyTagCommand} commandParameter={ViewModel.SelectedTag} ref={TagBtnRef}>Apply Tag</button>
+        <button class="sync-btn" command={ViewModel.SyncAsyncCommand} ref={SyncBtnRef}>Sync Cloud</button>
+        <button class="cancel-btn" command={ViewModel.SyncAsyncCancelCommand} ref={CancelBtnRef}>Cancel Sync</button>
+      </div>
     </div>
-  </div>
-</template>
+  );
+}
 
 <style scoped lang="less" token="AliasToken">
 .profile-card {

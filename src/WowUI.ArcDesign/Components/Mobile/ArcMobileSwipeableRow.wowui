@@ -1,0 +1,106 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMobileSwipeableRow"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMobileSwipeableRow(
+  string? LeadingActionLabel = null,
+  string? TrailingActionLabel = null,
+  bool TrailingDanger = true,
+  bool Revealed = false,
+  Action? OnLeadingAction = null,
+  Action? OnTrailingAction = null
+) {
+  return (
+    <div class="arc-mobile-swipe-row"
+         class:arc-mobile-swipe-row-revealed={Revealed}>
+      @if (ShowLeadingAction) {
+        <button class="arc-mobile-swipe-action arc-mobile-swipe-action-leading"
+                tabindex="0"
+                onClick={TriggerLeadingAction}
+                onKeyDown={HandleLeadingKeyDown}>
+          <text class="arc-mobile-swipe-action-label">{LeadingActionLabel}</text>
+        </button>
+      }
+      <div class="arc-mobile-swipe-content"
+           tabindex="0"
+           onPointerDown={HandlePointerDown}
+           onPointerMove={HandlePointerMove}
+           onPointerUp={HandlePointerUp}
+           onPointerCancel={HandlePointerCancel}
+           onKeyDown={HandleKeyDown}>
+        <slot />
+      </div>
+      @if (ShowTrailingAction) {
+        <button class="arc-mobile-swipe-action arc-mobile-swipe-action-trailing"
+                class:arc-mobile-swipe-action-danger={TrailingDanger}
+                tabindex="0"
+                onClick={TriggerTrailingAction}
+                onKeyDown={HandleTrailingKeyDown}>
+          <text class="arc-mobile-swipe-action-label"
+                class:arc-mobile-swipe-action-label-danger={TrailingDanger}>{TrailingActionLabel}</text>
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMobileToken">
+.arc-mobile-swipe-row {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  width: 100%;
+  min-height: {token.ListRowMinHeight};
+  background: {token.Surface};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+  overflow: hidden;
+  color: {token.Foreground};
+}
+
+.arc-mobile-swipe-content {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  min-width: 0px;
+  min-height: {token.ListRowMinHeight};
+  padding: {token.CompactPadding} {token.PaddingX};
+  background: {token.Surface};
+}
+
+.arc-mobile-swipe-action {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 76px;
+  min-height: {token.TouchTargetHeight};
+  padding: 0px {token.PaddingX};
+  background: {token.Accent};
+  color: {token.AccentForeground};
+
+  &:hover {
+    background: {token.AccentStrong};
+  }
+
+  &.arc-mobile-swipe-action-danger {
+    background: {token.Danger};
+    color: {token.DangerForeground};
+  }
+}
+
+.arc-mobile-swipe-action-label {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.AccentForeground};
+
+  &.arc-mobile-swipe-action-label-danger {
+    color: {token.DangerForeground};
+  }
+}
+</style>

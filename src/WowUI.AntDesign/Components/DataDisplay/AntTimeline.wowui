@@ -1,37 +1,39 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param AntTimelineMode Mode = AntTimelineMode.Left
-@param bool Reverse = false
-@param string? Pending
-
-<template>
-  <div class="ant-timeline">
-    @for (var row in OrderedItems; key: row.Key) {
-      <div class="ant-timeline-item" class:ant-timeline-item-right={row.AlignRight}>
-        @if (!string.IsNullOrEmpty(row.Item.Label)) {
-          <text class="ant-timeline-label">{row.Item.Label}</text>
-        }
-        <div class="ant-timeline-axis">
-          @if (row.Item.Icon != AntIconName.None) {
-            <AntIcon Name={row.Item.Icon} Size={14f} Color={ResolveDotColor(row.Item.Color)} Spin={row.IsPending} />
-          } @else {
-            <span class="ant-timeline-head" style:borderColor={ResolveDotColor(row.Item.Color)} />
+@component AntTimeline(
+  AntTimelineMode Mode = AntTimelineMode.Left,
+  bool Reverse = false,
+  string? Pending
+) {
+  return (
+    <div class="ant-timeline">
+      @for (var row in OrderedItems; key: row.Key) {
+        <div class="ant-timeline-item" class:ant-timeline-item-right={row.AlignRight}>
+          @if (!string.IsNullOrEmpty(row.Item.Label)) {
+            <text class="ant-timeline-label">{row.Item.Label}</text>
           }
-          @if (!row.IsLast) {
-            <div class="ant-timeline-tail" />
-          }
+          <div class="ant-timeline-axis">
+            @if (row.Item.Icon != AntIconName.None) {
+              <AntIcon Name={row.Item.Icon} Size={14f} Color={ResolveDotColor(row.Item.Color)} Spin={row.IsPending} />
+            } @else {
+              <span class="ant-timeline-head" style:borderColor={ResolveDotColor(row.Item.Color)} />
+            }
+            @if (!row.IsLast) {
+              <div class="ant-timeline-tail" />
+            }
+          </div>
+          <div class="ant-timeline-content">
+            <text class="ant-timeline-text">{row.Item.Content}</text>
+          </div>
         </div>
-        <div class="ant-timeline-content">
-          <text class="ant-timeline-text">{row.Item.Content}</text>
-        </div>
-      </div>
-    }
-  </div>
-</template>
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="TimelineToken">
 .ant-timeline {

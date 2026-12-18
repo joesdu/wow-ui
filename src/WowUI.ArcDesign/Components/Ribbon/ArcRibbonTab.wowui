@@ -1,0 +1,42 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcRibbonTab"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcRibbonTab(
+  string TabKey = "",
+  string Title = "",
+  bool Active = true
+) {
+  return (
+    <div class="arc-ribbon-tab-host">
+      @if (Active) {
+        <div class="arc-ribbon-tab-panel">
+          <slot />
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcRibbonToken">
+.arc-ribbon-tab-host {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+}
+
+.arc-ribbon-tab-panel {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: {token.SmallGap};
+  min-height: {token.BodyMinHeight};
+  padding: {token.GroupPaddingY} {token.GroupPaddingX};
+  background: {token.BodyBg};
+  color: {token.ForegroundColor};
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+</style>

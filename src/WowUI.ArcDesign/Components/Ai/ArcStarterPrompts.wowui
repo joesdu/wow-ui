@@ -1,0 +1,166 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcStarterPrompts"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcStarterPrompts(
+  string Title = "Suggested prompts",
+  IReadOnlyList<ArcStarterPrompt>? Prompts = null,
+  bool Compact = false,
+  int Columns = 2,
+  Action<ArcStarterPrompt>? OnSelectPrompt = null
+) {
+  return (
+    <div class="arc-starters" class:arc-starters-compact={Compact}>
+      @if (!string.IsNullOrEmpty(Title)) {
+        <div class="arc-starters-header">
+          <ArcIcon Name={ArcIconName.Sparkles} Size={14f} />
+          <text class="arc-starters-title">{Title}</text>
+        </div>
+      }
+      <div class="arc-starters-grid"
+           class:arc-starters-cols-1={Columns <= 1}
+           class:arc-starters-cols-3={Columns >= 3}>
+        @for (var row in PromptRows; key: row.RowKey) {
+          <button class="arc-starter-card"
+                  tabindex="0"
+                  onClick={() => SelectPrompt(row.Prompt)}
+                  onKeyDown={(RoutedEvent e) => HandlePromptKeyDown(e, row.Prompt)}>
+            <div class="arc-starter-top">
+              <div class="arc-starter-icon">
+                <ArcIcon Name={row.Prompt.Icon} Size={Compact ? 13f : 15f} />
+              </div>
+              @if (!string.IsNullOrEmpty(row.Prompt.Category)) {
+                <text class="arc-starter-category">{row.Prompt.Category}</text>
+              }
+              <div class="arc-starter-arrow">
+                <ArcIcon Name={ArcIconName.ArrowUpRight} Size={13f} />
+              </div>
+            </div>
+            <text class="arc-starter-card-title">{row.Prompt.Title}</text>
+            @if (!string.IsNullOrEmpty(row.Prompt.Prompt) && !Compact) {
+              <text class="arc-starter-card-preview">{row.Prompt.Prompt}</text>
+            }
+          </button>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-starters {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapMD};
+  color: {token.Foreground};
+
+  &.arc-starters-compact {
+    gap: {token.GapSM};
+  }
+}
+
+.arc-starters-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: {token.AccentColor};
+}
+
+.arc-starters-title {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-starters-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: {token.GapSM};
+
+  &.arc-starters-cols-1 {
+    grid-template-columns: 1fr;
+  }
+
+  &.arc-starters-cols-3 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.arc-starter-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: {token.CompactPadding};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  background: {token.SurfaceBg};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.AccentColor};
+    background: {token.SurfaceRaisedBg};
+  }
+}
+
+.arc-starters-compact .arc-starter-card {
+  padding: 8px 10px;
+  gap: 3px;
+}
+
+.arc-starter-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.arc-starter-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusControl};
+  background: {token.AccentSubtleColor};
+  color: {token.AccentColor};
+  flex-shrink: 0;
+}
+
+.arc-starters-compact .arc-starter-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.arc-starter-category {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.TextMuted};
+  flex-grow: 1;
+}
+
+.arc-starter-arrow {
+  display: flex;
+  align-items: center;
+  margin: 0px 0px 0px auto;
+  color: {token.TextMuted};
+  flex-shrink: 0;
+}
+
+.arc-starter-card-title {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-starter-card-preview {
+  font-size: {token.Global.TypeXS};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondary};
+}
+</style>

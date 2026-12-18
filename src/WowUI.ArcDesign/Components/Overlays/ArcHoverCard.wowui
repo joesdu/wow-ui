@@ -1,0 +1,72 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcHoverCard"
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcHoverCard(
+  bool? Open = null,
+  string Title = "",
+  string? Subtitle = null,
+  string? Description = null,
+  int OpenDelayMs = 250,
+  int CloseDelayMs = 150,
+  OverlayPlacement Placement = OverlayPlacement.BottomLeft,
+  Action<bool>? OnOpenChange = null
+) {
+  return (
+    <div ref={_triggerNode}
+         class="arc-hover-card-trigger"
+         onPointerEnter={HandleTriggerEnter}
+         onPointerLeave={HandleTriggerLeave}>
+      <slot />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcOverlayToken">
+.arc-hover-card-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.arc-hover-card-surface {
+  display: flex;
+  flex-direction: column;
+  background: {token.SurfaceRaisedBg};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.PanelRadius};
+  box-shadow: {token.FloatingShadow};
+  padding: {token.Padding};
+  gap: {token.Global.Space2};
+  color: {token.ForegroundColor};
+  overflow: hidden;
+}
+
+.arc-hover-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Global.Space1};
+}
+
+.arc-hover-card-title {
+  font-size: {token.BodyFontSize};
+  font-weight: {token.Global.WeightSemibold};
+  line-height: {token.Global.LeadingDisplay};
+  color: {token.ForegroundColor};
+}
+
+.arc-hover-card-subtitle {
+  font-size: {token.SmallFontSize};
+  color: {token.TextMutedColor};
+}
+
+.arc-hover-card-desc {
+  font-size: {token.SmallFontSize};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondaryColor};
+}
+</style>

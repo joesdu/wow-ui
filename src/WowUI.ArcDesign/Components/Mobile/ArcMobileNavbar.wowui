@@ -1,0 +1,155 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMobileNavbar"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMobileNavbar(
+  string Title = "",
+  string? Subtitle = null,
+  bool ShowBack = true,
+  string BackLabel = "",
+  ArcIconName TrailingIcon = ArcIconName.None,
+  Action? OnBack = null,
+  Action? OnTrailingClick = null
+) {
+  return (
+    <div class="arc-mobile-navbar-wrap">
+      <div class="arc-mobile-navbar">
+        <div class="arc-mobile-navbar-left">
+          @if (ShowBack) {
+            <button ref={_backButtonNode}
+                    class="arc-mobile-navbar-btn arc-mobile-navbar-back"
+                    tabindex="0"
+                    onClick={HandleBackClick}
+                    onKeyDown={HandleBackKeyDown}>
+              <ArcIcon Name={ArcIconName.ChevronLeft} Size={20f} />
+              @if (!string.IsNullOrEmpty(BackLabel)) {
+                <text class="arc-mobile-navbar-back-label">{BackLabel}</text>
+              }
+            </button>
+          }
+        </div>
+        <div class="arc-mobile-navbar-center">
+          @if (!string.IsNullOrEmpty(Title)) {
+            <text class="arc-mobile-navbar-title">{Title}</text>
+          }
+          @if (!string.IsNullOrEmpty(Subtitle)) {
+            <text class="arc-mobile-navbar-subtitle">{Subtitle}</text>
+          }
+        </div>
+        <div class="arc-mobile-navbar-right">
+          <slot name="right" />
+          @if (TrailingIcon != ArcIconName.None) {
+            <button ref={_trailingButtonNode}
+                    class="arc-mobile-navbar-btn"
+                    tabindex="0"
+                    onClick={HandleTrailingClick}
+                    onKeyDown={HandleTrailingKeyDown}>
+              <ArcIcon Name={TrailingIcon} Size={20f} />
+            </button>
+          }
+        </div>
+      </div>
+      <div class="arc-mobile-navbar-divider" />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMobileToken">
+.arc-mobile-navbar-wrap {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  flex-shrink: 0;
+  background: {token.Surface};
+  color: {token.Foreground};
+}
+
+.arc-mobile-navbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: {token.NavbarHeight};
+  padding: 0px {token.CompactPadding};
+  gap: {token.Gap};
+}
+
+.arc-mobile-navbar-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  min-width: {token.TouchTargetHeight};
+  flex-shrink: 0;
+}
+
+.arc-mobile-navbar-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-grow: 1;
+  min-width: 0px;
+  gap: 1px;
+}
+
+.arc-mobile-navbar-right {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: {token.TouchTargetHeight};
+  flex-shrink: 0;
+  gap: {token.Global.Space1};
+}
+
+.arc-mobile-navbar-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-width: {token.TouchTargetHeight};
+  min-height: {token.TouchTargetHeight};
+  padding: 0px {token.CompactPadding};
+  gap: {token.Global.Space1};
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.Accent};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+  }
+
+  &:active {
+    background: {token.AccentSubtle};
+  }
+}
+
+.arc-mobile-navbar-back-label {
+  font-size: {token.FontSizeBase};
+  font-weight: {token.WeightMedium};
+  color: {token.Accent};
+}
+
+.arc-mobile-navbar-title {
+  font-size: {token.FontSizeLG};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-mobile-navbar-subtitle {
+  font-size: {token.FontSizeXS};
+  line-height: {token.LeadingDisplay};
+  color: {token.TextMuted};
+}
+
+.arc-mobile-navbar-divider {
+  height: {token.BorderWidth};
+  width: 100%;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+</style>

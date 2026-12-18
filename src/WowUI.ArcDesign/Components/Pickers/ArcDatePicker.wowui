@@ -1,0 +1,202 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcDatePicker"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcDatePicker(
+  DateOnly? Value = null,
+  string Placeholder = "Select date",
+  DateOnly? MinDate = null,
+  DateOnly? MaxDate = null,
+  bool Open = false,
+  bool Disabled = false,
+  ArcControlSize Size = ArcControlSize.Medium,
+  Action<DateOnly?>? OnChange = null
+) {
+  return (
+    <div class="arc-date-picker"
+         class:arc-date-picker-open={Open}
+         class:arc-date-picker-disabled={Disabled}>
+      <button ref={_triggerNode}
+              class="arc-date-picker-trigger"
+              class:arc-date-picker-sm={Size == ArcControlSize.Small}
+              class:arc-date-picker-lg={Size == ArcControlSize.Large}
+              class:arc-date-picker-open={Open}
+              state:disabled={Disabled}
+              tabindex={Disabled ? -1 : 0}
+              onClick={HandleTriggerClick}
+              onKeyDown={HandleKeyDown}>
+        <text class="arc-date-picker-text" class:arc-date-picker-placeholder={!Value.HasValue}>{DisplayText}</text>
+        <div class="arc-date-picker-suffix">
+          @if (AllowClear && !Disabled && Value.HasValue) {
+            <button class="arc-date-picker-clear" tabindex="-1" onClick={HandleClearClick}>
+              <ArcIcon Name={ArcIconName.X} Size={13f} />
+            </button>
+          }
+          <ArcIcon Name={ArcIconName.Calendar} Size={14f} />
+        </div>
+      </button>
+
+      @if (Open) {
+        <div class="arc-date-picker-popup">
+          <ArcCalendar SelectedDate={Value}
+                       DisplayMonth={Value ?? Today}
+                       MinDate={MinDate}
+                       MaxDate={MaxDate}
+                       DisabledDate={DisabledDate}
+                       TimeProvider={TimeProvider}
+                       ShowHeader={true}
+                       OnSelect={HandleCalendarSelect} />
+          <div class="arc-date-picker-footer">
+            <button class="arc-date-picker-footer-btn"
+                    state:disabled={Disabled}
+                    tabindex="0"
+                    onClick={SelectToday}>
+              <text class="arc-date-picker-footer-accent">{TodayLabel}</text>
+            </button>
+            @if (AllowClear && Value.HasValue) {
+              <button class="arc-date-picker-footer-btn"
+                      state:disabled={Disabled}
+                      tabindex="0"
+                      onClick={Clear}>
+                <text class="arc-date-picker-footer-muted">{ClearLabel}</text>
+              </button>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcPickerToken">
+.arc-date-picker {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  min-width: 184px;
+  gap: {token.Global.Space1};
+
+  &.arc-date-picker-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-date-picker-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  height: {token.ControlHeightMD};
+  padding: 0px {token.Global.Space3};
+  gap: {token.Global.Space2};
+  background: {token.TriggerBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.TriggerBorder};
+  border-radius: {token.ControlRadius};
+  color: {token.Global.Foreground};
+
+  &:hover {
+    border-color: {token.TriggerHoverBorder};
+  }
+
+  &.arc-date-picker-open {
+    border-color: {token.Global.Accent};
+  }
+
+  &.arc-date-picker-sm {
+    height: {token.ControlHeightSM};
+  }
+
+  &.arc-date-picker-lg {
+    height: {token.ControlHeightLG};
+  }
+
+  &:disabled {
+    opacity: 0.55;
+  }
+}
+
+.arc-date-picker-text {
+  flex-grow: 1;
+  font-size: {token.Global.TypeBase};
+  color: {token.Global.Foreground};
+
+  &.arc-date-picker-placeholder {
+    color: {token.Global.TextMuted};
+  }
+}
+
+.arc-date-picker-suffix {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: {token.Global.Space1};
+  color: {token.Global.TextMuted};
+}
+
+.arc-date-picker-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: {token.Global.RadiusXS};
+  background: transparent;
+  color: {token.Global.TextMuted};
+
+  &:hover {
+    background: {token.CellHoverBg};
+    color: {token.Global.Foreground};
+  }
+}
+
+.arc-date-picker-popup {
+  display: flex;
+  flex-direction: column;
+  width: {token.PanelWidth};
+  background: {token.PanelBg};
+  border-radius: {token.PanelRadius};
+  box-shadow: {token.PanelShadow};
+  overflow: hidden;
+  z-index: 40;
+}
+
+.arc-date-picker-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Global.Space2} {token.Global.Space3};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.BorderSubtle};
+  background: {token.PanelBg};
+}
+
+.arc-date-picker-footer-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0px {token.Global.Space2};
+  border-radius: {token.CellRadius};
+  background: transparent;
+
+  &:hover {
+    background: {token.CellHoverBg};
+  }
+}
+
+.arc-date-picker-footer-accent {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.Accent};
+}
+
+.arc-date-picker-footer-muted {
+  font-size: {token.Global.TypeSM};
+  color: {token.Global.TextSecondary};
+}
+</style>

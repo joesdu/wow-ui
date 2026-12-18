@@ -1,0 +1,105 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSkeleton"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSkeleton(
+  ArcSkeletonVariant Variant = ArcSkeletonVariant.Text,
+  int Lines = 3,
+  float? WidthPx = null,
+  float? HeightPx = null,
+  bool Animated = true
+) {
+  return (
+    <div class="arc-skeleton" class:arc-skeleton-animated={Animated}>
+      @if (Variant == ArcSkeletonVariant.Rect) {
+        <div class="arc-skeleton-block arc-skeleton-rect"
+             style:width={EffectiveRectWidth}
+             style:height={EffectiveRectHeight} />
+      } @else if (Variant == ArcSkeletonVariant.Circle) {
+        <div class="arc-skeleton-block arc-skeleton-circle"
+             style:width={EffectiveCircleSize}
+             style:height={EffectiveCircleSize} />
+      } @else if (Variant == ArcSkeletonVariant.Card) {
+        <div class="arc-skeleton-card" style:width={EffectiveCardWidth}>
+          <div class="arc-skeleton-card-head">
+            <div class="arc-skeleton-block arc-skeleton-circle" style:width={36f} style:height={36f} />
+            <div class="arc-skeleton-card-meta">
+              <div class="arc-skeleton-block arc-skeleton-line" style:width={CssLength.Percent(55f)} />
+              <div class="arc-skeleton-block arc-skeleton-line-sm" style:width={CssLength.Percent(35f)} />
+            </div>
+          </div>
+          <div ref={_linesContainerNode} class="arc-skeleton-lines">
+            @for (var row in LineRows; key: row.Index) {
+              <div class="arc-skeleton-block arc-skeleton-line" />
+            }
+          </div>
+        </div>
+      } @else {
+        <div ref={_linesContainerNode} class="arc-skeleton-lines" style:width={EffectiveTextWidth}>
+          @for (var row in LineRows; key: row.Index) {
+            <div class="arc-skeleton-block arc-skeleton-line" style:height={EffectiveLineHeight} />
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcProgressToken">
+.arc-skeleton {
+  display: flex;
+  flex-direction: column;
+}
+
+.arc-skeleton-block {
+  background: {token.SkeletonBg};
+  border-radius: {token.SkeletonRadius};
+  flex-shrink: 0;
+}
+
+.arc-skeleton-circle {
+  border-radius: {token.Global.RadiusPill};
+}
+
+.arc-skeleton-lines {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Global.Space2};
+}
+
+.arc-skeleton-line {
+  height: 12px;
+}
+
+.arc-skeleton-line-sm {
+  height: 10px;
+}
+
+.arc-skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Global.Space3};
+  padding: {token.Global.CardPadding};
+  border-radius: {token.Global.RadiusPanel};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.BorderSubtle};
+  background: {token.Global.Surface};
+}
+
+.arc-skeleton-card-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space3};
+}
+
+.arc-skeleton-card-meta {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 6px;
+}
+</style>

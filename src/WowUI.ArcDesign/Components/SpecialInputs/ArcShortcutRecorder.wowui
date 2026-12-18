@@ -1,0 +1,186 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcShortcutRecorder"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcShortcutRecorder(
+  string Shortcut = "",
+  bool Recording = false,
+  bool Clearable = true,
+  bool Disabled = false,
+  string Placeholder = "Press shortcut...",
+  ArcControlSize Size = ArcControlSize.Medium,
+  ArcStatus Status = ArcStatus.Default,
+  Action<string>? OnChange = null,
+  Action<bool>? OnRecordingChange = null
+) {
+  return (
+    <div ref={_boxNode}
+         class="arc-shortcut-recorder"
+         class:arc-shortcut-sm={Size == ArcControlSize.Small}
+         class:arc-shortcut-lg={Size == ArcControlSize.Large}
+         class:arc-shortcut-recording={Recording}
+         class:arc-shortcut-status-warning={Status == ArcStatus.Warning}
+         class:arc-shortcut-status-danger={Status == ArcStatus.Danger}
+         class:arc-shortcut-status-success={Status == ArcStatus.Success}
+         state:disabled={Disabled}
+         tabindex={Disabled ? -1 : 0}
+         onClick={HandleClick}
+         onBlur={HandleBlur}
+         onKeyDown={HandleKeyDown}>
+      <div class="arc-shortcut-icon">
+        <ArcIcon Name={ArcIconName.Keyboard} Size={EffectiveIconSize} />
+      </div>
+      <div class="arc-shortcut-content">
+        @if (Recording) {
+          <text class="arc-shortcut-listening">Press keys...</text>
+        } @else if (KeyCaps.Count > 0) {
+          <div class="arc-shortcut-caps">
+            @for (var cap in KeyCaps; key: cap.Key) {
+              <div class="arc-shortcut-cap">
+                <text class="arc-shortcut-cap-text">{cap.Label}</text>
+              </div>
+            }
+          </div>
+        } @else {
+          <text class="arc-shortcut-placeholder">{Placeholder}</text>
+        }
+      </div>
+      @if (IsClearVisible) {
+        <button class="arc-shortcut-clear"
+                tabindex="-1"
+                state:disabled={Disabled}
+                onClick={HandleClearClick}>
+          <ArcIcon Name={ArcIconName.X} Size={13f} />
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFieldToken">
+.arc-shortcut-recorder {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapMD};
+  height: {token.ControlHeightMD};
+  padding: 0px {token.PaddingXMD};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderHover};
+  }
+
+  &.arc-shortcut-sm {
+    height: {token.ControlHeightSM};
+    padding: 0px {token.PaddingXSM};
+    gap: {token.GapSM};
+  }
+
+  &.arc-shortcut-lg {
+    height: {token.ControlHeightLG};
+    padding: 0px {token.PaddingXLG};
+  }
+
+  &.arc-shortcut-recording {
+    border-color: {token.Accent};
+    background: {token.AccentSubtle};
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-shortcut-status-warning {
+    border-color: {token.Warning};
+  }
+
+  &.arc-shortcut-status-danger {
+    border-color: {token.Danger};
+  }
+
+  &.arc-shortcut-status-success {
+    border-color: {token.Success};
+  }
+
+  &:disabled {
+    background: {token.DisabledBg};
+    border-color: {token.BorderSubtle};
+    opacity: 0.6;
+    box-shadow: none;
+  }
+}
+
+.arc-shortcut-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: {token.IconColor};
+}
+
+.arc-shortcut-content {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  min-width: 0px;
+}
+
+.arc-shortcut-caps {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+}
+
+.arc-shortcut-cap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0px 6px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMuted};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-shortcut-cap-text {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-shortcut-listening {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Accent};
+}
+
+.arc-shortcut-placeholder {
+  font-size: {token.FontSizeMD};
+  color: {token.PlaceholderColor};
+}
+
+.arc-shortcut-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.IconColor};
+
+  &:hover {
+    background: {token.ControlTrack};
+    color: {token.IconHoverColor};
+  }
+}
+</style>

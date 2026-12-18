@@ -1,0 +1,185 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcLazyValueField"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcLazyValueField(
+  string Value = "",
+  string? Placeholder = null,
+  ArcControlSize Size = ArcControlSize.Medium,
+  ArcStatus Status = ArcStatus.Default,
+  bool Disabled = false,
+  bool ReadOnly = false,
+  bool CommitOnBlur = true,
+  string SaveLabel = "Save",
+  Action<string>? OnCommit = null,
+  Action<string>? OnDraftChange = null
+) {
+  return (
+    <div class="arc-lazy-field"
+         class:arc-lazy-field-sm={Size == ArcControlSize.Small}
+         class:arc-lazy-field-lg={Size == ArcControlSize.Large}
+         class:arc-lazy-field-focused={IsFocused}
+         class:arc-lazy-field-dirty={Dirty}
+         class:arc-lazy-field-status-warning={Status == ArcStatus.Warning}
+         class:arc-lazy-field-status-danger={Status == ArcStatus.Danger}
+         class:arc-lazy-field-status-success={Status == ArcStatus.Success}
+         state:disabled={Disabled}>
+      <input ref={_inputNode}
+             class="arc-lazy-field-input"
+             class:arc-lazy-field-placeholder={IsShowingPlaceholder}
+             state:disabled={Disabled}
+             onFocus={HandleFocus}
+             onBlur={HandleBlur}
+             onKeyDown={HandleKeyDown}
+             onTextInput={HandleTextInput}
+             onPointerDown={HandlePointerDown} />
+      @if (Dirty && !Disabled && !ReadOnly) {
+        <div class="arc-lazy-field-badge">
+          <text class="arc-lazy-field-badge-text">Draft</text>
+        </div>
+        <button class="arc-lazy-field-revert"
+                tabindex="-1"
+                onClick={HandleRevertClick}>
+          <ArcIcon Name={ArcIconName.X} Size={13f} />
+        </button>
+        <button class="arc-lazy-field-save"
+                tabindex="0"
+                onClick={HandleSaveClick}>
+          <text class="arc-lazy-field-save-text">{SaveLabel}</text>
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFieldToken">
+.arc-lazy-field {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+  height: {token.ControlHeightMD};
+  padding: 0px {token.Space1} 0px {token.PaddingXMD};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderHover};
+  }
+
+  &.arc-lazy-field-sm {
+    height: {token.ControlHeightSM};
+    padding: 0px {token.Space1} 0px {token.PaddingXSM};
+  }
+
+  &.arc-lazy-field-lg {
+    height: {token.ControlHeightLG};
+    padding: 0px {token.Space1} 0px {token.PaddingXLG};
+  }
+
+  &.arc-lazy-field-dirty {
+    border-color: {token.Warning};
+  }
+
+  &.arc-lazy-field-focused {
+    border-color: {token.BorderFocus};
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-lazy-field-status-warning {
+    border-color: {token.Warning};
+  }
+
+  &.arc-lazy-field-status-danger {
+    border-color: {token.Danger};
+
+    &.arc-lazy-field-focused {
+      box-shadow: {token.DangerFocusShadow};
+    }
+  }
+
+  &.arc-lazy-field-status-success {
+    border-color: {token.Success};
+  }
+
+  &:disabled {
+    background: {token.DisabledBg};
+    border-color: {token.BorderSubtle};
+    opacity: 0.6;
+    box-shadow: none;
+  }
+}
+
+.arc-lazy-field-input {
+  flex-grow: 1;
+  min-width: 0px;
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.FontSizeMD};
+  line-height: {token.LineHeight};
+
+  &.arc-lazy-field-placeholder {
+    color: {token.PlaceholderColor};
+  }
+}
+
+.arc-lazy-field-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: {token.RadiusSM};
+  background: {token.WarningSubtle};
+}
+
+.arc-lazy-field-badge-text {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Warning};
+}
+
+.arc-lazy-field-revert {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.IconColor};
+
+  &:hover {
+    background: {token.ControlTrack};
+    color: {token.IconHoverColor};
+  }
+}
+
+.arc-lazy-field-save {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0px {token.Space2};
+  border-radius: {token.RadiusSM};
+  background: {token.Accent};
+  color: {token.AccentForeground};
+
+  &:hover {
+    background: {token.AccentStrong};
+  }
+}
+
+.arc-lazy-field-save-text {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.AccentForeground};
+}
+</style>

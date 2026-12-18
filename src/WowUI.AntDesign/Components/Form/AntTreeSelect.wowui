@@ -1,34 +1,36 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param bool Multiple = false
-@param bool TreeCheckable = false
-@param bool ShowSearch = false
-@param bool TreeDefaultExpandAll = false
-@param bool AllowClear = true
-@param bool Disabled = false
-@param string? Placeholder
-@param Action<IReadOnlyList<string>>? OnChange
-
-<template>
-  <button ref={_triggerNode}
-          class="ant-tree-select"
-          state:disabled={Disabled}
-          tabindex={Disabled ? -1 : 0}
-          onClick={ToggleDropdown}>
-    <text class="ant-tree-select-text" class:ant-tree-select-placeholder={!HasSelection}>{DisplayText}</text>
-    @if (AllowClear && !Disabled && HasSelection) {
-      <button class="ant-tree-select-clear" tabindex="-1" onClick={HandleClearClick}>
-        <AntIcon Name={AntIconName.CloseCircleFilled} Size={12f} />
-      </button>
-    } @else {
-      <AntIcon Name={AntIconName.Down} Size={12f} />
-    }
-  </button>
-</template>
+@component AntTreeSelect(
+  bool Multiple = false,
+  bool TreeCheckable = false,
+  bool ShowSearch = false,
+  bool TreeDefaultExpandAll = false,
+  bool AllowClear = true,
+  bool Disabled = false,
+  string? Placeholder,
+  Action<IReadOnlyList<string>>? OnChange
+) {
+  return (
+    <button ref={_triggerNode}
+            class="ant-tree-select"
+            state:disabled={Disabled}
+            tabindex={Disabled ? -1 : 0}
+            onClick={ToggleDropdown}>
+      <text class="ant-tree-select-text" class:ant-tree-select-placeholder={!HasSelection}>{DisplayText}</text>
+      @if (AllowClear && !Disabled && HasSelection) {
+        <button class="ant-tree-select-clear" tabindex="-1" onClick={HandleClearClick}>
+          <AntIcon Name={AntIconName.CloseCircleFilled} Size={12f} />
+        </button>
+      } @else {
+        <AntIcon Name={AntIconName.Down} Size={12f} />
+      }
+    </button>
+  );
+}
 
 <style scoped lang="less" token="CascaderToken">
 .ant-tree-select {

@@ -1,0 +1,87 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcToastStack"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcToastStack(
+  ArcToastPlacement Placement = ArcToastPlacement.TopRight,
+  int MaxCount = 5,
+  int DefaultDurationMs = 4000
+) {
+  return (
+    <div class="arc-toast-stack-host">
+      @if (VisibleToasts.Count > 0) {
+        <div class="arc-toast-stack"
+             class:arc-toast-stack-top-right={Placement == ArcToastPlacement.TopRight}
+             class:arc-toast-stack-top-left={Placement == ArcToastPlacement.TopLeft}
+             class:arc-toast-stack-top-center={Placement == ArcToastPlacement.TopCenter}
+             class:arc-toast-stack-bottom-right={Placement == ArcToastPlacement.BottomRight}
+             class:arc-toast-stack-bottom-left={Placement == ArcToastPlacement.BottomLeft}
+             class:arc-toast-stack-bottom-center={Placement == ArcToastPlacement.BottomCenter}>
+          @for (var toast in VisibleToasts; key: toast.Id) {
+            <ArcToast Id={toast.Id}
+                      Title={toast.Title}
+                      Description={toast.Description}
+                      Status={toast.Status}
+                      ActionLabel={toast.ActionLabel}
+                      Closable={toast.Closable}
+                      OnAction={toast.OnAction}
+                      OnClose={() => Dismiss(toast.Id)} />
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMessageToken">
+.arc-toast-stack-host {
+  display: flex;
+  width: 0px;
+  height: 0px;
+}
+
+.arc-toast-stack {
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  z-index: 1500;
+  gap: {token.Global.Space2};
+  width: 348px;
+
+  &.arc-toast-stack-top-right {
+    top: 16px;
+    right: 16px;
+  }
+
+  &.arc-toast-stack-top-left {
+    top: 16px;
+    left: 16px;
+  }
+
+  &.arc-toast-stack-top-center {
+    top: 16px;
+    left: 0px;
+    right: 0px;
+    margin: 0px auto;
+  }
+
+  &.arc-toast-stack-bottom-right {
+    bottom: 16px;
+    right: 16px;
+  }
+
+  &.arc-toast-stack-bottom-left {
+    bottom: 16px;
+    left: 16px;
+  }
+
+  &.arc-toast-stack-bottom-center {
+    bottom: 16px;
+    left: 0px;
+    right: 0px;
+    margin: 0px auto;
+  }
+}
+</style>

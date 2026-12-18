@@ -1,43 +1,45 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param DateOnly? Value
-@param DateOnly? DefaultValue
-@param AntDatePickerMode Picker = AntDatePickerMode.Date
-@param bool ShowTime = false
-@param string? Format
-@param bool AllowClear = true
-@param bool Disabled = false
-@param string? Placeholder
-@param AntControlSize Size = AntControlSize.Middle
-@param AntFormStatus Status = AntFormStatus.Default
-@param Func<DateOnly, bool>? DisabledDate
-@param Action<DateOnly?, string>? OnChange
-@param Action<DateTime?, string>? OnDateTimeChange
-
-<template>
-  <button ref={_triggerNode}
-          class="ant-picker"
-          class:ant-picker-datetime={ShowTime}
-          class:ant-picker-sm={Size == AntControlSize.Small}
-          class:ant-picker-lg={Size == AntControlSize.Large}
-          class:ant-picker-error={Status == AntFormStatus.Error}
-          class:ant-picker-warning={Status == AntFormStatus.Warning}
-          state:disabled={Disabled}
-          tabindex={Disabled ? -1 : 0}
-          onClick={TogglePanel}>
-    <text class="ant-picker-input-text" class:ant-picker-placeholder={!CurrentDate.HasValue}>{DisplayText}</text>
-    @if (AllowClear && !Disabled && CurrentDate.HasValue) {
-      <button class="ant-picker-clear" tabindex="-1" onClick={HandleClearClick}>
-        <AntIcon Name={AntIconName.CloseCircleFilled} Size={12f} />
-      </button>
-    } @else {
-      <AntIcon Name={AntIconName.Calendar} Size={14f} />
-    }
-  </button>
-</template>
+@component AntDatePicker(
+  DateOnly? Value,
+  DateOnly? DefaultValue,
+  AntDatePickerMode Picker = AntDatePickerMode.Date,
+  bool ShowTime = false,
+  string? Format,
+  bool AllowClear = true,
+  bool Disabled = false,
+  string? Placeholder,
+  AntControlSize Size = AntControlSize.Middle,
+  AntFormStatus Status = AntFormStatus.Default,
+  Func<DateOnly, bool>? DisabledDate,
+  Action<DateOnly?, string>? OnChange,
+  Action<DateTime?, string>? OnDateTimeChange
+) {
+  return (
+    <button ref={_triggerNode}
+            class="ant-picker"
+            class:ant-picker-datetime={ShowTime}
+            class:ant-picker-sm={Size == AntControlSize.Small}
+            class:ant-picker-lg={Size == AntControlSize.Large}
+            class:ant-picker-error={Status == AntFormStatus.Error}
+            class:ant-picker-warning={Status == AntFormStatus.Warning}
+            state:disabled={Disabled}
+            tabindex={Disabled ? -1 : 0}
+            onClick={TogglePanel}>
+      <text class="ant-picker-input-text" class:ant-picker-placeholder={!CurrentDate.HasValue}>{DisplayText}</text>
+      @if (AllowClear && !Disabled && CurrentDate.HasValue) {
+        <button class="ant-picker-clear" tabindex="-1" onClick={HandleClearClick}>
+          <AntIcon Name={AntIconName.CloseCircleFilled} Size={12f} />
+        </button>
+      } @else {
+        <AntIcon Name={AntIconName.Calendar} Size={14f} />
+      }
+    </button>
+  );
+}
 
 <style scoped lang="less" token="DatePickerToken">
 .ant-picker {

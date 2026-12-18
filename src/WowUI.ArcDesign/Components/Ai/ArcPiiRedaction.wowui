@@ -1,0 +1,197 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcPiiRedaction"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcPiiRedaction(
+  IReadOnlyList<ArcPiiSegment>? Segments = null,
+  bool RevealAll = false,
+  string Title = "Privacy Redaction",
+  Action<bool>? OnRevealAllChange = null,
+  Action<ArcPiiSegment, bool>? OnToggleSegment = null
+) {
+  return (
+    <div class="arc-pii">
+      <div class="arc-pii-header">
+        <div class="arc-pii-title-group">
+          <div class="arc-pii-icon">
+            <ArcIcon Name={ArcIconName.ShieldCheck} Size={14f} />
+          </div>
+          <text class="arc-pii-title">{Title}</text>
+          <span class="arc-pii-count-chip">
+            <text class="arc-pii-count-text">{RedactedSummary}</text>
+          </span>
+        </div>
+        <button class="arc-pii-toggle-btn"
+                class:arc-pii-toggle-revealed={RevealAll}
+                tabindex="0"
+                onClick={ToggleRevealAll}
+                onKeyDown={HandleRevealAllKeyDown}>
+          <ArcIcon Name={RevealAll ? ArcIconName.EyeOff : ArcIconName.Eye} Size={12f} />
+          <text class="arc-pii-toggle-text">{RevealAll ? "Mask all" : "Reveal all"}</text>
+        </button>
+      </div>
+      <div class="arc-pii-preview">
+        @for (var row in ResolvedSegments; key: row.RowKey) {
+          @if (row.Segment.IsRedacted) {
+            <button class="arc-pii-chip"
+                    class:arc-pii-chip-revealed={row.IsRevealed}
+                    tabindex="0"
+                    onClick={() => ToggleSegment(row.Segment.Id)}
+                    onKeyDown={(RoutedEvent e) => HandleSegmentKeyDown(e, row.Segment.Id)}>
+              <ArcIcon Name={row.IsRevealed ? ArcIconName.LockOpen : ArcIconName.Lock} Size={10f} />
+              <text class="arc-pii-chip-text">{row.DisplayText}</text>
+            </button>
+          } @else {
+            <text class="arc-pii-plain">{row.Segment.Text}</text>
+          }
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-pii {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapMD};
+  padding: {token.CardPadding};
+  background: {token.SurfaceBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  color: {token.Foreground};
+}
+
+.arc-pii-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapSM};
+}
+
+.arc-pii-title-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.arc-pii-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusControl};
+  background: {token.WarningSubtleColor};
+  color: {token.WarningColor};
+}
+
+.arc-pii-title {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-pii-count-chip {
+  display: flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: {token.RadiusPill};
+  background: {token.PiiMaskBg};
+  color: {token.PiiMaskText};
+}
+
+.arc-pii-count-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-pii-toggle-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  height: {token.ControlHeightSM};
+  padding: 0px 10px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceRaisedBg};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.AccentColor};
+    color: {token.AccentColor};
+  }
+
+  &.arc-pii-toggle-revealed {
+    border-color: {token.DangerColor};
+    background: {token.PiiRevealBg};
+    color: {token.PiiRevealText};
+  }
+}
+
+.arc-pii-toggle-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-pii-preview {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: {token.CompactPadding};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtleColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMutedBg};
+}
+
+.arc-pii-plain {
+  font-size: {token.Global.TypeSM};
+  line-height: {token.Global.LeadingBody};
+  color: {token.Foreground};
+}
+
+.arc-pii-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusSM};
+  background: {token.PiiMaskBg};
+  color: {token.PiiMaskText};
+
+  &:hover {
+    border-color: {token.WarningColor};
+  }
+
+  &.arc-pii-chip-revealed {
+    background: {token.PiiRevealBg};
+    color: {token.PiiRevealText};
+
+    &:hover {
+      border-color: {token.DangerColor};
+    }
+  }
+}
+
+.arc-pii-chip-text {
+  font-family: monospace;
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+</style>

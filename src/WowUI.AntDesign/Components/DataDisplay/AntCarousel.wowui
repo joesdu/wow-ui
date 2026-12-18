@@ -1,50 +1,52 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param bool Autoplay = false
-@param int AutoplaySpeedMs = 3000
-@param bool Dots = true
-@param AntCarouselDotPosition DotPosition = AntCarouselDotPosition.Bottom
-@param bool Arrows = false
-@param AntCarouselEffect Effect = AntCarouselEffect.ScrollX
-@param bool Infinite = true
-@param float Height = 160f
-@param Action<int, int>? BeforeChange
-@param Action<int>? AfterChange
-
-<template>
-  <div class="ant-carousel" style:height={Height}>
-    @if (HasActiveSlide) {
-      <div class="ant-carousel-slide" style:background={ActiveSlideBackground}>
-        <text class="ant-carousel-slide-title">{ActiveSlideTitle}</text>
-        @if (!string.IsNullOrEmpty(ActiveSlideSubtitle)) {
-          <text class="ant-carousel-slide-sub">{ActiveSlideSubtitle}</text>
-        }
-      </div>
-    }
-    @if (Arrows && SlideCount > 1) {
-      <button class="ant-carousel-arrow ant-carousel-prev" tabindex="0" onClick={Prev}>
-        <AntIcon Name={AntIconName.Left} Size={16f} />
-      </button>
-      <button class="ant-carousel-arrow ant-carousel-next" tabindex="0" onClick={Next}>
-        <AntIcon Name={AntIconName.Right} Size={16f} />
-      </button>
-    }
-    @if (Dots && SlideCount > 1) {
-      <div class="ant-carousel-dots" data-pos={DotPositionName}>
-        @for (var idx in SlideIndices; key: idx) {
-          <button class="ant-carousel-dot"
-                  class:ant-carousel-dot-active={idx == CurrentIndex}
-                  tabindex="0"
-                  onClick={() => GoTo(idx)} />
-        }
-      </div>
-    }
-  </div>
-</template>
+@component AntCarousel(
+  bool Autoplay = false,
+  int AutoplaySpeedMs = 3000,
+  bool Dots = true,
+  AntCarouselDotPosition DotPosition = AntCarouselDotPosition.Bottom,
+  bool Arrows = false,
+  AntCarouselEffect Effect = AntCarouselEffect.ScrollX,
+  bool Infinite = true,
+  float Height = 160f,
+  Action<int, int>? BeforeChange,
+  Action<int>? AfterChange
+) {
+  return (
+    <div class="ant-carousel" style:height={Height}>
+      @if (HasActiveSlide) {
+        <div class="ant-carousel-slide" style:background={ActiveSlideBackground}>
+          <text class="ant-carousel-slide-title">{ActiveSlideTitle}</text>
+          @if (!string.IsNullOrEmpty(ActiveSlideSubtitle)) {
+            <text class="ant-carousel-slide-sub">{ActiveSlideSubtitle}</text>
+          }
+        </div>
+      }
+      @if (Arrows && SlideCount > 1) {
+        <button class="ant-carousel-arrow ant-carousel-prev" tabindex="0" onClick={Prev}>
+          <AntIcon Name={AntIconName.Left} Size={16f} />
+        </button>
+        <button class="ant-carousel-arrow ant-carousel-next" tabindex="0" onClick={Next}>
+          <AntIcon Name={AntIconName.Right} Size={16f} />
+        </button>
+      }
+      @if (Dots && SlideCount > 1) {
+        <div class="ant-carousel-dots" data-pos={DotPositionName}>
+          @for (var idx in SlideIndices; key: idx) {
+            <button class="ant-carousel-dot"
+                    class:ant-carousel-dot-active={idx == CurrentIndex}
+                    tabindex="0"
+                    onClick={() => GoTo(idx)} />
+          }
+        </div>
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="CarouselToken">
 .ant-carousel {

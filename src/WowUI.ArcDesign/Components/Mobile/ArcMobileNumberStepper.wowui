@@ -1,0 +1,108 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMobileNumberStepper"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMobileNumberStepper(
+  double Value = 0.0,
+  double Min = 0.0,
+  double Max = 99.0,
+  double Step = 1.0,
+  bool Disabled = false,
+  Action<double>? OnChange = null
+) {
+  return (
+    <div class="arc-mobile-stepper"
+         state:disabled={Disabled}
+         tabindex={Disabled ? -1 : 0}
+         onKeyDown={HandleKeyDown}>
+      <button ref={_decButtonNode}
+              class="arc-mobile-stepper-btn"
+              tabindex={CanDecrement ? 0 : -1}
+              state:disabled={!CanDecrement}
+              onClick={HandleDecrementClick}>
+        <ArcIcon Name={ArcIconName.Minus} Size={18f} />
+      </button>
+      <div class="arc-mobile-stepper-divider" />
+      <div class="arc-mobile-stepper-value-box">
+        <text class="arc-mobile-stepper-value">{FormattedValue}</text>
+      </div>
+      <div class="arc-mobile-stepper-divider" />
+      <button ref={_incButtonNode}
+              class="arc-mobile-stepper-btn"
+              tabindex={CanIncrement ? 0 : -1}
+              state:disabled={!CanIncrement}
+              onClick={HandleIncrementClick}>
+        <ArcIcon Name={ArcIconName.Plus} Size={18f} />
+      </button>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMobileToken">
+.arc-mobile-stepper {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  height: {token.StepperHeight};
+  border-width: {token.BorderWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+  overflow: hidden;
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+    background: {token.SurfaceMuted};
+  }
+}
+
+.arc-mobile-stepper-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: {token.StepperHeight};
+  height: 100%;
+  background: transparent;
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+  }
+
+  &:active {
+    background: {token.AccentSubtle};
+    color: {token.Accent};
+  }
+
+  &:disabled {
+    opacity: 0.35;
+  }
+}
+
+.arc-mobile-stepper-divider {
+  width: {token.BorderWidth};
+  height: 100%;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-mobile-stepper-value-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 52px;
+  padding: 0px {token.CompactPadding};
+  background: {token.SurfaceRaised};
+}
+
+.arc-mobile-stepper-value {
+  font-size: {token.FontSizeBase};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+</style>

@@ -1,0 +1,294 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMarkdown"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMarkdown(
+  string Content = "",
+  bool Streaming = false,
+  bool Compact = false
+) {
+  return (
+    <div class="arc-md" class:arc-md-compact={Compact}>
+      @for (var block in Blocks; key: block.BlockKey) {
+        @if (block.Kind == ArcMarkdownBlockKind.Heading) {
+          <div class="arc-md-heading"
+               class:arc-md-h1={block.Level == 1}
+               class:arc-md-h2={block.Level == 2}
+               class:arc-md-h3={block.Level >= 3}>
+            <text class="arc-md-heading-text">{block.Text}</text>
+          </div>
+        } @else if (block.Kind == ArcMarkdownBlockKind.CodeBlock) {
+          <div class="arc-md-codeblock">
+            @if (!string.IsNullOrEmpty(block.Language)) {
+              <div class="arc-md-codeblock-header">
+                <text class="arc-md-codeblock-lang">{block.Language}</text>
+              </div>
+            }
+            <div class="arc-md-codeblock-body">
+              @for (var line in block.Lines; key: line.LineKey) {
+                <text class="arc-md-codeblock-line">{line.Text}</text>
+              }
+            </div>
+          </div>
+        } @else if (block.Kind == ArcMarkdownBlockKind.Blockquote) {
+          <div class="arc-md-quote">
+            <span class="arc-md-quote-bar" />
+            <text class="arc-md-quote-text">{block.Text}</text>
+          </div>
+        } @else if (block.Kind == ArcMarkdownBlockKind.BulletList || block.Kind == ArcMarkdownBlockKind.OrderedList) {
+          <div class="arc-md-list">
+            @for (var item in block.Lines; key: item.LineKey) {
+              <div class="arc-md-list-item">
+                <text class="arc-md-list-marker">{item.Marker}</text>
+                <div class="arc-md-inline-flow">
+                  @for (var run in item.Runs; key: run.RunKey) {
+                    @if (run.Kind == ArcMarkdownInlineKind.Code) {
+                      <text class="arc-md-inline-code">{run.Text}</text>
+                    } @else if (run.Kind == ArcMarkdownInlineKind.Bold) {
+                      <text class="arc-md-inline-bold">{run.Text}</text>
+                    } @else if (run.Kind == ArcMarkdownInlineKind.Link) {
+                      <text class="arc-md-inline-link">{run.Text}</text>
+                    } @else {
+                      <text class="arc-md-inline-text">{run.Text}</text>
+                    }
+                  }
+                </div>
+              </div>
+            }
+          </div>
+        } @else if (block.Kind == ArcMarkdownBlockKind.Divider) {
+          <div class="arc-md-divider" />
+        } @else {
+          <div class="arc-md-paragraph">
+            @for (var run in block.Runs; key: run.RunKey) {
+              @if (run.Kind == ArcMarkdownInlineKind.Code) {
+                <text class="arc-md-inline-code">{run.Text}</text>
+              } @else if (run.Kind == ArcMarkdownInlineKind.Bold) {
+                <text class="arc-md-inline-bold">{run.Text}</text>
+              } @else if (run.Kind == ArcMarkdownInlineKind.Link) {
+                <text class="arc-md-inline-link">{run.Text}</text>
+              } @else {
+                <text class="arc-md-inline-text">{run.Text}</text>
+              }
+            }
+          </div>
+        }
+      }
+      @if (Streaming) {
+        <div class="arc-md-stream-row">
+          <span class="arc-md-stream-cursor" />
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-md {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  color: {token.Foreground};
+  font-size: {token.TypeBase};
+  line-height: {token.LeadingBody};
+}
+
+.arc-md-compact {
+  gap: {token.Space2};
+  font-size: {token.TypeSM};
+}
+
+.arc-md-heading {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.arc-md-heading-text {
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-md-h1 .arc-md-heading-text {
+  font-size: {token.Type2XL};
+}
+
+.arc-md-h2 .arc-md-heading-text {
+  font-size: {token.TypeXL};
+}
+
+.arc-md-h3 .arc-md-heading-text {
+  font-size: {token.TypeLG};
+}
+
+.arc-md-compact .arc-md-h1 .arc-md-heading-text {
+  font-size: {token.TypeXL};
+}
+
+.arc-md-compact .arc-md-h2 .arc-md-heading-text {
+  font-size: {token.TypeLG};
+}
+
+.arc-md-compact .arc-md-h3 .arc-md-heading-text {
+  font-size: {token.TypeBase};
+}
+
+.arc-md-paragraph {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+
+.arc-md-inline-flow {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  flex-grow: 1;
+  gap: 2px;
+}
+
+.arc-md-inline-text {
+  font-size: {token.TypeBase};
+  line-height: {token.LeadingBody};
+  color: {token.Foreground};
+}
+
+.arc-md-compact .arc-md-inline-text {
+  font-size: {token.TypeSM};
+}
+
+.arc-md-inline-bold {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-md-inline-link {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightMedium};
+  color: {token.AccentStrong};
+}
+
+.arc-md-inline-code {
+  padding: 1px {token.Space1};
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeSM};
+  color: {token.AccentStrong};
+}
+
+.arc-md-quote {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  padding: {token.Space2} {token.Space3};
+  gap: {token.Space3};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMuted};
+}
+
+.arc-md-quote-bar {
+  width: 3px;
+  border-radius: {token.RadiusPill};
+  background: {token.Accent};
+  flex-shrink: 0;
+}
+
+.arc-md-quote-text {
+  flex-grow: 1;
+  font-size: {token.TypeBase};
+  color: {token.TextSecondary};
+}
+
+.arc-md-list {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+  padding: 0px 0px 0px {token.Space2};
+}
+
+.arc-md-list-item {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: {token.Space2};
+}
+
+.arc-md-list-marker {
+  min-width: 16px;
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+  flex-shrink: 0;
+}
+
+.arc-md-codeblock {
+  display: flex;
+  flex-direction: column;
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  overflow: hidden;
+}
+
+.arc-md-codeblock-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: {token.Space1} {token.Space3};
+  background: {token.Surface};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.BorderSubtle};
+}
+
+.arc-md-codeblock-lang {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-md-codeblock-body {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space3};
+  gap: 2px;
+  overflow-x: scroll;
+}
+
+.arc-md-codeblock-line {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeSM};
+  line-height: {token.LeadingBody};
+  color: {token.Foreground};
+}
+
+.arc-md-divider {
+  height: {token.EdgeWidth};
+  background: {token.Border};
+}
+
+.arc-md-stream-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.arc-md-stream-cursor {
+  width: 7px;
+  height: 15px;
+  border-radius: {token.RadiusXS};
+  background: {token.Accent};
+  opacity: 0.85;
+}
+</style>

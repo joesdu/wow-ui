@@ -1,0 +1,237 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcRibbon"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcRibbon(
+  IReadOnlyList<ArcRibbonTabModel>? Tabs = null,
+  string? ActiveTabKey = null,
+  bool Collapsed = false,
+  bool Compact = false,
+  IReadOnlyList<ArcRibbonCommandItem>? QuickAccessItems = null,
+  Action<string>? OnTabChange = null,
+  Action<ArcRibbonCommandItem>? OnCommand = null
+) {
+  return (
+    <div class="arc-ribbon"
+         class:arc-ribbon-compact={Compact}
+         class:arc-ribbon-collapsed={Collapsed}>
+      @if (HasQuickAccess) {
+        <div class="arc-ribbon-qat-bar">
+          @if (QuickAccessItems is { Count: > 0 }) {
+            <ArcQuickAccessToolBar Items={QuickAccessItems} OnItemClick={InvokeCommand} />
+          }
+          <slot name="quick-access" />
+        </div>
+        <div class="arc-ribbon-divider" />
+      }
+      <div class="arc-ribbon-tab-bar">
+        <div ref={_tabListNode}
+             class="arc-ribbon-tabs"
+             onKeyDown={HandleTabKeyDown}>
+          @for (var tab in IndexedTabs; key: tab.Tab.Key) {
+            <button class="arc-ribbon-tab-btn"
+                    class:arc-ribbon-tab-btn-active={tab.IsActive}
+                    state:selected={tab.IsActive}
+                    tabindex="0"
+                    onClick={() => SelectTab(tab.Tab.Key)}>
+              <div class="arc-ribbon-tab-btn-inner">
+                <text class="arc-ribbon-tab-label">{tab.Tab.Title}</text>
+              </div>
+              <span class="arc-ribbon-tab-indicator"
+                    class:arc-ribbon-tab-indicator-active={tab.IsActive} />
+            </button>
+          }
+        </div>
+        <button class="arc-ribbon-collapse-btn"
+                tabindex="0"
+                onClick={ToggleCollapsed}>
+          <ArcIcon Name={Collapsed ? ArcIconName.ChevronDown : ArcIconName.ChevronUp} Size={13f} />
+        </button>
+      </div>
+      @if (!Collapsed) {
+        <div class="arc-ribbon-divider" />
+        <div class="arc-ribbon-body">
+          @for (var grp in ActiveGroups; key: grp.Group.Key) {
+            @if (grp.Index > 0) {
+              <ArcRibbonSeparator Compact={Compact} />
+            }
+            <ArcRibbonGroup Title={grp.Group.Title} Compact={Compact}>
+              @for (var col in grp.Columns; key: col.ColumnKey) {
+                @if (col.IsLarge) {
+                  <ArcRibbonButton Label={col.PrimaryItem.Label}
+                                   Icon={col.PrimaryItem.Icon}
+                                   Size={ArcRibbonButtonSize.Large}
+                                   Active={col.PrimaryItem.Active}
+                                   Disabled={col.PrimaryItem.Disabled}
+                                   Dropdown={col.PrimaryItem.Dropdown}
+                                   OnClick={() => InvokeCommand(col.PrimaryItem)} />
+                } @else {
+                  <div class="arc-ribbon-small-stack">
+                    @for (var cmd in col.Items; key: cmd.Key) {
+                      <ArcRibbonButton Label={cmd.Label}
+                                       Icon={cmd.Icon}
+                                       Size={ArcRibbonButtonSize.Small}
+                                       Active={cmd.Active}
+                                       Disabled={cmd.Disabled}
+                                       Dropdown={cmd.Dropdown}
+                                       OnClick={() => InvokeCommand(cmd)} />
+                    }
+                  </div>
+                }
+              }
+            </ArcRibbonGroup>
+          }
+          <slot />
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcRibbonToken">
+.arc-ribbon {
+  display: flex;
+  flex-direction: column;
+  background: {token.RibbonBg};
+  color: {token.ForegroundColor};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.RestingShadow};
+  overflow: hidden;
+}
+
+.arc-ribbon-qat-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: {token.QuickAccessHeight};
+  padding: 2px {token.GroupPaddingX};
+  gap: {token.SmallGap};
+  background: {token.QuickAccessBg};
+}
+
+.arc-ribbon-tab-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: {token.TabBarHeight};
+  padding: 0px {token.GroupPaddingX};
+  gap: {token.Gap};
+  background: {token.TabBarBg};
+}
+
+.arc-ribbon-tabs {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 2px;
+  flex-grow: 1;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.arc-ribbon-tab-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  min-height: {token.TabBarHeight};
+  background: transparent;
+  color: {token.TextSecondaryColor};
+  border-radius: {token.RadiusSM};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.ButtonHoverBg};
+    color: {token.ForegroundColor};
+  }
+
+  &.arc-ribbon-tab-btn-active {
+    background: {token.BodyBg};
+    color: {token.AccentColor};
+  }
+}
+
+.arc-ribbon-tab-btn-inner {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  padding: 0px {token.GroupPaddingX};
+  flex-grow: 1;
+}
+
+.arc-ribbon-tab-label {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-ribbon-tab-btn-active .arc-ribbon-tab-label {
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-ribbon-tab-indicator {
+  display: flex;
+  height: 2px;
+  border-radius: {token.RadiusPill};
+  background: transparent;
+  flex-shrink: 0;
+
+  &.arc-ribbon-tab-indicator-active {
+    background: {token.AccentColor};
+  }
+}
+
+.arc-ribbon-collapse-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextSecondaryColor};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.ButtonHoverBg};
+    color: {token.ForegroundColor};
+  }
+}
+
+.arc-ribbon-divider {
+  height: {token.BorderWidth};
+  background: {token.BorderSubtleColor};
+  flex-shrink: 0;
+}
+
+.arc-ribbon-body {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  min-height: {token.BodyMinHeight};
+  padding: {token.GroupPaddingY} {token.GroupPaddingX};
+  gap: {token.SmallGap};
+  background: {token.BodyBg};
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.arc-ribbon-compact .arc-ribbon-body {
+  min-height: 58px;
+  padding: 2px {token.SmallGap};
+}
+
+.arc-ribbon-small-stack {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+</style>

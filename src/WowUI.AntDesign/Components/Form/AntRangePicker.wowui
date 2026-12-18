@@ -1,21 +1,23 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param AntDatePickerMode Picker = AntDatePickerMode.Date
-@param bool ShowTime = false
-@param bool Disabled = false
-@param bool AllowClear = true
-@param Action<(DateOnly? Start, DateOnly? End)>? OnChange
-
-<template>
-  <div class="ant-range-picker">
-    <AntDatePicker ref={_startPicker} Picker={Picker} ShowTime={ShowTime} Disabled={Disabled} AllowClear={AllowClear} Placeholder="Start date" OnChange={HandleStartChange} />
-    <text class="ant-range-sep">→</text>
-    <AntDatePicker ref={_endPicker} Picker={Picker} ShowTime={ShowTime} Disabled={Disabled} AllowClear={AllowClear} Placeholder="End date" OnChange={HandleEndChange} />
-  </div>
-</template>
+@component AntRangePicker(
+  AntDatePickerMode Picker = AntDatePickerMode.Date,
+  bool ShowTime = false,
+  bool Disabled = false,
+  bool AllowClear = true,
+  Action<(DateOnly? Start, DateOnly? End)>? OnChange
+) {
+  return (
+    <div class="ant-range-picker">
+      <AntDatePicker ref={_startPicker} Picker={Picker} ShowTime={ShowTime} Disabled={Disabled} AllowClear={AllowClear} Placeholder="Start date" OnChange={HandleStartChange} />
+      <text class="ant-range-sep">→</text>
+      <AntDatePicker ref={_endPicker} Picker={Picker} ShowTime={ShowTime} Disabled={Disabled} AllowClear={AllowClear} Placeholder="End date" OnChange={HandleEndChange} />
+    </div>
+  );
+}
 
 <style scoped lang="less" token="DatePickerToken">
 .ant-range-picker {

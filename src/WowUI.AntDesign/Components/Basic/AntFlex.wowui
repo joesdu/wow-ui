@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@stylekey "AntFlex"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@stylekey "AntFlex";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div class="ant-flex" />
-</template>
+@component AntFlex() {
+  return (
+    <div class="ant-flex" />
+  );
+}
 
 <style scoped lang="less" token="SpaceToken">
 .ant-flex {

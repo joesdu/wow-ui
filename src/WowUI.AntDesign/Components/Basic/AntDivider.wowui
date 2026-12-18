@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@stylekey "AntDivider"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@stylekey "AntDivider";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div class="ant-divider" />
-</template>
+@component AntDivider() {
+  return (
+    <div class="ant-divider" />
+  );
+}
 
 <style scoped lang="less" token="DividerToken">
 .ant-divider {

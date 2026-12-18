@@ -1,0 +1,211 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTimeline"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTimeline(
+  bool Compact = false,
+  bool Reverse = false
+) {
+  return (
+    <div class="arc-timeline" class:arc-timeline-compact={Compact}>
+      @for (var row in OrderedItems; key: row.Item.Key) {
+        <div class="arc-timeline-item">
+          <div class="arc-timeline-axis">
+            @if (row.Item.Icon != ArcIconName.None) {
+              <div class="arc-timeline-icon-node"
+                   class:arc-timeline-status-info={row.Item.Status == ArcStatus.Info}
+                   class:arc-timeline-status-success={row.Item.Status == ArcStatus.Success}
+                   class:arc-timeline-status-warning={row.Item.Status == ArcStatus.Warning}
+                   class:arc-timeline-status-danger={row.Item.Status == ArcStatus.Danger}>
+                <ArcIcon Name={row.Item.Icon} Size={Compact ? 11f : 13f} />
+              </div>
+            } @else {
+              <span class="arc-timeline-dot"
+                    class:arc-timeline-status-info={row.Item.Status == ArcStatus.Info}
+                    class:arc-timeline-status-success={row.Item.Status == ArcStatus.Success}
+                    class:arc-timeline-status-warning={row.Item.Status == ArcStatus.Warning}
+                    class:arc-timeline-status-danger={row.Item.Status == ArcStatus.Danger} />
+            }
+            @if (!row.IsLast) {
+              <div class="arc-timeline-connector" />
+            }
+          </div>
+          <div class="arc-timeline-body" class:arc-timeline-body-last={row.IsLast}>
+            <div class="arc-timeline-head">
+              <text class="arc-timeline-title">{row.Item.Title}</text>
+              @if (!string.IsNullOrEmpty(row.Item.Timestamp)) {
+                <text class="arc-timeline-timestamp">{row.Item.Timestamp}</text>
+              }
+            </div>
+            @if (!string.IsNullOrEmpty(row.Item.Description)) {
+              <text class="arc-timeline-description">{row.Item.Description}</text>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-timeline {
+  display: flex;
+  flex-direction: column;
+  color: {token.Foreground};
+}
+
+.arc-timeline-item {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: {token.Space3};
+}
+
+.arc-timeline-compact .arc-timeline-item {
+  gap: {token.Space2};
+}
+
+.arc-timeline-axis {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 24px;
+  flex-shrink: 0;
+}
+
+.arc-timeline-compact .arc-timeline-axis {
+  width: 18px;
+}
+
+.arc-timeline-dot {
+  width: 10px;
+  height: 10px;
+  margin: 4px 0px 0px 0px;
+  border-radius: {token.RadiusPill};
+  border-width: 2px;
+  border-color: {token.Accent};
+  background: {token.Surface};
+  flex-shrink: 0;
+
+  &.arc-timeline-status-info {
+    border-color: {token.Info};
+  }
+
+  &.arc-timeline-status-success {
+    border-color: {token.Success};
+  }
+
+  &.arc-timeline-status-warning {
+    border-color: {token.Warning};
+  }
+
+  &.arc-timeline-status-danger {
+    border-color: {token.Danger};
+  }
+}
+
+.arc-timeline-icon-node {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusPill};
+  background: {token.AccentSubtle};
+  color: {token.Accent};
+  flex-shrink: 0;
+
+  &.arc-timeline-status-info {
+    background: {token.InfoSubtle};
+    color: {token.Info};
+  }
+
+  &.arc-timeline-status-success {
+    background: {token.SuccessSubtle};
+    color: {token.Success};
+  }
+
+  &.arc-timeline-status-warning {
+    background: {token.WarningSubtle};
+    color: {token.Warning};
+  }
+
+  &.arc-timeline-status-danger {
+    background: {token.DangerSubtle};
+    color: {token.Danger};
+  }
+}
+
+.arc-timeline-compact .arc-timeline-icon-node {
+  width: 18px;
+  height: 18px;
+}
+
+.arc-timeline-connector {
+  width: 2px;
+  min-height: 16px;
+  flex-grow: 1;
+  margin: 4px 0px;
+  border-radius: {token.RadiusXS};
+  background: {token.Border};
+}
+
+.arc-timeline-compact .arc-timeline-connector {
+  min-height: 10px;
+  margin: 2px 0px;
+}
+
+.arc-timeline-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 2px;
+  padding: 0px 0px {token.Space4} 0px;
+
+  &.arc-timeline-body-last {
+    padding: 0px;
+  }
+}
+
+.arc-timeline-compact .arc-timeline-body {
+  padding: 0px 0px {token.Space2} 0px;
+
+  &.arc-timeline-body-last {
+    padding: 0px;
+  }
+}
+
+.arc-timeline-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-timeline-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightMedium};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-timeline-compact .arc-timeline-title {
+  font-size: {token.TypeSM};
+}
+
+.arc-timeline-timestamp {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+  flex-shrink: 0;
+}
+
+.arc-timeline-description {
+  font-size: {token.TypeSM};
+  line-height: {token.LeadingBody};
+  color: {token.TextSecondary};
+}
+</style>

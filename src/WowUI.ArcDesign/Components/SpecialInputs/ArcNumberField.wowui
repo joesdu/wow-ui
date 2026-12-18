@@ -1,0 +1,163 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcNumberField"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcNumberField(
+  decimal Value = 0m,
+  decimal? Min = null,
+  decimal? Max = null,
+  decimal Step = 1m,
+  int? Precision = null,
+  bool Disabled = false,
+  bool ReadOnly = false,
+  ArcControlSize Size = ArcControlSize.Medium,
+  ArcStatus Status = ArcStatus.Default,
+  string? Placeholder = null,
+  Action<decimal>? OnChange = null
+) {
+  return (
+    <div class="arc-number-field"
+         class:arc-number-sm={Size == ArcControlSize.Small}
+         class:arc-number-lg={Size == ArcControlSize.Large}
+         class:arc-number-focused={IsFocused}
+         class:arc-number-status-warning={Status == ArcStatus.Warning}
+         class:arc-number-status-danger={Status == ArcStatus.Danger}
+         class:arc-number-status-success={Status == ArcStatus.Success}
+         state:disabled={Disabled}>
+      <input ref={_inputNode}
+             class="arc-number-input"
+             class:arc-number-placeholder={IsShowingPlaceholder}
+             state:disabled={Disabled}
+             onFocus={HandleFocus}
+             onBlur={HandleBlur}
+             onKeyDown={HandleKeyDown}
+             onTextInput={HandleTextInput}
+             onPointerDown={HandlePointerDown} />
+      <div class="arc-number-steppers">
+        <button class="arc-number-step-btn"
+                tabindex="-1"
+                state:disabled={!CanIncrement}
+                onClick={HandleStepUpClick}>
+          <ArcIcon Name={ArcIconName.ChevronUp} Size={11f} />
+        </button>
+        <button class="arc-number-step-btn"
+                tabindex="-1"
+                state:disabled={!CanDecrement}
+                onClick={HandleStepDownClick}>
+          <ArcIcon Name={ArcIconName.ChevronDown} Size={11f} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFieldToken">
+.arc-number-field {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  height: {token.ControlHeightMD};
+  padding: 0px 2px 0px {token.PaddingXMD};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderHover};
+  }
+
+  &.arc-number-sm {
+    height: {token.ControlHeightSM};
+    padding: 0px 2px 0px {token.PaddingXSM};
+  }
+
+  &.arc-number-lg {
+    height: {token.ControlHeightLG};
+    padding: 0px 2px 0px {token.PaddingXLG};
+  }
+
+  &.arc-number-focused {
+    border-color: {token.BorderFocus};
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-number-status-warning {
+    border-color: {token.Warning};
+
+    &.arc-number-focused {
+      box-shadow: {token.WarningFocusShadow};
+    }
+  }
+
+  &.arc-number-status-danger {
+    border-color: {token.Danger};
+
+    &.arc-number-focused {
+      box-shadow: {token.DangerFocusShadow};
+    }
+  }
+
+  &.arc-number-status-success {
+    border-color: {token.Success};
+  }
+
+  &:disabled {
+    background: {token.DisabledBg};
+    border-color: {token.BorderSubtle};
+    opacity: 0.6;
+    box-shadow: none;
+  }
+}
+
+.arc-number-input {
+  flex-grow: 1;
+  min-width: 0px;
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.FontSizeMD};
+  line-height: {token.LineHeight};
+
+  &.arc-number-placeholder {
+    color: {token.PlaceholderColor};
+  }
+
+  &:disabled {
+    color: {token.DisabledText};
+  }
+}
+
+.arc-number-steppers {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 1px;
+  width: 22px;
+}
+
+.arc-number-step-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 13px;
+  border-radius: {token.RadiusXS};
+  background: {token.SurfaceMuted};
+  color: {token.IconColor};
+
+  &:hover {
+    background: {token.ControlTrack};
+    color: {token.IconHoverColor};
+  }
+
+  &:disabled {
+    opacity: 0.35;
+  }
+}
+</style>

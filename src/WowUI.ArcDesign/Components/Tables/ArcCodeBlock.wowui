@@ -1,0 +1,179 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcCodeBlock"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcCodeBlock(
+  string Code = "",
+  string Language = "",
+  string Title = "",
+  bool ShowLineNumbers = true,
+  bool ShowCopyButton = true,
+  bool Compact = false,
+  Action<string>? OnCopied = null
+) {
+  return (
+    <div class="arc-codeblock" class:arc-codeblock-compact={Compact}>
+      @if (ShowHeader) {
+        <div class="arc-codeblock-header">
+          <div class="arc-codeblock-meta">
+            <ArcIcon Name={ArcIconName.Code} Size={13f} />
+            @if (!string.IsNullOrEmpty(Title)) {
+              <text class="arc-codeblock-title">{Title}</text>
+            }
+            @if (!string.IsNullOrEmpty(Language)) {
+              <div class="arc-codeblock-lang">
+                <text class="arc-codeblock-lang-text">{Language}</text>
+              </div>
+            }
+          </div>
+          @if (ShowCopyButton) {
+            <button class="arc-codeblock-copy"
+                    class:arc-codeblock-copied={IsCopied}
+                    tabindex="0"
+                    onClick={CopyCode}>
+              <ArcIcon Name={IsCopied ? ArcIconName.CopyCheck : ArcIconName.Copy} Size={13f} />
+              <text class="arc-codeblock-copy-text">{IsCopied ? "Copied" : "Copy"}</text>
+            </button>
+          }
+        </div>
+      }
+      <div class="arc-codeblock-body">
+        @for (var line in CodeLines; key: line.Number) {
+          <div class="arc-codeblock-line">
+            @if (ShowLineNumbers) {
+              <text class="arc-codeblock-lineno">{line.NumberText}</text>
+            }
+            <text class="arc-codeblock-text">{line.Text}</text>
+          </div>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcTableToken">
+.arc-codeblock {
+  display: flex;
+  flex-direction: column;
+  background: {token.CodeBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  overflow: hidden;
+}
+
+.arc-codeblock-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Space2} {token.Space3};
+  background: {token.CodeHeaderBg};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.Border};
+  gap: {token.Space2};
+}
+
+.arc-codeblock-compact .arc-codeblock-header {
+  padding: {token.Space1} {token.Space2};
+}
+
+.arc-codeblock-meta {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  color: {token.TextSecondary};
+}
+
+.arc-codeblock-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-codeblock-lang {
+  display: flex;
+  align-items: center;
+  padding: 1px {token.Space2};
+  border-radius: {token.RadiusSM};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+}
+
+.arc-codeblock-lang-text {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-codeblock-copy {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  padding: 3px {token.Space2};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.HeaderHoverBg};
+    color: {token.Foreground};
+  }
+
+  &.arc-codeblock-copied {
+    border-color: {token.Success};
+    color: {token.Success};
+  }
+}
+
+.arc-codeblock-copy-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-codeblock-body {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space3};
+  gap: 2px;
+  overflow-x: scroll;
+}
+
+.arc-codeblock-compact .arc-codeblock-body {
+  padding: {token.Space2};
+}
+
+.arc-codeblock-line {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+}
+
+.arc-codeblock-lineno {
+  min-width: 28px;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+  flex-shrink: 0;
+}
+
+.arc-codeblock-text {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeSM};
+  line-height: {token.LeadingBody};
+  color: {token.Foreground};
+}
+
+.arc-codeblock-compact .arc-codeblock-text {
+  font-size: {token.TypeXS};
+}
+</style>

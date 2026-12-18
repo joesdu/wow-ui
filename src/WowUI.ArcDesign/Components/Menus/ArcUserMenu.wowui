@@ -1,0 +1,193 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcUserMenu"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcUserMenu(
+  string UserName = "",
+  string? UserEmail = null,
+  string? AvatarInitials = null,
+  string? StatusText = null,
+  IReadOnlyList<ArcMenuItem>? Items = null,
+  bool? Open = null,
+  Action<ArcMenuItem>? OnItemSelect = null,
+  Action? OnSignOut = null
+) {
+  return (
+    <div ref={_triggerNode} class="arc-user-menu-host">
+      <button class="arc-user-menu-trigger"
+              class:arc-user-menu-trigger-open={IsOpen}
+              tabindex="0"
+              onClick={Toggle}
+              onKeyDown={HandleTriggerKeyDown}>
+        <div class="arc-user-menu-avatar">
+          <text class="arc-user-menu-initials">{ResolvedInitials}</text>
+        </div>
+        <div class="arc-user-menu-meta">
+          <text class="arc-user-menu-name">{UserName}</text>
+          @if (!string.IsNullOrEmpty(StatusText)) {
+            <text class="arc-user-menu-status">{StatusText}</text>
+          }
+        </div>
+        <ArcIcon Name={ArcIconName.ChevronDown} Size={14f} Rotate={IsOpen ? 180f : 0f} />
+      </button>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMenuToken">
+.arc-user-menu-host {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.arc-user-menu-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space2};
+  padding: {token.Global.Space1} {token.Global.Space3} {token.Global.Space1} {token.Global.Space1};
+  background: {token.SurfaceBg};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.ControlRadius};
+  color: {token.ForegroundColor};
+
+  &:hover {
+    background: {token.ItemHoverBg};
+    border-color: {token.Global.BorderStrong};
+  }
+
+  &.arc-user-menu-trigger-open {
+    border-color: {token.AccentColor};
+  }
+}
+
+.arc-user-menu-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: {token.PillRadius};
+  background: {token.AccentColor};
+  color: {token.AccentForegroundColor};
+}
+
+.arc-user-menu-initials {
+  font-size: {token.SmallFontSize};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.AccentForegroundColor};
+}
+
+.arc-user-menu-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.arc-user-menu-name {
+  font-size: {token.FontSize};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.ForegroundColor};
+}
+
+.arc-user-menu-status {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMutedColor};
+}
+
+.arc-user-menu-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 236px;
+  padding: {token.Global.Space1};
+  background: {token.SurfaceBg};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.PanelRadius};
+  box-shadow: {token.FloatingShadow};
+  gap: 2px;
+}
+
+.arc-user-menu-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space3};
+  padding: {token.Global.Space2} {token.ItemPaddingX};
+}
+
+.arc-user-menu-header-info {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 2px;
+}
+
+.arc-user-menu-email {
+  font-size: {token.SmallFontSize};
+  color: {token.TextSecondaryColor};
+}
+
+.arc-user-menu-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: {token.ItemHeight};
+  padding: {token.ItemPaddingY} {token.ItemPaddingX};
+  border-radius: {token.ItemRadius};
+  background: transparent;
+  color: {token.ForegroundColor};
+  gap: {token.Global.Space2};
+
+  &:hover {
+    background: {token.ItemHoverBg};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+
+  &.arc-user-menu-item-highlight {
+    background: {token.ItemHoverBg};
+  }
+
+  &.arc-user-menu-item-danger {
+    color: {token.DangerColor};
+
+    &:hover {
+      background: {token.DangerSubtleColor};
+    }
+  }
+}
+
+.arc-user-menu-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.arc-user-menu-label {
+  flex-grow: 1;
+  font-size: {token.FontSize};
+  font-weight: {token.Global.WeightRegular};
+}
+
+.arc-user-menu-shortcut {
+  font-size: {token.SmallFontSize};
+  color: {token.TextMutedColor};
+  flex-shrink: 0;
+}
+
+.arc-user-menu-sep {
+  height: {token.BorderWidth};
+  margin: {token.Global.Space1} {token.Global.Space2};
+  background: {token.SeparatorColor};
+}
+</style>

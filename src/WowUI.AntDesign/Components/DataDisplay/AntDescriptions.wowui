@@ -1,49 +1,51 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param string? Title
-@param bool Bordered = false
-@param int Column = 3
-@param AntDescriptionsSize Size = AntDescriptionsSize.Default
-@param AntDescriptionsLayout Layout = AntDescriptionsLayout.Horizontal
-@param bool Colon = true
-
-<template>
-  <div class="ant-descriptions"
-       class:ant-descriptions-bordered={Bordered}
-       class:ant-descriptions-middle={Size == AntDescriptionsSize.Middle}
-       class:ant-descriptions-small={Size == AntDescriptionsSize.Small}>
-    @if (!string.IsNullOrEmpty(Title) || HasSlot("extra")) {
-      <div class="ant-descriptions-header">
-        @if (!string.IsNullOrEmpty(Title)) {
-          <text class="ant-descriptions-title">{Title}</text>
-        }
-        <slot name="extra" />
-      </div>
-    }
-    <div class="ant-descriptions-view">
-      @for (var row in Rows; key: row.RowIndex) {
-        <div class="ant-descriptions-row">
-          @for (var cell in row.Cells; key: cell.Key) {
-            <div class="ant-descriptions-cell"
-                 data-span={Math.Clamp(cell.Item.Span, 1, Math.Max(1, Column))}
-                 class:ant-descriptions-vertical={Layout == AntDescriptionsLayout.Vertical}>
-              <div class="ant-descriptions-item-label">
-                <text class="ant-descriptions-label-text">{FormatLabel(cell.Item.Label)}</text>
-              </div>
-              <div class="ant-descriptions-item-content">
-                <text class="ant-descriptions-content-text">{cell.Item.Content}</text>
-              </div>
-            </div>
+@component AntDescriptions(
+  string? Title,
+  bool Bordered = false,
+  int Column = 3,
+  AntDescriptionsSize Size = AntDescriptionsSize.Default,
+  AntDescriptionsLayout Layout = AntDescriptionsLayout.Horizontal,
+  bool Colon = true
+) {
+  return (
+    <div class="ant-descriptions"
+         class:ant-descriptions-bordered={Bordered}
+         class:ant-descriptions-middle={Size == AntDescriptionsSize.Middle}
+         class:ant-descriptions-small={Size == AntDescriptionsSize.Small}>
+      @if (!string.IsNullOrEmpty(Title) || HasSlot("extra")) {
+        <div class="ant-descriptions-header">
+          @if (!string.IsNullOrEmpty(Title)) {
+            <text class="ant-descriptions-title">{Title}</text>
           }
+          <slot name="extra" />
         </div>
       }
+      <div class="ant-descriptions-view">
+        @for (var row in Rows; key: row.RowIndex) {
+          <div class="ant-descriptions-row">
+            @for (var cell in row.Cells; key: cell.Key) {
+              <div class="ant-descriptions-cell"
+                   data-span={Math.Clamp(cell.Item.Span, 1, Math.Max(1, Column))}
+                   class:ant-descriptions-vertical={Layout == AntDescriptionsLayout.Vertical}>
+                <div class="ant-descriptions-item-label">
+                  <text class="ant-descriptions-label-text">{FormatLabel(cell.Item.Label)}</text>
+                </div>
+                <div class="ant-descriptions-item-content">
+                  <text class="ant-descriptions-content-text">{cell.Item.Content}</text>
+                </div>
+              </div>
+            }
+          </div>
+        }
+      </div>
     </div>
-  </div>
-</template>
+  );
+}
 
 <style scoped lang="less" token="DescriptionsToken">
 .ant-descriptions {

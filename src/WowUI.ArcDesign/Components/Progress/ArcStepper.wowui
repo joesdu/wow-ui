@@ -1,0 +1,190 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcStepper"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcStepper(
+  int ActiveStep = 0,
+  ArcStepperOrientation Orientation = ArcStepperOrientation.Horizontal,
+  bool Clickable = false,
+  bool Compact = false,
+  Action<int>? OnStepClick = null
+) {
+  return (
+    <div class="arc-stepper"
+         class:arc-stepper-vertical={Orientation == ArcStepperOrientation.Vertical}
+         class:arc-stepper-compact={Compact}>
+      @for (var entry in ResolvedSteps; key: entry.Item.Key) {
+        <div class="arc-step-item"
+             class:arc-step-completed={entry.State == ArcStepState.Completed}
+             class:arc-step-active={entry.State == ArcStepState.Active}
+             class:arc-step-error={entry.State == ArcStepState.Error}
+             class:arc-step-disabled={entry.Item.Disabled}
+             tabindex={entry.CanClick ? 0 : -1}
+             onClick={() => HandleStepClick(entry)}
+             onKeyDown={(RoutedEvent e) => HandleStepKeyDown(e, entry)}>
+          <div class="arc-step-head">
+            <div class="arc-step-badge">
+              @if (entry.Item.Icon != ArcIconName.None) {
+                <ArcIcon Name={entry.Item.Icon} Size={Compact ? 11f : 14f} />
+              } @else if (entry.State == ArcStepState.Completed) {
+                <ArcIcon Name={ArcIconName.Check} Size={Compact ? 11f : 14f} />
+              } @else if (entry.State == ArcStepState.Error) {
+                <ArcIcon Name={ArcIconName.X} Size={Compact ? 11f : 14f} />
+              } @else {
+                <text class="arc-step-number">{entry.NumberLabel}</text>
+              }
+            </div>
+            <div class="arc-step-copy">
+              <text class="arc-step-title">{entry.Item.Title}</text>
+              @if (!string.IsNullOrEmpty(entry.Item.Description)) {
+                <text class="arc-step-description">{entry.Item.Description}</text>
+              }
+            </div>
+          </div>
+          @if (!entry.IsLast) {
+            <div class="arc-step-connector" class:arc-step-connector-done={entry.State == ArcStepState.Completed} />
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcProgressToken">
+.arc-stepper {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: {token.Global.Space3};
+  color: {token.Global.Foreground};
+
+  &.arc-stepper-vertical {
+    flex-direction: column;
+    gap: {token.Global.Space2};
+  }
+
+  &.arc-stepper-compact {
+    gap: {token.Global.Space2};
+  }
+}
+
+.arc-step-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  gap: {token.Global.Space3};
+
+  &.arc-step-disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-stepper-vertical .arc-step-item {
+  flex-direction: column;
+  align-items: stretch;
+  flex-grow: 0;
+  gap: {token.Global.Space2};
+}
+
+.arc-step-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space2};
+}
+
+.arc-step-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.StepNodeSize};
+  height: {token.StepNodeSize};
+  border-radius: {token.Global.RadiusPill};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.StepConnectorColor};
+  background: {token.Global.Surface};
+  color: {token.Global.TextMuted};
+  flex-shrink: 0;
+}
+
+.arc-stepper-compact .arc-step-badge {
+  width: {token.StepNodeSizeCompact};
+  height: {token.StepNodeSizeCompact};
+}
+
+.arc-step-completed .arc-step-badge {
+  background: {token.StepCompletedBg};
+  border-color: {token.StepCompletedBg};
+  color: {token.Global.ControlGlyph};
+}
+
+.arc-step-active .arc-step-badge {
+  background: {token.Global.AccentSubtle};
+  border-color: {token.StepActiveBorder};
+  color: {token.StepActiveBorder};
+}
+
+.arc-step-error .arc-step-badge {
+  background: {token.DangerBg};
+  border-color: {token.DangerBg};
+  color: #FFFFFF;
+}
+
+.arc-step-number {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-step-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.arc-step-title {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  line-height: {token.Global.LeadingDisplay};
+  color: {token.Global.TextSecondary};
+}
+
+.arc-step-active .arc-step-title,
+.arc-step-completed .arc-step-title {
+  color: {token.Global.Foreground};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-step-error .arc-step-title {
+  color: {token.DangerBg};
+}
+
+.arc-step-description {
+  font-size: {token.Global.TypeXS};
+  line-height: {token.Global.LeadingBody};
+  color: {token.Global.TextMuted};
+}
+
+.arc-step-connector {
+  height: 2px;
+  min-width: 18px;
+  flex-grow: 1;
+  border-radius: {token.Global.RadiusXS};
+  background: {token.StepConnectorColor};
+
+  &.arc-step-connector-done {
+    background: {token.StepCompletedBg};
+  }
+}
+
+.arc-stepper-vertical .arc-step-connector {
+  width: 2px;
+  min-width: 2px;
+  height: 18px;
+  flex-grow: 0;
+  margin: 0px 0px 0px 13px;
+}
+</style>

@@ -1,34 +1,36 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param ColorRgba? Value
-@param ColorRgba DefaultValue = default
-@param AntColorFormat Format = AntColorFormat.Hex
-@param bool ShowText = false
-@param bool AllowClear = false
-@param bool Disabled = false
-@param bool DisabledAlpha = false
-@param AntControlSize Size = AntControlSize.Middle
-@param Action<ColorRgba, string>? OnChange
-@param Action<AntColorFormat>? OnFormatChange
-@param Action? OnClear
-
-<template>
-  <button ref={_triggerNode}
-          class="ant-color-picker-trigger"
-          class:ant-color-picker-sm={Size == AntControlSize.Small}
-          class:ant-color-picker-lg={Size == AntControlSize.Large}
-          state:disabled={Disabled}
-          tabindex={Disabled ? -1 : 0}
-          onClick={TogglePanel}>
-    <span class="ant-color-picker-swatch" style:background={CurrentColor} />
-    @if (ShowText) {
-      <text class="ant-color-picker-text">{FormattedColor}</text>
-    }
-  </button>
-</template>
+@component AntColorPicker(
+  ColorRgba? Value,
+  ColorRgba DefaultValue = default,
+  AntColorFormat Format = AntColorFormat.Hex,
+  bool ShowText = false,
+  bool AllowClear = false,
+  bool Disabled = false,
+  bool DisabledAlpha = false,
+  AntControlSize Size = AntControlSize.Middle,
+  Action<ColorRgba, string>? OnChange,
+  Action<AntColorFormat>? OnFormatChange,
+  Action? OnClear
+) {
+  return (
+    <button ref={_triggerNode}
+            class="ant-color-picker-trigger"
+            class:ant-color-picker-sm={Size == AntControlSize.Small}
+            class:ant-color-picker-lg={Size == AntControlSize.Large}
+            state:disabled={Disabled}
+            tabindex={Disabled ? -1 : 0}
+            onClick={TogglePanel}>
+      <span class="ant-color-picker-swatch" style:background={CurrentColor} />
+      @if (ShowText) {
+        <text class="ant-color-picker-text">{FormattedColor}</text>
+      }
+    </button>
+  );
+}
 
 <style scoped lang="less" token="ColorPickerToken">
 .ant-color-picker-trigger {

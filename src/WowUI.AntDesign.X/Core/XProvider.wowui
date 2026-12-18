@@ -1,0 +1,33 @@
+@namespace WowUI.AntDesign.X;
+@inherits AntComponentBase;
+@using WowUI.AntDesign;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component XProvider(
+  ThemeConfig? Theme,
+  XThemeTokenPatch XToken = default,
+  XLocale? Locale,
+  AntDirection Direction = AntDirection.Ltr,
+  string? DefaultBubbleAvatar,
+  XShortcutKey ShortcutKey = XShortcutKey.Enter
+) {
+  return (
+    <div class="x-provider"
+         data-dir={Direction == AntDirection.Rtl ? "rtl" : "ltr"}
+         data-locale={EffectiveLocale.LocaleCode}>
+      <slot />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="XThemeToken">
+.x-provider {
+  display: flex;
+  flex-direction: column;
+  background: {token.Alias.ColorBgLayout};
+  color: {token.Alias.ColorText};
+  font-size: {token.Alias.FontSize};
+  line-height: {token.Alias.LineHeight};
+}
+</style>

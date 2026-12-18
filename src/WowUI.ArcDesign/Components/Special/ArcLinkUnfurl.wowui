@@ -1,0 +1,133 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcLinkUnfurl"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcLinkUnfurl(
+  string Url = "",
+  string Title = "",
+  string? Description = null,
+  string? SiteName = null,
+  ArcIconName FaviconIcon = ArcIconName.Globe,
+  ColorRgba? AccentColor = null,
+  Action<string>? OnOpen = null
+) {
+  return (
+    <button class="arc-link-unfurl"
+            tabindex="0"
+            onClick={Open}
+            onKeyDown={HandleKeyDown}>
+      <div class="arc-link-unfurl-stripe" style:background={ResolvedAccentColor} />
+      <div class="arc-link-unfurl-body">
+        <div class="arc-link-unfurl-site-row">
+          <div class="arc-link-unfurl-favicon" style:color={ResolvedAccentColor}>
+            <ArcIcon Name={FaviconIcon} Size={14f} />
+          </div>
+          <text class="arc-link-unfurl-site">{ResolvedSiteName}</text>
+          <div class="arc-link-unfurl-ext">
+            <ArcIcon Name={ArcIconName.ExternalLink} Size={13f} />
+          </div>
+        </div>
+        @if (!string.IsNullOrEmpty(Title)) {
+          <text class="arc-link-unfurl-title">{Title}</text>
+        }
+        @if (!string.IsNullOrEmpty(Description)) {
+          <text class="arc-link-unfurl-desc">{Description}</text>
+        }
+        @if (!string.IsNullOrEmpty(Url)) {
+          <text class="arc-link-unfurl-url">{Url}</text>
+        }
+      </div>
+    </button>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-link-unfurl {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  min-width: 260px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.Surface};
+  color: {token.Foreground};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+
+  &:hover {
+    border-color: {token.BorderStrong};
+    background: {token.SurfaceRaised};
+    box-shadow: {token.ShadowRaised};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-link-unfurl-stripe {
+  width: 4px;
+  flex-shrink: 0;
+  background: {token.Accent};
+}
+
+.arc-link-unfurl-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  flex-grow: 1;
+  gap: {token.Space1};
+  padding: {token.Space3} {token.CardPadding};
+}
+
+.arc-link-unfurl-site-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  width: 100%;
+}
+
+.arc-link-unfurl-favicon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.arc-link-unfurl-site {
+  flex-grow: 1;
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.TextSecondary};
+}
+
+.arc-link-unfurl-ext {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: {token.TextMuted};
+  flex-shrink: 0;
+}
+
+.arc-link-unfurl-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-link-unfurl-desc {
+  font-size: {token.TypeSM};
+  line-height: {token.LeadingBody};
+  color: {token.TextSecondary};
+}
+
+.arc-link-unfurl-url {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+</style>

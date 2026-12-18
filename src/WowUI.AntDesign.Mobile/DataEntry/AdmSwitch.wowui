@@ -1,0 +1,85 @@
+@namespace WowUI.AntDesign.Mobile;
+@inherits AdmWowComponentBase;
+@using System;
+
+@component AdmSwitch(
+  bool Checked = false,
+  bool Loading = false,
+  bool Disabled = false,
+  string? CheckedText = null,
+  string? UncheckedText = null,
+  Action<bool>? OnChange = null
+) {
+  return (
+    <button
+      class="adm-switch"
+      class:adm-switch-checked={Checked}
+      class:adm-switch-disabled={Disabled || Loading}
+      state:disabled={Disabled || Loading}
+      state:checked={Checked}
+      state:loading={Loading}
+      onClick={Toggle}
+    >
+      <div class="adm-switch-inner">
+        @if (Checked && !string.IsNullOrEmpty(CheckedText)) {
+          <text class="adm-switch-label">{CheckedText}</text>
+        }
+        <div
+          class="adm-switch-handle"
+          class:adm-switch-handle-checked={Checked}
+        >
+          @if (Loading) {
+            <text class="adm-switch-loading">..</text>
+          }
+        </div>
+        @if (!Checked && !string.IsNullOrEmpty(UncheckedText)) {
+          <text class="adm-switch-label">{UncheckedText}</text>
+        }
+      </div>
+    </button>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.adm-switch {
+  flex-direction: row;
+  align-items: center;
+  min-width: 51px;
+  height: 31px;
+  padding: 2px;
+  border-radius: 16px;
+  border-width: 0px;
+  background: {token.ColorBorder};
+}
+.adm-switch-checked {
+  background: {token.ColorPrimary};
+}
+.adm-switch-disabled {
+  opacity: 0.4;
+}
+.adm-switch-inner {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 4px;
+}
+.adm-switch-handle {
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  width: 27px;
+  height: 27px;
+  border-radius: 14px;
+  background: {token.ColorWhite};
+}
+.adm-switch-label {
+  padding: 0px 4px;
+  font-size: {token.FontSizeSM};
+  color: {token.ColorWhite};
+}
+.adm-switch-loading {
+  font-size: {token.FontSizeXS};
+  color: {token.ColorPrimary};
+}
+</style>

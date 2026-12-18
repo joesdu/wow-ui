@@ -1,31 +1,33 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param AntAnchorDirection Direction = AntAnchorDirection.Vertical
-@param float OffsetTop = 0f
-@param float Bounds = 5f
-@param Action<string>? OnChange
-@param Action<AntAnchorItem>? OnClick
-
-<template>
-  <div class="ant-anchor" class:ant-anchor-horizontal={Direction == AntAnchorDirection.Horizontal}>
-    @for (var flat in FlattenedItems; key: flat.Item.Key) {
-      <button class="ant-anchor-link"
-              class:ant-anchor-link-active={string.Equals(ActiveKey, flat.Item.Key, StringComparison.Ordinal)}
-              style:padding={flat.IndentPadding}
-              tabindex="0"
-              onClick={() => SelectItem(flat.Item)}>
-        @if (string.Equals(ActiveKey, flat.Item.Key, StringComparison.Ordinal)) {
-          <span class="ant-anchor-ink" />
-        }
-        <text class="ant-anchor-link-title">{flat.Item.Title}</text>
-      </button>
-    }
-  </div>
-</template>
+@component AntAnchor(
+  AntAnchorDirection Direction = AntAnchorDirection.Vertical,
+  float OffsetTop = 0f,
+  float Bounds = 5f,
+  Action<string>? OnChange,
+  Action<AntAnchorItem>? OnClick
+) {
+  return (
+    <div class="ant-anchor" class:ant-anchor-horizontal={Direction == AntAnchorDirection.Horizontal}>
+      @for (var flat in FlattenedItems; key: flat.Item.Key) {
+        <button class="ant-anchor-link"
+                class:ant-anchor-link-active={string.Equals(ActiveKey, flat.Item.Key, StringComparison.Ordinal)}
+                style:padding={flat.IndentPadding}
+                tabindex="0"
+                onClick={() => SelectItem(flat.Item)}>
+          @if (string.Equals(ActiveKey, flat.Item.Key, StringComparison.Ordinal)) {
+            <span class="ant-anchor-ink" />
+          }
+          <text class="ant-anchor-link-title">{flat.Item.Title}</text>
+        </button>
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="AnchorToken">
 .ant-anchor {

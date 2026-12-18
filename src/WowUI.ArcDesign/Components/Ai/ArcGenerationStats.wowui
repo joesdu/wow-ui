@@ -1,0 +1,111 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcGenerationStats"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcGenerationStats(
+  double TokensPerSecond = 0.0,
+  int TtftMs = 0,
+  int PromptTokens = 0,
+  int CompletionTokens = 0,
+  double EstimatedCostUsd = 0.0,
+  string? ModelLabel = null,
+  bool Compact = false
+) {
+  return (
+    <div class="arc-genstats" class:arc-genstats-compact={Compact}>
+      @if (!string.IsNullOrEmpty(ModelLabel)) {
+        <div class="arc-genstats-chip arc-genstats-model">
+          <ArcIcon Name={ArcIconName.Cpu} Size={11f} />
+          <text class="arc-genstats-model-text">{ModelLabel}</text>
+        </div>
+      }
+      <div class="arc-genstats-item">
+        <ArcIcon Name={ArcIconName.Zap} Size={11f} />
+        <text class="arc-genstats-value">{SpeedLabel}</text>
+      </div>
+      <div class="arc-genstats-sep" />
+      <div class="arc-genstats-item">
+        <ArcIcon Name={ArcIconName.Timer} Size={11f} />
+        <text class="arc-genstats-label">TTFT</text>
+        <text class="arc-genstats-value">{TtftLabel}</text>
+      </div>
+      <div class="arc-genstats-sep" />
+      <div class="arc-genstats-item">
+        <ArcIcon Name={ArcIconName.Hash} Size={11f} />
+        <text class="arc-genstats-value">{TokenBreakdownLabel}</text>
+      </div>
+      <div class="arc-genstats-sep" />
+      <div class="arc-genstats-item">
+        <ArcIcon Name={ArcIconName.DollarSign} Size={11f} />
+        <text class="arc-genstats-value">{CostLabel}</text>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-genstats {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: {token.GapSM};
+  padding: 5px 10px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtleColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+
+  &.arc-genstats-compact {
+    padding: 3px 8px;
+    gap: 6px;
+  }
+}
+
+.arc-genstats-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceBg};
+  color: {token.AccentColor};
+}
+
+.arc-genstats-model-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-genstats-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  color: {token.TextMuted};
+}
+
+.arc-genstats-label {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-genstats-value {
+  font-family: monospace;
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-genstats-sep {
+  width: 1px;
+  height: 12px;
+  background: {token.BorderColor};
+}
+</style>

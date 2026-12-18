@@ -1,48 +1,48 @@
-@namespace WowUI.Demo.Shared
-@using WowUI.Reactive
+@namespace WowUI.Demo.Shared;
+@using WowUI.Reactive;
 
-<script>
-public Signal<bool> IsGridMode { get; } = new(false);
+@component LayoutShowcaseDemo {
+  public Signal<bool> IsGridMode { get; } = new(false);
 
-public NodeId ShellRef { get; private set; }
-public NodeId GridBoxRef { get; private set; }
-public NodeId HeroCellRef { get; private set; }
-public NodeId FlexBarRef { get; private set; }
-public NodeId FlexItemRef { get; private set; }
-public NodeId CenteredRef { get; private set; }
-public NodeId ScrollAreaRef { get; private set; }
-public NodeId BadgeRef { get; private set; }
-public NodeId SwitchableRef { get; private set; }
-public NodeId TokenShadowCardRef { get; private set; }
-public WowButton? NestedBtnRef { get; private set; }
-</script>
+  public NodeId ShellRef { get; private set; }
+  public NodeId GridBoxRef { get; private set; }
+  public NodeId HeroCellRef { get; private set; }
+  public NodeId FlexBarRef { get; private set; }
+  public NodeId FlexItemRef { get; private set; }
+  public NodeId CenteredRef { get; private set; }
+  public NodeId ScrollAreaRef { get; private set; }
+  public NodeId BadgeRef { get; private set; }
+  public NodeId SwitchableRef { get; private set; }
+  public NodeId TokenShadowCardRef { get; private set; }
+  public WowButton? NestedBtnRef { get; private set; }
 
-<template>
-  <div class="layout-shell" ref={ShellRef}>
-    <div class="grid-board" ref={GridBoxRef}>
-      <div class="hero-cell" ref={HeroCellRef}><text>Hero</text></div>
-      <div class="side-cell"><text>Side</text></div>
+  return (
+    <div class="layout-shell" ref={ShellRef}>
+      <div class="grid-board" ref={GridBoxRef}>
+        <div class="hero-cell" ref={HeroCellRef}><text>Hero</text></div>
+        <div class="side-cell"><text>Side</text></div>
+      </div>
+
+      <div class="flex-bar" ref={FlexBarRef}>
+        <div class="flex-item" ref={FlexItemRef}><text>Item</text></div>
+      </div>
+
+      <div class="centered-box" ref={CenteredRef}><text>Centered</text></div>
+
+      <div class="scroll-panel" ref={ScrollAreaRef}>
+        <div class="badge" ref={BadgeRef}><text>NEW</text></div>
+      </div>
+
+      <div class="mode-box" class:grid-mode={IsGridMode.Value} ref={SwitchableRef}>
+        <text>Mode</text>
+      </div>
+
+      <div class="token-shadow-card" ref={TokenShadowCardRef}>
+        <WowButton ref={NestedBtnRef} Variant="primary" Label="Scoped Child" />
+      </div>
     </div>
-
-    <div class="flex-bar" ref={FlexBarRef}>
-      <div class="flex-item" ref={FlexItemRef}><text>Item</text></div>
-    </div>
-
-    <div class="centered-box" ref={CenteredRef}><text>Centered</text></div>
-
-    <div class="scroll-panel" ref={ScrollAreaRef}>
-      <div class="badge" ref={BadgeRef}><text>NEW</text></div>
-    </div>
-
-    <div class="mode-box" class:grid-mode={IsGridMode.Value} ref={SwitchableRef}>
-      <text>Mode</text>
-    </div>
-
-    <div class="token-shadow-card" ref={TokenShadowCardRef}>
-      <WowButton ref={NestedBtnRef} Variant="primary" Label="Scoped Child" />
-    </div>
-  </div>
-</template>
+  );
+}
 
 <style scoped lang="less" token="AliasToken">
 @grid-col-gap: 12px;

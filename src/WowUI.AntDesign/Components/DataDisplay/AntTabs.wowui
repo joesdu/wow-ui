@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits WowComponent
-@stylekey "AntTabs"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits WowComponent;
+@stylekey "AntTabs";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div class="ant-tabs" />
-</template>
+@component AntTabs() {
+  return (
+    <div class="ant-tabs" />
+  );
+}
 
 <style scoped lang="less" token="TabsToken">
 .ant-tabs {

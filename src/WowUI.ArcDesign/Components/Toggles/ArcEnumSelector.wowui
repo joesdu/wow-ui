@@ -1,0 +1,116 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcEnumSelector"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcEnumSelector<TEnum>(
+  TEnum Value = default,
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool Block = false,
+  bool Disabled = false,
+  Func<TEnum, string>? LabelFormatter = null,
+  Action<TEnum>? OnChange = null
+) where TEnum : struct, Enum {
+  return (
+    <div class="arc-enum-selector"
+         class:arc-enum-selector-block={Block}
+         class:arc-enum-selector-sm={Size == ArcControlSize.Small}
+         class:arc-enum-selector-lg={Size == ArcControlSize.Large}
+         state:disabled={EffectiveDisabled}
+         onKeyDown={HandleKeyDown}>
+      @for (var item in OptionViews; key: item.Index) {
+        <button class="arc-enum-chip"
+                class:arc-enum-chip-selected={item.Selected}
+                class:arc-enum-chip-sm={Size == ArcControlSize.Small}
+                class:arc-enum-chip-lg={Size == ArcControlSize.Large}
+                state:selected={item.Selected}
+                state:checked={item.Selected}
+                state:disabled={EffectiveDisabled}
+                tabindex={EffectiveDisabled ? -1 : 0}
+                onClick={() => Select(item.Value)}>
+          <text class="arc-enum-label">{item.Label}</text>
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcToggleToken">
+.arc-enum-selector {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: {token.TrackPadding};
+  border-radius: {token.TrackRadius};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  background: {token.TrackBg};
+
+  &.arc-enum-selector-block {
+    width: 100%;
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+}
+
+.arc-enum-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0px {token.Global.Space3};
+  border-radius: {token.ItemRadius};
+  border-width: 0px;
+  background: transparent;
+  color: {token.ItemColor};
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+
+  &:hover {
+    color: {token.ItemHoverColor};
+    background: {token.ItemHoverBg};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-enum-chip-selected {
+    background: {token.ItemSelectedBg};
+    color: {token.ItemSelectedColor};
+    box-shadow: {token.ItemSelectedShadow};
+    font-weight: {token.Global.WeightSemibold};
+  }
+
+  &.arc-enum-chip-sm {
+    height: 22px;
+    padding: 0px {token.Global.Space2};
+    font-size: {token.Global.TypeXS};
+  }
+
+  &.arc-enum-chip-lg {
+    height: 36px;
+    padding: 0px {token.Global.Space4};
+    font-size: {token.Global.TypeBase};
+  }
+}
+
+.arc-enum-selector-block .arc-enum-chip {
+  flex-grow: 1;
+}
+
+.arc-enum-label {
+  line-height: 1.2;
+}
+</style>

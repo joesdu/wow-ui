@@ -1,0 +1,203 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAgentStatus"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAgentStatus(
+  string AgentName = "Agent",
+  ArcAgentPhase Phase = ArcAgentPhase.Idle,
+  string? ActivityText = null,
+  int ElapsedMs = 0,
+  bool Compact = false,
+  string? ActiveTool = null,
+  Action? OnClick = null
+) {
+  return (
+    <div class="arc-agent-status"
+         class:arc-agent-status-compact={Compact}
+         class:arc-agent-phase-thinking={Phase == ArcAgentPhase.Thinking}
+         class:arc-agent-phase-running={Phase == ArcAgentPhase.Running}
+         class:arc-agent-phase-waiting={Phase == ArcAgentPhase.Waiting}
+         class:arc-agent-phase-done={Phase == ArcAgentPhase.Done}
+         class:arc-agent-phase-error={Phase == ArcAgentPhase.Error}
+         onClick={HandleClick}>
+      <div class="arc-agent-status-indicator">
+        <ArcIcon Name={ArcAiHelper.PhaseIcon(Phase)}
+                 Size={Compact ? 12f : 14f}
+                 Spin={IsSpinning} />
+      </div>
+      <text class="arc-agent-status-name">{AgentName}</text>
+      <div class="arc-agent-status-phase-badge">
+        <text class="arc-agent-status-phase-text">{PhaseLabel}</text>
+      </div>
+      @if (!string.IsNullOrEmpty(ActiveTool)) {
+        <div class="arc-agent-status-tool-pill">
+          <ArcIcon Name={ArcIconName.Wrench} Size={10f} />
+          <text class="arc-agent-status-tool-text">{ActiveTool}</text>
+        </div>
+      }
+      @if (!string.IsNullOrEmpty(ActivityText) && !Compact) {
+        <text class="arc-agent-status-activity">{ActivityText}</text>
+      }
+      @if (ElapsedMs > 0) {
+        <div class="arc-agent-status-elapsed">
+          <ArcIcon Name={ArcIconName.Timer} Size={11f} />
+          <text class="arc-agent-status-elapsed-text">{ElapsedLabel}</text>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-agent-status {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: {token.GapSM};
+  padding: {token.Global.Space2} {token.Global.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceBg};
+  color: {token.Foreground};
+
+  &.arc-agent-status-compact {
+    padding: 4px 8px;
+    gap: {token.Global.Space1};
+  }
+
+  &.arc-agent-phase-thinking {
+    border-color: {token.ReasoningBorderColor};
+    background: {token.ReasoningSurfaceBg};
+  }
+
+  &.arc-agent-phase-running {
+    border-color: {token.InfoColor};
+    background: {token.InfoSubtleColor};
+  }
+
+  &.arc-agent-phase-waiting {
+    border-color: {token.WarningColor};
+    background: {token.WarningSubtleColor};
+  }
+
+  &.arc-agent-phase-done {
+    border-color: {token.SuccessColor};
+    background: {token.SuccessSubtleColor};
+  }
+
+  &.arc-agent-phase-error {
+    border-color: {token.DangerColor};
+    background: {token.DangerSubtleColor};
+  }
+}
+
+.arc-agent-status-indicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: {token.TextMuted};
+  flex-shrink: 0;
+}
+
+.arc-agent-phase-thinking .arc-agent-status-indicator,
+.arc-agent-phase-running .arc-agent-status-indicator {
+  color: {token.InfoColor};
+}
+
+.arc-agent-phase-waiting .arc-agent-status-indicator {
+  color: {token.WarningColor};
+}
+
+.arc-agent-phase-done .arc-agent-status-indicator {
+  color: {token.SuccessColor};
+}
+
+.arc-agent-phase-error .arc-agent-status-indicator {
+  color: {token.DangerColor};
+}
+
+.arc-agent-status-name {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-agent-status-phase-badge {
+  display: flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: {token.RadiusPill};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+}
+
+.arc-agent-phase-thinking .arc-agent-status-phase-badge,
+.arc-agent-phase-running .arc-agent-status-phase-badge {
+  background: {token.SurfaceBg};
+  color: {token.InfoColor};
+}
+
+.arc-agent-phase-waiting .arc-agent-status-phase-badge {
+  background: {token.SurfaceBg};
+  color: {token.WarningColor};
+}
+
+.arc-agent-phase-done .arc-agent-status-phase-badge {
+  background: {token.SurfaceBg};
+  color: {token.SuccessColor};
+}
+
+.arc-agent-phase-error .arc-agent-status-phase-badge {
+  background: {token.SurfaceBg};
+  color: {token.DangerColor};
+}
+
+.arc-agent-status-phase-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-agent-status-tool-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: {token.RadiusSM};
+  background: {token.ToolCallAccentSubtle};
+  color: {token.ToolCallAccent};
+}
+
+.arc-agent-status-tool-text {
+  font-family: monospace;
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-agent-status-activity {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextSecondary};
+  flex-grow: 1;
+}
+
+.arc-agent-status-elapsed {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 3px;
+  margin: 0px 0px 0px auto;
+  color: {token.TextMuted};
+  flex-shrink: 0;
+}
+
+.arc-agent-status-elapsed-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.TextMuted};
+}
+</style>

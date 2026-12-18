@@ -1,0 +1,159 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMobileListItem"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMobileListItem(
+  string Title = "",
+  string? Subtitle = null,
+  string? TrailingText = null,
+  ArcIconName Icon = ArcIconName.None,
+  bool ShowChevron = false,
+  bool Disabled = false,
+  Action? OnClick = null
+) {
+  return (
+    <div class="arc-mobile-list-item-wrap">
+      <button class="arc-mobile-list-item"
+              class:arc-mobile-list-item-interactive={IsInteractive}
+              state:disabled={Disabled}
+              tabindex={IsInteractive ? 0 : -1}
+              onClick={HandleClick}
+              onKeyDown={HandleKeyDown}>
+        @if (Icon != ArcIconName.None) {
+          <div class="arc-mobile-list-item-icon">
+            <ArcIcon Name={Icon} Size={20f} />
+          </div>
+        }
+        <div class="arc-mobile-list-item-main">
+          @if (!string.IsNullOrEmpty(Title)) {
+            <text class="arc-mobile-list-item-title">{Title}</text>
+          }
+          @if (!string.IsNullOrEmpty(Subtitle)) {
+            <text class="arc-mobile-list-item-subtitle">{Subtitle}</text>
+          }
+        </div>
+        <div class="arc-mobile-list-item-trailing">
+          @if (!string.IsNullOrEmpty(TrailingText)) {
+            <text class="arc-mobile-list-item-trailing-text">{TrailingText}</text>
+          }
+          @if (HasSlot("trailing")) {
+            <div class="arc-mobile-list-item-trailing-slot">
+              <slot name="trailing" />
+            </div>
+          }
+          @if (ShowChevron) {
+            <div class="arc-mobile-list-item-chevron">
+              <ArcIcon Name={ArcIconName.ChevronRight} Size={16f} />
+            </div>
+          }
+        </div>
+      </button>
+      @if (ShowDivider) {
+        <div class="arc-mobile-list-item-divider" />
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMobileToken">
+.arc-mobile-list-item-wrap {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  background: {token.Surface};
+  color: {token.Foreground};
+}
+
+.arc-mobile-list-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+  min-height: {token.ListRowMinHeight};
+  padding: {token.CompactPadding} {token.PaddingX};
+  gap: {token.PaddingY};
+  background: transparent;
+  color: {token.Foreground};
+
+  &.arc-mobile-list-item-interactive:hover {
+    background: {token.SurfaceMuted};
+  }
+
+  &.arc-mobile-list-item-interactive:active {
+    background: {token.AccentSubtle};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+}
+
+.arc-mobile-list-item-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  color: {token.Accent};
+}
+
+.arc-mobile-list-item-main {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 0px;
+  gap: 2px;
+}
+
+.arc-mobile-list-item-title {
+  font-size: {token.FontSizeBase};
+  font-weight: {token.WeightMedium};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-mobile-list-item-subtitle {
+  font-size: {token.FontSizeSM};
+  line-height: {token.LeadingBody};
+  color: {token.TextSecondary};
+}
+
+.arc-mobile-list-item-trailing {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 0;
+  gap: {token.Gap};
+}
+
+.arc-mobile-list-item-trailing-text {
+  font-size: {token.FontSizeSM};
+  color: {token.TextMuted};
+}
+
+.arc-mobile-list-item-trailing-slot {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.arc-mobile-list-item-chevron {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: {token.TextMuted};
+}
+
+.arc-mobile-list-item-divider {
+  height: {token.BorderWidth};
+  margin: 0px 0px 0px {token.PaddingX};
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+</style>

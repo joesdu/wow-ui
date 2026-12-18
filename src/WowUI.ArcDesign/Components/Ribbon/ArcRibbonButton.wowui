@@ -1,0 +1,106 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcRibbonButton"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcRibbonButton(
+  string Label = "",
+  ArcIconName Icon = ArcIconName.None,
+  ArcRibbonButtonSize Size = ArcRibbonButtonSize.Large,
+  bool Active = false,
+  bool Disabled = false,
+  bool Dropdown = false,
+  Action? OnClick = null
+) {
+  return (
+    <button class="arc-ribbon-btn"
+            class:arc-ribbon-btn-large={Size == ArcRibbonButtonSize.Large}
+            class:arc-ribbon-btn-small={Size == ArcRibbonButtonSize.Small}
+            class:arc-ribbon-btn-active={Active}
+            state:selected={Active}
+            state:disabled={EffectiveDisabled}
+            tabindex={EffectiveDisabled ? -1 : 0}
+            onClick={HandleClick}
+            onKeyDown={HandleKeyDown}>
+      @if (Icon != ArcIconName.None) {
+        <ArcIcon Name={Icon} Size={IconSizePx} />
+      }
+      <div class="arc-ribbon-btn-label-row">
+        @if (!string.IsNullOrEmpty(Label)) {
+          <text class="arc-ribbon-btn-label">{Label}</text>
+        }
+        @if (Dropdown) {
+          <ArcIcon Name={ArcIconName.ChevronDown} Size={11f} />
+        }
+      </div>
+    </button>
+  );
+}
+
+<style scoped lang="less" token="ArcRibbonToken">
+.arc-ribbon-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-width: {token.BorderWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.ForegroundColor};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.ButtonHoverBg};
+    border-color: {token.BorderSubtleColor};
+  }
+
+  &:active {
+    background: {token.ButtonActiveBg};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+
+  &.arc-ribbon-btn-large {
+    min-width: {token.LargeButtonMinWidth};
+    height: {token.LargeButtonHeight};
+    padding: 4px {token.GroupPaddingX};
+  }
+
+  &.arc-ribbon-btn-small {
+    flex-direction: row;
+    justify-content: flex-start;
+    height: {token.SmallButtonHeight};
+    padding: 0px {token.GroupPaddingX};
+    gap: {token.SmallGap};
+  }
+
+  &.arc-ribbon-btn-active {
+    background: {token.ButtonSelectedBg};
+    border-color: {token.ButtonSelectedBorderColor};
+    color: {token.AccentColor};
+  }
+}
+
+.arc-ribbon-btn-label-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.arc-ribbon-btn-label {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.Global.WeightMedium};
+  line-height: 1.2;
+}
+
+.arc-ribbon-btn-small .arc-ribbon-btn-label {
+  font-size: {token.FontSizeSM};
+}
+</style>

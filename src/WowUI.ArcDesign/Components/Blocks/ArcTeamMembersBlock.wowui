@@ -1,0 +1,262 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTeamMembersBlock"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTeamMembersBlock(
+  IReadOnlyList<ArcTeamMember>? Members = null,
+  string InviteEmail = "",
+  bool Compact = false,
+  Action<string>? OnInvite = null,
+  Action<ArcTeamMember>? OnRemoveMember = null
+) {
+  return (
+    <div class="arc-team-root" class:arc-team-compact={Compact}>
+      <div class="arc-team-head">
+        <div class="arc-team-title-row">
+          <div class="arc-team-icon-mark">
+            <ArcIcon Name={ArcIconName.Users} Size={15f} />
+          </div>
+          <div class="arc-team-copy">
+            <text class="arc-team-title">Team Members</text>
+            <text class="arc-team-subtitle">Manage workspace access, roles, and pending invitations.</text>
+          </div>
+        </div>
+        <ArcBadge Count={SafeMembers.Count} Status={ArcStatus.Info} Pill={true} />
+      </div>
+
+      <div class="arc-team-divider" />
+
+      <div class="arc-team-invite-section">
+        <div class="arc-team-invite-row">
+          <div class="arc-team-invite-input">
+            <ArcInput Value={InviteEmail}
+                      Placeholder="teammate@company.com"
+                      PrefixIcon={ArcIconName.Mail}
+                      Size={Compact ? ArcControlSize.Small : ArcControlSize.Medium}
+                      Status={HasInviteError ? ArcStatus.Danger : ArcStatus.Default}
+                      OnChange={HandleInviteEmailChange}
+                      OnSubmit={HandleInviteSubmit} />
+          </div>
+          <ArcButton Text="Invite"
+                     Variant={ArcButtonVariant.Primary}
+                     Size={Compact ? ArcControlSize.Small : ArcControlSize.Medium}
+                     Icon={ArcIconName.Plus}
+                     OnClick={HandleInviteClick} />
+        </div>
+        @if (!string.IsNullOrEmpty(InviteFeedback)) {
+          <ArcAlert Status={HasInviteError ? ArcStatus.Danger : ArcStatus.Success}
+                    Title={HasInviteError ? "Invalid email" : "Invitation sent"}
+                    Description={InviteFeedback} />
+        }
+      </div>
+
+      <div class="arc-team-divider" />
+
+      <div class="arc-team-list">
+        @if (SafeMembers.Count == 0) {
+          <div class="arc-team-empty">
+            <text class="arc-team-empty-text">No team members yet. Invite your first collaborator above.</text>
+          </div>
+        } @else {
+          @for (var member in SafeMembers; key: member.Id) {
+            <div class="arc-team-row">
+              <div class="arc-team-member-info">
+                <ArcAvatar Name={member.Name}
+                           Size={Compact ? ArcAvatarSize.SM : ArcAvatarSize.MD}
+                           StatusDot={member.Presence} />
+                <div class="arc-team-member-copy">
+                  <text class="arc-team-member-name">{member.Name}</text>
+                  <text class="arc-team-member-email">{member.Email}</text>
+                </div>
+              </div>
+              <div class="arc-team-member-actions">
+                <ArcBadge Text={member.Role} Status={ArcBlockHelpers.StatusFromRole(member.Role)} />
+                <ArcButton Variant={ArcButtonVariant.Ghost}
+                           Size={ArcControlSize.Small}
+                           Icon={ArcIconName.Trash2}
+                           Disabled={!member.CanRemove}
+                           OnClick={() => RemoveMember(member)} />
+              </div>
+            </div>
+          }
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcBlockToken">
+.arc-team-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  background: {token.Surface};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+}
+
+.arc-team-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space3};
+  padding: {token.BlockPaddingCompact} {token.BlockPadding};
+}
+
+.arc-team-compact .arc-team-head {
+  padding: {token.Space2} {token.BlockPaddingCompact};
+}
+
+.arc-team-title-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+}
+
+.arc-team-icon-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: {token.RadiusControl};
+  background: {token.AccentSubtle};
+  color: {token.Accent};
+  flex-shrink: 0;
+}
+
+.arc-team-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.arc-team-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-team-subtitle {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-team-divider {
+  height: 1px;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-team-invite-section {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+  padding: {token.BlockPaddingCompact} {token.BlockPadding};
+  background: {token.SurfaceMuted};
+}
+
+.arc-team-compact .arc-team-invite-section {
+  padding: {token.Space2} {token.BlockPaddingCompact};
+}
+
+.arc-team-invite-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-team-invite-input {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 0px;
+}
+
+.arc-team-list {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space2} {token.BlockPadding};
+  gap: {token.Space1};
+}
+
+.arc-team-compact .arc-team-list {
+  padding: {token.Space1} {token.BlockPaddingCompact};
+}
+
+.arc-team-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space3};
+  padding: {token.Space2};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+  }
+}
+
+.arc-team-compact .arc-team-row {
+  padding: {token.Space1} {token.Space2};
+}
+
+.arc-team-member-info {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+  min-width: 0px;
+  flex-grow: 1;
+}
+
+.arc-team-member-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0px;
+}
+
+.arc-team-member-name {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-team-member-email {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-team-member-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  flex-shrink: 0;
+}
+
+.arc-team-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Space5};
+}
+
+.arc-team-empty-text {
+  font-size: {token.TypeSM};
+  color: {token.TextMuted};
+}
+</style>

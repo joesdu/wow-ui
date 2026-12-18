@@ -1,0 +1,142 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcRadioGroup"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcRadioGroup<TValue>(
+  IReadOnlyList<ArcRadioOption<TValue>>? Options = null,
+  TValue? Value = default,
+  ArcOrientation Orientation = ArcOrientation.Vertical,
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool Disabled = false,
+  Action<TValue>? OnChange = null
+) {
+  return (
+    <div class="arc-radio-group"
+         class:arc-radio-group-horizontal={Orientation == ArcOrientation.Horizontal}
+         class:arc-radio-group-sm={Size == ArcControlSize.Small}
+         class:arc-radio-group-lg={Size == ArcControlSize.Large}
+         state:disabled={EffectiveDisabled}
+         data-orientation={Orientation == ArcOrientation.Horizontal ? "horizontal" : "vertical"}
+         onKeyDown={HandleKeyDown}>
+      @for (var opt in OptionViews; key: opt.Index) {
+        <button class="arc-radio-item"
+                class:arc-radio-item-selected={opt.Selected}
+                state:checked={opt.Selected}
+                state:selected={opt.Selected}
+                state:disabled={opt.Disabled}
+                tabindex={opt.Disabled ? -1 : 0}
+                onClick={() => SelectIndex(opt.Index)}>
+          <div class="arc-radio-circle"
+               class:arc-radio-circle-selected={opt.Selected}>
+            @if (opt.Selected) {
+              <div class="arc-radio-dot" />
+            }
+          </div>
+          <div class="arc-radio-content">
+            <text class="arc-radio-label">{opt.Label}</text>
+            @if (!string.IsNullOrEmpty(opt.Description)) {
+              <text class="arc-radio-desc">{opt.Description}</text>
+            }
+          </div>
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcToggleToken">
+.arc-radio-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: {token.Global.Space2};
+
+  &.arc-radio-group-horizontal {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: {token.Global.Space4};
+  }
+}
+
+.arc-radio-item {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: {token.Global.Space2};
+  padding: 2px 4px;
+  border-width: 0px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.Foreground};
+
+  &:focus-visible .arc-radio-circle {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+}
+
+.arc-radio-circle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: {token.RadioSize};
+  height: {token.RadioSize};
+  margin: 2px 0px 0px 0px;
+  border-radius: {token.RadiusPill};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderStrong};
+  background: {token.Surface};
+
+  &:hover {
+    border-color: {token.ControlOn};
+  }
+
+  &.arc-radio-circle-selected {
+    border-color: {token.ControlOn};
+    background: {token.ControlOn};
+  }
+}
+
+.arc-radio-dot {
+  width: {token.RadioDotSize};
+  height: {token.RadioDotSize};
+  border-radius: {token.RadiusPill};
+  background: {token.ControlGlyph};
+}
+
+.arc-radio-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.arc-radio-label {
+  font-size: {token.Global.TypeBase};
+  font-weight: {token.Global.WeightRegular};
+  line-height: {token.Global.LeadingBody};
+  color: {token.Foreground};
+}
+
+.arc-radio-group-sm .arc-radio-label {
+  font-size: {token.Global.TypeSM};
+}
+
+.arc-radio-group-lg .arc-radio-label {
+  font-size: {token.Global.TypeLG};
+}
+
+.arc-radio-desc {
+  font-size: {token.Global.TypeSM};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondary};
+}
+</style>

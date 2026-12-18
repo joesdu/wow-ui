@@ -64,10 +64,37 @@ public sealed class BrowserShowcaseHost : IDisposable
         };
         App.Mount(Arena, Root);
 
-        // Promote ShowcaseApp's top-level cards to RepaintBoundaries so static cards reuse cached SKPicture layers.
+        LucideCard = new BrowserLucideCard
+        {
+            OnIconClicked = _ => RequestBrowserRender()
+        };
+
+        // Insert BrowserLucideCard right before the telemetry bar inside ShowcaseApp's root shell,
+        // tighten the counter card height so the full showcase + 20 Lucide icons fit in 720p viewports,
+        // and promote top-level cards to RepaintBoundaries so static cards reuse cached SKPicture layers.
         if (!App.RootNode.IsNone && Arena.IsAlive(App.RootNode))
         {
+            var telemetryBar = NodeId.None;
+            var childIdx = 0;
             var section = Arena.GetTopology(App.RootNode).FirstChild;
+            while (!section.IsNone)
+            {
+                var next = Arena.GetTopology(section).NextSibling;
+                if (childIdx == 2)
+                {
+                    StyleResolver.SetInlineStyle(Arena, section, new StyleDeclaration { Height = 142f });
+                }
+                if (next.IsNone)
+                {
+                    telemetryBar = section;
+                }
+                childIdx++;
+                section = next;
+            }
+
+            LucideCard.Mount(Arena, App.RootNode, telemetryBar);
+
+            section = Arena.GetTopology(App.RootNode).FirstChild;
             while (!section.IsNone)
             {
                 Arena.SetBoundaries(section, Arena.GetBoundaries(section) | NodeBoundaryFlags.RepaintBoundary);
@@ -120,6 +147,9 @@ public sealed class BrowserShowcaseHost : IDisposable
     /// <summary>Mounted <see cref="ShowcaseApp"/> component instance.</summary>
     public ShowcaseApp App { get; }
 
+    /// <summary>Mounted on-demand <see cref="BrowserLucideCard"/> showcasing 20 Lucide v1.94.0 GPU icons.</summary>
+    public BrowserLucideCard LucideCard { get; }
+
     /// <summary>True when AntD Dark theme is currently active.</summary>
     public bool IsDarkTheme => _isDarkTheme;
 
@@ -143,6 +173,7 @@ public sealed class BrowserShowcaseHost : IDisposable
             ? $"Theme: AntD Dark ({_primaryHex}) | Skwasm / SkiaSharp 3.119.4"
             : $"Theme: AntD Light ({_primaryHex}) | Skwasm / SkiaSharp 3.119.4";
         App.ApplyTheme(Arena, theme, _configProvider.StyleCache);
+        LucideCard.ApplyTheme(Arena, theme, _configProvider.StyleCache);
         UpdateTelemetryLine();
         Arena.MarkDirty(Root, DirtyFlags.Layout | DirtyFlags.Paint);
         RequestBrowserRender();
@@ -250,6 +281,8 @@ public sealed class BrowserShowcaseHost : IDisposable
         PlatformHost.Events.WheelEventReceived -= OnBrowserWheelEvent;
         PlatformHost.Events.KeyEventReceived -= OnBrowserKeyEvent;
         PlatformHost.ViewportResized -= OnBrowserViewportResized;
+        LucideCard.Unmount(Arena);
+        LucideCard.Dispose();
         App.Unmount(Arena);
         App.Dispose();
         PlatformHost.Dispose();

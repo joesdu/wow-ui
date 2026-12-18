@@ -1,0 +1,125 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcLiquidTabBar"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcLiquidTabBar(
+  IReadOnlyList<ArcSpecialTabItem>? Items = null,
+  string? ActiveKey = null,
+  Action<string>? OnChange = null
+) {
+  return (
+    <div ref={_trackNode}
+         class="arc-liquid-tabbar"
+         tabindex="0"
+         onKeyDown={HandleKeyDown}>
+      @if (ActiveIndex >= 0) {
+        <div ref={_pillNode}
+             class="arc-liquid-tabbar-pill"
+             style:translateX={IndicatorX}
+             style:width={IndicatorWidth} />
+      }
+      @for (var tab in TabViews; key: tab.Item.Key) {
+        <button class="arc-liquid-tab"
+                class:arc-liquid-tab-active={tab.Active}
+                state:selected={tab.Active}
+                state:disabled={tab.Item.Disabled}
+                tabindex={tab.Item.Disabled ? -1 : 0}
+                onClick={() => SelectTab(tab.Item.Key)}>
+          @if (tab.Item.Icon != ArcIconName.None) {
+            <ArcIcon Name={tab.Item.Icon} Size={15f} />
+          }
+          <text class="arc-liquid-tab-label">{tab.Item.Label}</text>
+          @if (!string.IsNullOrEmpty(tab.Item.Badge)) {
+            <div class="arc-liquid-tab-badge">
+              <text class="arc-liquid-tab-badge-text">{tab.Item.Badge}</text>
+            </div>
+          }
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-liquid-tabbar {
+  display: flex;
+  position: relative;
+  flex-direction: row;
+  align-items: center;
+  padding: 4px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusPill};
+  background: {token.GlassTrackBg};
+  box-shadow: {token.GlassShadow};
+  overflow: hidden;
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-liquid-tabbar-pill {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0px;
+  z-index: 1;
+  border-width: {token.EdgeWidth};
+  border-color: {token.Accent};
+  border-radius: {token.RadiusPill};
+  background: {token.Accent};
+  box-shadow: {token.GlowShadow};
+}
+
+.arc-liquid-tab {
+  display: flex;
+  position: relative;
+  z-index: 2;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-width: 92px;
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space3};
+  gap: {token.Space2};
+  border-radius: {token.RadiusPill};
+  background: transparent;
+  color: {token.TextSecondary};
+
+  &:hover {
+    color: {token.Foreground};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-liquid-tab-active {
+    color: {token.AccentForeground};
+  }
+}
+
+.arc-liquid-tab-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  line-height: {token.LeadingDisplay};
+}
+
+.arc-liquid-tab-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: {token.RadiusPill};
+  background: {token.GlassHoverBg};
+}
+
+.arc-liquid-tab-badge-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+}
+</style>

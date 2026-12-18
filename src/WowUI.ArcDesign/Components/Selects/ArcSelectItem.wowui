@@ -1,0 +1,84 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSelectItem"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSelectItem(
+  string Label = "",
+  string? Description = null,
+  ArcIconName Icon = ArcIconName.None,
+  bool Selected = false,
+  bool Disabled = false,
+  Action? OnClick = null
+) {
+  return (
+    <button class="arc-select-item"
+            class:arc-select-item-selected={Selected}
+            class:arc-select-item-disabled={Disabled}
+            state:disabled={Disabled}
+            state:selected={Selected}
+            tabindex={Disabled ? -1 : 0}
+            onClick={HandleClick}
+            onKeyDown={HandleKeyDown}>
+      @if (Icon != ArcIconName.None) {
+        <ArcIcon Name={Icon} Size={15f} />
+      }
+      <div class="arc-select-item-content">
+        <text class="arc-select-item-label">{Label}</text>
+        @if (!string.IsNullOrEmpty(Description)) {
+          <text class="arc-select-item-desc">{Description}</text>
+        }
+      </div>
+      @if (Selected) {
+        <ArcIcon Name={ArcIconName.Check} Size={14f} />
+      }
+    </button>
+  );
+}
+
+<style scoped lang="less" token="ArcSelectToken">
+.arc-select-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: {token.OptionHeight};
+  padding: {token.OptionPaddingY} {token.OptionPaddingX};
+  gap: {token.Global.Space2};
+  border-radius: {token.Global.RadiusSM};
+  background: transparent;
+  color: {token.Global.Foreground};
+
+  &:hover {
+    background: {token.OptionHoverBg};
+  }
+
+  &.arc-select-item-selected {
+    background: {token.OptionSelectedBg};
+    color: {token.OptionSelectedFg};
+    font-weight: {token.Global.WeightMedium};
+  }
+
+  &.arc-select-item-disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-select-item-content {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 2px;
+}
+
+.arc-select-item-label {
+  font-size: {token.Global.TypeBase};
+  color: {token.Global.Foreground};
+}
+
+.arc-select-item-desc {
+  font-size: {token.Global.TypeXS};
+  color: {token.Global.TextMuted};
+}
+</style>

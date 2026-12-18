@@ -1,13 +1,15 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div class="ant-app">
-    <slot />
-  </div>
-</template>
+@component AntApp() {
+  return (
+    <div class="ant-app">
+      <slot />
+    </div>
+  );
+}
 
 <style scoped lang="less" token="AliasToken">
 .ant-app {

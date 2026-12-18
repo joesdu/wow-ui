@@ -1,0 +1,152 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTextarea"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTextarea(
+  string Value = "",
+  string? Placeholder = null,
+  int Rows = 4,
+  int? MaxLength = null,
+  bool ShowCount = false,
+  bool AutoResize = false,
+  ArcStatus Status = ArcStatus.Default,
+  bool Disabled = false,
+  bool ReadOnly = false,
+  Action<string>? OnChange = null
+) {
+  return (
+    <div class="arc-textarea-root">
+      <div class="arc-textarea-box"
+           class:arc-textarea-focused={IsFocused}
+           class:arc-textarea-readonly={ReadOnly}
+           class:arc-textarea-status-info={Status == ArcStatus.Info}
+           class:arc-textarea-status-success={Status == ArcStatus.Success}
+           class:arc-textarea-status-warning={Status == ArcStatus.Warning}
+           class:arc-textarea-status-danger={Status == ArcStatus.Danger}
+           state:disabled={Disabled}
+           style:height={EffectiveHeight}>
+        <input ref={_inputNode}
+               class="arc-textarea-control"
+               class:arc-textarea-placeholder={IsShowingPlaceholder}
+               state:disabled={Disabled}
+               onFocus={HandleFocus}
+               onBlur={HandleBlur}
+               onKeyDown={HandleKeyDown}
+               onTextInput={HandleTextInput}
+               onPointerDown={HandlePointerDown} />
+      </div>
+      @if (ShowCount) {
+        <div class="arc-textarea-footer">
+          <text class="arc-textarea-count"
+                class:arc-textarea-count-limit={IsAtMaxLength}>{CountLabel}</text>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFieldToken">
+.arc-textarea-root {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+}
+
+.arc-textarea-box {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  padding: {token.PaddingYMD} {token.PaddingXMD};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+  overflow: auto;
+
+  &:hover {
+    border-color: {token.BorderHover};
+  }
+
+  &.arc-textarea-focused {
+    border-color: {token.BorderFocus};
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-textarea-status-info {
+    border-color: {token.Info};
+  }
+
+  &.arc-textarea-status-success {
+    border-color: {token.Success};
+
+    &.arc-textarea-focused {
+      border-color: {token.Success};
+      box-shadow: {token.SuccessFocusShadow};
+    }
+  }
+
+  &.arc-textarea-status-warning {
+    border-color: {token.Warning};
+
+    &.arc-textarea-focused {
+      border-color: {token.Warning};
+      box-shadow: {token.WarningFocusShadow};
+    }
+  }
+
+  &.arc-textarea-status-danger {
+    border-color: {token.Danger};
+
+    &.arc-textarea-focused {
+      border-color: {token.Danger};
+      box-shadow: {token.DangerFocusShadow};
+    }
+  }
+
+  &.arc-textarea-readonly {
+    background: {token.SurfaceMuted};
+  }
+
+  &:disabled {
+    background: {token.DisabledBg};
+    border-color: {token.BorderSubtle};
+    opacity: 0.6;
+    box-shadow: none;
+  }
+}
+
+.arc-textarea-control {
+  flex-grow: 1;
+  min-width: 0px;
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.FontSizeMD};
+  line-height: {token.LineHeight};
+
+  &.arc-textarea-placeholder {
+    color: {token.PlaceholderColor};
+  }
+
+  &:disabled {
+    color: {token.DisabledText};
+  }
+}
+
+.arc-textarea-footer {
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-end;
+}
+
+.arc-textarea-count {
+  font-size: {token.FontSizeXS};
+  color: {token.TextSecondary};
+
+  &.arc-textarea-count-limit {
+    color: {token.Danger};
+  }
+}
+</style>

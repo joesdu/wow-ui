@@ -1,0 +1,62 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcGradientMesh"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcGradientMesh(
+  float WidthPx = 360f,
+  float HeightPx = 220f,
+  ColorRgba? Color1 = null,
+  ColorRgba? Color2 = null,
+  ColorRgba? Color3 = null,
+  ColorRgba? Color4 = null,
+  int Seed = 42,
+  float Opacity = 0.85f
+) {
+  return (
+    <div class="arc-gmesh"
+         style:width={ResolvedWidth}
+         style:height={ResolvedHeight}>
+      <path ref={_canvasNode}
+            class="arc-gmesh-canvas"
+            style:width={ResolvedWidth}
+            style:height={ResolvedHeight} />
+      <div class="arc-gmesh-content">
+        <slot />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-gmesh {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusSurface};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+}
+
+.arc-gmesh-canvas {
+  display: flex;
+  position: absolute;
+  inset: 0px;
+  z-index: 0;
+}
+
+.arc-gmesh-content {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  flex-grow: 1;
+  padding: {token.CardPadding};
+  gap: {token.Space2};
+  z-index: 1;
+}
+</style>

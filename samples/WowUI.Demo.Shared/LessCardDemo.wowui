@@ -1,26 +1,24 @@
-@namespace WowUI.Demo.Shared
-@using WowUI.Reactive
+@namespace WowUI.Demo.Shared;
+@using WowUI.Reactive;
 
-@param string Heading = "Compile-Time LESS Demo"
+@component LessCardDemo(string Heading = "Compile-Time LESS Demo") {
+  public Signal<bool> IsActive { get; } = new(false);
 
-<script>
-public Signal<bool> IsActive { get; } = new(false);
-
-public void Toggle()
-{
+  public void Toggle()
+  {
     IsActive.Value = !IsActive.Value;
-}
-</script>
+  }
 
-<template>
-  <div class="less-card" class:active={IsActive.Value}>
-    <text class="less-title">{Heading}</text>
-    <div class="less-row">
-      <button class="less-btn less-btn-primary" onClick={Toggle}>Primary</button>
-      <span class="less-badge" class:active={IsActive.Value}>LESS</span>
+  return (
+    <div class="less-card" class:active={IsActive.Value}>
+      <text class="less-title">{Heading}</text>
+      <div class="less-row">
+        <button class="less-btn less-btn-primary" onClick={Toggle}>Primary</button>
+        <span class="less-badge" class:active={IsActive.Value}>LESS</span>
+      </div>
     </div>
-  </div>
-</template>
+  );
+}
 
 <style scoped lang="less" token="AliasToken">
 // Scoped LESS variables + Design Token bindings

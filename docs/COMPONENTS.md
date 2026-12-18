@@ -1,9 +1,10 @@
 # WowUI 组件库与 Design Token 目录（Components & Tokens）
 
-本文档汇总 WowUI 的两层控件体系：
+本文档汇总 WowUI 的三层控件与图标体系：
 
 1. **基础原语层（`WowUI.Controls`）**：滚动物理、虚拟化列表、弹层定位、Portal 浮层管理、文本编辑状态机与纯 C# 声明式构建 API。
 2. **完整 Ant Design v5/v6 组件库（`WowUI.AntDesign`）**：全面覆盖 [ant.design/components/overview](https://ant.design/components/overview) 全部 **7 大分类 70 个组件**（共 **102 组 `.wowui` + `.wowui.cs` 单文件与代码后置组件**，含跨平台无边框标题栏 `AntWindowTitleBar`、**57 组 `[DesignToken]` 组件 Token** 及源生成 `*TokenPatch`、86 个内置原生 GPU 矢量图标与纯 C# ISO/IEC 18004 QRCode 编码器）。
+3. **官方 Lucide 原生 GPU 矢量图标库（`WowUI.Lucide.Icons`）**：同步上游 Lucide **`v1.94.0`** 全部 **2,199 个矢量图标**与 **325 个官方别名**，与 `WowUI.AntDesign` 解耦、零反射、三层按需 Native AOT Tree-Shaking，完整指南见 [docs/LUCIDE_ICONS.md](LUCIDE_ICONS.md)。
 
 ---
 
@@ -23,7 +24,7 @@
 
 ## 2. 主题系统、代码后置与统一注册表
 
-- **文件组织**：每个 Ant Design 组件均以 `AntXxx.wowui`（声明式模板 + `<style scoped lang="less" token="...">`）配合同名代码后置 `AntXxx.wowui.cs`（`partial class`，承接事件、状态机、键盘导航与 `ScopedState<T>` 多窗口调度器安全状态）编写，由 `WowUiSourceGenerator` 在编译期零反射生成，Native AOT **0 个 IL 警告**。
+- **文件组织**：全部 102 个 Ant Design 组件均采用新一代 C+D `@component` 语法（`AntXxx.wowui`：`@component Name(...) { return (...); }` + `<style scoped lang="less" token="...">`）配合同名代码后置 `AntXxx.wowui.cs`（`partial class`，承接事件、状态机、键盘导航与 `ScopedState<T>` 多窗口调度器安全状态）编写，由 `WowUiSourceGenerator` 在编译期零反射生成，Native AOT **0 个 IL 警告**。
 - **`AntConfigProvider` + `ConfigProvider`**：支持嵌套主题作用域、实时切换 Light / Dark / Compact 算法、自定义品牌色、组件级 `*TokenPatch` 覆写，以及 `ComponentSize` / `ComponentDisabled` / `Direction` (LTR/RTL) / `AntLocale`（内置 `EnUS` / `ZhCN`）环境级联。
 - **`AntdFullThemeRegistry.RegisterAllComponents(coordinator, config)`**：一键向 `ThemeSwitchCoordinator` 注册全部 70+ 组件作用域样式表，维持按已挂载类型 $O(K)$ 零分配主题切换。
 
@@ -154,16 +155,46 @@
 
 ---
 
-## 5. 运行交互式 Component Gallery
+## 5. 官方扩展图标库：`WowUI.Lucide.Icons`
+
+除 `WowUI.AntDesign` 内置的 86 个 `AntIcon` 图标外，WowUI 提供独立的原生 GPU 矢量图标包 **`WowUI.Lucide.Icons`**（仅依赖 `WowUI.Controls`）：
+
+- **全量覆盖与双层保真**：同步上游 Lucide **`v1.94.0`** 全部 **2,199 个图标** + **325 个官方别名**（304 个独立别名类零重复复用 `TargetClass.Data`），支持 27 个含 `fill="currentColor"` 双层着色图标（如 `LucidePalette`、`LucideBrainCircuit`、`LucideVault`）。
+- **三层按需导入与 Native AOT Tree-Shaking**：
+  1. 直接使用独立图标类（`.wowui` `<LucideHouse />` / `@using House = WowUI.Lucide.Icons.LucideHouse;` 或纯 C# `Lucide.Icon<LucideHouse>()`、`b.Lucide<LucideSearch>()`），未引用图标自动 100% 裁剪；
+  2. 数据驱动场景使用 `LucideIconRegistry` 子集动态查找（`<LucideIcon Registry={reg} Name="house" />`），兼顾按名解析与零膨胀；
+  3. 仅在全量图标选择器场景按需显式引入 `WowUI.Lucide.Icons.Catalog.LucideIconCatalog`。
+- **Design Token 与动效联动**：内置 `[DesignToken] LucideIconToken` + 源生成 `LucideIconTokenPatch` 与 `LucideIconConfig`，支持直接绑定 `ConfigProvider.Theme`、自动继承 `currentColor`、`AbsoluteStrokeWidth` 恒定线宽及遵循 `SeedToken.Motion` 的 `Spin` 旋转动画。
+- **详细文档与上游同步脚本**：参见 [docs/LUCIDE_ICONS.md](LUCIDE_ICONS.md) 与 [`tools/Sync-LucideIcons.ps1`](../tools/Sync-LucideIcons.ps1)。
+
+---
+
+## 6. Ant Design 扩展生态组件库（Mobile / Charts / X / Web3）
+
+除桌面端 `WowUI.AntDesign` 外，WowUI 同步提供 4 个原生零反射、Native AOT 兼容的 Ant Design 生态库（全面基于 C+D `@component` 与纯 C# `DeclarativeComponent` 双向互操作）：
+
+| 库名 | 对标官网 | 核心内容与依赖边界 |
+| :--- | :--- | :--- |
+| **`WowUI.AntDesign.Mobile`** | [mobile.ant.design](https://mobile.ant.design) | 零桌面 `WowUI.AntDesign` 依赖（仅依赖 `WowUI.Controls`）；完整覆盖 8 大类 **69 个官方组件**（84 个公开类、15 组 C+D `.wowui` + `.wowui.cs`、30 个移动端 GPU 矢量图标、`[DesignToken] AdmThemeToken`、`AdmConfigProvider` 与 44–52dp 触控/SafeArea 适配）；`samples/WowUI.Demo.Mobile` 已彻底解耦桌面库改用本库 |
+| **`WowUI.AntDesign.Charts`** | [charts.ant.design](https://charts.ant.design/components/overview) | 零第三方图表依赖（仅依赖 `WowUI.Controls`）；纯 C# 原生 GPU `VectorPath` 图表引擎，覆盖全部 **28 类统计图**（33 个具体类）、**8 类关系图**与 **`DotMapChart`**（共 **37 族 / 42 个图表类**）+ C+D `ChartContainer`、`[DesignToken] ChartThemeToken`、AntV 10 色盘、图例过滤与悬停/点击命中 |
+| **`WowUI.AntDesign.X`** | [x.ant.design](https://x.ant.design/components/introduce) | 基于 RICH AI 范式（依赖 `WowUI.AntDesign` + `WowUI.Controls`）；包含 `XProvider`、`XBubble`/`XBubbleList`、`XSender`、`XConversations`、`XPrompts`、`XWelcome`、`XSuggestion`、`XAttachments`、`XFileCard`、`XThink`、`XThoughtChain`、`XSources`、`XActions`、`XCodeHighlighter`、`XMermaid`（原生 GPU 矢量流程图/时序图）、`XNotification` 以及零反射流式 SDK（`XStream` SSE/NDJSON、`XRequest`、`XAgent`、`XChatController`） |
+| **`WowUI.AntDesign.Web3`** | [web3.ant.design](https://web3.ant.design/components/overview) | UI 与链适配器彻底解耦（依赖 `WowUI.AntDesign` + `WowUI.Controls`）；提供 `Web3ConfigProvider`、12 条主流链与 9 款钱包预设、EVM/Solana/Bitcoin/TON/Sui/TRON 6 大链族适配器基类与 `Web3MockAdapter`，以及全部 **12 个官方组件**（`Web3Connector`、`Web3ConnectButton`、`Web3ConnectModal`、`Web3Address`、`Web3BrowserLink`、`Web3CryptoPrice`、`Web3NftImage`、`Web3NftCard`、`Web3TokenSelect`、`Web3CryptoInput`、`Web3Swap`、`Web3PayPanel`，内置 `AntQRCode` 二维码支持与 `BigInteger` 精确代币格式化） |
+
+---
+
+## 7. 运行交互式 Component Gallery
 
 ```powershell
-# 启动交互式 Vulkan GPU 窗口（同屏展示全部 7 大类组件与实时主题编辑器）
+# 启动交互式 Vulkan GPU 窗口（同屏展示全部 7 大类 AntD 组件、Lucide v1.94.0 图标展示与实时主题编辑器）
 dotnet run --project samples/WowUI.Demo.Gallery
 
 # 指定主题并导出截屏
 dotnet run --project samples/WowUI.Demo.Gallery -- --theme light --screenshot artifacts\gallery-light.bmp
 dotnet run --project samples/WowUI.Demo.Gallery -- --theme dark --screenshot artifacts\gallery-dark.bmp
 dotnet run --project samples/WowUI.Demo.Gallery -- --theme compact --primary #722ED1 --screenshot artifacts\gallery-compact.bmp
+
+# 跳转到 General 页面查看 AntIcon 与 Lucide Icons 原生 GPU 矢量展示
+dotnet run --project samples/WowUI.Demo.Gallery -- --page general --theme light
 
 # 无头自动化校验
 dotnet run --project samples/WowUI.Demo.Gallery -- --headless

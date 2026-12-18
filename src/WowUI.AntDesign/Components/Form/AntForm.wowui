@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@stylekey "AntForm"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@stylekey "AntForm";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div class="ant-form" />
-</template>
+@component AntForm() {
+  return (
+    <div class="ant-form" />
+  );
+}
 
 <style scoped lang="less" token="FormToken">
 .ant-form {

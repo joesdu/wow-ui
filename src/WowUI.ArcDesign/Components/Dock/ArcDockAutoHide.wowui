@@ -1,0 +1,222 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcDockAutoHide"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcDockAutoHide(
+  ArcDockAutoHideEdge Edge = ArcDockAutoHideEdge.Left,
+  IReadOnlyList<ArcDockPaneModel>? Panes = null,
+  string? ExpandedPaneId = null,
+  Action<string?>? OnTogglePane = null
+) {
+  return (
+    <div class="arc-dock-autohide"
+         class:arc-dock-autohide-left={Edge == ArcDockAutoHideEdge.Left}
+         class:arc-dock-autohide-right={Edge == ArcDockAutoHideEdge.Right}
+         class:arc-dock-autohide-bottom={Edge == ArcDockAutoHideEdge.Bottom}
+         onKeyDown={HandleKeyDown}>
+      <div class="arc-dock-autohide-strip"
+           class:arc-dock-autohide-strip-horizontal={Edge == ArcDockAutoHideEdge.Bottom}>
+        @for (var entry in IndexedPanes; key: entry.Pane.PaneId) {
+          <button class="arc-dock-autohide-item"
+                  class:arc-dock-autohide-item-active={entry.IsExpanded}
+                  state:selected={entry.IsExpanded}
+                  tabindex="0"
+                  onClick={() => TogglePane(entry.Pane.PaneId)}>
+            @if (entry.Pane.Icon != ArcIconName.None) {
+              <ArcIcon Name={entry.Pane.Icon} Size={13f} />
+            }
+            <text class="arc-dock-autohide-label">{entry.Pane.Title}</text>
+          </button>
+        }
+      </div>
+      @if (ExpandedPane is not null) {
+        <div class="arc-dock-autohide-flyout"
+             class:arc-dock-autohide-flyout-bottom={Edge == ArcDockAutoHideEdge.Bottom}>
+          <div class="arc-dock-autohide-flyout-header">
+            <div class="arc-dock-autohide-flyout-title-wrap">
+              @if (ExpandedPane is { Icon: not ArcIconName.None }) {
+                <ArcIcon Name={ExpandedPane?.Icon ?? ArcIconName.None} Size={13f} />
+              }
+              <text class="arc-dock-autohide-flyout-title">{ExpandedPane?.Title ?? string.Empty}</text>
+            </div>
+            <div class="arc-dock-autohide-flyout-actions">
+              @if (OnPinPane is not null && ExpandedPane?.CanPin == true) {
+                <button class="arc-dock-autohide-action"
+                        tabindex="0"
+                        onClick={HandlePinExpanded}>
+                  <ArcIcon Name={ArcIconName.Pin} Size={12f} />
+                </button>
+              }
+              <button class="arc-dock-autohide-action"
+                      tabindex="0"
+                      onClick={Collapse}>
+                <ArcIcon Name={ArcIconName.X} Size={12f} />
+              </button>
+            </div>
+          </div>
+          <div class="arc-dock-autohide-divider" />
+          <div ref={_flyoutHostNode} class="arc-dock-autohide-flyout-body">
+            @if (ExpandedPane is { Content: null, ContentText.Length: > 0 }) {
+              <text class="arc-dock-autohide-flyout-text">{ExpandedPane?.ContentText ?? string.Empty}</text>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcDockToken">
+.arc-dock-autohide {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 2px;
+  flex-shrink: 0;
+  color: {token.ForegroundColor};
+
+  &.arc-dock-autohide-right {
+    flex-direction: row-reverse;
+  }
+
+  &.arc-dock-autohide-bottom {
+    flex-direction: column-reverse;
+  }
+}
+
+.arc-dock-autohide-strip {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: {token.SmallGap};
+  padding: {token.SmallGap};
+  background: {token.AutoHideBg};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusControl};
+  flex-shrink: 0;
+
+  &.arc-dock-autohide-strip-horizontal {
+    flex-direction: row;
+    align-items: center;
+    height: {token.AutoHideStripSize};
+  }
+}
+
+.arc-dock-autohide-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.SmallGap};
+  padding: {token.SmallGap} {token.Gap};
+  border-width: {token.BorderWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextSecondaryColor};
+
+  &:hover {
+    background: {token.TabHoverBg};
+    color: {token.ForegroundColor};
+  }
+
+  &.arc-dock-autohide-item-active {
+    background: {token.AutoHideActiveBg};
+    border-color: {token.AccentColor};
+    color: {token.AccentColor};
+  }
+}
+
+.arc-dock-autohide-label {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-dock-autohide-flyout {
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+  min-height: 140px;
+  background: {token.SurfaceRaisedBg};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.RaisedShadow};
+  overflow: hidden;
+
+  &.arc-dock-autohide-flyout-bottom {
+    width: auto;
+    height: 180px;
+  }
+}
+
+.arc-dock-autohide-flyout-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  height: {token.PaneHeaderHeight};
+  padding: 0px {token.TabPaddingX};
+  background: {token.HeaderBg};
+  flex-shrink: 0;
+}
+
+.arc-dock-autohide-flyout-title-wrap {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.SmallGap};
+}
+
+.arc-dock-autohide-flyout-title {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.ForegroundColor};
+}
+
+.arc-dock-autohide-flyout-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+}
+
+.arc-dock-autohide-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextSecondaryColor};
+
+  &:hover {
+    background: {token.TabHoverBg};
+    color: {token.ForegroundColor};
+  }
+}
+
+.arc-dock-autohide-divider {
+  height: {token.BorderWidth};
+  background: {token.BorderSubtleColor};
+  flex-shrink: 0;
+}
+
+.arc-dock-autohide-flyout-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: {token.PanePadding};
+  overflow: auto;
+}
+
+.arc-dock-autohide-flyout-text {
+  font-size: {token.FontSizeSM};
+  line-height: {token.Global.LeadingBody};
+  color: {token.ForegroundColor};
+}
+</style>

@@ -1,0 +1,159 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcDockPane"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcDockPane(
+  string PaneId = "",
+  string Title = "",
+  ArcIconName Icon = ArcIconName.None,
+  bool CanClose = true,
+  bool CanPin = true,
+  bool Pinned = false,
+  bool Modified = false,
+  string? Subtitle = null,
+  Action<string>? OnClose = null,
+  Action<string, bool>? OnPinToggle = null
+) {
+  return (
+    <div class="arc-dock-pane" class:arc-dock-pane-pinned={Pinned}>
+      <div class="arc-dock-pane-header">
+        <div class="arc-dock-pane-title-wrap">
+          @if (Icon != ArcIconName.None) {
+            <ArcIcon Name={Icon} Size={14f} />
+          }
+          <text class="arc-dock-pane-title">{Title}</text>
+          @if (Modified) {
+            <span class="arc-dock-pane-dot" />
+          }
+          @if (!string.IsNullOrWhiteSpace(Subtitle)) {
+            <text class="arc-dock-pane-subtitle">{Subtitle ?? string.Empty}</text>
+          }
+        </div>
+        <div class="arc-dock-pane-actions">
+          @if (CanPin) {
+            <button class="arc-dock-pane-action"
+                    class:arc-dock-pane-action-active={Pinned}
+                    tabindex="0"
+                    onClick={TogglePin}>
+              <ArcIcon Name={ArcIconName.Pin} Size={12f} />
+            </button>
+          }
+          @if (CanClose) {
+            <button class="arc-dock-pane-action"
+                    tabindex="0"
+                    onClick={Close}>
+              <ArcIcon Name={ArcIconName.X} Size={12f} />
+            </button>
+          }
+        </div>
+      </div>
+      <div class="arc-dock-pane-divider" />
+      <div class="arc-dock-pane-body">
+        <slot />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcDockToken">
+.arc-dock-pane {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  background: {token.SurfaceBg};
+  color: {token.ForegroundColor};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  overflow: hidden;
+}
+
+.arc-dock-pane-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  height: {token.PaneHeaderHeight};
+  padding: 0px {token.TabPaddingX};
+  gap: {token.Gap};
+  background: {token.HeaderBg};
+  flex-shrink: 0;
+}
+
+.arc-dock-pane-title-wrap {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.SmallGap};
+  flex-grow: 1;
+  overflow: hidden;
+}
+
+.arc-dock-pane-title {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.Global.WeightSemibold};
+  line-height: 1.2;
+  color: {token.ForegroundColor};
+}
+
+.arc-dock-pane-subtitle {
+  font-size: {token.FontSizeXS};
+  color: {token.TextMutedColor};
+  margin: 0px 0px 0px {token.SmallGap};
+}
+
+.arc-dock-pane-dot {
+  display: flex;
+  width: 6px;
+  height: 6px;
+  border-radius: {token.RadiusPill};
+  background: {token.ModifiedDotColor};
+  flex-shrink: 0;
+}
+
+.arc-dock-pane-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.arc-dock-pane-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextSecondaryColor};
+
+  &:hover {
+    background: {token.TabHoverBg};
+    color: {token.ForegroundColor};
+  }
+
+  &.arc-dock-pane-action-active {
+    background: {token.AccentSubtleColor};
+    color: {token.AccentColor};
+  }
+}
+
+.arc-dock-pane-divider {
+  height: {token.BorderWidth};
+  background: {token.BorderSubtleColor};
+  flex-shrink: 0;
+}
+
+.arc-dock-pane-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: {token.PanePadding};
+  gap: {token.Gap};
+  overflow: auto;
+}
+</style>

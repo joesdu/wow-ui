@@ -1,0 +1,35 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcThemeProvider"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcThemeProvider(
+  ArcAppearance Appearance = ArcAppearance.Light,
+  ArcAccentPreset Accent = ArcAccentPreset.Neutral,
+  ArcDensity Density = ArcDensity.Default,
+  ArcMotionLevel MotionLevel = ArcMotionLevel.Full,
+  ArcControlSize ControlSize = ArcControlSize.Medium,
+  bool Disabled = false,
+  ArcDirection Direction = ArcDirection.Ltr
+) {
+  return (
+    <div class="arc-theme-provider"
+         data-appearance={Appearance == ArcAppearance.Dark ? "dark" : "light"}
+         data-density={Density == ArcDensity.Compact ? "compact" : "default"}
+         data-dir={Direction == ArcDirection.Rtl ? "rtl" : "ltr"}>
+      <slot />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-theme-provider {
+  display: flex;
+  flex-direction: column;
+  background: {token.Background};
+  color: {token.Foreground};
+  font-size: {token.TypeBase};
+  line-height: {token.LeadingBody};
+}
+</style>

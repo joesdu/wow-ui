@@ -1,0 +1,208 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcFileDropzone"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcFileDropzone(
+  string Title = "Drop files here or click to browse",
+  string Hint = "",
+  IReadOnlyList<string>? AcceptExtensions = null,
+  bool Multiple = true,
+  long MaxFileSizeBytes = 0,
+  IReadOnlyList<ArcUploadedFile>? Files = null,
+  bool Disabled = false,
+  bool Compact = false,
+  Action<IReadOnlyList<ArcUploadedFile>>? OnFilesAdded = null,
+  Action<ArcUploadedFile>? OnFileRemoved = null,
+  Action? OnBrowseRequest = null
+) {
+  return (
+    <div class="arc-dropzone-root"
+         class:arc-dropzone-compact={Compact}
+         class:arc-dropzone-disabled={Disabled}>
+      <button class="arc-dropzone-area"
+              class:arc-dropzone-area-active={IsDragActive}
+              state:disabled={Disabled}
+              tabindex={Disabled ? -1 : 0}
+              onClick={HandleBrowseClick}
+              onPointerEnter={HandleZoneEnter}
+              onPointerLeave={HandleZoneLeave}>
+        <div class="arc-dropzone-icon">
+          <ArcIcon Name={ArcIconName.CloudUpload} Size={Compact ? 22f : 28f} />
+        </div>
+        <text class="arc-dropzone-title">{Title}</text>
+        @if (!string.IsNullOrEmpty(EffectiveHint)) {
+          <text class="arc-dropzone-hint">{EffectiveHint}</text>
+        }
+      </button>
+      @if (!string.IsNullOrEmpty(ValidationError)) {
+        <div class="arc-dropzone-error">
+          <ArcIcon Name={ArcIconName.CircleAlert} Size={13f} />
+          <text class="arc-dropzone-error-text">{ValidationError}</text>
+        </div>
+      }
+      @if (CurrentFiles.Count > 0) {
+        <div class="arc-dropzone-list">
+          @for (var file in CurrentFiles; key: file.Id) {
+            <div class="arc-dropzone-file" class:arc-dropzone-file-error={!string.IsNullOrEmpty(file.Error)}>
+              <ArcIcon Name={ArcIconName.FileText} Size={14f} />
+              <div class="arc-dropzone-file-info">
+                <text class="arc-dropzone-file-name">{file.Name}</text>
+                <text class="arc-dropzone-file-meta">{FormatFileMeta(file)}</text>
+              </div>
+              <button class="arc-dropzone-file-remove"
+                      state:disabled={Disabled}
+                      tabindex={Disabled ? -1 : 0}
+                      onClick={() => RemoveFile(file.Id)}>
+                <ArcIcon Name={ArcIconName.X} Size={13f} />
+              </button>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcEditorToken">
+.arc-dropzone-root {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+
+  &.arc-dropzone-disabled {
+    opacity: 0.55;
+  }
+}
+
+.arc-dropzone-area {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Space6} {token.Space4};
+  gap: {token.Space2};
+  background: {token.DropzoneBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderStrong};
+  border-radius: {token.RadiusPanel};
+  color: {token.Accent};
+
+  &:hover,
+  &.arc-dropzone-area-active {
+    background: {token.DropzoneHoverBg};
+    border-color: {token.Accent};
+  }
+}
+
+.arc-dropzone-compact .arc-dropzone-area {
+  padding: {token.Space3} {token.Space3};
+  gap: {token.Space1};
+}
+
+.arc-dropzone-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: {token.Accent};
+}
+
+.arc-dropzone-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-dropzone-compact .arc-dropzone-title {
+  font-size: {token.TypeSM};
+}
+
+.arc-dropzone-hint {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-dropzone-error {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  padding: {token.Space2} {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Danger};
+  border-radius: {token.RadiusControl};
+  background: {token.DangerSubtle};
+  color: {token.Danger};
+}
+
+.arc-dropzone-error-text {
+  font-size: {token.TypeXS};
+  color: {token.Danger};
+}
+
+.arc-dropzone-list {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+}
+
+.arc-dropzone-file {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: {token.Space2} {token.Space3};
+  gap: {token.Space2};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  color: {token.TextSecondary};
+
+  &.arc-dropzone-file-error {
+    border-color: {token.Danger};
+    background: {token.DangerSubtle};
+  }
+}
+
+.arc-dropzone-compact .arc-dropzone-file {
+  padding: {token.Space1} {token.Space2};
+}
+
+.arc-dropzone-file-info {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 2px;
+}
+
+.arc-dropzone-file-name {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-dropzone-file-meta {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-dropzone-file-remove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextMuted};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.DangerSubtle};
+    color: {token.Danger};
+  }
+}
+</style>

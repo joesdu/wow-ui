@@ -1,0 +1,147 @@
+@namespace WowUI.AntDesign.Mobile;
+@inherits AdmWowComponentBase;
+@using System;
+@using System.Collections.Generic;
+
+@component AdmDialog(
+  bool Visible = false,
+  string? Title = null,
+  string? Content = null,
+  IReadOnlyList<AdmDialogAction>? Actions = null,
+  string? ConfirmText = null,
+  string? CancelText = null,
+  bool CloseOnMaskClick = false,
+  bool CloseOnAction = true,
+  Action? OnConfirm = null,
+  Action? OnCancel = null,
+  Action<AdmDialogAction, int>? OnAction = null,
+  Action? OnClose = null
+) {
+  return (
+    <div class="adm-dialog-host">
+      @if (Visible) {
+        <div class="adm-dialog-overlay">
+          <div class="adm-dialog-mask" onClick={HandleMaskClick} />
+          <div class="adm-dialog-body">
+            @if (!string.IsNullOrEmpty(Title)) {
+              <div class="adm-dialog-header">
+                <text class="adm-dialog-title">{Title}</text>
+              </div>
+            }
+            <div class="adm-dialog-content">
+              @if (!string.IsNullOrEmpty(Content)) {
+                <text class="adm-dialog-content-text">{Content}</text>
+              }
+              <slot />
+            </div>
+            <div class="adm-dialog-footer">
+              @if (HasCustomActions()) {
+                @for (var act in GetCustomActions(); key: act.Key) {
+                  <button
+                    class="adm-dialog-action"
+                    class:adm-dialog-action-danger={act.Danger}
+                    class:adm-dialog-action-bold={act.Bold}
+                    class:adm-dialog-action-disabled={act.Disabled}
+                    state:disabled={act.Disabled}
+                    onClick={() => InvokeCustomAction(act)}
+                  >
+                    <text class="adm-dialog-action-text">{act.Text}</text>
+                  </button>
+                }
+              }
+              @if (!HasCustomActions()) {
+                @if (ShowCancelButton()) {
+                  <button class="adm-dialog-action adm-dialog-action-cancel" onClick={Cancel}>
+                    <text class="adm-dialog-action-text">{ResolveCancelText()}</text>
+                  </button>
+                }
+                <button class="adm-dialog-action adm-dialog-action-bold" onClick={Confirm}>
+                  <text class="adm-dialog-action-text">{ResolveConfirmText()}</text>
+                </button>
+              }
+            </div>
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.adm-dialog-host {
+  flex-direction: column;
+}
+.adm-dialog-overlay {
+  position: fixed;
+  inset: 0px;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 24px;
+  z-index: 1000;
+}
+.adm-dialog-mask {
+  position: absolute;
+  inset: 0px;
+  background: {token.ColorMask};
+}
+.adm-dialog-body {
+  position: relative;
+  flex-direction: column;
+  width: 280px;
+  background: {token.ColorBackground};
+  border-radius: {token.RadiusM};
+  z-index: 1;
+}
+.adm-dialog-header {
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  padding: 20px 16px 8px 16px;
+}
+.adm-dialog-title {
+  font-size: {token.FontSizeLG};
+  font-weight: 600;
+  color: {token.ColorText};
+}
+.adm-dialog-content {
+  flex-direction: column;
+  align-items: center;
+  padding: 12px 16px 20px 16px;
+}
+.adm-dialog-content-text {
+  font-size: {token.FontSizeBase};
+  color: {token.ColorTextSecondary};
+}
+.adm-dialog-footer {
+  flex-direction: row;
+  width: 100%;
+  border-width: {token.HairlineWidth};
+  border-color: {token.ColorBorder};
+}
+.adm-dialog-action {
+  flex-grow: 1;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  height: 48px;
+  background: transparent;
+  border-width: 0px;
+  color: {token.ColorPrimary};
+}
+.adm-dialog-action-cancel {
+  color: {token.ColorTextSecondary};
+}
+.adm-dialog-action-danger {
+  color: {token.ColorDanger};
+}
+.adm-dialog-action-bold {
+  font-weight: 600;
+}
+.adm-dialog-action-disabled {
+  opacity: 0.4;
+}
+.adm-dialog-action-text {
+  font-size: {token.FontSizeLG};
+}
+</style>

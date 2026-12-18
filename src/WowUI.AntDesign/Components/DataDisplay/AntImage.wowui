@@ -1,27 +1,29 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param string? Src
-@param string? Alt
-@param string? Fallback
-@param float Width = 200f
-@param float Height = 140f
-@param bool Preview = true
-@param Action? OnError
-
-<template>
-  <div class="ant-image" style:width={Width} style:height={Height} onClick={HandleOpenPreview}>
-    <img ref={_imageNode} class="ant-image-img" style:width={Width} style:height={Height} />
-    <div class="ant-image-placeholder">
-      <AntIcon Name={AntIconName.Picture} Size={28f} />
-      @if (!string.IsNullOrEmpty(DisplayCaption)) {
-        <text class="ant-image-caption">{DisplayCaption}</text>
-      }
+@component AntImage(
+  string? Src,
+  string? Alt,
+  string? Fallback,
+  float Width = 200f,
+  float Height = 140f,
+  bool Preview = true,
+  Action? OnError
+) {
+  return (
+    <div class="ant-image" style:width={Width} style:height={Height} onClick={HandleOpenPreview}>
+      <img ref={_imageNode} class="ant-image-img" style:width={Width} style:height={Height} />
+      <div class="ant-image-placeholder">
+        <AntIcon Name={AntIconName.Picture} Size={28f} />
+        @if (!string.IsNullOrEmpty(DisplayCaption)) {
+          <text class="ant-image-caption">{DisplayCaption}</text>
+        }
+      </div>
     </div>
-  </div>
-</template>
+  );
+}
 
 <style scoped lang="less" token="ImageToken">
 .ant-image {

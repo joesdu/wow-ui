@@ -1,0 +1,23 @@
+@namespace WowUI.AntDesign.Mobile;
+@inherits AdmWowComponentBase;
+
+@component AdmSafeArea(
+  AdmSafeAreaPosition Position = AdmSafeAreaPosition.Top,
+  float? InsetPx = null
+) {
+  return (
+    <div
+      class="adm-safe-area"
+      class:adm-safe-area-top={Position == AdmSafeAreaPosition.Top}
+      class:adm-safe-area-bottom={Position == AdmSafeAreaPosition.Bottom}
+      style:height={ResolveHeightPx()}
+    />
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.adm-safe-area {
+  width: 100%;
+  flex-shrink: 0;
+}
+</style>

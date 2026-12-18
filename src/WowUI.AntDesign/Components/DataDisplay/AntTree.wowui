@@ -1,64 +1,66 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param bool Checkable = false
-@param bool CheckStrictly = false
-@param bool Selectable = true
-@param bool Multiple = false
-@param bool ShowLine = false
-@param bool ShowIcon = false
-@param bool DirectoryStyle = false
-@param bool DefaultExpandAll = false
-@param string? SearchValue
-@param Action<IReadOnlyList<string>>? OnExpand
-@param Action<IReadOnlyList<string>, IReadOnlyList<string>>? OnCheck
-@param Action<IReadOnlyList<string>>? OnSelect
-
-<template>
-  <div class="ant-tree" class:ant-tree-directory={DirectoryStyle}>
-    @for (var row in VisibleRows; key: row.Node.Key) {
-      <div class="ant-tree-treenode"
-           class:ant-tree-treenode-selected={row.IsSelected}
-           class:ant-tree-treenode-disabled={row.Node.Disabled}
-           style:padding={row.IndentPadding}>
-        <button class="ant-tree-switcher"
-                tabindex={row.HasChildren ? 0 : -1}
-                onClick={() => ToggleExpand(row.Node.Key)}>
-          @if (row.HasChildren) {
-            <AntIcon Name={row.IsExpanded ? AntIconName.CaretDown : AntIconName.CaretRight} Size={12f} />
-          }
-        </button>
-        @if (Checkable) {
-          <button class="ant-tree-checkbox"
-                  class:ant-tree-checkbox-checked={row.IsChecked}
-                  class:ant-tree-checkbox-indeterminate={row.IsHalfChecked}
-                  state:disabled={row.Node.Disabled || row.Node.DisableCheckbox}
-                  tabindex={row.Node.Disabled || row.Node.DisableCheckbox ? -1 : 0}
-                  onClick={() => ToggleCheck(row.Node.Key)}>
-            @if (row.IsChecked) {
-              <AntIcon Name={AntIconName.Check} Size={11f} />
-            } @else if (row.IsHalfChecked) {
-              <span class="ant-tree-checkbox-half-mark" />
+@component AntTree(
+  bool Checkable = false,
+  bool CheckStrictly = false,
+  bool Selectable = true,
+  bool Multiple = false,
+  bool ShowLine = false,
+  bool ShowIcon = false,
+  bool DirectoryStyle = false,
+  bool DefaultExpandAll = false,
+  string? SearchValue,
+  Action<IReadOnlyList<string>>? OnExpand,
+  Action<IReadOnlyList<string>, IReadOnlyList<string>>? OnCheck,
+  Action<IReadOnlyList<string>>? OnSelect
+) {
+  return (
+    <div class="ant-tree" class:ant-tree-directory={DirectoryStyle}>
+      @for (var row in VisibleRows; key: row.Node.Key) {
+        <div class="ant-tree-treenode"
+             class:ant-tree-treenode-selected={row.IsSelected}
+             class:ant-tree-treenode-disabled={row.Node.Disabled}
+             style:padding={row.IndentPadding}>
+          <button class="ant-tree-switcher"
+                  tabindex={row.HasChildren ? 0 : -1}
+                  onClick={() => ToggleExpand(row.Node.Key)}>
+            @if (row.HasChildren) {
+              <AntIcon Name={row.IsExpanded ? AntIconName.CaretDown : AntIconName.CaretRight} Size={12f} />
             }
           </button>
-        }
-        <button class="ant-tree-node-content-wrapper"
-                class:ant-tree-node-selected={row.IsSelected}
-                state:disabled={row.Node.Disabled}
-                tabindex={row.Node.Disabled ? -1 : 0}
-                onClick={() => HandleNodeClick(row)}>
-          @if (ShowIcon || DirectoryStyle) {
-            <AntIcon Name={ResolveNodeIcon(row)} Size={14f} />
+          @if (Checkable) {
+            <button class="ant-tree-checkbox"
+                    class:ant-tree-checkbox-checked={row.IsChecked}
+                    class:ant-tree-checkbox-indeterminate={row.IsHalfChecked}
+                    state:disabled={row.Node.Disabled || row.Node.DisableCheckbox}
+                    tabindex={row.Node.Disabled || row.Node.DisableCheckbox ? -1 : 0}
+                    onClick={() => ToggleCheck(row.Node.Key)}>
+              @if (row.IsChecked) {
+                <AntIcon Name={AntIconName.Check} Size={11f} />
+              } @else if (row.IsHalfChecked) {
+                <span class="ant-tree-checkbox-half-mark" />
+              }
+            </button>
           }
-          <text class="ant-tree-title">{row.Node.Title}</text>
-        </button>
-      </div>
-    }
-  </div>
-</template>
+          <button class="ant-tree-node-content-wrapper"
+                  class:ant-tree-node-selected={row.IsSelected}
+                  state:disabled={row.Node.Disabled}
+                  tabindex={row.Node.Disabled ? -1 : 0}
+                  onClick={() => HandleNodeClick(row)}>
+            @if (ShowIcon || DirectoryStyle) {
+              <AntIcon Name={ResolveNodeIcon(row)} Size={14f} />
+            }
+            <text class="ant-tree-title">{row.Node.Title}</text>
+          </button>
+        </div>
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="TreeToken">
 .ant-tree {

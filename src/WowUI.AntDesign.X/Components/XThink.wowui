@@ -1,0 +1,98 @@
+@namespace WowUI.AntDesign.X;
+@inherits XComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component XThink(
+  string? Title,
+  string? Content,
+  bool Loading = false,
+  bool? Expanded,
+  bool DefaultExpanded = true,
+  bool Blink = false,
+  Action<bool>? OnExpandedChange
+) {
+  return (
+    <div class="x-think"
+         class:x-think-loading={Loading}
+         class:x-think-blink={Blink && Loading}
+         data-expanded={IsExpanded ? "true" : "false"}
+         data-loading={Loading ? "true" : "false"}>
+      <button ref={_toggleBtnNode}
+              class="x-think-pill"
+              tabindex="0"
+              onClick={Toggle}>
+        <text class="x-think-status-icon">{Loading ? "*" : "+"}</text>
+        <text class="x-think-title">{EffectiveTitle}</text>
+        <text class="x-think-chevron">{IsExpanded ? "v" : ">"}</text>
+      </button>
+      @if (IsExpanded && (HasSlot() || !string.IsNullOrEmpty(Content))) {
+        <div class="x-think-body">
+          @if (HasSlot()) {
+            <slot />
+          } @else {
+            <text class="x-think-content">{Content}</text>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="XThemeToken">
+.x-think {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.x-think-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 16px;
+  background: {token.SourceChipBg};
+  border-width: 1px;
+  border-color: {token.BubbleBorderColor};
+  color: {token.Alias.ColorTextSecondary};
+}
+
+.x-think-blink .x-think-pill {
+  border-color: {token.Alias.ColorPrimaryBorder};
+  color: {token.Alias.ColorPrimary};
+}
+
+.x-think-status-icon {
+  font-size: {token.Alias.FontSizeSM};
+  font-weight: 700;
+  color: {token.Alias.ColorPrimary};
+}
+
+.x-think-title {
+  font-size: {token.Alias.FontSizeSM};
+  font-weight: 500;
+}
+
+.x-think-chevron {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorTextTertiary};
+}
+
+.x-think-body {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 12px;
+  border-width: 0px 0px 0px 2px;
+  border-color: {token.ThoughtChainLineColor};
+  background: {token.BubbleBgSystem};
+  border-radius: 6px;
+}
+
+.x-think-content {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorTextSecondary};
+  line-height: {token.Alias.LineHeight};
+}
+</style>

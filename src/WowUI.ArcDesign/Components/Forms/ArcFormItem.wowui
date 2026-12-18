@@ -1,0 +1,127 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcFormItem"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcFormItem<TValue>(
+  string? Label = null,
+  string Name = "",
+  bool Required = false,
+  string? HelpText = null,
+  string? ErrorText = null,
+  ArcStatus Status = ArcStatus.Default,
+  IReadOnlyList<ArcFormRule<TValue>>? Rules = null
+) {
+  return (
+    <div class="arc-form-item"
+         class:arc-form-item-horizontal={EffectiveLayout == ArcFormLayout.Horizontal}
+         class:arc-form-item-inline={EffectiveLayout == ArcFormLayout.Inline}>
+      @if (!string.IsNullOrEmpty(Label)) {
+        <div class="arc-form-item-label"
+             class:arc-form-item-label-horizontal={EffectiveLayout == ArcFormLayout.Horizontal}
+             style:width={EffectiveLabelWidth}>
+          @if (IsEffectivelyRequired) {
+            <text class="arc-form-item-required">*</text>
+          }
+          <text class="arc-form-item-label-text">{FormattedLabel}</text>
+        </div>
+      }
+      <div class="arc-form-item-body">
+        <div ref={_controlHostNode} class="arc-form-item-control">
+          <slot />
+        </div>
+        @if (!string.IsNullOrEmpty(DisplayedMessage)) {
+          <text class="arc-form-item-message"
+                class:arc-form-item-msg-danger={IsErrorTone}
+                class:arc-form-item-msg-warning={IsWarningTone}
+                class:arc-form-item-msg-success={IsSuccessTone}
+                class:arc-form-item-msg-info={IsInfoTone}>{DisplayedMessage}</text>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFormToken">
+.arc-form-item {
+  display: flex;
+  flex-direction: column;
+  gap: {token.LabelGap};
+  color: {token.Foreground};
+
+  &.arc-form-item-horizontal {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: {token.LabelGapHorizontal};
+  }
+
+  &.arc-form-item-inline {
+    flex-direction: row;
+    align-items: center;
+    gap: {token.LabelGap};
+  }
+}
+
+.arc-form-item-label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+
+  &.arc-form-item-label-horizontal {
+    min-height: {token.LabelHeight};
+  }
+}
+
+.arc-form-item-required {
+  font-size: {token.LabelFontSize};
+  font-weight: {token.LabelFontWeight};
+  color: {token.RequiredColor};
+}
+
+.arc-form-item-label-text {
+  font-size: {token.LabelFontSize};
+  font-weight: {token.LabelFontWeight};
+  color: {token.LabelColor};
+  line-height: {token.LineHeight};
+}
+
+.arc-form-item-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 0px;
+  gap: 4px;
+}
+
+.arc-form-item-control {
+  display: flex;
+  flex-direction: column;
+  min-width: 0px;
+}
+
+.arc-form-item-message {
+  font-size: {token.HelpFontSize};
+  color: {token.HelpColor};
+  line-height: {token.LineHeight};
+
+  &.arc-form-item-msg-danger {
+    color: {token.ErrorColor};
+  }
+
+  &.arc-form-item-msg-warning {
+    color: {token.WarningColor};
+  }
+
+  &.arc-form-item-msg-success {
+    color: {token.SuccessColor};
+  }
+
+  &.arc-form-item-msg-info {
+    color: {token.InfoColor};
+  }
+}
+</style>

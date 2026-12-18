@@ -1,0 +1,226 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAnalyticsDashboardScreen"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAnalyticsDashboardScreen(
+  string Title = "Analytics Overview",
+  string PeriodLabel = "Last 30 days",
+  IReadOnlyList<ArcDashboardKpi>? Kpis = null,
+  IReadOnlyList<ArcChartPoint>? BarPoints = null,
+  IReadOnlyList<ArcChartPoint>? DonutSlices = null,
+  IReadOnlyList<ArcDashboardActivity>? Activities = null,
+  bool Compact = false,
+  Action? OnRefresh = null
+) {
+  return (
+    <div class="arc-dash-screen" class:arc-dash-compact={Compact}>
+      <div class="arc-dash-header">
+        <div class="arc-dash-header-left">
+          <text class="arc-dash-title">{Title}</text>
+          @if (!string.IsNullOrEmpty(PeriodLabel)) {
+            <ArcBadge Text={PeriodLabel} Icon={ArcIconName.Calendar} Status={ArcStatus.Default} />
+          }
+        </div>
+        <div class="arc-dash-header-right">
+          @if (RefreshCount > 0) {
+            <text class="arc-dash-updated">{RefreshStatusText}</text>
+          }
+          <ArcButton Text="Refresh"
+                     Variant={ArcButtonVariant.Outline}
+                     Size={Compact ? ArcControlSize.Small : ArcControlSize.Medium}
+                     Icon={ArcIconName.RefreshCw}
+                     OnClick={Refresh} />
+        </div>
+      </div>
+
+      <ArcKpiOverviewBlock Items={EffectiveKpis} Compact={Compact} OnSelectKpi={HandleSelectKpi} />
+
+      <div class="arc-dash-charts">
+        <ArcBarChart Title="Velocity"
+                     Points={EffectiveBarPoints}
+                     WidthPx={Compact ? 320f : 380f}
+                     HeightPx={Compact ? 156f : 192f}
+                     ShowLegend={true} />
+        <ArcDonutChart Title="Revenue Mix"
+                       Slices={EffectiveDonutSlices}
+                       SizePx={Compact ? 148f : 176f}
+                       CenterLabel="Share"
+                       ShowLegend={true} />
+      </div>
+
+      <div class="arc-dash-activity">
+        <div class="arc-dash-activity-head">
+          <div class="arc-dash-activity-title-row">
+            <ArcIcon Name={ArcIconName.Activity} Size={15f} />
+            <text class="arc-dash-activity-title">Recent Activity</text>
+          </div>
+          <ArcBadge Count={EffectiveActivities.Count} Status={ArcStatus.Default} />
+        </div>
+        <div class="arc-dash-divider" />
+        <div class="arc-dash-activity-list">
+          @for (var item in EffectiveActivities; key: item.Id) {
+            <div class="arc-dash-activity-row">
+              <div class="arc-dash-activity-main">
+                <ArcBadge Dot={true} Status={item.Status} Text={item.Title} />
+                @if (!string.IsNullOrEmpty(item.Detail)) {
+                  <text class="arc-dash-activity-detail">{item.Detail}</text>
+                }
+              </div>
+              @if (!string.IsNullOrEmpty(item.Timestamp)) {
+                <text class="arc-dash-activity-time">{item.Timestamp}</text>
+              }
+            </div>
+          }
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcBlockToken">
+.arc-dash-screen {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: {token.SectionGap};
+  color: {token.Foreground};
+
+  &.arc-dash-compact {
+    gap: {token.SectionGapCompact};
+  }
+}
+
+.arc-dash-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: {token.Space3};
+}
+
+.arc-dash-header-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+}
+
+.arc-dash-title {
+  font-size: {token.Type2XL};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-dash-compact .arc-dash-title {
+  font-size: {token.TypeXL};
+}
+
+.arc-dash-header-right {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-dash-updated {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-dash-charts {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: {token.CardGap};
+}
+
+.arc-dash-compact .arc-dash-charts {
+  gap: {token.CardGapCompact};
+}
+
+.arc-dash-activity {
+  display: flex;
+  flex-direction: column;
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+}
+
+.arc-dash-activity-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+  padding: {token.BlockPaddingCompact} {token.BlockPadding};
+}
+
+.arc-dash-activity-title-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  color: {token.Accent};
+}
+
+.arc-dash-activity-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-dash-divider {
+  height: 1px;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-dash-activity-list {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space2} {token.BlockPadding};
+  gap: {token.Space2};
+}
+
+.arc-dash-activity-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space3};
+  padding: {token.Space2} 0px;
+}
+
+.arc-dash-compact .arc-dash-activity-row {
+  padding: {token.Space1} 0px;
+}
+
+.arc-dash-activity-main {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: {token.Space2};
+  min-width: 0px;
+  flex-grow: 1;
+}
+
+.arc-dash-activity-detail {
+  font-size: {token.TypeSM};
+  color: {token.TextSecondary};
+}
+
+.arc-dash-activity-time {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+  flex-shrink: 0;
+}
+</style>

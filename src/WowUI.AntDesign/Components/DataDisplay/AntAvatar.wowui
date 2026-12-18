@@ -1,33 +1,35 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param AntAvatarSize Size = AntAvatarSize.Default
-@param float? CustomSize
-@param AntAvatarShape Shape = AntAvatarShape.Circle
-@param AntIconName Icon = AntIconName.None
-@param string? Text
-@param ColorRgba? BackgroundColor
-@param ColorRgba? Color
-@param Action? OnClick
-
-<template>
-  <div ref={_avatarNode}
-       class="ant-avatar"
-       class:ant-avatar-square={Shape == AntAvatarShape.Square}
-       onClick={HandleClick}>
-    @if (Icon != AntIconName.None) {
-      <AntIcon Name={Icon} Size={EffectiveSizePx * 0.55f} />
-    } @else if (!string.IsNullOrEmpty(Text)) {
-      <text class="ant-avatar-string" style:fontSize={EffectiveFontSize}>{Text}</text>
-    } @else {
-      <slot>
-        <AntIcon Name={AntIconName.User} Size={EffectiveSizePx * 0.55f} />
-      </slot>
-    }
-  </div>
-</template>
+@component AntAvatar(
+  AntAvatarSize Size = AntAvatarSize.Default,
+  float? CustomSize,
+  AntAvatarShape Shape = AntAvatarShape.Circle,
+  AntIconName Icon = AntIconName.None,
+  string? Text,
+  ColorRgba? BackgroundColor,
+  ColorRgba? Color,
+  Action? OnClick
+) {
+  return (
+    <div ref={_avatarNode}
+         class="ant-avatar"
+         class:ant-avatar-square={Shape == AntAvatarShape.Square}
+         onClick={HandleClick}>
+      @if (Icon != AntIconName.None) {
+        <AntIcon Name={Icon} Size={EffectiveSizePx * 0.55f} />
+      } @else if (!string.IsNullOrEmpty(Text)) {
+        <text class="ant-avatar-string" style:fontSize={EffectiveFontSize}>{Text}</text>
+      } @else {
+        <slot>
+          <AntIcon Name={AntIconName.User} Size={EffectiveSizePx * 0.55f} />
+        </slot>
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="AvatarToken">
 .ant-avatar {

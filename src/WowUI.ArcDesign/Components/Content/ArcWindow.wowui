@@ -1,0 +1,389 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcWindow"
+@using System;
+@using WowUI.Core;
+@using WowUI.Platform.Abstractions;
+@using WowUI.Style;
+
+@component ArcWindow(
+  string Title = "",
+  string Subtitle = "",
+  ArcIconName Icon = ArcIconName.None,
+  WindowChromeStyle ChromeStyle = WindowChromeStyle.Auto,
+  bool Maximized = false,
+  bool Compact = false,
+  bool Frameless = false,
+  bool ShowMinimize = true,
+  bool ShowMaximize = true,
+  bool ShowClose = true,
+  Action? OnMinimize = null,
+  Action? OnMaximizeToggle = null,
+  Action? OnClose = null
+) {
+  return (
+    <div class="arc-window"
+         class:arc-window-maximized={IsMaximized}
+         class:arc-window-compact={Compact}
+         class:arc-window-frameless={Frameless}>
+      <div ref={_titleBarNode}
+           class="arc-window-titlebar"
+           class:arc-window-macos={IsMacOsStyle}
+           class:arc-window-linux={IsLinuxStyle}
+           onPointerDown={HandleTitleBarPointerDown}
+           onPointerMove={HandleTitleBarPointerMove}
+           onPointerUp={HandleTitleBarPointerUp}>
+        <div class="arc-window-left">
+          @if (IsMacOsStyle && HasAnyCaptionButton) {
+            <div class="arc-window-traffic"
+                 onPointerEnter={HandleTrafficEnter}
+                 onPointerLeave={HandleTrafficLeave}>
+              @if (ShowClose) {
+                <button class="arc-window-dot arc-window-dot-close" tabindex="-1" onClick={HandleCloseClick}>
+                  @if (IsTrafficHovered) {
+                    <ArcIcon Name={ArcIconName.X} Size={7f} Color={TrafficGlyphColor} />
+                  }
+                </button>
+              }
+              @if (ShowMinimize) {
+                <button class="arc-window-dot arc-window-dot-min" tabindex="-1" onClick={HandleMinimizeClick}>
+                  @if (IsTrafficHovered) {
+                    <ArcIcon Name={ArcIconName.Minus} Size={7f} Color={TrafficGlyphColor} />
+                  }
+                </button>
+              }
+              @if (ShowMaximize) {
+                <button class="arc-window-dot arc-window-dot-max" tabindex="-1" onClick={HandleMaximizeClick}>
+                  @if (IsTrafficHovered) {
+                    <ArcIcon Name={ArcIconName.Plus} Size={7f} Color={TrafficGlyphColor} />
+                  }
+                </button>
+              }
+            </div>
+          }
+          <div class="arc-window-brand">
+            @if (Icon != ArcIconName.None) {
+              <ArcIcon Name={Icon} Size={15f} />
+            }
+            @if (!string.IsNullOrEmpty(Title)) {
+              <text class="arc-window-title">{Title}</text>
+            }
+            @if (!string.IsNullOrEmpty(Subtitle)) {
+              <text class="arc-window-subtitle">{Subtitle}</text>
+            }
+          </div>
+          @if (HasLeadingSlot) {
+            <div class="arc-window-leading">
+              <slot name="leading" />
+            </div>
+          }
+        </div>
+
+        <div class="arc-window-center">
+          @if (HasCenterSlot) {
+            <slot name="center" />
+          }
+        </div>
+
+        <div class="arc-window-right">
+          @if (HasActionsSlot) {
+            <div class="arc-window-actions">
+              <slot name="actions" />
+            </div>
+          }
+          @if (IsWindowsStyle && HasAnyCaptionButton) {
+            <div class="arc-window-win-btns">
+              @if (ShowMinimize) {
+                <button class="arc-window-win-btn" tabindex="-1" onClick={HandleMinimizeClick}>
+                  <ArcIcon Name={ArcIconName.Minus} Size={12f} />
+                </button>
+              }
+              @if (ShowMaximize) {
+                <button class="arc-window-win-btn" tabindex="-1" onClick={HandleMaximizeClick}>
+                  <ArcIcon Name={IsMaximized ? ArcIconName.Minimize2 : ArcIconName.Maximize2} Size={11f} />
+                </button>
+              }
+              @if (ShowClose) {
+                <button class="arc-window-win-btn arc-window-win-close" tabindex="-1" onClick={HandleCloseClick}>
+                  <ArcIcon Name={ArcIconName.X} Size={12f} />
+                </button>
+              }
+            </div>
+          }
+          @if (IsLinuxStyle && HasAnyCaptionButton) {
+            <div class="arc-window-linux-btns">
+              @if (ShowMinimize) {
+                <button class="arc-window-linux-btn" tabindex="-1" onClick={HandleMinimizeClick}>
+                  <ArcIcon Name={ArcIconName.Minus} Size={10f} />
+                </button>
+              }
+              @if (ShowMaximize) {
+                <button class="arc-window-linux-btn" tabindex="-1" onClick={HandleMaximizeClick}>
+                  <ArcIcon Name={IsMaximized ? ArcIconName.Minimize2 : ArcIconName.Maximize2} Size={10f} />
+                </button>
+              }
+              @if (ShowClose) {
+                <button class="arc-window-linux-btn arc-window-linux-close" tabindex="-1" onClick={HandleCloseClick}>
+                  <ArcIcon Name={ArcIconName.X} Size={10f} />
+                </button>
+              }
+            </div>
+          }
+        </div>
+      </div>
+
+      @if (HasToolbarSlot) {
+        <div class="arc-window-toolbar">
+          <slot name="toolbar" />
+        </div>
+      }
+
+      <div class="arc-window-body">
+        <slot />
+      </div>
+
+      @if (HasStatusBarSlot) {
+        <div class="arc-window-statusbar">
+          <slot name="statusbar" />
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-window {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  background: {token.Background};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusSurface};
+  box-shadow: {token.ShadowRaised};
+  overflow: hidden;
+
+  &.arc-window-maximized {
+    border-radius: 0px;
+    border-width: 0px;
+  }
+
+  &.arc-window-frameless {
+    border-width: 0px;
+    box-shadow: none;
+  }
+}
+
+.arc-window-titlebar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  height: 38px;
+  background: {token.Surface};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.Border};
+  flex-shrink: 0;
+}
+
+.arc-window-compact .arc-window-titlebar {
+  height: 32px;
+}
+
+.arc-window-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 0px 0px 0px {token.Space3};
+  gap: {token.Space2};
+  flex-shrink: 0;
+}
+
+.arc-window-brand {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  color: {token.Foreground};
+}
+
+.arc-window-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-window-subtitle {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-window-leading {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+}
+
+.arc-window-center {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex-grow: 1;
+  min-width: 24px;
+  padding: 0px {token.Space2};
+  gap: {token.Space2};
+}
+
+.arc-window-right {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  flex-shrink: 0;
+}
+
+.arc-window-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 0px {token.Space2};
+  gap: {token.Space1};
+}
+
+.arc-window-win-btns {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.arc-window-win-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 37px;
+  background: transparent;
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    color: {token.Foreground};
+  }
+
+  &.arc-window-win-close:hover {
+    background: #C42B1C;
+    color: #FFFFFF;
+  }
+}
+
+.arc-window-compact .arc-window-win-btn {
+  height: 31px;
+  width: 36px;
+}
+
+.arc-window-traffic {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 4px {token.Space2} 4px 0px;
+}
+
+.arc-window-dot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  border-radius: {token.RadiusPill};
+  border-width: 1px;
+
+  &.arc-window-dot-close {
+    background: #FF5F57;
+    border-color: #E0443E;
+  }
+
+  &.arc-window-dot-min {
+    background: #FEBC2E;
+    border-color: #D89E24;
+  }
+
+  &.arc-window-dot-max {
+    background: #28C840;
+    border-color: #1AAB29;
+  }
+}
+
+.arc-window-linux-btns {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 0px {token.Space2};
+}
+
+.arc-window-linux-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusPill};
+  background: {token.SurfaceMuted};
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.Border};
+    color: {token.Foreground};
+  }
+
+  &.arc-window-linux-close:hover {
+    background: {token.Danger};
+    color: #FFFFFF;
+  }
+}
+
+.arc-window-toolbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: {token.Space2} {token.Space3};
+  gap: {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-window-compact .arc-window-toolbar {
+  padding: {token.Space1} {token.Space2};
+}
+
+.arc-window-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  background: {token.Background};
+  overflow: hidden;
+}
+
+.arc-window-statusbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 26px;
+  padding: {token.Space1} {token.Space3};
+  gap: {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: 1px 0px 0px 0px;
+  border-color: {token.Border};
+  color: {token.TextSecondary};
+  font-size: {token.TypeXS};
+  flex-shrink: 0;
+}
+</style>

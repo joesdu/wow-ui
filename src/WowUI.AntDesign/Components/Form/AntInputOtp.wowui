@@ -1,39 +1,41 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param int Length = 6
-@param string? Value
-@param string DefaultValue = ""
-@param bool Mask = false
-@param char MaskChar = '•'
-@param bool Disabled = false
-@param AntControlSize Size = AntControlSize.Middle
-@param AntFormStatus Status = AntFormStatus.Default
-@param Func<string, string>? Formatter
-@param Action<string>? OnChange
-
-<template>
-  <div class="ant-otp"
-       class:ant-otp-sm={Size == AntControlSize.Small}
-       class:ant-otp-lg={Size == AntControlSize.Large}
-       class:ant-otp-error={Status == AntFormStatus.Error}
-       state:disabled={Disabled}
-       tabindex={Disabled ? -1 : 0}
-       onFocus={HandleFocus}
-       onBlur={HandleBlur}
-       onKeyDown={HandleKeyDown}>
-    @for (var cell in Cells; key: cell.Index) {
-      <div class="ant-otp-input"
-           class:ant-otp-input-filled={cell.HasChar}
-           class:ant-otp-input-active={IsFocused && cell.Index == ActiveCellIndex}>
-        <text class="ant-otp-char">{cell.Display}</text>
-      </div>
-    }
-  </div>
-</template>
+@component AntInputOtp(
+  int Length = 6,
+  string? Value,
+  string DefaultValue = "",
+  bool Mask = false,
+  char MaskChar = '•',
+  bool Disabled = false,
+  AntControlSize Size = AntControlSize.Middle,
+  AntFormStatus Status = AntFormStatus.Default,
+  Func<string, string>? Formatter,
+  Action<string>? OnChange
+) {
+  return (
+    <div class="ant-otp"
+         class:ant-otp-sm={Size == AntControlSize.Small}
+         class:ant-otp-lg={Size == AntControlSize.Large}
+         class:ant-otp-error={Status == AntFormStatus.Error}
+         state:disabled={Disabled}
+         tabindex={Disabled ? -1 : 0}
+         onFocus={HandleFocus}
+         onBlur={HandleBlur}
+         onKeyDown={HandleKeyDown}>
+      @for (var cell in Cells; key: cell.Index) {
+        <div class="ant-otp-input"
+             class:ant-otp-input-filled={cell.HasChar}
+             class:ant-otp-input-active={IsFocused && cell.Index == ActiveCellIndex}>
+          <text class="ant-otp-char">{cell.Display}</text>
+        </div>
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="InputToken">
 .ant-otp {

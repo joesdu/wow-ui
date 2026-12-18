@@ -1,19 +1,21 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param AntSpaceDirection Direction = AntSpaceDirection.Horizontal
-@param bool Block = false
-@param AntControlSize Size = AntControlSize.Middle
-
-<template>
-  <div class="ant-space-compact"
-       class:ant-space-compact-vertical={Direction == AntSpaceDirection.Vertical}
-       class:ant-space-compact-block={Block}>
-    <slot />
-  </div>
-</template>
+@component AntSpaceCompact(
+  AntSpaceDirection Direction = AntSpaceDirection.Horizontal,
+  bool Block = false,
+  AntControlSize Size = AntControlSize.Middle
+) {
+  return (
+    <div class="ant-space-compact"
+         class:ant-space-compact-vertical={Direction == AntSpaceDirection.Vertical}
+         class:ant-space-compact-block={Block}>
+      <slot />
+    </div>
+  );
+}
 
 <style scoped lang="less" token="SpaceToken">
 .ant-space-compact {

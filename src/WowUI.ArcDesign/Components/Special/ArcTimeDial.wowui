@@ -1,0 +1,198 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTimeDial"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTimeDial(
+  int Hour = 9,
+  int Minute = 30,
+  float SizePx = 180f,
+  bool Use24Hour = true,
+  Action<int, int>? OnTimeChange = null
+) {
+  return (
+    <div class="arc-time-dial" tabindex="0" onKeyDown={HandleKeyDown}>
+      <div class="arc-time-dial-header">
+        <div class="arc-time-dial-modes">
+          <button class="arc-time-dial-mode"
+                  class:arc-time-dial-mode-active={!SelectingMinute}
+                  tabindex="0"
+                  onClick={SelectHourMode}>
+            <text class="arc-time-dial-mode-text">{HourDisplay}</text>
+          </button>
+          <text class="arc-time-dial-colon">:</text>
+          <button class="arc-time-dial-mode"
+                  class:arc-time-dial-mode-active={SelectingMinute}
+                  tabindex="0"
+                  onClick={SelectMinuteMode}>
+            <text class="arc-time-dial-mode-text">{MinuteDisplay}</text>
+          </button>
+        </div>
+        @if (!Use24Hour) {
+          <button class="arc-time-dial-meridiem" tabindex="0" onClick={ToggleMeridiem}>
+            <text class="arc-time-dial-meridiem-text">{MeridiemLabel}</text>
+          </button>
+        }
+      </div>
+
+      <div ref={_dialStageNode}
+           class="arc-time-dial-stage"
+           style:width={ResolvedSize}
+           style:height={ResolvedSize}
+           onPointerDown={HandleDialPointerDown}
+           onPointerMove={HandleDialPointerMove}
+           onPointerUp={HandleDialPointerUp}
+           onPointerCancel={HandleDialPointerUp}>
+        <path ref={_dialCanvasNode}
+              class="arc-time-dial-canvas"
+              style:width={ResolvedSize}
+              style:height={ResolvedSize} />
+      </div>
+
+      <div class="arc-time-dial-controls">
+        <button class="arc-time-dial-step" tabindex="0" onClick={StepDown}>
+          <ArcIcon Name={ArcIconName.Minus} Size={13f} />
+        </button>
+        <text class="arc-time-dial-readout">{FormattedTime}</text>
+        <button class="arc-time-dial-step" tabindex="0" onClick={StepUp}>
+          <ArcIcon Name={ArcIconName.Plus} Size={13f} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-time-dial {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: {token.Space3};
+  padding: {token.CardPadding};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.Surface};
+  color: {token.Foreground};
+  box-shadow: {token.ShadowResting};
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-time-dial-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+  width: 100%;
+}
+
+.arc-time-dial-modes {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+}
+
+.arc-time-dial-mode {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space2};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMuted};
+  color: {token.TextSecondary};
+
+  &.arc-time-dial-mode-active {
+    border-color: {token.Accent};
+    background: {token.AccentSubtle};
+    color: {token.Accent};
+  }
+}
+
+.arc-time-dial-mode-text {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+}
+
+.arc-time-dial-colon {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.TextMuted};
+}
+
+.arc-time-dial-meridiem {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space2};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceRaised};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.Accent};
+  }
+}
+
+.arc-time-dial-meridiem-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+}
+
+.arc-time-dial-stage {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.arc-time-dial-canvas {
+  display: flex;
+}
+
+.arc-time-dial-controls {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+  width: 100%;
+}
+
+.arc-time-dial-step {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeSM};
+  height: {token.ControlSizeSM};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceRaised};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.Accent};
+    color: {token.Accent};
+  }
+}
+
+.arc-time-dial-readout {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.TextSecondary};
+}
+</style>

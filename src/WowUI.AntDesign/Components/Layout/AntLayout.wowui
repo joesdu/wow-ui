@@ -1,15 +1,15 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param bool HasSider = false
-
-<template>
-  <div class="ant-layout" class:ant-layout-has-sider={HasSider}>
-    <slot />
-  </div>
-</template>
+@component AntLayout(bool HasSider = false) {
+  return (
+    <div class="ant-layout" class:ant-layout-has-sider={HasSider}>
+      <slot />
+    </div>
+  );
+}
 
 <style scoped lang="less" token="LayoutToken">
 .ant-layout {

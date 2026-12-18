@@ -540,7 +540,7 @@ describe('Live Native AOT wowui-lsp.exe --stdio E2E Checklist', () => {
       position: { line: 8, character: 18 }
     });
     expect(defProp.uri.toLowerCase()).toBe(expectedBtnUri.toLowerCase());
-    expect(defProp.range.start.line).toBe(4);
+    expect(defProp.range.start.line).toBe(5);
 
     const defLessVar = await client.request('textDocument/definition', {
       textDocument: { uri: docUri },

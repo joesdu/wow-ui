@@ -1,0 +1,125 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcPageHeaderBlock"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcPageHeaderBlock(
+  string Title = "Page Title",
+  string? Subtitle = null,
+  string? BadgeText = null,
+  string? BreadcrumbPath = null,
+  bool Compact = false,
+  Action<ArcBreadcrumbItem>? OnBreadcrumbClick = null
+) {
+  return (
+    <div class="arc-page-hdr" class:arc-page-hdr-compact={Compact}>
+      @if (ParsedBreadcrumbs.Count > 0) {
+        <div class="arc-page-hdr-crumb">
+          <ArcBreadcrumb Items={ParsedBreadcrumbs} OnNavigate={HandleBreadcrumbNavigate} />
+        </div>
+      }
+      <div class="arc-page-hdr-row">
+        <div class="arc-page-hdr-copy">
+          <div class="arc-page-hdr-title-row">
+            <text class="arc-page-hdr-title">{Title}</text>
+            @if (!string.IsNullOrEmpty(BadgeText)) {
+              <ArcBadge Text={BadgeText} Status={ArcStatus.Info} />
+            }
+          </div>
+          @if (!string.IsNullOrEmpty(Subtitle)) {
+            <text class="arc-page-hdr-subtitle">{Subtitle}</text>
+          }
+        </div>
+        @if (HasSlot("actions")) {
+          <div class="arc-page-hdr-actions">
+            <slot name="actions" />
+          </div>
+        }
+      </div>
+      <div class="arc-page-hdr-divider" />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcBlockToken">
+.arc-page-hdr {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: {token.Space2};
+  color: {token.Foreground};
+
+  &.arc-page-hdr-compact {
+    gap: {token.Space1};
+  }
+}
+
+.arc-page-hdr-crumb {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.arc-page-hdr-row {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: {token.Space3};
+  padding: 0px 0px {token.Space2} 0px;
+}
+
+.arc-page-hdr-compact .arc-page-hdr-row {
+  padding: 0px 0px {token.Space1} 0px;
+}
+
+.arc-page-hdr-copy {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+  min-width: 0px;
+  flex-grow: 1;
+}
+
+.arc-page-hdr-title-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: {token.Space2};
+}
+
+.arc-page-hdr-title {
+  font-size: {token.Type2XL};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-page-hdr-compact .arc-page-hdr-title {
+  font-size: {token.TypeXL};
+}
+
+.arc-page-hdr-subtitle {
+  font-size: {token.TypeSM};
+  line-height: {token.LeadingBody};
+  color: {token.TextSecondary};
+}
+
+.arc-page-hdr-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  flex-shrink: 0;
+}
+
+.arc-page-hdr-divider {
+  height: 1px;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+</style>

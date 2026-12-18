@@ -1,0 +1,169 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcActionButton"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcActionButton(
+  ArcIconName Icon = ArcIconName.None,
+  string Label = "",
+  string? Tooltip = null,
+  ArcButtonVariant Variant = ArcButtonVariant.Ghost,
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool Active = false,
+  bool Disabled = false,
+  bool Pill = false,
+  Action? OnClick = null
+) {
+  return (
+    <button class="arc-action-btn"
+            class:arc-action-btn-default={Variant == ArcButtonVariant.Default}
+            class:arc-action-btn-primary={Variant == ArcButtonVariant.Primary}
+            class:arc-action-btn-secondary={Variant == ArcButtonVariant.Secondary}
+            class:arc-action-btn-outline={Variant == ArcButtonVariant.Outline}
+            class:arc-action-btn-danger={Variant == ArcButtonVariant.Danger}
+            class:arc-action-btn-sm={Size == ArcControlSize.Small}
+            class:arc-action-btn-lg={Size == ArcControlSize.Large}
+            class:arc-action-btn-active={Active}
+            class:arc-action-btn-pill={Pill}
+            class:arc-action-btn-with-label={!string.IsNullOrEmpty(Label)}
+            state:disabled={EffectiveDisabled}
+            state:active={Active}
+            data-tooltip={Tooltip ?? string.Empty}
+            tabindex={EffectiveDisabled ? -1 : 0}
+            onClick={HandleClick}
+            onKeyDown={HandleKeyDown}>
+      @if (Icon != ArcIconName.None) {
+        <ArcIcon Name={Icon} Size={ResolvedIconSize} />
+      }
+      @if (!string.IsNullOrEmpty(Label)) {
+        <text class="arc-action-btn-label">{Label}</text>
+      }
+    </button>
+  );
+}
+
+<style scoped lang="less" token="ArcButtonToken">
+.arc-action-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Global.Space1};
+  width: {token.ActionSizeMD};
+  height: {token.ActionSizeMD};
+  border-radius: {token.RadiusControl};
+  border-width: 0px;
+  border-color: transparent;
+  background: transparent;
+  color: {token.GhostColor};
+  font-size: {token.FontSizeSM};
+  font-weight: {token.FontWeight};
+
+  &:hover {
+    background: {token.GhostBgHover};
+  }
+
+  &:active {
+    background: {token.GhostBgActive};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-action-btn-with-label {
+    width: auto;
+    padding: 0px {token.PaddingXSM};
+  }
+
+  &.arc-action-btn-sm {
+    width: {token.ActionSizeSM};
+    height: {token.ActionSizeSM};
+  }
+
+  &.arc-action-btn-lg {
+    width: {token.ActionSizeLG};
+    height: {token.ActionSizeLG};
+  }
+
+  &.arc-action-btn-default {
+    background: {token.DefaultBg};
+    border-width: {token.EdgeWidth};
+    border-color: {token.DefaultBorder};
+    color: {token.DefaultColor};
+
+    &:hover {
+      background: {token.DefaultBgHover};
+      border-color: {token.DefaultBorderHover};
+    }
+  }
+
+  &.arc-action-btn-primary {
+    background: {token.PrimaryBg};
+    color: {token.PrimaryColor};
+
+    &:hover {
+      background: {token.PrimaryBgHover};
+    }
+  }
+
+  &.arc-action-btn-secondary {
+    background: {token.SecondaryBg};
+    color: {token.SecondaryColor};
+
+    &:hover {
+      background: {token.SecondaryBgHover};
+    }
+  }
+
+  &.arc-action-btn-outline {
+    background: transparent;
+    border-width: {token.EdgeWidth};
+    border-color: {token.OutlineBorder};
+    color: {token.OutlineColor};
+
+    &:hover {
+      background: {token.OutlineBgHover};
+    }
+  }
+
+  &.arc-action-btn-danger {
+    background: transparent;
+    color: {token.DangerText};
+
+    &:hover {
+      background: {token.DangerSubtle};
+    }
+  }
+
+  &.arc-action-btn-active {
+    background: {token.ActiveBg};
+    color: {token.ActiveColor};
+  }
+
+  &.arc-action-btn-pill {
+    border-radius: {token.RadiusPill};
+  }
+}
+
+.arc-action-btn-with-label.arc-action-btn-sm {
+  width: auto;
+  padding: 0px 6px;
+}
+
+.arc-action-btn-with-label.arc-action-btn-lg {
+  width: auto;
+  padding: 0px {token.PaddingXMD};
+}
+
+.arc-action-btn-label {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.FontWeight};
+  line-height: 1.2;
+}
+</style>

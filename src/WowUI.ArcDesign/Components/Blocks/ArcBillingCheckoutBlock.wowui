@@ -1,0 +1,321 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcBillingCheckoutBlock"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcBillingCheckoutBlock(
+  string PlanName = "Pro Workspace",
+  decimal MonthlyPrice = 29m,
+  decimal AnnualPrice = 290m,
+  bool IsAnnual = false,
+  string CurrencySymbol = "$",
+  string Email = "",
+  decimal TotalDue = 0m,
+  Action? OnCheckout = null
+) {
+  return (
+    <div class="arc-chk-root">
+      <div class="arc-chk-form-pane">
+        <div class="arc-chk-head">
+          <div class="arc-chk-head-copy">
+            <text class="arc-chk-title">Checkout</text>
+            <text class="arc-chk-subtitle">Choose your billing cycle and enter payment details.</text>
+          </div>
+          <ArcBadge Text={IsAnnual ? "Annual billing" : "Monthly billing"} Status={ArcStatus.Info} />
+        </div>
+
+        @if (!string.IsNullOrEmpty(ErrorText)) {
+          <ArcAlert Status={ArcStatus.Danger} Title="Check payment details" Description={ErrorText} />
+        } @else if (IsConfirmed) {
+          <ArcAlert Status={ArcStatus.Success} Title="Checkout confirmed" Description="Your subscription order has been submitted." />
+        }
+
+        <div class="arc-chk-cycle-box">
+          <text class="arc-chk-section-label">Billing Cycle</text>
+          <ArcBillingToggle IsAnnual={IsAnnual}
+                            MonthlyLabel="Monthly"
+                            AnnualLabel="Annual"
+                            BadgeText={SavingsBadgeText}
+                            OnChange={HandleCycleChange} />
+        </div>
+
+        <div class="arc-chk-fields">
+          <div class="arc-chk-field">
+            <text class="arc-chk-label">Receipt email</text>
+            <ArcInput Value={Email}
+                      Placeholder="billing@company.com"
+                      PrefixIcon={ArcIconName.Mail}
+                      Status={HasEmailError ? ArcStatus.Danger : ArcStatus.Default}
+                      OnChange={HandleEmailChange} />
+          </div>
+
+          <div class="arc-chk-field">
+            <text class="arc-chk-label">Cardholder name</text>
+            <ArcInput Value={CardholderName}
+                      Placeholder="Alex Rivera"
+                      PrefixIcon={ArcIconName.User}
+                      OnChange={HandleCardholderChange} />
+          </div>
+
+          <div class="arc-chk-field">
+            <text class="arc-chk-label">Card number</text>
+            <ArcInput Value={CardNumber}
+                      Placeholder="4242 4242 4242 4242"
+                      PrefixIcon={ArcIconName.CreditCard}
+                      OnChange={HandleCardNumberChange} />
+          </div>
+
+          <div class="arc-chk-card-row">
+            <div class="arc-chk-field">
+              <text class="arc-chk-label">Expiration</text>
+              <ArcInput Value={Expiry}
+                        Placeholder="12 / 28"
+                        OnChange={HandleExpiryChange} />
+            </div>
+            <div class="arc-chk-field">
+              <text class="arc-chk-label">Security code</text>
+              <ArcInput Value={Cvc}
+                        Placeholder="424"
+                        OnChange={HandleCvcChange} />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="arc-chk-summary-pane">
+        <div class="arc-chk-summary-head">
+          <text class="arc-chk-summary-title">Order Summary</text>
+          <ArcBadge Text={PlanName} Status={ArcStatus.Default} Variant={ArcBadgeVariant.Outline} />
+        </div>
+        <div class="arc-chk-divider" />
+
+        <div class="arc-chk-lines">
+          <div class="arc-chk-line">
+            <text class="arc-chk-line-label">{PlanLineLabel}</text>
+            <text class="arc-chk-line-val">{FormattedSubtotal}</text>
+          </div>
+          @if (HasAnnualSavings) {
+            <div class="arc-chk-line">
+              <text class="arc-chk-line-label">Annual discount</text>
+              <text class="arc-chk-line-savings">{FormattedSavings}</text>
+            </div>
+          }
+          <div class="arc-chk-line">
+            <text class="arc-chk-line-label">Estimated tax</text>
+            <text class="arc-chk-line-val">{FormattedZeroTax}</text>
+          </div>
+        </div>
+
+        <div class="arc-chk-divider" />
+
+        <div class="arc-chk-total-row">
+          <text class="arc-chk-total-label">Total due today</text>
+          <text class="arc-chk-total-val">{FormattedTotalDue}</text>
+        </div>
+
+        <ArcButton Text={CheckoutButtonLabel}
+                   Variant={ArcButtonVariant.Primary}
+                   Block={true}
+                   Icon={ArcIconName.Lock}
+                   OnClick={HandleCheckoutClick} />
+
+        <div class="arc-chk-trust">
+          <ArcIcon Name={ArcIconName.ShieldCheck} Size={14f} />
+          <text class="arc-chk-trust-text">Encrypted checkout · Cancel or switch plans anytime</text>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcBlockToken">
+.arc-chk-root {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  width: 100%;
+  gap: {token.SectionGap};
+  color: {token.Foreground};
+}
+
+.arc-chk-form-pane {
+  display: flex;
+  flex-direction: column;
+  padding: {token.BlockPadding};
+  gap: {token.SectionGapCompact};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-chk-head {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: {token.Space3};
+}
+
+.arc-chk-head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.arc-chk-title {
+  font-size: {token.TypeXL};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-chk-subtitle {
+  font-size: {token.TypeSM};
+  color: {token.TextSecondary};
+}
+
+.arc-chk-cycle-box {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: {token.Space2};
+  padding: {token.Space3};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+}
+
+.arc-chk-section-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-chk-fields {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+}
+
+.arc-chk-field {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+}
+
+.arc-chk-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-chk-card-row {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: {token.Space3};
+}
+
+.arc-chk-summary-pane {
+  display: flex;
+  flex-direction: column;
+  padding: {token.BlockPadding};
+  gap: {token.Space3};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-chk-summary-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-chk-summary-title {
+  font-size: {token.TypeLG};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-chk-divider {
+  height: 1px;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-chk-lines {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+}
+
+.arc-chk-line {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-chk-line-label {
+  font-size: {token.TypeSM};
+  color: {token.TextSecondary};
+}
+
+.arc-chk-line-val {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-chk-line-savings {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Success};
+}
+
+.arc-chk-total-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-chk-total-label {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-chk-total-val {
+  font-size: {token.Type2XL};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-chk-trust {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space1};
+  color: {token.TextMuted};
+}
+
+.arc-chk-trust-text {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+</style>

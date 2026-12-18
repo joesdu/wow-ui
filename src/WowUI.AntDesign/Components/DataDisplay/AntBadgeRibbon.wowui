@@ -1,22 +1,24 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param string Text = ""
-@param ColorRgba? Color
-@param AntBadgeRibbonPlacement Placement = AntBadgeRibbonPlacement.End
-
-<template>
-  <div class="ant-ribbon-wrapper">
-    <slot />
-    <div ref={_ribbonNode}
-         class="ant-ribbon"
-         class:ant-ribbon-start={Placement == AntBadgeRibbonPlacement.Start}>
-      <text class="ant-ribbon-text">{Text}</text>
+@component AntBadgeRibbon(
+  string Text = "",
+  ColorRgba? Color,
+  AntBadgeRibbonPlacement Placement = AntBadgeRibbonPlacement.End
+) {
+  return (
+    <div class="ant-ribbon-wrapper">
+      <slot />
+      <div ref={_ribbonNode}
+           class="ant-ribbon"
+           class:ant-ribbon-start={Placement == AntBadgeRibbonPlacement.Start}>
+        <text class="ant-ribbon-text">{Text}</text>
+      </div>
     </div>
-  </div>
-</template>
+  );
+}
 
 <style scoped lang="less" token="BadgeToken">
 .ant-ribbon-wrapper {

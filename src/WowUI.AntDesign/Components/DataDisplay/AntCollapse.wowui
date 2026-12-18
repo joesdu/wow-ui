@@ -1,47 +1,49 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param bool Accordion = false
-@param bool Bordered = true
-@param bool Ghost = false
-@param AntControlSize Size = AntControlSize.Middle
-@param AntCollapseIconPosition ExpandIconPosition = AntCollapseIconPosition.Start
-@param Action<IReadOnlyList<string>>? OnChange
-
-<template>
-  <div class="ant-collapse"
-       class:ant-collapse-borderless={!Bordered}
-       class:ant-collapse-ghost={Ghost}
-       class:ant-collapse-small={Size == AntControlSize.Small}>
-    @for (var panel in Panels; key: panel.Item.Key) {
-      <div class="ant-collapse-item" class:ant-collapse-item-active={panel.IsActive}>
-        <button class="ant-collapse-header"
-                state:disabled={panel.Item.Disabled}
-                tabindex={panel.Item.Disabled ? -1 : 0}
-                onClick={() => ToggleKey(panel.Item.Key)}>
-          @if (panel.Item.ShowArrow && ExpandIconPosition == AntCollapseIconPosition.Start) {
-            <AntIcon Name={panel.IsActive ? AntIconName.Down : AntIconName.Right} Size={12f} />
+@component AntCollapse(
+  bool Accordion = false,
+  bool Bordered = true,
+  bool Ghost = false,
+  AntControlSize Size = AntControlSize.Middle,
+  AntCollapseIconPosition ExpandIconPosition = AntCollapseIconPosition.Start,
+  Action<IReadOnlyList<string>>? OnChange
+) {
+  return (
+    <div class="ant-collapse"
+         class:ant-collapse-borderless={!Bordered}
+         class:ant-collapse-ghost={Ghost}
+         class:ant-collapse-small={Size == AntControlSize.Small}>
+      @for (var panel in Panels; key: panel.Item.Key) {
+        <div class="ant-collapse-item" class:ant-collapse-item-active={panel.IsActive}>
+          <button class="ant-collapse-header"
+                  state:disabled={panel.Item.Disabled}
+                  tabindex={panel.Item.Disabled ? -1 : 0}
+                  onClick={() => ToggleKey(panel.Item.Key)}>
+            @if (panel.Item.ShowArrow && ExpandIconPosition == AntCollapseIconPosition.Start) {
+              <AntIcon Name={panel.IsActive ? AntIconName.Down : AntIconName.Right} Size={12f} />
+            }
+            <text class="ant-collapse-header-text">{panel.Item.Label}</text>
+            @if (!string.IsNullOrEmpty(panel.Item.ExtraText)) {
+              <text class="ant-collapse-extra">{panel.Item.ExtraText}</text>
+            }
+            @if (panel.Item.ShowArrow && ExpandIconPosition == AntCollapseIconPosition.End) {
+              <AntIcon Name={panel.IsActive ? AntIconName.Down : AntIconName.Right} Size={12f} />
+            }
+          </button>
+          @if (panel.IsActive) {
+            <div class="ant-collapse-content">
+              <text class="ant-collapse-content-text">{panel.Item.Content}</text>
+            </div>
           }
-          <text class="ant-collapse-header-text">{panel.Item.Label}</text>
-          @if (!string.IsNullOrEmpty(panel.Item.ExtraText)) {
-            <text class="ant-collapse-extra">{panel.Item.ExtraText}</text>
-          }
-          @if (panel.Item.ShowArrow && ExpandIconPosition == AntCollapseIconPosition.End) {
-            <AntIcon Name={panel.IsActive ? AntIconName.Down : AntIconName.Right} Size={12f} />
-          }
-        </button>
-        @if (panel.IsActive) {
-          <div class="ant-collapse-content">
-            <text class="ant-collapse-content-text">{panel.Item.Content}</text>
-          </div>
-        }
-      </div>
-    }
-  </div>
-</template>
+        </div>
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="CollapseToken">
 .ant-collapse {

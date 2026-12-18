@@ -1,0 +1,165 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcDictationButton"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcDictationButton(
+  bool Listening = false,
+  string Transcript = "",
+  double DurationSeconds = 0.0,
+  bool Disabled = false,
+  bool PushToTalk = false,
+  string Placeholder = "Listening...",
+  Action<bool>? OnListeningChange = null,
+  Action<string>? OnTranscriptCommit = null
+) {
+  return (
+    <div class="arc-dictation"
+         class:arc-dictation-listening={Listening}
+         class:arc-dictation-disabled={Disabled}
+         state:disabled={Disabled}>
+      <button class="arc-dictation-trigger"
+              class:arc-dictation-trigger-active={Listening}
+              state:disabled={Disabled}
+              tabindex={Disabled ? -1 : 0}
+              onClick={HandleTriggerClick}
+              onPointerDown={HandleTriggerPointerDown}
+              onPointerUp={HandleTriggerPointerUp}
+              onKeyDown={HandleTriggerKeyDown}>
+        <ArcIcon Name={Listening ? ArcIconName.Square : ArcIconName.Mic} Size={14f} />
+      </button>
+
+      @if (Listening) {
+        <path ref={_waveCanvasNode}
+              class="arc-dictation-wave"
+              style:width={WaveWidth}
+              style:height={WaveHeight} />
+      }
+
+      @if (ShowTranscriptArea) {
+        <div class="arc-dictation-preview">
+          <text class="arc-dictation-transcript"
+                class:arc-dictation-placeholder={IsShowingPlaceholder}>{DisplayTranscript}</text>
+        </div>
+      }
+
+      @if (Listening || DurationSeconds > 0.0) {
+        <span class="arc-dictation-timer">
+          <text class="arc-dictation-timer-text">{DurationLabel}</text>
+        </span>
+      }
+
+      @if (CanCommit) {
+        <button class="arc-dictation-commit"
+                state:disabled={Disabled}
+                tabindex={Disabled ? -1 : 0}
+                onClick={CommitTranscript}>
+          <ArcIcon Name={ArcIconName.Check} Size={13f} />
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-dictation {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+  padding: 4px 8px 4px 4px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceBg};
+  color: {token.Foreground};
+
+  &.arc-dictation-listening {
+    border-color: {token.DangerColor};
+    background: {token.DangerSubtleColor};
+  }
+
+  &.arc-dictation-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-dictation-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlHeightSM};
+  height: {token.ControlHeightSM};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMutedBg};
+  color: {token.Foreground};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.AccentSubtleColor};
+    color: {token.AccentColor};
+  }
+
+  &.arc-dictation-trigger-active {
+    background: {token.DangerColor};
+    color: #FFFFFF;
+  }
+}
+
+.arc-dictation-wave {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.arc-dictation-preview {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  min-width: 0px;
+}
+
+.arc-dictation-transcript {
+  font-size: {token.Global.TypeSM};
+  line-height: {token.Global.LeadingBody};
+  color: {token.Foreground};
+
+  &.arc-dictation-placeholder {
+    color: {token.TextMuted};
+  }
+}
+
+.arc-dictation-timer {
+  display: flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceBg};
+  color: {token.TextSecondary};
+  flex-shrink: 0;
+}
+
+.arc-dictation-timer-text {
+  font-family: monospace;
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-dictation-commit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusControl};
+  background: {token.AccentColor};
+  color: {token.AccentForegroundColor};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.AccentStrongColor};
+  }
+}
+</style>

@@ -1,0 +1,71 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAnimatedCounter"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAnimatedCounter(
+  double Value = 0.0,
+  double FromValue = 0.0,
+  string Format = "N0",
+  string Prefix = "",
+  string Suffix = "",
+  int DurationMs = 600,
+  TimeProvider? TimeProvider = null
+) {
+  return (
+    <div class="arc-animated-counter">
+      <div class="arc-counter-row">
+        @if (!string.IsNullOrEmpty(Prefix)) {
+          <text class="arc-counter-affix">{Prefix}</text>
+        }
+        <text class="arc-counter-value">{FormattedNumber}</text>
+        @if (!string.IsNullOrEmpty(Suffix)) {
+          <text class="arc-counter-affix">{Suffix}</text>
+        }
+      </div>
+      <path ref={_accentPathNode} class="arc-counter-bar" />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-animated-counter {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: {token.Space1};
+  padding: {token.Space2} {token.Space3};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+}
+
+.arc-counter-row {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.arc-counter-value {
+  font-size: {token.Type3XL};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-counter-affix {
+  font-size: {token.TypeLG};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-counter-bar {
+  display: flex;
+  width: 96px;
+  height: 4px;
+  flex-shrink: 0;
+}
+</style>

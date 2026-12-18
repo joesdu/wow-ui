@@ -1,0 +1,233 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcPageViewer"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcPageViewer(
+  int CurrentPage = 1,
+  int TotalPages = 1,
+  int ZoomPercent = 100,
+  string PageTitle = "",
+  string PageContent = "",
+  ArcPageFitMode FitMode = ArcPageFitMode.FitWidth,
+  int MinZoomPercent = 25,
+  int MaxZoomPercent = 300,
+  int ZoomStepPercent = 25,
+  Action<int>? OnPageChange = null,
+  Action<int>? OnZoomChange = null
+) {
+  return (
+    <div class="arc-page-viewer" tabindex="0" onKeyDown={HandleKeyDown}>
+      <div class="arc-page-viewer-toolbar">
+        <div class="arc-page-viewer-group">
+          <button class="arc-page-viewer-btn"
+                  state:disabled={!CanGoPrevious}
+                  tabindex="0"
+                  onClick={PreviousPage}>
+            <ArcIcon Name={ArcIconName.ChevronLeft} Size={14f} />
+          </button>
+          <text class="arc-page-viewer-status">{PageCounterText}</text>
+          <button class="arc-page-viewer-btn"
+                  state:disabled={!CanGoNext}
+                  tabindex="0"
+                  onClick={NextPage}>
+            <ArcIcon Name={ArcIconName.ChevronRight} Size={14f} />
+          </button>
+        </div>
+        @if (!string.IsNullOrEmpty(PageTitle)) {
+          <text class="arc-page-viewer-title">{PageTitle}</text>
+        }
+        <div class="arc-page-viewer-group">
+          <button class="arc-page-viewer-btn" tabindex="0" onClick={ZoomOut}>
+            <ArcIcon Name={ArcIconName.ZoomOut} Size={14f} />
+          </button>
+          <button class="arc-page-viewer-zoom-readout" tabindex="0" onClick={ResetZoom}>
+            <text class="arc-page-viewer-zoom-text">{ZoomText}</text>
+          </button>
+          <button class="arc-page-viewer-btn" tabindex="0" onClick={ZoomIn}>
+            <ArcIcon Name={ArcIconName.ZoomIn} Size={14f} />
+          </button>
+          <button class="arc-page-viewer-btn" tabindex="0" onClick={CycleFitMode}>
+            <ArcIcon Name={ArcIconName.Expand} Size={13f} />
+            <text class="arc-page-viewer-fit-text">{FitModeLabel}</text>
+          </button>
+        </div>
+      </div>
+      <div class="arc-page-viewer-stage">
+        <div class="arc-page-viewer-sheet"
+             data-fit={FitModeAttr}
+             style:scale-x={ZoomScale}
+             style:scale-y={ZoomScale}>
+          @if (!string.IsNullOrEmpty(PageTitle)) {
+            <text class="arc-page-viewer-sheet-title">{PageTitle}</text>
+          }
+          @if (!string.IsNullOrEmpty(PageContent)) {
+            <text class="arc-page-viewer-sheet-body">{PageContent}</text>
+          }
+          <div class="arc-page-viewer-slot">
+            <slot />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMediaToken">
+.arc-page-viewer {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border-width: 1px;
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.Surface};
+  color: {token.Foreground};
+  overflow: hidden;
+
+  &:focus-visible {
+    border-width: 2px;
+    border-color: {token.FocusRing};
+  }
+}
+
+.arc-page-viewer-toolbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space3};
+  padding: {token.Space2} {token.Space3};
+  border-width: 1px;
+  border-color: {token.BorderSubtle};
+  background: {token.SurfaceRaised};
+}
+
+.arc-page-viewer-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+}
+
+.arc-page-viewer-title {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-page-viewer-status {
+  padding: 0px {token.Space2};
+  font-size: {token.FontSizeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-page-viewer-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space1};
+  min-width: {token.ControlSizeSM};
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space2};
+  border-width: 1px;
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.Accent};
+    color: {token.Accent};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-page-viewer-zoom-readout {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-width: 52px;
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space2};
+  border-width: 1px;
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMuted};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.Accent};
+  }
+}
+
+.arc-page-viewer-zoom-text {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-page-viewer-fit-text {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-page-viewer-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  flex-grow: 1;
+  min-height: 220px;
+  padding: {token.Space4};
+  background: {token.SurfaceMuted};
+  overflow: auto;
+}
+
+.arc-page-viewer-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  width: 100%;
+  max-width: 720px;
+  min-height: 180px;
+  padding: {token.CardPadding};
+  border-width: 1px;
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceRaised};
+  box-shadow: {token.ShadowRaised};
+
+  &[data-fit="page"] {
+    max-width: 560px;
+  }
+
+  &[data-fit="actual"] {
+    max-width: 960px;
+  }
+}
+
+.arc-page-viewer-sheet-title {
+  font-size: {token.FontSizeLG};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-page-viewer-sheet-body {
+  font-size: {token.FontSizeBase};
+  color: {token.TextSecondary};
+  line-height: {token.LeadingBody};
+}
+
+.arc-page-viewer-slot {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+}
+</style>

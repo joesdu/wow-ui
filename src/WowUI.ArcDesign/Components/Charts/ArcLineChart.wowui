@@ -1,0 +1,132 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcLineChart"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcLineChart(
+  string Title = "",
+  IReadOnlyList<ArcChartSeries>? Series = null,
+  float WidthPx = 320f,
+  float HeightPx = 180f,
+  bool ShowArea = false,
+  bool ShowGrid = true,
+  bool ShowLegend = true
+) {
+  return (
+    <div class="arc-line-chart">
+      @if (!string.IsNullOrWhiteSpace(Title)) {
+        <div class="arc-line-header">
+          <text class="arc-line-title">{Title}</text>
+        </div>
+      }
+      <div class="arc-line-stage" style:width={ResolvedWidth} style:height={ResolvedHeight}>
+        <path ref={_canvasNode}
+              class="arc-line-canvas"
+              style:width={ResolvedWidth}
+              style:height={ResolvedHeight} />
+      </div>
+      @if (ShowLegend && LegendItems.Count > 0) {
+        <div class="arc-line-legend">
+          @for (var item in LegendItems; key: item.Index) {
+            <button class="arc-line-legend-item"
+                    class:arc-line-legend-item-selected={item.Selected}
+                    onClick={() => ToggleHighlightSeries(item.Index)}>
+              <span class="arc-line-swatch" style:background={item.SwatchColor} />
+              <text class="arc-line-legend-label">{item.Label}</text>
+              <text class="arc-line-legend-val">{item.ValueText}</text>
+            </button>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-line-chart {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  padding: {token.CardPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-line-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.arc-line-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-line-stage {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.arc-line-canvas {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.arc-line-legend {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: {token.Space2};
+}
+
+.arc-line-legend-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  padding: {token.Space1} {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &.arc-line-legend-item-selected {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+  }
+}
+
+.arc-line-swatch {
+  display: flex;
+  width: 10px;
+  height: 3px;
+  border-radius: {token.RadiusPill};
+  flex-shrink: 0;
+}
+
+.arc-line-legend-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-line-legend-val {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+</style>

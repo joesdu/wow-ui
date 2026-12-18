@@ -1,0 +1,426 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcInboxSupportScreen"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcInboxSupportScreen(
+  IReadOnlyList<ArcSupportTicket>? Tickets = null,
+  string? SelectedTicketId = null,
+  string? FilterStatus = "All",
+  string ReplyDraft = "",
+  Action<string>? OnSelectTicket = null,
+  Action<string, string>? OnSendReply = null
+) {
+  return (
+    <div class="arc-inbox-screen">
+      <div class="arc-inbox-list-pane">
+        <div class="arc-inbox-list-head">
+          <div class="arc-inbox-title-row">
+            <ArcIcon Name={ArcIconName.Inbox} Size={15f} />
+            <text class="arc-inbox-title">Support Inbox</text>
+          </div>
+          <ArcBadge Count={FilteredTickets.Length} Status={ArcStatus.Info} Pill={true} />
+        </div>
+
+        <div class="arc-inbox-filters">
+          @for (var f in FilterOptions; key: f.Status) {
+            <button class="arc-inbox-filter-btn"
+                    class:arc-inbox-filter-active={f.IsActive}
+                    state:selected={f.IsActive}
+                    tabindex="0"
+                    onClick={() => SetFilter(f.Status)}>
+              <text class="arc-inbox-filter-text">{f.Status}</text>
+            </button>
+          }
+        </div>
+        <div class="arc-inbox-divider" />
+
+        <div class="arc-inbox-tickets">
+          @if (FilteredTickets.Length == 0) {
+            <div class="arc-inbox-empty">
+              <text class="arc-inbox-empty-text">No tickets match this filter.</text>
+            </div>
+          } @else {
+            @for (var entry in FilteredTickets; key: entry.Ticket.Id) {
+              <button class="arc-inbox-ticket-item"
+                      class:arc-inbox-ticket-active={entry.IsSelected}
+                      state:selected={entry.IsSelected}
+                      tabindex="0"
+                      onClick={() => SelectTicket(entry.Ticket.Id)}>
+                <div class="arc-inbox-ticket-top">
+                  <div class="arc-inbox-sender-row">
+                    @if (entry.Ticket.Unread) {
+                      <span class="arc-inbox-unread-dot" />
+                    }
+                    <text class="arc-inbox-sender">{entry.Ticket.SenderName}</text>
+                  </div>
+                  @if (!string.IsNullOrEmpty(entry.Ticket.Timestamp)) {
+                    <text class="arc-inbox-time">{entry.Ticket.Timestamp}</text>
+                  }
+                </div>
+                <text class="arc-inbox-subject">{entry.Ticket.Subject}</text>
+                <div class="arc-inbox-ticket-bottom">
+                  <text class="arc-inbox-preview">{entry.Ticket.Preview}</text>
+                  <ArcBadge Text={entry.Ticket.Status} Status={ArcBlockHelpers.StatusFromTicketState(entry.Ticket.Status)} />
+                </div>
+              </button>
+            }
+          }
+        </div>
+      </div>
+
+      <div class="arc-inbox-vdivider" />
+
+      <div class="arc-inbox-detail-pane">
+        @if (ActiveTicket is null) {
+          <div class="arc-inbox-empty">
+            <ArcIcon Name={ArcIconName.Mail} Size={20f} />
+            <text class="arc-inbox-empty-text">Select a ticket to read and reply.</text>
+          </div>
+        } @else {
+          <div class="arc-inbox-detail-head">
+            <div class="arc-inbox-detail-sender">
+              <ArcAvatar Name={ActiveTicketSenderName} Size={ArcAvatarSize.MD} />
+              <div class="arc-inbox-detail-meta">
+                <text class="arc-inbox-detail-subject">{ActiveTicketSubject}</text>
+                <text class="arc-inbox-detail-from">{ActiveTicketSenderLine}</text>
+              </div>
+            </div>
+            <div class="arc-inbox-detail-badges">
+              <ArcBadge Text={ActiveTicketStatus} Status={ActiveTicketStatusTone} Dot={true} />
+              @if (!string.IsNullOrEmpty(ActiveTicketTimestamp)) {
+                <text class="arc-inbox-time">{ActiveTicketTimestamp}</text>
+              }
+            </div>
+          </div>
+          <div class="arc-inbox-divider" />
+
+          <div class="arc-inbox-detail-body">
+            <div class="arc-inbox-message-card">
+              <text class="arc-inbox-body-text">{ActiveTicketBody}</text>
+            </div>
+            @if (!string.IsNullOrEmpty(LastSentConfirmation)) {
+              <ArcAlert Status={ArcStatus.Success} Title="Reply sent" Description={LastSentConfirmation} />
+            }
+          </div>
+
+          <div class="arc-inbox-divider" />
+          <div class="arc-inbox-reply-box">
+            <text class="arc-inbox-reply-label">{ActiveTicketReplyLabel}</text>
+            <ArcTextarea Value={ReplyDraft}
+                         Placeholder="Write a helpful response..."
+                         Rows={3}
+                         OnChange={HandleReplyDraftChange} />
+            <div class="arc-inbox-reply-actions">
+              <ArcButton Text="Send Reply"
+                         Variant={ArcButtonVariant.Primary}
+                         Icon={ArcIconName.Send}
+                         Disabled={!CanSendReply}
+                         OnClick={HandleSendReplyClick} />
+            </div>
+          </div>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcBlockToken">
+.arc-inbox-screen {
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  min-height: 460px;
+  background: {token.Surface};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+}
+
+.arc-inbox-list-pane {
+  display: flex;
+  flex-direction: column;
+  width: {token.PaneListWidth};
+  flex-shrink: 0;
+  background: {token.SurfaceMuted};
+}
+
+.arc-inbox-list-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+  padding: {token.Space3};
+}
+
+.arc-inbox-title-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  color: {token.Accent};
+}
+
+.arc-inbox-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-inbox-filters {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: {token.Space1};
+  padding: 0px {token.Space3} {token.Space2} {token.Space3};
+}
+
+.arc-inbox-filter-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px {token.Space2};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.TextSecondary};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+    color: {token.Foreground};
+  }
+
+  &.arc-inbox-filter-active {
+    background: {token.Accent};
+    border-color: {token.Accent};
+    color: {token.AccentForeground};
+  }
+}
+
+.arc-inbox-filter-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-inbox-divider {
+  height: 1px;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-inbox-vdivider {
+  width: 1px;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-inbox-tickets {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: {token.Space2};
+  gap: {token.Space1};
+  overflow-y: auto;
+}
+
+.arc-inbox-ticket-item {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: {token.Space1};
+  padding: {token.Space2} {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.Surface};
+    border-color: {token.BorderSubtle};
+  }
+
+  &.arc-inbox-ticket-active {
+    background: {token.Surface};
+    border-color: {token.Accent};
+    box-shadow: {token.ShadowResting};
+  }
+}
+
+.arc-inbox-ticket-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-inbox-sender-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+}
+
+.arc-inbox-unread-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: {token.RadiusPill};
+  background: {token.Accent};
+  flex-shrink: 0;
+}
+
+.arc-inbox-sender {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-inbox-time {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+  flex-shrink: 0;
+}
+
+.arc-inbox-subject {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-inbox-ticket-bottom {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-inbox-preview {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+  flex-grow: 1;
+}
+
+.arc-inbox-detail-pane {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 0px;
+  background: {token.Background};
+}
+
+.arc-inbox-detail-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space3};
+  padding: {token.BlockPaddingCompact} {token.BlockPadding};
+  background: {token.Surface};
+}
+
+.arc-inbox-detail-sender {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+  min-width: 0px;
+}
+
+.arc-inbox-detail-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0px;
+}
+
+.arc-inbox-detail-subject {
+  font-size: {token.TypeLG};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-inbox-detail-from {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-inbox-detail-badges {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  flex-shrink: 0;
+}
+
+.arc-inbox-detail-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: {token.BlockPadding};
+  gap: {token.Space3};
+  overflow-y: auto;
+}
+
+.arc-inbox-message-card {
+  display: flex;
+  flex-direction: column;
+  padding: {token.BlockPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+}
+
+.arc-inbox-body-text {
+  font-size: {token.TypeBase};
+  line-height: {token.LeadingBody};
+  color: {token.Foreground};
+}
+
+.arc-inbox-reply-box {
+  display: flex;
+  flex-direction: column;
+  padding: {token.BlockPaddingCompact} {token.BlockPadding};
+  gap: {token.Space2};
+  background: {token.Surface};
+}
+
+.arc-inbox-reply-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-inbox-reply-actions {
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-end;
+}
+
+.arc-inbox-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-grow: 1;
+  padding: {token.Space6};
+  gap: {token.Space2};
+  color: {token.TextMuted};
+}
+
+.arc-inbox-empty-text {
+  font-size: {token.TypeSM};
+  color: {token.TextMuted};
+}
+</style>

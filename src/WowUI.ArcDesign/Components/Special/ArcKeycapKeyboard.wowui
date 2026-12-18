@@ -1,0 +1,134 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcKeycapKeyboard"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcKeycapKeyboard(
+  IReadOnlyList<string>? ActiveKeys = null,
+  bool ShowModifiers = true,
+  Action<string>? OnKeyTap = null
+) {
+  return (
+    <div class="arc-keycap-board" tabindex="0" onKeyDown={HandleKeyDown}>
+      <div class="arc-keycap-row">
+        @for (var cap in Row1Views; key: cap.Code) {
+          <button class="arc-keycap"
+                  class:arc-keycap-pressed={cap.Pressed}
+                  state:active={cap.Pressed}
+                  tabindex="0"
+                  onClick={() => TapKey(cap.Code)}>
+            <text class="arc-keycap-label">{cap.Label}</text>
+          </button>
+        }
+      </div>
+      <div class="arc-keycap-row">
+        @for (var cap in Row2Views; key: cap.Code) {
+          <button class="arc-keycap"
+                  class:arc-keycap-pressed={cap.Pressed}
+                  state:active={cap.Pressed}
+                  tabindex="0"
+                  onClick={() => TapKey(cap.Code)}>
+            <text class="arc-keycap-label">{cap.Label}</text>
+          </button>
+        }
+      </div>
+      <div class="arc-keycap-row">
+        @for (var cap in Row3Views; key: cap.Code) {
+          <button class="arc-keycap"
+                  class:arc-keycap-pressed={cap.Pressed}
+                  state:active={cap.Pressed}
+                  tabindex="0"
+                  onClick={() => TapKey(cap.Code)}>
+            <text class="arc-keycap-label">{cap.Label}</text>
+          </button>
+        }
+      </div>
+      @if (ShowModifiers) {
+        <div class="arc-keycap-row">
+          @for (var mod in ModifierRowViews; key: mod.Code) {
+            <button class="arc-keycap arc-keycap-mod"
+                    class:arc-keycap-space={mod.IsSpace}
+                    class:arc-keycap-pressed={mod.Pressed}
+                    state:active={mod.Pressed}
+                    tabindex="0"
+                    onClick={() => TapKey(mod.Code)}>
+              <text class="arc-keycap-label">{mod.Label}</text>
+            </button>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-keycap-board {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+  padding: {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.SurfaceMuted};
+  box-shadow: {token.ShadowRaised};
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-keycap-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space1};
+}
+
+.arc-keycap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: {token.ControlSizeMD};
+  padding: 0px {token.Space2};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderStrong};
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceRaised};
+  color: {token.Foreground};
+  box-shadow: {token.ShadowResting};
+
+  &:hover {
+    border-color: {token.Accent};
+    background: {token.Surface};
+  }
+
+  &.arc-keycap-mod {
+    min-width: 48px;
+    background: {token.Surface};
+    color: {token.TextSecondary};
+  }
+
+  &.arc-keycap-space {
+    flex-grow: 1;
+    min-width: 120px;
+  }
+
+  &.arc-keycap-pressed {
+    border-color: {token.Accent};
+    background: {token.Accent};
+    color: {token.AccentForeground};
+    box-shadow: {token.GlowShadow};
+  }
+}
+
+.arc-keycap-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+}
+</style>

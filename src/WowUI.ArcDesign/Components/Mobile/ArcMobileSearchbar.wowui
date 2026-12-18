@@ -1,0 +1,156 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMobileSearchbar"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMobileSearchbar(
+  string Query = "",
+  string Placeholder = "Search...",
+  bool ShowCancel = true,
+  string CancelText = "Cancel",
+  Action<string>? OnChange = null,
+  Action<string>? OnSearch = null,
+  Action? OnCancel = null
+) {
+  return (
+    <div class="arc-mobile-searchbar"
+         state:disabled={Disabled}>
+      <div class="arc-mobile-searchbar-field"
+           class:arc-mobile-searchbar-field-focused={IsFocused}
+           state:disabled={Disabled}>
+        <div class="arc-mobile-searchbar-icon">
+          <ArcIcon Name={ArcIconName.Search} Size={18f} />
+        </div>
+        <input ref={_inputNode}
+               class="arc-mobile-searchbar-input"
+               class:arc-mobile-searchbar-placeholder={IsShowingPlaceholder}
+               state:disabled={Disabled}
+               onFocus={HandleFocus}
+               onBlur={HandleBlur}
+               onKeyDown={HandleKeyDown}
+               onTextInput={HandleTextInput}
+               onPointerDown={HandlePointerDown} />
+        @if (IsClearVisible) {
+          <button ref={_clearButtonNode}
+                  class="arc-mobile-searchbar-clear"
+                  tabindex="-1"
+                  state:disabled={Disabled}
+                  onClick={HandleClearClick}>
+            <ArcIcon Name={ArcIconName.CircleX} Size={16f} />
+          </button>
+        }
+      </div>
+      @if (IsCancelVisible) {
+        <button ref={_cancelButtonNode}
+                class="arc-mobile-searchbar-cancel"
+                tabindex="0"
+                state:disabled={Disabled}
+                onClick={HandleCancelClick}
+                onKeyDown={HandleCancelKeyDown}>
+          <text class="arc-mobile-searchbar-cancel-text">{CancelText}</text>
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMobileToken">
+.arc-mobile-searchbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+  min-height: {token.TouchTargetHeight};
+  padding: {token.Global.Space1} {token.PaddingX};
+  gap: {token.Gap};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+}
+
+.arc-mobile-searchbar-field {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  min-width: 0px;
+  height: {token.SearchbarHeight};
+  padding: 0px {token.CompactPadding} 0px {token.PaddingY};
+  gap: {token.Gap};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMuted};
+  color: {token.Foreground};
+
+  &.arc-mobile-searchbar-field-focused {
+    border-color: {token.Accent};
+    background: {token.SurfaceRaised};
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-mobile-searchbar-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: {token.TextMuted};
+}
+
+.arc-mobile-searchbar-input {
+  flex-grow: 1;
+  min-width: 0px;
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.FontSizeBase};
+  line-height: {token.LeadingBody};
+
+  &.arc-mobile-searchbar-placeholder {
+    color: {token.TextMuted};
+  }
+}
+
+.arc-mobile-searchbar-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: {token.RadiusPill};
+  background: transparent;
+  color: {token.TextMuted};
+
+  &:hover {
+    background: {token.BorderSubtle};
+    color: {token.Foreground};
+  }
+}
+
+.arc-mobile-searchbar-cancel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-height: {token.SearchbarHeight};
+  padding: 0px {token.CompactPadding};
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.Accent};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+  }
+}
+
+.arc-mobile-searchbar-cancel-text {
+  font-size: {token.FontSizeBase};
+  font-weight: {token.WeightMedium};
+  color: {token.Accent};
+}
+</style>

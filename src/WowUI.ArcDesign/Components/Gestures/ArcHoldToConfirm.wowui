@@ -1,0 +1,111 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcHoldToConfirm"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcHoldToConfirm(
+  string Label = "Hold to confirm",
+  string HoldingLabel = "Keep holding...",
+  string ConfirmedLabel = "Confirmed",
+  int HoldDurationMs = 900,
+  bool Danger = false,
+  bool Disabled = false,
+  Action? OnConfirmed = null
+) {
+  return (
+    <button class="arc-hold-confirm"
+            class:arc-hold-danger={Danger}
+            class:arc-hold-holding={IsHolding}
+            class:arc-hold-confirmed={IsConfirmed}
+            state:disabled={Disabled}
+            tabindex={Disabled ? -1 : 0}
+            onPointerDown={HandlePointerDown}
+            onPointerUp={HandlePointerUp}
+            onPointerLeave={HandlePointerCancel}
+            onPointerCancel={HandlePointerCancel}
+            onKeyDown={HandleKeyDown}
+            onKeyUp={HandleKeyUp}>
+      <div ref={_fillNode} class="arc-hold-fill" />
+      <div class="arc-hold-content">
+        <ArcIcon Name={ActiveIcon} Size={15f} />
+        <text class="arc-hold-label">{ActiveLabel}</text>
+      </div>
+    </button>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-hold-confirm {
+  display: flex;
+  position: relative;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  height: {token.ControlSizeMD};
+  min-width: 148px;
+  padding: 0px {token.Space4};
+  border-radius: {token.RadiusControl};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  background: {token.Surface};
+  color: {token.Foreground};
+  overflow: hidden;
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &.arc-hold-holding {
+    border-color: {token.Accent};
+  }
+
+  &.arc-hold-danger {
+    border-color: {token.Danger};
+    background: {token.DangerSubtle};
+    color: {token.Danger};
+  }
+
+  &.arc-hold-confirmed {
+    border-color: {token.Success};
+    background: {token.SuccessSubtle};
+    color: {token.Success};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-hold-fill {
+  position: absolute;
+  top: 0px;
+  bottom: 0px;
+  left: 0px;
+  background: {token.AccentSubtle};
+  z-index: 0;
+}
+
+.arc-hold-danger .arc-hold-fill {
+  background: fade({token.Danger}, 24%);
+}
+
+.arc-hold-confirmed .arc-hold-fill {
+  background: {token.SuccessSubtle};
+}
+
+.arc-hold-content {
+  display: flex;
+  position: relative;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space2};
+  z-index: 1;
+}
+
+.arc-hold-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+}
+</style>

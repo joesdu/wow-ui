@@ -1,25 +1,27 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param AntIconName Name = AntIconName.None
-@param string? SvgPath
-@param float ViewBoxSize = 24f
-@param float Size = 16f
-@param ColorRgba? Color
-@param float Rotate = 0f
-@param bool Spin = false
-@param Action? OnClick
-
-<template>
-  <path class="ant-icon"
-        class:ant-icon-spin={Spin}
-        style:width={Size}
-        style:height={Size}
-        style:rotate={Rotate}
-        onClick={HandleClick} />
-</template>
+@component AntIcon(
+  AntIconName Name = AntIconName.None,
+  string? SvgPath,
+  float ViewBoxSize = 24f,
+  float Size = 16f,
+  ColorRgba? Color,
+  float Rotate = 0f,
+  bool Spin = false,
+  Action? OnClick
+) {
+  return (
+    <path class="ant-icon"
+          class:ant-icon-spin={Spin}
+          style:width={Size}
+          style:height={Size}
+          style:rotate={Rotate}
+          onClick={HandleClick} />
+  );
+}
 
 <style scoped lang="less" token="AliasToken">
 .ant-icon {

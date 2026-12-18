@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@stylekey "AntRadio"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@stylekey "AntRadio";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div />
-</template>
+@component AntRadio() {
+  return (
+    <div />
+  );
+}
 
 <style scoped lang="less" token="RadioToken">
 .ant-radio-wrapper {

@@ -1,0 +1,264 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcCalendar"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcCalendar(
+  DateOnly? SelectedDate = null,
+  DateOnly? DisplayMonth = null,
+  DateOnly? MinDate = null,
+  DateOnly? MaxDate = null,
+  Func<DateOnly, bool>? DisabledDate = null,
+  TimeProvider? TimeProvider = null,
+  bool ShowHeader = true,
+  Action<DateOnly>? OnSelect = null
+) {
+  return (
+    <div class="arc-calendar">
+      @if (ShowHeader) {
+        <div class="arc-calendar-header">
+          <div class="arc-calendar-nav-group">
+            <button class="arc-calendar-nav-btn" tabindex="0" onClick={PrevYear}>
+              <ArcIcon Name={ArcIconName.ChevronsLeft} Size={14f} />
+            </button>
+            @if (ViewMode == ArcCalendarViewMode.Month) {
+              <button class="arc-calendar-nav-btn" tabindex="0" onClick={PrevMonth}>
+                <ArcIcon Name={ArcIconName.ChevronLeft} Size={14f} />
+              </button>
+            }
+          </div>
+          <button class="arc-calendar-title-btn" tabindex="0" onClick={ToggleViewMode}>
+            <text class="arc-calendar-title">{HeaderTitle}</text>
+          </button>
+          <div class="arc-calendar-nav-group">
+            @if (ViewMode == ArcCalendarViewMode.Month) {
+              <button class="arc-calendar-nav-btn" tabindex="0" onClick={NextMonth}>
+                <ArcIcon Name={ArcIconName.ChevronRight} Size={14f} />
+              </button>
+            }
+            <button class="arc-calendar-nav-btn" tabindex="0" onClick={NextYear}>
+              <ArcIcon Name={ArcIconName.ChevronsRight} Size={14f} />
+            </button>
+          </div>
+        </div>
+      }
+
+      @if (ViewMode == ArcCalendarViewMode.Month) {
+        <div class="arc-calendar-weekdays">
+          @for (var wd in WeekdayHeaders; key: wd) {
+            <div class="arc-calendar-weekday">
+              <text class="arc-calendar-weekday-text">{wd}</text>
+            </div>
+          }
+        </div>
+        <div class="arc-calendar-grid">
+          @for (var cell in MonthCells; key: cell.Key) {
+            <button class="arc-calendar-day"
+                    class:arc-calendar-day-outside={!cell.InCurrentMonth}
+                    class:arc-calendar-day-today={cell.IsToday}
+                    class:arc-calendar-day-selected={cell.IsSelected}
+                    class:arc-calendar-day-in-range={cell.IsInRange}
+                    class:arc-calendar-day-range-edge={cell.IsRangeEdge}
+                    state:disabled={cell.IsDisabled}
+                    tabindex={cell.IsDisabled ? -1 : 0}
+                    onClick={() => SelectDate(cell.Date)}>
+              <text class="arc-calendar-day-text"
+                    class:arc-calendar-day-text-selected={cell.IsSelected || cell.IsRangeEdge}
+                    class:arc-calendar-day-text-muted={!cell.InCurrentMonth}>{cell.DayLabel}</text>
+            </button>
+          }
+        </div>
+      } @else {
+        <div class="arc-calendar-months">
+          @for (var m in MonthItems; key: m.Month) {
+            <button class="arc-calendar-month-btn"
+                    class:arc-calendar-month-selected={m.IsSelected}
+                    tabindex="0"
+                    onClick={() => SelectMonth(m.Month)}>
+              <text class="arc-calendar-month-text"
+                    class:arc-calendar-month-text-selected={m.IsSelected}>{m.Label}</text>
+            </button>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcPickerToken">
+.arc-calendar {
+  display: flex;
+  flex-direction: column;
+  width: {token.PanelWidth};
+  padding: {token.Global.Space3};
+  gap: {token.Global.Space2};
+  background: {token.PanelBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.PanelRadius};
+}
+
+.arc-calendar-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Global.Space1};
+}
+
+.arc-calendar-nav-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+}
+
+.arc-calendar-nav-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: {token.CellRadius};
+  background: transparent;
+  color: {token.Global.TextSecondary};
+
+  &:hover {
+    background: {token.CellHoverBg};
+    color: {token.Global.Foreground};
+  }
+}
+
+.arc-calendar-title-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0px {token.Global.Space2};
+  border-radius: {token.CellRadius};
+  background: transparent;
+
+  &:hover {
+    background: {token.CellHoverBg};
+  }
+}
+
+.arc-calendar-title {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Global.Foreground};
+}
+
+.arc-calendar-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.arc-calendar-weekday {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+}
+
+.arc-calendar-weekday-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.TextMuted};
+}
+
+.arc-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.arc-calendar-day {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: {token.CellSize};
+  border-width: {token.Global.EdgeWidth};
+  border-color: transparent;
+  border-radius: {token.CellRadius};
+  background: transparent;
+  color: {token.Global.Foreground};
+
+  &:hover {
+    background: {token.CellHoverBg};
+  }
+
+  &.arc-calendar-day-outside {
+    opacity: 0.45;
+  }
+
+  &.arc-calendar-day-today {
+    border-color: {token.TodayBorder};
+  }
+
+  &.arc-calendar-day-in-range {
+    background: {token.CellInRangeBg};
+  }
+
+  &.arc-calendar-day-selected,
+  &.arc-calendar-day-range-edge {
+    background: {token.CellSelectedBg};
+    border-color: {token.CellSelectedBg};
+  }
+
+  &:disabled {
+    opacity: 0.3;
+  }
+}
+
+.arc-calendar-day-text {
+  font-size: {token.Global.TypeSM};
+  color: {token.Global.Foreground};
+
+  &.arc-calendar-day-text-muted {
+    color: {token.Global.TextMuted};
+  }
+
+  &.arc-calendar-day-text-selected {
+    color: {token.CellSelectedFg};
+    font-weight: {token.Global.WeightSemibold};
+  }
+}
+
+.arc-calendar-months {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: {token.Global.Space2};
+  padding: {token.Global.Space2} 0px;
+}
+
+.arc-calendar-month-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: {token.ControlHeightMD};
+  border-radius: {token.CellRadius};
+  background: transparent;
+
+  &:hover {
+    background: {token.CellHoverBg};
+  }
+
+  &.arc-calendar-month-selected {
+    background: {token.CellSelectedBg};
+  }
+}
+
+.arc-calendar-month-text {
+  font-size: {token.Global.TypeSM};
+  color: {token.Global.Foreground};
+
+  &.arc-calendar-month-text-selected {
+    color: {token.CellSelectedFg};
+    font-weight: {token.Global.WeightSemibold};
+  }
+}
+</style>

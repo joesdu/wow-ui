@@ -1,0 +1,128 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTextFilterBox"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTextFilterBox(
+  ArcTextFilterOperator Operator = ArcTextFilterOperator.Contains,
+  string Value = "",
+  string Placeholder = "Filter text...",
+  bool Disabled = false,
+  bool Compact = false,
+  Action<ArcTextFilterOperator, string>? OnFilterChange = null
+) {
+  return (
+    <div class="arc-text-filter"
+         class:arc-text-filter-compact={Compact}
+         class:arc-text-filter-focused={IsFocused}
+         class:arc-text-filter-disabled={Disabled}>
+      <button class="arc-text-filter-op"
+              state:disabled={Disabled}
+              tabindex={Disabled ? -1 : 0}
+              onClick={CycleOperator}>
+        <ArcIcon Name={ArcIconName.Filter} Size={12f} />
+        <text class="arc-text-filter-op-label">{OperatorLabel}</text>
+      </button>
+      <input ref={_inputNode}
+             class="arc-text-filter-input"
+             class:arc-text-filter-placeholder={IsShowingPlaceholder}
+             state:disabled={Disabled}
+             tabindex={Disabled ? -1 : 0}
+             onFocus={HandleFocus}
+             onBlur={HandleBlur}
+             onKeyDown={HandleKeyDown} />
+      @if (!Disabled && !string.IsNullOrEmpty(CurrentValue)) {
+        <button class="arc-text-filter-clear" tabindex="-1" onClick={Clear}>
+          <ArcIcon Name={ArcIconName.X} Size={12f} />
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcTableToken">
+.arc-text-filter {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: {token.ControlSizeMD};
+  padding: 0px {token.Space1};
+  gap: {token.Space1};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &.arc-text-filter-focused {
+    border-color: {token.Accent};
+  }
+
+  &.arc-text-filter-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-text-filter-compact {
+  height: {token.ControlSizeSM};
+}
+
+.arc-text-filter-op {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  padding: 2px {token.Space2};
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMuted};
+  color: {token.TextSecondary};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.HeaderHoverBg};
+    color: {token.Foreground};
+  }
+}
+
+.arc-text-filter-op-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-text-filter-input {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  padding: 0px {token.Space1};
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.TypeSM};
+
+  &.arc-text-filter-placeholder {
+    color: {token.TextMuted};
+  }
+}
+
+.arc-text-filter-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextMuted};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.HeaderHoverBg};
+    color: {token.Foreground};
+  }
+}
+</style>

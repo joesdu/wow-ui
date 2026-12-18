@@ -1,0 +1,60 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTextShimmer"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTextShimmer(
+  string Text = "",
+  bool Active = true,
+  int DurationMs = 1800
+) {
+  return (
+    <div ref={_shimmerNode}
+         class="arc-text-shimmer"
+         class:arc-text-shimmer-active={Active}
+         data-active={Active ? "true" : "false"}>
+      @for (var cell in ShimmerCells; key: cell.Index) {
+        <div class="arc-text-shimmer-cell"
+             class:arc-text-shimmer-space={cell.IsSpace}
+             class:arc-text-shimmer-peak={cell.IsHighlight}
+             style:opacity={cell.Opacity}>
+          <text class="arc-text-shimmer-glyph" class:arc-text-shimmer-glyph-peak={cell.IsHighlight}>{cell.Text}</text>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-text-shimmer {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  color: {token.TextSecondary};
+}
+
+.arc-text-shimmer-cell {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+
+  &.arc-text-shimmer-space {
+    min-width: 5px;
+  }
+}
+
+.arc-text-shimmer-glyph {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightMedium};
+  line-height: {token.LeadingBody};
+  color: {token.TextSecondary};
+
+  &.arc-text-shimmer-glyph-peak {
+    color: {token.Foreground};
+    font-weight: {token.WeightSemibold};
+  }
+}
+</style>

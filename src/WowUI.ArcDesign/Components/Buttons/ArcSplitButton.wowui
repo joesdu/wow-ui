@@ -1,0 +1,266 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSplitButton"
+@using System.Collections.Generic;
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSplitButton(
+  string Text = "",
+  ArcIconName PrimaryIcon = ArcIconName.None,
+  ArcButtonVariant Variant = ArcButtonVariant.Default,
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool Disabled = false,
+  bool MenuOpen = false,
+  IReadOnlyList<ArcButtonItem>? MenuItems = null,
+  PortalOverlayManager? OverlayManager = null,
+  Action? OnPrimaryClick = null,
+  Action<ArcButtonItem>? OnMenuItemClick = null,
+  Action<bool>? OnMenuOpenChange = null
+) {
+  return (
+    <div class="arc-split-btn"
+         class:arc-split-btn-primary={Variant == ArcButtonVariant.Primary}
+         class:arc-split-btn-secondary={Variant == ArcButtonVariant.Secondary}
+         class:arc-split-btn-danger={Variant == ArcButtonVariant.Danger}
+         class:arc-split-btn-sm={Size == ArcControlSize.Small}
+         class:arc-split-btn-lg={Size == ArcControlSize.Large}
+         class:arc-split-btn-open={MenuOpen}
+         state:disabled={EffectiveDisabled}
+         data-open={MenuOpen ? "true" : "false"}
+         ref={_anchorNode}
+         onKeyDown={HandleKeyDown}>
+      <button class="arc-split-main"
+              class:arc-split-btn-sm-inner={Size == ArcControlSize.Small}
+              class:arc-split-btn-lg-inner={Size == ArcControlSize.Large}
+              state:disabled={EffectiveDisabled}
+              tabindex={EffectiveDisabled ? -1 : 0}
+              onClick={HandlePrimaryClick}>
+        @if (PrimaryIcon != ArcIconName.None) {
+          <ArcIcon Name={PrimaryIcon} Size={ResolvedIconSize} />
+        }
+        @if (!string.IsNullOrEmpty(Text)) {
+          <text class="arc-split-label">{Text}</text>
+        }
+      </button>
+      <div class="arc-split-divider" />
+      <button class="arc-split-trigger"
+              class:arc-split-btn-sm-inner={Size == ArcControlSize.Small}
+              class:arc-split-btn-lg-inner={Size == ArcControlSize.Large}
+              state:disabled={EffectiveDisabled}
+              tabindex={EffectiveDisabled ? -1 : 0}
+              onClick={HandleTriggerClick}>
+        <ArcIcon Name={MenuOpen ? ArcIconName.ChevronUp : ArcIconName.ChevronDown} Size={ResolvedIconSize} />
+      </button>
+      @if (MenuOpen && OverlayManager is null) {
+        <div class="arc-split-menu">
+          @for (var item in SafeMenuItems; key: item.Key) {
+            <button class="arc-split-menu-item"
+                    class:arc-split-menu-item-danger={item.Danger}
+                    state:disabled={EffectiveDisabled || item.Disabled}
+                    tabindex={EffectiveDisabled || item.Disabled ? -1 : 0}
+                    onClick={() => SelectMenuItem(item)}>
+              @if (item.Icon != ArcIconName.None) {
+                <ArcIcon Name={item.Icon} Size={14f} />
+              }
+              <text class="arc-split-menu-label">{item.Label}</text>
+              @if (!string.IsNullOrEmpty(item.Shortcut)) {
+                <text class="arc-split-menu-shortcut">{item.Shortcut}</text>
+              }
+            </button>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcButtonToken">
+.arc-split-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  position: relative;
+  border-radius: {token.RadiusControl};
+  border-width: {token.EdgeWidth};
+  border-color: {token.DefaultBorder};
+  background: {token.DefaultBg};
+  color: {token.DefaultColor};
+  box-shadow: {token.RestingShadow};
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-split-btn-primary {
+    background: {token.PrimaryBg};
+    border-color: {token.PrimaryBg};
+    color: {token.PrimaryColor};
+  }
+
+  &.arc-split-btn-secondary {
+    background: {token.SecondaryBg};
+    border-color: {token.SecondaryBorder};
+    color: {token.SecondaryColor};
+    box-shadow: none;
+  }
+
+  &.arc-split-btn-danger {
+    background: {token.DangerBg};
+    border-color: {token.DangerBg};
+    color: {token.DangerColor};
+  }
+}
+
+.arc-split-main {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Gap};
+  height: {token.HeightMD};
+  padding: 0px {token.PaddingXMD};
+  border-width: 0px;
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.DefaultColor};
+  font-size: {token.FontSizeMD};
+  font-weight: {token.FontWeight};
+
+  &:hover {
+    background: {token.GhostBgHover};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-split-btn-primary .arc-split-main,
+.arc-split-btn-primary .arc-split-trigger {
+  color: {token.PrimaryColor};
+}
+
+.arc-split-btn-danger .arc-split-main,
+.arc-split-btn-danger .arc-split-trigger {
+  color: {token.DangerColor};
+}
+
+.arc-split-divider {
+  width: 1px;
+  height: 18px;
+  background: {token.DefaultBorder};
+  opacity: 0.6;
+}
+
+.arc-split-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: {token.HeightMD};
+  border-width: 0px;
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.DefaultColor};
+
+  &:hover {
+    background: {token.GhostBgHover};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-split-btn-sm-inner {
+  height: {token.HeightSM};
+  font-size: {token.FontSizeSM};
+}
+
+.arc-split-btn-lg-inner {
+  height: {token.HeightLG};
+  font-size: {token.FontSizeLG};
+}
+
+.arc-split-label {
+  font-weight: {token.FontWeight};
+  line-height: 1.2;
+}
+
+.arc-split-menu {
+  display: flex;
+  flex-direction: column;
+  position: absolute;
+  top: 100%;
+  right: 0px;
+  min-width: 176px;
+  margin: 4px 0px 0px 0px;
+  padding: 4px;
+  gap: 2px;
+  z-index: 200;
+  border-radius: {token.RadiusPanel};
+  border-width: {token.EdgeWidth};
+  border-color: {token.FloatingBorder};
+  background: {token.FloatingBg};
+  box-shadow: {token.FloatingShadow};
+}
+
+.arc-split-portal-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 176px;
+  padding: 4px;
+  gap: 2px;
+  border-radius: {token.RadiusPanel};
+  border-width: {token.EdgeWidth};
+  border-color: {token.FloatingBorder};
+  background: {token.FloatingBg};
+  box-shadow: {token.FloatingShadow};
+}
+
+.arc-split-menu-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: {token.Gap};
+  height: {token.HeightSM};
+  padding: 0px {token.PaddingXSM};
+  border-radius: {token.Global.RadiusSM};
+  border-width: 0px;
+  background: transparent;
+  color: {token.DefaultColor};
+  font-size: {token.FontSizeSM};
+  font-weight: {token.FontWeight};
+
+  &:hover {
+    background: {token.GhostBgHover};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-split-menu-item-danger {
+    color: {token.DangerText};
+
+    &:hover {
+      background: {token.DangerSubtle};
+    }
+  }
+}
+
+.arc-split-menu-label {
+  flex-grow: 1;
+  font-size: {token.FontSizeSM};
+  line-height: 1.2;
+}
+
+.arc-split-menu-shortcut {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMuted};
+}
+</style>

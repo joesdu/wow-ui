@@ -1,46 +1,48 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param string? Value
-@param string DefaultValue = ""
-@param string? Placeholder
-@param int Rows = 4
-@param int? MaxLength
-@param bool ShowCount = false
-@param bool AllowClear = false
-@param bool Disabled = false
-@param bool ReadOnly = false
-@param AntFormStatus Status = AntFormStatus.Default
-@param Action<string>? OnChange
-
-<template>
-  <div class="ant-textarea-wrapper">
-    <div class="ant-textarea-box"
-         class:ant-textarea-focused={IsFocused}
-         class:ant-textarea-error={Status == AntFormStatus.Error}
-         class:ant-textarea-warning={Status == AntFormStatus.Warning}
-         state:disabled={Disabled}
-         style:height={EffectiveHeight}>
-      <input ref={_inputNode}
-             class="ant-textarea-input"
-             class:ant-textarea-placeholder={IsShowingPlaceholder}
-             state:disabled={Disabled}
-             onFocus={HandleFocus}
-             onBlur={HandleBlur}
-             onKeyDown={HandleKeyDown} />
-      @if (AllowClear && !Disabled && !ReadOnly && !string.IsNullOrEmpty(TextValue)) {
-        <button class="ant-textarea-clear" tabindex="-1" onClick={Clear}>
-          <AntIcon Name={AntIconName.CloseCircleFilled} Size={12f} />
-        </button>
+@component AntTextArea(
+  string? Value,
+  string DefaultValue = "",
+  string? Placeholder,
+  int Rows = 4,
+  int? MaxLength,
+  bool ShowCount = false,
+  bool AllowClear = false,
+  bool Disabled = false,
+  bool ReadOnly = false,
+  AntFormStatus Status = AntFormStatus.Default,
+  Action<string>? OnChange
+) {
+  return (
+    <div class="ant-textarea-wrapper">
+      <div class="ant-textarea-box"
+           class:ant-textarea-focused={IsFocused}
+           class:ant-textarea-error={Status == AntFormStatus.Error}
+           class:ant-textarea-warning={Status == AntFormStatus.Warning}
+           state:disabled={Disabled}
+           style:height={EffectiveHeight}>
+        <input ref={_inputNode}
+               class="ant-textarea-input"
+               class:ant-textarea-placeholder={IsShowingPlaceholder}
+               state:disabled={Disabled}
+               onFocus={HandleFocus}
+               onBlur={HandleBlur}
+               onKeyDown={HandleKeyDown} />
+        @if (AllowClear && !Disabled && !ReadOnly && !string.IsNullOrEmpty(TextValue)) {
+          <button class="ant-textarea-clear" tabindex="-1" onClick={Clear}>
+            <AntIcon Name={AntIconName.CloseCircleFilled} Size={12f} />
+          </button>
+        }
+      </div>
+      @if (ShowCount) {
+        <text class="ant-textarea-count">{CountLabel}</text>
       }
     </div>
-    @if (ShowCount) {
-      <text class="ant-textarea-count">{CountLabel}</text>
-    }
-  </div>
-</template>
+  );
+}
 
 <style scoped lang="less" token="InputToken">
 .ant-textarea-wrapper {

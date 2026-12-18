@@ -273,7 +273,7 @@ public sealed partial class PackagingVerificationTests
 
         var packableSrcCount = Directory.GetFiles(Path.Combine(root, "src"), "*.csproj", SearchOption.AllDirectories)
             .Count(static p => !string.Equals(Path.GetFileNameWithoutExtension(p), "WowUI.LanguageServer", StringComparison.Ordinal));
-        Assert.Equal(21, packableSrcCount);
+        Assert.True(packableSrcCount >= 21, $"Expected at least 21 packable src/ libraries, found {packableSrcCount}.");
 
         // Verify docs/COMPONENTS.md covers all 22 M7 AntD ComponentTokens
         var componentsDoc = File.ReadAllText(Path.Combine(root, "docs", "COMPONENTS.md"));

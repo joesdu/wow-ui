@@ -1,0 +1,104 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcBottomSheet"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcBottomSheet(
+  bool Open = false,
+  string Title = "",
+  float HeightPx = 360f,
+  bool ShowHandle = true,
+  bool Dismissible = true,
+  Action? OnClose = null
+) {
+  return (
+    <div class="arc-sheet-anchor" />
+  );
+}
+
+<style scoped lang="less" token="ArcOverlayToken">
+.arc-sheet-anchor {
+  display: flex;
+  width: 0px;
+  height: 0px;
+}
+
+.arc-sheet-surface {
+  display: flex;
+  flex-direction: column;
+  background: {token.SurfaceRaisedBg};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.DialogRadius};
+  box-shadow: {token.FloatingShadow};
+  color: {token.ForegroundColor};
+  overflow: hidden;
+}
+
+.arc-sheet-handle-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Global.Space2} 0px {token.Global.Space1} 0px;
+}
+
+.arc-sheet-handle-pill {
+  width: 36px;
+  height: 4px;
+  border-radius: {token.PillRadius};
+  background: {token.HandleColor};
+}
+
+.arc-sheet-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.CompactPadding} {token.Padding};
+  gap: {token.Gap};
+}
+
+.arc-sheet-title {
+  flex-grow: 1;
+  font-size: {token.HeaderFontSize};
+  font-weight: {token.Global.WeightSemibold};
+  line-height: {token.Global.LeadingDisplay};
+  color: {token.ForegroundColor};
+}
+
+.arc-sheet-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: {token.ControlHeightSM};
+  height: {token.ControlHeightSM};
+  border-radius: {token.ControlRadius};
+  background: transparent;
+  color: {token.TextMutedColor};
+
+  &:hover {
+    background: {token.SurfaceMutedBg};
+    color: {token.ForegroundColor};
+  }
+}
+
+.arc-sheet-divider {
+  height: {token.BorderWidth};
+  background: {token.BorderSubtleColor};
+}
+
+.arc-sheet-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: {token.Padding};
+  overflow-y: scroll;
+  overflow-x: hidden;
+  color: {token.ForegroundColor};
+  font-size: {token.BodyFontSize};
+  line-height: {token.Global.LeadingBody};
+}
+</style>

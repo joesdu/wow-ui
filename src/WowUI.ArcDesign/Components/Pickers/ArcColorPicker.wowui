@@ -1,0 +1,294 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcColorPicker"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcColorPicker(
+  ColorRgba Value = default,
+  bool ShowAlpha = true,
+  IReadOnlyList<ColorRgba>? Presets = null,
+  bool Open = false,
+  bool Disabled = false,
+  Action<ColorRgba>? OnChange = null
+) {
+  return (
+    <div class="arc-color-picker"
+         class:arc-color-picker-open={Open}
+         class:arc-color-picker-disabled={Disabled}>
+      <button ref={_triggerNode}
+              class="arc-color-trigger"
+              class:arc-color-trigger-sm={Size == ArcControlSize.Small}
+              class:arc-color-trigger-lg={Size == ArcControlSize.Large}
+              class:arc-color-trigger-open={Open}
+              state:disabled={Disabled}
+              tabindex={Disabled ? -1 : 0}
+              onClick={HandleTriggerClick}
+              onKeyDown={HandleKeyDown}>
+        <div class="arc-color-swatch" style:background={EffectiveColor} />
+        @if (ShowHexText) {
+          <text class="arc-color-hex-label">{FormattedHex}</text>
+        }
+        <ArcIcon Name={ArcIconName.Palette} Size={14f} />
+      </button>
+
+      @if (Open) {
+        <div class="arc-color-popup">
+          <div ref={_svPadNode}
+               class="arc-color-sv-pad"
+               style:background={EffectiveOpaqueColor}
+               onPointerDown={HandleSvDown}
+               onPointerMove={HandleSvMove}
+               onPointerUp={HandleSvUp}>
+            <div class="arc-color-sv-cursor"
+                 style:translateX={SvCursorX}
+                 style:translateY={SvCursorY} />
+          </div>
+
+          <div class="arc-color-bars">
+            <div ref={_hueBarNode}
+                 class="arc-color-hue-bar"
+                 onPointerDown={HandleHueDown}
+                 onPointerMove={HandleHueMove}
+                 onPointerUp={HandleHueUp}>
+              <path ref={_huePathNode}
+                    class="arc-color-hue-canvas"
+                    style:width={BarWidthPx}
+                    style:height={BarHeightPx} />
+              <div class="arc-color-bar-thumb" style:translateX={HueThumbX} />
+            </div>
+
+            @if (ShowAlpha) {
+              <div ref={_alphaBarNode}
+                   class="arc-color-alpha-bar"
+                   onPointerDown={HandleAlphaDown}
+                   onPointerMove={HandleAlphaMove}
+                   onPointerUp={HandleAlphaUp}>
+                <div class="arc-color-alpha-fill"
+                     style:background={EffectiveOpaqueColor}
+                     style:width={AlphaFillWidth} />
+                <div class="arc-color-bar-thumb" style:translateX={AlphaThumbX} />
+              </div>
+            }
+          </div>
+
+          <div class="arc-color-input-row">
+            <div class="arc-color-preview" style:background={EffectiveColor} />
+            <input class="arc-color-hex-input"
+                   bind:value={HexInput}
+                   onKeyDown={HandleKeyDown} />
+            <text class="arc-color-oklch">{OklchReadout}</text>
+          </div>
+
+          <div class="arc-color-presets">
+            @for (var preset in PresetEntries; key: preset.Index) {
+              <button class="arc-color-preset-btn"
+                      class:arc-color-preset-selected={preset.IsSelected}
+                      style:background={preset.Color}
+                      tabindex="0"
+                      onClick={() => SetColor(preset.Color)} />
+            }
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcPickerToken">
+.arc-color-picker {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  gap: {token.Global.Space1};
+
+  &.arc-color-picker-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-color-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: {token.ControlHeightMD};
+  padding: 0px {token.Global.Space2};
+  gap: {token.Global.Space2};
+  background: {token.TriggerBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.TriggerBorder};
+  border-radius: {token.ControlRadius};
+  color: {token.Global.TextMuted};
+
+  &:hover {
+    border-color: {token.TriggerHoverBorder};
+  }
+
+  &.arc-color-trigger-open {
+    border-color: {token.Global.Accent};
+  }
+
+  &.arc-color-trigger-sm {
+    height: {token.ControlHeightSM};
+  }
+
+  &.arc-color-trigger-lg {
+    height: {token.ControlHeightLG};
+  }
+
+  &:disabled {
+    opacity: 0.55;
+  }
+}
+
+.arc-color-swatch {
+  width: {token.SwatchSize};
+  height: {token.SwatchSize};
+  flex-shrink: 0;
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.CellRadius};
+}
+
+.arc-color-hex-label {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.Foreground};
+}
+
+.arc-color-popup {
+  display: flex;
+  flex-direction: column;
+  width: 248px;
+  padding: {token.Global.Space3};
+  gap: {token.Global.Space3};
+  background: {token.PanelBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.PanelRadius};
+  box-shadow: {token.PanelShadow};
+  z-index: 40;
+}
+
+.arc-color-sv-pad {
+  position: relative;
+  width: 224px;
+  height: 112px;
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.CellRadius};
+  overflow: hidden;
+}
+
+.arc-color-sv-cursor {
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
+  border-color: #FFFFFF;
+  border-radius: {token.Global.RadiusPill};
+  background: transparent;
+  box-shadow: {token.Global.ControlThumbShadow};
+}
+
+.arc-color-bars {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Global.Space2};
+}
+
+.arc-color-hue-bar,
+.arc-color-alpha-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  position: relative;
+  width: 224px;
+  height: 14px;
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.Global.RadiusPill};
+  background: {token.Global.SurfaceMuted};
+}
+
+.arc-color-hue-canvas {
+  display: flex;
+  border-radius: {token.Global.RadiusPill};
+  overflow: hidden;
+}
+
+.arc-color-alpha-fill {
+  height: 12px;
+  border-radius: {token.Global.RadiusPill};
+}
+
+.arc-color-bar-thumb {
+  position: absolute;
+  top: -1px;
+  left: -7px;
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+  border-color: #FFFFFF;
+  border-radius: {token.Global.RadiusPill};
+  background: {token.Global.Surface};
+  box-shadow: {token.Global.ControlThumbShadow};
+}
+
+.arc-color-input-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space2};
+}
+
+.arc-color-preview {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.CellRadius};
+}
+
+.arc-color-hex-input {
+  width: 82px;
+  height: 26px;
+  padding: 0px {token.Global.Space2};
+  background: {token.Global.SurfaceMuted};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.CellRadius};
+  color: {token.Global.Foreground};
+  font-size: {token.Global.TypeXS};
+}
+
+.arc-color-oklch {
+  flex-grow: 1;
+  font-size: {token.Global.TypeXS};
+  color: {token.Global.TextMuted};
+}
+
+.arc-color-presets {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: {token.Global.Space2};
+}
+
+.arc-color-preset-btn {
+  width: 21px;
+  height: 21px;
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.CellRadius};
+
+  &.arc-color-preset-selected {
+    border-width: 2px;
+    border-color: {token.Global.Foreground};
+  }
+}
+</style>

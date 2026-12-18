@@ -1,0 +1,64 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcProgressRing"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcProgressRing(
+  float Value = 0f,
+  float Max = 100f,
+  float SizePx = 72f,
+  float StrokeWidth = 6f,
+  ArcStatus Status = ArcStatus.Default,
+  bool ShowLabel = true,
+  string? Label = null
+) {
+  return (
+    <div class="arc-progress-ring" style:width={SafeSizePx} style:height={SafeSizePx}>
+      <path ref={_ringPathNode} class="arc-progress-ring-path" style:width={SafeSizePx} style:height={SafeSizePx} />
+      @if (ShowLabel) {
+        <div class="arc-progress-ring-center">
+          <text class="arc-progress-ring-value" style:fontSize={ValueFontSizePx}>{DisplayCenterText}</text>
+          @if (!string.IsNullOrEmpty(Label)) {
+            <text class="arc-progress-ring-caption">{Label}</text>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcProgressToken">
+.arc-progress-ring {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: {token.Global.Foreground};
+}
+
+.arc-progress-ring-path {
+  position: absolute;
+  inset: 0px;
+}
+
+.arc-progress-ring-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+}
+
+.arc-progress-ring-value {
+  font-weight: {token.Global.WeightSemibold};
+  line-height: {token.Global.LeadingDisplay};
+  color: {token.Global.Foreground};
+}
+
+.arc-progress-ring-caption {
+  font-size: {token.Global.TypeXS};
+  color: {token.Global.TextMuted};
+}
+</style>

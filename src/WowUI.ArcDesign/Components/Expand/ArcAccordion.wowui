@@ -1,0 +1,136 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAccordion"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAccordion(
+  IReadOnlyList<ArcAccordionItem>? Items = null,
+  IReadOnlyList<string>? ExpandedKeys = null,
+  bool AllowMultiple = false,
+  bool Compact = false,
+  bool Bordered = true,
+  Action<IReadOnlyList<string>>? OnChange = null
+) {
+  return (
+    <div class="arc-accordion"
+         class:arc-accordion-bordered={Bordered}
+         class:arc-accordion-compact={Compact}>
+      @for (var panel in Panels; key: panel.Item.Key) {
+        <div class="arc-accordion-item" class:arc-accordion-item-open={panel.IsExpanded}>
+          <button class="arc-accordion-header"
+                  state:disabled={panel.Item.Disabled}
+                  tabindex={panel.Item.Disabled ? -1 : 0}
+                  onClick={() => ToggleItem(panel.Item.Key)}>
+            @if (panel.Item.Icon != ArcIconName.None) {
+              <ArcIcon Name={panel.Item.Icon} Size={15f} />
+            }
+            <div class="arc-accordion-titles">
+              <text class="arc-accordion-title">{panel.Item.Title}</text>
+              @if (!string.IsNullOrEmpty(panel.Item.Subtitle)) {
+                <text class="arc-accordion-subtitle">{panel.Item.Subtitle}</text>
+              }
+            </div>
+            <ArcIcon Name={panel.IsExpanded ? ArcIconName.ChevronDown : ArcIconName.ChevronRight} Size={14f} />
+          </button>
+          @if (panel.IsExpanded) {
+            <div class="arc-accordion-body">
+              <text class="arc-accordion-content">{panel.Item.Content}</text>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-accordion {
+  display: flex;
+  flex-direction: column;
+  background: {token.Surface};
+  border-radius: {token.RadiusPanel};
+  overflow: hidden;
+
+  &.arc-accordion-bordered {
+    border-width: {token.EdgeWidth};
+    border-color: {token.Border};
+  }
+}
+
+.arc-accordion-item {
+  display: flex;
+  flex-direction: column;
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.BorderSubtle};
+}
+
+.arc-accordion-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: {token.Space3} {token.Space4};
+  gap: {token.Space2};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-accordion-compact .arc-accordion-header {
+  padding: {token.Space2} {token.Space3};
+}
+
+.arc-accordion-titles {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 2px;
+}
+
+.arc-accordion-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-accordion-compact .arc-accordion-title {
+  font-size: {token.TypeSM};
+}
+
+.arc-accordion-subtitle {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-accordion-body {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space3} {token.Space4};
+  background: {token.SurfaceMuted};
+  border-width: 1px 0px 0px 0px;
+  border-color: {token.BorderSubtle};
+}
+
+.arc-accordion-compact .arc-accordion-body {
+  padding: {token.Space2} {token.Space3};
+}
+
+.arc-accordion-content {
+  font-size: {token.TypeBase};
+  line-height: {token.LeadingBody};
+  color: {token.TextSecondary};
+}
+
+.arc-accordion-compact .arc-accordion-content {
+  font-size: {token.TypeSM};
+}
+</style>

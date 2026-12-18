@@ -1,0 +1,103 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcVirtualizingUniformWrapPanel"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcVirtualizingUniformWrapPanel(
+  int TotalCount = 0,
+  float ItemWidth = 120f,
+  float ItemHeight = 80f,
+  float ViewportWidth = 480f,
+  float ViewportHeight = 320f,
+  float ScrollOffsetY = 0f,
+  float GapPx = 8f,
+  int OverscanRows = 1,
+  Func<int, string>? ItemLabelProvider = null,
+  Action<int>? OnItemClick = null
+) {
+  return (
+    <div ref={_viewportNode}
+         class="arc-vwrap-viewport"
+         style:width={SafeViewportWidth}
+         style:height={SafeViewportHeight}
+         onScroll={HandleScroll}>
+      @if (TopSpacerHeight > 0f) {
+        <div class="arc-vwrap-spacer" style:height={TopSpacerHeight} />
+      }
+      <div ref={_gridNode} class="arc-vwrap-grid" style:gap={SafeGapPx}>
+        @for (var item in VisibleItems; key: item.Index) {
+          <button class="arc-vwrap-item"
+                  style:width={SafeItemWidth}
+                  style:height={SafeItemHeight}
+                  tabindex="0"
+                  onClick={() => HandleItemClick(item.Index)}>
+            <text class="arc-vwrap-item-label">{item.Label}</text>
+          </button>
+        }
+      </div>
+      @if (BottomSpacerHeight > 0f) {
+        <div class="arc-vwrap-spacer" style:height={BottomSpacerHeight} />
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcLayoutToken">
+.arc-vwrap-viewport {
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-width: 1px;
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusPanel};
+  background: {token.Surface};
+  padding: {token.Space2};
+}
+
+.arc-vwrap-spacer {
+  display: flex;
+  flex-shrink: 0;
+  width: 100%;
+}
+
+.arc-vwrap-grid {
+  display: grid;
+  grid-auto-flow: row;
+  align-items: stretch;
+  justify-items: stretch;
+  flex-shrink: 0;
+}
+
+.arc-vwrap-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Space2};
+  border-width: 1px;
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceRaised};
+  color: {token.Foreground};
+  box-shadow: {token.ShadowResting};
+
+  &:hover {
+    border-color: {token.Accent};
+    background: {token.AccentSubtle};
+    color: {token.Accent};
+  }
+
+  &:focus-visible {
+    border-width: 2px;
+    border-color: {token.FocusRing};
+  }
+}
+
+.arc-vwrap-item-label {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.WeightMedium};
+}
+</style>

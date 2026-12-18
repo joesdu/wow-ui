@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits WowComponent
-@stylekey "AntTag"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits WowComponent;
+@stylekey "AntTag";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <button class="ant-tag ant-tag-checkable" tabindex="0" />
-</template>
+@component AntCheckableTag() {
+  return (
+    <button class="ant-tag ant-tag-checkable" tabindex="0" />
+  );
+}
 
 <style scoped lang="less" token="TagToken">
 .ant-tag-checkable {

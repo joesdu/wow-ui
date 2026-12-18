@@ -3,6 +3,7 @@ using WowUI.AntDesign;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Layout;
+using WowUI.Lucide.Icons;
 using WowUI.Style;
 
 namespace WowUI.Demo.Gallery;
@@ -746,7 +747,7 @@ public sealed partial class GalleryApp
         MountPageBanner(
             host,
             "General & Other Components",
-            "Button · FloatButton / Group / BackTop · Icon (86 GPU Vectors) · Typography · Affix · App · ConfigProvider",
+            "Button · FloatButton / Group / BackTop · Icon (86 AntD + 2,199 Lucide GPU Vectors) · Typography · Affix · App · ConfigProvider",
             "7 Components");
 
         // Card 1: Button matrix
@@ -851,6 +852,173 @@ public sealed partial class GalleryApp
             }
         });
         iconCard.Mount(_arena, host);
+
+        // Card 2b: Lucide Icons showcase (on-demand tree-shakeable native GPU vectors — no LucideIconCatalog call)
+        var lucideCard = Track(new AntCard
+        {
+            Title = "Lucide Icons · v1.94.0 (2,199 GPU Vectors · On-Demand Import)",
+            Bordered = true,
+            Size = AntCardSize.Small,
+            Extra = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag _) =>
+            {
+                var badges = Track(new AntSpace
+                {
+                    Size = AntSpaceSize.Small,
+                    Align = AntSpaceAlign.Center,
+                    Children =
+                    [
+                        Track(new AntTag { Text = "Alias: LucideHome → LucideHouse", Color = AntTagColor.Primary }),
+                        Track(new AntTag { Text = "20 / 2,199 Tree-Shaken", Color = AntTagColor.Success })
+                    ]
+                });
+                badges.Mount(ctx.Arena, parent, before);
+            },
+            DefaultSlot = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag _) =>
+            {
+                (string Label, string ToastName, LucideIconBase Icon)[] standardIcons =
+                [
+                    ("House · Home", "House (alias: LucideHome)", new LucideHouse()),
+                    ("Search", "Search", new LucideSearch()),
+                    ("Settings", "Settings", new LucideSettings()),
+                    ("Rocket", "Rocket", new LucideRocket()),
+                    ("Sparkles", "Sparkles", new LucideSparkles()),
+                    ("Terminal", "Terminal", new LucideTerminal()),
+                    ("ShieldCheck", "ShieldCheck", new LucideShieldCheck()),
+                    ("Cpu", "Cpu", new LucideCpu()),
+                    ("Layers", "Layers", new LucideLayers()),
+                    ("Sun", "Sun", new LucideSun()),
+                    ("Moon", "Moon", new LucideMoon()),
+                    ("Bell", "Bell", new LucideBell()),
+                    ("RefreshCw · Spin", "RefreshCw (Spin)", new LucideRefreshCw { Spin = true, Animations = _animations }),
+                    ("Palette · 2-Layer", "Palette (fill=\"currentColor\" 2-layer)", new LucidePalette()),
+                    ("BrainCircuit · 2L", "BrainCircuit (fill=\"currentColor\" 2-layer)", new LucideBrainCircuit()),
+                    ("Vault · 2-Layer", "Vault (fill=\"currentColor\" 2-layer)", new LucideVault())
+                ];
+
+                (string Label, string ToastName, float TileWidth, LucideIconBase Icon)[] styledDemos =
+                [
+                    (
+                        "Heart · Custom Fill",
+                        "Heart (Color=#EB2F96, Fill=#FFADD2)",
+                        190f,
+                        new LucideHeart
+                        {
+                            Size = 28f,
+                            Color = ColorRgba.FromHex("#EB2F96"),
+                            Fill = ColorRgba.FromHex("#FFADD2")
+                        }
+                    ),
+                    (
+                        "Star · Custom Fill",
+                        "Star (Color=#FAAD14, Fill=#FFF1B8)",
+                        190f,
+                        new LucideStar
+                        {
+                            Size = 28f,
+                            Color = ColorRgba.FromHex("#FAAD14"),
+                            Fill = ColorRgba.FromHex("#FFF1B8")
+                        }
+                    ),
+                    (
+                        "Compass 32px · Scaled",
+                        "Compass (Size=32, StrokeWidth=2, AbsoluteStrokeWidth=false)",
+                        216f,
+                        new LucideCompass
+                        {
+                            Size = 32f,
+                            StrokeWidth = 2f,
+                            AbsoluteStrokeWidth = false
+                        }
+                    ),
+                    (
+                        "Compass 32px · Absolute",
+                        "Compass (Size=32, StrokeWidth=2, AbsoluteStrokeWidth=true)",
+                        216f,
+                        new LucideCompass
+                        {
+                            Size = 32f,
+                            StrokeWidth = 2f,
+                            AbsoluteStrokeWidth = true
+                        }
+                    ),
+                    (
+                        "ArrowRight · Rotate 45°",
+                        "ArrowRight (Rotate=45deg)",
+                        196f,
+                        new LucideArrowRight
+                        {
+                            Size = 28f,
+                            Rotate = 45f
+                        }
+                    )
+                ];
+
+                var stack = Track(new AntSpace
+                {
+                    Direction = AntSpaceDirection.Vertical,
+                    Size = AntSpaceSize.Middle,
+                    Children =
+                    [
+                        Track(new AntFlex
+                        {
+                            Wrap = FlexWrap.Wrap,
+                            Gap = AntSpaceSize.FromPixels(8f),
+                            DefaultSlot = (ref ComponentMountContext fctx, NodeId fparent, NodeId fbefore, ref DisposableBag _) =>
+                            {
+                                for (var i = 0; i < standardIcons.Length; i++)
+                                {
+                                    var (label, toastName, icon) = standardIcons[i];
+                                    var tile = fctx.CreateElement(ElementTag.Div, $"LucideTile:{label}");
+                                    StyleResolver.SetNodeScope(fctx.Arena, tile, GalleryStyleKey.ScopeId);
+                                    fctx.Arena.ToggleClass(tile, ClassIconTile, true);
+                                    fctx.AttachChild(fparent, tile, fbefore);
+
+                                    icon.Size ??= 22f;
+                                    icon.Theme = _config.Theme;
+                                    icon.OnClick = () => _messageApi?.Info($"Clicked Lucide {toastName}");
+                                    Track(icon).Mount(fctx.Arena, tile);
+
+                                    var lbl = fctx.CreateText(tile, label, $"LucideLbl:{label}");
+                                    StyleResolver.SetNodeScope(fctx.Arena, lbl, GalleryStyleKey.ScopeId);
+                                    fctx.Arena.ToggleClass(lbl, ClassIconLabel, true);
+                                }
+                            }
+                        }),
+                        Track(new AntFlex
+                        {
+                            Wrap = FlexWrap.Wrap,
+                            Gap = AntSpaceSize.FromPixels(10f),
+                            DefaultSlot = (ref ComponentMountContext fctx, NodeId fparent, NodeId fbefore, ref DisposableBag _) =>
+                            {
+                                for (var i = 0; i < styledDemos.Length; i++)
+                                {
+                                    var (label, toastName, tileWidth, icon) = styledDemos[i];
+                                    var tile = fctx.CreateElement(ElementTag.Div, $"LucideStyledTile:{label}");
+                                    StyleResolver.SetNodeScope(fctx.Arena, tile, GalleryStyleKey.ScopeId);
+                                    fctx.Arena.ToggleClass(tile, ClassIconTile, true);
+                                    StyleResolver.SetInlineStyle(fctx.Arena, tile, new StyleDeclaration
+                                    {
+                                        Width = tileWidth,
+                                        Height = 82f
+                                    });
+                                    fctx.AttachChild(fparent, tile, fbefore);
+
+                                    icon.Theme = _config.Theme;
+                                    icon.OnClick = () => _messageApi?.Info($"Clicked Lucide {toastName}");
+                                    Track(icon).Mount(fctx.Arena, tile);
+
+                                    var lbl = fctx.CreateText(tile, label, $"LucideStyledLbl:{label}");
+                                    StyleResolver.SetNodeScope(fctx.Arena, lbl, GalleryStyleKey.ScopeId);
+                                    fctx.Arena.ToggleClass(lbl, ClassIconLabel, true);
+                                }
+                            }
+                        })
+                    ]
+                });
+                stack.Mount(ctx.Arena, parent, before);
+            }
+        });
+        lucideCard.Mount(_arena, host);
 
         // Row: Typography + Other (Affix, App.useApp, ConfigProvider, FloatButton)
         var row = Track(new AntRow

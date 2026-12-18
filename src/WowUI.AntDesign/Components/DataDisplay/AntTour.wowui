@@ -1,20 +1,22 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Controls
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param bool Open = false
-@param int? Current
-@param bool Mask = true
-@param bool Indicators = true
-@param Action<int>? OnChange
-@param Action? OnClose
-@param Action? OnFinish
-
-<template>
-  <div class="ant-tour-anchor" />
-</template>
+@component AntTour(
+  bool Open = false,
+  int? Current,
+  bool Mask = true,
+  bool Indicators = true,
+  Action<int>? OnChange,
+  Action? OnClose,
+  Action? OnFinish
+) {
+  return (
+    <div class="ant-tour-anchor" />
+  );
+}
 
 <style scoped lang="less" token="TourToken">
 .ant-tour-anchor {

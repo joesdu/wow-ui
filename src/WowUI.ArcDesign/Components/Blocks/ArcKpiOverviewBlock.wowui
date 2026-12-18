@@ -1,0 +1,103 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcKpiOverviewBlock"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcKpiOverviewBlock(
+  IReadOnlyList<ArcDashboardKpi>? Items = null,
+  bool Compact = false,
+  Action<ArcDashboardKpi>? OnSelectKpi = null
+) {
+  return (
+    <div class="arc-kpi-overview"
+         class:arc-kpi-compact={Compact}
+         class:arc-kpi-cols-1={SafeItems.Count == 1}
+         class:arc-kpi-cols-2={SafeItems.Count == 2}
+         class:arc-kpi-cols-3={SafeItems.Count == 3}>
+      @if (SafeItems.Count == 0) {
+        <div class="arc-kpi-empty">
+          <text class="arc-kpi-empty-text">No KPI metrics available.</text>
+        </div>
+      } @else {
+        @for (var entry in IndexedItems; key: entry.Kpi.Id) {
+          <button class="arc-kpi-tile"
+                  class:arc-kpi-tile-selected={entry.IsSelected}
+                  state:selected={entry.IsSelected}
+                  tabindex="0"
+                  onClick={() => SelectKpi(entry.Kpi)}>
+            <ArcMetricCard Label={entry.Kpi.Label}
+                           Value={entry.Kpi.Value}
+                           Delta={entry.Kpi.Delta}
+                           Trend={entry.Kpi.Trend}
+                           Icon={entry.Kpi.Icon}
+                           Caption={entry.Kpi.Caption} />
+          </button>
+        }
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcBlockToken">
+.arc-kpi-overview {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  width: 100%;
+  gap: {token.CardGap};
+
+  &.arc-kpi-compact {
+    gap: {token.CardGapCompact};
+  }
+
+  &.arc-kpi-cols-1 {
+    grid-template-columns: repeat(1, 1fr);
+  }
+
+  &.arc-kpi-cols-2 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  &.arc-kpi-cols-3 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.arc-kpi-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0px;
+  background: transparent;
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusPanel};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &.arc-kpi-tile-selected {
+    border-color: {token.Accent};
+    box-shadow: {token.ShadowRaised};
+  }
+}
+
+.arc-kpi-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: {token.BlockPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+}
+
+.arc-kpi-empty-text {
+  font-size: {token.TypeSM};
+  color: {token.TextMuted};
+}
+</style>

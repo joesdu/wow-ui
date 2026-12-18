@@ -1,0 +1,304 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTransferBox"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTransferBox(
+  IReadOnlyList<ArcTransferItem>? Items = null,
+  IReadOnlyList<string>? TargetKeys = null,
+  string SourceTitle = "Available",
+  string TargetTitle = "Selected",
+  bool ShowSearch = true,
+  bool Disabled = false,
+  Action<IReadOnlyList<string>>? OnChange = null
+) {
+  return (
+    <div class="arc-transfer" class:arc-transfer-disabled={Disabled}>
+      <div class="arc-transfer-pane">
+        <div class="arc-transfer-header">
+          <button class="arc-transfer-header-check"
+                  state:disabled={Disabled}
+                  tabindex={Disabled ? -1 : 0}
+                  onClick={ToggleAllSource}>
+            <div class="arc-transfer-checkbox" class:arc-transfer-checkbox-on={AllSourceChecked}>
+              @if (AllSourceChecked) {
+                <ArcIcon Name={ArcIconName.Check} Size={11f} />
+              }
+            </div>
+            <text class="arc-transfer-count">{SourceSummary}</text>
+          </button>
+          <text class="arc-transfer-title">{SourceTitle}</text>
+        </div>
+        @if (ShowSearch) {
+          <div class="arc-transfer-search-row">
+            <ArcIcon Name={ArcIconName.Search} Size={13f} />
+            <input class="arc-transfer-search" bind:value={SourceSearch} />
+          </div>
+        }
+        <scroll-view ref={_sourceScrollNode} class="arc-transfer-list">
+          @for (var row in SourceRows; key: row.Item.Key) {
+            <button class="arc-transfer-item"
+                    class:arc-transfer-item-checked={row.IsChecked}
+                    state:disabled={Disabled || row.Item.Disabled}
+                    tabindex={Disabled || row.Item.Disabled ? -1 : 0}
+                    onClick={() => ToggleSourceCheck(row.Item.Key)}>
+              <div class="arc-transfer-checkbox" class:arc-transfer-checkbox-on={row.IsChecked}>
+                @if (row.IsChecked) {
+                  <ArcIcon Name={ArcIconName.Check} Size={11f} />
+                }
+              </div>
+              <div class="arc-transfer-item-body">
+                <text class="arc-transfer-item-label">{row.Item.Label}</text>
+                @if (!string.IsNullOrEmpty(row.Item.Description)) {
+                  <text class="arc-transfer-item-desc">{row.Item.Description}</text>
+                }
+              </div>
+            </button>
+          }
+        </scroll-view>
+      </div>
+
+      <div class="arc-transfer-controls">
+        <button class="arc-transfer-move-btn"
+                state:disabled={Disabled || CheckedSourceCount == 0}
+                tabindex={Disabled || CheckedSourceCount == 0 ? -1 : 0}
+                onClick={MoveToTarget}>
+          <ArcIcon Name={ArcIconName.ChevronRight} Size={15f} />
+        </button>
+        <button class="arc-transfer-move-btn"
+                state:disabled={Disabled || CheckedTargetCount == 0}
+                tabindex={Disabled || CheckedTargetCount == 0 ? -1 : 0}
+                onClick={MoveToSource}>
+          <ArcIcon Name={ArcIconName.ChevronLeft} Size={15f} />
+        </button>
+      </div>
+
+      <div class="arc-transfer-pane">
+        <div class="arc-transfer-header">
+          <button class="arc-transfer-header-check"
+                  state:disabled={Disabled}
+                  tabindex={Disabled ? -1 : 0}
+                  onClick={ToggleAllTarget}>
+            <div class="arc-transfer-checkbox" class:arc-transfer-checkbox-on={AllTargetChecked}>
+              @if (AllTargetChecked) {
+                <ArcIcon Name={ArcIconName.Check} Size={11f} />
+              }
+            </div>
+            <text class="arc-transfer-count">{TargetSummary}</text>
+          </button>
+          <text class="arc-transfer-title">{TargetTitle}</text>
+        </div>
+        @if (ShowSearch) {
+          <div class="arc-transfer-search-row">
+            <ArcIcon Name={ArcIconName.Search} Size={13f} />
+            <input class="arc-transfer-search" bind:value={TargetSearch} />
+          </div>
+        }
+        <scroll-view ref={_targetScrollNode} class="arc-transfer-list">
+          @for (var row in TargetRows; key: row.Item.Key) {
+            <button class="arc-transfer-item"
+                    class:arc-transfer-item-checked={row.IsChecked}
+                    state:disabled={Disabled || row.Item.Disabled}
+                    tabindex={Disabled || row.Item.Disabled ? -1 : 0}
+                    onClick={() => ToggleTargetCheck(row.Item.Key)}>
+              <div class="arc-transfer-checkbox" class:arc-transfer-checkbox-on={row.IsChecked}>
+                @if (row.IsChecked) {
+                  <ArcIcon Name={ArcIconName.Check} Size={11f} />
+                }
+              </div>
+              <div class="arc-transfer-item-body">
+                <text class="arc-transfer-item-label">{row.Item.Label}</text>
+                @if (!string.IsNullOrEmpty(row.Item.Description)) {
+                  <text class="arc-transfer-item-desc">{row.Item.Description}</text>
+                }
+              </div>
+            </button>
+          }
+        </scroll-view>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSelectToken">
+.arc-transfer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space3};
+
+  &.arc-transfer-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-transfer-pane {
+  display: flex;
+  flex-direction: column;
+  width: {token.TransferListWidth};
+  height: {token.TransferListHeight};
+  background: {token.TriggerBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.PanelRadius};
+  overflow: hidden;
+}
+
+.arc-transfer-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: {token.ControlHeightMD};
+  padding: 0px {token.Global.Space3};
+  background: {token.Global.SurfaceMuted};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.BorderSubtle};
+  gap: {token.Global.Space2};
+}
+
+.arc-transfer-header-check {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space2};
+  background: transparent;
+  color: {token.Global.TextSecondary};
+}
+
+.arc-transfer-count {
+  font-size: {token.Global.TypeXS};
+  color: {token.Global.TextSecondary};
+}
+
+.arc-transfer-title {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.Foreground};
+}
+
+.arc-transfer-search-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: {token.ControlHeightSM};
+  margin: {token.Global.Space2};
+  padding: 0px {token.Global.Space2};
+  gap: {token.Global.Space1};
+  background: {token.Global.SurfaceMuted};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.Global.RadiusSM};
+  color: {token.Global.TextMuted};
+}
+
+.arc-transfer-search {
+  flex-grow: 1;
+  height: 20px;
+  background: transparent;
+  color: {token.Global.Foreground};
+  font-size: {token.Global.TypeSM};
+}
+
+.arc-transfer-list {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  overflow-y: scroll;
+  padding: {token.Global.Space1};
+  gap: 2px;
+}
+
+.arc-transfer-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: {token.OptionHeight};
+  padding: {token.OptionPaddingY} {token.Global.Space2};
+  gap: {token.Global.Space2};
+  border-radius: {token.Global.RadiusSM};
+  background: transparent;
+  color: {token.Global.Foreground};
+
+  &:hover {
+    background: {token.OptionHoverBg};
+  }
+
+  &.arc-transfer-item-checked {
+    background: {token.OptionSelectedBg};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-transfer-checkbox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.BorderStrong};
+  border-radius: {token.Global.RadiusSM};
+  background: {token.Global.Surface};
+  color: {token.Global.ControlGlyph};
+
+  &.arc-transfer-checkbox-on {
+    background: {token.Global.ControlOn};
+    border-color: {token.Global.ControlOn};
+  }
+}
+
+.arc-transfer-item-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 2px;
+}
+
+.arc-transfer-item-label {
+  font-size: {token.Global.TypeSM};
+  color: {token.Global.Foreground};
+}
+
+.arc-transfer-item-desc {
+  font-size: {token.Global.TypeXS};
+  color: {token.Global.TextMuted};
+}
+
+.arc-transfer-controls {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Global.Space2};
+}
+
+.arc-transfer-move-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlHeightSM};
+  height: {token.ControlHeightSM};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.ControlOn};
+  border-radius: {token.ControlRadius};
+  background: {token.Global.ControlOn};
+  color: {token.Global.ControlGlyph};
+
+  &:hover {
+    background: {token.Global.AccentStrong};
+    border-color: {token.Global.AccentStrong};
+  }
+
+  &:disabled {
+    background: {token.Global.SurfaceMuted};
+    border-color: {token.Global.Border};
+    color: {token.Global.TextMuted};
+    opacity: 0.55;
+  }
+}
+</style>

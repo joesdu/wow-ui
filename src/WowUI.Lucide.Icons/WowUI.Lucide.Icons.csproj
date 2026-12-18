@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>WowUI.Lucide.Icons</RootNamespace>
+    <Description>Native GPU vector icon library for WowUI providing all 2,199 Lucide v1.94.0 icons (plus official aliases), Design Tokens, reactive components, subset registry, and pure C# DeclarativeUi integration with Native AOT tree-shaking.</Description>
+    <PackageTags>wowui;lucide;icons;svg;vector;gpu;aot;dotnet</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Controls\WowUI.Controls.csproj" />
+    <ProjectReference Include="..\WowUI.Compiler\WowUI.Compiler.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all" />
+  </ItemGroup>
+</Project>

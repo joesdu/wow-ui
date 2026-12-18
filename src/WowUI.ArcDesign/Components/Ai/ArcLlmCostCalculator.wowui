@@ -1,0 +1,317 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcLlmCostCalculator"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcLlmCostCalculator(
+  int InputTokens = 4000,
+  int OutputTokens = 1000,
+  double InputPricePerMillion = 3.0,
+  double OutputPricePerMillion = 15.0,
+  int RequestsPerDay = 100,
+  int MaxInputTokens = 128000,
+  int MaxOutputTokens = 32000,
+  string Title = "LLM Cost Calculator",
+  Action<double, double>? OnChange = null
+) {
+  return (
+    <div class="arc-costcalc">
+      <div class="arc-costcalc-header">
+        <div class="arc-costcalc-title-group">
+          <div class="arc-costcalc-icon">
+            <ArcIcon Name={ArcIconName.DollarSign} Size={14f} />
+          </div>
+          <text class="arc-costcalc-title">{Title}</text>
+        </div>
+        <div class="arc-costcalc-rates">
+          <span class="arc-costcalc-rate-pill">
+            <text class="arc-costcalc-rate-text">{InputRateLabel}</text>
+          </span>
+          <span class="arc-costcalc-rate-pill">
+            <text class="arc-costcalc-rate-text">{OutputRateLabel}</text>
+          </span>
+        </div>
+      </div>
+
+      <div class="arc-costcalc-controls">
+        <div class="arc-costcalc-row">
+          <div class="arc-costcalc-row-head">
+            <text class="arc-costcalc-row-label">Input tokens / request</text>
+            <div class="arc-costcalc-stepper">
+              <button class="arc-costcalc-step-btn" tabindex="0" onClick={() => AdjustInputTokens(-InputStep)}>
+                <ArcIcon Name={ArcIconName.Minus} Size={11f} />
+              </button>
+              <text class="arc-costcalc-row-val">{InputTokensLabel}</text>
+              <button class="arc-costcalc-step-btn" tabindex="0" onClick={() => AdjustInputTokens(InputStep)}>
+                <ArcIcon Name={ArcIconName.Plus} Size={11f} />
+              </button>
+            </div>
+          </div>
+          <div ref={_inputRailNode}
+               class="arc-costcalc-rail"
+               onPointerDown={HandleInputRailPointer}>
+            <div ref={_inputFillNode} class="arc-costcalc-fill arc-costcalc-fill-input" />
+          </div>
+        </div>
+
+        <div class="arc-costcalc-row">
+          <div class="arc-costcalc-row-head">
+            <text class="arc-costcalc-row-label">Output tokens / request</text>
+            <div class="arc-costcalc-stepper">
+              <button class="arc-costcalc-step-btn" tabindex="0" onClick={() => AdjustOutputTokens(-OutputStep)}>
+                <ArcIcon Name={ArcIconName.Minus} Size={11f} />
+              </button>
+              <text class="arc-costcalc-row-val">{OutputTokensLabel}</text>
+              <button class="arc-costcalc-step-btn" tabindex="0" onClick={() => AdjustOutputTokens(OutputStep)}>
+                <ArcIcon Name={ArcIconName.Plus} Size={11f} />
+              </button>
+            </div>
+          </div>
+          <div ref={_outputRailNode}
+               class="arc-costcalc-rail"
+               onPointerDown={HandleOutputRailPointer}>
+            <div ref={_outputFillNode} class="arc-costcalc-fill arc-costcalc-fill-output" />
+          </div>
+        </div>
+
+        <div class="arc-costcalc-row">
+          <div class="arc-costcalc-row-head">
+            <text class="arc-costcalc-row-label">Requests / day</text>
+            <div class="arc-costcalc-stepper">
+              <button class="arc-costcalc-step-btn" tabindex="0" onClick={() => AdjustRequestsPerDay(-RequestStep)}>
+                <ArcIcon Name={ArcIconName.Minus} Size={11f} />
+              </button>
+              <text class="arc-costcalc-row-val">{RequestsLabel}</text>
+              <button class="arc-costcalc-step-btn" tabindex="0" onClick={() => AdjustRequestsPerDay(RequestStep)}>
+                <ArcIcon Name={ArcIconName.Plus} Size={11f} />
+              </button>
+            </div>
+          </div>
+          <div ref={_requestsRailNode}
+               class="arc-costcalc-rail"
+               onPointerDown={HandleRequestsRailPointer}>
+            <div ref={_requestsFillNode} class="arc-costcalc-fill arc-costcalc-fill-requests" />
+          </div>
+        </div>
+      </div>
+
+      <div class="arc-costcalc-divider" />
+
+      <div class="arc-costcalc-summary">
+        <div class="arc-costcalc-kpi">
+          <text class="arc-costcalc-kpi-label">Single Request</text>
+          <text class="arc-costcalc-kpi-val">{SingleCostLabel}</text>
+        </div>
+        <div class="arc-costcalc-kpi">
+          <text class="arc-costcalc-kpi-label">Daily Est.</text>
+          <text class="arc-costcalc-kpi-val">{DailyCostLabel}</text>
+        </div>
+        <div class="arc-costcalc-kpi arc-costcalc-kpi-primary">
+          <text class="arc-costcalc-kpi-label">Monthly (30d)</text>
+          <text class="arc-costcalc-kpi-val arc-costcalc-kpi-val-primary">{MonthlyCostLabel}</text>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-costcalc {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapMD};
+  padding: {token.CardPadding};
+  background: {token.SurfaceBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  color: {token.Foreground};
+}
+
+.arc-costcalc-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: {token.GapSM};
+}
+
+.arc-costcalc-title-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+}
+
+.arc-costcalc-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusControl};
+  background: {token.AccentSubtleColor};
+  color: {token.AccentColor};
+}
+
+.arc-costcalc-title {
+  font-size: {token.Global.TypeBase};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-costcalc-rates {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+}
+
+.arc-costcalc-rate-pill {
+  display: flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+}
+
+.arc-costcalc-rate-text {
+  font-family: monospace;
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-costcalc-controls {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapMD};
+}
+
+.arc-costcalc-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.arc-costcalc-row-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapSM};
+}
+
+.arc-costcalc-row-label {
+  font-size: {token.Global.TypeSM};
+  color: {token.TextSecondary};
+}
+
+.arc-costcalc-stepper {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.arc-costcalc-step-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceRaisedBg};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.AccentColor};
+    color: {token.AccentColor};
+  }
+}
+
+.arc-costcalc-row-val {
+  font-family: monospace;
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+  min-width: 56px;
+}
+
+.arc-costcalc-rail {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  width: 100%;
+  height: 8px;
+  border-radius: {token.RadiusPill};
+  background: {token.SegmentTrack};
+  overflow: hidden;
+}
+
+.arc-costcalc-fill {
+  height: 100%;
+  border-radius: {token.RadiusPill};
+
+  &.arc-costcalc-fill-input {
+    background: {token.SegmentSystem};
+  }
+
+  &.arc-costcalc-fill-output {
+    background: {token.SegmentTools};
+  }
+
+  &.arc-costcalc-fill-requests {
+    background: {token.AccentColor};
+  }
+}
+
+.arc-costcalc-divider {
+  height: {token.EdgeWidth};
+  background: {token.BorderSubtleColor};
+}
+
+.arc-costcalc-summary {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: {token.GapSM};
+}
+
+.arc-costcalc-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: {token.Global.Space2} {token.Global.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtleColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMutedBg};
+
+  &.arc-costcalc-kpi-primary {
+    border-color: {token.AccentColor};
+    background: {token.AccentSubtleColor};
+  }
+}
+
+.arc-costcalc-kpi-label {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-costcalc-kpi-val {
+  font-family: monospace;
+  font-size: {token.Global.TypeBase};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+
+  &.arc-costcalc-kpi-val-primary {
+    color: {token.AccentColor};
+  }
+}
+</style>

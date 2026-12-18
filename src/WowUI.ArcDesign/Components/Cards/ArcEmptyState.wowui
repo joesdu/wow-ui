@@ -1,0 +1,139 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcEmptyState"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcEmptyState(
+  ArcIconName Icon = ArcIconName.Inbox,
+  string Title = "",
+  string? Description = null,
+  string? ActionLabel = null,
+  bool Compact = false,
+  Action? OnAction = null
+) {
+  return (
+    <div class="arc-empty-state" class:arc-empty-state-compact={Compact}>
+      @if (Icon != ArcIconName.None) {
+        <div class="arc-empty-icon-wrap">
+          <ArcIcon Name={Icon} Size={Compact ? 20f : 26f} />
+        </div>
+      }
+      <text class="arc-empty-title">{EffectiveTitle}</text>
+      @if (!string.IsNullOrEmpty(Description)) {
+        <text class="arc-empty-description">{Description}</text>
+      }
+      @if (!string.IsNullOrEmpty(ActionLabel)) {
+        <button class="arc-empty-action"
+                tabindex="0"
+                onClick={HandleAction}
+                onKeyDown={HandleActionKeyDown}>
+          <text class="arc-empty-action-label">{ActionLabel}</text>
+        </button>
+      }
+      @if (HasSlot()) {
+        <div class="arc-empty-slot">
+          <slot />
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcCardToken">
+.arc-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Global.Space3};
+  padding: {token.Global.Space8} {token.Global.Space6};
+  background: {token.SurfaceBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtleColor};
+  border-radius: {token.RadiusPanel};
+  color: {token.Foreground};
+
+  &.arc-empty-state-compact {
+    gap: {token.Global.Space2};
+    padding: {token.Global.Space5} {token.Global.Space4};
+  }
+}
+
+.arc-empty-icon-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: {token.RadiusPanel};
+  background: {token.SurfaceMutedBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtleColor};
+  color: {token.MutedText};
+  flex-shrink: 0;
+}
+
+.arc-empty-state-compact .arc-empty-icon-wrap {
+  width: 36px;
+  height: 36px;
+  border-radius: {token.RadiusControl};
+}
+
+.arc-empty-title {
+  font-size: {token.Global.TypeLG};
+  font-weight: {token.Global.WeightSemibold};
+  line-height: {token.Global.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-empty-state-compact .arc-empty-title {
+  font-size: {token.Global.TypeBase};
+}
+
+.arc-empty-description {
+  font-size: {token.Global.TypeSM};
+  line-height: {token.Global.LeadingBody};
+  color: {token.SecondaryText};
+  max-width: 360px;
+}
+
+.arc-empty-action {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  height: {token.Global.ControlSizeMD};
+  padding: 0px {token.Global.Space4};
+  margin: {token.Global.Space1} 0px 0px 0px;
+  border-radius: {token.RadiusControl};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Global.Accent};
+  background: {token.Global.Accent};
+  color: {token.Global.AccentForeground};
+
+  &:hover {
+    background: {token.Global.AccentStrong};
+    border-color: {token.Global.AccentStrong};
+  }
+}
+
+.arc-empty-state-compact .arc-empty-action {
+  height: {token.Global.ControlSizeSM};
+  padding: 0px {token.Global.Space3};
+}
+
+.arc-empty-action-label {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.AccentForeground};
+}
+
+.arc-empty-slot {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Global.Space2};
+}
+</style>

@@ -1,13 +1,15 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div class="ant-layout-content">
-    <slot />
-  </div>
-</template>
+@component AntLayoutContent() {
+  return (
+    <div class="ant-layout-content">
+      <slot />
+    </div>
+  );
+}
 
 <style scoped lang="less" token="LayoutToken">
 .ant-layout-content {

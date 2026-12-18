@@ -1,0 +1,143 @@
+@namespace WowUI.AntDesign.Web3;
+@inherits AntComponentBase;
+@using WowUI.AntDesign;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component Web3NftCard(
+  Web3NftMetadata? Metadata,
+  string? Name,
+  string? CollectionName,
+  string? TokenId,
+  Web3Balance? Price,
+  string? Description,
+  string? ImageUrl,
+  float ImageWidth = 260f,
+  float ImageHeight = 220f,
+  string ActionText = "Buy Now",
+  bool ShowAction = true,
+  Action<Web3NftMetadata?>? OnActionClick
+) {
+  return (
+    <div class="ant-web3-nft-card"
+         data-token-id={EffectiveTokenId}>
+      <div class="ant-web3-nft-card-media">
+        <Web3NftImage ImageUrl={EffectiveImageUrl}
+                      Name={EffectiveName}
+                      Width={ImageWidth}
+                      Height={ImageHeight} />
+      </div>
+      <div class="ant-web3-nft-card-body">
+        @if (!string.IsNullOrEmpty(EffectiveCollectionName)) {
+          <text ref={_collectionNode} class="ant-web3-nft-card-collection">{EffectiveCollectionName}</text>
+        }
+        <div class="ant-web3-nft-card-title-row">
+          <text ref={_titleNode} class="ant-web3-nft-card-title">{EffectiveName}</text>
+          @if (!string.IsNullOrEmpty(EffectiveTokenId)) {
+            <text class="ant-web3-nft-card-token-id">{FormattedTokenId}</text>
+          }
+        </div>
+        @if (!string.IsNullOrEmpty(EffectiveDescription)) {
+          <text class="ant-web3-nft-card-desc">{EffectiveDescription}</text>
+        }
+        @if (EffectivePrice is not null) {
+          <div class="ant-web3-nft-card-price">
+            <Web3CryptoPrice Balance={EffectivePrice} ShowFiat={EffectivePrice?.FiatUnitPriceUsd.HasValue == true} />
+          </div>
+        }
+      </div>
+      <div class="ant-web3-nft-card-footer">
+        <slot name="footer" />
+        @if (ShowAction) {
+          <button ref={_actionButtonNode}
+                  class="ant-web3-nft-card-action-btn"
+                  onClick={HandleActionClick}>
+            <text class="ant-web3-nft-card-action-text">{ActionText}</text>
+          </button>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="Web3ThemeToken">
+.ant-web3-nft-card {
+  flex-direction: column;
+  width: 284px;
+  padding: 12px;
+  gap: 10px;
+  border-radius: {token.Alias.BorderRadiusLG};
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorderSecondary};
+  background: {token.Alias.ColorBgContainer};
+}
+
+.ant-web3-nft-card-media {
+  align-items: center;
+  justify-content: center;
+}
+
+.ant-web3-nft-card-body {
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ant-web3-nft-card-collection {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorTextDescription};
+}
+
+.ant-web3-nft-card-title-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.ant-web3-nft-card-title {
+  font-size: {token.Alias.FontSizeLG};
+  font-weight: 600;
+  color: {token.Alias.ColorTextHeading};
+}
+
+.ant-web3-nft-card-token-id {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorTextSecondary};
+}
+
+.ant-web3-nft-card-desc {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorTextSecondary};
+}
+
+.ant-web3-nft-card-price {
+  flex-direction: row;
+  align-items: center;
+  margin: 4px 0px;
+}
+
+.ant-web3-nft-card-footer {
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ant-web3-nft-card-action-btn {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  height: {token.Alias.ControlHeight};
+  padding: 0px 16px;
+  border-radius: {token.Alias.BorderRadius};
+  background: {token.Alias.ColorPrimary};
+  color: {token.Alias.ColorTextLightSolid};
+
+  &:hover {
+    background: {token.Alias.ColorPrimaryHover};
+  }
+}
+
+.ant-web3-nft-card-action-text {
+  font-size: {token.Alias.FontSize};
+  font-weight: 500;
+  color: {token.Alias.ColorTextLightSolid};
+}
+</style>

@@ -1,39 +1,41 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param float Width = 200f
-@param float CollapsedWidth = 80f
-@param bool Collapsible = false
-@param bool? Collapsed
-@param bool DefaultCollapsed = false
-@param AntSiderTheme Theme = AntSiderTheme.Dark
-@param bool ReverseArrow = false
-@param AntBreakpoint? Breakpoint
-@param Action<bool, AntSiderCollapseType>? OnCollapse
-@param Action<bool>? OnBreakpoint
-
-<template>
-  <div class="ant-layout-sider"
-       class:ant-layout-sider-light={Theme == AntSiderTheme.Light}
-       class:ant-layout-sider-collapsed={IsCollapsed}
-       style:width={EffectiveWidth}>
-    <div class="ant-layout-sider-children">
-      <slot />
+@component AntLayoutSider(
+  float Width = 200f,
+  float CollapsedWidth = 80f,
+  bool Collapsible = false,
+  bool? Collapsed,
+  bool DefaultCollapsed = false,
+  AntSiderTheme Theme = AntSiderTheme.Dark,
+  bool ReverseArrow = false,
+  AntBreakpoint? Breakpoint,
+  Action<bool, AntSiderCollapseType>? OnCollapse,
+  Action<bool>? OnBreakpoint
+) {
+  return (
+    <div class="ant-layout-sider"
+         class:ant-layout-sider-light={Theme == AntSiderTheme.Light}
+         class:ant-layout-sider-collapsed={IsCollapsed}
+         style:width={EffectiveWidth}>
+      <div class="ant-layout-sider-children">
+        <slot />
+      </div>
+      @if (Collapsible) {
+        <button class="ant-layout-sider-trigger"
+                class:ant-layout-sider-trigger-light={Theme == AntSiderTheme.Light}
+                tabindex="0"
+                onClick={HandleToggleClick}>
+          <slot name="trigger">
+            <AntIcon Name={TriggerIconName} Size={14f} />
+          </slot>
+        </button>
+      }
     </div>
-    @if (Collapsible) {
-      <button class="ant-layout-sider-trigger"
-              class:ant-layout-sider-trigger-light={Theme == AntSiderTheme.Light}
-              tabindex="0"
-              onClick={HandleToggleClick}>
-        <slot name="trigger">
-          <AntIcon Name={TriggerIconName} Size={14f} />
-        </slot>
-      </button>
-    }
-  </div>
-</template>
+  );
+}
 
 <style scoped lang="less" token="LayoutToken">
 .ant-layout-sider {

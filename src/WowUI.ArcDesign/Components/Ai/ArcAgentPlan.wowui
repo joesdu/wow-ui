@@ -1,0 +1,322 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAgentPlan"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAgentPlan(
+  string Title = "Execution Plan",
+  IReadOnlyList<ArcAgentPlanStep>? Steps = null,
+  bool Compact = false,
+  Action<ArcAgentPlanStep>? OnStepClick = null
+) {
+  return (
+    <div class="arc-plan" class:arc-plan-compact={Compact}>
+      <div class="arc-plan-header">
+        <div class="arc-plan-title-group">
+          <div class="arc-plan-icon-badge">
+            <ArcIcon Name={ArcIconName.ListTodo} Size={Compact ? 13f : 15f} />
+          </div>
+          <text class="arc-plan-title">{Title}</text>
+        </div>
+        <div class="arc-plan-progress-chip" class:arc-plan-progress-done={AllDone}>
+          <text class="arc-plan-progress-text">{ProgressSummary}</text>
+        </div>
+      </div>
+      <div class="arc-plan-track">
+        <div ref={_progressFillNode}
+             class="arc-plan-fill"
+             class:arc-plan-fill-done={AllDone}
+             class:arc-plan-fill-failed={HasFailed} />
+      </div>
+      <div class="arc-plan-steps">
+        @for (var row in StepRows; key: row.Step.Id) {
+          <div class="arc-plan-step"
+               class:arc-plan-step-running={row.Step.Status == ArcAgentStepStatus.Running}
+               class:arc-plan-step-done={row.Step.Status == ArcAgentStepStatus.Done}
+               class:arc-plan-step-failed={row.Step.Status == ArcAgentStepStatus.Failed}
+               tabindex="0"
+               onClick={() => HandleStepClick(row.Step)}
+               onKeyDown={(RoutedEvent e) => HandleStepKeyDown(e, row.Step)}>
+            <div class="arc-plan-rail">
+              <div class="arc-plan-status-node"
+                   class:arc-plan-node-running={row.Step.Status == ArcAgentStepStatus.Running}
+                   class:arc-plan-node-done={row.Step.Status == ArcAgentStepStatus.Done}
+                   class:arc-plan-node-failed={row.Step.Status == ArcAgentStepStatus.Failed}>
+                <ArcIcon Name={ArcAiHelper.StepStatusIcon(row.Step.Status)}
+                         Size={Compact ? 12f : 14f}
+                         Spin={row.Step.Status == ArcAgentStepStatus.Running} />
+              </div>
+              @if (!row.IsLast) {
+                <div class="arc-plan-connector"
+                     class:arc-plan-connector-done={row.Step.Status == ArcAgentStepStatus.Done} />
+              }
+            </div>
+            <div class="arc-plan-step-body" class:arc-plan-step-body-last={row.IsLast}>
+              <div class="arc-plan-step-head">
+                <text class="arc-plan-step-title">{row.Step.Title}</text>
+                <div class="arc-plan-step-meta">
+                  @if (!string.IsNullOrEmpty(row.Step.ToolName)) {
+                    <span class="arc-plan-tool-chip">
+                      <ArcIcon Name={ArcIconName.Wrench} Size={10f} />
+                      <text class="arc-plan-tool-text">{row.Step.ToolName}</text>
+                    </span>
+                  }
+                  @if (row.DurationLabel is not null) {
+                    <text class="arc-plan-duration">{row.DurationLabel}</text>
+                  }
+                </div>
+              </div>
+              @if (!string.IsNullOrEmpty(row.Step.Detail) && !Compact) {
+                <text class="arc-plan-step-detail">{row.Step.Detail}</text>
+              }
+            </div>
+          </div>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-plan {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapMD};
+  padding: {token.CardPadding};
+  background: {token.SurfaceBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  color: {token.Foreground};
+
+  &.arc-plan-compact {
+    padding: {token.CompactPadding};
+    gap: {token.GapSM};
+  }
+}
+
+.arc-plan-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapSM};
+}
+
+.arc-plan-title-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+}
+
+.arc-plan-icon-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusControl};
+  background: {token.AccentSubtleColor};
+  color: {token.AccentColor};
+  flex-shrink: 0;
+}
+
+.arc-plan-compact .arc-plan-icon-badge {
+  width: 20px;
+  height: 20px;
+}
+
+.arc-plan-title {
+  font-size: {token.Global.TypeBase};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-plan-compact .arc-plan-title {
+  font-size: {token.Global.TypeSM};
+}
+
+.arc-plan-progress-chip {
+  display: flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: {token.RadiusPill};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+
+  &.arc-plan-progress-done {
+    background: {token.SuccessSubtleColor};
+    color: {token.SuccessColor};
+  }
+}
+
+.arc-plan-progress-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-plan-track {
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  height: 4px;
+  border-radius: {token.RadiusPill};
+  background: {token.SegmentTrack};
+  overflow: hidden;
+}
+
+.arc-plan-fill {
+  height: 100%;
+  border-radius: {token.RadiusPill};
+  background: {token.AccentColor};
+
+  &.arc-plan-fill-done {
+    background: {token.SuccessColor};
+  }
+
+  &.arc-plan-fill-failed {
+    background: {token.DangerColor};
+  }
+}
+
+.arc-plan-steps {
+  display: flex;
+  flex-direction: column;
+}
+
+.arc-plan-step {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: {token.GapSM};
+  padding: 4px 6px;
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    background: {token.SurfaceMutedBg};
+  }
+
+  &.arc-plan-step-running {
+    background: {token.InfoSubtleColor};
+  }
+}
+
+.arc-plan-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 20px;
+  flex-shrink: 0;
+}
+
+.arc-plan-status-node {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: {token.TextMuted};
+  flex-shrink: 0;
+
+  &.arc-plan-node-running {
+    color: {token.InfoColor};
+  }
+
+  &.arc-plan-node-done {
+    color: {token.SuccessColor};
+  }
+
+  &.arc-plan-node-failed {
+    color: {token.DangerColor};
+  }
+}
+
+.arc-plan-connector {
+  width: 2px;
+  min-height: 10px;
+  flex-grow: 1;
+  margin: 2px 0px;
+  border-radius: {token.RadiusXS};
+  background: {token.BorderSubtleColor};
+
+  &.arc-plan-connector-done {
+    background: {token.SuccessColor};
+  }
+}
+
+.arc-plan-step-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 0px;
+  gap: 2px;
+  padding: 1px 0px {token.Global.Space2} 0px;
+
+  &.arc-plan-step-body-last {
+    padding: 1px 0px 0px 0px;
+  }
+}
+
+.arc-plan-step-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapSM};
+}
+
+.arc-plan-step-title {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-plan-step-done .arc-plan-step-title {
+  color: {token.TextSecondary};
+}
+
+.arc-plan-step-failed .arc-plan-step-title {
+  color: {token.DangerColor};
+}
+
+.arc-plan-step-meta {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space2};
+  flex-shrink: 0;
+}
+
+.arc-plan-tool-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: {token.RadiusSM};
+  background: {token.ToolCallAccentSubtle};
+  color: {token.ToolCallAccent};
+}
+
+.arc-plan-tool-text {
+  font-family: monospace;
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-plan-duration {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-plan-step-detail {
+  font-size: {token.Global.TypeXS};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondary};
+}
+</style>

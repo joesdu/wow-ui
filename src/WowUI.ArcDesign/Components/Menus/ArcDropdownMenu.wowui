@@ -1,0 +1,157 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcDropdownMenu"
+@using System.Collections.Generic;
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcDropdownMenu(
+  string TriggerLabel = "Menu",
+  ArcIconName TriggerIcon = ArcIconName.ChevronDown,
+  IReadOnlyList<ArcMenuItem>? Items = null,
+  bool? Open = null,
+  OverlayPlacement Placement = OverlayPlacement.BottomLeft,
+  Action<ArcMenuItem>? OnItemSelect = null,
+  Action<bool>? OnOpenChange = null
+) {
+  return (
+    <div ref={_triggerNode} class="arc-dropdown-host">
+      @if (HasSlot()) {
+        <div class="arc-dropdown-custom-trigger" onClick={HandleTriggerClick} onKeyDown={HandleTriggerKeyDown}>
+          <slot />
+        </div>
+      } @else {
+        <button class="arc-dropdown-trigger"
+                class:arc-dropdown-trigger-open={IsOpen}
+                state:disabled={Disabled}
+                tabindex={Disabled ? -1 : 0}
+                onClick={HandleTriggerClick}
+                onKeyDown={HandleTriggerKeyDown}>
+          <text class="arc-dropdown-trigger-label">{TriggerLabel}</text>
+          @if (TriggerIcon != ArcIconName.None) {
+            <ArcIcon Name={TriggerIcon} Size={14f} Rotate={IsOpen ? 180f : 0f} />
+          }
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMenuToken">
+.arc-dropdown-host {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.arc-dropdown-custom-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.arc-dropdown-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  height: {token.ItemHeight};
+  padding: 0px {token.ItemPaddingX};
+  gap: {token.Global.Space2};
+  background: {token.SurfaceBg};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.ControlRadius};
+  color: {token.ForegroundColor};
+
+  &:hover {
+    background: {token.ItemHoverBg};
+    border-color: {token.Global.BorderStrong};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+
+  &.arc-dropdown-trigger-open {
+    border-color: {token.AccentColor};
+  }
+}
+
+.arc-dropdown-trigger-label {
+  font-size: {token.FontSize};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.ForegroundColor};
+}
+
+.arc-dropdown-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 196px;
+  padding: {token.Global.Space1};
+  background: {token.SurfaceBg};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.PanelRadius};
+  box-shadow: {token.FloatingShadow};
+  gap: 2px;
+}
+
+.arc-dropdown-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: {token.ItemHeight};
+  padding: {token.ItemPaddingY} {token.ItemPaddingX};
+  border-radius: {token.ItemRadius};
+  background: transparent;
+  color: {token.ForegroundColor};
+  gap: {token.Global.Space2};
+
+  &:hover {
+    background: {token.ItemHoverBg};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+
+  &.arc-dropdown-item-highlight {
+    background: {token.ItemHoverBg};
+  }
+
+  &.arc-dropdown-item-danger {
+    color: {token.DangerColor};
+
+    &:hover {
+      background: {token.DangerSubtleColor};
+    }
+  }
+}
+
+.arc-dropdown-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.arc-dropdown-label {
+  flex-grow: 1;
+  font-size: {token.FontSize};
+  font-weight: {token.Global.WeightRegular};
+}
+
+.arc-dropdown-shortcut {
+  font-size: {token.SmallFontSize};
+  color: {token.TextMutedColor};
+  flex-shrink: 0;
+}
+
+.arc-dropdown-sep {
+  height: {token.BorderWidth};
+  margin: {token.Global.Space1} {token.Global.Space2};
+  background: {token.SeparatorColor};
+}
+</style>

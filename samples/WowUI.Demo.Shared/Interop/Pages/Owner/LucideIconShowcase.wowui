@@ -1,0 +1,46 @@
+@namespace WowUI.Demo.Shared.Interop.Pages.Owner;
+@using WowUI.Lucide.Icons;
+@using Search = WowUI.Lucide.Icons.LucideSearch;
+@using WowUI.Reactive;
+@using WowUI.Style;
+
+@component LucideIconShowcase {
+  public Signal<ColorRgba> AccentColor { get; } = new(ColorRgba.FromHex("#1677FF"));
+  public Signal<float> HouseSize { get; } = new(20f);
+  public Signal<int> HouseClickCount { get; } = new(0);
+  public Signal<int> SearchClickCount { get; } = new(0);
+
+  private void HandleHouseClick()
+  {
+    HouseClickCount.Value++;
+  }
+
+  private void HandleSearchClick()
+  {
+    SearchClickCount.Value++;
+  }
+
+  return (
+    <div class="lucide-showcase">
+      <LucideHouse
+        Size={HouseSize.Value}
+        StrokeWidth={1.75f}
+        AbsoluteStrokeWidth={true}
+        Color={AccentColor.Value}
+        OnClick={HandleHouseClick} />
+      <Search
+        Size={18f}
+        Color={AccentColor.Value}
+        OnClick={HandleSearchClick} />
+    </div>
+  );
+}
+
+<style scoped token="AliasToken">
+.lucide-showcase {
+  flex-direction: row;
+  align-items: center;
+  gap: {token.MarginSM};
+  padding: {token.PaddingSM};
+}
+</style>

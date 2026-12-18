@@ -1,22 +1,22 @@
-@namespace WowUI.Demo.HotReload
-@using WowUI.Reactive
+@namespace WowUI.Demo.HotReload;
+@using WowUI.Reactive;
 
-<script>
-public Signal<string> StatusLine { get; } = new("Hot Reload: Debug Active (edit HotReloadBanner.wowui under dotnet watch)");
-public Signal<int> BannerClicks { get; } = new(0);
+@component HotReloadBanner {
+  public Signal<string> StatusLine { get; } = new("Hot Reload: Debug Active (edit HotReloadBanner.wowui under dotnet watch)");
+  public Signal<int> BannerClicks { get; } = new(0);
 
-public void HandleBannerClick()
-{
+  public void HandleBannerClick()
+  {
     BannerClicks.Value++;
-}
-</script>
+  }
 
-<template>
-  <div class="hr-banner" onClick={HandleBannerClick}>
-    <text class="hr-title">WowUI Live Hot Reload Host — Debug Ready</text>
-    <text class="hr-meta">{StatusLine.Value}</text>
-  </div>
-</template>
+  return (
+    <div class="hr-banner" onClick={HandleBannerClick}>
+      <text class="hr-title">WowUI Live Hot Reload Host — Debug Ready</text>
+      <text class="hr-meta">{StatusLine.Value}</text>
+    </div>
+  );
+}
 
 <style scoped token="AliasToken">
 .hr-banner {

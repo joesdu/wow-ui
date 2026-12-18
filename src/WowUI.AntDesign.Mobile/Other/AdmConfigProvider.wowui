@@ -1,0 +1,30 @@
+@namespace WowUI.AntDesign.Mobile;
+@inherits AdmWowComponentBase;
+@using WowUI.Controls;
+@using WowUI.Style;
+
+@component AdmConfigProvider(
+  ResolvedTheme? Theme = null,
+  AdmThemeTokenPatch TokenOverride = default,
+  AdmLocale Locale = AdmLocale.ZhCN,
+  float SafeAreaTop = 0f,
+  float SafeAreaBottom = 0f,
+  float SafeAreaLeft = 0f,
+  float SafeAreaRight = 0f,
+  PortalOverlayManager? PortalManager = null
+) {
+  return (
+    <div class="adm-config-provider">
+      <slot />
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.adm-config-provider {
+  flex-direction: column;
+  width: 100%;
+  background: {token.ColorBox};
+  color: {token.ColorText};
+}
+</style>

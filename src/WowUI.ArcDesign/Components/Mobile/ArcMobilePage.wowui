@@ -1,0 +1,119 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMobilePage"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMobilePage(
+  string Title = "",
+  float SafeAreaTop = 0f,
+  float SafeAreaBottom = 0f
+) {
+  return (
+    <div class="arc-mobile-page">
+      @if (SafeAreaTop > 0f) {
+        <div class="arc-mobile-page-safe-top" style:height={SafeAreaTop} />
+      }
+      @if (HasHeader) {
+        <div class="arc-mobile-page-header">
+          <slot name="header">
+            @if (!string.IsNullOrEmpty(Title)) {
+              <div class="arc-mobile-page-title-bar">
+                <text class="arc-mobile-page-title">{Title}</text>
+              </div>
+              <div class="arc-mobile-page-divider" />
+            }
+          </slot>
+        </div>
+      }
+      <scroll-view ref={_bodyNode} class="arc-mobile-page-body">
+        <slot />
+      </scroll-view>
+      @if (HasSlot("footer")) {
+        <div class="arc-mobile-page-divider" />
+        <div class="arc-mobile-page-footer">
+          <slot name="footer" />
+        </div>
+      }
+      @if (SafeAreaBottom > 0f) {
+        <div class="arc-mobile-page-safe-bottom" style:height={SafeAreaBottom} />
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMobileToken">
+.arc-mobile-page {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: {token.Background};
+  color: {token.Foreground};
+  overflow: hidden;
+}
+
+.arc-mobile-page-safe-top {
+  display: flex;
+  flex-shrink: 0;
+  width: 100%;
+  background: {token.Surface};
+}
+
+.arc-mobile-page-safe-bottom {
+  display: flex;
+  flex-shrink: 0;
+  width: 100%;
+  background: {token.Surface};
+}
+
+.arc-mobile-page-header {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 100%;
+  background: {token.Surface};
+}
+
+.arc-mobile-page-title-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-height: {token.NavbarHeight};
+  padding: 0px {token.PaddingX};
+}
+
+.arc-mobile-page-title {
+  font-size: {token.FontSizeLG};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-mobile-page-divider {
+  height: {token.BorderWidth};
+  width: 100%;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-mobile-page-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-height: 0px;
+  width: 100%;
+  overflow-x: hidden;
+  overflow-y: scroll;
+  background: {token.Background};
+}
+
+.arc-mobile-page-footer {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 100%;
+  background: {token.Surface};
+}
+</style>

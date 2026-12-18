@@ -1,0 +1,184 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcBillingToggle"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcBillingToggle(
+  bool IsAnnual = false,
+  string MonthlyLabel = "Monthly",
+  string AnnualLabel = "Annual",
+  string BadgeText = "Save 20%",
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool Disabled = false,
+  Action<bool>? OnChange = null
+) {
+  return (
+    <div class="arc-billing-toggle"
+         class:arc-billing-toggle-annual={IsAnnual}
+         class:arc-billing-toggle-sm={Size == ArcControlSize.Small}
+         class:arc-billing-toggle-lg={Size == ArcControlSize.Large}
+         state:disabled={EffectiveDisabled}
+         data-billing={IsAnnual ? "annual" : "monthly"}
+         onKeyDown={HandleKeyDown}>
+      <button class="arc-billing-option"
+              class:arc-billing-option-active={!IsAnnual}
+              state:disabled={EffectiveDisabled}
+              tabindex={EffectiveDisabled ? -1 : 0}
+              onClick={SelectMonthly}>
+        <text class="arc-billing-label">{MonthlyLabel}</text>
+      </button>
+      <button class="arc-billing-track"
+              class:arc-billing-track-annual={IsAnnual}
+              class:arc-billing-track-sm={Size == ArcControlSize.Small}
+              class:arc-billing-track-lg={Size == ArcControlSize.Large}
+              state:checked={IsAnnual}
+              state:disabled={EffectiveDisabled}
+              tabindex={EffectiveDisabled ? -1 : 0}
+              onClick={HandleToggleClick}>
+        <div class="arc-billing-thumb"
+             class:arc-billing-thumb-annual={IsAnnual}
+             class:arc-billing-thumb-sm={Size == ArcControlSize.Small}
+             class:arc-billing-thumb-lg={Size == ArcControlSize.Large}
+             ref={_thumbNode} />
+      </button>
+      <button class="arc-billing-option"
+              class:arc-billing-option-active={IsAnnual}
+              state:disabled={EffectiveDisabled}
+              tabindex={EffectiveDisabled ? -1 : 0}
+              onClick={SelectAnnual}>
+        <text class="arc-billing-label">{AnnualLabel}</text>
+        @if (!string.IsNullOrEmpty(BadgeText)) {
+          <span class="arc-billing-badge" class:arc-billing-badge-active={IsAnnual}>{BadgeText}</span>
+        }
+      </button>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcToggleToken">
+.arc-billing-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space3};
+  color: {token.Foreground};
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+}
+
+.arc-billing-option {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space2};
+  padding: 4px 6px;
+  border-width: 0px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextMuted};
+  font-size: {token.Global.TypeBase};
+  font-weight: {token.Global.WeightMedium};
+
+  &:hover {
+    color: {token.Foreground};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-billing-option-active {
+    color: {token.Foreground};
+    font-weight: {token.Global.WeightSemibold};
+  }
+}
+
+.arc-billing-toggle-sm .arc-billing-option {
+  font-size: {token.Global.TypeSM};
+}
+
+.arc-billing-toggle-lg .arc-billing-option {
+  font-size: {token.Global.TypeLG};
+}
+
+.arc-billing-label {
+  line-height: 1.2;
+}
+
+.arc-billing-track {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  position: relative;
+  flex-shrink: 0;
+  width: {token.SwitchWidthMD};
+  height: {token.SwitchHeightMD};
+  border-width: 0px;
+  border-radius: {token.RadiusPill};
+  background: {token.ControlTrack};
+
+  &:hover {
+    background: {token.ControlTrackHover};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-billing-track-sm {
+    width: {token.SwitchWidthSM};
+    height: {token.SwitchHeightSM};
+  }
+
+  &.arc-billing-track-lg {
+    width: {token.SwitchWidthLG};
+    height: {token.SwitchHeightLG};
+  }
+
+  &.arc-billing-track-annual {
+    background: {token.ControlOn};
+
+    &:hover {
+      background: {token.ControlOnHover};
+    }
+  }
+}
+
+.arc-billing-thumb {
+  position: absolute;
+  top: {token.SwitchPadding};
+  left: {token.SwitchPadding};
+  width: {token.SwitchThumbMD};
+  height: {token.SwitchThumbMD};
+  border-radius: {token.RadiusPill};
+  background: {token.ControlThumb};
+  box-shadow: {token.ControlThumbShadow};
+
+  &.arc-billing-thumb-sm {
+    width: {token.SwitchThumbSM};
+    height: {token.SwitchThumbSM};
+  }
+
+  &.arc-billing-thumb-lg {
+    width: {token.SwitchThumbLG};
+    height: {token.SwitchThumbLG};
+  }
+
+  &.arc-billing-thumb-annual {
+    background: {token.ControlThumbOn};
+  }
+}
+
+.arc-billing-badge {
+  padding: 2px 8px;
+  border-radius: {token.RadiusPill};
+  background: {token.SuccessSubtle};
+  color: {token.Success};
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  line-height: 1.2;
+}
+</style>

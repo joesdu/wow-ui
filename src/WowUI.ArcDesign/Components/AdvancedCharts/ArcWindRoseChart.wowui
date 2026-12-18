@@ -1,0 +1,155 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcWindRoseChart"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcWindRoseChart(
+  string Title = "",
+  IReadOnlyList<ArcChartPoint>? Sectors = null,
+  float SizePx = 220f,
+  int Rings = 4,
+  bool ShowLegend = true
+) {
+  return (
+    <div class="arc-windrose-chart">
+      @if (!string.IsNullOrWhiteSpace(Title) || !string.IsNullOrEmpty(SelectedReadout)) {
+        <div class="arc-windrose-header">
+          @if (!string.IsNullOrWhiteSpace(Title)) {
+            <text class="arc-windrose-title">{Title}</text>
+          }
+          @if (!string.IsNullOrEmpty(SelectedReadout)) {
+            <text class="arc-windrose-selected">{SelectedReadout}</text>
+          }
+        </div>
+      }
+      <div class="arc-windrose-body">
+        <div class="arc-windrose-stage" style:width={ResolvedSize} style:height={ResolvedSize}>
+          <path ref={_canvasNode}
+                class="arc-windrose-canvas"
+                style:width={ResolvedSize}
+                style:height={ResolvedSize}
+                onPointerDown={HandleCanvasPointerDown} />
+        </div>
+        @if (ShowLegend && LegendItems.Length > 0) {
+          <div class="arc-windrose-legend">
+            @for (var item in LegendItems; key: item.Index) {
+              <button class="arc-windrose-legend-row"
+                      class:arc-windrose-legend-row-selected={item.Selected}
+                      onClick={() => SelectSector(item.Index)}>
+                <span class="arc-windrose-swatch" style:background={item.SwatchColor} />
+                <text class="arc-windrose-legend-label">{item.Label}</text>
+                <text class="arc-windrose-legend-val">{item.ValueText}</text>
+              </button>
+            }
+          </div>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-windrose-chart {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  padding: {token.CardPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-windrose-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-windrose-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-windrose-selected {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Accent};
+}
+
+.arc-windrose-body {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: {token.Space4};
+}
+
+.arc-windrose-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.arc-windrose-canvas {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.arc-windrose-legend {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+  flex-grow: 1;
+}
+
+.arc-windrose-legend-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  padding: {token.Space1} {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &.arc-windrose-legend-row-selected {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+  }
+}
+
+.arc-windrose-swatch {
+  display: flex;
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusPill};
+  flex-shrink: 0;
+}
+
+.arc-windrose-legend-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+  flex-grow: 1;
+}
+
+.arc-windrose-legend-val {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+</style>

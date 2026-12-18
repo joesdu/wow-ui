@@ -1,0 +1,117 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcWaterfallPanel"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcWaterfallPanel(
+  int Columns = 3,
+  float GapPx = 12f,
+  IReadOnlyList<ArcWaterfallItem>? Items = null,
+  Action<ArcWaterfallItem, int>? OnItemClick = null
+) {
+  return (
+    <div class="arc-waterfall-panel">
+      @if (ItemCount > 0) {
+        <div class="arc-waterfall-columns" style:gap={SafeGapPx}>
+          @for (var col in ColumnBuckets; key: col.ColumnIndex) {
+            <div class="arc-waterfall-column" style:gap={SafeGapPx}>
+              @for (var entry in col.Entries; key: entry.UniqueKey) {
+                <button class="arc-waterfall-card"
+                        style:height={entry.HeightPx}
+                        tabindex="0"
+                        onClick={() => HandleItemClick(entry.Item, entry.ItemIndex)}>
+                  @if (entry.HasAccent) {
+                    <div class="arc-waterfall-accent" style:background={entry.Item.AccentColor} />
+                  }
+                  <text class="arc-waterfall-title">{entry.Item.Title}</text>
+                  @if (!string.IsNullOrEmpty(entry.Item.Subtitle)) {
+                    <text class="arc-waterfall-subtitle">{entry.Item.Subtitle}</text>
+                  }
+                </button>
+              }
+            </div>
+          }
+        </div>
+      }
+      <div class="arc-waterfall-slot">
+        <slot />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcLayoutToken">
+.arc-waterfall-panel {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  width: 100%;
+}
+
+.arc-waterfall-columns {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  width: 100%;
+}
+
+.arc-waterfall-column {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  flex-basis: 0px;
+}
+
+.arc-waterfall-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: {token.Space2};
+  padding: {token.PanelPadding};
+  border-width: 1px;
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusPanel};
+  background: {token.Surface};
+  color: {token.Foreground};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+
+  &:hover {
+    border-color: {token.Accent};
+    background: {token.SurfaceRaised};
+    box-shadow: {token.ShadowRaised};
+  }
+
+  &:focus-visible {
+    border-width: 2px;
+    border-color: {token.FocusRing};
+  }
+}
+
+.arc-waterfall-accent {
+  width: 100%;
+  height: 4px;
+  border-radius: {token.RadiusXS};
+  flex-shrink: 0;
+}
+
+.arc-waterfall-title {
+  font-size: {token.FontSizeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-waterfall-subtitle {
+  font-size: {token.FontSizeSM};
+  color: {token.TextSecondary};
+  line-height: {token.LeadingBody};
+}
+
+.arc-waterfall-slot {
+  display: flex;
+  flex-direction: column;
+}
+</style>

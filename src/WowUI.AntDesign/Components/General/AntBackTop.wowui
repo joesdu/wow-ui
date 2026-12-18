@@ -1,25 +1,27 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param float VisibilityHeight = 400f
-@param AntFloatButtonType Type = AntFloatButtonType.Default
-@param AntFloatButtonShape Shape = AntFloatButtonShape.Circle
-@param string? Description
-@param Action? OnClick
-
-<template>
-  <div class="ant-back-top-host">
-    @if (IsVisible) {
-      <AntFloatButton Type={Type}
-                      Shape={Shape}
-                      Icon={AntIconName.VerticalAlignTop}
-                      Description={Description}
-                      OnClick={HandleBackTopClick} />
-    }
-  </div>
-</template>
+@component AntBackTop(
+  float VisibilityHeight = 400f,
+  AntFloatButtonType Type = AntFloatButtonType.Default,
+  AntFloatButtonShape Shape = AntFloatButtonShape.Circle,
+  string? Description,
+  Action? OnClick
+) {
+  return (
+    <div class="ant-back-top-host">
+      @if (IsVisible) {
+        <AntFloatButton Type={Type}
+                        Shape={Shape}
+                        Icon={AntIconName.VerticalAlignTop}
+                        Description={Description}
+                        OnClick={HandleBackTopClick} />
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="FloatButtonToken">
 .ant-back-top-host {

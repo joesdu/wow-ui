@@ -1,0 +1,102 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcRulerSlider"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcRulerSlider(
+  double Value = 50.0,
+  double Min = 0.0,
+  double Max = 100.0,
+  double MajorStep = 10.0,
+  int MinorTicks = 4,
+  string Unit = "",
+  bool Disabled = false,
+  Action<double>? OnChange = null
+) {
+  return (
+    <div ref={_rootNode}
+         class="arc-ruler-slider"
+         class:arc-ruler-slider-disabled={Disabled}
+         state:disabled={Disabled}
+         tabindex={Disabled ? -1 : 0}
+         onPointerDown={HandlePointerDown}
+         onPointerMove={HandlePointerMove}
+         onPointerUp={HandlePointerUp}
+         onKeyDown={HandleKeyDown}>
+      <div class="arc-ruler-header">
+        <text class="arc-ruler-readout">{FormattedReadout}</text>
+      </div>
+      <div ref={_rulerBoxNode} class="arc-ruler-track" style:width={TrackLengthPx}>
+        <path ref={_rulerPathNode}
+              class="arc-ruler-ticks"
+              style:width={TrackLengthPx}
+              style:height={RulerHeightPx} />
+      </div>
+      <div class="arc-ruler-labels" style:width={TrackLengthPx}>
+        @for (var lbl in MajorLabels; key: lbl.Index) {
+          <text class="arc-ruler-label" style:translateX={lbl.OffsetX}>{lbl.Text}</text>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSliderToken">
+.arc-ruler-slider {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Global.Space2};
+  gap: {token.Global.Space1};
+
+  &.arc-ruler-slider-disabled {
+    opacity: 0.48;
+  }
+}
+
+.arc-ruler-header {
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+}
+
+.arc-ruler-readout {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Global.Foreground};
+}
+
+.arc-ruler-track {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  position: relative;
+  height: 36px;
+  padding: 2px 0px;
+  background: {token.Global.SurfaceMuted};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.Global.RadiusControl};
+  overflow: hidden;
+}
+
+.arc-ruler-ticks {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.arc-ruler-labels {
+  position: relative;
+  height: 16px;
+}
+
+.arc-ruler-label {
+  position: absolute;
+  top: 0px;
+  left: -10px;
+  font-size: {token.Global.TypeXS};
+  color: {token.Global.TextMuted};
+}
+</style>

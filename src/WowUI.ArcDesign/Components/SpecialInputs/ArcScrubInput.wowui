@@ -1,0 +1,156 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcScrubInput"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcScrubInput(
+  double Value = 0.0,
+  double Min = double.NegativeInfinity,
+  double Max = double.PositiveInfinity,
+  double Step = 1.0,
+  double Sensitivity = 0.25,
+  string Label = "",
+  string Unit = "",
+  int Precision = 2,
+  ArcControlSize Size = ArcControlSize.Medium,
+  ArcStatus Status = ArcStatus.Default,
+  bool Disabled = false,
+  Action<double>? OnChange = null
+) {
+  return (
+    <div class="arc-scrub-input"
+         class:arc-scrub-sm={Size == ArcControlSize.Small}
+         class:arc-scrub-lg={Size == ArcControlSize.Large}
+         class:arc-scrub-focused={IsFocused}
+         class:arc-scrub-dragging={IsScrubbing}
+         class:arc-scrub-status-warning={Status == ArcStatus.Warning}
+         class:arc-scrub-status-danger={Status == ArcStatus.Danger}
+         class:arc-scrub-status-success={Status == ArcStatus.Success}
+         state:disabled={Disabled}>
+      <div ref={_handleNode}
+           class="arc-scrub-handle"
+           onPointerDown={HandleScrubDown}
+           onPointerMove={HandleScrubMove}
+           onPointerUp={HandleScrubUp}
+           onPointerCancel={HandleScrubCancel}>
+        <ArcIcon Name={ArcIconName.GripHorizontal} Size={13f} />
+        @if (!string.IsNullOrEmpty(Label)) {
+          <text class="arc-scrub-label">{Label}</text>
+        }
+      </div>
+      <input ref={_inputNode}
+             class="arc-scrub-control"
+             state:disabled={Disabled}
+             onFocus={HandleFocus}
+             onBlur={HandleBlur}
+             onKeyDown={HandleKeyDown}
+             onTextInput={HandleTextInput}
+             onPointerDown={HandleInputPointerDown} />
+      @if (!string.IsNullOrEmpty(Unit)) {
+        <text class="arc-scrub-unit">{Unit}</text>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFieldToken">
+.arc-scrub-input {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+  height: {token.ControlHeightMD};
+  padding: 0px {token.PaddingXSM} 0px {token.Space1};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderHover};
+  }
+
+  &.arc-scrub-sm {
+    height: {token.ControlHeightSM};
+  }
+
+  &.arc-scrub-lg {
+    height: {token.ControlHeightLG};
+  }
+
+  &.arc-scrub-focused {
+    border-color: {token.BorderFocus};
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-scrub-dragging {
+    border-color: {token.Accent};
+    background: {token.AccentSubtle};
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-scrub-status-warning {
+    border-color: {token.Warning};
+  }
+
+  &.arc-scrub-status-danger {
+    border-color: {token.Danger};
+  }
+
+  &.arc-scrub-status-success {
+    border-color: {token.Success};
+  }
+
+  &:disabled {
+    background: {token.DisabledBg};
+    border-color: {token.BorderSubtle};
+    opacity: 0.6;
+    box-shadow: none;
+  }
+}
+
+.arc-scrub-handle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMuted};
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.ControlTrack};
+    color: {token.Foreground};
+  }
+}
+
+.arc-scrub-label {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.TextSecondary};
+}
+
+.arc-scrub-control {
+  flex-grow: 1;
+  min-width: 0px;
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.FontSizeMD};
+  line-height: {token.LineHeight};
+
+  &:disabled {
+    color: {token.DisabledText};
+  }
+}
+
+.arc-scrub-unit {
+  flex-shrink: 0;
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+</style>

@@ -1,0 +1,152 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcDonutChart"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcDonutChart(
+  string Title = "",
+  IReadOnlyList<ArcChartPoint>? Slices = null,
+  float SizePx = 180f,
+  float InnerRatio = 0.62f,
+  string CenterLabel = "",
+  string CenterValue = "",
+  bool ShowLegend = true
+) {
+  return (
+    <div class="arc-donut-chart">
+      @if (!string.IsNullOrWhiteSpace(Title)) {
+        <text class="arc-donut-title">{Title}</text>
+      }
+      <div class="arc-donut-body">
+        <div class="arc-donut-stage" style:width={ResolvedSize} style:height={ResolvedSize}>
+          <path ref={_canvasNode}
+                class="arc-donut-canvas"
+                style:width={ResolvedSize}
+                style:height={ResolvedSize} />
+          @if (ShowCenterOverlay) {
+            <div class="arc-donut-center">
+              @if (!string.IsNullOrWhiteSpace(EffectiveCenterValue)) {
+                <text class="arc-donut-center-value">{EffectiveCenterValue}</text>
+              }
+              @if (!string.IsNullOrWhiteSpace(CenterLabel)) {
+                <text class="arc-donut-center-label">{CenterLabel}</text>
+              }
+            </div>
+          }
+        </div>
+        @if (ShowLegend && LegendItems.Count > 0) {
+          <div class="arc-donut-legend">
+            @for (var item in LegendItems; key: item.Index) {
+              <div class="arc-donut-legend-row">
+                <span class="arc-donut-swatch" style:background={item.SwatchColor} />
+                <text class="arc-donut-legend-label">{item.Label}</text>
+                <text class="arc-donut-legend-val">{item.ValueText}</text>
+              </div>
+            }
+          </div>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-donut-chart {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  padding: {token.CardPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-donut-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-donut-body {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: {token.Space4};
+}
+
+.arc-donut-stage {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.arc-donut-canvas {
+  display: flex;
+  position: absolute;
+  inset: 0px;
+}
+
+.arc-donut-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.arc-donut-center-value {
+  font-size: {token.TypeXL};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-donut-center-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightRegular};
+  color: {token.TextMuted};
+}
+
+.arc-donut-legend {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+  flex-grow: 1;
+}
+
+.arc-donut-legend-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-donut-swatch {
+  display: flex;
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusPill};
+  flex-shrink: 0;
+}
+
+.arc-donut-legend-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+  flex-grow: 1;
+}
+
+.arc-donut-legend-val {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+</style>

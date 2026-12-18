@@ -1,27 +1,29 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Controls
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param AntDropdownTrigger Trigger = AntDropdownTrigger.Hover
-@param OverlayPlacement Placement = OverlayPlacement.BottomLeft
-@param bool? Open
-@param bool Disabled = false
-@param bool Arrow = false
-@param Action<bool>? OnOpenChange
-@param Action<AntMenuClickInfo>? OnMenuClick
-
-<template>
-  <div ref={_triggerNode}
-       class="ant-dropdown-trigger"
-       onClick={HandleTriggerClick}
-       onPointerDown={HandleTriggerPointerDown}
-       onPointerEnter={HandlePointerEnter}
-       onPointerLeave={HandlePointerLeave}>
-    <slot />
-  </div>
-</template>
+@component AntDropdown(
+  AntDropdownTrigger Trigger = AntDropdownTrigger.Hover,
+  OverlayPlacement Placement = OverlayPlacement.BottomLeft,
+  bool? Open,
+  bool Disabled = false,
+  bool Arrow = false,
+  Action<bool>? OnOpenChange,
+  Action<AntMenuClickInfo>? OnMenuClick
+) {
+  return (
+    <div ref={_triggerNode}
+         class="ant-dropdown-trigger"
+         onClick={HandleTriggerClick}
+         onPointerDown={HandleTriggerPointerDown}
+         onPointerEnter={HandlePointerEnter}
+         onPointerLeave={HandlePointerLeave}>
+      <slot />
+    </div>
+  );
+}
 
 <style scoped lang="less" token="DropdownToken">
 .ant-dropdown-trigger {

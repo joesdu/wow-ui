@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits WowComponent
-@stylekey "AntNotification"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits WowComponent;
+@stylekey "AntNotification";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <span />
-</template>
+@component AntNotificationHost() {
+  return (
+    <span />
+  );
+}
 
 <style scoped lang="less" token="NotificationToken">
 .ant-notification {

@@ -1,0 +1,243 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcChatThread"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcChatThread(
+  IReadOnlyList<ArcChatMessage>? Messages = null,
+  bool Streaming = false,
+  bool Compact = false,
+  string EmptyText = "No messages yet",
+  Action<ArcChatMessage>? OnCopyMessage = null
+) {
+  return (
+    <div class="arc-chat-thread" class:arc-chat-thread-compact={Compact}>
+      @if (DisplayMessages.Count == 0 && !Streaming) {
+        <div class="arc-chat-empty">
+          <ArcIcon Name={ArcIconName.MessageSquare} Size={20f} />
+          <text class="arc-chat-empty-text">{EmptyText}</text>
+        </div>
+      } @else {
+        @for (var row in DisplayMessages; key: row.Message.Id) {
+          <div class="arc-chat-row"
+               class:arc-chat-row-user={row.Message.Role == ArcChatMessageRole.User}
+               class:arc-chat-row-assistant={row.Message.Role == ArcChatMessageRole.Assistant}
+               class:arc-chat-row-system={row.Message.Role == ArcChatMessageRole.System}>
+            <div class="arc-chat-bubble"
+                 class:arc-chat-bubble-user={row.Message.Role == ArcChatMessageRole.User}
+                 class:arc-chat-bubble-assistant={row.Message.Role == ArcChatMessageRole.Assistant}
+                 class:arc-chat-bubble-system={row.Message.Role == ArcChatMessageRole.System}
+                 class:arc-chat-bubble-error={row.Message.IsError}>
+              <div class="arc-chat-header">
+                <div class="arc-chat-author-group">
+                  @if (row.Message.Role == ArcChatMessageRole.Assistant) {
+                    <ArcIcon Name={ArcIconName.Sparkles} Size={12f} />
+                  } @else if (row.Message.Role == ArcChatMessageRole.User) {
+                    <ArcIcon Name={ArcIconName.User} Size={12f} />
+                  }
+                  <text class="arc-chat-author">{row.DisplayAuthor}</text>
+                  @if (!string.IsNullOrEmpty(row.Message.Timestamp)) {
+                    <text class="arc-chat-time">{row.Message.Timestamp}</text>
+                  }
+                </div>
+                @if (row.Message.Role != ArcChatMessageRole.System) {
+                  <button class="arc-chat-copy-btn"
+                          class:arc-chat-copy-done={row.IsCopied}
+                          tabindex="0"
+                          onClick={() => CopyMessage(row.Message)}>
+                    <ArcIcon Name={row.IsCopied ? ArcIconName.CopyCheck : ArcIconName.Copy} Size={12f} />
+                  </button>
+                }
+              </div>
+              <div class="arc-chat-content-row">
+                <text class="arc-chat-content">{row.Message.Content}</text>
+                @if (row.ShowStreamCursor) {
+                  <span class="arc-chat-stream-cursor" />
+                }
+              </div>
+            </div>
+          </div>
+        }
+        @if (ShowStandaloneStreamingIndicator) {
+          <div class="arc-chat-row arc-chat-row-assistant">
+            <div class="arc-chat-bubble arc-chat-bubble-assistant">
+              <div class="arc-chat-content-row">
+                <ArcIcon Name={ArcIconName.Sparkles} Size={13f} />
+                <text class="arc-chat-typing-label">Thinking...</text>
+                <span class="arc-chat-stream-cursor" />
+              </div>
+            </div>
+          </div>
+        }
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-chat-thread {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space3};
+  gap: {token.Space3};
+  background: {token.Background};
+}
+
+.arc-chat-thread-compact {
+  padding: {token.Space2};
+  gap: {token.Space2};
+}
+
+.arc-chat-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Space6};
+  gap: {token.Space2};
+  color: {token.TextMuted};
+}
+
+.arc-chat-empty-text {
+  font-size: {token.TypeSM};
+  color: {token.TextMuted};
+}
+
+.arc-chat-row {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+
+  &.arc-chat-row-user {
+    justify-content: flex-end;
+  }
+
+  &.arc-chat-row-assistant {
+    justify-content: flex-start;
+  }
+
+  &.arc-chat-row-system {
+    justify-content: center;
+  }
+}
+
+.arc-chat-bubble {
+  display: flex;
+  flex-direction: column;
+  max-width: 85%;
+  padding: {token.Space3};
+  gap: {token.Space1};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.Surface};
+
+  &.arc-chat-bubble-user {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+  }
+
+  &.arc-chat-bubble-assistant {
+    background: {token.Surface};
+    border-color: {token.Border};
+    box-shadow: {token.ShadowResting};
+  }
+
+  &.arc-chat-bubble-system {
+    padding: {token.Space1} {token.Space3};
+    background: {token.SurfaceMuted};
+    border-color: {token.BorderSubtle};
+    border-radius: {token.RadiusPill};
+  }
+
+  &.arc-chat-bubble-error {
+    background: {token.DangerSubtle};
+    border-color: {token.Danger};
+  }
+}
+
+.arc-chat-thread-compact .arc-chat-bubble {
+  padding: {token.Space2};
+}
+
+.arc-chat-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space3};
+}
+
+.arc-chat-author-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  color: {token.TextSecondary};
+}
+
+.arc-chat-author {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.TextSecondary};
+}
+
+.arc-chat-time {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-chat-copy-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextMuted};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    color: {token.Foreground};
+  }
+
+  &.arc-chat-copy-done {
+    color: {token.Success};
+  }
+}
+
+.arc-chat-content-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: {token.Space1};
+}
+
+.arc-chat-content {
+  font-size: {token.TypeBase};
+  line-height: {token.LeadingBody};
+  color: {token.Foreground};
+}
+
+.arc-chat-thread-compact .arc-chat-content {
+  font-size: {token.TypeSM};
+}
+
+.arc-chat-typing-label {
+  font-size: {token.TypeSM};
+  color: {token.TextSecondary};
+}
+
+.arc-chat-stream-cursor {
+  width: 6px;
+  height: 14px;
+  border-radius: {token.RadiusXS};
+  background: {token.Accent};
+  opacity: 0.85;
+}
+</style>

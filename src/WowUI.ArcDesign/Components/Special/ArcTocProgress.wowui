@@ -1,0 +1,169 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTocProgress"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTocProgress(
+  IReadOnlyList<ArcTocItem>? Headings = null,
+  string? ActiveId = null,
+  double ReadProgress = 0.0,
+  Action<string>? OnSelect = null
+) {
+  return (
+    <div class="arc-toc-progress" tabindex="0" onKeyDown={HandleKeyDown}>
+      <div class="arc-toc-header">
+        <div class="arc-toc-header-left">
+          <ArcIcon Name={ArcIconName.BookOpen} Size={14f} />
+          <text class="arc-toc-title">On this page</text>
+        </div>
+        <text class="arc-toc-percent">{PercentLabel}</text>
+      </div>
+      <div class="arc-toc-bar-track">
+        <div ref={_barFillNode} class="arc-toc-bar-fill" />
+      </div>
+      <div class="arc-toc-list">
+        @for (var h in HeadingViews; key: h.Item.Id) {
+          <button class="arc-toc-item"
+                  class:arc-toc-item-active={h.Active}
+                  class:arc-toc-level-2={h.ClampedLevel == 2}
+                  class:arc-toc-level-3={h.ClampedLevel == 3}
+                  class:arc-toc-level-4={h.ClampedLevel >= 4}
+                  state:selected={h.Active}
+                  state:disabled={h.Item.Disabled}
+                  tabindex={h.Item.Disabled ? -1 : 0}
+                  onClick={() => SelectHeading(h.Item.Id)}>
+            <div class="arc-toc-rail" class:arc-toc-rail-active={h.Active} />
+            <text class="arc-toc-item-title">{h.Item.Title}</text>
+          </button>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-toc-progress {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  min-width: 210px;
+  padding: {token.CardPadding};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.Surface};
+  color: {token.Foreground};
+  box-shadow: {token.ShadowResting};
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-toc-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-toc-header-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  color: {token.TextSecondary};
+}
+
+.arc-toc-title {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-toc-percent {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Accent};
+}
+
+.arc-toc-bar-track {
+  display: flex;
+  height: 4px;
+  width: 100%;
+  border-radius: {token.RadiusPill};
+  background: {token.ControlTrack};
+  overflow: hidden;
+}
+
+.arc-toc-bar-fill {
+  height: 100%;
+  border-radius: {token.RadiusPill};
+  background: {token.Accent};
+}
+
+.arc-toc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.arc-toc-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  min-height: {token.ControlSizeSM};
+  padding: {token.Space1} {token.Space2};
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    color: {token.Foreground};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-toc-item-active {
+    background: {token.AccentSubtle};
+    color: {token.Accent};
+  }
+
+  &.arc-toc-level-2 {
+    padding: {token.Space1} {token.Space2} {token.Space1} {token.Space4};
+  }
+
+  &.arc-toc-level-3 {
+    padding: {token.Space1} {token.Space2} {token.Space1} {token.Space6};
+  }
+
+  &.arc-toc-level-4 {
+    padding: {token.Space1} {token.Space2} {token.Space1} 28px;
+  }
+}
+
+.arc-toc-rail {
+  width: 2px;
+  height: 14px;
+  border-radius: {token.RadiusPill};
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+
+  &.arc-toc-rail-active {
+    background: {token.Accent};
+  }
+}
+
+.arc-toc-item-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  line-height: {token.LeadingDisplay};
+}
+</style>

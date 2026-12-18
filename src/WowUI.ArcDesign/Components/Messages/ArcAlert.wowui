@@ -1,0 +1,153 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAlert"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAlert(
+  ArcStatus Status = ArcStatus.Info,
+  string Title = "",
+  string? Description = null,
+  bool ShowIcon = true,
+  bool Closable = false,
+  bool? Dismissed = null,
+  Action? OnClose = null
+) {
+  return (
+    <div class="arc-alert-host">
+      @if (!IsDismissed) {
+        <div class="arc-alert"
+             class:arc-alert-default={Status == ArcStatus.Default}
+             class:arc-alert-info={Status == ArcStatus.Info}
+             class:arc-alert-success={Status == ArcStatus.Success}
+             class:arc-alert-warning={Status == ArcStatus.Warning}
+             class:arc-alert-danger={Status == ArcStatus.Danger}>
+          @if (ShowIcon) {
+            <div class="arc-alert-icon">
+              <ArcIcon Name={StatusIcon} Size={18f} />
+            </div>
+          }
+          <div class="arc-alert-body">
+            @if (!string.IsNullOrEmpty(Title)) {
+              <text class="arc-alert-title">{Title}</text>
+            }
+            @if (!string.IsNullOrEmpty(Description)) {
+              <text class="arc-alert-description">{Description}</text>
+            }
+          </div>
+          <div class="arc-alert-actions">
+            <slot name="action" />
+            @if (Closable) {
+              <button class="arc-alert-close" tabindex="0" onClick={Dismiss}>
+                <ArcIcon Name={ArcIconName.X} Size={14f} />
+              </button>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMessageToken">
+.arc-alert-host {
+  display: flex;
+  flex-direction: column;
+}
+
+.arc-alert {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  padding: {token.PaddingY} {token.PaddingX};
+  gap: {token.Gap};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.PanelRadius};
+  background: {token.SurfaceMutedBg};
+  color: {token.ForegroundColor};
+
+  &.arc-alert-default {
+    background: {token.SurfaceMutedBg};
+    border-color: {token.BorderColor};
+  }
+
+  &.arc-alert-info {
+    background: {token.InfoBg};
+    border-color: {token.InfoColor};
+  }
+
+  &.arc-alert-success {
+    background: {token.SuccessBg};
+    border-color: {token.SuccessColor};
+  }
+
+  &.arc-alert-warning {
+    background: {token.WarningBg};
+    border-color: {token.WarningColor};
+  }
+
+  &.arc-alert-danger {
+    background: {token.DangerBg};
+    border-color: {token.DangerColor};
+  }
+}
+
+.arc-alert-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: {token.AccentColor};
+  padding: 2px 0px 0px 0px;
+}
+
+.arc-alert-info .arc-alert-icon { color: {token.InfoColor}; }
+.arc-alert-success .arc-alert-icon { color: {token.SuccessColor}; }
+.arc-alert-warning .arc-alert-icon { color: {token.WarningColor}; }
+.arc-alert-danger .arc-alert-icon { color: {token.DangerColor}; }
+
+.arc-alert-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: {token.Global.Space1};
+}
+
+.arc-alert-title {
+  font-size: {token.FontSize};
+  font-weight: {token.Global.WeightSemibold};
+  line-height: {token.Global.LeadingDisplay};
+  color: {token.ForegroundColor};
+}
+
+.arc-alert-description {
+  font-size: {token.SmallFontSize};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondaryColor};
+}
+
+.arc-alert-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: {token.Global.Space2};
+}
+
+.arc-alert-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlHeightSM};
+  height: {token.ControlHeightSM};
+  border-radius: {token.ControlRadius};
+  background: transparent;
+  color: {token.TextMutedColor};
+
+  &:hover {
+    background: {token.SurfaceBg};
+    color: {token.ForegroundColor};
+  }
+}
+</style>

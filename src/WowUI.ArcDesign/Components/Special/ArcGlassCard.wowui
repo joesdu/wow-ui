@@ -1,0 +1,111 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcGlassCard"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcGlassCard(
+  string? Title = null,
+  string? Subtitle = null,
+  float TintStrength = 0.65f,
+  bool Hoverable = false
+) {
+  return (
+    <div class="arc-glass-card"
+         class:arc-glass-card-hoverable={Hoverable}
+         style:background={EffectiveBackground}>
+      <div class="arc-glass-card-sheen" />
+      @if (HasHeader) {
+        <div class="arc-glass-card-header">
+          <slot name="header">
+            @if (!string.IsNullOrEmpty(Title)) {
+              <text class="arc-glass-card-title">{Title}</text>
+            }
+            @if (!string.IsNullOrEmpty(Subtitle)) {
+              <text class="arc-glass-card-subtitle">{Subtitle}</text>
+            }
+          </slot>
+        </div>
+        <div class="arc-glass-card-divider" />
+      }
+      <div class="arc-glass-card-body">
+        <slot />
+      </div>
+      @if (HasSlot("footer")) {
+        <div class="arc-glass-card-divider" />
+        <div class="arc-glass-card-footer">
+          <slot name="footer" />
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-glass-card {
+  display: flex;
+  position: relative;
+  flex-direction: column;
+  background: {token.GlassBg};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.GlassShadow};
+  overflow: hidden;
+
+  &.arc-glass-card-hoverable:hover {
+    border-color: {token.Accent};
+    box-shadow: {token.ShadowFloating};
+  }
+}
+
+.arc-glass-card-sheen {
+  height: 2px;
+  background: {token.GlassSheen};
+  flex-shrink: 0;
+}
+
+.arc-glass-card-header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: {token.CardPadding};
+}
+
+.arc-glass-card-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-glass-card-subtitle {
+  font-size: {token.TypeSM};
+  line-height: {token.LeadingBody};
+  color: {token.TextSecondary};
+}
+
+.arc-glass-card-divider {
+  height: 1px;
+  background: {token.GlassBorder};
+  flex-shrink: 0;
+}
+
+.arc-glass-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  padding: {token.CardPadding};
+}
+
+.arc-glass-card-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  gap: {token.Space2};
+  padding: {token.Space3} {token.CardPadding};
+  background: {token.GlassBgSubtle};
+}
+</style>

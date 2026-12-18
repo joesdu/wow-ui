@@ -1,58 +1,56 @@
-@namespace WowUI.Demo.Shared
-@using WowUI.Reactive
+@namespace WowUI.Demo.Shared;
+@using WowUI.Reactive;
 
-@param string ThemeLabel = "AntD Light (#1677FF)"
+@component ShowcaseApp(string ThemeLabel = "AntD Light (#1677FF)") {
+  public Signal<int> ClickCount { get; } = new(0);
+  public Signal<string> LiveThemeText { get; } = new("Theme: AntD Light (#1677FF)");
+  public Signal<string> TelemetryLine { get; } = new("FPS: -- | Backend: NImpeller (Vulkan) | Press F12 for Inspector");
+  public Signal<bool> IsInspectorOn { get; } = new(false);
 
-<script>
-public Signal<int> ClickCount { get; } = new(0);
-public Signal<string> LiveThemeText { get; } = new("Theme: AntD Light (#1677FF)");
-public Signal<string> TelemetryLine { get; } = new("FPS: -- | Backend: NImpeller (Vulkan) | Press F12 for Inspector");
-public Signal<bool> IsInspectorOn { get; } = new(false);
+  public Action? OnToggleTheme { get; set; }
+  public Action? OnToggleInspector { get; set; }
 
-public Action? OnToggleTheme { get; set; }
-public Action? OnToggleInspector { get; set; }
-
-public void HandleIncrement()
-{
+  public void HandleIncrement()
+  {
     ClickCount.Value++;
-}
+  }
 
-public void HandleToggleTheme()
-{
+  public void HandleToggleTheme()
+  {
     OnToggleTheme?.Invoke();
-}
+  }
 
-public void HandleToggleInspector()
-{
+  public void HandleToggleInspector()
+  {
     IsInspectorOn.Value = !IsInspectorOn.Value;
     OnToggleInspector?.Invoke();
+  }
+
+  return (
+    <div class="shell">
+      <div class="header-card">
+        <text class="hero-title">WowUI Native GPU Window — .NET 11 + Avalonia.NImpeller (Vulkan)</text>
+        <text class="hero-sub">{LiveThemeText.Value}</text>
+      </div>
+
+      <div class="toolbar">
+        <button class="btn-primary" onClick={HandleIncrement}>+1 Reactive Click</button>
+        <button class="btn-default" onClick={HandleToggleTheme}>Switch Theme (T)</button>
+        <button class="btn-default" class:inspector-on={IsInspectorOn.Value} onClick={HandleToggleInspector}>F12 BoxModel Overlay</button>
+      </div>
+
+      <div class="content-card">
+        <text class="section-title">Fine-Grained Signal Counter &amp; AntD Token Demo</text>
+        <text class="counter-value">{ClickCount.Value}</text>
+        <text class="hint-line">Move mouse over any button/card to test live :hover CSS-in-C# state &amp; F12 HitTest. Press T / F12 / L / Space / Esc.</text>
+      </div>
+
+      <div class="telemetry-bar">
+        <text class="telemetry-text">{TelemetryLine.Value}</text>
+      </div>
+    </div>
+  );
 }
-</script>
-
-<template>
-  <div class="shell">
-    <div class="header-card">
-      <text class="hero-title">WowUI Native GPU Window — .NET 11 + Avalonia.NImpeller (Vulkan)</text>
-      <text class="hero-sub">{LiveThemeText.Value}</text>
-    </div>
-
-    <div class="toolbar">
-      <button class="btn-primary" onClick={HandleIncrement}>+1 Reactive Click</button>
-      <button class="btn-default" onClick={HandleToggleTheme}>Switch Theme (T)</button>
-      <button class="btn-default" class:inspector-on={IsInspectorOn.Value} onClick={HandleToggleInspector}>F12 BoxModel Overlay</button>
-    </div>
-
-    <div class="content-card">
-      <text class="section-title">Fine-Grained Signal Counter &amp; AntD Token Demo</text>
-      <text class="counter-value">{ClickCount.Value}</text>
-      <text class="hint-line">Move mouse over any button/card to test live :hover CSS-in-C# state &amp; F12 HitTest. Press T / F12 / L / Space / Esc.</text>
-    </div>
-
-    <div class="telemetry-bar">
-      <text class="telemetry-text">{TelemetryLine.Value}</text>
-    </div>
-  </div>
-</template>
 
 <style scoped token="AliasToken">
 .shell {

@@ -1,0 +1,174 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcFloatingButtonGroup"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcFloatingButtonGroup(
+  ArcFloatingPosition Position = ArcFloatingPosition.BottomRight,
+  bool Expanded = false,
+  ArcIconName TriggerIcon = ArcIconName.Plus,
+  ArcIconName CloseIcon = ArcIconName.X,
+  IReadOnlyList<ArcButtonItem>? Items = null,
+  bool Disabled = false,
+  Action<bool>? OnExpandedChange = null,
+  Action<ArcButtonItem>? OnItemClick = null
+) {
+  return (
+    <div class="arc-fab-group"
+         class:arc-fab-expanded={Expanded}
+         data-position={PositionKey}
+         data-expanded={Expanded ? "true" : "false"}
+         onKeyDown={HandleKeyDown}>
+      @if (Expanded) {
+        <div class="arc-fab-items" data-position={PositionKey}>
+          @for (var item in SafeItems; key: item.Key) {
+            <button class="arc-fab-item"
+                    class:arc-fab-item-danger={item.Danger}
+                    state:disabled={EffectiveDisabled || item.Disabled}
+                    tabindex={EffectiveDisabled || item.Disabled ? -1 : 0}
+                    onClick={() => SelectItem(item)}>
+              @if (item.Icon != ArcIconName.None) {
+                <ArcIcon Name={item.Icon} Size={16f} />
+              }
+              @if (!string.IsNullOrEmpty(item.Label)) {
+                <text class="arc-fab-item-label">{item.Label}</text>
+              }
+            </button>
+          }
+          <slot />
+        </div>
+      }
+      <button class="arc-fab-trigger"
+              class:arc-fab-trigger-expanded={Expanded}
+              state:disabled={EffectiveDisabled}
+              tabindex={EffectiveDisabled ? -1 : 0}
+              onClick={HandleTriggerClick}>
+        <ArcIcon Name={Expanded ? CloseIcon : TriggerIcon} Size={20f} />
+      </button>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcButtonToken">
+.arc-fab-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: {token.Global.Space2};
+  position: fixed;
+  z-index: 900;
+
+  &[data-position="bottom-right"] {
+    bottom: 24px;
+    right: 24px;
+    flex-direction: column;
+    align-items: flex-end;
+  }
+
+  &[data-position="bottom-left"] {
+    bottom: 24px;
+    left: 24px;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  &[data-position="top-right"] {
+    top: 24px;
+    right: 24px;
+    flex-direction: column-reverse;
+    align-items: flex-end;
+  }
+
+  &[data-position="top-left"] {
+    top: 24px;
+    left: 24px;
+    flex-direction: column-reverse;
+    align-items: flex-start;
+  }
+}
+
+.arc-fab-items {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: {token.Global.Space2};
+
+  &[data-position="bottom-left"],
+  &[data-position="top-left"] {
+    align-items: flex-start;
+  }
+}
+
+.arc-fab-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Gap};
+  height: {token.HeightMD};
+  padding: 0px {token.PaddingXMD};
+  border-radius: {token.RadiusPanel};
+  border-width: {token.EdgeWidth};
+  border-color: {token.FloatingBorder};
+  background: {token.FloatingBg};
+  color: {token.DefaultColor};
+  font-size: {token.FontSizeSM};
+  font-weight: {token.FontWeight};
+  box-shadow: {token.RaisedShadow};
+
+  &:hover {
+    background: {token.DefaultBgHover};
+    border-color: {token.DefaultBorderHover};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-fab-item-danger {
+    color: {token.DangerText};
+
+    &:hover {
+      background: {token.DangerSubtle};
+    }
+  }
+}
+
+.arc-fab-item-label {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.FontWeight};
+  line-height: 1.2;
+}
+
+.arc-fab-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: {token.RadiusPill};
+  border-width: 0px;
+  background: {token.PrimaryBg};
+  color: {token.PrimaryColor};
+  box-shadow: {token.FloatingShadow};
+
+  &:hover {
+    background: {token.PrimaryBgHover};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+}
+</style>

@@ -1,0 +1,137 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcExpandableCard"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcExpandableCard(
+  string Title = "",
+  string Subtitle = "",
+  bool Expanded = false,
+  bool Disabled = false,
+  bool Compact = false,
+  Action<bool>? OnExpandedChange = null
+) {
+  return (
+    <div class="arc-expcard"
+         class:arc-expcard-open={IsExpanded}
+         class:arc-expcard-compact={Compact}
+         class:arc-expcard-disabled={Disabled}>
+      <button class="arc-expcard-header"
+              state:disabled={Disabled}
+              tabindex={Disabled ? -1 : 0}
+              onClick={Toggle}>
+        <div class="arc-expcard-heading">
+          @if (!string.IsNullOrEmpty(Title)) {
+            <text class="arc-expcard-title">{Title}</text>
+          }
+          @if (!string.IsNullOrEmpty(Subtitle)) {
+            <text class="arc-expcard-subtitle">{Subtitle}</text>
+          }
+        </div>
+        @if (HasSummarySlot) {
+          <div class="arc-expcard-summary">
+            <slot name="summary" />
+          </div>
+        }
+        <div class="arc-expcard-chevron">
+          <ArcIcon Name={IsExpanded ? ArcIconName.ChevronDown : ArcIconName.ChevronRight} Size={15f} />
+        </div>
+      </button>
+      @if (IsExpanded) {
+        <div class="arc-expcard-body">
+          <slot />
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-expcard {
+  display: flex;
+  flex-direction: column;
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+
+  &.arc-expcard-disabled {
+    opacity: 0.55;
+  }
+}
+
+.arc-expcard-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: {token.CardPadding};
+  gap: {token.Space3};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+  }
+}
+
+.arc-expcard-compact .arc-expcard-header {
+  padding: {token.Space2} {token.Space3};
+  gap: {token.Space2};
+}
+
+.arc-expcard-heading {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 2px;
+}
+
+.arc-expcard-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-expcard-compact .arc-expcard-title {
+  font-size: {token.TypeSM};
+}
+
+.arc-expcard-subtitle {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-expcard-summary {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  flex-shrink: 0;
+}
+
+.arc-expcard-chevron {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: {token.TextSecondary};
+  flex-shrink: 0;
+}
+
+.arc-expcard-body {
+  display: flex;
+  flex-direction: column;
+  padding: {token.CardPadding};
+  gap: {token.Space2};
+  border-width: 1px 0px 0px 0px;
+  border-color: {token.BorderSubtle};
+  background: {token.Surface};
+}
+
+.arc-expcard-compact .arc-expcard-body {
+  padding: {token.Space2} {token.Space3};
+}
+</style>

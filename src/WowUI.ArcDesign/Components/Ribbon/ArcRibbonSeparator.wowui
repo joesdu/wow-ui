@@ -1,0 +1,29 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcRibbonSeparator"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcRibbonSeparator(
+  bool Compact = false
+) {
+  return (
+    <span class="arc-ribbon-separator"
+          class:arc-ribbon-separator-compact={Compact} />
+  );
+}
+
+<style scoped lang="less" token="ArcRibbonToken">
+.arc-ribbon-separator {
+  display: flex;
+  width: 1px;
+  align-self: stretch;
+  margin: 4px 2px;
+  background: {token.SeparatorColor};
+  flex-shrink: 0;
+
+  &.arc-ribbon-separator-compact {
+    margin: 2px 1px;
+  }
+}
+</style>

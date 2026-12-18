@@ -1,0 +1,521 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAgentWorkspaceScreen"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAgentWorkspaceScreen(
+  string WorkspaceTitle = "Agent Workspace",
+  string AgentName = "Arc Planner",
+  string StatusText = "Idle",
+  IReadOnlyList<ArcWorkspaceTask>? Tasks = null,
+  string? SelectedTaskId = null,
+  bool Compact = false,
+  Action<string>? OnSelectTask = null,
+  Action<string>? OnRunTask = null
+) {
+  return (
+    <div class="arc-agent-screen" class:arc-agent-compact={Compact}>
+      <div class="arc-agent-header">
+        <div class="arc-agent-identity">
+          <ArcAvatar Icon={ArcIconName.Brain} Size={Compact ? ArcAvatarSize.SM : ArcAvatarSize.MD} Shape={ArcAvatarShape.Rounded} />
+          <div class="arc-agent-title-group">
+            <text class="arc-agent-workspace-title">{WorkspaceTitle}</text>
+            <div class="arc-agent-sub-row">
+              <text class="arc-agent-name">{AgentName}</text>
+              <ArcBadge Text={StatusText} Status={WorkspaceStatusTone} Dot={true} />
+            </div>
+          </div>
+        </div>
+        <ArcButton Text="Run Task"
+                   Variant={ArcButtonVariant.Primary}
+                   Size={Compact ? ArcControlSize.Small : ArcControlSize.Medium}
+                   Icon={ArcIconName.Play}
+                   Disabled={ActiveTask is null}
+                   OnClick={RunSelectedTask} />
+      </div>
+
+      <div class="arc-agent-divider" />
+
+      <div class="arc-agent-panes">
+        <div class="arc-agent-sidebar">
+          <div class="arc-agent-pane-head">
+            <text class="arc-agent-pane-title">Tasks</text>
+            <ArcBadge Count={SafeTasks.Count} Status={ArcStatus.Default} />
+          </div>
+          <div class="arc-agent-divider" />
+          <div class="arc-agent-task-list">
+            @if (SafeTasks.Count == 0) {
+              <div class="arc-agent-empty">
+                <text class="arc-agent-empty-text">No tasks queued.</text>
+              </div>
+            } @else {
+              @for (var entry in IndexedTasks; key: entry.Task.Id) {
+                <button class="arc-agent-task-item"
+                        class:arc-agent-task-active={entry.IsSelected}
+                        state:selected={entry.IsSelected}
+                        tabindex="0"
+                        onClick={() => SelectTask(entry.Task.Id)}>
+                  <div class="arc-agent-task-top">
+                    <text class="arc-agent-task-title">{entry.Task.Title}</text>
+                    <ArcBadge Text={FormatStatusLabel(entry.Task.Status)} Status={entry.Task.Status} Dot={true} />
+                  </div>
+                  @if (!string.IsNullOrEmpty(entry.Task.Summary)) {
+                    <text class="arc-agent-task-summary">{entry.Task.Summary}</text>
+                  }
+                </button>
+              }
+            }
+          </div>
+        </div>
+
+        <div class="arc-agent-vdivider" />
+
+        <div class="arc-agent-trace-pane">
+          <div class="arc-agent-pane-head">
+            <div class="arc-agent-pane-title-row">
+              <ArcIcon Name={ArcIconName.Activity} Size={14f} />
+              <text class="arc-agent-pane-title">Execution Trace</text>
+            </div>
+            @if (ActiveTask is not null) {
+              <text class="arc-agent-trace-meta">{TraceSummaryLabel}</text>
+            }
+          </div>
+          <div class="arc-agent-divider" />
+
+          @if (ActiveTask is null) {
+            <div class="arc-agent-empty">
+              <text class="arc-agent-empty-text">Select a task to inspect its live trace.</text>
+            </div>
+          } @else {
+            <div class="arc-agent-trace-body">
+              <ArcProgress Value={TraceProgressPercent}
+                           Status={ActiveTaskStatus}
+                           Label={ActiveTaskTitle}
+                           ShowLabel={true}
+                           Size={Compact ? ArcControlSize.Small : ArcControlSize.Medium} />
+
+              @if (ActiveTraceSteps.Count == 0) {
+                <div class="arc-agent-empty">
+                  <text class="arc-agent-empty-text">Awaiting execution steps. Press Run Task to start.</text>
+                </div>
+              } @else {
+                <div class="arc-agent-steps">
+                  @for (var step in ActiveTraceSteps; key: step.Id) {
+                    <div class="arc-agent-step-row">
+                      <div class="arc-agent-step-icon"
+                           class:arc-agent-step-success={step.Status == ArcStatus.Success}
+                           class:arc-agent-step-info={step.Status == ArcStatus.Info}
+                           class:arc-agent-step-warning={step.Status == ArcStatus.Warning}
+                           class:arc-agent-step-danger={step.Status == ArcStatus.Danger}>
+                        <ArcIcon Name={ResolveStepIcon(step.Status)} Size={13f} />
+                      </div>
+                      <div class="arc-agent-step-copy">
+                        <div class="arc-agent-step-top">
+                          <text class="arc-agent-step-title">{step.Title}</text>
+                          @if (!string.IsNullOrEmpty(step.Duration)) {
+                            <text class="arc-agent-step-dur">{step.Duration}</text>
+                          }
+                        </div>
+                        @if (!string.IsNullOrEmpty(step.Detail)) {
+                          <text class="arc-agent-step-detail">{step.Detail}</text>
+                        }
+                      </div>
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          }
+        </div>
+
+        <div class="arc-agent-vdivider" />
+
+        <div class="arc-agent-inspector">
+          <div class="arc-agent-pane-head">
+            <div class="arc-agent-pane-title-row">
+              <ArcIcon Name={ArcIconName.Terminal} Size={14f} />
+              <text class="arc-agent-pane-title">Inspector</text>
+            </div>
+          </div>
+          <div class="arc-agent-divider" />
+
+          @if (ActiveTask is null) {
+            <div class="arc-agent-empty">
+              <text class="arc-agent-empty-text">No task selected.</text>
+            </div>
+          } @else {
+            <div class="arc-agent-inspector-body">
+              <div class="arc-agent-kv">
+                <text class="arc-agent-kv-label">Task ID</text>
+                <text class="arc-agent-kv-val">{ActiveTaskId}</text>
+              </div>
+              <div class="arc-agent-kv">
+                <text class="arc-agent-kv-label">Status</text>
+                <ArcBadge Text={FormatStatusLabel(ActiveTaskStatus)} Status={ActiveTaskStatus} />
+              </div>
+              @if (!string.IsNullOrEmpty(ActiveTaskAssignee)) {
+                <div class="arc-agent-kv">
+                  <text class="arc-agent-kv-label">Agent / Owner</text>
+                  <text class="arc-agent-kv-val">{ActiveTaskAssignee}</text>
+                </div>
+              }
+              <div class="arc-agent-divider" />
+              <text class="arc-agent-kv-label">Output Snapshot</text>
+              <div class="arc-agent-output-box">
+                <text class="arc-agent-output-text">{ActiveTaskOutput}</text>
+              </div>
+            </div>
+          }
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcBlockToken">
+.arc-agent-screen {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 440px;
+  background: {token.Surface};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+}
+
+.arc-agent-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space3};
+  padding: {token.BlockPaddingCompact} {token.BlockPadding};
+  background: {token.Surface};
+}
+
+.arc-agent-compact .arc-agent-header {
+  padding: {token.Space2} {token.BlockPaddingCompact};
+}
+
+.arc-agent-identity {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+  min-width: 0px;
+}
+
+.arc-agent-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.arc-agent-workspace-title {
+  font-size: {token.TypeLG};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-agent-sub-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-agent-name {
+  font-size: {token.TypeSM};
+  color: {token.TextSecondary};
+}
+
+.arc-agent-divider {
+  height: 1px;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-agent-vdivider {
+  width: 1px;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-agent-panes {
+  display: flex;
+  flex-direction: row;
+  flex-grow: 1;
+  min-height: 0px;
+}
+
+.arc-agent-sidebar {
+  display: flex;
+  flex-direction: column;
+  width: {token.SidebarWidth};
+  flex-shrink: 0;
+  background: {token.SurfaceMuted};
+}
+
+.arc-agent-trace-pane {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 0px;
+  background: {token.Background};
+}
+
+.arc-agent-inspector {
+  display: flex;
+  flex-direction: column;
+  width: {token.PaneListWidth};
+  flex-shrink: 0;
+  background: {token.Surface};
+}
+
+.arc-agent-pane-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+  height: {token.HeaderHeightCompact};
+  padding: 0px {token.Space3};
+}
+
+.arc-agent-pane-title-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  color: {token.Accent};
+}
+
+.arc-agent-pane-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-agent-trace-meta {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-agent-task-list {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: {token.Space2};
+  gap: {token.Space1};
+  overflow-y: auto;
+}
+
+.arc-agent-task-item {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: {token.Space1};
+  padding: {token.Space2} {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.Surface};
+    border-color: {token.BorderSubtle};
+  }
+
+  &.arc-agent-task-active {
+    background: {token.Surface};
+    border-color: {token.Accent};
+    box-shadow: {token.ShadowResting};
+  }
+}
+
+.arc-agent-compact .arc-agent-task-item {
+  padding: {token.Space1} {token.Space2};
+}
+
+.arc-agent-task-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-agent-task-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-agent-task-summary {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-agent-trace-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: {token.BlockPadding};
+  gap: {token.SectionGapCompact};
+  overflow-y: auto;
+}
+
+.arc-agent-compact .arc-agent-trace-body {
+  padding: {token.BlockPaddingCompact};
+}
+
+.arc-agent-steps {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+}
+
+.arc-agent-step-row {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: {token.Space3};
+  padding: {token.Space2} {token.Space3};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+}
+
+.arc-agent-step-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMuted};
+  color: {token.TextSecondary};
+  flex-shrink: 0;
+
+  &.arc-agent-step-success {
+    background: {token.SuccessSubtle};
+    color: {token.Success};
+  }
+
+  &.arc-agent-step-info {
+    background: {token.InfoSubtle};
+    color: {token.Info};
+  }
+
+  &.arc-agent-step-warning {
+    background: {token.WarningSubtle};
+    color: {token.Warning};
+  }
+
+  &.arc-agent-step-danger {
+    background: {token.DangerSubtle};
+    color: {token.Danger};
+  }
+}
+
+.arc-agent-step-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-grow: 1;
+  min-width: 0px;
+}
+
+.arc-agent-step-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-agent-step-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-agent-step-dur {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+  flex-shrink: 0;
+}
+
+.arc-agent-step-detail {
+  font-size: {token.TypeXS};
+  line-height: {token.LeadingBody};
+  color: {token.TextSecondary};
+}
+
+.arc-agent-inspector-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: {token.BlockPaddingCompact};
+  gap: {token.Space2};
+  overflow-y: auto;
+}
+
+.arc-agent-kv {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-agent-kv-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextMuted};
+}
+
+.arc-agent-kv-val {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-agent-output-box {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space2} {token.Space3};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+}
+
+.arc-agent-output-text {
+  font-size: {token.TypeXS};
+  line-height: {token.LeadingBody};
+  color: {token.Foreground};
+}
+
+.arc-agent-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Space6};
+}
+
+.arc-agent-empty-text {
+  font-size: {token.TypeSM};
+  color: {token.TextMuted};
+}
+</style>

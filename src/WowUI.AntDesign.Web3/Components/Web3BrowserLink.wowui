@@ -1,0 +1,57 @@
+@namespace WowUI.AntDesign.Web3;
+@inherits AntComponentBase;
+@using WowUI.AntDesign;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component Web3BrowserLink(
+  string? Address,
+  string? TransactionHash,
+  Web3Chain? Chain,
+  Web3BrowserLinkType Type = Web3BrowserLinkType.Address,
+  string? Name,
+  bool Ellipsis = true,
+  int HeadChars = 6,
+  int TailChars = 4,
+  bool ShowIcon = true,
+  Action<string>? OnNavigate
+) {
+  return (
+    <button ref={_linkNode}
+            class="ant-web3-browser-link"
+            data-href={ResolvedUrl}
+            data-chain={EffectiveChain.Name}
+            onClick={HandleNavigateClick}>
+      @if (ShowIcon) {
+        <AntIcon Name={AntIconName.Link} Size={13f} />
+      }
+      <text ref={_labelNode} class="ant-web3-browser-link-text">{DisplayText}</text>
+    </button>
+  );
+}
+
+<style scoped lang="less" token="Web3ThemeToken">
+.ant-web3-browser-link {
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border-radius: {token.Alias.BorderRadiusSM};
+  background: transparent;
+  color: {token.Alias.ColorLink};
+
+  &:hover {
+    color: {token.Alias.ColorLinkHover};
+    background: {token.Alias.ColorFillQuaternary};
+  }
+
+  &:active {
+    color: {token.Alias.ColorLinkActive};
+  }
+}
+
+.ant-web3-browser-link-text {
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorLink};
+}
+</style>

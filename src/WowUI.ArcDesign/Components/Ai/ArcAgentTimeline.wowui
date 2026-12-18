@@ -1,0 +1,318 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcAgentTimeline"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcAgentTimeline(
+  IReadOnlyList<ArcAgentTraceEvent>? Events = null,
+  bool Compact = false,
+  string? SelectedEventId = null,
+  Action<ArcAgentTraceEvent>? OnSelectEvent = null
+) {
+  return (
+    <div class="arc-trace-timeline" class:arc-trace-compact={Compact}>
+      @if (EventRows.Length == 0) {
+        <div class="arc-trace-empty">
+          <ArcIcon Name={ArcIconName.Activity} Size={15f} />
+          <text class="arc-trace-empty-text">No trace events recorded</text>
+        </div>
+      } @else {
+        @for (var row in EventRows; key: row.RowKey) {
+          <div class="arc-trace-row">
+            <div class="arc-trace-axis">
+              <div class="arc-trace-node"
+                   class:arc-trace-node-thought={row.Event.Kind == ArcAgentTraceKind.Thought}
+                   class:arc-trace-node-tool={row.Event.Kind == ArcAgentTraceKind.ToolCall}
+                   class:arc-trace-node-result={row.Event.Kind == ArcAgentTraceKind.ToolResult}
+                   class:arc-trace-node-handoff={row.Event.Kind == ArcAgentTraceKind.Handoff}
+                   class:arc-trace-node-error={row.Event.Kind == ArcAgentTraceKind.Error || row.Event.Status == ArcAgentStepStatus.Failed}>
+                <ArcIcon Name={ArcAiHelper.TraceKindIcon(row.Event.Kind)}
+                         Size={Compact ? 11f : 13f}
+                         Spin={row.Event.Status == ArcAgentStepStatus.Running} />
+              </div>
+              @if (!row.IsLast) {
+                <div class="arc-trace-connector" />
+              }
+            </div>
+            <div class="arc-trace-card"
+                 class:arc-trace-card-selected={row.IsSelected}
+                 class:arc-trace-card-error={row.Event.Kind == ArcAgentTraceKind.Error || row.Event.Status == ArcAgentStepStatus.Failed}
+                 class:arc-trace-card-last={row.IsLast}
+                 state:selected={row.IsSelected}
+                 tabindex="0"
+                 onClick={() => SelectEvent(row.Event)}
+                 onKeyDown={(RoutedEvent e) => HandleEventKeyDown(e, row.Event)}>
+              <div class="arc-trace-head">
+                <div class="arc-trace-title-row">
+                  <span class="arc-trace-kind-badge"
+                        class:arc-trace-kind-thought={row.Event.Kind == ArcAgentTraceKind.Thought}
+                        class:arc-trace-kind-tool={row.Event.Kind == ArcAgentTraceKind.ToolCall}
+                        class:arc-trace-kind-result={row.Event.Kind == ArcAgentTraceKind.ToolResult}
+                        class:arc-trace-kind-handoff={row.Event.Kind == ArcAgentTraceKind.Handoff}
+                        class:arc-trace-kind-error={row.Event.Kind == ArcAgentTraceKind.Error || row.Event.Status == ArcAgentStepStatus.Failed}>
+                    <text class="arc-trace-kind-text">{ArcAiHelper.TraceKindLabel(row.Event.Kind)}</text>
+                  </span>
+                  <text class="arc-trace-title">{row.Event.Title}</text>
+                  @if (!string.IsNullOrEmpty(row.Event.ToolName)) {
+                    <span class="arc-trace-tool-pill">
+                      <text class="arc-trace-tool-text">{row.Event.ToolName}</text>
+                    </span>
+                  }
+                </div>
+                <div class="arc-trace-meta">
+                  @if (row.DurationLabel is not null) {
+                    <text class="arc-trace-duration">{row.DurationLabel}</text>
+                  }
+                  @if (!string.IsNullOrEmpty(row.Event.Timestamp)) {
+                    <text class="arc-trace-time">{row.Event.Timestamp}</text>
+                  }
+                </div>
+              </div>
+              @if (!string.IsNullOrEmpty(row.Event.Detail)) {
+                <text class="arc-trace-detail">{row.Event.Detail}</text>
+              }
+            </div>
+          </div>
+        }
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-trace-timeline {
+  display: flex;
+  flex-direction: column;
+  color: {token.Foreground};
+}
+
+.arc-trace-empty {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.GapSM};
+  padding: {token.CardPadding};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtleColor};
+  border-radius: {token.RadiusPanel};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextMuted};
+}
+
+.arc-trace-empty-text {
+  font-size: {token.Global.TypeSM};
+  color: {token.TextMuted};
+}
+
+.arc-trace-row {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: {token.GapSM};
+}
+
+.arc-trace-axis {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 24px;
+  flex-shrink: 0;
+}
+
+.arc-trace-compact .arc-trace-axis {
+  width: 20px;
+}
+
+.arc-trace-node {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+  flex-shrink: 0;
+
+  &.arc-trace-node-thought {
+    background: {token.ReasoningSurfaceBg};
+    color: {token.InfoColor};
+  }
+
+  &.arc-trace-node-tool {
+    background: {token.ToolCallAccentSubtle};
+    color: {token.ToolCallAccent};
+  }
+
+  &.arc-trace-node-result {
+    background: {token.SuccessSubtleColor};
+    color: {token.SuccessColor};
+  }
+
+  &.arc-trace-node-handoff {
+    background: {token.AccentSubtleColor};
+    color: {token.AccentColor};
+  }
+
+  &.arc-trace-node-error {
+    background: {token.DangerSubtleColor};
+    color: {token.DangerColor};
+  }
+}
+
+.arc-trace-compact .arc-trace-node {
+  width: 20px;
+  height: 20px;
+}
+
+.arc-trace-connector {
+  width: 2px;
+  min-height: 12px;
+  flex-grow: 1;
+  margin: 3px 0px;
+  border-radius: {token.RadiusXS};
+  background: {token.BorderSubtleColor};
+}
+
+.arc-trace-card {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 0px;
+  gap: 4px;
+  padding: {token.Global.Space2} {token.Global.Space3};
+  margin: 0px 0px {token.GapSM} 0px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtleColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceBg};
+
+  &:hover {
+    border-color: {token.BorderColor};
+    background: {token.SurfaceRaisedBg};
+  }
+
+  &.arc-trace-card-selected {
+    border-color: {token.AccentColor};
+    background: {token.AccentSubtleColor};
+  }
+
+  &.arc-trace-card-error {
+    border-color: {token.DangerColor};
+  }
+
+  &.arc-trace-card-last {
+    margin: 0px;
+  }
+}
+
+.arc-trace-compact .arc-trace-card {
+  padding: 5px 8px;
+  margin: 0px 0px 4px 0px;
+
+  &.arc-trace-card-last {
+    margin: 0px;
+  }
+}
+
+.arc-trace-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapSM};
+}
+
+.arc-trace-title-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-grow: 1;
+  min-width: 0px;
+}
+
+.arc-trace-kind-badge {
+  display: flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+
+  &.arc-trace-kind-thought {
+    background: {token.ReasoningSurfaceBg};
+    color: {token.InfoColor};
+  }
+
+  &.arc-trace-kind-tool {
+    background: {token.ToolCallAccentSubtle};
+    color: {token.ToolCallAccent};
+  }
+
+  &.arc-trace-kind-result {
+    background: {token.SuccessSubtleColor};
+    color: {token.SuccessColor};
+  }
+
+  &.arc-trace-kind-handoff {
+    background: {token.AccentSubtleColor};
+    color: {token.AccentColor};
+  }
+
+  &.arc-trace-kind-error {
+    background: {token.DangerSubtleColor};
+    color: {token.DangerColor};
+  }
+}
+
+.arc-trace-kind-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-trace-title {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-trace-tool-pill {
+  display: flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: {token.RadiusXS};
+  background: {token.CodeSurfaceBg};
+  color: {token.TextSecondary};
+}
+
+.arc-trace-tool-text {
+  font-family: monospace;
+  font-size: {token.Global.TypeXS};
+}
+
+.arc-trace-meta {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.arc-trace-duration,
+.arc-trace-time {
+  font-size: {token.Global.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-trace-detail {
+  font-size: {token.Global.TypeXS};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondary};
+}
+</style>

@@ -1,0 +1,108 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcElasticSlider"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcElasticSlider(
+  double Value = 50.0,
+  double Min = 0.0,
+  double Max = 100.0,
+  double Elasticity = 0.35,
+  bool Disabled = false,
+  Action<double>? OnChange = null
+) {
+  return (
+    <div ref={_sliderNode}
+         class="arc-elastic-slider"
+         class:arc-elastic-slider-disabled={Disabled}
+         class:arc-elastic-slider-stretching={IsOverDragging}
+         state:disabled={Disabled}
+         tabindex={Disabled ? -1 : 0}
+         onPointerDown={HandlePointerDown}
+         onPointerMove={HandlePointerMove}
+         onPointerUp={HandlePointerUp}
+         onKeyDown={HandleKeyDown}>
+      <div class="arc-elastic-header">
+        <text class="arc-elastic-value">{FormattedValue}</text>
+      </div>
+      <div class="arc-elastic-stage"
+           style:width={StretchedTrackWidth}
+           style:translateX={ElasticTranslateX}>
+        <div ref={_railNode} class="arc-elastic-rail" style:width={StretchedTrackWidth}>
+          <div class="arc-elastic-fill" style:width={FillWidth} />
+        </div>
+        <div class="arc-elastic-thumb"
+             class:arc-elastic-thumb-over={IsOverDragging}
+             style:translateX={ThumbX} />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSliderToken">
+.arc-elastic-slider {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Global.Space2} {token.Global.Space4};
+  gap: {token.Global.Space2};
+
+  &.arc-elastic-slider-disabled {
+    opacity: 0.48;
+  }
+}
+
+.arc-elastic-header {
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-end;
+}
+
+.arc-elastic-value {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.TextSecondary};
+}
+
+.arc-elastic-stage {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  position: relative;
+  height: 24px;
+}
+
+.arc-elastic-rail {
+  position: relative;
+  height: {token.TrackHeight};
+  border-radius: {token.TrackRadius};
+  background: {token.TrackBg};
+  overflow: hidden;
+}
+
+.arc-elastic-fill {
+  position: absolute;
+  top: 0px;
+  left: 0px;
+  height: {token.TrackHeight};
+  border-radius: {token.TrackRadius};
+  background: {token.FillBg};
+}
+
+.arc-elastic-thumb {
+  position: absolute;
+  top: 4px;
+  left: -8px;
+  width: {token.ThumbSize};
+  height: {token.ThumbSize};
+  border-width: {token.ThumbBorderWidth};
+  border-color: {token.ThumbBorder};
+  border-radius: {token.ThumbRadius};
+  background: {token.ThumbBg};
+  box-shadow: {token.ThumbShadow};
+
+  &.arc-elastic-thumb-over {
+    border-color: {token.ThumbActiveBorder};
+  }
+}
+</style>

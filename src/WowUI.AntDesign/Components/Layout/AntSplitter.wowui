@@ -1,23 +1,25 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param AntSplitterLayout Layout = AntSplitterLayout.Horizontal
-@param float ContainerSize = 600f
-@param bool Lazy = false
-@param Action<float[]>? OnResizeStart
-@param Action<float[]>? OnResize
-@param Action<float[]>? OnResizeEnd
-
-<template>
-  <div ref={_containerNode}
-       class="ant-splitter"
-       class:ant-splitter-vertical={Layout == AntSplitterLayout.Vertical}
-       onPointerMove={HandlePointerMove}
-       onPointerUp={HandlePointerUp}>
-  </div>
-</template>
+@component AntSplitter(
+  AntSplitterLayout Layout = AntSplitterLayout.Horizontal,
+  float ContainerSize = 600f,
+  bool Lazy = false,
+  Action<float[]>? OnResizeStart,
+  Action<float[]>? OnResize,
+  Action<float[]>? OnResizeEnd
+) {
+  return (
+    <div ref={_containerNode}
+         class="ant-splitter"
+         class:ant-splitter-vertical={Layout == AntSplitterLayout.Vertical}
+         onPointerMove={HandlePointerMove}
+         onPointerUp={HandlePointerUp}>
+    </div>
+  );
+}
 
 <style scoped lang="less" token="SplitterToken">
 .ant-splitter {

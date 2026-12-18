@@ -1,0 +1,154 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMobileActionSheet"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMobileActionSheet(
+  bool Open = false,
+  string? Title = null,
+  string? Description = null,
+  IReadOnlyList<ArcMobileSheetAction>? Actions = null,
+  string CancelText = "Cancel",
+  Action<ArcMobileSheetAction>? OnSelect = null,
+  Action? OnCancel = null
+) {
+  return (
+    <div class="arc-mobile-actionsheet-anchor" />
+  );
+}
+
+<style scoped lang="less" token="ArcMobileToken">
+.arc-mobile-actionsheet-anchor {
+  display: flex;
+  width: 0px;
+  height: 0px;
+}
+
+.arc-mobile-actionsheet-shell {
+  display: flex;
+  flex-direction: column;
+  padding: 0px {token.CompactPadding} {token.PaddingY} {token.CompactPadding};
+  gap: {token.Gap};
+  background: transparent;
+}
+
+.arc-mobile-actionsheet-group {
+  display: flex;
+  flex-direction: column;
+  background: {token.SurfaceRaised};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusSurface};
+  box-shadow: {token.ShadowFloating};
+  overflow: hidden;
+}
+
+.arc-mobile-actionsheet-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: {token.PaddingY} {token.PaddingX};
+  gap: {token.Global.Space1};
+}
+
+.arc-mobile-actionsheet-title {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.TextSecondary};
+}
+
+.arc-mobile-actionsheet-desc {
+  font-size: {token.FontSizeXS};
+  line-height: {token.LeadingBody};
+  color: {token.TextMuted};
+}
+
+.arc-mobile-actionsheet-divider {
+  height: {token.BorderWidth};
+  width: 100%;
+  background: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-mobile-actionsheet-option {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-height: {token.TouchTargetHeight};
+  padding: {token.CompactPadding} {token.PaddingX};
+  gap: {token.Gap};
+  background: transparent;
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+  }
+
+  &:active {
+    background: {token.AccentSubtle};
+  }
+
+  &.arc-mobile-actionsheet-option-danger {
+    color: {token.Danger};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+}
+
+.arc-mobile-actionsheet-option-text-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.arc-mobile-actionsheet-option-label {
+  font-size: {token.FontSizeBase};
+  font-weight: {token.WeightMedium};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+
+  &.arc-mobile-actionsheet-option-label-danger {
+    color: {token.Danger};
+  }
+}
+
+.arc-mobile-actionsheet-option-desc {
+  font-size: {token.FontSizeXS};
+  line-height: {token.LeadingDisplay};
+  color: {token.TextMuted};
+}
+
+.arc-mobile-actionsheet-cancel {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-height: {token.TouchTargetHeight};
+  padding: {token.CompactPadding} {token.PaddingX};
+  background: {token.SurfaceRaised};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusSurface};
+  box-shadow: {token.ShadowRaised};
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+  }
+}
+
+.arc-mobile-actionsheet-cancel-text {
+  font-size: {token.FontSizeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+</style>

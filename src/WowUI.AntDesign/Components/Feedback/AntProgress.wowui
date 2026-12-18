@@ -1,73 +1,75 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param AntProgressType Type = AntProgressType.Line
-@param float Percent = 0f
-@param AntProgressStatus Status = AntProgressStatus.Normal
-@param bool ShowInfo = true
-@param float? StrokeWidth
-@param ColorRgba? StrokeColor
-@param ColorRgba? TrailColor
-@param float Size = 120f
-@param int Steps = 0
-@param float GapDegree = 75f
-@param Func<float, string>? Format
-
-<template>
-  <div class="ant-progress"
-       class:ant-progress-circle={Type != AntProgressType.Line}
-       class:ant-progress-status-success={EffectiveStatus == AntProgressStatus.Success}
-       class:ant-progress-status-exception={EffectiveStatus == AntProgressStatus.Exception}>
-    @if (Type == AntProgressType.Line) {
-      @if (Steps > 0) {
-        <div class="ant-progress-steps-outer">
-          @for (var seg in StepSegments; key: seg.Index) {
-            <div class="ant-progress-steps-item"
-                 class:ant-progress-steps-item-filled={seg.Filled}
-                 style:height={EffectiveLineStrokeWidth} />
-          }
-        </div>
-      } @else {
-        <div class="ant-progress-outer">
-          <div ref={_innerTrackNode} class="ant-progress-inner" style:height={EffectiveLineStrokeWidth}>
-            <div ref={_fillBarNode}
-                 class="ant-progress-bg"
-                 style:height={EffectiveLineStrokeWidth} />
+@component AntProgress(
+  AntProgressType Type = AntProgressType.Line,
+  float Percent = 0f,
+  AntProgressStatus Status = AntProgressStatus.Normal,
+  bool ShowInfo = true,
+  float? StrokeWidth,
+  ColorRgba? StrokeColor,
+  ColorRgba? TrailColor,
+  float Size = 120f,
+  int Steps = 0,
+  float GapDegree = 75f,
+  Func<float, string>? Format
+) {
+  return (
+    <div class="ant-progress"
+         class:ant-progress-circle={Type != AntProgressType.Line}
+         class:ant-progress-status-success={EffectiveStatus == AntProgressStatus.Success}
+         class:ant-progress-status-exception={EffectiveStatus == AntProgressStatus.Exception}>
+      @if (Type == AntProgressType.Line) {
+        @if (Steps > 0) {
+          <div class="ant-progress-steps-outer">
+            @for (var seg in StepSegments; key: seg.Index) {
+              <div class="ant-progress-steps-item"
+                   class:ant-progress-steps-item-filled={seg.Filled}
+                   style:height={EffectiveLineStrokeWidth} />
+            }
           </div>
-        </div>
-      }
-      @if (ShowInfo) {
-        <div class="ant-progress-text-wrap">
-          @if (Format is null && EffectiveStatus == AntProgressStatus.Success) {
-            <AntIcon Name={AntIconName.CheckCircleFilled} Size={14f} Color={ResolvedStrokeColor} />
-          } @else if (Format is null && EffectiveStatus == AntProgressStatus.Exception) {
-            <AntIcon Name={AntIconName.CloseCircleFilled} Size={14f} Color={ResolvedStrokeColor} />
-          } @else {
-            <text class="ant-progress-text">{FormattedInfo}</text>
-          }
-        </div>
-      }
-    } @else {
-      <div class="ant-progress-circle-inner" style:width={Size} style:height={Size}>
-        <path ref={_arcPathNode} class="ant-progress-arc" style:width={Size} style:height={Size} />
+        } @else {
+          <div class="ant-progress-outer">
+            <div ref={_innerTrackNode} class="ant-progress-inner" style:height={EffectiveLineStrokeWidth}>
+              <div ref={_fillBarNode}
+                   class="ant-progress-bg"
+                   style:height={EffectiveLineStrokeWidth} />
+            </div>
+          </div>
+        }
         @if (ShowInfo) {
-          <div class="ant-progress-circle-label">
+          <div class="ant-progress-text-wrap">
             @if (Format is null && EffectiveStatus == AntProgressStatus.Success) {
-              <AntIcon Name={AntIconName.Check} Size={Size * 0.24f} Color={ResolvedStrokeColor} />
+              <AntIcon Name={AntIconName.CheckCircleFilled} Size={14f} Color={ResolvedStrokeColor} />
             } @else if (Format is null && EffectiveStatus == AntProgressStatus.Exception) {
-              <AntIcon Name={AntIconName.Close} Size={Size * 0.24f} Color={ResolvedStrokeColor} />
+              <AntIcon Name={AntIconName.CloseCircleFilled} Size={14f} Color={ResolvedStrokeColor} />
             } @else {
-              <text class="ant-progress-circle-text" style:fontSize={CircleFontSize}>{FormattedInfo}</text>
+              <text class="ant-progress-text">{FormattedInfo}</text>
             }
           </div>
         }
-      </div>
-    }
-  </div>
-</template>
+      } @else {
+        <div class="ant-progress-circle-inner" style:width={Size} style:height={Size}>
+          <path ref={_arcPathNode} class="ant-progress-arc" style:width={Size} style:height={Size} />
+          @if (ShowInfo) {
+            <div class="ant-progress-circle-label">
+              @if (Format is null && EffectiveStatus == AntProgressStatus.Success) {
+                <AntIcon Name={AntIconName.Check} Size={Size * 0.24f} Color={ResolvedStrokeColor} />
+              } @else if (Format is null && EffectiveStatus == AntProgressStatus.Exception) {
+                <AntIcon Name={AntIconName.Close} Size={Size * 0.24f} Color={ResolvedStrokeColor} />
+              } @else {
+                <text class="ant-progress-circle-text" style:fontSize={CircleFontSize}>{FormattedInfo}</text>
+              }
+            </div>
+          }
+        </div>
+      }
+    </div>
+  );
+}
 
 <style scoped lang="less" token="ProgressToken">
 .ant-progress {

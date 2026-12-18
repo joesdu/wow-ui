@@ -1,0 +1,94 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSplitBar"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSplitBar(
+  IReadOnlyList<ArcChartPoint>? Segments = null,
+  float WidthPx = 320f,
+  float BarHeightPx = 16f,
+  bool ShowLegend = true
+) {
+  return (
+    <div class="arc-split-bar">
+      <div class="arc-split-bar-stage" style:width={ResolvedWidth} style:height={ResolvedBarHeight}>
+        <path ref={_canvasNode}
+              class="arc-split-bar-canvas"
+              style:width={ResolvedWidth}
+              style:height={ResolvedBarHeight} />
+      </div>
+      @if (ShowLegend && LegendItems.Count > 0) {
+        <div class="arc-split-bar-legend">
+          @for (var item in LegendItems; key: item.Index) {
+            <div class="arc-split-bar-legend-item">
+              <span class="arc-split-bar-swatch" style:background={item.SwatchColor} />
+              <text class="arc-split-bar-label">{item.Label}</text>
+              <text class="arc-split-bar-val">{item.ValueText}</text>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-split-bar {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+  padding: {token.CardPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+}
+
+.arc-split-bar-stage {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  overflow: hidden;
+}
+
+.arc-split-bar-canvas {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.arc-split-bar-legend {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: {token.Space3};
+}
+
+.arc-split-bar-legend-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+}
+
+.arc-split-bar-swatch {
+  display: flex;
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusXS};
+  flex-shrink: 0;
+}
+
+.arc-split-bar-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-split-bar-val {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+</style>

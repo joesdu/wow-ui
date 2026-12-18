@@ -1,0 +1,127 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcToggleGroup"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcToggleGroup(
+  IReadOnlyList<ArcToggleItem>? Items = null,
+  bool Multiple = false,
+  IReadOnlyList<string>? SelectedKeys = null,
+  ArcOrientation Orientation = ArcOrientation.Horizontal,
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool Attached = true,
+  bool Disabled = false,
+  Action<IReadOnlyList<string>>? OnSelectionChange = null
+) {
+  return (
+    <div class="arc-toggle-group"
+         class:arc-toggle-group-vertical={Orientation == ArcOrientation.Vertical}
+         class:arc-toggle-group-attached={Attached}
+         class:arc-toggle-group-sm={Size == ArcControlSize.Small}
+         class:arc-toggle-group-lg={Size == ArcControlSize.Large}
+         state:disabled={EffectiveDisabled}
+         data-multiple={Multiple ? "true" : "false"}
+         onKeyDown={HandleKeyDown}>
+      @for (var item in ItemViews; key: item.Key) {
+        <button class="arc-toggle-btn"
+                class:arc-toggle-btn-selected={item.Selected}
+                class:arc-toggle-btn-sm={Size == ArcControlSize.Small}
+                class:arc-toggle-btn-lg={Size == ArcControlSize.Large}
+                state:selected={item.Selected}
+                state:checked={item.Selected}
+                state:disabled={item.Disabled}
+                tabindex={item.Disabled ? -1 : 0}
+                onClick={() => ToggleKey(item.Key)}>
+          @if (item.Icon != ArcIconName.None) {
+            <ArcIcon Name={item.Icon} Size={ResolvedIconSize} />
+          }
+          @if (!string.IsNullOrEmpty(item.Label)) {
+            <text class="arc-toggle-label">{item.Label}</text>
+          }
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcToggleToken">
+.arc-toggle-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space1};
+
+  &.arc-toggle-group-vertical {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  &.arc-toggle-group-attached {
+    gap: 2px;
+    padding: {token.TrackPadding};
+    border-radius: {token.TrackRadius};
+    border-width: {token.EdgeWidth};
+    border-color: {token.Border};
+    background: {token.TrackBg};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+}
+
+.arc-toggle-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Global.Space1};
+  height: {token.Global.ControlSizeMD};
+  padding: 0px {token.Global.Space3};
+  border-radius: {token.ItemRadius};
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  background: transparent;
+  color: {token.ItemColor};
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+
+  &:hover {
+    color: {token.ItemHoverColor};
+    background: {token.ItemHoverBg};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-toggle-btn-selected {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+    color: {token.Accent};
+    font-weight: {token.Global.WeightSemibold};
+  }
+
+  &.arc-toggle-btn-sm {
+    height: {token.Global.ControlSizeSM};
+    padding: 0px {token.Global.Space2};
+    font-size: {token.Global.TypeXS};
+  }
+
+  &.arc-toggle-btn-lg {
+    height: {token.Global.ControlSizeLG};
+    padding: 0px {token.Global.Space4};
+    font-size: {token.Global.TypeBase};
+  }
+}
+
+.arc-toggle-label {
+  line-height: 1.2;
+}
+</style>

@@ -1,0 +1,437 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcDiffEditor"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcDiffEditor(
+  string OriginalCode = "",
+  string ModifiedCode = "",
+  string OriginalTitle = "Original",
+  string ModifiedTitle = "Modified",
+  ArcSyntaxLanguage Language = ArcSyntaxLanguage.PlainText,
+  bool InlineMode = false,
+  bool Compact = false
+) {
+  return (
+    <div class="arc-diff"
+         class:arc-diff-compact={Compact}
+         class:arc-diff-inline={InlineMode}>
+      <div class="arc-diff-header">
+        <div class="arc-diff-titles">
+          <ArcIcon Name={ArcIconName.GitCompareArrows} Size={14f} />
+          <text class="arc-diff-title-text">{HeaderTitleText}</text>
+          @if (Language != ArcSyntaxLanguage.PlainText) {
+            <div class="arc-diff-lang">
+              <text class="arc-diff-lang-text">{LanguageLabel}</text>
+            </div>
+          }
+        </div>
+        <div class="arc-diff-stats">
+          <div class="arc-diff-stat arc-diff-stat-add">
+            <text class="arc-diff-stat-add-text">{AddedBadgeText}</text>
+          </div>
+          <div class="arc-diff-stat arc-diff-stat-remove">
+            <text class="arc-diff-stat-remove-text">{RemovedBadgeText}</text>
+          </div>
+          <text class="arc-diff-stat-unchanged">{UnchangedSummaryText}</text>
+          <button class="arc-diff-mode-btn" tabindex="0" onClick={ToggleInlineMode}>
+            <ArcIcon Name={InlineMode ? ArcIconName.Columns2 : ArcIconName.Rows2} Size={12f} />
+            <text class="arc-diff-mode-text">{InlineMode ? "Split" : "Inline"}</text>
+          </button>
+        </div>
+      </div>
+
+      @if (InlineMode) {
+        <div class="arc-diff-body">
+          @for (var row in RenderedInlineLines; key: row.RowKey) {
+            <div class="arc-diff-row"
+                 class:arc-diff-row-add={row.Kind == ArcDiffLineKind.Added}
+                 class:arc-diff-row-remove={row.Kind == ArcDiffLineKind.Removed}>
+              <text class="arc-diff-lineno">{row.OldNumberText}</text>
+              <text class="arc-diff-lineno">{row.NewNumberText}</text>
+              <text class="arc-diff-marker"
+                    class:arc-diff-marker-add={row.Kind == ArcDiffLineKind.Added}
+                    class:arc-diff-marker-remove={row.Kind == ArcDiffLineKind.Removed}>{row.Marker}</text>
+              <div class="arc-diff-code">
+                @if (row.Spans.Count == 0) {
+                  <text class="arc-diff-span"> </text>
+                } @else {
+                  @for (var tok in row.Spans; key: tok.SpanKey) {
+                    <text class="arc-diff-span"
+                          class:arc-diff-syn-keyword={tok.Kind == ArcSyntaxTokenKind.Keyword}
+                          class:arc-diff-syn-type={tok.Kind == ArcSyntaxTokenKind.Type}
+                          class:arc-diff-syn-string={tok.Kind == ArcSyntaxTokenKind.StringLiteral}
+                          class:arc-diff-syn-number={tok.Kind == ArcSyntaxTokenKind.Number}
+                          class:arc-diff-syn-comment={tok.Kind == ArcSyntaxTokenKind.Comment}
+                          class:arc-diff-syn-operator={tok.Kind == ArcSyntaxTokenKind.Operator}
+                          class:arc-diff-syn-punctuation={tok.Kind == ArcSyntaxTokenKind.Punctuation}
+                          class:arc-diff-syn-property={tok.Kind == ArcSyntaxTokenKind.Property}
+                          class:arc-diff-syn-tag={tok.Kind == ArcSyntaxTokenKind.Tag}>{tok.Text}</text>
+                  }
+                }
+              </div>
+            </div>
+          }
+        </div>
+      } @else {
+        <div class="arc-diff-split-head">
+          <div class="arc-diff-pane-head">
+            <text class="arc-diff-pane-title">{OriginalTitle}</text>
+          </div>
+          <div class="arc-diff-pane-head arc-diff-pane-right">
+            <text class="arc-diff-pane-title">{ModifiedTitle}</text>
+          </div>
+        </div>
+        <div class="arc-diff-body">
+          @for (var pair in RenderedSideBySideRows; key: pair.RowKey) {
+            <div class="arc-diff-split-row">
+              <div class="arc-diff-cell"
+                   class:arc-diff-row-remove={pair.LeftKind == ArcDiffLineKind.Removed}
+                   class:arc-diff-cell-empty={pair.LeftKind == ArcDiffLineKind.Empty}>
+                <text class="arc-diff-lineno">{pair.LeftNumberText}</text>
+                <text class="arc-diff-marker"
+                      class:arc-diff-marker-remove={pair.LeftKind == ArcDiffLineKind.Removed}>{pair.LeftMarker}</text>
+                <div class="arc-diff-code">
+                  @if (pair.LeftSpans.Count == 0) {
+                    <text class="arc-diff-span"> </text>
+                  } @else {
+                    @for (var tok in pair.LeftSpans; key: tok.SpanKey) {
+                      <text class="arc-diff-span"
+                            class:arc-diff-syn-keyword={tok.Kind == ArcSyntaxTokenKind.Keyword}
+                            class:arc-diff-syn-type={tok.Kind == ArcSyntaxTokenKind.Type}
+                            class:arc-diff-syn-string={tok.Kind == ArcSyntaxTokenKind.StringLiteral}
+                            class:arc-diff-syn-number={tok.Kind == ArcSyntaxTokenKind.Number}
+                            class:arc-diff-syn-comment={tok.Kind == ArcSyntaxTokenKind.Comment}
+                            class:arc-diff-syn-operator={tok.Kind == ArcSyntaxTokenKind.Operator}
+                            class:arc-diff-syn-punctuation={tok.Kind == ArcSyntaxTokenKind.Punctuation}
+                            class:arc-diff-syn-property={tok.Kind == ArcSyntaxTokenKind.Property}
+                            class:arc-diff-syn-tag={tok.Kind == ArcSyntaxTokenKind.Tag}>{tok.Text}</text>
+                    }
+                  }
+                </div>
+              </div>
+              <div class="arc-diff-cell arc-diff-pane-right"
+                   class:arc-diff-row-add={pair.RightKind == ArcDiffLineKind.Added}
+                   class:arc-diff-cell-empty={pair.RightKind == ArcDiffLineKind.Empty}>
+                <text class="arc-diff-lineno">{pair.RightNumberText}</text>
+                <text class="arc-diff-marker"
+                      class:arc-diff-marker-add={pair.RightKind == ArcDiffLineKind.Added}>{pair.RightMarker}</text>
+                <div class="arc-diff-code">
+                  @if (pair.RightSpans.Count == 0) {
+                    <text class="arc-diff-span"> </text>
+                  } @else {
+                    @for (var tok in pair.RightSpans; key: tok.SpanKey) {
+                      <text class="arc-diff-span"
+                            class:arc-diff-syn-keyword={tok.Kind == ArcSyntaxTokenKind.Keyword}
+                            class:arc-diff-syn-type={tok.Kind == ArcSyntaxTokenKind.Type}
+                            class:arc-diff-syn-string={tok.Kind == ArcSyntaxTokenKind.StringLiteral}
+                            class:arc-diff-syn-number={tok.Kind == ArcSyntaxTokenKind.Number}
+                            class:arc-diff-syn-comment={tok.Kind == ArcSyntaxTokenKind.Comment}
+                            class:arc-diff-syn-operator={tok.Kind == ArcSyntaxTokenKind.Operator}
+                            class:arc-diff-syn-punctuation={tok.Kind == ArcSyntaxTokenKind.Punctuation}
+                            class:arc-diff-syn-property={tok.Kind == ArcSyntaxTokenKind.Property}
+                            class:arc-diff-syn-tag={tok.Kind == ArcSyntaxTokenKind.Tag}>{tok.Text}</text>
+                    }
+                  }
+                </div>
+              </div>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcCodeEditorToken">
+.arc-diff {
+  display: flex;
+  flex-direction: column;
+  background: {token.EditorBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+}
+
+.arc-diff-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Space2} {token.Space3};
+  gap: {token.Space2};
+  background: {token.EditorHeaderBg};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.Border};
+}
+
+.arc-diff-compact .arc-diff-header {
+  padding: {token.Space1} {token.Space2};
+}
+
+.arc-diff-titles {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  color: {token.TextSecondary};
+}
+
+.arc-diff-title-text {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-diff-lang {
+  display: flex;
+  align-items: center;
+  padding: 1px {token.Space2};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusSM};
+}
+
+.arc-diff-lang-text {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-diff-stats {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-diff-stat {
+  display: flex;
+  align-items: center;
+  padding: 1px {token.Space2};
+  border-radius: {token.RadiusSM};
+}
+
+.arc-diff-stat-add {
+  background: {token.DiffAddBg};
+}
+
+.arc-diff-stat-add-text {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.DiffAddAccent};
+}
+
+.arc-diff-stat-remove {
+  background: {token.DiffRemoveBg};
+}
+
+.arc-diff-stat-remove-text {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.DiffRemoveAccent};
+}
+
+.arc-diff-stat-unchanged {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-diff-mode-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  padding: 2px {token.Space2};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  color: {token.TextSecondary};
+
+  &:hover {
+    border-color: {token.Accent};
+    color: {token.Foreground};
+  }
+}
+
+.arc-diff-mode-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-diff-split-head {
+  display: flex;
+  flex-direction: row;
+  background: {token.GutterBg};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.BorderSubtle};
+}
+
+.arc-diff-pane-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  flex-basis: 0px;
+  padding: {token.Space1} {token.Space3};
+}
+
+.arc-diff-pane-right {
+  border-width: 0px 0px 0px 1px;
+  border-color: {token.BorderSubtle};
+}
+
+.arc-diff-pane-title {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-diff-body {
+  display: flex;
+  flex-direction: column;
+  overflow-x: scroll;
+  overflow-y: scroll;
+}
+
+.arc-diff-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: {token.CodeLineHeight};
+  padding: 0px {token.Space2} 0px 0px;
+
+  &.arc-diff-row-add {
+    background: {token.DiffAddBg};
+  }
+
+  &.arc-diff-row-remove {
+    background: {token.DiffRemoveBg};
+  }
+}
+
+.arc-diff-compact .arc-diff-row,
+.arc-diff-compact .arc-diff-cell {
+  min-height: {token.CodeLineHeightCompact};
+}
+
+.arc-diff-split-row {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+}
+
+.arc-diff-cell {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-height: {token.CodeLineHeight};
+  padding: 0px {token.Space2} 0px 0px;
+  overflow: hidden;
+
+  &.arc-diff-row-add {
+    background: {token.DiffAddBg};
+  }
+
+  &.arc-diff-row-remove {
+    background: {token.DiffRemoveBg};
+  }
+
+  &.arc-diff-cell-empty {
+    background: {token.DiffEmptyBg};
+  }
+}
+
+.arc-diff-lineno {
+  min-width: 34px;
+  padding: 0px {token.Space1};
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.GutterText};
+  flex-shrink: 0;
+}
+
+.arc-diff-marker {
+  min-width: 16px;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.CodeFontSize};
+  font-weight: {token.WeightSemibold};
+  color: {token.TextMuted};
+  flex-shrink: 0;
+
+  &.arc-diff-marker-add {
+    color: {token.DiffAddAccent};
+  }
+
+  &.arc-diff-marker-remove {
+    color: {token.DiffRemoveAccent};
+  }
+}
+
+.arc-diff-code {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+}
+
+.arc-diff-span {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.CodeFontSize};
+  line-height: {token.LeadingBody};
+  color: {token.Foreground};
+
+  &.arc-diff-syn-keyword {
+    color: {token.SyntaxKeyword};
+    font-weight: {token.WeightMedium};
+  }
+
+  &.arc-diff-syn-type {
+    color: {token.SyntaxType};
+  }
+
+  &.arc-diff-syn-string {
+    color: {token.SyntaxString};
+  }
+
+  &.arc-diff-syn-number {
+    color: {token.SyntaxNumber};
+  }
+
+  &.arc-diff-syn-comment {
+    color: {token.SyntaxComment};
+  }
+
+  &.arc-diff-syn-operator {
+    color: {token.SyntaxOperator};
+  }
+
+  &.arc-diff-syn-punctuation {
+    color: {token.SyntaxPunctuation};
+  }
+
+  &.arc-diff-syn-property {
+    color: {token.SyntaxProperty};
+  }
+
+  &.arc-diff-syn-tag {
+    color: {token.SyntaxTag};
+  }
+}
+
+.arc-diff-compact .arc-diff-span {
+  font-size: {token.CodeFontSizeCompact};
+}
+</style>

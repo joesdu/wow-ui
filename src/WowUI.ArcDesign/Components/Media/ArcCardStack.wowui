@@ -1,0 +1,239 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcCardStack"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcCardStack(
+  IReadOnlyList<ArcStackCardItem>? Cards = null,
+  int ActiveIndex = 0,
+  int MaxVisibleDepth = 3,
+  bool Loop = true,
+  bool ShowControls = true,
+  Action<int>? OnIndexChange = null,
+  Action<ArcStackCardItem, int>? OnDismiss = null
+) {
+  return (
+    <div class="arc-card-stack" tabindex="0" onKeyDown={HandleKeyDown}>
+      <div class="arc-card-stack-stage">
+        @if (RemainingCount == 0) {
+          <div class="arc-card-stack-empty">
+            <ArcIcon Name={ArcIconName.Layers} Size={22f} />
+            <text class="arc-card-stack-empty-text">No cards remaining</text>
+          </div>
+        } @else {
+          @for (var layer in VisibleLayers; key: layer.DepthSlot) {
+            <div class="arc-card-stack-card"
+                 class:arc-card-stack-card-top={layer.IsTop}
+                 style:translate-y={layer.OffsetY}
+                 style:scale-x={layer.Scale}
+                 style:scale-y={layer.Scale}
+                 style:opacity={layer.Opacity}>
+              <div class="arc-card-stack-card-header">
+                @if (layer.HasAccent) {
+                  <div class="arc-card-stack-dot" style:background={layer.Item.AccentColor} />
+                }
+                <text class="arc-card-stack-title">{layer.Item.Title}</text>
+                @if (!string.IsNullOrEmpty(layer.Item.Badge)) {
+                  <div class="arc-card-stack-badge">
+                    <text class="arc-card-stack-badge-text">{layer.Item.Badge}</text>
+                  </div>
+                }
+              </div>
+              @if (!string.IsNullOrEmpty(layer.Item.Description)) {
+                <text class="arc-card-stack-desc">{layer.Item.Description}</text>
+              }
+            </div>
+          }
+        }
+      </div>
+      @if (ShowControls && RemainingCount > 0) {
+        <div class="arc-card-stack-controls">
+          <button class="arc-card-stack-btn" tabindex="0" onClick={Previous}>
+            <ArcIcon Name={ArcIconName.ChevronLeft} Size={14f} />
+            <text class="arc-card-stack-btn-text">Prev</text>
+          </button>
+          <text class="arc-card-stack-counter">{CounterText}</text>
+          <div class="arc-card-stack-actions">
+            <button class="arc-card-stack-btn" tabindex="0" onClick={DismissCurrent}>
+              <ArcIcon Name={ArcIconName.X} Size={13f} />
+              <text class="arc-card-stack-btn-text">Dismiss</text>
+            </button>
+            <button class="arc-card-stack-btn arc-card-stack-btn-primary" tabindex="0" onClick={Next}>
+              <text class="arc-card-stack-btn-text">Next</text>
+              <ArcIcon Name={ArcIconName.ChevronRight} Size={14f} />
+            </button>
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMediaToken">
+.arc-card-stack {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  width: 100%;
+
+  &:focus-visible {
+    border-color: {token.FocusRing};
+  }
+}
+
+.arc-card-stack-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  min-height: 180px;
+  padding: {token.Space4} {token.Space2};
+}
+
+.arc-card-stack-card {
+  position: absolute;
+  top: {token.Space2};
+  left: {token.Space2};
+  right: {token.Space2};
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+  min-height: 136px;
+  padding: {token.CardPadding};
+  border-width: 1px;
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.Surface};
+  color: {token.Foreground};
+  box-shadow: {token.ShadowRaised};
+
+  &.arc-card-stack-card-top {
+    background: {token.SurfaceRaised};
+    border-color: {token.BorderStrong};
+    box-shadow: {token.ShadowFloating};
+  }
+}
+
+.arc-card-stack-card-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-card-stack-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusPill};
+  flex-shrink: 0;
+}
+
+.arc-card-stack-title {
+  flex-grow: 1;
+  font-size: {token.FontSizeLG};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-card-stack-badge {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 2px {token.Space2};
+  border-radius: {token.RadiusSM};
+  background: {token.AccentSubtle};
+  color: {token.Accent};
+}
+
+.arc-card-stack-badge-text {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Accent};
+}
+
+.arc-card-stack-desc {
+  font-size: {token.FontSizeSM};
+  color: {token.TextSecondary};
+  line-height: {token.LeadingBody};
+}
+
+.arc-card-stack-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space2};
+  min-height: 136px;
+  border-width: 1px;
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusPanel};
+  background: {token.SurfaceMuted};
+  color: {token.TextMuted};
+}
+
+.arc-card-stack-empty-text {
+  font-size: {token.FontSizeSM};
+  color: {token.TextMuted};
+}
+
+.arc-card-stack-controls {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-card-stack-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-card-stack-counter {
+  font-size: {token.FontSizeSM};
+  color: {token.TextSecondary};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-card-stack-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space1};
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space3};
+  border-width: 1px;
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceRaised};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.Accent};
+    color: {token.Accent};
+  }
+
+  &.arc-card-stack-btn-primary {
+    background: {token.Accent};
+    border-color: {token.Accent};
+    color: {token.AccentForeground};
+
+    &:hover {
+      background: {token.AccentStrong};
+      border-color: {token.AccentStrong};
+      color: {token.AccentForeground};
+    }
+  }
+}
+
+.arc-card-stack-btn-text {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightMedium};
+}
+</style>

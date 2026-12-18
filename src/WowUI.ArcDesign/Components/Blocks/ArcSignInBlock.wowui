@@ -1,0 +1,226 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSignInBlock"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSignInBlock(
+  string Title = "Sign in",
+  string Subtitle = "Enter your workspace credentials to continue.",
+  string Email = "",
+  string Password = "",
+  bool RememberMe = false,
+  string? ErrorMessage = null,
+  bool Loading = false,
+  Action<string, string, bool>? OnSignIn = null,
+  Action? OnForgotPassword = null,
+  Action<string>? OnSsoClick = null
+) {
+  return (
+    <div class="arc-signin-block">
+      <div class="arc-signin-header">
+        <div class="arc-signin-brand-mark">
+          <ArcIcon Name={ArcIconName.Lock} Size={18f} />
+        </div>
+        <div class="arc-signin-heading">
+          <text class="arc-signin-title">{Title}</text>
+          @if (!string.IsNullOrEmpty(Subtitle)) {
+            <text class="arc-signin-subtitle">{Subtitle}</text>
+          }
+        </div>
+      </div>
+
+      @if (!string.IsNullOrEmpty(EffectiveError)) {
+        <ArcAlert Status={ArcStatus.Danger} Title="Sign in failed" Description={EffectiveError} />
+      }
+
+      <div class="arc-signin-fields">
+        <div class="arc-signin-field">
+          <text class="arc-signin-label">Email address</text>
+          <ArcInput Value={Email}
+                    Placeholder="name@company.com"
+                    PrefixIcon={ArcIconName.Mail}
+                    Status={HasEmailError ? ArcStatus.Danger : ArcStatus.Default}
+                    Disabled={Loading}
+                    OnChange={HandleEmailChange}
+                    OnSubmit={HandleInputSubmit} />
+        </div>
+
+        <div class="arc-signin-field">
+          <div class="arc-signin-label-row">
+            <text class="arc-signin-label">Password</text>
+            <ArcButton Text="Forgot password?"
+                       Variant={ArcButtonVariant.Link}
+                       Size={ArcControlSize.Small}
+                       Disabled={Loading}
+                       OnClick={TriggerForgotPassword} />
+          </div>
+          <ArcPasswordField Value={Password}
+                            Placeholder="Enter your password"
+                            Status={HasPasswordError ? ArcStatus.Danger : ArcStatus.Default}
+                            Disabled={Loading}
+                            OnChange={HandlePasswordChange}
+                            OnSubmit={HandleInputSubmit} />
+        </div>
+
+        <div class="arc-signin-options">
+          <ArcCheckbox Checked={RememberMe}
+                       Label="Remember me for 30 days"
+                       Size={ArcControlSize.Small}
+                       Disabled={Loading}
+                       OnChange={HandleRememberChange} />
+        </div>
+      </div>
+
+      <ArcButton Text={Loading ? "Signing in..." : "Sign in"}
+                 Variant={ArcButtonVariant.Primary}
+                 Block={true}
+                 Loading={Loading}
+                 IconTrailing={ArcIconName.ArrowRight}
+                 OnClick={HandleSubmitClick} />
+
+      <div class="arc-signin-sep">
+        <div class="arc-signin-sep-line" />
+        <text class="arc-signin-sep-text">Or continue with</text>
+        <div class="arc-signin-sep-line" />
+      </div>
+
+      <div class="arc-signin-sso-grid">
+        <ArcButton Text="GitHub"
+                   Variant={ArcButtonVariant.Outline}
+                   Block={true}
+                   Icon={ArcIconName.Code}
+                   Disabled={Loading}
+                   OnClick={() => TriggerSso("GitHub")} />
+        <ArcButton Text="Google"
+                   Variant={ArcButtonVariant.Outline}
+                   Block={true}
+                   Icon={ArcIconName.Globe}
+                   Disabled={Loading}
+                   OnClick={() => TriggerSso("Google")} />
+        <ArcButton Text="SSO"
+                   Variant={ArcButtonVariant.Outline}
+                   Block={true}
+                   Icon={ArcIconName.Key}
+                   Disabled={Loading}
+                   OnClick={() => TriggerSso("SSO")} />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcBlockToken">
+.arc-signin-block {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: {token.AuthCardMaxWidth};
+  padding: {token.BlockPadding};
+  gap: {token.SectionGap};
+  background: {token.Surface};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusSurface};
+  box-shadow: {token.ShadowRaised};
+}
+
+.arc-signin-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+}
+
+.arc-signin-brand-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: {token.RadiusPanel};
+  background: {token.AccentSubtle};
+  color: {token.Accent};
+  flex-shrink: 0;
+}
+
+.arc-signin-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0px;
+  flex-grow: 1;
+}
+
+.arc-signin-title {
+  font-size: {token.TypeXL};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-signin-subtitle {
+  font-size: {token.TypeSM};
+  line-height: {token.LeadingBody};
+  color: {token.TextSecondary};
+}
+
+.arc-signin-fields {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+}
+
+.arc-signin-field {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+}
+
+.arc-signin-label-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-signin-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-signin-options {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.arc-signin-sep {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-signin-sep-line {
+  flex-grow: 1;
+  height: 1px;
+  background: {token.BorderSubtle};
+}
+
+.arc-signin-sep-text {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+  flex-shrink: 0;
+}
+
+.arc-signin-sso-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: {token.Space2};
+}
+</style>

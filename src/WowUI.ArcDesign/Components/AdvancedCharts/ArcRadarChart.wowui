@@ -1,0 +1,157 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcRadarChart"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcRadarChart(
+  string Title = "",
+  IReadOnlyList<string>? Axes = null,
+  IReadOnlyList<ArcChartSeries>? Series = null,
+  float SizePx = 220f,
+  int Levels = 4,
+  bool ShowLegend = true
+) {
+  return (
+    <div class="arc-radar-chart">
+      @if (!string.IsNullOrWhiteSpace(Title)) {
+        <text class="arc-radar-title">{Title}</text>
+      }
+      <div class="arc-radar-body">
+        <div class="arc-radar-stage" style:width={ResolvedSize} style:height={ResolvedSize}>
+          <path ref={_canvasNode}
+                class="arc-radar-canvas"
+                style:width={ResolvedSize}
+                style:height={ResolvedSize} />
+        </div>
+        @if (ShowLegend && LegendItems.Length > 0) {
+          <div class="arc-radar-legend">
+            @for (var item in LegendItems; key: item.Index) {
+              <button class="arc-radar-legend-row"
+                      class:arc-radar-legend-row-selected={item.Selected}
+                      onClick={() => ToggleHighlightSeries(item.Index)}>
+                <span class="arc-radar-swatch" style:background={item.SwatchColor} />
+                <text class="arc-radar-legend-label">{item.Label}</text>
+                <text class="arc-radar-legend-val">{item.ValueText}</text>
+              </button>
+            }
+          </div>
+        }
+      </div>
+      @if (AxisChips.Length > 0) {
+        <div class="arc-radar-axes">
+          @for (var axis in AxisChips; key: axis.Key) {
+            <text class="arc-radar-axis-chip">{axis.Label}</text>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-radar-chart {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  padding: {token.CardPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-radar-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-radar-body {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: {token.Space4};
+}
+
+.arc-radar-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.arc-radar-canvas {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.arc-radar-legend {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+  flex-grow: 1;
+}
+
+.arc-radar-legend-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  padding: {token.Space1} {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &.arc-radar-legend-row-selected {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+  }
+}
+
+.arc-radar-swatch {
+  display: flex;
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusPill};
+  flex-shrink: 0;
+}
+
+.arc-radar-legend-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+  flex-grow: 1;
+}
+
+.arc-radar-legend-val {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-radar-axes {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: {token.Space1};
+}
+
+.arc-radar-axis-chip {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextMuted};
+  padding: 2px {token.Space2};
+  background: {token.SurfaceMuted};
+  border-radius: {token.RadiusXS};
+}
+</style>

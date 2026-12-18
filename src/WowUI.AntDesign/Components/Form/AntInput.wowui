@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@stylekey "AntInput"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@stylekey "AntInput";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <div class="ant-input-affix-wrapper" />
-</template>
+@component AntInput() {
+  return (
+    <div class="ant-input-affix-wrapper" />
+  );
+}
 
 <style scoped lang="less" token="InputToken">
 .ant-input-affix-wrapper {

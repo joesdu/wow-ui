@@ -1,0 +1,67 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcRibbonGroup"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcRibbonGroup(
+  string Title = "",
+  bool Compact = false
+) {
+  return (
+    <div class="arc-ribbon-group"
+         class:arc-ribbon-group-compact={Compact}>
+      <div class="arc-ribbon-group-body">
+        <slot />
+      </div>
+      @if (!string.IsNullOrWhiteSpace(Title)) {
+        <div class="arc-ribbon-group-caption">
+          <text class="arc-ribbon-group-title">{Title}</text>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcRibbonToken">
+.arc-ribbon-group {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  padding: {token.GroupPaddingY} {token.GroupPaddingX};
+  gap: 2px;
+  background: {token.GroupBg};
+  border-radius: {token.RadiusSM};
+  flex-shrink: 0;
+
+  &.arc-ribbon-group-compact {
+    padding: 2px {token.SmallGap};
+    gap: 1px;
+  }
+}
+
+.arc-ribbon-group-body {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.SmallGap};
+  flex-grow: 1;
+}
+
+.arc-ribbon-group-caption {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 0px 0px 0px;
+  flex-shrink: 0;
+}
+
+.arc-ribbon-group-title {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.Global.WeightRegular};
+  color: {token.TextMutedColor};
+  line-height: 1.15;
+}
+</style>

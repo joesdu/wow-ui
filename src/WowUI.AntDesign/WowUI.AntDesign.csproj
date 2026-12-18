@@ -7,7 +7,10 @@
   </PropertyGroup>
   <ItemGroup>
     <AdditionalFiles Include="**\*.wowui" />
-    <Watch Include="**\*.wowui" />
+    <AdditionalFiles Include="**\*.css;**\*.less;**\*.svg" Exclude="bin\**;obj\**" />
+    <Watch Include="**\*.wowui;**\*.css;**\*.less;**\*.svg" Exclude="bin\**;obj\**" />
+    <CompilerVisibleProperty Include="ProjectDir" />
+    <CompilerVisibleProperty Include="MSBuildProjectDirectory" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Controls\WowUI.Controls.csproj" />

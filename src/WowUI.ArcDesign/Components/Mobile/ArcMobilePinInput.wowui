@@ -1,0 +1,129 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMobilePinInput"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMobilePinInput(
+  string Value = "",
+  int Length = 6,
+  bool Masked = false,
+  ArcStatus Status = ArcStatus.Default,
+  bool Disabled = false,
+  Action<string>? OnChange = null,
+  Action<string>? OnComplete = null
+) {
+  return (
+    <div class="arc-mobile-pin"
+         class:arc-mobile-pin-status-success={Status == ArcStatus.Success}
+         class:arc-mobile-pin-status-warning={Status == ArcStatus.Warning}
+         class:arc-mobile-pin-status-danger={Status == ArcStatus.Danger}
+         state:disabled={Disabled}
+         tabindex={Disabled ? -1 : 0}
+         onFocus={HandleFocus}
+         onBlur={HandleBlur}
+         onKeyDown={HandleKeyDown}
+         onTextInput={HandleTextInput}>
+      @for (var cell in Cells; key: cell.Index) {
+        <button class="arc-mobile-pin-box"
+                class:arc-mobile-pin-box-filled={cell.IsFilled}
+                class:arc-mobile-pin-box-active={cell.IsActive}
+                state:disabled={Disabled}
+                tabindex={Disabled ? -1 : 0}
+                onClick={() => FocusCell(cell.Index)}
+                onKeyDown={(RoutedEvent e) => HandleKeyDown(e)}
+                onTextInput={(RoutedEvent e) => HandleTextInput(e)}>
+          @if (cell.IsMaskedDot) {
+            <div class="arc-mobile-pin-dot" />
+          } @else if (cell.IsFilled) {
+            <text class="arc-mobile-pin-digit">{cell.DisplayChar}</text>
+          } @else if (cell.IsActive) {
+            <div class="arc-mobile-pin-caret" />
+          }
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcMobileToken">
+.arc-mobile-pin {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Gap};
+  color: {token.Foreground};
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+}
+
+.arc-mobile-pin-box {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: {token.PinBoxSize};
+  height: {token.PinBoxSize};
+  border-width: {token.BorderWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &.arc-mobile-pin-box-filled {
+    border-color: {token.BorderStrong};
+    background: {token.SurfaceRaised};
+  }
+
+  &.arc-mobile-pin-box-active {
+    border-color: {token.Accent};
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    background: {token.SurfaceMuted};
+    border-color: {token.BorderSubtle};
+    box-shadow: none;
+  }
+}
+
+.arc-mobile-pin-status-success .arc-mobile-pin-box {
+  border-color: {token.Success};
+}
+
+.arc-mobile-pin-status-warning .arc-mobile-pin-box {
+  border-color: {token.Warning};
+}
+
+.arc-mobile-pin-status-danger .arc-mobile-pin-box {
+  border-color: {token.Danger};
+}
+
+.arc-mobile-pin-digit {
+  font-size: {token.FontSizeXL};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-mobile-pin-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: {token.RadiusPill};
+  background: {token.Foreground};
+}
+
+.arc-mobile-pin-caret {
+  width: 2px;
+  height: 20px;
+  border-radius: {token.RadiusPill};
+  background: {token.Accent};
+}
+</style>

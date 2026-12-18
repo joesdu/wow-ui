@@ -1,0 +1,159 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTagInput"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTagInput(
+  IReadOnlyList<string>? Tags = null,
+  string Placeholder = "Add tag...",
+  int? MaxTags = null,
+  bool AllowDuplicates = false,
+  bool Disabled = false,
+  ArcControlSize Size = ArcControlSize.Medium,
+  ArcStatus Status = ArcStatus.Default,
+  Action<IReadOnlyList<string>>? OnTagsChange = null
+) {
+  return (
+    <div class="arc-tag-input"
+         class:arc-tag-input-sm={Size == ArcControlSize.Small}
+         class:arc-tag-input-lg={Size == ArcControlSize.Large}
+         class:arc-tag-input-focused={IsFocused}
+         class:arc-tag-input-status-warning={Status == ArcStatus.Warning}
+         class:arc-tag-input-status-danger={Status == ArcStatus.Danger}
+         class:arc-tag-input-status-success={Status == ArcStatus.Success}
+         state:disabled={Disabled}>
+      @for (var item in IndexedTags; key: item.Key) {
+        <div class="arc-tag-chip">
+          <text class="arc-tag-chip-text">{item.Label}</text>
+          @if (!Disabled) {
+            <button class="arc-tag-chip-remove"
+                    tabindex="-1"
+                    onClick={() => RemoveTagAt(item.Index)}>
+              <ArcIcon Name={ArcIconName.X} Size={11f} />
+            </button>
+          }
+        </div>
+      }
+      <input ref={_inputNode}
+             class="arc-tag-draft"
+             class:arc-tag-placeholder={IsShowingPlaceholder}
+             state:disabled={Disabled || IsAtCapacity}
+             onFocus={HandleFocus}
+             onBlur={HandleBlur}
+             onKeyDown={HandleKeyDown}
+             onTextInput={HandleTextInput}
+             onPointerDown={HandlePointerDown} />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFieldToken">
+.arc-tag-input {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: {token.Space1};
+  min-height: {token.ControlHeightMD};
+  padding: 4px {token.PaddingXSM};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderHover};
+  }
+
+  &.arc-tag-input-sm {
+    min-height: {token.ControlHeightSM};
+    padding: 2px {token.Space1};
+  }
+
+  &.arc-tag-input-lg {
+    min-height: {token.ControlHeightLG};
+    padding: 6px {token.PaddingXMD};
+  }
+
+  &.arc-tag-input-focused {
+    border-color: {token.BorderFocus};
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-tag-input-status-warning {
+    border-color: {token.Warning};
+  }
+
+  &.arc-tag-input-status-danger {
+    border-color: {token.Danger};
+
+    &.arc-tag-input-focused {
+      box-shadow: {token.DangerFocusShadow};
+    }
+  }
+
+  &.arc-tag-input-status-success {
+    border-color: {token.Success};
+  }
+
+  &:disabled {
+    background: {token.DisabledBg};
+    border-color: {token.BorderSubtle};
+    opacity: 0.6;
+    box-shadow: none;
+  }
+}
+
+.arc-tag-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  height: 24px;
+  padding: 0px 6px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusSM};
+  background: {token.AccentSubtle};
+  color: {token.Foreground};
+}
+
+.arc-tag-chip-text {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-tag-chip-remove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: {token.RadiusXS};
+  background: transparent;
+  color: {token.IconColor};
+
+  &:hover {
+    background: {token.ControlTrack};
+    color: {token.IconHoverColor};
+  }
+}
+
+.arc-tag-draft {
+  flex-grow: 1;
+  min-width: 72px;
+  height: 24px;
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.FontSizeMD};
+  line-height: {token.LineHeight};
+
+  &.arc-tag-placeholder {
+    color: {token.PlaceholderColor};
+  }
+}
+</style>

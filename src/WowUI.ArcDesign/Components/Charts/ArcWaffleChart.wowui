@@ -1,0 +1,105 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcWaffleChart"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcWaffleChart(
+  IReadOnlyList<ArcChartPoint>? Items = null,
+  int GridSize = 10,
+  float SizePx = 180f,
+  bool ShowLegend = true
+) {
+  return (
+    <div class="arc-waffle-chart">
+      <div class="arc-waffle-body">
+        <div class="arc-waffle-stage" style:width={ResolvedSize} style:height={ResolvedSize}>
+          <path ref={_canvasNode}
+                class="arc-waffle-canvas"
+                style:width={ResolvedSize}
+                style:height={ResolvedSize} />
+        </div>
+        @if (ShowLegend && LegendItems.Count > 0) {
+          <div class="arc-waffle-legend">
+            @for (var item in LegendItems; key: item.Index) {
+              <div class="arc-waffle-legend-row">
+                <span class="arc-waffle-swatch" style:background={item.SwatchColor} />
+                <text class="arc-waffle-label">{item.Label}</text>
+                <text class="arc-waffle-val">{item.ValueText}</text>
+              </div>
+            }
+          </div>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-waffle-chart {
+  display: flex;
+  flex-direction: column;
+  padding: {token.CardPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-waffle-body {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: {token.Space4};
+}
+
+.arc-waffle-stage {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.arc-waffle-canvas {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.arc-waffle-legend {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+  flex-grow: 1;
+}
+
+.arc-waffle-legend-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-waffle-swatch {
+  display: flex;
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusXS};
+  flex-shrink: 0;
+}
+
+.arc-waffle-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+  flex-grow: 1;
+}
+
+.arc-waffle-val {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+</style>

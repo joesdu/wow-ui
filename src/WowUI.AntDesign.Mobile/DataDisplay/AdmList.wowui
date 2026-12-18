@@ -1,0 +1,51 @@
+@namespace WowUI.AntDesign.Mobile;
+@inherits AdmWowComponentBase;
+
+@component AdmList(
+  string? Header = null,
+  AdmListMode Mode = AdmListMode.Default
+) {
+  return (
+    <div
+      class="adm-list"
+      class:adm-list-default={Mode == AdmListMode.Default}
+      class:adm-list-card={Mode == AdmListMode.Card}
+    >
+      @if (!string.IsNullOrEmpty(Header)) {
+        <div class="adm-list-header">
+          <text class="adm-list-header-text">{Header}</text>
+        </div>
+      }
+      <div class="adm-list-body">
+        <slot />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.adm-list {
+  flex-direction: column;
+  width: 100%;
+}
+.adm-list-card {
+  padding: 0px 12px;
+}
+.adm-list-header {
+  padding: 8px 12px;
+}
+.adm-list-header-text {
+  font-size: {token.FontSizeMD};
+  color: {token.ColorWeak};
+}
+.adm-list-body {
+  flex-direction: column;
+  width: 100%;
+  background: {token.ColorBackground};
+  border-width: {token.HairlineWidth};
+  border-color: {token.ColorBorder};
+}
+.adm-list-card .adm-list-body {
+  border-radius: {token.RadiusM};
+}
+</style>

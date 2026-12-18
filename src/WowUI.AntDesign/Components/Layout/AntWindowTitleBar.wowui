@@ -1,174 +1,176 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using WowUI.Core
-@using WowUI.Platform.Abstractions
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Core;
+@using WowUI.Platform.Abstractions;
+@using WowUI.Style;
 
-@param string Title = ""
-@param AntIconName Icon = AntIconName.None
-@param float? Height
-@param WindowChromeStyle ChromeStyle = WindowChromeStyle.Auto
-@param bool ShowMinimize = true
-@param bool ShowMaximize = true
-@param bool ShowClose = true
-@param bool ShowDivider = true
-@param Action? OnMinimize
-@param Action? OnMaximize
-@param Action? OnClose
+@component AntWindowTitleBar(
+  string Title = "",
+  AntIconName Icon = AntIconName.None,
+  float? Height,
+  WindowChromeStyle ChromeStyle = WindowChromeStyle.Auto,
+  bool ShowMinimize = true,
+  bool ShowMaximize = true,
+  bool ShowClose = true,
+  bool ShowDivider = true,
+  Action? OnMinimize,
+  Action? OnMaximize,
+  Action? OnClose
+) {
+  return (
+    <div ref={_barNode}
+         class="ant-titlebar"
+         class:ant-titlebar-windows={IsWindowsStyle}
+         class:ant-titlebar-macos={IsMacOsStyle}
+         class:ant-titlebar-linux={IsLinuxStyle}
+         class:ant-titlebar-borderless={!ShowDivider}
+         style:height={EffectiveHeight}
+         onPointerDown={HandleBarPointerDown}
+         onPointerMove={HandleBarPointerMove}
+         onPointerUp={HandleBarPointerUp}>
 
-<template>
-  <div ref={_barNode}
-       class="ant-titlebar"
-       class:ant-titlebar-windows={IsWindowsStyle}
-       class:ant-titlebar-macos={IsMacOsStyle}
-       class:ant-titlebar-linux={IsLinuxStyle}
-       class:ant-titlebar-borderless={!ShowDivider}
-       style:height={EffectiveHeight}
-       onPointerDown={HandleBarPointerDown}
-       onPointerMove={HandleBarPointerMove}
-       onPointerUp={HandleBarPointerUp}>
+      <div class="ant-titlebar-left">
+        @if (IsMacOsStyle) {
+          @if (UsesNativeMacTrafficLights) {
+            <div class="ant-titlebar-traffic-spacer" />
+          } @else {
+            <div class="ant-titlebar-traffic-group"
+                 onPointerEnter={HandleTrafficGroupEnter}
+                 onPointerLeave={HandleTrafficGroupLeave}>
+              @if (ShowClose) {
+                <button ref={_closeBtnNode}
+                        class="ant-titlebar-traffic-dot ant-titlebar-traffic-close"
+                        tabindex="-1"
+                        onClick={HandleCloseClick}>
+                  @if (IsTrafficGroupHovered) {
+                    <AntIcon Name={AntIconName.WindowClose} Size={7f} Color={TrafficGlyphColor} />
+                  }
+                </button>
+              }
+              @if (ShowMinimize) {
+                <button ref={_minBtnNode}
+                        class="ant-titlebar-traffic-dot ant-titlebar-traffic-min"
+                        tabindex="-1"
+                        onClick={HandleMinimizeClick}>
+                  @if (IsTrafficGroupHovered) {
+                    <AntIcon Name={AntIconName.WindowMinimize} Size={7f} Color={TrafficGlyphColor} />
+                  }
+                </button>
+              }
+              @if (ShowMaximize) {
+                <button ref={_maxBtnNode}
+                        class="ant-titlebar-traffic-dot ant-titlebar-traffic-max"
+                        tabindex="-1"
+                        onClick={HandleMaximizeClick}>
+                  @if (IsTrafficGroupHovered) {
+                    <AntIcon Name={AntIconName.Plus} Size={7f} Color={TrafficGlyphColor} />
+                  }
+                </button>
+              }
+            </div>
+          }
+        }
 
-    <div class="ant-titlebar-left">
-      @if (IsMacOsStyle) {
-        @if (UsesNativeMacTrafficLights) {
-          <div class="ant-titlebar-traffic-spacer" />
-        } @else {
-          <div class="ant-titlebar-traffic-group"
-               onPointerEnter={HandleTrafficGroupEnter}
-               onPointerLeave={HandleTrafficGroupLeave}>
-            @if (ShowClose) {
-              <button ref={_closeBtnNode}
-                      class="ant-titlebar-traffic-dot ant-titlebar-traffic-close"
-                      tabindex="-1"
-                      onClick={HandleCloseClick}>
-                @if (IsTrafficGroupHovered) {
-                  <AntIcon Name={AntIconName.WindowClose} Size={7f} Color={TrafficGlyphColor} />
-                }
-              </button>
+        @if (Icon != AntIconName.None || !string.IsNullOrEmpty(Title)) {
+          <div class="ant-titlebar-brand">
+            @if (Icon != AntIconName.None) {
+              <AntIcon Name={Icon} Size={15f} />
             }
+            @if (!string.IsNullOrEmpty(Title)) {
+              <text class="ant-titlebar-title">{Title}</text>
+            }
+          </div>
+        }
+
+        @if (HasLeadingSlot) {
+          <div class="ant-titlebar-leading">
+            <slot name="leading" />
+          </div>
+        }
+      </div>
+
+      <div class="ant-titlebar-center">
+        @if (HasCenterSlot) {
+          <slot name="center" />
+        }
+      </div>
+
+      <div class="ant-titlebar-right">
+        @if (HasActionsContent) {
+          <div class="ant-titlebar-actions">
+            <slot name="actions" />
+            <slot />
+          </div>
+          @if ((IsWindowsStyle || IsLinuxStyle) && HasAnyWindowButton) {
+            <div class="ant-titlebar-actions-sep" />
+          }
+        }
+
+        @if (IsWindowsStyle && HasAnyWindowButton) {
+          <div class="ant-titlebar-win-controls">
             @if (ShowMinimize) {
               <button ref={_minBtnNode}
-                      class="ant-titlebar-traffic-dot ant-titlebar-traffic-min"
+                      class="ant-titlebar-win-btn"
+                      style:height={EffectiveCaptionHeight}
                       tabindex="-1"
                       onClick={HandleMinimizeClick}>
-                @if (IsTrafficGroupHovered) {
-                  <AntIcon Name={AntIconName.WindowMinimize} Size={7f} Color={TrafficGlyphColor} />
-                }
+                <AntIcon Name={AntIconName.WindowMinimize} Size={11f} />
               </button>
             }
             @if (ShowMaximize) {
               <button ref={_maxBtnNode}
-                      class="ant-titlebar-traffic-dot ant-titlebar-traffic-max"
+                      class="ant-titlebar-win-btn"
+                      class:ant-titlebar-caption-nc-hover={IsMaximizeNcHovered}
+                      style:height={EffectiveCaptionHeight}
                       tabindex="-1"
                       onClick={HandleMaximizeClick}>
-                @if (IsTrafficGroupHovered) {
-                  <AntIcon Name={AntIconName.Plus} Size={7f} Color={TrafficGlyphColor} />
-                }
+                <AntIcon Name={MaximizeIconName} Size={11f} />
+              </button>
+            }
+            @if (ShowClose) {
+              <button ref={_closeBtnNode}
+                      class="ant-titlebar-win-btn ant-titlebar-win-close"
+                      style:height={EffectiveCaptionHeight}
+                      tabindex="-1"
+                      onClick={HandleCloseClick}>
+                <AntIcon Name={AntIconName.WindowClose} Size={11f} />
               </button>
             }
           </div>
         }
-      }
 
-      @if (Icon != AntIconName.None || !string.IsNullOrEmpty(Title)) {
-        <div class="ant-titlebar-brand">
-          @if (Icon != AntIconName.None) {
-            <AntIcon Name={Icon} Size={15f} />
-          }
-          @if (!string.IsNullOrEmpty(Title)) {
-            <text class="ant-titlebar-title">{Title}</text>
-          }
-        </div>
-      }
-
-      @if (HasLeadingSlot) {
-        <div class="ant-titlebar-leading">
-          <slot name="leading" />
-        </div>
-      }
-    </div>
-
-    <div class="ant-titlebar-center">
-      @if (HasCenterSlot) {
-        <slot name="center" />
-      }
-    </div>
-
-    <div class="ant-titlebar-right">
-      @if (HasActionsContent) {
-        <div class="ant-titlebar-actions">
-          <slot name="actions" />
-          <slot />
-        </div>
-        @if ((IsWindowsStyle || IsLinuxStyle) && HasAnyWindowButton) {
-          <div class="ant-titlebar-actions-sep" />
+        @if (IsLinuxStyle && HasAnyWindowButton) {
+          <div class="ant-titlebar-linux-controls">
+            @if (ShowMinimize) {
+              <button ref={_minBtnNode}
+                      class="ant-titlebar-linux-btn"
+                      tabindex="-1"
+                      onClick={HandleMinimizeClick}>
+                <AntIcon Name={AntIconName.WindowMinimize} Size={10f} />
+              </button>
+            }
+            @if (ShowMaximize) {
+              <button ref={_maxBtnNode}
+                      class="ant-titlebar-linux-btn"
+                      tabindex="-1"
+                      onClick={HandleMaximizeClick}>
+                <AntIcon Name={MaximizeIconName} Size={10f} />
+              </button>
+            }
+            @if (ShowClose) {
+              <button ref={_closeBtnNode}
+                      class="ant-titlebar-linux-btn ant-titlebar-linux-close"
+                      tabindex="-1"
+                      onClick={HandleCloseClick}>
+                <AntIcon Name={AntIconName.WindowClose} Size={10f} />
+              </button>
+            }
+          </div>
         }
-      }
-
-      @if (IsWindowsStyle && HasAnyWindowButton) {
-        <div class="ant-titlebar-win-controls">
-          @if (ShowMinimize) {
-            <button ref={_minBtnNode}
-                    class="ant-titlebar-win-btn"
-                    style:height={EffectiveCaptionHeight}
-                    tabindex="-1"
-                    onClick={HandleMinimizeClick}>
-              <AntIcon Name={AntIconName.WindowMinimize} Size={11f} />
-            </button>
-          }
-          @if (ShowMaximize) {
-            <button ref={_maxBtnNode}
-                    class="ant-titlebar-win-btn"
-                    class:ant-titlebar-caption-nc-hover={IsMaximizeNcHovered}
-                    style:height={EffectiveCaptionHeight}
-                    tabindex="-1"
-                    onClick={HandleMaximizeClick}>
-              <AntIcon Name={MaximizeIconName} Size={11f} />
-            </button>
-          }
-          @if (ShowClose) {
-            <button ref={_closeBtnNode}
-                    class="ant-titlebar-win-btn ant-titlebar-win-close"
-                    style:height={EffectiveCaptionHeight}
-                    tabindex="-1"
-                    onClick={HandleCloseClick}>
-              <AntIcon Name={AntIconName.WindowClose} Size={11f} />
-            </button>
-          }
-        </div>
-      }
-
-      @if (IsLinuxStyle && HasAnyWindowButton) {
-        <div class="ant-titlebar-linux-controls">
-          @if (ShowMinimize) {
-            <button ref={_minBtnNode}
-                    class="ant-titlebar-linux-btn"
-                    tabindex="-1"
-                    onClick={HandleMinimizeClick}>
-              <AntIcon Name={AntIconName.WindowMinimize} Size={10f} />
-            </button>
-          }
-          @if (ShowMaximize) {
-            <button ref={_maxBtnNode}
-                    class="ant-titlebar-linux-btn"
-                    tabindex="-1"
-                    onClick={HandleMaximizeClick}>
-              <AntIcon Name={MaximizeIconName} Size={10f} />
-            </button>
-          }
-          @if (ShowClose) {
-            <button ref={_closeBtnNode}
-                    class="ant-titlebar-linux-btn ant-titlebar-linux-close"
-                    tabindex="-1"
-                    onClick={HandleCloseClick}>
-              <AntIcon Name={AntIconName.WindowClose} Size={10f} />
-            </button>
-          }
-        </div>
-      }
+      </div>
     </div>
-  </div>
-</template>
+  );
+}
 
 <style scoped lang="less" token="WindowTitleBarToken">
 .ant-titlebar {

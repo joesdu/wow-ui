@@ -1,0 +1,238 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcToneTuner"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcToneTuner(
+  ArcWritingTone Tone = ArcWritingTone.Professional,
+  ArcWritingLength Length = ArcWritingLength.Medium,
+  string PreviewText = "",
+  string Title = "Tone & Length",
+  Action<ArcWritingTone>? OnToneChange = null,
+  Action<ArcWritingLength>? OnLengthChange = null
+) {
+  return (
+    <div class="arc-tonetuner">
+      <div class="arc-tonetuner-header">
+        <div class="arc-tonetuner-title-group">
+          <div class="arc-tonetuner-icon">
+            <ArcIcon Name={ArcIconName.SlidersHorizontal} Size={14f} />
+          </div>
+          <text class="arc-tonetuner-title">{Title}</text>
+        </div>
+        <span class="arc-tonetuner-badge">
+          <text class="arc-tonetuner-badge-text">{ActiveSummaryLabel}</text>
+        </span>
+      </div>
+
+      <div class="arc-tonetuner-group">
+        <text class="arc-tonetuner-label">Tone</text>
+        <div class="arc-tonetuner-chips">
+          @for (var option in ToneOptions; key: option.Value) {
+            <button class="arc-tonetuner-chip"
+                    class:arc-tonetuner-chip-active={Tone == option.Value}
+                    state:selected={Tone == option.Value}
+                    tabindex="0"
+                    onClick={() => SelectTone(option.Value)}
+                    onKeyDown={(RoutedEvent e) => HandleToneKeyDown(e, option.Value)}>
+              <text class="arc-tonetuner-chip-text">{option.Label}</text>
+            </button>
+          }
+        </div>
+      </div>
+
+      <div class="arc-tonetuner-group">
+        <text class="arc-tonetuner-label">Length</text>
+        <div class="arc-tonetuner-segmented">
+          @for (var option in LengthOptions; key: option.Value) {
+            <button class="arc-tonetuner-seg"
+                    class:arc-tonetuner-seg-active={Length == option.Value}
+                    state:selected={Length == option.Value}
+                    tabindex="0"
+                    onClick={() => SelectLength(option.Value)}
+                    onKeyDown={(RoutedEvent e) => HandleLengthKeyDown(e, option.Value)}>
+              <text class="arc-tonetuner-seg-text">{option.Label}</text>
+            </button>
+          }
+        </div>
+      </div>
+
+      @if (!string.IsNullOrEmpty(PreviewText)) {
+        <div class="arc-tonetuner-preview">
+          <text class="arc-tonetuner-preview-label">Preview</text>
+          <text class="arc-tonetuner-preview-text">{PreviewText}</text>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-tonetuner {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapMD};
+  padding: {token.CardPadding};
+  background: {token.SurfaceBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  color: {token.Foreground};
+}
+
+.arc-tonetuner-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.GapSM};
+}
+
+.arc-tonetuner-title-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapSM};
+}
+
+.arc-tonetuner-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusControl};
+  background: {token.AccentSubtleColor};
+  color: {token.AccentColor};
+}
+
+.arc-tonetuner-title {
+  font-size: {token.Global.TypeBase};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-tonetuner-badge {
+  display: flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: {token.RadiusPill};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+}
+
+.arc-tonetuner-badge-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-tonetuner-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.arc-tonetuner-label {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.TextMuted};
+}
+
+.arc-tonetuner-chips {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.arc-tonetuner-chip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: {token.ControlHeightSM};
+  padding: 0px 10px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceRaisedBg};
+  color: {token.TextSecondary};
+
+  &:hover {
+    border-color: {token.BorderStrongColor};
+    color: {token.Foreground};
+  }
+
+  &.arc-tonetuner-chip-active {
+    border-color: {token.AccentColor};
+    background: {token.AccentSubtleColor};
+    color: {token.AccentColor};
+  }
+}
+
+.arc-tonetuner-chip-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-tonetuner-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 3px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtleColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMutedBg};
+}
+
+.arc-tonetuner-seg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: {token.ControlHeightSM};
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextSecondary};
+
+  &:hover {
+    color: {token.Foreground};
+  }
+
+  &.arc-tonetuner-seg-active {
+    background: {token.SurfaceBg};
+    color: {token.Foreground};
+    box-shadow: {token.ShadowResting};
+  }
+}
+
+.arc-tonetuner-seg-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-tonetuner-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: {token.CompactPadding};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtleColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceMutedBg};
+}
+
+.arc-tonetuner-preview-label {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.TextMuted};
+}
+
+.arc-tonetuner-preview-text {
+  font-size: {token.Global.TypeSM};
+  line-height: {token.Global.LeadingBody};
+  color: {token.Foreground};
+}
+</style>

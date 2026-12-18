@@ -1,0 +1,181 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcTokenTextEditor"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcTokenTextEditor(
+  IReadOnlyList<ArcTextSegment>? Segments = null,
+  string Text = "",
+  string Placeholder = "Type text or {{token}}...",
+  bool Disabled = false,
+  bool ReadOnly = false,
+  ArcStatus Status = ArcStatus.Default,
+  Action<IReadOnlyList<ArcTextSegment>>? OnSegmentsChange = null,
+  Action<string>? OnTextChange = null
+) {
+  return (
+    <div class="arc-token-editor"
+         class:arc-token-editor-focused={IsFocused}
+         class:arc-token-editor-status-warning={Status == ArcStatus.Warning}
+         class:arc-token-editor-status-danger={Status == ArcStatus.Danger}
+         class:arc-token-editor-status-success={Status == ArcStatus.Success}
+         state:disabled={Disabled}>
+      @for (var seg in IndexedSegments; key: seg.Key) {
+        @if (seg.Segment.Kind == ArcTokenSegmentKind.Token) {
+          <div class="arc-token-chip"
+               class:arc-token-chip-info={seg.Segment.Tone == ArcStatus.Info}
+               class:arc-token-chip-success={seg.Segment.Tone == ArcStatus.Success}
+               class:arc-token-chip-warning={seg.Segment.Tone == ArcStatus.Warning}
+               class:arc-token-chip-danger={seg.Segment.Tone == ArcStatus.Danger}>
+            <text class="arc-token-chip-label">{seg.DisplayLabel}</text>
+            @if (!Disabled && !ReadOnly) {
+              <button class="arc-token-chip-remove"
+                      tabindex="-1"
+                      onClick={() => RemoveSegmentAt(seg.Index)}>
+                <ArcIcon Name={ArcIconName.X} Size={11f} />
+              </button>
+            }
+          </div>
+        } @else {
+          <text class="arc-token-plain">{seg.Segment.Value}</text>
+        }
+      }
+      <input ref={_inputNode}
+             class="arc-token-input"
+             class:arc-token-placeholder={IsShowingPlaceholder}
+             state:disabled={Disabled}
+             onFocus={HandleFocus}
+             onBlur={HandleBlur}
+             onKeyDown={HandleKeyDown}
+             onTextInput={HandleTextInput}
+             onPointerDown={HandlePointerDown} />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFieldToken">
+.arc-token-editor {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: {token.Space1};
+  min-height: {token.ControlHeightMD};
+  padding: 4px {token.PaddingXSM};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderHover};
+  }
+
+  &.arc-token-editor-focused {
+    border-color: {token.BorderFocus};
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-token-editor-status-warning {
+    border-color: {token.Warning};
+  }
+
+  &.arc-token-editor-status-danger {
+    border-color: {token.Danger};
+
+    &.arc-token-editor-focused {
+      box-shadow: {token.DangerFocusShadow};
+    }
+  }
+
+  &.arc-token-editor-status-success {
+    border-color: {token.Success};
+  }
+
+  &:disabled {
+    background: {token.DisabledBg};
+    border-color: {token.BorderSubtle};
+    opacity: 0.6;
+    box-shadow: none;
+  }
+}
+
+.arc-token-plain {
+  font-size: {token.FontSizeMD};
+  color: {token.Foreground};
+  line-height: {token.LineHeight};
+}
+
+.arc-token-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  height: 24px;
+  padding: 0px 6px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusSM};
+  background: {token.AccentSubtle};
+  color: {token.Accent};
+
+  &.arc-token-chip-info {
+    background: {token.InfoSubtle};
+    color: {token.Info};
+  }
+
+  &.arc-token-chip-success {
+    background: {token.SuccessSubtle};
+    color: {token.Success};
+  }
+
+  &.arc-token-chip-warning {
+    background: {token.WarningSubtle};
+    color: {token.Warning};
+  }
+
+  &.arc-token-chip-danger {
+    background: {token.DangerSubtle};
+    color: {token.Danger};
+  }
+}
+
+.arc-token-chip-label {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-token-chip-remove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: {token.RadiusXS};
+  background: transparent;
+  color: {token.IconColor};
+
+  &:hover {
+    background: {token.ControlTrack};
+    color: {token.IconHoverColor};
+  }
+}
+
+.arc-token-input {
+  flex-grow: 1;
+  min-width: 80px;
+  height: 24px;
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.FontSizeMD};
+  line-height: {token.LineHeight};
+
+  &.arc-token-placeholder {
+    color: {token.PlaceholderColor};
+  }
+}
+</style>

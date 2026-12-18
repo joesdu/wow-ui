@@ -1,12 +1,12 @@
-@namespace WowUI.Demo.Shared
+@namespace WowUI.Demo.Shared;
 
-@param string Title = "Custom Token Card"
-
-<template>
-  <div class="custom-card">
-    <text class="custom-heading">{Title}</text>
-  </div>
-</template>
+@component CustomTokenCard(string Title = "Custom Token Card") {
+  return (
+    <div class="custom-card">
+      <text class="custom-heading">{Title}</text>
+    </div>
+  );
+}
 
 <style scoped token="CustomCardToken">
 .custom-card {

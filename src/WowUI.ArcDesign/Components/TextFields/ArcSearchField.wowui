@@ -1,0 +1,210 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSearchField"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSearchField(
+  string Query = "",
+  string Placeholder = "Search...",
+  string? ScopeLabel = null,
+  IReadOnlyList<string>? Scopes = null,
+  string SubmitLabel = "Search",
+  bool ShowSubmitButton = true,
+  bool Loading = false,
+  bool AllowClear = true,
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool Disabled = false,
+  Action<string>? OnSearch = null,
+  Action<string>? OnChange = null,
+  Action? OnClear = null,
+  Action<string>? OnScopeChange = null
+) {
+  return (
+    <div class="arc-search-field"
+         class:arc-search-field-sm={Size == ArcControlSize.Small}
+         class:arc-search-field-lg={Size == ArcControlSize.Large}
+         class:arc-search-field-focused={IsFocused}
+         state:disabled={Disabled}>
+      @if (HasScope) {
+        <button class="arc-search-field-scope"
+                tabindex={Disabled ? -1 : 0}
+                state:disabled={Disabled}
+                onClick={CycleScope}>
+          <text class="arc-search-field-scope-text">{ActiveScopeLabel}</text>
+          @if (HasMultipleScopes) {
+            <ArcIcon Name={ArcIconName.ChevronDown} Size={12f} />
+          }
+        </button>
+      }
+      <div class="arc-search-field-icon">
+        <ArcIcon Name={Loading ? ArcIconName.LoaderCircle : ArcIconName.Search}
+                 Size={EffectiveIconSize}
+                 Spin={Loading} />
+      </div>
+      <input ref={_inputNode}
+             class="arc-search-field-input"
+             class:arc-search-field-placeholder={IsShowingPlaceholder}
+             state:disabled={Disabled}
+             onFocus={HandleFocus}
+             onBlur={HandleBlur}
+             onKeyDown={HandleKeyDown}
+             onTextInput={HandleTextInput}
+             onPointerDown={HandlePointerDown} />
+      @if (IsClearVisible) {
+        <button class="arc-search-field-clear"
+                tabindex="-1"
+                state:disabled={Disabled}
+                onClick={HandleClearClick}>
+          <ArcIcon Name={ArcIconName.X} Size={13f} />
+        </button>
+      }
+      @if (ShowSubmitButton) {
+        <button class="arc-search-field-submit"
+                tabindex={Disabled ? -1 : 0}
+                state:disabled={Disabled || Loading}
+                onClick={HandleSubmitClick}>
+          <text class="arc-search-field-submit-text">{SubmitLabel}</text>
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFieldToken">
+.arc-search-field {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapMD};
+  height: {token.ControlHeightMD};
+  padding: 0px {token.Space1} 0px {token.PaddingXMD};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+  font-size: {token.FontSizeMD};
+
+  &:hover {
+    border-color: {token.BorderHover};
+  }
+
+  &.arc-search-field-sm {
+    height: {token.ControlHeightSM};
+    padding: 0px {token.Space1} 0px {token.PaddingXSM};
+    font-size: {token.FontSizeSM};
+    gap: {token.GapSM};
+  }
+
+  &.arc-search-field-lg {
+    height: {token.ControlHeightLG};
+    padding: 0px {token.Space1} 0px {token.PaddingXLG};
+    font-size: {token.FontSizeLG};
+  }
+
+  &.arc-search-field-focused {
+    border-color: {token.BorderFocus};
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    background: {token.DisabledBg};
+    border-color: {token.BorderSubtle};
+    opacity: 0.6;
+    box-shadow: none;
+  }
+}
+
+.arc-search-field-scope {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: {token.RadiusSM};
+  background: {token.SurfaceMuted};
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.ControlTrack};
+    color: {token.Foreground};
+  }
+}
+
+.arc-search-field-scope-text {
+  font-size: {token.FontSizeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-search-field-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: {token.IconColor};
+}
+
+.arc-search-field-input {
+  flex-grow: 1;
+  min-width: 0px;
+  background: transparent;
+  color: {token.Foreground};
+  font-size: {token.FontSizeMD};
+  line-height: {token.LineHeight};
+
+  &.arc-search-field-placeholder {
+    color: {token.PlaceholderColor};
+  }
+
+  &:disabled {
+    color: {token.DisabledText};
+  }
+}
+
+.arc-search-field-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.IconColor};
+
+  &:hover {
+    background: {token.ControlTrack};
+    color: {token.IconHoverColor};
+  }
+}
+
+.arc-search-field-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0px {token.Space3};
+  border-radius: {token.RadiusSM};
+  background: {token.Accent};
+  color: {token.AccentForeground};
+
+  &:hover {
+    background: {token.AccentStrong};
+  }
+
+  &:disabled {
+    opacity: 0.55;
+  }
+}
+
+.arc-search-field-submit-text {
+  font-size: {token.FontSizeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.AccentForeground};
+}
+</style>

@@ -1,0 +1,34 @@
+@namespace WowUI.AntDesign.Web3;
+@inherits AntComponentBase;
+@using WowUI.AntDesign;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component Web3ConfigProvider(
+  IWeb3Adapter? Adapter,
+  Web3Chain? InitialChain,
+  Web3Locale? Locale,
+  Web3Context? Context,
+  IReadOnlyList<Web3Chain>? Chains,
+  IReadOnlyList<Web3WalletMetadata>? Wallets,
+  Action<Web3Account?>? OnAccountChange,
+  Action<Web3Chain>? OnChainChange
+) {
+  return (
+    <div class="ant-web3-config-provider"
+         data-locale={ResolvedLocaleCode}
+         data-chain={ActiveChainIdText}>
+      <slot />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="Web3ThemeToken">
+.ant-web3-config-provider {
+  display: flex;
+  flex-direction: column;
+  color: {token.Alias.ColorText};
+  font-size: {token.Alias.FontSize};
+  line-height: {token.Alias.LineHeight};
+}
+</style>

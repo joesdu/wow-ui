@@ -1,0 +1,94 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMorphLoader"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMorphLoader(
+  IReadOnlyList<string>? Messages = null,
+  int ActiveIndex = 0,
+  bool Active = true
+) {
+  return (
+    <div class="arc-morph-loader"
+         class:arc-morph-loader-active={Active}
+         class:arc-morph-loader-done={!Active}>
+      <div class="arc-morph-loader-icon">
+        <ArcIcon Name={Active ? ArcIconName.LoaderCircle : ArcIconName.Check} Size={14f} Spin={Active} />
+      </div>
+      <text class="arc-morph-loader-message">{ActiveMessage}</text>
+      @if (StepDots.Length > 1) {
+        <div class="arc-morph-loader-dots">
+          @for (var dot in StepDots; key: dot.Index) {
+            <div class="arc-morph-loader-dot" class:arc-morph-loader-dot-active={dot.Current} />
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-morph-loader {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  height: {token.ControlSizeMD};
+  padding: 0px {token.Space4};
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusPill};
+  background: {token.GlassBgStrong};
+  color: {token.Foreground};
+  box-shadow: {token.GlassShadow};
+
+  &.arc-morph-loader-active {
+    border-color: {token.Accent};
+  }
+
+  &.arc-morph-loader-done {
+    border-color: {token.Success};
+    background: {token.SuccessSubtle};
+  }
+}
+
+.arc-morph-loader-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: {token.Accent};
+  flex-shrink: 0;
+}
+
+.arc-morph-loader-done .arc-morph-loader-icon {
+  color: {token.Success};
+}
+
+.arc-morph-loader-message {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-morph-loader-dots {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 3px;
+}
+
+.arc-morph-loader-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: {token.RadiusPill};
+  background: {token.ControlTrack};
+
+  &.arc-morph-loader-dot-active {
+    width: 12px;
+    background: {token.Accent};
+  }
+}
+</style>

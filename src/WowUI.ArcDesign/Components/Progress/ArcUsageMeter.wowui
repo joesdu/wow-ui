@@ -1,0 +1,148 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcUsageMeter"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcUsageMeter(
+  string Label = "",
+  double Used = 0.0,
+  double Limit = 100.0,
+  string Unit = "",
+  double WarningRatio = 0.75,
+  double DangerRatio = 0.9,
+  bool ShowRemaining = false
+) {
+  return (
+    <div class="arc-usage-meter"
+         class:arc-usage-warning={EffectiveStatus == ArcStatus.Warning}
+         class:arc-usage-danger={EffectiveStatus == ArcStatus.Danger}>
+      <div class="arc-usage-header">
+        <div class="arc-usage-title-group">
+          <text class="arc-usage-label">{Label}</text>
+          @if (EffectiveStatus == ArcStatus.Warning) {
+            <span class="arc-usage-chip arc-usage-chip-warning">
+              <ArcIcon Name={ArcIconName.TriangleAlert} Size={11f} />
+              <text class="arc-usage-chip-text">High</text>
+            </span>
+          } @else if (EffectiveStatus == ArcStatus.Danger) {
+            <span class="arc-usage-chip arc-usage-chip-danger">
+              <ArcIcon Name={ArcIconName.CircleAlert} Size={11f} />
+              <text class="arc-usage-chip-text">Critical</text>
+            </span>
+          }
+        </div>
+        <text class="arc-usage-summary">{UsageSummary}</text>
+      </div>
+      <div class="arc-usage-track">
+        <div ref={_fillNode} class="arc-usage-fill" />
+      </div>
+      @if (ShowRemaining) {
+        <div class="arc-usage-footer">
+          <text class="arc-usage-percent">{PercentSummary}</text>
+          <text class="arc-usage-remaining">{RemainingSummary}</text>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcProgressToken">
+.arc-usage-meter {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Global.Space2};
+  width: 100%;
+  color: {token.Global.Foreground};
+}
+
+.arc-usage-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Global.Space2};
+}
+
+.arc-usage-title-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space2};
+}
+
+.arc-usage-label {
+  font-size: {token.Global.TypeSM};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.Foreground};
+}
+
+.arc-usage-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: {token.Global.RadiusSM};
+
+  &.arc-usage-chip-warning {
+    background: {token.Global.WarningSubtle};
+    color: {token.WarningBg};
+  }
+
+  &.arc-usage-chip-danger {
+    background: {token.Global.DangerSubtle};
+    color: {token.DangerBg};
+  }
+}
+
+.arc-usage-chip-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+}
+
+.arc-usage-summary {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Global.TextSecondary};
+}
+
+.arc-usage-track {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  width: 100%;
+  height: {token.TrackHeightMD};
+  border-radius: {token.RadiusTrack};
+  background: {token.TrackBg};
+  overflow: hidden;
+}
+
+.arc-usage-fill {
+  height: 100%;
+  border-radius: {token.RadiusTrack};
+  background: {token.FillBg};
+}
+
+.arc-usage-warning .arc-usage-fill {
+  background: {token.WarningBg};
+}
+
+.arc-usage-danger .arc-usage-fill {
+  background: {token.DangerBg};
+}
+
+.arc-usage-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Global.Space2};
+}
+
+.arc-usage-percent,
+.arc-usage-remaining {
+  font-size: {token.Global.TypeXS};
+  color: {token.Global.TextMuted};
+}
+</style>

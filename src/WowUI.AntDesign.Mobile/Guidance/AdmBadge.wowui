@@ -1,0 +1,71 @@
+@namespace WowUI.AntDesign.Mobile;
+@inherits AdmWowComponentBase;
+@using WowUI.Style;
+
+@component AdmBadge(
+  string? Content = null,
+  int? Count = null,
+  int MaxCount = 99,
+  bool Dot = false,
+  ColorRgba? Color = null,
+  bool Bordered = false
+) {
+  return (
+    <div class="adm-badge-wrapper">
+      <slot />
+      @if (ShouldShowBadge()) {
+        <div
+          class="adm-badge"
+          class:adm-badge-dot={Dot}
+          class:adm-badge-bordered={Bordered}
+          class:adm-badge-fixed={HasSlot()}
+          style:background={ResolveBackgroundColor()}
+        >
+          @if (!Dot) {
+            <text class="adm-badge-content">{ResolveDisplayText()}</text>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.adm-badge-wrapper {
+  position: relative;
+  flex-direction: row;
+  align-items: center;
+}
+.adm-badge {
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0px 4px;
+  border-radius: {token.RadiusPill};
+  background: {token.ColorDanger};
+  color: {token.ColorWhite};
+}
+.adm-badge-fixed {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+}
+.adm-badge-dot {
+  min-width: 8px;
+  width: 8px;
+  height: 8px;
+  padding: 0px;
+  border-radius: 4px;
+}
+.adm-badge-bordered {
+  border-width: 1px;
+  border-color: {token.ColorWhite};
+}
+.adm-badge-content {
+  font-size: {token.FontSizeXS};
+  color: {token.ColorWhite};
+  font-weight: 500;
+}
+</style>

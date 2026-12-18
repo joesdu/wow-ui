@@ -1,0 +1,146 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcCheckbox"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcCheckbox(
+  bool Checked = false,
+  bool Indeterminate = false,
+  bool Disabled = false,
+  string Label = "",
+  string Description = "",
+  ArcControlSize Size = ArcControlSize.Medium,
+  Action<bool>? OnChange = null
+) {
+  return (
+    <div class="arc-checkbox"
+         class:arc-checkbox-checked={Checked}
+         class:arc-checkbox-indeterminate={Indeterminate && !Checked}
+         class:arc-checkbox-sm={Size == ArcControlSize.Small}
+         class:arc-checkbox-lg={Size == ArcControlSize.Large}
+         state:checked={Checked}
+         state:disabled={EffectiveDisabled}
+         data-indeterminate={Indeterminate && !Checked ? "true" : "false"}
+         tabindex={EffectiveDisabled ? -1 : 0}
+         onClick={HandleClick}
+         onKeyDown={HandleKeyDown}>
+      <div class="arc-checkbox-box"
+           class:arc-checkbox-box-checked={Checked}
+           class:arc-checkbox-box-indeterminate={Indeterminate && !Checked}
+           class:arc-checkbox-box-sm={Size == ArcControlSize.Small}
+           class:arc-checkbox-box-lg={Size == ArcControlSize.Large}
+           state:checked={Checked}
+           state:disabled={EffectiveDisabled}>
+        @if (Checked) {
+          <ArcIcon Name={ArcIconName.Check} Size={ResolvedGlyphSize} StrokeWidth={2.4f} />
+        }
+        @else if (Indeterminate) {
+          <ArcIcon Name={ArcIconName.Minus} Size={ResolvedGlyphSize} StrokeWidth={2.4f} />
+        }
+      </div>
+      @if (!string.IsNullOrEmpty(Label) || !string.IsNullOrEmpty(Description)) {
+        <div class="arc-checkbox-content">
+          @if (!string.IsNullOrEmpty(Label)) {
+            <text class="arc-checkbox-label">{Label}</text>
+          }
+          @if (!string.IsNullOrEmpty(Description)) {
+            <text class="arc-checkbox-desc">{Description}</text>
+          }
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcToggleToken">
+.arc-checkbox {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: {token.Global.Space2};
+  color: {token.Foreground};
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &:focus-visible .arc-checkbox-box {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-checkbox-box {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: {token.CheckboxSizeMD};
+  height: {token.CheckboxSizeMD};
+  margin: 2px 0px 0px 0px;
+  border-radius: {token.CheckboxRadius};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderStrong};
+  background: {token.Surface};
+  color: {token.ControlGlyph};
+
+  &:hover {
+    border-color: {token.ControlOn};
+  }
+
+  &.arc-checkbox-box-sm {
+    width: {token.CheckboxSizeSM};
+    height: {token.CheckboxSizeSM};
+  }
+
+  &.arc-checkbox-box-lg {
+    width: {token.CheckboxSizeLG};
+    height: {token.CheckboxSizeLG};
+  }
+
+  &.arc-checkbox-box-checked {
+    background: {token.ControlOn};
+    border-color: {token.ControlOn};
+    color: {token.ControlGlyph};
+
+    &:hover {
+      background: {token.ControlOnHover};
+      border-color: {token.ControlOnHover};
+    }
+  }
+
+  &.arc-checkbox-box-indeterminate {
+    background: {token.ControlOn};
+    border-color: {token.ControlOn};
+    color: {token.ControlGlyph};
+  }
+}
+
+.arc-checkbox-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.arc-checkbox-label {
+  font-size: {token.Global.TypeBase};
+  font-weight: {token.Global.WeightRegular};
+  line-height: {token.Global.LeadingBody};
+  color: {token.Foreground};
+}
+
+.arc-checkbox-sm .arc-checkbox-label {
+  font-size: {token.Global.TypeSM};
+}
+
+.arc-checkbox-lg .arc-checkbox-label {
+  font-size: {token.Global.TypeLG};
+}
+
+.arc-checkbox-desc {
+  font-size: {token.Global.TypeSM};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondary};
+}
+</style>

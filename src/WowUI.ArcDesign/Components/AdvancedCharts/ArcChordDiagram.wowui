@@ -1,0 +1,153 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcChordDiagram"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcChordDiagram(
+  string Title = "",
+  IReadOnlyList<string>? Labels = null,
+  IReadOnlyList<IReadOnlyList<double>>? Matrix = null,
+  float SizePx = 240f,
+  bool ShowLegend = true
+) {
+  return (
+    <div class="arc-chord-diagram">
+      @if (!string.IsNullOrWhiteSpace(Title)) {
+        <div class="arc-chord-header">
+          <text class="arc-chord-title">{Title}</text>
+          @if (TotalFlow > 0.0) {
+            <text class="arc-chord-total">{TotalFlowText}</text>
+          }
+        </div>
+      }
+      <div class="arc-chord-body">
+        <div class="arc-chord-stage" style:width={ResolvedSize} style:height={ResolvedSize}>
+          <path ref={_canvasNode}
+                class="arc-chord-canvas"
+                style:width={ResolvedSize}
+                style:height={ResolvedSize} />
+        </div>
+        @if (ShowLegend && LegendItems.Length > 0) {
+          <div class="arc-chord-legend">
+            @for (var item in LegendItems; key: item.Index) {
+              <button class="arc-chord-legend-row"
+                      class:arc-chord-legend-row-selected={item.Selected}
+                      onClick={() => SelectGroup(item.Index)}>
+                <span class="arc-chord-swatch" style:background={item.SwatchColor} />
+                <text class="arc-chord-legend-label">{item.Label}</text>
+                <text class="arc-chord-legend-val">{item.ValueText}</text>
+              </button>
+            }
+          </div>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcChartToken">
+.arc-chord-diagram {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  padding: {token.CardPadding};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-chord-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-chord-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  line-height: {token.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-chord-total {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.TextMuted};
+}
+
+.arc-chord-body {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: {token.Space4};
+}
+
+.arc-chord-stage {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.arc-chord-canvas {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.arc-chord-legend {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space1};
+  flex-grow: 1;
+}
+
+.arc-chord-legend-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  padding: {token.Space1} {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &.arc-chord-legend-row-selected {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+  }
+}
+
+.arc-chord-swatch {
+  display: flex;
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusPill};
+  flex-shrink: 0;
+}
+
+.arc-chord-legend-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+  flex-grow: 1;
+}
+
+.arc-chord-legend-val {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+</style>

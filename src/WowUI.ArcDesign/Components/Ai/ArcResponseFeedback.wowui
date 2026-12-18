@@ -1,0 +1,248 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcResponseFeedback"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcResponseFeedback(
+  ArcFeedbackRating Rating = ArcFeedbackRating.None,
+  IReadOnlyList<string>? FeedbackTags = null,
+  string? SelectedTag = null,
+  bool ShowRegenerate = true,
+  string Comment = "",
+  Action<ArcFeedbackRating>? OnRate = null,
+  Action? OnCopy = null,
+  Action? OnRegenerate = null,
+  Action<string?, string>? OnSubmitComment = null
+) {
+  return (
+    <div class="arc-feedback">
+      <div class="arc-feedback-toolbar">
+        <button class="arc-feedback-btn"
+                class:arc-feedback-btn-up={Rating == ArcFeedbackRating.Up}
+                state:selected={Rating == ArcFeedbackRating.Up}
+                tabindex="0"
+                onClick={() => Rate(ArcFeedbackRating.Up)}>
+          <ArcIcon Name={ArcIconName.ThumbsUp} Size={13f} />
+        </button>
+        <button class="arc-feedback-btn"
+                class:arc-feedback-btn-down={Rating == ArcFeedbackRating.Down}
+                state:selected={Rating == ArcFeedbackRating.Down}
+                tabindex="0"
+                onClick={() => Rate(ArcFeedbackRating.Down)}>
+          <ArcIcon Name={ArcIconName.ThumbsDown} Size={13f} />
+        </button>
+        <button class="arc-feedback-btn"
+                class:arc-feedback-btn-copied={IsCopied}
+                tabindex="0"
+                onClick={TriggerCopy}>
+          <ArcIcon Name={IsCopied ? ArcIconName.CopyCheck : ArcIconName.Copy} Size={13f} />
+        </button>
+        @if (ShowRegenerate) {
+          <button class="arc-feedback-btn"
+                  tabindex="0"
+                  onClick={TriggerRegenerate}>
+            <ArcIcon Name={ArcIconName.RefreshCw} Size={13f} />
+          </button>
+        }
+        @if (IsSubmitted) {
+          <span class="arc-feedback-thanks">
+            <ArcIcon Name={ArcIconName.Check} Size={11f} />
+            <text class="arc-feedback-thanks-text">Feedback sent</text>
+          </span>
+        }
+      </div>
+      @if (ShowTagDrawer) {
+        <div class="arc-feedback-drawer">
+          @if (TagItems.Length > 0) {
+            <div class="arc-feedback-tags">
+              @for (var tag in TagItems; key: tag.Key) {
+                <button class="arc-feedback-tag"
+                        class:arc-feedback-tag-selected={tag.IsSelected}
+                        state:selected={tag.IsSelected}
+                        tabindex="0"
+                        onClick={() => SelectTag(tag.Label)}>
+                  <text class="arc-feedback-tag-text">{tag.Label}</text>
+                </button>
+              }
+            </div>
+          }
+          <div class="arc-feedback-comment-row">
+            <input ref={_commentInputNode}
+                   class="arc-feedback-input"
+                   class:arc-feedback-input-placeholder={IsShowingPlaceholder}
+                   tabindex="0"
+                   onFocus={HandleInputFocus}
+                   onBlur={HandleInputBlur}
+                   onKeyDown={HandleInputKeyDown}
+                   onTextInput={HandleTextInput}
+                   onPointerDown={HandleInputPointerDown} />
+            <button class="arc-feedback-submit"
+                    tabindex="0"
+                    onClick={SubmitComment}>
+              <text class="arc-feedback-submit-text">Submit</text>
+            </button>
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcAiToken">
+.arc-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapSM};
+  color: {token.Foreground};
+}
+
+.arc-feedback-toolbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+}
+
+.arc-feedback-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusControl};
+  background: transparent;
+  color: {token.TextMuted};
+
+  &:hover {
+    background: {token.SurfaceMutedBg};
+    color: {token.Foreground};
+  }
+
+  &.arc-feedback-btn-up {
+    border-color: {token.SuccessColor};
+    background: {token.SuccessSubtleColor};
+    color: {token.SuccessColor};
+  }
+
+  &.arc-feedback-btn-down {
+    border-color: {token.DangerColor};
+    background: {token.DangerSubtleColor};
+    color: {token.DangerColor};
+  }
+
+  &.arc-feedback-btn-copied {
+    color: {token.SuccessColor};
+  }
+}
+
+.arc-feedback-thanks {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: {token.RadiusPill};
+  background: {token.SuccessSubtleColor};
+  color: {token.SuccessColor};
+}
+
+.arc-feedback-thanks-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-feedback-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: {token.GapSM};
+  padding: {token.CompactPadding};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceBg};
+}
+
+.arc-feedback-tags {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.arc-feedback-tag {
+  display: flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPill};
+  background: {token.SurfaceMutedBg};
+  color: {token.TextSecondary};
+
+  &:hover {
+    border-color: {token.BorderStrongColor};
+    color: {token.Foreground};
+  }
+
+  &.arc-feedback-tag-selected {
+    border-color: {token.AccentColor};
+    background: {token.AccentSubtleColor};
+    color: {token.AccentColor};
+  }
+}
+
+.arc-feedback-tag-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-feedback-comment-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.arc-feedback-input {
+  flex-grow: 1;
+  min-width: 0px;
+  height: {token.ControlHeightSM};
+  padding: 0px 8px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusControl};
+  background: {token.SurfaceRaisedBg};
+  color: {token.Foreground};
+  font-size: {token.Global.TypeXS};
+
+  &.arc-feedback-input-placeholder {
+    color: {token.TextMuted};
+  }
+}
+
+.arc-feedback-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: {token.ControlHeightSM};
+  padding: 0px 10px;
+  border-radius: {token.RadiusControl};
+  background: {token.AccentColor};
+  color: {token.AccentForegroundColor};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.AccentStrongColor};
+  }
+}
+
+.arc-feedback-submit-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+</style>

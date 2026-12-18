@@ -1,0 +1,299 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSelect"
+@using System.Collections.Generic;
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSelect<TValue>(
+  IReadOnlyList<ArcSelectOption<TValue>>? Options = null,
+  TValue? Value = default,
+  string Placeholder = "Select...",
+  bool AllowClear = false,
+  bool Searchable = false,
+  bool Disabled = false,
+  ArcControlSize Size = ArcControlSize.Medium,
+  ArcStatus Status = ArcStatus.Default,
+  bool Open = false,
+  PortalOverlayManager? OverlayManager = null,
+  Action<TValue?>? OnChange = null
+) {
+  return (
+    <div class="arc-select"
+         class:arc-select-open={Open}
+         class:arc-select-disabled={Disabled}>
+      <button ref={_triggerNode}
+              class="arc-select-trigger"
+              class:arc-select-sm={Size == ArcControlSize.Small}
+              class:arc-select-lg={Size == ArcControlSize.Large}
+              class:arc-select-open={Open}
+              class:arc-select-info={Status == ArcStatus.Info}
+              class:arc-select-success={Status == ArcStatus.Success}
+              class:arc-select-warning={Status == ArcStatus.Warning}
+              class:arc-select-danger={Status == ArcStatus.Danger}
+              state:disabled={Disabled}
+              tabindex={Disabled ? -1 : 0}
+              onClick={HandleTriggerClick}
+              onKeyDown={HandleKeyDown}>
+        <text class="arc-select-value" class:arc-select-placeholder={!HasSelection}>{DisplayLabel}</text>
+        <div class="arc-select-suffix">
+          @if (ShowClearButton) {
+            <button class="arc-select-clear" tabindex="-1" onClick={HandleClearClick}>
+              <ArcIcon Name={ArcIconName.X} Size={13f} />
+            </button>
+          }
+          <ArcIcon Name={Open ? ArcIconName.ChevronUp : ArcIconName.ChevronDown} Size={14f} />
+        </div>
+      </button>
+
+      @if (Open && OverlayManager is null) {
+        <div class="arc-select-dropdown">
+          @if (Searchable) {
+            <div class="arc-select-search-row">
+              <ArcIcon Name={ArcIconName.Search} Size={14f} />
+              <input class="arc-select-search"
+                     bind:value={SearchQuery}
+                     onKeyDown={HandleKeyDown} />
+            </div>
+          }
+          <scroll-view class="arc-select-list">
+            @if (FilteredRows.Count == 0) {
+              <div class="arc-select-empty">
+                <text class="arc-select-empty-text">{EmptyText}</text>
+              </div>
+            } @else {
+              @for (var row in FilteredRows; key: row.Index) {
+                <button class="arc-select-option"
+                        class:arc-select-option-selected={row.IsSelected}
+                        class:arc-select-option-active={row.IsHighlighted}
+                        state:disabled={row.Option.Disabled}
+                        tabindex={row.Option.Disabled ? -1 : 0}
+                        onClick={() => SelectFilteredIndex(row.FilteredIndex)}>
+                  @if (row.Option.Icon != ArcIconName.None) {
+                    <ArcIcon Name={row.Option.Icon} Size={15f} />
+                  }
+                  <div class="arc-select-option-body">
+                    <text class="arc-select-option-label">{row.Option.Label}</text>
+                    @if (!string.IsNullOrEmpty(row.Option.Description)) {
+                      <text class="arc-select-option-desc">{row.Option.Description}</text>
+                    }
+                  </div>
+                  @if (row.IsSelected) {
+                    <ArcIcon Name={ArcIconName.Check} Size={14f} />
+                  }
+                </button>
+              }
+            }
+          </scroll-view>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSelectToken">
+.arc-select {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  min-width: 180px;
+  gap: {token.Global.Space1};
+
+  &.arc-select-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-select-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  height: {token.ControlHeightMD};
+  padding: 0px {token.OptionPaddingX};
+  gap: {token.Global.Space2};
+  background: {token.TriggerBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.TriggerBorder};
+  border-radius: {token.ControlRadius};
+  color: {token.Global.Foreground};
+  font-size: {token.Global.TypeBase};
+
+  &:hover {
+    border-color: {token.TriggerHoverBorder};
+  }
+
+  &.arc-select-open {
+    border-color: {token.TriggerFocusBorder};
+  }
+
+  &.arc-select-sm {
+    height: {token.ControlHeightSM};
+    font-size: {token.Global.TypeSM};
+  }
+
+  &.arc-select-lg {
+    height: {token.ControlHeightLG};
+    font-size: {token.Global.TypeLG};
+  }
+
+  &.arc-select-info {
+    border-color: {token.Global.Info};
+  }
+
+  &.arc-select-success {
+    border-color: {token.Global.Success};
+  }
+
+  &.arc-select-warning {
+    border-color: {token.Global.Warning};
+  }
+
+  &.arc-select-danger {
+    border-color: {token.Global.Danger};
+  }
+
+  &:disabled {
+    opacity: 0.55;
+  }
+}
+
+.arc-select-value {
+  flex-grow: 1;
+  color: {token.Global.Foreground};
+  font-size: {token.Global.TypeBase};
+
+  &.arc-select-placeholder {
+    color: {token.Global.TextMuted};
+  }
+}
+
+.arc-select-suffix {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: {token.Global.Space1};
+  color: {token.Global.TextMuted};
+}
+
+.arc-select-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: {token.Global.RadiusXS};
+  background: transparent;
+  color: {token.Global.TextMuted};
+
+  &:hover {
+    background: {token.OptionHoverBg};
+    color: {token.Global.Foreground};
+  }
+}
+
+.arc-select-dropdown {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Global.Space1};
+  gap: {token.Global.Space1};
+  background: {token.DropdownBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.PanelRadius};
+  box-shadow: {token.DropdownShadow};
+  z-index: 40;
+}
+
+.arc-select-search-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: {token.ControlHeightSM};
+  padding: 0px {token.Global.Space2};
+  gap: {token.Global.Space2};
+  background: {token.Global.SurfaceMuted};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.Global.RadiusSM};
+  color: {token.Global.TextMuted};
+}
+
+.arc-select-search {
+  flex-grow: 1;
+  height: 22px;
+  background: transparent;
+  color: {token.Global.Foreground};
+  font-size: {token.Global.TypeSM};
+}
+
+.arc-select-list {
+  display: flex;
+  flex-direction: column;
+  max-height: {token.DropdownMaxHeight};
+  overflow-y: scroll;
+  gap: 2px;
+}
+
+.arc-select-option {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: {token.OptionHeight};
+  padding: {token.OptionPaddingY} {token.OptionPaddingX};
+  gap: {token.Global.Space2};
+  border-radius: {token.Global.RadiusSM};
+  background: transparent;
+  color: {token.Global.Foreground};
+
+  &:hover {
+    background: {token.OptionHoverBg};
+  }
+
+  &.arc-select-option-active {
+    background: {token.OptionHoverBg};
+  }
+
+  &.arc-select-option-selected {
+    background: {token.OptionSelectedBg};
+    color: {token.OptionSelectedFg};
+    font-weight: {token.Global.WeightMedium};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-select-option-body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 2px;
+}
+
+.arc-select-option-label {
+  font-size: {token.Global.TypeBase};
+  color: {token.Global.Foreground};
+}
+
+.arc-select-option-desc {
+  font-size: {token.Global.TypeXS};
+  color: {token.Global.TextMuted};
+}
+
+.arc-select-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: {token.Global.Space4} {token.Global.Space3};
+}
+
+.arc-select-empty-text {
+  font-size: {token.Global.TypeSM};
+  color: {token.Global.TextMuted};
+}
+</style>

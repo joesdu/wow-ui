@@ -1,0 +1,156 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcMagnifyDock"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcMagnifyDock(
+  IReadOnlyList<ArcDockIconItem>? Items = null,
+  int HoveredIndex = -1,
+  string? ActiveKey = null,
+  float MagnificationScale = 1.45f,
+  Action<string>? OnItemClick = null
+) {
+  return (
+    <div class="arc-magnify-dock-wrap" onPointerLeave={ClearHover}>
+      @if (!string.IsNullOrEmpty(HoveredLabel)) {
+        <div class="arc-magnify-dock-tooltip">
+          <text class="arc-magnify-dock-tooltip-text">{HoveredLabel}</text>
+        </div>
+      }
+      <div class="arc-magnify-dock" tabindex="0" onKeyDown={HandleKeyDown}>
+        @for (var entry in DockEntries; key: entry.Item.Key) {
+          <button class="arc-magnify-dock-btn"
+                  class:arc-magnify-dock-btn-active={entry.Active}
+                  style:scaleX={entry.Scale}
+                  style:scaleY={entry.Scale}
+                  style:translateY={entry.LiftY}
+                  state:selected={entry.Active}
+                  state:disabled={entry.Item.Disabled}
+                  tabindex={entry.Item.Disabled ? -1 : 0}
+                  onPointerEnter={() => SetHoveredIndex(entry.Index)}
+                  onClick={() => ActivateItem(entry.Item.Key)}>
+            <div class="arc-magnify-dock-tile" style:background={entry.TileBg}>
+              <ArcIcon Name={entry.Item.Icon} Size={20f} />
+              @if (!string.IsNullOrEmpty(entry.Item.Badge)) {
+                <div class="arc-magnify-dock-badge">
+                  <text class="arc-magnify-dock-badge-text">{entry.Item.Badge}</text>
+                </div>
+              }
+            </div>
+            @if (entry.Active) {
+              <div class="arc-magnify-dock-dot" />
+            }
+          </button>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-magnify-dock-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-magnify-dock-tooltip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 10px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusControl};
+  background: {token.GlassBgStrong};
+  box-shadow: {token.ShadowRaised};
+}
+
+.arc-magnify-dock-tooltip-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-magnify-dock {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  gap: {token.Space2};
+  padding: {token.Space2} {token.Space3};
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusSurface};
+  background: {token.GlassBg};
+  box-shadow: {token.GlassShadow};
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+}
+
+.arc-magnify-dock-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 2px;
+  background: transparent;
+  color: {token.Foreground};
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+}
+
+.arc-magnify-dock-tile {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeLG};
+  height: {token.ControlSizeLG};
+  border-width: {token.EdgeWidth};
+  border-color: {token.GlassBorder};
+  border-radius: {token.RadiusPanel};
+  background: {token.SurfaceRaised};
+  color: {token.Foreground};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-magnify-dock-btn-active .arc-magnify-dock-tile {
+  border-color: {token.Accent};
+  box-shadow: {token.GlowShadow};
+}
+
+.arc-magnify-dock-badge {
+  display: flex;
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0px 4px;
+  border-radius: {token.RadiusPill};
+  background: {token.Danger};
+}
+
+.arc-magnify-dock-badge-text {
+  font-size: 10px;
+  font-weight: {token.WeightSemibold};
+  color: {token.DangerForeground};
+}
+
+.arc-magnify-dock-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: {token.RadiusPill};
+  background: {token.Accent};
+}
+</style>

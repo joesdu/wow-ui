@@ -1,0 +1,90 @@
+@namespace WowUI.AntDesign.Web3;
+@inherits AntComponentBase;
+@using WowUI.AntDesign;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component Web3NftImage(
+  string? ImageUrl,
+  string? Name,
+  float Width = 240f,
+  float Height = 240f,
+  bool Loading = false,
+  string? FallbackText,
+  Action? OnError,
+  Action? OnLoad
+) {
+  return (
+    <div class="ant-web3-nft-image"
+         class:ant-web3-nft-image-error={IsShowingFallback}
+         style:width={Width}
+         style:height={Height}
+         data-src={ImageUrl ?? string.Empty}
+         data-status={StatusAttribute}>
+      @if (Loading) {
+        <div class="ant-web3-nft-image-loading">
+          <AntIcon Name={AntIconName.Loading} Size={24f} Spin />
+          <text class="ant-web3-nft-image-caption">Loading...</text>
+        </div>
+      } @else if (IsShowingFallback) {
+        <div ref={_fallbackNode} class="ant-web3-nft-image-fallback">
+          <AntIcon Name={AntIconName.Picture} Size={32f} />
+          <text ref={_fallbackTextNode} class="ant-web3-nft-image-fallback-text">{ResolvedFallbackText}</text>
+        </div>
+      } @else {
+        <img ref={_imageNode} class="ant-web3-nft-image-img" style:width={Width} style:height={Height} />
+        @if (!string.IsNullOrEmpty(Name)) {
+          <div class="ant-web3-nft-image-overlay">
+            <text class="ant-web3-nft-image-overlay-text">{Name}</text>
+          </div>
+        }
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="Web3ThemeToken">
+.ant-web3-nft-image {
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: {token.Alias.BorderRadiusLG};
+  background: {token.WalletCardBg};
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorderSecondary};
+}
+
+.ant-web3-nft-image-img {
+  position: absolute;
+  inset: 0px;
+}
+
+.ant-web3-nft-image-loading,
+.ant-web3-nft-image-fallback {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  color: {token.Alias.ColorTextDescription};
+}
+
+.ant-web3-nft-image-caption,
+.ant-web3-nft-image-fallback-text {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorTextDescription};
+}
+
+.ant-web3-nft-image-overlay {
+  position: absolute;
+  padding: 4px 10px;
+  border-radius: {token.Alias.BorderRadiusSM};
+  background: {token.Alias.ColorBgMask};
+}
+
+.ant-web3-nft-image-overlay-text {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorTextLightSolid};
+}
+</style>

@@ -1,0 +1,35 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcIcon"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcIcon(
+  ArcIconName Name = ArcIconName.None,
+  string? SvgPath = null,
+  float ViewBoxSize = 24f,
+  float Size = 16f,
+  float StrokeWidth = 1.75f,
+  ColorRgba? Color = null,
+  float Rotate = 0f,
+  bool Spin = false,
+  Action? OnClick = null
+) {
+  return (
+    <path class="arc-icon"
+          class:arc-icon-spin={Spin}
+          style:width={Size}
+          style:height={Size}
+          style:rotate={Rotate}
+          onClick={HandleClick} />
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+</style>

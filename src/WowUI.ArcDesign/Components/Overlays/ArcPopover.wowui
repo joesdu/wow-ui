@@ -1,0 +1,68 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcPopover"
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcPopover(
+  bool? Open = null,
+  string? Title = null,
+  string? Content = null,
+  OverlayPlacement Placement = OverlayPlacement.Bottom,
+  ArcPopoverTrigger Trigger = ArcPopoverTrigger.Click,
+  Action<bool>? OnOpenChange = null
+) {
+  return (
+    <div ref={_triggerNode}
+         class="arc-popover-trigger"
+         onClick={HandleTriggerClick}
+         onPointerEnter={HandleTriggerEnter}
+         onPointerLeave={HandleTriggerLeave}>
+      <slot />
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcOverlayToken">
+.arc-popover-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.arc-popover-card {
+  display: flex;
+  flex-direction: column;
+  background: {token.SurfaceRaisedBg};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.PanelRadius};
+  box-shadow: {token.FloatingShadow};
+  color: {token.ForegroundColor};
+  padding: {token.CompactPadding};
+  gap: {token.Global.Space2};
+  overflow: hidden;
+}
+
+.arc-popover-title {
+  font-size: {token.BodyFontSize};
+  font-weight: {token.Global.WeightSemibold};
+  line-height: {token.Global.LeadingDisplay};
+  color: {token.ForegroundColor};
+}
+
+.arc-popover-divider {
+  height: {token.BorderWidth};
+  background: {token.BorderSubtleColor};
+}
+
+.arc-popover-content {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Global.Space1};
+  font-size: {token.SmallFontSize};
+  line-height: {token.Global.LeadingBody};
+  color: {token.TextSecondaryColor};
+}
+</style>

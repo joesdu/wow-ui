@@ -1,0 +1,183 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcExpandingButtonGroup"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcExpandingButtonGroup(
+  bool Expanded = false,
+  ArcIconName TriggerIcon = ArcIconName.Plus,
+  ArcIconName ExpandedIcon = ArcIconName.X,
+  string TriggerLabel = "",
+  IReadOnlyList<ArcButtonItem>? Items = null,
+  ArcOrientation Orientation = ArcOrientation.Horizontal,
+  ArcControlSize Size = ArcControlSize.Medium,
+  bool Disabled = false,
+  Action<bool>? OnExpandedChange = null,
+  Action<ArcButtonItem>? OnItemClick = null
+) {
+  return (
+    <div class="arc-exp-group"
+         class:arc-exp-group-vertical={Orientation == ArcOrientation.Vertical}
+         class:arc-exp-group-expanded={Expanded}
+         data-expanded={Expanded ? "true" : "false"}
+         onKeyDown={HandleKeyDown}>
+      <button class="arc-exp-trigger"
+              class:arc-exp-trigger-expanded={Expanded}
+              class:arc-exp-btn-sm={Size == ArcControlSize.Small}
+              class:arc-exp-btn-lg={Size == ArcControlSize.Large}
+              state:disabled={EffectiveDisabled}
+              tabindex={EffectiveDisabled ? -1 : 0}
+              onClick={HandleTriggerClick}>
+        <ArcIcon Name={Expanded ? ExpandedIcon : TriggerIcon} Size={ResolvedIconSize} />
+        @if (!string.IsNullOrEmpty(TriggerLabel)) {
+          <text class="arc-exp-label">{TriggerLabel}</text>
+        }
+      </button>
+      @if (Expanded) {
+        <div class="arc-exp-items"
+             class:arc-exp-items-vertical={Orientation == ArcOrientation.Vertical}>
+          @for (var item in SafeItems; key: item.Key) {
+            <button class="arc-exp-item"
+                    class:arc-exp-item-danger={item.Danger}
+                    class:arc-exp-btn-sm={Size == ArcControlSize.Small}
+                    class:arc-exp-btn-lg={Size == ArcControlSize.Large}
+                    state:disabled={EffectiveDisabled || item.Disabled}
+                    tabindex={EffectiveDisabled || item.Disabled ? -1 : 0}
+                    onClick={() => SelectItem(item)}>
+              @if (item.Icon != ArcIconName.None) {
+                <ArcIcon Name={item.Icon} Size={ResolvedIconSize} />
+              }
+              @if (!string.IsNullOrEmpty(item.Label)) {
+                <text class="arc-exp-label">{item.Label}</text>
+              }
+            </button>
+          }
+          <slot />
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcButtonToken">
+.arc-exp-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space1};
+
+  &.arc-exp-group-vertical {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+.arc-exp-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Global.Space1};
+  height: {token.HeightMD};
+  padding: 0px {token.PaddingXMD};
+  border-radius: {token.RadiusControl};
+  border-width: {token.EdgeWidth};
+  border-color: {token.DefaultBorder};
+  background: {token.DefaultBg};
+  color: {token.DefaultColor};
+  font-size: {token.FontSizeMD};
+  font-weight: {token.FontWeight};
+  box-shadow: {token.RestingShadow};
+
+  &:hover {
+    background: {token.DefaultBgHover};
+    border-color: {token.DefaultBorderHover};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-exp-trigger-expanded {
+    background: {token.ActiveBg};
+    border-color: {token.ActiveColor};
+    color: {token.ActiveColor};
+  }
+}
+
+.arc-exp-items {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space1};
+  padding: 2px;
+  border-radius: {token.RadiusControl};
+  border-width: {token.EdgeWidth};
+  border-color: {token.DefaultBorder};
+  background: {token.SecondaryBg};
+
+  &.arc-exp-items-vertical {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+.arc-exp-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Global.Space1};
+  height: {token.HeightMD};
+  padding: 0px {token.PaddingXSM};
+  border-radius: {token.Global.RadiusSM};
+  border-width: 0px;
+  background: transparent;
+  color: {token.DefaultColor};
+  font-size: {token.FontSizeSM};
+  font-weight: {token.FontWeight};
+
+  &:hover {
+    background: {token.GhostBgHover};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &:disabled {
+    opacity: {token.DisabledOpacity};
+  }
+
+  &.arc-exp-item-danger {
+    color: {token.DangerText};
+
+    &:hover {
+      background: {token.DangerSubtle};
+    }
+  }
+}
+
+.arc-exp-btn-sm {
+  height: {token.HeightSM};
+  padding: 0px {token.PaddingXSM};
+  font-size: {token.FontSizeSM};
+}
+
+.arc-exp-btn-lg {
+  height: {token.HeightLG};
+  padding: 0px {token.PaddingXLG};
+  font-size: {token.FontSizeLG};
+}
+
+.arc-exp-label {
+  font-weight: {token.FontWeight};
+  line-height: 1.2;
+}
+</style>

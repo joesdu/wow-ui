@@ -1,12 +1,14 @@
-@namespace WowUI.AntDesign
-@inherits WowComponent
-@stylekey "AntPopover"
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits WowComponent;
+@stylekey "AntPopover";
+@using WowUI.Core;
+@using WowUI.Style;
 
-<template>
-  <span class="ant-popover-trigger" />
-</template>
+@component AntPopover() {
+  return (
+    <span class="ant-popover-trigger" />
+  );
+}
 
 <style scoped lang="less" token="PopoverToken">
 .ant-popover-trigger {

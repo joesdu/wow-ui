@@ -1,0 +1,268 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcCommentThread"
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcCommentThread(
+  bool AllowReply = true,
+  string ReplyPlaceholder = "Write a reply...",
+  Action<string?, string>? OnSubmitReply = null,
+  Action<ArcCommentItem>? OnLike = null
+) {
+  return (
+    <div class="arc-comment-thread">
+      <div class="arc-comment-list">
+        @for (var row in FlattenedComments; key: row.Key) {
+          <div class="arc-comment-row"
+               class:arc-comment-row-nested={row.Depth > 0}
+               style:margin={row.IndentMargin}>
+            <ArcAvatar Name={row.Item.Author}
+                       Initials={row.Item.AuthorInitials}
+                       ImageUrl={row.Item.AuthorImageUrl}
+                       Size={row.Depth > 0 ? ArcAvatarSize.SM : ArcAvatarSize.MD} />
+            <div class="arc-comment-content">
+              <div class="arc-comment-meta">
+                <text class="arc-comment-author">{row.Item.Author}</text>
+                @if (!string.IsNullOrEmpty(row.Item.Timestamp)) {
+                  <text class="arc-comment-time">{row.Item.Timestamp}</text>
+                }
+              </div>
+              <text class="arc-comment-body">{row.Item.Body}</text>
+              <div class="arc-comment-actions">
+                <button class="arc-comment-action-btn"
+                        class:arc-comment-action-liked={row.IsLiked}
+                        tabindex="0"
+                        onClick={() => ToggleLike(row.Item)}>
+                  <ArcIcon Name={ArcIconName.ThumbsUp} Size={12f} />
+                  @if (row.LikeCount > 0) {
+                    <text class="arc-comment-action-text">{row.LikeCountText}</text>
+                  } @else {
+                    <text class="arc-comment-action-text">Like</text>
+                  }
+                </button>
+                @if (AllowReply) {
+                  <button class="arc-comment-action-btn"
+                          class:arc-comment-action-replying={string.Equals(ActiveReplyParentId, row.Item.Id, StringComparison.Ordinal)}
+                          tabindex="0"
+                          onClick={() => StartReply(row.Item.Id)}>
+                    <ArcIcon Name={ArcIconName.Reply} Size={12f} />
+                    <text class="arc-comment-action-text">Reply</text>
+                  </button>
+                }
+              </div>
+            </div>
+          </div>
+        }
+      </div>
+      @if (AllowReply) {
+        <div class="arc-comment-composer">
+          @if (!string.IsNullOrEmpty(ActiveReplyBanner)) {
+            <div class="arc-comment-reply-banner">
+              <text class="arc-comment-reply-target">{ActiveReplyBanner}</text>
+              <button class="arc-comment-cancel-btn" tabindex="0" onClick={CancelReply}>
+                <ArcIcon Name={ArcIconName.X} Size={12f} />
+              </button>
+            </div>
+          }
+          <div class="arc-comment-input-row">
+            <input ref={_composerInputNode}
+                   class="arc-comment-input"
+                   bind:value={ReplyDraft}
+                   onKeyDown={HandleComposerKeyDown} />
+            <button class="arc-comment-submit"
+                    state:disabled={string.IsNullOrWhiteSpace(ReplyDraft)}
+                    tabindex="0"
+                    onClick={HandleSubmitClick}>
+              <ArcIcon Name={ArcIconName.Send} Size={13f} />
+              <text class="arc-comment-submit-text">Reply</text>
+            </button>
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-comment-thread {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space4};
+  color: {token.Foreground};
+}
+
+.arc-comment-list {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+}
+
+.arc-comment-row {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: {token.Space3};
+  padding: {token.Space3};
+  border-radius: {token.RadiusPanel};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  background: {token.Surface};
+
+  &.arc-comment-row-nested {
+    background: {token.SurfaceMuted};
+  }
+}
+
+.arc-comment-content {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: {token.Space1};
+}
+
+.arc-comment-meta {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-comment-author {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-comment-time {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-comment-body {
+  font-size: {token.TypeBase};
+  line-height: {token.LeadingBody};
+  color: {token.Foreground};
+}
+
+.arc-comment-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  margin: {token.Space1} 0px 0px 0px;
+}
+
+.arc-comment-action-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: {token.RadiusSM};
+  background: transparent;
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    color: {token.Foreground};
+  }
+
+  &.arc-comment-action-liked,
+  &.arc-comment-action-replying {
+    background: {token.AccentSubtle};
+    color: {token.Accent};
+  }
+}
+
+.arc-comment-action-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-comment-composer {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+  padding: {token.Space3};
+  border-radius: {token.RadiusPanel};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  background: {token.Surface};
+}
+
+.arc-comment-reply-banner {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px;
+  border-radius: {token.RadiusSM};
+  background: {token.AccentSubtle};
+  color: {token.Accent};
+}
+
+.arc-comment-reply-target {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Accent};
+}
+
+.arc-comment-cancel-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: {token.RadiusXS};
+  background: transparent;
+  color: {token.Accent};
+}
+
+.arc-comment-input-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-comment-input {
+  flex-grow: 1;
+  height: {token.ControlSizeMD};
+  padding: 0px {token.Space3};
+  border-radius: {token.RadiusControl};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  background: {token.Background};
+  color: {token.Foreground};
+  font-size: {token.TypeSM};
+}
+
+.arc-comment-submit {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: {token.ControlSizeMD};
+  padding: 0px {token.Space3};
+  border-radius: {token.RadiusControl};
+  background: {token.Accent};
+  color: {token.AccentForeground};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.AccentStrong};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-comment-submit-text {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightMedium};
+  color: {token.AccentForeground};
+}
+</style>

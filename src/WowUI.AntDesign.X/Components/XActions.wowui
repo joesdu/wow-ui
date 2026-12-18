@@ -1,0 +1,96 @@
+@namespace WowUI.AntDesign.X;
+@inherits XComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component XActions(
+  IReadOnlyList<XActionItem>? Items,
+  XActionVariant Variant = XActionVariant.Default,
+  Action<string, XActionItem>? OnClick
+) {
+  return (
+    <div class="x-actions"
+         class:x-actions-filled={Variant == XActionVariant.Filled}
+         class:x-actions-borderless={Variant == XActionVariant.Borderless}
+         data-variant={VariantName}>
+      @for (var item in EffectiveItems; key: item.Key) {
+        <button class="x-action-btn"
+                class:x-action-active={item.Active}
+                class:x-action-danger={item.Danger}
+                data-action-key={item.Key}
+                state:disabled={item.Disabled}
+                tabindex={item.Disabled ? -1 : 0}
+                onClick={() => TriggerAction(item)}>
+          @if (!string.IsNullOrEmpty(item.IconGlyph)) {
+            <text class="x-action-icon">{item.IconGlyph}</text>
+          }
+          @if (!string.IsNullOrEmpty(item.Label)) {
+            <text class="x-action-label">{item.Label}</text>
+          }
+        </button>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="XThemeToken">
+.x-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+}
+
+.x-action-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0px 8px;
+  border-radius: 6px;
+  border-width: 1px;
+  border-color: {token.BubbleBorderColor};
+  background: {token.Alias.ColorBgContainer};
+  color: {token.Alias.ColorTextSecondary};
+
+  &:hover {
+    background: {token.Alias.ColorFillTertiary};
+    color: {token.Alias.ColorText};
+  }
+
+  &.x-action-active {
+    background: {token.Alias.ColorPrimaryBg};
+    border-color: {token.Alias.ColorPrimaryBorder};
+    color: {token.Alias.ColorPrimary};
+  }
+
+  &.x-action-danger {
+    color: {token.Alias.ColorError};
+    border-color: {token.Alias.ColorErrorBorder};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.x-actions-filled .x-action-btn {
+  border-width: 0px;
+  background: {token.SourceChipBg};
+}
+
+.x-actions-borderless .x-action-btn {
+  border-width: 0px;
+  background: transparent;
+}
+
+.x-action-icon {
+  font-size: {token.Alias.FontSizeSM};
+}
+
+.x-action-label {
+  font-size: {token.Alias.FontSizeSM};
+}
+</style>

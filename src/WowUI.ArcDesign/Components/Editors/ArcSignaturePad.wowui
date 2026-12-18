@@ -1,0 +1,147 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcSignaturePad"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcSignaturePad(
+  IReadOnlyList<ArcSignatureStroke>? Strokes = null,
+  float StrokeWidth = 2.5f,
+  float WidthPx = 420f,
+  float HeightPx = 180f,
+  bool Disabled = false,
+  string Placeholder = "Sign here",
+  Action<IReadOnlyList<ArcSignatureStroke>>? OnStrokesChanged = null
+) {
+  return (
+    <div class="arc-signature-pad" class:arc-signature-pad-disabled={Disabled}>
+      <div class="arc-signature-stage"
+           style:width={EffectiveWidthPx}
+           style:height={EffectiveHeightPx}>
+        @if (IsEmpty && !string.IsNullOrEmpty(Placeholder)) {
+          <div class="arc-signature-placeholder">
+            <text class="arc-signature-placeholder-text">{Placeholder}</text>
+          </div>
+        }
+        <path ref={_canvasNode}
+              class="arc-signature-canvas"
+              style:width={EffectiveWidthPx}
+              style:height={EffectiveHeightPx}
+              onPointerDown={HandlePointerDown}
+              onPointerMove={HandlePointerMove}
+              onPointerUp={HandlePointerUp}
+              onPointerCancel={HandlePointerCancel} />
+      </div>
+      <div class="arc-signature-toolbar" style:width={EffectiveWidthPx}>
+        <text class="arc-signature-meta">{StrokeSummary}</text>
+        <div class="arc-signature-actions">
+          <button class="arc-signature-btn"
+                  state:disabled={Disabled || IsEmpty}
+                  tabindex={Disabled || IsEmpty ? -1 : 0}
+                  onClick={Undo}>
+            <ArcIcon Name={ArcIconName.Undo2} Size={13f} />
+            <text class="arc-signature-btn-text">Undo</text>
+          </button>
+          <button class="arc-signature-btn"
+                  state:disabled={Disabled || IsEmpty}
+                  tabindex={Disabled || IsEmpty ? -1 : 0}
+                  onClick={Clear}>
+            <ArcIcon Name={ArcIconName.Eraser} Size={13f} />
+            <text class="arc-signature-btn-text">Clear</text>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcEditorToken">
+.arc-signature-pad {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space2};
+
+  &.arc-signature-pad-disabled {
+    opacity: 0.55;
+  }
+}
+
+.arc-signature-stage {
+  display: flex;
+  position: relative;
+  background: {token.CanvasBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderStrong};
+  border-radius: {token.RadiusPanel};
+  overflow: hidden;
+}
+
+.arc-signature-placeholder {
+  display: flex;
+  position: absolute;
+  inset: 0px;
+  align-items: center;
+  justify-content: center;
+}
+
+.arc-signature-placeholder-text {
+  font-size: {token.TypeSM};
+  color: {token.TextMuted};
+}
+
+.arc-signature-canvas {
+  position: absolute;
+  inset: 0px;
+  color: {token.InkColor};
+}
+
+.arc-signature-toolbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-signature-meta {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-signature-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+}
+
+.arc-signature-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space2};
+  gap: {token.Space1};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    color: {token.Foreground};
+  }
+
+  &:disabled {
+    opacity: 0.4;
+  }
+}
+
+.arc-signature-btn-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+}
+</style>

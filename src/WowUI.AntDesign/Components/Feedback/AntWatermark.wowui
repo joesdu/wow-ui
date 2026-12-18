@@ -1,39 +1,41 @@
-@namespace WowUI.AntDesign
-@inherits AntComponentBase
-@using System.Collections.Generic
-@using WowUI.Core
-@using WowUI.Style
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
 
-@param string Content = "Ant Design"
-@param float Rotate = -22f
-@param float FontSize = 16f
-@param ColorRgba? FontColor
-@param float GapX = 100f
-@param float GapY = 64f
-@param int Rows = 3
-@param int Columns = 3
-@param int ZIndex = 9
-
-<template>
-  <div class="ant-watermark-container">
-    <div class="ant-watermark-content">
-      <slot />
+@component AntWatermark(
+  string Content = "Ant Design",
+  float Rotate = -22f,
+  float FontSize = 16f,
+  ColorRgba? FontColor,
+  float GapX = 100f,
+  float GapY = 64f,
+  int Rows = 3,
+  int Columns = 3,
+  int ZIndex = 9
+) {
+  return (
+    <div class="ant-watermark-container">
+      <div class="ant-watermark-content">
+        <slot />
+      </div>
+      <div ref={_overlayNode} class="ant-watermark-overlay" style:gap={GapY}>
+        @for (var row in RowIndices; key: row) {
+          <div class="ant-watermark-row" style:gap={GapX}>
+            @for (var col in ColIndices; key: col) {
+              <div class="ant-watermark-tile" style:rotate={Rotate}>
+                @for (var line in ContentLines; key: line.Index) {
+                  <text class="ant-watermark-text" style:fontSize={FontSize}>{line.Text}</text>
+                }
+              </div>
+            }
+          </div>
+        }
+      </div>
     </div>
-    <div ref={_overlayNode} class="ant-watermark-overlay" style:gap={GapY}>
-      @for (var row in RowIndices; key: row) {
-        <div class="ant-watermark-row" style:gap={GapX}>
-          @for (var col in ColIndices; key: col) {
-            <div class="ant-watermark-tile" style:rotate={Rotate}>
-              @for (var line in ContentLines; key: line.Index) {
-                <text class="ant-watermark-text" style:fontSize={FontSize}>{line.Text}</text>
-              }
-            </div>
-          }
-        </div>
-      }
-    </div>
-  </div>
-</template>
+  );
+}
 
 <style scoped lang="less" token="AliasToken">
 .ant-watermark-container {

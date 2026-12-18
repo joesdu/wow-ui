@@ -1,0 +1,98 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcPadlockToggle"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcPadlockToggle(
+  bool Locked = true,
+  string LockedLabel = "Locked",
+  string UnlockedLabel = "Unlocked",
+  Action<bool>? OnLockChange = null
+) {
+  return (
+    <button class="arc-padlock-toggle"
+            class:arc-padlock-locked={Locked}
+            class:arc-padlock-unlocked={!Locked}
+            state:checked={Locked}
+            tabindex="0"
+            onClick={Toggle}
+            onKeyDown={HandleKeyDown}>
+      <div class="arc-padlock-track">
+        <div class="arc-padlock-thumb" style:translateX={ThumbOffsetX}>
+          <path ref={_lockIconNode} class="arc-padlock-vector" />
+        </div>
+      </div>
+      <text class="arc-padlock-label">{ActiveLabel}</text>
+    </button>
+  );
+}
+
+<style scoped lang="less" token="ArcSpecialToken">
+.arc-padlock-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space3};
+  height: {token.ControlSizeMD};
+  padding: 0px {token.Space3} 0px {token.Space1};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPill};
+  background: {token.Surface};
+  color: {token.Foreground};
+  box-shadow: {token.ShadowResting};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &:focus-visible {
+    box-shadow: {token.FocusShadow};
+  }
+
+  &.arc-padlock-locked {
+    border-color: {token.Accent};
+    background: {token.AccentSubtle};
+  }
+}
+
+.arc-padlock-track {
+  display: flex;
+  position: relative;
+  flex-direction: row;
+  align-items: center;
+  width: 52px;
+  height: 28px;
+  padding: 2px;
+  border-radius: {token.RadiusPill};
+  background: {token.ControlTrack};
+}
+
+.arc-padlock-locked .arc-padlock-track {
+  background: {token.Accent};
+}
+
+.arc-padlock-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: {token.RadiusPill};
+  background: {token.SurfaceRaised};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-padlock-vector {
+  display: flex;
+  width: 16px;
+  height: 16px;
+}
+
+.arc-padlock-label {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+</style>

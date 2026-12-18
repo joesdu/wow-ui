@@ -1,0 +1,220 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcDateRangePicker"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcDateRangePicker(
+  DateOnly? StartDate = null,
+  DateOnly? EndDate = null,
+  bool Open = false,
+  bool Disabled = false,
+  ArcControlSize Size = ArcControlSize.Medium,
+  Action<DateOnly?, DateOnly?>? OnRangeChange = null
+) {
+  return (
+    <div class="arc-date-range"
+         class:arc-date-range-open={Open}
+         class:arc-date-range-disabled={Disabled}>
+      <button ref={_triggerNode}
+              class="arc-date-range-trigger"
+              class:arc-date-range-sm={Size == ArcControlSize.Small}
+              class:arc-date-range-lg={Size == ArcControlSize.Large}
+              class:arc-date-range-open={Open}
+              state:disabled={Disabled}
+              tabindex={Disabled ? -1 : 0}
+              onClick={HandleTriggerClick}
+              onKeyDown={HandleKeyDown}>
+        <div class="arc-date-range-fields">
+          <text class="arc-date-range-text" class:arc-date-range-placeholder={!StartDate.HasValue}>{StartDisplayText}</text>
+          <ArcIcon Name={ArcIconName.ArrowRight} Size={13f} />
+          <text class="arc-date-range-text" class:arc-date-range-placeholder={!EndDate.HasValue}>{EndDisplayText}</text>
+        </div>
+        <div class="arc-date-range-suffix">
+          @if (AllowClear && !Disabled && (StartDate.HasValue || EndDate.HasValue)) {
+            <button class="arc-date-range-clear" tabindex="-1" onClick={HandleClearClick}>
+              <ArcIcon Name={ArcIconName.X} Size={13f} />
+            </button>
+          }
+          <ArcIcon Name={ArcIconName.CalendarRange} Size={14f} />
+        </div>
+      </button>
+
+      @if (Open) {
+        <div class="arc-date-range-popup">
+          <ArcCalendar SelectedDate={EndDate ?? StartDate}
+                       DisplayMonth={StartDate ?? Today}
+                       RangeStart={StartDate}
+                       RangeEnd={EndDate}
+                       MinDate={MinDate}
+                       MaxDate={MaxDate}
+                       DisabledDate={DisabledDate}
+                       TimeProvider={TimeProvider}
+                       ShowHeader={true}
+                       OnSelect={HandleDatePick} />
+          <div class="arc-date-range-footer">
+            <div class="arc-date-range-presets">
+              <button class="arc-date-range-preset-btn" tabindex="0" onClick={SelectLast7Days}>
+                <text class="arc-date-range-preset-text">Last 7d</text>
+              </button>
+              <button class="arc-date-range-preset-btn" tabindex="0" onClick={SelectThisMonth}>
+                <text class="arc-date-range-preset-text">This Month</text>
+              </button>
+            </div>
+            @if (AllowClear && (StartDate.HasValue || EndDate.HasValue)) {
+              <button class="arc-date-range-preset-btn" tabindex="0" onClick={Clear}>
+                <text class="arc-date-range-clear-text">{ClearLabel}</text>
+              </button>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcPickerToken">
+.arc-date-range {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  min-width: 260px;
+  gap: {token.Global.Space1};
+
+  &.arc-date-range-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-date-range-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  height: {token.ControlHeightMD};
+  padding: 0px {token.Global.Space3};
+  gap: {token.Global.Space2};
+  background: {token.TriggerBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.TriggerBorder};
+  border-radius: {token.ControlRadius};
+  color: {token.Global.Foreground};
+
+  &:hover {
+    border-color: {token.TriggerHoverBorder};
+  }
+
+  &.arc-date-range-open {
+    border-color: {token.Global.Accent};
+  }
+
+  &.arc-date-range-sm {
+    height: {token.ControlHeightSM};
+  }
+
+  &.arc-date-range-lg {
+    height: {token.ControlHeightLG};
+  }
+
+  &:disabled {
+    opacity: 0.55;
+  }
+}
+
+.arc-date-range-fields {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  gap: {token.Global.Space2};
+  color: {token.Global.TextMuted};
+}
+
+.arc-date-range-text {
+  font-size: {token.Global.TypeSM};
+  color: {token.Global.Foreground};
+
+  &.arc-date-range-placeholder {
+    color: {token.Global.TextMuted};
+  }
+}
+
+.arc-date-range-suffix {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: {token.Global.Space1};
+  color: {token.Global.TextMuted};
+}
+
+.arc-date-range-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: {token.Global.RadiusXS};
+  background: transparent;
+  color: {token.Global.TextMuted};
+
+  &:hover {
+    background: {token.CellHoverBg};
+    color: {token.Global.Foreground};
+  }
+}
+
+.arc-date-range-popup {
+  display: flex;
+  flex-direction: column;
+  width: {token.PanelWidth};
+  background: {token.PanelBg};
+  border-radius: {token.PanelRadius};
+  box-shadow: {token.PanelShadow};
+  overflow: hidden;
+  z-index: 40;
+}
+
+.arc-date-range-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Global.Space2} {token.Global.Space3};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.BorderSubtle};
+  background: {token.PanelBg};
+}
+
+.arc-date-range-presets {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space1};
+}
+
+.arc-date-range-preset-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0px {token.Global.Space2};
+  border-radius: {token.CellRadius};
+  background: transparent;
+
+  &:hover {
+    background: {token.CellHoverBg};
+  }
+}
+
+.arc-date-range-preset-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.Accent};
+}
+
+.arc-date-range-clear-text {
+  font-size: {token.Global.TypeXS};
+  color: {token.Global.TextSecondary};
+}
+</style>

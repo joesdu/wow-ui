@@ -1,0 +1,167 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcCard"
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcCard(
+  string? Title = null,
+  string? Subtitle = null,
+  ArcCardVariant Variant = ArcCardVariant.Default,
+  bool Hoverable = false,
+  bool Compact = false,
+  bool Clickable = false,
+  Action? OnClick = null
+) {
+  return (
+    <div class="arc-card"
+         class:arc-card-elevated={Variant == ArcCardVariant.Elevated}
+         class:arc-card-muted={Variant == ArcCardVariant.Muted}
+         class:arc-card-outline={Variant == ArcCardVariant.Outline}
+         class:arc-card-hoverable={Hoverable || Clickable}
+         class:arc-card-compact={Compact}
+         class:arc-card-clickable={Clickable}
+         tabindex={Clickable ? 0 : -1}
+         onClick={HandleClick}
+         onKeyDown={HandleKeyDown}>
+      @if (HasHeader) {
+        <div class="arc-card-header">
+          <div class="arc-card-header-main">
+            <slot name="header">
+              @if (!string.IsNullOrEmpty(Title)) {
+                <text class="arc-card-title">{Title}</text>
+              }
+              @if (!string.IsNullOrEmpty(Subtitle)) {
+                <text class="arc-card-subtitle">{Subtitle}</text>
+              }
+            </slot>
+          </div>
+          @if (HasSlot("extra")) {
+            <div class="arc-card-extra">
+              <slot name="extra" />
+            </div>
+          }
+        </div>
+        <div class="arc-card-divider" />
+      }
+      <div class="arc-card-body">
+        <slot />
+      </div>
+      @if (HasSlot("footer")) {
+        <div class="arc-card-divider" />
+        <div class="arc-card-footer">
+          <slot name="footer" />
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcCardToken">
+.arc-card {
+  display: flex;
+  flex-direction: column;
+  background: {token.SurfaceBg};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderColor};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+
+  &.arc-card-elevated {
+    background: {token.SurfaceRaisedBg};
+    border-color: {token.BorderSubtleColor};
+    box-shadow: {token.ShadowRaised};
+  }
+
+  &.arc-card-muted {
+    background: {token.SurfaceMutedBg};
+    border-color: {token.BorderSubtleColor};
+    box-shadow: none;
+  }
+
+  &.arc-card-outline {
+    background: transparent;
+    border-color: {token.BorderColor};
+    box-shadow: none;
+  }
+
+  &.arc-card-hoverable:hover {
+    border-color: {token.BorderHoverColor};
+    box-shadow: {token.ShadowRaised};
+  }
+}
+
+.arc-card-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.HeaderGap};
+  padding: {token.Padding};
+}
+
+.arc-card-compact .arc-card-header {
+  padding: {token.PaddingCompact};
+}
+
+.arc-card-header-main {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 2px;
+}
+
+.arc-card-title {
+  font-size: {token.Global.TypeBase};
+  font-weight: {token.Global.WeightSemibold};
+  line-height: {token.Global.LeadingDisplay};
+  color: {token.Foreground};
+}
+
+.arc-card-subtitle {
+  font-size: {token.Global.TypeSM};
+  line-height: {token.Global.LeadingBody};
+  color: {token.SecondaryText};
+}
+
+.arc-card-extra {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space2};
+  flex-shrink: 0;
+}
+
+.arc-card-divider {
+  height: 1px;
+  background: {token.BorderSubtleColor};
+  flex-shrink: 0;
+}
+
+.arc-card-body {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Padding};
+  gap: {token.Global.Space3};
+}
+
+.arc-card-compact .arc-card-body {
+  padding: {token.PaddingCompact};
+  gap: {token.Global.Space2};
+}
+
+.arc-card-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  gap: {token.Global.Space2};
+  padding: {token.PaddingCompact} {token.Padding};
+}
+
+.arc-card-compact .arc-card-footer {
+  padding: {token.Global.Space2} {token.PaddingCompact};
+}
+</style>

@@ -1,0 +1,126 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcResizablePanels"
+@using System;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcResizablePanels(
+  ArcSplitOrientation Orientation = ArcSplitOrientation.Horizontal,
+  float SplitRatio = 0.5f,
+  float MinRatio = 0.1f,
+  float MaxRatio = 0.9f,
+  bool Collapsible = false,
+  float ContainerSizePx = 600f,
+  Action<float>? OnSplitChange = null
+) {
+  return (
+    <div ref={_rootNode}
+         class="arc-split"
+         class:arc-split-vertical={Orientation == ArcSplitOrientation.Vertical}
+         onPointerMove={HandlePointerMove}
+         onPointerUp={HandlePointerUp}
+         onPointerCancel={HandlePointerCancel}>
+      <div ref={_firstPaneNode} class="arc-split-pane arc-split-first">
+        <slot name="first" />
+      </div>
+      <div ref={_dividerNode}
+           class="arc-split-divider"
+           class:arc-split-divider-dragging={IsDragging}
+           tabindex="0"
+           onPointerDown={HandleDividerPointerDown}
+           onKeyDown={HandleDividerKeyDown}>
+        <ArcIcon Name={Orientation == ArcSplitOrientation.Vertical ? ArcIconName.GripHorizontal : ArcIconName.GripVertical} Size={12f} />
+        @if (Collapsible) {
+          <button class="arc-split-collapse-btn"
+                  tabindex="0"
+                  onPointerDown={StopCollapsePointerDown}
+                  onClick={HandleCollapseClick}>
+            <ArcIcon Name={CollapseIconName} Size={11f} />
+          </button>
+        }
+      </div>
+      <div ref={_secondPaneNode} class="arc-split-pane arc-split-second">
+        <slot name="second" />
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-split {
+  display: flex;
+  flex-direction: row;
+  flex-grow: 1;
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  overflow: hidden;
+
+  &.arc-split-vertical {
+    flex-direction: column;
+  }
+}
+
+.arc-split-pane {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.arc-split-first {
+  flex-shrink: 0;
+}
+
+.arc-split-second {
+  flex-grow: 1;
+  min-width: 0px;
+  min-height: 0px;
+}
+
+.arc-split-divider {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 8px;
+  gap: {token.Space1};
+  background: {token.SurfaceMuted};
+  border-width: 0px 1px 0px 1px;
+  border-color: {token.BorderSubtle};
+  color: {token.TextMuted};
+  flex-shrink: 0;
+
+  &:hover,
+  &.arc-split-divider-dragging {
+    background: {token.AccentSubtle};
+    color: {token.AccentStrong};
+  }
+}
+
+.arc-split-vertical .arc-split-divider {
+  flex-direction: row;
+  width: auto;
+  height: 8px;
+  border-width: 1px 0px 1px 0px;
+}
+
+.arc-split-collapse-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: {token.RadiusSM};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  color: {token.TextSecondary};
+
+  &:hover {
+    border-color: {token.Accent};
+    color: {token.AccentStrong};
+  }
+}
+</style>
