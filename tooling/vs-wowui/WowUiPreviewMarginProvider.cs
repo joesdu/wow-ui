@@ -48,6 +48,7 @@ namespace WowUI.VisualStudio
 
         private readonly IWpfTextView _textView;
         private readonly ITextDocument? _textDocument;
+        private readonly ResourceDictionary _marginThemeResources;
         private readonly Grid _rootGrid;
         private readonly ColumnDefinition _previewColumn;
         private readonly GridSplitter _splitter;
@@ -64,7 +65,12 @@ namespace WowUI.VisualStudio
             _textView = textView;
             documentFactory.TryGetTextDocument(textView.TextDataModel.DocumentBuffer, out _textDocument);
 
+            var isDark = WowUiVsTheme.IsDarkBrush(_textView.Background, out var editorBg);
+            _marginThemeResources = WowUiVsTheme.CreateResourceDictionary(isDark, editorBg);
+
             _rootGrid = new Grid();
+            _rootGrid.Resources.MergedDictionaries.Add(_marginThemeResources);
+            _rootGrid.SetResourceReference(Grid.BackgroundProperty, "WowBgToolbar");
             _rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             _rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             _previewColumn = new ColumnDefinition { Width = new GridLength(0) };
@@ -74,11 +80,8 @@ namespace WowUI.VisualStudio
             {
                 Content = "Preview",
                 LayoutTransform = new RotateTransform(90),
-                Padding = new Thickness(8, 4, 8, 4),
+                Padding = new Thickness(10, 4, 10, 4),
                 Margin = new Thickness(0),
-                Background = new SolidColorBrush(Color.FromRgb(37, 37, 38)),
-                Foreground = new SolidColorBrush(Color.FromRgb(220, 220, 220)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(63, 63, 70)),
                 BorderThickness = new Thickness(1, 0, 0, 0),
                 ToolTip = "Toggle WowUI Live Interactive Preview Split Pane"
             };
@@ -91,18 +94,18 @@ namespace WowUI.VisualStudio
                 Width = 4,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Stretch,
-                Background = new SolidColorBrush(Color.FromRgb(63, 63, 70)),
                 Visibility = Visibility.Collapsed
             };
+            _splitter.SetResourceReference(GridSplitter.BackgroundProperty, "WowBorder");
             Grid.SetColumn(_splitter, 1);
             _rootGrid.Children.Add(_splitter);
 
             _previewContainer = new Border
             {
                 Visibility = Visibility.Collapsed,
-                BorderBrush = new SolidColorBrush(Color.FromRgb(63, 63, 70)),
                 BorderThickness = new Thickness(1, 0, 0, 0)
             };
+            _previewContainer.SetResourceReference(Border.BorderBrushProperty, "WowBorder");
             Grid.SetColumn(_previewContainer, 2);
             _rootGrid.Children.Add(_previewContainer);
 
@@ -117,10 +120,19 @@ namespace WowUI.VisualStudio
             };
 
             _textView.TextBuffer.Changed += OnTextBufferChanged;
+            _textView.BackgroundBrushChanged += OnEditorBackgroundBrushChanged;
             if (_textDocument != null)
             {
                 _textDocument.FileActionOccurred += OnDocumentFileActionOccurred;
             }
+        }
+
+        private void OnEditorBackgroundBrushChanged(object? sender, BackgroundBrushChangedEventArgs e)
+        {
+            if (_disposed) return;
+            var isDark = WowUiVsTheme.IsDarkBrush(e.NewBackgroundBrush ?? _textView.Background, out var editorBg);
+            WowUiVsTheme.UpdatePalette(_marginThemeResources, isDark, editorBg);
+            _previewControl?.ApplyIdeTheme(isDark, editorBg);
         }
 
         public FrameworkElement VisualElement => _rootGrid;
@@ -139,14 +151,18 @@ namespace WowUI.VisualStudio
             {
                 if (_previewControl == null)
                 {
-                    _previewControl = new WowUiPreviewControl();
+                    var isDark = WowUiVsTheme.IsDarkBrush(_textView.Background, out var editorBg);
+                    _previewControl = new WowUiPreviewControl(isDark, editorBg);
                     _previewControl.RevealSourceRequested += OnRevealSourceRequested;
                     _previewContainer.Child = _previewControl;
                 }
 
                 _splitter.Visibility = Visibility.Visible;
                 _previewContainer.Visibility = Visibility.Visible;
-                _previewColumn.Width = new GridLength(520);
+                var preferredWidth = _textView.ViewportWidth > 400
+                    ? Math.Max(560.0, Math.Min(960.0, Math.Round(_textView.ViewportWidth * 0.46)))
+                    : 640.0;
+                _previewColumn.Width = new GridLength(preferredWidth);
                 _toggleButton.Content = "Hide Preview";
 
                 var filePath = _textDocument?.FilePath ?? string.Empty;
@@ -216,6 +232,7 @@ namespace WowUI.VisualStudio
             _disposed = true;
             _debounceTimer.Stop();
             _textView.TextBuffer.Changed -= OnTextBufferChanged;
+            _textView.BackgroundBrushChanged -= OnEditorBackgroundBrushChanged;
             if (_textDocument != null)
             {
                 _textDocument.FileActionOccurred -= OnDocumentFileActionOccurred;

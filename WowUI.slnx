@@ -98,6 +98,7 @@
     <File Path="tooling/vs-wowui/WowUI.VisualStudio.csproj" />
     <File Path="tooling/vs-wowui/WowUiLanguageClient.cs" />
     <File Path="tooling/vs-wowui/WowUiPreviewHostClient.cs" />
+    <File Path="tooling/vs-wowui/WowUiVsTheme.cs" />
     <File Path="tooling/vs-wowui/WowUiPreviewControl.cs" />
     <File Path="tooling/vs-wowui/WowUiPreviewMarginProvider.cs" />
     <File Path="tooling/vs-wowui/source.extension.vsixmanifest" />

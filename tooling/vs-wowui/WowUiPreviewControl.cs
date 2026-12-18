@@ -21,6 +21,7 @@ namespace WowUI.VisualStudio
         private readonly WowUiPreviewHostClient _client = new WowUiPreviewHostClient();
         private readonly WowUiPreviewOptions _options = new WowUiPreviewOptions();
 
+        private readonly ResourceDictionary _themeResources;
         private readonly Border _modeBadge;
         private readonly TextBlock _modeBadgeText;
         private readonly ComboBox _themeCombo;
@@ -31,16 +32,21 @@ namespace WowUI.VisualStudio
         private readonly ToggleButton _modeToggle;
         private readonly Button _rebuildButton;
         private readonly TextBlock _metricsText;
+        private readonly ScrollViewer _scroller;
         private readonly Image _frameImage;
         private readonly Border _inspectHud;
         private readonly TextBlock _inspectHudText;
         private readonly ListBox _diagnosticsList;
         private readonly TextBlock _statusText;
+        private readonly System.Windows.Threading.DispatcherTimer _resizeDebounce;
 
         private string _filePath = string.Empty;
         private string _latestSource = string.Empty;
         private int _logicalWidth = 960;
         private int _logicalHeight = 640;
+        private bool _autoFitViewport = true;
+        private bool _ideIsDark = true;
+        private bool _followIdeTheme = true;
         private bool _updatingControls;
         private bool _started;
         private bool _disposed;
@@ -48,10 +54,15 @@ namespace WowUI.VisualStudio
 
         public event EventHandler<WowUiPreviewSourceLocation>? RevealSourceRequested;
 
-        public WowUiPreviewControl()
+        public WowUiPreviewControl(bool initialIdeIsDark = true, Color? editorBackground = null)
         {
-            Background = new SolidColorBrush(Color.FromRgb(30, 30, 30));
-            Foreground = new SolidColorBrush(Color.FromRgb(220, 220, 220));
+            _ideIsDark = initialIdeIsDark;
+            _options.Theme = initialIdeIsDark ? "dark" : "light";
+            _themeResources = WowUiVsTheme.CreateResourceDictionary(initialIdeIsDark, editorBackground);
+            Resources.MergedDictionaries.Add(_themeResources);
+
+            SetResourceReference(BackgroundProperty, "WowBgBase");
+            SetResourceReference(ForegroundProperty, "WowFgPrimary");
 
             var root = new Grid();
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -63,15 +74,15 @@ namespace WowUI.VisualStudio
             var toolbar = new WrapPanel
             {
                 Orientation = Orientation.Horizontal,
-                Margin = new Thickness(6, 5, 6, 5)
+                Margin = new Thickness(8, 6, 8, 6)
             };
             var toolbarBorder = new Border
             {
-                Background = new SolidColorBrush(Color.FromRgb(37, 37, 38)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(60, 60, 60)),
                 BorderThickness = new Thickness(0, 0, 0, 1),
                 Child = toolbar
             };
+            toolbarBorder.SetResourceReference(Border.BackgroundProperty, "WowBgToolbar");
+            toolbarBorder.SetResourceReference(Border.BorderBrushProperty, "WowBorder");
 
             _modeBadgeText = new TextBlock
             {
@@ -85,6 +96,7 @@ namespace WowUI.VisualStudio
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(8, 2, 8, 2),
                 Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center,
                 Background = new SolidColorBrush(Color.FromArgb(48, 22, 119, 255)),
                 BorderBrush = new SolidColorBrush(Color.FromArgb(128, 22, 119, 255)),
                 BorderThickness = new Thickness(1),
@@ -92,19 +104,19 @@ namespace WowUI.VisualStudio
             };
             toolbar.Children.Add(_modeBadge);
 
-            _themeCombo = CreateCombo(new[] { "light", "dark", "compact", "dark-compact" }, 98);
+            _themeCombo = CreateCombo(new[] { "auto (VS)", "light", "dark", "compact", "dark-compact" }, 104);
             _themeCombo.SelectionChanged += (_, _) => OnToolbarOptionsChanged();
             toolbar.Children.Add(_themeCombo);
 
-            _primaryCombo = CreateCombo(new[] { "Default (#1677FF)", "#722ED1", "#52C41A", "#FA541C", "#EB2F96" }, 122);
+            _primaryCombo = CreateCombo(new[] { "Default (#1677FF)", "#722ED1", "#52C41A", "#FA541C", "#EB2F96" }, 128);
             _primaryCombo.SelectionChanged += (_, _) => OnToolbarOptionsChanged();
             toolbar.Children.Add(_primaryCombo);
 
-            _viewportCombo = CreateCombo(new[] { "960x640", "1280x800", "768x1024", "390x844" }, 92);
+            _viewportCombo = CreateCombo(new[] { "Auto Fit", "960x640", "1280x800", "768x1024", "390x844" }, 96);
             _viewportCombo.SelectionChanged += (_, _) => OnToolbarOptionsChanged();
             toolbar.Children.Add(_viewportCombo);
 
-            _scenarioCombo = CreateCombo(Array.Empty<string>(), 140);
+            _scenarioCombo = CreateCombo(Array.Empty<string>(), 144);
             _scenarioCombo.SelectionChanged += (_, _) => OnToolbarOptionsChanged();
             toolbar.Children.Add(_scenarioCombo);
 
@@ -112,7 +124,6 @@ namespace WowUI.VisualStudio
             {
                 Content = "Inspect",
                 Margin = new Thickness(4, 0, 4, 0),
-                Padding = new Thickness(8, 2, 8, 2),
                 Height = 24
             };
             _inspectToggle.Checked += (_, _) => OnToolbarOptionsChanged();
@@ -123,7 +134,6 @@ namespace WowUI.VisualStudio
             {
                 Content = "Static Only",
                 Margin = new Thickness(0, 0, 4, 0),
-                Padding = new Thickness(8, 2, 8, 2),
                 Height = 24
             };
             _modeToggle.Checked += (_, _) => OnToolbarOptionsChanged();
@@ -134,7 +144,6 @@ namespace WowUI.VisualStudio
             {
                 Content = "Rebuild",
                 Margin = new Thickness(0, 0, 8, 0),
-                Padding = new Thickness(8, 2, 8, 2),
                 Height = 24
             };
             _rebuildButton.Click += (_, _) => _ = TriggerRebuildAsync();
@@ -144,9 +153,9 @@ namespace WowUI.VisualStudio
             {
                 Text = "--",
                 VerticalAlignment = VerticalAlignment.Center,
-                FontSize = 11,
-                Foreground = new SolidColorBrush(Color.FromRgb(170, 170, 170))
+                FontSize = 11
             };
+            _metricsText.SetResourceReference(TextBlock.ForegroundProperty, "WowFgSecondary");
             toolbar.Children.Add(_metricsText);
 
             Grid.SetRow(toolbarBorder, 0);
@@ -194,37 +203,54 @@ namespace WowUI.VisualStudio
             };
             var frameBorder = new Border
             {
-                BorderBrush = new SolidColorBrush(Color.FromRgb(70, 70, 70)),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(4),
                 Child = _frameImage
             };
+            frameBorder.SetResourceReference(Border.BorderBrushProperty, "WowBorder");
             surfaceHost.Children.Add(frameBorder);
             canvasOverlay.Children.Add(_inspectHud);
             surfaceHost.Children.Add(canvasOverlay);
 
-            var scroller = new ScrollViewer
+            _scroller = new ScrollViewer
             {
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Background = new SolidColorBrush(Color.FromRgb(24, 24, 24)),
                 Content = surfaceHost
             };
-            Grid.SetRow(scroller, 1);
-            root.Children.Add(scroller);
+            _scroller.SetResourceReference(ScrollViewer.BackgroundProperty, "WowBgStage");
+            _resizeDebounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
+            _resizeDebounce.Tick += (_, _) =>
+            {
+                _resizeDebounce.Stop();
+                if (_autoFitViewport && _started && !_disposed && SyncAutoFitViewportSize())
+                {
+                    _ = ApplyOptionsAsync();
+                }
+            };
+            _scroller.SizeChanged += (_, _) =>
+            {
+                if (_autoFitViewport && _started && !_disposed)
+                {
+                    _resizeDebounce.Stop();
+                    _resizeDebounce.Start();
+                }
+            };
+            Grid.SetRow(_scroller, 1);
+            root.Children.Add(_scroller);
 
             // Diagnostics list
             _diagnosticsList = new ListBox
             {
                 MaxHeight = 110,
                 Visibility = Visibility.Collapsed,
-                Background = new SolidColorBrush(Color.FromRgb(30, 30, 30)),
-                Foreground = new SolidColorBrush(Color.FromRgb(245, 194, 17)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(60, 60, 60)),
                 BorderThickness = new Thickness(0, 1, 0, 0),
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = 11
             };
+            _diagnosticsList.SetResourceReference(ListBox.BackgroundProperty, "WowDiagBg");
+            _diagnosticsList.SetResourceReference(ListBox.ForegroundProperty, "WowDiagFg");
+            _diagnosticsList.SetResourceReference(ListBox.BorderBrushProperty, "WowBorder");
             _diagnosticsList.SelectionChanged += (_, _) =>
             {
                 if (_diagnosticsList.SelectedItem is WowUiPreviewDiagnostic diag && !string.IsNullOrEmpty(diag.FilePath))
@@ -248,14 +274,16 @@ namespace WowUI.VisualStudio
             {
                 Text = "Click Preview to start WowUI Live Preview",
                 FontSize = 11,
-                Foreground = Brushes.White,
                 Margin = new Thickness(8, 3, 8, 3)
             };
+            _statusText.SetResourceReference(TextBlock.ForegroundProperty, "WowStatusFg");
             var statusBorder = new Border
             {
-                Background = new SolidColorBrush(Color.FromRgb(0, 122, 204)),
+                BorderThickness = new Thickness(0, 1, 0, 0),
                 Child = _statusText
             };
+            statusBorder.SetResourceReference(Border.BackgroundProperty, "WowStatusBg");
+            statusBorder.SetResourceReference(Border.BorderBrushProperty, "WowBorder");
             Grid.SetRow(statusBorder, 3);
             root.Children.Add(statusBorder);
 
@@ -264,6 +292,30 @@ namespace WowUI.VisualStudio
             _client.FrameReceived += (_, frame) => { _ = Dispatcher.BeginInvoke(new Action(() => ApplyFrame(frame))); };
             _client.StatusChanged += (_, status) => { _ = Dispatcher.BeginInvoke(new Action(() => ApplyStatus(status))); };
             _client.SourceRevealed += (_, loc) => { _ = Dispatcher.BeginInvoke(new Action(() => RevealSourceRequested?.Invoke(this, loc))); };
+        }
+
+        /// <summary>
+        /// Updates the WPF chrome palette to match Visual Studio's active Dark / Light theme, and when
+        /// <c>auto (VS)</c> is selected in the theme dropdown also updates the rendered WowUI component theme.
+        /// </summary>
+        public void ApplyIdeTheme(bool isDark, Color? editorBackground = null)
+        {
+            if (_disposed) return;
+            _ideIsDark = isDark;
+            WowUiVsTheme.UpdatePalette(_themeResources, isDark, editorBackground);
+
+            if (_followIdeTheme)
+            {
+                var nextTheme = isDark ? "dark" : "light";
+                if (!string.Equals(_options.Theme, nextTheme, StringComparison.Ordinal))
+                {
+                    _options.Theme = nextTheme;
+                    if (_started)
+                    {
+                        _ = ApplyOptionsAsync();
+                    }
+                }
+            }
         }
 
         private static ComboBox CreateCombo(string[] items, double width)
@@ -298,12 +350,32 @@ namespace WowUI.VisualStudio
             return 1f;
         }
 
+        private bool SyncAutoFitViewportSize()
+        {
+            var availW = _scroller.ActualWidth > 48 ? (int)Math.Floor(_scroller.ActualWidth - 32) : 0;
+            var availH = _scroller.ActualHeight > 48 ? (int)Math.Floor(_scroller.ActualHeight - 32) : 0;
+            if (availW <= 0 || availH <= 0) return false;
+            var targetW = Math.Max(320, Math.Min(2560, availW));
+            var targetH = Math.Max(260, Math.Min(1600, availH));
+            if (Math.Abs(targetW - _options.Width) < 4 && Math.Abs(targetH - _options.Height) < 4)
+            {
+                return false;
+            }
+            _options.Width = targetW;
+            _options.Height = targetH;
+            return true;
+        }
+
         public async Task OpenDocumentAsync(string filePath, string source)
         {
             if (_disposed || string.IsNullOrWhiteSpace(filePath)) return;
             _filePath = filePath;
             _latestSource = source ?? string.Empty;
             _options.Scale = ResolveDpiScale();
+            if (_autoFitViewport)
+            {
+                SyncAutoFitViewportSize();
+            }
 
             if (!_started)
             {
@@ -345,16 +417,35 @@ namespace WowUI.VisualStudio
         {
             if (_updatingControls || !_started || _disposed) return;
 
-            _options.Theme = (_themeCombo.SelectedItem as string) ?? "light";
+            var themeSel = (_themeCombo.SelectedItem as string) ?? "auto (VS)";
+            if (string.Equals(themeSel, "auto (VS)", StringComparison.OrdinalIgnoreCase))
+            {
+                _followIdeTheme = true;
+                _options.Theme = _ideIsDark ? "dark" : "light";
+            }
+            else
+            {
+                _followIdeTheme = false;
+                _options.Theme = themeSel;
+            }
             var primarySel = (_primaryCombo.SelectedItem as string) ?? string.Empty;
             _options.PrimaryColor = primarySel.StartsWith("#", StringComparison.Ordinal) ? primarySel : null;
 
-            var vpSel = (_viewportCombo.SelectedItem as string) ?? "960x640";
-            var parts = vpSel.Split('x');
-            if (parts.Length == 2 && int.TryParse(parts[0], out var w) && int.TryParse(parts[1], out var h))
+            var vpSel = (_viewportCombo.SelectedItem as string) ?? "Auto Fit";
+            if (string.Equals(vpSel, "Auto Fit", StringComparison.OrdinalIgnoreCase))
             {
-                _options.Width = w;
-                _options.Height = h;
+                _autoFitViewport = true;
+                SyncAutoFitViewportSize();
+            }
+            else
+            {
+                _autoFitViewport = false;
+                var parts = vpSel.Split('x');
+                if (parts.Length == 2 && int.TryParse(parts[0], out var w) && int.TryParse(parts[1], out var h))
+                {
+                    _options.Width = w;
+                    _options.Height = h;
+                }
             }
 
             if (_scenarioCombo.SelectedItem is ScenarioItem item)
@@ -585,6 +676,7 @@ namespace WowUI.VisualStudio
         {
             if (_disposed) return;
             _disposed = true;
+            _resizeDebounce.Stop();
             _client.Dispose();
         }
 
