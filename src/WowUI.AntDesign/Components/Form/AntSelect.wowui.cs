@@ -489,7 +489,7 @@ public sealed partial class AntSelect<TValue> : IAntFormStatusTarget
 
         var viewport = GetEffectiveViewportRect();
         var anchorRect = OverlayPositioner.ComputeNodeViewportRect(arena, RootNode);
-        var popupWidth = DropdownWidth ?? (anchorRect.Width > 1f ? anchorRect.Width : 200f);
+        var popupWidth = DropdownWidth ?? MathF.Max(180f, anchorRect.Width > 1f ? anchorRect.Width : 200f);
         var popupHeight = ComputePopupHeight(in token);
 
         var overlay = manager.OpenAnchored(
@@ -606,7 +606,7 @@ public sealed partial class AntSelect<TValue> : IAntFormStatusTarget
         var token = GetEffectiveToken();
         var viewport = viewportRect ?? GetEffectiveViewportRect();
         var anchorRect = OverlayPositioner.ComputeNodeViewportRect(MountedArena, RootNode);
-        var popupWidth = DropdownWidth ?? (anchorRect.Width > 1f ? anchorRect.Width : 200f);
+        var popupWidth = DropdownWidth ?? MathF.Max(180f, anchorRect.Width > 1f ? anchorRect.Width : 200f);
         var popupHeight = ComputePopupHeight(in token);
 
         if (!_dropdownNode.IsNone && MountedArena.IsAlive(_dropdownNode))

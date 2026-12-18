@@ -1,4 +1,5 @@
 using System.Globalization;
+using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Style;
 
@@ -153,7 +154,7 @@ public partial class AntSlider
     private float RatioFromPointer(RoutedEvent evt)
     {
         if (MountedArena is not { } arena || _sliderNode.IsNone || !arena.IsAlive(_sliderNode)) return 0f;
-        var box = arena.GetBoxModel(_sliderNode).BorderBox;
+        var box = OverlayPositioner.ComputeNodeViewportRect(arena, _sliderNode);
         if (Vertical)
         {
             var len = box.Height > 1f ? box.Height : RailHeight;

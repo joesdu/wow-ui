@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Numerics;
 using WowUI.Core;
@@ -1251,8 +1252,13 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                 }
             }
 
-            // Always register the cached layer IR on the root frame DisplayList so any backend can build/composite it.
+            // Always register the cached layer IR (and any nested RepaintBoundary layers referenced inside it)
+            // on the root frame DisplayList so backends can build/composite nested boundaries even on cache hits.
             _displayList.RegisterLayer(layerId, entry.DisplayList);
+            if (!entry.IsDirty)
+            {
+                RegisterNestedBoundaryLayers(entry.DisplayList);
+            }
 
             var localRect = new LayoutRect(
                 box.BorderBox.X - originOffsetX,
@@ -1578,12 +1584,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         }
         else
         {
-            var child = _arena.GetTopology(node).FirstChild;
-            while (!child.IsNone)
-            {
-                RecordSubtree(child, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: float.NaN, childOverflowClipDepth);
-                child = _arena.GetTopology(child).NextSibling;
-            }
+            RecordChildrenInStackingOrder(node, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, childOverflowClipDepth);
         }
 
         if (pushedScrollTransform) target.PopTransform();
@@ -1592,6 +1593,213 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         if (pushedSaveLayer) target.PopSaveLayer();
         if (pushedTransform) target.PopTransform();
         _arena.ClearDirty(node, ClearAfterRenderMask);
+    }
+
+    private readonly record struct ChildPaintOrderEntry(byte Bucket, int ZIndex, int FlexOrder, int DomIndex, NodeId Node);
+
+    private void RegisterNestedBoundaryLayers(DisplayList layerIr)
+    {
+        var cmds = layerIr.Commands;
+        for (var i = 0; i < cmds.Count; i++)
+        {
+            if (cmds[i].Kind == DisplayListCommandKind.DrawLayer)
+            {
+                var nestedId = cmds[i].LayerId;
+                if (_boundaryCache.TryGetValue(nestedId, out var nestedEntry))
+                {
+                    _displayList.RegisterLayer(nestedId, nestedEntry.DisplayList);
+                    RegisterNestedBoundaryLayers(nestedEntry.DisplayList);
+                }
+            }
+        }
+    }
+
+    private void RecordChildrenInStackingOrder(
+        NodeId parent,
+        DisplayList target,
+        LayoutStyleTable? layoutExtTable,
+        List<NodeId> deferredFixedSink,
+        float originOffsetX,
+        float originOffsetY,
+        int childOverflowClipDepth)
+    {
+        var top = _arena.GetTopology(parent);
+        var childCount = top.ChildCount;
+        if (childCount == 0) return;
+
+        // Zero-overhead fast path when there is at most one child or no extended layout/stacking styles exist.
+        if (childCount == 1 || layoutExtTable is null)
+        {
+            var only = top.FirstChild;
+            while (!only.IsNone)
+            {
+                RecordSubtree(only, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: float.NaN, childOverflowClipDepth);
+                only = _arena.GetTopology(only).NextSibling;
+            }
+            return;
+        }
+
+        // Quick scan: if every direct child is in-flow static with z-index:auto and flex order:0, walk DOM order directly.
+        var needsSort = false;
+        var scan = top.FirstChild;
+        while (!scan.IsNone)
+        {
+            var ext = layoutExtTable.Get(_arena, scan);
+            if (ext.HasZIndex || ext.Position != PositionType.Static || ext.Order != 0)
+            {
+                needsSort = true;
+                break;
+            }
+            scan = _arena.GetTopology(scan).NextSibling;
+        }
+
+        if (!needsSort)
+        {
+            var cur = top.FirstChild;
+            while (!cur.IsNone)
+            {
+                RecordSubtree(cur, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: float.NaN, childOverflowClipDepth);
+                cur = _arena.GetTopology(cur).NextSibling;
+            }
+            return;
+        }
+
+        // Allocation-free CSS stacking sort for direct children:
+        // Bucket 0: negative explicit z-index (ascending by z-index)
+        // Bucket 1: normal flow static children (ascending by flex order, then DOM order)
+        // Bucket 2: positioned z-index:auto or explicit z-index:0 (DOM order)
+        // Bucket 3: positive explicit z-index (ascending by z-index)
+        Span<ChildPaintOrderEntry> stackBuf = stackalloc ChildPaintOrderEntry[32];
+        ChildPaintOrderEntry[]? rented = null;
+        try
+        {
+            var entries = childCount <= stackBuf.Length
+                ? stackBuf[..childCount]
+                : (rented = ArrayPool<ChildPaintOrderEntry>.Shared.Rent(childCount)).AsSpan(0, childCount);
+
+            var idx = 0;
+            var cur = top.FirstChild;
+            while (!cur.IsNone && idx < entries.Length)
+            {
+                var ext = layoutExtTable.Get(_arena, cur);
+                byte bucket;
+                int z;
+                if (ext.HasZIndex)
+                {
+                    z = ext.ZIndex;
+                    bucket = z < 0 ? (byte)0 : (z > 0 ? (byte)3 : (byte)2);
+                }
+                else if (ext.Position != PositionType.Static)
+                {
+                    z = 0;
+                    bucket = 2;
+                }
+                else
+                {
+                    z = 0;
+                    bucket = 1;
+                }
+
+                entries[idx] = new ChildPaintOrderEntry(bucket, z, ext.Order, idx, cur);
+                idx++;
+                cur = _arena.GetTopology(cur).NextSibling;
+            }
+
+            // Stable insertion sort (zero allocation, optimal for small sibling lists).
+            for (var i = 1; i < idx; i++)
+            {
+                var key = entries[i];
+                var j = i - 1;
+                while (j >= 0 && CompareChildPaintOrder(entries[j], key) > 0)
+                {
+                    entries[j + 1] = entries[j];
+                    j--;
+                }
+                entries[j + 1] = key;
+            }
+
+            var isRootPass = ReferenceEquals(target, _displayList) && childOverflowClipDepth == 0 && originOffsetX == 0f && originOffsetY == 0f && parent.RawValue == _arena.GetTopology(entries[0].Node).Parent.RawValue && _arena.GetTopology(parent).Parent.IsNone;
+            var deferredFlushed = false;
+
+            for (var i = 0; i < idx; i++)
+            {
+                // When recording the viewport root, flush any deferred position:fixed nodes from scrolled
+                // subtrees whose z-index sits below the upcoming root positive-z overlay layer (e.g. OverlayLayerRoot z=1000).
+                if (isRootPass && !deferredFlushed && entries[i].Bucket == 3 && deferredFixedSink.Count > 0)
+                {
+                    FlushDeferredFixedBelowZ(deferredFixedSink, entries[i].ZIndex, layoutExtTable);
+                    if (deferredFixedSink.Count == 0)
+                    {
+                        deferredFlushed = true;
+                    }
+                }
+
+                RecordSubtree(entries[i].Node, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: float.NaN, childOverflowClipDepth);
+            }
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<ChildPaintOrderEntry>.Shared.Return(rented, clearArray: false);
+            }
+        }
+    }
+
+    private void FlushDeferredFixedBelowZ(List<NodeId> deferredFixedSink, int upperZIndex, LayoutStyleTable? layoutExtTable)
+    {
+        for (var i = 0; i < deferredFixedSink.Count; )
+        {
+            var fixedNode = deferredFixedSink[i];
+            if (!_arena.IsAlive(fixedNode))
+            {
+                deferredFixedSink.RemoveAt(i);
+                continue;
+            }
+
+            var fixedZ = 0;
+            if (layoutExtTable is not null)
+            {
+                var ext = layoutExtTable.Get(_arena, fixedNode);
+                if (ext.HasZIndex) fixedZ = ext.ZIndex;
+            }
+
+            if (fixedZ < upperZIndex)
+            {
+                deferredFixedSink.RemoveAt(i);
+                RecordSubtree(
+                    fixedNode,
+                    _displayList,
+                    layoutExtTable,
+                    deferredFixedSink,
+                    originOffsetX: 0f,
+                    originOffsetY: 0f,
+                    allowBoundaryCache: true,
+                    inheritedBaselineTarget: float.NaN,
+                    overflowClipDepth: 0);
+            }
+            else
+            {
+                i++;
+            }
+        }
+    }
+
+    private static int CompareChildPaintOrder(in ChildPaintOrderEntry a, in ChildPaintOrderEntry b)
+    {
+        var cmp = a.Bucket.CompareTo(b.Bucket);
+        if (cmp != 0) return cmp;
+        if (a.Bucket is 0 or 3)
+        {
+            cmp = a.ZIndex.CompareTo(b.ZIndex);
+            if (cmp != 0) return cmp;
+        }
+        else if (a.Bucket == 1)
+        {
+            cmp = a.FlexOrder.CompareTo(b.FlexOrder);
+            if (cmp != 0) return cmp;
+        }
+        return a.DomIndex.CompareTo(b.DomIndex);
     }
 
     private void RecordBaselineAlignedRowChildren(

@@ -69,6 +69,9 @@ public partial class AntTree
     /// <summary>Parent keys in indeterminate (half-checked) state when <see cref="CheckStrictly"/> is <see langword="false"/>.</summary>
     public IReadOnlyList<string> HalfCheckedKeys => _halfCheckedKeys.Value;
 
+    /// <summary>When <see langword="true"/> and <see cref="Checkable"/> is enabled, clicking a node's label also toggles its check state (used by <see cref="AntTreeSelect"/>).</summary>
+    public bool ToggleCheckOnNodeClick { get; set; }
+
     internal IReadOnlyList<FlatTreeRow> VisibleRows
     {
         get
@@ -160,6 +163,14 @@ public partial class AntTree
             CollectBranchKeys(_treeData.Peek(), allBranches);
             _expandedKeys.Value = allBranches.ToArray();
         }
+        if (Checkable && !CheckStrictly && _checkedKeys.Peek().Length > 0)
+        {
+            var checkedSet = new HashSet<string>(_checkedKeys.Peek(), StringComparer.Ordinal);
+            var halfSet = new HashSet<string>(StringComparer.Ordinal);
+            ReconcileTree(_treeData.Peek(), checkedSet, halfSet);
+            _checkedKeys.Value = checkedSet.ToArray();
+            _halfCheckedKeys.Value = halfSet.ToArray();
+        }
         _treeData.Attach(ref disposables);
         _expandedKeys.Attach(ref disposables);
         _selectedKeys.Attach(ref disposables);
@@ -181,6 +192,11 @@ public partial class AntTree
         if (DirectoryStyle && row.HasChildren)
         {
             ToggleExpand(row.Node.Key);
+        }
+        if (Checkable && ToggleCheckOnNodeClick && !row.Node.DisableCheckbox)
+        {
+            ToggleCheck(row.Node.Key);
+            return;
         }
         SelectKey(row.Node.Key);
     }

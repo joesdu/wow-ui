@@ -223,6 +223,8 @@ public sealed class OverlayEntry
     /// <summary>True while this overlay remains open in the stack.</summary>
     public bool IsOpen { get; internal set; }
 
+    internal bool IsAutoHeightCentered { get; set; }
+
     internal PortalOverlayManager Owner => _manager;
     internal Action<OverlayEntry, OverlayDismissReason>? OnDismissing { get; }
     internal Action<OverlayEntry, OverlayDismissReason>? OnClosed { get; }
@@ -438,6 +440,14 @@ public sealed class PortalOverlayManager : IDisposable
             if (options.Height > 0f)
             {
                 ext.Height = LayoutLength.Px(options.Height);
+            }
+            else
+            {
+                ext.HasJustifyContent = true;
+                ext.JustifyContent = JustifyContent.Center;
+                ext.HasAlignItems = true;
+                ext.AlignItems = AlignItems.Stretch;
+                entry.IsAutoHeightCentered = true;
             }
         }
         else if (options.Width > 0f || options.Height > 0f)
@@ -1006,6 +1016,29 @@ public sealed class PortalOverlayManager : IDisposable
 
     private bool IsPointInsideOverlay(OverlayEntry entry, float x, float y)
     {
+        if (entry.IsAutoHeightCentered)
+        {
+            var child = _arena.GetTopology(entry.ContentNode).FirstChild;
+            while (!child.IsNone)
+            {
+                if (_arena.IsAlive(child))
+                {
+                    ref var childBox = ref _arena.GetBoxModel(child);
+                    if ((childBox.BorderBox.Width > 0f || childBox.BorderBox.Height > 0f)
+                        && childBox.BorderBox.Contains(x, y))
+                    {
+                        return true;
+                    }
+                    if (!LayoutStacking.HitTest(_arena, child, x, y).IsNone)
+                    {
+                        return true;
+                    }
+                }
+                child = _arena.GetTopology(child).NextSibling;
+            }
+            return false;
+        }
+
         ref var box = ref _arena.GetBoxModel(entry.ContentNode);
         if (box.BorderBox.Width > 0f || box.BorderBox.Height > 0f)
         {

@@ -8,12 +8,24 @@ namespace WowUI.AntDesign;
 public partial class AntDropdownButton
 {
     private AntDropdown? _dropdownRef;
+    private LayoutRect _viewportRect;
 
     /// <summary>Menu items displayed when clicking the dropdown arrow button.</summary>
     public IReadOnlyList<AntMenuItem> MenuItems { get; set; } = Array.Empty<AntMenuItem>();
 
     /// <summary>Optional external <see cref="PortalOverlayManager"/> forwarded to the inner <see cref="AntDropdown"/>.</summary>
     public PortalOverlayManager? OverlayManager { get; set; }
+
+    /// <summary>Optional viewport rectangle forwarded to the inner <see cref="AntDropdown"/>.</summary>
+    public LayoutRect ViewportRect
+    {
+        get => _viewportRect;
+        set
+        {
+            _viewportRect = value;
+            if (_dropdownRef is not null) _dropdownRef.ViewportRect = value;
+        }
+    }
 
     /// <summary>Inner dropdown component reference.</summary>
     public AntDropdown? DropdownRef => _dropdownRef;
@@ -26,6 +38,7 @@ public partial class AntDropdownButton
         {
             _dropdownRef.MenuItems = MenuItems;
             _dropdownRef.OverlayManager = OverlayManager;
+            _dropdownRef.ViewportRect = _viewportRect;
         }
         BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
     }

@@ -146,6 +146,7 @@ public sealed partial class GalleryApp : IDisposable
     private AntUpload? _upload;
     private AntUploadDragger? _uploadDragger;
     private AntImage? _previewImage;
+    private AntImagePreviewGroup? _previewImageGroup;
     private AntSlider? _slider;
     private AntRate? _rate;
     private AntSegmented? _segmented;
@@ -214,6 +215,13 @@ public sealed partial class GalleryApp : IDisposable
     public GalleryPage ActivePage => _activePage;
     public ScrollViewController? ContentScrollView => _contentScroll;
     public AntAppContext? AppContext => _antApp?.Context;
+    public AntLayoutSider? Sider => _sider;
+    public AntMenu? NavMenu => _navMenu;
+    public AntButton? LightThemeButton => _btnLight;
+    public AntButton? DarkThemeButton => _btnDark;
+    public AntButton? CompactThemeButton => _btnCompact;
+    public AntSwitch? MotionSwitch => _motionSwitch;
+    public AntFloatButtonGroup? FloatGroup => _floatGroup;
     public AntTable<GalleryTableRow, int>? VirtualTable => _virtualTable;
     public AntModal? Modal => _modal;
     public AntDrawer? Drawer => _drawer;
@@ -251,6 +259,7 @@ public sealed partial class GalleryApp : IDisposable
     public AntUpload? Upload => _upload;
     public AntUploadDragger? UploadDragger => _uploadDragger;
     public AntImage? PreviewImage => _previewImage;
+    public AntImagePreviewGroup? PreviewImageGroup => _previewImageGroup;
     public AntSlider? Slider => _slider;
     public AntRate? Rate => _rate;
     public AntSegmented? Segmented => _segmented;
@@ -416,8 +425,11 @@ public sealed partial class GalleryApp : IDisposable
         if (_popconfirm is not null) _popconfirm.ViewportRect = rect;
         if (_backendSelect is not null) _backendSelect.ViewportRect = rect;
         if (_dropdown is not null) _dropdown.ViewportRect = rect;
+        if (_dropdownButton is not null) _dropdownButton.ViewportRect = rect;
         if (_datePicker is not null) _datePicker.ViewportRect = rect;
+        if (_rangePicker is not null) _rangePicker.ViewportRect = rect;
         if (_timePicker is not null) _timePicker.ViewportRect = rect;
+        if (_timeRangePicker is not null) _timeRangePicker.ViewportRect = rect;
         if (_colorPicker is not null) _colorPicker.ViewportRect = rect;
         if (_cascader is not null) _cascader.ViewportRect = rect;
         if (_treeSelect is not null) _treeSelect.ViewportRect = rect;
@@ -426,7 +438,7 @@ public sealed partial class GalleryApp : IDisposable
         _overlays.RepositionAll(rect);
     }
 
-    /// <summary>Advances smooth scroll inertia, carousel autoplay, and countdown widgets each frame.</summary>
+    /// <summary>Advances smooth scroll inertia, carousel autoplay, countdown, and overlay hover/toast timers each frame.</summary>
     public bool Tick(double deltaMs)
     {
         var active = false;
@@ -434,6 +446,12 @@ public sealed partial class GalleryApp : IDisposable
         {
             _contentScroll.Advance(deltaMs);
             SyncAfterScroll();
+            active = true;
+        }
+        if (_virtualTable?.VirtualList?.ScrollController is { IsAnimating: true } tableScroll)
+        {
+            tableScroll.Advance(deltaMs);
+            _virtualTable.SyncWithLayout();
             active = true;
         }
         if (_carousel is { Autoplay: true })
@@ -444,6 +462,22 @@ public sealed partial class GalleryApp : IDisposable
         if (_countdown is not null && _countdown.Remaining > TimeSpan.Zero)
         {
             _countdown.Refresh();
+        }
+        if (_tooltip is not null && _tooltip.ProcessPendingTimers())
+        {
+            active = true;
+        }
+        if (_popover is not null && _popover.ProcessPendingTimers())
+        {
+            active = true;
+        }
+        if (MessageHost is not null && MessageHost.ProcessExpired() > 0)
+        {
+            active = true;
+        }
+        if (NotificationHost is not null && NotificationHost.ProcessExpired() > 0)
+        {
+            active = true;
         }
         return active;
     }
@@ -887,6 +921,7 @@ public sealed partial class GalleryApp : IDisposable
         StyleResolver.SetNodeScope(_arena, _themeStatusNode, GalleryStyleKey.ScopeId);
         _arena.ToggleClass(_themeStatusNode, ClassFooterNote, true);
         _arena.SetText(_themeStatusNode, "51 Tokens | 70 AntD");
+        LayoutStyleTable.Edit(_arena, _themeStatusNode).MinWidth = LayoutLength.Px(276f);
         _arena.AppendChild(bar, _themeStatusNode);
     }
 
@@ -1007,6 +1042,7 @@ public sealed partial class GalleryApp : IDisposable
         _upload = null;
         _uploadDragger = null;
         _previewImage = null;
+        _previewImageGroup = null;
         _slider = null;
         _rate = null;
         _segmented = null;

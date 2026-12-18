@@ -113,6 +113,7 @@
 .ant-calendar-nav-btn {
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   width: 26px;
   height: 26px;
   border-radius: {token.Alias.BorderRadiusSM};
@@ -129,14 +130,18 @@
   font-size: {token.Alias.FontSizeLG};
   font-weight: 600;
   color: {token.Alias.ColorTextHeading};
+  min-width: 78px;
+  flex-shrink: 0;
 }
 
 .ant-calendar-mode-switch {
   flex-direction: row;
+  flex-shrink: 0;
   gap: 4px;
 }
 
 .ant-calendar-mode-btn {
+  flex-shrink: 0;
   padding: 4px 10px;
   border-width: 1px;
   border-color: {token.Alias.ColorBorder};

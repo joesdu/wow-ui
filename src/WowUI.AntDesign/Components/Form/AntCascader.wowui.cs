@@ -146,12 +146,19 @@ public partial class AntCascader
         var clsItem = CssAtomRegistry.Intern("ant-cascader-menu-item");
         var clsActive = CssAtomRegistry.Intern("ant-cascader-menu-item-active");
 
+        var maxItems = 1;
+        for (var i = 0; i < columns.Count; i++)
+        {
+            if (columns[i].Count > maxItems) maxItems = columns[i].Count;
+        }
+        var popupHeight = MathF.Min(200f, maxItems * 36f + 16f);
+
         _openEntry = _activeOverlays.OpenAnchored(
             kind: OverlayKind.Dropdown,
             anchorNode: _triggerNode,
             viewportRect: ResolveViewportRect(ViewportRect),
             popupWidth: MathF.Max(140f, columns.Count * 132f + 16f),
-            popupHeight: 200f,
+            popupHeight: popupHeight,
             placement: OverlayPlacement.BottomLeft,
             offset: 4f,
             renderContent: (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>

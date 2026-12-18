@@ -28,6 +28,7 @@ public partial class AntTour
     private OverlayEntry? _maskEntry;
     private OverlayEntry? _cardEntry;
     private NodeId _spotlightPathNode = NodeId.None;
+    private int _renderedStepIndex = -1;
 
     /// <summary>Ordered tour steps.</summary>
     public IReadOnlyList<AntTourStep> Steps { get; set; } = Array.Empty<AntTourStep>();
@@ -74,6 +75,7 @@ public partial class AntTour
         {
             OnFinish?.Invoke();
             CloseTour();
+            if (!Current.HasValue) _uncontrolledCurrent.Value = 0;
             return;
         }
         GoToStep(cur + 1);
@@ -128,9 +130,15 @@ public partial class AntTour
         disposables.Add(new ReactiveEffect(() =>
         {
             var isOpen = Open;
-            _ = ActiveCurrent;
+            var cur = ActiveCurrent;
             if (!arena.IsAlive(rootNode)) return;
-            if (isOpen && Steps.Count > 0) RebuildOverlays();
+            if (isOpen && Steps.Count > 0)
+            {
+                if (_cardEntry is not { IsOpen: true } || _renderedStepIndex != cur)
+                {
+                    RebuildOverlays();
+                }
+            }
             else CloseOverlaysCore();
         }, scheduler));
 
@@ -156,6 +164,7 @@ public partial class AntTour
         if (MountedArena is not { } arena || _activeOverlays is null || Steps.Count == 0) return;
 
         var stepIdx = ActiveCurrent;
+        _renderedStepIndex = stepIdx;
         var step = Steps[stepIdx];
         var vp = ViewportRect;
         var locale = AntConfigContext.GetLocale(arena);
@@ -333,6 +342,7 @@ public partial class AntTour
 
     private void CloseOverlaysCore()
     {
+        _renderedStepIndex = -1;
         if (_cardEntry is not null && _activeOverlays is not null)
         {
             var c = _cardEntry;

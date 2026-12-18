@@ -335,8 +335,9 @@ public sealed partial class GalleryApp
                                     Preview = true
                                 });
 
-                                var imgGroup = Track(new AntImagePreviewGroup
+                                _previewImageGroup = Track(new AntImagePreviewGroup
                                 {
+                                    OverlayManager = _overlays,
                                     ItemWidth = 86f,
                                     ItemHeight = 60f,
                                     Items = ["Frame A", "Frame B", "Frame C"]
@@ -354,7 +355,7 @@ public sealed partial class GalleryApp
                                             Size = AntSpaceSize.Middle,
                                             Align = AntSpaceAlign.Center,
                                             Wrap = true,
-                                            Children = [_previewImage, imgGroup]
+                                            Children = [_previewImage, _previewImageGroup]
                                         })
                                     ]
                                 });

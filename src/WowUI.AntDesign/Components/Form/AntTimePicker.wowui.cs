@@ -1,6 +1,7 @@
 using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
@@ -98,8 +99,8 @@ public partial class AntTimePicker
             kind: OverlayKind.Popover,
             anchorNode: _triggerNode,
             viewportRect: ResolveViewportRect(ViewportRect),
-            popupWidth: 200f,
-            popupHeight: 236f,
+            popupWidth: 210f,
+            popupHeight: 244f,
             placement: OverlayPlacement.BottomLeft,
             offset: 4f,
             renderContent: (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
@@ -120,7 +121,18 @@ public partial class AntTimePicker
                     StyleResolver.SetNodeScope(arena, col, StyleKey.ScopeId);
                     arena.ToggleClass(col, clsCol, true);
                     arena.AppendChild(cols, col);
+                    var scroller = new ScrollViewController(arena, col, ScrollPhysicsProfile.DesktopSmooth, OverflowMode.Hidden, OverflowMode.Scroll, attachWheelListener: false);
+                    bagRef.Add(scroller);
+                    void OnColWheel(RoutedEvent evt)
+                    {
+                        if (evt.DeltaY == 0f) return;
+                        scroller.ScrollTo(0f, scroller.ScrollOffsetY + evt.DeltaY, animated: false);
+                        evt.StopPropagation();
+                    }
+                    arena.AddEventListener(col, EventKind.Scroll, OnColWheel);
+                    bagRef.Add(new ActionDisposable(() => { if (arena.IsAlive(col)) arena.RemoveEventListener(col, EventKind.Scroll, OnColWheel); }));
                     var inc = Math.Max(1, step);
+                    var colCells = new List<(int Val, NodeId Node)>(maxExclusive / inc + 1);
                     for (var v = 0; v < maxExclusive; v += inc)
                     {
                         var val = v;
@@ -128,11 +140,30 @@ public partial class AntTimePicker
                         StyleResolver.SetNodeScope(arena, cell, StyleKey.ScopeId);
                         arena.ToggleClass(cell, clsCell, true);
                         arena.ToggleClass(cell, clsSel, val == selectedVal);
+                        ref var cellExt = ref LayoutStyleTable.Edit(arena, cell);
+                        cellExt.HasFlexShrink = true;
+                        cellExt.FlexShrink = 0f;
                         arena.AppendChild(col, cell);
+                        colCells.Add((val, cell));
                         _ = ctxRef.CreateText(cell, val.ToString("00", CultureInfo.InvariantCulture), "ant-time-cell-text");
-                        void Handler(RoutedEvent _) => onPick(val);
+                        void Handler(RoutedEvent _)
+                        {
+                            for (var k = 0; k < colCells.Count; k++)
+                            {
+                                var item = colCells[k];
+                                if (!arena.IsAlive(item.Node)) continue;
+                                arena.ToggleClass(item.Node, clsSel, item.Val == val);
+                                StyleResolver.ResolveNode(arena, item.Node);
+                            }
+                            onPick(val);
+                        }
                         arena.AddEventListener(cell, EventKind.Click, Handler);
                         bagRef.Add(new ActionDisposable(() => { if (arena.IsAlive(cell)) arena.RemoveEventListener(cell, EventKind.Click, Handler); }));
+                    }
+                    if (selectedVal > 0)
+                    {
+                        var selectedIdx = selectedVal / inc;
+                        scroller.ScrollTo(0f, MathF.Max(0f, selectedIdx * 26f - 52f), animated: false);
                     }
                 }
 

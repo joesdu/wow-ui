@@ -95,12 +95,15 @@ public partial class AntTreeSelect
         if (Disabled || _openEntry is not null || MountedArena is not { } arena || _activeOverlays is null || _triggerNode.IsNone) return;
 
         var clsDrop = CssAtomRegistry.Intern("ant-tree-select-dropdown");
+        var rowEstimate = Math.Max(2, CountTreeNodes(TreeData));
+        var popupHeight = MathF.Min(240f, rowEstimate * 30f + 16f);
+
         _openEntry = _activeOverlays.OpenAnchored(
             kind: OverlayKind.Dropdown,
             anchorNode: _triggerNode,
             viewportRect: ResolveViewportRect(ViewportRect),
             popupWidth: 260f,
-            popupHeight: 240f,
+            popupHeight: popupHeight,
             placement: OverlayPlacement.BottomLeft,
             offset: 4f,
             renderContent: (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
@@ -114,6 +117,7 @@ public partial class AntTreeSelect
                 {
                     TreeData = TreeData,
                     Checkable = TreeCheckable,
+                    ToggleCheckOnNodeClick = TreeCheckable,
                     Multiple = Multiple || TreeCheckable,
                     DefaultExpandAll = TreeDefaultExpandAll,
                     SelectedKeys = _selectedKeys.Peek(),
@@ -156,6 +160,17 @@ public partial class AntTreeSelect
     {
         if (IsDropdownOpen) CloseDropdown();
         else OpenDropdown();
+    }
+
+    private static int CountTreeNodes(IReadOnlyList<AntTreeNode> nodes)
+    {
+        var total = 0;
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            total++;
+            if (nodes[i].Children is { Count: > 0 } children) total += CountTreeNodes(children);
+        }
+        return total;
     }
 
     private static string? FindTitle(IReadOnlyList<AntTreeNode> nodes, string key)

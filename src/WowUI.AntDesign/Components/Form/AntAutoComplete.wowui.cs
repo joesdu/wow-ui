@@ -24,6 +24,7 @@ public partial class AntAutoComplete
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _openEntry;
     private int _highlightedIndex;
+    private bool _suppressFocusOpen;
 
     /// <summary>Candidate suggestion options.</summary>
     public IReadOnlyList<AntAutoCompleteOption> Options { get; set; } = Array.Empty<AntAutoCompleteOption>();
@@ -121,7 +122,15 @@ public partial class AntAutoComplete
         {
             var e = _openEntry;
             _openEntry = null;
-            _activeOverlays.Close(e, OverlayDismissReason.Programmatic);
+            _suppressFocusOpen = true;
+            try
+            {
+                _activeOverlays.Close(e, OverlayDismissReason.Programmatic);
+            }
+            finally
+            {
+                _suppressFocusOpen = false;
+            }
         }
     }
 
@@ -226,6 +235,7 @@ public partial class AntAutoComplete
                     StyleResolver.SetNodeScope(arena, btn, StyleKey.ScopeId);
                     arena.ToggleClass(btn, clsOpt, true);
                     arena.ToggleClass(btn, clsAct, i == _highlightedIndex);
+                    arena.SetTabIndex(btn, -1);
                     arena.SetStateFlag(btn, ElementStateFlags.Disabled, opt.Disabled);
                     arena.AppendChild(box, btn);
                     _ = c.CreateText(btn, opt.DisplayLabel, "ant-autocomplete-option-text");
@@ -238,7 +248,22 @@ public partial class AntAutoComplete
             onClosed: (_, _) => _openEntry = null);
     }
 
-    private void HandleFocus() => OpenDropdown();
+    private void HandleFocus()
+    {
+        if (_suppressFocusOpen) return;
+        OpenDropdown();
+    }
+
+    private void HandleInputClick()
+    {
+        if (!IsDropdownOpen) OpenDropdown();
+    }
+
+    private void HandleClearClick(RoutedEvent evt)
+    {
+        evt.StopPropagation();
+        Clear();
+    }
 
     private void HandleKeyDown(RoutedEvent evt)
     {

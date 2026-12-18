@@ -1,5 +1,6 @@
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -170,11 +171,9 @@ public partial class AntDrawer
             var panel = c.CreateElement(ElementTag.Div, "ant-drawer-content");
             StyleResolver.SetNodeScope(arena, panel, StyleKey.ScopeId);
             arena.ToggleClass(panel, clsContent, true);
-            ref var panelLayout = ref arena.GetLayoutSpec(panel);
-            panelLayout.Width = rect.Width;
-            panelLayout.Height = rect.Height;
-            panelLayout.HasExplicitWidth = true;
-            panelLayout.HasExplicitHeight = true;
+            ref var panelExt = ref LayoutStyleTable.Edit(arena, panel);
+            panelExt.Width = LayoutLength.Px(rect.Width);
+            panelExt.Height = LayoutLength.Px(rect.Height);
             c.AttachChild(host, panel, before);
 
             if (Closable || !string.IsNullOrEmpty(Title) || HasSlot("extra"))

@@ -273,6 +273,7 @@ public partial class AntMentions
                     var btn = c.CreateElement(ElementTag.Button, "ant-mentions-option");
                     StyleResolver.SetNodeScope(arena, btn, StyleKey.ScopeId);
                     arena.ToggleClass(btn, clsOpt, true);
+                    arena.SetTabIndex(btn, -1);
                     arena.AppendChild(box, btn);
                     _ = c.CreateText(btn, opt.DisplayLabel, "ant-mentions-opt-label");
                     void HandleClick(RoutedEvent _) => SelectOption(opt);
@@ -281,7 +282,13 @@ public partial class AntMentions
                 }
                 StyleResolver.ResolveTree(arena, box);
             },
-            onClosed: (_, _) => _openEntry = null);
+            onClosed: (_, _) =>
+            {
+                _openEntry = null;
+                _triggerStartIndex = -1;
+                _activePrefix = string.Empty;
+                _searchQuery = string.Empty;
+            });
     }
 
     private void HandleKeyDown(RoutedEvent evt)

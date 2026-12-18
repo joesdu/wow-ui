@@ -11,7 +11,9 @@
 <template>
   <div class="ant-image-preview-group">
     @for (var item in IndexedSources; key: item.Key) {
-      <AntImage Src={item.Src} Alt={item.Alt} Width={ItemWidth} Height={ItemHeight} Preview={false} />
+      <div class="ant-image-preview-group-item" onClick={() => HandleItemClick(item.Index)}>
+        <AntImage Src={item.Src} Alt={item.Alt} Width={ItemWidth} Height={ItemHeight} Preview={false} />
+      </div>
     }
   </div>
 </template>
@@ -21,5 +23,58 @@
   flex-direction: row;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.ant-image-preview-group-item {
+  flex-direction: row;
+}
+
+.ant-image-group-preview-wrap {
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 24px;
+  border-radius: 12px;
+  background: {token.PreviewMaskBg};
+  color: {token.PreviewColor};
+}
+
+.ant-image-group-preview-stage {
+  flex-direction: column;
+  flex-grow: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.ant-image-group-preview-title {
+  font-size: {token.Alias.FontSizeLG};
+  font-weight: 600;
+  color: {token.PreviewColor};
+}
+
+.ant-image-group-preview-counter {
+  font-size: {token.Alias.FontSizeSM};
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.ant-image-group-preview-toolbar {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: {token.PreviewToolbarBg};
+  color: {token.PreviewColor};
+}
+
+.ant-image-group-preview-btn {
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: transparent;
+  color: {token.PreviewColor};
 }
 </style>

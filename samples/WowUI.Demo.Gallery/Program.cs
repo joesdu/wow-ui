@@ -13,13 +13,17 @@ using WowUI.Style;
 
 var headless = args.Contains("--headless", StringComparer.OrdinalIgnoreCase);
 var gallerySmoke = args.Contains("--gallery-smoke", StringComparer.OrdinalIgnoreCase);
+var clickSmoke = args.Contains("--click-smoke", StringComparer.OrdinalIgnoreCase);
+var overlaySmoke = args.Contains("--overlay-smoke", StringComparer.OrdinalIgnoreCase);
 
 var themeArg = GetOptionValue(args, "--theme");
 var primaryArg = GetOptionValue(args, "--primary");
 var motionArg = GetOptionValue(args, "--motion");
 var pageArg = GetOptionValue(args, "--page");
 var scrollArg = GetOptionValue(args, "--scroll");
+var openOverlayArg = GetOptionValue(args, "--open-overlay");
 var screenshotPath = GetOptionValue(args, "--screenshot");
+var screenshotDir = GetOptionValue(args, "--screenshot-dir");
 
 var initialMode = ParseThemeMode(themeArg);
 var initialPrimary = ParsePrimaryColor(primaryArg, initialMode);
@@ -34,7 +38,7 @@ if (headless || !OperatingSystem.IsWindows())
     return RunHeadlessGallerySmoke(initialMode, initialPrimary, initialMotion, initialPage);
 }
 
-return RunGpuGalleryWindow(initialMode, initialPrimary, initialMotion, initialPage, initialScrollY, gallerySmoke, screenshotPath);
+return RunGpuGalleryWindow(initialMode, initialPrimary, initialMotion, initialPage, initialScrollY, openOverlayArg, gallerySmoke, clickSmoke, overlaySmoke, screenshotPath, screenshotDir);
 
 static string? GetOptionValue(string[] arguments, string optionName)
 {
@@ -65,63 +69,6 @@ static ColorRgba ParsePrimaryColor(string? hex, GalleryThemeMode mode)
     return mode == GalleryThemeMode.DarkCompact
         ? ColorRgba.FromHex("#722ED1")
         : ColorRgba.FromHex("#1677FF");
-}
-
-static NodeId FindNearestFocusable(NodeArena arena, NodeId node)
-{
-    var cur = node;
-    while (!cur.IsNone && arena.IsAlive(cur))
-    {
-        if (arena.IsFocusable(cur))
-        {
-            return cur;
-        }
-        cur = arena.GetTopology(cur).Parent;
-    }
-    return NodeId.None;
-}
-
-static NodeId FindCommonAncestor(NodeArena arena, NodeId a, NodeId b)
-{
-    if (a == b) return a;
-    if (a.IsNone || b.IsNone || !arena.IsAlive(a) || !arena.IsAlive(b)) return NodeId.None;
-
-    var curA = a;
-    while (!curA.IsNone && arena.IsAlive(curA))
-    {
-        var curB = b;
-        while (!curB.IsNone && arena.IsAlive(curB))
-        {
-            if (curA == curB) return curA;
-            curB = arena.GetTopology(curB).Parent;
-        }
-        curA = arena.GetTopology(curA).Parent;
-    }
-    return NodeId.None;
-}
-
-static CursorKind ResolveCursorForHit(NodeArena arena, NodeId hit)
-{
-    var cur = hit;
-    while (!cur.IsNone && arena.IsAlive(cur))
-    {
-        var tag = arena.GetTag(cur);
-        if (tag == ElementTag.Input) return CursorKind.Text;
-        if (tag == ElementTag.Button) return CursorKind.Hand;
-        var name = arena.GetDebugName(cur);
-        if (string.Equals(name, "ant-splitter-bar", StringComparison.Ordinal)) return CursorKind.ResizeEW;
-        if (arena.IsFocusable(cur)) return CursorKind.Hand;
-        cur = arena.GetTopology(cur).Parent;
-    }
-    return CursorKind.Default;
-}
-
-static bool IsTextEditingNode(NodeArena arena, NodeId node)
-{
-    if (node.IsNone || !arena.IsAlive(node)) return false;
-    if (arena.GetTag(node) == ElementTag.Input) return true;
-    var name = arena.GetDebugName(node);
-    return name is not null && name.Contains("ant-otp", StringComparison.Ordinal);
 }
 
 static int RunHeadlessGallerySmoke(
@@ -200,8 +147,12 @@ static int RunGpuGalleryWindow(
     bool initialMotion,
     GalleryPage initialPage,
     float initialScrollY,
+    string? openOverlayArg,
     bool gallerySmoke,
-    string? screenshotPath)
+    bool clickSmoke,
+    bool overlaySmoke,
+    string? screenshotPath,
+    string? screenshotDir)
 {
     var tStart = Stopwatch.GetTimestamp();
     Console.WriteLine($"=== WowUI AntD v5/v6 Gallery (Win32 + Avalonia.NImpeller Vulkan) | Page={initialPage} | Mode={initialMode} | Primary={initialPrimary.ToHex()} | Motion={initialMotion} ===");
@@ -246,197 +197,124 @@ static int RunGpuGalleryWindow(
         pipeline.RequestFrame();
     };
 
-    NodeId hoveredNode = NodeId.None;
-    NodeId pressedNode = NodeId.None;
+    var inputRouter = new GalleryInputRouter(
+        arena,
+        root,
+        layout,
+        pipeline,
+        focus,
+        overlays,
+        gallery,
+        setCursor: window.SetCursor,
+        capturePointer: window.CapturePointer,
+        releasePointer: window.ReleasePointer,
+        requestClose: null);
+
+    var needsPostLayoutSync = true;
+    gallery.PageChanged = _ => needsPostLayoutSync = true;
 
     window.Resized += (_, _, _) =>
     {
         gallery.UpdateViewport(window.LogicalWidth, window.LogicalHeight);
+        needsPostLayoutSync = true;
         arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
         pipeline.RequestFrame();
     };
     window.PaintRequested += pipeline.RequestFrame;
+    inputRouter.AttachToWindow(window);
 
-    window.PointerMoved += (lx, ly) =>
-    {
-        var hit = layout.HitTest(arena, root, lx, ly);
-        if (!pressedNode.IsNone && arena.IsAlive(pressedNode))
-        {
-            arena.DispatchEvent(new RoutedEvent(EventKind.PointerMove, pressedNode) { PointerX = lx, PointerY = ly });
-            StyleResolver.ResolveDirtyTree(arena, root);
-            pipeline.RequestFrame();
-        }
-        else if (!hit.IsNone && arena.IsAlive(hit))
-        {
-            arena.DispatchEvent(new RoutedEvent(EventKind.PointerMove, hit) { PointerX = lx, PointerY = ly });
-        }
-
-        if (hit != hoveredNode)
-        {
-            arena.UpdatePointerHover(hit, lx, ly);
-            hoveredNode = hit;
-            StyleResolver.ResolveDirtyTree(arena, root);
-            window.SetCursor(!hit.IsNone && arena.IsAlive(hit)
-                ? ResolveCursorForHit(arena, hit)
-                : CursorKind.Default);
-            pipeline.RequestFrame();
-        }
-    };
-
-    window.PointerDown += (lx, ly) =>
-    {
-        if (overlays.HandlePointerDown(lx, ly))
-        {
-            StyleResolver.ResolveDirtyTree(arena, root);
-            pipeline.RequestFrame();
-            return;
-        }
-
-        var hit = layout.HitTest(arena, root, lx, ly);
-        pressedNode = hit;
-        if (!hit.IsNone && arena.IsAlive(hit))
-        {
-            window.CapturePointer();
-            arena.SetStateFlag(hit, ElementStateFlags.Active, true);
-            var focusTarget = FindNearestFocusable(arena, hit);
-            if (!focusTarget.IsNone)
-            {
-                focus.Focus(focusTarget, FocusOrigin.PointerInput);
-            }
-            else
-            {
-                focus.ClearFocus();
-            }
-            arena.DispatchEvent(new RoutedEvent(EventKind.PointerDown, hit) { PointerX = lx, PointerY = ly });
-            StyleResolver.ResolveDirtyTree(arena, root);
-            pipeline.RequestFrame();
-        }
-    };
-
-    window.PointerUp += (lx, ly) =>
-    {
-        window.ReleasePointer();
-        var hit = layout.HitTest(arena, root, lx, ly);
-        if (!pressedNode.IsNone && arena.IsAlive(pressedNode))
-        {
-            arena.SetStateFlag(pressedNode, ElementStateFlags.Active, false);
-            arena.DispatchEvent(new RoutedEvent(EventKind.PointerUp, pressedNode) { PointerX = lx, PointerY = ly });
-            var clickTarget = FindCommonAncestor(arena, pressedNode, hit);
-            if (!clickTarget.IsNone && clickTarget != root && clickTarget != gallery.ShellNode && arena.IsAlive(clickTarget))
-            {
-                arena.DispatchEvent(new RoutedEvent(EventKind.Click, clickTarget) { PointerX = lx, PointerY = ly });
-            }
-            StyleResolver.ResolveDirtyTree(arena, root);
-            pipeline.RequestFrame();
-        }
-        pressedNode = NodeId.None;
-    };
-
-    window.PointerCaptureLost += () =>
-    {
-        if (!pressedNode.IsNone && arena.IsAlive(pressedNode))
-        {
-            arena.SetStateFlag(pressedNode, ElementStateFlags.Active, false);
-            arena.DispatchEvent(new RoutedEvent(EventKind.PointerUp, pressedNode));
-            StyleResolver.ResolveDirtyTree(arena, root);
-            pipeline.RequestFrame();
-        }
-        pressedNode = NodeId.None;
-    };
-
-    window.MouseWheel += wheel =>
-    {
-        var hit = layout.HitTest(arena, root, wheel.LogicalX, wheel.LogicalY);
-        if (!hit.IsNone && arena.IsAlive(hit))
-        {
-            var evt = new RoutedEvent(EventKind.Scroll, hit)
-            {
-                PointerX = wheel.LogicalX,
-                PointerY = wheel.LogicalY,
-                DeltaX = wheel.DeltaX,
-                DeltaY = wheel.DeltaY
-            };
-            arena.DispatchEvent(evt);
-            gallery.SyncAfterLayout();
-            pipeline.RequestFrame();
-        }
-    };
-
-    window.VirtualKeyDown += (vk, mods) =>
-    {
-        if (vk == VirtualKey.Escape)
-        {
-            if (overlays.HandleKeyDown(VirtualKey.Escape, mods))
-            {
-                StyleResolver.ResolveDirtyTree(arena, root);
-                pipeline.RequestFrame();
-                return;
-            }
-        }
-
-        if (vk == VirtualKey.Tab)
-        {
-            _ = (mods & KeyModifiers.Shift) == 0
-                ? focus.MoveFocusNext(root)
-                : focus.MoveFocusPrevious(root);
-            StyleResolver.ResolveDirtyTree(arena, root);
-            pipeline.RequestFrame();
-            return;
-        }
-
-        var focused = focus.FocusedNode;
-        var editingText = IsTextEditingNode(arena, focused);
-        if (!focused.IsNone && arena.IsAlive(focused))
-        {
-            var keyEvt = new RoutedEvent(EventKind.KeyDown, focused)
-            {
-                KeyCode = (ushort)vk,
-                Modifiers = mods
-            };
-            arena.DispatchEvent(keyEvt);
-            StyleResolver.ResolveDirtyTree(arena, root);
-            pipeline.RequestFrame();
-            if (keyEvt.IsDefaultPrevented)
-            {
-                return;
-            }
-        }
-
-        if (vk == VirtualKey.Escape && !editingText)
-        {
-            window.RequestClose();
-            return;
-        }
-
-        if (vk == VirtualKey.T && mods == KeyModifiers.None && !editingText)
-        {
-            var nextMode = gallery.ThemeMode switch
-            {
-                GalleryThemeMode.Light => GalleryThemeMode.Dark,
-                GalleryThemeMode.Dark => GalleryThemeMode.DarkCompact,
-                _ => GalleryThemeMode.Light
-            };
-            var nextPrimary = nextMode == GalleryThemeMode.DarkCompact
-                ? ColorRgba.FromHex("#722ED1")
-                : ColorRgba.FromHex("#1677FF");
-            gallery.SetTheme(nextMode, nextPrimary);
-        }
-    };
-
-    window.TextInput += text =>
-    {
-        var focused = focus.FocusedNode;
-        if (!focused.IsNone && arena.IsAlive(focused) && !string.IsNullOrEmpty(text))
-        {
-            arena.DispatchEvent(new RoutedEvent(EventKind.TextInput, focused) { Text = text });
-            StyleResolver.ResolveDirtyTree(arena, root);
-            pipeline.RequestFrame();
-        }
-    };
-
-    var autoExitFrames = gallerySmoke ? 24 : (!string.IsNullOrWhiteSpace(screenshotPath) ? 10 : 0);
+    var autoExitFrames = clickSmoke ? 0 : (gallerySmoke ? 24 : (!string.IsNullOrWhiteSpace(screenshotPath) ? 10 : 0));
     var renderedFrames = 0;
     var lastFrameTick = Stopwatch.GetTimestamp();
+    var clickSmokeResult = 0;
+
+    if (overlaySmoke)
+    {
+        return GalleryOverlaySmokeRunner.Run(window, backend, arena, root, pipeline, overlays, gallery, inputRouter, screenshotDir);
+    }
+
+    if (clickSmoke)
+    {
+        nint PackClientPoint(float logicalX, float logicalY)
+        {
+            var px = (int)MathF.Round(logicalX * window.ScaleFactor);
+            var py = (int)MathF.Round(logicalY * window.ScaleFactor);
+            return (nint)((py << 16) | (px & 0xFFFF));
+        }
+
+        void RenderFrames(int count)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                window.PollEvents();
+                gallery.Tick(16.0);
+                pipeline.RequestFrame();
+                var m = pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, 16.0);
+                if (!m.Skipped)
+                {
+                    renderedFrames++;
+                    gallery.SyncAfterLayout();
+                }
+            }
+        }
+
+        NodeId FindByText(NodeId scope, string text)
+        {
+            if (scope.IsNone || !arena.IsAlive(scope)) return NodeId.None;
+            if (string.Equals(arena.GetText(scope), text, StringComparison.Ordinal)) return scope;
+            var ch = arena.GetTopology(scope).FirstChild;
+            while (!ch.IsNone)
+            {
+                var found = FindByText(ch, text);
+                if (!found.IsNone) return found;
+                ch = arena.GetTopology(ch).NextSibling;
+            }
+            return NodeId.None;
+        }
+
+        void SendRealWin32Click(NodeId node, string label)
+        {
+            var r = OverlayPositioner.ComputeNodeViewportRect(arena, node);
+            var lx = r.X + r.Width * 0.5f;
+            var ly = r.Y + r.Height * 0.5f;
+            var lp = PackClientPoint(lx, ly);
+            _ = window.SendNativeMessage(Win32InputDecoder.WmMouseMove, 0, lp);
+            _ = window.SendNativeMessage(Win32InputDecoder.WmLeftButtonDown, 1, lp);
+            _ = window.SendNativeMessage(Win32InputDecoder.WmLeftButtonUp, 0, lp);
+            RenderFrames(3);
+            Console.WriteLine($"[ClickSmoke] Clicked '{label}' at ({lx:F1},{ly:F1}) -> Theme={gallery.ThemeMode} | Page={gallery.ActivePage} | Overlays={overlays.Count}");
+        }
+
+        RenderFrames(3);
+
+        SendRealWin32Click(gallery.DarkThemeButton!.RootNode, "Dark");
+        if (gallery.ThemeMode != GalleryThemeMode.Dark) { Console.Error.WriteLine("[ClickSmoke FAIL] Dark button did not switch theme."); clickSmokeResult = 1; }
+
+        SendRealWin32Click(FindByText(gallery.NavMenu!.RootNode, "General & Other"), "Menu:General");
+        if (gallery.ActivePage != GalleryPage.General) { Console.Error.WriteLine("[ClickSmoke FAIL] Sidebar did not navigate to General."); clickSmokeResult = 1; }
+
+        SendRealWin32Click(FindByText(gallery.NavMenu.RootNode, "Data Entry"), "Menu:DataEntry");
+        if (gallery.ActivePage != GalleryPage.DataEntry) { Console.Error.WriteLine("[ClickSmoke FAIL] Sidebar did not navigate to DataEntry."); clickSmokeResult = 1; }
+
+        SendRealWin32Click(FindByText(gallery.NavMenu.RootNode, "Feedback"), "Menu:Feedback");
+        if (gallery.ActivePage != GalleryPage.Feedback) { Console.Error.WriteLine("[ClickSmoke FAIL] Sidebar did not navigate to Feedback."); clickSmokeResult = 1; }
+
+        SendRealWin32Click(FindByText(gallery.ShellNode, "Open Modal"), "Open Modal");
+        if (!gallery.Modal!.Open) { Console.Error.WriteLine("[ClickSmoke FAIL] Open Modal button did not open Modal."); clickSmokeResult = 1; }
+        else
+        {
+            SendRealWin32Click(FindByText(overlays.OverlayLayerRoot, "Confirm"), "Modal:Confirm");
+            if (gallery.Modal.Open) { Console.Error.WriteLine("[ClickSmoke FAIL] Confirm inside Modal did not close Modal."); clickSmokeResult = 1; }
+        }
+
+        SendRealWin32Click(FindByText(gallery.NavMenu.RootNode, "Overview"), "Menu:Overview");
+        if (gallery.ActivePage != GalleryPage.Overview) { Console.Error.WriteLine("[ClickSmoke FAIL] Sidebar did not return to Overview."); clickSmokeResult = 1; }
+
+        backend.Flush();
+        window.RequestClose();
+        Console.WriteLine($"[ClickSmoke] {(clickSmokeResult == 0 ? "PASS" : "FAIL")} | Rendered={renderedFrames} | Presented={backend.GpuPresentedFrames}");
+        return clickSmokeResult;
+    }
 
     while (window.PollEvents())
     {
@@ -480,14 +358,21 @@ static int RunGpuGalleryWindow(
                 var ttff = (Stopwatch.GetTimestamp() - tStart) * 1000.0 / Stopwatch.Frequency;
                 Console.WriteLine($"[GalleryStartup] TimeToFirstFrame={ttff:F0}ms | Backend={backend.BackendName} | Window={window.PhysicalWidth}x{window.PhysicalHeight} ({window.ScaleFactor:F2}x)");
             }
-            else if (renderedFrames == 2)
+            else if (renderedFrames == 2 || needsPostLayoutSync)
             {
-                if (initialScrollY > 0f && gallery.ContentScrollView is not null)
+                needsPostLayoutSync = false;
+                if (renderedFrames == 2 && initialScrollY > 0f && gallery.ContentScrollView is not null)
                 {
                     gallery.ContentScrollView.ScrollTo(0f, initialScrollY, animated: false);
                 }
                 gallery.SyncAfterLayout();
                 gallery.UpdateHeaderTelemetry($"51 Tokens | 70 AntD | MountedRows={gallery.VirtualTable?.VirtualList?.MountedItemCount ?? 0}/10000 | Arena={arena.ActiveCount}");
+                StyleResolver.ResolveDirtyTree(arena, root);
+                pipeline.RequestFrame();
+            }
+            else if (renderedFrames == 3 && !string.IsNullOrWhiteSpace(openOverlayArg))
+            {
+                TriggerRequestedOverlay(gallery, openOverlayArg);
                 StyleResolver.ResolveDirtyTree(arena, root);
                 pipeline.RequestFrame();
             }
@@ -522,6 +407,53 @@ static int RunGpuGalleryWindow(
     var presented = backend.GpuPresentedFrames;
     Console.WriteLine($"[GallerySummary] Page={gallery.ActivePage} | Mode={gallery.ThemeMode} | Rendered={renderedFrames} | Presented={presented} | TableRows={gallery.VirtualTable?.ProcessedRows.Count ?? 0} | MountedRows={gallery.VirtualTable?.VirtualList?.MountedItemCount ?? 0} | ActiveArenaNodes={arena.ActiveCount}");
     return autoExitFrames > 0 && presented < renderedFrames ? 1 : 0;
+}
+
+static void TriggerRequestedOverlay(GalleryApp gallery, string overlayName)
+{
+    switch (overlayName.Trim().ToLowerInvariant())
+    {
+        case "modal":
+            if (gallery.Modal is not null) gallery.Modal.Open = true;
+            break;
+        case "drawer":
+            if (gallery.Drawer is not null) gallery.Drawer.Open = true;
+            break;
+        case "datepicker":
+            gallery.DatePicker?.OpenPanel();
+            break;
+        case "timepicker":
+            gallery.TimePicker?.OpenPanel();
+            break;
+        case "colorpicker":
+            gallery.ColorPicker?.OpenPanel();
+            break;
+        case "select":
+            gallery.BackendSelect?.OpenDropdown();
+            break;
+        case "cascader":
+            gallery.Cascader?.OpenDropdown();
+            break;
+        case "treeselect":
+            gallery.TreeSelect?.OpenDropdown();
+            break;
+        case "dropdown":
+            gallery.Dropdown?.SetOpen(true);
+            break;
+        case "popover":
+            if (gallery.Popover is not null) gallery.Popover.Open = true;
+            break;
+        case "popconfirm":
+            gallery.Popconfirm?.SetOpen(true);
+            break;
+        case "tour":
+            if (gallery.Tour is not null) gallery.Tour.Open = true;
+            break;
+        case "toast":
+            gallery.AppContext?.Message.Success("AntMessage toast displayed on top of Gallery!");
+            gallery.AppContext?.Notification.Info("AntNotification", "Corner notification rendered cleanly via CSS z-index.");
+            break;
+    }
 }
 
 internal sealed class HeadlessGalleryBackend : IRenderBackend

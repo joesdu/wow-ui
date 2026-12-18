@@ -110,8 +110,8 @@ public partial class AntDatePicker
             kind: OverlayKind.Popover,
             anchorNode: _triggerNode,
             viewportRect: ResolveViewportRect(ViewportRect),
-            popupWidth: Presets is { Count: > 0 } ? 390f : 300f,
-            popupHeight: 320f,
+            popupWidth: Presets is { Count: > 0 } ? 476f : 348f,
+            popupHeight: 368f,
             placement: OverlayPlacement.BottomLeft,
             offset: 4f,
             renderContent: (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>

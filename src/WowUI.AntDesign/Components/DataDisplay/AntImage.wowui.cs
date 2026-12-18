@@ -1,5 +1,7 @@
+using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
@@ -15,6 +17,7 @@ public partial class AntImage
     private PortalOverlayManager? _activeOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _previewEntry;
+    private NodeId _previewMetaNode = NodeId.None;
     private float _previewScale = 1f;
     private float _previewRotateDeg;
     private bool _flipX;
@@ -70,8 +73,14 @@ public partial class AntImage
 
         var clsWrap = CssAtomRegistry.Intern("ant-image-preview-wrap");
         var clsStage = CssAtomRegistry.Intern("ant-image-preview-stage");
+        var clsCard = CssAtomRegistry.Intern("ant-image-preview-card");
+        var clsLabel = CssAtomRegistry.Intern("ant-image-preview-label");
+        var clsMeta = CssAtomRegistry.Intern("ant-image-preview-meta");
         var clsToolbar = CssAtomRegistry.Intern("ant-image-preview-toolbar");
         var clsBtn = CssAtomRegistry.Intern("ant-image-preview-btn");
+
+        const float modalW = 720f;
+        const float modalH = 480f;
 
         var options = new OverlayOptions
         {
@@ -80,9 +89,9 @@ public partial class AntImage
             DismissOnClickOutside = true,
             DismissOnEscape = true,
             CenterInViewport = true,
-            Width = 720f,
-            Height = 480f,
-            OnClosed = (_, _) => _previewEntry = null
+            Width = modalW,
+            Height = modalH,
+            OnClosed = (_, _) => { _previewEntry = null; _previewMetaNode = NodeId.None; }
         };
 
         _previewEntry = _activeOverlays.Open(options, (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
@@ -90,13 +99,29 @@ public partial class AntImage
             var wrap = c.CreateElement(ElementTag.Div, "ant-image-preview-wrap");
             StyleResolver.SetNodeScope(arena, wrap, StyleKey.ScopeId);
             arena.ToggleClass(wrap, clsWrap, true);
+            ref var wrapExt = ref LayoutStyleTable.Edit(arena, wrap);
+            wrapExt.Width = LayoutLength.Px(modalW);
+            wrapExt.Height = LayoutLength.Px(modalH);
             c.AttachChild(host, wrap, before);
 
             var stage = c.CreateElement(ElementTag.Div, "ant-image-preview-stage");
             StyleResolver.SetNodeScope(arena, stage, StyleKey.ScopeId);
             arena.ToggleClass(stage, clsStage, true);
             arena.AppendChild(wrap, stage);
-            _ = c.CreateText(stage, DisplayCaption ?? "Image Preview", "ant-image-preview-label");
+
+            var card = c.CreateElement(ElementTag.Div, "ant-image-preview-card");
+            StyleResolver.SetNodeScope(arena, card, StyleKey.ScopeId);
+            arena.ToggleClass(card, clsCard, true);
+            arena.AppendChild(stage, card);
+
+            c.MountChild(new AntIcon { Name = AntIconName.Picture, Size = 42f, Color = ColorRgba.FromHex("#FFFFFF") }, card, ref d);
+            var labelNode = c.CreateText(card, DisplayCaption ?? "Image Preview", "ant-image-preview-label");
+            StyleResolver.SetNodeScope(arena, labelNode, StyleKey.ScopeId);
+            arena.ToggleClass(labelNode, clsLabel, true);
+
+            _previewMetaNode = c.CreateText(card, FormatPreviewMeta(), "ant-image-preview-meta");
+            StyleResolver.SetNodeScope(arena, _previewMetaNode, StyleKey.ScopeId);
+            arena.ToggleClass(_previewMetaNode, clsMeta, true);
 
             var toolbar = c.CreateElement(ElementTag.Div, "ant-image-preview-toolbar");
             StyleResolver.SetNodeScope(arena, toolbar, StyleKey.ScopeId);
@@ -136,12 +161,32 @@ public partial class AntImage
         }
     }
 
-    public void ZoomIn() => _previewScale = Math.Clamp(_previewScale + 0.25f, 0.5f, 5f);
-    public void ZoomOut() => _previewScale = Math.Clamp(_previewScale - 0.25f, 0.5f, 5f);
-    public void RotateLeft() => _previewRotateDeg -= 90f;
-    public void RotateRight() => _previewRotateDeg += 90f;
-    public void ToggleFlipX() => _flipX = !_flipX;
-    public void ToggleFlipY() => _flipY = !_flipY;
+    public void ZoomIn() { _previewScale = Math.Clamp(_previewScale + 0.25f, 0.5f, 5f); SyncPreviewMeta(); }
+    public void ZoomOut() { _previewScale = Math.Clamp(_previewScale - 0.25f, 0.5f, 5f); SyncPreviewMeta(); }
+    public void RotateLeft() { _previewRotateDeg -= 90f; SyncPreviewMeta(); }
+    public void RotateRight() { _previewRotateDeg += 90f; SyncPreviewMeta(); }
+    public void ToggleFlipX() { _flipX = !_flipX; SyncPreviewMeta(); }
+    public void ToggleFlipY() { _flipY = !_flipY; SyncPreviewMeta(); }
+
+    private string FormatPreviewMeta()
+    {
+        var flip = (_flipX, _flipY) switch
+        {
+            (true, true) => " · Flip XY",
+            (true, false) => " · Flip X",
+            (false, true) => " · Flip Y",
+            _ => string.Empty
+        };
+        return string.Format(CultureInfo.InvariantCulture, "{0:0}% · {1:0}°{2}", _previewScale * 100f, _previewRotateDeg, flip);
+    }
+
+    private void SyncPreviewMeta()
+    {
+        if (MountedArena is { } arena && !_previewMetaNode.IsNone && arena.IsAlive(_previewMetaNode))
+        {
+            arena.SetText(_previewMetaNode, FormatPreviewMeta());
+        }
+    }
 
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables) => AttachArena(ctx.Arena);
 

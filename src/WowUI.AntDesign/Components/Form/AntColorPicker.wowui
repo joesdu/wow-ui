@@ -78,6 +78,7 @@
   padding: 12px;
   border-radius: {token.BorderRadius};
   background: {token.Bg};
+  color: {token.Alias.ColorText};
   box-shadow: {token.Shadow};
   gap: 10px;
 }
@@ -101,5 +102,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.ant-color-picker-readout {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorText};
 }
 </style>

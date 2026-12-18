@@ -11,8 +11,23 @@ public partial class AntRangePicker
     private AntDatePicker? _endPicker;
     private DateOnly? _start;
     private DateOnly? _end;
+    private LayoutRect _viewportRect;
+    private bool _syncingSwap;
 
     public PortalOverlayManager? OverlayManager { get; set; }
+
+    /// <summary>Optional viewport rectangle forwarded to the start and end <see cref="AntDatePicker"/> popups.</summary>
+    public LayoutRect ViewportRect
+    {
+        get => _viewportRect;
+        set
+        {
+            _viewportRect = value;
+            if (_startPicker is not null) _startPicker.ViewportRect = value;
+            if (_endPicker is not null) _endPicker.ViewportRect = value;
+        }
+    }
+
     public (DateOnly? Start, DateOnly? End) CurrentRange => (_start, _end);
 
     public void SetRange(DateOnly? start, DateOnly? end)
@@ -20,31 +35,71 @@ public partial class AntRangePicker
         if (start.HasValue && end.HasValue && end.Value < start.Value) (start, end) = (end, start);
         _start = start;
         _end = end;
-        if (_startPicker is not null) _startPicker.SelectDate(start);
-        if (_endPicker is not null) _endPicker.SelectDate(end);
+        _syncingSwap = true;
+        try
+        {
+            if (_startPicker is not null) _startPicker.SelectDate(start);
+            if (_endPicker is not null) _endPicker.SelectDate(end);
+        }
+        finally
+        {
+            _syncingSwap = false;
+        }
         OnChange?.Invoke((_start, _end));
     }
 
     private void HandleStartChange(DateOnly? d, string _)
     {
+        if (_syncingSwap) return;
         _start = d;
-        if (_start.HasValue && _end.HasValue && _end.Value < _start.Value) (_start, _end) = (_end, _start);
+        if (_start.HasValue && _end.HasValue && _end.Value < _start.Value)
+        {
+            (_start, _end) = (_end, _start);
+            SyncChildPickers();
+        }
         OnChange?.Invoke((_start, _end));
     }
 
     private void HandleEndChange(DateOnly? d, string _)
     {
+        if (_syncingSwap) return;
         _end = d;
-        if (_start.HasValue && _end.HasValue && _end.Value < _start.Value) (_start, _end) = (_end, _start);
+        if (_start.HasValue && _end.HasValue && _end.Value < _start.Value)
+        {
+            (_start, _end) = (_end, _start);
+            SyncChildPickers();
+        }
         OnChange?.Invoke((_start, _end));
+    }
+
+    private void SyncChildPickers()
+    {
+        _syncingSwap = true;
+        try
+        {
+            if (_startPicker is not null) _startPicker.SelectDate(_start);
+            if (_endPicker is not null) _endPicker.SelectDate(_end);
+        }
+        finally
+        {
+            _syncingSwap = false;
+        }
     }
 
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables) => AttachArena(ctx.Arena);
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
-        if (_startPicker is not null) _startPicker.OverlayManager = OverlayManager;
-        if (_endPicker is not null) _endPicker.OverlayManager = OverlayManager;
+        if (_startPicker is not null)
+        {
+            _startPicker.OverlayManager = OverlayManager;
+            _startPicker.ViewportRect = _viewportRect;
+        }
+        if (_endPicker is not null)
+        {
+            _endPicker.OverlayManager = OverlayManager;
+            _endPicker.ViewportRect = _viewportRect;
+        }
         BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
     }
 

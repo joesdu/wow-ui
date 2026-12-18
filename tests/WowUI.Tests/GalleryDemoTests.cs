@@ -3,6 +3,7 @@ using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Demo.Gallery;
 using WowUI.Layout;
+using WowUI.Platform.Abstractions;
 using WowUI.Platform.Desktop;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
@@ -479,6 +480,537 @@ public sealed class GalleryDemoTests
         Assert.True(mentions.IsPopupOpen);
         PressBackspace(mInput);
         Assert.Equal("@im", mentions.TextValue);
+    }
+
+    [Fact]
+    public void GalleryInputRouter_LivePointerClicksDragsTypingAndOverlays_AllRespond()
+    {
+        var (arena, root, scheduler, layout, pipeline, focus, overlays, animations, clock, backend) = CreateHarness();
+        using var _b = backend;
+        using var _o = overlays;
+
+        using var gallery = new GalleryApp(arena, root, scheduler, focus, overlays, animations, pipeline, clock);
+        gallery.UpdateViewport(1360f, 840f);
+
+        GalleryInputRouter? router = null;
+        var isCaptured = false;
+        router = new GalleryInputRouter(
+            arena,
+            root,
+            layout,
+            pipeline,
+            focus,
+            overlays,
+            gallery,
+            capturePointer: () => isCaptured = true,
+            // Reproduce Win32 ReleaseCapture() synchronously firing WM_CAPTURECHANGED -> OnPointerCaptureLost!
+            releasePointer: () =>
+            {
+                if (isCaptured)
+                {
+                    isCaptured = false;
+                    router!.OnPointerCaptureLost();
+                }
+            });
+
+        void Tick(int frames = 2)
+        {
+            for (var i = 0; i < frames; i++)
+            {
+                gallery.Tick(16.0);
+                _ = pipeline.TickFrame(root, 1360f, 840f, 1f, 16.0);
+                gallery.SyncAfterLayout();
+            }
+        }
+
+        (float X, float Y) CenterOf(NodeId node)
+        {
+            var r = OverlayPositioner.ComputeNodeViewportRect(arena, node);
+            Assert.True(r.Width > 0f && r.Height > 0f, $"Node '{arena.GetDebugName(node)}' had empty rect {r.Width}x{r.Height}.");
+            return (r.X + r.Width * 0.5f, r.Y + r.Height * 0.5f);
+        }
+
+        void ClickAt(float x, float y)
+        {
+            router!.OnPointerMoved(x, y);
+            router.OnPointerDown(x, y);
+            router.OnPointerUp(x, y);
+            Tick();
+        }
+
+        void ClickNode(NodeId node)
+        {
+            var (x, y) = CenterOf(node);
+            ClickAt(x, y);
+        }
+
+        NodeId FindNodeByText(NodeId scope, string text)
+        {
+            if (scope.IsNone || !arena.IsAlive(scope)) return NodeId.None;
+            if (string.Equals(arena.GetText(scope), text, StringComparison.Ordinal)) return scope;
+            var ch = arena.GetTopology(scope).FirstChild;
+            while (!ch.IsNone)
+            {
+                var found = FindNodeByText(ch, text);
+                if (!found.IsNone) return found;
+                ch = arena.GetTopology(ch).NextSibling;
+            }
+            return NodeId.None;
+        }
+
+        Tick();
+
+        // 1. Top Theme Editor Bar clicks (Light / Dark / Dark + Compact / Motion Switch)
+        ClickNode(gallery.DarkThemeButton!.RootNode);
+        Assert.Equal(GalleryThemeMode.Dark, gallery.ThemeMode);
+
+        ClickNode(gallery.CompactThemeButton!.RootNode);
+        Assert.Equal(GalleryThemeMode.DarkCompact, gallery.ThemeMode);
+
+        ClickNode(gallery.LightThemeButton!.RootNode);
+        Assert.Equal(GalleryThemeMode.Light, gallery.ThemeMode);
+
+        ClickNode(gallery.MotionSwitch!.RootNode);
+        Assert.False(gallery.MotionEnabled);
+        ClickNode(gallery.MotionSwitch.RootNode);
+        Assert.True(gallery.MotionEnabled);
+
+        // 2. Left sidebar AntMenu clicks switching ALL 7 pages + Sider collapse button
+        (string Label, GalleryPage Expected)[] navTargets =
+        [
+            ("General & Other", GalleryPage.General),
+            ("Layout", GalleryPage.Layout),
+            ("Navigation", GalleryPage.Navigation),
+            ("Data Entry", GalleryPage.DataEntry),
+            ("Data Display", GalleryPage.DataDisplay),
+            ("Feedback", GalleryPage.Feedback),
+            ("Overview", GalleryPage.Overview)
+        ];
+        foreach (var (label, expected) in navTargets)
+        {
+            var menuTextNode = FindNodeByText(gallery.NavMenu!.RootNode, label);
+            Assert.False(menuTextNode.IsNone, $"Could not find sidebar menu text '{label}'.");
+            ClickNode(menuTextNode);
+            Assert.Equal(expected, gallery.ActivePage);
+        }
+
+        var siderTrigger = FindFirstNodeWithClass(arena, gallery.Sider!.RootNode, CssAtomRegistry.Intern("ant-layout-sider-trigger"));
+        Assert.False(siderTrigger.IsNone);
+        ClickNode(siderTrigger);
+        Assert.True(gallery.Sider.IsCollapsed);
+        ClickNode(siderTrigger);
+        Assert.False(gallery.Sider.IsCollapsed);
+
+        // 3. Overview interactive clicks: Tabs, Modal (+ Confirm inside Modal), Drawer (+ Close inside Drawer), Popover (+ click outside), Select (+ option inside dropdown), Input typing
+        var catalogTab = FindNodeByText(gallery.DataTabs!.RootNode, "AntD 70 Catalog");
+        Assert.False(catalogTab.IsNone);
+        ClickNode(catalogTab);
+        Assert.Equal("categories", gallery.DataTabs.ActiveKey);
+
+        var modalBtn = FindNodeByText(gallery.ShellNode, "Modal");
+        Assert.False(modalBtn.IsNone);
+        ClickNode(modalBtn);
+        Assert.True(gallery.Modal!.Open);
+        Assert.True(overlays.HasOpenOverlays);
+        var confirmBtn = FindNodeByText(overlays.OverlayLayerRoot, "Confirm");
+        Assert.False(confirmBtn.IsNone);
+        ClickNode(confirmBtn);
+        Assert.False(gallery.Modal.Open);
+        gallery.MessageHost!.Clear();
+        Tick();
+
+        var drawerBtn = FindNodeByText(gallery.ShellNode, "Drawer");
+        Assert.False(drawerBtn.IsNone);
+        ClickNode(drawerBtn);
+        Assert.True(gallery.Drawer!.Open);
+        var drawerClose = FindFirstNodeWithClass(arena, overlays.OverlayLayerRoot, CssAtomRegistry.Intern("ant-drawer-close"));
+        Assert.False(drawerClose.IsNone);
+        ClickNode(drawerClose);
+        Assert.False(gallery.Drawer.Open);
+        gallery.MessageHost.Clear();
+        Tick();
+
+        var popoverBtn = FindNodeByText(gallery.ShellNode, "Popover");
+        Assert.False(popoverBtn.IsNone);
+        ClickNode(popoverBtn);
+        Assert.True(gallery.Popover!.Open);
+        ClickAt(8f, 8f); // click outside dismisses popover
+        Assert.False(gallery.Popover.Open);
+
+        ClickNode(gallery.BackendSelect!.RootNode);
+        Assert.True(gallery.BackendSelect.IsOpen);
+        var metalOpt = FindNodeByText(overlays.OverlayLayerRoot, "Metal (macOS / iOS)");
+        Assert.False(metalOpt.IsNone);
+        ClickNode(metalOpt);
+        Assert.Equal("metal", gallery.BackendSelect.Value);
+
+        ClickNode(gallery.ProjectInput!.InputNode);
+        var beforeVal = gallery.ProjectInput.Value;
+        router.OnTextInput("!");
+        Assert.Equal(beforeVal + "!", gallery.ProjectInput.Value);
+        router.OnVirtualKeyDown(VirtualKey.Backspace, KeyModifiers.None);
+        Assert.Equal(beforeVal, gallery.ProjectInput.Value);
+
+        // 4. Layout: drag AntSplitter bar via real pointer down/move/up
+        ClickNode(FindNodeByText(gallery.NavMenu!.RootNode, "Layout"));
+        Assert.Equal(GalleryPage.Layout, gallery.ActivePage);
+        var barNode = FindFirstNodeWithClass(arena, gallery.Splitter!.RootNode, CssAtomRegistry.Intern("ant-splitter-bar"));
+        Assert.False(barNode.IsNone);
+        var (bx, by) = CenterOf(barNode);
+        var leftBefore = gallery.Splitter.PanelSizes[0];
+        router.OnPointerDown(bx, by);
+        router.OnPointerMoved(bx + 40f, by);
+        router.OnPointerUp(bx + 40f, by);
+        Tick();
+        Assert.True(gallery.Splitter.PanelSizes[0] > leftBefore + 25f, $"Expected splitter drag to widen left pane from {leftBefore}, got {gallery.Splitter.PanelSizes[0]}.");
+
+        // 5. Navigation: click Dropdown trigger + option inside popup, click Steps item, click Pagination page
+        ClickNode(FindNodeByText(gallery.NavMenu.RootNode, "Navigation"));
+        Assert.Equal(GalleryPage.Navigation, gallery.ActivePage);
+        ClickNode(FindNodeByText(gallery.ShellNode, "Click Dropdown ▾"));
+        Assert.True(gallery.Dropdown!.IsOpen);
+        var profileOpt = FindNodeByText(overlays.OverlayLayerRoot, "Profile Settings");
+        Assert.False(profileOpt.IsNone);
+        ClickNode(profileOpt);
+        Assert.False(gallery.Dropdown.IsOpen);
+        gallery.MessageHost.Clear();
+
+        var stepWaiting = FindNodeByText(gallery.Steps!.RootNode, "Waiting");
+        Assert.False(stepWaiting.IsNone);
+        ClickNode(stepWaiting);
+        Assert.Equal(2, gallery.Steps.Current);
+
+        var page4Btn = FindNodeByText(gallery.Pagination!.RootNode, "4");
+        Assert.False(page4Btn.IsNone);
+        ClickNode(page4Btn);
+        Assert.Equal(4, gallery.Pagination.ActiveCurrent);
+
+        // 6. Data Entry: click DatePicker + Today inside popup, click ColorPicker + swatch inside popup, click & drag Slider
+        ClickNode(FindNodeByText(gallery.NavMenu.RootNode, "Data Entry"));
+        Assert.Equal(GalleryPage.DataEntry, gallery.ActivePage);
+
+        ClickNode(gallery.DatePicker!.RootNode);
+        Assert.True(gallery.DatePicker.IsPanelOpen);
+        var todayBtn = FindNodeByText(overlays.OverlayLayerRoot, "Today");
+        Assert.False(todayBtn.IsNone);
+        ClickNode(todayBtn);
+        Assert.False(gallery.DatePicker.IsPanelOpen);
+
+        ClickNode(gallery.ColorPicker!.RootNode);
+        Assert.True(gallery.ColorPicker.IsPanelOpen);
+        var swatch = FindFirstNodeWithClass(arena, overlays.OverlayLayerRoot, CssAtomRegistry.Intern("ant-color-picker-preset-dot"));
+        Assert.False(swatch.IsNone);
+        ClickNode(swatch);
+        ClickAt(8f, 8f);
+        Assert.False(gallery.ColorPicker.IsPanelOpen);
+
+        var (sx, sy) = CenterOf(gallery.Slider!.SliderNode);
+        router.OnPointerDown(sx + 60f, sy);
+        router.OnPointerMoved(sx + 75f, sy);
+        router.OnPointerUp(sx + 75f, sy);
+        Tick();
+        Assert.True(gallery.Slider.CurrentValue > 75f);
+
+        // 7. Data Display: scroll down to reveal Collapse & Carousel, click Collapse 2nd panel, click Carousel Next, scroll back and click Calendar
+        ClickNode(FindNodeByText(gallery.NavMenu.RootNode, "Data Display"));
+        Assert.Equal(GalleryPage.DataDisplay, gallery.ActivePage);
+
+        var nextMonthBtn = FindFirstNodeWithClass(arena, gallery.Calendar!.RootNode, CssAtomRegistry.Intern("ant-calendar-nav-btn"));
+        Assert.False(nextMonthBtn.IsNone);
+        var yearBefore = gallery.Calendar.PanelDate.Year;
+        ClickNode(nextMonthBtn); // PrevYear button
+        Assert.Equal(yearBefore - 1, gallery.Calendar.PanelDate.Year);
+
+        router.OnMouseWheel(new MouseWheelEvent(600f, 400f, 0f, -8f, -960, false));
+        Tick(20);
+        ClickNode(FindNodeByText(gallery.Collapse!.RootNode, "Is Native AOT reflection-free?"));
+        Assert.Equal(["c2"], gallery.Collapse.ActiveKeys);
+
+        var carouselNext = FindFirstNodeWithClass(arena, gallery.Carousel!.RootNode, CssAtomRegistry.Intern("ant-carousel-next"));
+        Assert.False(carouselNext.IsNone);
+        ClickNode(carouselNext);
+        Assert.Equal(1, gallery.Carousel.CurrentIndex);
+
+        // 8. Feedback: mouse wheel scroll -> BackTop appears -> click BackTop -> scrolls back to top; click Popconfirm -> OK
+        ClickNode(FindNodeByText(gallery.NavMenu.RootNode, "Feedback"));
+        Assert.Equal(GalleryPage.Feedback, gallery.ActivePage);
+
+        var popconfirmBtn = FindNodeByText(gallery.ShellNode, "Popconfirm");
+        Assert.False(popconfirmBtn.IsNone);
+        ClickNode(popconfirmBtn);
+        Assert.True(gallery.Popconfirm!.IsOpen);
+        var okBtn = FindNodeByText(overlays.OverlayLayerRoot, "OK");
+        Assert.False(okBtn.IsNone);
+        ClickNode(okBtn);
+        Assert.False(gallery.Popconfirm.IsOpen);
+        gallery.MessageHost.Clear();
+
+        // Scroll via MouseWheel over content area
+        router.OnMouseWheel(new MouseWheelEvent(600f, 400f, 0f, -6f, -720, false));
+        Tick(20);
+        Assert.True(gallery.ContentScrollView!.ScrollOffsetY > 120f, $"Expected scroll > 120px, got {gallery.ContentScrollView.ScrollOffsetY}");
+        Assert.True(gallery.BackTop!.IsVisible);
+
+        // Click through AntWatermark onto wrapped button
+        ClickNode(gallery.WatermarkInnerButton!.RootNode);
+        Assert.Equal(OverlayKind.Toast, overlays.Topmost?.Kind);
+        gallery.MessageHost.Clear();
+
+        // Click BackTop button to return to top
+        ClickNode(gallery.BackTop.RootNode);
+        Tick(30);
+        Assert.True(gallery.ContentScrollView.ScrollOffsetY < 5f, $"Expected BackTop to return to top, got {gallery.ContentScrollView.ScrollOffsetY}");
+    }
+
+    [Fact]
+    public void RenderFramePipeline_PaintsOverlayLayerAboveShell_AndCentersModalAndFullHeightDrawer()
+    {
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        var layout = new FlexLayoutEngine();
+        DisplayList? capturedFrame = null;
+        using var backend = new CaptureDisplayListBackend(dl => capturedFrame = dl);
+        var pipeline = new RenderFramePipeline(arena, scheduler, layout, backend);
+        var animations = new AnimationController();
+        animations.AttachToArena(arena);
+        pipeline.Animations = animations;
+        var root = arena.CreateNode(ElementTag.Root, "OverlayOrderRoot");
+        pipeline.StyleRecalcHook = () => StyleResolver.ResolveDirtyTree(arena, root);
+        var focus = new FocusManager(arena);
+        // Intentionally mount OverlayLayerRoot as child #0 BEFORE GalleryShell (child #1)
+        using var overlays = PortalOverlayManager.Create(arena, root, focus);
+        using var gallery = new GalleryApp(arena, root, scheduler, focus, overlays, animations, pipeline);
+        gallery.UpdateViewport(1360f, 840f);
+        _ = pipeline.TickFrame(root, 1360f, 840f, 1f, 16.0);
+
+        // 1. Open Modal -> verify OverlayLayerRoot DrawLayer is emitted AFTER GalleryShell background,
+        // and dialog is vertically centered near Y=420 with backdrop dismissal above it.
+        gallery.Modal!.Open = true;
+        _ = pipeline.TickFrame(root, 1360f, 840f, 1f, 16.0);
+        Assert.NotNull(capturedFrame);
+        var overlayDrawIdx = -1;
+        var lastShellRectIdx = -1;
+        for (var i = 0; i < capturedFrame!.Commands.Count; i++)
+        {
+            var cmd = capturedFrame.Commands[i];
+            if (cmd.Kind == DisplayListCommandKind.DrawLayer && cmd.LayerId == overlays.OverlayLayerRoot.RawValue)
+            {
+                overlayDrawIdx = i;
+            }
+            else if (cmd.Kind is DisplayListCommandKind.DrawRect or DisplayListCommandKind.DrawRRect)
+            {
+                lastShellRectIdx = i;
+            }
+        }
+        Assert.True(overlayDrawIdx > lastShellRectIdx, $"Expected OverlayLayerRoot DrawLayer ({overlayDrawIdx}) after shell draw commands ({lastShellRectIdx}).");
+
+        var dialogBox = arena.GetBoxModel(gallery.Modal.DialogNode).BorderBox;
+        Assert.InRange(dialogBox.Y, 200f, 450f);
+        Assert.InRange(dialogBox.X, 380f, 460f);
+
+        // Clicking backdrop directly ABOVE the centered dialog must dismiss it (not be trapped by wrapper).
+        Assert.True(overlays.HandlePointerDown(dialogBox.X + dialogBox.Width * 0.5f, 40f));
+        Assert.False(gallery.Modal.Open);
+
+        // 2. Open Drawer -> verify panel fills full viewport height (840px)
+        gallery.Drawer!.Open = true;
+        _ = pipeline.TickFrame(root, 1360f, 840f, 1f, 16.0);
+        var drawerPanel = FindFirstNodeWithClass(arena, overlays.OverlayLayerRoot, CssAtomRegistry.Intern("ant-drawer-content"));
+        Assert.False(drawerPanel.IsNone);
+        var drawerBox = arena.GetBoxModel(drawerPanel).BorderBox;
+        Assert.Equal(840f, drawerBox.Height, precision: 1);
+        Assert.Equal(360f, drawerBox.Width, precision: 1);
+        gallery.Drawer.Open = false;
+        _ = pipeline.TickFrame(root, 1360f, 840f, 1f, 16.0);
+
+        // 3. Open TimePicker on DataEntry -> verify 60 minute cells preserve non-shrunk >=20px height
+        gallery.NavigateTo(GalleryPage.DataEntry);
+        _ = pipeline.TickFrame(root, 1360f, 840f, 1f, 16.0);
+        gallery.TimePicker!.OpenPanel();
+        _ = pipeline.TickFrame(root, 1360f, 840f, 1f, 16.0);
+        var cells = new List<NodeId>();
+        CollectNodesWithClass(arena, overlays.OverlayLayerRoot, CssAtomRegistry.Intern("ant-time-cell"), cells);
+        Assert.True(cells.Count >= 144);
+        Assert.True(arena.GetBoxModel(cells[0]).BorderBox.Height >= 20f, $"Expected non-squished time cell height >= 20px, got {arena.GetBoxModel(cells[0]).BorderBox.Height}");
+        gallery.TimePicker.ClosePanel();
+    }
+
+    [Fact]
+    public void GalleryOverlays_InteractiveOpenSelectCloseAndClickOutside_AllFixedRegressionsPass()
+    {
+        var (arena, root, scheduler, layout, pipeline, focus, overlays, animations, clock, backend) = CreateHarness();
+        using var _b = backend;
+        using var _o = overlays;
+
+        using var gallery = new GalleryApp(arena, root, scheduler, focus, overlays, animations, pipeline, clock, initialPage: GalleryPage.DataEntry);
+        gallery.UpdateViewport(1360f, 840f);
+
+        GalleryInputRouter? router = null;
+        var isCaptured = false;
+        router = new GalleryInputRouter(
+            arena,
+            root,
+            layout,
+            pipeline,
+            focus,
+            overlays,
+            gallery,
+            capturePointer: () => isCaptured = true,
+            releasePointer: () =>
+            {
+                if (isCaptured)
+                {
+                    isCaptured = false;
+                    router!.OnPointerCaptureLost();
+                }
+            });
+
+        void Tick(int frames = 2)
+        {
+            for (var i = 0; i < frames; i++)
+            {
+                gallery.Tick(16.0);
+                _ = pipeline.TickFrame(root, 1360f, 840f, 1f, 16.0);
+                gallery.SyncAfterLayout();
+            }
+        }
+
+        void ClickAt(float x, float y)
+        {
+            router!.OnPointerMoved(x, y);
+            router.OnPointerDown(x, y);
+            router.OnPointerUp(x, y);
+            Tick();
+        }
+
+        void ClickNode(NodeId node)
+        {
+            var r = OverlayPositioner.ComputeNodeViewportRect(arena, node);
+            Assert.True(r.Width > 0f && r.Height > 0f);
+            ClickAt(r.X + r.Width * 0.5f, r.Y + r.Height * 0.5f);
+        }
+
+        NodeId FindByText(NodeId scope, string text)
+        {
+            if (scope.IsNone || !arena.IsAlive(scope)) return NodeId.None;
+            if (string.Equals(arena.GetText(scope), text, StringComparison.Ordinal)) return scope;
+            var ch = arena.GetTopology(scope).FirstChild;
+            while (!ch.IsNone)
+            {
+                var found = FindByText(ch, text);
+                if (!found.IsNone) return found;
+                ch = arena.GetTopology(ch).NextSibling;
+            }
+            return NodeId.None;
+        }
+
+        Tick();
+
+        // 1. AntTimePicker: clicking a cell updates selected highlight class & wheel scrolls column
+        ClickNode(gallery.TimePicker!.RootNode);
+        Assert.True(gallery.TimePicker.IsPanelOpen);
+        var cols = new List<NodeId>();
+        CollectNodesWithClass(arena, overlays.OverlayLayerRoot, CssAtomRegistry.Intern("ant-time-col"), cols);
+        Assert.Equal(3, cols.Count);
+        var hour15Text = FindByText(cols[0], "15");
+        var hour15Btn = arena.GetTopology(hour15Text).Parent;
+        ClickNode(hour15Text);
+        Assert.Equal(15, gallery.TimePicker.CurrentTime?.Hour);
+        Assert.Contains(CssAtomRegistry.Intern("ant-time-cell-selected"), arena.GetClassAtoms(hour15Btn));
+        var minRect = OverlayPositioner.ComputeNodeViewportRect(arena, cols[1]);
+        var beforeScroll = LayoutStyleTable.GetScrollState(arena, cols[1]).ScrollOffsetY;
+        router!.OnMouseWheel(new MouseWheelEvent(minRect.X + minRect.Width * 0.5f, minRect.Y + minRect.Height * 0.5f, 0f, -2f, -240, false));
+        Tick();
+        Assert.True(LayoutStyleTable.GetScrollState(arena, cols[1]).ScrollOffsetY > beforeScroll);
+        ClickAt(1320f, 110f);
+        Assert.False(gallery.TimePicker.IsPanelOpen);
+
+        // 2. AntTreeSelect (TreeCheckable): clicking row text label toggles check state & keeps dropdown open
+        ClickNode(gallery.TreeSelect!.RootNode);
+        Assert.True(gallery.TreeSelect.IsDropdownOpen);
+        Assert.Contains("core", gallery.TreeSelect.PopupTree!.HalfCheckedKeys);
+        ClickNode(FindByText(overlays.OverlayLayerRoot, "Reactive Signals"));
+        Assert.True(gallery.TreeSelect.IsDropdownOpen);
+        Assert.Contains("signals", gallery.TreeSelect.SelectedKeys);
+        ClickAt(1320f, 110f);
+        Assert.False(gallery.TreeSelect.IsDropdownOpen);
+
+        // 3. AntAutoComplete: pick option closes dropdown (no focus-restore reopen), clicking already-focused input reopens
+        var autoInput = FindFirstTag(arena, gallery.AutoComplete!.RootNode, ElementTag.Input);
+        ClickNode(autoInput);
+        Assert.True(gallery.AutoComplete.IsDropdownOpen);
+        router.OnTextInput("gpu");
+        Tick();
+        ClickNode(FindByText(overlays.OverlayLayerRoot, "gpu@wowui.dev"));
+        Assert.Equal("gpu@wowui.dev", gallery.AutoComplete.TextValue);
+        Assert.False(gallery.AutoComplete.IsDropdownOpen);
+        ClickNode(autoInput);
+        Assert.True(gallery.AutoComplete.IsDropdownOpen);
+        ClickAt(1320f, 110f);
+        Assert.False(gallery.AutoComplete.IsDropdownOpen);
+
+        // 4. AntColorPicker: preset click updates color & readout; Escape & click-outside dismiss
+        ClickNode(gallery.ColorPicker!.RootNode);
+        Assert.True(gallery.ColorPicker.IsPanelOpen);
+        var dots = new List<NodeId>();
+        CollectNodesWithClass(arena, overlays.OverlayLayerRoot, CssAtomRegistry.Intern("ant-color-picker-preset-dot"), dots);
+        Assert.True(dots.Count >= 2);
+        ClickNode(dots[1]);
+        Assert.Equal(ColorRgba.FromHex("#52C41A"), gallery.ColorPicker.CurrentColor);
+        ClickAt(1320f, 110f);
+        Assert.False(gallery.ColorPicker.IsPanelOpen);
+
+        // 5. AntTour: Finish resets uncontrolled step to 0 on reopen
+        gallery.NavigateTo(GalleryPage.DataDisplay);
+        Tick();
+        ClickNode(FindByText(gallery.ShellNode, "Launch Tour"));
+        Assert.True(gallery.Tour!.Open);
+        Assert.Equal(0, gallery.Tour.ActiveCurrent);
+        ClickNode(FindByText(overlays.OverlayLayerRoot, "Next"));
+        ClickNode(FindByText(overlays.OverlayLayerRoot, "Next"));
+        Assert.Equal(2, gallery.Tour.ActiveCurrent);
+        ClickNode(FindByText(overlays.OverlayLayerRoot, "Finish"));
+        Assert.False(gallery.Tour.Open);
+        ClickNode(FindByText(gallery.ShellNode, "Launch Tour"));
+        Assert.True(gallery.Tour.Open);
+        Assert.Equal(0, gallery.Tour.ActiveCurrent);
+        router.OnVirtualKeyDown(VirtualKey.Escape, KeyModifiers.None);
+        Tick();
+        Assert.False(gallery.Tour.Open);
+
+        // 6. AntImage & AntImagePreviewGroup: full lightbox dimensions, zoom/rotate readout, group prev/next & backdrop close
+        gallery.ContentScrollView?.ScrollTo(0f, 600f, animated: false);
+        Tick();
+        ClickNode(gallery.PreviewImage!.RootNode);
+        Assert.True(gallery.PreviewImage.IsPreviewOpen);
+        var wrap = FindFirstNodeWithClass(arena, overlays.OverlayLayerRoot, CssAtomRegistry.Intern("ant-image-preview-wrap"));
+        var wrapBox = arena.GetBoxModel(wrap).BorderBox;
+        Assert.Equal(720f, wrapBox.Width, precision: 1);
+        Assert.Equal(480f, wrapBox.Height, precision: 1);
+        ClickAt(40f, 40f);
+        Assert.False(gallery.PreviewImage.IsPreviewOpen);
+
+        ClickNode(FindByText(gallery.PreviewImageGroup!.RootNode, "Image 2"));
+        Assert.True(gallery.PreviewImageGroup.IsPreviewOpen);
+        Assert.Equal(1, gallery.PreviewImageGroup.CurrentIndex);
+        gallery.PreviewImageGroup.Next();
+        Assert.Equal(2, gallery.PreviewImageGroup.CurrentIndex);
+        ClickAt(40f, 40f);
+        Assert.False(gallery.PreviewImageGroup.IsPreviewOpen);
+    }
+
+    private sealed class CaptureDisplayListBackend(Action<DisplayList> onSubmit) : IRenderBackend
+    {
+        public string BackendName => "CaptureTestBackend";
+        public RenderExecutionMode ExecutionMode => RenderExecutionMode.SingleThreaded;
+        public void SubmitFrame(DisplayList displayList, float viewportWidth, float viewportHeight, float scaleFactor)
+        {
+            var copy = new DisplayList();
+            copy.CopyFrom(displayList);
+            onSubmit(copy);
+        }
+        public GpuCacheStats GetCacheStats() => new(BackendName, 0, 0, 0, 0);
+        public void Dispose() { }
     }
 
     [Fact]

@@ -26,9 +26,10 @@
            class="ant-autocomplete-input"
            state:disabled={Disabled}
            onFocus={HandleFocus}
+           onClick={HandleInputClick}
            onKeyDown={HandleKeyDown} />
     @if (AllowClear && !Disabled && !string.IsNullOrEmpty(TextValue)) {
-      <button class="ant-autocomplete-clear" tabindex="-1" onClick={Clear}>
+      <button class="ant-autocomplete-clear" tabindex="-1" onClick={HandleClearClick}>
         <AntIcon Name={AntIconName.CloseCircleFilled} Size={12f} />
       </button>
     }

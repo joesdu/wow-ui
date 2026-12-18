@@ -31,6 +31,9 @@ public partial class AntColorPicker
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _openEntry;
     private NodeId _readoutNode = NodeId.None;
+    private AntSlider? _hueSlider;
+    private AntSlider? _alphaSlider;
+    private bool _syncingSliders;
     private float _hue;
     private float _saturation = 1f;
     private float _brightness = 1f;
@@ -83,6 +86,7 @@ public partial class AntColorPicker
         SyncHsbFromRgba(color);
         if (!Value.HasValue) _uncontrolledColor.Value = color;
         SyncReadoutNode();
+        SyncOpenSliders();
         OnChange?.Invoke(color, FormatColor(color, ActiveFormat));
     }
 
@@ -125,8 +129,24 @@ public partial class AntColorPicker
         SyncHsbFromRgba(empty);
         if (!Value.HasValue) _uncontrolledColor.Value = empty;
         SyncReadoutNode();
+        SyncOpenSliders();
         OnClear?.Invoke();
         OnChange?.Invoke(empty, FormatColor(empty, ActiveFormat));
+    }
+
+    private void SyncOpenSliders()
+    {
+        if (_syncingSliders) return;
+        _syncingSliders = true;
+        try
+        {
+            _hueSlider?.SetValue(_hue);
+            _alphaSlider?.SetValue(_alpha * 100f);
+        }
+        finally
+        {
+            _syncingSliders = false;
+        }
     }
 
     private void SyncReadoutNode()
@@ -146,13 +166,14 @@ public partial class AntColorPicker
         var clsPresets = CssAtomRegistry.Intern("ant-color-picker-presets");
         var clsDot = CssAtomRegistry.Intern("ant-color-picker-preset-dot");
         var clsFooter = CssAtomRegistry.Intern("ant-color-picker-footer");
+        var clsReadout = CssAtomRegistry.Intern("ant-color-picker-readout");
 
         _openEntry = _activeOverlays.OpenAnchored(
             kind: OverlayKind.Popover,
             anchorNode: _triggerNode,
             viewportRect: ResolveViewportRect(ViewportRect),
             popupWidth: 258f,
-            popupHeight: 220f,
+            popupHeight: DisabledAlpha ? 132f : 164f,
             placement: OverlayPlacement.BottomLeft,
             offset: 6f,
             renderContent: (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
@@ -169,8 +190,9 @@ public partial class AntColorPicker
                     Step = 1f,
                     DefaultValue = _hue,
                     TrackLengthPx = 220f,
-                    OnChange = h => SetHsb(h, _saturation, _brightness, _alpha)
+                    OnChange = h => { if (!_syncingSliders) SetHsb(h, _saturation, _brightness, _alpha); }
                 };
+                _hueSlider = hueSlider;
                 c.MountChild(hueSlider, panel, ref d);
 
                 AntSlider? alphaSlider = null;
@@ -183,8 +205,9 @@ public partial class AntColorPicker
                         Step = 1f,
                         DefaultValue = _alpha * 100f,
                         TrackLengthPx = 220f,
-                        OnChange = a => SetHsb(_hue, _saturation, _brightness, a / 100f)
+                        OnChange = a => { if (!_syncingSliders) SetHsb(_hue, _saturation, _brightness, a / 100f); }
                     };
+                    _alphaSlider = alphaSlider;
                     c.MountChild(alphaSlider, panel, ref d);
                 }
 
@@ -220,6 +243,8 @@ public partial class AntColorPicker
                 arena.ToggleClass(footer, clsFooter, true);
                 arena.AppendChild(panel, footer);
                 _readoutNode = c.CreateText(footer, FormattedColor, "ant-color-picker-value-readout");
+                StyleResolver.SetNodeScope(arena, _readoutNode, StyleKey.ScopeId);
+                arena.ToggleClass(_readoutNode, clsReadout, true);
 
                 var theme = CurrentTheme;
                 var cache = ResolveStyleCache();
@@ -233,7 +258,7 @@ public partial class AntColorPicker
                 }
                 StyleResolver.ResolveTree(arena, panel);
             },
-            onClosed: (_, _) => { _openEntry = null; _readoutNode = NodeId.None; });
+            onClosed: (_, _) => { _openEntry = null; _readoutNode = NodeId.None; _hueSlider = null; _alphaSlider = null; });
     }
 
     public void ClosePanel()
