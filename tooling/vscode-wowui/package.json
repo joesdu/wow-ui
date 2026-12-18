@@ -2,7 +2,7 @@
   "name": "wowui-vscode",
   "displayName": "WowUI (.wowui) Language, Live Preview & DevTools",
   "description": "Syntax highlighting, incremental LSP v2 Token-CSS/LESS/C# IntelliSense, dual-mode interactive Live Preview (live runtime + hot-patch + Static AST fallback + click-to-source inspect), and F12 DevTools integration for WowUI .wowui files.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "wowui",
   "engines": {
     "vscode": "^1.95.0"

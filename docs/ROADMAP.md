@@ -545,6 +545,18 @@
 
 ---
 
+## M20 `.wowui` 智能感知、自动 `@using` 导入与组件属性/方法提示重构
+
+> 针对实机使用 `.wowui` 时的核心痛点：未导入组件搜不到也不知所属命名空间、缺少自动 `@using` 与 `Ctrl+.` 快速修复、C+D `return (...)` 未闭合标签触发上下文误判、以及组件属性/枚举值/方法签名提示不足，对 `WowUI.LanguageServer` 与双端 IDE 插件进行系统升级（全程保持 Native AOT 零反射 0 IL 警告且严守 5.50 MB 预算）。
+
+- [x] **M20-01** 工作区自动懒扫描 + `System.Reflection.Metadata` 零反射 PE 元数据索引（`AssemblyMetadataScanner.cs` + `WorkspaceSymbolIndex.cs`：按当前 `.csproj` + 未构建 `<ProjectReference>` 精确扫描并跳过自身主程序集 DLL，自动解析 `bin/` 与 `obj/project.assets.json` NuGet 引用中的组件、属性、事件、方法、基类与枚举），补全全系组件基类识别（含 `ArcComponentBase` / `AdmComponentBase` / `XComponentBase` / `ChartComponentBase` / `Web3ComponentBase`）并将 `.wowui` 契约并入 `CSharpCompletionEngine` 点号成员解析。完成于 2026-12-19；验证：`WowUI.LanguageServer` Release `-warnaserror` 0 警告 0 错误，外部仅含 `WowUI.AntDesign.dll` 无源码测试 107 ms 通过。
+- [x] **M20-02** 自动 `@using` 导入（Completion `additionalTextEdits` + `AutoImportHelper.cs`）、`@using` 分段命名空间补全与 `@inherits` 补全、未导入组件诊断（`WOW032`）与 LSP `textDocument/codeAction`（`Ctrl+.` 快速添加 `@using` / 本地 `@import`）。完成于 2026-12-19；验证：`auto-import-e2e.test.js` 全项通过。
+- [x] **M20-03** 修复 C+D `return (...)` 未闭合标签被误判为 `<script>` 的上下文缺陷，补齐未导入组件属性补全（自动附带 `@using` 编辑并过滤已写属性）、全方位属性值智能提示（枚举 `"..."`/`{Enum.Member}`、`bool`、事件方法优先排序、`class="..."`/`class:` 样式类名、`style:` CSS 属性、`ref`）、`{expr}` 与 `<script>` 自动导入类型补全，以及 `textDocument/signatureHelp` 方法参数签名提示。完成于 2026-12-19；验证：`auto-import-e2e.test.js` 12 类场景全部通过（416 ms）。
+- [x] **M20-04** 双端扩展升级：VS Code 扩展 v0.3.1（`extension.js`）桥接 `additionalTextEdits`、`CodeActionProvider`、`SignatureHelpProvider` 与 `=` 触发字符并打包 `wowui-vscode-0.3.1.vsix`；Visual Studio VSIX v0.3.1 内嵌 5.05 MB AOT `wowui-lsp.exe` v0.3.0 与 `preview\wowui-preview-host.exe` 并经 `VSIXInstaller /quiet`（退出码 `0`）静默安装到本机 VS 2026 Enterprise。完成于 2026-12-19；验证：`build-vsix.ps1` 全 4 步 PASS（9.17 MB / 41 OPC 条目 / 0 警告 / .NET Framework 校验 `codeActionProvider` 与 `signatureHelpProvider`）。
+- [x] **M20-05** 全量回归、AOT 预算门禁与文档同步。完成于 2026-12-19；验证：`build/check-aot-budget.ps1 -Target wowui-lsp` PASS（**0 IL 警告、`5.05 MB <= 5.50 MB`、中位启动 `27.6 ms <= 80.0 ms`**）；VS Code `bun test` **20/20 PASS（338 项断言，2.55s）**；`tests/WowUI.PreviewHost.Tests` **4/4 PASS（0 警告）**。注：VS 2026 与 VS Code 桌面手工键入体验已就绪待你实机试用复核。
+
+---
+
 ## M20 `WowUI.Lucide.Icons` 原生 GPU 矢量图标库（Lucide `v1.94.0`）
 
 - [x] **M20-01** 新增 `src/WowUI.Lucide.Icons`（零 `WowUI.AntDesign` 依赖、零反射、零 `System.Xml` 运行时依赖，完整移植并兼容 [lucide.dev/icons](https://lucide.dev/icons) 官方 `v1.94.0` 全量 **2,199 个图标 + 325 个官方别名**，附 ISC + Feather MIT 归属声明 `THIRD-PARTY-NOTICES.md` 与可复现离线同步脚本 `tools/Sync-LucideIcons.ps1`）：基于 WowUI 原生 `WowComponent` + 挂载作用域惰性 `Signal<T>` + `ElementTag.Path` / `VectorPathTable` + `[DesignToken]` `LucideIconToken`（源生成 `LucideIconTokenPatch` 与独立 `LucideIconConfig`）+ `AnimationController` 旋转动画（遵循 `SeedToken.Motion`）实现；采用三层按需导入与 Native AOT 裁剪架构（独立零注册表图标类 `LucideHouse`/`LucideSearch` 等自动全量 Tree-Shaking、受控子集动态查找 `LucideIconRegistry`、独立命名空间按需全量目录 `WowUI.Lucide.Icons.Catalog.LucideIconCatalog`），同时支持 `.wowui`（含 `@using Alias = WowUI.Lucide.Icons.LucideXxx;` 单图标按需导入）与纯 C# `DeclarativeUi`（`Lucide.Icon<T>` / `b.Lucide<T>`）双向互操作，并在 `samples/WowUI.Demo.Gallery` 接入 20 图标按需展示卡、补齐 `docs/LUCIDE_ICONS.md` 与 `tests/WowUI.Tests/LucideIconsTests.cs`。完成于 2026-12-18；验证：

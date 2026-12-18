@@ -423,8 +423,74 @@ async function provideCompletionsFor(vscode, document, position) {
     if (item.insertText) ci.insertText = item.insertText;
     if (item.filterText) ci.filterText = item.filterText;
     if (item.sortText) ci.sortText = item.sortText;
+    if (Array.isArray(item.additionalTextEdits) && item.additionalTextEdits.length > 0 && vscode.TextEdit) {
+      ci.additionalTextEdits = item.additionalTextEdits.map((te) =>
+        typeof vscode.TextEdit.replace === 'function'
+          ? vscode.TextEdit.replace(mapLspRangeToVscode(vscode, te.range), te.newText)
+          : new vscode.TextEdit(mapLspRangeToVscode(vscode, te.range), te.newText)
+      );
+    }
     return ci;
   });
+}
+
+async function provideCodeActionsFor(vscode, document, range) {
+  if (!isSyncedDocument(document)) return [];
+  const result = await sendLspRequest('textDocument/codeAction', {
+    textDocument: { uri: document.uri.toString() },
+    range: {
+      start: { line: range.start.line, character: range.start.character },
+      end: { line: range.end.line, character: range.end.character }
+    },
+    context: { diagnostics: [] }
+  });
+  if (!Array.isArray(result) || result.length === 0) return [];
+  return result.map((act) => {
+    const kind = vscode.CodeActionKind?.QuickFix || act.kind || 'quickfix';
+    const ca = typeof vscode.CodeAction === 'function'
+      ? new vscode.CodeAction(act.title, kind)
+      : { title: act.title, kind };
+    ca.isPreferred = Boolean(act.isPreferred);
+    if (act.edit && act.edit.changes && typeof vscode.WorkspaceEdit === 'function') {
+      const we = new vscode.WorkspaceEdit();
+      for (const [uriStr, edits] of Object.entries(act.edit.changes)) {
+        const targetUri = vscode.Uri.parse(uriStr);
+        for (const te of edits || []) {
+          we.replace(targetUri, mapLspRangeToVscode(vscode, te.range), te.newText);
+        }
+      }
+      ca.edit = we;
+    } else if (act.edit) {
+      ca.edit = act.edit;
+    }
+    return ca;
+  });
+}
+
+async function provideSignatureHelpFor(vscode, document, position) {
+  if (!isSyncedDocument(document)) return null;
+  const result = await sendLspRequest('textDocument/signatureHelp', {
+    textDocument: { uri: document.uri.toString() },
+    position: { line: position.line, character: position.character }
+  });
+  if (!result || !Array.isArray(result.signatures) || result.signatures.length === 0) return null;
+  if (typeof vscode.SignatureHelp !== 'function' || typeof vscode.SignatureInformation !== 'function') {
+    return result;
+  }
+  const sh = new vscode.SignatureHelp();
+  sh.activeSignature = result.activeSignature || 0;
+  sh.activeParameter = result.activeParameter || 0;
+  sh.signatures = result.signatures.map((sig) => {
+    const si = new vscode.SignatureInformation(
+      sig.label,
+      sig.documentation ? new vscode.MarkdownString(sig.documentation) : undefined
+    );
+    if (Array.isArray(sig.parameters) && typeof vscode.ParameterInformation === 'function') {
+      si.parameters = sig.parameters.map((p) => new vscode.ParameterInformation(p.label, p.documentation));
+    }
+    return si;
+  });
+  return sh;
 }
 
 async function provideHoverFor(vscode, document, position) {
@@ -609,7 +675,25 @@ function activate(context, vscodeOverride) {
       provideCompletionItems(document, position) {
         return provideCompletionsFor(vscode, document, position);
       }
-    }, '.', '<', '@', ':', '{', ' ', '"'),
+    }, '.', '<', '@', ':', '{', ' ', '"', '=', '/'),
+    ...(typeof vscode.languages.registerCodeActionsProvider === 'function'
+      ? [
+          vscode.languages.registerCodeActionsProvider('wowui', {
+            provideCodeActions(document, range) {
+              return provideCodeActionsFor(vscode, document, range);
+            }
+          })
+        ]
+      : []),
+    ...(typeof vscode.languages.registerSignatureHelpProvider === 'function'
+      ? [
+          vscode.languages.registerSignatureHelpProvider('wowui', {
+            provideSignatureHelp(document, position) {
+              return provideSignatureHelpFor(vscode, document, position);
+            }
+          }, '(', ',')
+        ]
+      : []),
     vscode.languages.registerHoverProvider('wowui', {
       provideHover(document, position) {
         return provideHoverFor(vscode, document, position);

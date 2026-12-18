@@ -211,6 +211,10 @@ public sealed class WowUiLanguageService
     public IReadOnlyList<LspDiagnostic> OpenDocument(string uri, string text, int version = 0)
     {
         var kind = ClassifyUri(uri);
+        if (kind == DocumentKind.WowUi)
+        {
+            _workspace.EnsureWorkspaceAndReferencesIndexedForFile(uri);
+        }
         var buffer = new IncrementalTextBuffer(text ?? string.Empty, version);
 
         if (kind == DocumentKind.CSharp)
@@ -558,6 +562,16 @@ public sealed class WowUiLanguageService
             return pathItems;
         }
 
+        // 0b. Top-level `@using ` namespace completion and `@inherits ` base-type completion
+        if (TryGetUsingDirectiveCompletions(prefix, out var usingItems))
+        {
+            return usingItems;
+        }
+        if (TryGetInheritsDirectiveCompletions(indexed, prefix, out var inheritsItems))
+        {
+            return inheritsItems;
+        }
+
         // 1. Inside <style ...> opening tag header attributes (e.g. token="|")
         if (TryGetStyleHeaderCompletion(lineText, col, out var headerCompletions))
         {
@@ -583,13 +597,13 @@ public sealed class WowUiLanguageService
             return CSharpCompletionEngine.GetComponentHeaderTypeCompletions(_workspace, indexed);
         }
 
-        // 4. Inside <script> body OR C+D @component C# member zone before `return`
+        // 4. Inside <script> body OR C+D @component C# member zone before `return (`
         if (IsInsideScriptSection(buffer.Text, ast, offset))
         {
             return CSharpCompletionEngine.GetScriptCompletions(_workspace, indexed, buffer.Text, offset, prefix, ScriptBuiltInCompletions);
         }
 
-        // 5. Inside <template> body OR C+D `return (...)`
+        // 5. Inside <template> body OR C+D `return (...)` (fault-tolerant even for unclosed tags!)
         if (IsInsideTemplateSection(buffer.Text, ast, offset))
         {
             return GetTemplateCompletions(state, offset, lineText, col, prefix);
@@ -601,7 +615,215 @@ public sealed class WowUiLanguageService
             return TopLevelDirectiveCompletions;
         }
 
-        return BuildTemplateBodyCompletions(state, includeAttributes: true, afterOpenAngleBracket: IsAfterOpenAngleBracket(prefix));
+        return BuildTemplateBodyCompletions(state, includeAttributes: true, afterOpenAngleBracket: IsAfterOpenAngleBracket(prefix), prefix: prefix);
+    }
+
+    /// <summary>
+    /// Returns LSP <c>textDocument/codeAction</c> Quick Fixes (e.g. <c>Add '@using WowUI.AntDesign;'</c> and
+    /// <c>Add '@import ...'</c>) for unimported components or C# types overlapping <paramref name="range"/>.
+    /// </summary>
+    public IReadOnlyList<LspCodeAction> GetCodeActions(string uri, LspRange range)
+    {
+        ArgumentNullException.ThrowIfNull(range);
+        if (ClassifyUri(uri) != DocumentKind.WowUi || !TryGetOpenWowDocument(uri, out var state) || state is null)
+        {
+            return [];
+        }
+
+        var indexed = state.Indexed;
+        var buffer = state.Buffer;
+        var ast = state.Ast;
+        var actions = new List<LspCodeAction>(6);
+        var seenTitles = new HashSet<string>(StringComparer.Ordinal);
+
+        void AddUsingAction(string ns, bool preferred, LspDiagnostic? diag = null)
+        {
+            var edit = AutoImportHelper.CreateAddUsingEdit(indexed, ns);
+            if (edit is null) return;
+            var title = $"Add '@using {ns};'";
+            if (!seenTitles.Add(title)) return;
+            var changes = new Dictionary<string, IReadOnlyList<LspTextEdit>>(StringComparer.Ordinal)
+            {
+                [uri] = [edit]
+            };
+            actions.Add(new LspCodeAction(
+                title,
+                Kind: "quickfix",
+                Edit: new LspWorkspaceEdit(changes),
+                IsPreferred: preferred,
+                Diagnostics: diag is not null ? [diag] : null));
+        }
+
+        void AddPathImportAction(ComponentContract comp)
+        {
+            if (comp.WowDocument is null || string.IsNullOrEmpty(comp.WowDocument.FilePath)) return;
+            var edit = AutoImportHelper.CreateAddPathImportEdit(indexed, comp.Name, comp.WowDocument.FilePath);
+            if (edit is null) return;
+            var title = $"Add '{edit.NewText.Trim()}'";
+            if (!seenTitles.Add(title)) return;
+            var changes = new Dictionary<string, IReadOnlyList<LspTextEdit>>(StringComparer.Ordinal)
+            {
+                [uri] = [edit]
+            };
+            actions.Add(new LspCodeAction(
+                title,
+                Kind: "quickfix",
+                Edit: new LspWorkspaceEdit(changes),
+                IsPreferred: false));
+        }
+
+        // 1. Check unresolved PascalCase component tags overlapping range
+        var unresolvedTags = new HashSet<string>(StringComparer.Ordinal);
+        CollectOverlappingUnresolvedTags(ast.TemplateRootNodes, buffer, range, indexed, unresolvedTags);
+
+        // Also check word directly at cursor (works even when the user is mid-typing an unclosed tag or C# type!)
+        var cursorLineText = buffer.GetLineText(range.Start.Line);
+        if (TryExtractTagNameAt(cursorLineText, range.Start.Character, out var tagAtCursor, out _, out _) &&
+            WowTemplateElement.IsPascalCaseComponentTag(tagAtCursor))
+        {
+            var res = _workspace.ResolveComponentContract(indexed, tagAtCursor);
+            if (res.Status == ComponentResolutionStatus.NotFound)
+            {
+                unresolvedTags.Add(tagAtCursor);
+            }
+        }
+
+        foreach (var tag in unresolvedTags)
+        {
+            var candidates = _workspace.FindComponentsBySimpleName(tag);
+            for (var i = 0; i < candidates.Count; i++)
+            {
+                var c = candidates[i];
+                if (!string.IsNullOrWhiteSpace(c.Namespace))
+                {
+                    AddUsingAction(c.Namespace, preferred: candidates.Count == 1 && i == 0);
+                }
+                if (c.WowDocument is not null)
+                {
+                    AddPathImportAction(c);
+                }
+            }
+        }
+
+        // 2. Check C# type / enum identifier at cursor (for @component body, <script>, @param, or {expr})
+        var identAtCursor = ExtractIdentifierAt(cursorLineText, range.Start.Character);
+        if (!string.IsNullOrEmpty(identAtCursor) && char.IsUpper(identAtCursor[0]))
+        {
+            if (CSharpCompletionEngine.TryGetWellKnownNamespace(identAtCursor, out var wkNs))
+            {
+                AddUsingAction(wkNs, preferred: true);
+            }
+
+            var typeMatches = _workspace.FindTypesBySimpleName(identAtCursor);
+            for (var i = 0; i < typeMatches.Count; i++)
+            {
+                var t = typeMatches[i];
+                if (!string.IsNullOrWhiteSpace(t.Namespace))
+                {
+                    AddUsingAction(t.Namespace, preferred: typeMatches.Count == 1 && actions.Count == 0);
+                }
+            }
+        }
+
+        return actions;
+    }
+
+    /// <summary>Returns LSP <c>textDocument/signatureHelp</c> parameter hints for method calls inside <c>.wowui</c> C# code and template expressions.</summary>
+    public LspSignatureHelp? GetSignatureHelp(string uri, LspPosition position)
+    {
+        ArgumentNullException.ThrowIfNull(position);
+        if (ClassifyUri(uri) != DocumentKind.WowUi || !TryGetOpenWowDocument(uri, out var state) || state is null)
+        {
+            return null;
+        }
+
+        var buffer = state.Buffer;
+        var ast = state.Ast;
+        var offset = buffer.GetOffset(position);
+        var lineText = buffer.GetLineText(position.Line);
+        var col = Math.Clamp(position.Character, 0, lineText.Length);
+        var prefix = lineText.Substring(0, col);
+
+        if (IsInsideScriptSection(buffer.Text, ast, offset) ||
+            (IsInsideTemplateSection(buffer.Text, ast, offset) && IsInsideTemplateExpression(prefix)))
+        {
+            return CSharpCompletionEngine.GetSignatureHelp(_workspace, state.Indexed, buffer.Text, offset, prefix);
+        }
+
+        return null;
+    }
+
+    private void CollectOverlappingUnresolvedTags(
+        List<WowTemplateNode> nodes,
+        IncrementalTextBuffer buffer,
+        LspRange targetRange,
+        IndexedWowDocument indexed,
+        HashSet<string> unresolvedTags)
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var n = nodes[i];
+            switch (n)
+            {
+                case WowTemplateElement el:
+                    if (el.IsCustomComponent)
+                    {
+                        var tagRange = SpanToRange(buffer, !el.TagSpan.IsEmpty ? el.TagSpan : el.Span);
+                        if (RangesOverlap(tagRange, targetRange))
+                        {
+                            var res = _workspace.ResolveComponentContract(indexed, el.Tag);
+                            if (res.Status == ComponentResolutionStatus.NotFound)
+                            {
+                                unresolvedTags.Add(el.Tag);
+                            }
+                        }
+                    }
+                    if (el.ChildNodes.Count > 0)
+                    {
+                        CollectOverlappingUnresolvedTags(el.ChildNodes, buffer, targetRange, indexed, unresolvedTags);
+                    }
+                    break;
+                case WowIfNode ifn:
+                    for (var b = 0; b < ifn.Branches.Count; b++)
+                        CollectOverlappingUnresolvedTags(ifn.Branches[b].Body, buffer, targetRange, indexed, unresolvedTags);
+                    break;
+                case WowForNode fn:
+                    CollectOverlappingUnresolvedTags(fn.Body, buffer, targetRange, indexed, unresolvedTags);
+                    break;
+                case WowSwitchNode swn:
+                    for (var c = 0; c < swn.Cases.Count; c++)
+                        CollectOverlappingUnresolvedTags(swn.Cases[c].Body, buffer, targetRange, indexed, unresolvedTags);
+                    break;
+                case WowSlotNode sn:
+                    CollectOverlappingUnresolvedTags(sn.FallbackChildren, buffer, targetRange, indexed, unresolvedTags);
+                    break;
+            }
+        }
+    }
+
+    private static bool RangesOverlap(LspRange a, LspRange b)
+    {
+        if (a.End.Line < b.Start.Line || b.End.Line < a.Start.Line) return false;
+        if (a.End.Line == b.Start.Line && a.End.Character < b.Start.Character) return false;
+        if (b.End.Line == a.Start.Line && b.End.Character < a.Start.Character) return false;
+        return true;
+    }
+
+    private static string ExtractIdentifierAt(string lineText, int col)
+    {
+        if (string.IsNullOrEmpty(lineText)) return string.Empty;
+        var pos = Math.Clamp(col, 0, lineText.Length);
+        if (pos == lineText.Length && pos > 0) pos--;
+        if (!WorkspaceSymbolIndex.IsIdentPart(lineText[pos]) && pos > 0 && WorkspaceSymbolIndex.IsIdentPart(lineText[pos - 1]))
+        {
+            pos--;
+        }
+        if (!WorkspaceSymbolIndex.IsIdentPart(lineText[pos])) return string.Empty;
+        var start = pos;
+        while (start > 0 && WorkspaceSymbolIndex.IsIdentPart(lineText[start - 1])) start--;
+        var end = pos + 1;
+        while (end < lineText.Length && WorkspaceSymbolIndex.IsIdentPart(lineText[end])) end++;
+        return lineText.Substring(start, end - start);
     }
 
     /// <summary>
@@ -1654,6 +1876,36 @@ public sealed class WowUiLanguageService
                     "WOW029",
                     "wowui",
                     $"Type '{elem.Tag}' does not inherit from WowComponent and cannot be used as a template component."));
+                return;
+            }
+
+            // Emit WOW032 quick-fixable warning when tag matches known unimported component(s) in workspace or referenced assemblies
+            var unimported = _workspace.FindComponentsBySimpleName(elem.Tag);
+            if (unimported.Count > 0)
+            {
+                var nsList = unimported
+                    .Select(static c => c.Namespace)
+                    .Where(static n => !string.IsNullOrWhiteSpace(n))
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray();
+                if (nsList.Length == 1)
+                {
+                    diags.Add(new LspDiagnostic(
+                        SpanToRange(buffer, elem.TagSpan),
+                        Severity: 2,
+                        "WOW032",
+                        "wowui",
+                        $"Component '<{elem.Tag}>' is in namespace '{nsList[0]}'. Add '@using {nsList[0]};' (Quick Fix: Ctrl+.)."));
+                }
+                else if (nsList.Length > 1)
+                {
+                    diags.Add(new LspDiagnostic(
+                        SpanToRange(buffer, elem.TagSpan),
+                        Severity: 2,
+                        "WOW032",
+                        "wowui",
+                        $"Component '<{elem.Tag}>' is not imported (found in: {string.Join(", ", nsList)}). Add '@using ...;' (Quick Fix: Ctrl+.)."));
+                }
             }
             return;
         }
@@ -3107,29 +3359,125 @@ public sealed class WowUiLanguageService
         }
     }
 
+    private bool TryGetUsingDirectiveCompletions(string prefix, out List<LspCompletionItem> items)
+    {
+        items = [];
+        var trimmed = prefix.TrimStart();
+        if (!trimmed.StartsWith("@using", StringComparison.Ordinal)) return false;
+        if (trimmed.Length <= "@using".Length || !char.IsWhiteSpace(trimmed["@using".Length])) return false;
+
+        var afterUsing = trimmed.Substring("@using".Length).TrimStart();
+        if (afterUsing.Contains(';', StringComparison.Ordinal)) return false;
+
+        // If typing `@using Alias = |`, skip namespace completion and let type completion handle if needed
+        var eqIdx = afterUsing.IndexOf('=');
+        var typedNs = eqIdx >= 0 ? afterUsing.Substring(eqIdx + 1).TrimStart() : afterUsing;
+        if (typedNs.StartsWith("static ", StringComparison.Ordinal))
+        {
+            typedNs = typedNs.Substring("static ".Length).TrimStart();
+        }
+
+        var allNamespaces = _workspace.GetAllKnownNamespaces();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var lastDot = typedNs.LastIndexOf('.');
+        var qualifier = lastDot >= 0 ? typedNs.Substring(0, lastDot + 1) : string.Empty;
+
+        for (var i = 0; i < allNamespaces.Count; i++)
+        {
+            var ns = allNamespaces[i];
+            if (qualifier.Length > 0)
+            {
+                if (!ns.StartsWith(qualifier, StringComparison.OrdinalIgnoreCase) || ns.Length <= qualifier.Length) continue;
+                var remainder = ns.Substring(qualifier.Length);
+                var nextDot = remainder.IndexOf('.');
+                var segment = nextDot >= 0 ? remainder.Substring(0, nextDot) : remainder;
+                if (seen.Add(segment))
+                {
+                    var isFull = nextDot < 0;
+                    items.Add(new LspCompletionItem(
+                        segment,
+                        LspCompletionItemKind.Module,
+                        isFull ? $"Namespace {ns}" : $"Namespace prefix {qualifier}{segment}",
+                        InsertText: isFull ? segment + ";" : segment,
+                        SortText: (isFull ? "0_" : "1_") + segment));
+                }
+            }
+            else
+            {
+                if (seen.Add(ns))
+                {
+                    items.Add(new LspCompletionItem(
+                        ns,
+                        LspCompletionItemKind.Module,
+                        $"Namespace {ns}",
+                        InsertText: ns + ";",
+                        SortText: (ns.StartsWith("WowUI.", StringComparison.Ordinal) ? "0_" : "1_") + ns));
+                }
+            }
+        }
+
+        return items.Count > 0;
+    }
+
+    private static bool TryGetInheritsDirectiveCompletions(IndexedWowDocument indexed, string prefix, out List<LspCompletionItem> items)
+    {
+        items = [];
+        var trimmed = prefix.TrimStart();
+        if (!trimmed.StartsWith("@inherits", StringComparison.Ordinal)) return false;
+        if (trimmed.Length <= "@inherits".Length || !char.IsWhiteSpace(trimmed["@inherits".Length])) return false;
+        if (trimmed.Contains(';', StringComparison.Ordinal)) return false;
+
+        (string Name, string Ns, string Desc)[] bases =
+        [
+            ("WowComponent", "WowUI.Core", "Base class for compiled .wowui components"),
+            ("DeclarativeComponent", "WowUI.Controls", "Pure C# declarative component base class"),
+            ("AntComponentBase", "WowUI.AntDesign", "Ant Design component base with ConfigProvider theme cascading"),
+            ("ArcComponentBase", "WowUI.ArcDesign", "Arc Design component base with ArcThemeProvider cascading"),
+            ("AdmComponentBase", "WowUI.AntDesign.Mobile", "Ant Design Mobile component base"),
+            ("XComponentBase", "WowUI.AntDesign.X", "Ant Design X AI component base")
+        ];
+
+        for (var i = 0; i < bases.Length; i++)
+        {
+            var b = bases[i];
+            var edit = AutoImportHelper.CreateAddUsingEdit(indexed, b.Ns);
+            items.Add(new LspCompletionItem(
+                b.Name,
+                LspCompletionItemKind.Class,
+                edit is not null ? $"{b.Desc} (auto @using {b.Ns})" : $"{b.Desc} ({b.Ns})",
+                InsertText: b.Name + ";",
+                SortText: "0_" + b.Name,
+                AdditionalTextEdits: edit is not null ? [edit] : null));
+        }
+
+        return true;
+    }
+
     private List<LspCompletionItem> GetTemplateCompletions(OpenDocumentState state, int offset, string lineText, int col, string prefix)
     {
         var indexed = state.Indexed;
         var ast = state.Ast;
+        var templateStart = !ast.TemplateSpan.IsEmpty
+            ? ast.TemplateSpan.StartOffset
+            : (TryFindReturnTemplateStart(state.Buffer.Text, ast, out var retStart) ? retStart : 0);
 
-        // 1. Inside { ... } or control flow condition (@if (...), @for (...), @switch (...))
-        if (IsInsideTemplateExpression(prefix))
-        {
-            return CSharpCompletionEngine.GetTemplateExpressionCompletions(_workspace, indexed, offset, prefix);
-        }
-
-        // 1b. Typing a template control-flow directive name (`@if`, `@for`, `@switch`, ...)
-        if (IsTypingDirectiveName(prefix))
-        {
-            return [.. TemplateDirectiveCompletions];
-        }
-
-        // 2. Inside an open tag's attribute area: `<TagName |`
-        if (TryFindEnclosingOpenTag(state.Buffer.Text, ast.TemplateSpan.StartOffset, offset, out var tagName) &&
+        // 1. Inside an open tag's attribute area: `<TagName |` (check BEFORE generic `{...}` so `<Comp Prop={|}` gets property-type-aware enum/event completions!)
+        if (TryFindEnclosingOpenTag(state.Buffer.Text, templateStart, offset, out var tagName, out var tagStartOffset) &&
             IsInAttributePosition(prefix, tagName))
         {
-            // 2a. `slot="|"` value completions offering parent custom component's named slots!
-            if (IsInsideAttributeQuotes(prefix, "slot"))
+            var tagHeaderBeforeCursor = offset > tagStartOffset && tagStartOffset >= 0
+                ? state.Buffer.Text.Substring(tagStartOffset, offset - tagStartOffset)
+                : prefix;
+
+            // 1a. `class="|"` -> CSS classes declared in this component's <style> & imported stylesheets
+            if (IsInsideAttributeQuotes(tagHeaderBeforeCursor, "class"))
+            {
+                var cssClasses = CollectDefinedCssClassCompletions(ast);
+                if (cssClasses.Count > 0) return cssClasses;
+            }
+
+            // 1b. `slot="|"` value completions offering parent custom component's named slots!
+            if (IsInsideAttributeQuotes(tagHeaderBeforeCursor, "slot"))
             {
                 var parentComp = FindEnclosingParentCustomComponent(ast.TemplateRootNodes, offset);
                 if (parentComp is not null)
@@ -3155,52 +3503,499 @@ public sealed class WowUiLanguageService
                 }
             }
 
-            var attrItems = new List<LspCompletionItem>(TemplateAttributeCompletions.Length + 16);
+            // 1c. `class:|` -> CSS class names from <style> / imported stylesheets; `style:|` -> CSS properties
+            if (TryGetDirectiveAttributePrefixCompletions(ast, prefix, out var dirAttrItems))
+            {
+                return dirAttrItems;
+            }
+
+            // Resolve component contract (in-scope first, then unambiguous unimported fallback with auto-@using!)
+            ComponentContract? resolvedContract = null;
+            LspTextEdit? autoUsingForTag = null;
             if (WowTemplateElement.IsPascalCaseComponentTag(tagName))
             {
                 var res = _workspace.ResolveComponentContract(indexed, tagName);
                 if (res.Status == ComponentResolutionStatus.Resolved && res.Contract is not null)
                 {
-                    var contract = res.Contract;
-                    for (var i = 0; i < contract.Parameters.Count; i++)
+                    resolvedContract = res.Contract;
+                }
+                else
+                {
+                    var unimportedMatches = _workspace.FindComponentsBySimpleName(tagName);
+                    if (unimportedMatches.Count > 0)
                     {
-                        var p = contract.Parameters[i];
-                        var defStr = string.IsNullOrEmpty(p.DefaultExpression) ? string.Empty : $" = {p.DefaultExpression}";
-                        var insert = string.Equals(p.TypeName, "bool", StringComparison.Ordinal)
-                            ? p.Name
-                            : $"{p.Name}=";
-                        attrItems.Add(new LspCompletionItem(
-                            p.Name,
-                            p.IsEventDelegate ? LspCompletionItemKind.Event : LspCompletionItemKind.Property,
-                            $"{contract.Name} {p.Name}: {p.TypeName}{defStr}",
-                            InsertText: insert,
-                            SortText: "0_" + p.Name));
+                        resolvedContract = unimportedMatches[0];
+                        autoUsingForTag = AutoImportHelper.CreateAddUsingEdit(indexed, resolvedContract.Namespace);
                     }
+                }
+            }
+
+            // 1d. Attribute VALUE completion: `Prop="|"`, `Prop=|`, or `Prop={|}`
+            if (TryParseActiveAttributeValueContext(tagHeaderBeforeCursor, out var activeAttrName, out var valueKind))
+            {
+                var valItems = BuildAttributeValueCompletions(
+                    indexed,
+                    resolvedContract,
+                    activeAttrName,
+                    valueKind,
+                    offset,
+                    prefix,
+                    autoUsingForTag);
+                if (valItems.Count > 0) return valItems;
+                if (valueKind == AttributeValueContextKind.InBraces)
+                {
+                    return CSharpCompletionEngine.GetTemplateExpressionCompletions(_workspace, indexed, offset, prefix);
+                }
+            }
+
+            if (IsInsideTemplateExpression(prefix))
+            {
+                return CSharpCompletionEngine.GetTemplateExpressionCompletions(_workspace, indexed, offset, prefix);
+            }
+
+            // 1e. Attribute NAME completions on `<TagName |`
+            var usedAttrs = ExtractExistingAttributeNames(tagHeaderBeforeCursor, tagName);
+            var attrItems = new List<LspCompletionItem>(TemplateAttributeCompletions.Length + 24);
+            if (resolvedContract is not null)
+            {
+                var autoEdits = autoUsingForTag is not null ? (IReadOnlyList<LspTextEdit>)[autoUsingForTag] : null;
+                for (var i = 0; i < resolvedContract.Parameters.Count; i++)
+                {
+                    var p = resolvedContract.Parameters[i];
+                    if (usedAttrs.Contains(p.Name)) continue;
+
+                    var defStr = string.IsNullOrEmpty(p.DefaultExpression) ? string.Empty : $" = {p.DefaultExpression}";
+                    var isBool = string.Equals(p.TypeName.TrimEnd('?'), "bool", StringComparison.Ordinal);
+                    var insert = isBool ? p.Name : $"{p.Name}=";
+                    var autoHint = autoUsingForTag is not null ? $" (auto @using {resolvedContract.Namespace})" : string.Empty;
+                    var docMd = BuildParameterDocumentation(resolvedContract, p, indexed);
+
+                    attrItems.Add(new LspCompletionItem(
+                        p.Name,
+                        p.IsEventDelegate ? LspCompletionItemKind.Event : LspCompletionItemKind.Property,
+                        $"{resolvedContract.Name}.{p.Name}: {p.TypeName}{defStr}{autoHint}",
+                        InsertText: insert,
+                        Documentation: docMd,
+                        SortText: (p.IsEventDelegate ? "1_" : "0_") + p.Name,
+                        AdditionalTextEdits: autoEdits));
                 }
             }
             else if (string.Equals(tagName, "slot", StringComparison.Ordinal))
             {
-                attrItems.Add(new LspCompletionItem("name", LspCompletionItemKind.Property, "Named slot identifier", "name=\"\""));
+                attrItems.Add(new LspCompletionItem("name", LspCompletionItemKind.Property, "Named slot identifier", "name=\"\"", SortText: "0_name"));
             }
 
-            attrItems.AddRange(TemplateAttributeCompletions);
+            for (var i = 0; i < TemplateAttributeCompletions.Length; i++)
+            {
+                var ta = TemplateAttributeCompletions[i];
+                if (!usedAttrs.Contains(ta.Label))
+                {
+                    attrItems.Add(ta with { SortText = "2_" + ta.Label });
+                }
+            }
             return attrItems;
+        }
+
+        // 2. Inside { ... } or control flow condition (@if (...), @for (...), @switch (...))
+        if (IsInsideTemplateExpression(prefix))
+        {
+            return CSharpCompletionEngine.GetTemplateExpressionCompletions(_workspace, indexed, offset, prefix);
+        }
+
+        // 2b. Typing a template control-flow directive name (`@if`, `@for`, `@switch`, ...)
+        if (IsTypingDirectiveName(prefix))
+        {
+            return [.. TemplateDirectiveCompletions];
         }
 
         _ = lineText;
         _ = col;
         var afterAngle = IsAfterOpenAngleBracket(prefix);
-        return BuildTemplateBodyCompletions(state, includeAttributes: !afterAngle, afterOpenAngleBracket: afterAngle);
+        return BuildTemplateBodyCompletions(state, includeAttributes: !afterAngle, afterOpenAngleBracket: afterAngle, prefix: prefix);
+    }
+
+    private enum AttributeValueContextKind
+    {
+        None = 0,
+        InQuotes = 1,
+        InBraces = 2,
+        AfterEquals = 3
+    }
+
+    private static bool TryParseActiveAttributeValueContext(
+        string tagHeaderBeforeCursor,
+        out string attrName,
+        out AttributeValueContextKind kind)
+    {
+        attrName = string.Empty;
+        kind = AttributeValueContextKind.None;
+        if (string.IsNullOrEmpty(tagHeaderBeforeCursor)) return false;
+
+        // Walk backward to see whether we are inside an unclosed `"..."`, `{...}`, or immediately after `Attr=`
+        var inQuote = '\0';
+        var quoteStart = -1;
+        var braceDepth = 0;
+        var openBraceStart = -1;
+
+        for (var i = 0; i < tagHeaderBeforeCursor.Length; i++)
+        {
+            var c = tagHeaderBeforeCursor[i];
+            if (inQuote != '\0')
+            {
+                if (c == '\\' && i + 1 < tagHeaderBeforeCursor.Length) { i++; continue; }
+                if (c == inQuote) { inQuote = '\0'; quoteStart = -1; }
+                continue;
+            }
+
+            if (c == '{')
+            {
+                if (braceDepth == 0) openBraceStart = i;
+                braceDepth++;
+            }
+            else if (c == '}' && braceDepth > 0)
+            {
+                braceDepth--;
+                if (braceDepth == 0) openBraceStart = -1;
+            }
+            else if (braceDepth == 0 && (c == '"' || c == '\''))
+            {
+                inQuote = c;
+                quoteStart = i;
+            }
+        }
+
+        int valueTokenStart;
+        if (inQuote != '\0' && quoteStart > 0)
+        {
+            kind = AttributeValueContextKind.InQuotes;
+            valueTokenStart = quoteStart;
+        }
+        else if (braceDepth > 0 && openBraceStart > 0)
+        {
+            kind = AttributeValueContextKind.InBraces;
+            valueTokenStart = openBraceStart;
+        }
+        else
+        {
+            var trimmedEnd = tagHeaderBeforeCursor.TrimEnd();
+            if (trimmedEnd.Length == 0 || trimmedEnd[^1] != '=') return false;
+            kind = AttributeValueContextKind.AfterEquals;
+            valueTokenStart = trimmedEnd.Length;
+        }
+
+        var eqPos = valueTokenStart - 1;
+        while (eqPos >= 0 && char.IsWhiteSpace(tagHeaderBeforeCursor[eqPos])) eqPos--;
+        if (kind != AttributeValueContextKind.AfterEquals)
+        {
+            if (eqPos < 0 || tagHeaderBeforeCursor[eqPos] != '=') return false;
+            eqPos--;
+        }
+        else
+        {
+            eqPos--;
+        }
+
+        while (eqPos >= 0 && char.IsWhiteSpace(tagHeaderBeforeCursor[eqPos])) eqPos--;
+        var nameEnd = eqPos + 1;
+        var nameStart = nameEnd;
+        while (nameStart > 0 && (WorkspaceSymbolIndex.IsIdentPart(tagHeaderBeforeCursor[nameStart - 1]) || tagHeaderBeforeCursor[nameStart - 1] is ':' or '-'))
+        {
+            nameStart--;
+        }
+
+        if (nameStart >= nameEnd) return false;
+        attrName = tagHeaderBeforeCursor.Substring(nameStart, nameEnd - nameStart);
+        return true;
+    }
+
+    private List<LspCompletionItem> BuildAttributeValueCompletions(
+        IndexedWowDocument indexed,
+        ComponentContract? contract,
+        string attrName,
+        AttributeValueContextKind valueKind,
+        int offset,
+        string linePrefix,
+        LspTextEdit? autoUsingForTag)
+    {
+        var items = new List<LspCompletionItem>(24);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        void AddUnique(LspCompletionItem item)
+        {
+            if (seen.Add(item.Label)) items.Add(item);
+        }
+
+        ComponentContractMember? param = null;
+        if (contract is not null)
+        {
+            for (var i = 0; i < contract.Parameters.Count; i++)
+            {
+                if (string.Equals(contract.Parameters[i].Name, attrName, StringComparison.Ordinal))
+                {
+                    param = contract.Parameters[i];
+                    break;
+                }
+            }
+        }
+
+        // 1. Enum parameter completions (e.g. AntButton Type="Primary" or Type={AntButtonType.Primary})
+        if (param is not null)
+        {
+            var enumType = _workspace.ResolveEnumType(indexed, param.TypeName);
+            if (enumType is not null && enumType.Members.Count > 0)
+            {
+                var enumEdit = AutoImportHelper.CreateAddUsingEdit(indexed, enumType.Namespace);
+                var edits = CombineTextEdits(autoUsingForTag, valueKind == AttributeValueContextKind.InQuotes ? null : enumEdit);
+
+                for (var i = 0; i < enumType.Members.Count; i++)
+                {
+                    var m = enumType.Members[i];
+                    if (valueKind == AttributeValueContextKind.InQuotes)
+                    {
+                        AddUnique(new LspCompletionItem(
+                            m.Name,
+                            LspCompletionItemKind.EnumMember,
+                            $"{enumType.Name}.{m.Name} ({enumType.Namespace})",
+                            InsertText: m.Name,
+                            SortText: "0_" + m.Name,
+                            AdditionalTextEdits: autoUsingForTag is not null ? [autoUsingForTag] : null));
+                    }
+                    else
+                    {
+                        var exprText = $"{enumType.Name}.{m.Name}";
+                        var insertText = valueKind == AttributeValueContextKind.AfterEquals ? $"{{{exprText}}}" : exprText;
+                        AddUnique(new LspCompletionItem(
+                            exprText,
+                            LspCompletionItemKind.EnumMember,
+                            $"{enumType.Namespace}.{enumType.Name}.{m.Name}",
+                            InsertText: insertText,
+                            SortText: "0_" + m.Name,
+                            AdditionalTextEdits: edits));
+                    }
+                }
+
+                if (valueKind != AttributeValueContextKind.InBraces)
+                {
+                    return items;
+                }
+            }
+
+            // 2. Boolean parameter completions
+            var cleanType = param.TypeName.TrimEnd('?');
+            if (string.Equals(cleanType, "bool", StringComparison.Ordinal))
+            {
+                var trueIns = valueKind == AttributeValueContextKind.AfterEquals ? "{true}" : "true";
+                var falseIns = valueKind == AttributeValueContextKind.AfterEquals ? "{false}" : "false";
+                AddUnique(new LspCompletionItem("true", LspCompletionItemKind.Keyword, "boolean true", trueIns, SortText: "0_true"));
+                AddUnique(new LspCompletionItem("false", LspCompletionItemKind.Keyword, "boolean false", falseIns, SortText: "0_false"));
+            }
+
+            // 3. Event delegate parameter completions (prioritize methods & delegate properties on current component)
+            if (param.IsEventDelegate || attrName.StartsWith("on", StringComparison.OrdinalIgnoreCase))
+            {
+                AppendEventHandlerCompletions(indexed, valueKind, AddUnique);
+            }
+        }
+        else if (attrName.StartsWith("on", StringComparison.OrdinalIgnoreCase))
+        {
+            AppendEventHandlerCompletions(indexed, valueKind, AddUnique);
+        }
+
+        // 4. Inside `{...}` always merge standard template C# expression completions (dot-chains, locals, signals, types)
+        if (valueKind == AttributeValueContextKind.InBraces)
+        {
+            var exprItems = CSharpCompletionEngine.GetTemplateExpressionCompletions(_workspace, indexed, offset, linePrefix);
+            for (var i = 0; i < exprItems.Count; i++)
+            {
+                AddUnique(exprItems[i]);
+            }
+        }
+
+        return items;
+    }
+
+    private void AppendEventHandlerCompletions(
+        IndexedWowDocument indexed,
+        AttributeValueContextKind valueKind,
+        Action<LspCompletionItem> emit)
+    {
+        void TryEmitMember(IndexedScriptMember m)
+        {
+            var isMethod = m.Kind == ScriptMemberKind.Method;
+            WorkspaceSymbolIndex.ClassifyDelegateType(m.TypeName, out var isEvent, out _, out _);
+            if (!isMethod && !isEvent) return;
+
+            var insert = valueKind == AttributeValueContextKind.AfterEquals ? $"{{{m.Name}}}" : m.Name;
+            emit(new LspCompletionItem(
+                m.Name,
+                isMethod ? LspCompletionItemKind.Method : LspCompletionItemKind.Event,
+                m.Signature,
+                InsertText: insert,
+                SortText: "0_" + m.Name));
+        }
+
+        for (var i = 0; i < indexed.ScriptMembers.Count; i++) TryEmitMember(indexed.ScriptMembers[i]);
+        var cb = _workspace.GetCodeBehindMembers(indexed);
+        for (var i = 0; i < cb.Count; i++) TryEmitMember(cb[i]);
+    }
+
+    private static bool TryGetDirectiveAttributePrefixCompletions(
+        WowUiDocument ast,
+        string prefix,
+        out List<LspCompletionItem> items)
+    {
+        items = [];
+        var end = prefix.Length;
+        var start = end;
+        while (start > 0 && (WorkspaceSymbolIndex.IsIdentPart(prefix[start - 1]) || prefix[start - 1] is ':' or '-'))
+        {
+            start--;
+        }
+        if (start >= end) return false;
+        var token = prefix.Substring(start, end - start);
+
+        if (token.StartsWith("style:", StringComparison.Ordinal))
+        {
+            var props = CssPropertyCatalog.AllSupportedPropertyNames;
+            for (var i = 0; i < props.Count; i++)
+            {
+                var p = props[i];
+                var meta = CssValueCatalog.GetOrFallback(p);
+                items.Add(new LspCompletionItem(
+                    p,
+                    LspCompletionItemKind.Property,
+                    $"Inline style:{p} ({meta.ValueSyntax})",
+                    InsertText: $"{p}={{}}",
+                    SortText: "0_" + p));
+            }
+            return true;
+        }
+
+        if (token.StartsWith("class:", StringComparison.Ordinal))
+        {
+            items = CollectDefinedCssClassCompletions(ast, insertEqualsBraces: true);
+            return items.Count > 0;
+        }
+
+        return false;
+    }
+
+    private static List<LspCompletionItem> CollectDefinedCssClassCompletions(WowUiDocument ast, bool insertEqualsBraces = false)
+    {
+        var items = new List<LspCompletionItem>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < ast.CssRules.Count; i++)
+        {
+            var sel = ast.CssRules[i].Selector;
+            for (var p = 0; p < sel.Length; p++)
+            {
+                if (sel[p] != '.') continue;
+                var start = p + 1;
+                var end = start;
+                while (end < sel.Length && (WorkspaceSymbolIndex.IsIdentPart(sel[end]) || sel[end] == '-')) end++;
+                if (end > start)
+                {
+                    var cls = sel.Substring(start, end - start);
+                    if (seen.Add(cls))
+                    {
+                        items.Add(new LspCompletionItem(
+                            cls,
+                            LspCompletionItemKind.Value,
+                            $"CSS class '.{cls}' from component stylesheet",
+                            InsertText: insertEqualsBraces ? $"{cls}={{}}" : cls,
+                            SortText: "0_" + cls));
+                    }
+                }
+                p = end;
+            }
+        }
+        return items;
+    }
+
+    private static HashSet<string> ExtractExistingAttributeNames(string tagHeaderBeforeCursor, string tagName)
+    {
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        var idx = tagHeaderBeforeCursor.IndexOf(tagName, StringComparison.Ordinal);
+        if (idx < 0) return used;
+        var pos = idx + tagName.Length;
+        var inQuote = '\0';
+        var braceDepth = 0;
+
+        while (pos < tagHeaderBeforeCursor.Length)
+        {
+            var c = tagHeaderBeforeCursor[pos];
+            if (inQuote != '\0')
+            {
+                if (c == inQuote) inQuote = '\0';
+                pos++;
+                continue;
+            }
+            if (c == '{') { braceDepth++; pos++; continue; }
+            if (c == '}' && braceDepth > 0) { braceDepth--; pos++; continue; }
+            if (braceDepth > 0) { pos++; continue; }
+            if (c == '"' || c == '\'') { inQuote = c; pos++; continue; }
+
+            if (WorkspaceSymbolIndex.IsIdentStart(c))
+            {
+                var start = pos;
+                while (pos < tagHeaderBeforeCursor.Length && (WorkspaceSymbolIndex.IsIdentPart(tagHeaderBeforeCursor[pos]) || tagHeaderBeforeCursor[pos] is ':' or '-'))
+                {
+                    pos++;
+                }
+                // Ignore the partial attribute currently being typed at the very end
+                if (pos < tagHeaderBeforeCursor.Length)
+                {
+                    used.Add(tagHeaderBeforeCursor.Substring(start, pos - start));
+                }
+                continue;
+            }
+            pos++;
+        }
+        return used;
+    }
+
+    private string BuildParameterDocumentation(ComponentContract contract, ComponentContractMember p, IndexedWowDocument indexed)
+    {
+        var sb = new StringBuilder();
+        sb.Append("**`").Append(contract.FullName).Append('.').Append(p.Name).Append("`**\n\n");
+        sb.Append("- Type: `").Append(p.TypeName).Append("`\n");
+        if (!string.IsNullOrEmpty(p.DefaultExpression))
+        {
+            sb.Append("- Default: `").Append(p.DefaultExpression).Append("`\n");
+        }
+        var enumType = _workspace.ResolveEnumType(indexed, p.TypeName);
+        if (enumType is not null && enumType.Members.Count > 0)
+        {
+            sb.Append("- Enum values: ");
+            var limit = Math.Min(enumType.Members.Count, 12);
+            for (var i = 0; i < limit; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                sb.Append('`').Append(enumType.Members[i].Name).Append('`');
+            }
+            if (enumType.Members.Count > limit) sb.Append(", ...");
+            sb.Append('\n');
+        }
+        return sb.ToString();
+    }
+
+    private static IReadOnlyList<LspTextEdit>? CombineTextEdits(LspTextEdit? first, LspTextEdit? second)
+    {
+        if (first is null && second is null) return null;
+        if (first is null) return [second!];
+        if (second is null) return [first];
+        if (string.Equals(first.NewText, second.NewText, StringComparison.Ordinal)) return [first];
+        return [first, second];
     }
 
     private List<LspCompletionItem> BuildTemplateBodyCompletions(
         OpenDocumentState state,
         bool includeAttributes,
-        bool afterOpenAngleBracket = false)
+        bool afterOpenAngleBracket = false,
+        string? prefix = null)
     {
         var indexed = state.Indexed;
         var ast = state.Ast;
-        var items = new List<LspCompletionItem>(64);
+        var items = new List<LspCompletionItem>(96);
         var seenTags = new HashSet<string>(StringComparer.Ordinal);
 
         // 1. @import aliases (both path imports and legacy aliases)
@@ -3246,7 +4041,7 @@ public sealed class WowUiLanguageService
             }
         }
 
-        // 3. All visible .wowui AND pure C# WowComponent/DeclarativeComponent contracts
+        // 3. All currently visible .wowui AND pure C# / PE-metadata WowComponent contracts
         var visible = _workspace.GetVisibleComponentsForDocument(indexed);
         for (var i = 0; i < visible.Count; i++)
         {
@@ -3266,9 +4061,34 @@ public sealed class WowUiLanguageService
                 LspCompletionItemKind.Class,
                 $"{kindLabel} ({comp.FullName}) — {FormatParamSummary(comp)}",
                 insert,
+                Documentation: BuildComponentCompletionDocs(comp, autoImportNs: null),
                 SortText: "1_" + comp.Name));
         }
 
+        // 3b. ALL unimported components across workspace & referenced assemblies with auto-@using AdditionalTextEdits!
+        var unimported = _workspace.FindUnimportedComponentsForDocument(indexed);
+        var seenUnimportedFull = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < unimported.Count; i++)
+        {
+            var comp = unimported[i];
+            if (string.IsNullOrEmpty(comp.Name) || !WowTemplateElement.IsPascalCaseComponentTag(comp.Name)) continue;
+            if (!seenUnimportedFull.Add(comp.FullName)) continue;
+
+            var edit = AutoImportHelper.CreateAddUsingEdit(indexed, comp.Namespace);
+            var kindLabel = comp.Kind == ComponentKind.PureCSharp ? "C# component" : "WowUI component";
+            var insert = afterOpenAngleBracket ? comp.Name : $"<{comp.Name} />";
+            items.Add(new LspCompletionItem(
+                comp.Name,
+                LspCompletionItemKind.Class,
+                $"{kindLabel} — auto @using {comp.Namespace} ({FormatParamSummary(comp)})",
+                InsertText: insert,
+                Documentation: BuildComponentCompletionDocs(comp, autoImportNs: comp.Namespace),
+                SortText: "2_" + comp.Name + "_" + comp.Namespace,
+                FilterText: comp.Name,
+                AdditionalTextEdits: edit is not null ? [edit] : null));
+        }
+
+        _ = prefix;
         items.AddRange(TemplateTagCompletions);
         if (includeAttributes)
         {
@@ -3276,6 +4096,38 @@ public sealed class WowUiLanguageService
         }
 
         return items;
+    }
+
+    private static string BuildComponentCompletionDocs(ComponentContract comp, string? autoImportNs)
+    {
+        var sb = new StringBuilder();
+        sb.Append("**`").Append(comp.FullName).Append("`**\n\n");
+        if (!string.IsNullOrWhiteSpace(autoImportNs))
+        {
+            sb.Append("Auto-imports `@using ").Append(autoImportNs).Append(";`\n\n");
+        }
+        if (comp.Parameters.Count > 0)
+        {
+            sb.Append("**Properties & Events**: ");
+            var limit = Math.Min(comp.Parameters.Count, 12);
+            for (var i = 0; i < limit; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                sb.Append('`').Append(comp.Parameters[i].Name).Append("` (").Append(comp.Parameters[i].TypeName).Append(')');
+            }
+            if (comp.Parameters.Count > limit) sb.Append(", ...");
+            sb.Append('\n');
+        }
+        if (comp.StaticSlots.Count > 0)
+        {
+            sb.Append("\n**Named Slots**: ");
+            for (var i = 0; i < comp.StaticSlots.Count; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                sb.Append('`').Append(comp.StaticSlots[i].Name).Append('`');
+            }
+        }
+        return sb.ToString();
     }
 
     private static void AddInScopeLessVariables(IReadOnlyList<IndexedLessVariable> vars, int offset, List<LspCompletionItem> target)
@@ -3349,14 +4201,16 @@ public sealed class WowUiLanguageService
         if (WowTemplateElement.IsPascalCaseComponentTag(ident))
         {
             var compRes = _workspace.ResolveComponentContract(indexed, ident);
-            if (compRes.Status == ComponentResolutionStatus.Resolved && compRes.Contract is not null)
+            if (compRes.Status == ComponentResolutionStatus.Resolved &&
+                compRes.Contract is not null &&
+                !compRes.Contract.PrimaryUri.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
             {
                 return new LspLocation(compRes.Contract.PrimaryUri, compRes.Contract.PrimaryRange);
             }
         }
 
         var csType = _workspace.ResolveCSharpType(indexed, ident);
-        if (csType is not null)
+        if (csType is not null && !csType.IsMetadata && !csType.Uri.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
         {
             return new LspLocation(csType.Uri, csType.NameRange);
         }
@@ -4103,6 +4957,11 @@ public sealed class WowUiLanguageService
     {
         if (ast.SyntaxKind == WowComponentSyntaxKind.ComponentDeclaration)
         {
+            if (TryFindReturnTemplateStart(source, ast, out var returnTemplateStart) && offset >= returnTemplateStart)
+            {
+                return false;
+            }
+
             if (!ast.ComponentBodySpan.IsEmpty &&
                 offset > ast.ComponentBodySpan.StartOffset &&
                 offset < ast.ComponentBodySpan.EndOffset)
@@ -4128,11 +4987,68 @@ public sealed class WowUiLanguageService
 
     private static bool IsInsideTemplateSection(string source, WowUiDocument ast, int offset)
     {
-        if (!ast.TemplateSpan.IsEmpty)
+        if (!ast.TemplateSpan.IsEmpty &&
+            offset >= ast.TemplateSpan.StartOffset &&
+            offset <= ast.TemplateSpan.EndOffset)
         {
-            return offset >= ast.TemplateSpan.StartOffset && offset <= ast.TemplateSpan.EndOffset;
+            return true;
         }
+
+        // Fault-tolerant C+D fallback: even when user is mid-typing an unclosed tag like `<AntButton ` inside `return ( ... );`
+        if (TryFindReturnTemplateStart(source, ast, out var returnTemplateStart) && offset >= returnTemplateStart)
+        {
+            var styleIdx = source.IndexOf("<style", returnTemplateStart, StringComparison.OrdinalIgnoreCase);
+            if (styleIdx < 0 || offset < styleIdx)
+            {
+                return true;
+            }
+        }
+
         return IsInsideRawTag(source, "<template", "</template>", offset);
+    }
+
+    private static bool TryFindReturnTemplateStart(string source, WowUiDocument ast, out int returnTemplateStart)
+    {
+        returnTemplateStart = -1;
+        if (ast.SyntaxKind != WowComponentSyntaxKind.ComponentDeclaration &&
+            source.IndexOf("@component", StringComparison.Ordinal) < 0)
+        {
+            return false;
+        }
+
+        if (!ast.ReturnSpan.IsEmpty)
+        {
+            returnTemplateStart = ast.ReturnSpan.StartOffset;
+            return true;
+        }
+
+        var searchStart = !ast.ComponentBodySpan.IsEmpty ? ast.ComponentBodySpan.StartOffset : 0;
+        var styleIdx = source.IndexOf("<style", searchStart, StringComparison.OrdinalIgnoreCase);
+        var searchEnd = styleIdx >= 0 ? styleIdx : source.Length;
+
+        var pos = searchStart;
+        while (pos < searchEnd)
+        {
+            var idx = source.IndexOf("return", pos, searchEnd - pos, StringComparison.Ordinal);
+            if (idx < 0) break;
+
+            var validBefore = idx == 0 || !WorkspaceSymbolIndex.IsIdentPart(source[idx - 1]);
+            var afterIdx = idx + "return".Length;
+            var validAfter = afterIdx < searchEnd && !WorkspaceSymbolIndex.IsIdentPart(source[afterIdx]);
+            if (validBefore && validAfter)
+            {
+                var p = afterIdx;
+                while (p < searchEnd && char.IsWhiteSpace(source[p])) p++;
+                if (p < searchEnd && (source[p] == '(' || source[p] == '<'))
+                {
+                    returnTemplateStart = p;
+                    return true;
+                }
+            }
+            pos = idx + "return".Length;
+        }
+
+        return false;
     }
 
     private static bool IsInsideRawTag(string source, string openTag, string closeTag, int offset)
@@ -4344,8 +5260,12 @@ public sealed class WowUiLanguageService
     }
 
     private static bool TryFindEnclosingOpenTag(string source, int templateStart, int offset, out string tagName)
+        => TryFindEnclosingOpenTag(source, templateStart, offset, out tagName, out _);
+
+    private static bool TryFindEnclosingOpenTag(string source, int templateStart, int offset, out string tagName, out int tagStartOffset)
     {
         tagName = string.Empty;
+        tagStartOffset = -1;
         var pos = Math.Min(offset - 1, source.Length - 1);
         var braceDepth = 0;
         while (pos >= templateStart)
@@ -4371,6 +5291,7 @@ public sealed class WowUiLanguageService
                     if (nameEnd > nameStart)
                     {
                         tagName = source.Substring(nameStart, nameEnd - nameStart);
+                        tagStartOffset = pos;
                         return true;
                     }
                     return false;

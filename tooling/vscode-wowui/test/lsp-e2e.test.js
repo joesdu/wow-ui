@@ -420,7 +420,7 @@ describe('Live Native AOT wowui-lsp.exe --stdio E2E Checklist', () => {
     expect(initRes.capabilities.semanticTokensProvider?.legend?.tokenTypes).toContain('keyword');
     expect(initRes.capabilities.semanticTokensProvider?.legend?.tokenTypes).toContain('property');
     expect(initRes.serverInfo.name).toBe('wowui-lsp');
-    expect(initRes.serverInfo.version).toBe('0.2.0');
+    expect(initRes.serverInfo.version).toBe('0.3.0');
     client.notify('initialized', {});
 
     // 2. didOpen -> clean diagnostics

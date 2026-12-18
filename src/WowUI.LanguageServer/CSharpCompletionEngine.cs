@@ -358,6 +358,52 @@ internal static class CSharpCompletionEngine
 
     private const string CurrentComponentTypeSentinel = "__WOWUI_CURRENT_COMPONENT__";
 
+    internal static readonly Dictionary<string, string> WellKnownTypeNamespaces = new(StringComparer.Ordinal)
+    {
+        ["Signal"] = "WowUI.Reactive",
+        ["IReadOnlySignal"] = "WowUI.Reactive",
+        ["Computed"] = "WowUI.Reactive",
+        ["ReactiveEffect"] = "WowUI.Reactive",
+        ["ReactiveScheduler"] = "WowUI.Reactive",
+        ["WowComponent"] = "WowUI.Core",
+        ["WowPreviewAttribute"] = "WowUI.Core",
+        ["NodeId"] = "WowUI.Core",
+        ["NodeArena"] = "WowUI.Core",
+        ["RoutedEvent"] = "WowUI.Core",
+        ["VirtualKey"] = "WowUI.Core",
+        ["KeyModifiers"] = "WowUI.Core",
+        ["ElementStateFlags"] = "WowUI.Core",
+        ["DisposableBag"] = "WowUI.Core",
+        ["ColorRgba"] = "WowUI.Style",
+        ["FastColor"] = "WowUI.Style",
+        ["ThemeConfig"] = "WowUI.Style",
+        ["ThemeEngine"] = "WowUI.Style",
+        ["ResolvedTheme"] = "WowUI.Style",
+        ["AliasToken"] = "WowUI.Style",
+        ["SeedToken"] = "WowUI.Style",
+        ["SeedTokenPatch"] = "WowUI.Style",
+        ["StyleSheetBuilder"] = "WowUI.Style",
+        ["DeclarativeComponent"] = "WowUI.Controls",
+        ["Ui"] = "WowUI.Controls",
+        ["UiNode"] = "WowUI.Controls",
+        ["UiAsyncRuntime"] = "WowUI.Controls",
+        ["ObservableObject"] = "CommunityToolkit.Mvvm.ComponentModel",
+        ["RelayCommand"] = "CommunityToolkit.Mvvm.Input",
+        ["AsyncRelayCommand"] = "CommunityToolkit.Mvvm.Input",
+        ["ICommand"] = "System.Windows.Input",
+        ["ObservableCollection"] = "System.Collections.ObjectModel",
+        ["List"] = "System.Collections.Generic",
+        ["Dictionary"] = "System.Collections.Generic",
+        ["HashSet"] = "System.Collections.Generic",
+        ["Task"] = "System.Threading.Tasks",
+        ["ValueTask"] = "System.Threading.Tasks",
+        ["CancellationToken"] = "System.Threading"
+    };
+
+    /// <summary>Returns the canonical namespace for a well-known WowUI/BCL type name, if known.</summary>
+    public static bool TryGetWellKnownNamespace(string simpleTypeName, out string ns)
+        => WellKnownTypeNamespaces.TryGetValue(simpleTypeName, out ns!);
+
     public static List<LspCompletionItem> GetScriptCompletions(
         WorkspaceSymbolIndex workspace,
         IndexedWowDocument indexed,
@@ -394,14 +440,15 @@ internal static class CSharpCompletionEngine
         }
 
         // 2b. Inside nested type (e.g. SaveFormViewModel)
+        var activePrefix = ExtractTrailingIdent(linePrefix);
         if (enclosingType is not null)
         {
             AddTypeMembers(enclosingType.Members, "0_", AddUnique);
             AddInheritedMembers(workspace, indexed, enclosingType, "1_", AddUnique);
-            AddNestedTypesAndWorkspaceTypes(workspace, indexed, "2_", AddUnique);
+            AddNestedTypesAndWorkspaceTypes(workspace, indexed, "2_", AddUnique, activePrefix);
             for (var i = 0; i < scriptBuiltIns.Count; i++)
             {
-                AddUnique(scriptBuiltIns[i] with { SortText = "2_" + scriptBuiltIns[i].Label });
+                AddUnique(AttachWellKnownAutoUsing(indexed, scriptBuiltIns[i] with { SortText = "2_" + scriptBuiltIns[i].Label }));
             }
             AddKeywords(AddUnique);
             return items;
@@ -429,10 +476,10 @@ internal static class CSharpCompletionEngine
             AddUnique(item with { SortText = "2_" + item.Label });
         });
 
-        AddNestedTypesAndWorkspaceTypes(workspace, indexed, "2_", AddUnique);
+        AddNestedTypesAndWorkspaceTypes(workspace, indexed, "2_", AddUnique, activePrefix);
         for (var i = 0; i < scriptBuiltIns.Count; i++)
         {
-            AddUnique(scriptBuiltIns[i] with { SortText = "2_" + scriptBuiltIns[i].Label });
+            AddUnique(AttachWellKnownAutoUsing(indexed, scriptBuiltIns[i] with { SortText = "2_" + scriptBuiltIns[i].Label }));
         }
         AddKeywords(AddUnique);
         return items;
@@ -451,7 +498,7 @@ internal static class CSharpCompletionEngine
             return ResolveMemberChainCompletions(workspace, indexed, enclosingType: null, locals, chain, offset);
         }
 
-        var items = new List<LspCompletionItem>(32);
+        var items = new List<LspCompletionItem>(64);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         void AddUnique(LspCompletionItem item)
         {
@@ -484,6 +531,14 @@ internal static class CSharpCompletionEngine
 
         AddTypeMembers(indexed.ScriptMembers, "2_", AddUnique);
         AddTypeMembers(workspace.GetCodeBehindMembers(indexed), "2_", AddUnique);
+
+        // Also offer in-scope + auto-importable types/enums (e.g. AntButtonType, ColorRgba, VirtualKey) and basic literals
+        var activePrefix = ExtractTrailingIdent(linePrefix);
+        AddNestedTypesAndWorkspaceTypes(workspace, indexed, "3_", AddUnique, activePrefix);
+        AddUnique(new LspCompletionItem("true", LspCompletionItemKind.Keyword, "C# boolean literal", SortText: "5_true"));
+        AddUnique(new LspCompletionItem("false", LspCompletionItemKind.Keyword, "C# boolean literal", SortText: "5_false"));
+        AddUnique(new LspCompletionItem("null", LspCompletionItemKind.Keyword, "C# null literal", SortText: "5_null"));
+        AddUnique(new LspCompletionItem("new", LspCompletionItemKind.Keyword, "C# object creation", SortText: "5_new"));
         return items;
     }
 
@@ -1411,6 +1466,34 @@ internal static class CSharpCompletionEngine
                     }
                 }
             }
+
+            // Also resolve .wowui component contract members (@param + script + code-behind)
+            var compContract = ResolveComponentForType(workspace, indexed, cur);
+            if (compContract is not null)
+            {
+                for (var i = 0; i < compContract.Parameters.Count; i++)
+                {
+                    if (string.Equals(compContract.Parameters[i].Name, memberName, StringComparison.Ordinal))
+                    {
+                        return compContract.Parameters[i].TypeName;
+                    }
+                }
+                for (var i = 0; i < compContract.CodeBehindMembers.Count; i++)
+                {
+                    if (string.Equals(compContract.CodeBehindMembers[i].Name, memberName, StringComparison.Ordinal))
+                    {
+                        return compContract.CodeBehindMembers[i].TypeName;
+                    }
+                }
+                if (compContract.WowDocument is { } wowDoc && !string.IsNullOrWhiteSpace(wowDoc.Ast.BaseType))
+                {
+                    queue.Enqueue(NormalizeTypeAlias(WorkspaceSymbolIndex.StripTypeDecorators(wowDoc.Ast.BaseType!)));
+                }
+                else
+                {
+                    queue.Enqueue("WowComponent");
+                }
+            }
         }
 
         return null;
@@ -1481,7 +1564,265 @@ internal static class CSharpCompletionEngine
                         SortText: sortPrefix + b.Name));
                 }
             }
+
+            // Also collect .wowui component contract members (@param, writable/read-only properties, events, methods)
+            var compContract = ResolveComponentForType(workspace, indexed, cur);
+            if (compContract is not null)
+            {
+                if (!staticOnly)
+                {
+                    for (var i = 0; i < compContract.Parameters.Count; i++)
+                    {
+                        var p = compContract.Parameters[i];
+                        var defStr = string.IsNullOrEmpty(p.DefaultExpression) ? string.Empty : $" = {p.DefaultExpression}";
+                        emit(new LspCompletionItem(
+                            p.Name,
+                            p.IsEventDelegate ? LspCompletionItemKind.Event : LspCompletionItemKind.Property,
+                            $"{compContract.Name}.{p.Name}: {SubstituteGeneric(p.TypeName, genericArg)}{defStr}",
+                            SortText: sortPrefix + p.Name));
+                    }
+                    for (var i = 0; i < compContract.ReadOnlyProperties.Count; i++)
+                    {
+                        var rp = compContract.ReadOnlyProperties[i];
+                        emit(new LspCompletionItem(
+                            rp.Name,
+                            LspCompletionItemKind.Property,
+                            $"{compContract.Name}.{rp.Name}: {SubstituteGeneric(rp.TypeName, genericArg)} {{ get; }}",
+                            SortText: sortPrefix + rp.Name));
+                    }
+                }
+
+                for (var i = 0; i < compContract.CodeBehindMembers.Count; i++)
+                {
+                    var m = compContract.CodeBehindMembers[i];
+                    if (staticOnly && !m.IsStatic) continue;
+                    if (!staticOnly && m.IsStatic) continue;
+                    if (m.Signature.StartsWith("private ", StringComparison.Ordinal) &&
+                        !string.Equals(m.SourceUri, indexed.Uri, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    emit(new LspCompletionItem(
+                        m.Name,
+                        MapMemberKind(m.Kind),
+                        SubstituteGeneric(m.Signature, genericArg),
+                        SortText: sortPrefix + m.Name));
+                }
+
+                if (compContract.WowDocument is { } wowDoc && !string.IsNullOrWhiteSpace(wowDoc.Ast.BaseType))
+                {
+                    queue.Enqueue(NormalizeTypeAlias(WorkspaceSymbolIndex.StripTypeDecorators(wowDoc.Ast.BaseType!)));
+                }
+                else
+                {
+                    queue.Enqueue("WowComponent");
+                }
+            }
         }
+    }
+
+    private static ComponentContract? ResolveComponentForType(
+        WorkspaceSymbolIndex workspace,
+        IndexedWowDocument indexed,
+        string simpleTypeName)
+    {
+        var res = workspace.ResolveComponentContract(indexed, simpleTypeName);
+        if (res.Status == ComponentResolutionStatus.Resolved && res.Contract is not null)
+        {
+            return res.Contract;
+        }
+        var any = workspace.FindComponentsBySimpleName(simpleTypeName);
+        return any.Count == 1 ? any[0] : null;
+    }
+
+    /// <summary>
+    /// Computes LSP <c>textDocument/signatureHelp</c> for method invocations inside <c>&lt;script&gt;</c>,
+    /// C+D <c>@component</c> bodies, or template <c>{...}</c> expressions.
+    /// </summary>
+    public static LspSignatureHelp? GetSignatureHelp(
+        WorkspaceSymbolIndex workspace,
+        IndexedWowDocument indexed,
+        string source,
+        int offset,
+        string linePrefix)
+    {
+        if (!TryExtractInvocationBeforeCursor(linePrefix, out var calleeExpr, out var activeParamIndex))
+        {
+            return null;
+        }
+
+        var enclosingType = FindEnclosingNestedType(indexed, offset);
+        var locals = CollectEnclosingScopeLocals(source, indexed, enclosingType, offset);
+        var signatures = new List<LspSignatureInformation>(4);
+        var seenLabels = new HashSet<string>(StringComparer.Ordinal);
+
+        void TryAddMethodSignature(string signatureText, string? doc)
+        {
+            if (string.IsNullOrWhiteSpace(signatureText) || !signatureText.Contains('(')) return;
+            if (!seenLabels.Add(signatureText)) return;
+            var parameters = ParseSignatureParameters(signatureText);
+            signatures.Add(new LspSignatureInformation(signatureText, doc, parameters));
+        }
+
+        var dot = calleeExpr.LastIndexOf('.');
+        if (dot > 0)
+        {
+            var targetExpr = calleeExpr.Substring(0, dot).Trim();
+            var methodName = calleeExpr.Substring(dot + 1).Trim();
+            if (string.IsNullOrEmpty(methodName)) return null;
+
+            var targetType = ResolveExpressionChainType(workspace, indexed, enclosingType, locals, targetExpr, offset, depth: 0, resolvingLoopVars: null);
+            var isStatic = false;
+            if (string.IsNullOrEmpty(targetType))
+            {
+                targetType = ResolveRootIdentifierType(workspace, indexed, enclosingType, locals, targetExpr, offset, out isStatic);
+                if (string.IsNullOrEmpty(targetType) && WorkspaceSymbolIndex.IsIdentStart(targetExpr[0]))
+                {
+                    targetType = targetExpr;
+                    isStatic = true;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(targetType))
+            {
+                CollectAllMembersForType(workspace, indexed, targetType!, isStatic, item =>
+                {
+                    if (item.Kind == LspCompletionItemKind.Method && string.Equals(item.Label, methodName, StringComparison.Ordinal))
+                    {
+                        TryAddMethodSignature(item.Detail, item.Documentation);
+                    }
+                });
+                if (signatures.Count == 0 && !isStatic)
+                {
+                    CollectAllMembersForType(workspace, indexed, targetType!, staticOnly: true, item =>
+                    {
+                        if (item.Kind == LspCompletionItemKind.Method && string.Equals(item.Label, methodName, StringComparison.Ordinal))
+                        {
+                            TryAddMethodSignature(item.Detail, item.Documentation);
+                        }
+                    });
+                }
+            }
+        }
+        else
+        {
+            var methodName = calleeExpr.Trim();
+            if (string.IsNullOrEmpty(methodName)) return null;
+
+            // Search current component script members, .wowui.cs code-behind, and base class
+            for (var i = 0; i < indexed.ScriptMembers.Count; i++)
+            {
+                var m = indexed.ScriptMembers[i];
+                if (m.Kind == ScriptMemberKind.Method && string.Equals(m.Name, methodName, StringComparison.Ordinal))
+                {
+                    TryAddMethodSignature(m.Signature, $"Method on {indexed.ComponentName}");
+                }
+            }
+            var cb = workspace.GetCodeBehindMembers(indexed);
+            for (var i = 0; i < cb.Count; i++)
+            {
+                var m = cb[i];
+                if (m.Kind == ScriptMemberKind.Method && string.Equals(m.Name, methodName, StringComparison.Ordinal))
+                {
+                    TryAddMethodSignature(m.Signature, $"Code-behind method on {indexed.ComponentName}");
+                }
+            }
+            var baseType = !string.IsNullOrWhiteSpace(indexed.Ast.BaseType) ? indexed.Ast.BaseType!.Trim() : "WowComponent";
+            CollectAllMembersForType(workspace, indexed, baseType, staticOnly: false, item =>
+            {
+                if (item.Kind == LspCompletionItemKind.Method && string.Equals(item.Label, methodName, StringComparison.Ordinal))
+                {
+                    TryAddMethodSignature(item.Detail, item.Documentation);
+                }
+            });
+        }
+
+        if (signatures.Count == 0) return null;
+        return new LspSignatureHelp(signatures, ActiveSignature: 0, ActiveParameter: Math.Max(0, activeParamIndex));
+    }
+
+    private static bool TryExtractInvocationBeforeCursor(string linePrefix, out string calleeExpr, out int activeParamIndex)
+    {
+        calleeExpr = string.Empty;
+        activeParamIndex = 0;
+        if (string.IsNullOrEmpty(linePrefix)) return false;
+
+        var parenDepth = 0;
+        var angleDepth = 0;
+        var openParenPos = -1;
+        var commas = 0;
+        var inString = false;
+
+        for (var i = linePrefix.Length - 1; i >= 0; i--)
+        {
+            var c = linePrefix[i];
+            if (c == '"' && (i == 0 || linePrefix[i - 1] != '\\'))
+            {
+                inString = !inString;
+                continue;
+            }
+            if (inString) continue;
+
+            if (c == ')') parenDepth++;
+            else if (c == '(')
+            {
+                if (parenDepth == 0)
+                {
+                    openParenPos = i;
+                    break;
+                }
+                parenDepth--;
+            }
+            else if (c == '>') angleDepth++;
+            else if (c == '<' && angleDepth > 0) angleDepth--;
+            else if (c == ',' && parenDepth == 0 && angleDepth == 0)
+            {
+                commas++;
+            }
+        }
+
+        if (openParenPos <= 0) return false;
+        var end = openParenPos;
+        while (end > 0 && char.IsWhiteSpace(linePrefix[end - 1])) end--;
+        var start = end;
+        while (start > 0 && (WorkspaceSymbolIndex.IsIdentPart(linePrefix[start - 1]) || linePrefix[start - 1] == '.'))
+        {
+            start--;
+        }
+        if (start >= end) return false;
+
+        calleeExpr = linePrefix.Substring(start, end - start);
+        if (calleeExpr is "if" or "for" or "foreach" or "while" or "switch" or "return" or "catch") return false;
+        activeParamIndex = commas;
+        return true;
+    }
+
+    private static List<LspParameterInformation> ParseSignatureParameters(string signatureText)
+    {
+        var list = new List<LspParameterInformation>();
+        var open = signatureText.IndexOf('(');
+        var close = signatureText.LastIndexOf(')');
+        if (open < 0 || close <= open + 1) return list;
+
+        var inner = signatureText.Substring(open + 1, close - open - 1);
+        var depth = 0;
+        var segStart = 0;
+        for (var i = 0; i <= inner.Length; i++)
+        {
+            var c = i < inner.Length ? inner[i] : ',';
+            if (c is '<' or '(' or '[') depth++;
+            else if (c is '>' or ')' or ']' && depth > 0) depth--;
+            else if (c == ',' && depth == 0)
+            {
+                var paramText = inner.Substring(segStart, i - segStart).Trim();
+                if (!string.IsNullOrEmpty(paramText))
+                {
+                    list.Add(new LspParameterInformation(paramText));
+                }
+                segStart = i + 1;
+            }
+        }
+        return list;
     }
 
     // =========================================================================
@@ -1691,11 +2032,42 @@ internal static class CSharpCompletionEngine
         }
     }
 
+    private static LspCompletionItem AttachWellKnownAutoUsing(IndexedWowDocument indexed, LspCompletionItem item)
+    {
+        if (item.AdditionalTextEdits is not null) return item;
+        if (WellKnownTypeNamespaces.TryGetValue(item.Label, out var ns))
+        {
+            var edit = AutoImportHelper.CreateAddUsingEdit(indexed, ns);
+            if (edit is not null)
+            {
+                return item with
+                {
+                    Detail = $"{item.Detail} (auto @using {ns})",
+                    AdditionalTextEdits = [edit]
+                };
+            }
+        }
+        return item;
+    }
+
+    private static string ExtractTrailingIdent(string linePrefix)
+    {
+        if (string.IsNullOrEmpty(linePrefix)) return string.Empty;
+        var end = linePrefix.Length;
+        var start = end;
+        while (start > 0 && WorkspaceSymbolIndex.IsIdentPart(linePrefix[start - 1]))
+        {
+            start--;
+        }
+        return start < end ? linePrefix.Substring(start, end - start) : string.Empty;
+    }
+
     private static void AddNestedTypesAndWorkspaceTypes(
         WorkspaceSymbolIndex workspace,
         IndexedWowDocument indexed,
         string sortPrefix,
-        Action<LspCompletionItem> emit)
+        Action<LspCompletionItem> emit,
+        string? filterPrefix = null)
     {
         for (var i = 0; i < indexed.NestedTypes.Count; i++)
         {
@@ -1707,22 +2079,81 @@ internal static class CSharpCompletionEngine
         {
             if (char.IsUpper(kv.Key[0]))
             {
-                emit(new LspCompletionItem(kv.Key, LspCompletionItemKind.Class, $"type {kv.Key}", SortText: sortPrefix + kv.Key));
+                var item = new LspCompletionItem(kv.Key, LspCompletionItemKind.Class, $"type {kv.Key}", SortText: sortPrefix + kv.Key);
+                emit(AttachWellKnownAutoUsing(indexed, item));
             }
         }
 
-        var addedWorkspace = 0;
+        var hasPrefix = !string.IsNullOrEmpty(filterPrefix);
+        var inScopeCount = 0;
+        var unimportedCount = 0;
+        var seenTypes = new HashSet<string>(StringComparer.Ordinal);
+
+        // 1. In-scope workspace & PE metadata types first
         foreach (var wt in workspace.AllWorkspaceCSharpTypes)
         {
-            if (addedWorkspace >= 120) break;
-            if (!string.IsNullOrEmpty(wt.Namespace) &&
-                !string.Equals(wt.Namespace, indexed.Namespace, StringComparison.Ordinal) &&
-                !indexed.Ast.Usings.Contains(wt.Namespace))
-            {
-                continue;
-            }
-            emit(new LspCompletionItem(wt.Name, LspCompletionItemKind.Class, wt.Signature, SortText: sortPrefix + wt.Name));
-            addedWorkspace++;
+            if (inScopeCount >= 300) break;
+            if (string.IsNullOrEmpty(wt.Name)) continue;
+            if (hasPrefix && !wt.Name.Contains(filterPrefix!, StringComparison.OrdinalIgnoreCase)) continue;
+
+            var isVisible = AutoImportHelper.IsNamespaceVisible(indexed, wt.Namespace);
+            if (!isVisible) continue;
+
+            var key = $"{wt.Namespace}.{wt.Name}";
+            if (!seenTypes.Add(key)) continue;
+
+            var kind = wt.Kind == "enum" ? LspCompletionItemKind.Enum : LspCompletionItemKind.Class;
+            emit(new LspCompletionItem(wt.Name, kind, $"{wt.Signature} ({wt.Namespace})", SortText: sortPrefix + wt.Name));
+            inScopeCount++;
+        }
+
+        // 2. Unimported workspace & PE metadata types (components, enums, ViewModels) with auto-@using AdditionalTextEdits!
+        foreach (var wt in workspace.AllWorkspaceCSharpTypes)
+        {
+            if (unimportedCount >= 300) break;
+            if (string.IsNullOrEmpty(wt.Name) || string.IsNullOrEmpty(wt.Namespace)) continue;
+            if (hasPrefix && !wt.Name.Contains(filterPrefix!, StringComparison.OrdinalIgnoreCase)) continue;
+            if (AutoImportHelper.IsNamespaceVisible(indexed, wt.Namespace)) continue;
+
+            var key = $"{wt.Namespace}.{wt.Name}";
+            if (!seenTypes.Add(key)) continue;
+
+            var edit = AutoImportHelper.CreateAddUsingEdit(indexed, wt.Namespace);
+            var kind = wt.Kind == "enum" ? LspCompletionItemKind.Enum : LspCompletionItemKind.Class;
+            emit(new LspCompletionItem(
+                wt.Name,
+                kind,
+                $"{wt.Signature} — auto @using {wt.Namespace}",
+                Documentation: $"Auto-imports `@using {wt.Namespace};`.\n\n```csharp\n{wt.Signature}\n```",
+                SortText: "4_" + wt.Name,
+                AdditionalTextEdits: edit is not null ? [edit] : null));
+            unimportedCount++;
+        }
+
+        // 3. Also include .wowui components not already represented as C# types
+        var allComps = workspace.GetAllComponentContracts();
+        for (var i = 0; i < allComps.Count && unimportedCount < 450; i++)
+        {
+            var c = allComps[i];
+            if (string.IsNullOrEmpty(c.Name) || string.IsNullOrEmpty(c.Namespace)) continue;
+            if (hasPrefix && !c.Name.Contains(filterPrefix!, StringComparison.OrdinalIgnoreCase)) continue;
+            var key = $"{c.Namespace}.{c.Name}";
+            if (!seenTypes.Add(key)) continue;
+
+            var isVisible = AutoImportHelper.IsNamespaceVisible(indexed, c.Namespace);
+            var edit = isVisible ? null : AutoImportHelper.CreateAddUsingEdit(indexed, c.Namespace);
+            emit(new LspCompletionItem(
+                c.Name,
+                LspCompletionItemKind.Class,
+                isVisible
+                    ? $"WowUI component ({c.FullName})"
+                    : $"WowUI component — auto @using {c.Namespace}",
+                Documentation: isVisible
+                    ? $"Component `{c.FullName}`."
+                    : $"Auto-imports `@using {c.Namespace};` for `{c.FullName}`.",
+                SortText: (isVisible ? sortPrefix : "4_") + c.Name,
+                AdditionalTextEdits: edit is not null ? [edit] : null));
+            unimportedCount++;
         }
     }
 

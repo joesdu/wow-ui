@@ -9,6 +9,12 @@ public sealed record LspPosition(int Line, int Character);
 /// <summary>Zero-based UTF-16 range per LSP 3.17.</summary>
 public sealed record LspRange(LspPosition Start, LspPosition End);
 
+/// <summary>Text edit applied to a document per LSP 3.17.</summary>
+public sealed record LspTextEdit(LspRange Range, string NewText);
+
+/// <summary>Workspace edit grouping document text edits by document URI per LSP 3.17.</summary>
+public sealed record LspWorkspaceEdit(Dictionary<string, IReadOnlyList<LspTextEdit>> Changes);
+
 /// <summary>Location inside a workspace document per LSP 3.17.</summary>
 public sealed record LspLocation(string Uri, LspRange Range);
 
@@ -23,7 +29,31 @@ public sealed record LspCompletionItem(
     string? InsertText = null,
     string? Documentation = null,
     string? SortText = null,
-    string? FilterText = null);
+    string? FilterText = null,
+    IReadOnlyList<LspTextEdit>? AdditionalTextEdits = null);
+
+/// <summary>Code action (Quick Fix / Refactor) returned by <c>textDocument/codeAction</c>.</summary>
+public sealed record LspCodeAction(
+    string Title,
+    string Kind,
+    LspWorkspaceEdit Edit,
+    bool IsPreferred = false,
+    IReadOnlyList<LspDiagnostic>? Diagnostics = null);
+
+/// <summary>Single parameter descriptor inside <see cref="LspSignatureInformation"/>.</summary>
+public sealed record LspParameterInformation(string Label, string? Documentation = null);
+
+/// <summary>Callable overload signature returned inside <see cref="LspSignatureHelp"/>.</summary>
+public sealed record LspSignatureInformation(
+    string Label,
+    string? Documentation = null,
+    IReadOnlyList<LspParameterInformation>? Parameters = null);
+
+/// <summary>Response payload for <c>textDocument/signatureHelp</c>.</summary>
+public sealed record LspSignatureHelp(
+    IReadOnlyList<LspSignatureInformation> Signatures,
+    int ActiveSignature = 0,
+    int ActiveParameter = 0);
 
 /// <summary>Markdown hover payload returned by <see cref="WowUiLanguageService.GetHover"/>.</summary>
 public sealed record LspHover(string Contents, LspRange? Range = null);
@@ -86,6 +116,8 @@ internal sealed record LspPublishDiagnosticsParams(string Uri, int? Version, IRe
 
 internal sealed record LspCompletionOptions(string[] TriggerCharacters);
 
+internal sealed record LspSignatureHelpOptions(string[] TriggerCharacters);
+
 internal sealed record LspSemanticTokensLegend(string[] TokenTypes, string[] TokenModifiers);
 
 internal sealed record LspSemanticTokensOptions(LspSemanticTokensLegend Legend, bool Full);
@@ -99,7 +131,9 @@ internal sealed record LspServerCapabilities(
     bool DefinitionProvider,
     bool ReferencesProvider,
     bool DocumentSymbolProvider,
+    bool CodeActionProvider,
     LspCompletionOptions CompletionProvider,
+    LspSignatureHelpOptions SignatureHelpProvider,
     LspSemanticTokensOptions SemanticTokensProvider);
 
 internal sealed record LspServerInfo(string Name, string Version);
@@ -114,6 +148,7 @@ internal static class LspCompletionItemKind
     public const int Field = 5;
     public const int Variable = 6;
     public const int Class = 7;
+    public const int Module = 9;
     public const int Property = 10;
     public const int Value = 12;
     public const int Enum = 13;
@@ -122,6 +157,7 @@ internal static class LspCompletionItemKind
     public const int Color = 16;
     public const int File = 17;
     public const int Folder = 19;
+    public const int EnumMember = 20;
     public const int Event = 23;
 }
 
@@ -145,6 +181,14 @@ internal static class LspSymbolKind
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(LspPosition))]
 [JsonSerializable(typeof(LspRange))]
+[JsonSerializable(typeof(LspTextEdit))]
+[JsonSerializable(typeof(IReadOnlyList<LspTextEdit>))]
+[JsonSerializable(typeof(LspWorkspaceEdit))]
+[JsonSerializable(typeof(LspCodeAction))]
+[JsonSerializable(typeof(IReadOnlyList<LspCodeAction>))]
+[JsonSerializable(typeof(LspParameterInformation))]
+[JsonSerializable(typeof(LspSignatureInformation))]
+[JsonSerializable(typeof(LspSignatureHelp))]
 [JsonSerializable(typeof(LspLocation))]
 [JsonSerializable(typeof(IReadOnlyList<LspLocation>))]
 [JsonSerializable(typeof(LspDiagnostic))]

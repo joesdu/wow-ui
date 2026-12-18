@@ -402,8 +402,8 @@ public static class WowUiVsixContractResolver
         # 1. initialize -> check textDocumentSync:2, definitionProvider:true, referencesProvider:true
         Send-LspMessage $conn.Writer '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":1,"rootUri":null,"capabilities":{}}}'
         $initResp = Wait-LspResponse $conn.Reader 1
-        if ($initResp -notmatch '"textDocumentSync"\s*:\s*2' -or $initResp -notmatch '"definitionProvider"\s*:\s*true' -or $initResp -notmatch '"referencesProvider"\s*:\s*true') {
-            throw "Unexpected initialize response (expected textDocumentSync:2, definitionProvider:true, referencesProvider:true): $initResp"
+        if ($initResp -notmatch '"textDocumentSync"\s*:\s*2' -or $initResp -notmatch '"definitionProvider"\s*:\s*true' -or $initResp -notmatch '"referencesProvider"\s*:\s*true' -or $initResp -notmatch '"codeActionProvider"\s*:\s*true' -or $initResp -notmatch '"signatureHelpProvider"') {
+            throw "Unexpected initialize response (expected textDocumentSync:2, definitionProvider, referencesProvider, codeActionProvider, signatureHelpProvider): $initResp"
         }
         Send-LspMessage $conn.Writer '{"jsonrpc":"2.0","method":"initialized","params":{}}'
 

@@ -20,11 +20,13 @@ public static class Program
             DefinitionProvider: true,
             ReferencesProvider: true,
             DocumentSymbolProvider: true,
-            CompletionProvider: new LspCompletionOptions([".", "<", "@", ":", "{", " ", "\"", "/"]),
+            CodeActionProvider: true,
+            CompletionProvider: new LspCompletionOptions([".", "<", "@", ":", "{", " ", "\"", "/", "="]),
+            SignatureHelpProvider: new LspSignatureHelpOptions(["(", ","]),
             SemanticTokensProvider: new LspSemanticTokensOptions(
                 new LspSemanticTokensLegend(WowUiSemanticTokensProvider.TokenTypesArray, WowUiSemanticTokensProvider.TokenModifiersArray),
                 Full: true)),
-        new LspServerInfo("wowui-lsp", "0.2.0"));
+        new LspServerInfo("wowui-lsp", "0.3.0"));
 
     /// <summary>Entry point running the stdio JSON-RPC 2.0 LSP server.</summary>
     public static async Task<int> Main(string[] args)
@@ -273,6 +275,26 @@ public static class Program
                         var uri = p.GetProperty("textDocument").GetProperty("uri").GetString() ?? string.Empty;
                         var semantic = service.GetSemanticTokens(uri);
                         var json = JsonSerializer.Serialize(semantic, LspJsonContext.Default.LspSemanticTokensResult);
+                        await WriteResponseAsync(output, idEl.GetRawText(), json);
+                    }
+                    else if (method == "textDocument/codeAction" && hasId)
+                    {
+                        var p = root.GetProperty("params");
+                        var uri = p.GetProperty("textDocument").GetProperty("uri").GetString() ?? string.Empty;
+                        var range = ReadRange(p.GetProperty("range"));
+                        var actions = service.GetCodeActions(uri, range);
+                        var json = JsonSerializer.Serialize(actions, LspJsonContext.Default.IReadOnlyListLspCodeAction);
+                        await WriteResponseAsync(output, idEl.GetRawText(), json);
+                    }
+                    else if (method == "textDocument/signatureHelp" && hasId)
+                    {
+                        var p = root.GetProperty("params");
+                        var uri = p.GetProperty("textDocument").GetProperty("uri").GetString() ?? string.Empty;
+                        var pos = ReadPosition(p.GetProperty("position"));
+                        var sigHelp = service.GetSignatureHelp(uri, pos);
+                        var json = sigHelp is null
+                            ? "null"
+                            : JsonSerializer.Serialize(sigHelp, LspJsonContext.Default.LspSignatureHelp);
                         await WriteResponseAsync(output, idEl.GetRawText(), json);
                     }
                     else if (method == "wowui/projectedDocument" && hasId)

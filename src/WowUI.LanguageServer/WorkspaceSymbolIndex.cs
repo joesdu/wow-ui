@@ -75,7 +75,8 @@ internal sealed record IndexedCSharpType(
     bool HasPublicParameterlessConstructor = true,
     IReadOnlyList<IndexedSlot>? StaticSlots = null,
     bool HasDefaultSlot = false,
-    bool HasDynamicSlots = false);
+    bool HasDynamicSlots = false,
+    bool IsMetadata = false);
 
 internal sealed record IndexedCSharpFile(
     string Uri,
@@ -86,7 +87,8 @@ internal sealed record IndexedCSharpFile(
     IReadOnlyList<string> Usings,
     IReadOnlyDictionary<string, string> UsingAliases,
     IReadOnlyList<IndexedCSharpType> Types,
-    bool IsOpenBuffer);
+    bool IsOpenBuffer,
+    bool IsMetadataAssembly = false);
 
 internal sealed record IndexedStyleFile(
     string Uri,
@@ -320,8 +322,39 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
 
     private static readonly HashSet<string> KnownComponentBaseTypes = new(StringComparer.Ordinal)
     {
-        "WowComponent", "DeclarativeComponent", "AntComponentBase"
+        "WowComponent",
+        "DeclarativeComponent",
+        "AntComponentBase",
+        "ArcComponentBase",
+        "AdmComponentBase",
+        "XComponentBase",
+        "ChartComponentBase",
+        "Web3ComponentBase"
     };
+
+    private static readonly string[] BuiltInKnownNamespaces =
+    [
+        "WowUI.Core",
+        "WowUI.Reactive",
+        "WowUI.Reactive.R3",
+        "WowUI.Reactive.Rx",
+        "WowUI.Mvvm",
+        "WowUI.Style",
+        "WowUI.Layout",
+        "WowUI.Controls",
+        "WowUI.AntDesign",
+        "WowUI.AntDesign.Mobile",
+        "WowUI.AntDesign.Charts",
+        "WowUI.AntDesign.X",
+        "WowUI.AntDesign.Web3",
+        "WowUI.ArcDesign",
+        "WowUI.Lucide.Icons",
+        "System",
+        "System.Collections.Generic",
+        "System.Linq",
+        "System.Threading",
+        "System.Threading.Tasks"
+    ];
 
     private static readonly HashSet<string> KnownNonInpcTypes = new(StringComparer.Ordinal)
     {
@@ -339,6 +372,8 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
     private const string SvgGeneratedNamespace = "WowUI.Generated.Svg";
 
     private readonly List<string> _workspaceRoots = [];
+    private readonly HashSet<string> _scannedAssemblyProjectDirs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _indexedMetadataAssemblies = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, IndexedWowDocument> _byKey = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (string OriginalPath, string Text)> _pendingWowFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, IndexedCSharpFile> _csFiles = new(StringComparer.OrdinalIgnoreCase);
@@ -621,6 +656,176 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
         }
         _pendingWowFiles.Clear();
         InvalidateContracts();
+    }
+
+    /// <summary>
+    /// Ensures that when a file is opened directly (e.g. single-file open in Visual Studio without a prior
+    /// <c>rootUri</c> or outside previously scanned roots), its owning solution/project workspace and
+    /// referenced NuGet/bin assembly metadata are lazily indexed once.
+    /// </summary>
+    public void EnsureWorkspaceAndReferencesIndexedForFile(string? uriOrPath)
+    {
+        var localPath = TryToLocalPath(uriOrPath);
+        if (string.IsNullOrEmpty(localPath)) return;
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(localPath);
+        }
+        catch
+        {
+            return;
+        }
+
+        var dir = Path.GetDirectoryName(fullPath);
+        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+
+        var projectDir = FindNearestProjectDirectory(dir);
+
+        // 1. If no scanned workspace root encloses this file and an owning .csproj exists, scan the owning project directory.
+        //    Loose folders without a .csproj or rootUri rely on explicit didOpen / workspace/didChangeWatchedFiles.
+        if (!string.IsNullOrEmpty(projectDir) && FindContainingWorkspaceRoot(fullPath) is null)
+        {
+            ScanWorkspace(projectDir!);
+        }
+
+        // 2. Index PE metadata of referenced assemblies for the owning .csproj (zero-reflection, AOT-safe, ~100ms).
+        if (!string.IsNullOrEmpty(projectDir) && _scannedAssemblyProjectDirs.Add(projectDir!))
+        {
+            var indexedAssemblies = IndexProjectReferencedAssemblies(projectDir!);
+            // Also scan any <ProjectReference> whose DLL isn't built yet so unbuilt sibling projects still resolve!
+            ScanUnbuiltProjectReferences(projectDir!, indexedAssemblies);
+        }
+    }
+
+    /// <summary>Indexes public types from a managed PE <c>.dll</c> file into the workspace symbol table.</summary>
+    public bool IndexMetadataAssembly(string dllPath)
+    {
+        if (string.IsNullOrWhiteSpace(dllPath) || !File.Exists(dllPath)) return false;
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(dllPath);
+        }
+        catch
+        {
+            return false;
+        }
+
+        if (!_indexedMetadataAssemblies.Add(fullPath))
+        {
+            return false;
+        }
+
+        var parsed = AssemblyMetadataScanner.ReadAssemblyMetadata(fullPath);
+        if (parsed is null || parsed.Types.Count == 0)
+        {
+            return false;
+        }
+
+        var markedTypes = new IndexedCSharpType[parsed.Types.Count];
+        for (var i = 0; i < parsed.Types.Count; i++)
+        {
+            markedTypes[i] = parsed.Types[i] with { IsMetadata = true };
+        }
+
+        var metaFile = parsed with { Types = markedTypes, IsMetadataAssembly = true };
+        var key = "meta:" + NormalizeKey(fullPath);
+        _csFiles[key] = metaFile;
+
+        for (var i = 0; i < markedTypes.Length; i++)
+        {
+            var t = markedTypes[i];
+            if (!_csTypesByName.TryGetValue(t.Name, out var list))
+            {
+                list = [];
+                _csTypesByName[t.Name] = list;
+            }
+            list.Add(t);
+        }
+
+        InvalidateContracts();
+        return true;
+    }
+
+    private HashSet<string> IndexProjectReferencedAssemblies(string projectDir)
+    {
+        var indexedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var dlls = AssemblyMetadataScanner.DiscoverReferencedAssemblies(projectDir);
+        for (var i = 0; i < dlls.Count; i++)
+        {
+            if (IndexMetadataAssembly(dlls[i]))
+            {
+                indexedNames.Add(Path.GetFileNameWithoutExtension(dlls[i]));
+            }
+        }
+        return indexedNames;
+    }
+
+    private void ScanUnbuiltProjectReferences(string projectDir, HashSet<string> indexedAssemblyNames)
+    {
+        try
+        {
+            foreach (var csproj in Directory.EnumerateFiles(projectDir, "*.csproj", SearchOption.TopDirectoryOnly))
+            {
+                var text = File.ReadAllText(csproj);
+                var pos = 0;
+                while (pos < text.Length)
+                {
+                    var idx = text.IndexOf("<ProjectReference", pos, StringComparison.OrdinalIgnoreCase);
+                    if (idx < 0) break;
+                    var endTag = text.IndexOf('>', idx);
+                    if (endTag < 0) break;
+                    var tagSlice = text.Substring(idx, endTag - idx + 1);
+                    pos = endTag + 1;
+
+                    var incIdx = tagSlice.IndexOf("Include=", StringComparison.OrdinalIgnoreCase);
+                    if (incIdx < 0) continue;
+                    var q1 = tagSlice.IndexOf('"', incIdx + 8);
+                    var q2 = q1 >= 0 ? tagSlice.IndexOf('"', q1 + 1) : -1;
+                    if (q1 < 0 || q2 <= q1 + 1) continue;
+
+                    var relRef = tagSlice.Substring(q1 + 1, q2 - q1 - 1).Replace('\\', Path.DirectorySeparatorChar);
+                    var refProjPath = Path.GetFullPath(Path.Combine(projectDir, relRef));
+                    var refAsmName = Path.GetFileNameWithoutExtension(refProjPath);
+                    if (indexedAssemblyNames.Contains(refAsmName)) continue;
+
+                    var refDir = Path.GetDirectoryName(refProjPath);
+                    if (!string.IsNullOrEmpty(refDir) && Directory.Exists(refDir) && FindContainingWorkspaceRoot(refProjPath) is null)
+                    {
+                        ScanWorkspace(refDir);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Ignore malformed or mid-edit csproj files.
+        }
+    }
+
+    private static string? FindNearestProjectDirectory(string startDir)
+    {
+        var cur = startDir;
+        var steps = 0;
+        while (!string.IsNullOrEmpty(cur) && steps < 8)
+        {
+            try
+            {
+                if (Directory.EnumerateFiles(cur, "*.csproj", SearchOption.TopDirectoryOnly).Any())
+                {
+                    return cur;
+                }
+            }
+            catch
+            {
+                return null;
+            }
+            cur = Path.GetDirectoryName(cur);
+            steps++;
+        }
+        return null;
     }
 
     public IndexedWowDocument IndexDocument(string uri, IncrementalTextBuffer buffer, WowUiDocument ast, bool isOpenBuffer = true)
@@ -1013,6 +1218,7 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
         for (var i = 0; i < candidates.Count; i++)
         {
             var c = candidates[i];
+            if (c.IsMetadata) continue;
             if (string.Equals(c.Namespace, @namespace, StringComparison.Ordinal))
             {
                 result.Add(c);
@@ -1046,6 +1252,121 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
     {
         EnsureContractsBuilt();
         return _cachedContracts!;
+    }
+
+    /// <summary>Returns all indexed components (workspace + PE metadata) matching simple name <paramref name="simpleName"/> regardless of current <c>@using</c> directives.</summary>
+    public IReadOnlyList<ComponentContract> FindComponentsBySimpleName(string simpleName)
+    {
+        if (string.IsNullOrWhiteSpace(simpleName)) return [];
+        EnsureContractsBuilt();
+        var clean = StripTypeDecorators(simpleName);
+        if (_cachedContractsByName!.TryGetValue(clean, out var list) && list.Count > 0)
+        {
+            return list;
+        }
+        return [];
+    }
+
+    /// <summary>Returns all constructible components in workspace + PE metadata whose namespace is not yet visible in <paramref name="fromDoc"/>.</summary>
+    public IReadOnlyList<ComponentContract> FindUnimportedComponentsForDocument(IndexedWowDocument fromDoc)
+    {
+        EnsureContractsBuilt();
+        var visible = GetVisibleComponentsForDocument(fromDoc);
+        var visibleFullNames = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < visible.Count; i++)
+        {
+            visibleFullNames.Add(visible[i].FullName);
+        }
+
+        var result = new List<ComponentContract>();
+        var seenFullNames = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < _cachedContracts!.Count; i++)
+        {
+            var c = _cachedContracts[i];
+            if (string.IsNullOrWhiteSpace(c.Namespace) || string.IsNullOrWhiteSpace(c.Name)) continue;
+            if (!c.HasParameterlessConstructor) continue;
+            if (visibleFullNames.Contains(c.FullName)) continue;
+            if (AutoImportHelper.IsNamespaceVisible(fromDoc, c.Namespace)) continue;
+            if (seenFullNames.Add(c.FullName))
+            {
+                result.Add(c);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Returns all workspace + PE metadata C# types matching <paramref name="simpleName"/> regardless of current <c>@using</c> directives.</summary>
+    public IReadOnlyList<IndexedCSharpType> FindTypesBySimpleName(string simpleName)
+    {
+        var clean = StripTypeDecorators(simpleName);
+        if (string.IsNullOrEmpty(clean)) return [];
+        if (!_csTypesByName.TryGetValue(clean, out var list) || list.Count == 0) return [];
+
+        // Deduplicate by FullName, preferring source declarations over PE metadata entries
+        var byFullName = new Dictionary<string, IndexedCSharpType>(StringComparer.Ordinal);
+        for (var i = 0; i < list.Count; i++)
+        {
+            var t = list[i];
+            var full = string.IsNullOrEmpty(t.Namespace) ? t.Name : $"{t.Namespace}.{t.Name}";
+            if (!byFullName.TryGetValue(full, out var existing) || (existing.IsMetadata && !t.IsMetadata))
+            {
+                byFullName[full] = t;
+            }
+        }
+        return [.. byFullName.Values];
+    }
+
+    /// <summary>Resolves an enum type by name (first in scope of <paramref name="fromDoc"/>, then across workspace + PE metadata).</summary>
+    public IndexedCSharpType? ResolveEnumType(IndexedWowDocument? fromDoc, string rawTypeName)
+    {
+        var direct = ResolveCSharpType(fromDoc, rawTypeName);
+        if (direct is not null && string.Equals(direct.Kind, "enum", StringComparison.Ordinal))
+        {
+            return direct;
+        }
+
+        var all = FindTypesBySimpleName(rawTypeName);
+        for (var i = 0; i < all.Count; i++)
+        {
+            if (string.Equals(all[i].Kind, "enum", StringComparison.Ordinal))
+            {
+                return all[i];
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Returns all distinct namespaces known across workspace <c>.wowui</c>/<c>.cs</c> files, referenced PE metadata, and core WowUI/BCL namespaces.</summary>
+    public IReadOnlyList<string> GetAllKnownNamespaces()
+    {
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < BuiltInKnownNamespaces.Length; i++)
+        {
+            set.Add(BuiltInKnownNamespaces[i]);
+        }
+
+        foreach (var doc in _byKey.Values)
+        {
+            if (!string.IsNullOrWhiteSpace(doc.Namespace) && !string.Equals(doc.Namespace, "WowUI.Generated", StringComparison.Ordinal))
+            {
+                set.Add(doc.Namespace);
+            }
+        }
+
+        foreach (var cs in _csFiles.Values)
+        {
+            if (!string.IsNullOrWhiteSpace(cs.Namespace)) set.Add(cs.Namespace);
+            for (var i = 0; i < cs.Types.Count; i++)
+            {
+                var ns = cs.Types[i].Namespace;
+                if (!string.IsNullOrWhiteSpace(ns)) set.Add(ns);
+            }
+        }
+
+        var sorted = new List<string>(set);
+        sorted.Sort(StringComparer.Ordinal);
+        return sorted;
     }
 
     public ComponentContract? GetContractForWowDocument(IndexedWowDocument doc)
@@ -1084,11 +1405,11 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
             }
         }
 
-        // Also check non-partial C# classes declaring the exact same FullName
+        // Also check non-partial C# source classes declaring the exact same FullName
         var csParts = GetPartialCSharpFragments(doc.Namespace, doc.ComponentName);
         for (var i = 0; i < csParts.Count; i++)
         {
-            if (!csParts[i].IsPartial)
+            if (!csParts[i].IsPartial && !csParts[i].IsMetadata)
             {
                 conflictingUri = csParts[i].Uri;
                 return true;
@@ -1608,6 +1929,7 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
         var byFullName = new Dictionary<string, List<ComponentContract>>(StringComparer.Ordinal);
         var byName = new Dictionary<string, List<ComponentContract>>(StringComparer.Ordinal);
         var mergedCSharpFullNames = new HashSet<string>(StringComparer.Ordinal);
+        var wowFullNames = new HashSet<string>(StringComparer.Ordinal);
 
         // 1. All .wowui components (merged with any partial C# fragments + base classes)
         foreach (var doc in _byKey.Values)
@@ -1618,22 +1940,48 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
             contracts.Add(contract);
             AddToIndex(byFullName, contract.FullName, contract);
             AddToIndex(byName, contract.Name, contract);
+            wowFullNames.Add(contract.FullName);
             if (partials.Count > 0)
             {
                 mergedCSharpFullNames.Add(contract.FullName);
             }
         }
 
-        // 2. All pure C# components inheriting directly or transitively from WowComponent / DeclarativeComponent / AntComponentBase
+        // 2. All pure C# components inheriting directly or transitively from WowComponent / DeclarativeComponent / *ComponentBase
+        //    Source files and .wowui components ALWAYS take precedence over PE metadata types of the exact same FullName.
         var csGroups = new Dictionary<string, List<IndexedCSharpType>>(StringComparer.Ordinal);
+        var sourceFullNames = new HashSet<string>(wowFullNames, StringComparer.Ordinal);
+        sourceFullNames.UnionWith(mergedCSharpFullNames);
+
         foreach (var csFile in _csFiles.Values)
         {
+            if (csFile.IsMetadataAssembly) continue;
             for (var i = 0; i < csFile.Types.Count; i++)
             {
                 var t = csFile.Types[i];
                 if (t.Kind != "class" && t.Kind != "record") continue;
                 var fullName = string.IsNullOrEmpty(t.Namespace) ? t.Name : $"{t.Namespace}.{t.Name}";
                 if (mergedCSharpFullNames.Contains(fullName)) continue;
+
+                sourceFullNames.Add(fullName);
+                if (!csGroups.TryGetValue(fullName, out var list))
+                {
+                    list = [];
+                    csGroups[fullName] = list;
+                }
+                list.Add(t);
+            }
+        }
+
+        foreach (var csFile in _csFiles.Values)
+        {
+            if (!csFile.IsMetadataAssembly) continue;
+            for (var i = 0; i < csFile.Types.Count; i++)
+            {
+                var t = csFile.Types[i];
+                if (t.Kind != "class" && t.Kind != "record") continue;
+                var fullName = string.IsNullOrEmpty(t.Namespace) ? t.Name : $"{t.Namespace}.{t.Name}";
+                if (sourceFullNames.Contains(fullName)) continue;
 
                 if (!csGroups.TryGetValue(fullName, out var list))
                 {
