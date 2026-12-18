@@ -1,0 +1,361 @@
+@namespace WowUI.AntDesign
+@inherits AntComponentBase
+@using WowUI.Core
+@using WowUI.Platform.Abstractions
+@using WowUI.Style
+
+@param string Title = ""
+@param AntIconName Icon = AntIconName.None
+@param float? Height
+@param WindowChromeStyle ChromeStyle = WindowChromeStyle.Auto
+@param bool ShowMinimize = true
+@param bool ShowMaximize = true
+@param bool ShowClose = true
+@param bool ShowDivider = true
+@param Action? OnMinimize
+@param Action? OnMaximize
+@param Action? OnClose
+
+<template>
+  <div ref={_barNode}
+       class="ant-titlebar"
+       class:ant-titlebar-windows={IsWindowsStyle}
+       class:ant-titlebar-macos={IsMacOsStyle}
+       class:ant-titlebar-linux={IsLinuxStyle}
+       class:ant-titlebar-borderless={!ShowDivider}
+       style:height={EffectiveHeight}
+       onPointerDown={HandleBarPointerDown}
+       onPointerMove={HandleBarPointerMove}
+       onPointerUp={HandleBarPointerUp}>
+
+    <div class="ant-titlebar-left">
+      @if (IsMacOsStyle) {
+        @if (UsesNativeMacTrafficLights) {
+          <div class="ant-titlebar-traffic-spacer" />
+        } @else {
+          <div class="ant-titlebar-traffic-group"
+               onPointerEnter={HandleTrafficGroupEnter}
+               onPointerLeave={HandleTrafficGroupLeave}>
+            @if (ShowClose) {
+              <button ref={_closeBtnNode}
+                      class="ant-titlebar-traffic-dot ant-titlebar-traffic-close"
+                      tabindex="-1"
+                      onClick={HandleCloseClick}>
+                @if (IsTrafficGroupHovered) {
+                  <AntIcon Name={AntIconName.WindowClose} Size={7f} Color={TrafficGlyphColor} />
+                }
+              </button>
+            }
+            @if (ShowMinimize) {
+              <button ref={_minBtnNode}
+                      class="ant-titlebar-traffic-dot ant-titlebar-traffic-min"
+                      tabindex="-1"
+                      onClick={HandleMinimizeClick}>
+                @if (IsTrafficGroupHovered) {
+                  <AntIcon Name={AntIconName.WindowMinimize} Size={7f} Color={TrafficGlyphColor} />
+                }
+              </button>
+            }
+            @if (ShowMaximize) {
+              <button ref={_maxBtnNode}
+                      class="ant-titlebar-traffic-dot ant-titlebar-traffic-max"
+                      tabindex="-1"
+                      onClick={HandleMaximizeClick}>
+                @if (IsTrafficGroupHovered) {
+                  <AntIcon Name={AntIconName.Plus} Size={7f} Color={TrafficGlyphColor} />
+                }
+              </button>
+            }
+          </div>
+        }
+      }
+
+      @if (Icon != AntIconName.None || !string.IsNullOrEmpty(Title)) {
+        <div class="ant-titlebar-brand">
+          @if (Icon != AntIconName.None) {
+            <AntIcon Name={Icon} Size={15f} />
+          }
+          @if (!string.IsNullOrEmpty(Title)) {
+            <text class="ant-titlebar-title">{Title}</text>
+          }
+        </div>
+      }
+
+      @if (HasLeadingSlot) {
+        <div class="ant-titlebar-leading">
+          <slot name="leading" />
+        </div>
+      }
+    </div>
+
+    <div class="ant-titlebar-center">
+      @if (HasCenterSlot) {
+        <slot name="center" />
+      }
+    </div>
+
+    <div class="ant-titlebar-right">
+      @if (HasActionsContent) {
+        <div class="ant-titlebar-actions">
+          <slot name="actions" />
+          <slot />
+        </div>
+        @if ((IsWindowsStyle || IsLinuxStyle) && HasAnyWindowButton) {
+          <div class="ant-titlebar-actions-sep" />
+        }
+      }
+
+      @if (IsWindowsStyle && HasAnyWindowButton) {
+        <div class="ant-titlebar-win-controls">
+          @if (ShowMinimize) {
+            <button ref={_minBtnNode}
+                    class="ant-titlebar-win-btn"
+                    style:height={EffectiveCaptionHeight}
+                    tabindex="-1"
+                    onClick={HandleMinimizeClick}>
+              <AntIcon Name={AntIconName.WindowMinimize} Size={11f} />
+            </button>
+          }
+          @if (ShowMaximize) {
+            <button ref={_maxBtnNode}
+                    class="ant-titlebar-win-btn"
+                    class:ant-titlebar-caption-nc-hover={IsMaximizeNcHovered}
+                    style:height={EffectiveCaptionHeight}
+                    tabindex="-1"
+                    onClick={HandleMaximizeClick}>
+              <AntIcon Name={MaximizeIconName} Size={11f} />
+            </button>
+          }
+          @if (ShowClose) {
+            <button ref={_closeBtnNode}
+                    class="ant-titlebar-win-btn ant-titlebar-win-close"
+                    style:height={EffectiveCaptionHeight}
+                    tabindex="-1"
+                    onClick={HandleCloseClick}>
+              <AntIcon Name={AntIconName.WindowClose} Size={11f} />
+            </button>
+          }
+        </div>
+      }
+
+      @if (IsLinuxStyle && HasAnyWindowButton) {
+        <div class="ant-titlebar-linux-controls">
+          @if (ShowMinimize) {
+            <button ref={_minBtnNode}
+                    class="ant-titlebar-linux-btn"
+                    tabindex="-1"
+                    onClick={HandleMinimizeClick}>
+              <AntIcon Name={AntIconName.WindowMinimize} Size={10f} />
+            </button>
+          }
+          @if (ShowMaximize) {
+            <button ref={_maxBtnNode}
+                    class="ant-titlebar-linux-btn"
+                    tabindex="-1"
+                    onClick={HandleMaximizeClick}>
+              <AntIcon Name={MaximizeIconName} Size={10f} />
+            </button>
+          }
+          @if (ShowClose) {
+            <button ref={_closeBtnNode}
+                    class="ant-titlebar-linux-btn ant-titlebar-linux-close"
+                    tabindex="-1"
+                    onClick={HandleCloseClick}>
+              <AntIcon Name={AntIconName.WindowClose} Size={10f} />
+            </button>
+          }
+        </div>
+      }
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="WindowTitleBarToken">
+.ant-titlebar {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  height: {token.Height};
+  background: {token.Bg};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.BorderColor};
+  color: {token.TitleColor};
+
+  &.ant-titlebar-borderless {
+    border-width: 0px;
+  }
+}
+
+.ant-titlebar-left {
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 0px 0px 0px 12px;
+  gap: 8px;
+}
+
+.ant-titlebar-brand {
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 8px;
+  color: {token.TitleColor};
+}
+
+.ant-titlebar-title {
+  font-size: {token.Alias.FontSize};
+  font-weight: 600;
+  color: {token.TitleColor};
+  flex-shrink: 0;
+}
+
+.ant-titlebar-leading {
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.ant-titlebar-center {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex-grow: 1;
+  min-width: 24px;
+  padding: 0px 8px;
+  gap: 6px;
+}
+
+.ant-titlebar-right {
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.ant-titlebar-actions {
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+  padding: 0px 6px;
+}
+
+.ant-titlebar-actions-sep {
+  width: 1px;
+  height: 16px;
+  flex-shrink: 0;
+  background: {token.BorderColor};
+}
+
+.ant-titlebar-macos .ant-titlebar-actions {
+  padding: 0px 12px 0px 6px;
+}
+
+/* Windows Fluent caption controls: flat square right-aligned buttons with crimson close hover */
+.ant-titlebar-win-controls {
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.ant-titlebar-win-btn {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 35px;
+  flex-shrink: 0;
+  border-radius: 0px;
+  background: transparent;
+  color: {token.CaptionColor};
+
+  &:hover {
+    background: {token.CaptionHoverBg};
+    color: {token.TitleColor};
+  }
+
+  &.ant-titlebar-caption-nc-hover {
+    background: {token.CaptionHoverBg};
+    color: {token.TitleColor};
+  }
+
+  &.ant-titlebar-win-close:hover {
+    background: {token.CloseHoverBg};
+    color: {token.CloseHoverColor};
+  }
+}
+
+/* macOS traffic lights: left-aligned red/yellow/green circular controls or native spacer */
+.ant-titlebar-traffic-spacer {
+  width: 68px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.ant-titlebar-traffic-group {
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 8px;
+  padding: 4px 6px 4px 0px;
+}
+
+.ant-titlebar-traffic-dot {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border-width: 1px;
+
+  &.ant-titlebar-traffic-close {
+    background: {token.TrafficCloseBg};
+    border-color: {token.TrafficCloseBorder};
+  }
+
+  &.ant-titlebar-traffic-min {
+    background: {token.TrafficMinimizeBg};
+    border-color: {token.TrafficMinimizeBorder};
+  }
+
+  &.ant-titlebar-traffic-max {
+    background: {token.TrafficMaximizeBg};
+    border-color: {token.TrafficMaximizeBorder};
+  }
+}
+
+/* Linux GNOME / Adwaita CSD circular caption buttons */
+.ant-titlebar-linux-controls {
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 0px 10px 0px 4px;
+}
+
+.ant-titlebar-linux-btn {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: {token.CaptionHoverBg};
+  color: {token.CaptionColor};
+
+  &:hover {
+    background: {token.Alias.ColorFillSecondary};
+    color: {token.TitleColor};
+  }
+
+  &.ant-titlebar-linux-close:hover {
+    background: {token.LinuxCloseHoverBg};
+    color: {token.CloseHoverColor};
+  }
+}
+</style>

@@ -1,0 +1,221 @@
+using WowUI.Core;
+
+namespace WowUI.Platform.Abstractions;
+
+/// <summary>Native OS window decoration / chrome presentation mode.</summary>
+public enum WindowChromeMode : byte
+{
+    /// <summary>Standard OS-managed title bar and window borders (default).</summary>
+    System = 0,
+
+    /// <summary>
+    /// Frameless / extended client-area chrome (Avalonia / VelaShell style):
+    /// removes the OS title bar so application UI draws a custom title bar while preserving native
+    /// DWM rounded corners &amp; Snap on Windows, native traffic lights / shadow on macOS,
+    /// and native compositor move/resize on Linux Wayland &amp; X11.
+    /// </summary>
+    Borderless = 1
+}
+
+/// <summary>Current visual presentation state of a desktop window.</summary>
+public enum WindowVisualState : byte
+{
+    Normal = 0,
+    Minimized = 1,
+    Maximized = 2,
+    FullScreen = 3
+}
+
+/// <summary>Resize edge / corner bitmask passed to <see cref="IWindowChromeController.BeginResizeDrag"/>.</summary>
+[Flags]
+public enum WindowResizeEdge : byte
+{
+    None = 0,
+    Top = 1 << 0,
+    Bottom = 1 << 1,
+    Left = 1 << 2,
+    Right = 1 << 3,
+    TopLeft = Top | Left,
+    TopRight = Top | Right,
+    BottomLeft = Bottom | Left,
+    BottomRight = Bottom | Right
+}
+
+/// <summary>
+/// Platform visual style applied to custom window caption controls (Minimize / Maximize / Close)
+/// and title bar button ordering.
+/// </summary>
+public enum WindowChromeStyle : byte
+{
+    /// <summary>Automatically adapts to the active OS (<see cref="TargetPlatformKind"/>).</summary>
+    Auto = 0,
+
+    /// <summary>Windows Fluent style: right-aligned square caption controls with crimson close hover.</summary>
+    Windows = 1,
+
+    /// <summary>macOS style: left-aligned red/yellow/green traffic lights (or native AppKit traffic-light spacer).</summary>
+    MacOS = 2,
+
+    /// <summary>Linux GNOME / Adwaita CSD style: right-aligned circular caption buttons.</summary>
+    Linux = 3
+}
+
+/// <summary>
+/// Optional creation configuration for desktop windows supporting borderless chrome,
+/// minimum dimensions, screen centering, and platform-specific title bar behavior.
+/// </summary>
+public sealed class WindowCreateOptions
+{
+    /// <summary>Window decoration mode (<see cref="WindowChromeMode.System"/> or <see cref="WindowChromeMode.Borderless"/>).</summary>
+    public WindowChromeMode ChromeMode { get; init; } = WindowChromeMode.System;
+
+    /// <summary>Minimum logical window width enforced during interactive resize (<c>0</c> = platform default).</summary>
+    public float MinLogicalWidth { get; init; }
+
+    /// <summary>Minimum logical window height enforced during interactive resize (<c>0</c> = platform default).</summary>
+    public float MinLogicalHeight { get; init; }
+
+    /// <summary>Centers the window on the primary work area when created.</summary>
+    public bool CenterOnScreen { get; init; }
+
+    /// <summary>
+    /// On macOS <see cref="WindowChromeMode.Borderless"/> windows, preserves native AppKit traffic lights
+    /// (<c>FullSizeContentView</c> + transparent titlebar) so macOS draws native shadow, rounded corners,
+    /// and system red/yellow/green controls. When <see langword="false"/>, uses self-drawn macOS traffic lights.
+    /// </summary>
+    public bool UseNativeMacOsTrafficLights { get; init; } = true;
+
+    /// <summary>Logical pixel width of borderless interactive resize edges (default <c>5</c> px).</summary>
+    public float ResizeBorderThickness { get; init; } = 5f;
+
+    /// <summary>Logical pixel extent of borderless interactive resize corners (default <c>10</c> px).</summary>
+    public float ResizeCornerThickness { get; init; } = 10f;
+}
+
+/// <summary>
+/// Platform-neutral controller interface bridging UI title bar components (e.g. <c>AntWindowTitleBar</c>)
+/// to native desktop window actions (minimize, maximize/restore, close, move drag, edge resize, and
+/// Windows 11 Snap Layout <c>HTMAXBUTTON</c> integration) without introducing a dependency on platform hosts.
+/// </summary>
+public interface IWindowChromeController
+{
+    /// <summary>Operating system platform hosting this window.</summary>
+    TargetPlatformKind Platform { get; }
+
+    /// <summary>Configured window decoration mode.</summary>
+    WindowChromeMode ChromeMode { get; }
+
+    /// <summary>Current visual window state (<c>Normal</c>, <c>Minimized</c>, <c>Maximized</c>, <c>FullScreen</c>).</summary>
+    WindowVisualState WindowState { get; }
+
+    /// <summary>True when the window is currently maximized.</summary>
+    bool IsMaximized => WindowState == WindowVisualState.Maximized;
+
+    /// <summary>True when the host OS renders native macOS traffic lights in the top-left extended title bar area.</summary>
+    bool UsesNativeTrafficLights { get; }
+
+    /// <summary>Height in logical pixels of the native macOS system titlebar when <see cref="UsesNativeTrafficLights"/> is true (otherwise <c>0</c>).</summary>
+    float NativeTitleBarHeight { get; }
+
+    /// <summary>Raised whenever <see cref="WindowState"/> transitions.</summary>
+    event Action<WindowVisualState>? WindowStateChanged;
+
+    /// <summary>
+    /// Optional provider returning the logical viewport rect of the custom Maximize button so Windows 11
+    /// <c>WM_NCHITTEST</c> can return <c>HTMAXBUTTON</c> and display the native Snap Layouts flyout.
+    /// </summary>
+    Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
+
+    /// <summary>
+    /// Raised on Windows when non-client <c>HTMAXBUTTON</c> hover enters (<see langword="true"/>) or leaves (<see langword="false"/>)
+    /// the custom Maximize button so UI styles can display hover feedback while Win11 handles the Snap flyout.
+    /// </summary>
+    event Action<bool>? MaximizeButtonNcHoverChanged;
+
+    /// <summary>Updates the OS window title (shown in taskbar / Dock / alt-tab switcher).</summary>
+    void SetTitle(string title);
+
+    /// <summary>Minimizes (iconifies) the window.</summary>
+    void Minimize();
+
+    /// <summary>Maximizes / zooms the window.</summary>
+    void Maximize();
+
+    /// <summary>Restores the window from minimized or maximized state to normal bounds.</summary>
+    void Restore();
+
+    /// <summary>Toggles between <see cref="WindowVisualState.Maximized"/> and <see cref="WindowVisualState.Normal"/>.</summary>
+    void ToggleMaximize()
+    {
+        if (WindowState == WindowVisualState.Maximized) Restore();
+        else Maximize();
+    }
+
+    /// <summary>Requests closing the window cleanly.</summary>
+    void RequestClose();
+
+    /// <summary>Initiates a native OS window move drag loop (preserving Win11 Aero Snap / Wayland / X11 / macOS semantics).</summary>
+    void BeginMoveDrag();
+
+    /// <summary>Initiates a native OS window edge/corner resize drag loop.</summary>
+    void BeginResizeDrag(WindowResizeEdge edge);
+}
+
+/// <summary>
+/// Deterministic in-memory <see cref="IWindowChromeController"/> for headless unit tests and cross-platform UI previews.
+/// </summary>
+public sealed class InMemoryWindowChromeController : IWindowChromeController
+{
+    private WindowVisualState _state = WindowVisualState.Normal;
+
+    public InMemoryWindowChromeController(
+        TargetPlatformKind platform = TargetPlatformKind.Windows,
+        WindowChromeMode chromeMode = WindowChromeMode.Borderless,
+        bool usesNativeTrafficLights = false,
+        float nativeTitleBarHeight = 0f)
+    {
+        Platform = platform;
+        ChromeMode = chromeMode;
+        UsesNativeTrafficLights = usesNativeTrafficLights;
+        NativeTitleBarHeight = nativeTitleBarHeight;
+    }
+
+    public TargetPlatformKind Platform { get; set; }
+    public WindowChromeMode ChromeMode { get; set; }
+    public WindowVisualState WindowState => _state;
+    public bool UsesNativeTrafficLights { get; set; }
+    public float NativeTitleBarHeight { get; set; }
+    public string Title { get; private set; } = string.Empty;
+    public bool CloseRequested { get; private set; }
+    public int MoveDragCount { get; private set; }
+    public WindowResizeEdge LastResizeEdge { get; private set; }
+
+    public event Action<WindowVisualState>? WindowStateChanged;
+    public Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
+    public event Action<bool>? MaximizeButtonNcHoverChanged;
+
+    public void SetTitle(string title) => Title = title ?? string.Empty;
+
+    public void Minimize() => SetState(WindowVisualState.Minimized);
+    public void Maximize() => SetState(WindowVisualState.Maximized);
+    public void Restore() => SetState(WindowVisualState.Normal);
+
+    public void ToggleMaximize()
+    {
+        if (_state == WindowVisualState.Maximized) Restore();
+        else Maximize();
+    }
+
+    public void RequestClose() => CloseRequested = true;
+    public void BeginMoveDrag() => MoveDragCount++;
+    public void BeginResizeDrag(WindowResizeEdge edge) => LastResizeEdge = edge;
+
+    public void SimulateMaximizeNcHover(bool hovered) => MaximizeButtonNcHoverChanged?.Invoke(hovered);
+
+    private void SetState(WindowVisualState next)
+    {
+        if (_state == next) return;
+        _state = next;
+        WindowStateChanged?.Invoke(next);
+    }
+}

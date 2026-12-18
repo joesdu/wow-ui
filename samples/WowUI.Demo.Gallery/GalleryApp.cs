@@ -76,6 +76,8 @@ public sealed partial class GalleryApp : IDisposable
     private readonly TimeProvider _clock;
     private readonly IClipboard _clipboard;
     private readonly IImeBridge? _imeBridge;
+    private readonly IWindowChromeController? _windowController;
+    private readonly WindowChromeStyle _initialChromeStyle;
     private readonly List<WowComponent> _shellComponents = new(24);
     private readonly List<WowComponent> _pageComponents = new(96);
 
@@ -97,6 +99,10 @@ public sealed partial class GalleryApp : IDisposable
     // Shell components
     private AntConfigProvider? _configProviderComp;
     private AntApp? _antApp;
+    private AntWindowTitleBar? _titleBar;
+    private AntButton? _btnChromeWin;
+    private AntButton? _btnChromeMac;
+    private AntButton? _btnChromeLinux;
     private AntLayoutSider? _sider;
     private AntMenu? _navMenu;
     private AntButton? _btnLight;
@@ -178,7 +184,9 @@ public sealed partial class GalleryApp : IDisposable
         TimeProvider? clock = null,
         IClipboard? clipboard = null,
         IImeBridge? imeBridge = null,
-        GalleryPage initialPage = GalleryPage.Overview)
+        GalleryPage initialPage = GalleryPage.Overview,
+        IWindowChromeController? windowController = null,
+        WindowChromeStyle initialChromeStyle = WindowChromeStyle.Auto)
     {
         ArgumentNullException.ThrowIfNull(arena);
         ArgumentNullException.ThrowIfNull(scheduler);
@@ -195,6 +203,8 @@ public sealed partial class GalleryApp : IDisposable
         _clock = clock ?? TimeProvider.System;
         _clipboard = clipboard ?? new InMemoryClipboard();
         _imeBridge = imeBridge;
+        _windowController = windowController;
+        _initialChromeStyle = initialChromeStyle;
         _activePage = initialPage;
 
         using (_scheduler.EnterScope())
@@ -216,6 +226,7 @@ public sealed partial class GalleryApp : IDisposable
     public GalleryPage ActivePage => _activePage;
     public ScrollViewController? ContentScrollView => _contentScroll;
     public AntAppContext? AppContext => _antApp?.Context;
+    public AntWindowTitleBar? TitleBar => _titleBar;
     public AntLayoutSider? Sider => _sider;
     public AntMenu? NavMenu => _navMenu;
     public AntButton? LightThemeButton => _btnLight;
@@ -681,7 +692,11 @@ public sealed partial class GalleryApp : IDisposable
 
     private void MountShellLayout(NodeArena arena, NodeId parent, NodeId before)
     {
-        // Top live Theme Editor Bar
+        // Borderless cross-platform custom title bar (Avalonia / VelaShell style) with
+        // extensible actions slot immediately left of Minimize and adaptive Win/macOS/Linux controls.
+        MountWindowTitleBar(parent);
+
+        // Live Theme Editor Bar
         MountThemeEditorBar(parent);
 
         // Main horizontal body: Collapsible AntLayoutSider + Scrollable AntLayoutContent
@@ -833,6 +848,92 @@ public sealed partial class GalleryApp : IDisposable
 
         _backTop.Mount(_arena, dock);
         _floatGroup.Mount(_arena, dock);
+    }
+
+    private void MountWindowTitleBar(NodeId parent)
+    {
+        _titleBar = TrackShell(new AntWindowTitleBar
+        {
+            Title = "WowUI — Ant Design v5/v6 Gallery",
+            Icon = AntIconName.Appstore,
+            Height = 36f,
+            ChromeStyle = _initialChromeStyle,
+            WindowController = _windowController,
+            Config = _config,
+            ActionsSlot = (ref ComponentMountContext ctx, NodeId actionsParent, NodeId actionsBefore, ref DisposableBag _) =>
+            {
+                // Extensible controls placed directly to the left of Minimize (Windows/Linux) or on right (macOS)
+                _btnChromeWin = TrackShell(new AntButton
+                {
+                    Text = "Win",
+                    Type = AntButtonType.Text,
+                    Size = AntButtonSize.Small,
+                    Config = _config,
+                    OnClick = () => SetChromeStyle(WindowChromeStyle.Windows)
+                });
+                _btnChromeWin.Mount(ctx.Arena, actionsParent, actionsBefore);
+
+                _btnChromeMac = TrackShell(new AntButton
+                {
+                    Text = "macOS",
+                    Type = AntButtonType.Text,
+                    Size = AntButtonSize.Small,
+                    Config = _config,
+                    OnClick = () => SetChromeStyle(WindowChromeStyle.MacOS)
+                });
+                _btnChromeMac.Mount(ctx.Arena, actionsParent, actionsBefore);
+
+                _btnChromeLinux = TrackShell(new AntButton
+                {
+                    Text = "Linux",
+                    Type = AntButtonType.Text,
+                    Size = AntButtonSize.Small,
+                    Config = _config,
+                    OnClick = () => SetChromeStyle(WindowChromeStyle.Linux)
+                });
+                _btnChromeLinux.Mount(ctx.Arena, actionsParent, actionsBefore);
+
+                var tourQuickBtn = TrackShell(new AntButton
+                {
+                    Text = "Tour",
+                    Icon = AntIconName.InfoCircle,
+                    Type = AntButtonType.Text,
+                    Size = AntButtonSize.Small,
+                    Config = _config,
+                    OnClick = () =>
+                    {
+                        if (_tour is not null) _tour.Open = true;
+                        ThemeChanged?.Invoke();
+                    }
+                });
+                tourQuickBtn.Mount(ctx.Arena, actionsParent, actionsBefore);
+            }
+        });
+        _titleBar.Mount(_arena, parent);
+        SyncChromeStyleButtons();
+    }
+
+    /// <summary>Switches the active window title bar chrome style (Windows / macOS Traffic Lights / Linux CSD).</summary>
+    public void SetChromeStyle(WindowChromeStyle style)
+    {
+        if (_titleBar is null) return;
+        using (_scheduler.EnterScope())
+        {
+            _titleBar.SetChromeStyle(style);
+            SyncChromeStyleButtons();
+            _scheduler.FlushFrame();
+        }
+        ApplyCurrentTheme();
+        ThemeChanged?.Invoke();
+    }
+
+    private void SyncChromeStyleButtons()
+    {
+        if (_titleBar is null) return;
+        var active = _titleBar.EffectiveChromeStyle;
+        if (_btnChromeWin is not null) _btnChromeWin.Type = active == WindowChromeStyle.Windows ? AntButtonType.Primary : AntButtonType.Text;
+        if (_btnChromeMac is not null) _btnChromeMac.Type = active == WindowChromeStyle.MacOS ? AntButtonType.Primary : AntButtonType.Text;
+        if (_btnChromeLinux is not null) _btnChromeLinux.Type = active == WindowChromeStyle.Linux ? AntButtonType.Primary : AntButtonType.Text;
     }
 
     private void MountThemeEditorBar(NodeId parent)

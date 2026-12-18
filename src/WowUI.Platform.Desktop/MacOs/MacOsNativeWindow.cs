@@ -14,7 +14,9 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
     private const nuint StyleClosable = 1u << 1;
     private const nuint StyleMiniaturizable = 1u << 2;
     private const nuint StyleResizable = 1u << 3;
+    private const nuint StyleFullSizeContentView = 1u << 15;
     private const nuint DefaultStyleMask = StyleTitled | StyleClosable | StyleMiniaturizable | StyleResizable;
+    private const nint WindowTitleHidden = 1;
 
     // NSBackingStoreType
     private const nuint BackingStoreBuffered = 2u;
@@ -38,6 +40,11 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
     private nint _contentView;
     private nint _metalLayer;
     private nint _metalDevice;
+    private readonly WindowChromeMode _chromeMode;
+    private readonly bool _usesNativeTrafficLights;
+    private float _nativeTitleBarHeight;
+    private WindowVisualState _windowState = WindowVisualState.Normal;
+    private nint _lastMouseDownEvent;
     private CursorKind _cursor = CursorKind.Default;
     private bool _pointerCaptured;
     private bool _hasBeenVisible;
@@ -45,6 +52,11 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
     private bool _disposed;
 
     public TargetPlatformKind Platform => TargetPlatformKind.MacOS;
+    public WindowChromeMode ChromeMode => _chromeMode;
+    public WindowVisualState WindowState => _windowState;
+    public bool IsMaximized => _windowState == WindowVisualState.Maximized;
+    public bool UsesNativeTrafficLights => _usesNativeTrafficLights;
+    public float NativeTitleBarHeight => _nativeTitleBarHeight;
     public nint NativeWindowHandle => _nsWindow;
     public nint ContentViewHandle => _contentView;
     public nint MetalLayerHandle => _metalLayer;
@@ -67,6 +79,9 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
     public Func<CursorKind>? CursorResolver { get; set; }
 
     public event Action? Destroying;
+    public event Action<WindowVisualState>? WindowStateChanged;
+    public Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
+    public event Action<bool>? MaximizeButtonNcHoverChanged;
     public event Action<int, int, float>? Resized;
     public event Action<bool>? MinimizedStateChanged;
     public event Action<float>? DpiChanged;
@@ -86,7 +101,7 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
     public event Action? ImeCompositionEnded;
     public event Action? PaintRequested;
 
-    public MacOsNativeWindow(string title, int logicalWidth = 960, int logicalHeight = 640)
+    public MacOsNativeWindow(string title, int logicalWidth = 960, int logicalHeight = 640, WindowCreateOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(title);
         if (!OperatingSystem.IsMacOS())
@@ -95,6 +110,8 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
         }
 
         UiThreadId = Environment.CurrentManagedThreadId;
+        _chromeMode = options?.ChromeMode ?? WindowChromeMode.System;
+        _usesNativeTrafficLights = _chromeMode == WindowChromeMode.Borderless && (options?.UseNativeMacOsTrafficLights ?? true);
         var clampedLogicalW = Math.Max(1, logicalWidth);
         var clampedLogicalH = Math.Max(1, logicalHeight);
 
@@ -114,11 +131,14 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
             var nsWindowClass = ObjCRuntime.GetClass("NSWindow");
             var allocated = ObjCRuntime.SendIntPtr(nsWindowClass, ObjCRuntime.Sel("alloc"));
             var initialRect = new CGRect(120.0, 120.0, clampedLogicalW, clampedLogicalH);
+            var styleMask = _chromeMode == WindowChromeMode.Borderless
+                ? DefaultStyleMask | StyleFullSizeContentView
+                : DefaultStyleMask;
             _nsWindow = ObjCRuntime.SendIntPtr(
                 allocated,
                 ObjCRuntime.Sel("initWithContentRect:styleMask:backing:defer:"),
                 initialRect,
-                DefaultStyleMask,
+                styleMask,
                 BackingStoreBuffered,
                 0);
 
@@ -130,6 +150,41 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
             ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("setReleasedWhenClosed:"), (byte)0);
             ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("setAcceptsMouseMovedEvents:"), (byte)1);
             ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("setTitle:"), ObjCRuntime.CreateNSString(title));
+
+            if (_chromeMode == WindowChromeMode.Borderless)
+            {
+                // Transparent full-size content view preserves native macOS shadow, rounded corners, and edge resizing.
+                ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("setTitlebarAppearsTransparent:"), (byte)1);
+                ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("setTitleVisibility:"), WindowTitleHidden);
+                ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("setMovableByWindowBackground:"), (byte)0);
+
+                if (_usesNativeTrafficLights)
+                {
+                    var frameRect = ObjCRuntime.SendCGRect(_nsWindow, ObjCRuntime.Sel("frame"));
+                    var layoutRect = ObjCRuntime.SendCGRect(_nsWindow, ObjCRuntime.Sel("contentLayoutRect"));
+                    var measuredBar = (float)(frameRect.Height - layoutRect.Height);
+                    _nativeTitleBarHeight = measuredBar is >= 20f and <= 64f ? measuredBar : 28f;
+                }
+                else
+                {
+                    // Hide system traffic lights when caller opts into custom-drawn controls while keeping native shadow & resize.
+                    for (var btnType = 0; btnType <= 2; btnType++)
+                    {
+                        var stdBtn = ObjCRuntime.SendIntPtr(_nsWindow, ObjCRuntime.Sel("standardWindowButton:"), (nint)btnType);
+                        if (stdBtn != 0)
+                        {
+                            ObjCRuntime.SendVoid(stdBtn, ObjCRuntime.Sel("setHidden:"), (byte)1);
+                        }
+                    }
+                }
+            }
+
+            if ((options?.MinLogicalWidth ?? 0f) > 0f || (options?.MinLogicalHeight ?? 0f) > 0f)
+            {
+                var minW = Math.Max(1.0, options?.MinLogicalWidth ?? 1f);
+                var minH = Math.Max(1.0, options?.MinLogicalHeight ?? 1f);
+                ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("setContentMinSize:"), new CGSize(minW, minH));
+            }
 
             _contentView = ObjCRuntime.SendIntPtr(_nsWindow, ObjCRuntime.Sel("contentView"));
             if (_contentView == 0)
@@ -415,18 +470,77 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
         }
     }
 
+    public void Maximize()
+    {
+        if (_disposed || IsClosing || _nsWindow == 0 || !OperatingSystem.IsMacOS()) return;
+        var pool = ObjCRuntime.PushAutoreleasePool();
+        try
+        {
+            if (ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isZoomed")) == 0)
+            {
+                ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("zoom:"), 0);
+            }
+        }
+        finally
+        {
+            ObjCRuntime.PopAutoreleasePool(pool);
+        }
+    }
+
     public void Restore()
     {
         if (_disposed || IsClosing || _nsWindow == 0 || !OperatingSystem.IsMacOS()) return;
         var pool = ObjCRuntime.PushAutoreleasePool();
         try
         {
-            ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("deminiaturize:"), 0);
+            if (ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isMiniaturized")) != 0)
+            {
+                ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("deminiaturize:"), 0);
+            }
+            else if (ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isZoomed")) != 0)
+            {
+                ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("zoom:"), 0);
+            }
         }
         finally
         {
             ObjCRuntime.PopAutoreleasePool(pool);
         }
+    }
+
+    public void ToggleMaximize()
+    {
+        if (_disposed || IsClosing || _nsWindow == 0 || !OperatingSystem.IsMacOS()) return;
+        var pool = ObjCRuntime.PushAutoreleasePool();
+        try
+        {
+            ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("zoom:"), 0);
+        }
+        finally
+        {
+            ObjCRuntime.PopAutoreleasePool(pool);
+        }
+    }
+
+    public void BeginMoveDrag()
+    {
+        if (_disposed || IsClosing || _nsWindow == 0 || _lastMouseDownEvent == 0 || !OperatingSystem.IsMacOS()) return;
+        var pool = ObjCRuntime.PushAutoreleasePool();
+        try
+        {
+            ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("performWindowDragWithEvent:"), _lastMouseDownEvent);
+        }
+        finally
+        {
+            ObjCRuntime.PopAutoreleasePool(pool);
+        }
+    }
+
+    public void BeginResizeDrag(WindowResizeEdge edge)
+    {
+        // On macOS, FullSizeContentView + StyleResizable provides native OS edge/corner resizing directly.
+        _ = edge;
+        _ = MaximizeButtonNcHoverChanged;
     }
 
     private void DispatchNativeEvent(nint ev)
@@ -447,6 +561,7 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
             }
             case EventLeftMouseDown:
             {
+                _lastMouseDownEvent = ev;
                 var (lx, ly) = ReadLogicalPointer(ev);
                 var clickCount = ObjCRuntime.SendNInt(ev, ObjCRuntime.Sel("clickCount"));
                 if (clickCount >= 2)
@@ -530,6 +645,10 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
         if (isMini != IsMinimized)
         {
             IsMinimized = isMini;
+            if (isMini)
+            {
+                UpdateWindowState(WindowVisualState.Minimized);
+            }
             MinimizedStateChanged?.Invoke(isMini);
             if (isMini)
             {
@@ -541,6 +660,9 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
         }
 
         if (isMini) return;
+
+        var isZoomed = ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isZoomed")) != 0;
+        UpdateWindowState(isZoomed ? WindowVisualState.Maximized : WindowVisualState.Normal);
 
         var rawScale = ObjCRuntime.SendDouble(_nsWindow, ObjCRuntime.Sel("backingScaleFactor"));
         var nextScale = rawScale > 0.0 ? MathF.Max(0.5f, (float)rawScale) : ScaleFactor;
@@ -565,6 +687,13 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
             Resized?.Invoke(nextPhysW, nextPhysH, ScaleFactor);
             PaintRequested?.Invoke();
         }
+    }
+
+    private void UpdateWindowState(WindowVisualState next)
+    {
+        if (_windowState == next) return;
+        _windowState = next;
+        WindowStateChanged?.Invoke(next);
     }
 
     public void Dispose()

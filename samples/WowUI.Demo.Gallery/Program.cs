@@ -22,6 +22,7 @@ var motionArg = GetOptionValue(args, "--motion");
 var pageArg = GetOptionValue(args, "--page");
 var scrollArg = GetOptionValue(args, "--scroll");
 var openOverlayArg = GetOptionValue(args, "--open-overlay");
+var chromeStyleArg = GetOptionValue(args, "--chrome-style");
 var screenshotPath = GetOptionValue(args, "--screenshot");
 var screenshotDir = GetOptionValue(args, "--screenshot-dir");
 
@@ -29,6 +30,7 @@ var initialMode = ParseThemeMode(themeArg);
 var initialPrimary = ParsePrimaryColor(primaryArg, initialMode);
 var initialMotion = !string.Equals(motionArg, "off", StringComparison.OrdinalIgnoreCase);
 var initialPage = GalleryApp.ParsePage(pageArg);
+var initialChromeStyle = ParseChromeStyle(chromeStyleArg);
 var initialScrollY = float.TryParse(scrollArg, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsedScroll)
     ? MathF.Max(0f, parsedScroll)
     : 0f;
@@ -38,7 +40,7 @@ if (headless || !OperatingSystem.IsWindows())
     return RunHeadlessGallerySmoke(initialMode, initialPrimary, initialMotion, initialPage);
 }
 
-return RunGpuGalleryWindow(initialMode, initialPrimary, initialMotion, initialPage, initialScrollY, openOverlayArg, gallerySmoke, clickSmoke, overlaySmoke, screenshotPath, screenshotDir);
+return RunGpuGalleryWindow(initialMode, initialPrimary, initialMotion, initialPage, initialChromeStyle, initialScrollY, openOverlayArg, gallerySmoke, clickSmoke, overlaySmoke, screenshotPath, screenshotDir);
 
 static string? GetOptionValue(string[] arguments, string optionName)
 {
@@ -59,6 +61,14 @@ static GalleryThemeMode ParseThemeMode(string? theme)
     }
     return GalleryThemeMode.Light;
 }
+
+static WindowChromeStyle ParseChromeStyle(string? style) => style?.Trim().ToLowerInvariant() switch
+{
+    "win" or "windows" => WindowChromeStyle.Windows,
+    "mac" or "macos" or "darwin" => WindowChromeStyle.MacOS,
+    "linux" or "gnome" or "wayland" or "x11" => WindowChromeStyle.Linux,
+    _ => WindowChromeStyle.Auto
+};
 
 static ColorRgba ParsePrimaryColor(string? hex, GalleryThemeMode mode)
 {
@@ -146,6 +156,7 @@ static int RunGpuGalleryWindow(
     ColorRgba initialPrimary,
     bool initialMotion,
     GalleryPage initialPage,
+    WindowChromeStyle initialChromeStyle,
     float initialScrollY,
     string? openOverlayArg,
     bool gallerySmoke,
@@ -157,10 +168,21 @@ static int RunGpuGalleryWindow(
     var tStart = Stopwatch.GetTimestamp();
     Console.WriteLine($"=== WowUI AntD v5/v6 Gallery (Win32 + Avalonia.NImpeller Vulkan) | Page={initialPage} | Mode={initialMode} | Primary={initialPrimary.ToHex()} | Motion={initialMotion} ===");
 
+    var windowOptions = new WindowCreateOptions
+    {
+        ChromeMode = WindowChromeMode.Borderless,
+        MinLogicalWidth = 960f,
+        MinLogicalHeight = 600f,
+        CenterOnScreen = true,
+        UseNativeMacOsTrafficLights = initialChromeStyle == WindowChromeStyle.Auto
+    };
+
     using var platform = DesktopPlatformHost.CreateNativeWindow(
         "WowUI — Ant Design v5/v6 Component Gallery (70 Components · .NET 11 + Vulkan Impeller)",
         logicalWidth: 1360,
-        logicalHeight: 840);
+        logicalHeight: 840,
+        enableDirectComposition: true,
+        options: windowOptions);
 
     var window = platform.Window!;
     using var backend = (ImpellerRenderBackend)platform.CreateRenderBackend();
@@ -186,7 +208,9 @@ static int RunGpuGalleryWindow(
         pipeline,
         clipboard: platform.Clipboard,
         imeBridge: platform.ImeBridge,
-        initialPage: initialPage);
+        initialPage: initialPage,
+        windowController: window,
+        initialChromeStyle: initialChromeStyle);
 
     gallery.SetTheme(initialMode, initialPrimary, initialMotion);
     gallery.UpdateViewport(window.LogicalWidth, window.LogicalHeight);
@@ -219,6 +243,22 @@ static int RunGpuGalleryWindow(
         needsPostLayoutSync = true;
         arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
         pipeline.RequestFrame();
+    };
+    window.WindowStateChanged += _ =>
+    {
+        StyleResolver.ResolveDirtyTree(arena, root);
+        pipeline.RequestFrame();
+    };
+    window.MaximizeButtonNcHoverChanged += _ =>
+    {
+        StyleResolver.ResolveDirtyTree(arena, root);
+        pipeline.RequestFrame();
+    };
+    window.ModalTickRequested += () =>
+    {
+        if (window.IsMinimized || window.LogicalWidth <= 0f || window.LogicalHeight <= 0f) return;
+        StyleResolver.ResolveDirtyTree(arena, root);
+        _ = pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, 8.0);
     };
     window.PaintRequested += pipeline.RequestFrame;
     inputRouter.AttachToWindow(window);

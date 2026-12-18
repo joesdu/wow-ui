@@ -95,7 +95,13 @@ public enum AntIconName : ushort
     BgColors = 85,
     Qrcode = 86,
     CustomerService = 87,
-    Comment = 88
+    Comment = 88,
+
+    // Window Chrome
+    WindowMinimize = 89,
+    WindowMaximize = 90,
+    WindowRestore = 91,
+    WindowClose = 92
 }
 
 /// <summary>Descriptor for a built-in Ant Design vector icon on a 24x24 viewBox.</summary>
@@ -228,6 +234,12 @@ public static class AntdIconCatalog
         AntIconName.Qrcode => ("M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4ZM14 14H17V17H14ZM18 18H20V20H18Z", false, 1.8f),
         AntIconName.CustomerService => ("M4 13V11A8 8 0 0 1 20 11V13M4 13H7V18H4ZM17 13H20V18H17ZM20 18C20 20 18 21 14 21", false, 1.8f),
         AntIconName.Comment => ("M4 5H20V16H9L4 20Z", false, 1.8f),
+
+        // Window Chrome
+        AntIconName.WindowMinimize => ("M4 12H20", false, 1.7f),
+        AntIconName.WindowMaximize => ("M5 5H19V19H5Z", false, 1.7f),
+        AntIconName.WindowRestore => ("M5 8H16V19H5ZM8 8V5H19V16H16", false, 1.7f),
+        AntIconName.WindowClose => ("M6 6L18 18M18 6L6 18", false, 1.8f),
         _ => ("", true, 0f)
     };
 }

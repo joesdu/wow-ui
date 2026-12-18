@@ -7,11 +7,8 @@ namespace WowUI.Platform.Desktop;
 /// Unified cross-platform native desktop window contract implemented by Windows (<see cref="Win32NativeWindow"/>),
 /// macOS (<see cref="MacOs.MacOsNativeWindow"/>), and Linux (<see cref="Linux.LinuxWaylandWindow"/> and <see cref="Linux.LinuxX11Window"/>).
 /// </summary>
-public interface INativeDesktopWindow : IDisposable
+public interface INativeDesktopWindow : IWindowChromeController, IDisposable
 {
-    /// <summary>Operating system platform hosting this native window.</summary>
-    TargetPlatformKind Platform { get; }
-
     /// <summary>Primary native window handle (<c>HWND</c> on Windows, <c>NSWindow*</c> on macOS, <c>wl_surface*</c> or X11 <c>Window</c> on Linux).</summary>
     nint NativeWindowHandle { get; }
 
@@ -65,7 +62,6 @@ public interface INativeDesktopWindow : IDisposable
     event Action? ImeCompositionEnded;
     event Action? PaintRequested;
 
-    void SetTitle(string title);
     void SetCursor(CursorKind cursor);
     void CapturePointer();
     void ReleasePointer();
@@ -74,10 +70,7 @@ public interface INativeDesktopWindow : IDisposable
     bool PollEvents();
     bool WaitForEvents(int timeoutMs = Timeout.Infinite);
     void PostWakeUp();
-    void RequestClose();
     bool SetClientSize(int logicalWidth, int logicalHeight);
-    void Minimize();
-    void Restore();
 }
 
 /// <summary>Bidirectional conversion helpers between <see cref="VirtualKey"/> and legacy <see cref="DesktopKey"/> shortcuts.</summary>

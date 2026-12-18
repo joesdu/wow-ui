@@ -57,6 +57,11 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     private const uint XdgSurfaceAckConfigureOpcode = 4u;
     private const uint XdgToplevelDestroyOpcode = 0u;
     private const uint XdgToplevelSetTitleOpcode = 2u;
+    private const uint XdgToplevelMoveOpcode = 5u;
+    private const uint XdgToplevelResizeOpcode = 6u;
+    private const uint XdgToplevelSetMinSizeOpcode = 8u;
+    private const uint XdgToplevelSetMaximizedOpcode = 9u;
+    private const uint XdgToplevelUnsetMaximizedOpcode = 10u;
     private const uint XdgToplevelSetMinimizedOpcode = 13u;
 
     // wl_seat capability bitmasks (wayland-client-protocol.h)
@@ -113,6 +118,9 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     private uint _wlSeatVersion = 1u;
     private int _initialConfigureAcked;
 
+    private readonly WindowChromeMode _chromeMode;
+    private WindowVisualState _windowState = WindowVisualState.Normal;
+    private uint _lastPointerSerial;
     private int _logicalWidth;
     private int _logicalHeight;
     private float _pointerLogicalX;
@@ -127,6 +135,11 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     private bool _disposed;
 
     public TargetPlatformKind Platform => TargetPlatformKind.Linux;
+    public WindowChromeMode ChromeMode => _chromeMode;
+    public WindowVisualState WindowState => _windowState;
+    public bool IsMaximized => _windowState == WindowVisualState.Maximized;
+    public bool UsesNativeTrafficLights => false;
+    public float NativeTitleBarHeight => 0f;
     public nint NativeWindowHandle => _wlSurface;
     public nint WlDisplay => _wlDisplay;
     public nint WlSurface => _wlSurface;
@@ -149,6 +162,9 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     public Func<CursorKind>? CursorResolver { get; set; }
 
     public event Action? Destroying;
+    public event Action<WindowVisualState>? WindowStateChanged;
+    public Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
+    public event Action<bool>? MaximizeButtonNcHoverChanged;
     public event Action<int, int, float>? Resized;
     public event Action<bool>? MinimizedStateChanged;
     public event Action<float>? DpiChanged;
@@ -168,7 +184,7 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     public event Action? ImeCompositionEnded;
     public event Action? PaintRequested;
 
-    public LinuxWaylandWindow(string title, int logicalWidth = 960, int logicalHeight = 640)
+    public LinuxWaylandWindow(string title, int logicalWidth = 960, int logicalHeight = 640, WindowCreateOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(title);
         if (!OperatingSystem.IsLinux())
@@ -177,6 +193,7 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
         }
 
         UiThreadId = Environment.CurrentManagedThreadId;
+        _chromeMode = options?.ChromeMode ?? WindowChromeMode.System;
         _logicalWidth = Math.Max(1, logicalWidth);
         _logicalHeight = Math.Max(1, logicalHeight);
         PhysicalWidth = _logicalWidth;
@@ -265,6 +282,13 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
             _ = wl_proxy_add_listener(_xdgToplevel, _xdgToplevelListener, _windowToken);
 
             SetTitle(title);
+            if ((options?.MinLogicalWidth ?? 0f) > 0f || (options?.MinLogicalHeight ?? 0f) > 0f)
+            {
+                var minArgs = stackalloc WlArgument[2];
+                minArgs[0] = new WlArgument { IntValue = Math.Max(0, (int)MathF.Round(options?.MinLogicalWidth ?? 0f)) };
+                minArgs[1] = new WlArgument { IntValue = Math.Max(0, (int)MathF.Round(options?.MinLogicalHeight ?? 0f)) };
+                _ = wl_proxy_marshal_array_flags(_xdgToplevel, XdgToplevelSetMinSizeOpcode, 0, 1, 0, minArgs);
+            }
             CommitSurface();
             _ = wl_display_flush(_wlDisplay);
 
@@ -476,19 +500,82 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
         if (!IsMinimized)
         {
             IsMinimized = true;
+            UpdateWindowState(WindowVisualState.Minimized);
             MinimizedStateChanged?.Invoke(true);
         }
+    }
+
+    public void Maximize()
+    {
+        if (_disposed || IsClosing || _xdgToplevel == 0 || !OperatingSystem.IsLinux()) return;
+        _ = wl_proxy_marshal_array_flags(_xdgToplevel, XdgToplevelSetMaximizedOpcode, 0, 1, 0, null);
+        _ = wl_display_flush(_wlDisplay);
+        UpdateWindowState(WindowVisualState.Maximized);
     }
 
     public void Restore()
     {
         if (_disposed || IsClosing) return;
+        if (_windowState == WindowVisualState.Maximized && _xdgToplevel != 0 && OperatingSystem.IsLinux())
+        {
+            _ = wl_proxy_marshal_array_flags(_xdgToplevel, XdgToplevelUnsetMaximizedOpcode, 0, 1, 0, null);
+            _ = wl_display_flush(_wlDisplay);
+        }
         if (IsMinimized)
         {
             IsMinimized = false;
             MinimizedStateChanged?.Invoke(false);
             PaintRequested?.Invoke();
         }
+        UpdateWindowState(WindowVisualState.Normal);
+    }
+
+    public void ToggleMaximize()
+    {
+        if (IsMaximized) Restore();
+        else Maximize();
+    }
+
+    public void BeginMoveDrag()
+    {
+        if (_disposed || IsClosing || _xdgToplevel == 0 || _wlSeat == 0 || _lastPointerSerial == 0u || !OperatingSystem.IsLinux()) return;
+        var args = stackalloc WlArgument[2];
+        args[0] = new WlArgument { Handle = _wlSeat };
+        args[1] = new WlArgument { UIntValue = _lastPointerSerial };
+        _ = wl_proxy_marshal_array_flags(_xdgToplevel, XdgToplevelMoveOpcode, 0, 1, 0, args);
+        _ = wl_display_flush(_wlDisplay);
+    }
+
+    public void BeginResizeDrag(WindowResizeEdge edge)
+    {
+        if (_disposed || IsClosing || _xdgToplevel == 0 || _wlSeat == 0 || _lastPointerSerial == 0u || edge == WindowResizeEdge.None || !OperatingSystem.IsLinux()) return;
+        var wlEdge = MapWaylandResizeEdge(edge);
+        if (wlEdge == 0u) return;
+        var args = stackalloc WlArgument[3];
+        args[0] = new WlArgument { Handle = _wlSeat };
+        args[1] = new WlArgument { UIntValue = _lastPointerSerial };
+        args[2] = new WlArgument { UIntValue = wlEdge };
+        _ = wl_proxy_marshal_array_flags(_xdgToplevel, XdgToplevelResizeOpcode, 0, 1, 0, args);
+        _ = wl_display_flush(_wlDisplay);
+    }
+
+    /// <summary>Maps a <see cref="WindowResizeEdge"/> bitmask to the <c>xdg_toplevel_resize_edge</c> protocol value.</summary>
+    public static uint MapWaylandResizeEdge(WindowResizeEdge edge)
+    {
+        uint res = 0u;
+        if ((edge & WindowResizeEdge.Top) != 0) res |= 1u;
+        if ((edge & WindowResizeEdge.Bottom) != 0) res |= 2u;
+        if ((edge & WindowResizeEdge.Left) != 0) res |= 4u;
+        if ((edge & WindowResizeEdge.Right) != 0) res |= 8u;
+        return res;
+    }
+
+    private void UpdateWindowState(WindowVisualState next)
+    {
+        if (_windowState == next) return;
+        _windowState = next;
+        _ = MaximizeButtonNcHoverChanged;
+        WindowStateChanged?.Invoke(next);
     }
 
     private void CommitSurface()
@@ -915,6 +1002,7 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     private static void OnPointerButton(nint data, nint pointer, uint serial, uint time, uint button, uint state)
     {
         if (!s_windows.TryGet(data, out var win) || win is null || button != BtnLeft) return;
+        win._lastPointerSerial = serial;
 
         if (state == WlPointerButtonPressed)
         {

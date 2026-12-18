@@ -39,6 +39,7 @@ public static class AntdFullThemeRegistry
         coordinator.RegisterComponentType<SplitterToken>(AntSplitter.StyleKey, AntSplitter.GenerateStyles);
         coordinator.RegisterComponentType<SplitterToken>(AntSplitterPanel.StyleKey, AntSplitterPanel.GenerateStyles);
         coordinator.RegisterComponentType(AntMasonryStyles.StyleKey, AntMasonryStyles.GenerateStyles);
+        coordinator.RegisterComponentType<WindowTitleBarToken>(AntWindowTitleBar.StyleKey, AntWindowTitleBar.GenerateStyles);
 
         // Navigation
         coordinator.RegisterComponentType<AnchorToken>(AntAnchor.StyleKey, AntAnchor.GenerateStyles);
@@ -162,6 +163,7 @@ public static class AntdFullThemeRegistry
         RegisterToken<SplitterToken>(arena, in theme, cache, AntSplitter.StyleKey, AntSplitter.GenerateStyles);
         RegisterToken<SplitterToken>(arena, in theme, cache, AntSplitterPanel.StyleKey, AntSplitterPanel.GenerateStyles);
         RegisterAlias(arena, in theme, cache, AntMasonryStyles.StyleKey, in alias, AntMasonryStyles.GenerateStyles);
+        RegisterToken<WindowTitleBarToken>(arena, in theme, cache, AntWindowTitleBar.StyleKey, AntWindowTitleBar.GenerateStyles);
 
         // Navigation
         RegisterToken<AnchorToken>(arena, in theme, cache, AntAnchor.StyleKey, AntAnchor.GenerateStyles);

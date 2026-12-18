@@ -41,9 +41,17 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
     private const uint DoubleClickThresholdMs = 450u;
     private static int s_xlibThreadsInitialized;
 
+    private readonly WindowChromeMode _chromeMode;
     private readonly int _screen;
     private readonly nuint _wmProtocolsAtom;
     private readonly nuint _wmDeleteWindowAtom;
+    private readonly nuint _netWmStateAtom;
+    private readonly nuint _netWmStateMaxHAtom;
+    private readonly nuint _netWmStateMaxVAtom;
+    private readonly nuint _netWmMoveResizeAtom;
+    private WindowVisualState _windowState = WindowVisualState.Normal;
+    private int _lastRootPointerX;
+    private int _lastRootPointerY;
     private readonly int _wakeReadFd = -1;
     private readonly int _wakeWriteFd = -1;
     private nint _display;
@@ -58,6 +66,11 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
     private bool _disposed;
 
     public TargetPlatformKind Platform => TargetPlatformKind.Linux;
+    public WindowChromeMode ChromeMode => _chromeMode;
+    public WindowVisualState WindowState => _windowState;
+    public bool IsMaximized => _windowState == WindowVisualState.Maximized;
+    public bool UsesNativeTrafficLights => false;
+    public float NativeTitleBarHeight => 0f;
     public nint NativeWindowHandle => unchecked((nint)_window);
     public nint XDisplay => _display;
     public nuint XWindow => _window;
@@ -79,6 +92,9 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
     public Func<CursorKind>? CursorResolver { get; set; }
 
     public event Action? Destroying;
+    public event Action<WindowVisualState>? WindowStateChanged;
+    public Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
+    public event Action<bool>? MaximizeButtonNcHoverChanged;
     public event Action<int, int, float>? Resized;
     public event Action<bool>? MinimizedStateChanged;
     public event Action<float>? DpiChanged;
@@ -98,7 +114,7 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
     public event Action? ImeCompositionEnded;
     public event Action? PaintRequested;
 
-    public LinuxX11Window(string title, int logicalWidth = 960, int logicalHeight = 640)
+    public LinuxX11Window(string title, int logicalWidth = 960, int logicalHeight = 640, WindowCreateOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(title);
         if (!OperatingSystem.IsLinux())
@@ -107,6 +123,7 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
         }
 
         UiThreadId = Environment.CurrentManagedThreadId;
+        _chromeMode = options?.ChromeMode ?? WindowChromeMode.System;
 
         var pipeFds = stackalloc int[2];
         if (pipe(pipeFds) == 0)
@@ -146,8 +163,17 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
 
             _wmProtocolsAtom = InternAtom("WM_PROTOCOLS");
             _wmDeleteWindowAtom = InternAtom("WM_DELETE_WINDOW");
+            _netWmStateAtom = InternAtom("_NET_WM_STATE");
+            _netWmStateMaxHAtom = InternAtom("_NET_WM_STATE_MAXIMIZED_HORZ");
+            _netWmStateMaxVAtom = InternAtom("_NET_WM_STATE_MAXIMIZED_VERT");
+            _netWmMoveResizeAtom = InternAtom("_NET_WM_MOVERESIZE");
             var deleteAtom = _wmDeleteWindowAtom;
             _ = XSetWMProtocols(_display, _window, &deleteAtom, 1);
+
+            if (_chromeMode == WindowChromeMode.Borderless)
+            {
+                ApplyMotifBorderlessHints();
+            }
 
             _ = XSelectInput(_display, _window, DefaultEventMask);
             SetTitle(title);
@@ -338,13 +364,122 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
         if (_disposed || IsClosing || _display == 0 || _window == 0 || !OperatingSystem.IsLinux()) return;
         _ = XIconifyWindow(_display, _window, _screen);
         _ = XFlush(_display);
+        UpdateWindowState(WindowVisualState.Minimized);
+    }
+
+    public void Maximize()
+    {
+        if (_disposed || IsClosing || _display == 0 || _window == 0 || !OperatingSystem.IsLinux()) return;
+        SendNetWmStateMaximized(add: true);
+        UpdateWindowState(WindowVisualState.Maximized);
     }
 
     public void Restore()
     {
         if (_disposed || IsClosing || _display == 0 || _window == 0 || !OperatingSystem.IsLinux()) return;
+        if (_windowState == WindowVisualState.Maximized)
+        {
+            SendNetWmStateMaximized(add: false);
+        }
         _ = XMapWindow(_display, _window);
         _ = XFlush(_display);
+        UpdateWindowState(WindowVisualState.Normal);
+    }
+
+    public void ToggleMaximize()
+    {
+        if (IsMaximized) Restore();
+        else Maximize();
+    }
+
+    public void BeginMoveDrag()
+    {
+        SendNetWmMoveResize(direction: 8 /* _NET_WM_MOVERESIZE_MOVE */);
+    }
+
+    public void BeginResizeDrag(WindowResizeEdge edge)
+    {
+        var dir = MapX11MoveResizeDirection(edge);
+        if (dir >= 0)
+        {
+            SendNetWmMoveResize(dir);
+        }
+    }
+
+    /// <summary>Maps a <see cref="WindowResizeEdge"/> to its EWMH <c>_NET_WM_MOVERESIZE</c> direction constant.</summary>
+    public static int MapX11MoveResizeDirection(WindowResizeEdge edge) => edge switch
+    {
+        WindowResizeEdge.TopLeft => 0,
+        WindowResizeEdge.Top => 1,
+        WindowResizeEdge.TopRight => 2,
+        WindowResizeEdge.Right => 3,
+        WindowResizeEdge.BottomRight => 4,
+        WindowResizeEdge.Bottom => 5,
+        WindowResizeEdge.BottomLeft => 6,
+        WindowResizeEdge.Left => 7,
+        _ => -1
+    };
+
+    private void ApplyMotifBorderlessHints()
+    {
+        var motifAtom = InternAtom("_MOTIF_WM_HINTS");
+        if (motifAtom == 0) return;
+        var hints = new MotifWmHints { Flags = 2 /* MWM_HINTS_DECORATIONS */, Decorations = 0 };
+        _ = XChangeProperty(_display, _window, motifAtom, motifAtom, 32, 0 /* PropModeReplace */, (byte*)&hints, 5);
+    }
+
+    private void SendNetWmStateMaximized(bool add)
+    {
+        if (_netWmStateAtom == 0 || _netWmStateMaxHAtom == 0 || _netWmStateMaxVAtom == 0) return;
+        var root = XRootWindow(_display, _screen);
+        var ev = new XEvent
+        {
+            ClientMessage = new XClientMessageEvent
+            {
+                Type = ClientMessageEventType,
+                Window = _window,
+                MessageType = _netWmStateAtom,
+                Format = 32,
+                Data0 = add ? 1 : 0, // _NET_WM_STATE_ADD = 1, _NET_WM_STATE_REMOVE = 0
+                Data1 = unchecked((nint)_netWmStateMaxHAtom),
+                Data2 = unchecked((nint)_netWmStateMaxVAtom),
+                Data3 = 1 // normal application source indication
+            }
+        };
+        _ = XSendEvent(_display, root, 0, (1 << 19) | (1 << 20), &ev);
+        _ = XFlush(_display);
+    }
+
+    private void SendNetWmMoveResize(int direction)
+    {
+        if (_disposed || IsClosing || _display == 0 || _window == 0 || _netWmMoveResizeAtom == 0 || !OperatingSystem.IsLinux()) return;
+        _ = XUngrabPointer(_display, 0);
+        var root = XRootWindow(_display, _screen);
+        var ev = new XEvent
+        {
+            ClientMessage = new XClientMessageEvent
+            {
+                Type = ClientMessageEventType,
+                Window = _window,
+                MessageType = _netWmMoveResizeAtom,
+                Format = 32,
+                Data0 = _lastRootPointerX,
+                Data1 = _lastRootPointerY,
+                Data2 = direction,
+                Data3 = 1, // Left mouse button
+                Data4 = 1  // Normal application source
+            }
+        };
+        _ = XSendEvent(_display, root, 0, (1 << 19) | (1 << 20), &ev);
+        _ = XFlush(_display);
+    }
+
+    private void UpdateWindowState(WindowVisualState next)
+    {
+        if (_windowState == next) return;
+        _windowState = next;
+        _ = MaximizeButtonNcHoverChanged;
+        WindowStateChanged?.Invoke(next);
     }
 
     private void HandleXEvent(in XEvent ev)
@@ -401,6 +536,8 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
             }
             case MotionNotifyEventType:
             {
+                _lastRootPointerX = ev.Motion.XRoot;
+                _lastRootPointerY = ev.Motion.YRoot;
                 var invScale = 1f / MathF.Max(0.5f, ScaleFactor);
                 var lx = ev.Motion.X * invScale;
                 var ly = ev.Motion.Y * invScale;
@@ -645,6 +782,16 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
         [FieldOffset(0)] public XClientMessageEvent ClientMessage;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MotifWmHints
+    {
+        public nuint Flags;
+        public nuint Functions;
+        public nuint Decorations;
+        public nint InputMode;
+        public nuint Status;
+    }
+
     [LibraryImport(LibX11)]
     private static partial int XInitThreads();
 
@@ -740,6 +887,12 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
 
     [LibraryImport(LibX11)]
     private static partial int XUngrabPointer(nint display, nuint time);
+
+    [LibraryImport(LibX11)]
+    private static partial int XChangeProperty(nint display, nuint window, nuint property, nuint type, int format, int mode, byte* data, int nelements);
+
+    [LibraryImport(LibX11)]
+    private static partial int XSendEvent(nint display, nuint window, int propagate, nint eventMask, XEvent* eventSend);
 
     [LibraryImport(LibC)]
     private static partial int poll(LinuxPollFd* fds, uint nfds, int timeout);

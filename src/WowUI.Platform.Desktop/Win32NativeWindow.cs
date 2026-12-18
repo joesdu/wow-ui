@@ -267,6 +267,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint WS_CLIPCHILDREN = 0x02000000;
     private const uint WS_VISIBLE = 0x10000000;
     private const int CW_USEDEFAULT = unchecked((int)0x80000000);
+    private const int SW_MAXIMIZE = 3;
     private const int SW_SHOW = 5;
     private const int SW_MINIMIZE = 6;
     private const int SW_RESTORE = 9;
@@ -274,9 +275,17 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const int IDC_ARROW = 32512;
 
     private const nuint SIZE_MINIMIZED = 1;
+    private const nuint SIZE_MAXIMIZED = 2;
+    private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOMOVE = 0x0002;
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_FRAMECHANGED = 0x0020;
+    private const uint MONITOR_DEFAULTTONEAREST = 2u;
+    private const uint MONITOR_DEFAULTTOPRIMARY = 1u;
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWCP_DONOTROUND = 1;
+    private const int DWMWCP_ROUND = 2;
 
     private const uint WM_DESTROY = 0x0002;
     private const uint WM_MOVE = 0x0003;
@@ -286,9 +295,14 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint WM_QUIT = 0x0012;
     private const uint WM_ERASEBKGND = 0x0014;
     private const uint WM_SETCURSOR = 0x0020;
+    private const uint WM_GETMINMAXINFO = 0x0024;
     private const uint WM_GETOBJECT = 0x003D;
+    private const uint WM_NCCALCSIZE = 0x0083;
+    private const uint WM_NCHITTEST = 0x0084;
     private const uint WM_NCLBUTTONDOWN = 0x00A1;
+    private const uint WM_NCLBUTTONUP = 0x00A2;
     private const uint WM_NCRBUTTONDOWN = 0x00A4;
+    private const uint WM_NCMOUSELEAVE = 0x02A2;
     private const uint WM_KEYDOWN = 0x0100;
     private const uint WM_CHAR = 0x0102;
     private const uint WM_SYSKEYDOWN = 0x0104;
@@ -302,11 +316,18 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint WM_EXITMENULOOP = 0x0212;
     private const uint WM_ENTERSIZEMOVE = 0x0231;
     private const uint WM_EXITSIZEMOVE = 0x0232;
+    private const nuint HTCLIENT = 1;
     private const nuint HTCAPTION = 2;
     private const nuint HTSYSMENU = 3;
     private const nuint HTMINBUTTON = 8;
     private const nuint HTMAXBUTTON = 9;
     private const nuint HTLEFT = 10;
+    private const nuint HTRIGHT = 11;
+    private const nuint HTTOP = 12;
+    private const nuint HTTOPLEFT = 13;
+    private const nuint HTTOPRIGHT = 14;
+    private const nuint HTBOTTOM = 15;
+    private const nuint HTBOTTOMLEFT = 16;
     private const nuint HTBOTTOMRIGHT = 17;
     private const nuint HTCLOSE = 20;
     private const nuint SizeMoveTimerId = 0x574F5731;
@@ -343,6 +364,13 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private readonly string _className = "WowUI_Win32_NativeWindow";
     private readonly Win32CallbackExceptionTrap _callbackExceptions = new();
     private readonly ConcurrentDictionary<nint, UiDispatchState> _pendingUiDispatches = new();
+    private readonly WindowChromeMode _chromeMode;
+    private readonly float _minLogicalWidth;
+    private readonly float _minLogicalHeight;
+    private readonly float _resizeBorderThickness;
+    private readonly float _resizeCornerThickness;
+    private WindowVisualState _windowState = WindowVisualState.Normal;
+    private bool _isMaximizeNcHovered;
     private long _nextUiDispatchToken;
     private CursorKind _cursor = CursorKind.Default;
     private LayoutRect _lastImeCaretRect;
@@ -434,12 +462,46 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     /// <summary>Raised with <see langword="true"/> on <c>WM_ENTERSIZEMOVE</c> and <see langword="false"/> on <c>WM_EXITSIZEMOVE</c>.</summary>
     public event Action<bool>? LiveResizeStateChanged;
 
-    public Win32NativeWindow(string title, int logicalWidth = 960, int logicalHeight = 640, bool enableDirectComposition = true)
+    /// <summary>True when this window is running in frameless borderless chrome mode.</summary>
+    public WindowChromeMode ChromeMode => _chromeMode;
+
+    /// <inheritdoc />
+    public WindowVisualState WindowState => _windowState;
+
+    /// <inheritdoc />
+    public bool IsMaximized => _windowState == WindowVisualState.Maximized;
+
+    /// <inheritdoc />
+    public bool UsesNativeTrafficLights => false;
+
+    /// <inheritdoc />
+    public float NativeTitleBarHeight => 0f;
+
+    /// <inheritdoc />
+    public event Action<WindowVisualState>? WindowStateChanged;
+
+    /// <inheritdoc />
+    public Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
+
+    /// <inheritdoc />
+    public event Action<bool>? MaximizeButtonNcHoverChanged;
+
+    public Win32NativeWindow(
+        string title,
+        int logicalWidth = 960,
+        int logicalHeight = 640,
+        bool enableDirectComposition = true,
+        WindowCreateOptions? options = null)
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Win32NativeWindow is only supported on Windows.");
 
         UiThreadId = Environment.CurrentManagedThreadId;
+        _chromeMode = options?.ChromeMode ?? WindowChromeMode.System;
+        _minLogicalWidth = MathF.Max(0f, options?.MinLogicalWidth ?? 0f);
+        _minLogicalHeight = MathF.Max(0f, options?.MinLogicalHeight ?? 0f);
+        _resizeBorderThickness = MathF.Max(2f, options?.ResizeBorderThickness ?? 5f);
+        _resizeCornerThickness = MathF.Max(_resizeBorderThickness, options?.ResizeCornerThickness ?? 10f);
 
         // Enable Per-Monitor DPI Awareness v2 before creating window (ignore error if already set)
         _ = SetProcessDpiAwarenessContext((nint)(-4));
@@ -458,7 +520,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             Bottom = (int)MathF.Round(logicalHeight * ScaleFactor)
         };
         var requestedClient = clientRect;
-        if (AdjustWindowRectEx(&clientRect, WS_OVERLAPPEDWINDOW, 0, 0) == 0)
+        if (_chromeMode == WindowChromeMode.System && AdjustWindowRectEx(&clientRect, WS_OVERLAPPEDWINDOW, 0, 0) == 0)
         {
             // Frame size unknown: create the window with the client size; the client area ends up slightly smaller.
             clientRect = requestedClient;
@@ -466,6 +528,25 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
         var winWidth = clientRect.Right - clientRect.Left;
         var winHeight = clientRect.Bottom - clientRect.Top;
+        var posX = CW_USEDEFAULT;
+        var posY = CW_USEDEFAULT;
+
+        if (options?.CenterOnScreen == true)
+        {
+            var primaryMonitor = MonitorFromPoint(default, MONITOR_DEFAULTTOPRIMARY);
+            var monInfo = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
+            if (primaryMonitor != 0 && GetMonitorInfoW(primaryMonitor, &monInfo) != 0)
+            {
+                var workW = monInfo.rcWork.Right - monInfo.rcWork.Left;
+                var workH = monInfo.rcWork.Bottom - monInfo.rcWork.Top;
+                posX = monInfo.rcWork.Left + Math.Max(0, (workW - winWidth) / 2);
+                posY = monInfo.rcWork.Top + Math.Max(0, (workH - winHeight) / 2);
+            }
+        }
+
+        var initialStyle = _chromeMode == WindowChromeMode.Borderless
+            ? WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN
+            : WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE;
 
         fixed (char* pClass = _className)
         fixed (char* pTitle = title)
@@ -474,9 +555,9 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 0,
                 pClass,
                 pTitle,
-                WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE,
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
+                initialStyle,
+                posX,
+                posY,
                 winWidth,
                 winHeight,
                 0,
@@ -492,6 +573,13 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
         var dpi = GetDpiForWindow(Hwnd);
         if (dpi > 0) ScaleFactor = dpi / 96f;
+
+        if (_chromeMode == WindowChromeMode.Borderless)
+        {
+            // Trigger WM_NCCALCSIZE now that Hwnd is registered so the OS titlebar & frame disappear before ShowWindow.
+            _ = SetWindowPos(Hwnd, 0, 0, 0, winWidth, winHeight, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            ApplyWin11CornerPreference();
+        }
 
         RECT actualClient;
         if (GetClientRect(Hwnd, &actualClient) != 0)
@@ -1103,7 +1191,8 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             Bottom = Math.Max(1, (int)MathF.Round(logicalHeight * ScaleFactor))
         };
         var requested = rect;
-        if (AdjustWindowRectExForDpi(&rect, WS_OVERLAPPEDWINDOW, 0, 0, dpi) == 0
+        if (_chromeMode == WindowChromeMode.System
+            && AdjustWindowRectExForDpi(&rect, WS_OVERLAPPEDWINDOW, 0, 0, dpi) == 0
             && AdjustWindowRectEx(&rect, WS_OVERLAPPEDWINDOW, 0, 0) == 0)
         {
             rect = requested;
@@ -1128,6 +1217,15 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         }
     }
 
+    /// <summary>Maximizes the window via Win32 <c>ShowWindow(SW_MAXIMIZE)</c>.</summary>
+    public void Maximize()
+    {
+        if (Hwnd != 0 && !IsClosing)
+        {
+            _ = ShowWindow(Hwnd, SW_MAXIMIZE);
+        }
+    }
+
     /// <summary>Restores the window from minimized/maximized state via Win32 <c>ShowWindow(SW_RESTORE)</c>.</summary>
     public void Restore()
     {
@@ -1135,6 +1233,124 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         {
             _ = ShowWindow(Hwnd, SW_RESTORE);
         }
+    }
+
+    /// <summary>Toggles between maximized and normal window state.</summary>
+    public void ToggleMaximize()
+    {
+        if (IsMaximized || (Hwnd != 0 && IsZoomed(Hwnd) != 0))
+        {
+            Restore();
+        }
+        else
+        {
+            Maximize();
+        }
+    }
+
+    /// <summary>Starts the native Win32 caption drag loop (preserving Windows 11 Aero Snap and live modal rendering).</summary>
+    public void BeginMoveDrag()
+    {
+        if (Hwnd == 0 || IsClosing) return;
+        _ = ReleaseCapture();
+        _ = SendMessageW(Hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+    }
+
+    /// <summary>Starts a native Win32 border/corner resize loop along <paramref name="edge"/>.</summary>
+    public void BeginResizeDrag(WindowResizeEdge edge)
+    {
+        if (Hwnd == 0 || IsClosing || edge == WindowResizeEdge.None) return;
+        var ht = MapResizeEdgeToHitTest(edge);
+        if (ht == HTCLIENT) return;
+        _ = ReleaseCapture();
+        _ = SendMessageW(Hwnd, WM_NCLBUTTONDOWN, ht, 0);
+    }
+
+    /// <summary>
+    /// Evaluates borderless Win32 <c>WM_NCHITTEST</c> hit codes in logical client coordinates (pure C#, testable headless).
+    /// </summary>
+    public static nuint EvaluateBorderlessHitTest(
+        float logicalX,
+        float logicalY,
+        float logicalWidth,
+        float logicalHeight,
+        bool isMaximized,
+        float resizeBorderThickness,
+        float resizeCornerThickness,
+        LayoutRect? maximizeButtonRect)
+    {
+        if (!isMaximized && logicalWidth > 0f && logicalHeight > 0f)
+        {
+            var edge = MathF.Max(2f, resizeBorderThickness);
+            var corner = MathF.Max(edge, resizeCornerThickness);
+
+            var onLeft = logicalX >= 0f && logicalX < edge;
+            var onRight = logicalX <= logicalWidth && logicalX >= logicalWidth - edge;
+            var onTop = logicalY >= 0f && logicalY < edge;
+            var onBottom = logicalY <= logicalHeight && logicalY >= logicalHeight - edge;
+
+            var nearLeft = logicalX >= 0f && logicalX < corner;
+            var nearRight = logicalX <= logicalWidth && logicalX >= logicalWidth - corner;
+            var nearTop = logicalY >= 0f && logicalY < corner;
+            var nearBottom = logicalY <= logicalHeight && logicalY >= logicalHeight - corner;
+
+            if ((onLeft && nearTop) || (onTop && nearLeft)) return HTTOPLEFT;
+            if ((onRight && nearTop) || (onTop && nearRight)) return HTTOPRIGHT;
+            if ((onLeft && nearBottom) || (onBottom && nearLeft)) return HTBOTTOMLEFT;
+            if ((onRight && nearBottom) || (onBottom && nearRight)) return HTBOTTOMRIGHT;
+            if (onTop) return HTTOP;
+            if (onBottom) return HTBOTTOM;
+            if (onLeft) return HTLEFT;
+            if (onRight) return HTRIGHT;
+        }
+
+        if (maximizeButtonRect is { Width: > 0f, Height: > 0f } maxRect
+            && maxRect.Contains(logicalX, logicalY))
+        {
+            return HTMAXBUTTON;
+        }
+
+        return HTCLIENT;
+    }
+
+    /// <summary>Maps a <see cref="WindowResizeEdge"/> bitmask to its corresponding Win32 <c>HT*</c> hit-test code.</summary>
+    public static nuint MapResizeEdgeToHitTest(WindowResizeEdge edge) => edge switch
+    {
+        WindowResizeEdge.TopLeft => HTTOPLEFT,
+        WindowResizeEdge.TopRight => HTTOPRIGHT,
+        WindowResizeEdge.BottomLeft => HTBOTTOMLEFT,
+        WindowResizeEdge.BottomRight => HTBOTTOMRIGHT,
+        WindowResizeEdge.Top => HTTOP,
+        WindowResizeEdge.Bottom => HTBOTTOM,
+        WindowResizeEdge.Left => HTLEFT,
+        WindowResizeEdge.Right => HTRIGHT,
+        _ => HTCLIENT
+    };
+
+    private void ApplyWin11CornerPreference()
+    {
+        if (_chromeMode != WindowChromeMode.Borderless || Hwnd == 0 || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+        {
+            return;
+        }
+
+        var isFlat = _windowState is WindowVisualState.Maximized or WindowVisualState.FullScreen || IsZoomed(Hwnd) != 0;
+        var pref = isFlat ? DWMWCP_DONOTROUND : DWMWCP_ROUND;
+        _ = DwmSetWindowAttribute(Hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref, sizeof(int));
+    }
+
+    private void UpdateMaximizeNcHover(bool hovered)
+    {
+        if (_isMaximizeNcHovered == hovered) return;
+        _isMaximizeNcHovered = hovered;
+        MaximizeButtonNcHoverChanged?.Invoke(hovered);
+    }
+
+    private void UpdateWindowState(WindowVisualState next)
+    {
+        if (_windowState == next) return;
+        _windowState = next;
+        WindowStateChanged?.Invoke(next);
     }
 
     /// <summary>
@@ -1163,7 +1379,8 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             Bottom = Math.Max(1, (int)MathF.Round(targetLogicalH * newScale))
         };
         var fallback = suggested;
-        if (AdjustWindowRectExForDpi(&suggested, WS_OVERLAPPEDWINDOW, 0, 0, newDpi) == 0
+        if (_chromeMode == WindowChromeMode.System
+            && AdjustWindowRectExForDpi(&suggested, WS_OVERLAPPEDWINDOW, 0, 0, newDpi) == 0
             && AdjustWindowRectEx(&suggested, WS_OVERLAPPEDWINDOW, 0, 0) == 0)
         {
             suggested = fallback;
@@ -1261,7 +1478,58 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 }
                 return 0;
 
+            case WM_NCCALCSIZE when _chromeMode == WindowChromeMode.Borderless && wParam != 0 && lParam != 0:
+                // Extend client area across the entire window while retaining native DWM frame & Snap semantics.
+                // When maximized, clamp the oversized window frame back to the monitor's work area so edges never clip off-screen.
+                if (IsZoomed(hwnd) != 0)
+                {
+                    var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                    var info = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
+                    if (monitor != 0 && GetMonitorInfoW(monitor, &info) != 0)
+                    {
+                        *(RECT*)lParam = info.rcWork;
+                    }
+                }
+                return 0;
+
+            case WM_GETMINMAXINFO when lParam != 0 && (_minLogicalWidth > 0f || _minLogicalHeight > 0f):
+                var mmi = (MINMAXINFO*)lParam;
+                if (_minLogicalWidth > 0f)
+                {
+                    mmi->ptMinTrackSize.X = Math.Max(1, (int)MathF.Round(_minLogicalWidth * ScaleFactor));
+                }
+                if (_minLogicalHeight > 0f)
+                {
+                    mmi->ptMinTrackSize.Y = Math.Max(1, (int)MathF.Round(_minLogicalHeight * ScaleFactor));
+                }
+                return 0;
+
+            case WM_NCHITTEST when _chromeMode == WindowChromeMode.Borderless:
+                var (screenX, screenY) = Win32InputDecoder.DecodeSignedPoint(lParam);
+                var hitPt = new POINT { X = screenX, Y = screenY };
+                _ = ScreenToClient(hwnd, &hitPt);
+                var invHitScale = 1f / MathF.Max(0.5f, ScaleFactor);
+                var htResult = EvaluateBorderlessHitTest(
+                    hitPt.X * invHitScale,
+                    hitPt.Y * invHitScale,
+                    LogicalWidth,
+                    LogicalHeight,
+                    isMaximized: _windowState == WindowVisualState.Maximized || IsZoomed(hwnd) != 0,
+                    _resizeBorderThickness,
+                    _resizeCornerThickness,
+                    MaximizeButtonRectProvider?.Invoke());
+                UpdateMaximizeNcHover(htResult == HTMAXBUTTON);
+                return (nint)htResult;
+
+            case WM_NCMOUSELEAVE when _chromeMode == WindowChromeMode.Borderless:
+                UpdateMaximizeNcHover(false);
+                break;
+
             case WM_NCLBUTTONDOWN:
+                if (_chromeMode == WindowChromeMode.Borderless && wParam == HTMAXBUTTON)
+                {
+                    return 0;
+                }
                 if (IsModalNonClientHitTest(wParam))
                 {
                     EnterModalHeartbeat();
@@ -1275,6 +1543,11 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                     }
                 }
                 break;
+
+            case WM_NCLBUTTONUP when _chromeMode == WindowChromeMode.Borderless && wParam == HTMAXBUTTON:
+                UpdateMaximizeNcHover(false);
+                ToggleMaximize();
+                return 0;
 
             case WM_NCRBUTTONDOWN:
                 if (wParam == HTCAPTION || wParam == HTSYSMENU)
@@ -1393,6 +1666,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 {
                     var changed = !IsMinimized || PhysicalWidth != 0 || PhysicalHeight != 0;
                     IsMinimized = true;
+                    UpdateWindowState(WindowVisualState.Minimized);
                     PhysicalWidth = 0;
                     PhysicalHeight = 0;
                     _ = _compositionSurface?.UpdateHostSize(0, 0, allowShrink: false);
@@ -1406,6 +1680,11 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 {
                     var wasMinimized = IsMinimized;
                     IsMinimized = false;
+                    var nextState = (wParam == SIZE_MAXIMIZED || IsZoomed(hwnd) != 0)
+                        ? WindowVisualState.Maximized
+                        : WindowVisualState.Normal;
+                    UpdateWindowState(nextState);
+                    ApplyWin11CornerPreference();
                     if (wasMinimized || w != PhysicalWidth || h != PhysicalHeight)
                     {
                         PhysicalWidth = w;
@@ -1887,6 +2166,25 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public uint cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MINMAXINFO
+    {
+        public POINT ptReserved;
+        public POINT ptMaxSize;
+        public POINT ptMaxPosition;
+        public POINT ptMinTrackSize;
+        public POINT ptMaxTrackSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct MSG
     {
         public nint hwnd;
@@ -2003,6 +2301,21 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     [LibraryImport("user32.dll")]
     private static partial int ReleaseCapture();
+
+    [LibraryImport("user32.dll")]
+    private static partial int IsZoomed(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint MonitorFromWindow(nint hWnd, uint dwFlags);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint MonitorFromPoint(POINT pt, uint dwFlags);
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetMonitorInfoW(nint hMonitor, MONITORINFO* lpmi);
+
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmSetWindowAttribute(nint hwnd, int dwAttribute, int* pvAttribute, int cbAttribute);
 
     [LibraryImport("imm32.dll")]
     private static partial nint ImmGetContext(nint hWnd);

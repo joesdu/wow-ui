@@ -274,6 +274,50 @@ internal static class GalleryOverlaySmokeRunner
         RenderFrames(4);
 
         // =====================================================================
+        // 0. BORDERLESS WINDOW CHROME & TITLEBAR (Windows / macOS Traffic Lights / Linux CSD + Actions Left of Minimize)
+        // =====================================================================
+        Console.WriteLine("[OverlaySmoke] --- Testing Borderless Window Chrome & TitleBar ---");
+        Assert(window.ChromeMode == WindowChromeMode.Borderless, "Gallery runs in Borderless chrome mode");
+        Assert(gallery.TitleBar is not null, "AntWindowTitleBar is mounted");
+        var titleBar = gallery.TitleBar!;
+        var winMinBox = OverlayPositioner.ComputeNodeViewportRect(arena, titleBar.MinimizeButtonNode);
+        var winMaxBox = OverlayPositioner.ComputeNodeViewportRect(arena, titleBar.MaximizeButtonNode);
+        var winCloseBox = OverlayPositioner.ComputeNodeViewportRect(arena, titleBar.CloseButtonNode);
+        var titleActions = FindByClass(titleBar.BarNode, "ant-titlebar-actions");
+        var actionsBox = OverlayPositioner.ComputeNodeViewportRect(arena, titleActions);
+        Assert(actionsBox.Right <= winMinBox.X + 1f && winMinBox.X < winMaxBox.X && winMaxBox.X < winCloseBox.X,
+            "Windows titlebar places extensible ActionsSlot strictly left of Minimize/Maximize/Close",
+            $"actionsRight={actionsBox.Right:F1}, minX={winMinBox.X:F1}, maxX={winMaxBox.X:F1}, closeX={winCloseBox.X:F1}");
+        Assert(window.MaximizeButtonRectProvider?.Invoke() is { Width: > 20f, Height: > 20f },
+            "Win11 HTMAXBUTTON Snap Layout rect provider is active");
+
+        // Switch live to macOS Traffic Lights via ActionsSlot button!
+        ClickNode(FindByText(titleBar.BarNode, "macOS"), "TitleBar:Switch macOS Chrome");
+        Assert(titleBar.EffectiveChromeStyle == WindowChromeStyle.MacOS, "TitleBar switched to macOS style");
+        var macCloseBox = OverlayPositioner.ComputeNodeViewportRect(arena, titleBar.CloseButtonNode);
+        var macMinBox = OverlayPositioner.ComputeNodeViewportRect(arena, titleBar.MinimizeButtonNode);
+        var macMaxBox = OverlayPositioner.ComputeNodeViewportRect(arena, titleBar.MaximizeButtonNode);
+        Assert(macCloseBox.X < macMinBox.X && macMinBox.X < macMaxBox.X && macMaxBox.Right < 90f,
+            "macOS red/yellow/green traffic lights render on the left edge",
+            $"closeX={macCloseBox.X:F1}, minX={macMinBox.X:F1}, maxRight={macMaxBox.Right:F1}");
+
+        // Switch live to Linux CSD style via ActionsSlot button!
+        ClickNode(FindByText(titleBar.BarNode, "Linux"), "TitleBar:Switch Linux Chrome");
+        Assert(titleBar.EffectiveChromeStyle == WindowChromeStyle.Linux, "TitleBar switched to Linux CSD style");
+        var linuxCloseBox = OverlayPositioner.ComputeNodeViewportRect(arena, titleBar.CloseButtonNode);
+        Assert(linuxCloseBox.Right > 1300f, "Linux circular caption controls render on the right edge");
+
+        // Switch back to Windows style and test real Win32 Maximize -> Restore cycle
+        ClickNode(FindByText(titleBar.BarNode, "Win"), "TitleBar:Switch Windows Chrome");
+        Assert(titleBar.EffectiveChromeStyle == WindowChromeStyle.Windows, "TitleBar restored to Windows style");
+        window.Maximize();
+        RenderFrames(3);
+        Assert(window.IsMaximized && titleBar.IsWindowMaximized, "Borderless Win32 window maximizes and syncs TitleBar icon");
+        window.Restore();
+        RenderFrames(3);
+        Assert(!window.IsMaximized && !titleBar.IsWindowMaximized, "Borderless Win32 window restores cleanly");
+
+        // =====================================================================
         // 1. FEEDBACK PAGE: Modal, Drawer (Right/Left/Bottom), Popconfirm, Popover, Tooltip, Message, Notification
         // =====================================================================
         ClickNode(FindByText(gallery.NavMenu!.RootNode, "Feedback"), "Nav:Feedback");

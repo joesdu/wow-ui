@@ -251,6 +251,10 @@ public sealed class CrossPlatformDesktopTests
     private sealed class FakeDesktopWindow : INativeDesktopWindow
     {
         public TargetPlatformKind Platform { get; init; } = TargetPlatformKind.Linux;
+        public WindowChromeMode ChromeMode { get; init; } = WindowChromeMode.System;
+        public WindowVisualState WindowState { get; private set; } = WindowVisualState.Normal;
+        public bool UsesNativeTrafficLights { get; init; }
+        public float NativeTitleBarHeight { get; init; }
         public nint NativeWindowHandle => 0x1234;
         public int UiThreadId => Environment.CurrentManagedThreadId;
         public int PhysicalWidth { get; private set; } = 960;
@@ -265,6 +269,9 @@ public sealed class CrossPlatformDesktopTests
         public bool IsDisposed { get; private set; }
 
         public event Action? Destroying;
+        public event Action<WindowVisualState>? WindowStateChanged;
+        public Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
+        public event Action<bool>? MaximizeButtonNcHoverChanged;
         public event Action<int, int, float>? Resized;
         public event Action<bool>? MinimizedStateChanged;
         public event Action<float>? DpiChanged;
@@ -303,11 +310,16 @@ public sealed class CrossPlatformDesktopTests
         public void PostWakeUp() { }
         public void RequestClose() => IsClosing = true;
         public bool SetClientSize(int logicalWidth, int logicalHeight) { TriggerResize(logicalWidth, logicalHeight, ScaleFactor); return true; }
-        public void Minimize() { IsMinimized = true; MinimizedStateChanged?.Invoke(true); }
-        public void Restore() { IsMinimized = false; MinimizedStateChanged?.Invoke(false); }
+        public void Minimize() { IsMinimized = true; WindowState = WindowVisualState.Minimized; WindowStateChanged?.Invoke(WindowState); MinimizedStateChanged?.Invoke(true); }
+        public void Maximize() { IsMinimized = false; WindowState = WindowVisualState.Maximized; WindowStateChanged?.Invoke(WindowState); }
+        public void Restore() { IsMinimized = false; WindowState = WindowVisualState.Normal; WindowStateChanged?.Invoke(WindowState); MinimizedStateChanged?.Invoke(false); }
+        public void BeginMoveDrag() { }
+        public void BeginResizeDrag(WindowResizeEdge edge) { _ = edge; }
 
         public void SuppressUnusedEventWarnings()
         {
+            WindowStateChanged?.Invoke(WindowState);
+            MaximizeButtonNcHoverChanged?.Invoke(false);
             DpiChanged?.Invoke(ScaleFactor);
             PointerMoved?.Invoke(0f, 0f);
             PointerDown?.Invoke(0f, 0f);

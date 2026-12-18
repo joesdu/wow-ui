@@ -112,3 +112,51 @@ public readonly record struct SplitterToken(
         return patch.HasAnyOverride ? patch.ApplyTo(in defaults) : defaults;
     }
 }
+
+/// <summary>
+/// Cross-platform borderless window title bar Component Token for <see cref="AntWindowTitleBar"/>
+/// adapting seamlessly across Windows Fluent, macOS Traffic Lights, and Linux CSD caption styles.
+/// </summary>
+[DesignToken]
+public readonly record struct WindowTitleBarToken(
+    AliasToken Alias,
+    float Height,
+    ColorRgba Bg,
+    ColorRgba BorderColor,
+    ColorRgba TitleColor,
+    ColorRgba CaptionColor,
+    ColorRgba CaptionHoverBg,
+    ColorRgba CloseHoverBg,
+    ColorRgba CloseHoverColor,
+    ColorRgba LinuxCloseHoverBg,
+    ColorRgba TrafficCloseBg,
+    ColorRgba TrafficCloseBorder,
+    ColorRgba TrafficMinimizeBg,
+    ColorRgba TrafficMinimizeBorder,
+    ColorRgba TrafficMaximizeBg,
+    ColorRgba TrafficMaximizeBorder) : IComponentToken<WindowTitleBarToken>
+{
+    static WindowTitleBarToken IComponentToken<WindowTitleBarToken>.FromAlias(in AliasToken alias) => FromAlias(in alias, default);
+
+    public static WindowTitleBarToken FromAlias(in AliasToken alias, in WindowTitleBarTokenPatch patch = default)
+    {
+        var defaults = new WindowTitleBarToken(
+            Alias: alias,
+            Height: 36f,
+            Bg: alias.ColorBgContainer,
+            BorderColor: alias.ColorBorderSecondary,
+            TitleColor: alias.ColorTextHeading,
+            CaptionColor: alias.ColorTextSecondary,
+            CaptionHoverBg: alias.ColorFillTertiary,
+            CloseHoverBg: ColorRgba.FromHex("#E81123"),
+            CloseHoverColor: ColorRgba.FromHex("#FFFFFF"),
+            LinuxCloseHoverBg: ColorRgba.FromHex("#E04F5F"),
+            TrafficCloseBg: ColorRgba.FromHex("#FF5F56"),
+            TrafficCloseBorder: ColorRgba.FromHex("#E0443E"),
+            TrafficMinimizeBg: ColorRgba.FromHex("#FFBD2E"),
+            TrafficMinimizeBorder: ColorRgba.FromHex("#DEA123"),
+            TrafficMaximizeBg: ColorRgba.FromHex("#27C93F"),
+            TrafficMaximizeBorder: ColorRgba.FromHex("#1AAB29"));
+        return patch.HasAnyOverride ? patch.ApplyTo(in defaults) : defaults;
+    }
+}

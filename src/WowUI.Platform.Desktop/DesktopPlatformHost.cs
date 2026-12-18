@@ -79,11 +79,12 @@ public sealed class DesktopPlatformHost : IPlatformHost
         string title,
         int logicalWidth = 960,
         int logicalHeight = 640,
-        bool enableDirectComposition = true)
+        bool enableDirectComposition = true,
+        WindowCreateOptions? options = null)
     {
         if (OperatingSystem.IsWindows())
         {
-            var win32 = new Win32NativeWindow(title, logicalWidth, logicalHeight, enableDirectComposition);
+            var win32 = new Win32NativeWindow(title, logicalWidth, logicalHeight, enableDirectComposition, options);
             var tray = new Win32SystemTrayIcon(title);
             var notifications = new Win32NotificationCenter(displayName: title, fallbackTray: tray);
             return new DesktopPlatformHost(
@@ -97,7 +98,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
 
         if (OperatingSystem.IsMacOS())
         {
-            var macWindow = new MacOsNativeWindow(title, logicalWidth, logicalHeight);
+            var macWindow = new MacOsNativeWindow(title, logicalWidth, logicalHeight, options);
             return new DesktopPlatformHost(
                 macWindow,
                 new MacOsClipboard(),
@@ -112,7 +113,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
             var session = LinuxSessionDetector.Detect();
             if (session.Backend == LinuxDisplayServer.Wayland)
             {
-                var wlWindow = new LinuxWaylandWindow(title, logicalWidth, logicalHeight);
+                var wlWindow = new LinuxWaylandWindow(title, logicalWidth, logicalHeight, options);
                 return new DesktopPlatformHost(
                     wlWindow,
                     new LinuxClipboard(LinuxDisplayServer.Wayland),
@@ -124,7 +125,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
 
             if (session.Backend == LinuxDisplayServer.X11)
             {
-                var x11Window = new LinuxX11Window(title, logicalWidth, logicalHeight);
+                var x11Window = new LinuxX11Window(title, logicalWidth, logicalHeight, options);
                 return new DesktopPlatformHost(
                     x11Window,
                     new LinuxClipboard(LinuxDisplayServer.X11),
