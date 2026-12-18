@@ -7,7 +7,17 @@ namespace WowUI.AntDesign;
 public partial class AntInputSearch
 {
     private readonly ScopedState<string> _uncontrolled = new(string.Empty);
+    private readonly ScopedState<bool> _focused = new(false);
     private NodeId _inputNode = NodeId.None;
+
+    /// <summary>Inner <see cref="ElementTag.Input"/> node receiving keyboard, focus, and text events.</summary>
+    public NodeId InputNode => _inputNode;
+
+    /// <summary>True while the inner search input holds focus.</summary>
+    public bool IsFocused => _focused.Value;
+
+    /// <summary>True when placeholder hint text is currently displayed.</summary>
+    public bool IsShowingPlaceholder => string.IsNullOrEmpty(Query) && !string.IsNullOrEmpty(Placeholder);
 
     public string Query
     {
@@ -55,6 +65,22 @@ public partial class AntInputSearch
         AttachArena(ctx.Arena);
         _uncontrolled.Value = DefaultValue ?? string.Empty;
         _uncontrolled.Attach(ref disposables);
+        _focused.Attach(ref disposables);
+    }
+
+    private void HandleFocus()
+    {
+        if (Disabled) return;
+        _focused.Value = true;
+        if (MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
+        {
+            TextInputStateTable.For(arena).SetPlaceholderState(arena, _inputNode, IsShowingPlaceholder, bumpActivity: true);
+        }
+    }
+
+    private void HandleBlur()
+    {
+        _focused.Value = false;
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
@@ -66,8 +92,13 @@ public partial class AntInputSearch
             var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
             disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
             {
+                var showingPlaceholder = IsShowingPlaceholder;
                 var display = string.IsNullOrEmpty(Query) ? (Placeholder ?? string.Empty) : Query;
-                if (arena.IsAlive(inputNode)) arena.SetText(inputNode, display);
+                if (arena.IsAlive(inputNode))
+                {
+                    arena.SetText(inputNode, display);
+                    TextInputStateTable.For(arena).SetPlaceholderState(arena, inputNode, showingPlaceholder, bumpActivity: true);
+                }
             }, scheduler));
 
             void HandleTextInput(RoutedEvent evt)
@@ -79,6 +110,7 @@ public partial class AntInputSearch
             arena.AddEventListener(inputNode, EventKind.TextInput, HandleTextInput);
             disposables.Add(new ActionDisposable(() =>
             {
+                TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
                 if (arena.IsAlive(inputNode)) arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
             }));
         }

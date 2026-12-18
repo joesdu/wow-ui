@@ -17,12 +17,16 @@
 <template>
   <div ref={_anchorNode}
        class="ant-mentions"
+       class:ant-mentions-focused={IsFocused}
        class:ant-mentions-error={Status == AntFormStatus.Error}
        class:ant-mentions-warning={Status == AntFormStatus.Warning}
        state:disabled={Disabled}>
     <input ref={_inputNode}
            class="ant-mentions-input"
+           class:ant-mentions-placeholder={IsShowingPlaceholder}
            state:disabled={Disabled}
+           onFocus={HandleFocus}
+           onBlur={HandleBlur}
            onKeyDown={HandleKeyDown} />
   </div>
 </template>
@@ -42,6 +46,10 @@
     border-color: {token.HoverBorderColor};
   }
 
+  &.ant-mentions-focused {
+    border-color: {token.ActiveBorderColor};
+  }
+
   &.ant-mentions-error {
     border-color: {token.Alias.ColorError};
   }
@@ -55,6 +63,10 @@
   flex-grow: 1;
   color: {token.Alias.ColorText};
   font-size: {token.Alias.FontSize};
+
+  &.ant-mentions-placeholder {
+    color: {token.PlaceholderColor};
+  }
 }
 
 .ant-mentions-dropdown {

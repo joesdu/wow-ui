@@ -22,9 +22,13 @@
        class:ant-otp-error={Status == AntFormStatus.Error}
        state:disabled={Disabled}
        tabindex={Disabled ? -1 : 0}
+       onFocus={HandleFocus}
+       onBlur={HandleBlur}
        onKeyDown={HandleKeyDown}>
     @for (var cell in Cells; key: cell.Index) {
-      <div class="ant-otp-input" class:ant-otp-input-filled={cell.HasChar}>
+      <div class="ant-otp-input"
+           class:ant-otp-input-filled={cell.HasChar}
+           class:ant-otp-input-active={IsFocused && cell.Index == ActiveCellIndex}>
         <text class="ant-otp-char">{cell.Display}</text>
       </div>
     }
@@ -53,6 +57,10 @@
 
   &.ant-otp-input-filled {
     border-color: {token.Alias.ColorPrimary};
+  }
+
+  &.ant-otp-input-active {
+    border-color: {token.ActiveBorderColor};
   }
 }
 

@@ -17,6 +17,7 @@ public sealed record AntAutoCompleteOption(string Value, string? Label = null, b
 public partial class AntAutoComplete
 {
     private readonly ScopedState<string> _uncontrolledText = new(string.Empty);
+    private readonly ScopedState<bool> _focused = new(false);
     private NodeId _anchorNode = NodeId.None;
     private NodeId _inputNode = NodeId.None;
     private PortalOverlayManager? _overlayManager;
@@ -55,6 +56,15 @@ public partial class AntAutoComplete
 
     /// <summary>Optional viewport rectangle for popup positioning (auto-detected from root arena bounds when unset).</summary>
     public LayoutRect ViewportRect { get; set; }
+
+    /// <summary>Inner <see cref="ElementTag.Input"/> node receiving keyboard, focus, and text events.</summary>
+    public NodeId InputNode => _inputNode;
+
+    /// <summary>True while the inner autocomplete input holds focus.</summary>
+    public bool IsFocused => _focused.Value;
+
+    /// <summary>True when placeholder hint text is currently displayed.</summary>
+    public bool IsShowingPlaceholder => string.IsNullOrEmpty(TextValue) && !string.IsNullOrEmpty(Placeholder);
 
     /// <summary>True while the suggestion dropdown is open.</summary>
     public bool IsDropdownOpen => _openEntry is not null;
@@ -139,6 +149,7 @@ public partial class AntAutoComplete
         AttachArena(ctx.Arena);
         _uncontrolledText.Value = DefaultValue ?? string.Empty;
         _uncontrolledText.Attach(ref disposables);
+        _focused.Attach(ref disposables);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
@@ -168,8 +179,13 @@ public partial class AntAutoComplete
             var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
             disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
             {
+                var showingPlaceholder = IsShowingPlaceholder;
                 var display = string.IsNullOrEmpty(TextValue) ? (Placeholder ?? string.Empty) : TextValue;
-                if (arena.IsAlive(inputNode)) arena.SetText(inputNode, display);
+                if (arena.IsAlive(inputNode))
+                {
+                    arena.SetText(inputNode, display);
+                    TextInputStateTable.For(arena).SetPlaceholderState(arena, inputNode, showingPlaceholder, bumpActivity: true);
+                }
             }, scheduler));
 
             void HandleTextInput(RoutedEvent evt)
@@ -181,6 +197,7 @@ public partial class AntAutoComplete
             arena.AddEventListener(inputNode, EventKind.TextInput, HandleTextInput);
             disposables.Add(new ActionDisposable(() =>
             {
+                TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
                 if (arena.IsAlive(inputNode)) arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
             }));
         }
@@ -250,8 +267,19 @@ public partial class AntAutoComplete
 
     private void HandleFocus()
     {
+        if (Disabled) return;
+        _focused.Value = true;
+        if (MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
+        {
+            TextInputStateTable.For(arena).SetPlaceholderState(arena, _inputNode, IsShowingPlaceholder, bumpActivity: true);
+        }
         if (_suppressFocusOpen) return;
         OpenDropdown();
+    }
+
+    private void HandleBlur()
+    {
+        _focused.Value = false;
     }
 
     private void HandleInputClick()

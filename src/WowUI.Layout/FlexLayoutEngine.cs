@@ -1001,7 +1001,7 @@ public sealed class FlexLayoutEngine
         float minH,
         float maxH)
     {
-        var isText = arena.GetTag(node) == ElementTag.Text || arena.GetText(node) is { Length: > 0 };
+        var isText = arena.GetTag(node) is ElementTag.Text or ElementTag.Input || arena.GetText(node) is { Length: > 0 };
         if (!isText)
         {
             var w = float.IsFinite(knownWidth) ? MathF.Max(0f, knownWidth) : ClampMinMax(insetsH, minW, maxW);
@@ -2215,7 +2215,7 @@ public sealed class FlexLayoutEngine
                 child = arena.GetTopology(child).NextSibling;
             }
         }
-        else if (arena.GetTag(container) == ElementTag.Text || arena.GetText(container) is { Length: > 0 })
+        else if (arena.GetTag(container) is ElementTag.Text or ElementTag.Input || arena.GetText(container) is { Length: > 0 })
         {
             var contentW = MathF.Max(0f, viewportW - spec.Padding.Horizontal);
             var maxTextW = ext.IsScrollableX ? float.PositiveInfinity : contentW;

@@ -42,6 +42,7 @@ public sealed partial class GalleryApp
                                 {
                                     Clipboard = _clipboard,
                                     ImeBridge = _imeBridge,
+                                    TextMeasurer = _pipeline?.TextMeasurer ?? EstimatedTextMeasurer.Instance,
                                     Value = "WowUI AntDesign",
                                     Placeholder = "Type text here...",
                                     AllowClear = true,
@@ -80,6 +81,7 @@ public sealed partial class GalleryApp
                                 _inputNumber = Track(new AntInputNumber
                                 {
                                     Clipboard = _clipboard,
+                                    TextMeasurer = _pipeline?.TextMeasurer ?? EstimatedTextMeasurer.Instance,
                                     Value = 42,
                                     Min = 0,
                                     Max = 100,

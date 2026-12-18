@@ -117,6 +117,10 @@ public sealed class GalleryInputRouter
         {
             _capturePointer?.Invoke();
             var focusTarget = FindNearestFocusable(_arena, hit);
+            if (focusTarget.IsNone)
+            {
+                focusTarget = FindContainedFocusableInput(_arena, hit);
+            }
             _activeStateNode = !focusTarget.IsNone ? focusTarget : hit;
             _arena.SetStateFlag(_activeStateNode, ElementStateFlags.Active, true);
             if (!focusTarget.IsNone)
@@ -305,6 +309,41 @@ public sealed class GalleryInputRouter
         return NodeId.None;
     }
 
+    private static NodeId FindContainedFocusableInput(NodeArena arena, NodeId node)
+    {
+        // Clicking padding, prefix, or empty area inside an input wrapper (AntInput, AntTextArea,
+        // AntInputPassword, AntInputNumber, AntAutoComplete, AntMentions) focuses its inner <input>.
+        var cur = node;
+        for (var depth = 0; depth < 3 && !cur.IsNone && arena.IsAlive(cur); depth++)
+        {
+            var child = arena.GetTopology(cur).FirstChild;
+            while (!child.IsNone)
+            {
+                if (arena.IsAlive(child) && arena.GetTag(child) == ElementTag.Input && arena.IsFocusable(child))
+                {
+                    return child;
+                }
+                child = arena.GetTopology(child).NextSibling;
+            }
+            cur = arena.GetTopology(cur).Parent;
+        }
+        return NodeId.None;
+    }
+
+    private static bool HasDirectFocusableInputChild(NodeArena arena, NodeId node)
+    {
+        var child = arena.GetTopology(node).FirstChild;
+        while (!child.IsNone)
+        {
+            if (arena.IsAlive(child) && arena.GetTag(child) == ElementTag.Input && arena.IsFocusable(child))
+            {
+                return true;
+            }
+            child = arena.GetTopology(child).NextSibling;
+        }
+        return false;
+    }
+
     private static CursorKind ResolveCursorForHit(NodeArena arena, NodeId hit)
     {
         var cur = hit;
@@ -315,6 +354,8 @@ public sealed class GalleryInputRouter
             if (tag == ElementTag.Button) return CursorKind.Hand;
             var name = arena.GetDebugName(cur);
             if (string.Equals(name, "ant-splitter-bar", StringComparison.Ordinal)) return CursorKind.ResizeEW;
+            if (name is not null && name.Contains("ant-otp", StringComparison.Ordinal) && arena.IsFocusable(cur)) return CursorKind.Text;
+            if (HasDirectFocusableInputChild(arena, cur)) return CursorKind.Text;
             if (arena.IsFocusable(cur)) return CursorKind.Hand;
             cur = arena.GetTopology(cur).Parent;
         }

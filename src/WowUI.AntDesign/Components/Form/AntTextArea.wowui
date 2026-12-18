@@ -18,13 +18,17 @@
 <template>
   <div class="ant-textarea-wrapper">
     <div class="ant-textarea-box"
+         class:ant-textarea-focused={IsFocused}
          class:ant-textarea-error={Status == AntFormStatus.Error}
          class:ant-textarea-warning={Status == AntFormStatus.Warning}
          state:disabled={Disabled}
          style:height={EffectiveHeight}>
       <input ref={_inputNode}
              class="ant-textarea-input"
+             class:ant-textarea-placeholder={IsShowingPlaceholder}
              state:disabled={Disabled}
+             onFocus={HandleFocus}
+             onBlur={HandleBlur}
              onKeyDown={HandleKeyDown} />
       @if (AllowClear && !Disabled && !ReadOnly && !string.IsNullOrEmpty(TextValue)) {
         <button class="ant-textarea-clear" tabindex="-1" onClick={Clear}>
@@ -56,6 +60,7 @@
 
   &:hover { border-color: {token.HoverBorderColor}; }
   &:disabled { opacity: 0.45; }
+  &.ant-textarea-focused { border-color: {token.ActiveBorderColor}; }
   &.ant-textarea-error { border-color: {token.Alias.ColorError}; }
   &.ant-textarea-warning { border-color: {token.Alias.ColorWarning}; }
 }
@@ -64,6 +69,8 @@
   flex-grow: 1;
   color: {token.Alias.ColorText};
   font-size: {token.Alias.FontSize};
+
+  &.ant-textarea-placeholder { color: {token.PlaceholderColor}; }
 }
 
 .ant-textarea-clear {

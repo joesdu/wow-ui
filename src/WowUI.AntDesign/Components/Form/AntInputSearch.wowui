@@ -18,7 +18,11 @@
   <div class="ant-input-search">
     <input ref={_inputNode}
            class="ant-input-search-input"
+           class:ant-input-search-focused={IsFocused}
+           class:ant-input-search-placeholder={IsShowingPlaceholder}
            state:disabled={Disabled}
+           onFocus={HandleFocus}
+           onBlur={HandleBlur}
            onKeyDown={HandleKeyDown} />
     @if (AllowClear && !Disabled && !string.IsNullOrEmpty(Query)) {
       <button class="ant-input-search-clear" tabindex="-1" onClick={Clear}>
@@ -41,6 +45,8 @@
 }
 
 .ant-input-search-input {
+  flex-direction: row;
+  align-items: center;
   flex-grow: 1;
   height: {token.ControlHeight};
   padding: 0px {token.PaddingInline};
@@ -49,6 +55,10 @@
   border-radius: {token.Alias.BorderRadius};
   background: {token.Bg};
   color: {token.Alias.ColorText};
+
+  &:hover { border-color: {token.HoverBorderColor}; }
+  &.ant-input-search-focused { border-color: {token.ActiveBorderColor}; }
+  &.ant-input-search-placeholder { color: {token.PlaceholderColor}; }
 }
 
 .ant-input-search-clear {

@@ -502,12 +502,19 @@ public sealed partial class AntInput : IAntFormStatusTarget
             ApplyInputDisplay(arena, _inputNode);
         }
 
+        void OnModelSelectionChanged()
+        {
+            SyncCaretVisualState(arena, _inputNode, forceActivityBump: true);
+        }
+
         _editModel.TextChanged += OnModelTextChanged;
         _editModel.CompositionChanged += OnModelCompositionChanged;
+        _editModel.SelectionChanged += OnModelSelectionChanged;
         disposables.Add(new ActionDisposable(() =>
         {
             _editModel.TextChanged -= OnModelTextChanged;
             _editModel.CompositionChanged -= OnModelCompositionChanged;
+            _editModel.SelectionChanged -= OnModelSelectionChanged;
         }));
 
         if (_imeBridge is { } ime)
@@ -523,6 +530,7 @@ public sealed partial class AntInput : IAntFormStatusTarget
             arena.ToggleClass(wrapper, AntInputStyles.ClassFocused, true);
             arena.SetStateFlag(wrapper, ElementStateFlags.Focus, true);
             StyleResolver.ResolveNode(arena, wrapper);
+            SyncCaretVisualState(arena, _inputNode, forceActivityBump: true);
             _imeBridge?.BeginTextInput(ComputeCaretRect(arena, _inputNode));
         }
 
@@ -534,6 +542,7 @@ public sealed partial class AntInput : IAntFormStatusTarget
             arena.SetStateFlag(wrapper, ElementStateFlags.Focus, false);
             StyleResolver.ResolveNode(arena, wrapper);
             _editModel.EndComposition();
+            SyncCaretVisualState(arena, _inputNode);
             _imeBridge?.EndTextInput();
         }
 
@@ -571,10 +580,42 @@ public sealed partial class AntInput : IAntFormStatusTarget
 
         var inputNode = _inputNode;
         var clearBtnNode = _clearBtnNode;
+
+        void HandleInputPointerDown(RoutedEvent evt)
+        {
+            if (_disabled || !arena.IsAlive(inputNode)) return;
+            var fontSize = arena.GetVisualStyle(inputNode).FontSize;
+            if (fontSize <= 0f) fontSize = 14f;
+            var vp = OverlayPositioner.ComputeNodeViewportRect(arena, inputNode);
+            ref var box = ref arena.GetBoxModel(inputNode);
+            var localX = evt.PointerX - (vp.X + box.Border.Left + box.Padding.Left);
+            _ = _editModel.MoveCaretToX(_textMeasurer, localX, fontSize, extendSelection: (evt.Modifiers & KeyModifiers.Shift) != 0);
+            SyncCaretVisualState(arena, inputNode, forceActivityBump: true);
+        }
+
+        void HandleWrapperPointerDown(RoutedEvent evt)
+        {
+            if (_disabled || !arena.IsAlive(inputNode)) return;
+            if (evt.Target == inputNode || evt.Target == clearBtnNode) return;
+            var vpInput = OverlayPositioner.ComputeNodeViewportRect(arena, inputNode);
+            var extend = (evt.Modifiers & KeyModifiers.Shift) != 0;
+            if (evt.PointerX <= vpInput.X)
+            {
+                _editModel.MoveHome(extendSelection: extend);
+            }
+            else
+            {
+                _editModel.MoveEnd(extendSelection: extend);
+            }
+            SyncCaretVisualState(arena, inputNode, forceActivityBump: true);
+        }
+
         arena.AddEventListener(inputNode, EventKind.Focus, HandleFocus);
         arena.AddEventListener(inputNode, EventKind.Blur, HandleBlur);
         arena.AddEventListener(inputNode, EventKind.TextInput, HandleTextInput);
         arena.AddEventListener(inputNode, EventKind.KeyDown, HandleKeyDown);
+        arena.AddEventListener(inputNode, EventKind.PointerDown, HandleInputPointerDown);
+        arena.AddEventListener(wrapper, EventKind.PointerDown, HandleWrapperPointerDown);
         arena.AddEventListener(clearBtnNode, EventKind.Click, HandleClearClick);
 
         disposables.Add(new ActionDisposable(() =>
@@ -584,12 +625,18 @@ public sealed partial class AntInput : IAntFormStatusTarget
                 _focused = false;
                 _imeBridge?.EndTextInput();
             }
+            TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
             if (arena.IsAlive(inputNode))
             {
                 arena.RemoveEventListener(inputNode, EventKind.Focus, HandleFocus);
                 arena.RemoveEventListener(inputNode, EventKind.Blur, HandleBlur);
                 arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
                 arena.RemoveEventListener(inputNode, EventKind.KeyDown, HandleKeyDown);
+                arena.RemoveEventListener(inputNode, EventKind.PointerDown, HandleInputPointerDown);
+            }
+            if (arena.IsAlive(wrapper))
+            {
+                arena.RemoveEventListener(wrapper, EventKind.PointerDown, HandleWrapperPointerDown);
             }
             if (arena.IsAlive(clearBtnNode))
             {
@@ -703,6 +750,7 @@ public sealed partial class AntInput : IAntFormStatusTarget
         {
             arena.SetStateFlag(inputNode, ElementStateFlags.Disabled, _disabled);
             arena.ToggleClass(inputNode, AntInputStyles.ClassDisabled, _disabled);
+            SyncCaretVisualState(arena, inputNode);
         }
     }
 
@@ -713,6 +761,26 @@ public sealed partial class AntInput : IAntFormStatusTarget
         arena.SetText(inputNode, DisplayedText);
         arena.ToggleClass(inputNode, AntInputStyles.ClassPlaceholder, showingPlaceholder);
         StyleResolver.ResolveNode(arena, inputNode);
+        SyncCaretVisualState(arena, inputNode, forceActivityBump: true);
+    }
+
+    private void SyncCaretVisualState(NodeArena arena, NodeId inputNode, bool forceActivityBump = false)
+    {
+        if (inputNode.IsNone || !arena.IsAlive(inputNode)) return;
+        var showingPlaceholder = IsShowingPlaceholder;
+        var caretIdx = showingPlaceholder ? 0 : _editModel.DisplayCaretIndex;
+        var selStart = showingPlaceholder || _editModel.IsComposing ? caretIdx : _editModel.SelectionStart;
+        var selEnd = showingPlaceholder || _editModel.IsComposing ? caretIdx : _editModel.SelectionEnd;
+        TextInputStateTable.For(arena).UpdateCaretAndSelection(
+            arena,
+            inputNode,
+            caretIdx,
+            selStart,
+            selEnd,
+            showingPlaceholder,
+            _readOnly,
+            hideCaret: _disabled,
+            forceActivityBump: forceActivityBump);
     }
 
     private void ApplyClearButtonVisibility(NodeArena arena, NodeId clearBtn)

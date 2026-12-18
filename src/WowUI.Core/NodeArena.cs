@@ -92,6 +92,7 @@ public sealed class NodeArena
     private Dictionary<EventKind, List<RoutedEventListener>>?[] _routedListeners;
     private Dictionary<int, NodeId>? _pointerCaptures;
     private Dictionary<int, NodeId>? _hoveredNodes;
+    private NodeId _focusedInputNode = NodeId.None;
     private int _listenerMutationVersion;
 
     private readonly Stack<int> _freeSlots = new();
@@ -341,6 +342,10 @@ public sealed class NodeArena
         }
 
         CleanupPointerTrackingOnDestroy(root, parent);
+        if (_focusedInputNode == root)
+        {
+            _focusedInputNode = NodeId.None;
+        }
 
         _alive[root.Index] = false;
         _debugNames[root.Index] = null;
@@ -428,6 +433,22 @@ public sealed class NodeArena
         return _classAtoms[id.Index] is { } set ? set : Array.Empty<ushort>();
     }
 
+    public NodeId FocusedInputNode
+    {
+        get
+        {
+            if (_focusedInputNode.IsNone) return NodeId.None;
+            if (!IsAlive(_focusedInputNode)
+                || _tags[_focusedInputNode.Index] != ElementTag.Input
+                || (_states[_focusedInputNode.Index] & (ElementStateFlags.Focus | ElementStateFlags.Disabled)) != ElementStateFlags.Focus)
+            {
+                _focusedInputNode = NodeId.None;
+                return NodeId.None;
+            }
+            return _focusedInputNode;
+        }
+    }
+
     public void SetStateFlag(NodeId id, ElementStateFlags flag, bool enabled)
     {
         EnsureAlive(id);
@@ -436,6 +457,17 @@ public sealed class NodeArena
         if (oldState != nextState)
         {
             _states[id.Index] = nextState;
+            if (_tags[id.Index] == ElementTag.Input)
+            {
+                if ((nextState & (ElementStateFlags.Focus | ElementStateFlags.Disabled)) == ElementStateFlags.Focus)
+                {
+                    _focusedInputNode = id;
+                }
+                else if (_focusedInputNode == id)
+                {
+                    _focusedInputNode = NodeId.None;
+                }
+            }
             MarkDirty(id, DirtyFlags.Style | DirtyFlags.Paint);
         }
     }

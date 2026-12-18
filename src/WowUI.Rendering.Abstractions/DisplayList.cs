@@ -404,6 +404,9 @@ public interface IRenderBackend : IDisposable
 
     /// <summary>Optional backend-provided rich text measurer supporting multi-style spans, ellipsis, maxLines, and baseline metrics.</summary>
     IRichTextMeasurer? RichTextMeasurer => null;
+
+    /// <summary>Optional backend-provided caret and selection geometry measurer matching rendered paragraphs.</summary>
+    ITextCaretMeasurer? CaretMeasurer => null;
 }
 
 /// <summary>Zero-allocation per-frame telemetry struct feeding F12 DevTools Performance Profiler.</summary>

@@ -1,6 +1,7 @@
 using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Style;
 
@@ -124,6 +125,7 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
 {
     private readonly TextEditModel _editModel = new();
     private IClipboard _clipboard = new InMemoryClipboard();
+    private ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
 
     private double? _value;
     private double _min = double.NegativeInfinity;
@@ -160,6 +162,13 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
     {
         get => _clipboard;
         set => _clipboard = value ?? new InMemoryClipboard();
+    }
+
+    /// <summary>Text measurer used for click-to-position caret hit-testing.</summary>
+    public ITextMeasurer TextMeasurer
+    {
+        get => _textMeasurer;
+        set => _textMeasurer = value ?? EstimatedTextMeasurer.Instance;
     }
 
     /// <summary>Current numeric value (clamped to [<see cref="Min"/>, <see cref="Max"/>] and rounded to <see cref="Precision"/>).</summary>
@@ -411,6 +420,7 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
             arena.ToggleClass(wrapper, AntInputNumberStyles.ClassFocused, true);
             arena.SetStateFlag(wrapper, ElementStateFlags.Focus, true);
             StyleResolver.ResolveNode(arena, wrapper);
+            SyncCaretVisualState(arena, _inputNode, forceActivityBump: true);
         }
 
         void HandleBlur(RoutedEvent evt)
@@ -422,6 +432,7 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
             arena.SetStateFlag(wrapper, ElementStateFlags.Focus, false);
             _ = CommitText();
             StyleResolver.ResolveNode(arena, wrapper);
+            SyncCaretVisualState(arena, _inputNode);
         }
 
         void HandleTextInput(RoutedEvent evt)
@@ -479,21 +490,41 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
         var inputNode = _inputNode;
         var upBtnNode = _upBtnNode;
         var downBtnNode = _downBtnNode;
+
+        void OnModelSelectionChanged() => SyncCaretVisualState(arena, inputNode, forceActivityBump: true);
+
+        void HandleInputPointerDown(RoutedEvent evt)
+        {
+            if (_disabled || !arena.IsAlive(inputNode)) return;
+            var fontSize = arena.GetVisualStyle(inputNode).FontSize;
+            if (fontSize <= 0f) fontSize = 14f;
+            var vp = OverlayPositioner.ComputeNodeViewportRect(arena, inputNode);
+            ref var box = ref arena.GetBoxModel(inputNode);
+            var localX = evt.PointerX - (vp.X + box.Border.Left + box.Padding.Left);
+            _ = _editModel.MoveCaretToX(_textMeasurer, localX, fontSize, extendSelection: (evt.Modifiers & KeyModifiers.Shift) != 0);
+            SyncCaretVisualState(arena, inputNode, forceActivityBump: true);
+        }
+
+        _editModel.SelectionChanged += OnModelSelectionChanged;
         arena.AddEventListener(inputNode, EventKind.Focus, HandleFocus);
         arena.AddEventListener(inputNode, EventKind.Blur, HandleBlur);
         arena.AddEventListener(inputNode, EventKind.TextInput, HandleTextInput);
         arena.AddEventListener(inputNode, EventKind.KeyDown, HandleKeyDown);
+        arena.AddEventListener(inputNode, EventKind.PointerDown, HandleInputPointerDown);
         arena.AddEventListener(upBtnNode, EventKind.Click, HandleUpClick);
         arena.AddEventListener(downBtnNode, EventKind.Click, HandleDownClick);
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _editModel.SelectionChanged -= OnModelSelectionChanged;
+            TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
             if (arena.IsAlive(inputNode))
             {
                 arena.RemoveEventListener(inputNode, EventKind.Focus, HandleFocus);
                 arena.RemoveEventListener(inputNode, EventKind.Blur, HandleBlur);
                 arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
                 arena.RemoveEventListener(inputNode, EventKind.KeyDown, HandleKeyDown);
+                arena.RemoveEventListener(inputNode, EventKind.PointerDown, HandleInputPointerDown);
             }
             if (arena.IsAlive(upBtnNode))
             {
@@ -665,6 +696,7 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
         {
             arena.SetStateFlag(_inputNode, ElementStateFlags.Disabled, _disabled);
             arena.ToggleClass(_inputNode, AntInputNumberStyles.ClassDisabled, _disabled);
+            SyncCaretVisualState(arena, _inputNode);
         }
         ApplyStepButtonStates(arena);
     }
@@ -691,6 +723,26 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
         arena.SetText(inputNode, hasText ? _editModel.Text : (_placeholder ?? string.Empty));
         arena.ToggleClass(inputNode, AntInputNumberStyles.ClassPlaceholder, !hasText && !string.IsNullOrEmpty(_placeholder));
         StyleResolver.ResolveNode(arena, inputNode);
+        SyncCaretVisualState(arena, inputNode, forceActivityBump: true);
+    }
+
+    private void SyncCaretVisualState(NodeArena arena, NodeId inputNode, bool forceActivityBump = false)
+    {
+        if (inputNode.IsNone || !arena.IsAlive(inputNode)) return;
+        var showingPlaceholder = string.IsNullOrEmpty(_editModel.Text) && !string.IsNullOrEmpty(_placeholder);
+        var caretIdx = showingPlaceholder ? 0 : _editModel.DisplayCaretIndex;
+        var selStart = showingPlaceholder ? 0 : _editModel.SelectionStart;
+        var selEnd = showingPlaceholder ? 0 : _editModel.SelectionEnd;
+        TextInputStateTable.For(arena).UpdateCaretAndSelection(
+            arena,
+            inputNode,
+            caretIdx,
+            selStart,
+            selEnd,
+            showingPlaceholder,
+            _readOnly,
+            hideCaret: _disabled,
+            forceActivityBump: forceActivityBump);
     }
 
     private void ApplyControlsVisibility(NodeArena arena, NodeId wrap)

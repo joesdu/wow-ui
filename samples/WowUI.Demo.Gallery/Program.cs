@@ -22,6 +22,7 @@ var motionArg = GetOptionValue(args, "--motion");
 var pageArg = GetOptionValue(args, "--page");
 var scrollArg = GetOptionValue(args, "--scroll");
 var openOverlayArg = GetOptionValue(args, "--open-overlay");
+var focusInputArg = GetOptionValue(args, "--focus-input");
 var chromeStyleArg = GetOptionValue(args, "--chrome-style");
 var screenshotPath = GetOptionValue(args, "--screenshot");
 var screenshotDir = GetOptionValue(args, "--screenshot-dir");
@@ -40,7 +41,7 @@ if (headless || !OperatingSystem.IsWindows())
     return RunHeadlessGallerySmoke(initialMode, initialPrimary, initialMotion, initialPage);
 }
 
-return RunGpuGalleryWindow(initialMode, initialPrimary, initialMotion, initialPage, initialChromeStyle, initialScrollY, openOverlayArg, gallerySmoke, clickSmoke, overlaySmoke, screenshotPath, screenshotDir);
+return RunGpuGalleryWindow(initialMode, initialPrimary, initialMotion, initialPage, initialChromeStyle, initialScrollY, openOverlayArg, focusInputArg, gallerySmoke, clickSmoke, overlaySmoke, screenshotPath, screenshotDir);
 
 static string? GetOptionValue(string[] arguments, string optionName)
 {
@@ -159,6 +160,7 @@ static int RunGpuGalleryWindow(
     WindowChromeStyle initialChromeStyle,
     float initialScrollY,
     string? openOverlayArg,
+    string? focusInputArg,
     bool gallerySmoke,
     bool clickSmoke,
     bool overlaySmoke,
@@ -410,9 +412,17 @@ static int RunGpuGalleryWindow(
                 StyleResolver.ResolveDirtyTree(arena, root);
                 pipeline.RequestFrame();
             }
-            else if (renderedFrames == 3 && !string.IsNullOrWhiteSpace(openOverlayArg))
+            else if (renderedFrames == 3 && (!string.IsNullOrWhiteSpace(openOverlayArg) || !string.IsNullOrWhiteSpace(focusInputArg)))
             {
-                TriggerRequestedOverlay(gallery, openOverlayArg);
+                if (!string.IsNullOrWhiteSpace(openOverlayArg))
+                {
+                    TriggerRequestedOverlay(gallery, openOverlayArg);
+                }
+                if (!string.IsNullOrWhiteSpace(focusInputArg))
+                {
+                    pipeline.CaretBlinkEnabled = false;
+                    TriggerRequestedInputFocus(gallery, focus, focusInputArg);
+                }
                 StyleResolver.ResolveDirtyTree(arena, root);
                 pipeline.RequestFrame();
             }
@@ -495,6 +505,82 @@ static void TriggerRequestedOverlay(GalleryApp gallery, string overlayName)
         case "toast":
             gallery.AppContext?.Message.Success("AntMessage toast displayed on top of Gallery!");
             gallery.AppContext?.Notification.Info("AntNotification", "Corner notification rendered cleanly via CSS z-index.");
+            break;
+    }
+}
+
+static void TriggerRequestedInputFocus(GalleryApp gallery, FocusManager focus, string inputName)
+{
+    switch (inputName.Trim().ToLowerInvariant())
+    {
+        case "project":
+            if (gallery.ProjectInput is { } pi)
+            {
+                _ = focus.Focus(pi.InputNode, FocusOrigin.PointerInput);
+            }
+            break;
+        case "project-mid":
+            if (gallery.ProjectInput is { } piMid)
+            {
+                _ = focus.Focus(piMid.InputNode, FocusOrigin.PointerInput);
+                piMid.EditModel.SetCaret(5);
+            }
+            break;
+        case "project-selected":
+            if (gallery.ProjectInput is { } piSel)
+            {
+                _ = focus.Focus(piSel.InputNode, FocusOrigin.PointerInput);
+                piSel.EditModel.SetSelection(0, 5);
+            }
+            break;
+        case "project-empty":
+            if (gallery.ProjectInput is { } piEmpty)
+            {
+                piEmpty.Value = string.Empty;
+                _ = focus.Focus(piEmpty.InputNode, FocusOrigin.PointerInput);
+            }
+            break;
+        case "textarea":
+            if (gallery.TextArea is { } ta)
+            {
+                _ = focus.Focus(ta.InputNode, FocusOrigin.PointerInput);
+            }
+            break;
+        case "password":
+            if (gallery.PasswordInput is { } pw)
+            {
+                _ = focus.Focus(pw.InputNode, FocusOrigin.PointerInput);
+            }
+            break;
+        case "search":
+            if (gallery.SearchInput is { } si)
+            {
+                _ = focus.Focus(si.InputNode, FocusOrigin.PointerInput);
+            }
+            break;
+        case "otp":
+            if (gallery.OtpInput is { } otp)
+            {
+                _ = focus.Focus(otp.RootNode, FocusOrigin.PointerInput);
+            }
+            break;
+        case "number":
+            if (gallery.InputNumber is { } num)
+            {
+                _ = focus.Focus(num.InputNode, FocusOrigin.PointerInput);
+            }
+            break;
+        case "autocomplete":
+            if (gallery.AutoComplete is { } ac)
+            {
+                _ = focus.Focus(ac.InputNode, FocusOrigin.PointerInput);
+            }
+            break;
+        case "mentions":
+            if (gallery.Mentions is { } m)
+            {
+                _ = focus.Focus(m.InputNode, FocusOrigin.PointerInput);
+            }
             break;
     }
 }

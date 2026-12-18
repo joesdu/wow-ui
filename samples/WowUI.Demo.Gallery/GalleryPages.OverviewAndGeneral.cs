@@ -196,6 +196,7 @@ public sealed partial class GalleryApp
         {
             Clipboard = _clipboard,
             ImeBridge = _imeBridge,
+            TextMeasurer = _pipeline?.TextMeasurer ?? EstimatedTextMeasurer.Instance,
             Value = "WowUI Native GPU",
             Placeholder = "Project name",
             AllowClear = true,
@@ -204,6 +205,7 @@ public sealed partial class GalleryApp
         _inputNumber = Track(new AntInputNumber
         {
             Clipboard = _clipboard,
+            TextMeasurer = _pipeline?.TextMeasurer ?? EstimatedTextMeasurer.Instance,
             Value = 8,
             Min = 1,
             Max = 64,

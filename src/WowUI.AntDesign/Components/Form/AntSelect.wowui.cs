@@ -145,6 +145,8 @@ public static partial class AntSelectStyles
             .LineHeight(t.OptionLineHeight);
 
         css.Rule(ClassSearchInput)
+            .FlexRow()
+            .AlignCenter()
             .Height(t.ControlHeightSM)
             .Padding(2f, a.PaddingXS)
             .Margin(new CssEdgeInsets(CssLength.Px(0f), CssLength.Px(0f), CssLength.Px(a.PaddingXXS), CssLength.Px(0f)))
@@ -152,7 +154,8 @@ public static partial class AntSelectStyles
             .Border(a.LineWidth, a.ColorBorder)
             .BorderRadius(a.BorderRadiusSM)
             .Color(a.ColorText)
-            .FontSize(a.FontSize);
+            .FontSize(a.FontSize)
+            .When(ElementStateFlags.Focus, r => r.BorderColor(a.ColorPrimary));
 
         css.Rule(ClassOptionList)
             .FlexColumn();
@@ -821,15 +824,37 @@ public sealed partial class AntSelect<TValue> : IAntFormStatusTarget
             arena.SetText(_searchInputNode, _searchText);
             arena.AppendChild(_dropdownNode, _searchInputNode);
 
+            var searchInputNode = _searchInputNode;
+
+            void SyncSearchCaret(bool forceActivity = false)
+            {
+                if (!arena.IsAlive(searchInputNode)) return;
+                TextInputStateTable.For(arena).UpdateCaretAndSelection(
+                    arena,
+                    searchInputNode,
+                    _searchModel.DisplayCaretIndex,
+                    _searchModel.SelectionStart,
+                    _searchModel.SelectionEnd,
+                    isShowingPlaceholder: false,
+                    isReadOnly: false,
+                    hideCaret: false,
+                    forceActivityBump: forceActivity);
+            }
+
+            void OnSearchSelectionChanged() => SyncSearchCaret(forceActivity: true);
+
+            void HandleSearchFocus(RoutedEvent _) => SyncSearchCaret(forceActivity: true);
+
             void HandleSearchTextInput(RoutedEvent evt)
             {
                 if (string.IsNullOrEmpty(evt.Text)) return;
                 if (_searchModel.HandleTextInput(evt.Text))
                 {
                     SetSearchText(_searchModel.Text);
-                    if (arena.IsAlive(_searchInputNode))
+                    if (arena.IsAlive(searchInputNode))
                     {
-                        arena.SetText(_searchInputNode, _searchText);
+                        arena.SetText(searchInputNode, _searchText);
+                        SyncSearchCaret(forceActivity: true);
                     }
                     evt.PreventDefault();
                 }
@@ -844,21 +869,27 @@ public sealed partial class AntSelect<TValue> : IAntFormStatusTarget
                 if (_searchModel.HandleKeyDown((VirtualKey)evt.KeyCode, evt.Modifiers))
                 {
                     SetSearchText(_searchModel.Text);
-                    if (arena.IsAlive(_searchInputNode))
+                    if (arena.IsAlive(searchInputNode))
                     {
-                        arena.SetText(_searchInputNode, _searchText);
+                        arena.SetText(searchInputNode, _searchText);
+                        SyncSearchCaret(forceActivity: true);
                     }
                     evt.PreventDefault();
                 }
             }
 
-            var searchInputNode = _searchInputNode;
+            SyncSearchCaret();
+            _searchModel.SelectionChanged += OnSearchSelectionChanged;
+            arena.AddEventListener(searchInputNode, EventKind.Focus, HandleSearchFocus);
             arena.AddEventListener(searchInputNode, EventKind.TextInput, HandleSearchTextInput);
             arena.AddEventListener(searchInputNode, EventKind.KeyDown, HandleSearchKeyDown);
             overlayDisposables.Add(new ActionDisposable(() =>
             {
+                _searchModel.SelectionChanged -= OnSearchSelectionChanged;
+                TextInputStateTable.TryGetFor(arena)?.Clear(arena, searchInputNode);
                 if (arena.IsAlive(searchInputNode))
                 {
+                    arena.RemoveEventListener(searchInputNode, EventKind.Focus, HandleSearchFocus);
                     arena.RemoveEventListener(searchInputNode, EventKind.TextInput, HandleSearchTextInput);
                     arena.RemoveEventListener(searchInputNode, EventKind.KeyDown, HandleSearchKeyDown);
                 }

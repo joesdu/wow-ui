@@ -35,6 +35,12 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     private const DirtyFlags ClearAfterRenderMask = DirtyFlags.Style | DirtyFlags.Paint | DirtyFlags.Compositor | DirtyFlags.SubtreeDirty;
     private const DirtyFlags BoundaryInvalidateMask = DirtyFlags.Style | DirtyFlags.Layout | DirtyFlags.Paint | DirtyFlags.SubtreeDirty;
 
+    /// <summary>Standard caret blink half-period in milliseconds (~530ms matching Windows/macOS/Chromium).</summary>
+    public const double DefaultCaretBlinkIntervalMs = 530.0;
+
+    private const float DefaultCaretWidthPx = 1.5f;
+    private const uint DefaultSelectionColorRgba = 0x521677FFu;
+
     private sealed class BoundaryCacheEntry
     {
         public NodeId NodeId;
@@ -104,6 +110,32 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     private bool _wasAnimatingLastTick;
     private long _lastAnimationTimestamp;
     private AnimationTickStats _lastAnimationStats;
+
+    // Text input caret blink & zero-allocation geometry cache
+    private bool _caretBlinkEnabled = true;
+    private double _caretBlinkIntervalMs = DefaultCaretBlinkIntervalMs;
+    private NodeId _lastCaretNode = NodeId.None;
+    private NodeId _activeCaretNodeThisFrame = NodeId.None;
+    private int _lastCaretActivityVersion;
+    private string? _lastCaretTextRef;
+    private bool _caretBlinkVisible = true;
+    private double _caretBlinkElapsedMs;
+    private long _lastCaretClockTimestamp;
+    private bool _hasCaretClockTimestamp;
+
+    private NodeId _caretCacheNode = NodeId.None;
+    private string? _caretCacheText;
+    private bool _caretCacheShowingPlaceholder;
+    private int _caretCacheCaretIndex = -2;
+    private int _caretCacheSelStart;
+    private int _caretCacheSelEnd;
+    private float _caretCacheFontSize;
+    private float _caretCacheContentWidth;
+    private bool _caretCacheNativeBacked;
+    private TextParagraphStyle? _caretCacheStyle;
+    private TextCaretGeometry _caretCacheGeom;
+    private int _caretCacheSelCount;
+    private readonly LayoutRect[] _cachedSelectionRects = new LayoutRect[16];
 
     public FrameMetricsRingBuffer MetricsHistory { get; } = new(240);
 
@@ -182,6 +214,114 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
 
     /// <summary>Animation tick telemetry from the most recent <see cref="TickFrame"/>.</summary>
     public AnimationTickStats LastAnimationStats => _lastAnimationStats;
+
+    /// <summary>Live text measurer bound to layout and rendering (Impeller native on GPU, estimated headless).</summary>
+    public ITextMeasurer TextMeasurer => _layout.TextMeasurer;
+
+    /// <summary>Optional backend caret/selection geometry measurer.</summary>
+    public ITextCaretMeasurer? CaretMeasurer => _backend.CaretMeasurer;
+
+    /// <summary>Enables or disables periodic caret blinking for focused text inputs (default <see langword="true"/>).</summary>
+    public bool CaretBlinkEnabled
+    {
+        get => _caretBlinkEnabled;
+        set
+        {
+            if (_caretBlinkEnabled == value) return;
+            _caretBlinkEnabled = value;
+            if (!value && !_caretBlinkVisible)
+            {
+                _caretBlinkVisible = true;
+                var active = ResolveActiveCaretNode();
+                if (!active.IsNone && _arena.IsAlive(active))
+                {
+                    _arena.MarkDirty(active, DirtyFlags.Paint);
+                }
+                RequestFrame();
+            }
+        }
+    }
+
+    /// <summary>Caret blink half-period in milliseconds (default 530ms). Set to <c>&lt;= 0</c> to keep caret solid.</summary>
+    public double CaretBlinkIntervalMs
+    {
+        get => _caretBlinkIntervalMs;
+        set => _caretBlinkIntervalMs = double.IsFinite(value) && value >= 0.0 ? value : DefaultCaretBlinkIntervalMs;
+    }
+
+    /// <summary>Current blink phase visibility of the text insertion caret.</summary>
+    public bool IsCaretVisible => _caretBlinkVisible;
+
+    /// <summary>Currently active caret-bearing node (focused <see cref="ElementTag.Input"/> or custom caret host), or <see cref="NodeId.None"/>.</summary>
+    public NodeId ActiveCaretNode => ResolveActiveCaretNode();
+
+    /// <summary>
+    /// Maps viewport coordinates <c>(viewportX, viewportY)</c> inside <paramref name="node"/> to the closest
+    /// grapheme-aligned UTF-16 caret offset using the same live text measurer that renders the node.
+    /// </summary>
+    public int HitTestTextCaret(NodeId node, float viewportX, float viewportY)
+    {
+        if (node.IsNone || !_arena.IsAlive(node)) return 0;
+
+        var inputTable = TextInputStateTable.TryGetFor(_arena);
+        if (inputTable is not null && inputTable.TryGet(_arena, node, out var state) && state.IsShowingPlaceholder)
+        {
+            return 0;
+        }
+
+        var text = _arena.GetText(node);
+        if (string.IsNullOrEmpty(text)) return 0;
+
+        LayoutStyleTable.TryGetTable(_arena, out var layoutExtTable);
+        ref var box = ref _arena.GetBoxModel(node);
+        ref var visual = ref _arena.GetVisualStyle(node);
+        var contentBox = box.ContentBox;
+
+        var scrollOffsetX = 0f;
+        var scrollOffsetY = 0f;
+        if (layoutExtTable is not null)
+        {
+            var anc = _arena.GetTopology(node).Parent;
+            while (!anc.IsNone && _arena.IsAlive(anc))
+            {
+                if (layoutExtTable.TryGetOverflowAndScroll(anc, out _, out _, out var sx, out var sy, out _))
+                {
+                    scrollOffsetX += sx;
+                    scrollOffsetY += sy;
+                }
+                anc = _arena.GetTopology(anc).Parent;
+            }
+        }
+
+        var viewportContentX = contentBox.X - scrollOffsetX;
+        var viewportContentY = contentBox.Y - scrollOffsetY;
+        var fontSize = visual.FontSize > 0f ? visual.FontSize : 14f;
+        _nodeTextStyles.TryGetValue(node.RawValue, out var nodeTextStyle);
+        var effectiveStyle = nodeTextStyle ?? ResolveDirectTextAlignmentStyle(node, layoutExtTable);
+        var maxWidth = contentBox.Width > 0f ? contentBox.Width : float.PositiveInfinity;
+
+        var drawOriginY = viewportContentY;
+        if (effectiveStyle is { BaselineAlignment: not TextBaselineAlignment.Top } ts)
+        {
+            var probeCaret = _backend.CaretMeasurer is { } cm
+                ? cm.MeasureCaret(text, 0, fontSize, maxWidth, effectiveStyle)
+                : EstimatedTextCaretMeasurer.MeasureCaret(text, 0, fontSize, maxWidth, effectiveStyle, _layout.TextMeasurer);
+            drawOriginY = TextBaselineAligner.ComputeParagraphDrawY(
+                viewportContentY,
+                contentBox.Height,
+                ts.BaselineAlignment,
+                ts.TargetBaselineOffset,
+                probeCaret.ParagraphHeight,
+                probeCaret.Height * 0.8f,
+                probeCaret.Height * 0.95f);
+        }
+
+        var localX = viewportX - viewportContentX;
+        var localY = viewportY - drawOriginY;
+        return _backend.CaretMeasurer is { } caretMeasurer
+            ? caretMeasurer.HitTestCaretIndex(text, localX, localY, fontSize, maxWidth, effectiveStyle)
+            : EstimatedTextCaretMeasurer.HitTestCaretIndex(text, localX, localY, fontSize, maxWidth, effectiveStyle, _layout.TextMeasurer);
+    }
 
     /// <summary>True while an animation or transition requires continuous frame rendering.</summary>
     public bool HasActiveAnimations
@@ -537,6 +677,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         if (!_hasRenderedFrame || root != _lastRoot) return true;
         if (viewportWidth != _lastViewportWidth || viewportHeight != _lastViewportHeight || scaleFactor != _lastScaleFactor) return true;
         if (_arena.ActiveCount != _lastActiveNodes) return true;
+        if (IsCaretBlinkDue()) return true;
 
         return _arena.GetDirty(root) != DirtyFlags.None;
     }
@@ -651,10 +792,11 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         var currentImageVersion = Images.MutationVersion;
         var imageRegistryChanged = !_hasRenderedFrame || currentImageVersion != _lastSeenImageRegistryVersion;
         var animationActive = hadControllerAnimations || HasActiveAnimations || (AnimationActivePredicate?.Invoke() ?? false);
+        var caretBlinkToggled = AdvanceCaretBlink(explicitDeltaMs);
         var frameRequested = Volatile.Read(ref _frameRequested) != 0;
         var rootDirty = _arena.GetDirty(root);
 
-        if (!viewportChanged && !treeCountChanged && !imageRegistryChanged && !animationActive && !frameRequested && rootDirty == DirtyFlags.None)
+        if (!viewportChanged && !treeCountChanged && !imageRegistryChanged && !animationActive && !caretBlinkToggled && !frameRequested && rootDirty == DirtyFlags.None)
         {
             _skippedFrames++;
             var tSkip = Stopwatch.GetTimestamp();
@@ -1548,7 +1690,8 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             _nodeTextStyles.TryGetValue(node.RawValue, out nodeTextStyle);
         }
         var hasSpans = nodeTextStyle?.Spans is { Count: > 0 };
-        if (hasSpans || !string.IsNullOrEmpty(text))
+        var isCaretNode = !_activeCaretNodeThisFrame.IsNone && node == _activeCaretNodeThisFrame;
+        if (hasSpans || !string.IsNullOrEmpty(text) || isCaretNode)
         {
             var content = box.ContentBox;
             var contentBox = new LayoutRect(
@@ -1574,18 +1717,123 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                 effectiveStyle = ResolveDirectTextAlignmentStyle(node, layoutExtTable);
             }
 
+            var hasInputState = false;
+            NodeTextInputState inputState = default;
+            var showingPlaceholder = false;
+            var hideCaret = false;
+            var hasSelection = false;
+            var drawOriginY = contentBox.Y;
+
+            if (isCaretNode)
+            {
+                var inputTable = TextInputStateTable.TryGetFor(_arena);
+                hasInputState = inputTable is not null && inputTable.TryGet(_arena, node, out inputState);
+                showingPlaceholder = hasInputState && inputState.IsShowingPlaceholder;
+                hideCaret = hasInputState && inputState.HideCaret;
+
+                var actualText = showingPlaceholder ? string.Empty : (text ?? string.Empty);
+                var caretIndex = showingPlaceholder
+                    ? 0
+                    : (hasInputState && inputState.CaretIndex >= 0
+                        ? Math.Clamp(inputState.CaretIndex, 0, actualText.Length)
+                        : actualText.Length);
+                var selStart = !showingPlaceholder && hasInputState && inputState.SelectionEnd > inputState.SelectionStart
+                    ? Math.Clamp(inputState.SelectionStart, 0, actualText.Length)
+                    : caretIndex;
+                var selEnd = !showingPlaceholder && hasInputState && inputState.SelectionEnd > inputState.SelectionStart
+                    ? Math.Clamp(inputState.SelectionEnd, selStart, actualText.Length)
+                    : caretIndex;
+                hasSelection = selEnd > selStart;
+
+                var fontSize = visual.FontSize > 0f ? visual.FontSize : 14f;
+                EnsureCaretMetricsCached(node, actualText, showingPlaceholder, caretIndex, selStart, selEnd, fontSize, contentBox.Width, effectiveStyle);
+
+                if (effectiveStyle is { BaselineAlignment: not TextBaselineAlignment.Top } ts)
+                {
+                    drawOriginY = TextBaselineAligner.ComputeParagraphDrawY(
+                        contentBox.Y,
+                        contentBox.Height,
+                        ts.BaselineAlignment,
+                        ts.TargetBaselineOffset,
+                        _caretCacheGeom.ParagraphHeight,
+                        _caretCacheGeom.Height * 0.8f,
+                        _caretCacheGeom.Height * 0.95f);
+                }
+
+                if (hasSelection && _caretCacheSelCount > 0)
+                {
+                    var selColor = hasInputState && inputState.SelectionColorRgba != 0u
+                        ? inputState.SelectionColorRgba
+                        : DefaultSelectionColorRgba;
+                    for (var s = 0; s < _caretCacheSelCount; s++)
+                    {
+                        var sr = _cachedSelectionRects[s];
+                        var rx = contentBox.X + sr.X;
+                        var rw = sr.Width;
+                        if (contentBox.Width > 0f)
+                        {
+                            var right = contentBox.X + contentBox.Width;
+                            if (rx < contentBox.X)
+                            {
+                                rw -= contentBox.X - rx;
+                                rx = contentBox.X;
+                            }
+                            if (rx + rw > right)
+                            {
+                                rw = right - rx;
+                            }
+                        }
+                        if (rw > 0.5f)
+                        {
+                            target.DrawRect(new LayoutRect(rx, drawOriginY + sr.Y, rw, sr.Height), selColor);
+                        }
+                    }
+                }
+            }
+
             if (hasSpans && effectiveStyle is not null)
             {
                 var plain = !string.IsNullOrEmpty(text) ? text : TextParagraphStyle.ConcatenateSpans(effectiveStyle.Spans!);
                 target.DrawText(contentBox, plain, visual.FontSize, visual.TextColorRgba, effectiveStyle);
             }
-            else if (effectiveStyle is not null)
+            else if (effectiveStyle is not null && !string.IsNullOrEmpty(text))
             {
-                target.DrawText(contentBox, text ?? string.Empty, visual.FontSize, visual.TextColorRgba, effectiveStyle);
+                target.DrawText(contentBox, text, visual.FontSize, visual.TextColorRgba, effectiveStyle);
             }
-            else
+            else if (!string.IsNullOrEmpty(text))
             {
-                target.DrawText(contentBox, text!, visual.FontSize, visual.TextColorRgba);
+                target.DrawText(contentBox, text, visual.FontSize, visual.TextColorRgba);
+            }
+
+            if (isCaretNode && !hasSelection && !hideCaret && _caretBlinkVisible)
+            {
+                var fontSize = visual.FontSize > 0f ? visual.FontSize : 14f;
+                var lineH = _caretCacheGeom.Height > 0f ? _caretCacheGeom.Height : fontSize * 1.4f;
+                var insetY = MathF.Min(1.5f, lineH * 0.08f);
+                var caretH = MathF.Max(fontSize, lineH - insetY * 2f);
+                if (contentBox.Height > 0f && caretH > contentBox.Height)
+                {
+                    caretH = contentBox.Height;
+                    insetY = 0f;
+                }
+
+                var rawX = contentBox.X + _caretCacheGeom.X;
+                if (hasInputState && inputState.CenterWhenEmpty && (showingPlaceholder || string.IsNullOrEmpty(text)) && contentBox.Width > DefaultCaretWidthPx)
+                {
+                    rawX = contentBox.X + (contentBox.Width - DefaultCaretWidthPx) * 0.5f;
+                }
+
+                var caretX = contentBox.Width > DefaultCaretWidthPx
+                    ? Math.Clamp(rawX, contentBox.X, contentBox.X + contentBox.Width - DefaultCaretWidthPx)
+                    : rawX;
+                var caretY = drawOriginY + _caretCacheGeom.Y + insetY;
+                if (contentBox.Height > 0f)
+                {
+                    caretY = Math.Clamp(caretY, contentBox.Y, MathF.Max(contentBox.Y, contentBox.Bottom - caretH));
+                }
+
+                var caretColor = ResolveCaretColor(in visual, hasInputState, in inputState, showingPlaceholder);
+                target.DrawRect(new LayoutRect(caretX, caretY, DefaultCaretWidthPx, caretH), caretColor);
             }
         }
 
@@ -1942,6 +2190,252 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             : TextBaselineAligner.EstimateRichText(text, visual.FontSize, maxWidth, style, _layout.TextMeasurer);
         alphabeticBaseline = metrics.AlphabeticBaseline;
         return alphabeticBaseline > 0f;
+    }
+
+    private NodeId ResolveActiveCaretNode()
+    {
+        var focusedInput = _arena.FocusedInputNode;
+        var inputTable = TextInputStateTable.TryGetFor(_arena);
+        if (!focusedInput.IsNone)
+        {
+            if (inputTable is not null && inputTable.TryGet(_arena, focusedInput, out var st) && st.HideCaret)
+            {
+                return NodeId.None;
+            }
+            return focusedInput;
+        }
+
+        return inputTable is not null ? inputTable.GetActiveCustomCaretHost(_arena) : NodeId.None;
+    }
+
+    private bool IsCaretBlinkDue()
+    {
+        var caretNode = ResolveActiveCaretNode();
+        if (caretNode.IsNone)
+        {
+            return !_lastCaretNode.IsNone;
+        }
+
+        if (caretNode != _lastCaretNode)
+        {
+            return true;
+        }
+
+        var currentText = _arena.GetText(caretNode);
+        var inputTable = TextInputStateTable.TryGetFor(_arena);
+        NodeTextInputState state = default;
+        var hasState = inputTable is not null && inputTable.TryGet(_arena, caretNode, out state);
+        var activityVersion = hasState ? state.ActivityVersion : 0;
+        if (activityVersion != _lastCaretActivityVersion || !ReferenceEquals(currentText, _lastCaretTextRef))
+        {
+            return true;
+        }
+
+        var hasSelection = hasState && !state.IsShowingPlaceholder && state.SelectionEnd > state.SelectionStart;
+        if (!_caretBlinkEnabled || _caretBlinkIntervalMs <= 0.0 || hasSelection)
+        {
+            return !_caretBlinkVisible && !hasSelection;
+        }
+
+        var pending = _caretBlinkElapsedMs;
+        if (_hasCaretClockTimestamp)
+        {
+            if (_animationClock is { } clock)
+            {
+                var now = clock.GetTimestamp();
+                pending += Math.Max(0.0, (now - _lastCaretClockTimestamp) * 1000.0 / clock.TimestampFrequency);
+            }
+            else
+            {
+                pending += ElapsedMs(_lastCaretClockTimestamp, Stopwatch.GetTimestamp());
+            }
+        }
+        return pending >= _caretBlinkIntervalMs;
+    }
+
+    private bool AdvanceCaretBlink(double explicitDeltaMs)
+    {
+        var caretNode = ResolveActiveCaretNode();
+        _activeCaretNodeThisFrame = caretNode;
+
+        if (caretNode.IsNone)
+        {
+            var hadPrevious = !_lastCaretNode.IsNone;
+            if (hadPrevious && _arena.IsAlive(_lastCaretNode))
+            {
+                _arena.MarkDirty(_lastCaretNode, DirtyFlags.Paint);
+            }
+            _lastCaretNode = NodeId.None;
+            _lastCaretActivityVersion = 0;
+            _lastCaretTextRef = null;
+            _caretBlinkVisible = true;
+            _caretBlinkElapsedMs = 0.0;
+            _hasCaretClockTimestamp = false;
+            return hadPrevious;
+        }
+
+        var currentText = _arena.GetText(caretNode);
+        var inputTable = TextInputStateTable.TryGetFor(_arena);
+        NodeTextInputState state = default;
+        var hasState = inputTable is not null && inputTable.TryGet(_arena, caretNode, out state);
+        var activityVersion = hasState ? state.ActivityVersion : 0;
+        var hasSelection = hasState && !state.IsShowingPlaceholder && state.SelectionEnd > state.SelectionStart;
+
+        if (caretNode != _lastCaretNode
+            || activityVersion != _lastCaretActivityVersion
+            || !ReferenceEquals(currentText, _lastCaretTextRef))
+        {
+            var prevNode = _lastCaretNode;
+            if (!prevNode.IsNone && prevNode != caretNode && _arena.IsAlive(prevNode))
+            {
+                _arena.MarkDirty(prevNode, DirtyFlags.Paint);
+            }
+
+            var wasHidden = !_caretBlinkVisible;
+            _lastCaretNode = caretNode;
+            _lastCaretActivityVersion = activityVersion;
+            _lastCaretTextRef = currentText;
+            _caretBlinkVisible = true;
+            _caretBlinkElapsedMs = 0.0;
+            _lastCaretClockTimestamp = _animationClock is { } clk ? clk.GetTimestamp() : Stopwatch.GetTimestamp();
+            _hasCaretClockTimestamp = true;
+            if (wasHidden || prevNode != caretNode)
+            {
+                _arena.MarkDirty(caretNode, DirtyFlags.Paint);
+                return true;
+            }
+            return false;
+        }
+
+        if (!_caretBlinkEnabled || _caretBlinkIntervalMs <= 0.0 || hasSelection)
+        {
+            _caretBlinkElapsedMs = 0.0;
+            _lastCaretClockTimestamp = _animationClock is { } clk ? clk.GetTimestamp() : Stopwatch.GetTimestamp();
+            _hasCaretClockTimestamp = true;
+            if (!_caretBlinkVisible && !hasSelection)
+            {
+                _caretBlinkVisible = true;
+                _arena.MarkDirty(caretNode, DirtyFlags.Paint);
+                return true;
+            }
+            return false;
+        }
+
+        double deltaMs;
+        if (explicitDeltaMs >= 0.0)
+        {
+            deltaMs = explicitDeltaMs;
+            _lastCaretClockTimestamp = _animationClock is { } clk ? clk.GetTimestamp() : Stopwatch.GetTimestamp();
+            _hasCaretClockTimestamp = true;
+        }
+        else if (_animationClock is { } clock)
+        {
+            var now = clock.GetTimestamp();
+            deltaMs = _hasCaretClockTimestamp
+                ? Math.Max(0.0, (now - _lastCaretClockTimestamp) * 1000.0 / clock.TimestampFrequency)
+                : 0.0;
+            _lastCaretClockTimestamp = now;
+            _hasCaretClockTimestamp = true;
+        }
+        else
+        {
+            var now = Stopwatch.GetTimestamp();
+            deltaMs = _hasCaretClockTimestamp ? ElapsedMs(_lastCaretClockTimestamp, now) : 0.0;
+            _lastCaretClockTimestamp = now;
+            _hasCaretClockTimestamp = true;
+        }
+
+        _caretBlinkElapsedMs += deltaMs;
+        if (_caretBlinkElapsedMs < _caretBlinkIntervalMs)
+        {
+            return false;
+        }
+
+        var flips = (int)(_caretBlinkElapsedMs / _caretBlinkIntervalMs);
+        _caretBlinkElapsedMs -= flips * _caretBlinkIntervalMs;
+        if ((flips & 1) != 0)
+        {
+            _caretBlinkVisible = !_caretBlinkVisible;
+            _arena.MarkDirty(caretNode, DirtyFlags.Paint);
+            return true;
+        }
+        return false;
+    }
+
+    private void EnsureCaretMetricsCached(
+        NodeId node,
+        string actualText,
+        bool showingPlaceholder,
+        int caretIndex,
+        int selStart,
+        int selEnd,
+        float fontSize,
+        float contentWidth,
+        TextParagraphStyle? style)
+    {
+        var isNativeBacked = _layout.TextMeasurer.IsNativeBacked;
+        if (_caretCacheNode == node
+            && ReferenceEquals(_caretCacheText, actualText)
+            && _caretCacheShowingPlaceholder == showingPlaceholder
+            && _caretCacheCaretIndex == caretIndex
+            && _caretCacheSelStart == selStart
+            && _caretCacheSelEnd == selEnd
+            && _caretCacheFontSize == fontSize
+            && _caretCacheContentWidth == contentWidth
+            && _caretCacheNativeBacked == isNativeBacked
+            && ReferenceEquals(_caretCacheStyle, style))
+        {
+            return;
+        }
+
+        var maxWidth = contentWidth > 0f ? contentWidth : float.PositiveInfinity;
+        var caretMeasurer = _backend.CaretMeasurer;
+        _caretCacheGeom = caretMeasurer is not null
+            ? caretMeasurer.MeasureCaret(actualText, caretIndex, fontSize, maxWidth, style)
+            : EstimatedTextCaretMeasurer.MeasureCaret(actualText, caretIndex, fontSize, maxWidth, style, _layout.TextMeasurer);
+
+        _caretCacheSelCount = selEnd > selStart
+            ? (caretMeasurer is not null
+                ? caretMeasurer.MeasureSelectionRects(actualText, selStart, selEnd, fontSize, maxWidth, style, _cachedSelectionRects)
+                : EstimatedTextCaretMeasurer.MeasureSelectionRects(actualText, selStart, selEnd, fontSize, maxWidth, style, _cachedSelectionRects, _layout.TextMeasurer))
+            : 0;
+
+        _caretCacheNode = node;
+        _caretCacheText = actualText;
+        _caretCacheShowingPlaceholder = showingPlaceholder;
+        _caretCacheCaretIndex = caretIndex;
+        _caretCacheSelStart = selStart;
+        _caretCacheSelEnd = selEnd;
+        _caretCacheFontSize = fontSize;
+        _caretCacheContentWidth = contentWidth;
+        _caretCacheNativeBacked = isNativeBacked;
+        _caretCacheStyle = style;
+    }
+
+    private static uint ResolveCaretColor(in NodeVisualStyle visual, bool hasInputState, in NodeTextInputState state, bool showingPlaceholder)
+    {
+        if (hasInputState && state.CaretColorRgba != 0u)
+        {
+            return state.CaretColorRgba;
+        }
+
+        var baseColor = visual.TextColorRgba;
+        if ((baseColor >> 24) == 0u)
+        {
+            return 0xFF1F1F1Fu;
+        }
+
+        if (showingPlaceholder)
+        {
+            // Placeholder uses the same RGB hue as ColorText with reduced alpha (~25%); restore full caret legibility in Light & Dark themes.
+            var alpha = baseColor >> 24;
+            if (alpha < 0xD9u)
+            {
+                return (baseColor & 0x00FFFFFFu) | (0xD9u << 24);
+            }
+        }
+
+        return baseColor;
     }
 
     private static double ElapsedMs(long start, long end)

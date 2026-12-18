@@ -17,6 +17,7 @@
 <template>
   <div ref={_anchorNode}
        class="ant-autocomplete"
+       class:ant-autocomplete-focused={IsFocused}
        class:ant-autocomplete-sm={Size == AntControlSize.Small}
        class:ant-autocomplete-lg={Size == AntControlSize.Large}
        class:ant-autocomplete-error={Status == AntFormStatus.Error}
@@ -24,8 +25,10 @@
        state:disabled={Disabled}>
     <input ref={_inputNode}
            class="ant-autocomplete-input"
+           class:ant-autocomplete-placeholder={IsShowingPlaceholder}
            state:disabled={Disabled}
            onFocus={HandleFocus}
+           onBlur={HandleBlur}
            onClick={HandleInputClick}
            onKeyDown={HandleKeyDown} />
     @if (AllowClear && !Disabled && !string.IsNullOrEmpty(TextValue)) {
@@ -52,6 +55,10 @@
     border-color: {token.HoverBorderColor};
   }
 
+  &.ant-autocomplete-focused {
+    border-color: {token.ActiveBorderColor};
+  }
+
   &.ant-autocomplete-sm {
     height: {token.ControlHeightSM};
   }
@@ -73,6 +80,10 @@
   flex-grow: 1;
   color: {token.Alias.ColorText};
   font-size: {token.Alias.FontSize};
+
+  &.ant-autocomplete-placeholder {
+    color: {token.PlaceholderColor};
+  }
 }
 
 .ant-autocomplete-clear {

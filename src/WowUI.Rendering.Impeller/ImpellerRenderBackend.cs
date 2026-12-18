@@ -1,6 +1,8 @@
 using System.Buffers;
 using System.Diagnostics;
+using System.Globalization;
 using System.Numerics;
+using System.Text;
 using Avalonia.NImpeller;
 using WowUI.Core;
 using WowUI.Layout;
@@ -38,7 +40,7 @@ public readonly record struct ImpellerStartupTimings(
 /// Native GPU rendering backend powered by Flutter Impeller via Avalonia.NImpeller (impeller.h).
 /// Supports both real hardware Vulkan Swapchain rendering on Win32 and headless mode for unit tests.
 /// </summary>
-public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
+public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, ITextCaretMeasurer
 {
     private readonly record struct ParagraphCacheKey(string Text, float FontSize, uint ColorRgba, int LayoutWidthPx);
     private readonly record struct MeasureCacheKey(string Text, float FontSize, int FontWeight, float LineHeight, string Family, int MaxWidthQuarterPx);
@@ -308,6 +310,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
 
     /// <summary>Rich text measurer supporting multi-style spans, ellipsis, maxLines, font fallback chains, and alphabetic/ideographic baselines.</summary>
     public IRichTextMeasurer RichTextMeasurer => this;
+
+    /// <summary>Caret and selection geometry measurer backed by native NImpeller <see cref="ImpellerLineMetrics"/> when GPU typography is active.</summary>
+    public ITextCaretMeasurer CaretMeasurer => this;
 
     /// <summary>Active font registration and fallback chain configuration.</summary>
     public FontRegistryOptions FontOptions => _fontRegistry.Options;
@@ -2922,6 +2927,335 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer
         }
 
         return TextBaselineAligner.EstimateRichText(plainText, defaultFontSize, maxWidth, style, EstimatedTextMeasurer.Instance);
+    }
+
+    /// <summary>Computes exact caret coordinates relative to the rendered paragraph origin using native NImpeller line metrics when active.</summary>
+    public TextCaretGeometry MeasureCaret(string text, int utf16CaretIndex, float fontSize, float maxWidth, TextParagraphStyle? style)
+    {
+        if (IsDisposed || Volatile.Read(ref _typography) is null)
+        {
+            return EstimatedTextCaretMeasurer.MeasureCaret(text, utf16CaretIndex, fontSize, maxWidth, style, _textMeasurer);
+        }
+
+        var baseSize = fontSize > 0f ? fontSize : 14f;
+        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 500;
+        var baseLineHeight = style?.LineHeight ?? 0f;
+        var family = style?.FontFamily;
+        var align = style?.Alignment ?? TextAlignment.Left;
+        var hasConstraint = float.IsFinite(maxWidth) && maxWidth > 0f;
+        var layoutWidth = hasConstraint ? MathF.Ceiling(maxWidth) : UnconstrainedParagraphWidth;
+
+        if (string.IsNullOrEmpty(text))
+        {
+            var emptyReq = new TextMeasureRequest(string.Empty, baseSize, float.PositiveInfinity, baseWeight, baseLineHeight, family);
+            var emptyMetrics = MeasureTextCached(in emptyReq);
+            var lineH = emptyMetrics.Height > 0f ? emptyMetrics.Height : baseSize * 1.4f;
+            var emptyX = EstimatedTextCaretMeasurer.ComputeAlignedLineLeft(0f, maxWidth, align);
+            return new TextCaretGeometry(emptyX, 0f, lineH, lineH);
+        }
+
+        var clamped = Math.Clamp(utf16CaretIndex, 0, text.Length);
+
+        // Single-line unconstrained fast path when there are no newlines and text fits inside maxWidth.
+        if (text.IndexOf('\n') < 0)
+        {
+            var fullW = EstimatedTextCaretMeasurer.MeasureUnwrappedWidth(_textMeasurer, text, baseSize, baseWeight, baseLineHeight, family);
+            if (!hasConstraint || fullW <= layoutWidth)
+            {
+                var lineReq = new TextMeasureRequest(text, baseSize, layoutWidth, baseWeight, baseLineHeight, family);
+                var lineMetricsSingle = MeasureTextCached(in lineReq);
+                var lineH = lineMetricsSingle.Height > 0f ? lineMetricsSingle.Height : baseSize * 1.4f;
+                var left = EstimatedTextCaretMeasurer.ComputeAlignedLineLeft(fullW, maxWidth, align);
+                var offsetX = clamped == 0
+                    ? 0f
+                    : (clamped == text.Length
+                        ? fullW
+                        : EstimatedTextCaretMeasurer.MeasurePrefixWidth(_textMeasurer, text, 0, clamped, baseSize, baseWeight, baseLineHeight, family));
+                return new TextCaretGeometry(left + offsetX, 0f, lineH, lineH);
+            }
+        }
+
+        using var paragraph = BuildNativeParagraph(text, baseSize, 0xFF000000u, layoutWidth, style);
+        if (paragraph is null)
+        {
+            return EstimatedTextCaretMeasurer.MeasureCaret(text, utf16CaretIndex, fontSize, maxWidth, style, _textMeasurer);
+        }
+
+        var paraHeight = SanitizeNonNegative(paragraph.GetHeight());
+        var lineCount = Math.Max(1, (int)paragraph.GetLineCount());
+        using var lineMetrics = paragraph.GetLineMetrics();
+        if (lineMetrics is null)
+        {
+            return EstimatedTextCaretMeasurer.MeasureCaret(text, utf16CaretIndex, fontSize, maxWidth, style, _textMeasurer);
+        }
+
+        var targetUtf8 = Utf16ToUtf8Offset(text, clamped);
+        var totalUtf8 = Encoding.UTF8.GetByteCount(text);
+
+        var accTop = 0f;
+        var chosenLine = lineCount - 1;
+        var chosenTop = 0f;
+        var chosenHeight = baseSize * 1.4f;
+        var chosenLeft = 0f;
+        var chosenWidth = 0f;
+        var chosenStartUtf8 = 0;
+        var chosenEndUtf8 = totalUtf8;
+
+        for (var i = 0; i < lineCount; i++)
+        {
+            var idx = (ulong)i;
+            var s = (int)lineMetrics.GetCodeUnitStartIndex(idx);
+            var e = (int)lineMetrics.GetCodeUnitEndIndex(idx);
+            var eNl = (int)lineMetrics.GetCodeUnitEndIndexIncludingNewline(idx);
+            var h = SanitizeNonNegative((float)lineMetrics.GetHeight(idx));
+            if (h <= 0f) h = baseSize * 1.4f;
+            var left = SanitizeNonNegative((float)lineMetrics.GetLeft(idx));
+            var w = SanitizeNonNegative((float)lineMetrics.GetWidth(idx));
+
+            if (targetUtf8 < eNl || (targetUtf8 == e && e < eNl) || i == lineCount - 1)
+            {
+                chosenLine = i;
+                chosenTop = accTop;
+                chosenHeight = h;
+                chosenLeft = left;
+                chosenWidth = w;
+                chosenStartUtf8 = s;
+                chosenEndUtf8 = e;
+                break;
+            }
+            accTop += h;
+        }
+
+        // Trailing newline: if the caret sits right after a trailing '\n' and Impeller did not emit a blank final line.
+        if (clamped == text.Length && text[^1] == '\n' && chosenStartUtf8 < totalUtf8)
+        {
+            var emptyX = EstimatedTextCaretMeasurer.ComputeAlignedLineLeft(0f, maxWidth, align);
+            return new TextCaretGeometry(emptyX, chosenTop + chosenHeight, chosenHeight, paraHeight > 0f ? paraHeight : chosenTop + chosenHeight);
+        }
+
+        var lineStartUtf16 = Utf8ToUtf16Offset(text, chosenStartUtf8);
+        var lineEndUtf16 = Utf8ToUtf16Offset(text, chosenEndUtf8);
+        float caretX;
+        if (clamped <= lineStartUtf16)
+        {
+            caretX = chosenLeft;
+        }
+        else if (clamped >= lineEndUtf16 && (clamped == 0 || !char.IsWhiteSpace(text[clamped - 1])))
+        {
+            caretX = chosenLeft + chosenWidth;
+        }
+        else
+        {
+            var prefixX = EstimatedTextCaretMeasurer.MeasurePrefixWidth(
+                _textMeasurer,
+                text,
+                lineStartUtf16,
+                Math.Max(0, clamped - lineStartUtf16),
+                baseSize,
+                baseWeight,
+                baseLineHeight,
+                family);
+            caretX = chosenLeft + prefixX;
+        }
+
+        _ = chosenLine;
+        return new TextCaretGeometry(caretX, chosenTop, chosenHeight, paraHeight > 0f ? paraHeight : chosenTop + chosenHeight);
+    }
+
+    /// <summary>Computes multi-line selection highlight rectangles relative to the rendered paragraph origin.</summary>
+    public int MeasureSelectionRects(string text, int utf16Start, int utf16End, float fontSize, float maxWidth, TextParagraphStyle? style, Span<LayoutRect> destination)
+    {
+        if (destination.IsEmpty || string.IsNullOrEmpty(text)) return 0;
+
+        if (IsDisposed || Volatile.Read(ref _typography) is null)
+        {
+            return EstimatedTextCaretMeasurer.MeasureSelectionRects(text, utf16Start, utf16End, fontSize, maxWidth, style, destination, _textMeasurer);
+        }
+
+        var start = Math.Clamp(Math.Min(utf16Start, utf16End), 0, text.Length);
+        var end = Math.Clamp(Math.Max(utf16Start, utf16End), start, text.Length);
+        if (end <= start) return 0;
+
+        var baseSize = fontSize > 0f ? fontSize : 14f;
+        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 500;
+        var baseLineHeight = style?.LineHeight ?? 0f;
+        var family = style?.FontFamily;
+        var align = style?.Alignment ?? TextAlignment.Left;
+        var hasConstraint = float.IsFinite(maxWidth) && maxWidth > 0f;
+        var layoutWidth = hasConstraint ? MathF.Ceiling(maxWidth) : UnconstrainedParagraphWidth;
+
+        if (text.IndexOf('\n') < 0)
+        {
+            var fullW = EstimatedTextCaretMeasurer.MeasureUnwrappedWidth(_textMeasurer, text, baseSize, baseWeight, baseLineHeight, family);
+            if (!hasConstraint || fullW <= layoutWidth)
+            {
+                var lineReq = new TextMeasureRequest(text, baseSize, layoutWidth, baseWeight, baseLineHeight, family);
+                var lineM = MeasureTextCached(in lineReq);
+                var lineH = lineM.Height > 0f ? lineM.Height : baseSize * 1.4f;
+                var left = EstimatedTextCaretMeasurer.ComputeAlignedLineLeft(fullW, maxWidth, align);
+                var x0 = start == 0 ? 0f : EstimatedTextCaretMeasurer.MeasurePrefixWidth(_textMeasurer, text, 0, start, baseSize, baseWeight, baseLineHeight, family);
+                var x1 = end == text.Length ? fullW : EstimatedTextCaretMeasurer.MeasurePrefixWidth(_textMeasurer, text, 0, end, baseSize, baseWeight, baseLineHeight, family);
+                destination[0] = new LayoutRect(left + x0, 0f, MathF.Max(1f, x1 - x0), lineH);
+                return 1;
+            }
+        }
+
+        using var paragraph = BuildNativeParagraph(text, baseSize, 0xFF000000u, layoutWidth, style);
+        if (paragraph is null)
+        {
+            return EstimatedTextCaretMeasurer.MeasureSelectionRects(text, utf16Start, utf16End, fontSize, maxWidth, style, destination, _textMeasurer);
+        }
+
+        var lineCount = Math.Max(1, (int)paragraph.GetLineCount());
+        using var lineMetrics = paragraph.GetLineMetrics();
+        if (lineMetrics is null)
+        {
+            return EstimatedTextCaretMeasurer.MeasureSelectionRects(text, utf16Start, utf16End, fontSize, maxWidth, style, destination, _textMeasurer);
+        }
+
+        var written = 0;
+        var accTop = 0f;
+        for (var i = 0; i < lineCount && written < destination.Length; i++)
+        {
+            var idx = (ulong)i;
+            var s16 = Utf8ToUtf16Offset(text, (int)lineMetrics.GetCodeUnitStartIndex(idx));
+            var e16 = Utf8ToUtf16Offset(text, (int)lineMetrics.GetCodeUnitEndIndex(idx));
+            var eNl16 = Utf8ToUtf16Offset(text, (int)lineMetrics.GetCodeUnitEndIndexIncludingNewline(idx));
+            var h = SanitizeNonNegative((float)lineMetrics.GetHeight(idx));
+            if (h <= 0f) h = baseSize * 1.4f;
+            var left = SanitizeNonNegative((float)lineMetrics.GetLeft(idx));
+            var w = SanitizeNonNegative((float)lineMetrics.GetWidth(idx));
+
+            if (end <= s16) break;
+            if (start < eNl16 || (i == lineCount - 1 && start < e16))
+            {
+                var segStart = Math.Max(start, s16);
+                var segEnd = Math.Min(end, e16);
+                var x0 = segStart <= s16
+                    ? 0f
+                    : EstimatedTextCaretMeasurer.MeasurePrefixWidth(_textMeasurer, text, s16, segStart - s16, baseSize, baseWeight, baseLineHeight, family);
+                var x1 = segEnd >= e16 && (segEnd == 0 || !char.IsWhiteSpace(text[segEnd - 1]))
+                    ? w
+                    : EstimatedTextCaretMeasurer.MeasurePrefixWidth(_textMeasurer, text, s16, Math.Max(0, segEnd - s16), baseSize, baseWeight, baseLineHeight, family);
+                var rectW = MathF.Max(end > e16 ? baseSize * 0.35f : 1f, x1 - x0);
+                destination[written++] = new LayoutRect(left + x0, accTop, rectW, h);
+            }
+
+            accTop += h;
+        }
+
+        return written;
+    }
+
+    /// <summary>Maps paragraph-local pointer coordinates to the closest grapheme-aligned UTF-16 caret offset.</summary>
+    public int HitTestCaretIndex(string text, float x, float y, float fontSize, float maxWidth, TextParagraphStyle? style)
+    {
+        if (string.IsNullOrEmpty(text)) return 0;
+
+        if (IsDisposed || Volatile.Read(ref _typography) is null)
+        {
+            return EstimatedTextCaretMeasurer.HitTestCaretIndex(text, x, y, fontSize, maxWidth, style, _textMeasurer);
+        }
+
+        var baseSize = fontSize > 0f ? fontSize : 14f;
+        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 500;
+        var baseLineHeight = style?.LineHeight ?? 0f;
+        var family = style?.FontFamily;
+        var hasConstraint = float.IsFinite(maxWidth) && maxWidth > 0f;
+        var layoutWidth = hasConstraint ? MathF.Ceiling(maxWidth) : UnconstrainedParagraphWidth;
+
+        using var paragraph = BuildNativeParagraph(text, baseSize, 0xFF000000u, layoutWidth, style);
+        if (paragraph is null)
+        {
+            return EstimatedTextCaretMeasurer.HitTestCaretIndex(text, x, y, fontSize, maxWidth, style, _textMeasurer);
+        }
+
+        var lineCount = Math.Max(1, (int)paragraph.GetLineCount());
+        using var lineMetrics = paragraph.GetLineMetrics();
+        if (lineMetrics is null)
+        {
+            return EstimatedTextCaretMeasurer.HitTestCaretIndex(text, x, y, fontSize, maxWidth, style, _textMeasurer);
+        }
+
+        var accTop = 0f;
+        var chosenStart16 = 0;
+        var chosenEnd16 = text.Length;
+        var chosenLeft = 0f;
+        for (var i = 0; i < lineCount; i++)
+        {
+            var idx = (ulong)i;
+            var h = SanitizeNonNegative((float)lineMetrics.GetHeight(idx));
+            if (h <= 0f) h = baseSize * 1.4f;
+            if (y < accTop + h || i == lineCount - 1)
+            {
+                chosenStart16 = Utf8ToUtf16Offset(text, (int)lineMetrics.GetCodeUnitStartIndex(idx));
+                chosenEnd16 = Utf8ToUtf16Offset(text, (int)lineMetrics.GetCodeUnitEndIndex(idx));
+                chosenLeft = SanitizeNonNegative((float)lineMetrics.GetLeft(idx));
+                break;
+            }
+            accTop += h;
+        }
+
+        var localX = x - chosenLeft;
+        if (localX <= 0f || chosenEnd16 <= chosenStart16) return chosenStart16;
+
+        var prevIndex = chosenStart16;
+        var prevX = 0f;
+        var span = text.AsSpan();
+        while (prevIndex < chosenEnd16)
+        {
+            var step = Math.Max(1, StringInfo.GetNextTextElementLength(span[prevIndex..chosenEnd16]));
+            var nextIndex = Math.Min(chosenEnd16, prevIndex + step);
+            var nextX = EstimatedTextCaretMeasurer.MeasurePrefixWidth(_textMeasurer, text, chosenStart16, nextIndex - chosenStart16, baseSize, baseWeight, baseLineHeight, family);
+            if (localX < (prevX + nextX) * 0.5f)
+            {
+                return prevIndex;
+            }
+            prevIndex = nextIndex;
+            prevX = nextX;
+        }
+
+        return chosenEnd16;
+    }
+
+    private static int Utf16ToUtf8Offset(string text, int utf16Index)
+    {
+        var clamped = Math.Clamp(utf16Index, 0, text.Length);
+        return clamped == 0 ? 0 : Encoding.UTF8.GetByteCount(text.AsSpan(0, clamped));
+    }
+
+    private static int Utf8ToUtf16Offset(string text, int utf8ByteOffset)
+    {
+        if (utf8ByteOffset <= 0 || text.Length == 0) return 0;
+
+        var bytes = 0;
+        var i = 0;
+        while (i < text.Length)
+        {
+            if (bytes >= utf8ByteOffset) return i;
+            var c = text[i];
+            if (c <= 0x7F)
+            {
+                bytes += 1;
+                i += 1;
+            }
+            else if (c <= 0x7FF)
+            {
+                bytes += 2;
+                i += 1;
+            }
+            else if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                bytes += 4;
+                i += 2;
+            }
+            else
+            {
+                bytes += 3;
+                i += 1;
+            }
+        }
+        return text.Length;
     }
 
     internal TextMetrics MeasureTextCached(in TextMeasureRequest request)
