@@ -1,2 +1,3 @@
-# Staged Native AOT wowui-lsp binaries produced by stage-lsp.ps1
+# Staged Native AOT wowui-lsp and framework-dependent win-x64 wowui-preview-host binaries
 server/
+preview/

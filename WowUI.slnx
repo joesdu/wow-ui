@@ -103,6 +103,7 @@
     <File Path="tooling/vs-wowui/source.extension.vsixmanifest" />
     <File Path="tooling/vs-wowui/WowUI.VisualStudio.pkgdef" />
     <File Path="tooling/vs-wowui/stage-lsp.ps1" />
+    <File Path="tooling/vs-wowui/stage-preview.ps1" />
     <File Path="tooling/vs-wowui/build-vsix.ps1" />
     <File Path="tooling/vs-wowui/README.md" />
   </Folder>

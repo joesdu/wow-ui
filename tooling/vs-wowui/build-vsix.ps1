@@ -37,6 +37,7 @@ $ErrorActionPreference = 'Stop'
 $vsDir = $PSScriptRoot
 $repoRoot = Split-Path -Parent (Split-Path -Parent $vsDir)
 $stageScript = Join-Path $vsDir 'stage-lsp.ps1'
+$stagePreviewScript = Join-Path $vsDir 'stage-preview.ps1'
 $csprojPath = Join-Path $vsDir 'WowUI.VisualStudio.csproj'
 $vsixPath = Join-Path $vsDir 'bin\Release\net472\WowUI.VisualStudio.vsix'
 $grammarsDir = Join-Path $repoRoot 'tooling\grammars'
@@ -50,16 +51,21 @@ if ([string]::IsNullOrWhiteSpace($OutputDir)) {
     $OutputDir = Join-Path $repoRoot 'artifacts\vsix'
 }
 
-# Step 1: Stage Native AOT wowui-lsp.exe
+# Step 1: Stage Native AOT wowui-lsp.exe and win-x64 WowUI.PreviewHost
 if (-not $SkipStage) {
-    Write-Host '==> [1/4] Staging Native AOT wowui-lsp.exe' -ForegroundColor Cyan
+    Write-Host '==> [1/4] Staging Native AOT wowui-lsp.exe and win-x64 WowUI.PreviewHost' -ForegroundColor Cyan
     & $stageScript
     if ($LASTEXITCODE -ne 0) {
         Write-Error "stage-lsp.ps1 failed with exit code $LASTEXITCODE."
         exit 1
     }
-} elseif (-not (Test-Path (Join-Path $vsDir 'server\wowui-lsp.exe'))) {
-    Write-Error 'server\wowui-lsp.exe not found; run without -SkipStage first.'
+    & $stagePreviewScript
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "stage-preview.ps1 failed with exit code $LASTEXITCODE."
+        exit 1
+    }
+} elseif (-not (Test-Path (Join-Path $vsDir 'server\wowui-lsp.exe')) -or -not (Test-Path (Join-Path $vsDir 'preview\wowui-preview-host.exe'))) {
+    Write-Error 'server\wowui-lsp.exe or preview\wowui-preview-host.exe not found; run without -SkipStage first.'
     exit 1
 }
 
@@ -96,7 +102,8 @@ $requiredEntries = @(
     'WowUI.VisualStudio.pkgdef',
     'Grammars/wowui.tmLanguage.json',
     'Grammars/wowui.language-configuration.json',
-    'server/wowui-lsp.exe'
+    'server/wowui-lsp.exe',
+    'preview/wowui-preview-host.exe'
 )
 
 $zip = [System.IO.Compression.ZipFile]::OpenRead($vsixPath)
@@ -483,13 +490,10 @@ public static class WowUiVsixContractResolver
 
     Write-Host '    PASS - Live WowUiLanguageClient.ActivateAsync() verified (MEF exports, FilesToWatch globs, referencesProvider, classic + C+D @component projections & fallback, clean exit)' -ForegroundColor Green
 
-    # 7. Live .NET Framework end-to-end verification of WowUiPreviewHostClient against WowUI.PreviewHost --stdio
-    $previewHostExe = Join-Path $repoRoot 'tooling\WowUI.PreviewHost\bin\Debug\net11.0\wowui-preview-host.exe'
-    if (-not (Test-Path $previewHostExe)) {
-        $previewHostExe = Join-Path $repoRoot 'tooling\WowUI.PreviewHost\bin\Release\net11.0\wowui-preview-host.exe'
-    }
-    if (-not (Test-Path $previewHostExe)) {
-        throw "wowui-preview-host.exe not found; build tooling/WowUI.PreviewHost first."
+    # 7. Live .NET Framework end-to-end verification of WowUiPreviewHostClient using the VSIX-bundled preview\wowui-preview-host.exe
+    $bundledPreviewExe = Join-Path $extractDir 'preview\wowui-preview-host.exe'
+    if (-not (Test-Path $bundledPreviewExe)) {
+        throw "Extracted VSIX did not contain bundled preview\wowui-preview-host.exe at $bundledPreviewExe."
     }
 
     $previewClientType = $extAsm.GetType('WowUI.VisualStudio.WowUiPreviewHostClient', $true)
@@ -499,7 +503,8 @@ public static class WowUiVsixContractResolver
     $showcaseSource = [System.IO.File]::ReadAllText($showcasePath)
 
     try {
-        $initPreview = $previewClient.StartAsync($showcasePath, $previewHostExe, [System.Threading.CancellationToken]::None).GetAwaiter().GetResult()
+        # Pass null explicitHostPath so WowUiPreviewHostClient auto-discovers the VSIX-bundled preview\wowui-preview-host.exe!
+        $initPreview = $previewClient.StartAsync($showcasePath, $null, [System.Threading.CancellationToken]::None).GetAwaiter().GetResult()
         if ($null -eq $initPreview -or $initPreview.Name -ne 'wowui-preview-host' -or -not $initPreview.SupportsLiveMode -or -not $initPreview.SupportsStaticFallback) {
             throw "Unexpected preview/initialize result from WowUiPreviewHostClient."
         }

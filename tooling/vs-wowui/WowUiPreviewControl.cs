@@ -283,11 +283,27 @@ namespace WowUI.VisualStudio
             return cb;
         }
 
+        private float ResolveDpiScale()
+        {
+            try
+            {
+                var dpi = VisualTreeHelper.GetDpi(this);
+                var s = (float)dpi.DpiScaleX;
+                if (s >= 1f && s <= 2.5f) return s;
+            }
+            catch
+            {
+                // Fallback to 1x when not yet attached to a Visual presentation source.
+            }
+            return 1f;
+        }
+
         public async Task OpenDocumentAsync(string filePath, string source)
         {
             if (_disposed || string.IsNullOrWhiteSpace(filePath)) return;
             _filePath = filePath;
             _latestSource = source ?? string.Empty;
+            _options.Scale = ResolveDpiScale();
 
             if (!_started)
             {
@@ -348,6 +364,7 @@ namespace WowUI.VisualStudio
 
             _options.InspectEnabled = _inspectToggle.IsChecked == true;
             _options.Mode = _modeToggle.IsChecked == true ? "static" : "auto";
+            _options.Scale = ResolveDpiScale();
             if (!_options.InspectEnabled)
             {
                 _inspectHud.Visibility = Visibility.Collapsed;

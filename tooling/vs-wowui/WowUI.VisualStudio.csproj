@@ -49,6 +49,12 @@
       <IncludeInVSIX>true</IncludeInVSIX>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <!-- Bundle framework-dependent win-x64 WowUI.PreviewHost staged via .\stage-preview.ps1 into VSIX preview\ directory -->
+    <Content Include="preview\**\*" Condition="Exists('preview\wowui-preview-host.exe')">
+      <Link>preview\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <IncludeInVSIX>true</IncludeInVSIX>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
   <ItemGroup>
