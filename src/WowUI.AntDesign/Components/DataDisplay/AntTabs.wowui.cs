@@ -387,6 +387,7 @@ public sealed partial class AntTabs : IAntdThemedComponent
         StyleResolver.SetNodeScope(arena, navList, scopeId);
         arena.ToggleClass(navList, TabsStyles.ClassNavList, true);
         ctx.AttachChild(nav, navList);
+        SemanticsTree.SetSemantics(arena, navList, role: SemanticsRole.Tab, name: "Tabs");
 
         var divider = ctx.CreateElement(ElementTag.Div, "AntTabsNavDivider");
         StyleResolver.SetNodeScope(arena, divider, scopeId);
@@ -448,6 +449,14 @@ public sealed partial class AntTabs : IAntdThemedComponent
                     arena.ToggleClass(tab, TabsStyles.ClassTabActive, isActive);
                     arena.ToggleClass(tab, TabsStyles.ClassTabDisabled, currentItem.Disabled);
                     arena.ToggleClass(inkBar, TabsStyles.ClassInkBarActive, isActive);
+                    SemanticsTree.SetSemantics(
+                        arena,
+                        btn,
+                        role: SemanticsRole.TabItem,
+                        name: currentItem.Label,
+                        isEnabled: !currentItem.Disabled,
+                        isFocusable: !currentItem.Disabled,
+                        isChecked: isActive);
                 }, scheduler));
 
                 arena.AddEventListener(btn, EventKind.Click, _ =>

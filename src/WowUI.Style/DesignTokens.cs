@@ -1247,6 +1247,16 @@ public static class ThemeEngine
         hc.Add(alias.Map.Seed);
         hc.Add(alias.Map.IsDark);
         hc.Add(alias.Map.IsCompact);
+        hc.Add(alias.ColorPrimary);
+        hc.Add(alias.ColorBgContainer);
+        hc.Add(alias.ColorBgLayout);
+        hc.Add(alias.ColorText);
+        hc.Add(alias.ColorBorder);
+        hc.Add(alias.FontSize);
+        hc.Add(alias.ControlHeight);
+        hc.Add(alias.BorderRadius);
+        hc.Add(alias.PaddingMD);
+        hc.Add(alias.MarginMD);
         foreach (var name in algorithms) hc.Add(name);
         return unchecked((uint)hc.ToHashCode());
     }

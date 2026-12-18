@@ -217,6 +217,9 @@ static int RunNativeWin32ImpellerDemo(
 
     var arena = new NodeArena();
     var reactive = ReactiveScheduler.Current;
+    reactive.FrameWorkEnqueued += window.PostWakeUp;
+    var uiDispatcher = reactive.CreateDispatcher(window.PostWakeUp);
+    using var syncCtxScope = UiAsyncRuntime.InstallSynchronizationContext(uiDispatcher);
     var layout = new FlexLayoutEngine();
     var pipeline = new RenderFramePipeline(arena, reactive, layout, backend);
 

@@ -26,10 +26,28 @@ public static class CssAtomRegistry
     {
         return _toAtom.GetOrAdd(name, static key =>
         {
-            var id = (ushort)Interlocked.Increment(ref _nextId);
+            var next = Interlocked.Increment(ref _nextId);
+            if (next <= 0 || next > ushort.MaxValue)
+            {
+                throw new InvalidOperationException(
+                    $"CssAtomRegistry exceeded maximum 16-bit capacity ({ushort.MaxValue} unique CSS atoms).");
+            }
+            var id = (ushort)next;
             _toName[id] = key;
             return id;
         });
+    }
+
+    /// <summary>Looks up an already-interned atom ID for <paramref name="name"/> without allocating a new entry.</summary>
+    public static bool TryGetId(string name, out ushort atom)
+    {
+        if (string.IsNullOrEmpty(name))
+        {
+            atom = 0;
+            return false;
+        }
+
+        return _toAtom.TryGetValue(name, out atom);
     }
 
     public static string? GetName(ushort atom) => _toName.TryGetValue(atom, out var name) ? name : null;
@@ -936,7 +954,11 @@ public sealed class StyleSheetCache
 
     private readonly Dictionary<CacheKey, StyleSheetHandle> _keyToHandle = new();
     private readonly Dictionary<StyleSheetHandle, ResolvedStyleSheet> _sheets = new();
+    private readonly Queue<(CacheKey Key, StyleSheetHandle Handle)> _evictionQueue = new();
     private uint _nextHandle = 1;
+
+    /// <summary>Maximum number of cached stylesheets retained before evicting the oldest entries (prevents unbounded growth during live color picking).</summary>
+    public int MaxCachedSheets { get; set; } = 4096;
 
     public int CachedSheetCount => _sheets.Count;
     public long CacheHits { get; private set; }
@@ -965,6 +987,18 @@ public sealed class StyleSheetCache
         var handle = new StyleSheetHandle(_nextHandle++);
         _keyToHandle[key] = handle;
         _sheets[handle] = sheet;
+        _evictionQueue.Enqueue((key, handle));
+
+        var maxSheets = Math.Max(1, MaxCachedSheets);
+        while (_sheets.Count > maxSheets && _evictionQueue.Count > 0)
+        {
+            var oldest = _evictionQueue.Dequeue();
+            if (_keyToHandle.TryGetValue(oldest.Key, out var currentHandle) && currentHandle == oldest.Handle)
+            {
+                _keyToHandle.Remove(oldest.Key);
+                _sheets.Remove(oldest.Handle);
+            }
+        }
         return handle;
     }
 
@@ -976,6 +1010,7 @@ public sealed class StyleSheetCache
     {
         _keyToHandle.Clear();
         _sheets.Clear();
+        _evictionQueue.Clear();
     }
 
     /// <summary>Invalidates all cached stylesheets for the specified component scope and returns the number removed.</summary>
@@ -1244,6 +1279,8 @@ public static class StyleResolver
                     arena, arenaState, child,
                     hasAnyCombinators: true,
                     resolveDirtyNodes: false,
+                    rootFontSizeChanged: false,
+                    parentBoxSizeChanged: false,
                     ancClass, ancAttr, ancState,
                     childExpansion, changedInherited, in finalComputed,
                     ref recomputed, ref visited, ref expansions);
@@ -1313,6 +1350,7 @@ public static class StyleResolver
             SeedAncestorBloom(arena, arenaState, root, out initialClassMask, out initialAttrMask, out initialStateMask);
         }
 
+        var rootFontSizeChanged = arenaState.RootFontSizeVersion != arenaState.LastResolvedRootFontSizeVersion;
         var recomputed = 0;
         var visited = 0;
         var expansions = 0;
@@ -1321,11 +1359,14 @@ public static class StyleResolver
             arena, arenaState, root,
             hasCombinators,
             resolveDirtyNodes: true,
+            rootFontSizeChanged,
+            parentBoxSizeChanged: false,
             initialClassMask, initialAttrMask, initialStateMask,
             expansion: default,
             incomingInherited: InheritedPropertyFlags.None,
             in dummyParentStyle,
             ref recomputed, ref visited, ref expansions);
+        arenaState.LastResolvedRootFontSizeVersion = arenaState.RootFontSizeVersion;
 
         return new StyleRecalcStats(impact, recomputed, visited, expansions);
     }
@@ -1350,6 +1391,7 @@ public static class StyleResolver
             SeedAncestorBloom(arena, arenaState, root, out initialClassMask, out initialAttrMask, out initialStateMask);
         }
 
+        var rootFontSizeChanged = arenaState.RootFontSizeVersion != arenaState.LastResolvedRootFontSizeVersion;
         var recomputed = 0;
         var visited = 0;
         var expansions = 0;
@@ -1358,11 +1400,14 @@ public static class StyleResolver
             arena, arenaState, root, sheet,
             hasCombinators,
             resolveDirtyNodes: true,
+            rootFontSizeChanged,
+            parentBoxSizeChanged: false,
             initialClassMask, initialAttrMask, initialStateMask,
             expansion: default,
             incomingInherited: InheritedPropertyFlags.None,
             in dummyParentStyle,
             ref recomputed, ref visited, ref expansions);
+        arenaState.LastResolvedRootFontSizeVersion = arenaState.RootFontSizeVersion;
 
         return new StyleRecalcStats(impact, recomputed, visited, expansions);
     }
@@ -1393,6 +1438,7 @@ public static class StyleResolver
             SeedAncestorBloom(arena, arenaState, root, out initialClassMask, out initialAttrMask, out initialStateMask);
         }
 
+        var rootFontSizeChanged = arenaState.RootFontSizeVersion != arenaState.LastResolvedRootFontSizeVersion;
         var recomputed = 0;
         var visited = 0;
         var expansions = 0;
@@ -1401,11 +1447,14 @@ public static class StyleResolver
             arena, arenaState, root, sheets,
             hasCombinators,
             resolveDirtyNodes: true,
+            rootFontSizeChanged,
+            parentBoxSizeChanged: false,
             initialClassMask, initialAttrMask, initialStateMask,
             expansion: default,
             incomingInherited: InheritedPropertyFlags.None,
             in dummyParentStyle,
             ref recomputed, ref visited, ref expansions);
+        arenaState.LastResolvedRootFontSizeVersion = arenaState.RootFontSizeVersion;
 
         return new StyleRecalcStats(impact, recomputed, visited, expansions);
     }
@@ -1468,6 +1517,8 @@ public static class StyleResolver
                     arena, arenaState, child, sheet,
                     hasAnyCombinators: true,
                     resolveDirtyNodes: false,
+                    rootFontSizeChanged: false,
+                    parentBoxSizeChanged: false,
                     ancClass, ancAttr, ancState,
                     childExpansion, wasApplied ? changedInherited : InheritedPropertyFlags.None, in finalComputed,
                     ref recomputed, ref visited, ref expansions);
@@ -1530,6 +1581,8 @@ public static class StyleResolver
                     arena, arenaState, child, sheets,
                     hasAnyCombinators: true,
                     resolveDirtyNodes: false,
+                    rootFontSizeChanged: false,
+                    parentBoxSizeChanged: false,
                     ancClass, ancAttr, ancState,
                     childExpansion, wasApplied ? changedInherited : InheritedPropertyFlags.None, in finalComputed,
                     ref recomputed, ref visited, ref expansions);
@@ -1739,6 +1792,8 @@ public static class StyleResolver
         NodeId node,
         bool hasAnyCombinators,
         bool resolveDirtyNodes,
+        bool rootFontSizeChanged,
+        bool parentBoxSizeChanged,
         ulong ancestorClassMask,
         ulong ancestorAttrMask,
         ElementStateFlags ancestorStateMask,
@@ -1758,10 +1813,12 @@ public static class StyleResolver
 
         var isStyleDirty = resolveDirtyNodes && (dirty & DirtyFlags.Style) != 0;
         var isForced = expansion.ShouldForceNode(nodeScope);
-        if (!isStyleDirty && !isForced && (incomingInherited & InheritedPropertyFlags.FontSize) != 0)
+        if (!isStyleDirty && !isForced)
         {
             var relDeps = arenaState.GetRelativeDepsUnchecked(slot);
-            if ((relDeps & (RelativeLengthDeps.UsesParentFontSize | RelativeLengthDeps.UsesEm)) != 0)
+            if (((incomingInherited & InheritedPropertyFlags.FontSize) != 0 && (relDeps & (RelativeLengthDeps.UsesParentFontSize | RelativeLengthDeps.UsesEm)) != 0)
+                || (rootFontSizeChanged && (relDeps & RelativeLengthDeps.UsesRem) != 0)
+                || (parentBoxSizeChanged && (relDeps & RelativeLengthDeps.UsesPercent) != 0))
             {
                 isForced = true;
             }
@@ -1775,9 +1832,12 @@ public static class StyleResolver
         ulong nodeAttrMask = 0UL;
         var nodeState = ElementStateFlags.None;
         var combinedExpansion = expansion;
+        var selfBoxSizeChanged = false;
+        var rootFontVersionBefore = arenaState.RootFontSizeVersion;
 
         if (shouldRecompute)
         {
+            var prevComputedBefore = arenaState.GetPreviousComputedOrArena(arena, node, slot);
             var prevSnapshot = arenaState.GetMatchSnapshot(slot);
             arenaState.GetDirtyAttrState(slot, out var hasDirtyAttr, out var dirtyAttrMask);
 
@@ -1796,6 +1856,14 @@ public static class StyleResolver
 
             nextParentStyle = finalComputed;
             nextInherited = changedInherited;
+            selfBoxSizeChanged = prevComputedBefore.HasExplicitWidth != finalComputed.HasExplicitWidth
+                || prevComputedBefore.Width != finalComputed.Width
+                || prevComputedBefore.HasExplicitHeight != finalComputed.HasExplicitHeight
+                || prevComputedBefore.Height != finalComputed.Height;
+            if (arenaState.RootFontSizeVersion != rootFontVersionBefore)
+            {
+                rootFontSizeChanged = true;
+            }
 
             if (hasAnyCombinators && isStyleDirty)
             {
@@ -1825,7 +1893,7 @@ public static class StyleResolver
 
         var childExpansion = combinedExpansion.StepToChildren();
         var mayHaveDirtyDescendants = resolveDirtyNodes && (dirty & (DirtyFlags.SubtreeDirty | DirtyFlags.Layout)) != 0;
-        if (!mayHaveDirtyDescendants && !childExpansion.IsActive && nextInherited == InheritedPropertyFlags.None)
+        if (!mayHaveDirtyDescendants && !childExpansion.IsActive && nextInherited == InheritedPropertyFlags.None && !rootFontSizeChanged && !selfBoxSizeChanged)
         {
             return impact;
         }
@@ -1852,6 +1920,7 @@ public static class StyleResolver
             impact |= ResolveDirtyRegisteredTreeCore(
                 arena, arenaState, child,
                 hasAnyCombinators, resolveDirtyNodes,
+                rootFontSizeChanged, selfBoxSizeChanged,
                 nextClassMask, nextAttrMask, nextStateMask,
                 childExpansion, nextInherited, in nextParentStyle,
                 ref recomputed, ref visited, ref expansions);
@@ -1868,6 +1937,8 @@ public static class StyleResolver
         ResolvedStyleSheet sheet,
         bool hasAnyCombinators,
         bool resolveDirtyNodes,
+        bool rootFontSizeChanged,
+        bool parentBoxSizeChanged,
         ulong ancestorClassMask,
         ulong ancestorAttrMask,
         ElementStateFlags ancestorStateMask,
@@ -1887,10 +1958,12 @@ public static class StyleResolver
 
         var isStyleDirty = resolveDirtyNodes && (dirty & DirtyFlags.Style) != 0;
         var isForced = expansion.ShouldForceNode(nodeScope);
-        if (!isStyleDirty && !isForced && (incomingInherited & InheritedPropertyFlags.FontSize) != 0)
+        if (!isStyleDirty && !isForced)
         {
             var relDeps = arenaState.GetRelativeDepsUnchecked(slot);
-            if ((relDeps & (RelativeLengthDeps.UsesParentFontSize | RelativeLengthDeps.UsesEm)) != 0)
+            if (((incomingInherited & InheritedPropertyFlags.FontSize) != 0 && (relDeps & (RelativeLengthDeps.UsesParentFontSize | RelativeLengthDeps.UsesEm)) != 0)
+                || (rootFontSizeChanged && (relDeps & RelativeLengthDeps.UsesRem) != 0)
+                || (parentBoxSizeChanged && (relDeps & RelativeLengthDeps.UsesPercent) != 0))
             {
                 isForced = true;
             }
@@ -1904,9 +1977,12 @@ public static class StyleResolver
         ulong nodeAttrMask = 0UL;
         var nodeState = ElementStateFlags.None;
         var combinedExpansion = expansion;
+        var selfBoxSizeChanged = false;
+        var rootFontVersionBefore = arenaState.RootFontSizeVersion;
 
         if (shouldRecompute)
         {
+            var prevComputedBefore = arenaState.GetPreviousComputedOrArena(arena, node, slot);
             var prevSnapshot = arenaState.GetMatchSnapshot(slot);
             arenaState.GetDirtyAttrState(slot, out var hasDirtyAttr, out var dirtyAttrMask);
 
@@ -1924,6 +2000,14 @@ public static class StyleResolver
                 recomputed++;
                 nextParentStyle = finalComputed;
                 nextInherited = changedInherited;
+                selfBoxSizeChanged = prevComputedBefore.HasExplicitWidth != finalComputed.HasExplicitWidth
+                    || prevComputedBefore.Width != finalComputed.Width
+                    || prevComputedBefore.HasExplicitHeight != finalComputed.HasExplicitHeight
+                    || prevComputedBefore.Height != finalComputed.Height;
+                if (arenaState.RootFontSizeVersion != rootFontVersionBefore)
+                {
+                    rootFontSizeChanged = true;
+                }
             }
             else if (incomingInherited != InheritedPropertyFlags.None)
             {
@@ -1956,7 +2040,7 @@ public static class StyleResolver
 
         var childExpansion = combinedExpansion.StepToChildren();
         var mayHaveDirtyDescendants = resolveDirtyNodes && (dirty & (DirtyFlags.SubtreeDirty | DirtyFlags.Layout)) != 0;
-        if (!mayHaveDirtyDescendants && !childExpansion.IsActive && nextInherited == InheritedPropertyFlags.None)
+        if (!mayHaveDirtyDescendants && !childExpansion.IsActive && nextInherited == InheritedPropertyFlags.None && !rootFontSizeChanged && !selfBoxSizeChanged)
         {
             return impact;
         }
@@ -1983,6 +2067,7 @@ public static class StyleResolver
             impact |= ResolveDirtySingleSheetTreeCore(
                 arena, arenaState, child, sheet,
                 hasAnyCombinators, resolveDirtyNodes,
+                rootFontSizeChanged, selfBoxSizeChanged,
                 nextClassMask, nextAttrMask, nextStateMask,
                 childExpansion, nextInherited, in nextParentStyle,
                 ref recomputed, ref visited, ref expansions);
@@ -1999,6 +2084,8 @@ public static class StyleResolver
         ReadOnlySpan<ResolvedStyleSheet> sheets,
         bool hasAnyCombinators,
         bool resolveDirtyNodes,
+        bool rootFontSizeChanged,
+        bool parentBoxSizeChanged,
         ulong ancestorClassMask,
         ulong ancestorAttrMask,
         ElementStateFlags ancestorStateMask,
@@ -2018,10 +2105,12 @@ public static class StyleResolver
 
         var isStyleDirty = resolveDirtyNodes && (dirty & DirtyFlags.Style) != 0;
         var isForced = expansion.ShouldForceNode(nodeScope);
-        if (!isStyleDirty && !isForced && (incomingInherited & InheritedPropertyFlags.FontSize) != 0)
+        if (!isStyleDirty && !isForced)
         {
             var relDeps = arenaState.GetRelativeDepsUnchecked(slot);
-            if ((relDeps & (RelativeLengthDeps.UsesParentFontSize | RelativeLengthDeps.UsesEm)) != 0)
+            if (((incomingInherited & InheritedPropertyFlags.FontSize) != 0 && (relDeps & (RelativeLengthDeps.UsesParentFontSize | RelativeLengthDeps.UsesEm)) != 0)
+                || (rootFontSizeChanged && (relDeps & RelativeLengthDeps.UsesRem) != 0)
+                || (parentBoxSizeChanged && (relDeps & RelativeLengthDeps.UsesPercent) != 0))
             {
                 isForced = true;
             }
@@ -2035,9 +2124,12 @@ public static class StyleResolver
         ulong nodeAttrMask = 0UL;
         var nodeState = ElementStateFlags.None;
         var combinedExpansion = expansion;
+        var selfBoxSizeChanged = false;
+        var rootFontVersionBefore = arenaState.RootFontSizeVersion;
 
         if (shouldRecompute)
         {
+            var prevComputedBefore = arenaState.GetPreviousComputedOrArena(arena, node, slot);
             var prevSnapshot = arenaState.GetMatchSnapshot(slot);
             arenaState.GetDirtyAttrState(slot, out var hasDirtyAttr, out var dirtyAttrMask);
 
@@ -2055,6 +2147,14 @@ public static class StyleResolver
                 recomputed++;
                 nextParentStyle = finalComputed;
                 nextInherited = changedInherited;
+                selfBoxSizeChanged = prevComputedBefore.HasExplicitWidth != finalComputed.HasExplicitWidth
+                    || prevComputedBefore.Width != finalComputed.Width
+                    || prevComputedBefore.HasExplicitHeight != finalComputed.HasExplicitHeight
+                    || prevComputedBefore.Height != finalComputed.Height;
+                if (arenaState.RootFontSizeVersion != rootFontVersionBefore)
+                {
+                    rootFontSizeChanged = true;
+                }
             }
             else if (incomingInherited != InheritedPropertyFlags.None)
             {
@@ -2091,7 +2191,7 @@ public static class StyleResolver
 
         var childExpansion = combinedExpansion.StepToChildren();
         var mayHaveDirtyDescendants = resolveDirtyNodes && (dirty & (DirtyFlags.SubtreeDirty | DirtyFlags.Layout)) != 0;
-        if (!mayHaveDirtyDescendants && !childExpansion.IsActive && nextInherited == InheritedPropertyFlags.None)
+        if (!mayHaveDirtyDescendants && !childExpansion.IsActive && nextInherited == InheritedPropertyFlags.None && !rootFontSizeChanged && !selfBoxSizeChanged)
         {
             return impact;
         }
@@ -2118,6 +2218,7 @@ public static class StyleResolver
             impact |= ResolveDirtyMultiSheetTreeCore(
                 arena, arenaState, child, sheets,
                 hasAnyCombinators, resolveDirtyNodes,
+                rootFontSizeChanged, selfBoxSizeChanged,
                 nextClassMask, nextAttrMask, nextStateMask,
                 childExpansion, nextInherited, in nextParentStyle,
                 ref recomputed, ref visited, ref expansions);
@@ -2248,13 +2349,13 @@ public static class StyleResolver
             nodeAttrMask = arenaState.GetAttributeBitmaskUnchecked(slot);
             nodeState = arena.GetState(node);
             var previous = arenaState.GetPreviousComputedOrArena(arena, node, slot);
-            SyncForeignNodeInherited(arena, arenaState, node);
+            var syncImpact = SyncForeignNodeInherited(arena, arenaState, node);
             finalComputed = arenaState.GetComputed(arena, node);
             changedInherited = ArenaStyleState.DiffInherited(in previous, in finalComputed);
             arenaState.RecordMatchSnapshot(slot, nodeState, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeScope);
             arena.ClearDirty(node, DirtyFlags.Style);
             wasApplied = false;
-            return StyleChangeImpact.None;
+            return syncImpact;
         }
 
         if (globalSheets.Count == 0 && hasScoped)
@@ -2385,14 +2486,13 @@ public static class StyleResolver
         var nodeScope = arenaState.GetNodeScopeUnchecked(slot);
         if (sheet.ScopeId != 0 && nodeScope != sheet.ScopeId)
         {
-            if (syncInheritedWhenSkipped)
-            {
-                SyncForeignNodeInherited(arena, arenaState, node);
-            }
+            var syncImpact = syncInheritedWhenSkipped
+                ? SyncForeignNodeInherited(arena, arenaState, node)
+                : StyleChangeImpact.None;
             finalComputed = arenaState.GetComputed(arena, node);
             changedInherited = InheritedPropertyFlags.None;
             wasApplied = false;
-            return StyleChangeImpact.None;
+            return syncImpact;
         }
 
         var previous = arenaState.GetPreviousComputedOrArena(arena, node, slot);
@@ -2495,14 +2595,13 @@ public static class StyleResolver
 
         if (applicableCount == 0)
         {
-            if (syncInheritedWhenSkipped)
-            {
-                SyncForeignNodeInherited(arena, arenaState, node);
-            }
+            var syncImpact = syncInheritedWhenSkipped
+                ? SyncForeignNodeInherited(arena, arenaState, node)
+                : StyleChangeImpact.None;
             finalComputed = arenaState.GetComputed(arena, node);
             changedInherited = InheritedPropertyFlags.None;
             wasApplied = false;
-            return StyleChangeImpact.None;
+            return syncImpact;
         }
 
         if (applicableCount == 1)
@@ -2642,13 +2741,13 @@ public static class StyleResolver
         return a.SourceOrder.CompareTo(b.SourceOrder);
     }
 
-    private static void SyncForeignNodeInherited(NodeArena arena, ArenaStyleState arenaState, NodeId node)
+    private static StyleChangeImpact SyncForeignNodeInherited(NodeArena arena, ArenaStyleState arenaState, NodeId node)
     {
         var parent = arena.GetTopology(node).Parent;
-        if (parent.IsNone || !arena.IsAlive(parent)) return;
+        if (parent.IsNone || !arena.IsAlive(parent)) return StyleChangeImpact.None;
         var parentInherited = arenaState.GetInheritedFromParent(arena, node);
         var syntheticParent = ComputedStyle.FromInherited(in parentInherited, 0u);
-        arenaState.SyncInheritedFromParent(arena, node, in syntheticParent, InheritedPropertyFlags.All);
+        return arenaState.SyncInheritedFromParent(arena, node, in syntheticParent, InheritedPropertyFlags.All);
     }
 
     private static StyleChangeImpact FinalizeAndCommit(
@@ -2681,6 +2780,7 @@ public static class StyleResolver
         if (inlineDecl is null && !rulePending.HasAny && !sheetHasMotion && !arenaState.HasAnyMotion && animController is null)
         {
             finalComputed = ruleComputed;
+            arenaState.SetRulePendingUnchecked(slot, in rulePending);
             arenaState.SetRelativeDepsUnchecked(slot, rulePending.Deps);
             if (arena.GetTopology(node).Parent.IsNone)
             {
@@ -2721,6 +2821,13 @@ public static class StyleResolver
             }
         }
 
+        // Update implicit root font-size BEFORE resolving rem units on the root node itself.
+        if (arena.GetTopology(node).Parent.IsNone)
+        {
+            arenaState.UpdateImplicitRootFontSize(finalComputed.FontSize);
+            rootFontSize = arenaState.RootFontSize;
+        }
+
         if (rulePending.HasAny || finalPending.HasAny)
         {
             arenaState.GetContainingBlockSize(arena, node, out var cbWidth, out var cbHeight);
@@ -2734,11 +2841,8 @@ public static class StyleResolver
             }
         }
 
+        arenaState.SetRulePendingUnchecked(slot, in rulePending);
         arenaState.SetRelativeDepsUnchecked(slot, finalPending.Deps);
-        if (arena.GetTopology(node).Parent.IsNone)
-        {
-            arenaState.UpdateImplicitRootFontSize(finalComputed.FontSize);
-        }
 
         arenaState.SetRuleAndComputed(slot, in resolvedRuleComputed, ruleExplicit, in finalComputed, finalExplicit);
         arenaState.SetRuleMotionUnchecked(slot, ruleTransitions, in ruleAnimation);
@@ -2755,8 +2859,13 @@ public static class StyleResolver
             if (finalTransitions is { Length: > 0 } || animController.HasActiveAnimations)
             {
                 skipProperties = animController.SyncDeclaredStyleTransitions(
-                    arena, node, in previous, in finalComputed, finalTransitions, hadPreviousComputed);
-                skipProperties |= animController.GetActiveKeyframePropertyMask(node);
+                    arena, node, in previous, in finalComputed, finalTransitions, hadPreviousComputed, arenaState.SuppressedTransitionProperties);
+                var activeKfMask = animController.GetActiveKeyframePropertyMask(node);
+                if (activeKfMask != AnimatableProperty.None)
+                {
+                    animController.RefreshActiveKeyframeBaseValues(node, in finalComputed);
+                    skipProperties |= activeKfMask;
+                }
             }
         }
 
@@ -2796,8 +2905,15 @@ public static class StyleResolver
     /// <summary>Removes a <c>data-*</c> attribute from a node and marks the node style-dirty if it was present.</summary>
     public static void RemoveDataAttribute(NodeArena arena, NodeId node, string name)
     {
-        var nameAtom = StyleSelector.InternAttributeName(name);
-        var arenaState = ArenaStyleState.GetOrCreate(arena);
+        _ = arena.GetDirty(node);
+        if (!ArenaStyleState.TryGet(arena, out var arenaState) || arenaState is null)
+        {
+            return;
+        }
+        if (!StyleSelector.TryGetAttributeAtom(name, out var nameAtom))
+        {
+            return;
+        }
         if (arenaState.RemoveDataAttribute(arena, node, nameAtom))
         {
             arena.MarkDirty(node, DirtyFlags.Style | DirtyFlags.Paint);
@@ -2812,7 +2928,10 @@ public static class StyleResolver
         {
             return null;
         }
-        var nameAtom = StyleSelector.InternAttributeName(name);
+        if (!StyleSelector.TryGetAttributeAtom(name, out var nameAtom))
+        {
+            return null;
+        }
         return arenaState.TryGetDataAttribute(node, nameAtom, out var value) ? value : null;
     }
 
@@ -2958,8 +3077,13 @@ public static class StyleResolver
             if (finalTransitions is { Length: > 0 } || animController.HasActiveAnimations)
             {
                 skipProperties = animController.SyncDeclaredStyleTransitions(
-                    arena, node, in previous, in next, finalTransitions, hadPreviousComputed);
-                skipProperties |= animController.GetActiveKeyframePropertyMask(node);
+                    arena, node, in previous, in next, finalTransitions, hadPreviousComputed, arenaState.SuppressedTransitionProperties);
+                var activeKfMask = animController.GetActiveKeyframePropertyMask(node);
+                if (activeKfMask != AnimatableProperty.None)
+                {
+                    animController.RefreshActiveKeyframeBaseValues(node, in next);
+                    skipProperties |= activeKfMask;
+                }
             }
         }
 

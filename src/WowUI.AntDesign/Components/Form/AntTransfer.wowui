@@ -24,7 +24,7 @@
       @if (ShowSearch) {
         <input class="ant-transfer-search" bind:value={SourceSearch} />
       }
-      <scroll-view class="ant-transfer-list-body">
+      <scroll-view ref={_sourceScrollNode} class="ant-transfer-list-body">
         @for (var row in SourceItems; key: row.Item.Key) {
           <button class="ant-transfer-item"
                   class:ant-transfer-item-selected={row.IsSelected}
@@ -58,7 +58,7 @@
       @if (ShowSearch) {
         <input class="ant-transfer-search" bind:value={TargetSearch} />
       }
-      <scroll-view class="ant-transfer-list-body">
+      <scroll-view ref={_targetScrollNode} class="ant-transfer-list-body">
         @for (var row in TargetItems; key: row.Item.Key) {
           <button class="ant-transfer-item"
                   class:ant-transfer-item-selected={row.IsSelected}

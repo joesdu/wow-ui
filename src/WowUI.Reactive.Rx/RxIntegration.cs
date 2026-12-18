@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
 using WowUI.Core;
@@ -154,19 +155,29 @@ public sealed class WowUiRxFrameScheduler : LocalScheduler, ISchedulerPeriodic
         }
     }
 
-    private sealed class PeriodicWorkItem<TState>(
-        WowUiRxFrameScheduler owner,
-        TState initialState,
-        Func<TState, TState> action) : IDisposable
+    private sealed class PeriodicWorkItem<TState> : IDisposable
     {
-        private TState _state = initialState;
+        private readonly WowUiRxFrameScheduler _owner;
+        private readonly Func<TState, TState> _action;
+        private readonly Action _executeTickAction;
+        private TState _state;
         private ITimer? _timer;
+        private int _tickPending;
         private int _disposed;
+
+        public PeriodicWorkItem(WowUiRxFrameScheduler owner, TState initialState, Func<TState, TState> action)
+        {
+            _owner = owner;
+            _state = initialState;
+            _action = action;
+            _executeTickAction = ExecuteTick;
+        }
 
         public void Start(TimeSpan period)
         {
-            var effectivePeriod = period == TimeSpan.Zero ? TimeSpan.FromTicks(1) : period;
-            var timer = owner._timeProvider.CreateTimer(
+            // Enforce a sensible minimum cadence when TimeSpan.Zero is passed to prevent 100ns timer storms.
+            var effectivePeriod = period < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : period;
+            var timer = _owner._timeProvider.CreateTimer(
                 static s => ((PeriodicWorkItem<TState>)s!).OnTimer(),
                 this,
                 Timeout.InfiniteTimeSpan,
@@ -192,15 +203,28 @@ public sealed class WowUiRxFrameScheduler : LocalScheduler, ISchedulerPeriodic
         private void OnTimer()
         {
             if (Volatile.Read(ref _disposed) != 0) return;
-            owner._scheduler.PostToFrame(ExecuteTick);
+            // Coalesce overlapping ticks so stalled UI frames cannot build an unbounded backlog.
+            if (Interlocked.Exchange(ref _tickPending, 1) == 0)
+            {
+                _owner._scheduler.PostToFrame(_executeTickAction);
+            }
         }
 
         private void ExecuteTick()
         {
+            Interlocked.Exchange(ref _tickPending, 0);
             if (Volatile.Read(ref _disposed) != 0) return;
-            using (owner._scheduler.EnterScope())
+            try
             {
-                _state = action(_state);
+                using (_owner._scheduler.EnterScope())
+                {
+                    _state = _action(_state);
+                }
+            }
+            catch
+            {
+                Dispose();
+                throw;
             }
         }
 
@@ -269,10 +293,22 @@ public static class RxSignalExtensions
         return signal;
     }
 
-    private sealed class SignalObserver<T>(Signal<T> signal, ReactiveScheduler scheduler) : IObserver<T>, IDisposable
+    private sealed class SignalObserver<T> : IObserver<T>, IDisposable
     {
+        private readonly Signal<T> _signal;
+        private readonly ReactiveScheduler _scheduler;
+        private readonly ConcurrentQueue<T> _pendingValues = new();
+        private readonly Action _drainAction;
         private IDisposable? _subscription;
+        private int _drainScheduled;
         private int _disposed;
+
+        public SignalObserver(Signal<T> signal, ReactiveScheduler scheduler)
+        {
+            _signal = signal;
+            _scheduler = scheduler;
+            _drainAction = Drain;
+        }
 
         public void AttachSubscription(IDisposable subscription)
         {
@@ -283,33 +319,71 @@ public static class RxSignalExtensions
             }
         }
 
-        public void OnCompleted() { }
+        public void OnCompleted()
+        {
+            Interlocked.Exchange(ref _subscription, null)?.Dispose();
+        }
 
-        public void OnError(Exception error) { }
+        public void OnError(Exception error)
+        {
+            Interlocked.Exchange(ref _subscription, null)?.Dispose();
+        }
 
         public void OnNext(T value)
         {
             if (Volatile.Read(ref _disposed) != 0) return;
 
-            if (scheduler.CheckAccess() && scheduler.IsFlushing)
+            if (_scheduler.CheckAccess()
+                && _scheduler.IsFlushing
+                && _pendingValues.IsEmpty
+                && Volatile.Read(ref _drainScheduled) == 0)
             {
-                signal.Value = value;
+                _signal.Value = value;
                 return;
             }
 
-            scheduler.PostToFrame(() =>
+            _pendingValues.Enqueue(value);
+            if (Interlocked.Exchange(ref _drainScheduled, 1) == 0)
             {
-                if (Volatile.Read(ref _disposed) == 0)
+                _scheduler.PostToFrame(_drainAction);
+            }
+        }
+
+        private void Drain()
+        {
+            while (true)
+            {
+                if (Volatile.Read(ref _disposed) != 0)
                 {
-                    signal.Value = value;
+                    while (_pendingValues.TryDequeue(out _)) { }
+                    Interlocked.Exchange(ref _drainScheduled, 0);
+                    return;
                 }
-            });
+
+                while (_pendingValues.TryDequeue(out var value))
+                {
+                    if (Volatile.Read(ref _disposed) != 0)
+                    {
+                        while (_pendingValues.TryDequeue(out _)) { }
+                        Interlocked.Exchange(ref _drainScheduled, 0);
+                        return;
+                    }
+                    _signal.Value = value;
+                }
+
+                Interlocked.Exchange(ref _drainScheduled, 0);
+                if (_pendingValues.IsEmpty || Interlocked.Exchange(ref _drainScheduled, 1) != 0)
+                {
+                    return;
+                }
+            }
         }
 
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             Interlocked.Exchange(ref _subscription, null)?.Dispose();
+            while (_pendingValues.TryDequeue(out _)) { }
         }
     }
 }

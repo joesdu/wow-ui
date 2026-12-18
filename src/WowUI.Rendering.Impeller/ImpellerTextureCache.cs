@@ -113,7 +113,10 @@ internal sealed class ImpellerTextureCache : IDisposable
             return transient;
         }
 
-        EvictToFit(byteSize);
+        if (!key.IsNone)
+        {
+            EvictToFit(byteSize);
+        }
 
         ImpellerTexture? nativeTex = null;
         if (context is not null)

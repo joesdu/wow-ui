@@ -111,7 +111,7 @@ public sealed class BrowserNotificationCenter : INotificationCenter
     public void HandleJsDismissed(string notificationId, NotificationDismissReason reason = NotificationDismissReason.UserDismissed)
     {
         if (_disposed || string.IsNullOrWhiteSpace(notificationId)) return;
-        _activeIds.Remove(notificationId);
+        if (!_activeIds.Remove(notificationId)) return;
         Dismissed?.Invoke(new NotificationDismissedEvent(notificationId, reason));
     }
 

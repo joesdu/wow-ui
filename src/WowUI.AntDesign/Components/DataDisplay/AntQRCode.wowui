@@ -56,12 +56,16 @@
   }
 }
 
+.ant-qrcode-canvas {
+  color: {token.Alias.ColorText};
+}
+
 .ant-qrcode-icon-wrap {
   position: absolute;
   align-items: center;
   justify-content: center;
   border-radius: {token.Alias.BorderRadiusSM};
-  background: #FFFFFF;
+  background: {token.Bg};
 }
 
 .ant-qrcode-mask {
@@ -71,7 +75,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  background: rgba(255, 255, 255, 0.92);
+  background: fade({token.Bg}, 92%);
   border-radius: {token.BorderRadius};
   color: {token.Alias.ColorText};
 }

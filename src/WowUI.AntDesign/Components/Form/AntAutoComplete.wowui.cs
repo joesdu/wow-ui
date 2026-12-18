@@ -1,5 +1,7 @@
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
+using WowUI.Platform.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
@@ -12,12 +14,18 @@ public sealed record AntAutoCompleteOption(string Value, string? Label = null, b
 
 /// <summary>
 /// Ant Design v5 AutoComplete (<c>AntAutoComplete.wowui</c> + <c>AntAutoComplete.wowui.cs</c>)
-/// combining free-form input with an anchored, live-filtered suggestion popup via <see cref="PortalOverlayManager"/>.
+/// combining <see cref="TextEditModel"/>-backed input with an anchored, live-filtered suggestion popup via <see cref="PortalOverlayManager"/>.
 /// </summary>
-public partial class AntAutoComplete
+public partial class AntAutoComplete : IAntFormStatusTarget
 {
+    private readonly TextEditModel _editModel = new(isMultiline: false);
     private readonly ScopedState<string> _uncontrolledText = new(string.Empty);
     private readonly ScopedState<bool> _focused = new(false);
+    private readonly ScopedState<int> _editVersion = new(0);
+    private IClipboard _clipboard = AntInput.DefaultSharedClipboard;
+    private IImeBridge? _imeBridge;
+    private IDisposable? _imeSubscription;
+    private ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
     private NodeId _anchorNode = NodeId.None;
     private NodeId _inputNode = NodeId.None;
     private PortalOverlayManager? _overlayManager;
@@ -26,6 +34,47 @@ public partial class AntAutoComplete
     private OverlayEntry? _openEntry;
     private int _highlightedIndex;
     private bool _suppressFocusOpen;
+    private bool _suppressModelSync;
+
+    /// <summary>Underlying grapheme-safe text editing state machine.</summary>
+    public TextEditModel EditModel => _editModel;
+
+    /// <summary>Clipboard integration used by Ctrl+C / Ctrl+X / Ctrl+V shortcuts.</summary>
+    public IClipboard Clipboard
+    {
+        get => _clipboard;
+        set => _clipboard = value ?? AntInput.DefaultSharedClipboard;
+    }
+
+    /// <summary>Optional IME bridge wired automatically during mount and focus transitions.</summary>
+    public IImeBridge? ImeBridge
+    {
+        get => _imeBridge;
+        set
+        {
+            if (ReferenceEquals(_imeBridge, value)) return;
+            if (_focused.Peek()) _imeBridge?.EndTextInput();
+            _imeSubscription?.Dispose();
+            _imeSubscription = null;
+            _imeBridge = value;
+            if (value is not null && MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
+            {
+                var node = _inputNode;
+                _imeSubscription = _editModel.AttachImeBridge(value, () => AntInputEditHelper.ComputeViewportCaretRect(arena, node, _editModel, _textMeasurer));
+                if (_focused.Peek())
+                {
+                    value.BeginTextInput(AntInputEditHelper.ComputeViewportCaretRect(arena, node, _editModel, _textMeasurer));
+                }
+            }
+        }
+    }
+
+    /// <summary>Text measurer used for IME caret rectangle calculation.</summary>
+    public ITextMeasurer TextMeasurer
+    {
+        get => _textMeasurer;
+        set => _textMeasurer = value ?? EstimatedTextMeasurer.Instance;
+    }
 
     /// <summary>Candidate suggestion options.</summary>
     public IReadOnlyList<AntAutoCompleteOption> Options { get; set; } = Array.Empty<AntAutoCompleteOption>();
@@ -64,7 +113,15 @@ public partial class AntAutoComplete
     public bool IsFocused => _focused.Value;
 
     /// <summary>True when placeholder hint text is currently displayed.</summary>
-    public bool IsShowingPlaceholder => string.IsNullOrEmpty(TextValue) && !string.IsNullOrEmpty(Placeholder);
+    public bool IsShowingPlaceholder
+    {
+        get
+        {
+            _ = _editVersion.Value;
+            var raw = _editModel.IsComposing ? _editModel.DisplayText : TextValue;
+            return string.IsNullOrEmpty(raw) && !string.IsNullOrEmpty(Placeholder);
+        }
+    }
 
     /// <summary>True while the suggestion dropdown is open.</summary>
     public bool IsDropdownOpen => _openEntry is not null;
@@ -76,8 +133,13 @@ public partial class AntAutoComplete
         set
         {
             var next = value ?? string.Empty;
-            if (string.Equals(TextValue, next, StringComparison.Ordinal)) return;
+            if (string.Equals(TextValue, next, StringComparison.Ordinal))
+            {
+                SyncModelFromCurrent();
+                return;
+            }
             if (Value is null) _uncontrolledText.Value = next;
+            SyncModelFromCurrent();
             OnChange?.Invoke(next);
             OnSearch?.Invoke(next);
             RefreshDropdown();
@@ -108,6 +170,7 @@ public partial class AntAutoComplete
     {
         if (Disabled || option.Disabled) return;
         if (Value is null) _uncontrolledText.Value = option.Value;
+        SyncModelFromCurrent();
         OnChange?.Invoke(option.Value);
         OnSelect?.Invoke(option.Value, option);
         CloseDropdown();
@@ -116,6 +179,7 @@ public partial class AntAutoComplete
     /// <summary>Clears the current text value.</summary>
     public void Clear()
     {
+        if (Disabled) return;
         TextValue = string.Empty;
         CloseDropdown();
     }
@@ -144,12 +208,30 @@ public partial class AntAutoComplete
         }
     }
 
+    private void SyncModelFromCurrent()
+    {
+        _editModel.IsReadOnly = Disabled;
+        var target = TextValue;
+        if (string.Equals(_editModel.Text, target, StringComparison.Ordinal)) return;
+        _suppressModelSync = true;
+        try
+        {
+            _editModel.SetText(target);
+        }
+        finally
+        {
+            _suppressModelSync = false;
+        }
+    }
+
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
         _uncontrolledText.Value = DefaultValue ?? string.Empty;
         _uncontrolledText.Attach(ref disposables);
         _focused.Attach(ref disposables);
+        _editVersion.Attach(ref disposables);
+        SyncModelFromCurrent();
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
@@ -177,26 +259,78 @@ public partial class AntAutoComplete
         {
             var inputNode = _inputNode;
             var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
+
+            void OnModelTextChanged()
+            {
+                if (_suppressModelSync) return;
+                var next = _editModel.Text;
+                if (Value is null) _uncontrolledText.Value = next;
+                _editVersion.Value = _editVersion.Peek() + 1;
+                OnChange?.Invoke(next);
+                OnSearch?.Invoke(next);
+                RefreshDropdown();
+            }
+
+            void OnModelSelectionOrCompositionChanged()
+            {
+                _editVersion.Value = _editVersion.Peek() + 1;
+                if (arena.IsAlive(inputNode))
+                {
+                    AntInputEditHelper.SyncCaretState(arena, inputNode, _editModel, IsShowingPlaceholder, isReadOnly: false, forceActivityBump: true);
+                }
+            }
+
+            _editModel.TextChanged += OnModelTextChanged;
+            _editModel.SelectionChanged += OnModelSelectionOrCompositionChanged;
+            _editModel.CompositionChanged += OnModelSelectionOrCompositionChanged;
+            if (_imeBridge is { } ime)
+            {
+                _imeSubscription?.Dispose();
+                _imeSubscription = _editModel.AttachImeBridge(ime, () => AntInputEditHelper.ComputeViewportCaretRect(arena, inputNode, _editModel, _textMeasurer));
+            }
+
             disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
             {
-                var showingPlaceholder = IsShowingPlaceholder;
-                var display = string.IsNullOrEmpty(TextValue) ? (Placeholder ?? string.Empty) : TextValue;
+                _ = _editVersion.Value;
+                if (!_editModel.IsComposing) SyncModelFromCurrent();
+                var raw = _editModel.IsComposing ? _editModel.DisplayText : TextValue;
+                var showingPlaceholder = string.IsNullOrEmpty(raw) && !string.IsNullOrEmpty(Placeholder);
+                var display = string.IsNullOrEmpty(raw) ? (Placeholder ?? string.Empty) : raw;
                 if (arena.IsAlive(inputNode))
                 {
                     arena.SetText(inputNode, display);
-                    TextInputStateTable.For(arena).SetPlaceholderState(arena, inputNode, showingPlaceholder, bumpActivity: true);
+                    AntInputEditHelper.SyncCaretState(arena, inputNode, _editModel, showingPlaceholder, isReadOnly: false, forceActivityBump: true);
+                    SemanticsTree.SetSemantics(
+                        arena,
+                        inputNode,
+                        role: AriaRole ?? SemanticsRole.TextBox,
+                        name: AriaLabel ?? (!string.IsNullOrEmpty(Placeholder) ? Placeholder : "AutoComplete"),
+                        value: _editModel.Text,
+                        helpText: AriaHelpText,
+                        isEnabled: !Disabled,
+                        isFocusable: !Disabled,
+                        isHidden: AriaHidden ? true : null);
                 }
             }, scheduler));
 
             void HandleTextInput(RoutedEvent evt)
             {
                 if (Disabled || string.IsNullOrEmpty(evt.Text)) return;
-                TextValue += evt.Text;
-                evt.PreventDefault();
+                SyncModelFromCurrent();
+                if (_editModel.HandleTextInput(evt.Text))
+                {
+                    evt.PreventDefault();
+                }
             }
             arena.AddEventListener(inputNode, EventKind.TextInput, HandleTextInput);
             disposables.Add(new ActionDisposable(() =>
             {
+                _editModel.TextChanged -= OnModelTextChanged;
+                _editModel.SelectionChanged -= OnModelSelectionOrCompositionChanged;
+                _editModel.CompositionChanged -= OnModelSelectionOrCompositionChanged;
+                _imeSubscription?.Dispose();
+                _imeSubscription = null;
+                if (_focused.Peek()) _imeBridge?.EndTextInput();
                 TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
                 if (arena.IsAlive(inputNode)) arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
             }));
@@ -207,8 +341,9 @@ public partial class AntAutoComplete
 
     protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {
-        var token = InputToken.FromAlias(theme.Alias);
-        ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, 0u);
+        var patch = config?.ComponentOverrides.Input ?? default;
+        var token = InputToken.FromAlias(theme.Alias, in patch);
+        ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patch.GetHash());
     }
 
     private void RefreshDropdown(bool forceOpen = false)
@@ -268,10 +403,12 @@ public partial class AntAutoComplete
     private void HandleFocus()
     {
         if (Disabled) return;
+        SyncModelFromCurrent();
         _focused.Value = true;
         if (MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
         {
-            TextInputStateTable.For(arena).SetPlaceholderState(arena, _inputNode, IsShowingPlaceholder, bumpActivity: true);
+            AntInputEditHelper.SyncCaretState(arena, _inputNode, _editModel, IsShowingPlaceholder, isReadOnly: false, forceActivityBump: true);
+            _imeBridge?.BeginTextInput(AntInputEditHelper.ComputeViewportCaretRect(arena, _inputNode, _editModel, _textMeasurer));
         }
         if (_suppressFocusOpen) return;
         OpenDropdown();
@@ -280,6 +417,8 @@ public partial class AntAutoComplete
     private void HandleBlur()
     {
         _focused.Value = false;
+        _editModel.EndComposition();
+        _imeBridge?.EndTextInput();
     }
 
     private void HandleInputClick()
@@ -296,6 +435,7 @@ public partial class AntAutoComplete
     private void HandleKeyDown(RoutedEvent evt)
     {
         if (Disabled) return;
+        SyncModelFromCurrent();
         var filtered = FilteredOptions;
         var key = (VirtualKey)evt.KeyCode;
         if (key == VirtualKey.Down && filtered.Count > 0)
@@ -303,27 +443,31 @@ public partial class AntAutoComplete
             _highlightedIndex = (_highlightedIndex + 1) % filtered.Count;
             RefreshDropdown(forceOpen: true);
             evt.PreventDefault();
+            return;
         }
-        else if (key == VirtualKey.Up && filtered.Count > 0)
+        if (key == VirtualKey.Up && filtered.Count > 0)
         {
             _highlightedIndex = (_highlightedIndex - 1 + filtered.Count) % filtered.Count;
             RefreshDropdown(forceOpen: true);
             evt.PreventDefault();
+            return;
         }
-        else if (key == VirtualKey.Enter && IsDropdownOpen && _highlightedIndex >= 0 && _highlightedIndex < filtered.Count)
+        if (key == VirtualKey.Enter && IsDropdownOpen && _highlightedIndex >= 0 && _highlightedIndex < filtered.Count)
         {
             SelectOption(filtered[_highlightedIndex]);
             evt.PreventDefault();
+            return;
         }
-        else if (key == VirtualKey.Backspace)
-        {
-            var cur = TextValue;
-            if (cur.Length > 0) TextValue = cur[..^1];
-            evt.PreventDefault();
-        }
-        else if (key == VirtualKey.Escape)
+        if (key == VirtualKey.Escape)
         {
             CloseDropdown();
+            evt.PreventDefault();
+            return;
+        }
+
+        if (_editModel.HandleKeyDown(key, evt.Modifiers, _clipboard))
+        {
+            evt.PreventDefault();
         }
     }
 }

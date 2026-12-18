@@ -381,7 +381,7 @@ public sealed partial class GalleryApp
                                         new AntAnchorItem("tokens", "#tokens", "Design Tokens",
                                         [
                                             new AntAnchorItem("seed", "#seed", "Seed & Map Tokens"),
-                                            new AntAnchorItem("comp", "#comp", "51 Component Tokens")
+                                            new AntAnchorItem("comp", "#comp", "57 Component Tokens")
                                         ]),
                                         new AntAnchorItem("aot", "#aot", "Native AOT Pipeline")
                                     ],

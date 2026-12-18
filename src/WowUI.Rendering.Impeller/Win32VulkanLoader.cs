@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -19,6 +20,8 @@ public sealed unsafe class Win32VulkanLoader : IDisposable
 
     private static nint s_realGetDeviceProcAddr;
     private static nint s_realCreateSwapchainKhr;
+    private static readonly ConcurrentDictionary<nint, nint> s_deviceCreateSwapchainMap = new();
+    private static readonly ConcurrentDictionary<nint, uint> s_deviceVerifiedPresentMode = new();
     private static int s_preferUncappedPresent;
     private static int s_lastPresentMode = (int)VK_PRESENT_MODE_FIFO_KHR;
     private static uint s_lastMinImageCount;
@@ -93,7 +96,7 @@ public sealed unsafe class Win32VulkanLoader : IDisposable
         if (createFnPtr == 0)
             throw new InvalidOperationException("vkCreateWin32SurfaceKHR could not be resolved from the Impeller VkInstance.");
 
-        var createFn = (delegate* unmanaged[Stdcall]<nint, VkWin32SurfaceCreateInfoKHR*, nint, nint*, int>)createFnPtr;
+        var createFn = (delegate* unmanaged[Stdcall]<nint, VkWin32SurfaceCreateInfoKHR*, nint, ulong*, int>)createFnPtr;
         var createInfo = new VkWin32SurfaceCreateInfoKHR
         {
             sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR,
@@ -103,12 +106,12 @@ public sealed unsafe class Win32VulkanLoader : IDisposable
             hwnd = hwnd
         };
 
-        nint surface = 0;
+        ulong surface = 0;
         var result = createFn(vkInstance, &createInfo, 0, &surface);
         if (result != 0 || surface == 0)
             throw new InvalidOperationException($"vkCreateWin32SurfaceKHR failed with VkResult={result}.");
 
-        return surface;
+        return unchecked((nint)surface);
     }
 
     public void DestroySurface(nint vkInstance, nint vkSurface)
@@ -117,8 +120,8 @@ public sealed unsafe class Win32VulkanLoader : IDisposable
         var destroyFnPtr = GetInstanceProcAddr(vkInstance, "vkDestroySurfaceKHR");
         if (destroyFnPtr == 0) return;
 
-        var destroyFn = (delegate* unmanaged[Stdcall]<nint, nint, nint, void>)destroyFnPtr;
-        destroyFn(vkInstance, vkSurface, 0);
+        var destroyFn = (delegate* unmanaged[Stdcall]<nint, ulong, nint, void>)destroyFnPtr;
+        destroyFn(vkInstance, unchecked((ulong)vkSurface), 0);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
@@ -133,6 +136,10 @@ public sealed unsafe class Win32VulkanLoader : IDisposable
             var nameSpan = MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)procNameUtf8);
             if (nameSpan.SequenceEqual("vkCreateSwapchainKHR"u8))
             {
+                if (device != 0)
+                {
+                    s_deviceCreateSwapchainMap[device] = real;
+                }
                 Volatile.Write(ref s_realCreateSwapchainKhr, real);
                 return (nint)(delegate* unmanaged[Stdcall]<nint, VkSwapchainCreateInfoKHR*, nint, ulong*, int>)&InterceptCreateSwapchainKHR;
             }
@@ -148,36 +155,70 @@ public sealed unsafe class Win32VulkanLoader : IDisposable
         nint pAllocator,
         ulong* pSwapchain)
     {
-        var realCreate = (delegate* unmanaged[Stdcall]<nint, VkSwapchainCreateInfoKHR*, nint, ulong*, int>)Volatile.Read(ref s_realCreateSwapchainKhr);
+        var procPtr = device != 0 && s_deviceCreateSwapchainMap.TryGetValue(device, out var perDeviceProc)
+            ? perDeviceProc
+            : Volatile.Read(ref s_realCreateSwapchainKhr);
+        var realCreate = (delegate* unmanaged[Stdcall]<nint, VkSwapchainCreateInfoKHR*, nint, ulong*, int>)procPtr;
         if (realCreate == null) return -13; // VK_ERROR_UNKNOWN
 
         if (pCreateInfo != null && Volatile.Read(ref s_preferUncappedPresent) != 0)
         {
-            var modified = *pCreateInfo;
-            // During in-place resize (oldSwapchain != 0), keep Impeller's requested minImageCount to minimize GPU alloc latency.
-            var targetMinImages = modified.oldSwapchain != 0 ? modified.minImageCount : Math.Max(modified.minImageCount, 3u);
-
-            // 1. Prefer VK_PRESENT_MODE_IMMEDIATE_KHR for true >display-Hz 120/240Hz/uncapped rendering on Windows DWM
-            modified.presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
-            modified.minImageCount = targetMinImages;
-            var res = realCreate(device, &modified, pAllocator, pSwapchain);
-            if (res == 0)
+            // When recreating with a non-null oldSwapchain, never probe failing present modes that could
+            // retire oldSwapchain (VUID-01933); only apply an already-verified mode for this VkDevice.
+            if (pCreateInfo->oldSwapchain != 0)
             {
-                Volatile.Write(ref s_lastPresentMode, (int)VK_PRESENT_MODE_IMMEDIATE_KHR);
-                Volatile.Write(ref s_lastMinImageCount, modified.minImageCount);
-                return 0;
+                if (device != 0 && s_deviceVerifiedPresentMode.TryGetValue(device, out var verifiedMode))
+                {
+                    var modified = *pCreateInfo;
+                    modified.presentMode = verifiedMode;
+                    var res = realCreate(device, &modified, pAllocator, pSwapchain);
+                    if (res == 0)
+                    {
+                        Volatile.Write(ref s_lastPresentMode, (int)verifiedMode);
+                        Volatile.Write(ref s_lastMinImageCount, modified.minImageCount);
+                        return 0;
+                    }
+                    // Retire failure safety: never reuse oldSwapchain after a failed create call.
+                    modified = *pCreateInfo;
+                    modified.oldSwapchain = 0;
+                    var cleanFallback = realCreate(device, &modified, pAllocator, pSwapchain);
+                    if (cleanFallback == 0)
+                    {
+                        Volatile.Write(ref s_lastPresentMode, (int)modified.presentMode);
+                        Volatile.Write(ref s_lastMinImageCount, modified.minImageCount);
+                    }
+                    return cleanFallback;
+                }
             }
-
-            // 2. Fall back to VK_PRESENT_MODE_MAILBOX_KHR (tear-free triple-buffered)
-            modified = *pCreateInfo;
-            modified.presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
-            modified.minImageCount = Math.Max(modified.minImageCount, 3u);
-            res = realCreate(device, &modified, pAllocator, pSwapchain);
-            if (res == 0)
+            else
             {
-                Volatile.Write(ref s_lastPresentMode, (int)VK_PRESENT_MODE_MAILBOX_KHR);
-                Volatile.Write(ref s_lastMinImageCount, modified.minImageCount);
-                return 0;
+                var modified = *pCreateInfo;
+                var targetMinImages = Math.Max(modified.minImageCount, 3u);
+
+                // 1. Prefer VK_PRESENT_MODE_IMMEDIATE_KHR for true >display-Hz 120/240Hz/uncapped rendering on Windows DWM
+                modified.presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+                modified.minImageCount = targetMinImages;
+                var res = realCreate(device, &modified, pAllocator, pSwapchain);
+                if (res == 0)
+                {
+                    if (device != 0) s_deviceVerifiedPresentMode[device] = VK_PRESENT_MODE_IMMEDIATE_KHR;
+                    Volatile.Write(ref s_lastPresentMode, (int)VK_PRESENT_MODE_IMMEDIATE_KHR);
+                    Volatile.Write(ref s_lastMinImageCount, modified.minImageCount);
+                    return 0;
+                }
+
+                // 2. Fall back to VK_PRESENT_MODE_MAILBOX_KHR (tear-free triple-buffered)
+                modified = *pCreateInfo;
+                modified.presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
+                modified.minImageCount = targetMinImages;
+                res = realCreate(device, &modified, pAllocator, pSwapchain);
+                if (res == 0)
+                {
+                    if (device != 0) s_deviceVerifiedPresentMode[device] = VK_PRESENT_MODE_MAILBOX_KHR;
+                    Volatile.Write(ref s_lastPresentMode, (int)VK_PRESENT_MODE_MAILBOX_KHR);
+                    Volatile.Write(ref s_lastMinImageCount, modified.minImageCount);
+                    return 0;
+                }
             }
         }
 

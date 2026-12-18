@@ -336,7 +336,18 @@ internal static class GridLayoutEngine
                     ref cacheStats);
             }
 
-            // Step 3b: Initialize & resolve row tracks using finalized column area widths.
+            var totalColGaps = colGap * Math.Max(0, totalCols - 1);
+            var usedColsW = SumTrackBaseSizes(colTracks, totalCols) + totalColGaps;
+            var extraColGap = 0f;
+            var colStartCursorX = 0f;
+            if (totalCols > 0 && colTracks is not null)
+            {
+                var freeCols = float.IsFinite(containerContentW) ? (containerContentW - usedColsW) : 0f;
+                FlexLayoutEngine.ComputeDistribution(justifyContent, freeCols, totalCols, out colStartCursorX, out extraColGap);
+            }
+            var effectiveColGapForRows = colGap + extraColGap;
+
+            // Step 3b: Initialize & resolve row tracks using finalized column area widths (including extraColGap for spanning items).
             if (totalRows > 0)
             {
                 rowTracks = ArrayPool<GridTrack>.Shared.Rent(totalRows);
@@ -354,14 +365,12 @@ internal static class GridLayoutEngine
                     percentBasisH,
                     containerContentH,
                     innerAvailH,
-                    colGap,
+                    effectiveColGapForRows,
                     rowGap,
                     ref cacheStats);
             }
 
-            var totalColGaps = colGap * Math.Max(0, totalCols - 1);
             var totalRowGaps = rowGap * Math.Max(0, totalRows - 1);
-            var usedColsW = SumTrackBaseSizes(colTracks, totalCols) + totalColGaps;
             var usedRowsH = SumTrackBaseSizes(rowTracks, totalRows) + totalRowGaps;
 
             // Short-circuit for ComputeSize mode.
@@ -379,8 +388,7 @@ internal static class GridLayoutEngine
             // Step 4: Compute finalized track positions (justify-content / align-content + gaps).
             if (totalCols > 0 && colTracks is not null)
             {
-                var freeCols = float.IsFinite(containerContentW) ? (containerContentW - usedColsW) : 0f;
-                FlexLayoutEngine.ComputeDistribution(justifyContent, freeCols, totalCols, out var cursorX, out var extraColGap);
+                var cursorX = colStartCursorX;
                 for (var c = 0; c < totalCols; c++)
                 {
                     colTracks[c].Position = cursorX;
@@ -1513,60 +1521,56 @@ internal static class GridLayoutEngine
         var extra = contribution - currentSum;
         if (extra <= FloatEpsilon || eligible == 0) return;
 
-        // First fill tracks up to any finite GrowthLimit (CSS Grid L1 §11.5.1), then distribute any remainder evenly.
+        // Distribute extra equally across all eligible intrinsic-min tracks simultaneously (CSS Grid L1 §11.5.1),
+        // freezing finite-limit tracks once they reach their GrowthLimit and continuing on remaining unbounded tracks.
         while (extra > FloatEpsilon)
         {
-            var cappedEligible = 0;
+            var activeEligible = 0;
             var minHeadroom = float.PositiveInfinity;
             for (var i = start; i < end; i++)
             {
                 if (!tracks[i].IsIntrinsicMin) continue;
-                if (!tracks[i].IsFlex && float.IsFinite(tracks[i].GrowthLimit))
+                var isUnbounded = tracks[i].IsFlex || tracks[i].IsIntrinsicMax || float.IsPositiveInfinity(tracks[i].GrowthLimit);
+                if (isUnbounded)
+                {
+                    activeEligible++;
+                }
+                else
                 {
                     var headroom = tracks[i].GrowthLimit - (tracks[i].BaseSize + tracks[i].PlannedIncrease);
                     if (headroom > FloatEpsilon)
                     {
-                        cappedEligible++;
+                        activeEligible++;
                         if (headroom < minHeadroom) minHeadroom = headroom;
                     }
                 }
             }
 
-            if (cappedEligible == 0)
+            if (activeEligible == 0)
             {
-                // Distribute remaining extra across tracks without a hard fixed max cap (auto / fr / unbounded).
-                var unboundedEligible = 0;
-                for (var i = start; i < end; i++)
-                {
-                    if (tracks[i].IsIntrinsicMin
-                        && (tracks[i].IsFlex || tracks[i].IsIntrinsicMax || float.IsPositiveInfinity(tracks[i].GrowthLimit)))
-                    {
-                        unboundedEligible++;
-                    }
-                }
-                if (unboundedEligible == 0) break;
-
-                var share = extra / unboundedEligible;
-                for (var i = start; i < end; i++)
-                {
-                    if (tracks[i].IsIntrinsicMin
-                        && (tracks[i].IsFlex || tracks[i].IsIntrinsicMax || float.IsPositiveInfinity(tracks[i].GrowthLimit)))
-                    {
-                        tracks[i].PlannedIncrease += share;
-                    }
-                }
                 break;
             }
 
-            var step = MathF.Min(minHeadroom, extra / cappedEligible);
+            var share = extra / activeEligible;
+            var step = float.IsFinite(minHeadroom) ? MathF.Min(minHeadroom, share) : share;
             for (var i = start; i < end; i++)
             {
-                if (!tracks[i].IsIntrinsicMin || tracks[i].IsFlex || !float.IsFinite(tracks[i].GrowthLimit)) continue;
-                var headroom = tracks[i].GrowthLimit - (tracks[i].BaseSize + tracks[i].PlannedIncrease);
-                if (headroom > FloatEpsilon)
+                if (!tracks[i].IsIntrinsicMin) continue;
+                var isUnbounded = tracks[i].IsFlex || tracks[i].IsIntrinsicMax || float.IsPositiveInfinity(tracks[i].GrowthLimit);
+                if (isUnbounded)
                 {
                     tracks[i].PlannedIncrease += step;
                     extra -= step;
+                }
+                else
+                {
+                    var headroom = tracks[i].GrowthLimit - (tracks[i].BaseSize + tracks[i].PlannedIncrease);
+                    if (headroom > FloatEpsilon)
+                    {
+                        var add = MathF.Min(step, headroom);
+                        tracks[i].PlannedIncrease += add;
+                        extra -= add;
+                    }
                 }
             }
         }
@@ -1879,6 +1883,16 @@ internal static class GridLayoutEngine
             return;
         }
 
+        // W3C CSS Grid L1 §9.1: when start is auto and end is an explicit line (e.g. 'auto / 1'),
+        // start resolves to the container padding start and end resolves directly to that explicit grid line.
+        if (start.IsAuto && end.IsLine)
+        {
+            var lineIdx = ResolveAbsoluteGridLine(end.Value, explicitTracks);
+            axisStart = padStart;
+            axisEnd = ResolveGridLineCoordinate(lineIdx, tracks, totalTracks, contentOrigin, padStart, padEnd);
+            return;
+        }
+
         ResolveAxisPlacement(start, end, explicitTracks, out var definite, out var startIdx, out var span);
         if (!definite)
         {
@@ -1894,5 +1908,33 @@ internal static class GridLayoutEngine
         axisEnd = end.IsAuto && !start.IsLine
             ? padEnd
             : (contentOrigin + tracks[clampedEnd].Position + tracks[clampedEnd].BaseSize);
+    }
+
+    private static int ResolveAbsoluteGridLine(int lineValue, int explicitTracks)
+    {
+        if (lineValue > 0) return lineValue - 1;
+        if (lineValue < 0) return explicitTracks + 1 + lineValue;
+        return 0;
+    }
+
+    private static float ResolveGridLineCoordinate(
+        int zeroBasedLine,
+        GridTrack[] tracks,
+        int totalTracks,
+        float contentOrigin,
+        float padStart,
+        float padEnd)
+    {
+        if (zeroBasedLine <= 0)
+        {
+            return totalTracks > 0 ? contentOrigin + tracks[0].Position : padStart;
+        }
+        if (zeroBasedLine >= totalTracks)
+        {
+            return totalTracks > 0
+                ? contentOrigin + tracks[totalTracks - 1].Position + tracks[totalTracks - 1].BaseSize
+                : padEnd;
+        }
+        return contentOrigin + tracks[zeroBasedLine].Position;
     }
 }

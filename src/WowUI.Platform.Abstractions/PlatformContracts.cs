@@ -145,17 +145,39 @@ public sealed class InMemoryImeBridge : IImeBridge
     }
 }
 
-/// <summary>Platform-neutral plain Unicode text clipboard contract (Native AOT safe).</summary>
+/// <summary>Platform-neutral plain Unicode text clipboard contract (async-first and Native AOT safe).</summary>
 public interface IClipboard
 {
-    /// <summary>Attempts to read plain Unicode text from the clipboard.</summary>
+    /// <summary>Attempts to read plain Unicode text synchronously from the clipboard.</summary>
     bool TryGetText(out string text);
 
-    /// <summary>Replaces the clipboard contents with <paramref name="text"/>.</summary>
+    /// <summary>Replaces the clipboard contents synchronously with <paramref name="text"/>.</summary>
     bool SetText(string text);
 
-    /// <summary>Clears the clipboard contents.</summary>
+    /// <summary>Clears the clipboard contents synchronously.</summary>
     bool Clear();
+
+    /// <summary>Asynchronously reads plain Unicode text from the clipboard without blocking the UI thread.</summary>
+    ValueTask<string?> GetTextAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(TryGetText(out var text) ? text : null);
+    }
+
+    /// <summary>Asynchronously replaces the clipboard contents without blocking the UI thread.</summary>
+    ValueTask<bool> SetTextAsync(string text, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(SetText(text));
+    }
+
+    /// <summary>Asynchronously clears the clipboard contents without blocking the UI thread.</summary>
+    ValueTask<bool> ClearAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(Clear());
+    }
 }
 
 /// <summary>Deterministic in-memory <see cref="IClipboard"/> for headless execution and unit tests.</summary>
@@ -194,8 +216,11 @@ public interface IPlatformHost : IDisposable
     TargetPlatformKind Platform { get; }
     RenderExecutionMode PreferredExecutionMode { get; }
     WindowMetrics CurrentMetrics { get; }
+    IUiDispatcher Dispatcher => DefaultFallbackDispatcher;
     ISystemTrayIcon SystemTray => UnsupportedSystemTrayIcon.Instance;
     INotificationCenter Notifications => UnsupportedNotificationCenter.Instance;
     IRenderBackend CreateRenderBackend();
     void RequestAnimationFrame(Action onFrame);
+
+    private static readonly UiDispatcher DefaultFallbackDispatcher = new();
 }

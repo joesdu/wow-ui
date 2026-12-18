@@ -43,6 +43,11 @@ public partial class AntEmpty
             SyncIllustration(arena);
         }, scheduler));
 
+        disposables.Add(AntdFullThemeRegistry.SubscribeArenaTheme(arena, nextTheme =>
+        {
+            RecordTheme(in nextTheme);
+            SyncIllustration(arena);
+        }));
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
 

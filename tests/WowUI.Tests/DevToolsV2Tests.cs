@@ -35,21 +35,31 @@ public sealed class DevToolsV2Tests
 
     private sealed class TimerTrackingTimeProvider : TimeProvider, IDisposable
     {
-        private readonly ManualResetEventSlim _firstTimerCreated = new(false);
+        private readonly TaskCompletionSource<bool> _firstTimerCreated = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _timerCreateCount;
 
         public int TimerCreateCount => Volatile.Read(ref _timerCreateCount);
 
-        public bool WaitForTimerCreation(TimeSpan timeout) => _firstTimerCreated.Wait(timeout);
+        public async Task<bool> WaitForTimerCreationAsync(TimeSpan timeout, CancellationToken ct = default)
+        {
+            try
+            {
+                return await _firstTimerCreated.Task.WaitAsync(timeout, ct);
+            }
+            catch (TimeoutException)
+            {
+                return false;
+            }
+        }
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
             Interlocked.Increment(ref _timerCreateCount);
-            _firstTimerCreated.Set();
+            _firstTimerCreated.TrySetResult(true);
             return base.CreateTimer(callback, state, dueTime, period);
         }
 
-        public void Dispose() => _firstTimerCreated.Dispose();
+        public void Dispose() => _firstTimerCreated.TrySetCanceled();
     }
 
     private sealed class DedicatedUiHost : IDisposable
@@ -611,7 +621,7 @@ public sealed class DevToolsV2Tests
         await ws.ConnectAsync(new Uri(server.WebSocketUrl), cts.Token);
         var initial = await ReceiveWsMessageAsync(ws, cts.Token);
         Assert.Equal("snapshot", initial.Type);
-        Assert.True(timerClock.WaitForTimerCreation(TimeSpan.FromSeconds(5)));
+        Assert.True(await timerClock.WaitForTimerCreationAsync(TimeSpan.FromSeconds(5), cts.Token));
         Assert.True(timerClock.TimerCreateCount >= 1);
         Assert.True(host.Agent.MemoryTrend.Count >= 1);
 

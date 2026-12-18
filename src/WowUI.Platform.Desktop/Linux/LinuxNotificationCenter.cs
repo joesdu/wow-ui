@@ -169,16 +169,20 @@ public sealed class LinuxNotificationCenter : INotificationCenter
             "--dest", "org.freedesktop.Notifications",
             "--object-path", "/org/freedesktop/Notifications",
             "--method", "org.freedesktop.Notifications.Notify",
-            appName,
+            "--",
+            FormatGVariantString(appName),
             replaceId.ToString(CultureInfo.InvariantCulture),
-            request.IconPath ?? string.Empty,
-            request.Title,
-            request.Body,
+            FormatGVariantString(request.IconPath ?? string.Empty),
+            FormatGVariantString(request.Title),
+            FormatGVariantString(request.Body),
             actionsVariant,
             hintsVariant.ToString(),
             timeoutMs.ToString(CultureInfo.InvariantCulture)
         ];
     }
+
+    private static string FormatGVariantString(string value)
+        => "'" + EscapeGVariantSingleQuoted(value ?? string.Empty) + "'";
 
     /// <summary>Formats <c>notify-send</c> CLI arguments from <paramref name="request"/>.</summary>
     public static IReadOnlyList<string> BuildNotifySendArguments(string appName, uint replaceId, NotificationRequest request)
@@ -219,6 +223,7 @@ public sealed class LinuxNotificationCenter : INotificationCenter
             args.Add(request.ChannelId);
         }
 
+        args.Add("--");
         args.Add(request.Title);
         if (!string.IsNullOrEmpty(request.Body))
         {
@@ -381,16 +386,22 @@ public sealed class LinuxNotificationCenter : INotificationCenter
                     error = $"Failed to launch {fileName}.";
                     return false;
                 }
-                stdout = proc.StandardOutput.ReadToEnd();
+
+                // Drain stdout and stderr concurrently so neither pipe can deadlock, while enforcing TimeoutMs.
+                var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+                var stderrTask = proc.StandardError.ReadToEndAsync();
                 if (!proc.WaitForExit(TimeoutMs))
                 {
                     try { proc.Kill(); } catch { /* best effort */ }
                     error = $"{fileName} timed out.";
                     return false;
                 }
+
+                stdout = stdoutTask.Wait(250) ? stdoutTask.Result : string.Empty;
+                var stderr = stderrTask.Wait(250) ? stderrTask.Result : string.Empty;
                 if (proc.ExitCode != 0)
                 {
-                    error = proc.StandardError.ReadToEnd().Trim();
+                    error = stderr.Trim();
                     return false;
                 }
                 return true;

@@ -113,6 +113,8 @@ public partial class AntImage
             StyleResolver.SetNodeScope(arena, card, StyleKey.ScopeId);
             arena.ToggleClass(card, clsCard, true);
             arena.AppendChild(stage, card);
+            _previewCardNode = card;
+            ApplyPreviewTransform(arena, card);
 
             c.MountChild(new AntIcon { Name = AntIconName.Picture, Size = 42f, Color = ColorRgba.FromHex("#FFFFFF") }, card, ref d);
             var labelNode = c.CreateText(card, DisplayCaption ?? "Image Preview", "ant-image-preview-label");
@@ -180,12 +182,32 @@ public partial class AntImage
         return string.Format(CultureInfo.InvariantCulture, "{0:0}% · {1:0}°{2}", _previewScale * 100f, _previewRotateDeg, flip);
     }
 
+    private NodeId _previewCardNode = NodeId.None;
+
     private void SyncPreviewMeta()
     {
-        if (MountedArena is { } arena && !_previewMetaNode.IsNone && arena.IsAlive(_previewMetaNode))
+        if (MountedArena is { } arena)
         {
-            arena.SetText(_previewMetaNode, FormatPreviewMeta());
+            if (!_previewMetaNode.IsNone && arena.IsAlive(_previewMetaNode))
+            {
+                arena.SetText(_previewMetaNode, FormatPreviewMeta());
+            }
+            if (!_previewCardNode.IsNone && arena.IsAlive(_previewCardNode))
+            {
+                ApplyPreviewTransform(arena, _previewCardNode);
+            }
         }
+    }
+
+    private void ApplyPreviewTransform(NodeArena arena, NodeId card)
+    {
+        StyleResolver.SetInlineStyle(arena, card, new StyleDeclaration
+        {
+            ScaleX = _flipX ? -_previewScale : _previewScale,
+            ScaleY = _flipY ? -_previewScale : _previewScale,
+            RotationDeg = _previewRotateDeg
+        });
+        StyleResolver.ResolveNode(arena, card);
     }
 
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables) => AttachArena(ctx.Arena);

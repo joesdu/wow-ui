@@ -63,7 +63,21 @@ public partial class AntTree
     public IReadOnlyList<string> CheckedKeys
     {
         get => _checkedKeys.Value;
-        set => _checkedKeys.Value = value is null ? Array.Empty<string>() : [.. value];
+        set
+        {
+            var raw = value is null ? Array.Empty<string>() : [.. value];
+            if (Checkable && !CheckStrictly && _treeData.Peek().Count > 0)
+            {
+                var (reconciled, half) = ReconcileCheckedKeysTopDown(_treeData.Peek(), raw);
+                _checkedKeys.Value = reconciled;
+                _halfCheckedKeys.Value = half;
+            }
+            else
+            {
+                _checkedKeys.Value = raw;
+                _halfCheckedKeys.Value = Array.Empty<string>();
+            }
+        }
     }
 
     /// <summary>Parent keys in indeterminate (half-checked) state when <see cref="CheckStrictly"/> is <see langword="false"/>.</summary>
@@ -165,11 +179,9 @@ public partial class AntTree
         }
         if (Checkable && !CheckStrictly && _checkedKeys.Peek().Length > 0)
         {
-            var checkedSet = new HashSet<string>(_checkedKeys.Peek(), StringComparer.Ordinal);
-            var halfSet = new HashSet<string>(StringComparer.Ordinal);
-            ReconcileTree(_treeData.Peek(), checkedSet, halfSet);
-            _checkedKeys.Value = checkedSet.ToArray();
-            _halfCheckedKeys.Value = halfSet.ToArray();
+            var (reconciled, half) = ReconcileCheckedKeysTopDown(_treeData.Peek(), _checkedKeys.Peek());
+            _checkedKeys.Value = reconciled;
+            _halfCheckedKeys.Value = half;
         }
         _treeData.Attach(ref disposables);
         _expandedKeys.Attach(ref disposables);
@@ -178,7 +190,11 @@ public partial class AntTree
         _halfCheckedKeys.Attach(ref disposables);
     }
 
-    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables) => BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        ApplyRootSemantics(ctx.Arena, rootNode, role: SemanticsRole.List, name: "Tree");
+        BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+    }
 
     protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {
@@ -221,6 +237,25 @@ public partial class AntTree
             }
         }
         return null;
+    }
+
+    private static (string[] Checked, string[] HalfChecked) ReconcileCheckedKeysTopDown(
+        IReadOnlyList<AntTreeNode> treeData,
+        string[] initialKeys)
+    {
+        var checkedSet = new HashSet<string>(initialKeys, StringComparer.Ordinal);
+        // Expand any initially checked branch node top-down to its checkable descendants before bottom-up reconciliation.
+        for (var i = 0; i < initialKeys.Length; i++)
+        {
+            var found = FindNode(treeData, initialKeys[i]);
+            if (found is { Children.Count: > 0 })
+            {
+                ApplySubtreeCheck(found, isChecked: true, checkedSet);
+            }
+        }
+        var halfSet = new HashSet<string>(StringComparer.Ordinal);
+        ReconcileTree(treeData, checkedSet, halfSet);
+        return (checkedSet.ToArray(), halfSet.ToArray());
     }
 
     private static void ApplySubtreeCheck(AntTreeNode node, bool isChecked, HashSet<string> checkedSet)

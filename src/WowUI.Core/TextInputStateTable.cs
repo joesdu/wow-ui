@@ -16,7 +16,11 @@ public readonly record struct NodeTextInputState(
     bool CenterWhenEmpty = false,
     uint CaretColorRgba = 0u,
     uint SelectionColorRgba = 0u,
-    int ActivityVersion = 0);
+    int ActivityVersion = 0)
+{
+    /// <summary>Default caret state with <see cref="CaretIndex"/> set to <c>-1</c> (end of text).</summary>
+    public static NodeTextInputState Default => new(CaretIndex: -1);
+}
 
 /// <summary>
 /// Per-<see cref="NodeArena"/> zero-allocation-read table storing caret/selection visual state for editable
@@ -174,7 +178,7 @@ public sealed class TextInputStateTable
         if (node.IsNone || !arena.IsAlive(node)) return;
 
         var hasPrev = _entries.TryGetValue(node.Index, out var prev) && prev.Generation == node.Generation;
-        var baseState = hasPrev ? prev.State : default;
+        var baseState = hasPrev ? prev.State : NodeTextInputState.Default;
         _entries[node.Index] = (node.Generation, baseState with { ActivityVersion = baseState.ActivityVersion + 1 });
         arena.MarkDirty(node, DirtyFlags.Paint);
     }
@@ -244,7 +248,10 @@ public sealed class TextInputStateTable
             _customCaretHost = NodeId.None;
         }
 
-        if (_entries.Remove(node.Index) && arena.IsAlive(node))
+        if (_entries.TryGetValue(node.Index, out var existing)
+            && existing.Generation == node.Generation
+            && _entries.Remove(node.Index)
+            && arena.IsAlive(node))
         {
             arena.MarkDirty(node, DirtyFlags.Paint);
         }
@@ -253,7 +260,11 @@ public sealed class TextInputStateTable
     /// <summary>Zero-allocation lookup returning live text input metadata for <paramref name="node"/>.</summary>
     public bool TryGet(NodeArena arena, NodeId node, out NodeTextInputState state)
     {
-        if (!node.IsNone && _entries.TryGetValue(node.Index, out var entry) && entry.Generation == node.Generation)
+        ArgumentNullException.ThrowIfNull(arena);
+        if (!node.IsNone
+            && arena.IsAlive(node)
+            && _entries.TryGetValue(node.Index, out var entry)
+            && entry.Generation == node.Generation)
         {
             state = entry.State;
             return true;

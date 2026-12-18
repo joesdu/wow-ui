@@ -94,6 +94,13 @@ public sealed class NodeArena
     private Dictionary<int, NodeId>? _hoveredNodes;
     private NodeId _focusedInputNode = NodeId.None;
     private int _listenerMutationVersion;
+    private int _hoverTransitionVersion;
+
+    /// <summary>
+    /// Internal lightweight hook notified whenever a live node is destroyed via <see cref="DestroySubtree"/>,
+    /// allowing Arena-bound services (such as <see cref="FocusManager"/>) to release per-node state immediately.
+    /// </summary>
+    internal event Action<NodeId>? NodeDestroyed;
 
     private readonly Stack<int> _freeSlots = new();
     private int _nextSlot = 1; // slot 0 reserved for NodeId.None
@@ -170,8 +177,23 @@ public sealed class NodeArena
     {
         EnsureAlive(parent);
         EnsureAlive(child);
-        ref var pTop = ref _topology[parent.Index];
+        if (child == parent)
+        {
+            throw new InvalidOperationException($"Cannot append node {child} as a child of itself.");
+        }
+
         ref var cTop = ref _topology[child.Index];
+        if (!cTop.Parent.IsNone)
+        {
+            throw new InvalidOperationException($"Node {child} is already attached to parent {cTop.Parent}. Use MoveBefore to reorder within a parent.");
+        }
+
+        if (IsAncestorOrSelf(child, parent))
+        {
+            throw new InvalidOperationException($"Cannot append ancestor node {child} under descendant {parent} (would create a cycle).");
+        }
+
+        ref var pTop = ref _topology[parent.Index];
         cTop.Parent = parent;
         cTop.PrevSibling = pTop.LastChild;
         cTop.NextSibling = NodeId.None;
@@ -206,14 +228,33 @@ public sealed class NodeArena
         EnsureAlive(child);
         EnsureAlive(beforeChild);
 
+        if (child == parent)
+        {
+            throw new InvalidOperationException($"Cannot insert node {child} as a child of itself.");
+        }
+        if (child == beforeChild)
+        {
+            throw new InvalidOperationException($"Cannot insert node {child} before itself.");
+        }
+
         ref var bTop = ref _topology[beforeChild.Index];
         if (bTop.Parent != parent)
         {
             throw new InvalidOperationException($"Reference node {beforeChild} is not a direct child of {parent}.");
         }
 
-        ref var pTop = ref _topology[parent.Index];
         ref var cTop = ref _topology[child.Index];
+        if (!cTop.Parent.IsNone)
+        {
+            throw new InvalidOperationException($"Node {child} is already attached to parent {cTop.Parent}. Use MoveBefore to reorder within a parent.");
+        }
+
+        if (IsAncestorOrSelf(child, parent))
+        {
+            throw new InvalidOperationException($"Cannot insert ancestor node {child} under descendant {parent} (would create a cycle).");
+        }
+
+        ref var pTop = ref _topology[parent.Index];
         var prev = bTop.PrevSibling;
 
         cTop.Parent = parent;
@@ -232,6 +273,43 @@ public sealed class NodeArena
 
         pTop.ChildCount++;
         MarkDirty(parent, DirtyFlags.Layout | DirtyFlags.Paint);
+    }
+
+    /// <summary>
+    /// Detaches <paramref name="child"/> from its current parent without destroying the subtree.
+    /// Returns true if <paramref name="child"/> was attached to a parent.
+    /// </summary>
+    public bool DetachFromParent(NodeId child)
+    {
+        EnsureAlive(child);
+        ref var cTop = ref _topology[child.Index];
+        var parent = cTop.Parent;
+        if (parent.IsNone)
+        {
+            return false;
+        }
+
+        if (IsAlive(parent))
+        {
+            ref var pTop = ref _topology[parent.Index];
+            if (!cTop.PrevSibling.IsNone)
+                _topology[cTop.PrevSibling.Index].NextSibling = cTop.NextSibling;
+            else
+                pTop.FirstChild = cTop.NextSibling;
+
+            if (!cTop.NextSibling.IsNone)
+                _topology[cTop.NextSibling.Index].PrevSibling = cTop.PrevSibling;
+            else
+                pTop.LastChild = cTop.PrevSibling;
+
+            pTop.ChildCount = Math.Max(0, pTop.ChildCount - 1);
+            MarkDirty(parent, DirtyFlags.Layout | DirtyFlags.Paint);
+        }
+
+        cTop.Parent = NodeId.None;
+        cTop.PrevSibling = NodeId.None;
+        cTop.NextSibling = NodeId.None;
+        return true;
     }
 
     /// <summary>
@@ -324,14 +402,16 @@ public sealed class NodeArena
         MarkDirty(parent, DirtyFlags.Layout | DirtyFlags.Paint);
     }
 
-    public void DestroySubtree(NodeId root)
+    public void DestroySubtree(NodeId root) => DestroySubtreeCore(root, notifyParent: true);
+
+    private void DestroySubtreeCore(NodeId root, bool notifyParent)
     {
         if (!IsAlive(root)) return;
         var child = _topology[root.Index].FirstChild;
         while (!child.IsNone)
         {
             var next = _topology[child.Index].NextSibling;
-            DestroySubtree(child);
+            DestroySubtreeCore(child, notifyParent: false);
             child = next;
         }
 
@@ -339,6 +419,10 @@ public sealed class NodeArena
         if (!parent.IsNone && IsAlive(parent))
         {
             DetachFromParent(parent, root);
+            if (notifyParent)
+            {
+                MarkDirty(parent, DirtyFlags.Layout | DirtyFlags.Paint);
+            }
         }
 
         CleanupPointerTrackingOnDestroy(root, parent);
@@ -356,6 +440,22 @@ public sealed class NodeArena
         _routedListeners[root.Index] = null;
         _freeSlots.Push(root.Index);
         _activeCount--;
+        NodeDestroyed?.Invoke(root);
+    }
+
+    private bool IsAncestorOrSelf(NodeId potentialAncestor, NodeId node)
+    {
+        var current = node;
+        var maxSteps = _alive.Length;
+        while (!current.IsNone && IsAlive(current) && maxSteps-- > 0)
+        {
+            if (current == potentialAncestor)
+            {
+                return true;
+            }
+            current = _topology[current.Index].Parent;
+        }
+        return false;
     }
 
     public ElementTag GetTag(NodeId id) { EnsureAlive(id); return _tags[id.Index]; }
@@ -714,14 +814,19 @@ public sealed class NodeArena
                 nIdx--;
             }
 
-            if (next.IsNone)
+            var transitionVersion = ++_hoverTransitionVersion;
+            var lca = (pIdx + 1 < prevLen) ? prevSpan[pIdx + 1] : NodeId.None;
+
+            // Update pointer tracking to LCA before dispatching PointerLeave so any re-entrant
+            // UpdatePointerHover call cannot see the not-yet-entered 'next' node or emit phantom leaves.
+            if (lca.IsNone)
             {
                 _hoveredNodes?.Remove(pointerId);
             }
             else
             {
                 _hoveredNodes ??= new Dictionary<int, NodeId>();
-                _hoveredNodes[pointerId] = next;
+                _hoveredNodes[pointerId] = lca;
             }
 
             // Leave innermost -> outermost below LCA (non-bubbling).
@@ -729,7 +834,7 @@ public sealed class NodeArena
             {
                 var leaving = prevSpan[i];
                 if (!IsAlive(leaving)) continue;
-                if (updateHoverStateFlag)
+                if (updateHoverStateFlag && !IsNodeHoveredByOtherPointer(leaving, pointerId))
                 {
                     SetStateFlag(leaving, ElementStateFlags.Hover, false);
                 }
@@ -742,6 +847,32 @@ public sealed class NodeArena
                     PointerY = pointerY
                 };
                 _ = DispatchEventCore(leaveEvt, stopAtFirstLegacyHandler: false, allowCaptureRedirect: false);
+
+                if (_hoverTransitionVersion != transitionVersion)
+                {
+                    return;
+                }
+            }
+
+            // Re-resolve the deepest still-alive target along nextSpan in case a PointerLeave handler destroyed 'next'.
+            var effectiveNext = NodeId.None;
+            for (var i = 0; i < nextLen; i++)
+            {
+                if (IsAlive(nextSpan[i]))
+                {
+                    effectiveNext = nextSpan[i];
+                    break;
+                }
+            }
+
+            if (effectiveNext.IsNone)
+            {
+                _hoveredNodes?.Remove(pointerId);
+            }
+            else
+            {
+                _hoveredNodes ??= new Dictionary<int, NodeId>();
+                _hoveredNodes[pointerId] = effectiveNext;
             }
 
             // Enter outermost below LCA -> innermost (non-bubbling).
@@ -762,6 +893,11 @@ public sealed class NodeArena
                     PointerY = pointerY
                 };
                 _ = DispatchEventCore(enterEvt, stopAtFirstLegacyHandler: false, allowCaptureRedirect: false);
+
+                if (_hoverTransitionVersion != transitionVersion)
+                {
+                    return;
+                }
             }
         }
         finally
@@ -1045,6 +1181,29 @@ public sealed class NodeArena
         }
 
         return count;
+    }
+
+    private bool IsNodeHoveredByOtherPointer(NodeId node, int excludingPointerId)
+    {
+        if (_hoveredNodes is null || _hoveredNodes.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var kv in _hoveredNodes)
+        {
+            if (kv.Key == excludingPointerId)
+            {
+                continue;
+            }
+
+            if (IsAncestorOrSelf(node, kv.Value))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void CleanupPointerTrackingOnDestroy(NodeId destroyed, NodeId parent)

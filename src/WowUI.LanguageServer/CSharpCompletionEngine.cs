@@ -552,9 +552,15 @@ internal static class CSharpCompletionEngine
         List<LocalSymbol> locals,
         string rootName,
         int offset,
-        out bool isStaticAccess)
+        out bool isStaticAccess,
+        int depth = 0,
+        HashSet<string>? resolvingLoopVars = null)
     {
         isStaticAccess = false;
+        if (depth > 8 || string.IsNullOrWhiteSpace(rootName))
+        {
+            return null;
+        }
 
         if (rootName == "this")
         {
@@ -567,12 +573,16 @@ internal static class CSharpCompletionEngine
                 : null;
         }
 
-        // 1. Local variables & parameters
+        // 1. Local variables & parameters (skip untyped "var" placeholders from @for so step 5 resolves their element type)
         for (var i = locals.Count - 1; i >= 0; i--)
         {
             if (string.Equals(locals[i].Name, rootName, StringComparison.Ordinal))
             {
-                return locals[i].TypeName;
+                if (!string.Equals(locals[i].TypeName, "var", StringComparison.Ordinal))
+                {
+                    return locals[i].TypeName;
+                }
+                break;
             }
         }
 
@@ -607,7 +617,7 @@ internal static class CSharpCompletionEngine
             }
         }
 
-        // 5. @for loop variables in template
+        // 5. @for loop variables in template (supports dotted SourceExpression like `Vm.Items` or `Items.Value` with cycle guard)
         for (var i = indexed.LoopVariables.Count - 1; i >= 0; i--)
         {
             var lv = indexed.LoopVariables[i];
@@ -615,8 +625,28 @@ internal static class CSharpCompletionEngine
                 string.Equals(lv.Name, rootName, StringComparison.Ordinal))
             {
                 if (lv.IsIndex) return "int";
-                var sourceType = ResolveRootIdentifierType(workspace, indexed, enclosingType: null, locals: [], lv.SourceExpression.Trim(), offset, out _);
-                return ExtractElementType(sourceType);
+                resolvingLoopVars ??= new HashSet<string>(StringComparer.Ordinal);
+                if (!resolvingLoopVars.Add(lv.Name))
+                {
+                    return null;
+                }
+                try
+                {
+                    var sourceType = ResolveExpressionChainType(
+                        workspace,
+                        indexed,
+                        enclosingType,
+                        locals,
+                        lv.SourceExpression,
+                        offset,
+                        depth + 1,
+                        resolvingLoopVars);
+                    return ExtractElementType(sourceType);
+                }
+                finally
+                {
+                    resolvingLoopVars.Remove(lv.Name);
+                }
             }
         }
 
@@ -628,6 +658,57 @@ internal static class CSharpCompletionEngine
         }
 
         return null;
+    }
+
+    private static string? ResolveExpressionChainType(
+        WorkspaceSymbolIndex workspace,
+        IndexedWowDocument indexed,
+        IndexedCSharpType? enclosingType,
+        List<LocalSymbol> locals,
+        string sourceExpression,
+        int offset,
+        int depth,
+        HashSet<string>? resolvingLoopVars)
+    {
+        var trimmed = sourceExpression.Trim();
+        if (trimmed.Length == 0 || depth > 8) return null;
+
+        // Strip trailing null-forgiving '!' or empty invocation '()' on segments
+        var rawSegments = trimmed.Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (rawSegments.Length == 0) return null;
+
+        var firstSeg = CleanSegmentIdentifier(rawSegments[0]);
+        if (string.IsNullOrEmpty(firstSeg)) return null;
+
+        var currentType = ResolveRootIdentifierType(
+            workspace,
+            indexed,
+            enclosingType,
+            locals,
+            firstSeg,
+            offset,
+            out _,
+            depth,
+            resolvingLoopVars);
+
+        for (var i = 1; i < rawSegments.Length && !string.IsNullOrEmpty(currentType); i++)
+        {
+            var seg = CleanSegmentIdentifier(rawSegments[i]);
+            if (string.IsNullOrEmpty(seg)) return null;
+            currentType = ResolveMemberType(workspace, indexed, currentType!, seg);
+        }
+
+        return currentType;
+    }
+
+    private static string CleanSegmentIdentifier(string segment)
+    {
+        var s = segment.Trim().TrimEnd('!', '?');
+        var parenIdx = s.IndexOf('(');
+        if (parenIdx > 0) s = s.Substring(0, parenIdx).Trim();
+        var bracketIdx = s.IndexOf('[');
+        if (bracketIdx > 0) s = s.Substring(0, bracketIdx).Trim();
+        return s.TrimEnd('!', '?');
     }
 
     private static string? ResolveMemberType(

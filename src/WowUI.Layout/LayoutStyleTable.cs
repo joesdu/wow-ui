@@ -157,13 +157,22 @@ public readonly record struct LayoutLength(LayoutLengthKind Kind, float Value)
         switch (Kind)
         {
             case LayoutLengthKind.Pixels:
-                resolved = Value;
-                return true;
-            case LayoutLengthKind.Percent:
-                if (float.IsFinite(containingSize))
+                if (float.IsFinite(Value))
                 {
-                    resolved = containingSize * (Value * 0.01f);
+                    resolved = Value;
                     return true;
+                }
+                resolved = 0f;
+                return false;
+            case LayoutLengthKind.Percent:
+                if (float.IsFinite(containingSize) && float.IsFinite(Value))
+                {
+                    var val = containingSize * (Value * 0.01f);
+                    if (float.IsFinite(val))
+                    {
+                        resolved = val;
+                        return true;
+                    }
                 }
                 resolved = 0f;
                 return false;

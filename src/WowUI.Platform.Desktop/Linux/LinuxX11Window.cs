@@ -550,6 +550,8 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
             }
             case ButtonPressEventType:
             {
+                _lastRootPointerX = ev.Button.XRoot;
+                _lastRootPointerY = ev.Button.YRoot;
                 var invScale = 1f / MathF.Max(0.5f, ScaleFactor);
                 var lx = ev.Button.X * invScale;
                 var ly = ev.Button.Y * invScale;

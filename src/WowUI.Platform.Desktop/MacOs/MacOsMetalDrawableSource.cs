@@ -146,15 +146,30 @@ public sealed class MacOsMetalDrawableSource : IMetalDrawableSource
         var pool = ObjCRuntime.PushAutoreleasePool();
         try
         {
-            var drawable = ObjCRuntime.SendIntPtr(_metalLayer, ObjCRuntime.Sel("nextDrawable"));
-            if (drawable == 0)
+            nint drawable;
+            int actualWidth;
+            int actualHeight;
+            lock (_captureLock)
             {
-                Interlocked.Increment(ref _nullDrawableCount);
-                return false;
+                drawable = ObjCRuntime.SendIntPtr(_metalLayer, ObjCRuntime.Sel("nextDrawable"));
+                if (drawable == 0)
+                {
+                    Interlocked.Increment(ref _nullDrawableCount);
+                    return false;
+                }
+
+                // Read the true backing texture dimensions from the acquired drawable to prevent resize races.
+                var tex = ObjCRuntime.SendIntPtr(drawable, ObjCRuntime.Sel("texture"));
+                actualWidth = tex != 0 ? (int)ObjCRuntime.SendNUInt(tex, ObjCRuntime.Sel("width")) : Volatile.Read(ref _physicalWidth);
+                actualHeight = tex != 0 ? (int)ObjCRuntime.SendNUInt(tex, ObjCRuntime.Sel("height")) : Volatile.Read(ref _physicalHeight);
+                metalDrawable = ObjCRuntime.Retain(drawable);
             }
 
-            // Retain across the autorelease pool boundary so the drawable stays alive until ReleaseDrawable runs.
-            metalDrawable = ObjCRuntime.Retain(drawable);
+            if (actualWidth > 0 && actualHeight > 0)
+            {
+                physicalWidth = actualWidth;
+                physicalHeight = actualHeight;
+            }
             Interlocked.Increment(ref _acquiredCount);
             return true;
         }
@@ -289,10 +304,13 @@ public sealed class MacOsMetalDrawableSource : IMetalDrawableSource
         var pool = ObjCRuntime.PushAutoreleasePool();
         try
         {
-            ObjCRuntime.SendVoid(_metalLayer, ObjCRuntime.Sel("setContentsScale:"), clampedScale);
-            if (clampedW > 0 && clampedH > 0)
+            lock (_captureLock)
             {
-                ObjCRuntime.SendVoid(_metalLayer, ObjCRuntime.Sel("setDrawableSize:"), new CGSize(clampedW, clampedH));
+                ObjCRuntime.SendVoid(_metalLayer, ObjCRuntime.Sel("setContentsScale:"), clampedScale);
+                if (clampedW > 0 && clampedH > 0)
+                {
+                    ObjCRuntime.SendVoid(_metalLayer, ObjCRuntime.Sel("setDrawableSize:"), new CGSize(clampedW, clampedH));
+                }
             }
         }
         finally

@@ -112,12 +112,16 @@ internal struct FinalLayoutEntry
     public float ParentContentWidth;
     public float ParentContentHeight;
     public LayoutRect AbsContainingBlock;
+    public LayoutRect ViewportRect;
     public EdgeInsets ResolvedMargin;
     public PositionType Position;
     public AutoMarginEdges AutoMargins;
     public byte InsetPresenceMask;
     public float RelativeOffsetX;
     public float RelativeOffsetY;
+    public float FlexGrow;
+    public float FlexShrink;
+    public LayoutLength FlexBasis;
     public GridPlacement GridPlacement;
     public AlignSelf AlignSelf;
     public AlignSelf JustifySelf;
@@ -287,11 +291,15 @@ internal sealed class ArenaLayoutCache
         float parentContentWidth,
         float parentContentHeight,
         LayoutRect absContainingBlock,
+        LayoutRect viewportRect,
         PositionType position,
         AutoMarginEdges autoMargins,
         byte insetPresenceMask,
         float relativeOffsetX,
         float relativeOffsetY,
+        float flexGrow,
+        float flexShrink,
+        LayoutLength flexBasis,
         bool definiteW,
         bool definiteH,
         bool hadExplicitW,
@@ -327,12 +335,16 @@ internal sealed class ArenaLayoutCache
             ParentContentWidth = parentContentWidth,
             ParentContentHeight = parentContentHeight,
             AbsContainingBlock = absContainingBlock,
+            ViewportRect = viewportRect,
             ResolvedMargin = resolvedMargin,
             Position = position,
             AutoMargins = autoMargins,
             InsetPresenceMask = insetPresenceMask,
             RelativeOffsetX = relativeOffsetX,
             RelativeOffsetY = relativeOffsetY,
+            FlexGrow = flexGrow,
+            FlexShrink = flexShrink,
+            FlexBasis = flexBasis,
             GridPlacement = gridPlacement,
             AlignSelf = alignSelf,
             JustifySelf = justifySelf,
@@ -395,7 +407,7 @@ internal sealed class ArenaLayoutCache
         var topologyChanged = header.Final.IsValid
             && (header.LastChildCount != top.ChildCount || header.LastFirstChild != top.FirstChild);
 
-        if (((arena.GetDirty(node) & DirtyFlags.Layout) != 0 || topologyChanged)
+        if (((arena.GetDirty(node) & (DirtyFlags.Layout | DirtyFlags.SubtreeDirty)) != 0 || topologyChanged)
             && header.InvalidatedForPassId != currentPassId)
         {
             ClearMeasureBucket(header.MeasureBucketPlusOne - 1);

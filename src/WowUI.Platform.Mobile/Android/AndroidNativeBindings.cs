@@ -632,6 +632,7 @@ public sealed class AndroidOpenGlesSurfaceProvider : IOpenGlesFramebufferProvide
         // without hitting EGL_BAD_ACCESS in DualThreadPipelined mode.
         if (!MakeCurrent())
         {
+            DetachWindowSurfaceKeepContext();
             return false;
         }
 

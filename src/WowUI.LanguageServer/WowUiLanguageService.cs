@@ -36,7 +36,11 @@ public sealed class WowUiLanguageService
         new("@namespace", LspCompletionItemKind.Keyword, "Declare C# namespace for this .wowui component", "@namespace "),
         new("@using", LspCompletionItemKind.Keyword, "Import a C# namespace", "@using "),
         new("@import", LspCompletionItemKind.Keyword, "Import a component namespace or alias (@import Button = MyApp.AppButton)", "@import "),
-        new("@param", LspCompletionItemKind.Keyword, "Declare a strongly-typed reactive component parameter", "@param ")
+        new("@param", LspCompletionItemKind.Keyword, "Declare a strongly-typed reactive component parameter", "@param "),
+        new("@inherits", LspCompletionItemKind.Keyword, "Declare a custom component base class (@inherits AntComponentBase)", "@inherits "),
+        new("@typeparam", LspCompletionItemKind.Keyword, "Declare a generic type parameter (@typeparam TItem where TItem : notnull)", "@typeparam "),
+        new("@stylekey", LspCompletionItemKind.Keyword, "Override the generated ComponentStyleKey name", "@stylekey "),
+        new("@codebehind", LspCompletionItemKind.Keyword, "Emit OnBuilding/OnBuilt partial hooks for .wowui.cs code-behind", "@codebehind")
     ];
 
     private static readonly LspCompletionItem[] TemplateDirectiveCompletions =
@@ -58,9 +62,7 @@ public sealed class WowUiLanguageService
         new("disabled", LspCompletionItemKind.Enum, "Disabled control state (:disabled)"),
         new("checked", LspCompletionItemKind.Enum, "Checked state (:checked)"),
         new("loading", LspCompletionItemKind.Enum, "Async command loading state (:loading)"),
-        new("selected", LspCompletionItemKind.Enum, "Selected item state (:selected)"),
-        new("first-child", LspCompletionItemKind.Enum, "First child pseudo-class (:first-child)"),
-        new("last-child", LspCompletionItemKind.Enum, "Last child pseudo-class (:last-child)")
+        new("selected", LspCompletionItemKind.Enum, "Selected item state (:selected)")
     ];
 
     private static readonly LspCompletionItem[] TemplateTagCompletions =
@@ -70,7 +72,8 @@ public sealed class WowUiLanguageService
         new("text", LspCompletionItemKind.Property, "Native NImpeller Paragraph text node"),
         new("button", LspCompletionItemKind.Property, "Interactive button element"),
         new("input", LspCompletionItemKind.Property, "Native IME-aware text input"),
-        new("image", LspCompletionItemKind.Property, "GPU texture image element"),
+        new("img", LspCompletionItemKind.Property, "GPU texture image element"),
+        new("path", LspCompletionItemKind.Property, "Native GPU SVG vector path element"),
         new("scroll-view", LspCompletionItemKind.Property, "RepaintBoundary scroll container"),
         new("virtual-list", LspCompletionItemKind.Property, "O(visible) virtualized list for 100k+ items"),
         new("portal", LspCompletionItemKind.Property, "Overlay/Modal portal host"),
@@ -1342,10 +1345,7 @@ public sealed class WowUiLanguageService
         {
             return offset >= ast.StyleSpan.StartOffset && offset <= ast.StyleSpan.EndOffset;
         }
-        var styleTag = source.IndexOf("<style", StringComparison.OrdinalIgnoreCase);
-        if (styleTag < 0) return false;
-        var gt = source.IndexOf('>', styleTag);
-        return gt >= 0 && offset > gt;
+        return IsInsideRawTag(source, "<style", "</style>", offset);
     }
 
     private static bool IsInsideScriptSection(string source, WowUiDocument ast, int offset)

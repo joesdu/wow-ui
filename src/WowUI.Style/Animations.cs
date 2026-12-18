@@ -251,29 +251,32 @@ public readonly record struct CssEasing
 
     private float EvaluateSteps(float t, bool beforeFlag)
     {
-        var steps = Math.Max(1, StepCount);
+        if (float.IsNegativeInfinity(t)) return 0f;
+        if (float.IsPositiveInfinity(t)) return 1f;
+
+        var steps = (long)Math.Max(1, StepCount);
         var scaled = (double)t * steps;
-        var currentStep = (int)Math.Floor(scaled);
+        var currentStep = (long)Math.Floor(scaled);
 
         if (StepPosition is CssStepPosition.JumpStart or CssStepPosition.JumpBoth)
         {
-            currentStep += 1;
+            currentStep += 1L;
         }
 
         if (beforeFlag && Math.Abs(scaled - Math.Floor(scaled)) <= 1e-9)
         {
-            currentStep -= 1;
+            currentStep -= 1L;
         }
 
-        if (t >= 0f && currentStep < 0)
+        if (t >= 0f && currentStep < 0L)
         {
-            currentStep = 0;
+            currentStep = 0L;
         }
 
         var jumps = StepPosition switch
         {
-            CssStepPosition.JumpNone => Math.Max(1, steps - 1),
-            CssStepPosition.JumpBoth => steps + 1,
+            CssStepPosition.JumpNone => Math.Max(1L, steps - 1L),
+            CssStepPosition.JumpBoth => steps + 1L,
             _ => steps
         };
 
@@ -1437,10 +1440,12 @@ public sealed class AnimationController
     private ActiveTransition[] _transitions;
     private int _transitionCount;
     private readonly Dictionary<ulong, int> _transitionIndex;
+    private readonly Dictionary<NodeId, AnimatableProperty> _nodeTransitionMasks;
 
     private ActiveKeyframeAnimation[] _keyframes;
     private int _keyframeCount;
     private readonly Dictionary<ulong, int> _keyframeIndex;
+    private readonly Dictionary<NodeId, AnimatableProperty> _nodeKeyframeMasks;
 
     private bool _motionEnabled = true;
 
@@ -1451,8 +1456,10 @@ public sealed class AnimationController
         Registry = registry ?? new AnimationRegistry();
         _transitions = new ActiveTransition[cap];
         _transitionIndex = new Dictionary<ulong, int>(cap);
+        _nodeTransitionMasks = new Dictionary<NodeId, AnimatableProperty>(cap);
         _keyframes = new ActiveKeyframeAnimation[Math.Max(4, cap / 2)];
         _keyframeIndex = new Dictionary<ulong, int>(Math.Max(4, cap / 2));
+        _nodeKeyframeMasks = new Dictionary<NodeId, AnimatableProperty>(Math.Max(4, cap / 2));
     }
 
     /// <summary>Registry of named <see cref="KeyframeAnimation"/> definitions.</summary>
@@ -1694,6 +1701,7 @@ public sealed class AnimationController
         if (existingIdx >= 0)
         {
             _keyframes[existingIdx] = entry;
+            RebuildNodeKeyframeMask(node);
         }
         else
         {
@@ -1701,6 +1709,8 @@ public sealed class AnimationController
             var newIdx = _keyframeCount++;
             _keyframes[newIdx] = entry;
             _keyframeIndex[key] = newIdx;
+            _nodeKeyframeMasks[node] = (_nodeKeyframeMasks.TryGetValue(node, out var prevMask) ? prevMask : AnimatableProperty.None)
+                | animation.AffectedProperties;
         }
 
         return true;
@@ -1709,14 +1719,7 @@ public sealed class AnimationController
     /// <summary>Returns whether <paramref name="node"/> currently has an active transition matching any flag in <paramref name="properties"/>.</summary>
     public bool HasActiveTransition(NodeId node, AnimatableProperty properties = AnimatableProperty.All)
     {
-        for (var i = 0; i < _transitionCount; i++)
-        {
-            if (_transitions[i].Node == node && (_transitions[i].Property & properties) != 0)
-            {
-                return true;
-            }
-        }
-        return false;
+        return _nodeTransitionMasks.TryGetValue(node, out var mask) && (mask & properties) != 0;
     }
 
     /// <summary>Returns whether <paramref name="node"/> currently has an active <c>@keyframes</c> animation (optionally filtered by name).</summary>
@@ -1724,33 +1727,38 @@ public sealed class AnimationController
     {
         if (!string.IsNullOrEmpty(name))
         {
-            var key = MakeKey(node, CssAtomRegistry.Intern(name));
+            if (!CssAtomRegistry.TryGetId(name, out var nameAtom))
+            {
+                return false;
+            }
+            var key = MakeKey(node, nameAtom);
             return _keyframeIndex.ContainsKey(key);
         }
 
-        for (var i = 0; i < _keyframeCount; i++)
-        {
-            if (_keyframes[i].Node == node) return true;
-        }
-        return false;
+        return _nodeKeyframeMasks.ContainsKey(node);
     }
 
     /// <summary>Cancels active transitions on <paramref name="node"/> matching <paramref name="properties"/>.</summary>
     public int CancelTransitions(NodeId node, AnimatableProperty properties = AnimatableProperty.All)
     {
-        var removed = 0;
-        var i = 0;
-        while (i < _transitionCount)
+        if (!_nodeTransitionMasks.TryGetValue(node, out var mask) || (mask & properties) == 0)
         {
-            if (_transitions[i].Node == node && (_transitions[i].Property & properties) != 0)
+            return 0;
+        }
+
+        var removed = 0;
+        var toRemove = (uint)(mask & properties);
+        while (toRemove != 0)
+        {
+            var bit = BitOperations.TrailingZeroCount(toRemove);
+            var singleProp = (AnimatableProperty)(1u << bit);
+            var key = MakeTransitionKey(node, singleProp);
+            if (_transitionIndex.TryGetValue(key, out var idx))
             {
-                RemoveTransitionAt(i);
+                RemoveTransitionAt(idx);
                 removed++;
             }
-            else
-            {
-                i++;
-            }
+            toRemove &= toRemove - 1u;
         }
         return removed;
     }
@@ -1760,12 +1768,21 @@ public sealed class AnimationController
     {
         if (!string.IsNullOrEmpty(name))
         {
-            var key = MakeKey(node, CssAtomRegistry.Intern(name));
+            if (!CssAtomRegistry.TryGetId(name, out var nameAtom))
+            {
+                return 0;
+            }
+            var key = MakeKey(node, nameAtom);
             if (_keyframeIndex.TryGetValue(key, out var idx))
             {
                 RemoveKeyframeAt(idx);
                 return 1;
             }
+            return 0;
+        }
+
+        if (!_nodeKeyframeMasks.ContainsKey(node))
+        {
             return 0;
         }
 
@@ -1801,12 +1818,14 @@ public sealed class AnimationController
             Array.Clear(_transitions, 0, _transitionCount);
             _transitionCount = 0;
             _transitionIndex.Clear();
+            _nodeTransitionMasks.Clear();
         }
         if (_keyframeCount > 0)
         {
             Array.Clear(_keyframes, 0, _keyframeCount);
             _keyframeCount = 0;
             _keyframeIndex.Clear();
+            _nodeKeyframeMasks.Clear();
         }
     }
 
@@ -1962,9 +1981,15 @@ public sealed class AnimationController
 
             if (kf.Spec.IterationCount <= 0f || kf.Spec.DurationMs <= 0f || (!isInfinite && activeTime >= totalActiveMs))
             {
-                if (kf.Spec.FillMode is AnimationFillMode.Forwards or AnimationFillMode.Both)
+                if (kf.Spec.IterationCount > 0f && !isInfinite
+                    && kf.Spec.FillMode is AnimationFillMode.Forwards or AnimationFillMode.Both)
                 {
                     var finalProgress = ComputeFinalDirectedProgress(kf.Spec.IterationCount, kf.Spec.Direction);
+                    ApplyKeyframeAtProgress(arena, kf.Node, kf.Animation, in kf.Spec, in kf.BaseValues, finalProgress, beforeFlag: false, transformSink);
+                }
+                else if (isInfinite && kf.Spec.FillMode is AnimationFillMode.Forwards or AnimationFillMode.Both)
+                {
+                    var finalProgress = IsIterationReversed(kf.Spec.Direction, 0L) ? 0f : 1f;
                     ApplyKeyframeAtProgress(arena, kf.Node, kf.Animation, in kf.Spec, in kf.BaseValues, finalProgress, beforeFlag: false, transformSink);
                 }
                 else
@@ -2020,9 +2045,9 @@ public sealed class AnimationController
     {
         if (_transitionCount == 0 || !arena.IsAlive(root)) return;
 
-        const AnimatableProperty themeColorMask =
-            AnimatableProperty.Background | AnimatableProperty.Color | AnimatableProperty.BorderColor;
-        CancelTransitions(root, themeColorMask);
+        CancelSingleTransition(root, AnimatableProperty.Background);
+        CancelSingleTransition(root, AnimatableProperty.Color);
+        CancelSingleTransition(root, AnimatableProperty.BorderColor);
 
         var child = arena.GetTopology(root).FirstChild;
         while (!child.IsNone)
@@ -2041,7 +2066,8 @@ public sealed class AnimationController
         in ComputedStyle previous,
         in ComputedStyle next,
         ReadOnlySpan<TransitionSpec> transitions,
-        bool hadPreviousComputed)
+        bool hadPreviousComputed,
+        AnimatableProperty suppressedProperties = AnimatableProperty.None)
     {
         var intercepted = AnimatableProperty.None;
         if (!hadPreviousComputed)
@@ -2058,66 +2084,87 @@ public sealed class AnimationController
         }
 
         // Check each animatable property against the last matching transition rule (CSS cascade precedence).
-        TrySyncFloatTransition(arena, node, AnimatableProperty.Opacity, previous.Opacity, next.Opacity, transitions, activeMask, ref intercepted);
-        TrySyncFloatTransition(arena, node, AnimatableProperty.TranslateX, previous.TranslateX, next.TranslateX, transitions, activeMask, ref intercepted);
-        TrySyncFloatTransition(arena, node, AnimatableProperty.TranslateY, previous.TranslateY, next.TranslateY, transitions, activeMask, ref intercepted);
-        TrySyncFloatTransition(arena, node, AnimatableProperty.ScaleX, previous.ScaleX, next.ScaleX, transitions, activeMask, ref intercepted);
-        TrySyncFloatTransition(arena, node, AnimatableProperty.ScaleY, previous.ScaleY, next.ScaleY, transitions, activeMask, ref intercepted);
-        TrySyncFloatTransition(arena, node, AnimatableProperty.RotationDeg, previous.RotationDeg, next.RotationDeg, transitions, activeMask, ref intercepted);
-        TrySyncColorTransition(arena, node, AnimatableProperty.Background, previous.BackgroundRgba, next.BackgroundRgba, transitions, activeMask, ref intercepted);
-        TrySyncColorTransition(arena, node, AnimatableProperty.Color, previous.TextColorRgba, next.TextColorRgba, transitions, activeMask, ref intercepted);
-        TrySyncColorTransition(arena, node, AnimatableProperty.BorderColor, previous.BorderColorRgba, next.BorderColorRgba, transitions, activeMask, ref intercepted);
-        TrySyncFloatTransition(arena, node, AnimatableProperty.BorderRadius, previous.BorderRadius, next.BorderRadius, transitions, activeMask, ref intercepted);
-        if (previous.HasExplicitWidth && next.HasExplicitWidth)
+        if ((suppressedProperties & AnimatableProperty.Opacity) == 0) TrySyncFloatTransition(arena, node, AnimatableProperty.Opacity, previous.Opacity, next.Opacity, transitions, activeMask, ref intercepted);
+        if ((suppressedProperties & AnimatableProperty.TranslateX) == 0) TrySyncFloatTransition(arena, node, AnimatableProperty.TranslateX, previous.TranslateX, next.TranslateX, transitions, activeMask, ref intercepted);
+        if ((suppressedProperties & AnimatableProperty.TranslateY) == 0) TrySyncFloatTransition(arena, node, AnimatableProperty.TranslateY, previous.TranslateY, next.TranslateY, transitions, activeMask, ref intercepted);
+        if ((suppressedProperties & AnimatableProperty.ScaleX) == 0) TrySyncFloatTransition(arena, node, AnimatableProperty.ScaleX, previous.ScaleX, next.ScaleX, transitions, activeMask, ref intercepted);
+        if ((suppressedProperties & AnimatableProperty.ScaleY) == 0) TrySyncFloatTransition(arena, node, AnimatableProperty.ScaleY, previous.ScaleY, next.ScaleY, transitions, activeMask, ref intercepted);
+        if ((suppressedProperties & AnimatableProperty.RotationDeg) == 0) TrySyncFloatTransition(arena, node, AnimatableProperty.RotationDeg, previous.RotationDeg, next.RotationDeg, transitions, activeMask, ref intercepted);
+        if ((suppressedProperties & AnimatableProperty.Background) == 0) TrySyncColorTransition(arena, node, AnimatableProperty.Background, previous.BackgroundRgba, next.BackgroundRgba, transitions, activeMask, ref intercepted);
+        if ((suppressedProperties & AnimatableProperty.Color) == 0) TrySyncColorTransition(arena, node, AnimatableProperty.Color, previous.TextColorRgba, next.TextColorRgba, transitions, activeMask, ref intercepted);
+        if ((suppressedProperties & AnimatableProperty.BorderColor) == 0) TrySyncColorTransition(arena, node, AnimatableProperty.BorderColor, previous.BorderColorRgba, next.BorderColorRgba, transitions, activeMask, ref intercepted);
+        if ((suppressedProperties & AnimatableProperty.BorderRadius) == 0) TrySyncFloatTransition(arena, node, AnimatableProperty.BorderRadius, previous.BorderRadius, next.BorderRadius, transitions, activeMask, ref intercepted);
+        if ((suppressedProperties & AnimatableProperty.Width) == 0)
         {
-            TrySyncFloatTransition(arena, node, AnimatableProperty.Width, previous.Width, next.Width, transitions, activeMask, ref intercepted);
+            if (previous.HasExplicitWidth && next.HasExplicitWidth)
+            {
+                TrySyncFloatTransition(arena, node, AnimatableProperty.Width, previous.Width, next.Width, transitions, activeMask, ref intercepted);
+            }
+            else if ((activeMask & AnimatableProperty.Width) != 0)
+            {
+                CancelSingleTransition(node, AnimatableProperty.Width);
+            }
         }
-        else if ((activeMask & AnimatableProperty.Width) != 0)
+        if ((suppressedProperties & AnimatableProperty.Height) == 0)
         {
-            CancelTransitions(node, AnimatableProperty.Width);
+            if (previous.HasExplicitHeight && next.HasExplicitHeight)
+            {
+                TrySyncFloatTransition(arena, node, AnimatableProperty.Height, previous.Height, next.Height, transitions, activeMask, ref intercepted);
+            }
+            else if ((activeMask & AnimatableProperty.Height) != 0)
+            {
+                CancelSingleTransition(node, AnimatableProperty.Height);
+            }
         }
-        if (previous.HasExplicitHeight && next.HasExplicitHeight)
-        {
-            TrySyncFloatTransition(arena, node, AnimatableProperty.Height, previous.Height, next.Height, transitions, activeMask, ref intercepted);
-        }
-        else if ((activeMask & AnimatableProperty.Height) != 0)
-        {
-            CancelTransitions(node, AnimatableProperty.Height);
-        }
-        TrySyncFloatTransition(arena, node, AnimatableProperty.FontSize, previous.FontSize, next.FontSize, transitions, activeMask, ref intercepted);
-        TrySyncEdgeTransition(arena, node, AnimatableProperty.Padding, previous.Padding, next.Padding, transitions, activeMask, ref intercepted);
-        TrySyncEdgeTransition(arena, node, AnimatableProperty.Margin, previous.Margin, next.Margin, transitions, activeMask, ref intercepted);
+        if ((suppressedProperties & AnimatableProperty.FontSize) == 0) TrySyncFloatTransition(arena, node, AnimatableProperty.FontSize, previous.FontSize, next.FontSize, transitions, activeMask, ref intercepted);
+        if ((suppressedProperties & AnimatableProperty.Padding) == 0) TrySyncEdgeTransition(arena, node, AnimatableProperty.Padding, previous.Padding, next.Padding, transitions, activeMask, ref intercepted);
+        if ((suppressedProperties & AnimatableProperty.Margin) == 0) TrySyncEdgeTransition(arena, node, AnimatableProperty.Margin, previous.Margin, next.Margin, transitions, activeMask, ref intercepted);
 
         return intercepted;
     }
 
-    private AnimatableProperty GetActiveTransitionMask(NodeId node)
+    internal void RefreshActiveKeyframeBaseValues(NodeId node, in ComputedStyle latest)
     {
-        if (_transitionCount == 0) return AnimatableProperty.None;
-        var mask = AnimatableProperty.None;
-        for (var i = 0; i < _transitionCount; i++)
+        if (!_nodeKeyframeMasks.ContainsKey(node))
         {
-            if (_transitions[i].Node == node)
-            {
-                mask |= _transitions[i].Property;
-            }
+            return;
         }
-        return mask;
-    }
 
-    internal AnimatableProperty GetActiveKeyframePropertyMask(NodeId node)
-    {
-        if (_keyframeCount == 0) return AnimatableProperty.None;
-        var mask = AnimatableProperty.None;
+        var updatedBase = new NodePropertySnapshot
+        {
+            Opacity = latest.Opacity,
+            TranslateX = latest.TranslateX,
+            TranslateY = latest.TranslateY,
+            ScaleX = latest.ScaleX,
+            ScaleY = latest.ScaleY,
+            RotationDeg = latest.RotationDeg,
+            BackgroundRgba = latest.BackgroundRgba,
+            TextColorRgba = latest.TextColorRgba,
+            BorderColorRgba = latest.BorderColorRgba,
+            BorderRadius = latest.BorderRadius,
+            HasExplicitWidth = latest.HasExplicitWidth,
+            Width = latest.Width,
+            HasExplicitHeight = latest.HasExplicitHeight,
+            Height = latest.Height,
+            FontSize = latest.FontSize,
+            Padding = latest.Padding,
+            Margin = latest.Margin
+        };
+
         for (var i = 0; i < _keyframeCount; i++)
         {
             if (_keyframes[i].Node == node)
             {
-                mask |= _keyframes[i].Animation.AffectedProperties;
+                _keyframes[i].BaseValues = updatedBase;
             }
         }
-        return mask;
     }
+
+    private AnimatableProperty GetActiveTransitionMask(NodeId node)
+        => _nodeTransitionMasks.TryGetValue(node, out var mask) ? mask : AnimatableProperty.None;
+
+    internal AnimatableProperty GetActiveKeyframePropertyMask(NodeId node)
+        => _nodeKeyframeMasks.TryGetValue(node, out var mask) ? mask : AnimatableProperty.None;
 
     internal void CancelRemovedStyleAnimation(
         NodeId node,
@@ -2296,7 +2343,9 @@ public sealed class AnimationController
             ref var existing = ref _transitions[existingIdx];
             if (existing.To == to)
             {
-                // Already transitioning toward the identical target — keep in flight without restarting.
+                // Already transitioning toward the identical target — restore live interpolated value
+                // in case a style commit just overwrote the node with the final static color.
+                ApplySinglePropertyValue(arena, node, singleProperty, in existing.Current, TransformSink);
                 return true;
             }
 
@@ -2348,6 +2397,8 @@ public sealed class AnimationController
             var newIdx = _transitionCount++;
             _transitions[newIdx] = entry;
             _transitionIndex[key] = newIdx;
+            _nodeTransitionMasks[node] = (_nodeTransitionMasks.TryGetValue(node, out var prevMask) ? prevMask : AnimatableProperty.None)
+                | singleProperty;
         }
 
         return true;
@@ -2632,6 +2683,9 @@ public sealed class AnimationController
         var nextOffset = 1f;
         var nextVal = baseValues.GetValue(prop);
 
+        // Pass 1: find the last stop at or before directedProgress (CSS cascade: last duplicate offset wins),
+        // and the first stop strictly after directedProgress (so directedProgress == 0f with a 0% stop still
+        // evaluates segment [0%, nextStop] with segmentEasing & beforeFlag, preserving steps(jump-start/jump-both)).
         for (var i = 0; i < stops.Length; i++)
         {
             ref readonly var stop = ref stops[i];
@@ -2647,8 +2701,7 @@ public sealed class AnimationController
                 prevVal = stopVal;
                 segmentEasing = stop.Easing.HasValue ? stop.Easing.Value : defaultEasing;
             }
-
-            if (stop.Offset >= directedProgress)
+            else if (!hasNext)
             {
                 hasNext = true;
                 nextOffset = stop.Offset;
@@ -2662,10 +2715,45 @@ public sealed class AnimationController
             return baseValues.GetValue(prop);
         }
 
+        // If directedProgress is at or past the last explicit stop (e.g. 100%), check if there is an earlier
+        // stop so segmentEasing/beforeFlag still apply cleanly at localT == 1f; otherwise return the terminal value.
+        if (hasPrev && !hasNext && prevOffset >= 1f - 1e-6f)
+        {
+            if (beforeFlag)
+            {
+                var foundEarlier = false;
+                var earlierOffset = 0f;
+                var earlierVal = baseValues.GetValue(prop);
+                var earlierEasing = defaultEasing;
+                for (var i = 0; i < stops.Length; i++)
+                {
+                    ref readonly var stop = ref stops[i];
+                    if (!stop.TryGetValue(prop, out var stopVal)) continue;
+                    if (stop.Offset < prevOffset - 1e-6f)
+                    {
+                        foundEarlier = true;
+                        earlierOffset = stop.Offset;
+                        earlierVal = stopVal;
+                        earlierEasing = stop.Easing.HasValue ? stop.Easing.Value : defaultEasing;
+                    }
+                }
+                if (foundEarlier)
+                {
+                    var spanBefore = prevOffset - earlierOffset;
+                    if (spanBefore > 1e-6f)
+                    {
+                        var easedBefore = earlierEasing.Evaluate(1f, beforeFlag: true);
+                        return AnimatableValue.Lerp(prop, in earlierVal, in prevVal, easedBefore);
+                    }
+                }
+            }
+            return prevVal;
+        }
+
         var span = nextOffset - prevOffset;
         if (span <= 1e-6f)
         {
-            return hasNext ? nextVal : prevVal;
+            return hasPrev ? prevVal : nextVal;
         }
 
         var localT = Math.Clamp((directedProgress - prevOffset) / span, 0f, 1f);
@@ -2749,24 +2837,30 @@ public sealed class AnimationController
 
     private static float ComputeFinalDirectedProgress(float iterationCount, AnimationDirection direction)
     {
-        if (iterationCount <= 0f)
+        if (float.IsNaN(iterationCount) || iterationCount <= 0f)
         {
             return IsIterationReversed(direction, 0L) ? 1f : 0f;
         }
 
-        var floored = MathF.Floor(iterationCount);
-        var frac = iterationCount - floored;
+        if (float.IsPositiveInfinity(iterationCount))
+        {
+            return IsIterationReversed(direction, 0L) ? 0f : 1f;
+        }
+
+        var floored = Math.Floor(iterationCount);
+        var frac = (float)(iterationCount - floored);
         long iterIndex;
         float rawProgress;
         if (frac <= 1e-6f)
         {
-            iterIndex = Math.Max(0L, (long)floored - 1L);
+            var oddCheck = floored >= long.MaxValue ? 0L : Math.Max(0L, (long)floored - 1L);
+            iterIndex = oddCheck;
             rawProgress = 1f;
         }
         else
         {
-            iterIndex = (long)floored;
-            rawProgress = frac;
+            iterIndex = floored >= long.MaxValue ? 0L : (long)floored;
+            rawProgress = Math.Clamp(frac, 0f, 1f);
         }
 
         return IsIterationReversed(direction, iterIndex) ? (1f - rawProgress) : rawProgress;
@@ -2774,6 +2868,8 @@ public sealed class AnimationController
 
     private void RemoveTransitionAt(int index)
     {
+        var removedNode = _transitions[index].Node;
+        var removedProp = _transitions[index].Property;
         var removedKey = _transitions[index].Key;
         var lastIdx = --_transitionCount;
         if (index != lastIdx)
@@ -2784,10 +2880,24 @@ public sealed class AnimationController
         }
         _transitions[lastIdx] = default;
         _transitionIndex.Remove(removedKey);
+
+        if (_nodeTransitionMasks.TryGetValue(removedNode, out var mask))
+        {
+            var nextMask = mask & ~removedProp;
+            if (nextMask == AnimatableProperty.None)
+            {
+                _nodeTransitionMasks.Remove(removedNode);
+            }
+            else
+            {
+                _nodeTransitionMasks[removedNode] = nextMask;
+            }
+        }
     }
 
     private void RemoveKeyframeAt(int index)
     {
+        var removedNode = _keyframes[index].Node;
         var removedKey = _keyframes[index].Key;
         var lastIdx = --_keyframeCount;
         if (index != lastIdx)
@@ -2798,6 +2908,27 @@ public sealed class AnimationController
         }
         _keyframes[lastIdx] = default;
         _keyframeIndex.Remove(removedKey);
+        RebuildNodeKeyframeMask(removedNode);
+    }
+
+    private void RebuildNodeKeyframeMask(NodeId node)
+    {
+        var mask = AnimatableProperty.None;
+        for (var i = 0; i < _keyframeCount; i++)
+        {
+            if (_keyframes[i].Node == node)
+            {
+                mask |= _keyframes[i].Animation.AffectedProperties;
+            }
+        }
+        if (mask == AnimatableProperty.None)
+        {
+            _nodeKeyframeMasks.Remove(node);
+        }
+        else
+        {
+            _nodeKeyframeMasks[node] = mask;
+        }
     }
 
     private void EnsureTransitionCapacity(int required)

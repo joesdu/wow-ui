@@ -101,6 +101,8 @@ public sealed partial class AntPopover : IAntdThemedComponent
     private long _pendingStartTimestamp;
     private TimeSpan _pendingDelay;
     private bool _closingInternally;
+    private bool _isTriggerHovered;
+    private bool _isPopupHovered;
 
     /// <summary>Most recently applied scoped stylesheet.</summary>
     public ResolvedStyleSheet? ActiveStyleSheet { get; private set; }
@@ -337,6 +339,7 @@ public sealed partial class AntPopover : IAntdThemedComponent
         {
             if (_trigger == AntPopoverTrigger.Hover)
             {
+                _isTriggerHovered = true;
                 ScheduleHoverTransition(true);
             }
         });
@@ -345,7 +348,11 @@ public sealed partial class AntPopover : IAntdThemedComponent
         {
             if (_trigger == AntPopoverTrigger.Hover)
             {
-                ScheduleHoverTransition(false);
+                _isTriggerHovered = false;
+                if (!_isPopupHovered)
+                {
+                    ScheduleHoverTransition(false);
+                }
             }
         });
 
@@ -483,6 +490,38 @@ public sealed partial class AntPopover : IAntdThemedComponent
                 arena.ToggleClass(card, PopoverStyles.ClassInner, true);
                 pctx.AttachChild(portalRoot, card, insertBefore);
                 PopoverCardNode = card;
+                SemanticsTree.SetSemantics(
+                    arena,
+                    card,
+                    role: SemanticsRole.Dialog,
+                    name: !string.IsNullOrEmpty(Title) ? Title : "Popover");
+
+                void OnCardEnter(RoutedEvent _)
+                {
+                    if (_trigger != AntPopoverTrigger.Hover) return;
+                    _isPopupHovered = true;
+                    CancelPendingTimer();
+                }
+                void OnCardLeave(RoutedEvent _)
+                {
+                    if (_trigger != AntPopoverTrigger.Hover) return;
+                    _isPopupHovered = false;
+                    if (!_isTriggerHovered)
+                    {
+                        ScheduleHoverTransition(false);
+                    }
+                }
+                arena.AddEventListener(card, EventKind.PointerEnter, OnCardEnter);
+                arena.AddEventListener(card, EventKind.PointerLeave, OnCardLeave);
+                pdisp.Add(new ActionDisposable(() =>
+                {
+                    _isPopupHovered = false;
+                    if (arena.IsAlive(card))
+                    {
+                        arena.RemoveEventListener(card, EventKind.PointerEnter, OnCardEnter);
+                        arena.RemoveEventListener(card, EventKind.PointerLeave, OnCardLeave);
+                    }
+                }));
 
                 var hasTitle = HasSlot("title") || !string.IsNullOrEmpty(_titleSignal!.Peek());
                 if (hasTitle)
@@ -570,7 +609,7 @@ public sealed partial class AntPopover : IAntdThemedComponent
                 }
             });
 
-        if (ActiveStyleSheet is not null && _activeOverlay is { IsOpen: true } opened && arena.IsAlive(opened.ContentNode))
+        if (_activeOverlay is { IsOpen: true } opened && arena.IsAlive(opened.ContentNode))
         {
             StyleResolver.ResolveTree(arena, opened.ContentNode);
         }

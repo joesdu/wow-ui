@@ -15,6 +15,7 @@ public partial class AntSplitter
     private float[] _sizes = Array.Empty<float>();
     private float[] _savedBeforeCollapse = Array.Empty<float>();
     private int _draggingBarIndex = -1;
+    private int _capturedPointerId = -1;
     private float _dragStartCoord;
     private float _dragStartA;
     private float _dragStartB;
@@ -60,9 +61,11 @@ public partial class AntSplitter
         var minB = MathF.Max(0f, b.Min);
         var maxB = MathF.Min(total - minA, b.Max);
 
-        var nextA = Math.Clamp(_dragStartA + delta, minA, MathF.Max(minA, maxA));
-        var nextB = Math.Clamp(total - nextA, minB, MathF.Max(minB, maxB));
-        nextA = total - nextB;
+        // Enforce both pane A [minA, maxA] and pane B [minB, maxB] (i.e. nextA >= total - maxB)
+        var effectiveMinA = MathF.Max(minA, total - maxB);
+        var effectiveMaxA = MathF.Max(effectiveMinA, MathF.Min(maxA, total - minB));
+        var nextA = Math.Clamp(_dragStartA + delta, effectiveMinA, effectiveMaxA);
+        var nextB = MathF.Max(0f, total - nextA);
 
         _sizes[_draggingBarIndex] = nextA;
         _sizes[_draggingBarIndex + 1] = nextB;
@@ -77,6 +80,11 @@ public partial class AntSplitter
     /// <summary>Ends the active drag operation and commits final pane sizes.</summary>
     public void EndDrag()
     {
+        if (_capturedPointerId >= 0 && MountedArena is { } arena && !_containerNode.IsNone && arena.IsAlive(_containerNode))
+        {
+            arena.ReleasePointerCapture(_containerNode, _capturedPointerId);
+            _capturedPointerId = -1;
+        }
         if (_draggingBarIndex < 0) return;
         _draggingBarIndex = -1;
         ApplyPanelSizesToArena();
@@ -135,6 +143,10 @@ public partial class AntSplitter
                 arena.AppendChild(rootNode, barNode);
 
                 var isVertical = Layout == AntSplitterLayout.Vertical;
+                StyleResolver.SetInlineStyle(
+                    arena,
+                    barNode,
+                    isVertical ? new StyleDeclaration { Height = 6f } : new StyleDeclaration { Width = 6f });
                 ref var barLayout = ref arena.GetLayoutSpec(barNode);
                 barLayout.Width = isVertical ? 0f : 6f;
                 barLayout.Height = isVertical ? 6f : 0f;
@@ -143,8 +155,13 @@ public partial class AntSplitter
 
                 void OnBarDown(RoutedEvent evt)
                 {
+                    SyncSizesFromLayoutIfNeeded(arena);
                     var coord = Layout == AntSplitterLayout.Vertical ? evt.PointerY : evt.PointerX;
-                    BeginDrag(barIndex, coord);
+                    if (BeginDrag(barIndex, coord) && !_containerNode.IsNone && arena.IsAlive(_containerNode))
+                    {
+                        _capturedPointerId = evt.PointerId;
+                        arena.SetPointerCapture(_containerNode, evt.PointerId);
+                    }
                 }
 
                 arena.AddEventListener(barNode, EventKind.PointerDown, OnBarDown);
@@ -156,32 +173,79 @@ public partial class AntSplitter
                     }
                 }));
 
-                if (_panels[barIndex].Collapsible || _panels[barIndex + 1].Collapsible)
+                void AddCollapseButton(ref ComponentMountContext cRef, ref DisposableBag dRef, int targetIdx, string glyph)
                 {
-                    var targetIdx = _panels[barIndex].Collapsible ? barIndex : barIndex + 1;
-                    var btnNode = ctx.CreateElement(ElementTag.Button, "ant-splitter-collapse-btn");
+                    var btnNode = cRef.CreateElement(ElementTag.Button, $"ant-splitter-collapse-btn-{targetIdx}");
                     StyleResolver.SetNodeScope(arena, btnNode, StyleKey.ScopeId);
                     arena.ToggleClass(btnNode, collapseBtnClass, true);
+                    arena.SetText(btnNode, glyph);
                     arena.AppendChild(barNode, btnNode);
+
+                    void OnBtnDown(RoutedEvent evt) => evt.StopPropagation();
                     void OnToggle(RoutedEvent evt)
                     {
                         evt.StopPropagation();
                         ToggleCollapse(targetIdx);
                     }
+                    arena.AddEventListener(btnNode, EventKind.PointerDown, OnBtnDown);
                     arena.AddEventListener(btnNode, EventKind.Click, OnToggle);
-                    disposables.Add(new ActionDisposable(() =>
+                    dRef.Add(new ActionDisposable(() =>
                     {
                         if (arena.IsAlive(btnNode))
                         {
+                            arena.RemoveEventListener(btnNode, EventKind.PointerDown, OnBtnDown);
                             arena.RemoveEventListener(btnNode, EventKind.Click, OnToggle);
                         }
                     }));
                 }
+
+                if (_panels[barIndex].Collapsible)
+                {
+                    AddCollapseButton(ref ctx, ref disposables, barIndex, isVertical ? "▲" : "‹");
+                }
+                if (_panels[barIndex + 1].Collapsible)
+                {
+                    AddCollapseButton(ref ctx, ref disposables, barIndex + 1, isVertical ? "▼" : "›");
+                }
             }
+        }
+
+        if (!_containerNode.IsNone && arena.IsAlive(_containerNode))
+        {
+            var container = _containerNode;
+            void OnLostCapture(RoutedEvent _) => EndDrag();
+            arena.AddEventListener(container, EventKind.LostPointerCapture, OnLostCapture);
+            disposables.Add(new ActionDisposable(() =>
+            {
+                if (arena.IsAlive(container)) arena.RemoveEventListener(container, EventKind.LostPointerCapture, OnLostCapture);
+            }));
         }
 
         ApplyPanelSizesToArena();
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    private void SyncSizesFromLayoutIfNeeded(NodeArena arena)
+    {
+        if (_containerNode.IsNone || !arena.IsAlive(_containerNode) || _panels.Count == 0) return;
+        var isVertical = Layout == AntSplitterLayout.Vertical;
+        var measuredTotal = isVertical
+            ? arena.GetBoxModel(_containerNode).ContentBox.Height
+            : arena.GetBoxModel(_containerNode).ContentBox.Width;
+        var barTotal = MathF.Max(0, _panels.Count - 1) * 6f;
+        var available = measuredTotal - barTotal;
+        if (available <= 1f) return;
+
+        var currentSum = 0f;
+        for (var i = 0; i < _sizes.Length; i++) currentSum += _sizes[i];
+        if (currentSum > 1f && MathF.Abs(currentSum - available) > 2f)
+        {
+            var scale = available / currentSum;
+            for (var i = 0; i < _sizes.Length; i++)
+            {
+                _sizes[i] = Math.Clamp(_sizes[i] * scale, MathF.Max(0f, _panels[i].Min), _panels[i].Max);
+            }
+        }
     }
 
     protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
@@ -236,6 +300,10 @@ public partial class AntSplitter
         {
             var node = _panels[i].RootNode;
             if (node.IsNone || !arena.IsAlive(node)) continue;
+            StyleResolver.SetInlineStyle(
+                arena,
+                node,
+                isVertical ? new StyleDeclaration { Height = _sizes[i] } : new StyleDeclaration { Width = _sizes[i] });
             ref var layout = ref arena.GetLayoutSpec(node);
             if (isVertical)
             {

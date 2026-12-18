@@ -1,4 +1,6 @@
+using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
@@ -27,6 +29,8 @@ public partial class AntTransfer
     private readonly ScopedState<string[]> _targetSelected = new(Array.Empty<string>());
     private readonly ScopedState<string> _sourceSearch = new(string.Empty);
     private readonly ScopedState<string> _targetSearch = new(string.Empty);
+    private NodeId _sourceScrollNode = NodeId.None;
+    private NodeId _targetScrollNode = NodeId.None;
 
     /// <summary>Complete pool of transferable items.</summary>
     public IReadOnlyList<AntTransferItem> DataSource
@@ -88,14 +92,7 @@ public partial class AntTransfer
     public void ToggleSelectAllSource()
     {
         if (Disabled) return;
-        var items = BuildSideList(isTarget: false);
-        var selectable = new List<string>(items.Count);
-        for (var i = 0; i < items.Count; i++)
-        {
-            if (!items[i].Item.Disabled) selectable.Add(items[i].Item.Key);
-        }
-        var allSelected = selectable.Count > 0 && _sourceSelected.Peek().Length == selectable.Count;
-        var next = allSelected ? Array.Empty<string>() : selectable.ToArray();
+        var next = ToggleSelectAllCore(BuildSideList(isTarget: false), _sourceSelected.Peek());
         _sourceSelected.Value = next;
         OnSelectChange?.Invoke(next, _targetSelected.Peek());
     }
@@ -103,16 +100,52 @@ public partial class AntTransfer
     public void ToggleSelectAllTarget()
     {
         if (Disabled) return;
-        var items = BuildSideList(isTarget: true);
-        var selectable = new List<string>(items.Count);
-        for (var i = 0; i < items.Count; i++)
-        {
-            if (!items[i].Item.Disabled) selectable.Add(items[i].Item.Key);
-        }
-        var allSelected = selectable.Count > 0 && _targetSelected.Peek().Length == selectable.Count;
-        var next = allSelected ? Array.Empty<string>() : selectable.ToArray();
+        var next = ToggleSelectAllCore(BuildSideList(isTarget: true), _targetSelected.Peek());
         _targetSelected.Value = next;
         OnSelectChange?.Invoke(_sourceSelected.Peek(), next);
+    }
+
+    private static string[] ToggleSelectAllCore(List<TransferRow> visibleItems, string[] currentSelected)
+    {
+        var visibleSelectable = new List<string>(visibleItems.Count);
+        for (var i = 0; i < visibleItems.Count; i++)
+        {
+            if (!visibleItems[i].Item.Disabled)
+            {
+                visibleSelectable.Add(visibleItems[i].Item.Key);
+            }
+        }
+        if (visibleSelectable.Count == 0) return currentSelected;
+
+        var selectedSet = new HashSet<string>(currentSelected, StringComparer.Ordinal);
+        var allVisibleSelected = true;
+        for (var i = 0; i < visibleSelectable.Count; i++)
+        {
+            if (!selectedSet.Contains(visibleSelectable[i]))
+            {
+                allVisibleSelected = false;
+                break;
+            }
+        }
+
+        if (allVisibleSelected)
+        {
+            for (var i = 0; i < visibleSelectable.Count; i++)
+            {
+                selectedSet.Remove(visibleSelectable[i]);
+            }
+        }
+        else
+        {
+            for (var i = 0; i < visibleSelectable.Count; i++)
+            {
+                selectedSet.Add(visibleSelectable[i]);
+            }
+        }
+
+        var result = new string[selectedSet.Count];
+        selectedSet.CopyTo(result);
+        return result;
     }
 
     /// <summary>Moves all selected source items into the target list.</summary>
@@ -211,7 +244,29 @@ public partial class AntTransfer
         _targetSearch.Attach(ref disposables);
     }
 
-    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables) => BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        var arena = ctx.Arena;
+        AttachWheelScroll(arena, _sourceScrollNode, ref disposables);
+        AttachWheelScroll(arena, _targetScrollNode, ref disposables);
+        ApplyRootSemantics(arena, rootNode, role: SemanticsRole.Group, name: "Transfer", isEnabled: !Disabled);
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    private static void AttachWheelScroll(NodeArena arena, NodeId scrollNode, ref DisposableBag disposables)
+    {
+        if (scrollNode.IsNone || !arena.IsAlive(scrollNode)) return;
+        var scroller = new ScrollViewController(arena, scrollNode, ScrollPhysicsProfile.DesktopSmooth, OverflowMode.Hidden, OverflowMode.Scroll, attachWheelListener: false);
+        disposables.Add(scroller);
+        void OnWheel(RoutedEvent evt)
+        {
+            if (evt.DeltaY == 0f) return;
+            scroller.ScrollTo(0f, scroller.ScrollOffsetY + evt.DeltaY, animated: false);
+            evt.StopPropagation();
+        }
+        arena.AddEventListener(scrollNode, EventKind.Scroll, OnWheel);
+        disposables.Add(new ActionDisposable(() => { if (arena.IsAlive(scrollNode)) arena.RemoveEventListener(scrollNode, EventKind.Scroll, OnWheel); }));
+    }
 
     protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {

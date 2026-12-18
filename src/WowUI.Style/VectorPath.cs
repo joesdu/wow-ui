@@ -91,7 +91,13 @@ public sealed class VectorPath
         float startAngleDeg,
         float sweepAngleDeg)
     {
-        if (radius <= 0f || !float.IsFinite(radius) || MathF.Abs(sweepAngleDeg) < 0.001f)
+        if (radius <= 0f
+            || !float.IsFinite(radius)
+            || !float.IsFinite(cx)
+            || !float.IsFinite(cy)
+            || !float.IsFinite(startAngleDeg)
+            || !float.IsFinite(sweepAngleDeg)
+            || MathF.Abs(sweepAngleDeg) < 0.001f)
         {
             return Empty;
         }
@@ -572,7 +578,8 @@ public static class SvgPathParser
             }
         }
 
-        return float.TryParse(span.Slice(start, pos - start), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+        return float.TryParse(span.Slice(start, pos - start), NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+            && float.IsFinite(value);
     }
 
     /// <summary>
@@ -797,7 +804,9 @@ public sealed class VectorPathTable
 
         if (spec is null || spec.Layers.Length == 0)
         {
-            if (_entries.Remove(node.Index))
+            if (_entries.TryGetValue(node.Index, out var existing)
+                && existing.Generation == node.Generation
+                && _entries.Remove(node.Index))
             {
                 arena.MarkDirty(node, DirtyFlags.Paint);
             }
@@ -818,7 +827,11 @@ public sealed class VectorPathTable
     /// <summary>Zero-allocation lookup returning live vector path geometry for <paramref name="node"/>.</summary>
     public bool TryGet(NodeArena arena, NodeId node, out NodeVectorPathSpec? spec)
     {
-        if (!node.IsNone && _entries.TryGetValue(node.Index, out var entry) && entry.Generation == node.Generation)
+        ArgumentNullException.ThrowIfNull(arena);
+        if (!node.IsNone
+            && arena.IsAlive(node)
+            && _entries.TryGetValue(node.Index, out var entry)
+            && entry.Generation == node.Generation)
         {
             spec = entry.Spec;
             return true;

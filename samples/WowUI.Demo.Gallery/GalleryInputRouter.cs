@@ -270,7 +270,7 @@ public sealed class GalleryInputRouter
         var focused = _focus.FocusedNode;
         if (!focused.IsNone && _arena.IsAlive(focused) && !string.IsNullOrEmpty(text))
         {
-            _arena.DispatchEvent(new RoutedEvent(EventKind.TextInput, focused) { Text = text });
+            _arena.DispatchEvent(new RoutedEvent(EventKind.TextInput, focused) { Text = text, IsIncrementalTextInput = true });
             StyleResolver.ResolveDirtyTree(_arena, _root);
             _pipeline.RequestFrame();
         }

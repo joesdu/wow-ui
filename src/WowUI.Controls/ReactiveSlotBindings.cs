@@ -332,14 +332,60 @@ public static class ReactiveSlotBindings
                 return;
             }
             var incoming = evt.Text ?? string.Empty;
-            if (!string.Equals(arena.GetText(inputNode), incoming, StringComparison.Ordinal))
+            string nextValue;
+            if (evt.IsIncrementalTextInput)
             {
-                arena.SetText(inputNode, incoming);
+                if (incoming.Length == 0)
+                {
+                    return;
+                }
+                var current = getter() ?? arena.GetText(inputNode) ?? string.Empty;
+                nextValue = string.Concat(current, incoming);
             }
-            setter(incoming);
+            else
+            {
+                nextValue = incoming;
+            }
+
+            if (!string.Equals(arena.GetText(inputNode), nextValue, StringComparison.Ordinal))
+            {
+                arena.SetText(inputNode, nextValue);
+            }
+            TextInputStateTable.For(arena).NotifyCaretActivity(arena, inputNode);
+            setter(nextValue);
+        }
+
+        void OnKeyDown(RoutedEvent evt)
+        {
+            if (disposed || !arena.IsAlive(inputNode))
+            {
+                return;
+            }
+
+            if (evt.KeyCode == (ushort)VirtualKey.Backspace)
+            {
+                var current = getter() ?? arena.GetText(inputNode) ?? string.Empty;
+                if (current.Length == 0)
+                {
+                    return;
+                }
+
+                // Remove one UTF-16 scalar unit (preserving surrogate pairs).
+                var removeLen = current.Length >= 2
+                    && char.IsLowSurrogate(current[^1])
+                    && char.IsHighSurrogate(current[^2])
+                    ? 2
+                    : 1;
+                var nextValue = current[..^removeLen];
+                arena.SetText(inputNode, nextValue);
+                TextInputStateTable.For(arena).NotifyCaretActivity(arena, inputNode);
+                setter(nextValue);
+                evt.StopPropagation();
+            }
         }
 
         arena.AddEventListener(inputNode, EventKind.TextInput, OnTextInput);
+        arena.AddEventListener(inputNode, EventKind.KeyDown, OnKeyDown);
 
         ReactiveEffect? effect = null;
         var initialized = false;
@@ -363,6 +409,7 @@ public static class ReactiveSlotBindings
                 if (arena.IsAlive(inputNode))
                 {
                     arena.RemoveEventListener(inputNode, EventKind.TextInput, OnTextInput);
+                    arena.RemoveEventListener(inputNode, EventKind.KeyDown, OnKeyDown);
                 }
             }
         }
@@ -373,6 +420,7 @@ public static class ReactiveSlotBindings
             if (arena.IsAlive(inputNode))
             {
                 arena.RemoveEventListener(inputNode, EventKind.TextInput, OnTextInput);
+                arena.RemoveEventListener(inputNode, EventKind.KeyDown, OnKeyDown);
             }
         }));
         disposables.Add(effect);
@@ -398,11 +446,10 @@ public static class ReactiveSlotBindings
     private static void RunUntrackedInScope(ReactiveScheduler scheduler, Action action)
     {
         using var scope = scheduler.EnterScope();
-        using var shield = new Computed<byte>(() =>
+        _ = ReactiveScheduler.RunUntracked(() =>
         {
             action();
-            return 0;
-        }, scheduler);
-        _ = shield.Peek();
+            return (byte)0;
+        });
     }
 }

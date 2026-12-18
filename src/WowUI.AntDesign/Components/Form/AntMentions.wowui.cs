@@ -1,5 +1,7 @@
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
+using WowUI.Platform.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
@@ -12,13 +14,19 @@ public sealed record AntMentionOption(string Value, string? Label = null, bool D
 
 /// <summary>
 /// Ant Design v5 Mentions (<c>AntMentions.wowui</c> + <c>AntMentions.wowui.cs</c>)
-/// detecting active trigger prefixes (default <c>@</c>, customizable e.g. <c>["@", "#"]</c>),
-/// filtering candidates into an anchored overlay, and inserting selected mentions cleanly.
+/// backed by <see cref="TextEditModel"/>, <see cref="IClipboard"/>, and <see cref="IImeBridge"/>,
+/// detecting active trigger prefixes across spaces and newlines with full keyboard navigation.
 /// </summary>
-public partial class AntMentions
+public partial class AntMentions : IAntFormStatusTarget
 {
+    private readonly TextEditModel _editModel = new(isMultiline: true);
     private readonly ScopedState<string> _uncontrolledText = new(string.Empty);
     private readonly ScopedState<bool> _focused = new(false);
+    private readonly ScopedState<int> _editVersion = new(0);
+    private IClipboard _clipboard = AntInput.DefaultSharedClipboard;
+    private IImeBridge? _imeBridge;
+    private IDisposable? _imeSubscription;
+    private ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
     private NodeId _anchorNode = NodeId.None;
     private NodeId _inputNode = NodeId.None;
     private PortalOverlayManager? _overlayManager;
@@ -27,7 +35,50 @@ public partial class AntMentions
     private OverlayEntry? _openEntry;
     private string _activePrefix = string.Empty;
     private int _triggerStartIndex = -1;
+    private int _triggerEndIndex = -1;
     private string _searchQuery = string.Empty;
+    private int _highlightedIndex;
+    private bool _suppressModelSync;
+
+    /// <summary>Underlying grapheme-safe multiline text editing state machine.</summary>
+    public TextEditModel EditModel => _editModel;
+
+    /// <summary>Clipboard integration used by Ctrl+C / Ctrl+X / Ctrl+V shortcuts.</summary>
+    public IClipboard Clipboard
+    {
+        get => _clipboard;
+        set => _clipboard = value ?? AntInput.DefaultSharedClipboard;
+    }
+
+    /// <summary>Optional IME bridge wired automatically during mount and focus transitions.</summary>
+    public IImeBridge? ImeBridge
+    {
+        get => _imeBridge;
+        set
+        {
+            if (ReferenceEquals(_imeBridge, value)) return;
+            if (_focused.Peek()) _imeBridge?.EndTextInput();
+            _imeSubscription?.Dispose();
+            _imeSubscription = null;
+            _imeBridge = value;
+            if (value is not null && MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
+            {
+                var node = _inputNode;
+                _imeSubscription = _editModel.AttachImeBridge(value, () => AntInputEditHelper.ComputeViewportCaretRect(arena, node, _editModel, _textMeasurer));
+                if (_focused.Peek())
+                {
+                    value.BeginTextInput(AntInputEditHelper.ComputeViewportCaretRect(arena, node, _editModel, _textMeasurer));
+                }
+            }
+        }
+    }
+
+    /// <summary>Text measurer used for IME caret rectangle calculation.</summary>
+    public ITextMeasurer TextMeasurer
+    {
+        get => _textMeasurer;
+        set => _textMeasurer = value ?? EstimatedTextMeasurer.Instance;
+    }
 
     /// <summary>Trigger prefix strings (defaults to <c>["@"]</c>).</summary>
     public IReadOnlyList<string> Prefixes { get; set; } = ["@"];
@@ -72,7 +123,15 @@ public partial class AntMentions
     public bool IsFocused => _focused.Value;
 
     /// <summary>True when placeholder hint text is currently displayed.</summary>
-    public bool IsShowingPlaceholder => string.IsNullOrEmpty(TextValue) && !string.IsNullOrEmpty(Placeholder);
+    public bool IsShowingPlaceholder
+    {
+        get
+        {
+            _ = _editVersion.Value;
+            var raw = _editModel.IsComposing ? _editModel.DisplayText : TextValue;
+            return string.IsNullOrEmpty(raw) && !string.IsNullOrEmpty(Placeholder);
+        }
+    }
 
     /// <summary>True while the mention suggestion overlay is open.</summary>
     public bool IsPopupOpen => _openEntry is not null;
@@ -84,10 +143,15 @@ public partial class AntMentions
         set
         {
             var next = value ?? string.Empty;
-            if (string.Equals(TextValue, next, StringComparison.Ordinal)) return;
+            if (string.Equals(TextValue, next, StringComparison.Ordinal))
+            {
+                SyncModelFromCurrent();
+                return;
+            }
             if (Value is null) _uncontrolledText.Value = next;
+            SyncModelFromCurrent();
             OnChange?.Invoke(next);
-            DetectMentionTrigger(next);
+            DetectMentionTrigger(next, next.Length);
         }
     }
 
@@ -116,13 +180,28 @@ public partial class AntMentions
     {
         if (Disabled || ReadOnly || option.Disabled || _triggerStartIndex < 0) return;
         var current = TextValue;
-        var before = _triggerStartIndex <= current.Length ? current[.._triggerStartIndex] : current;
+        var start = Math.Clamp(_triggerStartIndex, 0, current.Length);
+        var end = _triggerEndIndex >= start ? Math.Clamp(_triggerEndIndex, start, current.Length) : current.Length;
+        var before = current[..start];
+        var after = current[end..];
         var inserted = $"{_activePrefix}{option.Value}{Split}";
-        var next = before + inserted;
+        var next = before + inserted + after;
+        var nextCaret = before.Length + inserted.Length;
 
         var usedPrefix = _activePrefix;
         ClosePopup();
         if (Value is null) _uncontrolledText.Value = next;
+        _suppressModelSync = true;
+        try
+        {
+            _editModel.SetText(next);
+            _editModel.SetCaret(nextCaret);
+        }
+        finally
+        {
+            _suppressModelSync = false;
+        }
+        _editVersion.Value = _editVersion.Peek() + 1;
         OnChange?.Invoke(next);
         OnSelect?.Invoke(option, usedPrefix);
     }
@@ -130,13 +209,31 @@ public partial class AntMentions
     public void ClosePopup()
     {
         _triggerStartIndex = -1;
+        _triggerEndIndex = -1;
         _activePrefix = string.Empty;
         _searchQuery = string.Empty;
+        _highlightedIndex = 0;
         if (_openEntry is not null && _activeOverlays is not null)
         {
             var e = _openEntry;
             _openEntry = null;
             _activeOverlays.Close(e, OverlayDismissReason.Programmatic);
+        }
+    }
+
+    private void SyncModelFromCurrent()
+    {
+        _editModel.IsReadOnly = Disabled || ReadOnly;
+        var target = TextValue;
+        if (string.Equals(_editModel.Text, target, StringComparison.Ordinal)) return;
+        _suppressModelSync = true;
+        try
+        {
+            _editModel.SetText(target);
+        }
+        finally
+        {
+            _suppressModelSync = false;
         }
     }
 
@@ -146,21 +243,27 @@ public partial class AntMentions
         _uncontrolledText.Value = DefaultValue ?? string.Empty;
         _uncontrolledText.Attach(ref disposables);
         _focused.Attach(ref disposables);
+        _editVersion.Attach(ref disposables);
+        SyncModelFromCurrent();
     }
 
     private void HandleFocus()
     {
         if (Disabled) return;
+        SyncModelFromCurrent();
         _focused.Value = true;
         if (MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
         {
-            TextInputStateTable.For(arena).SetPlaceholderState(arena, _inputNode, IsShowingPlaceholder, ReadOnly, bumpActivity: true);
+            AntInputEditHelper.SyncCaretState(arena, _inputNode, _editModel, IsShowingPlaceholder, ReadOnly, forceActivityBump: true);
+            _imeBridge?.BeginTextInput(AntInputEditHelper.ComputeViewportCaretRect(arena, _inputNode, _editModel, _textMeasurer));
         }
     }
 
     private void HandleBlur()
     {
         _focused.Value = false;
+        _editModel.EndComposition();
+        _imeBridge?.EndTextInput();
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
@@ -188,26 +291,77 @@ public partial class AntMentions
         {
             var inputNode = _inputNode;
             var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
+
+            void OnModelTextChanged()
+            {
+                if (_suppressModelSync) return;
+                var next = _editModel.Text;
+                if (Value is null) _uncontrolledText.Value = next;
+                _editVersion.Value = _editVersion.Peek() + 1;
+                OnChange?.Invoke(next);
+                DetectMentionTrigger(next, _editModel.CaretIndex);
+            }
+
+            void OnModelSelectionOrCompositionChanged()
+            {
+                _editVersion.Value = _editVersion.Peek() + 1;
+                if (arena.IsAlive(inputNode))
+                {
+                    AntInputEditHelper.SyncCaretState(arena, inputNode, _editModel, IsShowingPlaceholder, ReadOnly, forceActivityBump: true);
+                }
+            }
+
+            _editModel.TextChanged += OnModelTextChanged;
+            _editModel.SelectionChanged += OnModelSelectionOrCompositionChanged;
+            _editModel.CompositionChanged += OnModelSelectionOrCompositionChanged;
+            if (_imeBridge is { } ime)
+            {
+                _imeSubscription?.Dispose();
+                _imeSubscription = _editModel.AttachImeBridge(ime, () => AntInputEditHelper.ComputeViewportCaretRect(arena, inputNode, _editModel, _textMeasurer));
+            }
+
             disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
             {
-                var showingPlaceholder = IsShowingPlaceholder;
-                var display = string.IsNullOrEmpty(TextValue) ? (Placeholder ?? string.Empty) : TextValue;
+                _ = _editVersion.Value;
+                if (!_editModel.IsComposing) SyncModelFromCurrent();
+                var raw = _editModel.IsComposing ? _editModel.DisplayText : TextValue;
+                var showingPlaceholder = string.IsNullOrEmpty(raw) && !string.IsNullOrEmpty(Placeholder);
+                var display = string.IsNullOrEmpty(raw) ? (Placeholder ?? string.Empty) : raw;
                 if (arena.IsAlive(inputNode))
                 {
                     arena.SetText(inputNode, display);
-                    TextInputStateTable.For(arena).SetPlaceholderState(arena, inputNode, showingPlaceholder, ReadOnly, bumpActivity: true);
+                    AntInputEditHelper.SyncCaretState(arena, inputNode, _editModel, showingPlaceholder, ReadOnly, forceActivityBump: true);
+                    SemanticsTree.SetSemantics(
+                        arena,
+                        inputNode,
+                        role: AriaRole ?? SemanticsRole.TextBox,
+                        name: AriaLabel ?? (!string.IsNullOrEmpty(Placeholder) ? Placeholder : "Mentions"),
+                        value: _editModel.Text,
+                        helpText: AriaHelpText,
+                        isEnabled: !Disabled,
+                        isFocusable: !Disabled,
+                        isHidden: AriaHidden ? true : null);
                 }
             }, scheduler));
 
             void HandleTextInput(RoutedEvent evt)
             {
                 if (Disabled || ReadOnly || string.IsNullOrEmpty(evt.Text)) return;
-                TextValue += evt.Text;
-                evt.PreventDefault();
+                SyncModelFromCurrent();
+                if (_editModel.HandleTextInput(evt.Text))
+                {
+                    evt.PreventDefault();
+                }
             }
             arena.AddEventListener(inputNode, EventKind.TextInput, HandleTextInput);
             disposables.Add(new ActionDisposable(() =>
             {
+                _editModel.TextChanged -= OnModelTextChanged;
+                _editModel.SelectionChanged -= OnModelSelectionOrCompositionChanged;
+                _editModel.CompositionChanged -= OnModelSelectionOrCompositionChanged;
+                _imeSubscription?.Dispose();
+                _imeSubscription = null;
+                if (_focused.Peek()) _imeBridge?.EndTextInput();
                 TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
                 if (arena.IsAlive(inputNode)) arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
             }));
@@ -218,11 +372,12 @@ public partial class AntMentions
 
     protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {
-        var token = InputToken.FromAlias(theme.Alias);
-        ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, 0u);
+        var patch = config?.ComponentOverrides.Input ?? default;
+        var token = InputToken.FromAlias(theme.Alias, in patch);
+        ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patch.GetHash());
     }
 
-    private void DetectMentionTrigger(string text)
+    private void DetectMentionTrigger(string text, int caretIndex)
     {
         if (Disabled || ReadOnly || string.IsNullOrEmpty(text))
         {
@@ -230,9 +385,25 @@ public partial class AntMentions
             return;
         }
 
-        var lastSplit = string.IsNullOrEmpty(Split) ? -1 : text.LastIndexOf(Split, StringComparison.Ordinal);
-        var tokenStart = lastSplit >= 0 ? lastSplit + Split.Length : 0;
-        var token = text[tokenStart..];
+        var endIdx = Math.Clamp(caretIndex, 0, text.Length);
+        var beforeCaret = text[..endIdx];
+
+        var tokenStart = 0;
+        if (!string.IsNullOrEmpty(Split))
+        {
+            var lastSplit = beforeCaret.LastIndexOf(Split, StringComparison.Ordinal);
+            if (lastSplit >= 0)
+            {
+                tokenStart = Math.Max(tokenStart, lastSplit + Split.Length);
+            }
+        }
+        var lastNewline = beforeCaret.LastIndexOfAny(['\n', '\r']);
+        if (lastNewline >= 0)
+        {
+            tokenStart = Math.Max(tokenStart, lastNewline + 1);
+        }
+
+        var token = beforeCaret[tokenStart..];
 
         string? matchedPrefix = null;
         for (var i = 0; i < Prefixes.Count; i++)
@@ -252,8 +423,10 @@ public partial class AntMentions
         }
 
         _triggerStartIndex = tokenStart;
+        _triggerEndIndex = endIdx;
         _activePrefix = matchedPrefix;
         _searchQuery = token[matchedPrefix.Length..];
+        _highlightedIndex = 0;
         OnSearch?.Invoke(_searchQuery, matchedPrefix);
         OpenPopup();
     }
@@ -281,6 +454,7 @@ public partial class AntMentions
 
         if (MountedArena is not { } arena || _activeOverlays is null || _anchorNode.IsNone) return;
 
+        _highlightedIndex = Math.Clamp(_highlightedIndex, 0, filtered.Count - 1);
         var clsDrop = CssAtomRegistry.Intern("ant-mentions-dropdown");
         var clsOpt = CssAtomRegistry.Intern("ant-mentions-option");
 
@@ -305,19 +479,26 @@ public partial class AntMentions
                     var btn = c.CreateElement(ElementTag.Button, "ant-mentions-option");
                     StyleResolver.SetNodeScope(arena, btn, StyleKey.ScopeId);
                     arena.ToggleClass(btn, clsOpt, true);
+                    arena.SetStateFlag(btn, ElementStateFlags.Disabled, opt.Disabled);
+                    arena.SetStateFlag(btn, ElementStateFlags.Hover, i == _highlightedIndex && !opt.Disabled);
                     arena.SetTabIndex(btn, -1);
                     arena.AppendChild(box, btn);
                     _ = c.CreateText(btn, opt.DisplayLabel, "ant-mentions-opt-label");
-                    void HandleClick(RoutedEvent _) => SelectOption(opt);
+                    void HandleClick(RoutedEvent _)
+                    {
+                        if (!opt.Disabled) SelectOption(opt);
+                    }
                     arena.AddEventListener(btn, EventKind.Click, HandleClick);
                     d.Add(new ActionDisposable(() => { if (arena.IsAlive(btn)) arena.RemoveEventListener(btn, EventKind.Click, HandleClick); }));
                 }
                 StyleResolver.ResolveTree(arena, box);
             },
-            onClosed: (_, _) =>
+            onClosed: (entry, _) =>
             {
+                if (!ReferenceEquals(_openEntry, entry)) return;
                 _openEntry = null;
                 _triggerStartIndex = -1;
+                _triggerEndIndex = -1;
                 _activePrefix = string.Empty;
                 _searchQuery = string.Empty;
             });
@@ -325,16 +506,66 @@ public partial class AntMentions
 
     private void HandleKeyDown(RoutedEvent evt)
     {
+        if (Disabled) return;
+        SyncModelFromCurrent();
         var key = (VirtualKey)evt.KeyCode;
-        if (key == VirtualKey.Escape)
+
+        if (IsPopupOpen)
+        {
+            var filtered = FilteredOptions;
+            if (key == VirtualKey.Escape)
+            {
+                ClosePopup();
+                evt.PreventDefault();
+                return;
+            }
+            if (key == VirtualKey.Down && filtered.Count > 0)
+            {
+                _highlightedIndex = FindNextEnabledOption(filtered, _highlightedIndex, +1);
+                OpenPopup();
+                evt.PreventDefault();
+                return;
+            }
+            if (key == VirtualKey.Up && filtered.Count > 0)
+            {
+                _highlightedIndex = FindNextEnabledOption(filtered, _highlightedIndex, -1);
+                OpenPopup();
+                evt.PreventDefault();
+                return;
+            }
+            if (key == VirtualKey.Enter && filtered.Count > 0)
+            {
+                var idx = Math.Clamp(_highlightedIndex, 0, filtered.Count - 1);
+                if (!filtered[idx].Disabled)
+                {
+                    SelectOption(filtered[idx]);
+                }
+                evt.PreventDefault();
+                return;
+            }
+        }
+        else if (key == VirtualKey.Escape)
         {
             ClosePopup();
+            return;
         }
-        else if (key == VirtualKey.Backspace && !Disabled && !ReadOnly)
+
+        if (_editModel.HandleKeyDown(key, evt.Modifiers, _clipboard))
         {
-            var cur = TextValue;
-            if (cur.Length > 0) TextValue = cur[..^1];
             evt.PreventDefault();
         }
+    }
+
+    private static int FindNextEnabledOption(IReadOnlyList<AntMentionOption> filtered, int current, int step)
+    {
+        var count = filtered.Count;
+        if (count == 0) return 0;
+        var candidate = current;
+        for (var i = 0; i < count; i++)
+        {
+            candidate = (candidate + step + count) % count;
+            if (!filtered[candidate].Disabled) return candidate;
+        }
+        return Math.Clamp(current, 0, count - 1);
     }
 }

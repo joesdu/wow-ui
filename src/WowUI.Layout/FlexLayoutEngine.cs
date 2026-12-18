@@ -193,7 +193,9 @@ public sealed class FlexLayoutEngine
             _caches.Add(arena, cache);
         }
 
-        var viewportRect = new LayoutRect(0f, 0f, MathF.Max(0f, viewportWidth), MathF.Max(0f, viewportHeight));
+        viewportWidth = float.IsFinite(viewportWidth) && viewportWidth > 0f ? viewportWidth : 0f;
+        viewportHeight = float.IsFinite(viewportHeight) && viewportHeight > 0f ? viewportHeight : 0f;
+        var viewportRect = new LayoutRect(0f, 0f, viewportWidth, viewportHeight);
 
         ref var spec = ref arena.GetLayoutSpec(root);
         var ext = extTable is not null ? extTable.GetUnchecked(root) : default;
@@ -340,8 +342,18 @@ public sealed class FlexLayoutEngine
 
         if (!selfNeedsLayout && !subtreeDirty)
         {
-            cacheStats.CleanSubtreesSkipped++;
-            return;
+            // When viewportRect or an inherited absolute containing block changes, descendants may contain
+            // position:fixed or position:absolute elements that still need re-positioning.
+            var containingContextChanged = arena.GetTopology(node).ChildCount > 0
+                && cache.TryGetFinal(node, _measurerEpoch, out var cachedFinal)
+                && (cachedFinal.ViewportRect != viewportRect
+                    || (position == PositionType.Static && cachedFinal.AbsContainingBlock != absContainingBlock));
+            if (!containingContextChanged)
+            {
+                cacheStats.CleanSubtreesSkipped++;
+                return;
+            }
+            selfNeedsLayout = true;
         }
 
         if (!selfNeedsLayout && subtreeDirty)
@@ -465,11 +477,15 @@ public sealed class FlexLayoutEngine
             parentContentWidth,
             parentContentHeight,
             absContainingBlock,
+            viewportRect,
             position,
             ext.AutoMargins,
             insetMask,
             relativeOffsetX,
             relativeOffsetY,
+            spec.FlexGrow,
+            spec.FlexShrink,
+            ext.FlexBasis,
             hasDefiniteWidthForPercent,
             hasDefiniteHeightForPercent,
             hadExplicitW,
@@ -627,7 +643,18 @@ public sealed class FlexLayoutEngine
             || ext.GridPlacement != final.GridPlacement
             || ext.AlignSelf != final.AlignSelf
             || ext.JustifySelf != final.JustifySelf
-            || ext.Order != final.Order)
+            || ext.Order != final.Order
+            || MathF.Abs(spec.FlexGrow - final.FlexGrow) > FloatEpsilon
+            || MathF.Abs(spec.FlexShrink - final.FlexShrink) > FloatEpsilon
+            || ext.FlexBasis != final.FlexBasis)
+        {
+            return false;
+        }
+
+        // A RelayoutBoundary whose outer width or height is content-driven (non-definite on either axis)
+        // can change its outer size when internal descendants mutate; fall back to ancestor relayout.
+        if ((final.Flags & (FinalLayoutEntry.FlagDefiniteW | FinalLayoutEntry.FlagDefiniteH))
+            != (FinalLayoutEntry.FlagDefiniteW | FinalLayoutEntry.FlagDefiniteH))
         {
             return false;
         }
@@ -650,8 +677,11 @@ public sealed class FlexLayoutEngine
             }
         }
 
-        // If non-auto margins changed on the boundary itself, parent positioning needs relayout.
-        if (ext.AutoMargins == AutoMarginEdges.None && spec.Margin != final.ResolvedMargin)
+        // Check every non-auto margin edge individually (even when another edge is auto).
+        if (((ext.AutoMargins & AutoMarginEdges.Left) == 0 && MathF.Abs(spec.Margin.Left - final.ResolvedMargin.Left) > FloatEpsilon)
+            || ((ext.AutoMargins & AutoMarginEdges.Right) == 0 && MathF.Abs(spec.Margin.Right - final.ResolvedMargin.Right) > FloatEpsilon)
+            || ((ext.AutoMargins & AutoMarginEdges.Top) == 0 && MathF.Abs(spec.Margin.Top - final.ResolvedMargin.Top) > FloatEpsilon)
+            || ((ext.AutoMargins & AutoMarginEdges.Bottom) == 0 && MathF.Abs(spec.Margin.Bottom - final.ResolvedMargin.Bottom) > FloatEpsilon))
         {
             return false;
         }
@@ -665,15 +695,19 @@ public sealed class FlexLayoutEngine
         {
             return false;
         }
+        var minW = MathF.Max(insetsH, ResolveMin(ext.MinWidth, spec.MinWidth, final.ParentContentWidth));
+        var maxW = ResolveMax(ext.MaxWidth, final.ParentContentWidth);
         if (float.IsFinite(explicitW))
         {
-            var minW = MathF.Max(insetsH, ResolveMin(ext.MinWidth, spec.MinWidth, final.ParentContentWidth));
-            var maxW = ResolveMax(ext.MaxWidth, final.ParentContentWidth);
             var expectedW = ClampMinMax(explicitW, minW, maxW);
             if (MathF.Abs(expectedW - final.BorderWidth) > FloatEpsilon)
             {
                 return false;
             }
+        }
+        else if (MathF.Abs(ClampMinMax(final.BorderWidth, minW, maxW) - final.BorderWidth) > FloatEpsilon)
+        {
+            return false;
         }
 
         var explicitH = ResolveDimension(ext.Height, spec.HasExplicitHeight, spec.Height, final.ParentContentHeight);
@@ -682,15 +716,19 @@ public sealed class FlexLayoutEngine
         {
             return false;
         }
+        var minH = MathF.Max(insetsV, ResolveMin(ext.MinHeight, spec.MinHeight, final.ParentContentHeight));
+        var maxH = ResolveMax(ext.MaxHeight, final.ParentContentHeight);
         if (float.IsFinite(explicitH))
         {
-            var minH = MathF.Max(insetsV, ResolveMin(ext.MinHeight, spec.MinHeight, final.ParentContentHeight));
-            var maxH = ResolveMax(ext.MaxHeight, final.ParentContentHeight);
             var expectedH = ClampMinMax(explicitH, minH, maxH);
             if (MathF.Abs(expectedH - final.BorderHeight) > FloatEpsilon)
             {
                 return false;
             }
+        }
+        else if (MathF.Abs(ClampMinMax(final.BorderHeight, minH, maxH) - final.BorderHeight) > FloatEpsilon)
+        {
+            return false;
         }
 
         return true;

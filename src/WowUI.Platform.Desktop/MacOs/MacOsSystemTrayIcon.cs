@@ -279,11 +279,9 @@ public sealed class MacOsSystemTrayIcon : ISystemTrayIcon
             if (items.Count == 0) return;
 
             nint nextTag = 1000;
+            // Keep the NSMenu detached from NSStatusItem.menu so AppKit does not suppress button.action;
+            // OnStatusButtonClickedCallback raises Clicked first and pops up _nsMenu on demand.
             _nsMenu = BuildNativeMenu(items, ref nextTag);
-            if (_nsMenu != 0)
-            {
-                ObjCRuntime.SendVoid(_statusItem, ObjCRuntime.Sel("setMenu:"), _nsMenu);
-            }
         }
 
         private nint BuildNativeMenu(IReadOnlyList<TrayMenuItem> items, ref nint nextTag)
@@ -479,6 +477,10 @@ public sealed class MacOsSystemTrayIcon : ISystemTrayIcon
             try
             {
                 driver.Clicked?.Invoke(TrayClickKind.LeftClick);
+                if (driver._nsMenu != 0 && driver._statusItem != 0)
+                {
+                    ObjCRuntime.SendVoid(driver._statusItem, ObjCRuntime.Sel("popUpStatusItemMenu:"), driver._nsMenu);
+                }
             }
             catch
             {

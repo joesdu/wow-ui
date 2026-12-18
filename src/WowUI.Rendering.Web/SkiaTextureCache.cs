@@ -119,7 +119,10 @@ public sealed class SkiaTextureCache : IDisposable
             return transient;
         }
 
-        EvictToFit(byteSize);
+        if (!key.IsNone)
+        {
+            EvictToFit(byteSize);
+        }
 
         var uploaded = CreateSkImage(image);
         if (uploaded is null)

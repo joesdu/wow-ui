@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using R3;
 using WowUI.Core;
 
@@ -201,10 +202,22 @@ public static class R3SignalExtensions
         disposables.Add(bridge);
     }
 
-    private sealed class SignalBridge<T>(Signal<T> signal, ReactiveScheduler scheduler) : IDisposable
+    private sealed class SignalBridge<T> : IDisposable
     {
+        private readonly Signal<T> _signal;
+        private readonly ReactiveScheduler _scheduler;
+        private readonly ConcurrentQueue<T> _pendingValues = new();
+        private readonly Action _drainAction;
         private IDisposable? _subscription;
+        private int _drainScheduled;
         private int _disposed;
+
+        public SignalBridge(Signal<T> signal, ReactiveScheduler scheduler)
+        {
+            _signal = signal;
+            _scheduler = scheduler;
+            _drainAction = Drain;
+        }
 
         public void AttachSubscription(IDisposable subscription)
         {
@@ -219,25 +232,57 @@ public static class R3SignalExtensions
         {
             if (Volatile.Read(ref _disposed) != 0) return;
 
-            if (scheduler.CheckAccess() && scheduler.IsFlushing)
+            if (_scheduler.CheckAccess()
+                && _scheduler.IsFlushing
+                && _pendingValues.IsEmpty
+                && Volatile.Read(ref _drainScheduled) == 0)
             {
-                signal.Value = value;
+                _signal.Value = value;
                 return;
             }
 
-            scheduler.PostToFrame(() =>
+            _pendingValues.Enqueue(value);
+            if (Interlocked.Exchange(ref _drainScheduled, 1) == 0)
             {
-                if (Volatile.Read(ref _disposed) == 0)
+                _scheduler.PostToFrame(_drainAction);
+            }
+        }
+
+        private void Drain()
+        {
+            while (true)
+            {
+                if (Volatile.Read(ref _disposed) != 0)
                 {
-                    signal.Value = value;
+                    while (_pendingValues.TryDequeue(out _)) { }
+                    Interlocked.Exchange(ref _drainScheduled, 0);
+                    return;
                 }
-            });
+
+                while (_pendingValues.TryDequeue(out var value))
+                {
+                    if (Volatile.Read(ref _disposed) != 0)
+                    {
+                        while (_pendingValues.TryDequeue(out _)) { }
+                        Interlocked.Exchange(ref _drainScheduled, 0);
+                        return;
+                    }
+                    _signal.Value = value;
+                }
+
+                Interlocked.Exchange(ref _drainScheduled, 0);
+                if (_pendingValues.IsEmpty || Interlocked.Exchange(ref _drainScheduled, 1) != 0)
+                {
+                    return;
+                }
+            }
         }
 
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             Interlocked.Exchange(ref _subscription, null)?.Dispose();
+            while (_pendingValues.TryDequeue(out _)) { }
         }
     }
 }
@@ -410,10 +455,22 @@ public static class WowUiR3Extensions
         disposables.Add(bridge);
     }
 
-    private sealed class CallbackBridge<T>(Action<T> onNext, ReactiveScheduler scheduler) : IDisposable
+    private sealed class CallbackBridge<T> : IDisposable
     {
+        private readonly Action<T> _onNext;
+        private readonly ReactiveScheduler _scheduler;
+        private readonly ConcurrentQueue<T> _pendingValues = new();
+        private readonly Action _drainAction;
         private IDisposable? _subscription;
+        private int _drainScheduled;
         private int _disposed;
+
+        public CallbackBridge(Action<T> onNext, ReactiveScheduler scheduler)
+        {
+            _onNext = onNext;
+            _scheduler = scheduler;
+            _drainAction = Drain;
+        }
 
         public void AttachSubscription(IDisposable subscription)
         {
@@ -428,39 +485,84 @@ public static class WowUiR3Extensions
         {
             if (Volatile.Read(ref _disposed) != 0) return;
 
-            if (scheduler.CheckAccess() && scheduler.IsFlushing)
+            if (_scheduler.CheckAccess()
+                && _scheduler.IsFlushing
+                && _pendingValues.IsEmpty
+                && Volatile.Read(ref _drainScheduled) == 0)
             {
-                using (scheduler.EnterScope())
+                using (_scheduler.EnterScope())
                 {
-                    onNext(value);
+                    _onNext(value);
                 }
                 return;
             }
 
-            scheduler.PostToFrame(() =>
+            _pendingValues.Enqueue(value);
+            if (Interlocked.Exchange(ref _drainScheduled, 1) == 0)
             {
-                if (Volatile.Read(ref _disposed) != 0) return;
-                using (scheduler.EnterScope())
+                _scheduler.PostToFrame(_drainAction);
+            }
+        }
+
+        private void Drain()
+        {
+            while (true)
+            {
+                if (Volatile.Read(ref _disposed) != 0)
                 {
-                    onNext(value);
+                    while (_pendingValues.TryDequeue(out _)) { }
+                    Interlocked.Exchange(ref _drainScheduled, 0);
+                    return;
                 }
-            });
+
+                while (_pendingValues.TryDequeue(out var value))
+                {
+                    if (Volatile.Read(ref _disposed) != 0)
+                    {
+                        while (_pendingValues.TryDequeue(out _)) { }
+                        Interlocked.Exchange(ref _drainScheduled, 0);
+                        return;
+                    }
+                    using (_scheduler.EnterScope())
+                    {
+                        _onNext(value);
+                    }
+                }
+
+                Interlocked.Exchange(ref _drainScheduled, 0);
+                if (_pendingValues.IsEmpty || Interlocked.Exchange(ref _drainScheduled, 1) != 0)
+                {
+                    return;
+                }
+            }
         }
 
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             Interlocked.Exchange(ref _subscription, null)?.Dispose();
+            while (_pendingValues.TryDequeue(out _)) { }
         }
     }
 
-    private sealed class StatefulCallbackBridge<T, TState>(
-        TState state,
-        Action<T, TState> onNext,
-        ReactiveScheduler scheduler) : IDisposable
+    private sealed class StatefulCallbackBridge<T, TState> : IDisposable
     {
+        private readonly TState _state;
+        private readonly Action<T, TState> _onNext;
+        private readonly ReactiveScheduler _scheduler;
+        private readonly ConcurrentQueue<T> _pendingValues = new();
+        private readonly Action _drainAction;
         private IDisposable? _subscription;
+        private int _drainScheduled;
         private int _disposed;
+
+        public StatefulCallbackBridge(TState state, Action<T, TState> onNext, ReactiveScheduler scheduler)
+        {
+            _state = state;
+            _onNext = onNext;
+            _scheduler = scheduler;
+            _drainAction = Drain;
+        }
 
         public void AttachSubscription(IDisposable subscription)
         {
@@ -475,29 +577,63 @@ public static class WowUiR3Extensions
         {
             if (Volatile.Read(ref _disposed) != 0) return;
 
-            if (scheduler.CheckAccess() && scheduler.IsFlushing)
+            if (_scheduler.CheckAccess()
+                && _scheduler.IsFlushing
+                && _pendingValues.IsEmpty
+                && Volatile.Read(ref _drainScheduled) == 0)
             {
-                using (scheduler.EnterScope())
+                using (_scheduler.EnterScope())
                 {
-                    onNext(value, state);
+                    _onNext(value, _state);
                 }
                 return;
             }
 
-            scheduler.PostToFrame(() =>
+            _pendingValues.Enqueue(value);
+            if (Interlocked.Exchange(ref _drainScheduled, 1) == 0)
             {
-                if (Volatile.Read(ref _disposed) != 0) return;
-                using (scheduler.EnterScope())
+                _scheduler.PostToFrame(_drainAction);
+            }
+        }
+
+        private void Drain()
+        {
+            while (true)
+            {
+                if (Volatile.Read(ref _disposed) != 0)
                 {
-                    onNext(value, state);
+                    while (_pendingValues.TryDequeue(out _)) { }
+                    Interlocked.Exchange(ref _drainScheduled, 0);
+                    return;
                 }
-            });
+
+                while (_pendingValues.TryDequeue(out var value))
+                {
+                    if (Volatile.Read(ref _disposed) != 0)
+                    {
+                        while (_pendingValues.TryDequeue(out _)) { }
+                        Interlocked.Exchange(ref _drainScheduled, 0);
+                        return;
+                    }
+                    using (_scheduler.EnterScope())
+                    {
+                        _onNext(value, _state);
+                    }
+                }
+
+                Interlocked.Exchange(ref _drainScheduled, 0);
+                if (_pendingValues.IsEmpty || Interlocked.Exchange(ref _drainScheduled, 1) != 0)
+                {
+                    return;
+                }
+            }
         }
 
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             Interlocked.Exchange(ref _subscription, null)?.Dispose();
+            while (_pendingValues.TryDequeue(out _)) { }
         }
     }
 }

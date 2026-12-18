@@ -425,6 +425,11 @@ public sealed partial class AntTooltip : IAntdThemedComponent
                 arena.ToggleClass(inner, TooltipStyles.ClassInner, true);
                 pctx.AttachChild(portalRoot, inner, insertBefore);
                 TooltipNode = inner;
+                SemanticsTree.SetSemantics(
+                    arena,
+                    inner,
+                    role: SemanticsRole.Text,
+                    name: Title);
 
                 var textNode = pctx.CreateElement(ElementTag.Text, "AntTooltipText");
                 StyleResolver.SetNodeScope(arena, textNode, scopeId);
@@ -471,7 +476,7 @@ public sealed partial class AntTooltip : IAntdThemedComponent
                 }
             });
 
-        if (ActiveStyleSheet is not null && _activeOverlay is { IsOpen: true } opened && arena.IsAlive(opened.ContentNode))
+        if (_activeOverlay is { IsOpen: true } opened && arena.IsAlive(opened.ContentNode))
         {
             StyleResolver.ResolveTree(arena, opened.ContentNode);
         }

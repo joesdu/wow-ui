@@ -990,8 +990,13 @@ public static class WowUiParser
                 {
                     var quote = _source[_pos++];
                     var valStart = _pos;
-                    while (_pos < _end && _source[_pos] != quote && _source[_pos] != '\r' && _source[_pos] != '\n')
+                    while (_pos < _end && _source[_pos] != quote)
                     {
+                        if (_source[_pos] == '\\' && _pos + 1 < _end && _source[_pos + 1] == quote)
+                        {
+                            _pos += 2;
+                            continue;
+                        }
                         _pos++;
                     }
                     var valEnd = _pos;

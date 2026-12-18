@@ -106,9 +106,34 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
 
         return new WowUiEmittedOutput(
             doc.FilePath,
-            $"{doc.ComponentName}.wowui.g.cs",
+            BuildUniqueHintName(doc),
             generatedCode,
             diags);
+    }
+
+    private static string BuildUniqueHintName(WowUiDocument doc)
+    {
+        var nsPrefix = string.IsNullOrEmpty(doc.Namespace) ? string.Empty : doc.Namespace + ".";
+        var hash = ComputePathHash(doc.FilePath);
+        return $"{nsPrefix}{doc.ComponentName}_{hash:x8}.wowui.g.cs";
+    }
+
+    private static uint ComputePathHash(string? filePath)
+    {
+        if (string.IsNullOrEmpty(filePath))
+        {
+            return 0u;
+        }
+
+        uint hash = 2166136261u;
+        for (var i = 0; i < filePath!.Length; i++)
+        {
+            var c = filePath[i];
+            if (c == '\\') c = '/';
+            hash ^= char.ToLowerInvariant(c);
+            hash *= 16777619u;
+        }
+        return hash;
     }
 
     private readonly struct WowUiSourceInput : IEquatable<WowUiSourceInput>

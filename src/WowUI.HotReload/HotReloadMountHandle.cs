@@ -330,40 +330,57 @@ public sealed class HotReloadMountHandle<TComponent> : IHotReloadTarget, IDispos
             return PublishFailure(t0, ex.Message, updatedTypes);
         }
 
-        // Phase B (atomic swap): record exact sibling slot, dispose & destroy previous subtree, attach replacement.
+        // Phase B (atomic swap with rollback if theme application throws): detach previous without destroying it yet,
+        // attach next in the exact sibling slot, apply theme, and only unmount/dispose previous once theme succeeds.
         var previous = _current;
-        var nextSibling = arena.IsAlive(previous.RootNode)
-            ? arena.GetTopology(previous.RootNode).NextSibling
+        var prevRoot = previous.RootNode;
+        var prevAlive = !prevRoot.IsNone && arena.IsAlive(prevRoot);
+        var nextSibling = prevAlive
+            ? arena.GetTopology(prevRoot).NextSibling
             : NodeId.None;
 
-        _options.BeforeUnmount?.Invoke();
-        previous.Unmount(arena);
-        previous.Dispose();
+        if (prevAlive)
+        {
+            arena.DetachFromParent(prevRoot);
+        }
 
         if (!next.RootNode.IsNone)
         {
             arena.InsertBefore(_options.ParentNode, next.RootNode, nextSibling);
         }
 
+        var nextStyleCache = new StyleSheetCache();
+        try
+        {
+            _options.ConfigureAndApplyTheme?.Invoke(next, arena, nextStyleCache);
+        }
+        catch (Exception ex)
+        {
+            // Roll back replacement and restore previous component subtree intact.
+            next.Unmount(arena);
+            next.Dispose();
+            if (prevAlive && arena.IsAlive(prevRoot))
+            {
+                arena.InsertBefore(_options.ParentNode, prevRoot, nextSibling);
+                arena.MarkDirty(_options.ParentNode, DirtyFlags.Layout | DirtyFlags.Paint);
+            }
+            _options.OnError?.Invoke(ex);
+            return PublishFailure(t0, ex.Message, updatedTypes);
+        }
+
+        _options.BeforeUnmount?.Invoke();
+        previous.Unmount(arena);
+        previous.Dispose();
+
         // Always swap to a fresh StyleSheetCache on full remount so updated GenerateStyles methods execute cleanly.
         if (HotSwappedStyleSheet is { IsScoped: false } prevGlobal)
         {
             StyleResolver.RemoveGlobalStyleSheet(arena, prevGlobal);
         }
-        _styleCache = new StyleSheetCache();
+        _styleCache = nextStyleCache;
         HotSwappedStyleSheet = null;
         _current = next;
-
-        try
-        {
-            _options.ConfigureAndApplyTheme?.Invoke(next, arena, _styleCache);
-            arena.MarkDirty(_options.ParentNode, DirtyFlags.Layout | DirtyFlags.Paint);
-        }
-        catch (Exception ex)
-        {
-            _options.OnError?.Invoke(ex);
-            return PublishFailure(t0, ex.Message, updatedTypes);
-        }
+        arena.MarkDirty(_options.ParentNode, DirtyFlags.Layout | DirtyFlags.Paint);
 
         ReloadGeneration++;
         var elapsedMs = ElapsedMs(t0, Stopwatch.GetTimestamp());

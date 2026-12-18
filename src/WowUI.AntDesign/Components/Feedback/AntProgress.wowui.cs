@@ -107,8 +107,20 @@ public partial class AntProgress
             _ = GapDegree;
             SyncArcVectorPath(arena);
             SyncExplicitBarColors(arena);
+            ApplyRootSemantics(
+                arena,
+                rootNode,
+                role: SemanticsRole.Group,
+                name: "Progress",
+                value: string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0}%", ClampedPercent));
         }, scheduler));
 
+        disposables.Add(AntdFullThemeRegistry.SubscribeArenaTheme(arena, nextTheme =>
+        {
+            RecordTheme(in nextTheme);
+            SyncArcVectorPath(arena);
+            SyncExplicitBarColors(arena);
+        }));
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
 

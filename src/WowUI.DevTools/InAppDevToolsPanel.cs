@@ -117,6 +117,7 @@ public sealed class InAppDevToolsPanel : WowComponent
     private ResolvedStyleSheet? _panelSheet;
     private NodeId _bodyContainer = NodeId.None;
     private NodeId _treeScrollNode = NodeId.None;
+    private float _savedTreeScrollY;
     private NodeId _pickerButton = NodeId.None;
     private NodeId _boundsButton = NodeId.None;
     private NodeId _repaintButton = NodeId.None;
@@ -270,6 +271,7 @@ public sealed class InAppDevToolsPanel : WowComponent
         if (_arena is null) return false;
         if (!_treeScrollNode.IsNone && _arena.IsAlive(_treeScrollNode) && LayoutStyleTable.ScrollBy(_arena, _treeScrollNode, 0f, deltaY))
         {
+            _savedTreeScrollY = LayoutStyleTable.GetScrollState(_arena, _treeScrollNode).ScrollOffsetY;
             _agent.Pipeline.RequestFrame();
             return true;
         }
@@ -561,6 +563,11 @@ public sealed class InAppDevToolsPanel : WowComponent
     {
         if (_bodyContainer.IsNone || !arena.IsAlive(_bodyContainer)) return;
 
+        if (!_treeScrollNode.IsNone && arena.IsAlive(_treeScrollNode))
+        {
+            _savedTreeScrollY = LayoutStyleTable.GetScrollState(arena, _treeScrollNode).ScrollOffsetY;
+        }
+
         ClearChildren(arena, _bodyContainer);
         _elementRowNodes.Clear();
         _elementRowTargetIds.Clear();
@@ -647,7 +654,15 @@ public sealed class InAppDevToolsPanel : WowComponent
         treeScrollExt.SetOverflow(OverflowMode.Hidden, OverflowMode.Scroll);
         treeScrollExt.HasFlexShrink = true;
         treeScrollExt.FlexShrink = 0f;
-        arena.BindEvent(treeScroll, EventKind.Scroll, () => _ = ScrollElementsTreeBy(24f));
+        arena.AddEventListener(treeScroll, EventKind.Scroll, evt =>
+        {
+            var dy = MathF.Abs(evt.DeltaY) > 0.01f ? evt.DeltaY : 24f;
+            _ = ScrollElementsTreeBy(dy);
+        });
+        if (_savedTreeScrollY > 0f)
+        {
+            LayoutStyleTable.SetScrollOffset(arena, treeScroll, 0f, _savedTreeScrollY);
+        }
         arena.AppendChild(parent, treeScroll);
         _treeScrollNode = treeScroll;
 

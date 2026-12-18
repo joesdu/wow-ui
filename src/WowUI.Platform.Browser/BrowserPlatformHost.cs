@@ -15,6 +15,7 @@ public sealed class BrowserPlatformHost : IPlatformHost
 {
     private readonly IBrowserJsHost _jsHost;
     private readonly FontRegistryOptions? _fontOptions;
+    private readonly UiDispatcher _dispatcher;
     private SkiaWasmRenderBackend? _skiaBackend;
     private bool _disposed;
 
@@ -40,6 +41,7 @@ public sealed class BrowserPlatformHost : IPlatformHost
         AriaBridge = new BrowserAriaBridge(_jsHost);
         Events = new BrowserEventBridge(_jsHost);
         Notifications = new BrowserNotificationCenter(_jsHost);
+        _dispatcher = new UiDispatcher(wakeUiLoop: ScheduleBrowserDispatcherDrain);
 
         _jsHost.ConfigureCanvas(safeWidth, safeHeight, safeDpr);
 #if BROWSER
@@ -76,6 +78,9 @@ public sealed class BrowserPlatformHost : IPlatformHost
 
     /// <summary>DOM pointer/wheel/keyboard event normalizer and scene router.</summary>
     public BrowserEventBridge Events { get; }
+
+    /// <summary>Browser UI-thread async dispatcher integrated with <c>requestAnimationFrame</c>.</summary>
+    public IUiDispatcher Dispatcher => _dispatcher;
 
     /// <summary>Browsers do not expose a native desktop system tray (<see cref="UnsupportedSystemTrayIcon.Instance"/>).</summary>
     public ISystemTrayIcon SystemTray => UnsupportedSystemTrayIcon.Instance;
@@ -198,6 +203,18 @@ public sealed class BrowserPlatformHost : IPlatformHost
             BrowserWasmJsNative.ActiveHost = null;
         }
 #endif
+    }
+
+    private void ScheduleBrowserDispatcherDrain()
+    {
+        if (_disposed) return;
+        _ = _jsHost.RequestAnimationFrame(_ =>
+        {
+            if (!_disposed)
+            {
+                _dispatcher.DrainPending();
+            }
+        });
     }
 
     private void OnSkiaFramePresented(int physicalWidth, int physicalHeight, float scaleFactor)

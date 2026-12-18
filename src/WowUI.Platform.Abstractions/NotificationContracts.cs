@@ -124,6 +124,28 @@ public interface INotificationCenter : IDisposable
 
     /// <summary>Updates the OS app badge count (dock/launcher/PWA badge; 0 clears the badge).</summary>
     bool SetBadgeCount(int count);
+
+    /// <summary>Asynchronously dismisses a specific notification without blocking the UI thread.</summary>
+    ValueTask<bool> DismissAsync(string notificationId, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(Dismiss(notificationId));
+    }
+
+    /// <summary>Asynchronously clears all delivered notifications without blocking the UI thread.</summary>
+    ValueTask ClearAllAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ClearAll();
+        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>Asynchronously updates the OS app badge count.</summary>
+    ValueTask<bool> SetBadgeCountAsync(int count, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(SetBadgeCount(count));
+    }
 }
 
 /// <summary>Safe no-op <see cref="INotificationCenter"/> for environments where OS notifications are unavailable.</summary>

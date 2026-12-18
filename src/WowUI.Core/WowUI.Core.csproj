@@ -6,4 +6,12 @@
     <PackageTags>wowui;core;arena;ui;aot;dotnet</PackageTags>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+  <ItemGroup>
+    <None Include="buildTransitive\WowUI.Core.props"
+          Pack="true"
+          PackagePath="buildTransitive\WowUI.Core.props" />
+    <None Include="buildTransitive\WowUI.Core.targets"
+          Pack="true"
+          PackagePath="buildTransitive\WowUI.Core.targets" />
+  </ItemGroup>
 </Project>

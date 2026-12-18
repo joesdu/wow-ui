@@ -11,7 +11,7 @@ namespace WowUI.AntDesign;
 /// with Hour/Minute/Second step columns, 12/24-hour formatting, controllable <see cref="TimeProvider"/> Now action,
 /// allow-clear, and anchored overlay via <see cref="PortalOverlayManager"/>.
 /// </summary>
-public partial class AntTimePicker
+public partial class AntTimePicker : IAntFormStatusTarget
 {
     private readonly ScopedState<TimeOnly?> _uncontrolledTime = new(null);
     private NodeId _triggerNode = NodeId.None;
@@ -100,7 +100,7 @@ public partial class AntTimePicker
             kind: OverlayKind.Popover,
             anchorNode: _triggerNode,
             viewportRect: ResolveViewportRect(ViewportRect),
-            popupWidth: 200f,
+            popupWidth: Use12Hours ? 250f : 200f,
             popupHeight: 242f,
             placement: OverlayPlacement.BottomLeft,
             offset: 4f,
@@ -168,9 +168,114 @@ public partial class AntTimePicker
                     }
                 }
 
-                BuildCol(ref c, ref d, Use12Hours ? 12 : 24, HourStep, cur.Hour, h => SelectTime(new TimeOnly(h, (CurrentTime ?? cur).Minute, (CurrentTime ?? cur).Second)));
-                BuildCol(ref c, ref d, 60, MinuteStep, cur.Minute, m => SelectTime(new TimeOnly((CurrentTime ?? cur).Hour, m, (CurrentTime ?? cur).Second)));
-                BuildCol(ref c, ref d, 60, SecondStep, cur.Second, s => SelectTime(new TimeOnly((CurrentTime ?? cur).Hour, (CurrentTime ?? cur).Minute, s)));
+                if (Use12Hours)
+                {
+                    var isPm = cur.Hour >= 12;
+                    var hour12 = cur.Hour % 12;
+                    if (hour12 == 0) hour12 = 12;
+
+                    void Build12HourCol(ref ComponentMountContext ctxRef, ref DisposableBag bagRef)
+                    {
+                        var col = ctxRef.CreateElement(ElementTag.ScrollView, "ant-time-col");
+                        StyleResolver.SetNodeScope(arena, col, StyleKey.ScopeId);
+                        arena.ToggleClass(col, clsCol, true);
+                        arena.AppendChild(cols, col);
+
+                        var scroller = new ScrollViewController(arena, col, ScrollPhysicsProfile.DesktopSmooth, OverflowMode.Hidden, OverflowMode.Scroll, attachWheelListener: false);
+                        bagRef.Add(scroller);
+                        void OnColWheel(RoutedEvent evt)
+                        {
+                            if (evt.DeltaY == 0f) return;
+                            scroller.ScrollTo(0f, scroller.ScrollOffsetY + evt.DeltaY, animated: false);
+                            evt.StopPropagation();
+                        }
+                        arena.AddEventListener(col, EventKind.Scroll, OnColWheel);
+                        bagRef.Add(new ActionDisposable(() => { if (arena.IsAlive(col)) arena.RemoveEventListener(col, EventKind.Scroll, OnColWheel); }));
+
+                        var inc = Math.Max(1, HourStep);
+                        var colCells = new List<(int Val, NodeId Node)>(12);
+                        for (var idx = 0; idx < 12; idx += inc)
+                        {
+                            var dispHour = idx == 0 ? 12 : idx;
+                            var cell = ctxRef.CreateElement(ElementTag.Button, "ant-time-cell");
+                            StyleResolver.SetNodeScope(arena, cell, StyleKey.ScopeId);
+                            arena.ToggleClass(cell, clsCell, true);
+                            arena.ToggleClass(cell, clsSel, dispHour == hour12);
+                            ref var cellExt = ref LayoutStyleTable.Edit(arena, cell);
+                            cellExt.HasFlexShrink = true;
+                            cellExt.FlexShrink = 0f;
+                            arena.AppendChild(col, cell);
+                            colCells.Add((dispHour, cell));
+                            _ = ctxRef.CreateText(cell, dispHour.ToString("00", CultureInfo.InvariantCulture), "ant-time-cell-text");
+                            void Handler(RoutedEvent _)
+                            {
+                                for (var k = 0; k < colCells.Count; k++)
+                                {
+                                    var item = colCells[k];
+                                    if (!arena.IsAlive(item.Node)) continue;
+                                    arena.ToggleClass(item.Node, clsSel, item.Val == dispHour);
+                                    StyleResolver.ResolveNode(arena, item.Node);
+                                }
+                                var active = CurrentTime ?? cur;
+                                var activePm = active.Hour >= 12;
+                                var h24 = (dispHour % 12) + (activePm ? 12 : 0);
+                                SelectTime(new TimeOnly(h24, active.Minute, active.Second));
+                            }
+                            arena.AddEventListener(cell, EventKind.Click, Handler);
+                            bagRef.Add(new ActionDisposable(() => { if (arena.IsAlive(cell)) arena.RemoveEventListener(cell, EventKind.Click, Handler); }));
+                        }
+                    }
+
+                    void BuildMeridiemCol(ref ComponentMountContext ctxRef, ref DisposableBag bagRef)
+                    {
+                        var col = ctxRef.CreateElement(ElementTag.Div, "ant-time-col");
+                        StyleResolver.SetNodeScope(arena, col, StyleKey.ScopeId);
+                        arena.ToggleClass(col, clsCol, true);
+                        arena.AppendChild(cols, col);
+
+                        var cells = new (bool Pm, NodeId Node)[2];
+                        for (var m = 0; m < 2; m++)
+                        {
+                            var targetPm = m == 1;
+                            var cell = ctxRef.CreateElement(ElementTag.Button, "ant-time-cell");
+                            StyleResolver.SetNodeScope(arena, cell, StyleKey.ScopeId);
+                            arena.ToggleClass(cell, clsCell, true);
+                            arena.ToggleClass(cell, clsSel, targetPm == isPm);
+                            ref var cellExt = ref LayoutStyleTable.Edit(arena, cell);
+                            cellExt.HasFlexShrink = true;
+                            cellExt.FlexShrink = 0f;
+                            arena.AppendChild(col, cell);
+                            cells[m] = (targetPm, cell);
+                            _ = ctxRef.CreateText(cell, targetPm ? "PM" : "AM", "ant-time-cell-text");
+                            void Handler(RoutedEvent _)
+                            {
+                                for (var k = 0; k < cells.Length; k++)
+                                {
+                                    if (!arena.IsAlive(cells[k].Node)) continue;
+                                    arena.ToggleClass(cells[k].Node, clsSel, cells[k].Pm == targetPm);
+                                    StyleResolver.ResolveNode(arena, cells[k].Node);
+                                }
+                                var active = CurrentTime ?? cur;
+                                var h12 = active.Hour % 12;
+                                var h24 = h12 + (targetPm ? 12 : 0);
+                                SelectTime(new TimeOnly(h24, active.Minute, active.Second));
+                            }
+                            arena.AddEventListener(cell, EventKind.Click, Handler);
+                            bagRef.Add(new ActionDisposable(() => { if (arena.IsAlive(cell)) arena.RemoveEventListener(cell, EventKind.Click, Handler); }));
+                        }
+                    }
+
+                    Build12HourCol(ref c, ref d);
+                    BuildCol(ref c, ref d, 60, MinuteStep, cur.Minute, m => SelectTime(new TimeOnly((CurrentTime ?? cur).Hour, m, (CurrentTime ?? cur).Second)));
+                    BuildCol(ref c, ref d, 60, SecondStep, cur.Second, s => SelectTime(new TimeOnly((CurrentTime ?? cur).Hour, (CurrentTime ?? cur).Minute, s)));
+                    BuildMeridiemCol(ref c, ref d);
+                }
+                else
+                {
+                    BuildCol(ref c, ref d, 24, HourStep, cur.Hour, h => SelectTime(new TimeOnly(h, (CurrentTime ?? cur).Minute, (CurrentTime ?? cur).Second)));
+                    BuildCol(ref c, ref d, 60, MinuteStep, cur.Minute, m => SelectTime(new TimeOnly((CurrentTime ?? cur).Hour, m, (CurrentTime ?? cur).Second)));
+                    BuildCol(ref c, ref d, 60, SecondStep, cur.Second, s => SelectTime(new TimeOnly((CurrentTime ?? cur).Hour, (CurrentTime ?? cur).Minute, s)));
+                }
 
                 var divider = c.CreateElement(ElementTag.Div, "ant-time-divider");
                 StyleResolver.SetNodeScope(arena, divider, StyleKey.ScopeId);
@@ -254,6 +359,7 @@ public partial class AntTimePicker
             _activeOverlays = null;
             _ownedPortalRoot = NodeId.None;
         }));
+        ApplyRootSemantics(arena, rootNode, role: SemanticsRole.Button, name: !string.IsNullOrEmpty(Placeholder) ? Placeholder : "Time Picker", isEnabled: !Disabled, isFocusable: !Disabled);
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
 

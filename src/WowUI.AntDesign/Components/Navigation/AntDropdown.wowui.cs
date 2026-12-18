@@ -27,6 +27,17 @@ public partial class AntDropdown
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _openEntry;
     private AntMenu? _popupMenu;
+    private ReactiveScheduler? _mountedScheduler;
+    private ITimer? _hoverCloseTimer;
+    private bool _isTriggerHovered;
+    private bool _isPopupHovered;
+    private bool _suppressClosedNotify;
+
+    /// <summary>Controllable clock used for hover-leave grace delay.</summary>
+    public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
+
+    /// <summary>Hover-leave grace delay in milliseconds allowing pointer travel from trigger to menu.</summary>
+    public int MouseLeaveDelayMs { get; set; } = 120;
 
     /// <summary>Menu items rendered inside the dropdown overlay.</summary>
     public IReadOnlyList<AntMenuItem> MenuItems { get; set; } = Array.Empty<AntMenuItem>();
@@ -68,12 +79,17 @@ public partial class AntDropdown
     public void SetOpen(bool open)
     {
         if (Disabled && open) return;
+        CancelHoverCloseTimer();
+        var prev = IsOpen;
         if (!Open.HasValue)
         {
             _uncontrolledOpen.Value = open;
         }
         SyncOverlay();
-        OnOpenChange?.Invoke(open);
+        if (prev != open)
+        {
+            OnOpenChange?.Invoke(open);
+        }
     }
 
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
@@ -97,6 +113,7 @@ public partial class AntDropdown
         }
 
         var scheduler = ReactiveScheduler.Current;
+        _mountedScheduler = scheduler;
         disposables.Add(new ReactiveEffect(() =>
         {
             _ = IsOpen;
@@ -108,9 +125,13 @@ public partial class AntDropdown
 
         disposables.Add(new ActionDisposable(() =>
         {
+            CancelHoverCloseTimer();
+            _isTriggerHovered = false;
+            _isPopupHovered = false;
             CloseOverlayCore();
             _activeOverlays = null;
             _ownedPortalRoot = NodeId.None;
+            _mountedScheduler = null;
         }));
 
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
@@ -168,6 +189,31 @@ public partial class AntDropdown
                 arena.ToggleClass(box, dropdownClass, true);
                 c.AttachChild(host, box, before);
 
+                void OnPopupEnter(RoutedEvent _)
+                {
+                    _isPopupHovered = true;
+                    CancelHoverCloseTimer();
+                }
+                void OnPopupLeave(RoutedEvent _)
+                {
+                    _isPopupHovered = false;
+                    if (Trigger == AntDropdownTrigger.Hover && !_isTriggerHovered)
+                    {
+                        ScheduleHoverClose();
+                    }
+                }
+                arena.AddEventListener(box, EventKind.PointerEnter, OnPopupEnter);
+                arena.AddEventListener(box, EventKind.PointerLeave, OnPopupLeave);
+                d.Add(new ActionDisposable(() =>
+                {
+                    _isPopupHovered = false;
+                    if (arena.IsAlive(box))
+                    {
+                        arena.RemoveEventListener(box, EventKind.PointerEnter, OnPopupEnter);
+                        arena.RemoveEventListener(box, EventKind.PointerLeave, OnPopupLeave);
+                    }
+                }));
+
                 var menu = new AntMenu
                 {
                     Mode = AntMenuMode.Vertical,
@@ -186,15 +232,21 @@ public partial class AntDropdown
                 menu.ApplyTheme(arena, in theme, cache);
                 StyleResolver.ResolveTree(arena, box);
             },
-            onClosed: (_, _) =>
+            onClosed: (_, reason) =>
             {
                 _openEntry = null;
                 _popupMenu = null;
+                _isPopupHovered = false;
+                CancelHoverCloseTimer();
+                var wasOpen = IsOpen;
                 if (!Open.HasValue)
                 {
                     _uncontrolledOpen.Value = false;
                 }
-                OnOpenChange?.Invoke(false);
+                if (!_suppressClosedNotify && reason != OverlayDismissReason.OverlayLayerDisposed && wasOpen)
+                {
+                    OnOpenChange?.Invoke(false);
+                }
             });
     }
 
@@ -205,7 +257,15 @@ public partial class AntDropdown
             var entry = _openEntry;
             _openEntry = null;
             _popupMenu = null;
-            _activeOverlays.Close(entry, OverlayDismissReason.Programmatic);
+            _suppressClosedNotify = true;
+            try
+            {
+                _activeOverlays.Close(entry, OverlayDismissReason.Programmatic);
+            }
+            finally
+            {
+                _suppressClosedNotify = false;
+            }
         }
     }
 
@@ -215,15 +275,70 @@ public partial class AntDropdown
         SetOpen(!IsOpen);
     }
 
+    private void HandleTriggerPointerDown(RoutedEvent evt)
+    {
+        if (Disabled || Trigger != AntDropdownTrigger.ContextMenu) return;
+        // Right mouse button (2) opens context menu
+        if (evt.PointerButton == 2)
+        {
+            evt.PreventDefault();
+            evt.StopPropagation();
+            SetOpen(true);
+        }
+    }
+
     private void HandlePointerEnter()
     {
         if (Disabled || Trigger != AntDropdownTrigger.Hover) return;
+        _isTriggerHovered = true;
+        CancelHoverCloseTimer();
         SetOpen(true);
     }
 
     private void HandlePointerLeave()
     {
         if (Trigger != AntDropdownTrigger.Hover) return;
-        SetOpen(false);
+        _isTriggerHovered = false;
+        if (_isPopupHovered) return;
+        ScheduleHoverClose();
+    }
+
+    private void ScheduleHoverClose()
+    {
+        CancelHoverCloseTimer();
+        if (MouseLeaveDelayMs <= 0)
+        {
+            if (!_isTriggerHovered && !_isPopupHovered) SetOpen(false);
+            return;
+        }
+
+        _hoverCloseTimer = TimeProvider.CreateTimer(
+            static state =>
+            {
+                var self = (AntDropdown)state!;
+                if (self._mountedScheduler is { } sched)
+                {
+                    sched.PostToFrame(() =>
+                    {
+                        if (!self._isTriggerHovered && !self._isPopupHovered)
+                        {
+                            self.SetOpen(false);
+                        }
+                    });
+                }
+                else if (!self._isTriggerHovered && !self._isPopupHovered)
+                {
+                    self.SetOpen(false);
+                }
+            },
+            this,
+            TimeSpan.FromMilliseconds(MouseLeaveDelayMs),
+            Timeout.InfiniteTimeSpan);
+    }
+
+    private void CancelHoverCloseTimer()
+    {
+        _hoverCloseTimer?.Dispose();
+        _hoverCloseTimer = null;
     }
 }

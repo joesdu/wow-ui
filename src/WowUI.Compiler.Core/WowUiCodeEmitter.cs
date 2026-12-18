@@ -351,10 +351,14 @@ public static class WowUiCodeEmitter
             StyleKeyExpr = styleKeyExpr;
         }
 
-        public string FormatLoopLocals(bool peek)
+        public string FormatLoopLocals(bool peek, string? excludeVarName = null)
         {
             if (LoopScopes.Count == 0) return string.Empty;
             var seen = new HashSet<string>(StringComparer.Ordinal);
+            if (!string.IsNullOrEmpty(excludeVarName))
+            {
+                seen.Add(excludeVarName!);
+            }
             var active = new List<LoopBinding>(LoopScopes.Count);
             for (var i = LoopScopes.Count - 1; i >= 0; i--)
             {
@@ -453,6 +457,42 @@ public static class WowUiCodeEmitter
         if (emitCtx.NeedsEventHelper)
         {
             sb.Append('\n');
+            AppendLf(sb, "    [global::System.Runtime.CompilerServices.OverloadResolutionPriority(2)]");
+            AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<global::System.Threading.Tasks.Task>? handler)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        if (handler is null) return;");
+            AppendLf(sb, "        Action<RoutedEvent> wrapper = _ => global::WowUI.Core.UiAsyncRuntime.RunFireAndForget(handler);");
+            AppendLf(sb, "        arena.AddEventListener(node, kind, wrapper);");
+            AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { if (arena.IsAlive(node)) arena.RemoveEventListener(node, kind, wrapper); }));");
+            AppendLf(sb, "    }");
+            sb.Append('\n');
+            AppendLf(sb, "    [global::System.Runtime.CompilerServices.OverloadResolutionPriority(2)]");
+            AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<RoutedEvent, global::System.Threading.Tasks.Task>? handler)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        if (handler is null) return;");
+            AppendLf(sb, "        Action<RoutedEvent> wrapper = e => global::WowUI.Core.UiAsyncRuntime.RunFireAndForget(() => handler(e));");
+            AppendLf(sb, "        arena.AddEventListener(node, kind, wrapper);");
+            AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { if (arena.IsAlive(node)) arena.RemoveEventListener(node, kind, wrapper); }));");
+            AppendLf(sb, "    }");
+            sb.Append('\n');
+            AppendLf(sb, "    [global::System.Runtime.CompilerServices.OverloadResolutionPriority(1)]");
+            AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<global::System.Threading.Tasks.ValueTask>? handler)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        if (handler is null) return;");
+            AppendLf(sb, "        Action<RoutedEvent> wrapper = _ => global::WowUI.Core.UiAsyncRuntime.RunFireAndForget(handler);");
+            AppendLf(sb, "        arena.AddEventListener(node, kind, wrapper);");
+            AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { if (arena.IsAlive(node)) arena.RemoveEventListener(node, kind, wrapper); }));");
+            AppendLf(sb, "    }");
+            sb.Append('\n');
+            AppendLf(sb, "    [global::System.Runtime.CompilerServices.OverloadResolutionPriority(1)]");
+            AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<RoutedEvent, global::System.Threading.Tasks.ValueTask>? handler)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        if (handler is null) return;");
+            AppendLf(sb, "        Action<RoutedEvent> wrapper = e => global::WowUI.Core.UiAsyncRuntime.RunFireAndForget(() => handler(e));");
+            AppendLf(sb, "        arena.AddEventListener(node, kind, wrapper);");
+            AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { if (arena.IsAlive(node)) arena.RemoveEventListener(node, kind, wrapper); }));");
+            AppendLf(sb, "    }");
+            sb.Append('\n');
             AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Action? handler)");
             AppendLf(sb, "    {");
             AppendLf(sb, "        if (handler is null) return;");
@@ -471,6 +511,38 @@ public static class WowUiCodeEmitter
 
         if (emitCtx.NeedsLoopEventHelper)
         {
+            sb.Append('\n');
+            AppendLf(sb, "    [global::System.Runtime.CompilerServices.OverloadResolutionPriority(2)]");
+            AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<Func<global::System.Threading.Tasks.Task>?> handlerFactory)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        Action<RoutedEvent> wrapper = _ => { var h = handlerFactory(); if (h is not null) global::WowUI.Core.UiAsyncRuntime.RunFireAndForget(h); };");
+            AppendLf(sb, "        arena.AddEventListener(node, kind, wrapper);");
+            AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { if (arena.IsAlive(node)) arena.RemoveEventListener(node, kind, wrapper); }));");
+            AppendLf(sb, "    }");
+            sb.Append('\n');
+            AppendLf(sb, "    [global::System.Runtime.CompilerServices.OverloadResolutionPriority(2)]");
+            AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<Func<RoutedEvent, global::System.Threading.Tasks.Task>?> handlerFactory)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        Action<RoutedEvent> wrapper = e => { var h = handlerFactory(); if (h is not null) global::WowUI.Core.UiAsyncRuntime.RunFireAndForget(() => h(e)); };");
+            AppendLf(sb, "        arena.AddEventListener(node, kind, wrapper);");
+            AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { if (arena.IsAlive(node)) arena.RemoveEventListener(node, kind, wrapper); }));");
+            AppendLf(sb, "    }");
+            sb.Append('\n');
+            AppendLf(sb, "    [global::System.Runtime.CompilerServices.OverloadResolutionPriority(1)]");
+            AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<Func<global::System.Threading.Tasks.ValueTask>?> handlerFactory)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        Action<RoutedEvent> wrapper = _ => { var h = handlerFactory(); if (h is not null) global::WowUI.Core.UiAsyncRuntime.RunFireAndForget(h); };");
+            AppendLf(sb, "        arena.AddEventListener(node, kind, wrapper);");
+            AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { if (arena.IsAlive(node)) arena.RemoveEventListener(node, kind, wrapper); }));");
+            AppendLf(sb, "    }");
+            sb.Append('\n');
+            AppendLf(sb, "    [global::System.Runtime.CompilerServices.OverloadResolutionPriority(1)]");
+            AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<Func<RoutedEvent, global::System.Threading.Tasks.ValueTask>?> handlerFactory)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        Action<RoutedEvent> wrapper = e => { var h = handlerFactory(); if (h is not null) global::WowUI.Core.UiAsyncRuntime.RunFireAndForget(() => h(e)); };");
+            AppendLf(sb, "        arena.AddEventListener(node, kind, wrapper);");
+            AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { if (arena.IsAlive(node)) arena.RemoveEventListener(node, kind, wrapper); }));");
+            AppendLf(sb, "    }");
             sb.Append('\n');
             AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<Action?> handlerFactory)");
             AppendLf(sb, "    {");
@@ -902,15 +974,25 @@ public static class WowUiCodeEmitter
                         AppendInpcWatchStatements(sb, inpcVar, inpcChains);
                         sb.Append("__arena.SetStateFlag(").Append(varName).Append(", ElementStateFlags.").Append(flagName).Append(',');
                         AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
-                        sb.Append("); } finally { ").Append(inpcVar).Append(".End(); } })); }\n");
+                        sb.Append(");");
+                        if (emitCtx.HasExtendedLayout)
+                        {
+                            sb.Append(" if (__hasExtToken && !RootNode.IsNone) ApplyExtendedLayoutTree(__arena, RootNode, in __lastExtToken);");
+                        }
+                        sb.Append(" } finally { ").Append(inpcVar).Append(".End(); } })); }\n");
                     }
-                    else if (loopLocalsReactive.Length > 0)
+                    else if (loopLocalsReactive.Length > 0 || emitCtx.HasExtendedLayout)
                     {
                         sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
                           .Append(".Add(new ReactiveEffect(() => { ").Append(loopLocalsReactive)
                           .Append("__arena.SetStateFlag(").Append(varName).Append(", ElementStateFlags.").Append(flagName).Append(',');
                         AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
-                        sb.Append("); })); }\n");
+                        sb.Append(");");
+                        if (emitCtx.HasExtendedLayout)
+                        {
+                            sb.Append(" if (__hasExtToken && !RootNode.IsNone) ApplyExtendedLayoutTree(__arena, RootNode, in __lastExtToken);");
+                        }
+                        sb.Append(" })); }\n");
                     }
                     else
                     {
@@ -1053,6 +1135,12 @@ public static class WowUiCodeEmitter
         if (styleBindings.Count > 0)
         {
             EmitInlineStyleBindings(sb, emitCtx, scope, varName, styleBindings, loopLocalsReactive);
+        }
+
+        if (emitCtx.HasExtendedLayout && scope.InDynamicScope)
+        {
+            sb.Append(indent).Append("if (__hasExtToken) ApplyExtendedLayoutNode(")
+              .Append(ctxVar).Append(".Arena, ").Append(varName).Append(", in __lastExtToken);\n");
         }
 
         // Partition child nodes into inline text/interpolations vs structural children (elements & control-flow)
@@ -1781,8 +1869,8 @@ public static class WowUiCodeEmitter
                         var bracePos = pos;
                         if (WowUiLexer.TrySkipBalancedBraces(expr, ref bracePos, end))
                         {
-                            // Stop before optional format specifier ':' at top level
-                            var holeEnd = bracePos - 1;
+                            // Stop before optional alignment ',' or format specifier ':' at top level
+                            var holeEnd = FindInterpolationHoleExpressionEnd(expr, holeStart, bracePos - 1);
                             ExtractInpcWatchChainsCore(expr, holeStart, holeEnd, activeRoots, signalNames, result);
                             pos = bracePos;
                             continue;
@@ -2035,6 +2123,71 @@ public static class WowUiCodeEmitter
         list.Add(candidate);
     }
 
+    private static int FindInterpolationHoleExpressionEnd(string expr, int start, int end)
+    {
+        var parenDepth = 0;
+        var bracketDepth = 0;
+        var braceDepth = 0;
+        var ternaryDepth = 0;
+        var i = start;
+        while (i < end)
+        {
+            var ch = expr[i];
+            if (WowUiLexer.TrySkipCSharpStringLiteral(expr, ref i, end))
+            {
+                continue;
+            }
+            if (ch == '\'')
+            {
+                WowUiLexer.SkipCSharpCharLiteral(expr, ref i, end);
+                continue;
+            }
+            if (ch == '(') { parenDepth++; i++; continue; }
+            if (ch == ')' && parenDepth > 0) { parenDepth--; i++; continue; }
+            if (ch == '[') { bracketDepth++; i++; continue; }
+            if (ch == ']' && bracketDepth > 0) { bracketDepth--; i++; continue; }
+            if (ch == '{') { braceDepth++; i++; continue; }
+            if (ch == '}' && braceDepth > 0) { braceDepth--; i++; continue; }
+
+            if (parenDepth == 0 && bracketDepth == 0 && braceDepth == 0)
+            {
+                if (ch == '?')
+                {
+                    if (i + 1 < end && (expr[i + 1] == '.' || expr[i + 1] == '[' || expr[i + 1] == '?'))
+                    {
+                        i += 2;
+                        continue;
+                    }
+                    ternaryDepth++;
+                    i++;
+                    continue;
+                }
+                if (ch == ':')
+                {
+                    if (i + 1 < end && expr[i + 1] == ':')
+                    {
+                        i += 2;
+                        continue;
+                    }
+                    if (ternaryDepth > 0)
+                    {
+                        ternaryDepth--;
+                        i++;
+                        continue;
+                    }
+                    return i;
+                }
+                if (ch == ',')
+                {
+                    return i;
+                }
+            }
+
+            i++;
+        }
+        return end;
+    }
+
     private static void AppendInpcWatchStatements(StringBuilder sb, string inpcVar, List<InpcWatchChain> chains)
     {
         for (var ci = 0; ci < chains.Count; ci++)
@@ -2057,30 +2210,58 @@ public static class WowUiCodeEmitter
                 var prevExpr = "this." + chain.Segments[0];
                 for (var s = 1; s < chain.Segments.Count; s++)
                 {
+                    var seg = chain.Segments[s];
                     var varName = $"__w{ci}_{s}";
-                    sb.Append("if (").Append(prevExpr).Append(" is { } ").Append(varName).Append(") { ");
+                    if (string.Equals(seg, "Value", StringComparison.Ordinal) ||
+                        string.Equals(seg, "HasValue", StringComparison.Ordinal))
+                    {
+                        // Preserve Nullable<T> type (do not unwrap via 'is { }') so '.Value' / '.HasValue' compiles without CS1061.
+                        sb.Append("var ").Append(varName).Append(" = ").Append(prevExpr).Append("; if (").Append(varName).Append(" is not null) { ");
+                    }
+                    else
+                    {
+                        sb.Append("if (").Append(prevExpr).Append(" is { } ").Append(varName).Append(") { ");
+                    }
                     openBlocks++;
                     sb.Append(inpcVar).Append(".Watch(").Append(varName)
-                      .Append(", \"").Append(EscapeString(chain.Segments[s])).Append("\"); ");
-                    prevExpr = varName + "." + chain.Segments[s];
+                      .Append(", \"").Append(EscapeString(seg)).Append("\"); ");
+                    prevExpr = varName + "." + seg;
                 }
             }
             else
             {
                 var firstVar = $"__w{ci}_0";
-                sb.Append("if (").Append(chain.Root).Append(" is { } ").Append(firstVar).Append(") { ");
+                var firstSeg = chain.Segments[0];
+                if (string.Equals(firstSeg, "Value", StringComparison.Ordinal) ||
+                    string.Equals(firstSeg, "HasValue", StringComparison.Ordinal))
+                {
+                    sb.Append("var ").Append(firstVar).Append(" = ").Append(chain.Root).Append("; if (").Append(firstVar).Append(" is not null) { ");
+                }
+                else
+                {
+                    sb.Append("if (").Append(chain.Root).Append(" is { } ").Append(firstVar).Append(") { ");
+                }
                 openBlocks++;
                 sb.Append(inpcVar).Append(".Watch(").Append(firstVar)
-                  .Append(", \"").Append(EscapeString(chain.Segments[0])).Append("\"); ");
-                var prevExpr = firstVar + "." + chain.Segments[0];
+                  .Append(", \"").Append(EscapeString(firstSeg)).Append("\"); ");
+                var prevExpr = firstVar + "." + firstSeg;
                 for (var s = 1; s < chain.Segments.Count; s++)
                 {
+                    var seg = chain.Segments[s];
                     var varName = $"__w{ci}_{s}";
-                    sb.Append("if (").Append(prevExpr).Append(" is { } ").Append(varName).Append(") { ");
+                    if (string.Equals(seg, "Value", StringComparison.Ordinal) ||
+                        string.Equals(seg, "HasValue", StringComparison.Ordinal))
+                    {
+                        sb.Append("var ").Append(varName).Append(" = ").Append(prevExpr).Append("; if (").Append(varName).Append(" is not null) { ");
+                    }
+                    else
+                    {
+                        sb.Append("if (").Append(prevExpr).Append(" is { } ").Append(varName).Append(") { ");
+                    }
                     openBlocks++;
                     sb.Append(inpcVar).Append(".Watch(").Append(varName)
-                      .Append(", \"").Append(EscapeString(chain.Segments[s])).Append("\"); ");
-                    prevExpr = varName + "." + chain.Segments[s];
+                      .Append(", \"").Append(EscapeString(seg)).Append("\"); ");
+                    prevExpr = varName + "." + seg;
                 }
             }
 
@@ -2696,6 +2877,10 @@ public static class WowUiCodeEmitter
         if (lower == "translate-x") return "translatex";
         if (lower == "translate-y") return "translatey";
         if (lower == "border-radius") return "borderradius";
+        if (lower == "border-color") return "bordercolor";
+        if (lower == "border-width") return "borderwidth";
+        if (lower == "scale-x") return "scalex";
+        if (lower == "scale-y") return "scaley";
         if (lower == "font-size") return "fontsize";
         return lower;
     }
@@ -3384,9 +3569,19 @@ public static class WowUiCodeEmitter
         }
 
         // keySelector
-        sb.Append(indent).Append("    ").Append(keyParamDecl).Append(" =>");
-        AppendMappedExpression(sb, emitCtx.FilePath, keyExpr, forNode.KeySpan, indentSpaces: 12, spaceIfUnmapped: true);
-        sb.Append(",\n");
+        var keyOuterLocals = emitCtx.FormatLoopLocals(peek: false, excludeVarName: forNode.ItemVariable);
+        if (string.IsNullOrEmpty(keyOuterLocals))
+        {
+            sb.Append(indent).Append("    ").Append(keyParamDecl).Append(" =>");
+            AppendMappedExpression(sb, emitCtx.FilePath, keyExpr, forNode.KeySpan, indentSpaces: 12, spaceIfUnmapped: true);
+            sb.Append(",\n");
+        }
+        else
+        {
+            sb.Append(indent).Append("    ").Append(keyParamDecl).Append(" => { ").Append(keyOuterLocals).Append("return");
+            AppendMappedExpression(sb, emitCtx.FilePath, keyExpr, forNode.KeySpan, indentSpaces: 12, spaceIfUnmapped: true);
+            sb.Append("; },\n");
+        }
 
         // mountBody (C# 14 implicit lambda parameters with ref modifiers allow full TItem inference)
         sb.Append(indent).Append("    (").Append(itemSigVar).Append(", ").Append(idxSigVar)
@@ -3817,6 +4012,8 @@ public static class WowUiCodeEmitter
             case "margin":
                 if (CssPropertyCatalog.TryParseMarginAuto(v, out _, out var autoEdges))
                     stmts.Add($"ext.AutoMargins = {autoEdges};");
+                else
+                    stmts.Add("ext.AutoMargins = global::WowUI.Layout.AutoMarginEdges.None;");
                 break;
             case "overflow":
                 if (CssPropertyCatalog.TryMapOverflowShorthand(v, out var ox, out var oy))

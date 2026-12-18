@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.AntDesign</RootNamespace>
-    <Description>Ant Design v5 component library (Basic, Form, Feedback, Data Display), 22 component Design Tokens, wave motion, and ConfigProvider for WowUI.</Description>
+    <Description>Ant Design v5/v6 component library (70 components / 102 .wowui types), 57 [DesignToken] component tokens, 86 GPU vector icons, wave motion, and ConfigProvider for WowUI.</Description>
     <PackageTags>wowui;antd;ant-design;components;design-tokens;ui;aot;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>

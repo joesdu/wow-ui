@@ -11,11 +11,16 @@ namespace WowUI.AntDesign;
 public partial class AntStatisticCountdown
 {
     private readonly ScopedState<TimeSpan> _remaining = new(TimeSpan.Zero);
+    private WowUI.Reactive.ReactiveScheduler? _mountedScheduler;
+    private ITimer? _tickTimer;
     private long _startTimestamp;
     private bool _finished;
 
     /// <summary>Controllable clock used to compute elapsed countdown duration.</summary>
     public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
+
+    /// <summary>When true, mounts an automatic <see cref="TimeProvider"/> timer so the countdown ticks without external frame polling.</summary>
+    public bool AutoTick { get; set; } = true;
 
     /// <summary>Current remaining time.</summary>
     public TimeSpan Remaining => _remaining.Value;
@@ -50,6 +55,7 @@ public partial class AntStatisticCountdown
             if (!_finished)
             {
                 _finished = true;
+                StopTimer();
                 OnFinish?.Invoke();
             }
             return next;
@@ -69,7 +75,47 @@ public partial class AntStatisticCountdown
         _remaining.Attach(ref disposables);
     }
 
-    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables) => BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        _mountedScheduler = WowUI.Reactive.ReactiveScheduler.Current;
+        if (AutoTick && !_finished)
+        {
+            var interval = !string.IsNullOrEmpty(Format) && Format.Contains("SSS", StringComparison.Ordinal)
+                ? TimeSpan.FromMilliseconds(50)
+                : TimeSpan.FromSeconds(1);
+            _tickTimer = TimeProvider.CreateTimer(
+                static state =>
+                {
+                    var self = (AntStatisticCountdown)state!;
+                    if (self._finished) return;
+                    if (self._mountedScheduler is { } sched)
+                    {
+                        sched.PostToFrame(() => { if (!self._finished) self.Refresh(); });
+                    }
+                    else
+                    {
+                        self.Refresh();
+                    }
+                },
+                this,
+                interval,
+                interval);
+        }
+
+        disposables.Add(new ActionDisposable(() =>
+        {
+            StopTimer();
+            _mountedScheduler = null;
+        }));
+
+        BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+    }
+
+    private void StopTimer()
+    {
+        _tickTimer?.Dispose();
+        _tickTimer = null;
+    }
 
     protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {

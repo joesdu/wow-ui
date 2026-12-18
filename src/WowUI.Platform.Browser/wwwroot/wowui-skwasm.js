@@ -121,8 +121,9 @@ export function createAriaPatchApplier(container, doc, onInvoke) {
         const existing = nodes.get(id);
         if (existing) {
           // Defensively rescue any tracked child elements if Remove arrived before a sibling Update reparented them.
-          if (Array.isArray(existing.children) && existing.children.length > 0 && container && typeof container.appendChild === 'function') {
-            for (const child of [...existing.children]) {
+          // Real browser DOM exposes HTMLCollection (array-like, not Array), so check length instead of Array.isArray.
+          if (existing.children && existing.children.length > 0 && container && typeof container.appendChild === 'function') {
+            for (const child of Array.from(existing.children)) {
               if (child && child.parentNode === existing) {
                 container.appendChild(child);
               }
@@ -540,7 +541,8 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
     clipboardCache = String(text ?? '');
     try {
       if (navigatorObj?.clipboard && typeof navigatorObj.clipboard.writeText === 'function') {
-        void navigatorObj.clipboard.writeText(clipboardCache);
+        const p = navigatorObj.clipboard.writeText(clipboardCache);
+        if (p && typeof p.catch === 'function') p.catch(() => {});
       }
       return true;
     } catch {
@@ -550,6 +552,31 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
 
   function readClipboardTextSync() {
     return clipboardCache;
+  }
+
+  async function readClipboardTextAsync() {
+    try {
+      if (navigatorObj?.clipboard && typeof navigatorObj.clipboard.readText === 'function') {
+        const text = await navigatorObj.clipboard.readText();
+        clipboardCache = String(text ?? '');
+        return clipboardCache;
+      }
+    } catch {
+      // Fall back to shadow clipboard cache when browser denies Clipboard Read permission.
+    }
+    return clipboardCache;
+  }
+
+  async function writeClipboardTextAsync(text) {
+    clipboardCache = String(text ?? '');
+    try {
+      if (navigatorObj?.clipboard && typeof navigatorObj.clipboard.writeText === 'function') {
+        await navigatorObj.clipboard.writeText(clipboardCache);
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async function fetchFontBytes(url) {
@@ -599,8 +626,11 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
     if (typeof Notif !== 'function' || Notif.permission !== 'granted') return false;
     try {
       const existing = activeNotifications.get(id);
-      if (existing && typeof existing.close === 'function') {
-        existing.close();
+      if (existing) {
+        existing.onclose = null;
+        if (typeof existing.close === 'function') {
+          existing.close();
+        }
       }
       const opts = { body: String(body ?? ''), tag: String(id ?? ''), silent: Boolean(silent) };
       if (iconUrl) opts.icon = String(iconUrl);
@@ -611,6 +641,7 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
         callbacks.onNotificationActivated(String(id ?? ''), '');
       };
       instance.onclose = () => {
+        if (activeNotifications.get(id) !== instance) return;
         activeNotifications.delete(id);
         callbacks.onNotificationDismissed(String(id ?? ''));
       };
@@ -624,12 +655,14 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
     const instance = activeNotifications.get(id);
     if (!instance) return false;
     activeNotifications.delete(id);
+    instance.onclose = null;
     try { instance.close?.(); } catch { /* ignore */ }
     return true;
   }
 
   function clearNotifications() {
     for (const instance of activeNotifications.values()) {
+      instance.onclose = null;
       try { instance.close?.(); } catch { /* ignore */ }
     }
     activeNotifications.clear();
@@ -639,11 +672,13 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
     try {
       const n = Math.max(0, Number(count) || 0);
       if (n > 0 && typeof navigatorObj?.setAppBadge === 'function') {
-        void navigatorObj.setAppBadge(n);
+        const p = navigatorObj.setAppBadge(n);
+        if (p && typeof p.catch === 'function') p.catch(() => {});
         return true;
       }
       if (n === 0 && typeof navigatorObj?.clearAppBadge === 'function') {
-        void navigatorObj.clearAppBadge();
+        const p = navigatorObj.clearAppBadge();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
         return true;
       }
       return false;
@@ -706,7 +741,7 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
     });
     listen(imeInput, 'input', (ev) => {
       if (imeComposing || ev?.isComposing || ev?.inputType === 'insertCompositionText') {
-        imeInput.value = '';
+        // Never mutate imeInput.value while an IME composition session is active; doing so aborts CJK composition in browsers.
         return;
       }
       const inserted = typeof ev?.data === 'string' && ev.data.length > 0 ? ev.data : (imeInput.value ?? '');
@@ -784,6 +819,8 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
     hideImeInput,
     writeClipboardText,
     readClipboardTextSync,
+    readClipboardTextAsync,
+    writeClipboardTextAsync,
     fetchFontBytes,
     applyAriaPatches,
     applyAriaPatchJson,
@@ -822,6 +859,8 @@ export function registerWasmImports(setModuleImports, host) {
     hideImeInput: () => host.hideImeInput(),
     writeClipboardText: (text) => host.writeClipboardText(text),
     readClipboardTextSync: () => host.readClipboardTextSync(),
+    readClipboardTextAsync: () => host.readClipboardTextAsync(),
+    writeClipboardTextAsync: (text) => host.writeClipboardTextAsync(text),
     fetchFontBytes: (url) => host.fetchFontBytes(url),
     fetchFontBytesToSlot: async (requestId, url) => {
       const bytes = await host.fetchFontBytes(url);

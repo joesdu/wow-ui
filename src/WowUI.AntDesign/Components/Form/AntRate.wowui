@@ -27,8 +27,9 @@
               class:ant-rate-star-half={star.IsHalf}
               state:disabled={Disabled}
               tabindex="-1"
-              onClick={() => HandleStarClick(star.Index + 1f)}
-              onPointerEnter={() => HandleStarHover(star.Index + 1f)}>
+              onClick={e => HandleStarPointerClick(star.Index, e)}
+              onPointerMove={e => HandleStarPointerMove(star.Index, e)}
+              onPointerEnter={e => HandleStarPointerMove(star.Index, e)}>
         <AntIcon Name={CharacterIcon} Size={20f} Color={star.FillColor} />
       </button>
     }

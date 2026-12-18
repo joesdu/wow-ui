@@ -57,7 +57,16 @@ public partial class AntSegmented
         _uncontrolledValue.Attach(ref disposables);
     }
 
-    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables) => BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        var arena = ctx.Arena;
+        var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
+        disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
+        {
+            ApplyRootSemantics(arena, rootNode, role: SemanticsRole.Group, name: "Segmented", value: SelectedValue, isEnabled: !Disabled);
+        }, scheduler));
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
 
     protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {

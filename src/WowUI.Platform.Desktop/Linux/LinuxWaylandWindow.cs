@@ -453,23 +453,66 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     {
         if (_disposed || IsClosing || _wlDisplay == 0 || !OperatingSystem.IsLinux()) return false;
 
-        _ = wl_display_flush(_wlDisplay);
-        var wlFd = wl_display_get_fd(_wlDisplay);
-        var fds = stackalloc LinuxPollFd[2];
-        fds[0] = new LinuxPollFd { Fd = wlFd, Events = PollIn };
-        var count = 1u;
-        if (_wakeReadFd >= 0)
+        // Follow the thread-safe libwayland-client read protocol so DualThreadPipelined Vulkan WSI
+        // sharing the same wl_display* can never deadlock WaitForEvents(Timeout.Infinite).
+        while (wl_display_prepare_read(_wlDisplay) != 0)
         {
-            fds[1] = new LinuxPollFd { Fd = _wakeReadFd, Events = PollIn };
-            count = 2u;
+            if (wl_display_dispatch_pending(_wlDisplay) < 0)
+            {
+                IsClosing = true;
+                return false;
+            }
+            return true;
         }
 
-        var ready = poll(fds, count, timeoutMs < 0 ? -1 : timeoutMs);
-        if (ready > 0 && count == 2 && (fds[1].Revents & PollIn) != 0)
+        var readPrepared = true;
+        try
         {
-            DrainWakePipe();
+            if (wl_display_flush(_wlDisplay) < 0)
+            {
+                wl_display_cancel_read(_wlDisplay);
+                readPrepared = false;
+                return false;
+            }
+
+            var wlFd = wl_display_get_fd(_wlDisplay);
+            var fds = stackalloc LinuxPollFd[2];
+            fds[0] = new LinuxPollFd { Fd = wlFd, Events = PollIn };
+            var count = 1u;
+            if (_wakeReadFd >= 0)
+            {
+                fds[1] = new LinuxPollFd { Fd = _wakeReadFd, Events = PollIn };
+                count = 2u;
+            }
+
+            var ready = poll(fds, count, timeoutMs < 0 ? -1 : timeoutMs);
+            if (ready > 0 && (fds[0].Revents & PollIn) != 0)
+            {
+                readPrepared = false;
+                if (wl_display_read_events(_wlDisplay) == 0)
+                {
+                    _ = wl_display_dispatch_pending(_wlDisplay);
+                }
+            }
+            else
+            {
+                wl_display_cancel_read(_wlDisplay);
+                readPrepared = false;
+            }
+
+            if (ready > 0 && count == 2 && (fds[1].Revents & PollIn) != 0)
+            {
+                DrainWakePipe();
+            }
+            return ready > 0;
         }
-        return ready > 0;
+        finally
+        {
+            if (readPrepared)
+            {
+                wl_display_cancel_read(_wlDisplay);
+            }
+        }
     }
 
     public void PostWakeUp()
@@ -719,13 +762,18 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
             s_xdgSurfaceInterface = (nint)NativeMemory.AllocZeroed(1, (nuint)sizeof(WlInterface));
             s_xdgToplevelInterface = (nint)NativeMemory.AllocZeroed(1, (nuint)sizeof(WlInterface));
 
+            var nullTypes1 = AllocInterfaceArray(0);
+            var nullTypes2 = AllocInterfaceArray(0, 0);
+            var nullTypes3 = AllocInterfaceArray(0, 0, 0);
+            var nullTypes4 = AllocInterfaceArray(0, 0, 0, 0);
+
             var wmMethods = (WlMessage*)NativeMemory.AllocZeroed(4, (nuint)sizeof(WlMessage));
-            wmMethods[0] = MakeMessage("destroy", "", null);
-            wmMethods[1] = MakeMessage("create_positioner", "n", null);
+            wmMethods[0] = MakeMessage("destroy", "", nullTypes1);
+            wmMethods[1] = MakeMessage("create_positioner", "n", nullTypes1);
             wmMethods[2] = MakeMessage("get_xdg_surface", "no", AllocInterfaceArray(s_xdgSurfaceInterface, 0));
-            wmMethods[3] = MakeMessage("pong", "u", null);
+            wmMethods[3] = MakeMessage("pong", "u", nullTypes1);
             var wmEvents = (WlMessage*)NativeMemory.AllocZeroed(1, (nuint)sizeof(WlMessage));
-            wmEvents[0] = MakeMessage("ping", "u", null);
+            wmEvents[0] = MakeMessage("ping", "u", nullTypes1);
 
             *(WlInterface*)s_xdgWmBaseInterface = new WlInterface
             {
@@ -738,13 +786,13 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
             };
 
             var surfMethods = (WlMessage*)NativeMemory.AllocZeroed(5, (nuint)sizeof(WlMessage));
-            surfMethods[0] = MakeMessage("destroy", "", null);
+            surfMethods[0] = MakeMessage("destroy", "", nullTypes1);
             surfMethods[1] = MakeMessage("get_toplevel", "n", AllocInterfaceArray(s_xdgToplevelInterface));
-            surfMethods[2] = MakeMessage("get_popup", "n?oo", null);
-            surfMethods[3] = MakeMessage("set_window_geometry", "iiii", null);
-            surfMethods[4] = MakeMessage("ack_configure", "u", null);
+            surfMethods[2] = MakeMessage("get_popup", "n?oo", nullTypes3);
+            surfMethods[3] = MakeMessage("set_window_geometry", "iiii", nullTypes4);
+            surfMethods[4] = MakeMessage("ack_configure", "u", nullTypes1);
             var surfEvents = (WlMessage*)NativeMemory.AllocZeroed(1, (nuint)sizeof(WlMessage));
-            surfEvents[0] = MakeMessage("configure", "u", null);
+            surfEvents[0] = MakeMessage("configure", "u", nullTypes1);
 
             *(WlInterface*)s_xdgSurfaceInterface = new WlInterface
             {
@@ -757,23 +805,23 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
             };
 
             var topMethods = (WlMessage*)NativeMemory.AllocZeroed(14, (nuint)sizeof(WlMessage));
-            topMethods[0] = MakeMessage("destroy", "", null);
-            topMethods[1] = MakeMessage("set_parent", "?o", null);
-            topMethods[2] = MakeMessage("set_title", "s", null);
-            topMethods[3] = MakeMessage("set_app_id", "s", null);
-            topMethods[4] = MakeMessage("show_window_menu", "ouii", null);
-            topMethods[5] = MakeMessage("move", "ou", null);
-            topMethods[6] = MakeMessage("resize", "ouu", null);
-            topMethods[7] = MakeMessage("set_max_size", "ii", null);
-            topMethods[8] = MakeMessage("set_min_size", "ii", null);
-            topMethods[9] = MakeMessage("set_maximized", "", null);
-            topMethods[10] = MakeMessage("unset_maximized", "", null);
-            topMethods[11] = MakeMessage("set_fullscreen", "?o", null);
-            topMethods[12] = MakeMessage("unset_fullscreen", "", null);
-            topMethods[13] = MakeMessage("set_minimized", "", null);
+            topMethods[0] = MakeMessage("destroy", "", nullTypes1);
+            topMethods[1] = MakeMessage("set_parent", "?o", AllocInterfaceArray(s_xdgToplevelInterface));
+            topMethods[2] = MakeMessage("set_title", "s", nullTypes1);
+            topMethods[3] = MakeMessage("set_app_id", "s", nullTypes1);
+            topMethods[4] = MakeMessage("show_window_menu", "ouii", nullTypes4);
+            topMethods[5] = MakeMessage("move", "ou", nullTypes2);
+            topMethods[6] = MakeMessage("resize", "ouu", nullTypes3);
+            topMethods[7] = MakeMessage("set_max_size", "ii", nullTypes2);
+            topMethods[8] = MakeMessage("set_min_size", "ii", nullTypes2);
+            topMethods[9] = MakeMessage("set_maximized", "", nullTypes1);
+            topMethods[10] = MakeMessage("unset_maximized", "", nullTypes1);
+            topMethods[11] = MakeMessage("set_fullscreen", "?o", nullTypes1);
+            topMethods[12] = MakeMessage("unset_fullscreen", "", nullTypes1);
+            topMethods[13] = MakeMessage("set_minimized", "", nullTypes1);
             var topEvents = (WlMessage*)NativeMemory.AllocZeroed(2, (nuint)sizeof(WlMessage));
-            topEvents[0] = MakeMessage("configure", "iia", null);
-            topEvents[1] = MakeMessage("close", "", null);
+            topEvents[0] = MakeMessage("configure", "iia", nullTypes3);
+            topEvents[1] = MakeMessage("close", "", nullTypes1);
 
             *(WlInterface*)s_xdgToplevelInterface = new WlInterface
             {
@@ -906,15 +954,65 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
         FreeListenerTable(ref _keyboardListener);
     }
 
+    private const uint WlSurfaceSetBufferScaleOpcode = 8;
+    private const uint XdgToplevelStateMaximized = 1;
+    private const uint XdgToplevelStateFullscreen = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WlArray
+    {
+        public nuint Size;
+        public nuint Alloc;
+        public uint* Data;
+    }
+
+    private void ApplySurfaceBufferScale(int integerScale)
+    {
+        if (_wlSurface == 0 || integerScale <= 0) return;
+        var args = stackalloc WlArgument[1];
+        args[0] = new WlArgument { IntValue = integerScale };
+        _ = wl_proxy_marshal_array_flags(_wlSurface, WlSurfaceSetBufferScaleOpcode, 0, 3, 0, args);
+        CommitSurface();
+    }
+
+    private void ApplyToplevelStates(nint statesPtr)
+    {
+        if (statesPtr == 0) return;
+        var arr = (WlArray*)statesPtr;
+        if (arr->Data == null || arr->Size < sizeof(uint))
+        {
+            UpdateWindowState(WindowVisualState.Normal);
+            return;
+        }
+
+        var count = (int)(arr->Size / (nuint)sizeof(uint));
+        var isMax = false;
+        var isFull = false;
+        for (var i = 0; i < count; i++)
+        {
+            var s = arr->Data[i];
+            if (s == XdgToplevelStateFullscreen) isFull = true;
+            else if (s == XdgToplevelStateMaximized) isMax = true;
+        }
+
+        UpdateWindowState(isFull
+            ? WindowVisualState.FullScreen
+            : (isMax ? WindowVisualState.Maximized : WindowVisualState.Normal));
+    }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnRegistryGlobal(nint data, nint registry, uint name, byte* ifacePtr, uint version)
     {
-        if (!s_windows.TryGet(data, out var win) || win is null || ifacePtr == null) return;
-        var iface = Marshal.PtrToStringUTF8((nint)ifacePtr);
-        if (!string.IsNullOrEmpty(iface))
+        try
         {
-            win.HandleRegistryGlobal(name, iface, version);
+            if (!s_windows.TryGet(data, out var win) || win is null || ifacePtr == null) return;
+            var iface = Marshal.PtrToStringUTF8((nint)ifacePtr);
+            if (!string.IsNullOrEmpty(iface))
+            {
+                win.HandleRegistryGlobal(name, iface, version);
+            }
         }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -923,10 +1021,14 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnSeatCapabilities(nint data, nint seat, uint capabilities)
     {
-        if (s_windows.TryGet(data, out var win) && win is not null)
+        try
         {
-            win.ApplySeatCapabilities(capabilities);
+            if (s_windows.TryGet(data, out var win) && win is not null)
+            {
+                win.ApplySeatCapabilities(capabilities);
+            }
         }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -935,51 +1037,73 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnXdgWmBasePing(nint data, nint wmBase, uint serial)
     {
-        var args = stackalloc WlArgument[1];
-        args[0] = new WlArgument { UIntValue = serial };
-        _ = wl_proxy_marshal_array_flags(wmBase, XdgWmBasePongOpcode, 0, 1, 0, args);
+        try
+        {
+            var args = stackalloc WlArgument[1];
+            args[0] = new WlArgument { UIntValue = serial };
+            _ = wl_proxy_marshal_array_flags(wmBase, XdgWmBasePongOpcode, 0, 1, 0, args);
+        }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnXdgSurfaceConfigure(nint data, nint xdgSurface, uint serial)
     {
-        var args = stackalloc WlArgument[1];
-        args[0] = new WlArgument { UIntValue = serial };
-        _ = wl_proxy_marshal_array_flags(xdgSurface, XdgSurfaceAckConfigureOpcode, 0, 1, 0, args);
-        if (s_windows.TryGet(data, out var win) && win is not null)
+        try
         {
-            win.CommitSurface();
-            Volatile.Write(ref win._initialConfigureAcked, 1);
-            win.PaintRequested?.Invoke();
+            var args = stackalloc WlArgument[1];
+            args[0] = new WlArgument { UIntValue = serial };
+            _ = wl_proxy_marshal_array_flags(xdgSurface, XdgSurfaceAckConfigureOpcode, 0, 1, 0, args);
+            if (s_windows.TryGet(data, out var win) && win is not null)
+            {
+                win.CommitSurface();
+                Volatile.Write(ref win._initialConfigureAcked, 1);
+                win.PaintRequested?.Invoke();
+            }
         }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnXdgToplevelConfigure(nint data, nint toplevel, int width, int height, nint states)
     {
-        if (s_windows.TryGet(data, out var win) && win is not null && width > 0 && height > 0)
+        try
         {
-            win.ApplyConfigureSize(width, height);
+            if (!s_windows.TryGet(data, out var win) || win is null) return;
+            win.ApplyToplevelStates(states);
+            if (width > 0 && height > 0)
+            {
+                win.ApplyConfigureSize(width, height);
+            }
         }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnXdgToplevelClose(nint data, nint toplevel)
     {
-        if (s_windows.TryGet(data, out var win) && win is not null)
+        try
         {
-            win.IsClosing = true;
+            if (s_windows.TryGet(data, out var win) && win is not null)
+            {
+                win.IsClosing = true;
+            }
         }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnPointerEnter(nint data, nint pointer, uint serial, nint surface, int sx, int sy)
     {
-        if (s_windows.TryGet(data, out var win) && win is not null)
+        try
         {
-            win._pointerLogicalX = sx / 256f;
-            win._pointerLogicalY = sy / 256f;
+            if (s_windows.TryGet(data, out var win) && win is not null)
+            {
+                win._pointerLogicalX = sx / 256f;
+                win._pointerLogicalY = sy / 256f;
+            }
         }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -988,54 +1112,66 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnPointerMotion(nint data, nint pointer, uint time, int sx, int sy)
     {
-        if (!s_windows.TryGet(data, out var win) || win is null) return;
-        win._pointerLogicalX = sx / 256f;
-        win._pointerLogicalY = sy / 256f;
-        if (win.CursorResolver is { } resolver)
+        try
         {
-            win.SetCursor(resolver());
+            if (!s_windows.TryGet(data, out var win) || win is null) return;
+            win._pointerLogicalX = sx / 256f;
+            win._pointerLogicalY = sy / 256f;
+            if (win.CursorResolver is { } resolver)
+            {
+                win.SetCursor(resolver());
+            }
+            win.PointerMoved?.Invoke(win._pointerLogicalX, win._pointerLogicalY);
         }
-        win.PointerMoved?.Invoke(win._pointerLogicalX, win._pointerLogicalY);
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnPointerButton(nint data, nint pointer, uint serial, uint time, uint button, uint state)
     {
-        if (!s_windows.TryGet(data, out var win) || win is null || button != BtnLeft) return;
-        win._lastPointerSerial = serial;
-
-        if (state == WlPointerButtonPressed)
+        try
         {
-            var dt = unchecked(time - win._lastClickTimeMs);
-            var isDouble = win._lastClickTimeMs != 0
-                && dt <= DoubleClickThresholdMs
-                && MathF.Abs(win._pointerLogicalX - win._lastClickX) <= 4f
-                && MathF.Abs(win._pointerLogicalY - win._lastClickY) <= 4f;
-            win._lastClickTimeMs = time;
-            win._lastClickX = win._pointerLogicalX;
-            win._lastClickY = win._pointerLogicalY;
+            if (!s_windows.TryGet(data, out var win) || win is null || button != BtnLeft) return;
+            win._lastPointerSerial = serial;
 
-            if (isDouble)
+            if (state == WlPointerButtonPressed)
             {
-                win.PointerDoubleClick?.Invoke(win._pointerLogicalX, win._pointerLogicalY);
+                var dt = unchecked(time - win._lastClickTimeMs);
+                var isDouble = win._lastClickTimeMs != 0
+                    && dt <= DoubleClickThresholdMs
+                    && MathF.Abs(win._pointerLogicalX - win._lastClickX) <= 4f
+                    && MathF.Abs(win._pointerLogicalY - win._lastClickY) <= 4f;
+                win._lastClickTimeMs = time;
+                win._lastClickX = win._pointerLogicalX;
+                win._lastClickY = win._pointerLogicalY;
+
+                if (isDouble)
+                {
+                    win.PointerDoubleClick?.Invoke(win._pointerLogicalX, win._pointerLogicalY);
+                }
+                else
+                {
+                    win.PointerDown?.Invoke(win._pointerLogicalX, win._pointerLogicalY);
+                }
             }
-            else
+            else if (state == WlPointerButtonReleased)
             {
-                win.PointerDown?.Invoke(win._pointerLogicalX, win._pointerLogicalY);
+                win.PointerUp?.Invoke(win._pointerLogicalX, win._pointerLogicalY);
             }
         }
-        else if (state == WlPointerButtonReleased)
-        {
-            win.PointerUp?.Invoke(win._pointerLogicalX, win._pointerLogicalY);
-        }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnPointerAxis(nint data, nint pointer, uint time, uint axis, int valueFixed)
     {
-        if (!s_windows.TryGet(data, out var win) || win is null) return;
-        var wheel = LinuxKeyMap.DecodeWaylandAxisScroll(axis, valueFixed / 256.0, win._pointerLogicalX, win._pointerLogicalY);
-        win.MouseWheel?.Invoke(wheel);
+        try
+        {
+            if (!s_windows.TryGet(data, out var win) || win is null) return;
+            var wheel = LinuxKeyMap.DecodeWaylandAxisScroll(axis, valueFixed / 256.0, win._pointerLogicalX, win._pointerLogicalY);
+            win.MouseWheel?.Invoke(wheel);
+        }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -1053,7 +1189,11 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnKeyboardKeymap(nint data, nint keyboard, uint format, int fd, uint size)
     {
-        if (fd >= 0) _ = close(fd);
+        try
+        {
+            if (fd >= 0) _ = close(fd);
+        }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -1065,26 +1205,34 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnKeyboardKey(nint data, nint keyboard, uint serial, uint time, uint key, uint state)
     {
-        if (!s_windows.TryGet(data, out var win) || win is null || state != WlKeyboardKeyPressed) return;
-        var vk = LinuxKeyMap.MapEvdevKeyCode(key);
-        if (vk != VirtualKey.None)
+        try
         {
-            win.VirtualKeyDown?.Invoke(vk, win._activeModifiers);
-            var legacy = DesktopKeyMapper.ToDesktopKey(vk);
-            if (legacy != DesktopKey.Unknown)
+            if (!s_windows.TryGet(data, out var win) || win is null || state != WlKeyboardKeyPressed) return;
+            var vk = LinuxKeyMap.MapEvdevKeyCode(key);
+            if (vk != VirtualKey.None)
             {
-                win.KeyDown?.Invoke(legacy);
+                win.VirtualKeyDown?.Invoke(vk, win._activeModifiers);
+                var legacy = DesktopKeyMapper.ToDesktopKey(vk);
+                if (legacy != DesktopKey.Unknown)
+                {
+                    win.KeyDown?.Invoke(legacy);
+                }
             }
         }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnKeyboardModifiers(nint data, nint keyboard, uint serial, uint modsDepressed, uint modsLatched, uint modsLocked, uint group)
     {
-        if (s_windows.TryGet(data, out var win) && win is not null)
+        try
         {
-            win._activeModifiers = LinuxKeyMap.MapXkbModifiers(modsDepressed);
+            if (s_windows.TryGet(data, out var win) && win is not null)
+            {
+                win._activeModifiers = LinuxKeyMap.MapXkbModifiers(modsDepressed);
+            }
         }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -1102,14 +1250,19 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnOutputScale(nint data, nint output, int factor)
     {
-        if (!s_windows.TryGet(data, out var win) || win is null || factor <= 0) return;
-        var nextScale = LinuxKeyMap.ComputeWaylandScaleFactor(factor);
-        if (MathF.Abs(nextScale - win.ScaleFactor) > 0.001f)
+        try
         {
-            win.ScaleFactor = nextScale;
-            win.DpiChanged?.Invoke(nextScale);
-            win.ApplyConfigureSize(win._logicalWidth, win._logicalHeight);
+            if (!s_windows.TryGet(data, out var win) || win is null || factor <= 0) return;
+            var nextScale = LinuxKeyMap.ComputeWaylandScaleFactor(factor);
+            if (MathF.Abs(nextScale - win.ScaleFactor) > 0.001f)
+            {
+                win.ScaleFactor = nextScale;
+                win.ApplySurfaceBufferScale(factor);
+                win.DpiChanged?.Invoke(nextScale);
+                win.ApplyConfigureSize(win._logicalWidth, win._logicalHeight);
+            }
         }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
     }
 
     public void Dispose()

@@ -137,6 +137,140 @@ public sealed class LinuxClipboard : IClipboard
         };
     }
 
+    public async ValueTask<string?> GetTextAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!OperatingSystem.IsLinux()) return null;
+
+        var backend = ResolveBackend(_displayServer, CommandExistsInPath);
+        var (ok, text) = backend switch
+        {
+            LinuxClipboardBackend.WaylandWlClipboard => await TryRunReadAsync("wl-paste", ["--no-newline", "--type", "text/plain;charset=utf-8"], cancellationToken).ConfigureAwait(false),
+            LinuxClipboardBackend.X11Xclip => await TryRunReadAsync("xclip", ["-selection", "clipboard", "-o"], cancellationToken).ConfigureAwait(false),
+            LinuxClipboardBackend.X11Xsel => await TryRunReadAsync("xsel", ["--clipboard", "--output"], cancellationToken).ConfigureAwait(false),
+            _ => (false, string.Empty)
+        };
+        return ok ? text : _cachedSelection;
+    }
+
+    public async ValueTask<bool> SetTextAsync(string text, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!OperatingSystem.IsLinux()) return false;
+
+        _cachedSelection = text;
+        var backend = ResolveBackend(_displayServer, CommandExistsInPath);
+        return backend switch
+        {
+            LinuxClipboardBackend.WaylandWlClipboard => await TryRunWriteAsync("wl-copy", ["--type", "text/plain;charset=utf-8"], text, cancellationToken).ConfigureAwait(false),
+            LinuxClipboardBackend.X11Xclip => await TryRunWriteAsync("xclip", ["-selection", "clipboard", "-i"], text, cancellationToken).ConfigureAwait(false),
+            LinuxClipboardBackend.X11Xsel => await TryRunWriteAsync("xsel", ["--clipboard", "--input"], text, cancellationToken).ConfigureAwait(false),
+            _ => true
+        };
+    }
+
+    public async ValueTask<bool> ClearAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!OperatingSystem.IsLinux()) return false;
+
+        _cachedSelection = null;
+        var backend = ResolveBackend(_displayServer, CommandExistsInPath);
+        return backend switch
+        {
+            LinuxClipboardBackend.WaylandWlClipboard => await TryRunWriteAsync("wl-copy", ["--clear"], string.Empty, cancellationToken).ConfigureAwait(false),
+            LinuxClipboardBackend.X11Xclip => await TryRunWriteAsync("xclip", ["-selection", "clipboard", "-i"], string.Empty, cancellationToken).ConfigureAwait(false),
+            LinuxClipboardBackend.X11Xsel => await TryRunWriteAsync("xsel", ["--clipboard", "--clear"], string.Empty, cancellationToken).ConfigureAwait(false),
+            _ => true
+        };
+    }
+
+    private static async Task<(bool Ok, string Output)> TryRunReadAsync(string fileName, string[] args, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = fileName,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8
+            };
+            for (var i = 0; i < args.Length; i++) psi.ArgumentList.Add(args[i]);
+
+            using var proc = Process.Start(psi);
+            if (proc is null) return (false, string.Empty);
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(ProcessTimeoutMs);
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+            var stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+            try
+            {
+                await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+                var text = await stdoutTask.ConfigureAwait(false);
+                _ = await stderrTask.ConfigureAwait(false);
+                return proc.ExitCode == 0 ? (true, text) : (false, string.Empty);
+            }
+            catch
+            {
+                try { proc.Kill(); } catch { /* best effort */ }
+                return (false, string.Empty);
+            }
+        }
+        catch
+        {
+            return (false, string.Empty);
+        }
+    }
+
+    private static async Task<bool> TryRunWriteAsync(string fileName, string[] args, string input, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = fileName,
+                RedirectStandardInput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                StandardInputEncoding = Encoding.UTF8
+            };
+            for (var i = 0; i < args.Length; i++) psi.ArgumentList.Add(args[i]);
+
+            using var proc = Process.Start(psi);
+            if (proc is null) return false;
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(ProcessTimeoutMs);
+            var stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+            try
+            {
+                if (input.Length > 0)
+                {
+                    await proc.StandardInput.WriteAsync(input.AsMemory(), timeoutCts.Token).ConfigureAwait(false);
+                }
+                proc.StandardInput.Close();
+                await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+                _ = await stderrTask.ConfigureAwait(false);
+                return proc.ExitCode == 0;
+            }
+            catch
+            {
+                try { proc.Kill(); } catch { /* best effort */ }
+                return false;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static bool CommandExistsInPath(string toolName)
     {
         var pathEnv = Environment.GetEnvironmentVariable("PATH");
@@ -182,13 +316,17 @@ public sealed class LinuxClipboard : IClipboard
             using var proc = Process.Start(psi);
             if (proc is null) return false;
 
-            var text = proc.StandardOutput.ReadToEnd();
+            // Drain stdout & stderr concurrently while bounding wait time so unresponsive clipboard owners cannot hang UI.
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+            var stderrTask = proc.StandardError.ReadToEndAsync();
             if (!proc.WaitForExit(ProcessTimeoutMs))
             {
                 try { proc.Kill(); } catch { /* best effort */ }
                 return false;
             }
 
+            var text = stdoutTask.Wait(250) ? stdoutTask.Result : string.Empty;
+            _ = stderrTask.Wait(100);
             if (proc.ExitCode != 0) return false;
             output = text;
             return true;

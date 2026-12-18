@@ -18,7 +18,7 @@
 
 <template>
   <div class="ant-upload-wrapper" class:ant-upload-disabled={Disabled}>
-    <div class="ant-upload-select">
+    <div class="ant-upload-select" onClick={HandleSelectClick}>
       <slot>
         <AntButton Text="Click to Upload" Disabled={Disabled} />
       </slot>

@@ -604,10 +604,12 @@ describe('wowui-skwasm.js browser host runtime', () => {
     expect(Array.from(fetched)).toEqual(Array.from(mockFont));
     expect(await host.fetchFontBytes('/fonts/missing.ttf')).toBeNull();
 
-    // Clipboard bridge
+    // Clipboard bridge (sync + async Promise)
     expect(host.writeClipboardText('WowUI Skwasm')).toBe(true);
     expect(host.readClipboardTextSync()).toBe('WowUI Skwasm');
     expect(env.getClipboardWritten()).toBe('WowUI Skwasm');
+    expect(await host.writeClipboardTextAsync('WowUI Async Clipboard')).toBe(true);
+    expect(await host.readClipboardTextAsync()).toBe('WowUI Async Clipboard');
 
     // WASM import registration wrapper
     let registeredName = '';

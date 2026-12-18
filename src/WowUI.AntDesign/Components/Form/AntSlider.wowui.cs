@@ -12,12 +12,14 @@ namespace WowUI.AntDesign;
 /// </summary>
 public partial class AntSlider
 {
-    internal readonly record struct SliderMarkEntry(string Key, float Value, string Label);
+    internal readonly record struct SliderMarkEntry(string Key, float Value, string Label, float OffsetX);
 
     private readonly ScopedState<float> _uncontrolledValue = new(0f);
     private readonly ScopedState<(float Start, float End)> _rangeValue = new((0f, 50f));
     private NodeId _sliderNode = NodeId.None;
+    private NodeId _railNode = NodeId.None;
     private int _activeDragHandle = -1; // 0 = start handle, 1 = end/single handle
+    private int _capturedPointerId = -1;
 
     /// <summary>Optional initial/controlled range tuple when <see cref="Range"/> is <see langword="true"/>.</summary>
     public (float Start, float End)? RangeValue
@@ -42,13 +44,15 @@ public partial class AntSlider
     /// <summary>Effective ordered range tuple <c>(Start, End)</c>.</summary>
     public (float Start, float End) CurrentRange => NormalizeRange(_controlledRange ?? _rangeValue.Value);
 
-    private float Span => MathF.Max(0.0001f, Max - Min);
+    private float EffectiveMin => MathF.Min(Min, Max);
+    private float EffectiveMax => MathF.Max(Min, Max);
+    private float Span => MathF.Max(0.0001f, EffectiveMax - EffectiveMin);
     private float RailWidth => Vertical ? 4f : MathF.Max(32f, TrackLengthPx);
     private float RailHeight => Vertical ? MathF.Max(32f, TrackLengthPx) : 4f;
-    private float StartRatio => Range ? Math.Clamp((CurrentRange.Start - Min) / Span, 0f, 1f) : 0f;
+    private float StartRatio => Range ? Math.Clamp((CurrentRange.Start - EffectiveMin) / Span, 0f, 1f) : 0f;
     private float EndRatio => Range
-        ? Math.Clamp((CurrentRange.End - Min) / Span, 0f, 1f)
-        : Math.Clamp((CurrentValue - Min) / Span, 0f, 1f);
+        ? Math.Clamp((CurrentRange.End - EffectiveMin) / Span, 0f, 1f)
+        : Math.Clamp((CurrentValue - EffectiveMin) / Span, 0f, 1f);
 
     private float TrackOffsetX => Vertical ? 0f : StartRatio * RailWidth;
     private float TrackOffsetY => Vertical ? (1f - EndRatio) * RailHeight : 0f;
@@ -68,7 +72,8 @@ public partial class AntSlider
             var list = new List<SliderMarkEntry>(Marks.Count);
             foreach (var kv in Marks)
             {
-                list.Add(new SliderMarkEntry(kv.Key.ToString(CultureInfo.InvariantCulture), kv.Key, kv.Value));
+                var ratio = Math.Clamp((kv.Key - EffectiveMin) / Span, 0f, 1f);
+                list.Add(new SliderMarkEntry(kv.Key.ToString(CultureInfo.InvariantCulture), kv.Key, kv.Value, ratio * RailWidth));
             }
             list.Sort((a, b) => a.Value.CompareTo(b.Value));
             return list;
@@ -99,7 +104,7 @@ public partial class AntSlider
     {
         if (Disabled) return;
         var t = Math.Clamp(ratio, 0f, 1f);
-        var raw = Min + t * Span;
+        var raw = EffectiveMin + t * Span;
         if (!Range)
         {
             SetValue(raw);
@@ -112,8 +117,25 @@ public partial class AntSlider
         {
             chosen = MathF.Abs(raw - s) <= MathF.Abs(raw - e) ? 0 : 1;
         }
-        if (chosen == 0) SetRange(raw, e);
-        else SetRange(s, raw);
+
+        // When dragging one handle past the other, swap _activeDragHandle so continuous drag follows the crossed handle smoothly.
+        var snapped = SnapAndClamp(raw);
+        if (chosen == 0)
+        {
+            if (_activeDragHandle == 0 && snapped > e)
+            {
+                _activeDragHandle = 1;
+            }
+            SetRange(snapped, e);
+        }
+        else
+        {
+            if (_activeDragHandle == 1 && snapped < s)
+            {
+                _activeDragHandle = 0;
+            }
+            SetRange(s, snapped);
+        }
     }
 
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
@@ -125,7 +147,40 @@ public partial class AntSlider
         _rangeValue.Attach(ref disposables);
     }
 
-    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables) => BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        var arena = ctx.Arena;
+        if (!_sliderNode.IsNone && arena.IsAlive(_sliderNode))
+        {
+            var slider = _sliderNode;
+            void OnLostCapture(RoutedEvent _)
+            {
+                _activeDragHandle = -1;
+                _capturedPointerId = -1;
+            }
+            arena.AddEventListener(slider, EventKind.LostPointerCapture, OnLostCapture);
+            disposables.Add(new ActionDisposable(() =>
+            {
+                if (arena.IsAlive(slider)) arena.RemoveEventListener(slider, EventKind.LostPointerCapture, OnLostCapture);
+            }));
+        }
+        var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
+        disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
+        {
+            var valText = Range
+                ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.##}..{1:0.##}", CurrentRange.Start, CurrentRange.End)
+                : string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.##}", CurrentValue);
+            ApplyRootSemantics(
+                arena,
+                rootNode,
+                role: SemanticsRole.Group,
+                name: "Slider",
+                value: valText,
+                isEnabled: !Disabled,
+                isFocusable: !Disabled);
+        }, scheduler));
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
 
     protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {
@@ -135,11 +190,13 @@ public partial class AntSlider
 
     private float SnapAndClamp(float v)
     {
-        var clamped = Math.Clamp(v, Min, Max);
+        var lo = EffectiveMin;
+        var hi = EffectiveMax;
+        var clamped = Math.Clamp(v, lo, hi);
         if (Step > 0f)
         {
-            clamped = Min + MathF.Round((clamped - Min) / Step) * Step;
-            clamped = Math.Clamp(clamped, Min, Max);
+            clamped = lo + MathF.Round((clamped - lo) / Step) * Step;
+            clamped = Math.Clamp(clamped, lo, hi);
         }
         return clamped;
     }
@@ -153,8 +210,13 @@ public partial class AntSlider
 
     private float RatioFromPointer(RoutedEvent evt)
     {
-        if (MountedArena is not { } arena || _sliderNode.IsNone || !arena.IsAlive(_sliderNode)) return 0f;
-        var box = OverlayPositioner.ComputeNodeViewportRect(arena, _sliderNode);
+        if (MountedArena is not { } arena) return 0f;
+        var target = !_railNode.IsNone && arena.IsAlive(_railNode)
+            ? _railNode
+            : (!_sliderNode.IsNone && arena.IsAlive(_sliderNode) ? _sliderNode : NodeId.None);
+        if (target.IsNone) return 0f;
+
+        var box = OverlayPositioner.ComputeNodeViewportRect(arena, target);
         if (Vertical)
         {
             var len = box.Height > 1f ? box.Height : RailHeight;
@@ -170,13 +232,18 @@ public partial class AntSlider
         var ratio = RatioFromPointer(evt);
         if (Range)
         {
-            var raw = Min + ratio * Span;
+            var raw = EffectiveMin + ratio * Span;
             var (s, e) = CurrentRange;
             _activeDragHandle = MathF.Abs(raw - s) <= MathF.Abs(raw - e) ? 0 : 1;
         }
         else
         {
             _activeDragHandle = 1;
+        }
+        if (MountedArena is { } arena && !_sliderNode.IsNone && arena.IsAlive(_sliderNode))
+        {
+            _capturedPointerId = evt.PointerId;
+            arena.SetPointerCapture(_sliderNode, evt.PointerId);
         }
         SetNormalized(ratio, _activeDragHandle);
     }
@@ -189,6 +256,11 @@ public partial class AntSlider
 
     private void HandlePointerUp(RoutedEvent evt)
     {
+        if (_capturedPointerId >= 0 && MountedArena is { } arena && !_sliderNode.IsNone && arena.IsAlive(_sliderNode))
+        {
+            arena.ReleasePointerCapture(_sliderNode, _capturedPointerId);
+            _capturedPointerId = -1;
+        }
         if (_activeDragHandle < 0) return;
         _activeDragHandle = -1;
         if (!Range) OnChangeComplete?.Invoke(CurrentValue);
@@ -214,13 +286,13 @@ public partial class AntSlider
                 evt.PreventDefault();
                 break;
             case VirtualKey.Home:
-                if (Range) SetRange(Min, CurrentRange.End);
-                else SetValue(Min);
+                if (Range) SetRange(EffectiveMin, CurrentRange.End);
+                else SetValue(EffectiveMin);
                 evt.PreventDefault();
                 break;
             case VirtualKey.End:
-                if (Range) SetRange(CurrentRange.Start, Max);
-                else SetValue(Max);
+                if (Range) SetRange(CurrentRange.Start, EffectiveMax);
+                else SetValue(EffectiveMax);
                 evt.PreventDefault();
                 break;
         }

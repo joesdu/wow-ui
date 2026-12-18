@@ -30,7 +30,12 @@ public partial class AntCarousel
 {
     private readonly ScopedState<IReadOnlyList<AntCarouselSlide>> _slides = new(Array.Empty<AntCarouselSlide>());
     private readonly ScopedState<int> _currentIndex = new(0);
+    private WowUI.Reactive.ReactiveScheduler? _mountedScheduler;
+    private ITimer? _autoplayTimer;
     private double _autoplayElapsedMs;
+
+    /// <summary>Controllable clock used for automatic slide progression when <see cref="Autoplay"/> is enabled.</summary>
+    public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
 
     /// <summary>Slides displayed in the carousel.</summary>
     public IReadOnlyList<AntCarouselSlide> Slides
@@ -131,7 +136,40 @@ public partial class AntCarousel
         _currentIndex.Attach(ref disposables);
     }
 
-    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables) => BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        _mountedScheduler = WowUI.Reactive.ReactiveScheduler.Current;
+        if (Autoplay)
+        {
+            var interval = TimeSpan.FromMilliseconds(Math.Max(100, AutoplaySpeedMs));
+            _autoplayTimer = TimeProvider.CreateTimer(
+                static state =>
+                {
+                    var self = (AntCarousel)state!;
+                    if (!self.Autoplay) return;
+                    if (self._mountedScheduler is { } sched)
+                    {
+                        sched.PostToFrame(() => self.AdvanceAutoplay(Math.Max(100, self.AutoplaySpeedMs)));
+                    }
+                    else
+                    {
+                        self.AdvanceAutoplay(Math.Max(100, self.AutoplaySpeedMs));
+                    }
+                },
+                this,
+                interval,
+                interval);
+        }
+
+        disposables.Add(new ActionDisposable(() =>
+        {
+            _autoplayTimer?.Dispose();
+            _autoplayTimer = null;
+            _mountedScheduler = null;
+        }));
+        ApplyRootSemantics(ctx.Arena, rootNode, role: SemanticsRole.Group, name: "Carousel");
+        BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+    }
 
     protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {

@@ -765,13 +765,13 @@ public static class WowUiLexer
 
         if (c == '"')
         {
-            SkipCSharpString(source, ref pos, end, isVerbatim: false);
+            SkipCSharpString(source, ref pos, end, isVerbatim: false, dollarCount: 0);
             return true;
         }
         if (c == '@' && pos + 1 < end && source[pos + 1] == '"')
         {
             pos++;
-            SkipCSharpString(source, ref pos, end, isVerbatim: true);
+            SkipCSharpString(source, ref pos, end, isVerbatim: true, dollarCount: 0);
             return true;
         }
         if (((c == '@' && pos + 2 < end && source[pos + 1] == '$') ||
@@ -779,32 +779,45 @@ public static class WowUiLexer
             source[pos + 2] == '"')
         {
             pos += 2;
-            SkipCSharpString(source, ref pos, end, isVerbatim: true);
+            SkipCSharpString(source, ref pos, end, isVerbatim: true, dollarCount: 1);
             return true;
         }
         if (c == '$')
         {
             var scan = pos;
             while (scan < end && source[scan] == '$') scan++;
+            var dollarCount = scan - pos;
             if (scan < end && source[scan] == '"')
             {
                 pos = scan;
-                SkipCSharpString(source, ref pos, end, isVerbatim: false);
+                SkipCSharpString(source, ref pos, end, isVerbatim: false, dollarCount: dollarCount);
                 return true;
             }
         }
         return false;
     }
 
-    internal static void SkipCSharpString(string source, ref int pos, int end, bool isVerbatim)
+    internal static void SkipCSharpString(string source, ref int pos, int end, bool isVerbatim, int dollarCount = 0)
     {
-        // Check C# raw string literal """..."""
+        // Check C# raw string literal """...""" (including interpolated $"""...""" / $$"""...""")
         if (!isVerbatim && pos + 2 < end && source[pos] == '"' && source[pos + 1] == '"' && source[pos + 2] == '"')
         {
             var quoteCount = 0;
             while (pos < end && source[pos] == '"') { quoteCount++; pos++; }
             while (pos < end)
             {
+                if (dollarCount > 0 && source[pos] == '{')
+                {
+                    var braceRun = 0;
+                    while (pos + braceRun < end && source[pos + braceRun] == '{') braceRun++;
+                    pos += braceRun;
+                    if (braceRun >= dollarCount)
+                    {
+                        SkipCSharpInterpolationHole(source, ref pos, end, closingBraceCount: dollarCount);
+                    }
+                    continue;
+                }
+
                 if (source[pos] == '"')
                 {
                     var run = 0;
@@ -823,6 +836,23 @@ public static class WowUiLexer
         while (pos < end)
         {
             var c = source[pos];
+            if (dollarCount > 0 && c == '{')
+            {
+                if (pos + 1 < end && source[pos + 1] == '{')
+                {
+                    pos += 2;
+                    continue;
+                }
+                pos++; // consume '{'
+                SkipCSharpInterpolationHole(source, ref pos, end, closingBraceCount: 1);
+                continue;
+            }
+            if (dollarCount > 0 && c == '}' && pos + 1 < end && source[pos + 1] == '}')
+            {
+                pos += 2;
+                continue;
+            }
+
             if (isVerbatim)
             {
                 if (c == '"')
@@ -837,6 +867,123 @@ public static class WowUiLexer
                 if (c == '\\' && pos + 1 < end) { pos += 2; continue; }
                 if (c == '"') { pos++; return; }
             }
+            pos++;
+        }
+    }
+
+    private static void SkipCSharpInterpolationHole(string source, ref int pos, int end, int closingBraceCount)
+    {
+        var braceDepth = 0;
+        var parenDepth = 0;
+        var bracketDepth = 0;
+        var ternaryDepth = 0;
+
+        while (pos < end)
+        {
+            var c = source[pos];
+
+            if (c == '/' && pos + 1 < end && source[pos + 1] == '/')
+            {
+                pos += 2;
+                while (pos < end && source[pos] != '\r' && source[pos] != '\n') pos++;
+                continue;
+            }
+            if (c == '/' && pos + 1 < end && source[pos + 1] == '*')
+            {
+                var closeComment = source.IndexOf("*/", pos + 2, StringComparison.Ordinal);
+                pos = closeComment >= 0 && closeComment + 2 <= end ? closeComment + 2 : end;
+                continue;
+            }
+            if (TrySkipCSharpStringLiteral(source, ref pos, end))
+            {
+                continue;
+            }
+            if (c == '\'')
+            {
+                SkipCSharpCharLiteral(source, ref pos, end);
+                continue;
+            }
+
+            if (c == '(') { parenDepth++; pos++; continue; }
+            if (c == ')' && parenDepth > 0) { parenDepth--; pos++; continue; }
+            if (c == '[') { bracketDepth++; pos++; continue; }
+            if (c == ']' && bracketDepth > 0) { bracketDepth--; pos++; continue; }
+            if (c == '{') { braceDepth++; pos++; continue; }
+
+            if (c == '?' && parenDepth == 0 && bracketDepth == 0 && braceDepth == 0)
+            {
+                // Skip null-conditional '?.' / '?[' and null-coalescing '??'
+                if (pos + 1 < end && (source[pos + 1] == '.' || source[pos + 1] == '[' || source[pos + 1] == '?'))
+                {
+                    pos += 2;
+                    continue;
+                }
+                ternaryDepth++;
+                pos++;
+                continue;
+            }
+
+            if (c == ':' && parenDepth == 0 && bracketDepth == 0 && braceDepth == 0)
+            {
+                // Skip alias qualifier '::'
+                if (pos + 1 < end && source[pos + 1] == ':')
+                {
+                    pos += 2;
+                    continue;
+                }
+                if (ternaryDepth > 0)
+                {
+                    ternaryDepth--;
+                    pos++;
+                    continue;
+                }
+
+                // Format specifier: everything until closingBraceCount consecutive '}' (ignoring escaped '}}')
+                pos++;
+                while (pos < end)
+                {
+                    if (source[pos] == '}')
+                    {
+                        var closeRun = 0;
+                        while (pos + closeRun < end && source[pos + closeRun] == '}') closeRun++;
+                        if (closingBraceCount == 1 && closeRun >= 2 && closeRun % 2 == 0)
+                        {
+                            pos += closeRun;
+                            continue;
+                        }
+                        if (closeRun >= closingBraceCount)
+                        {
+                            pos += closingBraceCount;
+                            return;
+                        }
+                        pos += closeRun;
+                        continue;
+                    }
+                    pos++;
+                }
+                return;
+            }
+
+            if (c == '}')
+            {
+                if (braceDepth > 0)
+                {
+                    braceDepth--;
+                    pos++;
+                    continue;
+                }
+
+                var closeRun = 0;
+                while (pos + closeRun < end && source[pos + closeRun] == '}') closeRun++;
+                if (closeRun >= closingBraceCount)
+                {
+                    pos += closingBraceCount;
+                    return;
+                }
+                pos += closeRun;
+                continue;
+            }
+
             pos++;
         }
     }

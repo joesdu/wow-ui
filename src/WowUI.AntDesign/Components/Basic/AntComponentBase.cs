@@ -67,6 +67,8 @@ public abstract class AntComponentBase : WowComponent, IAntdCascadeThemedCompone
     private NodeArena? _arena;
     private ResolvedTheme _lastTheme;
     private bool _hasTheme;
+    private bool _pendingConfigThemeBind;
+    private ReactiveEffect? _configThemeEffect;
     private List<WowComponent>? _declarativeChildren;
 
     /// <summary>
@@ -78,6 +80,18 @@ public abstract class AntComponentBase : WowComponent, IAntdCascadeThemedCompone
     /// <summary>Most recently resolved <see cref="ResolvedStyleSheet"/> applied to this component.</summary>
     public ResolvedStyleSheet? ActiveStyleSheet { get; protected set; }
 
+    /// <summary>Optional accessible name exposed to assistive technologies via <see cref="SemanticsTree"/>.</summary>
+    public string? AriaLabel { get; set; }
+
+    /// <summary>Optional accessible description/help text exposed via <see cref="SemanticsTree"/>.</summary>
+    public string? AriaHelpText { get; set; }
+
+    /// <summary>Optional explicit <see cref="SemanticsRole"/> overriding the component's default accessible role.</summary>
+    public SemanticsRole? AriaRole { get; set; }
+
+    /// <summary>When true, prunes this component's subtree from the <see cref="SemanticsTree"/> snapshot.</summary>
+    public bool AriaHidden { get; set; }
+
     /// <summary>Active <see cref="NodeArena"/> while mounted, or <see langword="null"/> when unmounted.</summary>
     protected NodeArena? MountedArena => _arena;
 
@@ -88,15 +102,31 @@ public abstract class AntComponentBase : WowComponent, IAntdCascadeThemedCompone
     protected ResolvedTheme CurrentTheme => _hasTheme
         ? _lastTheme
         : (Config is not null
-            ? Config.Theme.Value
-            : (_arena is not null && AntConfigContext.TryGetCurrent(_arena) is { } ambient
-                ? ambient.Provider.Theme.Value
+            ? PeekTheme(Config)
+            : (_arena is not null && AntConfigContext.TryGetForNode(_arena, RootNode) is { } ambient
+                ? PeekTheme(ambient.Provider)
                 : DefaultThemeCache.Value));
+
+    private static ResolvedTheme PeekTheme(ConfigProvider cfg)
+        => cfg.Theme switch
+        {
+            Signal<ResolvedTheme> sig => sig.Peek(),
+            Computed<ResolvedTheme> comp => comp.Peek(),
+            _ => ReactiveScheduler.RunUntracked(() => cfg.Theme.Value)
+        };
+
+    private static ReactiveScheduler ResolveThemeScheduler(ConfigProvider cfg)
+        => cfg.Theme switch
+        {
+            Signal<ResolvedTheme> sig => sig.Scheduler,
+            Computed<ResolvedTheme> comp => comp.Scheduler,
+            _ => ReactiveScheduler.Current
+        };
 
     /// <summary>Resolves the active <see cref="StyleSheetCache"/> from <see cref="Config"/> or ambient <see cref="AntConfigContext"/>.</summary>
     protected StyleSheetCache ResolveStyleCache()
         => Config?.StyleCache
-           ?? (_arena is not null ? AntConfigContext.TryGetCurrent(_arena)?.Provider.StyleCache : null)
+           ?? (_arena is not null ? AntConfigContext.TryGetForNode(_arena, RootNode)?.Provider.StyleCache : null)
            ?? new StyleSheetCache();
 
     /// <summary>Resolves the active viewport rectangle, preferring an explicit non-empty value, then mounted root bounds, then 1280x720.</summary>
@@ -151,7 +181,7 @@ public abstract class AntComponentBase : WowComponent, IAntdCascadeThemedCompone
             return;
         }
 
-        var theme = config.Theme.Value;
+        var theme = PeekTheme(config);
         RegisterThemeCascade(arena, in theme, config.StyleCache, config);
         StyleResolver.ResolveTree(arena, RootNode);
     }
@@ -235,17 +265,54 @@ public abstract class AntComponentBase : WowComponent, IAntdCascadeThemedCompone
         _hasTheme = true;
     }
 
-    /// <summary>Binds optional reactive <see cref="Config"/> theme updates into <paramref name="disposables"/>.</summary>
+    /// <summary>Resolves the nearest enclosing <see cref="AntConfigContext"/> for this component's subtree.</summary>
+    protected AntConfigContext? ResolveAmbientConfigContext()
+        => _arena is not null ? AntConfigContext.TryGetForNode(_arena, RootNode) : null;
+
+    /// <summary>Ambient <see cref="AntControlSize"/> inherited from the nearest enclosing <see cref="AntConfigProvider"/>.</summary>
+    protected AntControlSize AmbientComponentSize => ResolveAmbientConfigContext()?.ComponentSize ?? AntControlSize.Middle;
+
+    /// <summary>Ambient disabled flag inherited from the nearest enclosing <see cref="AntConfigProvider"/>.</summary>
+    protected bool AmbientComponentDisabled => ResolveAmbientConfigContext()?.ComponentDisabled ?? false;
+
+    /// <summary>Ambient layout direction inherited from the nearest enclosing <see cref="AntConfigProvider"/>.</summary>
+    protected AntDirection AmbientDirection => ResolveAmbientConfigContext()?.Direction ?? AntDirection.Ltr;
+
+    /// <summary>Binds optional reactive <see cref="Config"/> (or enclosing <see cref="AntConfigProvider"/>) theme updates into <paramref name="disposables"/>.</summary>
     protected void BindConfigThemeIfPresent(NodeArena arena, NodeId rootNode, ref DisposableBag disposables)
     {
-        if (Config is null)
+        if (!RootNode.IsNone)
         {
+            var effect = CreateConfigThemeEffect(arena, RootNode);
+            if (effect is not null)
+            {
+                disposables.Add(effect);
+            }
             return;
         }
 
-        var cfg = Config;
-        var scheduler = ReactiveScheduler.Current;
-        disposables.Add(new ReactiveEffect(() =>
+        // Defer effect creation until OnMounted() so WowComponent.RootNode is assigned and attached to its parent in NodeArena
+        // (required for generated ApplyExtendedLayoutTree(arena, RootNode, ...) and AntConfigContext.TryGetForNode ancestor lookup).
+        _pendingConfigThemeBind = true;
+        disposables.Add(new ActionDisposable(() =>
+        {
+            _pendingConfigThemeBind = false;
+            _configThemeEffect?.Dispose();
+            _configThemeEffect = null;
+        }));
+    }
+
+    private ReactiveEffect? CreateConfigThemeEffect(NodeArena arena, NodeId rootNode)
+    {
+        var cfg = Config ?? AntConfigContext.TryGetForNode(arena, rootNode)?.Provider;
+        if (cfg is null)
+        {
+            return null;
+        }
+
+        // Bind on cfg.Theme's owning scheduler and cascade untracked so child component Signal reads never trigger cross-scheduler tracking errors.
+        var scheduler = ResolveThemeScheduler(cfg);
+        return new ReactiveEffect(() =>
         {
             var nextTheme = cfg.Theme.Value;
             if (!arena.IsAlive(rootNode))
@@ -253,9 +320,88 @@ public abstract class AntComponentBase : WowComponent, IAntdCascadeThemedCompone
                 return;
             }
 
-            RegisterThemeCascade(arena, in nextTheme, cfg.StyleCache, cfg);
-            StyleResolver.ResolveTree(arena, rootNode);
-        }, scheduler));
+            _ = ReactiveScheduler.RunUntracked(() =>
+            {
+                RegisterThemeCascade(arena, in nextTheme, cfg.StyleCache, cfg);
+                StyleResolver.ResolveTree(arena, rootNode);
+                return 0;
+            });
+        }, scheduler);
+    }
+
+    /// <summary>
+    /// Applies accessible semantics to <paramref name="node"/> while honoring explicit <see cref="AriaRole"/>,
+    /// <see cref="AriaLabel"/>, <see cref="AriaHelpText"/>, and <see cref="AriaHidden"/> overrides set by callers.
+    /// </summary>
+    protected void ApplyRootSemantics(
+        NodeArena arena,
+        NodeId node,
+        SemanticsRole? role = null,
+        string? name = null,
+        string? value = null,
+        string? helpText = null,
+        bool? isEnabled = null,
+        bool? isFocusable = null,
+        bool? isFocused = null,
+        bool? isChecked = null,
+        bool? isHidden = null)
+    {
+        if (node.IsNone || !arena.IsAlive(node)) return;
+        SemanticsTree.SetSemantics(
+            arena,
+            node,
+            role: AriaRole ?? role,
+            name: AriaLabel ?? name,
+            value: value,
+            helpText: AriaHelpText ?? helpText,
+            isEnabled: isEnabled,
+            isFocusable: isFocusable,
+            isFocused: isFocused,
+            isChecked: isChecked,
+            isHidden: AriaHidden ? true : isHidden);
+    }
+
+    /// <summary>
+    /// Synchronizes this component's accessibility metadata into <see cref="SemanticsTree"/>.
+    /// The base implementation applies any explicit <see cref="AriaRole"/> / <see cref="AriaLabel"/> /
+    /// <see cref="AriaHelpText"/> / <see cref="AriaHidden"/> overrides onto <paramref name="rootNode"/>.
+    /// </summary>
+    protected virtual void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        if (rootNode.IsNone || !arena.IsAlive(rootNode)) return;
+        if (!AriaRole.HasValue && AriaLabel is null && AriaHelpText is null && !AriaHidden) return;
+
+        if (SemanticsTree.TryGetOverride(arena, rootNode, out var existing))
+        {
+            var merged = existing with
+            {
+                Role = AriaRole ?? existing.Role,
+                Name = AriaLabel ?? existing.Name,
+                HelpText = AriaHelpText ?? existing.HelpText,
+                IsHidden = AriaHidden ? true : existing.IsHidden
+            };
+            SemanticsTree.SetSemantics(arena, rootNode, in merged);
+        }
+        else
+        {
+            ApplyRootSemantics(arena, rootNode);
+        }
+    }
+
+    /// <summary>Completes deferred ambient/explicit <see cref="ConfigProvider"/> theme binding once <see cref="WowComponent.RootNode"/> is attached.</summary>
+    protected override void OnMounted()
+    {
+        base.OnMounted();
+        if (_arena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            if (_pendingConfigThemeBind)
+            {
+                _pendingConfigThemeBind = false;
+                _configThemeEffect?.Dispose();
+                _configThemeEffect = CreateConfigThemeEffect(arena, RootNode);
+            }
+            SyncSemantics(arena, RootNode);
+        }
     }
 
     /// <summary>Mounts a list of declarative child components into <paramref name="parentNode"/> and tracks them for theme cascading and cleanup.</summary>

@@ -12,9 +12,24 @@ namespace WowUI.AntDesign;
 public partial class AntBackTop
 {
     private readonly ScopedState<float> _scrollOffsetY = new(0f);
+    private ScrollViewController? _targetScrollView;
+    private bool _subscribedToScrollView;
 
     /// <summary>Optional bound <see cref="ScrollViewController"/> monitored and reset on click.</summary>
-    public ScrollViewController? TargetScrollView { get; set; }
+    public ScrollViewController? TargetScrollView
+    {
+        get => _targetScrollView;
+        set
+        {
+            if (ReferenceEquals(_targetScrollView, value)) return;
+            DetachScrollView();
+            _targetScrollView = value;
+            if (IsMountedAlive && _targetScrollView is not null)
+            {
+                AttachScrollView();
+            }
+        }
+    }
 
     /// <summary>Reactive visibility flag (<c>true</c> when scroll Y >= <see cref="VisibilityHeight"/>).</summary>
     public bool IsVisible => _scrollOffsetY.Value >= VisibilityHeight;
@@ -25,18 +40,38 @@ public partial class AntBackTop
         _scrollOffsetY.Value = MathF.Max(0f, scrollOffsetY);
     }
 
+    private void OnTargetScrolled(float _, float offsetY) => NotifyScrollOffset(offsetY);
+
+    private void AttachScrollView()
+    {
+        if (_subscribedToScrollView || _targetScrollView is null) return;
+        _targetScrollView.Scrolled += OnTargetScrolled;
+        _subscribedToScrollView = true;
+        _scrollOffsetY.Value = MathF.Max(0f, _targetScrollView.ScrollOffsetY);
+    }
+
+    private void DetachScrollView()
+    {
+        if (!_subscribedToScrollView || _targetScrollView is null) return;
+        _targetScrollView.Scrolled -= OnTargetScrolled;
+        _subscribedToScrollView = false;
+    }
+
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
         _scrollOffsetY.Attach(ref disposables);
-        if (TargetScrollView is not null)
+        if (_targetScrollView is not null)
         {
-            _scrollOffsetY.Value = MathF.Max(0f, TargetScrollView.ScrollOffsetY);
+            _scrollOffsetY.Value = MathF.Max(0f, _targetScrollView.ScrollOffsetY);
         }
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
+        AttachScrollView();
+        disposables.Add(new ActionDisposable(DetachScrollView));
+        ApplyRootSemantics(ctx.Arena, rootNode, role: SemanticsRole.Button, name: !string.IsNullOrEmpty(Description) ? Description : "Back to top", isFocusable: true);
         BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
     }
 

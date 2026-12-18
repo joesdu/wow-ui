@@ -1265,8 +1265,6 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchorHost, IDisposa
                         }
                     }
 
-                    UpdateEntryIfChanged(entry, _nextItems[newIdx], oldIdxPlusOne - 1, newIdx);
-
                     var firstLive = entry.Slot.FirstLiveNode;
                     if (!firstLive.IsNone)
                     {
@@ -1279,6 +1277,18 @@ public sealed class KeyedListReconciler<TItem, TKey> : ISlotAnchorHost, IDisposa
             _nextEntries.Clear();
             SyncEntryIndices();
             swapped = true;
+
+            // Run item updates only after _entries and CurrentIndex match the final physical order,
+            // so nested dynamic slots resolve entry.SuccessorAnchor against the new sibling order.
+            for (var j = 0; j < toBePatched; j++)
+            {
+                var oldIdxPlusOne = newIndexToOldIndexPlusOne[j];
+                if (oldIdxPlusOne > 0)
+                {
+                    var newIdx = newStart + j;
+                    UpdateEntryIfChanged(_entries[newIdx], _nextItems[newIdx], oldIdxPlusOne - 1, newIdx);
+                }
+            }
         }
         finally
         {

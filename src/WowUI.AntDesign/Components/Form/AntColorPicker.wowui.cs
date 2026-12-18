@@ -168,12 +168,15 @@ public partial class AntColorPicker
         var clsFooter = CssAtomRegistry.Intern("ant-color-picker-footer");
         var clsReadout = CssAtomRegistry.Intern("ant-color-picker-readout");
 
+        var hasMultiGroupPresets = Presets is { Count: > 1 };
+        var presetRowsHeight = Presets is { Count: > 0 } ? Presets.Count * 36f : 32f;
+        var padHeight = 96f;
         _openEntry = _activeOverlays.OpenAnchored(
             kind: OverlayKind.Popover,
             anchorNode: _triggerNode,
             viewportRect: ResolveViewportRect(ViewportRect),
             popupWidth: 258f,
-            popupHeight: DisabledAlpha ? 132f : 164f,
+            popupHeight: (DisabledAlpha ? 132f : 164f) + padHeight + (hasMultiGroupPresets ? presetRowsHeight - 32f : 0f),
             placement: OverlayPlacement.BottomLeft,
             offset: 6f,
             renderContent: (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
@@ -183,6 +186,69 @@ public partial class AntColorPicker
                 arena.ToggleClass(panel, clsPanel, true);
                 c.AttachChild(host, panel, before);
 
+                // 2D Saturation (X) / Brightness (Y) interactive color pad
+                var sbPad = c.CreateElement(ElementTag.Div, "ant-color-picker-sb-pad");
+                StyleResolver.SetNodeScope(arena, sbPad, StyleKey.ScopeId);
+                StyleResolver.SetInlineStyle(arena, sbPad, new StyleDeclaration
+                {
+                    Width = 220f,
+                    Height = 88f,
+                    BorderRadius = 4f,
+                    Background = HsbToRgba(_hue, MathF.Max(0.25f, _saturation), MathF.Max(0.25f, _brightness), 1f)
+                });
+                arena.AppendChild(panel, sbPad);
+
+                var sbDragging = false;
+                void UpdateSbFromPointer(RoutedEvent evt)
+                {
+                    var vp = OverlayPositioner.ComputeNodeViewportRect(arena, sbPad);
+                    var w = vp.Width > 1f ? vp.Width : 220f;
+                    var h = vp.Height > 1f ? vp.Height : 88f;
+                    var nextS = Math.Clamp((evt.PointerX - vp.X) / w, 0f, 1f);
+                    var nextB = 1f - Math.Clamp((evt.PointerY - vp.Y) / h, 0f, 1f);
+                    var nextA = _alpha <= 0.001f ? 1f : _alpha;
+                    SetHsb(_hue, nextS, nextB, nextA);
+                    if (arena.IsAlive(sbPad))
+                    {
+                        StyleResolver.SetInlineStyle(arena, sbPad, new StyleDeclaration
+                        {
+                            Width = 220f,
+                            Height = 88f,
+                            BorderRadius = 4f,
+                            Background = HsbToRgba(_hue, _saturation, _brightness, 1f)
+                        });
+                        StyleResolver.ResolveNode(arena, sbPad);
+                    }
+                }
+                void OnSbDown(RoutedEvent evt)
+                {
+                    sbDragging = true;
+                    arena.SetPointerCapture(sbPad, evt.PointerId);
+                    UpdateSbFromPointer(evt);
+                }
+                void OnSbMove(RoutedEvent evt) { if (sbDragging) UpdateSbFromPointer(evt); }
+                void OnSbUp(RoutedEvent evt)
+                {
+                    if (!sbDragging) return;
+                    sbDragging = false;
+                    arena.ReleasePointerCapture(sbPad, evt.PointerId);
+                }
+                void OnSbLostCapture(RoutedEvent _) => sbDragging = false;
+                arena.AddEventListener(sbPad, EventKind.PointerDown, OnSbDown);
+                arena.AddEventListener(sbPad, EventKind.PointerMove, OnSbMove);
+                arena.AddEventListener(sbPad, EventKind.PointerUp, OnSbUp);
+                arena.AddEventListener(sbPad, EventKind.LostPointerCapture, OnSbLostCapture);
+                d.Add(new ActionDisposable(() =>
+                {
+                    if (arena.IsAlive(sbPad))
+                    {
+                        arena.RemoveEventListener(sbPad, EventKind.PointerDown, OnSbDown);
+                        arena.RemoveEventListener(sbPad, EventKind.PointerMove, OnSbMove);
+                        arena.RemoveEventListener(sbPad, EventKind.PointerUp, OnSbUp);
+                        arena.RemoveEventListener(sbPad, EventKind.LostPointerCapture, OnSbLostCapture);
+                    }
+                }));
+
                 var hueSlider = new AntSlider
                 {
                     Min = 0f,
@@ -190,7 +256,26 @@ public partial class AntColorPicker
                     Step = 1f,
                     DefaultValue = _hue,
                     TrackLengthPx = 220f,
-                    OnChange = h => { if (!_syncingSliders) SetHsb(h, _saturation, _brightness, _alpha); }
+                    OnChange = h =>
+                    {
+                        if (_syncingSliders) return;
+                        // Recover from cleared transparent black so dragging hue immediately yields a visible color
+                        var s = (_brightness <= 0.001f || _alpha <= 0.001f) ? 1f : _saturation;
+                        var b = (_brightness <= 0.001f || _alpha <= 0.001f) ? 1f : _brightness;
+                        var a = _alpha <= 0.001f ? 1f : _alpha;
+                        SetHsb(h, s, b, a);
+                        if (arena.IsAlive(sbPad))
+                        {
+                            StyleResolver.SetInlineStyle(arena, sbPad, new StyleDeclaration
+                            {
+                                Width = 220f,
+                                Height = 88f,
+                                BorderRadius = 4f,
+                                Background = HsbToRgba(_hue, _saturation, _brightness, 1f)
+                            });
+                            StyleResolver.ResolveNode(arena, sbPad);
+                        }
+                    }
                 };
                 _hueSlider = hueSlider;
                 c.MountChild(hueSlider, panel, ref d);
@@ -211,31 +296,49 @@ public partial class AntColorPicker
                     c.MountChild(alphaSlider, panel, ref d);
                 }
 
-                var palette = Presets is { Count: > 0 }
-                    ? Presets[0].Colors
+                var groups = Presets is { Count: > 0 }
+                    ? Presets
                     : new[]
                     {
-                        ColorRgba.FromHex("#1677FF"), ColorRgba.FromHex("#52C41A"), ColorRgba.FromHex("#FAAD14"),
-                        ColorRgba.FromHex("#FF4D4F"), ColorRgba.FromHex("#722ED1"), ColorRgba.FromHex("#13C2C2"),
-                        ColorRgba.FromHex("#EB2F96"), ColorRgba.FromHex("#262626")
+                        new AntColorPreset("Recommended",
+                        [
+                            ColorRgba.FromHex("#1677FF"), ColorRgba.FromHex("#52C41A"), ColorRgba.FromHex("#FAAD14"),
+                            ColorRgba.FromHex("#FF4D4F"), ColorRgba.FromHex("#722ED1"), ColorRgba.FromHex("#13C2C2"),
+                            ColorRgba.FromHex("#EB2F96"), ColorRgba.FromHex("#262626")
+                        ])
                     };
 
-                var presetsRow = c.CreateElement(ElementTag.Div, "ant-color-picker-presets");
-                StyleResolver.SetNodeScope(arena, presetsRow, StyleKey.ScopeId);
-                arena.ToggleClass(presetsRow, clsPresets, true);
-                arena.AppendChild(panel, presetsRow);
-
-                for (var i = 0; i < palette.Count; i++)
+                for (var g = 0; g < groups.Count; g++)
                 {
-                    var swatchColor = palette[i];
-                    var dot = c.CreateElement(ElementTag.Button, "ant-color-picker-preset-dot");
-                    StyleResolver.SetNodeScope(arena, dot, StyleKey.ScopeId);
-                    arena.ToggleClass(dot, clsDot, true);
-                    StyleResolver.SetInlineStyle(arena, dot, new StyleDeclaration { Background = swatchColor });
-                    arena.AppendChild(presetsRow, dot);
-                    void OnPick(RoutedEvent _) => SetColor(swatchColor);
-                    arena.AddEventListener(dot, EventKind.Click, OnPick);
-                    d.Add(new ActionDisposable(() => { if (arena.IsAlive(dot)) arena.RemoveEventListener(dot, EventKind.Click, OnPick); }));
+                    var group = groups[g];
+                    if (groups.Count > 1 && !string.IsNullOrWhiteSpace(group.Label))
+                    {
+                        var gLabel = c.CreateText(panel, group.Label, "ant-color-picker-preset-label");
+                        StyleResolver.SetInlineStyle(arena, gLabel, new StyleDeclaration
+                        {
+                            FontSize = CurrentTheme.Alias.FontSizeSM,
+                            Color = CurrentTheme.Alias.ColorTextSecondary
+                        });
+                    }
+
+                    var presetsRow = c.CreateElement(ElementTag.Div, "ant-color-picker-presets");
+                    StyleResolver.SetNodeScope(arena, presetsRow, StyleKey.ScopeId);
+                    arena.ToggleClass(presetsRow, clsPresets, true);
+                    arena.AppendChild(panel, presetsRow);
+
+                    var palette = group.Colors;
+                    for (var i = 0; i < palette.Count; i++)
+                    {
+                        var swatchColor = palette[i];
+                        var dot = c.CreateElement(ElementTag.Button, "ant-color-picker-preset-dot");
+                        StyleResolver.SetNodeScope(arena, dot, StyleKey.ScopeId);
+                        arena.ToggleClass(dot, clsDot, true);
+                        StyleResolver.SetInlineStyle(arena, dot, new StyleDeclaration { Background = swatchColor });
+                        arena.AppendChild(presetsRow, dot);
+                        void OnPick(RoutedEvent _) => SetColor(swatchColor);
+                        arena.AddEventListener(dot, EventKind.Click, OnPick);
+                        d.Add(new ActionDisposable(() => { if (arena.IsAlive(dot)) arena.RemoveEventListener(dot, EventKind.Click, OnPick); }));
+                    }
                 }
 
                 var footer = c.CreateElement(ElementTag.Div, "ant-color-picker-footer");
@@ -375,6 +478,7 @@ public partial class AntColorPicker
             _ownedPortalRoot = NodeId.None;
         }));
 
+        ApplyRootSemantics(arena, rootNode, role: SemanticsRole.Button, name: "Color Picker", value: FormattedColor, isEnabled: !Disabled, isFocusable: !Disabled);
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
 

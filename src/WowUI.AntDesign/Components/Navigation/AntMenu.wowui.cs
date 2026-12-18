@@ -138,6 +138,7 @@ public partial class AntMenu
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
+        ApplyRootSemantics(ctx.Arena, rootNode, role: SemanticsRole.List, name: "Menu");
         BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
     }
 
@@ -169,12 +170,13 @@ public partial class AntMenu
         if (selectable.Count == 0) return;
 
         var selected = _selectedKeys.Peek();
+        var activeKey = _keyboardFocusKey ?? (selected.Length > 0 ? selected[0] : null);
         var currentIdx = -1;
-        if (selected.Length > 0)
+        if (!string.IsNullOrEmpty(activeKey))
         {
             for (var i = 0; i < selectable.Count; i++)
             {
-                if (string.Equals(selectable[i].Item.Key, selected[0], StringComparison.Ordinal))
+                if (string.Equals(selectable[i].Item.Key, activeKey, StringComparison.Ordinal))
                 {
                     currentIdx = i;
                     break;
@@ -186,17 +188,32 @@ public partial class AntMenu
         var prevKey = Mode == AntMenuMode.Horizontal ? VirtualKey.Left : VirtualKey.Up;
         if (key == nextKey)
         {
-            var next = selectable[(currentIdx + 1) % selectable.Count];
-            SelectKey(next.Item.Key);
+            var nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % selectable.Count;
+            var next = selectable[nextIdx];
+            _keyboardFocusKey = next.Item.Key;
+            if (Selectable) SelectKey(next.Item.Key);
             evt.PreventDefault();
         }
         else if (key == prevKey)
         {
-            var prev = selectable[(currentIdx - 1 + selectable.Count) % selectable.Count];
-            SelectKey(prev.Item.Key);
+            var prevIdx = currentIdx <= 0 ? selectable.Count - 1 : currentIdx - 1;
+            var prev = selectable[prevIdx];
+            _keyboardFocusKey = prev.Item.Key;
+            if (Selectable) SelectKey(prev.Item.Key);
+            evt.PreventDefault();
+        }
+        else if (key is VirtualKey.Enter or VirtualKey.Space)
+        {
+            var targetIdx = currentIdx >= 0 ? currentIdx : 0;
+            var target = selectable[targetIdx];
+            _keyboardFocusKey = target.Item.Key;
+            if (Selectable) SelectKey(target.Item.Key);
+            OnClick?.Invoke(new AntMenuClickInfo(target.Item.Key, target.KeyPath, target.Item));
             evt.PreventDefault();
         }
     }
+
+    private string? _keyboardFocusKey;
 
     private void Flatten(
         IReadOnlyList<AntMenuItem> items,

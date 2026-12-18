@@ -135,6 +135,7 @@ public sealed partial class AntModal : IAntdThemedComponent
     private string? _title;
     private string _okText = "OK";
     private string _cancelText = "Cancel";
+    private bool _showCancel = true;
     private bool _closable = true;
     private bool _maskClosable = true;
     private bool _keyboard = true;
@@ -248,6 +249,13 @@ public sealed partial class AntModal : IAntdThemedComponent
     }
 
     /// <summary>Cancel button label (default <c>"Cancel"</c>).</summary>
+    /// <summary>When false, omits the default Cancel button in the footer (used by Info/Success/Warning/Error dialogs).</summary>
+    public bool ShowCancel
+    {
+        get => _showCancel;
+        set => _showCancel = value;
+    }
+
     public string CancelText
     {
         get => _cancelTextSignal is not null ? _cancelTextSignal.Value : _cancelText;
@@ -508,6 +516,11 @@ public sealed partial class AntModal : IAntdThemedComponent
             arena.ToggleClass(dialog, ModalStyles.ClassModal, true);
             pctx.AttachChild(portalRoot, dialog, insertBefore);
             DialogNode = dialog;
+            SemanticsTree.SetSemantics(
+                arena,
+                dialog,
+                role: SemanticsRole.Dialog,
+                name: !string.IsNullOrEmpty(Title) ? Title : "Modal");
 
             // Header (custom HeaderSlot or default Title + optional Close button)
             var header = pctx.CreateElement(ElementTag.Div, "AntModalHeader");
@@ -628,22 +641,25 @@ public sealed partial class AntModal : IAntdThemedComponent
             }
             else
             {
-                var cancelBtn = pctx.CreateElement(ElementTag.Button, "AntModalCancelBtn");
-                StyleResolver.SetNodeScope(arena, cancelBtn, scopeId);
-                arena.ToggleClass(cancelBtn, ModalStyles.ClassBtn, true);
-                arena.SetTabIndex(cancelBtn, 0);
-                pctx.AttachChild(footer, cancelBtn);
-                CancelButtonNode = cancelBtn;
-
-                pdisp.Add(new ReactiveEffect(() =>
+                if (_showCancel)
                 {
-                    if (arena.IsAlive(cancelBtn))
-                    {
-                        arena.SetText(cancelBtn, _cancelTextSignal!.Value);
-                    }
-                }, scheduler));
+                    var cancelBtn = pctx.CreateElement(ElementTag.Button, "AntModalCancelBtn");
+                    StyleResolver.SetNodeScope(arena, cancelBtn, scopeId);
+                    arena.ToggleClass(cancelBtn, ModalStyles.ClassBtn, true);
+                    arena.SetTabIndex(cancelBtn, 0);
+                    pctx.AttachChild(footer, cancelBtn);
+                    CancelButtonNode = cancelBtn;
 
-                arena.AddEventListener(cancelBtn, EventKind.Click, _ => RequestCancel());
+                    pdisp.Add(new ReactiveEffect(() =>
+                    {
+                        if (arena.IsAlive(cancelBtn))
+                        {
+                            arena.SetText(cancelBtn, _cancelTextSignal!.Value);
+                        }
+                    }, scheduler));
+
+                    arena.AddEventListener(cancelBtn, EventKind.Click, _ => RequestCancel());
+                }
 
                 var okBtn = pctx.CreateElement(ElementTag.Button, "AntModalOkBtn");
                 StyleResolver.SetNodeScope(arena, okBtn, scopeId);
@@ -680,7 +696,7 @@ public sealed partial class AntModal : IAntdThemedComponent
             pdisp.Add(new ActionDisposable(ClearDialogHandles));
         });
 
-        if (ActiveStyleSheet is not null && _activeOverlay is { IsOpen: true } opened && arena.IsAlive(opened.ContentNode))
+        if (_activeOverlay is { IsOpen: true } opened && arena.IsAlive(opened.ContentNode))
         {
             StyleResolver.ResolveTree(arena, opened.ContentNode);
         }

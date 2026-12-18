@@ -272,6 +272,33 @@ public sealed class DevToolsOverlayRenderer
         if (rightW > 0f && inner.Height > 0f) displayList.DrawRect(new LayoutRect(inner.Right, inner.Y, rightW, inner.Height), fillRgba);
     }
 
+    private static string FormatCssLength(CssLength length) => length.Unit switch
+    {
+        CssLengthUnit.Auto => "auto",
+        CssLengthUnit.Px => FormattableString.Invariant($"{length.PxValue:0.##}px"),
+        CssLengthUnit.Percent => FormattableString.Invariant($"{length.PercentValue:0.##}%"),
+        CssLengthUnit.Em => FormattableString.Invariant($"{length.EmValue:0.##}em"),
+        CssLengthUnit.Rem => FormattableString.Invariant($"{length.RemValue:0.##}rem"),
+        _ => length.ToString()
+    };
+
+    private static string FormatJustifyContent(byte value) => value switch
+    {
+        1 => "center",
+        2 => "flex-end",
+        3 => "space-between",
+        4 => "space-around",
+        _ => "flex-start"
+    };
+
+    private static string FormatAlignItems(byte value) => value switch
+    {
+        1 => "flex-start",
+        2 => "center",
+        3 => "flex-end",
+        _ => "stretch"
+    };
+
     private static string FormatRgba(uint packed)
     {
         var a = (byte)(packed >> 24);
@@ -412,6 +439,19 @@ public sealed class DevToolsAgent
             _overlayChangedHooked = true;
         }
         _pipeline.OverlayPaintHook = dl => Overlay.PaintOverlay(_arena, root, dl);
+        _pipeline.RequestFrame();
+    }
+
+    /// <summary>Detaches the F12 overlay renderer from <see cref="RenderFramePipeline.OverlayPaintHook"/>.</summary>
+    public void DetachOverlay()
+    {
+        if (_overlayChangedHooked)
+        {
+            Overlay.Changed -= _pipeline.RequestFrame;
+            _overlayChangedHooked = false;
+        }
+        _pipeline.OverlayPaintHook = null;
+        InspectedRoot = NodeId.None;
         _pipeline.RequestFrame();
     }
 
@@ -1277,7 +1317,11 @@ public sealed class DevToolsAgent
             { decl.Padding = Optional<EdgeInsets>.None; decl.PaddingLength = Optional<CssEdgeInsets>.None; }
             else if (prop.StartsWith("margin", StringComparison.OrdinalIgnoreCase))
             { decl.Margin = Optional<EdgeInsets>.None; decl.MarginLength = Optional<CssEdgeInsets>.None; }
-            else if (prop.StartsWith("scale", StringComparison.OrdinalIgnoreCase))
+            else if (prop.Equals("scaleX", StringComparison.OrdinalIgnoreCase) || prop.Equals("scale-x", StringComparison.OrdinalIgnoreCase))
+                decl.ScaleX = Optional<float>.None;
+            else if (prop.Equals("scaleY", StringComparison.OrdinalIgnoreCase) || prop.Equals("scale-y", StringComparison.OrdinalIgnoreCase))
+                decl.ScaleY = Optional<float>.None;
+            else if (prop.Equals("scale", StringComparison.OrdinalIgnoreCase))
             { decl.ScaleX = Optional<float>.None; decl.ScaleY = Optional<float>.None; }
             else if (prop.StartsWith("rotat", StringComparison.OrdinalIgnoreCase))
                 decl.RotationDeg = Optional<float>.None;
@@ -1688,22 +1732,41 @@ public sealed class DevToolsAgent
             if (decl.Color.HasValue) list.Add(new("color", decl.Color.Value.ToHex()));
             if (decl.BorderColor.HasValue) list.Add(new("borderColor", decl.BorderColor.Value.ToHex()));
             if (decl.Border.HasValue) list.Add(new("borderWidth", FormattableString.Invariant($"{decl.Border.Value.Top:0.##}px")));
+            else if (decl.BorderLength.HasValue) list.Add(new("borderWidth", FormatCssLength(decl.BorderLength.Value.Top)));
             if (decl.BorderRadius.HasValue) list.Add(new("borderRadius", FormattableString.Invariant($"{decl.BorderRadius.Value:0.##}px")));
+            else if (decl.BorderRadiusLength.HasValue) list.Add(new("borderRadius", FormatCssLength(decl.BorderRadiusLength.Value)));
             if (decl.FontSize.HasValue) list.Add(new("fontSize", FormattableString.Invariant($"{decl.FontSize.Value:0.##}px")));
+            else if (decl.FontSizeLength.HasValue) list.Add(new("fontSize", FormatCssLength(decl.FontSizeLength.Value)));
             if (decl.FontWeight.HasValue) list.Add(new("fontWeight", decl.FontWeight.Value.ToString(CultureInfo.InvariantCulture)));
+            if (decl.LineHeight.HasValue) list.Add(new("lineHeight", FormattableString.Invariant($"{decl.LineHeight.Value:0.##}")));
             if (decl.Width.HasValue) list.Add(new("width", FormattableString.Invariant($"{decl.Width.Value:0.##}px")));
+            else if (decl.WidthLength.HasValue) list.Add(new("width", FormatCssLength(decl.WidthLength.Value)));
             if (decl.Height.HasValue) list.Add(new("height", FormattableString.Invariant($"{decl.Height.Value:0.##}px")));
+            else if (decl.HeightLength.HasValue) list.Add(new("height", FormatCssLength(decl.HeightLength.Value)));
             if (decl.Gap.HasValue) list.Add(new("gap", FormattableString.Invariant($"{decl.Gap.Value:0.##}px")));
+            else if (decl.GapLength.HasValue) list.Add(new("gap", FormatCssLength(decl.GapLength.Value)));
             if (decl.IsFlexRow.HasValue) list.Add(new("flexDirection", decl.IsFlexRow.Value ? "row" : "column"));
+            if (decl.JustifyContent.HasValue) list.Add(new("justifyContent", FormatJustifyContent(decl.JustifyContent.Value)));
+            if (decl.AlignItems.HasValue) list.Add(new("alignItems", FormatAlignItems(decl.AlignItems.Value)));
             if (decl.Padding.HasValue)
             {
                 var p = decl.Padding.Value;
                 list.Add(new("padding", FormattableString.Invariant($"{p.Top:0.##}px {p.Right:0.##}px {p.Bottom:0.##}px {p.Left:0.##}px")));
             }
+            else if (decl.PaddingLength.HasValue)
+            {
+                var p = decl.PaddingLength.Value;
+                list.Add(new("padding", $"{FormatCssLength(p.Top)} {FormatCssLength(p.Right)} {FormatCssLength(p.Bottom)} {FormatCssLength(p.Left)}"));
+            }
             if (decl.Margin.HasValue)
             {
                 var m = decl.Margin.Value;
                 list.Add(new("margin", FormattableString.Invariant($"{m.Top:0.##}px {m.Right:0.##}px {m.Bottom:0.##}px {m.Left:0.##}px")));
+            }
+            else if (decl.MarginLength.HasValue)
+            {
+                var m = decl.MarginLength.Value;
+                list.Add(new("margin", $"{FormatCssLength(m.Top)} {FormatCssLength(m.Right)} {FormatCssLength(m.Bottom)} {FormatCssLength(m.Left)}"));
             }
             if (decl.ScaleX.HasValue) list.Add(new("scaleX", FormattableString.Invariant($"{decl.ScaleX.Value:0.##}")));
             if (decl.ScaleY.HasValue) list.Add(new("scaleY", FormattableString.Invariant($"{decl.ScaleY.Value:0.##}")));
@@ -1714,6 +1777,33 @@ public sealed class DevToolsAgent
         if (MathF.Abs(visual.TranslateY) > 0.01f) list.Add(new("translateY", FormattableString.Invariant($"{visual.TranslateY:0.##}px")));
         return list.Count > 0 ? list.ToArray() : null;
     }
+
+    private static string FormatCssLength(CssLength length) => length.Unit switch
+    {
+        CssLengthUnit.Auto => "auto",
+        CssLengthUnit.Px => FormattableString.Invariant($"{length.PxValue:0.##}px"),
+        CssLengthUnit.Percent => FormattableString.Invariant($"{length.PercentValue:0.##}%"),
+        CssLengthUnit.Em => FormattableString.Invariant($"{length.EmValue:0.##}em"),
+        CssLengthUnit.Rem => FormattableString.Invariant($"{length.RemValue:0.##}rem"),
+        _ => length.ToString()
+    };
+
+    private static string FormatJustifyContent(byte value) => value switch
+    {
+        1 => "center",
+        2 => "flex-end",
+        3 => "space-between",
+        4 => "space-around",
+        _ => "flex-start"
+    };
+
+    private static string FormatAlignItems(byte value) => value switch
+    {
+        1 => "flex-start",
+        2 => "center",
+        3 => "flex-end",
+        _ => "stretch"
+    };
 
     private static string FormatRgba(uint packed)
     {

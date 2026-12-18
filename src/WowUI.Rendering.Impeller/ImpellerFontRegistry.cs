@@ -797,24 +797,32 @@ internal sealed class ImpellerFontRegistry
             if (bytes.Length == 0) return false;
 
             var tReg0 = Stopwatch.GetTimestamp();
-            var mem = new ImpellerUnmanagedMemory(bytes);
-            if (typo.RegisterFont(mem, reg.FamilyAlias))
+            ImpellerUnmanagedMemory? mem = null;
+            try
             {
-                s_sharedFontBuffers.Add(mem);
-                s_nativeRegisteredKeys.Add(reg.DeduplicationKey);
-                s_nativeLoadedFamilies.Add(reg.FamilyAlias);
-                if ((reg.ScriptCoverage & FontScriptCoverage.Cjk) != 0)
+                mem = new ImpellerUnmanagedMemory(bytes);
+                if (typo.RegisterFont(mem, reg.FamilyAlias))
                 {
-                    s_nativeCjkLoaded = true;
+                    s_sharedFontBuffers.Add(mem);
+                    mem = null;
+                    s_nativeRegisteredKeys.Add(reg.DeduplicationKey);
+                    s_nativeLoadedFamilies.Add(reg.FamilyAlias);
+                    if ((reg.ScriptCoverage & FontScriptCoverage.Cjk) != 0)
+                    {
+                        s_nativeCjkLoaded = true;
+                    }
+                    totalBytes += bytes.Length;
+                    regMs += ElapsedMs(tReg0, Stopwatch.GetTimestamp());
+                    return true;
                 }
-                totalBytes += bytes.Length;
-                regMs += ElapsedMs(tReg0, Stopwatch.GetTimestamp());
-                return true;
-            }
 
-            mem.Dispose();
-            regMs += ElapsedMs(tReg0, Stopwatch.GetTimestamp());
-            return false;
+                regMs += ElapsedMs(tReg0, Stopwatch.GetTimestamp());
+                return false;
+            }
+            finally
+            {
+                mem?.Dispose();
+            }
         }
         catch
         {

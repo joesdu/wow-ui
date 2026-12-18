@@ -28,6 +28,7 @@ public partial class AntWindowTitleBar
     private readonly ScopedState<WindowChromeStyle> _chromeStyleOverride = new(WindowChromeStyle.Auto);
 
     private IWindowChromeController? _windowController;
+    private bool _controllerAttached;
     private NodeId _barNode = NodeId.None;
     private NodeId _minBtnNode = NodeId.None;
     private NodeId _maxBtnNode = NodeId.None;
@@ -183,7 +184,8 @@ public partial class AntWindowTitleBar
 
     private void AttachController()
     {
-        if (_windowController is null) return;
+        if (_windowController is null || _controllerAttached) return;
+        _controllerAttached = true;
         _isMaximized.Value = _windowController.IsMaximized;
         _windowController.WindowStateChanged += OnControllerWindowStateChanged;
         _windowController.MaximizeButtonNcHoverChanged += OnControllerMaximizeNcHoverChanged;
@@ -192,7 +194,8 @@ public partial class AntWindowTitleBar
 
     private void DetachController()
     {
-        if (_windowController is null) return;
+        if (_windowController is null || !_controllerAttached) return;
+        _controllerAttached = false;
         _windowController.WindowStateChanged -= OnControllerWindowStateChanged;
         _windowController.MaximizeButtonNcHoverChanged -= OnControllerMaximizeNcHoverChanged;
         _windowController.MaximizeButtonRectProvider = null;

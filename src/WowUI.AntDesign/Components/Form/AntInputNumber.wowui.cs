@@ -697,6 +697,7 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
             arena.SetStateFlag(_inputNode, ElementStateFlags.Disabled, _disabled);
             arena.ToggleClass(_inputNode, AntInputNumberStyles.ClassDisabled, _disabled);
             SyncCaretVisualState(arena, _inputNode);
+            SyncInputNumberSemantics(arena, _inputNode);
         }
         ApplyStepButtonStates(arena);
     }
@@ -724,6 +725,22 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
         arena.ToggleClass(inputNode, AntInputNumberStyles.ClassPlaceholder, !hasText && !string.IsNullOrEmpty(_placeholder));
         StyleResolver.ResolveNode(arena, inputNode);
         SyncCaretVisualState(arena, inputNode, forceActivityBump: true);
+        SyncInputNumberSemantics(arena, inputNode);
+    }
+
+    private void SyncInputNumberSemantics(NodeArena arena, NodeId inputNode)
+    {
+        if (inputNode.IsNone || !arena.IsAlive(inputNode)) return;
+        SemanticsTree.SetSemantics(
+            arena,
+            inputNode,
+            role: AriaRole ?? SemanticsRole.TextBox,
+            name: AriaLabel ?? (!string.IsNullOrEmpty(_placeholder) ? _placeholder : "Number Input"),
+            value: _editModel.Text,
+            helpText: AriaHelpText,
+            isEnabled: !_disabled,
+            isFocusable: !_disabled,
+            isHidden: AriaHidden ? true : null);
     }
 
     private void SyncCaretVisualState(NodeArena arena, NodeId inputNode, bool forceActivityBump = false)

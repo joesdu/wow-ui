@@ -1,15 +1,65 @@
 using System.Globalization;
+using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
+using WowUI.Platform.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
 
-/// <summary>Ant Design v5 Input.TextArea (<c>AntTextArea.wowui</c> + <c>AntTextArea.wowui.cs</c>).</summary>
-public partial class AntTextArea
+/// <summary>Ant Design v5 Input.TextArea (<c>AntTextArea.wowui</c> + <c>AntTextArea.wowui.cs</c>) backed by <see cref="TextEditModel"/>, <see cref="IClipboard"/>, and <see cref="IImeBridge"/>.</summary>
+public partial class AntTextArea : IAntFormStatusTarget
 {
+    private readonly TextEditModel _editModel = new(isMultiline: true);
     private readonly ScopedState<string> _uncontrolled = new(string.Empty);
     private readonly ScopedState<bool> _focused = new(false);
+    private readonly ScopedState<int> _editVersion = new(0);
+    private IClipboard _clipboard = AntInput.DefaultSharedClipboard;
+    private IImeBridge? _imeBridge;
+    private IDisposable? _imeSubscription;
+    private ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
     private NodeId _inputNode = NodeId.None;
+    private bool _suppressModelSync;
+
+    /// <summary>Underlying grapheme-safe multiline text editing state machine.</summary>
+    public TextEditModel EditModel => _editModel;
+
+    /// <summary>Clipboard integration used by Ctrl+C / Ctrl+X / Ctrl+V shortcuts.</summary>
+    public IClipboard Clipboard
+    {
+        get => _clipboard;
+        set => _clipboard = value ?? AntInput.DefaultSharedClipboard;
+    }
+
+    /// <summary>Optional IME bridge wired automatically during mount and focus transitions.</summary>
+    public IImeBridge? ImeBridge
+    {
+        get => _imeBridge;
+        set
+        {
+            if (ReferenceEquals(_imeBridge, value)) return;
+            if (_focused.Peek()) _imeBridge?.EndTextInput();
+            _imeSubscription?.Dispose();
+            _imeSubscription = null;
+            _imeBridge = value;
+            if (value is not null && MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
+            {
+                var node = _inputNode;
+                _imeSubscription = _editModel.AttachImeBridge(value, () => AntInputEditHelper.ComputeViewportCaretRect(arena, node, _editModel, _textMeasurer));
+                if (_focused.Peek())
+                {
+                    value.BeginTextInput(AntInputEditHelper.ComputeViewportCaretRect(arena, node, _editModel, _textMeasurer));
+                }
+            }
+        }
+    }
+
+    /// <summary>Text measurer used for IME caret rectangle calculation.</summary>
+    public ITextMeasurer TextMeasurer
+    {
+        get => _textMeasurer;
+        set => _textMeasurer = value ?? EstimatedTextMeasurer.Instance;
+    }
 
     /// <summary>Inner <see cref="ElementTag.Input"/> node receiving keyboard, focus, and text events.</summary>
     public NodeId InputNode => _inputNode;
@@ -18,7 +68,16 @@ public partial class AntTextArea
     public bool IsFocused => _focused.Value;
 
     /// <summary>True when placeholder hint text is currently displayed.</summary>
-    public bool IsShowingPlaceholder => string.IsNullOrEmpty(TextValue) && !string.IsNullOrEmpty(Placeholder);
+    public bool IsShowingPlaceholder => string.IsNullOrEmpty(DisplayedTextRaw) && !string.IsNullOrEmpty(Placeholder);
+
+    private string DisplayedTextRaw
+    {
+        get
+        {
+            _ = _editVersion.Value;
+            return _editModel.IsComposing ? _editModel.DisplayText : TextValue;
+        }
+    }
 
     public string TextValue
     {
@@ -27,12 +86,17 @@ public partial class AntTextArea
         {
             if (Disabled || ReadOnly) return;
             var next = value ?? string.Empty;
-            if (MaxLength.HasValue && MaxLength.Value >= 0 && next.Length > MaxLength.Value)
+            if (MaxLength.HasValue && MaxLength.Value >= 0)
             {
-                next = next[..MaxLength.Value];
+                next = AntInputEditHelper.TruncateGraphemeSafe(next, MaxLength.Value);
             }
-            if (string.Equals(TextValue, next, StringComparison.Ordinal)) return;
+            if (string.Equals(TextValue, next, StringComparison.Ordinal))
+            {
+                SyncModelFromCurrent();
+                return;
+            }
             if (Value is null) _uncontrolled.Value = next;
+            SyncModelFromCurrent();
             OnChange?.Invoke(next);
         }
     }
@@ -48,39 +112,61 @@ public partial class AntTextArea
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
-        _uncontrolled.Value = DefaultValue ?? string.Empty;
+        var initial = DefaultValue ?? string.Empty;
+        if (MaxLength.HasValue && MaxLength.Value >= 0)
+        {
+            initial = AntInputEditHelper.TruncateGraphemeSafe(initial, MaxLength.Value);
+        }
+        _uncontrolled.Value = initial;
         _uncontrolled.Attach(ref disposables);
         _focused.Attach(ref disposables);
+        _editVersion.Attach(ref disposables);
+        SyncModelFromCurrent();
+    }
+
+    private void SyncModelFromCurrent()
+    {
+        _editModel.IsReadOnly = Disabled || ReadOnly;
+        _editModel.MaxLength = MaxLength;
+        var target = TextValue;
+        if (string.Equals(_editModel.Text, target, StringComparison.Ordinal)) return;
+        _suppressModelSync = true;
+        try
+        {
+            _editModel.SetText(target);
+        }
+        finally
+        {
+            _suppressModelSync = false;
+        }
     }
 
     private void HandleFocus()
     {
         if (Disabled) return;
+        SyncModelFromCurrent();
         _focused.Value = true;
         if (MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
         {
-            TextInputStateTable.For(arena).SetPlaceholderState(arena, _inputNode, IsShowingPlaceholder, ReadOnly, bumpActivity: true);
+            AntInputEditHelper.SyncCaretState(arena, _inputNode, _editModel, IsShowingPlaceholder, ReadOnly, forceActivityBump: true);
+            _imeBridge?.BeginTextInput(AntInputEditHelper.ComputeViewportCaretRect(arena, _inputNode, _editModel, _textMeasurer));
         }
     }
 
     private void HandleBlur()
     {
         _focused.Value = false;
+        _editModel.EndComposition();
+        _imeBridge?.EndTextInput();
     }
 
     private void HandleKeyDown(RoutedEvent evt)
     {
-        if (Disabled || ReadOnly) return;
+        if (Disabled) return;
+        SyncModelFromCurrent();
         var key = (VirtualKey)evt.KeyCode;
-        if (key == VirtualKey.Backspace)
+        if (_editModel.HandleKeyDown(key, evt.Modifiers, _clipboard))
         {
-            var cur = TextValue;
-            if (cur.Length > 0) TextValue = cur[..^1];
-            evt.PreventDefault();
-        }
-        else if (key == VirtualKey.Enter)
-        {
-            TextValue += "\n";
             evt.PreventDefault();
         }
     }
@@ -92,26 +178,80 @@ public partial class AntTextArea
         {
             var inputNode = _inputNode;
             var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
+
+            void OnModelTextChanged()
+            {
+                if (_suppressModelSync) return;
+                var next = _editModel.Text;
+                if (MaxLength.HasValue && MaxLength.Value >= 0)
+                {
+                    next = AntInputEditHelper.TruncateGraphemeSafe(next, MaxLength.Value);
+                }
+                if (Value is null) _uncontrolled.Value = next;
+                _editVersion.Value = _editVersion.Peek() + 1;
+                OnChange?.Invoke(next);
+            }
+
+            void OnModelSelectionOrCompositionChanged()
+            {
+                _editVersion.Value = _editVersion.Peek() + 1;
+                if (arena.IsAlive(inputNode))
+                {
+                    AntInputEditHelper.SyncCaretState(arena, inputNode, _editModel, IsShowingPlaceholder, ReadOnly, forceActivityBump: true);
+                }
+            }
+
+            _editModel.TextChanged += OnModelTextChanged;
+            _editModel.SelectionChanged += OnModelSelectionOrCompositionChanged;
+            _editModel.CompositionChanged += OnModelSelectionOrCompositionChanged;
+            if (_imeBridge is { } ime)
+            {
+                _imeSubscription?.Dispose();
+                _imeSubscription = _editModel.AttachImeBridge(ime, () => AntInputEditHelper.ComputeViewportCaretRect(arena, inputNode, _editModel, _textMeasurer));
+            }
+
             disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
             {
-                var showingPlaceholder = IsShowingPlaceholder;
-                var display = string.IsNullOrEmpty(TextValue) ? (Placeholder ?? string.Empty) : TextValue;
+                _ = _editVersion.Value;
+                if (!_editModel.IsComposing) SyncModelFromCurrent();
+                var raw = _editModel.IsComposing ? _editModel.DisplayText : TextValue;
+                var showingPlaceholder = string.IsNullOrEmpty(raw) && !string.IsNullOrEmpty(Placeholder);
+                var display = string.IsNullOrEmpty(raw) ? (Placeholder ?? string.Empty) : raw;
                 if (arena.IsAlive(inputNode))
                 {
                     arena.SetText(inputNode, display);
-                    TextInputStateTable.For(arena).SetPlaceholderState(arena, inputNode, showingPlaceholder, ReadOnly, bumpActivity: true);
+                    AntInputEditHelper.SyncCaretState(arena, inputNode, _editModel, showingPlaceholder, ReadOnly, forceActivityBump: true);
+                    SemanticsTree.SetSemantics(
+                        arena,
+                        inputNode,
+                        role: AriaRole ?? SemanticsRole.TextBox,
+                        name: AriaLabel ?? (!string.IsNullOrEmpty(Placeholder) ? Placeholder : "Text Area"),
+                        value: _editModel.Text,
+                        helpText: AriaHelpText,
+                        isEnabled: !Disabled,
+                        isFocusable: !Disabled,
+                        isHidden: AriaHidden ? true : null);
                 }
             }, scheduler));
 
             void HandleTextInput(RoutedEvent evt)
             {
                 if (Disabled || ReadOnly || string.IsNullOrEmpty(evt.Text)) return;
-                TextValue += evt.Text;
-                evt.PreventDefault();
+                SyncModelFromCurrent();
+                if (_editModel.HandleTextInput(evt.Text))
+                {
+                    evt.PreventDefault();
+                }
             }
             arena.AddEventListener(inputNode, EventKind.TextInput, HandleTextInput);
             disposables.Add(new ActionDisposable(() =>
             {
+                _editModel.TextChanged -= OnModelTextChanged;
+                _editModel.SelectionChanged -= OnModelSelectionOrCompositionChanged;
+                _editModel.CompositionChanged -= OnModelSelectionOrCompositionChanged;
+                _imeSubscription?.Dispose();
+                _imeSubscription = null;
+                if (_focused.Peek()) _imeBridge?.EndTextInput();
                 TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
                 if (arena.IsAlive(inputNode)) arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
             }));

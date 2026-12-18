@@ -49,13 +49,15 @@ public readonly record struct GridTrackBreadth(GridTrackSizeKind Kind, float Val
     public static GridTrackBreadth Auto => new(GridTrackSizeKind.Auto, 0f);
 
     /// <summary>Creates a fixed pixel breadth.</summary>
-    public static GridTrackBreadth Px(float pixels) => new(GridTrackSizeKind.Px, MathF.Max(0f, pixels));
+    public static GridTrackBreadth Px(float pixels) => new(GridTrackSizeKind.Px, SanitizeNonNegative(pixels));
 
     /// <summary>Creates a percentage breadth where <paramref name="percent"/> = <c>50f</c> means <c>50%</c>.</summary>
-    public static GridTrackBreadth Percent(float percent) => new(GridTrackSizeKind.Percent, MathF.Max(0f, percent));
+    public static GridTrackBreadth Percent(float percent) => new(GridTrackSizeKind.Percent, SanitizeNonNegative(percent));
 
     /// <summary>Creates a flexible fraction breadth (<c>fr</c>).</summary>
-    public static GridTrackBreadth Fr(float weight) => new(GridTrackSizeKind.Fr, MathF.Max(0f, weight));
+    public static GridTrackBreadth Fr(float weight) => new(GridTrackSizeKind.Fr, SanitizeNonNegative(weight));
+
+    private static float SanitizeNonNegative(float v) => float.IsFinite(v) && v > 0f ? v : 0f;
 
     /// <summary>True when this breadth is <c>auto</c>.</summary>
     public bool IsAuto => Kind == GridTrackSizeKind.Auto;
@@ -84,13 +86,15 @@ public readonly record struct GridTrackSize(
     public static GridTrackSize Auto => new(GridTrackSizeKind.Auto, 0f);
 
     /// <summary>Creates a fixed pixel track size (e.g. <c>120px</c>).</summary>
-    public static GridTrackSize Px(float pixels) => new(GridTrackSizeKind.Px, MathF.Max(0f, pixels));
+    public static GridTrackSize Px(float pixels) => new(GridTrackSizeKind.Px, SanitizeNonNegative(pixels));
 
     /// <summary>Creates a percentage track size where <paramref name="percent"/> = <c>25f</c> means <c>25%</c>.</summary>
-    public static GridTrackSize Percent(float percent) => new(GridTrackSizeKind.Percent, MathF.Max(0f, percent));
+    public static GridTrackSize Percent(float percent) => new(GridTrackSizeKind.Percent, SanitizeNonNegative(percent));
 
     /// <summary>Creates a flexible track size (e.g. <c>1fr</c>, <c>2.5fr</c>).</summary>
-    public static GridTrackSize Fr(float weight) => new(GridTrackSizeKind.Fr, MathF.Max(0f, weight));
+    public static GridTrackSize Fr(float weight) => new(GridTrackSizeKind.Fr, SanitizeNonNegative(weight));
+
+    private static float SanitizeNonNegative(float v) => float.IsFinite(v) && v > 0f ? v : 0f;
 
     /// <summary>Creates a <c>minmax(min, max)</c> track sizing function.</summary>
     public static GridTrackSize MinMax(GridTrackBreadth min, GridTrackBreadth max)

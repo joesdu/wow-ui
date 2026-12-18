@@ -140,7 +140,14 @@ public partial class AntPagination
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
-        BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+        var arena = ctx.Arena;
+        var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
+        disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
+        {
+            var val = string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0}/{1}", ActiveCurrent, TotalPages);
+            ApplyRootSemantics(arena, rootNode, role: SemanticsRole.Group, name: "Pagination", value: val, isEnabled: !Disabled);
+        }, scheduler));
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
 
     protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)

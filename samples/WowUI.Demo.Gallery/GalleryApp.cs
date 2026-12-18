@@ -37,7 +37,7 @@ public enum GalleryPage : byte
 public sealed record GalleryTableRow(int Id, string Component, string Category, string Status);
 
 /// <summary>
-/// Full Ant Design v5/v6 Component Gallery showcasing all 70 Ant Design components (all 101 <c>.wowui</c> types)
+/// Full Ant Design v5/v6 Component Gallery showcasing all 70 Ant Design components (all 102 <c>.wowui</c> types)
 /// organized across Overview, General &amp; Other, Layout, Navigation, Data Entry, Data Display, and Feedback pages,
 /// hosted inside <see cref="AntConfigProvider"/>, <see cref="AntApp"/>, and <see cref="AntLayout"/> with live
 /// Light / Dark / Dark+Compact theme switching, primary color presets, motion toggle, and smooth vertical scrolling.
@@ -681,7 +681,7 @@ public sealed partial class GalleryApp : IDisposable
             [
                 new AntTourStep("Theme Editor Bar", "Switch Light, Dark, Dark+Compact, brand primary color, and motion live on Vulkan GPU.", _btnDark?.RootNode ?? NodeId.None, OverlayPlacement.Bottom),
                 new AntTourStep("70 AntD Components", "Browse all 7 Ant Design categories via the collapsible sidebar navigation.", _navMenu?.RootNode ?? NodeId.None, OverlayPlacement.Right),
-                new AntTourStep("Zero-Reflection Native AOT", "All 101 .wowui components compile statically with 0 IL trim/AOT warnings.", _themeStatusNode, OverlayPlacement.BottomLeft)
+                new AntTourStep("Zero-Reflection Native AOT", "All 102 .wowui components compile statically with 0 IL trim/AOT warnings.", _themeStatusNode, OverlayPlacement.BottomLeft)
             ],
             OnFinish = () => _messageApi?.Success("Gallery Tour completed!")
         });
@@ -813,7 +813,7 @@ public sealed partial class GalleryApp : IDisposable
             Config = _config,
             DefaultSlot = (ref ComponentMountContext fctx, NodeId fparent, NodeId fbefore, ref DisposableBag disposables) =>
             {
-                var tourBtn = TrackShell(new AntFloatButton
+                var tourBtn = new AntFloatButton
                 {
                     Icon = AntIconName.InfoCircle,
                     Description = "Tour",
@@ -823,10 +823,10 @@ public sealed partial class GalleryApp : IDisposable
                         if (_tour is not null) _tour.Open = true;
                         ThemeChanged?.Invoke();
                     }
-                });
-                tourBtn.Mount(fctx.Arena, fparent, fbefore);
+                };
+                fctx.MountChild(tourBtn, fparent, ref disposables, fbefore);
 
-                var themeBtn = TrackShell(new AntFloatButton
+                var themeBtn = new AntFloatButton
                 {
                     Icon = AntIconName.Sync,
                     Description = "Theme",
@@ -841,8 +841,8 @@ public sealed partial class GalleryApp : IDisposable
                         };
                         SetTheme(next);
                     }
-                });
-                themeBtn.Mount(fctx.Arena, fparent, fbefore);
+                };
+                fctx.MountChild(themeBtn, fparent, ref disposables, fbefore);
             }
         });
 
@@ -1024,7 +1024,7 @@ public sealed partial class GalleryApp : IDisposable
         _themeStatusNode = _arena.CreateNode(ElementTag.Text, "ThemeStatus");
         StyleResolver.SetNodeScope(_arena, _themeStatusNode, GalleryStyleKey.ScopeId);
         _arena.ToggleClass(_themeStatusNode, ClassFooterNote, true);
-        _arena.SetText(_themeStatusNode, "51 Tokens | 70 AntD");
+        _arena.SetText(_themeStatusNode, "57 Tokens | 70 AntD");
         LayoutStyleTable.Edit(_arena, _themeStatusNode).MinWidth = LayoutLength.Px(276f);
         _arena.AppendChild(bar, _themeStatusNode);
     }

@@ -390,7 +390,7 @@ public static class WowUiSemanticTokensProvider
                     p++;
                     while (p < lineEnd && IsIdentPart(source[p])) p++;
                     var directive = source.Substring(kwStart, p - kwStart);
-                    if (directive is "@namespace" or "@using" or "@import" or "@param" or "@inject" or "@viewmodel")
+                    if (directive is "@namespace" or "@using" or "@import" or "@param" or "@inherits" or "@typeparam" or "@stylekey" or "@codebehind" or "@inject" or "@viewmodel")
                     {
                         AddSpanToken(lineMap, tokens, kwStart, p - kwStart, TokKeyword, 0);
                         if (directive is "@namespace" or "@using")

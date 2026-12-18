@@ -135,7 +135,7 @@ public sealed partial class AntMessageHost : IAntdThemedComponent
     private readonly List<MessageEntry> _entries = new(4);
     private long _nextId = 1;
     private float _topOffset = 8f;
-    private int _zIndexPopup = 1010;
+    private int _zIndexPopup = 1060;
     private float _viewportWidth = 960f;
     private float _stackWidth = 420f;
     private int _maxCount;
@@ -431,9 +431,10 @@ public sealed partial class AntMessageHost : IAntdThemedComponent
                     arena.ToggleClass(stack, MessageStyles.ClassContainer, true);
                     pctx.AttachChild(portalRoot, stack, insertBefore);
                     _stackNode = stack;
+                    SemanticsTree.SetSemantics(arena, stack, role: SemanticsRole.Group, name: "Messages");
                 });
 
-            if (ActiveStyleSheet is not null && arena.IsAlive(_portalEntry.ContentNode))
+            if (arena.IsAlive(_portalEntry.ContentNode))
             {
                 StyleResolver.ResolveTree(arena, _portalEntry.ContentNode);
             }
@@ -485,10 +486,7 @@ public sealed partial class AntMessageHost : IAntdThemedComponent
 
         entry.NoticeNode = notice;
 
-        if (ActiveStyleSheet is not null)
-        {
-            StyleResolver.ResolveTree(arena, notice);
-        }
+        StyleResolver.ResolveTree(arena, notice);
     }
 
     private void CloseAtIndex(int index)

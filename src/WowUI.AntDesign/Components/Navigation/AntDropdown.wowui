@@ -16,6 +16,7 @@
   <div ref={_triggerNode}
        class="ant-dropdown-trigger"
        onClick={HandleTriggerClick}
+       onPointerDown={HandleTriggerPointerDown}
        onPointerEnter={HandlePointerEnter}
        onPointerLeave={HandlePointerLeave}>
     <slot />

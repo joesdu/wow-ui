@@ -1,14 +1,66 @@
+using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
+using WowUI.Platform.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
 
-/// <summary>Ant Design v5 Input.Search (<c>AntInputSearch.wowui</c> + <c>AntInputSearch.wowui.cs</c>).</summary>
-public partial class AntInputSearch
+/// <summary>Ant Design v5 Input.Search (<c>AntInputSearch.wowui</c> + <c>AntInputSearch.wowui.cs</c>) backed by <see cref="TextEditModel"/>, <see cref="IClipboard"/>, and <see cref="IImeBridge"/>.</summary>
+public partial class AntInputSearch : IAntFormStatusTarget
 {
+    /// <summary>Validation status highlight (<c>Default</c>, <c>Warning</c>, or <c>Error</c>).</summary>
+    public AntFormStatus Status { get; set; } = AntFormStatus.Default;
+    private readonly TextEditModel _editModel = new(isMultiline: false);
     private readonly ScopedState<string> _uncontrolled = new(string.Empty);
     private readonly ScopedState<bool> _focused = new(false);
+    private readonly ScopedState<int> _editVersion = new(0);
+    private IClipboard _clipboard = AntInput.DefaultSharedClipboard;
+    private IImeBridge? _imeBridge;
+    private IDisposable? _imeSubscription;
+    private ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
     private NodeId _inputNode = NodeId.None;
+    private bool _suppressModelSync;
+
+    /// <summary>Underlying grapheme-safe text editing state machine.</summary>
+    public TextEditModel EditModel => _editModel;
+
+    /// <summary>Clipboard integration used by Ctrl+C / Ctrl+X / Ctrl+V shortcuts.</summary>
+    public IClipboard Clipboard
+    {
+        get => _clipboard;
+        set => _clipboard = value ?? AntInput.DefaultSharedClipboard;
+    }
+
+    /// <summary>Optional IME bridge wired automatically during mount and focus transitions.</summary>
+    public IImeBridge? ImeBridge
+    {
+        get => _imeBridge;
+        set
+        {
+            if (ReferenceEquals(_imeBridge, value)) return;
+            if (_focused.Peek()) _imeBridge?.EndTextInput();
+            _imeSubscription?.Dispose();
+            _imeSubscription = null;
+            _imeBridge = value;
+            if (value is not null && MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
+            {
+                var node = _inputNode;
+                _imeSubscription = _editModel.AttachImeBridge(value, () => AntInputEditHelper.ComputeViewportCaretRect(arena, node, _editModel, _textMeasurer));
+                if (_focused.Peek())
+                {
+                    value.BeginTextInput(AntInputEditHelper.ComputeViewportCaretRect(arena, node, _editModel, _textMeasurer));
+                }
+            }
+        }
+    }
+
+    /// <summary>Text measurer used for IME caret rectangle calculation.</summary>
+    public ITextMeasurer TextMeasurer
+    {
+        get => _textMeasurer;
+        set => _textMeasurer = value ?? EstimatedTextMeasurer.Instance;
+    }
 
     /// <summary>Inner <see cref="ElementTag.Input"/> node receiving keyboard, focus, and text events.</summary>
     public NodeId InputNode => _inputNode;
@@ -17,7 +69,15 @@ public partial class AntInputSearch
     public bool IsFocused => _focused.Value;
 
     /// <summary>True when placeholder hint text is currently displayed.</summary>
-    public bool IsShowingPlaceholder => string.IsNullOrEmpty(Query) && !string.IsNullOrEmpty(Placeholder);
+    public bool IsShowingPlaceholder
+    {
+        get
+        {
+            _ = _editVersion.Value;
+            var raw = _editModel.IsComposing ? _editModel.DisplayText : Query;
+            return string.IsNullOrEmpty(raw) && !string.IsNullOrEmpty(Placeholder);
+        }
+    }
 
     public string Query
     {
@@ -26,7 +86,13 @@ public partial class AntInputSearch
         {
             if (Disabled) return;
             var next = value ?? string.Empty;
+            if (string.Equals(Query, next, StringComparison.Ordinal))
+            {
+                SyncModelFromCurrent();
+                return;
+            }
             if (Value is null) _uncontrolled.Value = next;
+            SyncModelFromCurrent();
             OnChange?.Invoke(next);
         }
     }
@@ -39,23 +105,41 @@ public partial class AntInputSearch
 
     public void Clear()
     {
+        if (Disabled || Loading) return;
         Query = string.Empty;
         OnSearch?.Invoke(string.Empty);
+    }
+
+    private void SyncModelFromCurrent()
+    {
+        _editModel.IsReadOnly = Disabled;
+        var target = Query;
+        if (string.Equals(_editModel.Text, target, StringComparison.Ordinal)) return;
+        _suppressModelSync = true;
+        try
+        {
+            _editModel.SetText(target);
+        }
+        finally
+        {
+            _suppressModelSync = false;
+        }
     }
 
     private void HandleKeyDown(RoutedEvent evt)
     {
         if (Disabled) return;
+        SyncModelFromCurrent();
         var key = (VirtualKey)evt.KeyCode;
-        if (key == VirtualKey.Enter)
+        if (key == VirtualKey.Enter && (evt.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) == 0)
         {
             evt.PreventDefault();
             SubmitSearch();
+            return;
         }
-        else if (key == VirtualKey.Backspace)
+
+        if (_editModel.HandleKeyDown(key, evt.Modifiers, _clipboard))
         {
-            var cur = Query;
-            if (cur.Length > 0) Query = cur[..^1];
             evt.PreventDefault();
         }
     }
@@ -66,21 +150,27 @@ public partial class AntInputSearch
         _uncontrolled.Value = DefaultValue ?? string.Empty;
         _uncontrolled.Attach(ref disposables);
         _focused.Attach(ref disposables);
+        _editVersion.Attach(ref disposables);
+        SyncModelFromCurrent();
     }
 
     private void HandleFocus()
     {
         if (Disabled) return;
+        SyncModelFromCurrent();
         _focused.Value = true;
         if (MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
         {
-            TextInputStateTable.For(arena).SetPlaceholderState(arena, _inputNode, IsShowingPlaceholder, bumpActivity: true);
+            AntInputEditHelper.SyncCaretState(arena, _inputNode, _editModel, IsShowingPlaceholder, isReadOnly: false, forceActivityBump: true);
+            _imeBridge?.BeginTextInput(AntInputEditHelper.ComputeViewportCaretRect(arena, _inputNode, _editModel, _textMeasurer));
         }
     }
 
     private void HandleBlur()
     {
         _focused.Value = false;
+        _editModel.EndComposition();
+        _imeBridge?.EndTextInput();
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
@@ -90,26 +180,76 @@ public partial class AntInputSearch
         {
             var inputNode = _inputNode;
             var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
+
+            void OnModelTextChanged()
+            {
+                if (_suppressModelSync) return;
+                var next = _editModel.Text;
+                if (Value is null) _uncontrolled.Value = next;
+                _editVersion.Value = _editVersion.Peek() + 1;
+                OnChange?.Invoke(next);
+            }
+
+            void OnModelSelectionOrCompositionChanged()
+            {
+                _editVersion.Value = _editVersion.Peek() + 1;
+                if (arena.IsAlive(inputNode))
+                {
+                    AntInputEditHelper.SyncCaretState(arena, inputNode, _editModel, IsShowingPlaceholder, isReadOnly: false, forceActivityBump: true);
+                }
+            }
+
+            _editModel.TextChanged += OnModelTextChanged;
+            _editModel.SelectionChanged += OnModelSelectionOrCompositionChanged;
+            _editModel.CompositionChanged += OnModelSelectionOrCompositionChanged;
+            if (_imeBridge is { } ime)
+            {
+                _imeSubscription?.Dispose();
+                _imeSubscription = _editModel.AttachImeBridge(ime, () => AntInputEditHelper.ComputeViewportCaretRect(arena, inputNode, _editModel, _textMeasurer));
+            }
+
             disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
             {
-                var showingPlaceholder = IsShowingPlaceholder;
-                var display = string.IsNullOrEmpty(Query) ? (Placeholder ?? string.Empty) : Query;
+                _ = _editVersion.Value;
+                if (!_editModel.IsComposing) SyncModelFromCurrent();
+                var raw = _editModel.IsComposing ? _editModel.DisplayText : Query;
+                var showingPlaceholder = string.IsNullOrEmpty(raw) && !string.IsNullOrEmpty(Placeholder);
+                var display = string.IsNullOrEmpty(raw) ? (Placeholder ?? string.Empty) : raw;
                 if (arena.IsAlive(inputNode))
                 {
                     arena.SetText(inputNode, display);
-                    TextInputStateTable.For(arena).SetPlaceholderState(arena, inputNode, showingPlaceholder, bumpActivity: true);
+                    AntInputEditHelper.SyncCaretState(arena, inputNode, _editModel, showingPlaceholder, isReadOnly: false, forceActivityBump: true);
+                    SemanticsTree.SetSemantics(
+                        arena,
+                        inputNode,
+                        role: AriaRole ?? SemanticsRole.TextBox,
+                        name: AriaLabel ?? (!string.IsNullOrEmpty(Placeholder) ? Placeholder : "Search"),
+                        value: _editModel.Text,
+                        helpText: AriaHelpText,
+                        isEnabled: !Disabled,
+                        isFocusable: !Disabled,
+                        isHidden: AriaHidden ? true : null);
                 }
             }, scheduler));
 
             void HandleTextInput(RoutedEvent evt)
             {
                 if (Disabled || string.IsNullOrEmpty(evt.Text)) return;
-                Query += evt.Text;
-                evt.PreventDefault();
+                SyncModelFromCurrent();
+                if (_editModel.HandleTextInput(evt.Text))
+                {
+                    evt.PreventDefault();
+                }
             }
             arena.AddEventListener(inputNode, EventKind.TextInput, HandleTextInput);
             disposables.Add(new ActionDisposable(() =>
             {
+                _editModel.TextChanged -= OnModelTextChanged;
+                _editModel.SelectionChanged -= OnModelSelectionOrCompositionChanged;
+                _editModel.CompositionChanged -= OnModelSelectionOrCompositionChanged;
+                _imeSubscription?.Dispose();
+                _imeSubscription = null;
+                if (_focused.Peek()) _imeBridge?.EndTextInput();
                 TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
                 if (arena.IsAlive(inputNode)) arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
             }));

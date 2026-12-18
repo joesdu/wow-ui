@@ -1,0 +1,102 @@
+<Project Condition="'$(_WowUiCoreTargetsImported)' != 'true'">
+  <PropertyGroup>
+    <_WowUiCoreTargetsImported>true</_WowUiCoreTargetsImported>
+
+    <!-- Guard against netstandard2.0 source generators and Mobile/WASM toolchains (avoids NETSDK1124 & workload conflicts). -->
+    <_WowUiIsDesktopNetTarget>false</_WowUiIsDesktopNetTarget>
+    <_WowUiIsDesktopNetTarget Condition="'$(TargetFramework)' != ''
+                                     and '$(TargetFramework)' != 'netstandard2.0'
+                                     and !$(TargetFramework.EndsWith('-browser'))
+                                     and !$(TargetFramework.EndsWith('-android'))
+                                     and !$(TargetFramework.EndsWith('-ios'))">true</_WowUiIsDesktopNetTarget>
+
+    <_WowUiIsExecutableApp>false</_WowUiIsExecutableApp>
+    <_WowUiIsExecutableApp Condition="'$(_WowUiIsDesktopNetTarget)' == 'true'
+                                  and ('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe')">true</_WowUiIsExecutableApp>
+
+    <!-- Backward compatibility with existing -p:WowUIVerifyTrimmed=true switch -->
+    <WowUICompilationMode Condition="'$(WowUIVerifyTrimmed)' == 'true'">TrimmedJit</WowUICompilationMode>
+    <WowUICompilationMode Condition="'$(WowUICompilationMode)' == ''">Auto</WowUICompilationMode>
+
+    <!-- Resolve effective compilation mode: explicit WowUICompilationMode wins; Auto follows PublishAot / PublishTrimmed. -->
+    <WowUIResolvedCompilationMode></WowUIResolvedCompilationMode>
+    <WowUIResolvedCompilationMode Condition="'$(WowUICompilationMode)' == 'Aot' or '$(WowUICompilationMode)' == 'aot'">Aot</WowUIResolvedCompilationMode>
+    <WowUIResolvedCompilationMode Condition="'$(WowUIResolvedCompilationMode)' == '' and ('$(WowUICompilationMode)' == 'TrimmedJit' or '$(WowUICompilationMode)' == 'trimmedjit' or '$(WowUICompilationMode)' == 'Trimmed' or '$(WowUICompilationMode)' == 'trimmed')">TrimmedJit</WowUIResolvedCompilationMode>
+    <WowUIResolvedCompilationMode Condition="'$(WowUIResolvedCompilationMode)' == '' and ('$(WowUICompilationMode)' == 'Jit' or '$(WowUICompilationMode)' == 'jit')">Jit</WowUIResolvedCompilationMode>
+    <WowUIResolvedCompilationMode Condition="'$(WowUIResolvedCompilationMode)' == '' and '$(PublishAot)' == 'true'">Aot</WowUIResolvedCompilationMode>
+    <WowUIResolvedCompilationMode Condition="'$(WowUIResolvedCompilationMode)' == '' and '$(PublishTrimmed)' == 'true'">TrimmedJit</WowUIResolvedCompilationMode>
+    <WowUIResolvedCompilationMode Condition="'$(WowUIResolvedCompilationMode)' == ''">Jit</WowUIResolvedCompilationMode>
+  </PropertyGroup>
+
+  <!-- Apply MSBuild publishing & analyzer settings strictly on desktop executable apps -->
+  <PropertyGroup Condition="'$(_WowUiIsExecutableApp)' == 'true' and '$(WowUIResolvedCompilationMode)' == 'Aot'">
+    <PublishAot>true</PublishAot>
+    <EnableAotAnalyzer Condition="'$(EnableAotAnalyzer)' == ''">true</EnableAotAnalyzer>
+    <EnableTrimAnalyzer Condition="'$(EnableTrimAnalyzer)' == ''">true</EnableTrimAnalyzer>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(_WowUiIsExecutableApp)' == 'true' and '$(WowUIResolvedCompilationMode)' == 'TrimmedJit'">
+    <PublishAot>false</PublishAot>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode Condition="'$(TrimMode)' == ''">full</TrimMode>
+    <SelfContained Condition="'$(SelfContained)' == ''">true</SelfContained>
+    <EnableTrimAnalyzer Condition="'$(EnableTrimAnalyzer)' == ''">true</EnableTrimAnalyzer>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(_WowUiIsExecutableApp)' == 'true' and '$(WowUIResolvedCompilationMode)' == 'Jit'">
+    <PublishAot>false</PublishAot>
+    <PublishTrimmed>false</PublishTrimmed>
+    <EnableAotAnalyzer Condition="'$(EnableAotAnalyzer)' == ''">false</EnableAotAnalyzer>
+    <EnableTrimAnalyzer Condition="'$(EnableTrimAnalyzer)' == ''">false</EnableTrimAnalyzer>
+  </PropertyGroup>
+
+  <!-- Workstation low-memory GC defaults for interactive desktop apps (opt-out via WowUIConfigureLowMemoryGC=false) -->
+  <PropertyGroup Condition="'$(_WowUiIsExecutableApp)' == 'true' and '$(WowUIConfigureLowMemoryGC)' != 'false'">
+    <ServerGarbageCollection Condition="'$(ServerGarbageCollection)' == ''">false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection Condition="'$(ConcurrentGarbageCollection)' == ''">true</ConcurrentGarbageCollection>
+  </PropertyGroup>
+
+  <!-- Compile-time conditional symbols (#if WOWUI_AOT / #if WOWUI_JIT / #if WOWUI_TRIMMED) -->
+  <PropertyGroup Condition="'$(_WowUiIsDesktopNetTarget)' == 'true' and '$(WowUIResolvedCompilationMode)' == 'Aot'">
+    <DefineConstants>$(DefineConstants);WOWUI_AOT</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(_WowUiIsDesktopNetTarget)' == 'true' and '$(WowUIResolvedCompilationMode)' == 'TrimmedJit'">
+    <DefineConstants>$(DefineConstants);WOWUI_JIT;WOWUI_TRIMMED</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(_WowUiIsDesktopNetTarget)' == 'true' and '$(WowUIResolvedCompilationMode)' == 'Jit'">
+    <DefineConstants>$(DefineConstants);WOWUI_JIT</DefineConstants>
+  </PropertyGroup>
+
+  <!-- Effective Hot Reload policy: honor explicit <WowUIEnableHotReload>, else Debug=true / Release=false -->
+  <PropertyGroup Condition="'$(_WowUiIsExecutableApp)' == 'true'">
+    <_WowUiEffectiveHotReload Condition="'$(WowUIEnableHotReload)' != ''">$(WowUIEnableHotReload)</_WowUiEffectiveHotReload>
+    <_WowUiEffectiveHotReload Condition="'$(_WowUiEffectiveHotReload)' == '' and '$(Configuration)' == 'Debug'">true</_WowUiEffectiveHotReload>
+    <_WowUiEffectiveHotReload Condition="'$(_WowUiEffectiveHotReload)' == ''">false</_WowUiEffectiveHotReload>
+  </PropertyGroup>
+
+  <!-- Trimmer-aware runtime feature switches (constant-folded under Native AOT / TrimmedJit) -->
+  <ItemGroup Condition="'$(_WowUiIsExecutableApp)' == 'true'">
+    <RuntimeHostConfigurationOption Remove="WowUI.Compilation.IsAot" />
+    <RuntimeHostConfigurationOption Remove="WowUI.Compilation.IsTrimmed" />
+    <RuntimeHostConfigurationOption Remove="WowUI.HotReload.IsSupported" />
+    <RuntimeHostConfigurationOption Include="WowUI.Compilation.IsAot" Value="true" Trim="true" Condition="'$(WowUIResolvedCompilationMode)' == 'Aot'" />
+    <RuntimeHostConfigurationOption Include="WowUI.Compilation.IsAot" Value="false" Trim="true" Condition="'$(WowUIResolvedCompilationMode)' != 'Aot'" />
+    <RuntimeHostConfigurationOption Include="WowUI.Compilation.IsTrimmed" Value="true" Trim="true" Condition="'$(WowUIResolvedCompilationMode)' == 'Aot' or '$(WowUIResolvedCompilationMode)' == 'TrimmedJit'" />
+    <RuntimeHostConfigurationOption Include="WowUI.Compilation.IsTrimmed" Value="false" Trim="true" Condition="'$(WowUIResolvedCompilationMode)' == 'Jit'" />
+    <RuntimeHostConfigurationOption Include="WowUI.HotReload.IsSupported" Value="$(_WowUiEffectiveHotReload)" Trim="true" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(_WowUiIsExecutableApp)' == 'true' and '$(WowUIConfigureLowMemoryGC)' != 'false'">
+    <RuntimeHostConfigurationOption Remove="System.GC.ConserveMemory" />
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+  </ItemGroup>
+
+  <!-- Ensure Roslyn source generators can always observe resolved mode even when only WowUI.Core.targets is imported -->
+  <ItemGroup>
+    <CompilerVisibleProperty Include="WowUICompilationMode" />
+    <CompilerVisibleProperty Include="WowUIResolvedCompilationMode" />
+    <CompilerVisibleProperty Include="WowUIEnableHotReload" />
+    <CompilerVisibleProperty Include="PublishAot" />
+    <CompilerVisibleProperty Include="PublishTrimmed" />
+  </ItemGroup>
+</Project>

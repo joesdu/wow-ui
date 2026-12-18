@@ -139,7 +139,7 @@ public partial class AntIcon
 
     private void SyncSpinAnimation(NodeArena arena, NodeId node)
     {
-        var controller = Animations;
+        var controller = Animations ?? StyleResolver.GetAnimationController(arena);
         if (controller is null) return;
 
         var motionAllowed = CurrentTheme.Alias.Map.Seed.Motion;

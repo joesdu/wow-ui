@@ -29,7 +29,7 @@ public enum SkiaWasmSurfaceMode : byte
 /// PNG/BMP snapshot export, version-keyed <see cref="SKPicture"/> RepaintBoundary caching, and LRU <see cref="SKImage"/> textures.
 /// </para>
 /// </summary>
-public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer
+public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, ITextCaretMeasurer
 {
     private const float UnconstrainedParagraphWidth = 100_000f;
     private const int MaxCachedParagraphs = 512;
@@ -316,6 +316,9 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer
     /// <inheritdoc />
     public IRichTextMeasurer RichTextMeasurer => this;
 
+    /// <inheritdoc />
+    public ITextCaretMeasurer? CaretMeasurer => this;
+
     /// <summary>Font manager backing glyph shaping and web font registration.</summary>
     public SkiaFontManager FontManager => _fontManager;
 
@@ -508,8 +511,14 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer
         var clampedScale = MathF.Max(0.5f, scaleFactor);
         _surfaceScaleFactor = clampedScale;
 
-        var targetPhysWidth = Math.Max(1, (int)MathF.Ceiling(viewportWidth * clampedScale));
-        var targetPhysHeight = Math.Max(1, (int)MathF.Ceiling(viewportHeight * clampedScale));
+        // Prefer explicit physical surface dimensions reported by OnSurfaceChanged to avoid 1px floating-point
+        // Ceiling(viewportWidth * scale) drift (e.g. 1366 / 1.5 * 1.5 -> 1367) causing unnecessary SKSurface rebuilds.
+        var targetPhysWidth = _surfacePhysicalWidth > 0
+            ? _surfacePhysicalWidth
+            : Math.Max(1, (int)MathF.Ceiling(viewportWidth * clampedScale));
+        var targetPhysHeight = _surfacePhysicalHeight > 0
+            ? _surfacePhysicalHeight
+            : Math.Max(1, (int)MathF.Ceiling(viewportHeight * clampedScale));
 
         EnsureSurface(targetPhysWidth, targetPhysHeight);
         if (_surface is null)
@@ -1084,7 +1093,8 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer
         }
 
         _displayListCacheMisses++;
-        var pad = 256f;
+        // Use a generous cull rect so overflowing shadows/transforms inside translucent RepaintBoundary layers are not clipped.
+        var pad = MathF.Max(1024f, MathF.Max(layerRect.Width, layerRect.Height));
         var cullRect = new SKRect(
             -pad,
             -pad,
@@ -2199,6 +2209,202 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer
             lo--;
         }
         return lo;
+    }
+
+    // ---- ITextCaretMeasurer (Skia font-accurate caret, selection, and hit-test) ----
+
+    /// <inheritdoc />
+    public TextCaretGeometry MeasureCaret(string text, int utf16CaretIndex, float fontSize, float maxWidth, TextParagraphStyle? style)
+    {
+        var safeText = text ?? string.Empty;
+        var safeSize = fontSize > 0f && float.IsFinite(fontSize) ? fontSize : 14f;
+        var clampedIdx = Math.Clamp(utf16CaretIndex, 0, safeText.Length);
+        var layoutW = float.IsFinite(maxWidth) && maxWidth > 0f ? maxWidth : UnconstrainedParagraphWidth;
+        var paragraph = GetOrBuildParagraph(safeText, safeSize, 0xFF000000u, layoutW, style);
+        var lines = BuildCaretLines(safeText, safeSize, layoutW, paragraph);
+
+        if (lines.Count == 0)
+        {
+            var emptyH = MathF.Max(safeSize, paragraph.TotalHeight);
+            return new TextCaretGeometry(0f, 0f, emptyH, emptyH);
+        }
+
+        var lineIdx = FindCaretLineIndex(lines, clampedIdx);
+        var line = lines[lineIdx];
+        var prefixLen = Math.Clamp(clampedIdx - line.Start, 0, Math.Max(0, line.End - line.Start));
+        var x = line.Left + MeasureSubstringWithSkia(safeText.AsSpan(line.Start, prefixLen), safeSize, style);
+        return new TextCaretGeometry(x, line.Top, line.Height, paragraph.TotalHeight);
+    }
+
+    /// <inheritdoc />
+    public int MeasureSelectionRects(string text, int utf16Start, int utf16End, float fontSize, float maxWidth, TextParagraphStyle? style, Span<LayoutRect> destination)
+    {
+        var safeText = text ?? string.Empty;
+        if (destination.IsEmpty || safeText.Length == 0) return 0;
+
+        var start = Math.Clamp(Math.Min(utf16Start, utf16End), 0, safeText.Length);
+        var end = Math.Clamp(Math.Max(utf16Start, utf16End), 0, safeText.Length);
+        if (start >= end) return 0;
+
+        var safeSize = fontSize > 0f && float.IsFinite(fontSize) ? fontSize : 14f;
+        var layoutW = float.IsFinite(maxWidth) && maxWidth > 0f ? maxWidth : UnconstrainedParagraphWidth;
+        var paragraph = GetOrBuildParagraph(safeText, safeSize, 0xFF000000u, layoutW, style);
+        var lines = BuildCaretLines(safeText, safeSize, layoutW, paragraph);
+
+        var written = 0;
+        for (var i = 0; i < lines.Count && written < destination.Length; i++)
+        {
+            var line = lines[i];
+            if (end <= line.Start || start >= line.EndWithNewline) continue;
+
+            var segStart = Math.Max(start, line.Start);
+            var segEnd = Math.Min(end, line.End);
+            var x0 = line.Left + MeasureSubstringWithSkia(safeText.AsSpan(line.Start, Math.Max(0, segStart - line.Start)), safeSize, style);
+            var x1 = line.Left + MeasureSubstringWithSkia(safeText.AsSpan(line.Start, Math.Max(0, segEnd - line.Start)), safeSize, style);
+            if (end > line.End && line.EndWithNewline > line.End)
+            {
+                x1 += safeSize * 0.35f;
+            }
+            var width = MathF.Max(1f, x1 - x0);
+            destination[written++] = new LayoutRect(x0, line.Top, width, line.Height);
+        }
+        return written;
+    }
+
+    /// <inheritdoc />
+    public int HitTestCaretIndex(string text, float x, float y, float fontSize, float maxWidth, TextParagraphStyle? style)
+    {
+        var safeText = text ?? string.Empty;
+        if (safeText.Length == 0) return 0;
+
+        var safeSize = fontSize > 0f && float.IsFinite(fontSize) ? fontSize : 14f;
+        var layoutW = float.IsFinite(maxWidth) && maxWidth > 0f ? maxWidth : UnconstrainedParagraphWidth;
+        var paragraph = GetOrBuildParagraph(safeText, safeSize, 0xFF000000u, layoutW, style);
+        var lines = BuildCaretLines(safeText, safeSize, layoutW, paragraph);
+        if (lines.Count == 0) return 0;
+
+        var targetLine = lines[0];
+        if (y >= lines[^1].Top + lines[^1].Height)
+        {
+            targetLine = lines[^1];
+        }
+        else if (y > 0f)
+        {
+            for (var i = 0; i < lines.Count; i++)
+            {
+                if (y < lines[i].Top + lines[i].Height)
+                {
+                    targetLine = lines[i];
+                    break;
+                }
+            }
+        }
+
+        var relX = x - targetLine.Left;
+        if (relX <= 0f) return targetLine.Start;
+
+        var lineSpan = safeText.AsSpan(targetLine.Start, Math.Max(0, targetLine.End - targetLine.Start));
+        var prevX = 0f;
+        var iChar = 0;
+        while (iChar < lineSpan.Length)
+        {
+            var step = (iChar + 1 < lineSpan.Length && char.IsHighSurrogate(lineSpan[iChar]) && char.IsLowSurrogate(lineSpan[iChar + 1])) ? 2 : 1;
+            var nextEnd = iChar + step;
+            var nextX = MeasureSubstringWithSkia(lineSpan[..nextEnd], safeSize, style);
+            if (relX < (prevX + nextX) * 0.5f)
+            {
+                return targetLine.Start + iChar;
+            }
+            prevX = nextX;
+            iChar = nextEnd;
+        }
+        return targetLine.End;
+    }
+
+    private readonly record struct SkiaCaretLine(int Start, int End, int EndWithNewline, float Top, float Height, float Left);
+
+    private static List<SkiaCaretLine> BuildCaretLines(string text, float fontSize, float layoutWidth, LaidOutParagraph paragraph)
+    {
+        var result = new List<SkiaCaretLine>(Math.Max(1, paragraph.Lines.Count));
+        var boxWidth = float.IsFinite(layoutWidth) && layoutWidth < UnconstrainedParagraphWidth * 0.5f
+            ? layoutWidth
+            : paragraph.MaxLineWidth;
+        var y = 0f;
+        var cursor = 0;
+
+        for (var li = 0; li < paragraph.Lines.Count; li++)
+        {
+            var line = paragraph.Lines[li];
+            // Advance past any wrap-trimmed leading spaces between previous line and this line's first run.
+            if (li > 0 && cursor < text.Length && line.Runs.Count > 0)
+            {
+                while (cursor < text.Length && text[cursor] == ' ' && (line.Runs[0].Text.Length == 0 || line.Runs[0].Text[0] != ' '))
+                {
+                    cursor++;
+                }
+            }
+
+            var lineStart = cursor;
+            var lineChars = 0;
+            for (var ri = 0; ri < line.Runs.Count; ri++)
+            {
+                lineChars += line.Runs[ri].Text.Length;
+            }
+            var lineEnd = Math.Min(text.Length, lineStart + lineChars);
+            var endWithNewline = lineEnd;
+            if (endWithNewline < text.Length)
+            {
+                if (text[endWithNewline] == '\r')
+                {
+                    endWithNewline++;
+                    if (endWithNewline < text.Length && text[endWithNewline] == '\n') endWithNewline++;
+                }
+                else if (text[endWithNewline] == '\n')
+                {
+                    endWithNewline++;
+                }
+            }
+
+            var left = paragraph.Alignment switch
+            {
+                TextAlignment.Center => MathF.Max(0f, (boxWidth - line.Width) * 0.5f),
+                TextAlignment.Right => MathF.Max(0f, boxWidth - line.Width),
+                _ => 0f
+            };
+            var h = line.Height > 0f ? line.Height : fontSize * 1.4f;
+            result.Add(new SkiaCaretLine(lineStart, lineEnd, endWithNewline, y, h, left));
+            y += h;
+            cursor = endWithNewline;
+        }
+
+        return result;
+    }
+
+    private static int FindCaretLineIndex(List<SkiaCaretLine> lines, int caretIndex)
+    {
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            if (caretIndex >= line.Start && caretIndex <= line.End)
+            {
+                return i;
+            }
+            if (caretIndex < line.Start)
+            {
+                return Math.Max(0, i - 1);
+            }
+        }
+        return lines.Count - 1;
+    }
+
+    private float MeasureSubstringWithSkia(ReadOnlySpan<char> slice, float fontSize, TextParagraphStyle? style)
+    {
+        if (slice.IsEmpty) return 0f;
+        var weight = style?.FontWeight ?? 500;
+        var fStyle = style?.FontStyle ?? TextFontStyle.Normal;
+        var tf = _fontManager.ResolveTypeface(style?.FontFamily, weight, fStyle);
+        using var font = CreateSkFont(tf, fontSize);
+        return font.MeasureText(slice);
     }
 
     private static SKColor ToSkColor(uint argb) => new(

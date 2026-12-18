@@ -1,0 +1,8 @@
+<Project>
+  <!-- Mirror NuGet buildTransitive/WowUI.Core.targets for in-repo ProjectReference apps and tests
+       so samples/ and tests/ exercise the exact same AOT/JIT/TrimmedJit configuration pipeline as external consumers. -->
+  <Import Project="$(MSBuildThisFileDirectory)src\WowUI.Core\buildTransitive\WowUI.Core.targets"
+          Condition="'$(_WowUiIsPackableLibrary)' != 'true'
+                 and '$(MSBuildProjectName)' != 'WowUI.LanguageServer'
+                 and '$(TargetFramework)' != 'netstandard2.0'" />
+</Project>

@@ -117,8 +117,14 @@ internal sealed class ImpellerRasterThread : IDisposable
 
             if (replacePending && _hasPendingFrame)
             {
-                // Coalesce stale intermediate resize frame without stalling the UI thread.
+                // Coalesce stale intermediate resize frame without stalling the UI thread,
+                // while preserving any retired native layer IDs so cached GPU display lists never leak.
                 var stale = _pendingFrame.Snapshot;
+                var staleRetired = stale.RetiredLayerIds;
+                for (var r = 0; r < staleRetired.Count; r++)
+                {
+                    snapshot.RetireLayer(staleRetired[r]);
+                }
                 stale.Clear();
                 if (_snapshotPool.Count < 4) _snapshotPool.Push(stale);
                 _hasPendingFrame = false;

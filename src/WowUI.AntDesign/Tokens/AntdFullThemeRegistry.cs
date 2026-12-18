@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using WowUI.Core;
 using WowUI.Style;
 
@@ -9,6 +10,29 @@ namespace WowUI.AntDesign;
 /// </summary>
 public static class AntdFullThemeRegistry
 {
+    private static readonly ConditionalWeakTable<NodeArena, List<Action<ResolvedTheme>>> ThemeListeners = new();
+
+    /// <summary>
+    /// Subscribes a vector-backed component in <paramref name="arena"/> to refresh theme-dependent
+    /// colors whenever <see cref="ApplyFullTheme(NodeArena, NodeId, in ResolvedTheme, StyleSheetCache, ConfigProvider?)"/>
+    /// or <see cref="RegisterAllStyleSheets"/> runs.
+    /// </summary>
+    internal static IDisposable SubscribeArenaTheme(NodeArena arena, Action<ResolvedTheme> onThemeApplied)
+    {
+        var list = ThemeListeners.GetValue(arena, static _ => new List<Action<ResolvedTheme>>(8));
+        list.Add(onThemeApplied);
+        return new ActionDisposable(() => list.Remove(onThemeApplied));
+    }
+
+    private static void NotifyArenaThemeApplied(NodeArena arena, in ResolvedTheme theme)
+    {
+        if (!ThemeListeners.TryGetValue(arena, out var list) || list.Count == 0) return;
+        var snapshot = list.ToArray();
+        for (var i = 0; i < snapshot.Length; i++)
+        {
+            snapshot[i](theme);
+        }
+    }
     /// <summary>Registers all Ant Design component stylesheets into <paramref name="coordinator"/>.</summary>
     public static void RegisterAllComponents(ThemeSwitchCoordinator coordinator, ConfigProvider? config = null)
     {
@@ -151,8 +175,8 @@ public static class AntdFullThemeRegistry
         RegisterAlias(arena, in theme, cache, AntAffix.StyleKey, in alias, AntAffix.GenerateStyles);
         RegisterAlias(arena, in theme, cache, AntConfigProvider.StyleKey, in alias, AntConfigProvider.GenerateStyles);
         RegisterAlias(arena, in theme, cache, AntApp.StyleKey, in alias, AntApp.GenerateStyles);
-        RegisterToken<TypographyToken>(arena, in theme, cache, AntLink.StyleKey, AntLink.GenerateStyles);
-        RegisterToken<SpaceToken>(arena, in theme, cache, AntSpaceCompact.StyleKey, AntSpaceCompact.GenerateStyles);
+        RegisterToken(arena, in theme, cache, AntLink.StyleKey, TypographyToken.FromAlias(in alias, in patches.Typography), patches.Typography.GetHash(), AntLink.GenerateStyles);
+        RegisterToken(arena, in theme, cache, AntSpaceCompact.StyleKey, SpaceToken.FromAlias(in alias, in patches.Space), patches.Space.GetHash(), AntSpaceCompact.GenerateStyles);
 
         // Layout
         RegisterToken<LayoutToken>(arena, in theme, cache, AntLayout.StyleKey, AntLayout.GenerateStyles);
@@ -206,10 +230,12 @@ public static class AntdFullThemeRegistry
         RegisterToken<CardToken>(arena, in theme, cache, AntCardGrid.StyleKey, AntCardGrid.GenerateStyles);
 
         // Data Entry extended + subcomponents
+        var inputToken = InputToken.FromAlias(in alias, in patches.Input);
+        var inputPatchHash = patches.Input.GetHash();
         RegisterToken<RateToken>(arena, in theme, cache, AntRate.StyleKey, AntRate.GenerateStyles);
         RegisterToken<SliderToken>(arena, in theme, cache, AntSlider.StyleKey, AntSlider.GenerateStyles);
-        RegisterToken<InputToken>(arena, in theme, cache, AntAutoComplete.StyleKey, AntAutoComplete.GenerateStyles);
-        RegisterToken<InputToken>(arena, in theme, cache, AntMentions.StyleKey, AntMentions.GenerateStyles);
+        RegisterToken(arena, in theme, cache, AntAutoComplete.StyleKey, in inputToken, inputPatchHash, AntAutoComplete.GenerateStyles);
+        RegisterToken(arena, in theme, cache, AntMentions.StyleKey, in inputToken, inputPatchHash, AntMentions.GenerateStyles);
         RegisterToken<ColorPickerToken>(arena, in theme, cache, AntColorPicker.StyleKey, AntColorPicker.GenerateStyles);
         RegisterToken<UploadToken>(arena, in theme, cache, AntUpload.StyleKey, AntUpload.GenerateStyles);
         RegisterToken<UploadToken>(arena, in theme, cache, AntUploadDragger.StyleKey, AntUploadDragger.GenerateStyles);
@@ -220,10 +246,29 @@ public static class AntdFullThemeRegistry
         RegisterToken<CascaderToken>(arena, in theme, cache, AntCascader.StyleKey, AntCascader.GenerateStyles);
         RegisterToken<CascaderToken>(arena, in theme, cache, AntTreeSelect.StyleKey, AntTreeSelect.GenerateStyles);
         RegisterToken<TransferToken>(arena, in theme, cache, AntTransfer.StyleKey, AntTransfer.GenerateStyles);
-        RegisterToken<InputToken>(arena, in theme, cache, AntTextArea.StyleKey, AntTextArea.GenerateStyles);
-        RegisterToken<InputToken>(arena, in theme, cache, AntInputPassword.StyleKey, AntInputPassword.GenerateStyles);
-        RegisterToken<InputToken>(arena, in theme, cache, AntInputSearch.StyleKey, AntInputSearch.GenerateStyles);
-        RegisterToken<InputToken>(arena, in theme, cache, AntInputOtp.StyleKey, AntInputOtp.GenerateStyles);
+        RegisterToken(arena, in theme, cache, AntTextArea.StyleKey, in inputToken, inputPatchHash, AntTextArea.GenerateStyles);
+        RegisterToken(arena, in theme, cache, AntInputPassword.StyleKey, in inputToken, inputPatchHash, AntInputPassword.GenerateStyles);
+        RegisterToken(arena, in theme, cache, AntInputSearch.StyleKey, in inputToken, inputPatchHash, AntInputSearch.GenerateStyles);
+        RegisterToken(arena, in theme, cache, AntInputOtp.StyleKey, in inputToken, inputPatchHash, AntInputOtp.GenerateStyles);
+
+        NotifyArenaThemeApplied(arena, in theme);
+    }
+
+    private static void RegisterToken<TToken>(
+        NodeArena arena,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        ComponentStyleKey key,
+        in TToken token,
+        uint patchHash,
+        TokenStyleFactory<TToken> factory)
+        where TToken : struct
+    {
+        var handle = cache.GetOrCreate(in theme, key, in token, patchHash, factory);
+        if (cache.TryGetSheet(handle, out var sheet) && sheet is not null)
+        {
+            StyleResolver.RegisterScopedStyleSheet(arena, sheet);
+        }
     }
 
     private static void RegisterAlias(

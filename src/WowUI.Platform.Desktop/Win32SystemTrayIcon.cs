@@ -79,6 +79,7 @@ public sealed unsafe partial class Win32SystemTrayIcon : ISystemTrayIcon
     private nint _hIcon;
     private bool _ownsHIcon;
     private bool _isVisible;
+    private bool _usesVersion4;
     private string _tooltip = "WowUI";
     private TrayIconImage? _icon;
     private bool _disposed;
@@ -132,7 +133,7 @@ public sealed unsafe partial class Win32SystemTrayIcon : ISystemTrayIcon
         {
             _isVisible = true;
             data.uTimeoutOrVersion = NOTIFYICON_VERSION_4;
-            _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
+            _usesVersion4 = Shell_NotifyIconW(NIM_SETVERSION, &data) != 0;
         }
         return ok;
     }
@@ -241,9 +242,9 @@ public sealed unsafe partial class Win32SystemTrayIcon : ISystemTrayIcon
         if (_disposed || !OperatingSystem.IsWindows() || _messageHwnd == 0) return false;
         uint msgCode = clickKind switch
         {
-            TrayClickKind.LeftClick => WM_LBUTTONUP,
+            TrayClickKind.LeftClick => _usesVersion4 ? NIN_SELECT : WM_LBUTTONUP,
             TrayClickKind.DoubleClick => WM_LBUTTONDBLCLK,
-            TrayClickKind.RightClick => WM_RBUTTONUP,
+            TrayClickKind.RightClick => _usesVersion4 ? WM_CONTEXTMENU : WM_RBUTTONUP,
             TrayClickKind.MiddleClick => WM_MBUTTONUP,
             _ => 0
         };
@@ -389,6 +390,13 @@ public sealed unsafe partial class Win32SystemTrayIcon : ISystemTrayIcon
         switch (eventCode)
         {
             case WM_LBUTTONUP:
+                // Under NOTIFYICON_VERSION_4, Explorer sends both WM_LBUTTONUP and NIN_SELECT for one click.
+                if (!_usesVersion4)
+                {
+                    Clicked?.Invoke(TrayClickKind.LeftClick);
+                }
+                break;
+
             case NIN_SELECT:
             case NIN_KEYSELECT:
                 Clicked?.Invoke(TrayClickKind.LeftClick);
@@ -403,6 +411,17 @@ public sealed unsafe partial class Win32SystemTrayIcon : ISystemTrayIcon
                 break;
 
             case WM_RBUTTONUP:
+                // Under NOTIFYICON_VERSION_4, Explorer sends both WM_RBUTTONUP and WM_CONTEXTMENU for one click.
+                if (!_usesVersion4)
+                {
+                    Clicked?.Invoke(TrayClickKind.RightClick);
+                    if (allowPopupMenu && _menuItems.Count > 0)
+                    {
+                        ShowNativeContextMenu();
+                    }
+                }
+                break;
+
             case WM_CONTEXTMENU:
                 Clicked?.Invoke(TrayClickKind.RightClick);
                 if (allowPopupMenu && _menuItems.Count > 0)
@@ -563,7 +582,13 @@ public sealed unsafe partial class Win32SystemTrayIcon : ISystemTrayIcon
                 dst[i + 3] = rgba[i + 3]; // A
             }
 
-            maskBmp = CreateBitmap(width, height, 1, 1, null);
+            // Provide a zero-initialized 1bpp AND mask so GDI never leaves uninitialized random bits in the icon mask.
+            var maskStride = ((width + 15) / 16) * 2;
+            var zeroMask = new byte[Math.Max(2, maskStride * height)];
+            fixed (byte* pMask = zeroMask)
+            {
+                maskBmp = CreateBitmap(width, height, 1, 1, pMask);
+            }
             if (maskBmp == 0) return 0;
 
             var info = new ICONINFO

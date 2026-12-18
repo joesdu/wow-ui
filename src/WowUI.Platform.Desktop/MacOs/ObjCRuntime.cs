@@ -181,11 +181,21 @@ public static unsafe partial class ObjCRuntime
 
     /// <summary>Retains an Objective-C object (<c>[obj retain]</c>).</summary>
     public static nint Retain(nint obj)
-        => obj != 0 ? SendIntPtr(obj, Sel("retain")) : 0;
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            throw new PlatformNotSupportedException("Objective-C runtime calls require macOS.");
+        }
+        return obj != 0 ? SendIntPtr(obj, Sel("retain")) : 0;
+    }
 
     /// <summary>Releases an Objective-C object (<c>[obj release]</c>).</summary>
     public static void Release(nint obj)
     {
+        if (!OperatingSystem.IsMacOS())
+        {
+            throw new PlatformNotSupportedException("Objective-C runtime calls require macOS.");
+        }
         if (obj != 0)
         {
             SendVoid(obj, Sel("release"));
@@ -198,6 +208,10 @@ public static unsafe partial class ObjCRuntime
     /// </summary>
     public static CGRect SendCGRect(nint receiver, nint selector)
     {
+        if (!OperatingSystem.IsMacOS())
+        {
+            throw new PlatformNotSupportedException("Objective-C runtime calls require macOS.");
+        }
         if (UsesStructReturnTrampoline(RuntimeInformation.ProcessArchitecture, sizeof(CGRect)))
         {
             objc_msgSend_stret_CGRect(out var rect, receiver, selector);
@@ -208,11 +222,22 @@ public static unsafe partial class ObjCRuntime
     }
 
     /// <summary>Pushes an Objective-C autorelease pool frame.</summary>
-    public static nint PushAutoreleasePool() => objc_autoreleasePoolPush();
+    public static nint PushAutoreleasePool()
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            throw new PlatformNotSupportedException("Objective-C runtime calls require macOS.");
+        }
+        return objc_autoreleasePoolPush();
+    }
 
     /// <summary>Pops an Objective-C autorelease pool frame.</summary>
     public static void PopAutoreleasePool(nint pool)
     {
+        if (!OperatingSystem.IsMacOS())
+        {
+            throw new PlatformNotSupportedException("Objective-C runtime calls require macOS.");
+        }
         if (pool != 0)
         {
             objc_autoreleasePoolPop(pool);

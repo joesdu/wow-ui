@@ -59,8 +59,6 @@ public sealed class HotReloadStyleEvaluationResult
 /// </summary>
 public static class HotReloadStyleEvaluator
 {
-    private static readonly char[] WhitespaceSeparators = [' ', '\t', '\r', '\n'];
-
     /// <summary>
     /// Compares two pre-parsed <see cref="WowUiDocument"/> snapshots to determine whether only &lt;style&gt; changed.
     /// </summary>
@@ -180,6 +178,10 @@ public static class HotReloadStyleEvaluator
         var effectiveScopeId = doc.StyleScoped ? scopeId : (ushort)0;
         var builder = new StyleSheetBuilder(effectiveScopeId, theme.ThemeHash);
         var token = theme.Alias;
+        var isCustomComponentToken = !string.IsNullOrWhiteSpace(doc.StyleTokenType)
+            && !string.Equals(doc.StyleTokenType.Trim(), "AliasToken", StringComparison.Ordinal)
+            && !string.Equals(doc.StyleTokenType.Trim(), "MapToken", StringComparison.Ordinal)
+            && !string.Equals(doc.StyleTokenType.Trim(), "SeedToken", StringComparison.Ordinal);
 
         for (var i = 0; i < doc.CssRules.Count; i++)
         {
@@ -192,14 +194,27 @@ public static class HotReloadStyleEvaluator
                     "WOWHR02",
                     $"Invalid CSS selector '{rule.Selector}': {selectorError}",
                     rule.Line));
+                hasFatalError = true;
                 continue;
             }
 
             for (var s = 0; s < selectors.Length; s++)
             {
                 var rb = builder.Rule(selectors[s]);
-                ApplyDeclarations(rb, rule.Declarations, in token, diagnostics);
+                if (!ApplyDeclarations(rb, rule.Declarations, in token, isCustomComponentToken, diagnostics))
+                {
+                    hasFatalError = true;
+                }
             }
+        }
+
+        if (hasFatalError)
+        {
+            return new HotReloadStyleEvaluationResult(
+                succeeded: false,
+                styleSheet: null,
+                diagnostics: diagnostics,
+                elapsedMs: ElapsedMs(startTimestamp, Stopwatch.GetTimestamp()));
         }
 
         var sheet = builder.Build();
@@ -215,6 +230,10 @@ public static class HotReloadStyleEvaluator
         if (!string.Equals(a.Namespace, b.Namespace, StringComparison.Ordinal)) return false;
         if (a.StyleScoped != b.StyleScoped) return false;
         if (!string.Equals(a.StyleTokenType, b.StyleTokenType, StringComparison.Ordinal)) return false;
+        if (!string.Equals(a.StyleLang, b.StyleLang, StringComparison.Ordinal)) return false;
+        if (!string.Equals(a.BaseType, b.BaseType, StringComparison.Ordinal)) return false;
+        if (!string.Equals(a.StyleKeyName, b.StyleKeyName, StringComparison.Ordinal)) return false;
+        if (a.CodeBehindHooks != b.CodeBehindHooks) return false;
         if (!string.Equals(NormalizeText(a.ScriptCode), NormalizeText(b.ScriptCode), StringComparison.Ordinal)) return false;
         if (!string.Equals(NormalizeText(a.TemplateRaw), NormalizeText(b.TemplateRaw), StringComparison.Ordinal)) return false;
 
@@ -222,6 +241,26 @@ public static class HotReloadStyleEvaluator
         for (var i = 0; i < a.Usings.Count; i++)
         {
             if (!string.Equals(a.Usings[i], b.Usings[i], StringComparison.Ordinal)) return false;
+        }
+
+        if (a.Imports.Count != b.Imports.Count) return false;
+        for (var i = 0; i < a.Imports.Count; i++)
+        {
+            if (!string.Equals(a.Imports[i].Alias, b.Imports[i].Alias, StringComparison.Ordinal) ||
+                !string.Equals(a.Imports[i].Target, b.Imports[i].Target, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        if (a.TypeParams.Count != b.TypeParams.Count) return false;
+        for (var i = 0; i < a.TypeParams.Count; i++)
+        {
+            if (!string.Equals(a.TypeParams[i].Name, b.TypeParams[i].Name, StringComparison.Ordinal) ||
+                !string.Equals(a.TypeParams[i].ConstraintClause, b.TypeParams[i].ConstraintClause, StringComparison.Ordinal))
+            {
+                return false;
+            }
         }
 
         if (a.Params.Count != b.Params.Count) return false;
@@ -246,47 +285,88 @@ public static class HotReloadStyleEvaluator
     private static bool HasBalancedBraces(string css)
     {
         var depth = 0;
-        var inComment = false;
+        var inBlockComment = false;
+        var inLineComment = false;
+        var quote = '\0';
         for (var i = 0; i < css.Length; i++)
         {
-            if (inComment)
+            var ch = css[i];
+            if (inLineComment)
             {
-                if (i + 1 < css.Length && css[i] == '*' && css[i + 1] == '/')
+                if (ch == '\r' || ch == '\n') inLineComment = false;
+                continue;
+            }
+            if (inBlockComment)
+            {
+                if (i + 1 < css.Length && ch == '*' && css[i + 1] == '/')
                 {
-                    inComment = false;
+                    inBlockComment = false;
                     i++;
                 }
                 continue;
             }
-
-            if (i + 1 < css.Length && css[i] == '/' && css[i + 1] == '*')
+            if (quote != '\0')
             {
-                inComment = true;
+                if (ch == '\\' && i + 1 < css.Length) { i++; continue; }
+                if (ch == quote) quote = '\0';
+                continue;
+            }
+
+            if (ch == '"' || ch == '\'')
+            {
+                quote = ch;
+                continue;
+            }
+            if (i + 1 < css.Length && ch == '/' && css[i + 1] == '*')
+            {
+                inBlockComment = true;
+                i++;
+                continue;
+            }
+            if (i + 1 < css.Length && ch == '/' && css[i + 1] == '/')
+            {
+                inLineComment = true;
                 i++;
                 continue;
             }
 
-            if (css[i] == '{') depth++;
-            else if (css[i] == '}')
+            if (ch == '{') depth++;
+            else if (ch == '}')
             {
                 depth--;
                 if (depth < 0) return false;
             }
         }
 
-        return depth == 0 && !inComment;
+        return depth == 0 && !inBlockComment && quote == '\0';
     }
 
-    private static void ApplyDeclarations(
+    private static bool ApplyDeclarations(
         StyleSheetBuilder.RuleBuilder rb,
         List<WowCssDeclaration> declarations,
         in AliasToken token,
+        bool isCustomComponentToken,
         List<HotReloadStyleDiagnostic> diagnostics)
     {
         var hasExplicitBorderColor = false;
         ColorRgba explicitBorderColor = default;
         var hasBorderWidth = false;
-        float borderWidth = 0f;
+        CssLength borderWidth = default;
+        var noFatalTokenError = true;
+
+        void RecordValueDiag(string propName, string rawValue, int line)
+        {
+            if (isCustomComponentToken && rawValue.Contains("token.", StringComparison.Ordinal))
+            {
+                diagnostics.Add(new HotReloadStyleDiagnostic(
+                    "WOWHR04",
+                    $"Custom component token expression '{rawValue}' for '{propName}' requires full hot reload; keeping previous valid stylesheet.",
+                    line));
+                noFatalTokenError = false;
+                return;
+            }
+            diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid {propName} '{rawValue}'.", line));
+        }
 
         for (var i = 0; i < declarations.Count; i++)
         {
@@ -303,66 +383,64 @@ public static class HotReloadStyleEvaluator
                     break;
 
                 case "width":
-                    if (TryEvaluateFloat(raw, in token, out var w)) rb.Width(w);
-                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid width '{raw}'.", d.Line));
+                    if (TryEvaluateLength(raw, in token, out var w)) rb.Width(w);
+                    else RecordValueDiag("width", raw, d.Line);
                     break;
 
                 case "height":
-                    if (TryEvaluateFloat(raw, in token, out var h)) rb.Height(h);
-                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid height '{raw}'.", d.Line));
+                    if (TryEvaluateLength(raw, in token, out var h)) rb.Height(h);
+                    else RecordValueDiag("height", raw, d.Line);
                     break;
 
                 case "gap":
-                    if (TryEvaluateFloat(raw, in token, out var gap)) rb.Gap(gap);
-                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid gap '{raw}'.", d.Line));
+                    if (TryEvaluateLength(raw, in token, out var gap)) rb.Gap(gap);
+                    else RecordValueDiag("gap", raw, d.Line);
                     break;
 
                 case "flex-grow":
                     if (TryEvaluateFloat(raw, in token, out var grow)) rb.FlexGrow(grow);
-                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid flex-grow '{raw}'.", d.Line));
+                    else RecordValueDiag("flex-grow", raw, d.Line);
                     break;
 
                 case "padding":
-                    if (!TryApplyPadding(rb, raw, in token))
-                    {
-                        diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid padding '{raw}'.", d.Line));
-                    }
+                    if (TryEvaluateEdgeInsets(raw, in token, out var pad)) rb.Padding(pad);
+                    else RecordValueDiag("padding", raw, d.Line);
                     break;
 
                 case "margin":
-                    if (TryEvaluateFloat(raw, in token, out var margin)) rb.Margin(margin);
-                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid margin '{raw}'.", d.Line));
+                    if (TryEvaluateEdgeInsets(raw, in token, out var margin)) rb.Margin(margin);
+                    else RecordValueDiag("margin", raw, d.Line);
                     break;
 
                 case "border-radius":
-                    if (TryEvaluateFloat(raw, in token, out var radius)) rb.BorderRadius(radius);
-                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid border-radius '{raw}'.", d.Line));
+                    if (TryEvaluateLength(raw, in token, out var radius)) rb.BorderRadius(radius);
+                    else RecordValueDiag("border-radius", raw, d.Line);
                     break;
 
                 case "font-size":
-                    if (TryEvaluateFloat(raw, in token, out var fontSize)) rb.FontSize(fontSize);
-                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid font-size '{raw}'.", d.Line));
+                    if (TryEvaluateLength(raw, in token, out var fontSize)) rb.FontSize(fontSize);
+                    else RecordValueDiag("font-size", raw, d.Line);
                     break;
 
                 case "font-weight":
                     if (TryEvaluateFontWeight(raw, in token, out var fontWeight)) rb.FontWeight(fontWeight);
-                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid font-weight '{raw}'.", d.Line));
+                    else RecordValueDiag("font-weight", raw, d.Line);
                     break;
 
                 case "line-height":
                     if (TryEvaluateFloat(raw, in token, out var lineHeight)) rb.LineHeight(lineHeight);
-                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid line-height '{raw}'.", d.Line));
+                    else RecordValueDiag("line-height", raw, d.Line);
                     break;
 
                 case "opacity":
                     if (TryEvaluateFloat(raw, in token, out var opacity)) rb.Opacity(opacity);
-                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid opacity '{raw}'.", d.Line));
+                    else RecordValueDiag("opacity", raw, d.Line);
                     break;
 
                 case "background":
                 case "background-color":
                     if (TryEvaluateColor(raw, in token, out var bg)) rb.Background(bg);
-                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid background color '{raw}'.", d.Line));
+                    else RecordValueDiag("background color", raw, d.Line);
                     break;
 
                 case "border-color":
@@ -374,19 +452,19 @@ public static class HotReloadStyleEvaluator
                     }
                     else
                     {
-                        diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid border-color '{raw}'.", d.Line));
+                        RecordValueDiag("border-color", raw, d.Line);
                     }
                     break;
 
                 case "border-width":
-                    if (TryEvaluateFloat(raw, in token, out var bw))
+                    if (TryEvaluateLength(raw, in token, out var bw))
                     {
                         hasBorderWidth = true;
                         borderWidth = bw;
                     }
                     else
                     {
-                        diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid border-width '{raw}'.", d.Line));
+                        RecordValueDiag("border-width", raw, d.Line);
                     }
                     break;
 
@@ -400,13 +478,13 @@ public static class HotReloadStyleEvaluator
                     }
                     else
                     {
-                        diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid border shorthand '{raw}'.", d.Line));
+                        RecordValueDiag("border shorthand", raw, d.Line);
                     }
                     break;
 
                 case "color":
                     if (TryEvaluateColor(raw, in token, out var fg)) rb.Color(fg);
-                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid color '{raw}'.", d.Line));
+                    else RecordValueDiag("color", raw, d.Line);
                     break;
 
                 case "justify-content":
@@ -441,35 +519,64 @@ public static class HotReloadStyleEvaluator
                 rb.BorderWidth(borderWidth);
             }
         }
+
+        return noFatalTokenError;
     }
 
-    private static bool TryApplyPadding(StyleSheetBuilder.RuleBuilder rb, string raw, in AliasToken token)
+    private static bool TryEvaluateLength(string raw, in AliasToken token, out CssLength length)
     {
-        if (TryEvaluateFloat(raw, in token, out var uniform))
+        var trimmed = raw.Trim();
+        if (TryEvaluateFloat(trimmed, in token, out var px))
         {
-            rb.Padding(uniform);
+            length = CssLength.Px(px);
             return true;
         }
+        return CssLength.TryParse(trimmed, out length);
+    }
 
-        var parts = raw.Split(WhitespaceSeparators, StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 2 &&
-            TryEvaluateFloat(parts[0], in token, out var vertical) &&
-            TryEvaluateFloat(parts[1], in token, out var horizontal))
+    private static bool TryEvaluateEdgeInsets(string raw, in AliasToken token, out CssEdgeInsets insets)
+    {
+        var parts = SplitTopLevelWhitespace(raw.Trim());
+        if (parts.Count == 1 && TryEvaluateLength(parts[0], in token, out var all))
         {
-            rb.Padding(vertical, horizontal);
+            insets = CssEdgeInsets.All(all);
             return true;
         }
-
+        if (parts.Count == 2 &&
+            TryEvaluateLength(parts[0], in token, out var v) &&
+            TryEvaluateLength(parts[1], in token, out var h))
+        {
+            insets = CssEdgeInsets.Symmetric(v, h);
+            return true;
+        }
+        if (parts.Count == 3 &&
+            TryEvaluateLength(parts[0], in token, out var t3) &&
+            TryEvaluateLength(parts[1], in token, out var h3) &&
+            TryEvaluateLength(parts[2], in token, out var b3))
+        {
+            insets = new CssEdgeInsets(t3, h3, b3, h3);
+            return true;
+        }
+        if (parts.Count == 4 &&
+            TryEvaluateLength(parts[0], in token, out var t4) &&
+            TryEvaluateLength(parts[1], in token, out var r4) &&
+            TryEvaluateLength(parts[2], in token, out var b4) &&
+            TryEvaluateLength(parts[3], in token, out var l4))
+        {
+            insets = new CssEdgeInsets(t4, r4, b4, l4);
+            return true;
+        }
+        insets = default;
         return false;
     }
 
-    private static bool TryParseBorderShorthand(string raw, in AliasToken token, out float width, out ColorRgba color)
+    private static bool TryParseBorderShorthand(string raw, in AliasToken token, out CssLength width, out ColorRgba color)
     {
-        width = 0f;
+        width = default;
         color = token.ColorBorder;
         var parts = SplitTopLevelWhitespace(raw);
         if (parts.Count < 2) return false;
-        if (!TryEvaluateFloat(parts[0], in token, out width)) return false;
+        if (!TryEvaluateLength(parts[0], in token, out width)) return false;
 
         var colorPart = parts[^1];
         return TryEvaluateColor(colorPart, in token, out color);
@@ -555,7 +662,7 @@ public static class HotReloadStyleEvaluator
         return float.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
     }
 
-    /// <summary>Evaluates a hex/rgb/rgba/transparent color literal, {token.*} expression, or LESS color expression without reflection.</summary>
+    /// <summary>Evaluates a hex/rgb/rgba/hsl/hsla/named color literal, {token.*} expression, or LESS color expression without reflection.</summary>
     public static bool TryEvaluateColor(string raw, in AliasToken token, out ColorRgba color)
     {
         var trimmed = raw.Trim();
@@ -565,9 +672,8 @@ public static class HotReloadStyleEvaluator
             return TryEvaluateColorExpression(expr, in token, out color);
         }
 
-        if (string.Equals(trimmed, "transparent", StringComparison.OrdinalIgnoreCase))
+        if (ColorRgba.TryParse(trimmed, out color))
         {
-            color = new ColorRgba(0, 0, 0, 0);
             return true;
         }
 
@@ -592,6 +698,27 @@ public static class HotReloadStyleEvaluator
         if (TryResolveTokenColor(expr, in token, out color))
         {
             return true;
+        }
+
+        // new ColorRgba(r, g, b, a) emitted by LESS compiler
+        if ((expr.StartsWith("new ColorRgba(", StringComparison.Ordinal) ||
+             expr.StartsWith("new global::WowUI.Style.ColorRgba(", StringComparison.Ordinal)) &&
+            expr.EndsWith(')'))
+        {
+            var openParen = expr.IndexOf('(');
+            var args = SplitTopLevelArgs(expr.Substring(openParen + 1, expr.Length - openParen - 2));
+            if (args.Count is 3 or 4 &&
+                byte.TryParse(args[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var cr) &&
+                byte.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var cg) &&
+                byte.TryParse(args[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var cb))
+            {
+                byte ca = 255;
+                if (args.Count == 3 || byte.TryParse(args[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out ca))
+                {
+                    color = new ColorRgba(cr, cg, cb, ca);
+                    return true;
+                }
+            }
         }
 
         // ColorRgba.FromHex("#RRGGBB")
@@ -713,6 +840,10 @@ public static class HotReloadStyleEvaluator
 
     private static bool TryResolveTokenFloat(string expr, in AliasToken token, out float value)
     {
+        if (expr.StartsWith("token.Alias.", StringComparison.Ordinal))
+        {
+            expr = string.Concat("token.", expr.AsSpan("token.Alias.".Length));
+        }
         switch (expr)
         {
             case "token.FontSize":
@@ -808,6 +939,10 @@ public static class HotReloadStyleEvaluator
 
     private static bool TryResolveTokenColor(string expr, in AliasToken token, out ColorRgba color)
     {
+        if (expr.StartsWith("token.Alias.", StringComparison.Ordinal))
+        {
+            expr = string.Concat("token.", expr.AsSpan("token.Alias.".Length));
+        }
         switch (expr)
         {
             case "token.ColorPrimary":

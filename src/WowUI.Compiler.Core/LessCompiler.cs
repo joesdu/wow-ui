@@ -573,12 +573,30 @@ public static class LessCompiler
             i++;
         }
 
-        // 'color:{token.X}', 'color: {token.X}', 'padding: 8px {token.X}', 'padding:8px {token.X}', 'margin:-4px {token.X}' -> declaration!
+        // 'color:{token.X}', 'color: {token.X}', 'padding: 8px {token.X}', 'padding:8px {token.X}', 'margin:-4px {token.X}', 'border:solid {token.X}' -> declaration!
         // 'button:hover' / 'div::before' -> starts with letter or ':' immediately after ':' -> selector!
         if (colonIdx == prefix.Length - 1) return true;
         var afterColon = prefix[colonIdx + 1];
         if (char.IsWhiteSpace(afterColon)) return true;
-        return !IsAsciiLetter(afterColon) && afterColon != ':';
+        if (afterColon == ':') return false;
+        if (!IsAsciiLetter(afterColon)) return true;
+
+        // Disambiguate 'border:solid {token.X}' (known CSS property) from 'button:hover { ... }' (tag + pseudo-class)
+        var propName = prefix.Substring(0, colonIdx).Trim();
+        return IsKnownCssPropertyName(propName);
+    }
+
+    private static bool IsKnownCssPropertyName(string propName)
+    {
+        var all = CssPropertyCatalog.AllSupportedPropertyNames;
+        for (var i = 0; i < all.Count; i++)
+        {
+            if (string.Equals(all[i], propName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static bool TryParseMixinDefinitionHeader(
@@ -1085,18 +1103,36 @@ public static class LessCompiler
             list.Add(new LessMixinEntry(def, this));
         }
 
-        public bool TryResolveMixins(string name, out List<LessMixinEntry>? entries)
+        public bool TryResolveMatchingMixin(
+            string name,
+            List<LessMixinArg> args,
+            out LessMixinEntry? matched,
+            out bool anyNameDefined)
         {
-            return TryResolveMixins(name, out entries, visited: null);
+            anyNameDefined = false;
+            return TryResolveMatchingMixin(name, args, out matched, ref anyNameDefined, visited: null);
         }
 
-        private bool TryResolveMixins(string name, out List<LessMixinEntry>? entries, HashSet<LessScope>? visited)
+        private bool TryResolveMatchingMixin(
+            string name,
+            List<LessMixinArg> args,
+            out LessMixinEntry? matched,
+            ref bool anyNameDefined,
+            HashSet<LessScope>? visited)
         {
             for (var s = this; s != null; s = s.Parent)
             {
-                if (s.Mixins.TryGetValue(name, out entries))
+                if (s.Mixins.TryGetValue(name, out var entries) && entries.Count > 0)
                 {
-                    return true;
+                    anyNameDefined = true;
+                    for (var i = entries.Count - 1; i >= 0; i--)
+                    {
+                        if (CanBindArguments(entries[i].Definition, args))
+                        {
+                            matched = entries[i];
+                            return true;
+                        }
+                    }
                 }
             }
 
@@ -1106,14 +1142,14 @@ public static class LessCompiler
                 {
                     visited ??= new HashSet<LessScope>();
                     if (visited.Add(s.FallbackParent) &&
-                        s.FallbackParent.TryResolveMixins(name, out entries, visited))
+                        s.FallbackParent.TryResolveMatchingMixin(name, args, out matched, ref anyNameDefined, visited))
                     {
                         return true;
                     }
                 }
             }
 
-            entries = null;
+            matched = null;
             return false;
         }
     }
@@ -1239,32 +1275,13 @@ public static class LessCompiler
         List<WowCssRule> outputRules,
         EvalContext ctx)
     {
-        if (!callerScope.TryResolveMixins(call.Name, out var candidates) || candidates is null || candidates.Count == 0)
+        if (!callerScope.TryResolveMatchingMixin(call.Name, call.Arguments, out var matched, out var anyNameDefined) || matched is null)
         {
             ctx.Diagnostics.Add(new WowDiagnostic(
                 "WOW013",
-                $"Undefined LESS mixin '.{call.Name}'.",
-                WowDiagnosticSeverity.Error,
-                call.Span));
-            return;
-        }
-
-        // Select matching overload (prefer last defined matching arity)
-        LessMixinEntry? matched = null;
-        for (var i = candidates.Count - 1; i >= 0; i--)
-        {
-            if (CanBindArguments(candidates[i].Definition, call.Arguments))
-            {
-                matched = candidates[i];
-                break;
-            }
-        }
-
-        if (matched is null)
-        {
-            ctx.Diagnostics.Add(new WowDiagnostic(
-                "WOW013",
-                $"No overload of LESS mixin '.{call.Name}' matches {call.Arguments.Count} argument(s).",
+                anyNameDefined
+                    ? $"No overload of LESS mixin '.{call.Name}' matches {call.Arguments.Count} argument(s)."
+                    : $"Undefined LESS mixin '.{call.Name}'.",
                 WowDiagnosticSeverity.Error,
                 call.Span));
             return;
@@ -1643,9 +1660,10 @@ public static class LessCompiler
         WowSourceSpan span,
         EvalContext ctx,
         bool allowBareSlash,
-        bool insideParens)
+        bool insideParens,
+        bool insideCalc = false)
     {
-        var left = ParseMultiplicative(tokens, ref idx, scope, span, ctx, allowBareSlash, insideParens);
+        var left = ParseMultiplicative(tokens, ref idx, scope, span, ctx, allowBareSlash, insideParens, insideCalc);
 
         while (idx < tokens.Count)
         {
@@ -1658,15 +1676,16 @@ public static class LessCompiler
                 break;
             }
 
-            // Only perform arithmetic on numeric/dynamic operands
-            if (left.Kind != LessEvalKind.Dimension && left.Kind != LessEvalKind.CSharpExpr)
+            // Only perform arithmetic on numeric/dynamic operands (or raw calc sub-expressions inside calc())
+            if (left.Kind != LessEvalKind.Dimension && left.Kind != LessEvalKind.CSharpExpr &&
+                !(insideCalc && left.Kind == LessEvalKind.RawText))
             {
                 break;
             }
 
             idx++;
-            var right = ParseMultiplicative(tokens, ref idx, scope, span, ctx, allowBareSlash, insideParens);
-            left = ApplyBinaryOp(tok.Kind == ValTokKind.Plus ? '+' : '-', left, right, span, ctx);
+            var right = ParseMultiplicative(tokens, ref idx, scope, span, ctx, allowBareSlash, insideParens, insideCalc);
+            left = ApplyBinaryOp(tok.Kind == ValTokKind.Plus ? '+' : '-', left, right, span, ctx, insideCalc);
         }
 
         return left;
@@ -1679,9 +1698,10 @@ public static class LessCompiler
         WowSourceSpan span,
         EvalContext ctx,
         bool allowBareSlash,
-        bool insideParens)
+        bool insideParens,
+        bool insideCalc = false)
     {
-        var left = ParseUnary(tokens, ref idx, scope, span, ctx, allowBareSlash, insideParens);
+        var left = ParseUnary(tokens, ref idx, scope, span, ctx, allowBareSlash, insideParens, insideCalc);
 
         while (idx < tokens.Count)
         {
@@ -1689,14 +1709,15 @@ public static class LessCompiler
             if (tok.Kind != ValTokKind.Star && tok.Kind != ValTokKind.Slash) break;
             if (tok.Kind == ValTokKind.Slash && !allowBareSlash && !insideParens) break;
 
-            if (left.Kind != LessEvalKind.Dimension && left.Kind != LessEvalKind.CSharpExpr)
+            if (left.Kind != LessEvalKind.Dimension && left.Kind != LessEvalKind.CSharpExpr &&
+                !(insideCalc && left.Kind == LessEvalKind.RawText))
             {
                 break;
             }
 
             idx++;
-            var right = ParseUnary(tokens, ref idx, scope, span, ctx, allowBareSlash, insideParens);
-            left = ApplyBinaryOp(tok.Kind == ValTokKind.Star ? '*' : '/', left, right, span, ctx);
+            var right = ParseUnary(tokens, ref idx, scope, span, ctx, allowBareSlash, insideParens, insideCalc);
+            left = ApplyBinaryOp(tok.Kind == ValTokKind.Star ? '*' : '/', left, right, span, ctx, insideCalc);
         }
 
         return left;
@@ -1709,7 +1730,8 @@ public static class LessCompiler
         WowSourceSpan span,
         EvalContext ctx,
         bool allowBareSlash,
-        bool insideParens)
+        bool insideParens,
+        bool insideCalc = false)
     {
         if (idx < tokens.Count && (tokens[idx].Kind == ValTokKind.Minus || tokens[idx].Kind == ValTokKind.Plus))
         {
@@ -1722,7 +1744,7 @@ public static class LessCompiler
                  tokens[idx + 1].Kind == ValTokKind.CSharpBrace))
             {
                 idx++;
-                var operand = ParseUnary(tokens, ref idx, scope, span, ctx, allowBareSlash, insideParens);
+                var operand = ParseUnary(tokens, ref idx, scope, span, ctx, allowBareSlash, insideParens, insideCalc);
                 if (!isNeg) return operand;
                 if (operand.Kind == LessEvalKind.Dimension)
                 {
@@ -1736,7 +1758,7 @@ public static class LessCompiler
             }
         }
 
-        return ParsePrimary(tokens, ref idx, scope, span, ctx, allowBareSlash);
+        return ParsePrimary(tokens, ref idx, scope, span, ctx, allowBareSlash, insideCalc);
     }
 
     private static LessEvalValue ParsePrimary(
@@ -1745,7 +1767,8 @@ public static class LessCompiler
         LessScope scope,
         WowSourceSpan span,
         EvalContext ctx,
-        bool allowBareSlash)
+        bool allowBareSlash,
+        bool insideCalc = false)
     {
         if (idx >= tokens.Count || tokens[idx].Kind == ValTokKind.End)
         {
@@ -1781,7 +1804,7 @@ public static class LessCompiler
 
             case ValTokKind.LParen:
                 idx++;
-                var inner = ParseAdditive(tokens, ref idx, scope, span, ctx, allowBareSlash: true, insideParens: true);
+                var inner = ParseAdditive(tokens, ref idx, scope, span, ctx, allowBareSlash: true, insideParens: true, insideCalc: insideCalc);
                 if (idx < tokens.Count && tokens[idx].Kind == ValTokKind.RParen)
                 {
                     idx++;
@@ -1793,6 +1816,10 @@ public static class LessCompiler
                         "Unclosed '(' in LESS expression.",
                         WowDiagnosticSeverity.Error,
                         span));
+                }
+                if (insideCalc && inner.Kind == LessEvalKind.RawText && !string.IsNullOrEmpty(inner.Text))
+                {
+                    return LessEvalValue.FromRaw("(" + inner.Text + ")");
                 }
                 return inner;
 
@@ -1855,6 +1882,7 @@ public static class LessCompiler
             var sb = new StringBuilder("calc(");
             var depth = 1;
             var first = true;
+            var expectValue = true;
             while (idx < tokens.Count && tokens[idx].Kind != ValTokKind.End && depth > 0)
             {
                 var t = tokens[idx];
@@ -1863,37 +1891,36 @@ public static class LessCompiler
                     depth--;
                     idx++;
                     if (depth > 0) sb.Append(')');
+                    expectValue = false;
                     continue;
                 }
-                if (t.Kind == ValTokKind.LParen)
-                {
-                    if (!first && t.PrecededBySpace) sb.Append(' ');
-                    sb.Append('(');
-                    depth++;
-                    idx++;
-                    first = false;
-                    continue;
-                }
-                if (t.Kind == ValTokKind.Plus || t.Kind == ValTokKind.Minus)
+                if ((t.Kind == ValTokKind.Plus || t.Kind == ValTokKind.Minus) && !expectValue)
                 {
                     sb.Append(' ').Append(t.Text).Append(' ');
                     idx++;
                     first = true;
+                    expectValue = true;
                     continue;
                 }
-                // Evaluate multiplicative sub-expression (e.g. @pad * 2 -> 24px) inside calc()
-                if (t.Kind == ValTokKind.Variable || t.Kind == ValTokKind.Number || t.Kind == ValTokKind.CSharpBrace)
+                // Evaluate unary/multiplicative/parenthesized sub-expression (e.g. -10px, @pad * 2, 2 * (10% + 4px)) inside calc()
+                if (t.Kind == ValTokKind.Variable ||
+                    t.Kind == ValTokKind.Number ||
+                    t.Kind == ValTokKind.CSharpBrace ||
+                    t.Kind == ValTokKind.LParen ||
+                    (expectValue && (t.Kind == ValTokKind.Minus || t.Kind == ValTokKind.Plus)))
                 {
                     if (!first && t.PrecededBySpace) sb.Append(' ');
-                    var term = ParseMultiplicative(tokens, ref idx, scope, span, ctx, allowBareSlash: true, insideParens: false);
+                    var term = ParseMultiplicative(tokens, ref idx, scope, span, ctx, allowBareSlash: true, insideParens: false, insideCalc: true);
                     sb.Append(term.ToCssString());
                     first = false;
+                    expectValue = false;
                     continue;
                 }
                 if (!first && t.PrecededBySpace) sb.Append(' ');
                 sb.Append(t.Text);
                 idx++;
                 first = false;
+                expectValue = t.Kind == ValTokKind.Star || t.Kind == ValTokKind.Slash;
             }
             sb.Append(')');
             return LessEvalValue.FromRaw(sb.ToString());
@@ -2178,8 +2205,15 @@ public static class LessCompiler
         LessEvalValue left,
         LessEvalValue right,
         WowSourceSpan span,
-        EvalContext ctx)
+        EvalContext ctx,
+        bool insideCalc = false)
     {
+        // Inside CSS calc(), preserve mixed-unit or parenthesized raw expressions for runtime CSS calc() evaluation.
+        if (insideCalc && (left.Kind == LessEvalKind.RawText || right.Kind == LessEvalKind.RawText))
+        {
+            return LessEvalValue.FromRaw($"{left.ToCssString()} {op} {right.ToCssString()}");
+        }
+
         // Dynamic {token.*} arithmetic lowering
         if (left.Kind == LessEvalKind.CSharpExpr || right.Kind == LessEvalKind.CSharpExpr)
         {
@@ -2252,6 +2286,10 @@ public static class LessCompiler
             if (string.Equals(lUnit, rUnit, StringComparison.OrdinalIgnoreCase)) resultUnit = lUnit;
             else if (lUnit.Length == 0) resultUnit = rUnit;
             else if (rUnit.Length == 0) resultUnit = lUnit;
+            else if (insideCalc)
+            {
+                return LessEvalValue.FromRaw($"{left.ToCssString()} {op} {right.ToCssString()}");
+            }
             else
             {
                 ctx.Diagnostics.Add(new WowDiagnostic(

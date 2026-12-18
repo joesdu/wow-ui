@@ -151,7 +151,15 @@ public sealed class IosClipboard : IClipboard
                 return false;
             }
 
-            IosObjcRuntime.MsgSendVoidNint(pasteboard, IosObjcRuntime.RegisterSelector("setString:"), 0);
+            // UIPasteboard.setString: rejects nil with NSInvalidArgumentException; clear via setItems:@[].
+            var arrayCls = IosObjcRuntime.GetClass("NSArray");
+            var emptyArray = arrayCls != 0 ? IosObjcRuntime.MsgSendNint(arrayCls, IosObjcRuntime.RegisterSelector("array")) : 0;
+            if (emptyArray == 0)
+            {
+                return false;
+            }
+
+            IosObjcRuntime.MsgSendVoidNint(pasteboard, IosObjcRuntime.RegisterSelector("setItems:"), emptyArray);
             return true;
         }
         finally

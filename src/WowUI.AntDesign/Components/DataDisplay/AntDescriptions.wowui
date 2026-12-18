@@ -14,6 +14,7 @@
 <template>
   <div class="ant-descriptions"
        class:ant-descriptions-bordered={Bordered}
+       class:ant-descriptions-middle={Size == AntDescriptionsSize.Middle}
        class:ant-descriptions-small={Size == AntDescriptionsSize.Small}>
     @if (!string.IsNullOrEmpty(Title) || HasSlot("extra")) {
       <div class="ant-descriptions-header">
@@ -28,6 +29,7 @@
         <div class="ant-descriptions-row">
           @for (var cell in row.Cells; key: cell.Key) {
             <div class="ant-descriptions-cell"
+                 data-span={Math.Clamp(cell.Item.Span, 1, Math.Max(1, Column))}
                  class:ant-descriptions-vertical={Layout == AntDescriptionsLayout.Vertical}>
               <div class="ant-descriptions-item-label">
                 <text class="ant-descriptions-label-text">{FormatLabel(cell.Item.Label)}</text>
@@ -87,6 +89,14 @@
     flex-direction: column;
     align-items: flex-start;
   }
+}
+
+.ant-descriptions-cell[data-span="2"] { flex-grow: 2; }
+.ant-descriptions-cell[data-span="3"] { flex-grow: 3; }
+.ant-descriptions-cell[data-span="4"] { flex-grow: 4; }
+
+.ant-descriptions-middle .ant-descriptions-cell {
+  padding: 12px 16px;
 }
 
 .ant-descriptions-small .ant-descriptions-cell {

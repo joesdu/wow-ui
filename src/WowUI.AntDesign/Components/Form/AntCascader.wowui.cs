@@ -1,5 +1,6 @@
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
@@ -23,15 +24,23 @@ public sealed record AntCascaderOption(
 /// rendering multi-level cascading menus in <see cref="PortalOverlayManager"/> with Click/Hover expansion,
 /// <see cref="ChangeOnSelect"/>, full-path search flattening, and customizable <see cref="DisplayRender"/>.
 /// </summary>
-public partial class AntCascader
+public partial class AntCascader : IAntFormStatusTarget
 {
     private readonly ScopedState<string[]> _selectedPath = new(Array.Empty<string>());
+    private readonly ScopedState<List<string[]>> _multiplePaths = new(new List<string[]>());
     private readonly List<string> _activeExpandPath = new();
+    private string _searchQuery = string.Empty;
     private NodeId _triggerNode = NodeId.None;
     private PortalOverlayManager? _overlayManager;
     private PortalOverlayManager? _activeOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _openEntry;
+
+    /// <summary>Validation status highlight (<c>Default</c>, <c>Warning</c>, or <c>Error</c>).</summary>
+    public AntFormStatus Status { get; set; } = AntFormStatus.Default;
+
+    /// <summary>All selected paths when <see cref="Multiple"/> is <see langword="true"/>.</summary>
+    public IReadOnlyList<string[]> SelectedPaths => _multiplePaths.Value;
 
     /// <summary>Root cascader option tree.</summary>
     public IReadOnlyList<AntCascaderOption> Options { get; set; } = Array.Empty<AntCascaderOption>();
@@ -168,47 +177,141 @@ public partial class AntCascader
                 arena.ToggleClass(menus, clsMenus, true);
                 c.AttachChild(host, menus, before);
 
-                for (var colIdx = 0; colIdx < columns.Count; colIdx++)
+                if (ShowSearch)
                 {
-                    var depth = colIdx;
-                    var colOptions = columns[colIdx];
+                    var searchInput = new AntInput(_searchQuery)
+                    {
+                        Placeholder = "Search...",
+                        Size = AntControlSize.Small,
+                        AllowClear = true
+                    };
+                    searchInput.ValueChanged += next =>
+                    {
+                        _searchQuery = next;
+                        RebuildDropdown();
+                    };
+                    var theme = CurrentTheme;
+                    var cache = ResolveStyleCache();
+                    c.MountChild(searchInput, menus, ref d);
+                    searchInput.ApplyTheme(arena, in theme, cache);
+                }
+
+                if (ShowSearch && !string.IsNullOrWhiteSpace(_searchQuery))
+                {
+                    var matches = SearchPaths(_searchQuery);
                     var col = c.CreateElement(ElementTag.ScrollView, "ant-cascader-menu");
                     StyleResolver.SetNodeScope(arena, col, StyleKey.ScopeId);
                     arena.ToggleClass(col, clsMenu, true);
                     arena.AppendChild(menus, col);
-
-                    for (var i = 0; i < colOptions.Count; i++)
+                    var scroller = new ScrollViewController(arena, col, ScrollPhysicsProfile.DesktopSmooth, OverflowMode.Hidden, OverflowMode.Scroll, attachWheelListener: false);
+                    d.Add(scroller);
+                    void OnSearchWheel(RoutedEvent evt)
                     {
-                        var opt = colOptions[i];
-                        var isAct = depth < _activeExpandPath.Count && string.Equals(_activeExpandPath[depth], opt.Value, StringComparison.Ordinal);
+                        if (evt.DeltaY == 0f) return;
+                        scroller.ScrollTo(0f, scroller.ScrollOffsetY + evt.DeltaY, animated: false);
+                        evt.StopPropagation();
+                    }
+                    arena.AddEventListener(col, EventKind.Scroll, OnSearchWheel);
+                    d.Add(new ActionDisposable(() => { if (arena.IsAlive(col)) arena.RemoveEventListener(col, EventKind.Scroll, OnSearchWheel); }));
+
+                    for (var i = 0; i < matches.Count; i++)
+                    {
+                        var match = matches[i];
                         var btn = c.CreateElement(ElementTag.Button, "ant-cascader-menu-item");
                         StyleResolver.SetNodeScope(arena, btn, StyleKey.ScopeId);
                         arena.ToggleClass(btn, clsItem, true);
-                        arena.ToggleClass(btn, clsActive, isAct);
-                        arena.SetStateFlag(btn, ElementStateFlags.Disabled, opt.Disabled);
                         arena.AppendChild(col, btn);
-                        _ = c.CreateText(btn, opt.Label, "ant-cascader-item-label");
-
-                        if (opt.Children is { Count: > 0 })
+                        _ = c.CreateText(btn, match.DisplayLabel, "ant-cascader-item-label");
+                        void OnPickMatch(RoutedEvent _)
                         {
-                            c.MountChild(new AntIcon { Name = AntIconName.Right, Size = 11f }, btn, ref d);
+                            CommitPathSelection(match.Values);
+                            if (!Multiple) CloseDropdown();
+                            else RebuildDropdown();
                         }
-
-                        void OnClick(RoutedEvent _) => ActivateOption(depth, opt, fromHover: false);
-                        arena.AddEventListener(btn, EventKind.Click, OnClick);
-                        d.Add(new ActionDisposable(() => { if (arena.IsAlive(btn)) arena.RemoveEventListener(btn, EventKind.Click, OnClick); }));
-
-                        if (ExpandTrigger == AntCascaderExpandTrigger.Hover && opt.Children is { Count: > 0 })
+                        arena.AddEventListener(btn, EventKind.Click, OnPickMatch);
+                        d.Add(new ActionDisposable(() => { if (arena.IsAlive(btn)) arena.RemoveEventListener(btn, EventKind.Click, OnPickMatch); }));
+                    }
+                }
+                else
+                {
+                    for (var colIdx = 0; colIdx < columns.Count; colIdx++)
+                    {
+                        var depth = colIdx;
+                        var colOptions = columns[colIdx];
+                        var col = c.CreateElement(ElementTag.ScrollView, "ant-cascader-menu");
+                        StyleResolver.SetNodeScope(arena, col, StyleKey.ScopeId);
+                        arena.ToggleClass(col, clsMenu, true);
+                        arena.AppendChild(menus, col);
+                        var scroller = new ScrollViewController(arena, col, ScrollPhysicsProfile.DesktopSmooth, OverflowMode.Hidden, OverflowMode.Scroll, attachWheelListener: false);
+                        d.Add(scroller);
+                        void OnColWheel(RoutedEvent evt)
                         {
-                            void OnHover(RoutedEvent _) => ActivateOption(depth, opt, fromHover: true);
-                            arena.AddEventListener(btn, EventKind.PointerEnter, OnHover);
-                            d.Add(new ActionDisposable(() => { if (arena.IsAlive(btn)) arena.RemoveEventListener(btn, EventKind.PointerEnter, OnHover); }));
+                            if (evt.DeltaY == 0f) return;
+                            scroller.ScrollTo(0f, scroller.ScrollOffsetY + evt.DeltaY, animated: false);
+                            evt.StopPropagation();
+                        }
+                        arena.AddEventListener(col, EventKind.Scroll, OnColWheel);
+                        d.Add(new ActionDisposable(() => { if (arena.IsAlive(col)) arena.RemoveEventListener(col, EventKind.Scroll, OnColWheel); }));
+
+                        for (var i = 0; i < colOptions.Count; i++)
+                        {
+                            var opt = colOptions[i];
+                            var isAct = depth < _activeExpandPath.Count && string.Equals(_activeExpandPath[depth], opt.Value, StringComparison.Ordinal);
+                            var btn = c.CreateElement(ElementTag.Button, "ant-cascader-menu-item");
+                            StyleResolver.SetNodeScope(arena, btn, StyleKey.ScopeId);
+                            arena.ToggleClass(btn, clsItem, true);
+                            arena.ToggleClass(btn, clsActive, isAct);
+                            arena.SetStateFlag(btn, ElementStateFlags.Disabled, opt.Disabled);
+                            arena.AppendChild(col, btn);
+                            _ = c.CreateText(btn, opt.Label, "ant-cascader-item-label");
+
+                            if (opt.Children is { Count: > 0 })
+                            {
+                                c.MountChild(new AntIcon { Name = AntIconName.Right, Size = 11f }, btn, ref d);
+                            }
+
+                            void OnClick(RoutedEvent _) => ActivateOption(depth, opt, fromHover: false);
+                            arena.AddEventListener(btn, EventKind.Click, OnClick);
+                            d.Add(new ActionDisposable(() => { if (arena.IsAlive(btn)) arena.RemoveEventListener(btn, EventKind.Click, OnClick); }));
+
+                            if (ExpandTrigger == AntCascaderExpandTrigger.Hover && opt.Children is { Count: > 0 })
+                            {
+                                void OnHover(RoutedEvent _) => ActivateOption(depth, opt, fromHover: true);
+                                arena.AddEventListener(btn, EventKind.PointerEnter, OnHover);
+                                d.Add(new ActionDisposable(() => { if (arena.IsAlive(btn)) arena.RemoveEventListener(btn, EventKind.PointerEnter, OnHover); }));
+                            }
                         }
                     }
                 }
                 StyleResolver.ResolveTree(arena, menus);
             },
-            onClosed: (_, _) => _openEntry = null);
+            onClosed: (_, _) => { _openEntry = null; _searchQuery = string.Empty; });
+    }
+
+    private void CommitPathSelection(string[] committed)
+    {
+        if (Multiple)
+        {
+            var nextList = new List<string[]>(_multiplePaths.Peek());
+            var existingIdx = -1;
+            for (var i = 0; i < nextList.Count; i++)
+            {
+                if (nextList[i].AsSpan().SequenceEqual(committed))
+                {
+                    existingIdx = i;
+                    break;
+                }
+            }
+            if (existingIdx >= 0) nextList.RemoveAt(existingIdx);
+            else nextList.Add(committed);
+            _multiplePaths.Value = nextList;
+            _selectedPath.Value = nextList.Count > 0 ? nextList[^1] : Array.Empty<string>();
+        }
+        else
+        {
+            _selectedPath.Value = committed;
+        }
+        OnChange?.Invoke(_selectedPath.Peek());
     }
 
     private void ActivateOption(int depth, AntCascaderOption opt, bool fromHover)
@@ -221,8 +324,7 @@ public partial class AntCascader
         if (!hasChildren || (!fromHover && ChangeOnSelect))
         {
             var committed = _activeExpandPath.ToArray();
-            _selectedPath.Value = committed;
-            OnChange?.Invoke(committed);
+            CommitPathSelection(committed);
             if (!hasChildren && !Multiple)
             {
                 CloseDropdown();
@@ -334,6 +436,7 @@ public partial class AntCascader
             _activeOverlays = null;
             _ownedPortalRoot = NodeId.None;
         }));
+        ApplyRootSemantics(arena, rootNode, role: SemanticsRole.Button, name: !string.IsNullOrEmpty(Placeholder) ? Placeholder : "Cascader", isEnabled: !Disabled, isFocusable: !Disabled);
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
 

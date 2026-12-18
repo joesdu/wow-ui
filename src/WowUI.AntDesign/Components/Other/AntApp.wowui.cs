@@ -260,6 +260,7 @@ public partial class AntApp
             Title = options.Title,
             OkText = options.OkText ?? locale.OkText,
             CancelText = options.CancelText ?? locale.CancelText,
+            ShowCancel = options.ShowCancel,
             Closable = options.Closable,
             MaskClosable = options.MaskClosable,
             Width = options.Width,

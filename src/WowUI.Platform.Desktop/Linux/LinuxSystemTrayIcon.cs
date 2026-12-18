@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using WowUI.Platform.Abstractions;
@@ -208,104 +207,22 @@ public sealed class LinuxSystemTrayIcon : ISystemTrayIcon
 
     private sealed class DbusLinuxTrayDriver : ILinuxTrayDriver
     {
-        private bool _registered;
-        private string? _serviceName;
+        // Note: Exporting a live org.kde.StatusNotifierItem + com.canonical.dbusmenu service requires
+        // an in-process persistent Session D-Bus connection (libdbus/sd-bus). Report LinuxTrayBackendKind.None
+        // honestly instead of faking Show()==true until the in-process D-Bus service export is wired.
+        public LinuxTrayBackendKind BackendKind => LinuxTrayBackendKind.None;
 
-        public DbusLinuxTrayDriver()
-        {
-            var session = LinuxSessionDetector.Detect();
-            var hasWatcher = ProbeStatusNotifierWatcher();
-            var hasX11 = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"));
-            BackendKind = ResolveBackend(session.Backend, hasWatcher, hasX11);
-        }
-
-        public LinuxTrayBackendKind BackendKind { get; }
-
-#pragma warning disable CS0067
-        public event Action<TrayClickKind>? Clicked;
-        public event Action<string>? MenuItemActivated;
-#pragma warning restore CS0067
+        public event Action<TrayClickKind>? Clicked { add { } remove { } }
+        public event Action<string>? MenuItemActivated { add { } remove { } }
 
         public bool RegisterItem(string serviceName, string objectPath, string tooltip, TrayIconImage? icon, IReadOnlyList<TrayMenuItem> menuItems)
-        {
-            if (BackendKind == LinuxTrayBackendKind.None) return false;
-            _serviceName = serviceName;
-            if (BackendKind == LinuxTrayBackendKind.StatusNotifierItem)
-            {
-                _ = TryInvokeGdbus(
-                    "--session",
-                    "--dest", "org.kde.StatusNotifierWatcher",
-                    "--object-path", "/StatusNotifierWatcher",
-                    "--method", "org.kde.StatusNotifierWatcher.RegisterStatusNotifierItem",
-                    serviceName);
-            }
-            _registered = true;
-            return true;
-        }
+            => false;
 
-        public bool UnregisterItem()
-        {
-            _registered = false;
-            _serviceName = null;
-            return true;
-        }
+        public bool UnregisterItem() => true;
 
         public void UpdateTooltip(string tooltip) { }
         public void UpdateIcon(TrayIconImage icon) { }
         public void UpdateMenu(IReadOnlyList<TrayMenuItem> menuItems) { }
-
-        private static bool ProbeStatusNotifierWatcher()
-        {
-            if (!OperatingSystem.IsLinux()) return false;
-            return TryInvokeGdbus(
-                "--session",
-                "--dest", "org.freedesktop.DBus",
-                "--object-path", "/org/freedesktop/DBus",
-                "--method", "org.freedesktop.DBus.NameHasOwner",
-                "org.kde.StatusNotifierWatcher",
-                expectTrueOutput: true);
-        }
-
-        private static bool TryInvokeGdbus(
-            string a0, string a1, string a2, string a3, string a4, string a5, string a6, string a7,
-            bool expectTrueOutput = false)
-        {
-            try
-            {
-                var psi = new ProcessStartInfo
-                {
-                    FileName = "gdbus",
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                psi.ArgumentList.Add("call");
-                psi.ArgumentList.Add(a0);
-                psi.ArgumentList.Add(a1);
-                psi.ArgumentList.Add(a2);
-                psi.ArgumentList.Add(a3);
-                psi.ArgumentList.Add(a4);
-                psi.ArgumentList.Add(a5);
-                psi.ArgumentList.Add(a6);
-                psi.ArgumentList.Add(a7);
-
-                using var proc = Process.Start(psi);
-                if (proc is null || !proc.WaitForExit(1500) || proc.ExitCode != 0) return false;
-                if (!expectTrueOutput) return true;
-                var stdout = proc.StandardOutput.ReadToEnd();
-                return stdout.Contains("true", StringComparison.OrdinalIgnoreCase);
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        public void Dispose()
-        {
-            if (_registered) _ = UnregisterItem();
-            _ = _serviceName;
-        }
+        public void Dispose() { }
     }
 }

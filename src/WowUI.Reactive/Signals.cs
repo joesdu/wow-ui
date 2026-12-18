@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using WowUI.Core;
 
 namespace WowUI.Reactive;
 
@@ -18,6 +19,11 @@ public interface IReactiveObserver
 internal interface IReactiveCheckObserver : IReactiveObserver
 {
     void MarkCheck();
+}
+
+internal interface IReactiveNotifiedResettable
+{
+    void ResetSubscribersNotified();
 }
 
 /// <summary>A node that can be read inside a tracking scope, exposes a monotonic version, and notifies subscribers.</summary>
@@ -270,6 +276,7 @@ public sealed class ReactiveScheduler
     private readonly List<IReactiveObserver> _batchedQueue = new();
     private readonly HashSet<IReactiveObserver> _batchedSet = new();
     private readonly Queue<Action> _uiFrameActions = new();
+    private readonly List<IReactiveNotifiedResettable> _notifiedComputeds = new();
     private readonly Lock _actionLock = new();
 
     private int _batchDepth;
@@ -289,6 +296,58 @@ public sealed class ReactiveScheduler
 
     /// <summary>Total observer notifications enqueued on this scheduler.</summary>
     public long TotalNotifications => Volatile.Read(ref _totalNotifications);
+
+    /// <summary>Raised whenever <see cref="PostToFrame"/> enqueues external/async work so an idle OS event loop wakes promptly.</summary>
+    public event Action? FrameWorkEnqueued;
+
+    /// <summary>True when one or more cross-thread or async continuations are waiting to run in <see cref="FlushFrame"/>.</summary>
+    public bool HasPendingFrameActions
+    {
+        get
+        {
+            lock (_actionLock)
+            {
+                return _uiFrameActions.Count > 0;
+            }
+        }
+    }
+
+    /// <summary>Creates an <see cref="IUiDispatcher"/> marshalling async continuations onto this scheduler's <see cref="PostToFrame"/>.</summary>
+    public IUiDispatcher CreateDispatcher(Action? wakeUiLoop = null)
+        => new UiDispatcher(PostToFrame, wakeUiLoop, _ownerThreadId);
+
+    /// <summary>
+    /// Executes <paramref name="func"/> without registering any signal reads on the current thread's active tracker.
+    /// Zero-allocation helper for untracked reads inside reactive scopes.
+    /// </summary>
+    public static T RunUntracked<T>(Func<T> func)
+    {
+        ArgumentNullException.ThrowIfNull(func);
+        var previous = t_activeTracker;
+        t_activeTracker = null;
+        try
+        {
+            return func();
+        }
+        finally
+        {
+            t_activeTracker = previous;
+        }
+    }
+
+    internal void RegisterNotifiedComputed(IReactiveNotifiedResettable computed)
+    {
+        _notifiedComputeds.Add(computed);
+    }
+
+    private void ResetNotifiedComputeds()
+    {
+        for (var i = 0; i < _notifiedComputeds.Count; i++)
+        {
+            _notifiedComputeds[i].ResetSubscribersNotified();
+        }
+        _notifiedComputeds.Clear();
+    }
 
     /// <summary>Number of live (undisposed) <see cref="ReactiveEffect"/> instances attached to this scheduler.</summary>
     public int ActiveEffectsCount => Volatile.Read(ref _activeEffectsCount);
@@ -414,6 +473,7 @@ public sealed class ReactiveScheduler
         {
             _uiFrameActions.Enqueue(action);
         }
+        FrameWorkEnqueued?.Invoke();
     }
 
     /// <summary>Drains queued frame actions and flushes all dirty signals/effects once per frame on the owner thread.</summary>
@@ -466,6 +526,7 @@ public sealed class ReactiveScheduler
                 {
                     _dirtyQueue.Clear();
                     _scheduled.Clear();
+                    ResetNotifiedComputeds();
                     ThrowFlushIterationLimitExceeded(_maxFlushIterations);
                 }
 
@@ -491,6 +552,7 @@ public sealed class ReactiveScheduler
         }
         finally
         {
+            _notifiedComputeds.Clear();
             RestoreAmbientCurrent(prevAmbient);
             _isFlushing = false;
         }
@@ -671,7 +733,7 @@ internal enum ComputedState : byte
 /// Recomputes only when read after an upstream version changes; when unobserved (zero subscribers),
 /// it goes dormant and releases all upstream subscriptions while validating its cache via versions.
 /// </summary>
-public sealed class Computed<T> : IReadOnlySignal<T>, IReactiveCheckObserver, IReactiveSource, IDependencyCollector, IDisposable
+public sealed class Computed<T> : IReadOnlySignal<T>, IReactiveCheckObserver, IReactiveSource, IDependencyCollector, IReactiveNotifiedResettable, IDisposable
 {
     private readonly Func<T> _compute;
     private readonly ReactiveScheduler _scheduler;
@@ -681,6 +743,7 @@ public sealed class Computed<T> : IReadOnlySignal<T>, IReactiveCheckObserver, IR
     private ComputedState _state = ComputedState.Uninitialized;
     private long _version;
     private long _lastCheckedGlobalVersion = -1;
+    private long _faultedGlobalVersion = -1;
     private bool _hasValue;
     private bool _faulted;
     private bool _isEvaluating;
@@ -776,6 +839,7 @@ public sealed class Computed<T> : IReadOnlySignal<T>, IReactiveCheckObserver, IR
         if (!_subscribersNotified)
         {
             _subscribersNotified = true;
+            _scheduler.RegisterNotifiedComputed(this);
             _subscribers.NotifyMaybeDirty();
         }
     }
@@ -790,8 +854,14 @@ public sealed class Computed<T> : IReadOnlySignal<T>, IReactiveCheckObserver, IR
         if (!_subscribersNotified)
         {
             _subscribersNotified = true;
+            _scheduler.RegisterNotifiedComputed(this);
             _subscribers.NotifyMaybeDirty();
         }
+    }
+
+    void IReactiveNotifiedResettable.ResetSubscribersNotified()
+    {
+        _subscribersNotified = false;
     }
 
     public void Recompute()
@@ -884,11 +954,13 @@ public sealed class Computed<T> : IReadOnlySignal<T>, IReactiveCheckObserver, IR
                 _version++;
             }
             _state = ComputedState.Clean;
+            _faultedGlobalVersion = -1;
             _lastCheckedGlobalVersion = _scheduler.GlobalVersion;
         }
         catch
         {
             _faulted = true;
+            _faultedGlobalVersion = _scheduler.GlobalVersion;
             _state = ComputedState.Dirty;
             throw;
         }
@@ -980,9 +1052,13 @@ public sealed class Computed<T> : IReadOnlySignal<T>, IReactiveCheckObserver, IR
         {
             Activate();
         }
-        if (_state != ComputedState.Clean)
+        if (_state != ComputedState.Clean && _faultedGlobalVersion != _scheduler.GlobalVersion)
         {
-            _subscribersNotified = true;
+            if (!_subscribersNotified)
+            {
+                _subscribersNotified = true;
+                _scheduler.RegisterNotifiedComputed(this);
+            }
             if (observer is IReactiveCheckObserver checkObserver)
             {
                 checkObserver.MarkCheck();
@@ -1026,6 +1102,7 @@ public sealed class ReactiveEffect : IReactiveObserver, IDependencyCollector, ID
     private readonly ReactiveScheduler _scheduler;
     private readonly DependencySet _dependencies = new();
     private bool _hasRun;
+    private bool _isRecomputing;
     private bool _disposed;
 
     public ReactiveEffect(Action effect, ReactiveScheduler? scheduler = null, bool runImmediately = true)
@@ -1084,6 +1161,12 @@ public sealed class ReactiveEffect : IReactiveObserver, IDependencyCollector, ID
 
     private void RecomputeCore()
     {
+        if (_isRecomputing)
+        {
+            return;
+        }
+
+        _isRecomputing = true;
         var previous = ReactiveScheduler.ActiveTracker;
         ReactiveScheduler.ActiveTracker = this;
         _dependencies.Begin();
@@ -1095,6 +1178,7 @@ public sealed class ReactiveEffect : IReactiveObserver, IDependencyCollector, ID
         finally
         {
             ReactiveScheduler.ActiveTracker = previous;
+            _isRecomputing = false;
             // The effect may dispose itself while running; never re-subscribe in that case.
             if (_disposed)
             {

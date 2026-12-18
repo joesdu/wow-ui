@@ -583,6 +583,7 @@ public sealed partial class AntTable<TRow, TKey> : IAntdThemedComponent
         var scheduler = ReactiveScheduler.Current;
         var scopeId = TableStyles.StyleKey.ScopeId;
         var keySelector = _keySelector ?? throw new InvalidOperationException("AntTable.KeySelector must be set before mounting.");
+        SemanticsTree.SetSemantics(arena, root, role: SemanticsRole.List, name: "Table");
         var keyComparer = KeyComparer ?? EqualityComparer<TKey>.Default;
 
         _headerCellNodes.Clear();
@@ -804,10 +805,7 @@ public sealed partial class AntTable<TRow, TKey> : IAntdThemedComponent
                     OnRowClick?.Invoke(binding.Row, binding.Index);
                 });
 
-                if (ActiveStyleSheet is not null)
-                {
-                    StyleResolver.ResolveTree(arena, rowNode);
-                }
+                StyleResolver.ResolveTree(arena, rowNode);
 
                 rdisp.Add(new ActionDisposable(() =>
                 {

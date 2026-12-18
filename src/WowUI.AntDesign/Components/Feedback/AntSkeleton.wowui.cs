@@ -73,6 +73,7 @@ public partial class AntSkeleton
         disposables.Add(new ReactiveEffect(() =>
         {
             _ = Loading;
+            _ = Active;
             _ = Variant;
             _ = Title;
             _ = Paragraph;
@@ -86,7 +87,7 @@ public partial class AntSkeleton
 
         disposables.Add(new ActionDisposable(() =>
         {
-            Animations?.CancelAnimation(rootNode, PulseKeyframes.Name);
+            (Animations ?? StyleResolver.GetAnimationController(arena))?.CancelAnimation(rootNode, PulseKeyframes.Name);
         }));
 
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
@@ -133,7 +134,7 @@ public partial class AntSkeleton
 
     private void SyncPulseAnimation(NodeArena arena, NodeId node)
     {
-        var controller = Animations;
+        var controller = Animations ?? StyleResolver.GetAnimationController(arena);
         if (controller is null) return;
         if (Loading && Active && CurrentTheme.Alias.Map.Seed.Motion)
         {

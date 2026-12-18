@@ -88,6 +88,8 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     private readonly List<uint> _retiredBoundaryIds = new();
     private readonly List<uint> _pruneScratch = new();
     private readonly List<NodeId> _deferredFixedNodes = new();
+    private readonly List<PromotedStackingEntry> _promotedZNodes = new();
+    private readonly record struct PromotedStackingEntry(NodeId Node, int ZIndex, int DomSeq, float OriginOffsetX, float OriginOffsetY);
     private long _frameNumber;
     private long _skippedFrames;
     private long _repaintBoundaryHits;
@@ -281,15 +283,24 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         var scrollOffsetY = 0f;
         if (layoutExtTable is not null)
         {
-            var anc = _arena.GetTopology(node).Parent;
-            while (!anc.IsNone && _arena.IsAlive(anc))
+            var cur = node;
+            while (!cur.IsNone && _arena.IsAlive(cur))
             {
+                if (layoutExtTable.Get(_arena, cur).Position == PositionType.Fixed)
+                {
+                    break;
+                }
+                var anc = _arena.GetTopology(cur).Parent;
+                if (anc.IsNone || !_arena.IsAlive(anc))
+                {
+                    break;
+                }
                 if (layoutExtTable.TryGetOverflowAndScroll(anc, out _, out _, out var sx, out var sy, out _))
                 {
                     scrollOffsetX += sx;
                     scrollOffsetY += sy;
                 }
-                anc = _arena.GetTopology(anc).Parent;
+                cur = anc;
             }
         }
 
@@ -377,7 +388,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
 
         if (_arena.IsAlive(node))
         {
-            _arena.MarkDirty(node, DirtyFlags.Paint);
+            _arena.MarkDirty(node, DirtyFlags.Layout | DirtyFlags.Paint);
         }
         RequestFrame();
     }
@@ -672,6 +683,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
 
         if (Volatile.Read(ref _frameRequested) != 0) return true;
         if (HasActiveAnimations || (AnimationActivePredicate?.Invoke() ?? false)) return true;
+        if (_reactive.HasPendingFrameActions) return true;
         if (_reactive.TotalNotifications != _lastSeenReactiveNotifications) return true;
         if (Images.MutationVersion != _lastSeenImageRegistryVersion) return true;
         if (!_hasRenderedFrame || root != _lastRoot) return true;
@@ -856,6 +868,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         _retiredBoundaryIds.Clear();
         _deferredFixedNodes.Clear();
 
+        _promotedZNodes.Clear();
         RecordSubtree(
             root,
             _displayList,
@@ -867,22 +880,19 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             inheritedBaselineTarget: float.NaN,
             overflowClipDepth: 0);
 
-        // Record any position: fixed subtrees encountered inside overflow: hidden|scroll containers
-        // (including through RepaintBoundaries) outside ancestor clip rects and scroll translations.
-        for (var i = 0; i < _deferredFixedNodes.Count; i++)
+        // Flush any remaining positive z-index nodes promoted out of non-stacking-context containers in z-index order.
+        if (_promotedZNodes.Count > 0)
         {
-            RecordSubtree(
-                _deferredFixedNodes[i],
-                _displayList,
-                layoutExtTable,
-                _deferredFixedNodes,
-                originOffsetX: 0f,
-                originOffsetY: 0f,
-                allowBoundaryCache: true,
-                inheritedBaselineTarget: float.NaN,
-                overflowClipDepth: 0);
+            FlushPromotedZNodes(0, int.MaxValue, _displayList, layoutExtTable, _deferredFixedNodes);
         }
-        _deferredFixedNodes.Clear();
+
+        // Record any remaining position: fixed subtrees encountered inside overflow: hidden|scroll containers
+        // sorted by ascending z-index so stacking order is deterministic.
+        if (_deferredFixedNodes.Count > 0)
+        {
+            FlushDeferredFixedBelowZ(_deferredFixedNodes, int.MaxValue, layoutExtTable);
+            _deferredFixedNodes.Clear();
+        }
 
         _overlayPaintHook?.Invoke(_displayList);
         var tPaint = Stopwatch.GetTimestamp();
@@ -1149,10 +1159,11 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
 
         if (!clipsChildren)
         {
+            var identity = Matrix3x2.Identity;
             var child = _arena.GetTopology(node).FirstChild;
             while (!child.IsNone)
             {
-                ExpandBoundsForSubtree(child, layoutExtTable, originOffsetX, originOffsetY, ref minX, ref minY, ref maxX, ref maxY);
+                ExpandBoundsForSubtree(child, layoutExtTable, originOffsetX, originOffsetY, in identity, ref minX, ref minY, ref maxX, ref maxY);
                 child = _arena.GetTopology(child).NextSibling;
             }
         }
@@ -1165,6 +1176,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         LayoutStyleTable? layoutExtTable,
         float originOffsetX,
         float originOffsetY,
+        in Matrix3x2 parentTransform,
         ref float minX,
         ref float minY,
         ref float maxX,
@@ -1201,24 +1213,38 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             hasMatrix = true;
         }
 
+        Matrix3x2 nodeTransform;
         if (hasMatrix)
         {
-            var m = ComposeNodeTransformMatrix(in localBox, visual.TranslateX, visual.TranslateY, in matrixSpec);
-            var p0 = Vector2.Transform(new Vector2(cMinX, cMinY), m);
-            var p1 = Vector2.Transform(new Vector2(cMaxX, cMinY), m);
-            var p2 = Vector2.Transform(new Vector2(cMaxX, cMaxY), m);
-            var p3 = Vector2.Transform(new Vector2(cMinX, cMaxY), m);
+            var localMatrix = ComposeNodeTransformMatrix(in localBox, visual.TranslateX, visual.TranslateY, in matrixSpec);
+            nodeTransform = localMatrix * parentTransform;
+        }
+        else if (visual.TranslateX != 0f || visual.TranslateY != 0f)
+        {
+            nodeTransform = Matrix3x2.CreateTranslation(visual.TranslateX, visual.TranslateY) * parentTransform;
+        }
+        else
+        {
+            nodeTransform = parentTransform;
+        }
+
+        if (nodeTransform.IsIdentity)
+        {
+            minX = MathF.Min(minX, cMinX);
+            minY = MathF.Min(minY, cMinY);
+            maxX = MathF.Max(maxX, cMaxX);
+            maxY = MathF.Max(maxY, cMaxY);
+        }
+        else
+        {
+            var p0 = Vector2.Transform(new Vector2(cMinX, cMinY), nodeTransform);
+            var p1 = Vector2.Transform(new Vector2(cMaxX, cMinY), nodeTransform);
+            var p2 = Vector2.Transform(new Vector2(cMaxX, cMaxY), nodeTransform);
+            var p3 = Vector2.Transform(new Vector2(cMinX, cMaxY), nodeTransform);
             minX = MathF.Min(minX, MathF.Min(MathF.Min(p0.X, p1.X), MathF.Min(p2.X, p3.X)));
             minY = MathF.Min(minY, MathF.Min(MathF.Min(p0.Y, p1.Y), MathF.Min(p2.Y, p3.Y)));
             maxX = MathF.Max(maxX, MathF.Max(MathF.Max(p0.X, p1.X), MathF.Max(p2.X, p3.X)));
             maxY = MathF.Max(maxY, MathF.Max(MathF.Max(p0.Y, p1.Y), MathF.Max(p2.Y, p3.Y)));
-        }
-        else
-        {
-            minX = MathF.Min(minX, cMinX + visual.TranslateX);
-            minY = MathF.Min(minY, cMinY + visual.TranslateY);
-            maxX = MathF.Max(maxX, cMaxX + visual.TranslateX);
-            maxY = MathF.Max(maxY, cMaxY + visual.TranslateY);
         }
 
         var clipsChildren = (_nodeClips.Count > 0
@@ -1234,7 +1260,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             var child = _arena.GetTopology(node).FirstChild;
             while (!child.IsNone)
             {
-                ExpandBoundsForSubtree(child, layoutExtTable, originOffsetX - visual.TranslateX, originOffsetY - visual.TranslateY, ref minX, ref minY, ref maxX, ref maxY);
+                ExpandBoundsForSubtree(child, layoutExtTable, originOffsetX, originOffsetY, in nodeTransform, ref minX, ref minY, ref maxX, ref maxY);
                 child = _arena.GetTopology(child).NextSibling;
             }
         }
@@ -1838,8 +1864,18 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         }
 
         ref var spec = ref _arena.GetLayoutSpec(node);
-        var alignChildrenByBaseline = spec.IsFlexRow
+        var isRowDirection = spec.IsFlexRow;
+        if (layoutExtTable is not null)
+        {
+            var dir = layoutExtTable.Get(_arena, node).FlexDirection;
+            if (dir is FlexDirection.Row or FlexDirection.RowReverse) isRowDirection = true;
+            else if (dir is FlexDirection.Column or FlexDirection.ColumnReverse) isRowDirection = false;
+        }
+        var alignChildrenByBaseline = isRowDirection
             && (spec.AlignItems == 4 || (_baselineAlignedRows.Count > 0 && _baselineAlignedRows.Contains(node.RawValue)));
+
+        var parentEstablishesContext = EstablishesStackingContext(node, layoutExtTable, pushedTransform, pushedSaveLayer, pushedClip, pushedOverflowClip, !ReferenceEquals(target, _displayList));
+        var promotedBase = parentEstablishesContext ? _promotedZNodes.Count : -1;
 
         if (alignChildrenByBaseline)
         {
@@ -1847,7 +1883,12 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         }
         else
         {
-            RecordChildrenInStackingOrder(node, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, childOverflowClipDepth);
+            RecordChildrenInStackingOrder(node, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, childOverflowClipDepth, parentEstablishesContext, promotedBase);
+        }
+
+        if (parentEstablishesContext && _promotedZNodes.Count > promotedBase)
+        {
+            FlushPromotedZNodes(promotedBase, int.MaxValue, target, layoutExtTable, deferredFixedSink);
         }
 
         if (pushedScrollTransform) target.PopTransform();
@@ -1877,6 +1918,26 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         }
     }
 
+    private bool EstablishesStackingContext(
+        NodeId node,
+        LayoutStyleTable? layoutExtTable,
+        bool pushedTransform,
+        bool pushedSaveLayer,
+        bool pushedClip,
+        bool pushedOverflowClip,
+        bool isInsideBoundaryLayer)
+    {
+        if (isInsideBoundaryLayer || pushedTransform || pushedSaveLayer || pushedClip || pushedOverflowClip)
+        {
+            return true;
+        }
+        if (_arena.GetTopology(node).Parent.IsNone)
+        {
+            return true;
+        }
+        return layoutExtTable is not null && layoutExtTable.Get(_arena, node).HasZIndex;
+    }
+
     private void RecordChildrenInStackingOrder(
         NodeId parent,
         DisplayList target,
@@ -1884,14 +1945,16 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         List<NodeId> deferredFixedSink,
         float originOffsetX,
         float originOffsetY,
-        int childOverflowClipDepth)
+        int childOverflowClipDepth,
+        bool parentEstablishesContext,
+        int promotedBase)
     {
         var top = _arena.GetTopology(parent);
         var childCount = top.ChildCount;
         if (childCount == 0) return;
 
-        // Zero-overhead fast path when there is at most one child or no extended layout/stacking styles exist.
-        if (childCount == 1 || layoutExtTable is null)
+        // Zero-overhead fast path when no extended layout/stacking styles exist, or single static child with no positive z-index promotion needed.
+        if (layoutExtTable is null)
         {
             var only = top.FirstChild;
             while (!only.IsNone)
@@ -1899,6 +1962,19 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                 RecordSubtree(only, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: float.NaN, childOverflowClipDepth);
                 only = _arena.GetTopology(only).NextSibling;
             }
+            return;
+        }
+
+        if (childCount == 1)
+        {
+            var only = top.FirstChild;
+            var onlyExt = layoutExtTable.Get(_arena, only);
+            if (!parentEstablishesContext && onlyExt.HasZIndex && onlyExt.ZIndex > 0 && ReferenceEquals(target, _displayList))
+            {
+                _promotedZNodes.Add(new PromotedStackingEntry(only, onlyExt.ZIndex, _promotedZNodes.Count, originOffsetX, originOffsetY));
+                return;
+            }
+            RecordSubtree(only, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: float.NaN, childOverflowClipDepth);
             return;
         }
 
@@ -1928,10 +2004,10 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         }
 
         // Allocation-free CSS stacking sort for direct children:
-        // Bucket 0: negative explicit z-index (ascending by z-index)
+        // Bucket 0: negative explicit z-index (ascending by z-index, flex order, DOM order)
         // Bucket 1: normal flow static children (ascending by flex order, then DOM order)
-        // Bucket 2: positioned z-index:auto or explicit z-index:0 (DOM order)
-        // Bucket 3: positive explicit z-index (ascending by z-index)
+        // Bucket 2: positioned z-index:auto or explicit z-index:0 (flex order, then DOM order)
+        // Bucket 3: positive explicit z-index (ascending by z-index, flex order, DOM order)
         Span<ChildPaintOrderEntry> stackBuf = stackalloc ChildPaintOrderEntry[32];
         ChildPaintOrderEntry[]? rented = null;
         try
@@ -1981,19 +2057,29 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                 entries[j + 1] = key;
             }
 
-            var isRootPass = ReferenceEquals(target, _displayList) && childOverflowClipDepth == 0 && originOffsetX == 0f && originOffsetY == 0f && parent.RawValue == _arena.GetTopology(entries[0].Node).Parent.RawValue && _arena.GetTopology(parent).Parent.IsNone;
-            var deferredFlushed = false;
+            var isRootPass = ReferenceEquals(target, _displayList) && childOverflowClipDepth == 0 && originOffsetX == 0f && originOffsetY == 0f && _arena.GetTopology(parent).Parent.IsNone;
 
             for (var i = 0; i < idx; i++)
             {
-                // When recording the viewport root, flush any deferred position:fixed nodes from scrolled
-                // subtrees whose z-index sits below the upcoming root positive-z overlay layer (e.g. OverlayLayerRoot z=1000).
-                if (isRootPass && !deferredFlushed && entries[i].Bucket == 3 && deferredFixedSink.Count > 0)
+                // Non-stacking-context containers promote positive-z explicit stacking contexts to the nearest enclosing stacking context
+                // so a z-index:999 popup inside a static container A is never occluded by a subsequent sibling container B.
+                if (!parentEstablishesContext && entries[i].Bucket == 3 && ReferenceEquals(target, _displayList))
                 {
-                    FlushDeferredFixedBelowZ(deferredFixedSink, entries[i].ZIndex, layoutExtTable);
-                    if (deferredFixedSink.Count == 0)
+                    _promotedZNodes.Add(new PromotedStackingEntry(entries[i].Node, entries[i].ZIndex, _promotedZNodes.Count, originOffsetX, originOffsetY));
+                    continue;
+                }
+
+                // When entering positive z-index children of a stacking context, flush any promoted positive-z descendants
+                // and deferred position:fixed nodes whose z-index sits below the upcoming sibling's z-index.
+                if (parentEstablishesContext && entries[i].Bucket == 3)
+                {
+                    if (promotedBase >= 0 && _promotedZNodes.Count > promotedBase)
                     {
-                        deferredFlushed = true;
+                        FlushPromotedZNodes(promotedBase, entries[i].ZIndex, target, layoutExtTable, deferredFixedSink);
+                    }
+                    if (isRootPass && deferredFixedSink.Count > 0)
+                    {
+                        FlushDeferredFixedBelowZ(deferredFixedSink, entries[i].ZIndex, layoutExtTable);
                     }
                 }
 
@@ -2009,8 +2095,79 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         }
     }
 
+    private void FlushPromotedZNodes(
+        int baseIndex,
+        int upperZIndex,
+        DisplayList target,
+        LayoutStyleTable? layoutExtTable,
+        List<NodeId> deferredFixedSink)
+    {
+        // Stable insertion sort slice [baseIndex..Count) by (ZIndex, DomSeq) so promoted nodes render in strict CSS stacking order.
+        for (var i = baseIndex + 1; i < _promotedZNodes.Count; i++)
+        {
+            var key = _promotedZNodes[i];
+            var j = i - 1;
+            while (j >= baseIndex && (_promotedZNodes[j].ZIndex > key.ZIndex
+                || (_promotedZNodes[j].ZIndex == key.ZIndex && _promotedZNodes[j].DomSeq > key.DomSeq)))
+            {
+                _promotedZNodes[j + 1] = _promotedZNodes[j];
+                j--;
+            }
+            _promotedZNodes[j + 1] = key;
+        }
+
+        for (var i = baseIndex; i < _promotedZNodes.Count; )
+        {
+            var entry = _promotedZNodes[i];
+            if (!_arena.IsAlive(entry.Node))
+            {
+                _promotedZNodes.RemoveAt(i);
+                continue;
+            }
+
+            if (entry.ZIndex < upperZIndex)
+            {
+                _promotedZNodes.RemoveAt(i);
+                RecordSubtree(
+                    entry.Node,
+                    target,
+                    layoutExtTable,
+                    deferredFixedSink,
+                    originOffsetX: entry.OriginOffsetX,
+                    originOffsetY: entry.OriginOffsetY,
+                    allowBoundaryCache: true,
+                    inheritedBaselineTarget: float.NaN,
+                    overflowClipDepth: 0);
+            }
+            else
+            {
+                i++;
+            }
+        }
+    }
+
     private void FlushDeferredFixedBelowZ(List<NodeId> deferredFixedSink, int upperZIndex, LayoutStyleTable? layoutExtTable)
     {
+        // Sort deferred fixed nodes by ascending z-index (stable insertion sort) before flushing those below upperZIndex.
+        if (layoutExtTable is not null && deferredFixedSink.Count > 1)
+        {
+            for (var s = 1; s < deferredFixedSink.Count; s++)
+            {
+                var keyNode = deferredFixedSink[s];
+                var keyZ = _arena.IsAlive(keyNode) && layoutExtTable.Get(_arena, keyNode) is { HasZIndex: true } ke ? ke.ZIndex : 0;
+                var j = s - 1;
+                while (j >= 0)
+                {
+                    var prevNode = deferredFixedSink[j];
+                    var prevZ = _arena.IsAlive(prevNode) && layoutExtTable.Get(_arena, prevNode) is { HasZIndex: true } pe ? pe.ZIndex : 0;
+                    if (prevZ <= keyZ) break;
+                    deferredFixedSink[j + 1] = prevNode;
+                    j--;
+                }
+                deferredFixedSink[j + 1] = keyNode;
+            }
+        }
+
         for (var i = 0; i < deferredFixedSink.Count; )
         {
             var fixedNode = deferredFixedSink[i];
@@ -2057,11 +2214,8 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             cmp = a.ZIndex.CompareTo(b.ZIndex);
             if (cmp != 0) return cmp;
         }
-        else if (a.Bucket == 1)
-        {
-            cmp = a.FlexOrder.CompareTo(b.FlexOrder);
-            if (cmp != 0) return cmp;
-        }
+        cmp = a.FlexOrder.CompareTo(b.FlexOrder);
+        if (cmp != 0) return cmp;
         return a.DomIndex.CompareTo(b.DomIndex);
     }
 

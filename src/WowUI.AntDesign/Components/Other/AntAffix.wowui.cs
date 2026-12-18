@@ -14,9 +14,48 @@ public partial class AntAffix
 {
     private readonly ScopedState<bool> _affixed = new(false);
     private NodeId _contentNode = NodeId.None;
+    private ScrollViewController? _targetScrollView;
+    private bool _subscribedToScrollView;
 
     /// <summary>Optional <see cref="ScrollViewController"/> monitored for scroll updates.</summary>
-    public ScrollViewController? TargetScrollView { get; set; }
+    public ScrollViewController? TargetScrollView
+    {
+        get => _targetScrollView;
+        set
+        {
+            if (ReferenceEquals(_targetScrollView, value)) return;
+            DetachScrollView();
+            _targetScrollView = value;
+            if (IsMountedAlive && _targetScrollView is not null)
+            {
+                AttachScrollView();
+            }
+        }
+    }
+
+    private void OnTargetScrolled(float _, float offsetY)
+    {
+        var vpHeight = _targetScrollView?.Bounds.ViewportHeight ?? 0f;
+        var elemHeight = MountedArena is { } arena && !_contentNode.IsNone && arena.IsAlive(_contentNode)
+            ? arena.GetBoxModel(_contentNode).BorderBox.Height
+            : 0f;
+        UpdatePosition(offsetY, vpHeight, elemHeight);
+    }
+
+    private void AttachScrollView()
+    {
+        if (_subscribedToScrollView || _targetScrollView is null) return;
+        _targetScrollView.Scrolled += OnTargetScrolled;
+        _subscribedToScrollView = true;
+        OnTargetScrolled(_targetScrollView.ScrollOffsetX, _targetScrollView.ScrollOffsetY);
+    }
+
+    private void DetachScrollView()
+    {
+        if (!_subscribedToScrollView || _targetScrollView is null) return;
+        _targetScrollView.Scrolled -= OnTargetScrolled;
+        _subscribedToScrollView = false;
+    }
 
     /// <summary>True while the affix content is pinned with <see cref="PositionType.Fixed"/>.</summary>
     public bool IsAffixed => _affixed.Value;
@@ -62,14 +101,15 @@ public partial class AntAffix
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
-        if (TargetScrollView is not null)
+        if (_targetScrollView is not null)
         {
-            UpdatePosition(TargetScrollView.ScrollOffsetY);
+            AttachScrollView();
         }
         else
         {
             ApplyAffixLayout(_affixed.Peek());
         }
+        disposables.Add(new ActionDisposable(DetachScrollView));
 
         BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
     }

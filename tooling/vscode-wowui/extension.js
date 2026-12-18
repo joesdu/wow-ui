@@ -150,7 +150,11 @@ function handleLspChunk(chunk) {
     if (headerEnd < 0) return;
     const header = rxBuffer.subarray(0, headerEnd).toString('ascii');
     const match = /Content-Length:\s*(\d+)/i.exec(header);
-    if (!match) return;
+    if (!match) {
+      // Discard malformed/non-LSP header block instead of stalling rxBuffer forever.
+      rxBuffer = rxBuffer.subarray(headerEnd + 4);
+      continue;
+    }
     const length = parseInt(match[1], 10);
     const bodyStart = headerEnd + 4;
     if (rxBuffer.length < bodyStart + length) return;
@@ -224,6 +228,11 @@ function startLanguageServer(context) {
   if (child.stdout) {
     child.stdout.on('data', handleLspChunk);
     child.stdout.on('error', handleTransportFailure);
+  }
+  if (child.stderr) {
+    // Drain stderr continuously so diagnostic output never fills the OS pipe buffer and deadlocks the server.
+    child.stderr.on('data', () => {});
+    child.stderr.on('error', () => {});
   }
 
   initializedPromise = sendLspRequest('initialize', {

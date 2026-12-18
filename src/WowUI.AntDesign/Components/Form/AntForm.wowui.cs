@@ -422,6 +422,26 @@ public sealed partial class AntForm
     /// <summary>Callback invoked when <see cref="Submit"/> fails validation, receiving field error messages.</summary>
     public Action<IReadOnlyDictionary<string, string>>? OnFinishFailed { get; set; }
 
+    internal static readonly System.Runtime.CompilerServices.ConditionalWeakTable<NodeArena, Stack<AntForm>> AmbientFormStacks = new();
+    private readonly List<IAntFormItemHostTarget> _attachedSlotItems = new();
+
+    internal static AntForm? TryGetAmbientForm(NodeArena arena)
+        => AmbientFormStacks.TryGetValue(arena, out var stack) && stack.Count > 0 ? stack.Peek() : null;
+
+    internal void RegisterAmbientItem(IAntFormItemHostTarget item)
+    {
+        if (!_attachedSlotItems.Contains(item))
+        {
+            _attachedSlotItems.Add(item);
+        }
+        item.AttachFormContext(Controller, _layout, _colon, _labelWidth);
+    }
+
+    internal void UnregisterAmbientItem(IAntFormItemHostTarget item)
+    {
+        _attachedSlotItems.Remove(item);
+    }
+
     /// <summary>Validates all registered fields and dispatches <see cref="OnFinish"/> or <see cref="OnFinishFailed"/>.</summary>
     public bool Submit()
     {
@@ -445,6 +465,7 @@ public sealed partial class AntForm
         var formNode = rootNode;
         var arena = ctx.Arena;
         ApplyLayout(arena, formNode);
+        ApplyRootSemantics(arena, formNode, role: SemanticsRole.Group, name: "Form");
 
         if (Children is not null)
         {
@@ -456,10 +477,26 @@ public sealed partial class AntForm
                 }
             }
         }
+        for (var i = 0; i < _attachedSlotItems.Count; i++)
+        {
+            _attachedSlotItems[i].AttachFormContext(Controller, _layout, _colon, _labelWidth);
+        }
 
         var childCtx = ctx.ForChildContainer();
-        MountDeclarativeChildren(Children, ref childCtx, formNode, ref disposables);
-        MountSlot(ref childCtx, formNode, ref disposables);
+        var ambientStack = AmbientFormStacks.GetValue(arena, static _ => new Stack<AntForm>());
+        ambientStack.Push(this);
+        try
+        {
+            MountDeclarativeChildren(Children, ref childCtx, formNode, ref disposables);
+            MountSlot(ref childCtx, formNode, ref disposables);
+        }
+        finally
+        {
+            if (ambientStack.Count > 0 && ReferenceEquals(ambientStack.Peek(), this))
+            {
+                ambientStack.Pop();
+            }
+        }
 
         BindConfigThemeIfPresent(arena, formNode, ref disposables);
     }
@@ -493,6 +530,10 @@ public sealed partial class AntForm
                     item.AttachFormContext(Controller, _layout, _colon, _labelWidth);
                 }
             }
+        }
+        for (var i = 0; i < _attachedSlotItems.Count; i++)
+        {
+            _attachedSlotItems[i].AttachFormContext(Controller, _layout, _colon, _labelWidth);
         }
     }
 
@@ -649,7 +690,15 @@ public sealed partial class AntFormItem<TValue> : IAntFormField, IAntFormItemHos
     /// <summary>Clears validation status and error text on both this item and its child control.</summary>
     public void ClearValidation() => ApplyValidationState(AntFormStatus.Default, null);
 
-    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables) => AttachArena(ctx.Arena);
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    {
+        AttachArena(ctx.Arena);
+        if (Controller is null && AntForm.TryGetAmbientForm(ctx.Arena) is { } ambientForm)
+        {
+            ambientForm.RegisterAmbientItem(this);
+            disposables.Add(new ActionDisposable(() => ambientForm.UnregisterAmbientItem(this)));
+        }
+    }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {

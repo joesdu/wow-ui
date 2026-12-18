@@ -3,7 +3,7 @@
 本文档汇总 WowUI 的两层控件体系：
 
 1. **基础原语层（`WowUI.Controls`）**：滚动物理、虚拟化列表、弹层定位、Portal 浮层管理、文本编辑状态机与纯 C# 声明式构建 API。
-2. **完整 Ant Design v5/v6 组件库（`WowUI.AntDesign`）**：全面覆盖 [ant.design/components/overview](https://ant.design/components/overview) 全部 **7 大分类 70 个组件**（共 **101 组 `.wowui` + `.wowui.cs` 单文件与代码后置组件**、**51 组 `[DesignToken]` 组件 Token** 及源生成 `*TokenPatch`、68 个内置原生 GPU 矢量图标与纯 C# ISO/IEC 18004 QRCode 编码器）。
+2. **完整 Ant Design v5/v6 组件库（`WowUI.AntDesign`）**：全面覆盖 [ant.design/components/overview](https://ant.design/components/overview) 全部 **7 大分类 70 个组件**（共 **102 组 `.wowui` + `.wowui.cs` 单文件与代码后置组件**，含跨平台无边框标题栏 `AntWindowTitleBar`、**57 组 `[DesignToken]` 组件 Token** 及源生成 `*TokenPatch`、86 个内置原生 GPU 矢量图标与纯 C# ISO/IEC 18004 QRCode 编码器）。
 
 ---
 
@@ -29,7 +29,7 @@
 
 ---
 
-## 3. Ant Design 完整 70 组件目录（101 组 `.wowui` + `.wowui.cs`）
+## 3. Ant Design 完整 70 组件目录（102 组 `.wowui` + `.wowui.cs`）
 
 ### 3.1 General 通用（4 / 4）
 
@@ -37,7 +37,7 @@
 | :--- | :--- | :--- |
 | **Button** | `AntButton` | 5 变体、3 尺寸、3 形状、`Icon`/`IconPosition`、`Danger`/`Ghost`/`Block`/`Disabled`/`Loading`、`HtmlType`、`Command`、键盘与 `AntWaveEffect` |
 | **FloatButton** | `AntFloatButton`、`AntFloatButtonGroup`、`AntBackTop` | 默认/主色、圆/方形、徽标与描述、Click/Hover 四向展开菜单组、滚动高度阈值返回顶部 |
-| **Icon** | `AntIcon`、`AntdIconCatalog` | 68 个内置 AntD 原生 GPU 矢量图标 + 任意自定义 `SvgPath`、`currentColor` 自动继承、`Rotate` 与遵循 `Motion` 的 `Spin` 旋转动画 |
+| **Icon** | `AntIcon`、`AntdIconCatalog` | 86 个内置 AntD 原生 GPU 矢量图标 + 任意自定义 `SvgPath`、`currentColor` 自动继承、`Rotate` 与遵循 `Motion` 的 `Spin` 旋转动画 |
 | **Typography** | `AntTitle`、`AntText`、`AntParagraph`、`AntLink` | `H1`–`H5`、语义色、代码/加粗/禁用、超链接、段落省略与 `MaxLines` 截断 |
 
 ### 3.2 Layout 布局（7 / 7）
@@ -51,6 +51,7 @@
 | **Masonry** | `AntMasonry<TItem>` | AntD v6 瀑布流容器，按估算高度自动均衡分配至最短列并支持自定义 `Columns`/`Gutter` |
 | **Space** | `AntSpace`、`AntSpaceCompact` | 水平/垂直间距预设与零间隙紧凑组合容器 |
 | **Splitter** | `AntSplitter`、`AntSplitterPanel` | 水平/垂直拖拽分栏、`Min`/`Max` 边界夹紧、懒更新与快捷折叠按钮 |
+| **WindowTitleBar** | `AntWindowTitleBar` | 跨平台无边框窗口标题栏（Windows / macOS 红绿灯 / Linux 样式、动作扩展槽、拖动与双击最大化） |
 
 ### 3.3 Navigation 导航（7 / 7）
 
@@ -138,14 +139,14 @@
 
 ---
 
-## 4. 全部 51 组 Ant Design `[DesignToken]` 组件 Token 一览
+## 4. 全部 57 组 Ant Design `[DesignToken]` 组件 Token 一览
 
 所有组件 Token 均实现 `IComponentToken<TSelf>` 并标注 `[DesignToken]`，由 `DesignTokenSourceGenerator` 在编译期零反射生成对应 `*TokenPatch`：
 
 | 分组 | ComponentToken（与源生成 `*TokenPatch`） |
 | :--- | :--- |
 | **General / Basic** | `ButtonToken`、`TypographyToken`、`DividerToken`、`SpaceToken`、`FloatButtonToken` |
-| **Layout** | `LayoutToken`、`SplitterToken` |
+| **Layout** | `LayoutToken`、`SplitterToken`、`WindowTitleBarToken` |
 | **Navigation** | `AnchorToken`、`BreadcrumbToken`、`DropdownToken`、`MenuToken`、`PaginationToken`、`StepsToken`、`TabsToken` |
 | **Data Entry / Form** | `InputToken`、`CheckboxToken`、`RadioToken`、`SwitchToken`、`SelectToken`、`FormToken`、`RateToken`、`SliderToken`、`ColorPickerToken`、`UploadToken`、`DatePickerToken`、`CascaderToken`、`TransferToken` |
 | **Data Display** | `CardToken`、`TagToken`、`BadgeToken`、`ListToken`、`TableToken`、`AvatarToken`、`DescriptionsToken`、`StatisticToken`、`SegmentedToken`、`TimelineToken`、`CollapseToken`、`CarouselToken`、`CalendarToken`、`TreeToken`、`TourToken`、`QRCodeToken`、`ImageToken` |

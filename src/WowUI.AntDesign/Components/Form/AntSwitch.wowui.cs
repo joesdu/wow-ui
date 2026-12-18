@@ -358,6 +358,17 @@ public sealed partial class AntSwitch
         {
             arena.ToggleClass(_thumbNode, AntSwitchStyles.ClassHandleSmall, _size == AntSwitchSize.Small);
         }
+
+        var innerText = GetCurrentInnerText();
+        ApplyRootSemantics(
+            arena,
+            trackNode,
+            role: SemanticsRole.CheckBox,
+            name: string.IsNullOrEmpty(innerText) ? "Switch" : innerText,
+            helpText: "Switch",
+            isEnabled: !_disabled && !_loading,
+            isFocusable: !_disabled && !_loading,
+            isChecked: _checked);
     }
 
     private void ApplyThumbPosition(NodeArena arena, bool animate, in SwitchToken token, float? fromXOverride = null)

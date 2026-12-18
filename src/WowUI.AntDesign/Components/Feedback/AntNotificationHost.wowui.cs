@@ -499,12 +499,13 @@ public sealed partial class AntNotificationHost : IAntdThemedComponent
                     arena.ToggleClass(stack, NotificationStyles.ClassStack, true);
                     pctx.AttachChild(portalRoot, stack, insertBefore);
                     corner.StackNode = stack;
+                    SemanticsTree.SetSemantics(arena, stack, role: SemanticsRole.Group, name: "Notifications");
                 });
 
             corner.Portal = portal;
             ApplyCornerPosition(arena, placement, portal);
 
-            if (ActiveStyleSheet is not null && arena.IsAlive(portal.ContentNode))
+            if (arena.IsAlive(portal.ContentNode))
             {
                 StyleResolver.ResolveTree(arena, portal.ContentNode);
             }
@@ -622,10 +623,7 @@ public sealed partial class AntNotificationHost : IAntdThemedComponent
 
         entry.CardNode = card;
 
-        if (ActiveStyleSheet is not null)
-        {
-            StyleResolver.ResolveTree(arena, card);
-        }
+        StyleResolver.ResolveTree(arena, card);
     }
 
     private void CloseAtIndex(int index)

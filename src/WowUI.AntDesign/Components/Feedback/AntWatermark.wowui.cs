@@ -70,6 +70,8 @@ public partial class AntWatermark
         if (!_overlayNode.IsNone && arena.IsAlive(_overlayNode))
         {
             arena.SetBoundaries(_overlayNode, arena.GetBoundaries(_overlayNode) | NodeBoundaryFlags.IgnoreHitTest);
+            // Decorative repeated watermark labels must be pruned from screen readers while keeping slot content accessible.
+            SemanticsTree.SetSemantics(arena, _overlayNode, isHidden: true);
         }
 
         var scheduler = WowUI.Reactive.ReactiveScheduler.Current;

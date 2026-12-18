@@ -556,6 +556,13 @@ public sealed partial class AntCheckableTag : IAntdThemedComponent
             var isChecked = _checkedSignal.Value;
             arena.ToggleClass(root, TagStyles.ClassCheckableChecked, isChecked);
             arena.SetStateFlag(root, ElementStateFlags.Checked, isChecked);
+            SemanticsTree.SetSemantics(
+                arena,
+                root,
+                role: SemanticsRole.CheckBox,
+                name: _textSignal.Value ?? string.Empty,
+                isFocusable: true,
+                isChecked: isChecked);
         }, scheduler));
 
         if (HasSlot())

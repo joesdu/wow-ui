@@ -408,7 +408,7 @@ static int RunGpuGalleryWindow(
                     gallery.ContentScrollView.ScrollTo(0f, initialScrollY, animated: false);
                 }
                 gallery.SyncAfterLayout();
-                gallery.UpdateHeaderTelemetry($"51 Tokens | 70 AntD | MountedRows={gallery.VirtualTable?.VirtualList?.MountedItemCount ?? 0}/10000 | Arena={arena.ActiveCount}");
+                gallery.UpdateHeaderTelemetry($"57 Tokens | 70 AntD | MountedRows={gallery.VirtualTable?.VirtualList?.MountedItemCount ?? 0}/10000 | Arena={arena.ActiveCount}");
                 StyleResolver.ResolveDirtyTree(arena, root);
                 pipeline.RequestFrame();
             }

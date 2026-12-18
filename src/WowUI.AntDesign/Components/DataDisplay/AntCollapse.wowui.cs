@@ -94,7 +94,11 @@ public partial class AntCollapse
         _activeKeys.Attach(ref disposables);
     }
 
-    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables) => BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        ApplyRootSemantics(ctx.Arena, rootNode, role: SemanticsRole.Group, name: "Collapse");
+        BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+    }
 
     protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {

@@ -397,8 +397,7 @@ public static class CommandBinding
 
             if (_parameterGetter is not null)
             {
-                using var shield = new Computed<object?>(_parameterGetter, _scheduler);
-                _currentParameter = shield.Peek();
+                _currentParameter = ReactiveScheduler.RunUntracked(_parameterGetter);
             }
             UpdateCommandState();
         }

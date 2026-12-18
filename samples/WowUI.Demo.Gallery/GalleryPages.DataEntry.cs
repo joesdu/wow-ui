@@ -371,8 +371,8 @@ public sealed partial class GalleryApp
                         ]),
                         new AntTreeNode("antd", "WowUI.AntDesign",
                         [
-                            new AntTreeNode("tokens", "51 Design Tokens"),
-                            new AntTreeNode("vectors", "68 Vector Icons")
+                            new AntTreeNode("tokens", "57 Design Tokens"),
+                            new AntTreeNode("vectors", "86 Vector Icons")
                         ])
                     ],
                     SelectedKeys = ["arena", "tokens"]
@@ -432,7 +432,7 @@ public sealed partial class GalleryApp
                                     [
                                         new AntTransferItem("vulkan", "Vulkan Impeller"),
                                         new AntTransferItem("aot", "Native AOT"),
-                                        new AntTransferItem("tokens", "AntD 51 Tokens"),
+                                        new AntTransferItem("tokens", "AntD 57 Tokens"),
                                         new AntTransferItem("signals", "Signal Graph"),
                                         new AntTransferItem("virtual", "VirtualListHost")
                                     ],

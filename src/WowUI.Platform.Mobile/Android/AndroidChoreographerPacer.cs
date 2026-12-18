@@ -253,26 +253,31 @@ public sealed unsafe class AndroidChoreographerPacer : IDisposable
         _frameScheduled = true;
         _nativeScheduled = true;
         NativeCallbackPostCount++;
-        PostNativeChoreographerCallbackIfAndroid();
+        if (OperatingSystem.IsAndroid() && !PostNativeChoreographerCallbackIfAndroid())
+        {
+            // Reset _nativeScheduled when AChoreographer_getInstance() returns 0 (e.g. non-Looper thread)
+            // so future RequestNextFrame/Resume calls on the Looper thread are never permanently deadlocked.
+            _nativeScheduled = false;
+        }
     }
 
-    private void PostNativeChoreographerCallbackIfAndroid()
+    private bool PostNativeChoreographerCallbackIfAndroid()
     {
         if (!OperatingSystem.IsAndroid() || _disposed)
         {
-            return;
+            return false;
         }
 
         var (api, postFnPtr) = s_resolvedNativeApi.Value;
         if (api == AndroidChoreographerCallbackApi.None)
         {
-            return;
+            return false;
         }
 
         var choreographer = AndroidNativeInterop.AChoreographerGetInstance();
         if (choreographer == 0)
         {
-            return;
+            return false;
         }
 
         if (_callbackToken == 0)
@@ -285,14 +290,19 @@ public sealed unsafe class AndroidChoreographerPacer : IDisposable
         {
             var post64 = (delegate* unmanaged[Cdecl]<nint, delegate* unmanaged[Cdecl]<long, nint, void>, nint, void>)postFnPtr;
             post64(choreographer, &OnNativeChoreographerFrame64, _callbackToken);
+            return true;
         }
-        else if (api == AndroidChoreographerCallbackApi.Api24Legacy)
+
+        if (api == AndroidChoreographerCallbackApi.Api24Legacy)
         {
             AndroidNativeInterop.AChoreographerPostFrameCallbackLegacy(
                 choreographer,
                 &OnNativeChoreographerFrameLegacy,
                 _callbackToken);
+            return true;
         }
+
+        return false;
     }
 
     private static (AndroidChoreographerCallbackApi Api, nint PostFnPtr) ResolveNativeChoreographerApi()

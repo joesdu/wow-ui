@@ -283,9 +283,16 @@ public readonly record struct CssLength
             : FromLength(Px * factor, Percent * factor, Em * factor, Rem * factor);
     }
 
-    private static bool TryParseCalcExpr(ReadOnlySpan<char> s, ref int pos, out CalcValue value)
+    private const int MaxCalcRecursionDepth = 32;
+
+    private static bool TryParseCalcExpr(ReadOnlySpan<char> s, ref int pos, out CalcValue value, int depth = 0)
     {
-        if (!TryParseCalcTerm(s, ref pos, out value))
+        if (depth > MaxCalcRecursionDepth)
+        {
+            value = default;
+            return false;
+        }
+        if (!TryParseCalcTerm(s, ref pos, out value, depth))
         {
             return false;
         }
@@ -312,7 +319,7 @@ public readonly record struct CssLength
             pos++;
             SkipWs(s, ref pos);
 
-            if (!TryParseCalcTerm(s, ref pos, out var rhs))
+            if (!TryParseCalcTerm(s, ref pos, out var rhs, depth))
             {
                 return false;
             }
@@ -337,9 +344,9 @@ public readonly record struct CssLength
         return true;
     }
 
-    private static bool TryParseCalcTerm(ReadOnlySpan<char> s, ref int pos, out CalcValue value)
+    private static bool TryParseCalcTerm(ReadOnlySpan<char> s, ref int pos, out CalcValue value, int depth)
     {
-        if (!TryParseCalcFactor(s, ref pos, out value))
+        if (!TryParseCalcFactor(s, ref pos, out value, depth))
         {
             return false;
         }
@@ -364,7 +371,7 @@ public readonly record struct CssLength
             pos++;
             SkipWs(s, ref pos);
 
-            if (!TryParseCalcFactor(s, ref pos, out var rhs))
+            if (!TryParseCalcFactor(s, ref pos, out var rhs, depth))
             {
                 return false;
             }
@@ -402,9 +409,10 @@ public readonly record struct CssLength
         return true;
     }
 
-    private static bool TryParseCalcFactor(ReadOnlySpan<char> s, ref int pos, out CalcValue value)
+    private static bool TryParseCalcFactor(ReadOnlySpan<char> s, ref int pos, out CalcValue value, int depth)
     {
         value = default;
+        if (depth > MaxCalcRecursionDepth) return false;
         SkipWs(s, ref pos);
         if (pos >= s.Length) return false;
 
@@ -422,7 +430,7 @@ public readonly record struct CssLength
         if (pos < s.Length && s[pos] == '(')
         {
             pos++;
-            if (!TryParseCalcExpr(s, ref pos, out value)) return false;
+            if (!TryParseCalcExpr(s, ref pos, out value, depth + 1)) return false;
             SkipWs(s, ref pos);
             if (pos >= s.Length || s[pos] != ')') return false;
             pos++;
@@ -433,7 +441,7 @@ public readonly record struct CssLength
         if (pos + 5 <= s.Length && s.Slice(pos, 5).Equals("calc(", StringComparison.OrdinalIgnoreCase))
         {
             pos += 5;
-            if (!TryParseCalcExpr(s, ref pos, out value)) return false;
+            if (!TryParseCalcExpr(s, ref pos, out value, depth + 1)) return false;
             SkipWs(s, ref pos);
             if (pos >= s.Length || s[pos] != ')') return false;
             pos++;
@@ -888,39 +896,46 @@ internal static class CssColorParser
     {
         degrees = 0f;
         CssLength.SkipWs(s, ref pos);
-        if (!CssLength.TryReadNumber(s, ref pos, out var num)) return false;
+        if (!CssLength.TryReadNumber(s, ref pos, out var num) || !float.IsFinite(num)) return false;
 
         var unitStart = pos;
         while (pos < s.Length && char.IsLetter(s[pos])) pos++;
+
+        double degDouble;
         if (pos == unitStart)
         {
-            degrees = num;
-            return true;
+            degDouble = num;
+        }
+        else
+        {
+            var unit = s.Slice(unitStart, pos - unitStart);
+            if (unit.Equals("deg", StringComparison.OrdinalIgnoreCase))
+            {
+                degDouble = num;
+            }
+            else if (unit.Equals("rad", StringComparison.OrdinalIgnoreCase))
+            {
+                degDouble = (double)num * (180.0 / Math.PI);
+            }
+            else if (unit.Equals("grad", StringComparison.OrdinalIgnoreCase))
+            {
+                degDouble = (double)num * 0.9;
+            }
+            else if (unit.Equals("turn", StringComparison.OrdinalIgnoreCase))
+            {
+                degDouble = (double)num * 360.0;
+            }
+            else
+            {
+                return false;
+            }
         }
 
-        var unit = s.Slice(unitStart, pos - unitStart);
-        if (unit.Equals("deg", StringComparison.OrdinalIgnoreCase))
-        {
-            degrees = num;
-            return true;
-        }
-        if (unit.Equals("rad", StringComparison.OrdinalIgnoreCase))
-        {
-            degrees = num * (180f / MathF.PI);
-            return true;
-        }
-        if (unit.Equals("grad", StringComparison.OrdinalIgnoreCase))
-        {
-            degrees = num * 0.9f;
-            return true;
-        }
-        if (unit.Equals("turn", StringComparison.OrdinalIgnoreCase))
-        {
-            degrees = num * 360f;
-            return true;
-        }
-
-        return false;
+        if (!double.IsFinite(degDouble)) return false;
+        var wrapped = degDouble % 360.0;
+        if (wrapped < 0.0) wrapped += 360.0;
+        degrees = (float)wrapped;
+        return true;
     }
 
     private static bool TryReadPercentage(ReadOnlySpan<char> s, ref int pos, out float percent)

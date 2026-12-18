@@ -147,6 +147,12 @@ public partial class AntPopconfirm
                 StyleResolver.SetNodeScope(arena, inner, StyleKey.ScopeId);
                 arena.ToggleClass(inner, clsInner, true);
                 c.AttachChild(host, inner, before);
+                SemanticsTree.SetSemantics(
+                    arena,
+                    inner,
+                    role: AriaRole ?? SemanticsRole.Dialog,
+                    name: AriaLabel ?? (!string.IsNullOrEmpty(Title) ? Title : "Confirm"),
+                    helpText: AriaHelpText ?? Description);
 
                 var msg = c.CreateElement(ElementTag.Div, "ant-popconfirm-message");
                 StyleResolver.SetNodeScope(arena, msg, StyleKey.ScopeId);
@@ -201,7 +207,7 @@ public partial class AntPopconfirm
             onClosed: (_, reason) =>
             {
                 _openEntry = null;
-                if (reason != OverlayDismissReason.Programmatic)
+                if (reason != OverlayDismissReason.Programmatic && reason != OverlayDismissReason.OverlayLayerDisposed)
                 {
                     if (!Open.HasValue) _uncontrolledOpen.Value = false;
                     OnCancel?.Invoke();

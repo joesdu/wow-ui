@@ -23,9 +23,9 @@ public partial class AntStatistic
                 nfi.NumberDecimalDigits = Precision.Value;
                 return Value.ToString("N", nfi);
             }
-            var raw = Value.ToString(CultureInfo.InvariantCulture);
+            var raw = Value.ToString("0.##############################", CultureInfo.InvariantCulture);
             var dot = raw.IndexOf('.');
-            var decimals = dot >= 0 ? raw.Length - dot - 1 : 0;
+            var decimals = dot >= 0 ? Math.Min(15, raw.Length - dot - 1) : 0;
             nfi.NumberDecimalDigits = decimals;
             return Value.ToString("N", nfi);
         }

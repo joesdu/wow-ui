@@ -29,7 +29,7 @@
        onPointerMove={HandlePointerMove}
        onPointerUp={HandlePointerUp}
        onKeyDown={HandleKeyDown}>
-    <div class="ant-slider-rail" style:width={RailWidth} style:height={RailHeight}>
+    <div ref={_railNode} class="ant-slider-rail" style:width={RailWidth} style:height={RailHeight}>
       @if (Included) {
         <div class="ant-slider-track"
              style:translateX={TrackOffsetX}
@@ -43,9 +43,9 @@
       <div class="ant-slider-handle" style:translateX={EndHandleX} style:translateY={EndHandleY} />
     </div>
     @if (HasMarks) {
-      <div class="ant-slider-marks">
+      <div class="ant-slider-marks" style:width={RailWidth}>
         @for (var mark in MarkEntries; key: mark.Key) {
-          <text class="ant-slider-mark-text">{mark.Label}</text>
+          <text class="ant-slider-mark-text" style:translateX={mark.OffsetX}>{mark.Label}</text>
         }
       </div>
     }
@@ -103,11 +103,14 @@
 }
 
 .ant-slider-marks {
-  flex-direction: row;
-  justify-content: space-between;
+  position: relative;
+  height: 18px;
 }
 
 .ant-slider-mark-text {
+  position: absolute;
+  top: 0px;
+  left: 0px;
   font-size: {token.Alias.FontSizeSM};
   color: {token.Alias.ColorTextSecondary};
 }

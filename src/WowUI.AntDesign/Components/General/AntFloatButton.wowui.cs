@@ -38,6 +38,10 @@ public partial class AntFloatButton
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
+        var label = !string.IsNullOrEmpty(Description)
+            ? Description
+            : (!string.IsNullOrEmpty(Tooltip) ? Tooltip : (Icon != AntIconName.None ? Icon.ToString() : "Float Button"));
+        ApplyRootSemantics(ctx.Arena, rootNode, role: SemanticsRole.Button, name: label, isFocusable: true);
         BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
     }
 

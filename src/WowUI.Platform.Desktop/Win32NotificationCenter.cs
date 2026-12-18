@@ -24,7 +24,7 @@ public enum Win32NotificationDeliveryBackend : byte
 public sealed unsafe partial class Win32NotificationCenter : INotificationCenter
 {
     private const uint RO_INIT_MULTITHREADED = 1;
-    private const uint HKEY_CURRENT_USER = 0x80000001u;
+    private static readonly nint HKEY_CURRENT_USER = unchecked((nint)0x80000001);
     private const uint KEY_WRITE = 0x00020006u;
     private const uint REG_SZ = 1u;
     private const string DefaultGroup = "WowUI";
@@ -49,7 +49,6 @@ public sealed unsafe partial class Win32NotificationCenter : INotificationCenter
     private readonly string _displayName;
     private readonly Win32SystemTrayIcon? _fallbackTray;
     private readonly ConcurrentDictionary<string, (string Tag, string Group)> _deliveredTags = new(StringComparer.Ordinal);
-    private readonly List<nint> _allocatedCallbackObjects = [];
     private readonly Lock _comLock = new();
 
     private nint _toastManagerStatics;
@@ -403,32 +402,22 @@ public sealed unsafe partial class Win32NotificationCenter : INotificationCenter
 
     private void AttachToastEventHandlers(nint toast, string notificationId)
     {
+        // WinRT AddActivated/AddDismissed AddRef the COM callback on success; release our initial ref immediately
+        // so WinRT owns the callback lifetime and frees NativeMemory automatically when the toast expires/closes.
         var actObj = CreateCallbackObject(s_activatedVtable, IidToastActivatedHandler, notificationId);
         if (actObj != 0)
         {
             long token = 0;
-            if (ToastAddActivated(toast, actObj, &token) >= 0)
-            {
-                _allocatedCallbackObjects.Add(actObj);
-            }
-            else
-            {
-                ReleaseCallbackObject(actObj);
-            }
+            _ = ToastAddActivated(toast, actObj, &token);
+            ReleaseCallbackObject(actObj);
         }
 
         var disObj = CreateCallbackObject(s_dismissedVtable, IidToastDismissedHandler, notificationId);
         if (disObj != 0)
         {
             long token = 0;
-            if (ToastAddDismissed(toast, disObj, &token) >= 0)
-            {
-                _allocatedCallbackObjects.Add(disObj);
-            }
-            else
-            {
-                ReleaseCallbackObject(disObj);
-            }
+            _ = ToastAddDismissed(toast, disObj, &token);
+            ReleaseCallbackObject(disObj);
         }
     }
 
@@ -584,12 +573,6 @@ public sealed unsafe partial class Win32NotificationCenter : INotificationCenter
             ComRelease(ref _toastNotifier);
             ComRelease(ref _toastManagerStatics2);
             ComRelease(ref _toastManagerStatics);
-
-            for (var i = 0; i < _allocatedCallbackObjects.Count; i++)
-            {
-                ReleaseCallbackObject(_allocatedCallbackObjects[i]);
-            }
-            _allocatedCallbackObjects.Clear();
         }
         _deliveredTags.Clear();
     }
@@ -598,9 +581,11 @@ public sealed unsafe partial class Win32NotificationCenter : INotificationCenter
 
     private sealed class CallbackBinding(Win32NotificationCenter owner, string notificationId, Guid handlerIid)
     {
-        public Win32NotificationCenter Owner { get; } = owner;
+        private readonly WeakReference<Win32NotificationCenter> _ownerRef = new(owner);
         public string NotificationId { get; } = notificationId;
         public Guid HandlerIid { get; } = handlerIid;
+        public bool TryGetLiveOwner(out Win32NotificationCenter? owner)
+            => _ownerRef.TryGetTarget(out owner) && !owner._disposed;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -685,7 +670,7 @@ public sealed unsafe partial class Win32NotificationCenter : INotificationCenter
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static int ActivatedInvoke(nint self, nint sender, nint args)
     {
-        if (!s_activeCallbacks.TryGetValue(self, out var binding) || binding.Owner._disposed)
+        if (!s_activeCallbacks.TryGetValue(self, out var binding) || !binding.TryGetLiveOwner(out var owner) || owner is null)
         {
             return 0;
         }
@@ -721,7 +706,7 @@ public sealed unsafe partial class Win32NotificationCenter : INotificationCenter
                 }
             }
 
-            binding.Owner.Activated?.Invoke(new NotificationActivatedEvent(binding.NotificationId, actionId));
+            owner.Activated?.Invoke(new NotificationActivatedEvent(binding.NotificationId, actionId));
         }
         catch
         {
@@ -733,7 +718,7 @@ public sealed unsafe partial class Win32NotificationCenter : INotificationCenter
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static int DismissedInvoke(nint self, nint sender, nint args)
     {
-        if (!s_activeCallbacks.TryGetValue(self, out var binding) || binding.Owner._disposed)
+        if (!s_activeCallbacks.TryGetValue(self, out var binding) || !binding.TryGetLiveOwner(out var owner) || owner is null)
         {
             return 0;
         }
@@ -756,8 +741,8 @@ public sealed unsafe partial class Win32NotificationCenter : INotificationCenter
                 }
             }
 
-            binding.Owner._deliveredTags.TryRemove(binding.NotificationId, out _);
-            binding.Owner.Dismissed?.Invoke(new NotificationDismissedEvent(binding.NotificationId, reason));
+            owner._deliveredTags.TryRemove(binding.NotificationId, out _);
+            owner.Dismissed?.Invoke(new NotificationDismissedEvent(binding.NotificationId, reason));
         }
         catch
         {
@@ -919,7 +904,7 @@ public sealed unsafe partial class Win32NotificationCenter : INotificationCenter
 
     [LibraryImport("advapi32.dll")]
     private static partial int RegCreateKeyExW(
-        uint hKey, char* lpSubKey, uint reserved, char* lpClass, uint dwOptions,
+        nint hKey, char* lpSubKey, uint reserved, char* lpClass, uint dwOptions,
         uint samDesired, nint lpSecurityAttributes, nint* phkResult, uint* lpdwDisposition);
 
     [LibraryImport("advapi32.dll")]

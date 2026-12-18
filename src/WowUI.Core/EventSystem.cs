@@ -69,6 +69,9 @@ public sealed class RoutedEvent
     /// <summary>Vertical scroll delta (for <see cref="EventKind.Scroll"/>).</summary>
     public float DeltaY { get; set; }
 
+    /// <summary>Pointer button index (0 = primary/left, 1 = auxiliary/middle, 2 = secondary/right).</summary>
+    public int PointerButton { get; set; }
+
     /// <summary>Platform-neutral or Win32 virtual key code (for keyboard events).</summary>
     public ushort KeyCode { get; set; }
 
@@ -77,6 +80,12 @@ public sealed class RoutedEvent
 
     /// <summary>Committed or preedit text payload (for text/IME events).</summary>
     public string? Text { get; set; }
+
+    /// <summary>
+    /// True when a <see cref="EventKind.TextInput"/> event carries an incremental character/composition chunk
+    /// (e.g. from OS <c>WM_CHAR</c> or IME commit) rather than a full-value replacement payload.
+    /// </summary>
+    public bool IsIncrementalTextInput { get; set; }
 
     /// <summary>
     /// Prevents the event from advancing to subsequent nodes in the propagation path while still allowing
@@ -124,6 +133,7 @@ public sealed class RoutedEvent
         IsDefaultPrevented = false;
         Handled = false;
         PointerId = 0;
+        PointerButton = 0;
         PointerX = 0f;
         PointerY = 0f;
         ClickCount = 0;
@@ -132,6 +142,7 @@ public sealed class RoutedEvent
         KeyCode = 0;
         Modifiers = KeyModifiers.None;
         Text = null;
+        IsIncrementalTextInput = false;
     }
 
     /// <summary>Returns the W3C-aligned default bubbling behavior for an <see cref="EventKind"/>.</summary>

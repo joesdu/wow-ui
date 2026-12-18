@@ -386,7 +386,19 @@ public sealed class PortalOverlayManager : IDisposable
 
         var debugName = options.DebugName ?? $"{options.Kind}Overlay";
         var id = _nextEntryId++;
-        var zIndex = options.ExplicitZIndex ?? AllocateNextZIndex();
+        int zIndex;
+        if (options.ExplicitZIndex is { } explicitZ)
+        {
+            zIndex = explicitZ;
+            if (_nextZIndex <= explicitZ)
+            {
+                _nextZIndex = explicitZ + _zIndexStep;
+            }
+        }
+        else
+        {
+            zIndex = AllocateNextZIndex();
+        }
         var backdropZIndex = options.ShowBackdrop ? zIndex - 1 : 0;
         var previousFocus = _focusManager?.FocusedNode ?? NodeId.None;
 
@@ -437,6 +449,12 @@ public sealed class PortalOverlayManager : IDisposable
             {
                 ext.Width = LayoutLength.Px(options.Width);
             }
+            else
+            {
+                ext.HasAlignItems = true;
+                ext.AlignItems = AlignItems.Center;
+                entry.IsAutoHeightCentered = true;
+            }
             if (options.Height > 0f)
             {
                 ext.Height = LayoutLength.Px(options.Height);
@@ -445,8 +463,11 @@ public sealed class PortalOverlayManager : IDisposable
             {
                 ext.HasJustifyContent = true;
                 ext.JustifyContent = JustifyContent.Center;
-                ext.HasAlignItems = true;
-                ext.AlignItems = AlignItems.Stretch;
+                if (options.Width > 0f)
+                {
+                    ext.HasAlignItems = true;
+                    ext.AlignItems = AlignItems.Stretch;
+                }
                 entry.IsAutoHeightCentered = true;
             }
         }
@@ -710,6 +731,11 @@ public sealed class PortalOverlayManager : IDisposable
             return false;
         }
 
+        var topExistingZ = _stack.Count > 0 ? _stack[^1].ZIndex : 0;
+        if (_nextZIndex <= topExistingZ)
+        {
+            _nextZIndex = topExistingZ + _zIndexStep;
+        }
         var nextZ = AllocateNextZIndex();
         entry.ZIndex = nextZ;
         if (_arena.IsAlive(entry.ContentNode))
@@ -898,8 +924,8 @@ public sealed class PortalOverlayManager : IDisposable
 
         var prev = entry.AnchorPlacement;
         var contentBox = _arena.GetBoxModel(entry.ContentNode).BorderBox;
-        var resolvedW = popupWidth ?? prev?.PopupWidth ?? contentBox.Width;
-        var resolvedH = popupHeight ?? prev?.PopupHeight ?? contentBox.Height;
+        var resolvedW = popupWidth ?? (prev is { PopupWidth: > 0f } ? prev.Value.PopupWidth : contentBox.Width);
+        var resolvedH = popupHeight ?? (prev is { PopupHeight: > 0f } ? prev.Value.PopupHeight : contentBox.Height);
         var anchorRect = OverlayPositioner.ComputeNodeViewportRect(_arena, entry.AnchorNode);
 
         var request = new OverlayPlacementRequest(

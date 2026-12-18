@@ -393,6 +393,15 @@ public sealed partial class AntRadio
         arena.ToggleClass(wrapper, AntRadioStyles.ClassChecked, _checked);
         arena.ToggleClass(wrapper, AntRadioStyles.ClassDisabled, _disabled);
 
+        ApplyRootSemantics(
+            arena,
+            wrapper,
+            role: SemanticsRole.RadioButton,
+            name: _label,
+            isEnabled: !_disabled,
+            isFocusable: !_disabled,
+            isChecked: _checked);
+
         if (!_circleNode.IsNone && arena.IsAlive(_circleNode))
         {
             arena.ToggleClass(_circleNode, AntRadioStyles.ClassChecked, _checked);
@@ -525,6 +534,7 @@ public sealed partial class AntRadioGroup<TValue>
         var groupNode = rootNode;
         var arena = ctx.Arena;
         ApplyLayout(arena, groupNode);
+        ApplyRootSemantics(arena, groupNode, role: SemanticsRole.Group, name: "Radio Group", isEnabled: !_disabled);
 
         _radios.Clear();
         var childCtx = ctx.ForChildContainer();

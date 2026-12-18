@@ -285,9 +285,11 @@ public sealed class ThemeSwitchCoordinator
         scratch.Clear();
         CaptureSubtreeColors(arena, root, scratch);
 
+        const AnimatableProperty themeColorMask =
+            AnimatableProperty.Background | AnimatableProperty.Color | AnimatableProperty.BorderColor;
         var arenaState = ArenaStyleState.GetOrCreate(arena);
-        var prevSuppress = arenaState.SuppressAutoTransitions;
-        arenaState.SuppressAutoTransitions = true;
+        var prevSuppressed = arenaState.SuppressedTransitionProperties;
+        arenaState.SuppressedTransitionProperties = prevSuppressed | themeColorMask;
         ThemeSwitchStats stats;
         try
         {
@@ -295,7 +297,7 @@ public sealed class ThemeSwitchCoordinator
         }
         finally
         {
-            arenaState.SuppressAutoTransitions = prevSuppress;
+            arenaState.SuppressedTransitionProperties = prevSuppressed;
         }
 
         for (var i = 0; i < scratch.Count; i++)

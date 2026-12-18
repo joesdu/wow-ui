@@ -300,7 +300,7 @@ public sealed class DisplayList
             rect,
             layer.FillRgba,
             StrokeWidth: layer.StrokeWidth,
-            Opacity: Math.Clamp(layer.Opacity, 0f, 1f),
+            Opacity: 1f,
             VectorPath: layer));
     }
 

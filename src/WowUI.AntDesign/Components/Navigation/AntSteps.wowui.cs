@@ -98,6 +98,7 @@ public partial class AntSteps
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
+        ApplyRootSemantics(ctx.Arena, rootNode, role: SemanticsRole.List, name: "Steps");
         BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
     }
 

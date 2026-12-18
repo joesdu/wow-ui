@@ -96,6 +96,7 @@ public sealed class WowUiStyleWatcher<TComponent> : IHotReloadStyleSubscription 
     private string? _latestValidSource;
     private WowUiDocument? _latestValidDocument;
     private long _pendingChangeTimestamp;
+    private long _changeSequence;
     private bool _changeQueued;
     private bool _disposed;
 
@@ -182,11 +183,13 @@ public sealed class WowUiStyleWatcher<TComponent> : IHotReloadStyleSubscription 
 
         string previous;
         WowUiDocument previousDoc;
+        long seq;
         lock (_gate)
         {
             if (_disposed) return WowUiChangeClassification.Unchanged;
             previous = _baselineSource;
             previousDoc = _baselineDocument;
+            seq = ++_changeSequence;
         }
 
         var tStart = changeStartTimestamp ?? Stopwatch.GetTimestamp();
@@ -211,7 +214,10 @@ public sealed class WowUiStyleWatcher<TComponent> : IHotReloadStyleSubscription 
             // Keep previous baseline & valid styles intact; surface parse diagnostics without crashing.
             _handle.Scheduler.PostToFrame(() =>
             {
-                if (_disposed) return;
+                lock (_gate)
+                {
+                    if (_disposed || seq != _changeSequence) return;
+                }
                 var theme = _options.ThemeProvider();
                 var eval = HotReloadStyleEvaluator.EvaluateDocument(nextDoc, _options.ScopeId, in theme);
                 if (eval.Diagnostics.Count > 0)
@@ -227,6 +233,7 @@ public sealed class WowUiStyleWatcher<TComponent> : IHotReloadStyleSubscription 
         {
             lock (_gate)
             {
+                if (_disposed || seq != _changeSequence) return WowUiChangeClassification.Unchanged;
                 _baselineSource = nextSource;
                 _baselineDocument = nextDoc;
             }
@@ -239,7 +246,7 @@ public sealed class WowUiStyleWatcher<TComponent> : IHotReloadStyleSubscription 
                 var patchPlan = HotReloadTemplatePatcher.TryBuildPatch(previousDoc, nextDoc);
                 if (patchPlan is not null)
                 {
-                    _handle.Scheduler.PostToFrame(() => ApplyTemplatePatchOnUiThread(nextSource, nextDoc, patchPlan, parseMs, tStart));
+                    _handle.Scheduler.PostToFrame(() => ApplyTemplatePatchOnUiThread(seq, nextSource, nextDoc, patchPlan, parseMs, tStart));
                     _handle.WakeUiLoop();
                 }
             }
@@ -250,6 +257,7 @@ public sealed class WowUiStyleWatcher<TComponent> : IHotReloadStyleSubscription 
         // StyleOnly fast path!
         lock (_gate)
         {
+            if (_disposed || seq != _changeSequence) return WowUiChangeClassification.Unchanged;
             _baselineSource = nextSource;
             _baselineDocument = nextDoc;
         }
@@ -259,7 +267,7 @@ public sealed class WowUiStyleWatcher<TComponent> : IHotReloadStyleSubscription 
             _handle.MarkStyleOnlySwapHandled(_timeProvider.GetUtcNow() + _options.DuplicateRemountSuppressionWindow);
         }
 
-        _handle.Scheduler.PostToFrame(() => ApplyEvaluatedStyleOnUiThread(nextSource, nextDoc, parseMs, tStart));
+        _handle.Scheduler.PostToFrame(() => ApplyEvaluatedStyleOnUiThread(seq, nextSource, nextDoc, parseMs, tStart));
         _handle.WakeUiLoop();
         return classification;
     }
@@ -316,7 +324,14 @@ public sealed class WowUiStyleWatcher<TComponent> : IHotReloadStyleSubscription 
         fsw.Changed += OnFsEvent;
         fsw.Created += OnFsEvent;
         fsw.Renamed += OnFsRenamed;
+        fsw.Error += OnFsError;
         _watcher = fsw;
+    }
+
+    private void OnFsError(object sender, ErrorEventArgs e)
+    {
+        // Recover from OS FileSystemWatcher buffer overflow by queuing a re-read of the target file.
+        NotifyFileChanged();
     }
 
     private void OnFsEvent(object sender, FileSystemEventArgs e)
@@ -358,9 +373,12 @@ public sealed class WowUiStyleWatcher<TComponent> : IHotReloadStyleSubscription 
         ProcessSourceChange(content, startTimestamp);
     }
 
-    private void ApplyEvaluatedStyleOnUiThread(string source, WowUiDocument parsedDoc, double parseMs, long changeStartTimestamp)
+    private void ApplyEvaluatedStyleOnUiThread(long seq, string source, WowUiDocument parsedDoc, double parseMs, long changeStartTimestamp)
     {
-        if (_disposed) return;
+        lock (_gate)
+        {
+            if (_disposed || seq != _changeSequence) return;
+        }
 
         var theme = _options.ThemeProvider();
         var eval = HotReloadStyleEvaluator.EvaluateDocument(parsedDoc, _options.ScopeId, in theme);
@@ -377,6 +395,7 @@ public sealed class WowUiStyleWatcher<TComponent> : IHotReloadStyleSubscription 
 
         lock (_gate)
         {
+            if (_disposed || seq != _changeSequence) return;
             _latestValidSource = source;
             _latestValidDocument = parsedDoc;
         }
@@ -400,13 +419,17 @@ public sealed class WowUiStyleWatcher<TComponent> : IHotReloadStyleSubscription 
     }
 
     private void ApplyTemplatePatchOnUiThread(
+        long seq,
         string source,
         WowUiDocument parsedDoc,
         HotReloadTemplatePatchPlan patchPlan,
         double parseMs,
         long changeStartTimestamp)
     {
-        if (_disposed) return;
+        lock (_gate)
+        {
+            if (_disposed || seq != _changeSequence) return;
+        }
 
         var applyStats = _handle.ApplyHotTemplatePatch(
             patchPlan,
@@ -415,13 +438,14 @@ public sealed class WowUiStyleWatcher<TComponent> : IHotReloadStyleSubscription 
         var alsoSwappedStyles = false;
         if (patchPlan.StyleChanged)
         {
-            ApplyEvaluatedStyleOnUiThread(source, parsedDoc, parseMs, changeStartTimestamp);
+            ApplyEvaluatedStyleOnUiThread(seq, source, parsedDoc, parseMs, changeStartTimestamp);
             alsoSwappedStyles = true;
         }
         else if (applyStats.TotalUpdatedNodes > 0)
         {
             lock (_gate)
             {
+                if (_disposed || seq != _changeSequence) return;
                 _latestValidSource = source;
                 _latestValidDocument = parsedDoc;
             }
@@ -494,6 +518,7 @@ public sealed class WowUiStyleWatcher<TComponent> : IHotReloadStyleSubscription 
             watcher.Changed -= OnFsEvent;
             watcher.Created -= OnFsEvent;
             watcher.Renamed -= OnFsRenamed;
+            watcher.Error -= OnFsError;
             watcher.Dispose();
         }
 

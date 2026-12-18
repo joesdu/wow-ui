@@ -225,6 +225,7 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
             {
                 return 0f;
             }
+            EnsureVariableHeightsSynced(count);
             return _variableHeights is not null
                 ? (float)_variableHeights.TotalHeightDouble
                 : count * _fixedItemHeight;
@@ -327,11 +328,13 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
             return;
         }
 
-        if ((uint)index >= (uint)ItemCount)
+        var count = ItemCount;
+        if ((uint)index >= (uint)count)
         {
             throw new ArgumentOutOfRangeException(nameof(index));
         }
 
+        EnsureVariableHeightsSynced(count);
         _variableHeights.UpdateHeight(index, _itemHeightProvider(index));
         RefreshWindow(forceReconcile: false);
     }
@@ -359,6 +362,7 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
         ArgumentOutOfRangeException.ThrowIfNegative(index);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, count);
 
+        EnsureVariableHeightsSynced(count);
         return _variableHeights is not null
             ? (float)_variableHeights.GetOffsetDouble(index)
             : index * _fixedItemHeight;
@@ -371,9 +375,18 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
         ArgumentOutOfRangeException.ThrowIfNegative(index);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, count);
 
+        EnsureVariableHeightsSynced(count);
         return _variableHeights is not null
             ? _variableHeights.GetHeight(index)
             : _fixedItemHeight;
+    }
+
+    private void EnsureVariableHeightsSynced(int count)
+    {
+        if (_variableHeights is not null && _itemHeightProvider is not null && _variableHeights.Count != count)
+        {
+            _variableHeights.Rebuild(count, _itemHeightProvider);
+        }
     }
 
     /// <summary>
@@ -592,6 +605,7 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
 
         var items = _items;
         var count = items?.Count ?? 0;
+        EnsureVariableHeightsSynced(count);
         var viewportHeight = ResolveViewportHeight();
         var totalHeight = TotalContentHeight;
         var maxScrollY = MathF.Max(0f, totalHeight - viewportHeight);
@@ -628,7 +642,8 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
         _windowBuffer.Clear();
         if (items is not null && nextRange.EndIndexExclusive > nextRange.StartIndex)
         {
-            for (var i = nextRange.StartIndex; i < nextRange.EndIndexExclusive; i++)
+            var safeEnd = Math.Min(nextRange.EndIndexExclusive, count);
+            for (var i = nextRange.StartIndex; i < safeEnd; i++)
             {
                 _windowBuffer.Add(new IndexedVirtualItem(items[i], i));
             }

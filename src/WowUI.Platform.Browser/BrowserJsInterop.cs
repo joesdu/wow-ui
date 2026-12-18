@@ -97,6 +97,21 @@ public interface IBrowserJsHost
     /// <summary>Clears the browser clipboard contents.</summary>
     bool ClearClipboard();
 
+    /// <summary>Asynchronously reads plain Unicode text from the browser clipboard (<c>navigator.clipboard.readText()</c>).</summary>
+    ValueTask<string?> ReadClipboardTextAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(TryReadClipboardText(out var text) ? text : null);
+    }
+
+    /// <summary>Asynchronously writes plain Unicode text to the browser clipboard (<c>navigator.clipboard.writeText()</c>).</summary>
+    ValueTask<bool> WriteClipboardTextAsync(string text, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(WriteClipboardText(text));
+    }
+
     /// <summary>Fetches raw font bytes (TTF/OTF/WOFF) asynchronously from a URL via browser <c>fetch()</c>.</summary>
     ValueTask<byte[]?> FetchFontBytesAsync(string url, CancellationToken cancellationToken = default);
 
@@ -520,6 +535,12 @@ public static partial class BrowserWasmJsNative
     [JSImport("readClipboardTextSync", ModuleName)]
     internal static partial string? ReadClipboardTextSync();
 
+    [JSImport("readClipboardTextAsync", ModuleName)]
+    internal static partial Task<string?> ReadClipboardTextAsync();
+
+    [JSImport("writeClipboardTextAsync", ModuleName)]
+    internal static partial Task<bool> WriteClipboardTextAsync(string text);
+
     [JSImport("fetchFontBytesToSlot", ModuleName)]
     internal static partial Task<int> FetchFontBytesToSlotAsync(int requestId, string url);
 
@@ -532,7 +553,7 @@ public static partial class BrowserWasmJsNative
     internal static partial void ApplyAriaPatchJson(string patchArrayJson);
 
     [JSImport("focusAriaNode", ModuleName)]
-    internal static partial void FocusAriaNode(int nodeRawId);
+    internal static partial void FocusAriaNode(double nodeRawId);
 
     [JSImport("supportsWebGl2", ModuleName)]
     internal static partial bool SupportsWebGl2();
@@ -616,8 +637,14 @@ public static partial class BrowserWasmJsNative
 
     /// <summary>JS-exported callback invoked when assistive technology activates an ARIA mirror element.</summary>
     [JSExport]
-    public static bool OnAriaInvoke(int nodeRawId)
-        => ActiveHost?.AriaBridge.TryInvokeNode(unchecked((uint)nodeRawId)) ?? false;
+    public static bool OnAriaInvoke(double nodeRawId)
+    {
+        if (!double.IsFinite(nodeRawId) || nodeRawId < 0d || nodeRawId > uint.MaxValue)
+        {
+            return false;
+        }
+        return ActiveHost?.AriaBridge.TryInvokeNode((uint)nodeRawId) ?? false;
+    }
 
     /// <summary>JS-exported callback invoked when a user clicks a delivered browser Notification.</summary>
     [JSExport]
@@ -721,6 +748,21 @@ public sealed class WasmBrowserJsHost : IBrowserJsHost
     public bool ClearClipboard() => BrowserWasmJsNative.WriteClipboardText(string.Empty);
 
     /// <inheritdoc />
+    public async ValueTask<string?> ReadClipboardTextAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return await BrowserWasmJsNative.ReadClipboardTextAsync().ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<bool> WriteClipboardTextAsync(string text, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        cancellationToken.ThrowIfCancellationRequested();
+        return await BrowserWasmJsNative.WriteClipboardTextAsync(text).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
     public async ValueTask<byte[]?> FetchFontBytesAsync(string url, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -745,7 +787,7 @@ public sealed class WasmBrowserJsHost : IBrowserJsHost
     }
 
     /// <inheritdoc />
-    public void FocusAriaNode(uint nodeRawId) => BrowserWasmJsNative.FocusAriaNode(unchecked((int)nodeRawId));
+    public void FocusAriaNode(uint nodeRawId) => BrowserWasmJsNative.FocusAriaNode(nodeRawId);
 
     /// <inheritdoc />
     public NotificationPermissionStatus GetNotificationPermission()

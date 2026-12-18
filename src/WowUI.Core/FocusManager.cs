@@ -245,6 +245,8 @@ public sealed class FocusManager
     private readonly Dictionary<NodeId, Dictionary<KeyGesture, Action<RoutedEvent>>> _scopedShortcuts = new();
     private NodeId _focusedNode = NodeId.None;
     private FocusOrigin _lastFocusOrigin = FocusOrigin.Programmatic;
+    private int _focusTransitionVersion;
+    private bool _subscribedToNodeDestroy;
 
     public FocusManager(NodeArena arena)
     {
@@ -304,7 +306,10 @@ public sealed class FocusManager
             _arena.SetStateFlag(previous, ElementStateFlags.Focus | ElementStateFlags.FocusVisible, false);
         }
 
-        _focusedNode = node;
+        // Clear _focusedNode before dispatching Blur so any re-entrant Focus()/ClearFocus() call
+        // inside a Blur handler never observes the not-yet-focused target or fires phantom Blur events.
+        var transitionVersion = ++_focusTransitionVersion;
+        _focusedNode = NodeId.None;
         _lastFocusOrigin = origin;
 
         if (!previous.IsNone && _arena.IsAlive(previous))
@@ -316,23 +321,38 @@ public sealed class FocusManager
             _ = _arena.DispatchEvent(blurEvt);
         }
 
-        // Re-check in case a Blur handler redirected or cleared focus or destroyed 'node'.
-        if (_focusedNode == node && _arena.IsFocusable(node))
+        // Re-check in case a Blur handler re-entered Focus()/ClearFocus().
+        if (_focusTransitionVersion != transitionVersion)
         {
-            _arena.SetStateFlag(node, ElementStateFlags.Focus, true);
-            _arena.SetStateFlag(node, ElementStateFlags.FocusVisible, focusVisible);
-
-            var focusEvt = new RoutedEvent(EventKind.Focus, node, bubbles: false, cancelable: false)
-            {
-                RelatedTarget = previous
-            };
-            _ = _arena.DispatchEvent(focusEvt);
-
-            FocusChanged?.Invoke(previous, node, origin);
-            return true;
+            return false;
         }
 
-        return false;
+        // If Blur destroyed or disabled the target without redirecting focus, notify the transition to None.
+        if (!_arena.IsFocusable(node))
+        {
+            if (!previous.IsNone)
+            {
+                FocusChanged?.Invoke(previous, NodeId.None, origin);
+            }
+            return false;
+        }
+
+        _focusedNode = node;
+        _lastFocusOrigin = origin;
+        _arena.SetStateFlag(node, ElementStateFlags.Focus, true);
+        _arena.SetStateFlag(node, ElementStateFlags.FocusVisible, focusVisible);
+
+        var focusEvt = new RoutedEvent(EventKind.Focus, node, bubbles: false, cancelable: false)
+        {
+            RelatedTarget = previous
+        };
+        _ = _arena.DispatchEvent(focusEvt);
+
+        if (_focusTransitionVersion == transitionVersion)
+        {
+            FocusChanged?.Invoke(previous, node, origin);
+        }
+        return true;
     }
 
     /// <summary>Clears focus from the currently focused node, clearing <c>:focus</c>/<c>:focus-visible</c> and dispatching <see cref="EventKind.Blur"/>.</summary>
@@ -344,6 +364,7 @@ public sealed class FocusManager
             return false;
         }
 
+        var transitionVersion = ++_focusTransitionVersion;
         _focusedNode = NodeId.None;
         if (_arena.IsAlive(previous))
         {
@@ -355,7 +376,10 @@ public sealed class FocusManager
             _ = _arena.DispatchEvent(blurEvt);
         }
 
-        FocusChanged?.Invoke(previous, NodeId.None, FocusOrigin.Programmatic);
+        if (_focusTransitionVersion == transitionVersion)
+        {
+            FocusChanged?.Invoke(previous, NodeId.None, FocusOrigin.Programmatic);
+        }
         return true;
     }
 
@@ -433,6 +457,7 @@ public sealed class FocusManager
         {
             map = new Dictionary<KeyGesture, Action<RoutedEvent>>();
             _scopedShortcuts[scopeNode] = map;
+            EnsureNodeDestroySubscription();
         }
         map[gesture] = handler;
     }
@@ -456,8 +481,79 @@ public sealed class FocusManager
         if (map.Count == 0)
         {
             _scopedShortcuts.Remove(scopeNode);
+            ReleaseNodeDestroySubscriptionIfEmpty();
         }
         return removed;
+    }
+
+    /// <summary>Removes all scoped shortcuts registered on <paramref name="scopeNode"/>.</summary>
+    public int UnregisterShortcuts(NodeId scopeNode)
+    {
+        if (!_scopedShortcuts.Remove(scopeNode, out var map))
+        {
+            return 0;
+        }
+
+        ReleaseNodeDestroySubscriptionIfEmpty();
+        return map.Count;
+    }
+
+    /// <summary>Removes scoped shortcut entries belonging to nodes that are no longer alive in the arena.</summary>
+    public int PruneDeadShortcuts()
+    {
+        if (_scopedShortcuts.Count == 0)
+        {
+            return 0;
+        }
+
+        List<NodeId>? deadNodes = null;
+        foreach (var node in _scopedShortcuts.Keys)
+        {
+            if (!_arena.IsAlive(node))
+            {
+                deadNodes ??= new List<NodeId>();
+                deadNodes.Add(node);
+            }
+        }
+
+        if (deadNodes is null)
+        {
+            return 0;
+        }
+
+        for (var i = 0; i < deadNodes.Count; i++)
+        {
+            _scopedShortcuts.Remove(deadNodes[i]);
+        }
+
+        ReleaseNodeDestroySubscriptionIfEmpty();
+        return deadNodes.Count;
+    }
+
+    private void EnsureNodeDestroySubscription()
+    {
+        if (!_subscribedToNodeDestroy)
+        {
+            _arena.NodeDestroyed += OnArenaNodeDestroyed;
+            _subscribedToNodeDestroy = true;
+        }
+    }
+
+    private void ReleaseNodeDestroySubscriptionIfEmpty()
+    {
+        if (_subscribedToNodeDestroy && _scopedShortcuts.Count == 0)
+        {
+            _arena.NodeDestroyed -= OnArenaNodeDestroyed;
+            _subscribedToNodeDestroy = false;
+        }
+    }
+
+    private void OnArenaNodeDestroyed(NodeId destroyed)
+    {
+        if (_scopedShortcuts.Remove(destroyed))
+        {
+            ReleaseNodeDestroySubscriptionIfEmpty();
+        }
     }
 
     /// <summary>Registers a window/global shortcut evaluated after node-scoped shortcuts.</summary>

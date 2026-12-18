@@ -816,6 +816,18 @@ public sealed partial class AntSelect<TValue> : IAntFormStatusTarget
         dropExt.MaxHeight = LayoutLength.Px(token.DropdownMaxHeight);
         dropExt.SetOverflow(OverflowMode.Hidden, OverflowMode.Scroll);
 
+        var dropNode = _dropdownNode;
+        var dropScroller = new ScrollViewController(arena, dropNode, ScrollPhysicsProfile.DesktopSmooth, OverflowMode.Hidden, OverflowMode.Scroll, attachWheelListener: false);
+        overlayDisposables.Add(dropScroller);
+        void OnDropWheel(RoutedEvent evt)
+        {
+            if (evt.DeltaY == 0f) return;
+            dropScroller.ScrollTo(0f, dropScroller.ScrollOffsetY + evt.DeltaY, animated: false);
+            evt.StopPropagation();
+        }
+        arena.AddEventListener(dropNode, EventKind.Scroll, OnDropWheel);
+        overlayDisposables.Add(new ActionDisposable(() => { if (arena.IsAlive(dropNode)) arena.RemoveEventListener(dropNode, EventKind.Scroll, OnDropWheel); }));
+
         if (_showSearch)
         {
             _searchInputNode = ctx.CreateElement(ElementTag.Input, "ant-select-search-input");
@@ -972,7 +984,9 @@ public sealed partial class AntSelect<TValue> : IAntFormStatusTarget
                 }
             });
 
-            _optionNodes.Add(optNode);
+            var isSelected = _hasValue && _comparer.Equals(_value!, opt.Value);
+        SemanticsTree.SetSemantics(arena, optNode, role: SemanticsRole.ListItem, name: opt.Label, isEnabled: !opt.Disabled, isChecked: isSelected);
+        _optionNodes.Add(optNode);
         }
 
         SyncOptionNodeStates();
@@ -1264,6 +1278,14 @@ public sealed partial class AntSelect<TValue> : IAntFormStatusTarget
         arena.ToggleClass(trigger, AntSelectStyles.ClassDisabled, _disabled);
         arena.ToggleClass(trigger, AntSelectStyles.ClassStatusWarning, _status == AntFormStatus.Warning);
         arena.ToggleClass(trigger, AntSelectStyles.ClassStatusError, _status == AntFormStatus.Error);
+        ApplyRootSemantics(
+            arena,
+            trigger,
+            role: SemanticsRole.Button,
+            name: !string.IsNullOrEmpty(_placeholder) ? _placeholder : "Select",
+            value: SelectedLabel ?? string.Empty,
+            isEnabled: !_disabled,
+            isFocusable: !_disabled);
     }
 
     private void ApplyTriggerDisplay(NodeArena arena)
@@ -1275,6 +1297,17 @@ public sealed partial class AntSelect<TValue> : IAntFormStatusTarget
         arena.ToggleClass(_selectionTextNode, AntSelectStyles.ClassPlaceholder, showingPlaceholder);
         arena.ToggleClass(_selectionTextNode, AntSelectStyles.ClassDisabled, _disabled);
         StyleResolver.ResolveNode(arena, _selectionTextNode);
+        if (!RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            ApplyRootSemantics(
+                arena,
+                RootNode,
+                role: SemanticsRole.Button,
+                name: !string.IsNullOrEmpty(_placeholder) ? _placeholder : "Select",
+                value: label ?? string.Empty,
+                isEnabled: !_disabled,
+                isFocusable: !_disabled);
+        }
     }
 
     private void ApplyClearButtonVisibility(NodeArena arena)

@@ -55,6 +55,13 @@ public sealed class AntUploadRequestContext
 public partial class AntUpload
 {
     private readonly ScopedState<AntUploadFile[]> _files = new(Array.Empty<AntUploadFile>());
+    private WowUI.Reactive.ReactiveScheduler? _mountedScheduler;
+
+    /// <summary>Optional callback invoked when the upload trigger area is clicked (e.g. open OS file picker).</summary>
+    public Action? OnTriggerClick { get; set; }
+
+    /// <summary>Optional file picker provider invoked on trigger click; returned files are automatically passed to <see cref="AddFile"/>.</summary>
+    public Func<IReadOnlyList<AntUploadFile>?>? FileSelector { get; set; }
 
     /// <summary>Current managed file list.</summary>
     public IReadOnlyList<AntUploadFile> FileList
@@ -87,15 +94,48 @@ public partial class AntUpload
         if (CustomRequest is not null)
         {
             var uid = initial.Uid;
+            void DispatchToUi(Action work)
+            {
+                if (_mountedScheduler is { } sched && !sched.CheckAccess())
+                {
+                    sched.PostToFrame(work);
+                }
+                else
+                {
+                    work();
+                }
+            }
+
             CustomRequest.Invoke(new AntUploadRequestContext(
                 initial,
-                pct => UpdateFile(uid, f => f with { Status = AntUploadFileStatus.Uploading, Percent = Math.Clamp(pct, 0f, 100f) }),
-                url => UpdateFile(uid, f => f with { Status = AntUploadFileStatus.Done, Percent = 100f, Url = url ?? f.Url }),
-                err => UpdateFile(uid, f => f with { Status = AntUploadFileStatus.Error, ErrorMessage = err })));
+                pct => DispatchToUi(() => UpdateFile(uid, f => f with { Status = AntUploadFileStatus.Uploading, Percent = Math.Clamp(pct, 0f, 100f) })),
+                url => DispatchToUi(() => UpdateFile(uid, f => f with { Status = AntUploadFileStatus.Done, Percent = 100f, Url = url ?? f.Url })),
+                err => DispatchToUi(() => UpdateFile(uid, f => f with { Status = AntUploadFileStatus.Error, ErrorMessage = err }))));
         }
 
         return true;
     }
+
+    /// <summary>Handles clicking the upload trigger area, invoking <see cref="OnTriggerClick"/> and optional <see cref="FileSelector"/>.</summary>
+    public void TriggerSelect()
+    {
+        if (Disabled) return;
+        OnTriggerClick?.Invoke();
+        if (FileSelector is not null)
+        {
+            var picked = FileSelector();
+            if (picked is not null)
+            {
+                var limit = Multiple ? picked.Count : Math.Min(1, picked.Count);
+                for (var i = 0; i < limit; i++)
+                {
+                    _ = AddFile(picked[i]);
+                }
+            }
+        }
+    }
+
+    private void HandleSelectClick() => TriggerSelect();
 
     /// <summary>Removes the file with <paramref name="uid"/> if permitted by <see cref="OnRemove"/>.</summary>
     public bool RemoveFile(string uid)
@@ -126,7 +166,12 @@ public partial class AntUpload
         _files.Attach(ref disposables);
     }
 
-    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables) => BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        _mountedScheduler = WowUI.Reactive.ReactiveScheduler.Current;
+        disposables.Add(new ActionDisposable(() => _mountedScheduler = null));
+        BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+    }
 
     protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {

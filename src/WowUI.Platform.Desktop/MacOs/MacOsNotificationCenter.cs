@@ -171,10 +171,6 @@ public sealed class MacOsNotificationCenter : INotificationCenter
 
     private sealed class NativeMacOsNotificationDriver : IMacOsNotificationDriver
     {
-        private const nuint UNAuthorizationOptionBadge = 1u << 0;
-        private const nuint UNAuthorizationOptionSound = 1u << 1;
-        private const nuint UNAuthorizationOptionAlert = 1u << 2;
-
         private readonly bool _hasBundleIdentifier;
 
         public NativeMacOsNotificationDriver()
@@ -208,20 +204,16 @@ public sealed class MacOsNotificationCenter : INotificationCenter
             var pool = ObjCRuntime.PushAutoreleasePool();
             try
             {
+                // Never pass nil (0) as completionHandler to -[UNUserNotificationCenter requestAuthorizationWithOptions:completionHandler:],
+                // because Apple declares completionHandler nonnull and dereferences it inside UserNotifications.
+                // Report Unknown until an ObjC block bridge or delegate confirms authorization status.
                 var center = GetUserNotificationCenter();
-                if (center != 0)
-                {
-                    var options = UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge;
-                    ObjCRuntime.SendVoid(center, ObjCRuntime.Sel("requestAuthorizationWithOptions:completionHandler:"), options, 0);
-                    return NotificationPermissionStatus.Granted;
-                }
+                return center != 0 ? NotificationPermissionStatus.Unknown : NotificationPermissionStatus.Unsupported;
             }
             finally
             {
                 ObjCRuntime.PopAutoreleasePool(pool);
             }
-
-            return NotificationPermissionStatus.Unknown;
         }
 
         public bool Deliver(string id, NotificationRequest request, out string? error)

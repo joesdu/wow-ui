@@ -419,10 +419,7 @@ public sealed partial class AntSpin : IAntdThemedComponent
                     SyncRotationAnimation();
                 }, scheduler));
 
-                if (ActiveStyleSheet is not null)
-                {
-                    StyleResolver.ResolveTree(arena, hasContent ? indicatorHost : dot);
-                }
+                StyleResolver.ResolveTree(arena, hasContent ? indicatorHost : dot);
 
                 sdisp.Add(new ActionDisposable(() =>
                 {

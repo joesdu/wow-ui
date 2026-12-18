@@ -13,4 +13,11 @@
     <Watch Include="**\*.wowui"
            Exclude="bin\**\*.wowui;obj\**\*.wowui;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
   </ItemGroup>
+
+  <ItemGroup>
+    <CompilerVisibleProperty Include="WowUICompilationMode" />
+    <CompilerVisibleProperty Include="WowUIResolvedCompilationMode" />
+    <CompilerVisibleProperty Include="PublishAot" />
+    <CompilerVisibleProperty Include="PublishTrimmed" />
+  </ItemGroup>
 </Project>

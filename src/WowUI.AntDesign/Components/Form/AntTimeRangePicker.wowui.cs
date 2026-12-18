@@ -5,16 +5,39 @@ using WowUI.Style;
 namespace WowUI.AntDesign;
 
 /// <summary>Ant Design v5 TimePicker.RangePicker (<c>AntTimeRangePicker.wowui</c> + <c>AntTimeRangePicker.wowui.cs</c>).</summary>
-public partial class AntTimeRangePicker
+public partial class AntTimeRangePicker : IAntFormStatusTarget
 {
     private AntTimePicker? _startPicker;
     private AntTimePicker? _endPicker;
     private TimeOnly? _start;
     private TimeOnly? _end;
     private LayoutRect _viewportRect;
+    private PortalOverlayManager? _overlayManager;
+    private AntFormStatus _status = AntFormStatus.Default;
     private bool _syncingSwap;
 
-    public PortalOverlayManager? OverlayManager { get; set; }
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _overlayManager;
+        set
+        {
+            _overlayManager = value;
+            if (_startPicker is not null) _startPicker.OverlayManager = value;
+            if (_endPicker is not null) _endPicker.OverlayManager = value;
+        }
+    }
+
+    /// <summary>Validation status highlight forwarded to start and end pickers.</summary>
+    public AntFormStatus Status
+    {
+        get => _status;
+        set
+        {
+            _status = value;
+            if (_startPicker is not null) _startPicker.Status = value;
+            if (_endPicker is not null) _endPicker.Status = value;
+        }
+    }
 
     /// <summary>Optional viewport rectangle forwarded to the start and end <see cref="AntTimePicker"/> popups.</summary>
     public LayoutRect ViewportRect

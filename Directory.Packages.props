@@ -1,6 +1,7 @@
 <Project>
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <AvaloniaNImpellerVersion>3.50.0.7</AvaloniaNImpellerVersion>
   </PropertyGroup>
   <ItemGroup>
     <!-- Roslyn Compiler / Source Generator -->
@@ -8,7 +9,7 @@
     <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="3.11.0" />
 
     <!-- Native GPU Renderer -->
-    <PackageVersion Include="Avalonia.NImpeller" Version="3.50.0.7" />
+    <PackageVersion Include="Avalonia.NImpeller" Version="$(AvaloniaNImpellerVersion)" />
 
     <!-- WebAssembly Skwasm / Skia Renderer (D-01 Confirmed) -->
     <PackageVersion Include="SkiaSharp" Version="3.119.4" />

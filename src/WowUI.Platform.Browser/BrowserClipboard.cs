@@ -52,4 +52,34 @@ public sealed class BrowserClipboard : IClipboard
         _shadowText = null;
         return _jsHost.ClearClipboard();
     }
+
+    /// <inheritdoc />
+    public async ValueTask<string?> GetTextAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var hostText = await _jsHost.ReadClipboardTextAsync(cancellationToken).ConfigureAwait(false);
+        if (hostText is not null)
+        {
+            _shadowText = hostText;
+            return hostText;
+        }
+        return _shadowText;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<bool> SetTextAsync(string text, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        cancellationToken.ThrowIfCancellationRequested();
+        _shadowText = text;
+        return await _jsHost.WriteClipboardTextAsync(text, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public ValueTask<bool> ClearAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _shadowText = null;
+        return _jsHost.WriteClipboardTextAsync(string.Empty, cancellationToken);
+    }
 }

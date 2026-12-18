@@ -31,11 +31,12 @@
 
 .ant-splitter-bar {
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
+  padding: 6px 0px;
   background: {token.Alias.ColorFillSecondary};
   border-radius: 3px;
   flex-shrink: 0;
-  gap: 2px;
+  gap: 4px;
 
   &:hover {
     background: {token.BarHoverBg};
@@ -44,6 +45,11 @@
   &:active {
     background: {token.BarActiveBg};
   }
+}
+
+.ant-splitter-vertical .ant-splitter-bar {
+  flex-direction: row;
+  padding: 0px 6px;
 }
 
 .ant-splitter-collapse-btn {

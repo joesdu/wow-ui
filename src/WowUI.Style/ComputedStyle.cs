@@ -365,6 +365,7 @@ internal sealed class ArenaStyleState
     private ulong[] _dirtyAttrMasks;
     private bool[] _hasDirtyAttr;
     private RelativeLengthDeps[] _relativeDeps;
+    private PendingLengthValues[]? _rulePending;
     private NodeCompositorTransform[]? _compositorTransforms;
     private bool _hasAnyCompositorTransforms;
     private TransitionSpec[]?[]? _ruleTransitions;
@@ -374,8 +375,11 @@ internal sealed class ArenaStyleState
     private bool _hasAnyMotion;
     private AnimationController? _animationController;
     private bool _suppressAutoTransitions;
+    private AnimatableProperty _suppressedTransitionProperties;
     private float _rootFontSize = NodeVisualStyle.Default.FontSize;
     private bool _hasExplicitRootFontSize;
+    private uint _rootFontSizeVersion;
+    private uint _lastResolvedRootFontSizeVersion;
     private float _viewportWidth;
     private float _viewportHeight;
     private ResolvedStyleSheet[]? _combinedSheetsScratch;
@@ -452,6 +456,7 @@ internal sealed class ArenaStyleState
             _dirtyAttrMasks[idx] = 0UL;
             _hasDirtyAttr[idx] = false;
             _relativeDeps[idx] = RelativeLengthDeps.None;
+            if (_rulePending is not null) _rulePending[idx] = default;
             if (_compositorTransforms is not null) _compositorTransforms[idx] = NodeCompositorTransform.Identity;
             if (_ruleTransitions is not null) _ruleTransitions[idx] = null;
             if (_ruleAnimations is not null) _ruleAnimations[idx] = Optional<AnimationSpec>.None;
@@ -476,6 +481,33 @@ internal sealed class ArenaStyleState
         get => _suppressAutoTransitions;
         set => _suppressAutoTransitions = value;
     }
+
+    public AnimatableProperty SuppressedTransitionProperties
+    {
+        get => _suppressedTransitionProperties;
+        set => _suppressedTransitionProperties = value;
+    }
+
+    public uint RootFontSizeVersion => _rootFontSizeVersion;
+    public uint LastResolvedRootFontSizeVersion
+    {
+        get => _lastResolvedRootFontSizeVersion;
+        set => _lastResolvedRootFontSizeVersion = value;
+    }
+
+    public void SetRulePendingUnchecked(int slot, in PendingLengthValues pending)
+    {
+        if (!pending.HasAny)
+        {
+            if (_rulePending is not null) _rulePending[slot] = default;
+            return;
+        }
+        _rulePending ??= new PendingLengthValues[_generations.Length];
+        _rulePending[slot] = pending;
+    }
+
+    public PendingLengthValues GetRulePendingUnchecked(int slot)
+        => _rulePending is not null ? _rulePending[slot] : default;
 
     public bool HasComputedUnchecked(int slot) => _hasComputed[slot];
 
@@ -621,7 +653,11 @@ internal sealed class ArenaStyleState
         {
             throw new ArgumentOutOfRangeException(nameof(px), "Root font size must be a positive finite number.");
         }
-        _rootFontSize = px;
+        if (_rootFontSize != px)
+        {
+            _rootFontSize = px;
+            _rootFontSizeVersion++;
+        }
         _hasExplicitRootFontSize = true;
     }
 
@@ -629,7 +665,11 @@ internal sealed class ArenaStyleState
     {
         if (!_hasExplicitRootFontSize && px > 0f && !float.IsNaN(px) && !float.IsInfinity(px))
         {
-            _rootFontSize = px;
+            if (_rootFontSize != px)
+            {
+                _rootFontSize = px;
+                _rootFontSizeVersion++;
+            }
         }
     }
 
@@ -979,10 +1019,11 @@ internal sealed class ArenaStyleState
         return false;
     }
 
-    public void SyncInheritedFromParent(NodeArena arena, NodeId node, in ComputedStyle parentStyle, InheritedPropertyFlags changedMask)
+    public StyleChangeImpact SyncInheritedFromParent(NodeArena arena, NodeId node, in ComputedStyle parentStyle, InheritedPropertyFlags changedMask)
     {
-        if (changedMask == InheritedPropertyFlags.None) return;
-        ApplyInheritedValuesToNode(arena, node, in parentStyle, changedMask);
+        if (changedMask == InheritedPropertyFlags.None) return StyleChangeImpact.None;
+        _ = ApplyInheritedValuesToNode(arena, node, in parentStyle, changedMask, out var impact);
+        return impact;
     }
 
     public ulong GetAttributeBitmask(NodeId node)
@@ -1180,23 +1221,25 @@ internal sealed class ArenaStyleState
 
         var next = _ruleComputed[idx];
         var finalExplicit = _ruleExplicitInherited[idx];
-        PendingLengthValues pending = default;
+        PendingLengthValues pending = _rulePending is not null ? _rulePending[idx] : default;
         if (_inlineStyles[idx] is { } activeInline)
         {
             activeInline.ApplyTo(ref next, ref finalExplicit, ref pending, inherited.FontSize, _rootFontSize);
-            if (pending.HasAny)
-            {
-                GetContainingBlockSize(arena, node, out var cbWidth, out var cbHeight);
-                pending.ResolveInto(ref next, cbWidth, cbHeight, inherited.FontSize, _rootFontSize);
-            }
         }
 
-        _relativeDeps[idx] |= pending.Deps;
+        // Update implicit root font-size BEFORE resolving rem lengths on the root element itself.
         if (arena.GetTopology(node).Parent.IsNone)
         {
             UpdateImplicitRootFontSize(next.FontSize);
         }
 
+        if (pending.HasAny)
+        {
+            GetContainingBlockSize(arena, node, out var cbWidth, out var cbHeight);
+            pending.ResolveInto(ref next, cbWidth, cbHeight, inherited.FontSize, _rootFontSize);
+        }
+
+        _relativeDeps[idx] = (_relativeDeps[idx] & RelativeLengthDeps.UsesParentFontSize) | pending.Deps;
         _computed[idx] = next;
         _hasComputed[idx] = true;
         _explicitInherited[idx] = finalExplicit;
@@ -1262,8 +1305,11 @@ internal sealed class ArenaStyleState
     {
         impact = StyleChangeImpact.None;
         var idx = EnsureSlot(arena, node);
+        var relDeps = _relativeDeps[idx];
+        var fontSizeIncoming = (incomingMask & InheritedPropertyFlags.FontSize) != 0;
+        var hasEmDependency = fontSizeIncoming && (relDeps & (RelativeLengthDeps.UsesParentFontSize | RelativeLengthDeps.UsesEm)) != 0;
         var passMask = incomingMask & ~_explicitInherited[idx];
-        if (passMask == InheritedPropertyFlags.None)
+        if (passMask == InheritedPropertyFlags.None && !hasEmDependency)
         {
             return InheritedPropertyFlags.None;
         }
@@ -1328,6 +1374,77 @@ internal sealed class ArenaStyleState
             if ((ruleUpdateMask & InheritedPropertyFlags.LineHeight) != 0)
             {
                 _ruleComputed[idx].LineHeight = sourceStyle.LineHeight;
+            }
+        }
+
+        if (hasEmDependency)
+        {
+            // Re-resolve pending em-based lengths against the updated font size (and mark Style dirty if font-size itself used em).
+            if ((relDeps & RelativeLengthDeps.UsesParentFontSize) != 0)
+            {
+                dirty |= DirtyFlags.Style | DirtyFlags.Layout | DirtyFlags.Paint;
+                impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+            }
+            var pending = _rulePending is not null ? _rulePending[idx] : default;
+            if (_inlineStyles[idx] is { } activeInline)
+            {
+                var dummyExplicit = _explicitInherited[idx];
+                activeInline.ApplyTo(ref next, ref dummyExplicit, ref pending, sourceStyle.FontSize, _rootFontSize);
+            }
+            if (pending.HasAny)
+            {
+                GetContainingBlockSize(arena, node, out var cbW, out var cbH);
+                var prevSnap = next;
+                pending.ResolveInto(ref next, cbW, cbH, sourceStyle.FontSize, _rootFontSize);
+                ref var layout = ref arena.GetLayoutSpec(node);
+                ref var box = ref arena.GetBoxModel(node);
+                if (prevSnap.HasExplicitWidth != next.HasExplicitWidth || prevSnap.Width != next.Width)
+                {
+                    layout.HasExplicitWidth = next.HasExplicitWidth;
+                    layout.Width = next.Width;
+                    dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+                    impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+                }
+                if (prevSnap.HasExplicitHeight != next.HasExplicitHeight || prevSnap.Height != next.Height)
+                {
+                    layout.HasExplicitHeight = next.HasExplicitHeight;
+                    layout.Height = next.Height;
+                    dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+                    impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+                }
+                if (prevSnap.Gap != next.Gap)
+                {
+                    layout.Gap = next.Gap;
+                    dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+                    impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+                }
+                if (prevSnap.Padding != next.Padding)
+                {
+                    layout.Padding = next.Padding;
+                    box.Padding = next.Padding;
+                    dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+                    impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+                }
+                if (prevSnap.Margin != next.Margin)
+                {
+                    layout.Margin = next.Margin;
+                    box.Margin = next.Margin;
+                    dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+                    impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+                }
+                if (prevSnap.Border != next.Border)
+                {
+                    layout.Border = next.Border;
+                    box.Border = next.Border;
+                    dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+                    impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+                }
+                if (prevSnap.BorderRadius != next.BorderRadius)
+                {
+                    visual.BorderRadius = next.BorderRadius;
+                    dirty |= DirtyFlags.Paint;
+                    impact |= StyleChangeImpact.PaintOnly;
+                }
             }
         }
 
@@ -1406,6 +1523,7 @@ internal sealed class ArenaStyleState
         Array.Resize(ref _dirtyAttrMasks, newCap);
         Array.Resize(ref _hasDirtyAttr, newCap);
         Array.Resize(ref _relativeDeps, newCap);
+        if (_rulePending is not null) Array.Resize(ref _rulePending, newCap);
         if (_compositorTransforms is not null)
         {
             var oldLen = _compositorTransforms.Length;

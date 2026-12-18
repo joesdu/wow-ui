@@ -510,14 +510,26 @@ internal static class HotReloadTemplatePatcher
             || a.StyleScoped != b.StyleScoped
             || !string.Equals(a.StyleTokenType, b.StyleTokenType, StringComparison.Ordinal)
             || !string.Equals(a.StyleLang, b.StyleLang, StringComparison.Ordinal)
+            || !string.Equals(a.BaseType, b.BaseType, StringComparison.Ordinal)
+            || !string.Equals(a.StyleKeyName, b.StyleKeyName, StringComparison.Ordinal)
+            || a.CodeBehindHooks != b.CodeBehindHooks
             || !string.Equals(NormalizeText(a.ScriptCode), NormalizeText(b.ScriptCode), StringComparison.Ordinal))
         {
             return false;
         }
 
-        if (a.Usings.Count != b.Usings.Count || a.Imports.Count != b.Imports.Count || a.Params.Count != b.Params.Count)
+        if (a.Usings.Count != b.Usings.Count || a.Imports.Count != b.Imports.Count || a.Params.Count != b.Params.Count || a.TypeParams.Count != b.TypeParams.Count)
         {
             return false;
+        }
+
+        for (var i = 0; i < a.TypeParams.Count; i++)
+        {
+            if (!string.Equals(a.TypeParams[i].Name, b.TypeParams[i].Name, StringComparison.Ordinal)
+                || !string.Equals(a.TypeParams[i].ConstraintClause, b.TypeParams[i].ConstraintClause, StringComparison.Ordinal))
+            {
+                return false;
+            }
         }
 
         for (var i = 0; i < a.Usings.Count; i++)
@@ -559,6 +571,7 @@ internal static class HotReloadTemplatePatcher
         "button" => ElementTag.Button,
         "input" => ElementTag.Input,
         "img" => ElementTag.Image,
+        "path" => ElementTag.Path,
         "scroll-view" => ElementTag.ScrollView,
         "virtual-list" => ElementTag.VirtualList,
         "portal" => ElementTag.Portal,

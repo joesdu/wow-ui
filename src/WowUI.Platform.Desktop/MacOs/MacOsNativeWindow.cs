@@ -545,6 +545,12 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
 
     private void DispatchNativeEvent(nint ev)
     {
+        var evWindow = ObjCRuntime.SendIntPtr(ev, ObjCRuntime.Sel("window"));
+        if (evWindow != 0 && evWindow != _nsWindow)
+        {
+            return;
+        }
+
         var evType = ObjCRuntime.SendNUInt(ev, ObjCRuntime.Sel("type"));
         switch (evType)
         {
@@ -561,7 +567,12 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
             }
             case EventLeftMouseDown:
             {
-                _lastMouseDownEvent = ev;
+                if (_lastMouseDownEvent != 0)
+                {
+                    ObjCRuntime.Release(_lastMouseDownEvent);
+                }
+                // Retain the autoreleased NSEvent across PollEvents() autorelease pool boundaries so BeginMoveDrag never UAFs.
+                _lastMouseDownEvent = ObjCRuntime.Retain(ev);
                 var (lx, ly) = ReadLogicalPointer(ev);
                 var clickCount = ObjCRuntime.SendNInt(ev, ObjCRuntime.Sel("clickCount"));
                 if (clickCount >= 2)
@@ -576,6 +587,11 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
             }
             case EventLeftMouseUp:
             {
+                if (_lastMouseDownEvent != 0)
+                {
+                    ObjCRuntime.Release(_lastMouseDownEvent);
+                    _lastMouseDownEvent = 0;
+                }
                 var (lx, ly) = ReadLogicalPointer(ev);
                 PointerUp?.Invoke(lx, ly);
                 break;
@@ -632,11 +648,12 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
 
         var isMini = ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isMiniaturized")) != 0;
         var isVisible = ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isVisible")) != 0;
+        var isAppHidden = _nsApp != 0 && ObjCRuntime.SendBool(_nsApp, ObjCRuntime.Sel("isHidden")) != 0;
         if (isVisible)
         {
             _hasBeenVisible = true;
         }
-        else if (_hasBeenVisible && !isMini)
+        else if (_hasBeenVisible && !isMini && !isAppHidden)
         {
             IsClosing = true;
             return;
@@ -712,6 +729,11 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
             var pool = ObjCRuntime.PushAutoreleasePool();
             try
             {
+                if (_lastMouseDownEvent != 0)
+                {
+                    ObjCRuntime.Release(_lastMouseDownEvent);
+                    _lastMouseDownEvent = 0;
+                }
                 if (_nsWindow != 0)
                 {
                     ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("close"));

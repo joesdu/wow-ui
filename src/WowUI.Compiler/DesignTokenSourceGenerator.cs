@@ -173,20 +173,47 @@ public sealed class DesignTokenSourceGenerator : IIncrementalGenerator
         var patchTypeName = typeName + "Patch";
         var isValueType = symbol.IsValueType;
 
-        // Collect readable instance properties by name (case-insensitive map for ctor parameter matching)
+        // Collect accessible readable instance properties across the inheritance hierarchy (derived overrides base)
+        var isPublicToken = symbol.DeclaredAccessibility == Accessibility.Public;
         var readableProps = new Dictionary<string, IPropertySymbol>(StringComparer.OrdinalIgnoreCase);
         var orderedProperties = new List<IPropertySymbol>();
-        foreach (var member in symbol.GetMembers())
+        var seenPropNames = new HashSet<string>(StringComparer.Ordinal);
+        var hierarchy = new List<INamedTypeSymbol>();
+        for (var current = symbol; current is not null && current.SpecialType != SpecialType.System_Object && current.SpecialType != SpecialType.System_ValueType; current = current.BaseType)
         {
-            if (member is IPropertySymbol prop &&
-                !prop.IsStatic &&
-                !prop.IsIndexer &&
-                prop.GetMethod is not null &&
-                prop.DeclaredAccessibility != Accessibility.Private &&
-                !IsSynthesizedRecordProperty(prop))
+            hierarchy.Add(current);
+        }
+
+        // Walk base-to-derived for deterministic member order while letting derived declarations shadow/override base ones
+        for (var h = hierarchy.Count - 1; h >= 0; h--)
+        {
+            foreach (var member in hierarchy[h].GetMembers())
             {
-                readableProps[prop.Name] = prop;
-                orderedProperties.Add(prop);
+                if (member is IPropertySymbol prop &&
+                    !prop.IsStatic &&
+                    !prop.IsIndexer &&
+                    prop.GetMethod is not null &&
+                    IsAccessibleFromPatch(prop.DeclaredAccessibility, isPublicToken) &&
+                    IsAccessibleFromPatch(prop.GetMethod.DeclaredAccessibility, isPublicToken) &&
+                    !IsSynthesizedRecordProperty(prop))
+                {
+                    readableProps[prop.Name] = prop;
+                    if (seenPropNames.Add(prop.Name))
+                    {
+                        orderedProperties.Add(prop);
+                    }
+                    else
+                    {
+                        for (var idx = 0; idx < orderedProperties.Count; idx++)
+                        {
+                            if (string.Equals(orderedProperties[idx].Name, prop.Name, StringComparison.Ordinal))
+                            {
+                                orderedProperties[idx] = prop;
+                                break;
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -219,7 +246,7 @@ public sealed class DesignTokenSourceGenerator : IIncrementalGenerator
             for (var i = 0; i < orderedProperties.Count; i++)
             {
                 var prop = orderedProperties[i];
-                if (prop.SetMethod is null || prop.SetMethod.DeclaredAccessibility == Accessibility.Private)
+                if (prop.SetMethod is null || !IsAccessibleFromPatch(prop.SetMethod.DeclaredAccessibility, isPublicToken))
                 {
                     continue;
                 }
@@ -237,6 +264,11 @@ public sealed class DesignTokenSourceGenerator : IIncrementalGenerator
 
         return new ExtractionResult(symbol.ToDisplayString());
     }
+
+    private static bool IsAccessibleFromPatch(Accessibility accessibility, bool isPublicToken)
+        => accessibility == Accessibility.Public ||
+           accessibility == Accessibility.ProtectedOrInternal ||
+           (!isPublicToken && accessibility == Accessibility.Internal);
 
     private static IMethodSymbol? SelectPrimaryConstructor(
         INamedTypeSymbol symbol,

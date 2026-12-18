@@ -371,6 +371,8 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private readonly float _resizeCornerThickness;
     private WindowVisualState _windowState = WindowVisualState.Normal;
     private bool _isMaximizeNcHovered;
+    private bool _isMaximizeNcPressed;
+    private bool _isTrackingNcMouseLeave;
     private long _nextUiDispatchToken;
     private CursorKind _cursor = CursorKind.Default;
     private LayoutRect _lastImeCaretRect;
@@ -922,6 +924,12 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     /// <summary>Waits for Desktop Window Manager Vsync for smooth, low-CPU frame pacing.</summary>
     public static void WaitForVsync()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            Thread.Sleep(8);
+            return;
+        }
+
         var hr = DwmFlush();
         if (hr != 0)
         {
@@ -1251,19 +1259,27 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     /// <summary>Starts the native Win32 caption drag loop (preserving Windows 11 Aero Snap and live modal rendering).</summary>
     public void BeginMoveDrag()
     {
-        if (Hwnd == 0 || IsClosing) return;
+        if (Hwnd == 0 || IsClosing || !OperatingSystem.IsWindows()) return;
         _ = ReleaseCapture();
-        _ = SendMessageW(Hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+        _ = SendMessageW(Hwnd, WM_NCLBUTTONDOWN, HTCAPTION, PackCurrentCursorScreenLParam());
     }
 
     /// <summary>Starts a native Win32 border/corner resize loop along <paramref name="edge"/>.</summary>
     public void BeginResizeDrag(WindowResizeEdge edge)
     {
-        if (Hwnd == 0 || IsClosing || edge == WindowResizeEdge.None) return;
+        if (Hwnd == 0 || IsClosing || edge == WindowResizeEdge.None || !OperatingSystem.IsWindows()) return;
         var ht = MapResizeEdgeToHitTest(edge);
         if (ht == HTCLIENT) return;
         _ = ReleaseCapture();
-        _ = SendMessageW(Hwnd, WM_NCLBUTTONDOWN, ht, 0);
+        _ = SendMessageW(Hwnd, WM_NCLBUTTONDOWN, ht, PackCurrentCursorScreenLParam());
+    }
+
+    private static nint PackCurrentCursorScreenLParam()
+    {
+        POINT pt = default;
+        if (GetCursorPos(&pt) == 0) return 0;
+        var packed = ((uint)(ushort)(short)pt.Y << 16) | (ushort)(short)pt.X;
+        return unchecked((nint)packed);
     }
 
     /// <summary>
@@ -1480,14 +1496,29 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
             case WM_NCCALCSIZE when _chromeMode == WindowChromeMode.Borderless && wParam != 0 && lParam != 0:
                 // Extend client area across the entire window while retaining native DWM frame & Snap semantics.
-                // When maximized, clamp the oversized window frame back to the monitor's work area so edges never clip off-screen.
+                // When maximized, resolve the target monitor from the proposed rect (rgrc[0]) so cross-monitor
+                // maximize (Win+Shift+Arrow / drag) uses the destination monitor's work area, and inset by 2px on
+                // the auto-hide taskbar edge when rcWork == rcMonitor so the user can still summon the taskbar.
                 if (IsZoomed(hwnd) != 0)
                 {
-                    var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                    var proposed = (RECT*)lParam;
+                    var monitor = MonitorFromRect(proposed, MONITOR_DEFAULTTONEAREST);
+                    if (monitor == 0)
+                    {
+                        monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                    }
                     var info = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
                     if (monitor != 0 && GetMonitorInfoW(monitor, &info) != 0)
                     {
-                        *(RECT*)lParam = info.rcWork;
+                        var work = info.rcWork;
+                        if (work.Left == info.rcMonitor.Left
+                            && work.Top == info.rcMonitor.Top
+                            && work.Right == info.rcMonitor.Right
+                            && work.Bottom == info.rcMonitor.Bottom)
+                        {
+                            AdjustMaximizedRectForAutoHideTaskbar(ref work);
+                        }
+                        *proposed = work;
                     }
                 }
                 return 0;
@@ -1518,16 +1549,34 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                     _resizeBorderThickness,
                     _resizeCornerThickness,
                     MaximizeButtonRectProvider?.Invoke());
-                UpdateMaximizeNcHover(htResult == HTMAXBUTTON);
+                var isMaxHover = htResult == HTMAXBUTTON;
+                UpdateMaximizeNcHover(isMaxHover);
+                if (isMaxHover && !_isTrackingNcMouseLeave)
+                {
+                    var tme = new TRACKMOUSEEVENT
+                    {
+                        cbSize = (uint)sizeof(TRACKMOUSEEVENT),
+                        dwFlags = TME_NONCLIENT | TME_LEAVE,
+                        hwndTrack = hwnd,
+                        dwHoverTime = 0
+                    };
+                    if (TrackMouseEvent(&tme) != 0)
+                    {
+                        _isTrackingNcMouseLeave = true;
+                    }
+                }
                 return (nint)htResult;
 
             case WM_NCMOUSELEAVE when _chromeMode == WindowChromeMode.Borderless:
+                _isTrackingNcMouseLeave = false;
+                _isMaximizeNcPressed = false;
                 UpdateMaximizeNcHover(false);
                 break;
 
             case WM_NCLBUTTONDOWN:
                 if (_chromeMode == WindowChromeMode.Borderless && wParam == HTMAXBUTTON)
                 {
+                    _isMaximizeNcPressed = true;
                     return 0;
                 }
                 if (IsModalNonClientHitTest(wParam))
@@ -1545,8 +1594,13 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 break;
 
             case WM_NCLBUTTONUP when _chromeMode == WindowChromeMode.Borderless && wParam == HTMAXBUTTON:
+                var wasPressedOnMax = _isMaximizeNcPressed;
+                _isMaximizeNcPressed = false;
                 UpdateMaximizeNcHover(false);
-                ToggleMaximize();
+                if (wasPressedOnMax)
+                {
+                    ToggleMaximize();
+                }
                 return 0;
 
             case WM_NCRBUTTONDOWN:
@@ -1867,7 +1921,11 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 _compositionSurface = null;
                 _ = _windows.TryUnregister(hwnd);
                 Hwnd = 0;
-                PostQuitMessage(0);
+                // Only quit the thread message loop when the last registered window has been destroyed.
+                if (_windows.Count == 0)
+                {
+                    PostQuitMessage(0);
+                }
                 return 0;
         }
 
@@ -2307,6 +2365,70 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     [LibraryImport("user32.dll")]
     private static partial nint MonitorFromWindow(nint hWnd, uint dwFlags);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint MonitorFromRect(RECT* lprc, uint dwFlags);
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetCursorPos(POINT* lpPoint);
+
+    [LibraryImport("user32.dll")]
+    private static partial int TrackMouseEvent(TRACKMOUSEEVENT* lpEventTrack);
+
+    [LibraryImport("shell32.dll")]
+    private static partial nuint SHAppBarMessage(uint dwMessage, APPBARDATA* pData);
+
+    private const uint TME_LEAVE = 0x00000002;
+    private const uint TME_NONCLIENT = 0x00000010;
+    private const uint ABM_GETSTATE = 0x00000004;
+    private const uint ABM_GETTASKBARPOS = 0x00000005;
+    private const uint ABS_AUTOHIDE = 0x00000001;
+    private const uint ABE_LEFT = 0;
+    private const uint ABE_TOP = 1;
+    private const uint ABE_RIGHT = 2;
+    private const uint ABE_BOTTOM = 3;
+
+    private static void AdjustMaximizedRectForAutoHideTaskbar(ref RECT work)
+    {
+        var abd = new APPBARDATA { cbSize = (uint)sizeof(APPBARDATA) };
+        var state = SHAppBarMessage(ABM_GETSTATE, &abd);
+        if ((state & ABS_AUTOHIDE) == 0) return;
+
+        var posData = new APPBARDATA { cbSize = (uint)sizeof(APPBARDATA) };
+        if (SHAppBarMessage(ABM_GETTASKBARPOS, &posData) == 0)
+        {
+            work.Bottom -= 2;
+            return;
+        }
+
+        switch (posData.uEdge)
+        {
+            case ABE_LEFT: work.Left += 2; break;
+            case ABE_TOP: work.Top += 2; break;
+            case ABE_RIGHT: work.Right -= 2; break;
+            default: work.Bottom -= 2; break;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TRACKMOUSEEVENT
+    {
+        public uint cbSize;
+        public uint dwFlags;
+        public nint hwndTrack;
+        public uint dwHoverTime;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct APPBARDATA
+    {
+        public uint cbSize;
+        public nint hWnd;
+        public uint uCallbackMessage;
+        public uint uEdge;
+        public RECT rc;
+        public nint lParam;
+    }
 
     [LibraryImport("user32.dll")]
     private static partial nint MonitorFromPoint(POINT pt, uint dwFlags);

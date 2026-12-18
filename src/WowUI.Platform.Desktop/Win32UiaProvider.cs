@@ -208,6 +208,7 @@ public static class Win32UiaConstants
     public const int IsContentElementPropertyId = 30017;
     public const int FrameworkIdPropertyId = 30024;
     public const int ValueValuePropertyId = 30045;
+    public const int ToggleToggleStatePropertyId = 30086;
     public const int IsDialogPropertyId = 30174;
 
     // Control Type IDs (UIAutomationClient.h)
@@ -266,6 +267,7 @@ public static class Win32UiaConstants
         AccessibilityPropertyKind.Value => ValueValuePropertyId,
         AccessibilityPropertyKind.IsEnabled => IsEnabledPropertyId,
         AccessibilityPropertyKind.HasKeyboardFocus => HasKeyboardFocusPropertyId,
+        AccessibilityPropertyKind.IsChecked => ToggleToggleStatePropertyId,
         AccessibilityPropertyKind.HelpText => HelpTextPropertyId,
         _ => 0
     };

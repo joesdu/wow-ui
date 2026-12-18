@@ -16,6 +16,7 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
     private readonly AndroidSurfaceHost? _androidHost;
     private readonly IosSurfaceHost? _iosHost;
     private readonly ISurfaceLifecycleHost _lifecycleHost;
+    private readonly UiDispatcher _dispatcher = new();
     private bool _disposed;
 
     public MobilePlatformHost(
@@ -124,6 +125,9 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
 
     /// <summary>Active mobile accessibility bridge (<see cref="AndroidAccessibilityBridge"/> or <see cref="IosAccessibilityBridge"/>).</summary>
     public IAccessibilityBridge AccessibilityBridge { get; }
+
+    /// <summary>Active UI-thread async dispatcher for marshalling background continuations safely onto the mobile UI thread.</summary>
+    public IUiDispatcher Dispatcher => _dispatcher;
 
     /// <summary>Mobile OS does not provide a desktop system tray (<see cref="UnsupportedSystemTrayIcon.Instance"/>).</summary>
     public ISystemTrayIcon SystemTray => UnsupportedSystemTrayIcon.Instance;

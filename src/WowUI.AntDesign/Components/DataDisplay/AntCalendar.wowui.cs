@@ -32,12 +32,23 @@ public partial class AntCalendar
     private static readonly string[] WeekdayNames = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
     private static readonly string[] MonthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-    private readonly ScopedState<DateOnly> _selectedDate = new(new DateOnly(2026, 12, 17));
-    private readonly ScopedState<DateOnly> _panelDate = new(new DateOnly(2026, 12, 1));
+    private readonly ScopedState<DateOnly> _selectedDate = new(DateOnly.FromDateTime(DateTime.Today));
+    private readonly ScopedState<DateOnly> _panelDate = new(new DateOnly(DateTime.Today.Year, DateTime.Today.Month, 1));
     private readonly ScopedState<AntCalendarMode> _mode = new(AntCalendarMode.Month);
+    private DateOnly? _todayOverride;
 
-    /// <summary>Reference "today" date (override in tests for determinism).</summary>
-    public DateOnly Today { get; set; } = new(2026, 12, 17);
+    /// <summary>Controllable clock used when <see cref="Today"/> is not explicitly overridden.</summary>
+    public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
+
+    /// <summary>Reference "today" date (defaults to <see cref="TimeProvider"/> local date; override in tests for determinism).</summary>
+    public DateOnly Today
+    {
+        get => _todayOverride ?? DateOnly.FromDateTime(TimeProvider.GetLocalNow().DateTime);
+        set => _todayOverride = value;
+    }
+
+    /// <summary>When true, clicking a month in Year view selects that month directly instead of drilling into Month view.</summary>
+    public bool SelectMonthDirectly { get; set; }
 
     /// <summary>Effective selected date.</summary>
     public DateOnly SelectedDate => Value ?? _selectedDate.Value;
@@ -113,6 +124,11 @@ public partial class AntCalendar
         var panel = _panelDate.Value;
         var next = new DateOnly(panel.Year, Math.Clamp(month, 1, 12), 1);
         _panelDate.Value = next;
+        if (SelectMonthDirectly)
+        {
+            SelectDate(next);
+            return;
+        }
         _mode.Value = AntCalendarMode.Month;
         OnPanelChange?.Invoke(next, AntCalendarMode.Month);
     }

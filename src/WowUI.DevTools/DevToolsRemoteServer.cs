@@ -17,6 +17,8 @@ namespace WowUI.DevTools;
 public sealed class DevToolsRemoteServer : IDisposable
 {
     private const int MaxIncomingPayloadBytes = 256 * 1024;
+    private const int MaxConcurrentClients = 32;
+    private const int MaxConcurrentRequests = 64;
     private const int EphemeralPortRetries = 8;
     private static readonly TimeSpan PerClientSendTimeout = TimeSpan.FromSeconds(2);
 
@@ -139,7 +141,7 @@ public sealed class DevToolsRemoteServer : IDisposable
             }
         }
 
-        public async Task CloseQuietlyAsync()
+        public async Task CloseQuietlyAsync(WebSocketCloseStatus status = WebSocketCloseStatus.NormalClosure, string description = "Server closing")
         {
             if (!TryAddRef())
             {
@@ -150,7 +152,7 @@ public sealed class DevToolsRemoteServer : IDisposable
                 if (Socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
                 {
                     using var closeCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
-                    await Socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Server closing", closeCts.Token);
+                    await Socket.CloseOutputAsync(status, description, closeCts.Token);
                 }
             }
             catch
@@ -176,6 +178,7 @@ public sealed class DevToolsRemoteServer : IDisposable
     private Task? _listenTask;
     private Task? _pushTask;
     private long _nextClientId;
+    private int _activeRequestCount;
     private int _signalPending;
     private bool _started;
     private bool _disposed;
@@ -338,14 +341,111 @@ public sealed class DevToolsRemoteServer : IDisposable
                 continue;
             }
 
-            _ = Task.Run(() => HandleContextAsync(ctx, ct), CancellationToken.None);
+            if (Interlocked.Increment(ref _activeRequestCount) > MaxConcurrentRequests)
+            {
+                Interlocked.Decrement(ref _activeRequestCount);
+                try
+                {
+                    ctx.Response.StatusCode = (int)HttpStatusCode.ServiceUnavailable;
+                    ctx.Response.Close();
+                }
+                catch
+                {
+                    TryCloseResponse(ctx.Response);
+                }
+                continue;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await HandleContextAsync(ctx, ct);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _activeRequestCount);
+                }
+            }, CancellationToken.None);
         }
+    }
+
+    private bool IsAllowedLoopbackHost(string? hostHeader)
+    {
+        if (string.IsNullOrWhiteSpace(hostHeader))
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate($"http://{hostHeader.Trim()}", UriKind.Absolute, out var parsed))
+        {
+            return false;
+        }
+
+        return parsed.Port == Port && IsLoopbackHostName(parsed.Host);
+    }
+
+    private bool IsAllowedRequestOrigin(HttpListenerRequest request)
+    {
+        // Reject cross-site browser requests advertised via Fetch Metadata when present.
+        var fetchSite = request.Headers["Sec-Fetch-Site"];
+        if (!string.IsNullOrEmpty(fetchSite)
+            && !fetchSite.Equals("same-origin", StringComparison.OrdinalIgnoreCase)
+            && !fetchSite.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var origin = request.Headers["Origin"];
+        if (string.IsNullOrWhiteSpace(origin))
+        {
+            // Non-browser local CLI/test clients omit Origin.
+            return true;
+        }
+
+        if (!Uri.TryCreate(origin.Trim(), UriKind.Absolute, out var originUri))
+        {
+            return false;
+        }
+
+        return originUri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase)
+            && originUri.Port == Port
+            && IsLoopbackHostName(originUri.Host);
+    }
+
+    private static bool IsLoopbackHostName(string host)
+        => host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
+        || host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+        || host.Equals("::1", StringComparison.OrdinalIgnoreCase)
+        || host.Equals("[::1]", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsJsonContentType(string? contentType)
+    {
+        if (string.IsNullOrWhiteSpace(contentType))
+        {
+            return false;
+        }
+
+        var span = contentType.AsSpan().Trim();
+        var semi = span.IndexOf(';');
+        var mediaType = (semi >= 0 ? span[..semi] : span).Trim();
+        return mediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase)
+            || mediaType.EndsWith("+json", StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task HandleContextAsync(HttpListenerContext ctx, CancellationToken ct)
     {
         try
         {
+            if (!IsAllowedLoopbackHost(ctx.Request.Headers["Host"]) || !IsAllowedRequestOrigin(ctx.Request))
+            {
+                var forbidden = new DevToolsCommandResultDto(false, string.Empty, "Forbidden: cross-origin or invalid Host request rejected.");
+                var forbiddenJson = JsonSerializer.Serialize(forbidden, DevToolsJsonContext.Default.DevToolsCommandResultDto);
+                await WriteJsonResponseAsync(ctx.Response, HttpStatusCode.Forbidden, forbiddenJson, ct);
+                ctx.Response.Close();
+                return;
+            }
+
             var path = ctx.Request.Url?.AbsolutePath ?? "/";
 
             if (path.Equals("/ws", StringComparison.OrdinalIgnoreCase))
@@ -374,7 +474,16 @@ public sealed class DevToolsRemoteServer : IDisposable
             {
                 if (ctx.Request.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase))
                 {
-                    await HandleHttpCommandAsync(ctx, ct);
+                    if (!IsJsonContentType(ctx.Request.ContentType))
+                    {
+                        var mediaErr = new DevToolsCommandResultDto(false, string.Empty, "Unsupported Media Type: Content-Type must be application/json.");
+                        var mediaJson = JsonSerializer.Serialize(mediaErr, DevToolsJsonContext.Default.DevToolsCommandResultDto);
+                        await WriteJsonResponseAsync(ctx.Response, HttpStatusCode.UnsupportedMediaType, mediaJson, ct);
+                    }
+                    else
+                    {
+                        await HandleHttpCommandAsync(ctx, ct);
+                    }
                 }
                 else
                 {
@@ -449,6 +558,15 @@ public sealed class DevToolsRemoteServer : IDisposable
 
     private async Task HandleWebSocketAsync(HttpListenerContext ctx, CancellationToken ct)
     {
+        if (_clients.Count >= MaxConcurrentClients)
+        {
+            var limitErr = new DevToolsCommandResultDto(false, string.Empty, "Maximum concurrent DevTools WebSocket clients reached.");
+            var limitJson = JsonSerializer.Serialize(limitErr, DevToolsJsonContext.Default.DevToolsCommandResultDto);
+            await WriteJsonResponseAsync(ctx.Response, HttpStatusCode.ServiceUnavailable, limitJson, ct);
+            ctx.Response.Close();
+            return;
+        }
+
         HttpListenerWebSocketContext wsCtx;
         try
         {
@@ -497,6 +615,7 @@ public sealed class DevToolsRemoteServer : IDisposable
                     if (messageStream.Length + receive.Count > MaxIncomingPayloadBytes)
                     {
                         oversized = true;
+                        break;
                     }
                     else if (receive.Count > 0)
                     {
@@ -505,16 +624,17 @@ public sealed class DevToolsRemoteServer : IDisposable
                 }
                 while (!receive.EndOfMessage);
 
-                if (receive.MessageType != WebSocketMessageType.Text)
-                {
-                    continue;
-                }
-
                 if (oversized)
                 {
                     var err = new DevToolsCommandResultDto(false, string.Empty, "Incoming WebSocket command exceeds 256 KB limit.");
                     var errBytes = SerializeWsMessage(new DevToolsWsMessageDto("commandResult", Result: err));
-                    await session.TrySendUtf8Async(errBytes, ct);
+                    _ = await session.TrySendUtf8Async(errBytes, ct);
+                    await session.CloseQuietlyAsync(WebSocketCloseStatus.MessageTooBig, "Incoming WebSocket command exceeds 256 KB limit.");
+                    return;
+                }
+
+                if (receive.MessageType != WebSocketMessageType.Text)
+                {
                     continue;
                 }
 
@@ -607,23 +727,27 @@ public sealed class DevToolsRemoteServer : IDisposable
         {
             if (_clients.IsEmpty)
             {
-                try
-                {
-                    await _clientConnectedSignal.WaitAsync(ct);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-                catch (ObjectDisposedException)
-                {
-                    break;
-                }
-
                 Interlocked.Exchange(ref _signalPending, 0);
                 if (_clients.IsEmpty)
                 {
-                    continue;
+                    try
+                    {
+                        await _clientConnectedSignal.WaitAsync(ct);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        break;
+                    }
+
+                    Interlocked.Exchange(ref _signalPending, 0);
+                    if (_clients.IsEmpty)
+                    {
+                        continue;
+                    }
                 }
             }
 
@@ -686,7 +810,10 @@ public sealed class DevToolsRemoteServer : IDisposable
             var sent = await pair.Value.TrySendUtf8Async(payload, ct);
             if (!sent)
             {
-                _clients.TryRemove(pair.Key, out _);
+                if (_clients.TryRemove(pair.Key, out var failedSession))
+                {
+                    failedSession.AbortQuietly();
+                }
             }
         }
     }
@@ -1440,7 +1567,7 @@ public sealed class DevToolsRemoteServer : IDisposable
         const row = document.createElement('div');
         row.className = 'override-item';
         const left = document.createElement('span');
-        left.innerHTML = '<span class="prop-k">' + o.property + '</span>: <span class="prop-v">' + o.value + '</span>;';
+        left.innerHTML = '<span class="prop-k">' + esc(o.property) + '</span>: <span class="prop-v">' + esc(o.value) + '</span>;';
         const rm = document.createElement('button');
         rm.textContent = '×';
         rm.title = 'Remove ' + o.property;
@@ -1682,7 +1809,7 @@ public sealed class DevToolsRemoteServer : IDisposable
     grid.textContent = '';
     for (const [k, v] of stats) {
       const div = document.createElement('div'); div.className = 'kv';
-      div.innerHTML = '<span style="color:#8a96ab">' + k + '</span><span>' + v + '</span>';
+      div.innerHTML = '<span style="color:#8a96ab">' + esc(k) + '</span><span>' + esc(v) + '</span>';
       grid.appendChild(div);
     }
   }

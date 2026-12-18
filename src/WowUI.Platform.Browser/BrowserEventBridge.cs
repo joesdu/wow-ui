@@ -35,6 +35,8 @@ public sealed class BrowserEventBridge
     private NodeId _root = NodeId.None;
     private NodeId _hoveredNode = NodeId.None;
     private NodeId _pressedNode = NodeId.None;
+    private NodeId _focusedNode = NodeId.None;
+    private FocusManager? _focusManager;
 
     /// <summary>Creates a browser event bridge bound to <paramref name="jsHost"/>.</summary>
     public BrowserEventBridge(IBrowserJsHost jsHost)
@@ -48,6 +50,29 @@ public sealed class BrowserEventBridge
 
     /// <summary>Currently pressed node when attached to a <see cref="NodeArena"/>.</summary>
     public NodeId PressedNode => _pressedNode;
+
+    /// <summary>Currently focused keyboard target node (prefers attached <see cref="FocusManager"/> when present).</summary>
+    public NodeId FocusedNode
+    {
+        get
+        {
+            if (_focusManager is not null && !_focusManager.FocusedNode.IsNone)
+            {
+                return _focusManager.FocusedNode;
+            }
+            return !_focusedNode.IsNone && _arena is not null && _arena.IsAlive(_focusedNode) ? _focusedNode : NodeId.None;
+        }
+    }
+
+    /// <summary>Optional <see cref="FocusManager"/> used to synchronize pointer focus and keyboard dispatch.</summary>
+    public FocusManager? FocusManager
+    {
+        get => _focusManager;
+        set => _focusManager = value;
+    }
+
+    /// <summary>Explicitly sets the fallback focused node when no <see cref="FocusManager"/> is attached.</summary>
+    public void SetFocusedNode(NodeId node) => _focusedNode = node;
 
     /// <summary>Raised on normalized pointer move/down/up/cancel/leave events.</summary>
     public event Action<BrowserPointerEventKind, int, float, float, int, KeyModifiers>? PointerEventReceived;
@@ -78,6 +103,7 @@ public sealed class BrowserEventBridge
         _root = NodeId.None;
         _hoveredNode = NodeId.None;
         _pressedNode = NodeId.None;
+        _focusedNode = NodeId.None;
     }
 
     /// <summary>Handles a normalized DOM pointer event in logical canvas coordinates.</summary>
@@ -125,6 +151,14 @@ public sealed class BrowserEventBridge
                 _pressedNode = hit;
                 if (!hit.IsNone && _arena.IsAlive(hit))
                 {
+                    if (_focusManager is not null)
+                    {
+                        _ = _focusManager.HandlePointerDown(hit);
+                    }
+                    else
+                    {
+                        _focusedNode = ResolveFocusableAncestor(_arena, hit);
+                    }
                     _arena.SetStateFlag(hit, ElementStateFlags.Active, true);
                     StyleResolver.ResolveNode(_arena, hit);
                     var ev = new RoutedEvent(EventKind.PointerDown, hit)
@@ -208,7 +242,8 @@ public sealed class BrowserEventBridge
             return;
         }
 
-        var target = !_hoveredNode.IsNone && _arena.IsAlive(_hoveredNode) ? _hoveredNode : _root;
+        var focused = FocusedNode;
+        var target = !focused.IsNone && _arena.IsAlive(focused) ? focused : _root;
         var ev = new RoutedEvent(isDown ? EventKind.KeyDown : EventKind.KeyUp, target)
         {
             KeyCode = vk,
@@ -216,6 +251,20 @@ public sealed class BrowserEventBridge
             Text = key is { Length: 1 } ? key : null
         };
         _ = _arena.DispatchEvent(ev);
+    }
+
+    private static NodeId ResolveFocusableAncestor(NodeArena arena, NodeId start)
+    {
+        var cur = start;
+        while (!cur.IsNone && arena.IsAlive(cur))
+        {
+            if (arena.IsFocusable(cur))
+            {
+                return cur;
+            }
+            cur = arena.GetTopology(cur).Parent;
+        }
+        return NodeId.None;
     }
 
     /// <summary>Maps standard W3C DOM <c>KeyboardEvent.code</c> / <c>key</c> strings to Win32-aligned virtual key codes.</summary>

@@ -1,5 +1,6 @@
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
@@ -9,7 +10,7 @@ namespace WowUI.AntDesign;
 /// hosting an <see cref="AntTree"/> inside an anchored <see cref="PortalOverlayManager"/> dropdown
 /// supporting single/multiple selection, checkable cascade, and search filtering.
 /// </summary>
-public partial class AntTreeSelect
+public partial class AntTreeSelect : IAntFormStatusTarget
 {
     private readonly ScopedState<string[]> _selectedKeys = new(Array.Empty<string>());
     private NodeId _triggerNode = NodeId.None;
@@ -18,6 +19,9 @@ public partial class AntTreeSelect
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _openEntry;
     private AntTree? _popupTree;
+
+    /// <summary>Validation status highlight (<c>Default</c>, <c>Warning</c>, or <c>Error</c>).</summary>
+    public AntFormStatus Status { get; set; } = AntFormStatus.Default;
 
     /// <summary>Tree data rendered inside the dropdown.</summary>
     public IReadOnlyList<AntTreeNode> TreeData { get; set; } = Array.Empty<AntTreeNode>();
@@ -108,10 +112,37 @@ public partial class AntTreeSelect
             offset: 4f,
             renderContent: (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
             {
-                var box = c.CreateElement(ElementTag.Div, "ant-tree-select-dropdown");
+                var box = c.CreateElement(ElementTag.ScrollView, "ant-tree-select-dropdown");
                 StyleResolver.SetNodeScope(arena, box, StyleKey.ScopeId);
                 arena.ToggleClass(box, clsDrop, true);
                 c.AttachChild(host, box, before);
+
+                var scroller = new ScrollViewController(arena, box, ScrollPhysicsProfile.DesktopSmooth, OverflowMode.Hidden, OverflowMode.Scroll, attachWheelListener: false);
+                d.Add(scroller);
+                void OnTreeWheel(RoutedEvent evt)
+                {
+                    if (evt.DeltaY == 0f) return;
+                    scroller.ScrollTo(0f, scroller.ScrollOffsetY + evt.DeltaY, animated: false);
+                    evt.StopPropagation();
+                }
+                arena.AddEventListener(box, EventKind.Scroll, OnTreeWheel);
+                d.Add(new ActionDisposable(() => { if (arena.IsAlive(box)) arena.RemoveEventListener(box, EventKind.Scroll, OnTreeWheel); }));
+
+                var theme = CurrentTheme;
+                var cache = ResolveStyleCache();
+
+                AntInput? searchInput = null;
+                if (ShowSearch)
+                {
+                    searchInput = new AntInput
+                    {
+                        Placeholder = "Search...",
+                        Size = AntControlSize.Small,
+                        AllowClear = true
+                    };
+                    c.MountChild(searchInput, box, ref d);
+                    searchInput.ApplyTheme(arena, in theme, cache);
+                }
 
                 var tree = new AntTree
                 {
@@ -135,10 +166,12 @@ public partial class AntTreeSelect
                         if (TreeCheckable) SelectKeys(checkedKeys);
                     }
                 };
+                if (searchInput is not null)
+                {
+                    searchInput.ValueChanged += query => tree.SearchValue = query;
+                }
                 _popupTree = tree;
                 c.MountChild(tree, box, ref d);
-                var theme = CurrentTheme;
-                var cache = ResolveStyleCache();
                 tree.ApplyTheme(arena, in theme, cache);
                 StyleResolver.ResolveTree(arena, box);
             },
@@ -216,6 +249,7 @@ public partial class AntTreeSelect
             _activeOverlays = null;
             _ownedPortalRoot = NodeId.None;
         }));
+        ApplyRootSemantics(arena, rootNode, role: SemanticsRole.Button, name: !string.IsNullOrEmpty(Placeholder) ? Placeholder : "Tree Select", isEnabled: !Disabled, isFocusable: !Disabled);
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
 

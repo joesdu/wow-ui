@@ -145,9 +145,13 @@ public static class AntInputStyles
 /// </summary>
 public sealed partial class AntInput : IAntFormStatusTarget
 {
+    /// <summary>Process-wide shared in-memory clipboard used by default across AntD input controls when no OS clipboard is injected.</summary>
+    public static IClipboard DefaultSharedClipboard { get; set; } = new InMemoryClipboard();
+
     private readonly TextEditModel _editModel;
-    private IClipboard _clipboard = new InMemoryClipboard();
+    private IClipboard _clipboard = DefaultSharedClipboard;
     private IImeBridge? _imeBridge;
+    private IDisposable? _imeSubscription;
     private ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
 
     private AntControlSize _size = AntControlSize.Middle;
@@ -179,14 +183,33 @@ public sealed partial class AntInput : IAntFormStatusTarget
     public IClipboard Clipboard
     {
         get => _clipboard;
-        set => _clipboard = value ?? new InMemoryClipboard();
+        set => _clipboard = value ?? DefaultSharedClipboard;
     }
 
-    /// <summary>Optional IME bridge wired automatically during mount and focus transitions.</summary>
+    /// <summary>Optional IME bridge wired automatically during mount and focus transitions (supports dynamic post-mount assignment).</summary>
     public IImeBridge? ImeBridge
     {
         get => _imeBridge;
-        set => _imeBridge = value;
+        set
+        {
+            if (ReferenceEquals(_imeBridge, value)) return;
+            if (_focused)
+            {
+                _imeBridge?.EndTextInput();
+            }
+            _imeSubscription?.Dispose();
+            _imeSubscription = null;
+            _imeBridge = value;
+            if (value is not null && MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
+            {
+                var node = _inputNode;
+                _imeSubscription = _editModel.AttachImeBridge(value, () => ComputeCaretRect(arena, node));
+                if (_focused)
+                {
+                    value.BeginTextInput(ComputeCaretRect(arena, node));
+                }
+            }
+        }
     }
 
     /// <summary>Text measurer used for IME caret rectangle calculation.</summary>
@@ -519,8 +542,8 @@ public sealed partial class AntInput : IAntFormStatusTarget
 
         if (_imeBridge is { } ime)
         {
-            var imeSub = _editModel.AttachImeBridge(ime, () => ComputeCaretRect(arena, _inputNode));
-            disposables.Add(imeSub);
+            _imeSubscription?.Dispose();
+            _imeSubscription = _editModel.AttachImeBridge(ime, () => ComputeCaretRect(arena, _inputNode));
         }
 
         void HandleFocus(RoutedEvent _)
@@ -625,6 +648,8 @@ public sealed partial class AntInput : IAntFormStatusTarget
                 _focused = false;
                 _imeBridge?.EndTextInput();
             }
+            _imeSubscription?.Dispose();
+            _imeSubscription = null;
             TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
             if (arena.IsAlive(inputNode))
             {
@@ -679,19 +704,7 @@ public sealed partial class AntInput : IAntFormStatusTarget
     }
 
     private LayoutRect ComputeCaretRect(NodeArena arena, NodeId inputNode)
-    {
-        if (!arena.IsAlive(inputNode))
-        {
-            return new LayoutRect(0f, 0f, 1f, 16f);
-        }
-
-        var box = arena.GetBoxModel(inputNode).ContentBox;
-        var fontSize = arena.GetVisualStyle(inputNode).FontSize;
-        if (fontSize <= 0f) fontSize = 14f;
-        var caretX = _editModel.GetDisplayCaretX(_textMeasurer, fontSize);
-        var height = box.Height > 0f ? box.Height : MathF.Round(fontSize * 1.4f, MidpointRounding.AwayFromZero);
-        return new LayoutRect(box.X + caretX, box.Y, 1f, height);
-    }
+        => AntInputEditHelper.ComputeViewportCaretRect(arena, inputNode, _editModel, _textMeasurer);
 
     private void SyncVisualClasses()
     {
@@ -751,6 +764,7 @@ public sealed partial class AntInput : IAntFormStatusTarget
             arena.SetStateFlag(inputNode, ElementStateFlags.Disabled, _disabled);
             arena.ToggleClass(inputNode, AntInputStyles.ClassDisabled, _disabled);
             SyncCaretVisualState(arena, inputNode);
+            SyncInputSemantics(arena, inputNode);
         }
     }
 
@@ -762,6 +776,22 @@ public sealed partial class AntInput : IAntFormStatusTarget
         arena.ToggleClass(inputNode, AntInputStyles.ClassPlaceholder, showingPlaceholder);
         StyleResolver.ResolveNode(arena, inputNode);
         SyncCaretVisualState(arena, inputNode, forceActivityBump: true);
+        SyncInputSemantics(arena, inputNode);
+    }
+
+    private void SyncInputSemantics(NodeArena arena, NodeId inputNode)
+    {
+        if (inputNode.IsNone || !arena.IsAlive(inputNode)) return;
+        SemanticsTree.SetSemantics(
+            arena,
+            inputNode,
+            role: AriaRole ?? SemanticsRole.TextBox,
+            name: AriaLabel ?? (!string.IsNullOrEmpty(_placeholder) ? _placeholder : "Input"),
+            value: _editModel.Text,
+            helpText: AriaHelpText,
+            isEnabled: !_disabled,
+            isFocusable: !_disabled,
+            isHidden: AriaHidden ? true : null);
     }
 
     private void SyncCaretVisualState(NodeArena arena, NodeId inputNode, bool forceActivityBump = false)

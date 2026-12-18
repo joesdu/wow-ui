@@ -13,6 +13,7 @@ namespace WowUI.AntDesign;
 public sealed class AntConfigContext
 {
     private static readonly ConditionalWeakTable<NodeArena, Stack<AntConfigContext>> ArenaStacks = new();
+    private static readonly ConditionalWeakTable<NodeArena, Dictionary<NodeId, AntConfigContext>> SubtreeScopes = new();
 
     public ConfigProvider Provider { get; }
     public AntControlSize ComponentSize { get; internal set; }
@@ -34,16 +35,54 @@ public sealed class AntConfigContext
         Locale = locale;
     }
 
-    /// <summary>Returns the innermost active <see cref="AntConfigContext"/> mounted in <paramref name="arena"/>, if any.</summary>
+    /// <summary>Returns the innermost active <see cref="AntConfigContext"/> during mount or mounted at arena scope, if any.</summary>
     public static AntConfigContext? TryGetCurrent(NodeArena arena)
     {
         ArgumentNullException.ThrowIfNull(arena);
         return ArenaStacks.TryGetValue(arena, out var stack) && stack.Count > 0 ? stack.Peek() : null;
     }
 
+    /// <summary>
+    /// Resolves the nearest enclosing <see cref="AntConfigContext"/> for <paramref name="node"/> by walking its
+    /// ancestor chain in <paramref name="arena"/>, preventing sibling <see cref="AntConfigProvider"/> subtrees from clobbering each other.
+    /// Falls back to the active mount stack when <paramref name="node"/> is detached or unmounted.
+    /// </summary>
+    public static AntConfigContext? TryGetForNode(NodeArena arena, NodeId node)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        if (!node.IsNone && arena.IsAlive(node) && SubtreeScopes.TryGetValue(arena, out var map) && map.Count > 0)
+        {
+            var cur = node;
+            while (!cur.IsNone && arena.IsAlive(cur))
+            {
+                if (map.TryGetValue(cur, out var scoped))
+                {
+                    return scoped;
+                }
+                cur = arena.GetTopology(cur).Parent;
+            }
+        }
+        return TryGetCurrent(arena);
+    }
+
     /// <summary>Returns the active <see cref="AntLocale"/> for <paramref name="arena"/> (defaults to <see cref="AntLocale.EnUS"/>).</summary>
-    public static AntLocale GetLocale(NodeArena? arena)
-        => arena is not null ? (TryGetCurrent(arena)?.Locale ?? AntLocale.EnUS) : AntLocale.EnUS;
+    public static AntLocale GetLocale(NodeArena? arena, NodeId node = default)
+        => arena is not null
+            ? ((node.IsNone ? TryGetCurrent(arena) : TryGetForNode(arena, node))?.Locale ?? AntLocale.EnUS)
+            : AntLocale.EnUS;
+
+    internal static IDisposable RegisterSubtreeScope(NodeArena arena, NodeId rootNode, AntConfigContext context)
+    {
+        var map = SubtreeScopes.GetValue(arena, static _ => new Dictionary<NodeId, AntConfigContext>());
+        map[rootNode] = context;
+        return new ActionDisposable(() =>
+        {
+            if (map.TryGetValue(rootNode, out var cur) && ReferenceEquals(cur, context))
+            {
+                map.Remove(rootNode);
+            }
+        });
+    }
 
     internal static IDisposable Push(NodeArena arena, AntConfigContext context)
     {
@@ -79,6 +118,7 @@ public partial class AntConfigProvider
 {
     private ConfigProvider? _ownedProvider;
     private AntConfigContext? _context;
+    private IDisposable? _mountPushScope;
 
     /// <summary>Optional external <see cref="ConfigProvider"/> instance; when omitted, one is created automatically (inheriting any outer <see cref="AntConfigProvider"/>).</summary>
     public ConfigProvider? Provider { get; set; }
@@ -131,12 +171,28 @@ public partial class AntConfigProvider
 
         var effectiveLocale = Locale ?? parentCtx?.Locale ?? AntLocale.EnUS;
         _context = new AntConfigContext(provider, ComponentSize, ComponentDisabled, Direction, effectiveLocale);
-        disposables.Add(AntConfigContext.Push(arena, _context));
+        // Push during build so descendant slots/children read this provider, then pop in OnBuilt after registering subtree scope
+        // so sibling AntConfigProvider instances never clobber each other!
+        _mountPushScope = AntConfigContext.Push(arena, _context);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
         var arena = ctx.Arena;
+        if (_context is not null)
+        {
+            disposables.Add(AntConfigContext.RegisterSubtreeScope(arena, rootNode, _context));
+        }
+
+        // Release mount-time stack frame now that subtree scope is anchored at rootNode;
+        // if this is the outermost provider (stack becomes empty), keep an arena-level fallback registration on dispose.
+        _mountPushScope?.Dispose();
+        _mountPushScope = null;
+        if (_context is not null && AntConfigContext.TryGetCurrent(arena) is null)
+        {
+            disposables.Add(AntConfigContext.Push(arena, _context));
+        }
+
         var scheduler = ReactiveScheduler.Current;
         disposables.Add(new ReactiveEffect(() =>
         {

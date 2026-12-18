@@ -119,7 +119,7 @@ public partial class AntDrawer
 
     private LayoutRect ComputeDrawerRect()
     {
-        var vp = ViewportRect;
+        var vp = ResolveViewportRect(ViewportRect);
         var extent = EffectiveExtent;
         return Placement switch
         {
@@ -158,7 +158,7 @@ public partial class AntDrawer
             OnClosed = (_, reason) =>
             {
                 _openEntry = null;
-                if (reason != OverlayDismissReason.Programmatic)
+                if (reason != OverlayDismissReason.Programmatic && reason != OverlayDismissReason.OverlayLayerDisposed)
                 {
                     Open = false;
                     OnClose?.Invoke();
@@ -175,6 +175,12 @@ public partial class AntDrawer
             panelExt.Width = LayoutLength.Px(rect.Width);
             panelExt.Height = LayoutLength.Px(rect.Height);
             c.AttachChild(host, panel, before);
+            SemanticsTree.SetSemantics(
+                arena,
+                panel,
+                role: AriaRole ?? SemanticsRole.Dialog,
+                name: AriaLabel ?? (!string.IsNullOrEmpty(Title) ? Title : "Drawer"),
+                helpText: AriaHelpText);
 
             if (Closable || !string.IsNullOrEmpty(Title) || HasSlot("extra"))
             {
@@ -219,10 +225,20 @@ public partial class AntDrawer
                 }
             }
 
-            var body = c.CreateElement(ElementTag.Div, "ant-drawer-body");
+            var body = c.CreateElement(ElementTag.ScrollView, "ant-drawer-body");
             StyleResolver.SetNodeScope(arena, body, StyleKey.ScopeId);
             arena.ToggleClass(body, clsBody, true);
             arena.AppendChild(panel, body);
+            var bodyScroller = new ScrollViewController(arena, body, ScrollPhysicsProfile.DesktopSmooth, OverflowMode.Hidden, OverflowMode.Scroll, attachWheelListener: false);
+            d.Add(bodyScroller);
+            void OnBodyWheel(RoutedEvent evt)
+            {
+                if (evt.DeltaY == 0f) return;
+                bodyScroller.ScrollTo(0f, bodyScroller.ScrollOffsetY + evt.DeltaY, animated: false);
+                evt.StopPropagation();
+            }
+            arena.AddEventListener(body, EventKind.Scroll, OnBodyWheel);
+            d.Add(new ActionDisposable(() => { if (arena.IsAlive(body)) arena.RemoveEventListener(body, EventKind.Scroll, OnBodyWheel); }));
             if (DefaultSlot is not null)
             {
                 var bodyCtx = c.ForChildContainer();

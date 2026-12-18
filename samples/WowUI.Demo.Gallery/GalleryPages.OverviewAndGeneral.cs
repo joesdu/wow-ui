@@ -14,7 +14,7 @@ public sealed partial class GalleryApp
         MountPageBanner(
             host,
             "Ant Design v5 / v6 Overview",
-            "70 components (101 .wowui types) · 51 [DesignToken] structs · Pure-C# Native AOT + Vulkan GPU",
+            "70 components (102 .wowui types) · 57 [DesignToken] structs · Pure-C# Native AOT + Vulkan GPU",
             "70 / 70 Complete");
 
         // Row 1: Basic highlights + Form & Controls highlights
@@ -399,7 +399,7 @@ public sealed partial class GalleryApp
                     [
                         "Zero-Reflection Native AOT (0 IL warnings)",
                         "Avalonia.NImpeller Vulkan Hardware Pipeline",
-                        "51 AntD v5/v6 [DesignToken] Component Tokens"
+                        "57 AntD v5/v6 [DesignToken] Component Tokens"
                     ]
                 });
 
@@ -542,12 +542,12 @@ public sealed partial class GalleryApp
                             Bordered = true,
                             Split = true,
                             Size = AntListSize.Small,
-                            HeaderText = "Ant Design v5/v6 Full Coverage (70 Components · 101 .wowui)",
+                            HeaderText = "Ant Design v5/v6 Full Coverage (70 Components · 102 .wowui)",
                             KeySelector = static s => s,
                             TextSelector = static s => s,
                             Items =
                             [
-                                "General (4): Button, FloatButton, Icon (68 GPU Vectors), Typography",
+                                "General (4): Button, FloatButton, Icon (86 GPU Vectors), Typography",
                                 "Layout (7): Divider, Flex, Grid, Layout, Masonry, Space, Splitter",
                                 "Navigation (7): Anchor, Breadcrumb, Dropdown, Menu, Pagination, Steps, Tabs",
                                 "Data Entry (18): AutoComplete, Cascader, Checkbox, ColorPicker, DatePicker, Form, Input, InputNumber, Mentions, Radio, Rate, Select, Slider, Switch, TimePicker, Transfer, TreeSelect, Upload",
@@ -664,7 +664,7 @@ public sealed partial class GalleryApp
                         Track(new AntAlert
                         {
                             Type = AntAlertType.Info,
-                            Message = "101 .wowui components compiled zero-reflection for Native AOT & Vulkan GPU.",
+                            Message = "102 .wowui components compiled zero-reflection for Native AOT & Vulkan GPU.",
                             ShowIcon = true
                         })
                     ]
@@ -746,7 +746,7 @@ public sealed partial class GalleryApp
         MountPageBanner(
             host,
             "General & Other Components",
-            "Button · FloatButton / Group / BackTop · Icon (68 GPU Vectors) · Typography · Affix · App · ConfigProvider",
+            "Button · FloatButton / Group / BackTop · Icon (86 GPU Vectors) · Typography · Affix · App · ConfigProvider",
             "7 Components");
 
         // Card 1: Button matrix
@@ -803,7 +803,7 @@ public sealed partial class GalleryApp
         // Card 2: Icon showcase (native GPU vector icons)
         var iconCard = Track(new AntCard
         {
-            Title = "Icon · Native GPU VectorPath Library (68 Built-In Icons)",
+            Title = "Icon · Native GPU VectorPath Library (86 Built-In Icons)",
             Bordered = true,
             Size = AntCardSize.Small,
             DefaultSlot = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag _) =>

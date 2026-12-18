@@ -319,7 +319,8 @@ public sealed class WebGpuRenderBackend : IRenderBackend
                 WriteByte((byte)layer.FillRule, ref offset);
                 WriteByte((byte)layer.StrokeCap, ref offset);
                 WriteByte((byte)layer.StrokeJoin, ref offset);
-                WriteSingle(Math.Clamp(layer.Opacity, 0f, 1f), ref offset);
+                var effectiveOpacity = Math.Clamp(layer.Opacity * Math.Clamp(cmd.Opacity, 0f, 1f), 0f, 1f);
+                WriteSingle(effectiveOpacity, ref offset);
                 var verbs = path.Verbs;
                 WriteInt32(verbs.Length, ref offset);
                 for (var vi = 0; vi < verbs.Length; vi++)
@@ -584,7 +585,15 @@ public sealed class WebGpuRenderBackend : IRenderBackend
                     points[pi] = ReadSingle(buffer, ref offset);
                 }
 
-                var path = VectorPath.FromRaw(verbs, points);
+                VectorPath path;
+                try
+                {
+                    path = VectorPath.FromRaw(verbs, points);
+                }
+                catch (ArgumentException ex)
+                {
+                    throw new InvalidDataException($"Invalid DrawPath geometry: {ex.Message}", ex);
+                }
                 var layer = new VectorPathLayer(
                     path,
                     ViewBoxWidth: vbW,
@@ -605,7 +614,7 @@ public sealed class WebGpuRenderBackend : IRenderBackend
                     rect,
                     fillRgba,
                     StrokeWidth: strokeWidth,
-                    Opacity: opacity,
+                    Opacity: 1f,
                     VectorPath: layer);
             }
             default:

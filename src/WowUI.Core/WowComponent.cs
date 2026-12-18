@@ -84,9 +84,23 @@ public abstract class WowComponent : IDisposable
     private DisposableBag _disposables;
     private List<WowComponent>? _mountedChildren;
     private Dictionary<string, WowSlot>? _namedSlots;
+    private CancellationTokenSource? _unmountCts;
 
     /// <summary>Root node owned by this component in the active <see cref="NodeArena"/>, or <see cref="NodeId.None"/> when unmounted.</summary>
     public NodeId RootNode { get; private set; } = NodeId.None;
+
+    /// <summary>
+    /// Component-scoped <see cref="CancellationToken"/> automatically canceled when this component unmounts or disposes.
+    /// Lazily allocated on first access so purely synchronous components incur zero overhead.
+    /// </summary>
+    protected CancellationToken UnmountToken
+    {
+        get
+        {
+            _unmountCts ??= new CancellationTokenSource();
+            return _unmountCts.Token;
+        }
+    }
 
     /// <summary>Default (unnamed) slot content supplied by a parent component (equivalent to React <c>children</c> / <c>&lt;slot /&gt;</c>).</summary>
     public WowSlot? DefaultSlot { get; set; }
@@ -112,6 +126,7 @@ public abstract class WowComponent : IDisposable
             arena.InsertBefore(parent, RootNode, insertBefore);
         }
         OnMounted();
+        InvokeOnMountedAsync();
         return RootNode;
     }
 
@@ -139,6 +154,7 @@ public abstract class WowComponent : IDisposable
             arena.InsertBefore(parent, RootNode, insertBefore);
         }
         OnMounted();
+        InvokeOnMountedAsync();
         return RootNode;
     }
 
@@ -363,6 +379,7 @@ public abstract class WowComponent : IDisposable
     {
         ArgumentNullException.ThrowIfNull(arena);
         var root = RootNode;
+        CancelUnmountToken();
         if (root.IsNone)
         {
             try
@@ -408,6 +425,59 @@ public abstract class WowComponent : IDisposable
     {
     }
 
+    /// <summary>
+    /// Async lifecycle hook invoked immediately after <see cref="OnMounted"/> with a cancellation token
+    /// automatically canceled on unmount/dispose. Zero-allocation when not overridden.
+    /// </summary>
+    protected virtual ValueTask OnMountedAsync(CancellationToken cancellationToken)
+        => ValueTask.CompletedTask;
+
+    /// <summary>Runs a component-scoped async workflow automatically canceled when the component unmounts.</summary>
+    protected void RunAsync(Func<CancellationToken, Task> work)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        var token = UnmountToken;
+        UiAsyncRuntime.RunFireAndForget(() => work(token));
+    }
+
+    /// <summary>Runs a component-scoped <see cref="ValueTask"/> workflow automatically canceled when the component unmounts.</summary>
+    protected void RunAsync(Func<CancellationToken, ValueTask> work)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        var token = UnmountToken;
+        UiAsyncRuntime.RunFireAndForget(() => work(token));
+    }
+
+    private void InvokeOnMountedAsync()
+    {
+        try
+        {
+            var vt = OnMountedAsync(UnmountToken);
+            if (!vt.IsCompletedSuccessfully)
+            {
+                UiAsyncRuntime.ObserveValueTask(vt);
+            }
+        }
+        catch (Exception ex)
+        {
+            UiAsyncRuntime.ReportUnhandledException(ex);
+        }
+    }
+
+    private void CancelUnmountToken()
+    {
+        var cts = Interlocked.Exchange(ref _unmountCts, null);
+        if (cts is null) return;
+        try
+        {
+            cts.Cancel();
+        }
+        finally
+        {
+            cts.Dispose();
+        }
+    }
+
     /// <summary>Lifecycle hook invoked after a parent pushes updated parameter values into a mounted component.</summary>
     public virtual void OnParametersUpdated()
     {
@@ -429,6 +499,7 @@ public abstract class WowComponent : IDisposable
     {
         if (disposing)
         {
+            CancelUnmountToken();
             try
             {
                 DisposeChildrenLifo();

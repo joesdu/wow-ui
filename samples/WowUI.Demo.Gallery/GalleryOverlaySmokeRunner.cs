@@ -570,8 +570,9 @@ internal static class GalleryOverlaySmokeRunner
         ClickNode(gallery.DatePicker.RootNode, "DatePicker #3");
         Assert(gallery.DatePicker.IsPanelOpen, "AntDatePicker reopens after day pick");
         ClickNode(FindLastByText(overlays.OverlayLayerRoot, "Today"), "DatePicker:Footer Today");
-        Assert(gallery.DatePicker.CurrentDate == new DateOnly(2026, 12, 17),
-            "AntDatePicker footer Today selects 2026-12-17",
+        var expectedToday = gallery.DatePicker.Today;
+        Assert(gallery.DatePicker.CurrentDate == expectedToday,
+            $"AntDatePicker footer Today selects {expectedToday:yyyy-MM-dd}",
             $"actual={gallery.DatePicker.CurrentDate}");
         Assert(!gallery.DatePicker.IsPanelOpen, "AntDatePicker closes after Today");
         ClearToasts();
@@ -836,11 +837,11 @@ internal static class GalleryOverlaySmokeRunner
             "AntTreeSelect adds 'signals' when clicking node label",
             $"keys=[{string.Join(",", gallery.TreeSelect.SelectedKeys)}]");
         // (2) Clicking the 16x16 checkbox directly also toggles check state
-        var vectorsTitle = FindByText(overlays.OverlayLayerRoot, "68 Vector Icons");
+        var vectorsTitle = FindByText(overlays.OverlayLayerRoot, "86 Vector Icons");
         var vectorsBtn = !vectorsTitle.IsNone && arena.IsAlive(vectorsTitle) ? arena.GetTopology(vectorsTitle).Parent : NodeId.None;
         var vectorsRow = !vectorsBtn.IsNone && arena.IsAlive(vectorsBtn) ? arena.GetTopology(vectorsBtn).Parent : NodeId.None;
         var vectorsCheckbox = !vectorsRow.IsNone ? FindByClass(vectorsRow, "ant-tree-checkbox") : NodeId.None;
-        ClickNode(vectorsCheckbox, "TreeSelect:Click Checkbox '68 Vector Icons'");
+        ClickNode(vectorsCheckbox, "TreeSelect:Click Checkbox '86 Vector Icons'");
         Assert(gallery.TreeSelect.SelectedKeys.Contains("vectors"),
             "AntTreeSelect adds 'vectors' when clicking checkbox directly",
             $"keys=[{string.Join(",", gallery.TreeSelect.SelectedKeys)}]");

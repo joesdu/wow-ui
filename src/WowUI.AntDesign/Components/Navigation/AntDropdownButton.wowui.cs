@@ -9,12 +9,30 @@ public partial class AntDropdownButton
 {
     private AntDropdown? _dropdownRef;
     private LayoutRect _viewportRect;
+    private IReadOnlyList<AntMenuItem> _menuItems = Array.Empty<AntMenuItem>();
+    private PortalOverlayManager? _overlayManager;
 
     /// <summary>Menu items displayed when clicking the dropdown arrow button.</summary>
-    public IReadOnlyList<AntMenuItem> MenuItems { get; set; } = Array.Empty<AntMenuItem>();
+    public IReadOnlyList<AntMenuItem> MenuItems
+    {
+        get => _menuItems;
+        set
+        {
+            _menuItems = value ?? Array.Empty<AntMenuItem>();
+            if (_dropdownRef is not null) _dropdownRef.MenuItems = _menuItems;
+        }
+    }
 
     /// <summary>Optional external <see cref="PortalOverlayManager"/> forwarded to the inner <see cref="AntDropdown"/>.</summary>
-    public PortalOverlayManager? OverlayManager { get; set; }
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _overlayManager;
+        set
+        {
+            _overlayManager = value;
+            if (_dropdownRef is not null) _dropdownRef.OverlayManager = value;
+        }
+    }
 
     /// <summary>Optional viewport rectangle forwarded to the inner <see cref="AntDropdown"/>.</summary>
     public LayoutRect ViewportRect

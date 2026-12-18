@@ -40,9 +40,10 @@ public partial class AntRate
         {
             var n = Math.Max(1, Count);
             var shown = DisplayValue;
-            var activeColor = ColorRgba.FromHex("#FADB14");
-            var halfColor = ColorRgba.FromHex("#FADB14").WithAlpha(0.55f);
-            var bgColor = CurrentTheme.Alias.ColorFillContent;
+            var rateToken = RateToken.FromAlias(CurrentTheme.Alias);
+            var activeColor = rateToken.StarColor;
+            var halfColor = activeColor.WithAlpha(0.55f);
+            var bgColor = rateToken.StarBg;
 
             var res = new RateStarView[n];
             for (var i = 0; i < n; i++)
@@ -78,13 +79,50 @@ public partial class AntRate
         _hoverValue.Attach(ref disposables);
     }
 
-    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables) => BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
+    {
+        var arena = ctx.Arena;
+        var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
+        disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
+        {
+            var valText = string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.#}/{1}", CurrentValue, Math.Max(1, Count));
+            ApplyRootSemantics(
+                arena,
+                rootNode,
+                role: SemanticsRole.Group,
+                name: "Rating",
+                value: valText,
+                isEnabled: !Disabled,
+                isFocusable: !Disabled);
+        }, scheduler));
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
 
     protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {
         var token = RateToken.FromAlias(theme.Alias);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, 0u);
     }
+
+    private float ResolveStarValueFromPointer(int starIndex, RoutedEvent evt)
+    {
+        if (!AllowHalf) return starIndex + 1f;
+        if (MountedArena is { } arena && !evt.CurrentTarget.IsNone && arena.IsAlive(evt.CurrentTarget))
+        {
+            var vp = WowUI.Controls.OverlayPositioner.ComputeNodeViewportRect(arena, evt.CurrentTarget);
+            if (vp.Width > 1f && evt.PointerX >= vp.X && evt.PointerX < vp.X + vp.Width * 0.5f)
+            {
+                return starIndex + 0.5f;
+            }
+        }
+        return starIndex + 1f;
+    }
+
+    private void HandleStarPointerClick(int starIndex, RoutedEvent evt)
+        => HandleStarClick(ResolveStarValueFromPointer(starIndex, evt));
+
+    private void HandleStarPointerMove(int starIndex, RoutedEvent evt)
+        => HandleStarHover(ResolveStarValueFromPointer(starIndex, evt));
 
     private void HandleStarClick(float starVal) => SetValue(starVal, allowClearToggle: true);
 

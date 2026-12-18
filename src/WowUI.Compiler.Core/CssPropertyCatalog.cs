@@ -266,7 +266,7 @@ public static class CssPropertyCatalog
             || prop == "justify-content"
             || prop == "align-items"
             || prop == "gap"
-            || (prop == "margin" && TryParseMarginAuto(decl.RawValue.Trim(), out _, out _));
+            || prop == "margin";
     }
 
     // =========================================================================

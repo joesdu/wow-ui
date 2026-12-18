@@ -323,7 +323,18 @@ public sealed partial class AntCheckbox
         {
             var glyph = _checked ? "✓" : (_indeterminate ? "−" : string.Empty);
             arena.SetText(_indicatorNode, glyph);
+            SemanticsTree.SetSemantics(arena, _indicatorNode, isHidden: true);
         }
+
+        ApplyRootSemantics(
+            arena,
+            wrapper,
+            role: SemanticsRole.CheckBox,
+            name: _label,
+            helpText: _indeterminate && !_checked ? "Indeterminate" : null,
+            isEnabled: !_disabled,
+            isFocusable: !_disabled,
+            isChecked: _checked);
     }
 }
 
@@ -407,6 +418,7 @@ public sealed partial class AntCheckboxGroup
         var groupNode = rootNode;
         var arena = ctx.Arena;
         ApplyLayout(arena, groupNode);
+        ApplyRootSemantics(arena, groupNode, role: SemanticsRole.Group, name: "Checkbox Group", isEnabled: !_disabled);
 
         _checkboxes.Clear();
         var childCtx = ctx.ForChildContainer();

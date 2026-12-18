@@ -51,6 +51,11 @@ public partial class AntQRCode
             SyncQrVector(arena);
         }, scheduler));
 
+        disposables.Add(AntdFullThemeRegistry.SubscribeArenaTheme(arena, nextTheme =>
+        {
+            RecordTheme(in nextTheme);
+            SyncQrVector(arena);
+        }));
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
 
@@ -79,7 +84,7 @@ public partial class AntQRCode
             ViewBoxWidth: totalModules,
             ViewBoxHeight: totalModules,
             FillRgba: ResolvedFgColor.Packed,
-            UseCurrentColorForFill: false);
+            UseCurrentColorForFill: !Color.HasValue);
         VectorPathTable.For(arena).SetLayer(arena, _qrPathNode, in layer);
     }
 

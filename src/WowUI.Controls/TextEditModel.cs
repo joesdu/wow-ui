@@ -381,7 +381,7 @@ public sealed class TextEditModel
     /// <summary>Reverts the most recent edit, restoring text, caret, and selection anchor.</summary>
     public bool Undo()
     {
-        if (_undoStack.Count == 0)
+        if (IsReadOnly || _undoStack.Count == 0)
         {
             return false;
         }
@@ -401,7 +401,7 @@ public sealed class TextEditModel
     /// <summary>Reapplies the most recently undone edit.</summary>
     public bool Redo()
     {
-        if (_redoStack.Count == 0)
+        if (IsReadOnly || _redoStack.Count == 0)
         {
             return false;
         }
@@ -693,6 +693,12 @@ public sealed class TextEditModel
             case VirtualKey.Right:
                 MoveRight(extendSelection: shift);
                 return true;
+            case VirtualKey.Up when IsMultiline:
+                MoveUp(extendSelection: shift);
+                return true;
+            case VirtualKey.Down when IsMultiline:
+                MoveDown(extendSelection: shift);
+                return true;
             case VirtualKey.Home:
                 MoveHome(extendSelection: shift);
                 return true;
@@ -705,12 +711,89 @@ public sealed class TextEditModel
             case VirtualKey.Delete:
                 _ = Delete();
                 return true;
-            case VirtualKey.Enter when IsMultiline && !shift:
+            case VirtualKey.Enter when IsMultiline:
                 _ = InsertText("\n");
                 return true;
             default:
                 return false;
         }
+    }
+
+    /// <summary>Moves the caret up one logical line in multiline mode while preserving column offset.</summary>
+    public void MoveUp(bool extendSelection = false)
+    {
+        if (!IsMultiline)
+        {
+            MoveHome(extendSelection);
+            return;
+        }
+
+        var lineStart = FindLineStart(_text, _caretIndex);
+        if (lineStart == 0)
+        {
+            UpdateSelection(extendSelection ? _selectionAnchor : 0, 0);
+            return;
+        }
+
+        var col = _caretIndex - lineStart;
+        var prevLineEnd = lineStart - 1; // index of '\n'
+        var prevLineStart = FindLineStart(_text, prevLineEnd);
+        var prevLineLen = prevLineEnd - prevLineStart;
+        var target = SnapToGraphemeBoundary(_text, prevLineStart + Math.Min(col, prevLineLen));
+        UpdateSelection(extendSelection ? _selectionAnchor : target, target);
+    }
+
+    /// <summary>Moves the caret down one logical line in multiline mode while preserving column offset.</summary>
+    public void MoveDown(bool extendSelection = false)
+    {
+        if (!IsMultiline)
+        {
+            MoveEnd(extendSelection);
+            return;
+        }
+
+        var lineStart = FindLineStart(_text, _caretIndex);
+        var lineEnd = FindLineEnd(_text, _caretIndex);
+        if (lineEnd >= _text.Length)
+        {
+            UpdateSelection(extendSelection ? _selectionAnchor : _text.Length, _text.Length);
+            return;
+        }
+
+        var col = _caretIndex - lineStart;
+        var nextLineStart = lineEnd + 1;
+        var nextLineEnd = FindLineEnd(_text, nextLineStart);
+        var nextLineLen = nextLineEnd - nextLineStart;
+        var target = SnapToGraphemeBoundary(_text, nextLineStart + Math.Min(col, nextLineLen));
+        UpdateSelection(extendSelection ? _selectionAnchor : target, target);
+    }
+
+    /// <summary>Returns the 0-based line index of <see cref="DisplayCaretIndex"/> within <see cref="DisplayText"/>.</summary>
+    public int GetDisplayCaretLineIndex()
+    {
+        var display = DisplayText;
+        var limit = Math.Min(DisplayCaretIndex, display.Length);
+        var line = 0;
+        for (var i = 0; i < limit; i++)
+        {
+            if (display[i] == '\n') line++;
+        }
+        return line;
+    }
+
+    private static int FindLineStart(string text, int index)
+    {
+        var clamped = Math.Clamp(index, 0, text.Length);
+        if (clamped == 0) return 0;
+        var nl = text.LastIndexOf('\n', clamped - 1);
+        return nl < 0 ? 0 : nl + 1;
+    }
+
+    private static int FindLineEnd(string text, int index)
+    {
+        var clamped = Math.Clamp(index, 0, text.Length);
+        var nl = text.IndexOf('\n', clamped);
+        return nl < 0 ? text.Length : nl;
     }
 
     /// <summary>Computes the logical X coordinate of the current caret using <paramref name="measurer"/>.</summary>
@@ -943,7 +1026,13 @@ public sealed class TextEditModel
         }
 
         var clamped = Math.Min(length, text.Length);
-        var metrics = measurer.Measure(new TextMeasureRequest(text[..clamped], fontSize));
+        var lineStart = FindLineStart(text, clamped);
+        if (clamped <= lineStart)
+        {
+            return 0f;
+        }
+
+        var metrics = measurer.Measure(new TextMeasureRequest(text.Substring(lineStart, clamped - lineStart), fontSize));
         return metrics.Width;
     }
 

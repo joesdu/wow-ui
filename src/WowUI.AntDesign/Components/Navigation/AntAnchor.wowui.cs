@@ -107,6 +107,7 @@ public partial class AntAnchor
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
+        ApplyRootSemantics(ctx.Arena, rootNode, role: SemanticsRole.List, name: "Anchor");
         BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
     }
 

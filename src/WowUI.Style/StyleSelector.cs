@@ -598,6 +598,12 @@ public sealed class StyleSelector
         return CssAtomRegistry.Intern(normalized);
     }
 
+    internal static bool TryGetAttributeAtom(string name, out ushort atom)
+    {
+        var normalized = NormalizeAttributeName(name);
+        return CssAtomRegistry.TryGetId(normalized, out atom);
+    }
+
     internal static string NormalizeAttributeName(string name)
     {
         var trimmed = name.Trim().ToLowerInvariant();
@@ -904,6 +910,12 @@ public sealed class StyleSelector
             case "checked":
                 flag = ElementStateFlags.Checked;
                 return true;
+            case "selected":
+                flag = ElementStateFlags.Selected;
+                return true;
+            case "loading":
+                flag = ElementStateFlags.Loading;
+                return true;
             default:
                 flag = ElementStateFlags.None;
                 return false;
@@ -934,6 +946,9 @@ public sealed class StyleSelector
                 return true;
             case "img":
                 tag = ElementTag.Image;
+                return true;
+            case "path":
+                tag = ElementTag.Path;
                 return true;
             case "scroll-view":
                 tag = ElementTag.ScrollView;

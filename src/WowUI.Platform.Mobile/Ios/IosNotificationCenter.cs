@@ -21,9 +21,6 @@ public interface IIosNotificationAdapter
 public sealed class IosNotificationCenter : INotificationCenter
 {
     private const string UserNotificationsFramework = "/System/Library/Frameworks/UserNotifications.framework/UserNotifications";
-    private const nuint UNAuthorizationOptionBadge = 1u << 0;
-    private const nuint UNAuthorizationOptionSound = 1u << 1;
-    private const nuint UNAuthorizationOptionAlert = 1u << 2;
 
     private static int s_frameworkLoaded;
 
@@ -104,6 +101,10 @@ public sealed class IosNotificationCenter : INotificationCenter
 
         if (OperatingSystem.IsIOS())
         {
+            if (_permission == NotificationPermissionStatus.Denied)
+            {
+                return ValueTask.FromResult(new NotificationResult(false, id, "iOS notification permission denied."));
+            }
             var ok = DeliverNativeNotification(id, request);
             if (ok)
             {
@@ -211,15 +212,11 @@ public sealed class IosNotificationCenter : INotificationCenter
         var pool = IosObjcRuntime.AutoreleasePoolPush();
         try
         {
+            // Never pass nil (0) as completionHandler to -[UNUserNotificationCenter requestAuthorizationWithOptions:completionHandler:],
+            // as iOS declares completionHandler nonnull and throws/crashes on invocation.
             var centerCls = IosObjcRuntime.GetClass("UNUserNotificationCenter");
             var center = centerCls != 0 ? IosObjcRuntime.MsgSendNint(centerCls, IosObjcRuntime.RegisterSelector("currentNotificationCenter")) : 0;
-            if (center == 0) return NotificationPermissionStatus.Unsupported;
-            IosObjcRuntime.MsgSendVoidNuintNint(
-                center,
-                IosObjcRuntime.RegisterSelector("requestAuthorizationWithOptions:completionHandler:"),
-                UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge,
-                0);
-            return NotificationPermissionStatus.Granted;
+            return center != 0 ? NotificationPermissionStatus.Unknown : NotificationPermissionStatus.Unsupported;
         }
         finally
         {
@@ -239,10 +236,12 @@ public sealed class IosNotificationCenter : INotificationCenter
             if (centerCls == 0 || contentCls == 0 || reqCls == 0) return false;
 
             var center = IosObjcRuntime.MsgSendNint(centerCls, IosObjcRuntime.RegisterSelector("currentNotificationCenter"));
+            if (center == 0) return false;
+
             var content = IosObjcRuntime.MsgSendNint(
                 IosObjcRuntime.MsgSendNint(contentCls, IosObjcRuntime.RegisterSelector("alloc")),
                 IosObjcRuntime.RegisterSelector("init"));
-            if (center == 0 || content == 0) return false;
+            if (content == 0) return false;
 
             try
             {

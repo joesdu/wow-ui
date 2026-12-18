@@ -75,7 +75,7 @@ public sealed partial class GalleryApp
                                     [
                                         new AntDescriptionItem("k1", "Framework", "WowUI (.NET 11)"),
                                         new AntDescriptionItem("k2", "Renderer", "Avalonia.NImpeller Vulkan"),
-                                        new AntDescriptionItem("k3", "Components", "70 AntD (101 .wowui)"),
+                                        new AntDescriptionItem("k3", "Components", "70 AntD (102 .wowui)"),
                                         new AntDescriptionItem("k4", "AOT Status", "0 IL2xxx / IL3xxx warnings")
                                     ]
                                 });
@@ -93,8 +93,8 @@ public sealed partial class GalleryApp
                                             Wrap = true,
                                             Children =
                                             [
-                                                Track(new AntStatistic { Title = "Design Tokens", Value = 51m }),
-                                                Track(new AntStatistic { Title = "Vector Icons", Value = 68m }),
+                                                Track(new AntStatistic { Title = "Design Tokens", Value = 57m }),
+                                                Track(new AntStatistic { Title = "Vector Icons", Value = 86m }),
                                                 _countdown,
                                                 _segmented
                                             ]
@@ -275,7 +275,7 @@ public sealed partial class GalleryApp
                                     Items =
                                     [
                                         new AntCollapseItem("c1", "How does CSS-in-C# work?", "Scoped stylesheets hash by ThemeHash + TokenHash for O(mounted-types) theme switches."),
-                                        new AntCollapseItem("c2", "Is Native AOT reflection-free?", "Yes — 0 IL2xxx/IL3xxx warnings across all 101 .wowui components.")
+                                        new AntCollapseItem("c2", "Is Native AOT reflection-free?", "Yes — 0 IL2xxx/IL3xxx warnings across all 102 .wowui components.")
                                     ]
                                 });
 
@@ -320,7 +320,7 @@ public sealed partial class GalleryApp
                                     Slides =
                                     [
                                         new AntCarouselSlide("s1", "Slide 1 · Vulkan Impeller", "Hardware GPU VectorPath & Text", ColorRgba.FromHex("#1677FF")),
-                                        new AntCarouselSlide("s2", "Slide 2 · 51 Design Tokens", "Light, Dark & Compact Algorithms", ColorRgba.FromHex("#722ED1")),
+                                        new AntCarouselSlide("s2", "Slide 2 · 57 Design Tokens", "Light, Dark & Compact Algorithms", ColorRgba.FromHex("#722ED1")),
                                         new AntCarouselSlide("s3", "Slide 3 · Native AOT", "Single-binary zero-reflection build", ColorRgba.FromHex("#13C2C2"))
                                     ]
                                 });

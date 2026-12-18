@@ -1,0 +1,29 @@
+<Project>
+  <PropertyGroup>
+    <!-- Default compilation mode: Auto follows the consuming project's own <PublishAot> / <PublishTrimmed> settings.
+         Supported explicit values: Auto (default) | Aot | Jit | TrimmedJit -->
+    <WowUICompilationMode Condition="'$(WowUICompilationMode)' == ''">Auto</WowUICompilationMode>
+    <!-- Low-memory Workstation GC tuning for desktop UI responsiveness (set false in .csproj to opt out). -->
+    <WowUIConfigureLowMemoryGC Condition="'$(WowUIConfigureLowMemoryGC)' == ''">true</WowUIConfigureLowMemoryGC>
+  </PropertyGroup>
+
+  <!-- Early CLI / property pre-evaluation for desktop executable targets so MSBuild SDK PublishAot
+       and ILLink package references see explicit -p:WowUICompilationMode overrides during restore. -->
+  <PropertyGroup Condition="'$(TargetFramework)' != 'netstandard2.0'
+                        and !$(TargetFramework.EndsWith('-browser'))
+                        and !$(TargetFramework.EndsWith('-android'))
+                        and !$(TargetFramework.EndsWith('-ios'))">
+    <PublishAot Condition="'$(WowUICompilationMode)' == 'Aot' or '$(WowUICompilationMode)' == 'aot'">true</PublishAot>
+    <PublishAot Condition="'$(WowUICompilationMode)' == 'Jit' or '$(WowUICompilationMode)' == 'jit' or '$(WowUICompilationMode)' == 'TrimmedJit' or '$(WowUICompilationMode)' == 'trimmedjit'">false</PublishAot>
+    <PublishTrimmed Condition="'$(WowUICompilationMode)' == 'TrimmedJit' or '$(WowUICompilationMode)' == 'trimmedjit'">true</PublishTrimmed>
+    <PublishTrimmed Condition="'$(WowUICompilationMode)' == 'Jit' or '$(WowUICompilationMode)' == 'jit'">false</PublishTrimmed>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <CompilerVisibleProperty Include="WowUICompilationMode" />
+    <CompilerVisibleProperty Include="WowUIResolvedCompilationMode" />
+    <CompilerVisibleProperty Include="WowUIEnableHotReload" />
+    <CompilerVisibleProperty Include="PublishAot" />
+    <CompilerVisibleProperty Include="PublishTrimmed" />
+  </ItemGroup>
+</Project>

@@ -20,6 +20,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
     private readonly IAccessibilityBridge _accessibilityBridge;
     private readonly ISystemTrayIcon _systemTray;
     private readonly INotificationCenter _notifications;
+    private readonly UiDispatcher _dispatcher;
     private readonly IDisposable? _disposableImeBridge;
     private IDisposable? _surfaceProvider;
     private ImpellerRenderBackend? _attachedBackend;
@@ -32,6 +33,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
         _accessibilityBridge = new InMemoryAccessibilityBridge();
         _systemTray = new InMemorySystemTrayIcon();
         _notifications = new InMemoryNotificationCenter();
+        _dispatcher = new UiDispatcher();
         CurrentMetrics = new WindowMetrics(width, height, scaleFactor, new SafeAreaInsets(0, 0, 0, 0));
     }
 
@@ -50,6 +52,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
         _accessibilityBridge = accessibilityBridge;
         _systemTray = systemTray;
         _notifications = notifications;
+        _dispatcher = new UiDispatcher(wakeUiLoop: window.PostWakeUp, uiThreadId: window.UiThreadId);
         _disposableImeBridge = imeBridge as IDisposable;
 
         CurrentMetrics = new WindowMetrics(window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, new SafeAreaInsets(0, 0, 0, 0));
@@ -87,11 +90,12 @@ public sealed class DesktopPlatformHost : IPlatformHost
             var win32 = new Win32NativeWindow(title, logicalWidth, logicalHeight, enableDirectComposition, options);
             var tray = new Win32SystemTrayIcon(title);
             var notifications = new Win32NotificationCenter(displayName: title, fallbackTray: tray);
+            var accessibility = new Win32UiaAccessibilityBridge(win32, windowName: title);
             return new DesktopPlatformHost(
                 win32,
                 new Win32Clipboard(win32.Hwnd),
                 new Win32ImeBridge(win32),
-                new InMemoryAccessibilityBridge(),
+                accessibility,
                 tray,
                 notifications);
         }
@@ -173,6 +177,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
     public IClipboard Clipboard => _clipboard;
     public IImeBridge ImeBridge => _imeBridge;
     public IAccessibilityBridge AccessibilityBridge => _accessibilityBridge;
+    public IUiDispatcher Dispatcher => _dispatcher;
     public ISystemTrayIcon SystemTray => _systemTray;
     public INotificationCenter Notifications => _notifications;
 

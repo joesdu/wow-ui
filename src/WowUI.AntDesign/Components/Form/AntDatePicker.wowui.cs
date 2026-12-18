@@ -24,7 +24,7 @@ public sealed record AntDatePreset(string Label, DateOnly Date);
 /// supporting Date/Week/Month/Quarter/Year modes, optional <see cref="ShowTime"/> side-by-side HH/mm/ss time columns,
 /// presets, <see cref="DisabledDate"/>, and anchored mini <see cref="AntCalendar"/> popup via <see cref="PortalOverlayManager"/>.
 /// </summary>
-public partial class AntDatePicker
+public partial class AntDatePicker : IAntFormStatusTarget
 {
     private readonly ScopedState<DateOnly?> _uncontrolledDate = new(null);
     private readonly ScopedState<TimeOnly> _selectedTime = new(new TimeOnly(0, 0, 0));
@@ -62,8 +62,14 @@ public partial class AntDatePicker
     /// <summary>Optional viewport rectangle for popup positioning (auto-detected from root arena bounds when unset).</summary>
     public LayoutRect ViewportRect { get; set; }
 
-    /// <summary>Reference "today" date (override in tests for determinism).</summary>
-    public DateOnly Today { get; set; } = new(2026, 12, 17);
+    private DateOnly? _todayOverride;
+
+    /// <summary>Reference "today" date (defaults to <see cref="TimeProvider"/> local date; override in tests for determinism).</summary>
+    public DateOnly Today
+    {
+        get => _todayOverride ?? DateOnly.FromDateTime(TimeProvider.GetLocalNow().DateTime);
+        set => _todayOverride = value;
+    }
 
     /// <summary>Optional initial time when <see cref="ShowTime"/> is enabled.</summary>
     public TimeOnly? DefaultTime { get; set; }
@@ -113,10 +119,10 @@ public partial class AntDatePicker
     public void SelectTime(TimeOnly time)
     {
         if (Disabled) return;
-        _selectedTime.Value = time;
-        SyncTimeHeaderText();
         var effectiveDate = CurrentDate ?? Today;
         if (DisabledDate is not null && DisabledDate(effectiveDate)) return;
+        _selectedTime.Value = time;
+        SyncTimeHeaderText();
         if (!Value.HasValue && !_uncontrolledDate.Peek().HasValue)
         {
             _uncontrolledDate.Value = effectiveDate;
@@ -270,21 +276,31 @@ public partial class AntDatePicker
                 arena.ToggleClass(main, clsMain, true);
                 arena.AppendChild(bodyRow, main);
 
-                var cal = new AntCalendar
+                if (Picker == AntDatePickerMode.Quarter)
                 {
-                    Fullscreen = false,
-                    ShowModeSwitch = false,
-                    Bordered = false,
-                    Today = Today,
-                    DefaultValue = CurrentDate ?? Today,
-                    Mode = Picker is AntDatePickerMode.Month or AntDatePickerMode.Quarter or AntDatePickerMode.Year
-                        ? AntCalendarMode.Year
-                        : AntCalendarMode.Month,
-                    DisabledDate = DisabledDate,
-                    OnSelect = picked => { SelectDate(picked); if (!showTimePanel) ClosePanel(); }
-                };
-                c.MountChild(cal, main, ref d);
-                cal.ApplyTheme(arena, in theme, cache);
+                    BuildQuarterPanel(ref c, ref d, arena, main, CurrentDate ?? Today, in theme, cache);
+                }
+                else if (Picker == AntDatePickerMode.Year)
+                {
+                    BuildYearPanel(ref c, ref d, arena, main, CurrentDate ?? Today, in theme, cache);
+                }
+                else
+                {
+                    var cal = new AntCalendar
+                    {
+                        Fullscreen = false,
+                        ShowModeSwitch = false,
+                        Bordered = false,
+                        Today = Today,
+                        DefaultValue = CurrentDate ?? Today,
+                        Mode = Picker == AntDatePickerMode.Month ? AntCalendarMode.Year : AntCalendarMode.Month,
+                        SelectMonthDirectly = Picker == AntDatePickerMode.Month,
+                        DisabledDate = DisabledDate,
+                        OnSelect = picked => { SelectDate(picked); if (!showTimePanel) ClosePanel(); }
+                    };
+                    c.MountChild(cal, main, ref d);
+                    cal.ApplyTheme(arena, in theme, cache);
+                }
 
                 if (showTimePanel)
                 {
@@ -453,11 +469,156 @@ public partial class AntDatePicker
             AntDatePickerMode.Year => d.Year.ToString(CultureInfo.InvariantCulture),
             AntDatePickerMode.Quarter => $"{d.Year}-Q{(d.Month - 1) / 3 + 1}",
             AntDatePickerMode.Month => d.ToString("yyyy-MM", CultureInfo.InvariantCulture),
-            AntDatePickerMode.Week => $"{d.Year}-W{ISOWeek.GetWeekOfYear(d.ToDateTime(TimeOnly.MinValue)):00}",
+            AntDatePickerMode.Week => FormatIsoWeek(d),
             _ => ShowTime
                 ? d.ToDateTime(t).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
                 : d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
         };
+    }
+
+    private static string FormatIsoWeek(DateOnly d)
+    {
+        var dt = d.ToDateTime(TimeOnly.MinValue);
+        return $"{ISOWeek.GetYear(dt)}-W{ISOWeek.GetWeekOfYear(dt):00}";
+    }
+
+    private void BuildQuarterPanel(
+        ref ComponentMountContext c,
+        ref DisposableBag d,
+        NodeArena arena,
+        NodeId parent,
+        DateOnly referenceDate,
+        in ResolvedTheme theme,
+        StyleSheetCache cache)
+    {
+        var displayYear = referenceDate.Year;
+        var wrap = c.CreateElement(ElementTag.Div, "ant-date-quarter-panel");
+        arena.GetLayoutSpec(wrap).Padding = EdgeInsets.All(8f);
+        arena.GetLayoutSpec(wrap).Gap = 8f;
+        arena.AppendChild(parent, wrap);
+
+        var hdr = c.CreateElement(ElementTag.Div, "ant-date-quarter-header");
+        arena.GetLayoutSpec(hdr).IsFlexRow = true;
+        arena.GetLayoutSpec(hdr).JustifyContent = 3; // space-between
+        arena.GetLayoutSpec(hdr).AlignItems = 2; // center
+        arena.AppendChild(wrap, hdr);
+
+        var title = c.CreateElement(ElementTag.Text, "ant-date-quarter-year");
+        arena.SetText(title, displayYear.ToString(CultureInfo.InvariantCulture));
+        StyleResolver.SetInlineStyle(arena, title, new StyleDeclaration { Color = theme.Alias.ColorText, FontWeight = 600 });
+
+        var prevBtn = new AntButton { Type = AntButtonType.Text, Size = AntButtonSize.Small, Text = "«", OnClick = () => { displayYear--; if (arena.IsAlive(title)) arena.SetText(title, displayYear.ToString(CultureInfo.InvariantCulture)); } };
+        var nextBtn = new AntButton { Type = AntButtonType.Text, Size = AntButtonSize.Small, Text = "»", OnClick = () => { displayYear++; if (arena.IsAlive(title)) arena.SetText(title, displayYear.ToString(CultureInfo.InvariantCulture)); } };
+        c.MountChild(prevBtn, hdr, ref d);
+        arena.AppendChild(hdr, title);
+        c.MountChild(nextBtn, hdr, ref d);
+        prevBtn.ApplyTheme(arena, in theme, cache);
+        nextBtn.ApplyTheme(arena, in theme, cache);
+
+        var row = c.CreateElement(ElementTag.Div, "ant-date-quarter-grid");
+        arena.GetLayoutSpec(row).IsFlexRow = true;
+        arena.GetLayoutSpec(row).Gap = 8f;
+        arena.AppendChild(wrap, row);
+
+        for (var q = 1; q <= 4; q++)
+        {
+            var quarter = q;
+            var isSelected = CurrentDate is { } cd && cd.Year == displayYear && ((cd.Month - 1) / 3 + 1) == quarter;
+            var qBtn = new AntButton
+            {
+                Type = isSelected ? AntButtonType.Primary : AntButtonType.Text,
+                Size = AntButtonSize.Small,
+                Text = $"Q{quarter}",
+                OnClick = () =>
+                {
+                    SelectDate(new DateOnly(displayYear, (quarter - 1) * 3 + 1, 1));
+                    ClosePanel();
+                }
+            };
+            c.MountChild(qBtn, row, ref d);
+            qBtn.ApplyTheme(arena, in theme, cache);
+        }
+    }
+
+    private void BuildYearPanel(
+        ref ComponentMountContext c,
+        ref DisposableBag d,
+        NodeArena arena,
+        NodeId parent,
+        DateOnly referenceDate,
+        in ResolvedTheme theme,
+        StyleSheetCache cache)
+    {
+        var decadeStart = (referenceDate.Year / 10) * 10;
+        var wrap = c.CreateElement(ElementTag.Div, "ant-date-year-panel");
+        arena.GetLayoutSpec(wrap).Padding = EdgeInsets.All(8f);
+        arena.GetLayoutSpec(wrap).Gap = 8f;
+        arena.AppendChild(parent, wrap);
+
+        var hdr = c.CreateElement(ElementTag.Div, "ant-date-year-header");
+        arena.GetLayoutSpec(hdr).IsFlexRow = true;
+        arena.GetLayoutSpec(hdr).JustifyContent = 3;
+        arena.GetLayoutSpec(hdr).AlignItems = 2;
+        arena.AppendChild(wrap, hdr);
+
+        var title = c.CreateElement(ElementTag.Text, "ant-date-year-range");
+        StyleResolver.SetInlineStyle(arena, title, new StyleDeclaration { Color = theme.Alias.ColorText, FontWeight = 600 });
+
+        var buttons = new AntButton[12];
+        var years = new int[12];
+        void RefreshDecade()
+        {
+            if (arena.IsAlive(title))
+            {
+                arena.SetText(title, $"{decadeStart}-{decadeStart + 9}");
+            }
+            for (var idx = 0; idx < 12; idx++)
+            {
+                var y = decadeStart - 1 + idx;
+                years[idx] = y;
+                if (buttons[idx] is { } b)
+                {
+                    b.Text = y.ToString(CultureInfo.InvariantCulture);
+                    b.Type = CurrentDate is { } cd && cd.Year == y ? AntButtonType.Primary : AntButtonType.Text;
+                }
+            }
+        }
+
+        var prevBtn = new AntButton { Type = AntButtonType.Text, Size = AntButtonSize.Small, Text = "«", OnClick = () => { decadeStart -= 10; RefreshDecade(); } };
+        var nextBtn = new AntButton { Type = AntButtonType.Text, Size = AntButtonSize.Small, Text = "»", OnClick = () => { decadeStart += 10; RefreshDecade(); } };
+        c.MountChild(prevBtn, hdr, ref d);
+        arena.AppendChild(hdr, title);
+        c.MountChild(nextBtn, hdr, ref d);
+        prevBtn.ApplyTheme(arena, in theme, cache);
+        nextBtn.ApplyTheme(arena, in theme, cache);
+
+        for (var r = 0; r < 4; r++)
+        {
+            var row = c.CreateElement(ElementTag.Div, "ant-date-year-row");
+            arena.GetLayoutSpec(row).IsFlexRow = true;
+            arena.GetLayoutSpec(row).Gap = 6f;
+            arena.AppendChild(wrap, row);
+            for (var col = 0; col < 3; col++)
+            {
+                var cellIdx = r * 3 + col;
+                var yBtn = new AntButton
+                {
+                    Type = AntButtonType.Text,
+                    Size = AntButtonSize.Small,
+                    Text = (decadeStart - 1 + cellIdx).ToString(CultureInfo.InvariantCulture),
+                    OnClick = () =>
+                    {
+                        SelectDate(new DateOnly(years[cellIdx], 1, 1));
+                        ClosePanel();
+                    }
+                };
+                buttons[cellIdx] = yBtn;
+                c.MountChild(yBtn, row, ref d);
+                yBtn.ApplyTheme(arena, in theme, cache);
+            }
+        }
+
+        RefreshDecade();
     }
 
     private void HandleClearClick(RoutedEvent evt)
@@ -492,6 +653,7 @@ public partial class AntDatePicker
             _activeOverlays = null;
             _ownedPortalRoot = NodeId.None;
         }));
+        ApplyRootSemantics(arena, rootNode, role: SemanticsRole.Button, name: !string.IsNullOrEmpty(Placeholder) ? Placeholder : "Date Picker", isEnabled: !Disabled, isFocusable: !Disabled);
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
 

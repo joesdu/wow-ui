@@ -207,6 +207,44 @@ public interface ISystemTrayIcon : IDisposable
 
     /// <summary>Replaces the native context menu displayed on tray interaction.</summary>
     void SetMenu(IReadOnlyList<TrayMenuItem> items);
+
+    /// <summary>Asynchronously displays the tray icon without blocking the UI thread.</summary>
+    ValueTask<bool> ShowAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(Show());
+    }
+
+    /// <summary>Asynchronously hides the tray icon without blocking the UI thread.</summary>
+    ValueTask<bool> HideAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(Hide());
+    }
+
+    /// <summary>Asynchronously updates the tray icon tooltip.</summary>
+    ValueTask SetTooltipAsync(string tooltip, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        SetTooltip(tooltip);
+        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>Asynchronously updates the tray icon image.</summary>
+    ValueTask SetIconAsync(TrayIconImage icon, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        SetIcon(icon);
+        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>Asynchronously replaces the tray context menu entries.</summary>
+    ValueTask SetMenuAsync(IReadOnlyList<TrayMenuItem> items, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        SetMenu(items);
+        return ValueTask.CompletedTask;
+    }
 }
 
 /// <summary>Safe no-op <see cref="ISystemTrayIcon"/> for platforms without a desktop tray (Android, iOS, WebAssembly).</summary>

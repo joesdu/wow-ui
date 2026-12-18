@@ -166,7 +166,7 @@ public partial class AntTour
         var stepIdx = ActiveCurrent;
         _renderedStepIndex = stepIdx;
         var step = Steps[stepIdx];
-        var vp = ViewportRect;
+        var vp = ResolveViewportRect(ViewportRect);
         var locale = AntConfigContext.GetLocale(arena);
         var hasTarget = !step.TargetNode.IsNone && arena.IsAlive(step.TargetNode);
         var targetRect = hasTarget
@@ -199,7 +199,7 @@ public partial class AntTour
                 {
                     _maskEntry = null;
                     _spotlightPathNode = NodeId.None;
-                    if (reason != OverlayDismissReason.Programmatic) CloseTour();
+                    if (reason != OverlayDismissReason.Programmatic && reason != OverlayDismissReason.OverlayLayerDisposed) CloseTour();
                 }
             }, (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
             {
@@ -228,6 +228,12 @@ public partial class AntTour
         WowSlot renderCard = (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
         {
             var card = c.CreateElement(ElementTag.Div, "ant-tour-card");
+            SemanticsTree.SetSemantics(
+                arena,
+                card,
+                role: AriaRole ?? SemanticsRole.Dialog,
+                name: AriaLabel ?? (!string.IsNullOrEmpty(step.Title) ? step.Title : "Tour"),
+                helpText: AriaHelpText ?? step.Description);
             StyleResolver.SetNodeScope(arena, card, StyleKey.ScopeId);
             arena.ToggleClass(card, clsCard, true);
             c.AttachChild(host, card, before);
@@ -317,7 +323,7 @@ public partial class AntTour
                 onClosed: (_, reason) =>
                 {
                     _cardEntry = null;
-                    if (reason != OverlayDismissReason.Programmatic) CloseTour();
+                    if (reason != OverlayDismissReason.Programmatic && reason != OverlayDismissReason.OverlayLayerDisposed) CloseTour();
                 });
         }
         else
@@ -334,7 +340,7 @@ public partial class AntTour
                 OnClosed = (_, reason) =>
                 {
                     _cardEntry = null;
-                    if (reason != OverlayDismissReason.Programmatic) CloseTour();
+                    if (reason != OverlayDismissReason.Programmatic && reason != OverlayDismissReason.OverlayLayerDisposed) CloseTour();
                 }
             }, renderCard);
         }

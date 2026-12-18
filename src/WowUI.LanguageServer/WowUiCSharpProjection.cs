@@ -399,7 +399,27 @@ public static class WowUiCSharpProjection
         }
         sb.Append('\n');
         sb.Append("namespace ").Append(doc.Namespace).Append(";\n\n");
-        sb.Append("public partial class ").Append(doc.ComponentName).Append(" : WowComponent\n");
+        var baseType = !string.IsNullOrWhiteSpace(doc.BaseType) ? doc.BaseType!.Trim() : "WowComponent";
+        sb.Append("public partial class ").Append(doc.ComponentName);
+        if (doc.TypeParams.Count > 0)
+        {
+            sb.Append('<');
+            for (var i = 0; i < doc.TypeParams.Count; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                sb.Append(doc.TypeParams[i].Name);
+            }
+            sb.Append('>');
+        }
+        sb.Append(" : ").Append(baseType).Append('\n');
+        for (var i = 0; i < doc.TypeParams.Count; i++)
+        {
+            var constraint = doc.TypeParams[i].ConstraintClause;
+            if (!string.IsNullOrWhiteSpace(constraint))
+            {
+                sb.Append("    ").Append(constraint!.Trim()).Append('\n');
+            }
+        }
         sb.Append("{\n");
 
         for (var i = 0; i < doc.Params.Count; i++)
