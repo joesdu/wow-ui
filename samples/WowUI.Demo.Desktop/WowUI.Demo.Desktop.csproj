@@ -3,30 +3,15 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.Demo.Desktop</RootNamespace>
-    <PublishAot>true</PublishAot>
-    <ServerGarbageCollection>false</ServerGarbageCollection>
-    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
-  </PropertyGroup>
-  <ItemGroup>
-    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
-  </ItemGroup>
-  <!-- Verification mode (-p:WowUIVerifyTrimmed=true): fully trimmed, self-contained JIT build.
-       Used to validate trim safety at runtime when the MSVC linker required by Native AOT is unavailable.
-       A project-local switch is used because a global -p:PublishTrimmed=true would also apply to the
-       netstandard2.0 source-generator projects during restore and fail with NETSDK1124. -->
-  <PropertyGroup Condition="'$(WowUIVerifyTrimmed)' == 'true'">
-    <PublishAot>false</PublishAot>
-    <PublishTrimmed>true</PublishTrimmed>
-    <TrimMode>full</TrimMode>
-    <SelfContained>true</SelfContained>
+    <!-- Switchable via -p:WowUICompilationMode=Aot|Jit|TrimmedJit (or standard <PublishAot>true/false</PublishAot>).
+         WowUI.Core.targets handles PublishAot/PublishTrimmed, WOWUI_AOT/WOWUI_JIT symbols, GC tuning, and HotReload trimming. -->
+    <WowUICompilationMode Condition="'$(WowUICompilationMode)' == '' and '$(PublishAot)' == '' and '$(WowUIVerifyTrimmed)' != 'true'">Aot</WowUICompilationMode>
+    <PublishAot Condition="'$(WowUICompilationMode)' == 'Aot' and '$(PublishAot)' == ''">true</PublishAot>
   </PropertyGroup>
   <ItemGroup>
     <AdditionalFiles Include="**\*.wowui" />
     <Watch Include="**\*.wowui" />
     <Watch Include="..\WowUI.Demo.Shared\**\*.wowui" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(Configuration)' != 'Debug'">
-    <RuntimeHostConfigurationOption Include="WowUI.HotReload.IsSupported" Value="false" Trim="true" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Demo.Shared\WowUI.Demo.Shared.csproj" />

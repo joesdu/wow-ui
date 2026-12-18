@@ -1,6 +1,7 @@
 using System;
 using System.Text;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 using WowUI.Compiler.Core;
 
@@ -27,13 +28,17 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
 {
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
+        var buildOptions = context.AnalyzerConfigOptionsProvider
+            .Select(static (provider, _) => ResolveBuildOptions(provider.GlobalOptions));
+
         var wowuiInputs = context.AdditionalTextsProvider
             .Where(static file => file.Path.EndsWith(".wowui", StringComparison.OrdinalIgnoreCase))
             .Select(static (file, ct) => new WowUiSourceInput(file.Path, file.GetText(ct)?.ToString() ?? string.Empty))
             .WithTrackingName(WowUiGeneratorSteps.SourceInput);
 
         var emittedOutputs = wowuiInputs
-            .Select(static (input, _) => CompileInput(input))
+            .Combine(buildOptions)
+            .Select(static (pair, _) => CompileInput(pair.Left, pair.Right))
             .WithTrackingName(WowUiGeneratorSteps.EmittedOutput);
 
         context.RegisterSourceOutput(emittedOutputs, static (spc, output) =>
@@ -76,7 +81,46 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
         });
     }
 
-    private static WowUiEmittedOutput CompileInput(WowUiSourceInput input)
+    private static WowUiBuildOptions ResolveBuildOptions(AnalyzerConfigOptions globalOptions)
+    {
+        if (globalOptions.TryGetValue("build_property.WowUIResolvedCompilationMode", out var resolved)
+            && !string.IsNullOrWhiteSpace(resolved))
+        {
+            return new WowUiBuildOptions(NormalizeModeName(resolved));
+        }
+
+        if (globalOptions.TryGetValue("build_property.WowUICompilationMode", out var configured)
+            && !string.IsNullOrWhiteSpace(configured)
+            && !configured.Trim().Equals("Auto", StringComparison.OrdinalIgnoreCase))
+        {
+            return new WowUiBuildOptions(NormalizeModeName(configured));
+        }
+
+        if (globalOptions.TryGetValue("build_property.PublishAot", out var pubAot)
+            && pubAot.Trim().Equals("true", StringComparison.OrdinalIgnoreCase))
+        {
+            return new WowUiBuildOptions("Aot");
+        }
+
+        if (globalOptions.TryGetValue("build_property.PublishTrimmed", out var pubTrim)
+            && pubTrim.Trim().Equals("true", StringComparison.OrdinalIgnoreCase))
+        {
+            return new WowUiBuildOptions("TrimmedJit");
+        }
+
+        return new WowUiBuildOptions("Jit");
+    }
+
+    private static string NormalizeModeName(string raw)
+    {
+        var trimmed = raw.Trim();
+        if (trimmed.Equals("Aot", StringComparison.OrdinalIgnoreCase)) return "Aot";
+        if (trimmed.Equals("TrimmedJit", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("Trimmed", StringComparison.OrdinalIgnoreCase)) return "TrimmedJit";
+        return "Jit";
+    }
+
+    private static WowUiEmittedOutput CompileInput(WowUiSourceInput input, WowUiBuildOptions buildOptions)
     {
         var doc = WowUiParser.Parse(input.FilePath, input.SourceText);
         var diags = doc.Diagnostics.Count == 0
@@ -101,7 +145,7 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
         }
 
         var generatedCode = doc.TemplateRoot is not null
-            ? WowUiCodeEmitter.EmitComponentCode(doc)
+            ? WowUiCodeEmitter.EmitComponentCode(doc, buildOptions.ModeName)
             : null;
 
         return new WowUiEmittedOutput(
@@ -134,6 +178,23 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
             hash *= 16777619u;
         }
         return hash;
+    }
+
+    private readonly struct WowUiBuildOptions : IEquatable<WowUiBuildOptions>
+    {
+        public string ModeName { get; }
+
+        public WowUiBuildOptions(string modeName)
+        {
+            ModeName = modeName ?? "Jit";
+        }
+
+        public bool Equals(WowUiBuildOptions other)
+            => string.Equals(ModeName, other.ModeName, StringComparison.Ordinal);
+
+        public override bool Equals(object? obj) => obj is WowUiBuildOptions other && Equals(other);
+
+        public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(ModeName);
     }
 
     private readonly struct WowUiSourceInput : IEquatable<WowUiSourceInput>

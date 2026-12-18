@@ -1,21 +1,24 @@
 <Project>
   <PropertyGroup>
-    <!-- Default compilation mode: Auto follows the consuming project's own <PublishAot> / <PublishTrimmed> settings.
-         Supported explicit values: Auto (default) | Aot | Jit | TrimmedJit -->
-    <WowUICompilationMode Condition="'$(WowUICompilationMode)' == ''">Auto</WowUICompilationMode>
+    <!-- Backward compatibility with existing -p:WowUIVerifyTrimmed=true switch -->
+    <WowUICompilationMode Condition="'$(WowUIVerifyTrimmed)' == 'true'">TrimmedJit</WowUICompilationMode>
+    <!-- Note: keep WowUICompilationMode unset here when not specified by CLI so consuming .csproj files can
+         still apply their own Condition="'$(WowUICompilationMode)' == ''" default; WowUI.Core.targets defaults empty to Auto. -->
     <!-- Low-memory Workstation GC tuning for desktop UI responsiveness (set false in .csproj to opt out). -->
     <WowUIConfigureLowMemoryGC Condition="'$(WowUIConfigureLowMemoryGC)' == ''">true</WowUIConfigureLowMemoryGC>
   </PropertyGroup>
 
-  <!-- Early CLI / property pre-evaluation for desktop executable targets so MSBuild SDK PublishAot
-       and ILLink package references see explicit -p:WowUICompilationMode overrides during restore. -->
+  <!-- Early property pre-evaluation before Microsoft.NET.Sdk.targets so explicit CLI -p:WowUICompilationMode
+       or -p:WowUIVerifyTrimmed overrides take effect before restore / ILLink / ILC target evaluation. -->
   <PropertyGroup Condition="'$(TargetFramework)' != 'netstandard2.0'
                         and !$(TargetFramework.EndsWith('-browser'))
                         and !$(TargetFramework.EndsWith('-android'))
                         and !$(TargetFramework.EndsWith('-ios'))">
     <PublishAot Condition="'$(WowUICompilationMode)' == 'Aot' or '$(WowUICompilationMode)' == 'aot'">true</PublishAot>
-    <PublishAot Condition="'$(WowUICompilationMode)' == 'Jit' or '$(WowUICompilationMode)' == 'jit' or '$(WowUICompilationMode)' == 'TrimmedJit' or '$(WowUICompilationMode)' == 'trimmedjit'">false</PublishAot>
-    <PublishTrimmed Condition="'$(WowUICompilationMode)' == 'TrimmedJit' or '$(WowUICompilationMode)' == 'trimmedjit'">true</PublishTrimmed>
+    <PublishAot Condition="'$(WowUICompilationMode)' == 'Jit' or '$(WowUICompilationMode)' == 'jit' or '$(WowUICompilationMode)' == 'TrimmedJit' or '$(WowUICompilationMode)' == 'trimmedjit' or '$(WowUICompilationMode)' == 'Trimmed' or '$(WowUICompilationMode)' == 'trimmed'">false</PublishAot>
+    <PublishTrimmed Condition="'$(WowUICompilationMode)' == 'TrimmedJit' or '$(WowUICompilationMode)' == 'trimmedjit' or '$(WowUICompilationMode)' == 'Trimmed' or '$(WowUICompilationMode)' == 'trimmed'">true</PublishTrimmed>
+    <TrimMode Condition="'$(WowUICompilationMode)' == 'TrimmedJit' or '$(WowUICompilationMode)' == 'trimmedjit' or '$(WowUICompilationMode)' == 'Trimmed' or '$(WowUICompilationMode)' == 'trimmed'">full</TrimMode>
+    <SelfContained Condition="'$(WowUICompilationMode)' == 'TrimmedJit' or '$(WowUICompilationMode)' == 'trimmedjit' or '$(WowUICompilationMode)' == 'Trimmed' or '$(WowUICompilationMode)' == 'trimmed'">true</SelfContained>
     <PublishTrimmed Condition="'$(WowUICompilationMode)' == 'Jit' or '$(WowUICompilationMode)' == 'jit'">false</PublishTrimmed>
   </PropertyGroup>
 

@@ -889,7 +889,7 @@ static int RunNativeWin32ImpellerDemo(
         }
     };
 
-    Console.WriteLine($"[GPU Ready] Backend={backend.BackendName} | DComp={window.IsDirectCompositionActive} ({window.BackingPhysicalWidth}x{window.BackingPhysicalHeight}) | FontsLoaded={backend.RegisteredFontCount} (Deferred={backend.DeferredFontCount}, CjkLoaded={backend.IsCjkFontLoaded}) | Window={window.PhysicalWidth}x{window.PhysicalHeight} (Scale={window.ScaleFactor:F2}x)");
+    Console.WriteLine($"[GPU Ready] Backend={backend.BackendName} | Runtime={WowRuntimeFeatures.Mode} (AOT={WowRuntimeFeatures.IsAotCompiled}, DynamicCode={WowRuntimeFeatures.IsDynamicCodeSupported}) | DComp={window.IsDirectCompositionActive} ({window.BackingPhysicalWidth}x{window.BackingPhysicalHeight}) | FontsLoaded={backend.RegisteredFontCount} (Deferred={backend.DeferredFontCount}, CjkLoaded={backend.IsCjkFontLoaded}) | Window={window.PhysicalWidth}x{window.PhysicalHeight} (Scale={window.ScaleFactor:F2}x)");
     if (smokeTestFrames > 0)
     {
         Console.WriteLine($"[SmokeTest] Rendering {smokeTestFrames} live GPU frames (cycling Light -> Dark+Compact + F12 Overlay)...");
@@ -4324,7 +4324,7 @@ static void RunHeadlessDemo()
 
     var frame1 = pipeline.TickFrame(root, 1280, 720, 2f);
     var mvvmSmoke = ToolkitMvvmAotSmoke.Run();
-    Console.WriteLine($"[Headless Frame #1] Backend={backend.BackendName} | DrawCmds={frame1.DrawCommands} | Time={frame1.TotalFrameMs:F3}ms | {mvvmSmoke}");
+    Console.WriteLine($"[Headless Frame #1] Backend={backend.BackendName} | Runtime={WowRuntimeFeatures.Mode} (AOT={WowRuntimeFeatures.IsAotCompiled}, DynamicCode={WowRuntimeFeatures.IsDynamicCodeSupported}) | DrawCmds={frame1.DrawCommands} | Time={frame1.TotalFrameMs:F3}ms | {mvvmSmoke}");
 }
 
 static int RunNativeLinuxImpellerDemo(

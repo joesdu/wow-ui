@@ -50,4 +50,11 @@
   <ItemGroup Condition="'$(_WowUiIsPackableLibrary)' == 'true'">
     <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="\" Visible="false" />
   </ItemGroup>
+
+  <!-- Mirror NuGet buildTransitive/WowUI.Core.props for in-repo sample apps so -p:WowUICompilationMode=Aot|Jit|TrimmedJit
+       takes effect before Microsoft.NET.Sdk.targets evaluates PublishAot / PublishTrimmed / SelfContained. -->
+  <Import Project="$(MSBuildThisFileDirectory)src\WowUI.Core\buildTransitive\WowUI.Core.props"
+          Condition="'$(_WowUiIsPackableLibrary)' != 'true'
+                 and '$(MSBuildProjectName)' != 'WowUI.LanguageServer'
+                 and '$(MSBuildProjectName)' != 'WowUI.Tests'" />
 </Project>

@@ -24,22 +24,28 @@ public enum WowCompilationMode : byte
 /// </summary>
 public static class WowRuntimeFeatures
 {
-    /// <summary>RuntimeHostConfigurationOption switch indicating Native AOT compilation.</summary>
-    public const string IsAotSwitchName = "WowUI.Compilation.IsAot";
+    /// <summary>RuntimeHostConfigurationOption switch recording whether the project is configured for AOT publishing.</summary>
+    public const string IsAotConfiguredSwitchName = "WowUI.Compilation.IsAotConfigured";
 
     /// <summary>RuntimeHostConfigurationOption switch indicating IL trimming is active.</summary>
     public const string IsTrimmedSwitchName = "WowUI.Compilation.IsTrimmed";
 
     /// <summary>
-    /// True when the application is compiled with Native AOT (<c>PublishAot=true</c> or
-    /// <c>WowUICompilationMode=Aot</c>). Falls back to <c>!RuntimeFeature.IsDynamicCodeCompiled</c>
-    /// when MSBuild switches are not explicitly configured.
+    /// True when the consuming <c>.csproj</c> selected Native AOT (<c>PublishAot=true</c> or
+    /// <c>WowUICompilationMode=Aot</c>), even while running locally under <c>dotnet run</c> JIT debugging.
     /// </summary>
-    [FeatureSwitchDefinition(IsAotSwitchName)]
-    public static bool IsAotCompiled =>
-        AppContext.TryGetSwitch(IsAotSwitchName, out var enabled)
+    [FeatureSwitchDefinition(IsAotConfiguredSwitchName)]
+    public static bool IsAotConfigured =>
+        AppContext.TryGetSwitch(IsAotConfiguredSwitchName, out var enabled)
             ? enabled
             : !RuntimeFeature.IsDynamicCodeCompiled;
+
+    /// <summary>
+    /// True ONLY when the current process is actually executing as a Native AOT binary
+    /// (ILC constant-folds <c>!RuntimeFeature.IsDynamicCodeCompiled</c> to <see langword="true"/> at AOT compile time,
+    /// while <c>dotnet run</c> CoreCLR JIT accurately reports <see langword="false"/>).
+    /// </summary>
+    public static bool IsAotCompiled => !RuntimeFeature.IsDynamicCodeCompiled;
 
     /// <summary>
     /// True when IL trimming is active (either <see cref="WowCompilationMode.Aot"/> or
@@ -47,17 +53,16 @@ public static class WowRuntimeFeatures
     /// </summary>
     [FeatureSwitchDefinition(IsTrimmedSwitchName)]
     public static bool IsTrimmed =>
-        AppContext.TryGetSwitch(IsTrimmedSwitchName, out var enabled)
-            ? enabled
-            : IsAotCompiled;
+        IsAotCompiled
+        || (AppContext.TryGetSwitch(IsTrimmedSwitchName, out var enabled) && enabled);
 
     /// <summary>
     /// True when JIT / dynamic code generation and reflection-heavy third-party libraries are supported
     /// in the current runtime configuration (false under Native AOT).
     /// </summary>
-    public static bool IsDynamicCodeSupported => !IsAotCompiled && RuntimeFeature.IsDynamicCodeSupported;
+    public static bool IsDynamicCodeSupported => RuntimeFeature.IsDynamicCodeSupported;
 
-    /// <summary>Resolved effective <see cref="WowCompilationMode"/> of the running application.</summary>
+    /// <summary>Resolved effective <see cref="WowCompilationMode"/> of the currently running process.</summary>
     public static WowCompilationMode Mode =>
         IsAotCompiled
             ? WowCompilationMode.Aot

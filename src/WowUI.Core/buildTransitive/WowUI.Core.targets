@@ -76,13 +76,13 @@
 
   <!-- Trimmer-aware runtime feature switches (constant-folded under Native AOT / TrimmedJit) -->
   <ItemGroup Condition="'$(_WowUiIsExecutableApp)' == 'true'">
-    <RuntimeHostConfigurationOption Remove="WowUI.Compilation.IsAot" />
+    <RuntimeHostConfigurationOption Remove="WowUI.Compilation.IsAotConfigured" />
     <RuntimeHostConfigurationOption Remove="WowUI.Compilation.IsTrimmed" />
     <RuntimeHostConfigurationOption Remove="WowUI.HotReload.IsSupported" />
-    <RuntimeHostConfigurationOption Include="WowUI.Compilation.IsAot" Value="true" Trim="true" Condition="'$(WowUIResolvedCompilationMode)' == 'Aot'" />
-    <RuntimeHostConfigurationOption Include="WowUI.Compilation.IsAot" Value="false" Trim="true" Condition="'$(WowUIResolvedCompilationMode)' != 'Aot'" />
-    <RuntimeHostConfigurationOption Include="WowUI.Compilation.IsTrimmed" Value="true" Trim="true" Condition="'$(WowUIResolvedCompilationMode)' == 'Aot' or '$(WowUIResolvedCompilationMode)' == 'TrimmedJit'" />
-    <RuntimeHostConfigurationOption Include="WowUI.Compilation.IsTrimmed" Value="false" Trim="true" Condition="'$(WowUIResolvedCompilationMode)' == 'Jit'" />
+    <RuntimeHostConfigurationOption Include="WowUI.Compilation.IsAotConfigured" Value="true" Trim="true" Condition="'$(WowUIResolvedCompilationMode)' == 'Aot'" />
+    <RuntimeHostConfigurationOption Include="WowUI.Compilation.IsAotConfigured" Value="false" Trim="true" Condition="'$(WowUIResolvedCompilationMode)' != 'Aot'" />
+    <RuntimeHostConfigurationOption Include="WowUI.Compilation.IsTrimmed" Value="true" Trim="true" Condition="'$(WowUIResolvedCompilationMode)' == 'TrimmedJit'" />
+    <RuntimeHostConfigurationOption Include="WowUI.Compilation.IsTrimmed" Value="false" Trim="true" Condition="'$(WowUIResolvedCompilationMode)' != 'TrimmedJit'" />
     <RuntimeHostConfigurationOption Include="WowUI.HotReload.IsSupported" Value="$(_WowUiEffectiveHotReload)" Trim="true" />
   </ItemGroup>
 
