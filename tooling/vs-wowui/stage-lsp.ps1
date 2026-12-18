@@ -42,18 +42,37 @@ if ($env:OS -ne 'Windows_NT') {
 }
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-$vcTools = $null
-if (Test-Path $vswhere) {
-    $vcTools = & $vswhere -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-}
-if (-not $vcTools) {
-    Write-Error 'MSVC C++ build tools not found (install Visual Studio Build Tools with C++ desktop workload).'
+if (-not (Test-Path $vswhere)) {
+    Write-Error "Visual Studio Installer's vswhere.exe not found at $vswhere."
     exit 1
 }
 
-Write-Host "==> Staging Native AOT wowui-lsp ($RuntimeIdentifier) -> $serverDir" -ForegroundColor Cyan
-$env:MSBUILDDISABLENODEREUSE = '1'
-$publishOutput = & dotnet publish $lspProject -c Release -r $RuntimeIdentifier -o $serverDir -warnaserror -nologo 2>&1 | ForEach-Object { "$_" }
+$arch = $RuntimeIdentifier.Substring(4)
+$suffix = if ($arch -eq 'arm64') { 'ARM64' } else { 'x86.x64' }
+$vs = & $vswhere -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.$suffix -property installationPath
+$publishArgs = @()
+$oldPath, $oldLib, $oldInclude = $env:Path, $env:LIB, $env:INCLUDE
+try {
+    # Native AOT's default discovery requires both the generic component and vcvarsall.
+    if (-not $vs -or -not (Test-Path "$vs\VC\Auxiliary\Build\vcvarsall.bat")) {
+        $instances = & $vswhere -prerelease -products * -property installationPath
+        $kits = Get-ItemPropertyValue 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' KitsRoot10 -ErrorAction Stop
+        $tools = & "$vsDir\resolve-msvc.ps1" -Installations $instances -KitsRoot $kits -TargetArch $arch
+        Write-Host "==> Using MSVC: $($tools.Bin)"
+        $env:Path = "$($tools.Bin);$oldPath"
+        $env:LIB = $tools.Lib
+        $env:INCLUDE = $tools.Include
+        $publishArgs += '-p:IlcUseEnvironmentalTools=true'
+    }
+    Write-Host "==> Staging Native AOT wowui-lsp ($RuntimeIdentifier) -> $serverDir" -ForegroundColor Cyan
+    $env:MSBUILDDISABLENODEREUSE = '1'
+    $publishOutput = & dotnet publish $lspProject -c Release -r $RuntimeIdentifier -o $serverDir -warnaserror -nologo @publishArgs 2>&1 | ForEach-Object { "$_" }
+} catch {
+    Write-Error $_
+    exit 1
+} finally {
+    $env:Path, $env:LIB, $env:INCLUDE = $oldPath, $oldLib, $oldInclude
+}
 if ($LASTEXITCODE -ne 0) {
     $publishOutput | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
     Write-Error "dotnet publish failed with exit code $LASTEXITCODE."
