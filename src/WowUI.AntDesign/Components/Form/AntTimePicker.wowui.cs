@@ -90,6 +90,7 @@ public partial class AntTimePicker
         var clsCol = CssAtomRegistry.Intern("ant-time-col");
         var clsCell = CssAtomRegistry.Intern("ant-time-cell");
         var clsSel = CssAtomRegistry.Intern("ant-time-cell-selected");
+        var clsDivider = CssAtomRegistry.Intern("ant-time-divider");
         var clsFooter = CssAtomRegistry.Intern("ant-time-footer");
 
         var cur = CurrentTime ?? new TimeOnly(0, 0, 0);
@@ -99,8 +100,8 @@ public partial class AntTimePicker
             kind: OverlayKind.Popover,
             anchorNode: _triggerNode,
             viewportRect: ResolveViewportRect(ViewportRect),
-            popupWidth: 210f,
-            popupHeight: 244f,
+            popupWidth: 200f,
+            popupHeight: 242f,
             placement: OverlayPlacement.BottomLeft,
             offset: 4f,
             renderContent: (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
@@ -171,9 +172,17 @@ public partial class AntTimePicker
                 BuildCol(ref c, ref d, 60, MinuteStep, cur.Minute, m => SelectTime(new TimeOnly((CurrentTime ?? cur).Hour, m, (CurrentTime ?? cur).Second)));
                 BuildCol(ref c, ref d, 60, SecondStep, cur.Second, s => SelectTime(new TimeOnly((CurrentTime ?? cur).Hour, (CurrentTime ?? cur).Minute, s)));
 
+                var divider = c.CreateElement(ElementTag.Div, "ant-time-divider");
+                StyleResolver.SetNodeScope(arena, divider, StyleKey.ScopeId);
+                arena.ToggleClass(divider, clsDivider, true);
+                arena.AppendChild(panel, divider);
+
                 var footer = c.CreateElement(ElementTag.Div, "ant-time-footer");
                 StyleResolver.SetNodeScope(arena, footer, StyleKey.ScopeId);
                 arena.ToggleClass(footer, clsFooter, true);
+                ref var footerExt = ref LayoutStyleTable.Edit(arena, footer);
+                footerExt.HasJustifyContent = true;
+                footerExt.JustifyContent = JustifyContent.SpaceBetween;
                 arena.AppendChild(panel, footer);
 
                 var theme = CurrentTheme;

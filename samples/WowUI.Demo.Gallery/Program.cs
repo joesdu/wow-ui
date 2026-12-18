@@ -422,6 +422,9 @@ static void TriggerRequestedOverlay(GalleryApp gallery, string overlayName)
         case "datepicker":
             gallery.DatePicker?.OpenPanel();
             break;
+        case "datetimepicker":
+            gallery.DateTimePicker?.OpenPanel();
+            break;
         case "timepicker":
             gallery.TimePicker?.OpenPanel();
             break;

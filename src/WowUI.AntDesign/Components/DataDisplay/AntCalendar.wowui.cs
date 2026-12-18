@@ -131,6 +131,7 @@ public partial class AntCalendar
 
     private void SwitchToMonthMode() => SetMode(AntCalendarMode.Month);
     private void SwitchToYearMode() => SetMode(AntCalendarMode.Year);
+    private void ToggleMode() => SetMode(_mode.Peek() == AntCalendarMode.Month ? AntCalendarMode.Year : AntCalendarMode.Month);
 
     private void ShiftPanel(int months)
     {

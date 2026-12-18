@@ -1,6 +1,7 @@
 using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
@@ -20,13 +21,15 @@ public sealed record AntDatePreset(string Label, DateOnly Date);
 
 /// <summary>
 /// Ant Design v5 DatePicker (<c>AntDatePicker.wowui</c> + <c>AntDatePicker.wowui.cs</c>)
-/// supporting Date/Week/Month/Quarter/Year modes, optional <see cref="ShowTime"/>, presets,
-/// <see cref="DisabledDate"/>, and anchored mini <see cref="AntCalendar"/> popup via <see cref="PortalOverlayManager"/>.
+/// supporting Date/Week/Month/Quarter/Year modes, optional <see cref="ShowTime"/> side-by-side HH/mm/ss time columns,
+/// presets, <see cref="DisabledDate"/>, and anchored mini <see cref="AntCalendar"/> popup via <see cref="PortalOverlayManager"/>.
 /// </summary>
 public partial class AntDatePicker
 {
     private readonly ScopedState<DateOnly?> _uncontrolledDate = new(null);
+    private readonly ScopedState<TimeOnly> _selectedTime = new(new TimeOnly(0, 0, 0));
     private NodeId _triggerNode = NodeId.None;
+    private NodeId _timeHeaderNode = NodeId.None;
     private PortalOverlayManager? _overlayManager;
     private PortalOverlayManager? _activeOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
@@ -62,31 +65,115 @@ public partial class AntDatePicker
     /// <summary>Reference "today" date (override in tests for determinism).</summary>
     public DateOnly Today { get; set; } = new(2026, 12, 17);
 
+    /// <summary>Optional initial time when <see cref="ShowTime"/> is enabled.</summary>
+    public TimeOnly? DefaultTime { get; set; }
+
+    /// <summary>Controllable clock used by <see cref="SelectNow"/> when <see cref="ShowTime"/> is enabled.</summary>
+    public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
+
     /// <summary>Active selected date.</summary>
     public DateOnly? CurrentDate => Value ?? _uncontrolledDate.Value;
+
+    /// <summary>Active selected time component (used when <see cref="ShowTime"/> is <see langword="true"/>).</summary>
+    public TimeOnly SelectedTime
+    {
+        get => _selectedTime.Value;
+        set
+        {
+            _selectedTime.Value = value;
+            SyncTimeHeaderText();
+        }
+    }
+
+    /// <summary>Combined selected date and time when a date is selected, or <see langword="null"/> when empty.</summary>
+    public DateTime? CurrentDateTime => CurrentDate is { } d ? d.ToDateTime(SelectedTime) : null;
 
     /// <summary>True while the calendar popup is open.</summary>
     public bool IsPanelOpen => _openEntry is not null;
 
-    /// <summary>Formatted active date string per <see cref="Picker"/> and <see cref="Format"/>.</summary>
+    /// <summary>Formatted active date (or date+time) string per <see cref="Picker"/>, <see cref="ShowTime"/>, and <see cref="Format"/>.</summary>
     public string FormattedDate => CurrentDate.HasValue ? FormatDate(CurrentDate.Value) : string.Empty;
 
     private string DisplayText => CurrentDate.HasValue
         ? FormatDate(CurrentDate.Value)
         : (Placeholder ?? AntConfigContext.GetLocale(MountedArena).DatePlaceholder);
 
-    /// <summary>Commits <paramref name="date"/> (ignoring disabled dates) and notifies <see cref="OnChange"/>.</summary>
+    /// <summary>Commits <paramref name="date"/> (ignoring disabled dates) and notifies <see cref="OnChange"/> / <see cref="OnDateTimeChange"/>.</summary>
     public void SelectDate(DateOnly? date)
     {
         if (Disabled) return;
         if (date.HasValue && DisabledDate is not null && DisabledDate(date.Value)) return;
         if (!Value.HasValue) _uncontrolledDate.Value = date;
-        OnChange?.Invoke(date, date.HasValue ? FormatDate(date.Value) : string.Empty);
+        var formatted = date.HasValue ? FormatDate(date.Value) : string.Empty;
+        OnChange?.Invoke(date, formatted);
+        OnDateTimeChange?.Invoke(date is { } d ? d.ToDateTime(_selectedTime.Peek()) : null, formatted);
+    }
+
+    /// <summary>Commits <paramref name="time"/> (defaulting the date to <see cref="Today"/> if unset) and notifies change callbacks.</summary>
+    public void SelectTime(TimeOnly time)
+    {
+        if (Disabled) return;
+        _selectedTime.Value = time;
+        SyncTimeHeaderText();
+        var effectiveDate = CurrentDate ?? Today;
+        if (DisabledDate is not null && DisabledDate(effectiveDate)) return;
+        if (!Value.HasValue && !_uncontrolledDate.Peek().HasValue)
+        {
+            _uncontrolledDate.Value = effectiveDate;
+        }
+        var formatted = FormatDate(effectiveDate);
+        OnChange?.Invoke(effectiveDate, formatted);
+        OnDateTimeChange?.Invoke(effectiveDate.ToDateTime(time), formatted);
+    }
+
+    /// <summary>Commits both date and time together and notifies <see cref="OnChange"/> and <see cref="OnDateTimeChange"/>.</summary>
+    public void SelectDateTime(DateTime? dateTime)
+    {
+        if (Disabled) return;
+        if (!dateTime.HasValue)
+        {
+            SelectDate(null);
+            return;
+        }
+
+        var d = DateOnly.FromDateTime(dateTime.Value);
+        if (DisabledDate is not null && DisabledDate(d)) return;
+        var t = TimeOnly.FromDateTime(dateTime.Value);
+        _selectedTime.Value = t;
+        SyncTimeHeaderText();
+        if (!Value.HasValue) _uncontrolledDate.Value = d;
+        var formatted = FormatDate(d);
+        OnChange?.Invoke(d, formatted);
+        OnDateTimeChange?.Invoke(d.ToDateTime(t), formatted);
     }
 
     public void SelectToday()
     {
         SelectDate(Today);
+        ClosePanel();
+    }
+
+    /// <summary>Selects the current local date and time from <see cref="TimeProvider"/> (used by the <c>Now</c> button in <see cref="ShowTime"/> mode).</summary>
+    public void SelectNow()
+    {
+        if (!ShowTime)
+        {
+            SelectToday();
+            return;
+        }
+
+        var now = TimeProvider.GetLocalNow();
+        SelectDateTime(new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, now.Second));
+        ClosePanel();
+    }
+
+    /// <summary>Confirms the active date+time selection (defaulting to <see cref="Today"/> if unset) and closes the popup.</summary>
+    public void ConfirmSelection()
+    {
+        if (!CurrentDate.HasValue)
+        {
+            SelectDate(Today);
+        }
         ClosePanel();
     }
 
@@ -102,16 +189,33 @@ public partial class AntDatePicker
 
         var clsPopup = CssAtomRegistry.Intern("ant-date-popup");
         var clsPresets = CssAtomRegistry.Intern("ant-date-presets");
+        var clsVDivider = CssAtomRegistry.Intern("ant-date-vdivider");
+        var clsHDivider = CssAtomRegistry.Intern("ant-date-hdivider");
+        var clsRight = CssAtomRegistry.Intern("ant-date-right");
+        var clsBodyRow = CssAtomRegistry.Intern("ant-date-body-row");
         var clsMain = CssAtomRegistry.Intern("ant-date-panel-main");
+        var clsTimePanel = CssAtomRegistry.Intern("ant-date-time-panel");
+        var clsTimeHeader = CssAtomRegistry.Intern("ant-date-time-header");
+        var clsTimeCols = CssAtomRegistry.Intern("ant-date-time-columns");
+        var clsTimeCol = CssAtomRegistry.Intern("ant-date-time-col");
+        var clsTimeCell = CssAtomRegistry.Intern("ant-date-time-cell");
+        var clsTimeCellSel = CssAtomRegistry.Intern("ant-date-time-cell-selected");
         var clsFooter = CssAtomRegistry.Intern("ant-date-footer");
+        var clsFooterTime = CssAtomRegistry.Intern("ant-date-footer-time");
         var locale = AntConfigContext.GetLocale(arena);
+
+        var hasPresets = Presets is { Count: > 0 };
+        var showTimePanel = ShowTime && Picker == AntDatePickerMode.Date;
+        var panelWidth = DatePickerToken.FromAlias(CurrentTheme.Alias).PanelWidth;
+        var popupWidth = 2f + (hasPresets ? 105f : 0f) + panelWidth + (showTimePanel ? 187f : 0f);
+        const float popupHeight = 316f;
 
         _openEntry = _activeOverlays.OpenAnchored(
             kind: OverlayKind.Popover,
             anchorNode: _triggerNode,
             viewportRect: ResolveViewportRect(ViewportRect),
-            popupWidth: Presets is { Count: > 0 } ? 476f : 348f,
-            popupHeight: 368f,
+            popupWidth: popupWidth,
+            popupHeight: popupHeight,
             placement: OverlayPlacement.BottomLeft,
             offset: 4f,
             renderContent: (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
@@ -124,14 +228,14 @@ public partial class AntDatePicker
                 var theme = CurrentTheme;
                 var cache = ResolveStyleCache();
 
-                if (Presets is { Count: > 0 })
+                if (hasPresets)
                 {
                     var presetCol = c.CreateElement(ElementTag.Div, "ant-date-presets");
                     StyleResolver.SetNodeScope(arena, presetCol, StyleKey.ScopeId);
                     arena.ToggleClass(presetCol, clsPresets, true);
                     arena.AppendChild(popup, presetCol);
 
-                    for (var i = 0; i < Presets.Count; i++)
+                    for (var i = 0; i < Presets!.Count; i++)
                     {
                         var preset = Presets[i];
                         var pBtn = new AntButton
@@ -144,38 +248,170 @@ public partial class AntDatePicker
                         c.MountChild(pBtn, presetCol, ref d);
                         pBtn.ApplyTheme(arena, in theme, cache);
                     }
+
+                    var presetDivider = c.CreateElement(ElementTag.Div, "ant-date-vdivider");
+                    StyleResolver.SetNodeScope(arena, presetDivider, StyleKey.ScopeId);
+                    arena.ToggleClass(presetDivider, clsVDivider, true);
+                    arena.AppendChild(popup, presetDivider);
                 }
+
+                var rightCol = c.CreateElement(ElementTag.Div, "ant-date-right");
+                StyleResolver.SetNodeScope(arena, rightCol, StyleKey.ScopeId);
+                arena.ToggleClass(rightCol, clsRight, true);
+                arena.AppendChild(popup, rightCol);
+
+                var bodyRow = c.CreateElement(ElementTag.Div, "ant-date-body-row");
+                StyleResolver.SetNodeScope(arena, bodyRow, StyleKey.ScopeId);
+                arena.ToggleClass(bodyRow, clsBodyRow, true);
+                arena.AppendChild(rightCol, bodyRow);
 
                 var main = c.CreateElement(ElementTag.Div, "ant-date-panel-main");
                 StyleResolver.SetNodeScope(arena, main, StyleKey.ScopeId);
                 arena.ToggleClass(main, clsMain, true);
-                arena.AppendChild(popup, main);
+                arena.AppendChild(bodyRow, main);
 
                 var cal = new AntCalendar
                 {
                     Fullscreen = false,
+                    ShowModeSwitch = false,
+                    Bordered = false,
                     Today = Today,
                     DefaultValue = CurrentDate ?? Today,
                     Mode = Picker is AntDatePickerMode.Month or AntDatePickerMode.Quarter or AntDatePickerMode.Year
                         ? AntCalendarMode.Year
                         : AntCalendarMode.Month,
                     DisabledDate = DisabledDate,
-                    OnSelect = picked => { SelectDate(picked); if (!ShowTime) ClosePanel(); }
+                    OnSelect = picked => { SelectDate(picked); if (!showTimePanel) ClosePanel(); }
                 };
                 c.MountChild(cal, main, ref d);
                 cal.ApplyTheme(arena, in theme, cache);
 
+                if (showTimePanel)
+                {
+                    var timeDivider = c.CreateElement(ElementTag.Div, "ant-date-vdivider");
+                    StyleResolver.SetNodeScope(arena, timeDivider, StyleKey.ScopeId);
+                    arena.ToggleClass(timeDivider, clsVDivider, true);
+                    arena.AppendChild(bodyRow, timeDivider);
+
+                    var timePanel = c.CreateElement(ElementTag.Div, "ant-date-time-panel");
+                    StyleResolver.SetNodeScope(arena, timePanel, StyleKey.ScopeId);
+                    arena.ToggleClass(timePanel, clsTimePanel, true);
+                    arena.AppendChild(bodyRow, timePanel);
+
+                    var curTime = _selectedTime.Peek();
+                    var timeHdr = c.CreateElement(ElementTag.Text, "ant-date-time-header");
+                    StyleResolver.SetNodeScope(arena, timeHdr, StyleKey.ScopeId);
+                    arena.ToggleClass(timeHdr, clsTimeHeader, true);
+                    arena.SetText(timeHdr, curTime.ToString("HH:mm:ss", CultureInfo.InvariantCulture));
+                    arena.AppendChild(timePanel, timeHdr);
+                    _timeHeaderNode = timeHdr;
+
+                    var timeHdrDiv = c.CreateElement(ElementTag.Div, "ant-date-hdivider");
+                    StyleResolver.SetNodeScope(arena, timeHdrDiv, StyleKey.ScopeId);
+                    arena.ToggleClass(timeHdrDiv, clsHDivider, true);
+                    arena.AppendChild(timePanel, timeHdrDiv);
+
+                    var cols = c.CreateElement(ElementTag.Div, "ant-date-time-columns");
+                    StyleResolver.SetNodeScope(arena, cols, StyleKey.ScopeId);
+                    arena.ToggleClass(cols, clsTimeCols, true);
+                    arena.AppendChild(timePanel, cols);
+
+                    void BuildTimeCol(ref ComponentMountContext ctxRef, ref DisposableBag bagRef, int maxExclusive, int selectedVal, Action<int> onPick)
+                    {
+                        var col = ctxRef.CreateElement(ElementTag.ScrollView, "ant-date-time-col");
+                        StyleResolver.SetNodeScope(arena, col, StyleKey.ScopeId);
+                        arena.ToggleClass(col, clsTimeCol, true);
+                        arena.AppendChild(cols, col);
+
+                        var scroller = new ScrollViewController(arena, col, ScrollPhysicsProfile.DesktopSmooth, OverflowMode.Hidden, OverflowMode.Scroll, attachWheelListener: false);
+                        bagRef.Add(scroller);
+                        void OnColWheel(RoutedEvent evt)
+                        {
+                            if (evt.DeltaY == 0f) return;
+                            scroller.ScrollTo(0f, scroller.ScrollOffsetY + evt.DeltaY, animated: false);
+                            evt.StopPropagation();
+                        }
+                        arena.AddEventListener(col, EventKind.Scroll, OnColWheel);
+                        bagRef.Add(new ActionDisposable(() => { if (arena.IsAlive(col)) arena.RemoveEventListener(col, EventKind.Scroll, OnColWheel); }));
+
+                        var colCells = new List<(int Val, NodeId Node)>(maxExclusive);
+                        for (var v = 0; v < maxExclusive; v++)
+                        {
+                            var val = v;
+                            var cell = ctxRef.CreateElement(ElementTag.Button, "ant-date-time-cell");
+                            StyleResolver.SetNodeScope(arena, cell, StyleKey.ScopeId);
+                            arena.ToggleClass(cell, clsTimeCell, true);
+                            arena.ToggleClass(cell, clsTimeCellSel, val == selectedVal);
+                            ref var cellExt = ref LayoutStyleTable.Edit(arena, cell);
+                            cellExt.HasFlexShrink = true;
+                            cellExt.FlexShrink = 0f;
+                            arena.AppendChild(col, cell);
+                            colCells.Add((val, cell));
+                            _ = ctxRef.CreateText(cell, val.ToString("00", CultureInfo.InvariantCulture), "ant-date-time-cell-text");
+
+                            void Handler(RoutedEvent _)
+                            {
+                                for (var k = 0; k < colCells.Count; k++)
+                                {
+                                    var item = colCells[k];
+                                    if (!arena.IsAlive(item.Node)) continue;
+                                    arena.ToggleClass(item.Node, clsTimeCellSel, item.Val == val);
+                                    StyleResolver.ResolveNode(arena, item.Node);
+                                }
+                                onPick(val);
+                            }
+                            arena.AddEventListener(cell, EventKind.Click, Handler);
+                            bagRef.Add(new ActionDisposable(() => { if (arena.IsAlive(cell)) arena.RemoveEventListener(cell, EventKind.Click, Handler); }));
+                        }
+
+                        if (selectedVal > 0)
+                        {
+                            scroller.ScrollTo(0f, MathF.Max(0f, selectedVal * 30f - 60f), animated: false);
+                        }
+                    }
+
+                    BuildTimeCol(ref c, ref d, 24, curTime.Hour, h => SelectTime(new TimeOnly(h, _selectedTime.Peek().Minute, _selectedTime.Peek().Second)));
+                    BuildTimeCol(ref c, ref d, 60, curTime.Minute, m => SelectTime(new TimeOnly(_selectedTime.Peek().Hour, m, _selectedTime.Peek().Second)));
+                    BuildTimeCol(ref c, ref d, 60, curTime.Second, s => SelectTime(new TimeOnly(_selectedTime.Peek().Hour, _selectedTime.Peek().Minute, s)));
+                }
+
+                var footerDiv = c.CreateElement(ElementTag.Div, "ant-date-hdivider");
+                StyleResolver.SetNodeScope(arena, footerDiv, StyleKey.ScopeId);
+                arena.ToggleClass(footerDiv, clsHDivider, true);
+                arena.AppendChild(rightCol, footerDiv);
+
                 var footer = c.CreateElement(ElementTag.Div, "ant-date-footer");
                 StyleResolver.SetNodeScope(arena, footer, StyleKey.ScopeId);
                 arena.ToggleClass(footer, clsFooter, true);
-                arena.AppendChild(main, footer);
+                arena.ToggleClass(footer, clsFooterTime, showTimePanel);
+                if (showTimePanel)
+                {
+                    ref var footerExt = ref LayoutStyleTable.Edit(arena, footer);
+                    footerExt.HasJustifyContent = true;
+                    footerExt.JustifyContent = JustifyContent.SpaceBetween;
+                }
+                arena.AppendChild(rightCol, footer);
 
-                var todayBtn = new AntButton { Type = AntButtonType.Link, Size = AntButtonSize.Small, Text = locale.TodayText, OnClick = SelectToday };
-                c.MountChild(todayBtn, footer, ref d);
-                todayBtn.ApplyTheme(arena, in theme, cache);
+                if (showTimePanel)
+                {
+                    var nowBtn = new AntButton { Type = AntButtonType.Link, Size = AntButtonSize.Small, Text = locale.NowText, OnClick = SelectNow };
+                    c.MountChild(nowBtn, footer, ref d);
+                    nowBtn.ApplyTheme(arena, in theme, cache);
+
+                    var okBtn = new AntButton { Type = AntButtonType.Primary, Size = AntButtonSize.Small, Text = locale.OkText, OnClick = ConfirmSelection };
+                    c.MountChild(okBtn, footer, ref d);
+                    okBtn.ApplyTheme(arena, in theme, cache);
+                }
+                else
+                {
+                    var todayBtn = new AntButton { Type = AntButtonType.Link, Size = AntButtonSize.Small, Text = locale.TodayText, OnClick = SelectToday };
+                    c.MountChild(todayBtn, footer, ref d);
+                    todayBtn.ApplyTheme(arena, in theme, cache);
+                }
+
                 StyleResolver.ResolveTree(arena, popup);
             },
-            onClosed: (_, _) => _openEntry = null);
+            onClosed: (_, _) => { _openEntry = null; _timeHeaderNode = NodeId.None; });
     }
 
     public void ClosePanel()
@@ -184,6 +420,7 @@ public partial class AntDatePicker
         {
             var e = _openEntry;
             _openEntry = null;
+            _timeHeaderNode = NodeId.None;
             _activeOverlays.Close(e, OverlayDismissReason.Programmatic);
         }
     }
@@ -194,16 +431,32 @@ public partial class AntDatePicker
         else OpenPanel();
     }
 
+    private void SyncTimeHeaderText()
+    {
+        if (MountedArena is { } arena && !_timeHeaderNode.IsNone && arena.IsAlive(_timeHeaderNode))
+        {
+            arena.SetText(_timeHeaderNode, _selectedTime.Peek().ToString("HH:mm:ss", CultureInfo.InvariantCulture));
+        }
+    }
+
     private string FormatDate(DateOnly d)
     {
-        if (!string.IsNullOrEmpty(Format)) return d.ToString(Format, CultureInfo.InvariantCulture);
+        var t = _selectedTime.Value;
+        if (!string.IsNullOrEmpty(Format))
+        {
+            return ShowTime
+                ? d.ToDateTime(t).ToString(Format, CultureInfo.InvariantCulture)
+                : d.ToString(Format, CultureInfo.InvariantCulture);
+        }
         return Picker switch
         {
             AntDatePickerMode.Year => d.Year.ToString(CultureInfo.InvariantCulture),
             AntDatePickerMode.Quarter => $"{d.Year}-Q{(d.Month - 1) / 3 + 1}",
             AntDatePickerMode.Month => d.ToString("yyyy-MM", CultureInfo.InvariantCulture),
             AntDatePickerMode.Week => $"{d.Year}-W{ISOWeek.GetWeekOfYear(d.ToDateTime(TimeOnly.MinValue)):00}",
-            _ => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            _ => ShowTime
+                ? d.ToDateTime(t).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
+                : d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
         };
     }
 
@@ -217,7 +470,9 @@ public partial class AntDatePicker
     {
         AttachArena(ctx.Arena);
         _uncontrolledDate.Value = DefaultValue;
+        _selectedTime.Value = DefaultTime ?? new TimeOnly(0, 0, 0);
         _uncontrolledDate.Attach(ref disposables);
+        _selectedTime.Attach(ref disposables);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)

@@ -86,15 +86,17 @@
 
 .ant-time-panel {
   flex-direction: column;
-  padding: 8px;
+  width: 200px;
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorderSecondary};
   border-radius: {token.BorderRadius};
   background: {token.Bg};
   box-shadow: {token.Shadow};
-  gap: 8px;
 }
 
 .ant-time-columns {
   flex-direction: row;
+  padding: 8px;
   gap: 4px;
 }
 
@@ -120,10 +122,16 @@
   &.ant-time-cell-selected { background: {token.CellActiveBg}; font-weight: 600; }
 }
 
+.ant-time-divider {
+  height: 1px;
+  background: {token.Alias.ColorSplit};
+}
+
 .ant-time-footer {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
+  padding: 8px 12px;
   gap: 8px;
 }
 </style>

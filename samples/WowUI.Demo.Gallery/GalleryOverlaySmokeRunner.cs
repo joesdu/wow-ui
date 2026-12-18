@@ -488,9 +488,22 @@ internal static class GalleryOverlaySmokeRunner
         Assert(gallery.ActivePage == GalleryPage.DataEntry, "Nav to Data Entry");
         Console.WriteLine("[OverlaySmoke] --- Testing Data Entry Overlays ---");
 
-        // 3A. AntDatePicker: Open -> Preset -> Reopen -> PrevMonth (stays open) -> Day pick -> Reopen -> Today -> Reopen -> Click Outside -> Reopen -> Escape
+        // 3A. AntDatePicker: Open -> Check zero right whitespace & all 4 nav arrows -> Preset -> PrevMonth -> Day -> Today -> Click Outside -> Escape
         ClickNode(gallery.DatePicker!.RootNode, "DatePicker #1");
         Assert(gallery.DatePicker.IsPanelOpen, "AntDatePicker opens on trigger click");
+        var dpPopup = FindByDebugName(overlays.OverlayLayerRoot, "ant-date-popup");
+        var dpMain = FindByDebugName(overlays.OverlayLayerRoot, "ant-date-panel-main");
+        var dpPopupRect = OverlayPositioner.ComputeNodeViewportRect(arena, dpPopup);
+        var dpMainRect = OverlayPositioner.ComputeNodeViewportRect(arena, dpMain);
+        Assert(MathF.Abs(dpPopupRect.Right - dpMainRect.Right) <= 4f,
+            "AntDatePicker has zero right-side whitespace",
+            $"popupRight={dpPopupRect.Right:F1}, mainRight={dpMainRect.Right:F1}");
+        var nextYearBtn = FindByClass(overlays.OverlayLayerRoot, "ant-calendar-nav-btn", skip: 3);
+        var nextYearRect = OverlayPositioner.ComputeNodeViewportRect(arena, nextYearBtn);
+        Assert(!nextYearBtn.IsNone && nextYearRect.Right <= dpMainRect.Right + 1f,
+            "AntDatePicker shows all 4 navigation buttons inside panel bounds",
+            $"nextYearRight={nextYearRect.Right:F1}, mainRight={dpMainRect.Right:F1}");
+        SaveShot("datepicker-fixed-light.bmp");
         ClickNode(FindByText(overlays.OverlayLayerRoot, "New Year"), "DatePicker:Preset New Year");
         Assert(gallery.DatePicker.CurrentDate == new DateOnly(2027, 1, 1),
             "AntDatePicker preset selects 2027-01-01",
@@ -529,6 +542,63 @@ internal static class GalleryOverlaySmokeRunner
         PressKey(VirtualKey.Escape);
         Assert(!gallery.DatePicker.IsPanelOpen, "AntDatePicker closes on Escape");
 
+        // 3A-2. AntDatePicker (ShowTime = true): Open -> Verify date+time panel zero whitespace -> Click day (stays open!) -> Click hour & minute -> Wheel scroll -> OK -> Now -> Click Outside -> Escape
+        ClickNode(gallery.DateTimePicker!.RootNode, "DateTimePicker #1");
+        Assert(gallery.DateTimePicker.IsPanelOpen, "AntDatePicker(ShowTime) opens on trigger click");
+        var dtPopup = FindByDebugName(overlays.OverlayLayerRoot, "ant-date-popup");
+        var dtTimePanel = FindByDebugName(overlays.OverlayLayerRoot, "ant-date-time-panel");
+        var dtPopupRect = OverlayPositioner.ComputeNodeViewportRect(arena, dtPopup);
+        var dtTimeRect = OverlayPositioner.ComputeNodeViewportRect(arena, dtTimePanel);
+        Assert(!dtTimePanel.IsNone && MathF.Abs(dtPopupRect.Right - dtTimeRect.Right) <= 4f,
+            "AntDatePicker(ShowTime) right time panel aligns flush with popup edge",
+            $"popupRight={dtPopupRect.Right:F1}, timeRight={dtTimeRect.Right:F1}");
+        SaveShot("datetimepicker-showtime-light.bmp");
+        ClickNode(FindByText(overlays.OverlayLayerRoot, "18"), "DateTimePicker:Day 18");
+        Assert(gallery.DateTimePicker.IsPanelOpen, "AntDatePicker(ShowTime) stays open after picking day");
+        Assert(gallery.DateTimePicker.CurrentDate == new DateOnly(2026, 12, 18),
+            "AntDatePicker(ShowTime) updates date to 2026-12-18",
+            $"actual={gallery.DateTimePicker.CurrentDate}");
+        var dtHourCol = FindByDebugName(overlays.OverlayLayerRoot, "ant-date-time-col", skip: 0);
+        var dtMinCol = FindByDebugName(overlays.OverlayLayerRoot, "ant-date-time-col", skip: 1);
+        var dtHour16 = FindByText(dtHourCol, "16");
+        ClickNode(dtHour16, "DateTimePicker:Hour 16");
+        Assert(gallery.DateTimePicker.SelectedTime.Hour == 16,
+            "AntDatePicker(ShowTime) selects hour 16",
+            $"actual={gallery.DateTimePicker.SelectedTime}");
+        Assert(arena.GetClassAtoms(arena.GetTopology(dtHour16).Parent).Contains(CssAtomRegistry.Intern("ant-date-time-cell-selected")),
+            "AntDatePicker(ShowTime) highlights clicked hour cell");
+        var dtMinRect = OverlayPositioner.ComputeNodeViewportRect(arena, dtMinCol);
+        var dtMinBefore = LayoutStyleTable.GetScrollState(arena, dtMinCol).ScrollOffsetY;
+        WheelAt(dtMinRect.X + dtMinRect.Width * 0.5f, dtMinRect.Y + dtMinRect.Height * 0.5f, -2f);
+        Assert(LayoutStyleTable.GetScrollState(arena, dtMinCol).ScrollOffsetY > dtMinBefore,
+            "AntDatePicker(ShowTime) minute column scrolls on mouse wheel");
+        var dtHeader = FindByDebugName(overlays.OverlayLayerRoot, "ant-date-time-header");
+        Assert(arena.GetText(dtHeader)?.StartsWith("16:", StringComparison.Ordinal) == true,
+            "AntDatePicker(ShowTime) updates time header live",
+            $"actual={arena.GetText(dtHeader)}");
+        ClickNode(FindByText(overlays.OverlayLayerRoot, "OK"), "DateTimePicker:OK");
+        Assert(!gallery.DateTimePicker.IsPanelOpen, "AntDatePicker(ShowTime) closes on OK");
+        Assert(gallery.DateTimePicker.FormattedDate == "2026-12-18 16:30:00",
+            "AntDatePicker(ShowTime) formats yyyy-MM-dd HH:mm:ss",
+            $"actual={gallery.DateTimePicker.FormattedDate}");
+        ClearToasts();
+
+        ClickNode(gallery.DateTimePicker.RootNode, "DateTimePicker #2");
+        Assert(gallery.DateTimePicker.IsPanelOpen, "AntDatePicker(ShowTime) reopens #2");
+        ClickNode(FindByText(overlays.OverlayLayerRoot, "Now"), "DateTimePicker:Now");
+        Assert(!gallery.DateTimePicker.IsPanelOpen, "AntDatePicker(ShowTime) closes on Now");
+        ClearToasts();
+
+        ClickNode(gallery.DateTimePicker.RootNode, "DateTimePicker #3");
+        Assert(gallery.DateTimePicker.IsPanelOpen, "AntDatePicker(ShowTime) reopens #3");
+        ClickSafeOutside();
+        Assert(!gallery.DateTimePicker.IsPanelOpen, "AntDatePicker(ShowTime) closes on click outside");
+
+        ClickNode(gallery.DateTimePicker.RootNode, "DateTimePicker #4");
+        Assert(gallery.DateTimePicker.IsPanelOpen, "AntDatePicker(ShowTime) reopens #4");
+        PressKey(VirtualKey.Escape);
+        Assert(!gallery.DateTimePicker.IsPanelOpen, "AntDatePicker(ShowTime) closes on Escape");
+
         // 3B. AntRangePicker: Start date -> pick 10 -> End date -> pick 20 -> Reopen -> Click Outside
         var rangeStart = FindByText(gallery.RangePicker!.RootNode, "Start date");
         ClickNode(rangeStart, "RangePicker:Start #1");
@@ -557,6 +627,7 @@ internal static class GalleryOverlaySmokeRunner
         // 3C. AntTimePicker: Open -> Click visible hour cell -> Check selected class updated -> OK -> Reopen -> Now -> Reopen -> Click Outside -> Reopen -> Escape
         ClickNode(gallery.TimePicker!.RootNode, "TimePicker #1");
         Assert(gallery.TimePicker.IsPanelOpen, "AntTimePicker opens on trigger click");
+        SaveShot("timepicker-fixed-light.bmp");
         var timeCol0 = FindByDebugName(overlays.OverlayLayerRoot, "ant-time-col", skip: 0);
         // Find hour cell "15" inside first column (visible around initial hour 14)
         var hour15 = FindByText(timeCol0, "15");
@@ -883,6 +954,12 @@ internal static class GalleryOverlaySmokeRunner
         SaveShot("dark-colorpicker-open.bmp");
         ClickSafeOutside();
         Assert(!gallery.ColorPicker.IsPanelOpen, "ColorPicker closes on click outside in Dark mode");
+
+        ClickNode(gallery.DateTimePicker!.RootNode, "DateTimePicker (Dark)");
+        Assert(gallery.DateTimePicker.IsPanelOpen, "DateTimePicker opens in Dark mode");
+        SaveShot("datetimepicker-showtime-dark.bmp");
+        ClickSafeOutside();
+        Assert(!gallery.DateTimePicker.IsPanelOpen, "DateTimePicker closes on click outside in Dark mode");
 
         // Scrolled viewport anchor check on DataEntry
         gallery.ContentScrollView?.ScrollTo(0f, 120f, animated: false);

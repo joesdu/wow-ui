@@ -265,6 +265,18 @@ public sealed partial class GalleryApp
                     OnChange = (_, text) => _messageApi?.Info($"Date: {text}")
                 });
 
+                _dateTimePicker = Track(new AntDatePicker
+                {
+                    OverlayManager = _overlays,
+                    ViewportRect = new LayoutRect(0f, 0f, _viewportWidth, _viewportHeight),
+                    TimeProvider = _clock,
+                    ShowTime = true,
+                    DefaultValue = new DateOnly(2026, 12, 17),
+                    DefaultTime = new TimeOnly(14, 30, 0),
+                    Size = AntControlSize.Small,
+                    OnDateTimeChange = (_, text) => _messageApi?.Info($"DateTime: {text}")
+                });
+
                 _rangePicker = Track(new AntRangePicker
                 {
                     OverlayManager = _overlays,
@@ -375,7 +387,7 @@ public sealed partial class GalleryApp
                             Size = AntSpaceSize.Middle,
                             Align = AntSpaceAlign.Center,
                             Wrap = true,
-                            Children = [_datePicker, _rangePicker, _timePicker, _timeRangePicker, _colorPicker]
+                            Children = [_datePicker, _dateTimePicker, _rangePicker, _timePicker, _timeRangePicker, _colorPicker]
                         }),
                         Track(new AntSpace
                         {

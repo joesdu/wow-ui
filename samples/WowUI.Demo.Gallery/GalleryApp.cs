@@ -133,6 +133,7 @@ public sealed partial class GalleryApp : IDisposable
     private AntDropdown? _dropdown;
     private AntDropdownButton? _dropdownButton;
     private AntDatePicker? _datePicker;
+    private AntDatePicker? _dateTimePicker;
     private AntRangePicker? _rangePicker;
     private AntTimePicker? _timePicker;
     private AntTimeRangePicker? _timeRangePicker;
@@ -246,6 +247,7 @@ public sealed partial class GalleryApp : IDisposable
     public AntDropdown? Dropdown => _dropdown;
     public AntDropdownButton? DropdownButton => _dropdownButton;
     public AntDatePicker? DatePicker => _datePicker;
+    public AntDatePicker? DateTimePicker => _dateTimePicker;
     public AntRangePicker? RangePicker => _rangePicker;
     public AntTimePicker? TimePicker => _timePicker;
     public AntTimeRangePicker? TimeRangePicker => _timeRangePicker;
@@ -427,6 +429,7 @@ public sealed partial class GalleryApp : IDisposable
         if (_dropdown is not null) _dropdown.ViewportRect = rect;
         if (_dropdownButton is not null) _dropdownButton.ViewportRect = rect;
         if (_datePicker is not null) _datePicker.ViewportRect = rect;
+        if (_dateTimePicker is not null) _dateTimePicker.ViewportRect = rect;
         if (_rangePicker is not null) _rangePicker.ViewportRect = rect;
         if (_timePicker is not null) _timePicker.ViewportRect = rect;
         if (_timeRangePicker is not null) _timeRangePicker.ViewportRect = rect;
@@ -1029,6 +1032,7 @@ public sealed partial class GalleryApp : IDisposable
         _dropdown = null;
         _dropdownButton = null;
         _datePicker = null;
+        _dateTimePicker = null;
         _rangePicker = null;
         _timePicker = null;
         _timeRangePicker = null;

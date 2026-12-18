@@ -4,15 +4,16 @@
 @using WowUI.Style
 
 @param AntDatePickerMode Picker = AntDatePickerMode.Date
+@param bool ShowTime = false
 @param bool Disabled = false
 @param bool AllowClear = true
 @param Action<(DateOnly? Start, DateOnly? End)>? OnChange
 
 <template>
   <div class="ant-range-picker">
-    <AntDatePicker ref={_startPicker} Picker={Picker} Disabled={Disabled} AllowClear={AllowClear} Placeholder="Start date" OnChange={HandleStartChange} />
+    <AntDatePicker ref={_startPicker} Picker={Picker} ShowTime={ShowTime} Disabled={Disabled} AllowClear={AllowClear} Placeholder="Start date" OnChange={HandleStartChange} />
     <text class="ant-range-sep">→</text>
-    <AntDatePicker ref={_endPicker} Picker={Picker} Disabled={Disabled} AllowClear={AllowClear} Placeholder="End date" OnChange={HandleEndChange} />
+    <AntDatePicker ref={_endPicker} Picker={Picker} ShowTime={ShowTime} Disabled={Disabled} AllowClear={AllowClear} Placeholder="End date" OnChange={HandleEndChange} />
   </div>
 </template>
 

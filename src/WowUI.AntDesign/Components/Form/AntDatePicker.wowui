@@ -15,10 +15,12 @@
 @param AntFormStatus Status = AntFormStatus.Default
 @param Func<DateOnly, bool>? DisabledDate
 @param Action<DateOnly?, string>? OnChange
+@param Action<DateTime?, string>? OnDateTimeChange
 
 <template>
   <button ref={_triggerNode}
           class="ant-picker"
+          class:ant-picker-datetime={ShowTime}
           class:ant-picker-sm={Size == AntControlSize.Small}
           class:ant-picker-lg={Size == AntControlSize.Large}
           class:ant-picker-error={Status == AntFormStatus.Error}
@@ -54,6 +56,7 @@
 
   &:hover { border-color: {token.Alias.ColorPrimaryHover}; }
   &:disabled { opacity: 0.45; }
+  &.ant-picker-datetime { min-width: 208px; }
   &.ant-picker-sm { height: 24px; }
   &.ant-picker-lg { height: 40px; }
   &.ant-picker-error { border-color: {token.Alias.ColorError}; }
@@ -76,28 +79,102 @@
 
 .ant-date-popup {
   flex-direction: row;
-  padding: 8px;
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorderSecondary};
   border-radius: {token.BorderRadius};
   background: {token.Bg};
   box-shadow: {token.Shadow};
-  gap: 8px;
 }
 
 .ant-date-presets {
   flex-direction: column;
-  padding: 4px 8px 4px 0px;
+  width: 104px;
+  flex-shrink: 0;
+  padding: 8px;
   gap: 4px;
+}
+
+.ant-date-vdivider {
+  width: 1px;
+  flex-shrink: 0;
+  background: {token.Alias.ColorSplit};
+}
+
+.ant-date-hdivider {
+  height: 1px;
+  flex-shrink: 0;
+  background: {token.Alias.ColorSplit};
+}
+
+.ant-date-right {
+  flex-direction: column;
+  flex-grow: 1;
+}
+
+.ant-date-body-row {
+  flex-direction: row;
 }
 
 .ant-date-panel-main {
   flex-direction: column;
   width: {token.PanelWidth};
-  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ant-date-time-panel {
+  flex-direction: column;
+  width: 186px;
+  flex-shrink: 0;
+}
+
+.ant-date-time-header {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  padding: 0px 8px;
+  color: {token.Alias.ColorTextHeading};
+  font-size: {token.Alias.FontSize};
+  font-weight: 600;
+}
+
+.ant-date-time-columns {
+  flex-direction: row;
+  padding: 6px;
+  gap: 3px;
+}
+
+.ant-date-time-col {
+  flex-direction: column;
+  width: 56px;
+  height: 215px;
+  max-height: 215px;
+  overflow: scroll;
+  gap: 2px;
+}
+
+.ant-date-time-cell {
+  align-items: center;
+  justify-content: center;
+  height: {token.CellHeight};
+  flex-shrink: 0;
+  border-radius: {token.Alias.BorderRadiusSM};
+  background: transparent;
+  color: {token.Alias.ColorText};
+
+  &:hover { background: {token.CellHoverBg}; }
+  &.ant-date-time-cell-selected { background: {token.CellActiveBg}; font-weight: 600; }
 }
 
 .ant-date-footer {
   flex-direction: row;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
+  padding: 8px 12px;
+  gap: 8px;
+
+  &.ant-date-footer-time {
+    justify-content: space-between;
+  }
 }
 </style>

@@ -8,6 +8,8 @@
 @param DateOnly? DefaultValue
 @param AntCalendarMode Mode = AntCalendarMode.Month
 @param bool Fullscreen = true
+@param bool ShowModeSwitch = true
+@param bool Bordered = true
 @param Func<DateOnly, bool>? DisabledDate
 @param Func<DateOnly, string?>? CellFormatter
 @param Action<DateOnly>? OnSelect
@@ -15,35 +17,45 @@
 @param Action<DateOnly, AntCalendarMode>? OnPanelChange
 
 <template>
-  <div class="ant-calendar" class:ant-calendar-card={!Fullscreen}>
+  <div class="ant-calendar"
+       class:ant-calendar-card={!Fullscreen}
+       class:ant-calendar-borderless={!Bordered}>
     <div class="ant-calendar-header">
-      <div class="ant-calendar-nav">
-        <button class="ant-calendar-nav-btn" tabindex="0" onClick={PrevYear}>
-          <AntIcon Name={AntIconName.DoubleLeft} Size={12f} />
-        </button>
-        @if (ActiveMode == AntCalendarMode.Month) {
-          <button class="ant-calendar-nav-btn" tabindex="0" onClick={PrevMonth}>
-            <AntIcon Name={AntIconName.Left} Size={12f} />
+      <div class="ant-calendar-nav" class:ant-calendar-nav-full={!ShowModeSwitch}>
+        <div class="ant-calendar-nav-group">
+          <button class="ant-calendar-nav-btn" tabindex="0" onClick={PrevYear}>
+            <AntIcon Name={AntIconName.DoubleLeft} Size={12f} />
           </button>
-        }
-        <text class="ant-calendar-title">{HeaderTitle}</text>
-        @if (ActiveMode == AntCalendarMode.Month) {
-          <button class="ant-calendar-nav-btn" tabindex="0" onClick={NextMonth}>
-            <AntIcon Name={AntIconName.Right} Size={12f} />
+          @if (ActiveMode == AntCalendarMode.Month) {
+            <button class="ant-calendar-nav-btn" tabindex="0" onClick={PrevMonth}>
+              <AntIcon Name={AntIconName.Left} Size={12f} />
+            </button>
+          }
+        </div>
+        <button class="ant-calendar-title-btn" tabindex="0" onClick={ToggleMode}>
+          <text class="ant-calendar-title">{HeaderTitle}</text>
+        </button>
+        <div class="ant-calendar-nav-group">
+          @if (ActiveMode == AntCalendarMode.Month) {
+            <button class="ant-calendar-nav-btn" tabindex="0" onClick={NextMonth}>
+              <AntIcon Name={AntIconName.Right} Size={12f} />
+            </button>
+          }
+          <button class="ant-calendar-nav-btn" tabindex="0" onClick={NextYear}>
+            <AntIcon Name={AntIconName.DoubleRight} Size={12f} />
           </button>
-        }
-        <button class="ant-calendar-nav-btn" tabindex="0" onClick={NextYear}>
-          <AntIcon Name={AntIconName.DoubleRight} Size={12f} />
-        </button>
+        </div>
       </div>
-      <div class="ant-calendar-mode-switch">
-        <button class="ant-calendar-mode-btn" class:ant-calendar-mode-active={ActiveMode == AntCalendarMode.Month} tabindex="0" onClick={SwitchToMonthMode}>
-          <text class="ant-calendar-mode-text">Month</text>
-        </button>
-        <button class="ant-calendar-mode-btn" class:ant-calendar-mode-active={ActiveMode == AntCalendarMode.Year} tabindex="0" onClick={SwitchToYearMode}>
-          <text class="ant-calendar-mode-text">Year</text>
-        </button>
-      </div>
+      @if (ShowModeSwitch) {
+        <div class="ant-calendar-mode-switch">
+          <button class="ant-calendar-mode-btn" class:ant-calendar-mode-active={ActiveMode == AntCalendarMode.Month} tabindex="0" onClick={SwitchToMonthMode}>
+            <text class="ant-calendar-mode-text">Month</text>
+          </button>
+          <button class="ant-calendar-mode-btn" class:ant-calendar-mode-active={ActiveMode == AntCalendarMode.Year} tabindex="0" onClick={SwitchToYearMode}>
+            <text class="ant-calendar-mode-text">Year</text>
+          </button>
+        </div>
+      }
     </div>
 
     @if (ActiveMode == AntCalendarMode.Month) {
@@ -95,6 +107,13 @@
     border-width: 1px;
     border-color: {token.Alias.ColorSplit};
   }
+
+  &.ant-calendar-borderless {
+    border-width: 0px;
+    border-radius: 0px;
+    background: transparent;
+    padding: 8px 12px;
+  }
 }
 
 .ant-calendar-header {
@@ -108,14 +127,26 @@
   flex-direction: row;
   align-items: center;
   gap: 6px;
+
+  &.ant-calendar-nav-full {
+    flex-grow: 1;
+    justify-content: space-between;
+  }
+}
+
+.ant-calendar-nav-group {
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 2px;
 }
 
 .ant-calendar-nav-btn {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border-radius: {token.Alias.BorderRadiusSM};
   background: transparent;
   color: {token.Alias.ColorTextSecondary};
@@ -126,11 +157,25 @@
   }
 }
 
+.ant-calendar-title-btn {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0px 6px;
+  border-radius: {token.Alias.BorderRadiusSM};
+  background: transparent;
+
+  &:hover {
+    background: {token.CellHoverBg};
+  }
+}
+
 .ant-calendar-title {
-  font-size: {token.Alias.FontSizeLG};
+  font-size: {token.Alias.FontSize};
   font-weight: 600;
   color: {token.Alias.ColorTextHeading};
-  min-width: 78px;
   flex-shrink: 0;
 }
 
@@ -166,9 +211,12 @@
 }
 
 .ant-calendar-weekday {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
   font-size: {token.Alias.FontSizeSM};
   color: {token.Alias.ColorTextDescription};
-  padding: 4px 6px;
+  padding: 4px 0px;
 }
 
 .ant-calendar-grid-days {
