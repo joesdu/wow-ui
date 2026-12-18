@@ -129,6 +129,7 @@ function buildContentTypesXml(bundledServerZipPath) {
   return `<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="json" ContentType="application/json"/>
+  <Default Extension="code-snippets" ContentType="application/json"/>
   <Default Extension="js" ContentType="application/javascript"/>
   <Default Extension="md" ContentType="text/markdown"/>
   <Default Extension="vsixmanifest" ContentType="text/xml"/>${extra}
@@ -222,7 +223,7 @@ function packageVsix(options = {}) {
   const pkgPath = path.join(EXTENSION_DIR, 'package.json');
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
 
-  // Enforce canonical grammar byte-identity before packaging
+  // Enforce canonical grammar and language-configuration byte-identity before packaging
   const canonicalGrammar = path.resolve(EXTENSION_DIR, '..', 'grammars', 'wowui.tmLanguage.json');
   const localGrammar = path.join(EXTENSION_DIR, 'syntaxes', 'wowui.tmLanguage.json');
   if (fs.existsSync(canonicalGrammar)) {
@@ -233,12 +234,23 @@ function packageVsix(options = {}) {
     }
   }
 
+  const canonicalLangConfig = path.resolve(EXTENSION_DIR, '..', 'grammars', 'wowui.language-configuration.json');
+  const localLangConfig = path.join(EXTENSION_DIR, 'language-configuration.json');
+  if (fs.existsSync(canonicalLangConfig)) {
+    const canonCfgBytes = fs.readFileSync(canonicalLangConfig);
+    const localCfgBytes = fs.readFileSync(localLangConfig);
+    if (!canonCfgBytes.equals(localCfgBytes)) {
+      throw new Error('Language configuration mismatch: tooling/vscode-wowui/language-configuration.json differs from tooling/grammars/wowui.language-configuration.json.');
+    }
+  }
+
   const relativeFiles = [
     'package.json',
     'extension.js',
     'README.md',
     'language-configuration.json',
-    'syntaxes/wowui.tmLanguage.json'
+    'syntaxes/wowui.tmLanguage.json',
+    'snippets/wowui.code-snippets'
   ];
 
   let bundledServerZipPath = null;
@@ -291,7 +303,8 @@ function packageVsix(options = {}) {
     'extension/extension.js',
     'extension/README.md',
     'extension/language-configuration.json',
-    'extension/syntaxes/wowui.tmLanguage.json'
+    'extension/syntaxes/wowui.tmLanguage.json',
+    'extension/snippets/wowui.code-snippets'
   ];
   if (bundledServerZipPath) {
     requiredInArchive.push(bundledServerZipPath);

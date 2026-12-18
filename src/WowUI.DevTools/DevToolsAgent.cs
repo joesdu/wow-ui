@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Numerics;
+using System.Text;
 using System.Text.Json;
 using WowUI.Core;
 using WowUI.DevTools.Protocol;
@@ -1685,6 +1687,7 @@ public sealed class DevToolsAgent
         var computed = StyleResolver.GetComputedStyle(_arena, node);
         var transform = StyleResolver.GetCompositorTransform(_arena, node);
         var inlineOverrides = CollectInlineOverrides(node);
+        var matchedRules = CollectMatchedRuleDtos(node);
 
         return new ElementNodeDto(
             NodeId: node.RawValue,
@@ -1718,8 +1721,384 @@ public sealed class DevToolsAgent
                 ScaleY: transform.ScaleY,
                 RotationDeg: transform.RotationDeg),
             Children: children.ToArray(),
-            InlineOverrides: inlineOverrides);
+            InlineOverrides: inlineOverrides,
+            MatchedRules: matchedRules);
     }
+
+    private const uint PropFlexDirection = 1u << 0;
+    private const uint PropWidth = 1u << 1;
+    private const uint PropHeight = 1u << 2;
+    private const uint PropGap = 1u << 3;
+    private const uint PropFlexGrow = 1u << 4;
+    private const uint PropPadding = 1u << 5;
+    private const uint PropMargin = 1u << 6;
+    private const uint PropBorderWidth = 1u << 7;
+    private const uint PropJustifyContent = 1u << 8;
+    private const uint PropAlignItems = 1u << 9;
+    private const uint PropBackground = 1u << 10;
+    private const uint PropBorderColor = 1u << 11;
+    private const uint PropColor = 1u << 12;
+    private const uint PropBorderRadius = 1u << 13;
+    private const uint PropFontSize = 1u << 14;
+    private const uint PropFontWeight = 1u << 15;
+    private const uint PropLineHeight = 1u << 16;
+    private const uint PropOpacity = 1u << 17;
+    private const uint PropTranslateX = 1u << 18;
+    private const uint PropTranslateY = 1u << 19;
+    private const uint PropScaleX = 1u << 20;
+    private const uint PropScaleY = 1u << 21;
+    private const uint PropRotate = 1u << 22;
+    private const uint PropBoxShadow = 1u << 23;
+    private const uint PropTransition = 1u << 24;
+    private const uint PropAnimation = 1u << 25;
+
+    private static readonly string[] LogicalPropertyNames =
+    [
+        "flex-direction",
+        "width",
+        "height",
+        "gap",
+        "flex-grow",
+        "padding",
+        "margin",
+        "border-width",
+        "justify-content",
+        "align-items",
+        "background",
+        "border-color",
+        "color",
+        "border-radius",
+        "font-size",
+        "font-weight",
+        "line-height",
+        "opacity",
+        "translate-x",
+        "translate-y",
+        "scale-x",
+        "scale-y",
+        "rotate",
+        "box-shadow",
+        "transition",
+        "animation"
+    ];
+
+    private StyleRuleMatchDto[]? CollectMatchedRuleDtos(NodeId node)
+    {
+        var matches = new List<StyleRuleMatch>(4);
+        StyleResolver.CollectMatchedRules(_arena, node, matches);
+        if (matches.Count == 0)
+        {
+            return null;
+        }
+
+        var inlineDecl = StyleResolver.GetInlineStyle(_arena, node);
+        var higherPriorityMask = inlineDecl is not null ? GetLogicalPropertyMask(inlineDecl) : 0u;
+
+        var dtos = new StyleRuleMatchDto[matches.Count];
+        for (var i = matches.Count - 1; i >= 0; i--)
+        {
+            var match = matches[i];
+            var rule = match.Rule;
+            var decl = rule.Declarations;
+            var ruleMask = GetLogicalPropertyMask(decl);
+            var overriddenMask = ruleMask & higherPriorityMask;
+
+            dtos[i] = new StyleRuleMatchDto(
+                Selector: FormatSelector(rule.Selector),
+                SourceFile: rule.SourceFile,
+                SourceLine: rule.SourceLine,
+                SourceOrder: rule.SourceOrder,
+                IsScoped: match.IsScoped,
+                Declarations: FormatDeclarations(decl),
+                OverriddenProperties: overriddenMask != 0u ? FormatOverriddenPropertyNames(overriddenMask) : null);
+
+            higherPriorityMask |= ruleMask;
+        }
+
+        return dtos;
+    }
+
+    private static uint GetLogicalPropertyMask(StyleDeclaration decl)
+    {
+        var mask = 0u;
+        if (decl.IsFlexRow.HasValue) mask |= PropFlexDirection;
+        if (decl.Width.HasValue || decl.WidthLength.HasValue) mask |= PropWidth;
+        if (decl.Height.HasValue || decl.HeightLength.HasValue) mask |= PropHeight;
+        if (decl.Gap.HasValue || decl.GapLength.HasValue) mask |= PropGap;
+        if (decl.FlexGrow.HasValue) mask |= PropFlexGrow;
+        if (decl.Padding.HasValue || decl.PaddingLength.HasValue) mask |= PropPadding;
+        if (decl.Margin.HasValue || decl.MarginLength.HasValue) mask |= PropMargin;
+        if (decl.Border.HasValue || decl.BorderLength.HasValue) mask |= PropBorderWidth;
+        if (decl.JustifyContent.HasValue) mask |= PropJustifyContent;
+        if (decl.AlignItems.HasValue) mask |= PropAlignItems;
+        if (decl.Background.HasValue) mask |= PropBackground;
+        if (decl.BorderColor.HasValue) mask |= PropBorderColor;
+        if (decl.Color.HasValue) mask |= PropColor;
+        if (decl.BorderRadius.HasValue || decl.BorderRadiusLength.HasValue) mask |= PropBorderRadius;
+        if (decl.FontSize.HasValue || decl.FontSizeLength.HasValue) mask |= PropFontSize;
+        if (decl.FontWeight.HasValue) mask |= PropFontWeight;
+        if (decl.LineHeight.HasValue) mask |= PropLineHeight;
+        if (decl.Opacity.HasValue) mask |= PropOpacity;
+        if (decl.TranslateX.HasValue) mask |= PropTranslateX;
+        if (decl.TranslateY.HasValue) mask |= PropTranslateY;
+        if (decl.ScaleX.HasValue) mask |= PropScaleX;
+        if (decl.ScaleY.HasValue) mask |= PropScaleY;
+        if (decl.RotationDeg.HasValue) mask |= PropRotate;
+        if (decl.BoxShadow.HasValue) mask |= PropBoxShadow;
+        if (decl.Transitions is not null) mask |= PropTransition;
+        if (decl.Animation.HasValue) mask |= PropAnimation;
+        return mask;
+    }
+
+    private static string[] FormatOverriddenPropertyNames(uint overriddenMask)
+    {
+        var count = BitOperations.PopCount(overriddenMask);
+        var names = new string[count];
+        var idx = 0;
+        for (var bit = 0; bit < LogicalPropertyNames.Length; bit++)
+        {
+            if ((overriddenMask & (1u << bit)) != 0u)
+            {
+                names[idx++] = LogicalPropertyNames[bit];
+            }
+        }
+        return names;
+    }
+
+    private static string[] FormatDeclarations(StyleDeclaration decl)
+    {
+        var list = new List<string>(8);
+        if (decl.IsFlexRow.HasValue)
+            list.Add(decl.IsFlexRow.Value ? "flex-direction: row" : "flex-direction: column");
+        if (decl.Width.HasValue)
+            list.Add(FormattableString.Invariant($"width: {decl.Width.Value:0.##}px"));
+        else if (decl.WidthLength.HasValue)
+            list.Add($"width: {FormatCssLength(decl.WidthLength.Value)}");
+        if (decl.Height.HasValue)
+            list.Add(FormattableString.Invariant($"height: {decl.Height.Value:0.##}px"));
+        else if (decl.HeightLength.HasValue)
+            list.Add($"height: {FormatCssLength(decl.HeightLength.Value)}");
+        if (decl.Gap.HasValue)
+            list.Add(FormattableString.Invariant($"gap: {decl.Gap.Value:0.##}px"));
+        else if (decl.GapLength.HasValue)
+            list.Add($"gap: {FormatCssLength(decl.GapLength.Value)}");
+        if (decl.FlexGrow.HasValue)
+            list.Add(FormattableString.Invariant($"flex-grow: {decl.FlexGrow.Value:0.##}"));
+        if (decl.Padding.HasValue)
+            list.Add($"padding: {FormatEdgeInsets(decl.Padding.Value)}");
+        else if (decl.PaddingLength.HasValue)
+            list.Add($"padding: {FormatCssEdgeInsets(decl.PaddingLength.Value)}");
+        if (decl.Margin.HasValue)
+            list.Add($"margin: {FormatEdgeInsets(decl.Margin.Value)}");
+        else if (decl.MarginLength.HasValue)
+            list.Add($"margin: {FormatCssEdgeInsets(decl.MarginLength.Value)}");
+        if (decl.Border.HasValue)
+            list.Add($"border-width: {FormatEdgeInsets(decl.Border.Value)}");
+        else if (decl.BorderLength.HasValue)
+            list.Add($"border-width: {FormatCssEdgeInsets(decl.BorderLength.Value)}");
+        if (decl.JustifyContent.HasValue)
+            list.Add($"justify-content: {FormatJustifyContent(decl.JustifyContent.Value)}");
+        if (decl.AlignItems.HasValue)
+            list.Add($"align-items: {FormatAlignItems(decl.AlignItems.Value)}");
+        if (decl.Background.HasValue)
+            list.Add($"background: {decl.Background.Value.ToHex()}");
+        if (decl.BorderColor.HasValue)
+            list.Add($"border-color: {decl.BorderColor.Value.ToHex()}");
+        if (decl.Color.HasValue)
+            list.Add($"color: {decl.Color.Value.ToHex()}");
+        if (decl.BorderRadius.HasValue)
+            list.Add(FormattableString.Invariant($"border-radius: {decl.BorderRadius.Value:0.##}px"));
+        else if (decl.BorderRadiusLength.HasValue)
+            list.Add($"border-radius: {FormatCssLength(decl.BorderRadiusLength.Value)}");
+        if (decl.FontSize.HasValue)
+            list.Add(FormattableString.Invariant($"font-size: {decl.FontSize.Value:0.##}px"));
+        else if (decl.FontSizeLength.HasValue)
+            list.Add($"font-size: {FormatCssLength(decl.FontSizeLength.Value)}");
+        if (decl.FontWeight.HasValue)
+            list.Add(FormattableString.Invariant($"font-weight: {decl.FontWeight.Value}"));
+        if (decl.LineHeight.HasValue)
+            list.Add(FormattableString.Invariant($"line-height: {decl.LineHeight.Value:0.##}"));
+        if (decl.Opacity.HasValue)
+            list.Add(FormattableString.Invariant($"opacity: {decl.Opacity.Value:0.##}"));
+        if (decl.TranslateX.HasValue)
+            list.Add(FormattableString.Invariant($"translate-x: {decl.TranslateX.Value:0.##}px"));
+        if (decl.TranslateY.HasValue)
+            list.Add(FormattableString.Invariant($"translate-y: {decl.TranslateY.Value:0.##}px"));
+        if (decl.ScaleX.HasValue)
+            list.Add(FormattableString.Invariant($"scale-x: {decl.ScaleX.Value:0.##}"));
+        if (decl.ScaleY.HasValue)
+            list.Add(FormattableString.Invariant($"scale-y: {decl.ScaleY.Value:0.##}"));
+        if (decl.RotationDeg.HasValue)
+            list.Add(FormattableString.Invariant($"rotate: {decl.RotationDeg.Value:0.##}deg"));
+        if (decl.BoxShadow.HasValue)
+            list.Add($"box-shadow: {decl.BoxShadow.Value.ToCss()}");
+        if (decl.Transitions is { } transitions)
+            list.Add($"transition: {FormatTransitions(transitions)}");
+        if (decl.Animation.HasValue)
+        {
+            var anim = decl.Animation.Value;
+            list.Add(FormattableString.Invariant($"animation: {anim.Name} {anim.DurationMs:0.##}ms"));
+        }
+
+        return list.Count > 0 ? list.ToArray() : Array.Empty<string>();
+    }
+
+    private static string FormatEdgeInsets(EdgeInsets insets)
+    {
+        if (insets.Top == insets.Right && insets.Top == insets.Bottom && insets.Top == insets.Left)
+        {
+            return FormattableString.Invariant($"{insets.Top:0.##}px");
+        }
+        if (insets.Top == insets.Bottom && insets.Left == insets.Right)
+        {
+            return FormattableString.Invariant($"{insets.Top:0.##}px {insets.Right:0.##}px");
+        }
+        return FormattableString.Invariant($"{insets.Top:0.##}px {insets.Right:0.##}px {insets.Bottom:0.##}px {insets.Left:0.##}px");
+    }
+
+    private static string FormatCssEdgeInsets(CssEdgeInsets insets)
+    {
+        var top = FormatCssLength(insets.Top);
+        var right = FormatCssLength(insets.Right);
+        var bottom = FormatCssLength(insets.Bottom);
+        var left = FormatCssLength(insets.Left);
+        if (top == right && top == bottom && top == left)
+        {
+            return top;
+        }
+        if (top == bottom && left == right)
+        {
+            return $"{top} {right}";
+        }
+        return $"{top} {right} {bottom} {left}";
+    }
+
+    private static string FormatTransitions(IReadOnlyList<TransitionSpec> transitions)
+    {
+        if (transitions.Count == 0)
+        {
+            return "none";
+        }
+        var sb = new StringBuilder(32);
+        for (var i = 0; i < transitions.Count; i++)
+        {
+            if (i > 0) sb.Append(", ");
+            var t = transitions[i];
+            sb.Append(t.Property.ToString().ToLowerInvariant());
+            sb.Append(' ');
+            sb.Append(FormattableString.Invariant($"{t.DurationMs:0.##}ms"));
+            if (t.DelayMs != 0f)
+            {
+                sb.Append(' ');
+                sb.Append(FormattableString.Invariant($"{t.DelayMs:0.##}ms"));
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static string FormatSelector(StyleSelector selector)
+    {
+        var segments = selector.Segments;
+        var sb = new StringBuilder(32);
+        for (var i = 0; i < segments.Count; i++)
+        {
+            var seg = segments[i];
+            if (i > 0)
+            {
+                sb.Append(seg.CombinatorFromLeft == SelectorCombinator.Child ? " > " : " ");
+            }
+
+            var segStart = sb.Length;
+            if (seg.Tag.HasValue)
+            {
+                sb.Append(FormatElementTag(seg.Tag.Value));
+            }
+
+            var classes = seg.ClassAtoms;
+            for (var c = 0; c < classes.Count; c++)
+            {
+                var atom = classes[c];
+                if (atom == 0) continue;
+                sb.Append('.');
+                sb.Append(CssAtomRegistry.GetName(atom) ?? FormattableString.Invariant($"#{atom}"));
+            }
+
+            var attrs = seg.Attributes;
+            for (var a = 0; a < attrs.Count; a++)
+            {
+                var attr = attrs[a];
+                sb.Append('[');
+                sb.Append(CssAtomRegistry.GetName(attr.NameAtom) ?? FormattableString.Invariant($"#{attr.NameAtom}"));
+                if (attr.MatchKind != AttributeMatchKind.Exists)
+                {
+                    sb.Append(attr.MatchKind switch
+                    {
+                        AttributeMatchKind.Equals => "=",
+                        AttributeMatchKind.Prefix => "^=",
+                        AttributeMatchKind.Suffix => "$=",
+                        AttributeMatchKind.Substring => "*=",
+                        AttributeMatchKind.IncludesWord => "~=",
+                        AttributeMatchKind.DashMatch => "|=",
+                        _ => "="
+                    });
+                    sb.Append('"');
+                    AppendEscapedAttributeValue(sb, attr.Value);
+                    sb.Append('"');
+                }
+                sb.Append(']');
+            }
+
+            var state = seg.RequiredState;
+            if (state != ElementStateFlags.None)
+            {
+                if ((state & ElementStateFlags.Hover) != 0) sb.Append(":hover");
+                if ((state & ElementStateFlags.Active) != 0) sb.Append(":active");
+                if ((state & ElementStateFlags.Focus) != 0) sb.Append(":focus");
+                if ((state & ElementStateFlags.FocusVisible) != 0) sb.Append(":focus-visible");
+                if ((state & ElementStateFlags.Disabled) != 0) sb.Append(":disabled");
+                if ((state & ElementStateFlags.Checked) != 0) sb.Append(":checked");
+                if ((state & ElementStateFlags.Selected) != 0) sb.Append(":selected");
+                if ((state & ElementStateFlags.Loading) != 0) sb.Append(":loading");
+            }
+
+            if (sb.Length == segStart)
+            {
+                sb.Append('*');
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static void AppendEscapedAttributeValue(StringBuilder sb, string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return;
+        for (var i = 0; i < value.Length; i++)
+        {
+            var ch = value[i];
+            if (ch is '\\' or '"')
+            {
+                sb.Append('\\');
+            }
+            sb.Append(ch);
+        }
+    }
+
+    private static string FormatElementTag(ElementTag tag) => tag switch
+    {
+        ElementTag.Root => "root",
+        ElementTag.Div => "div",
+        ElementTag.Span => "span",
+        ElementTag.Text => "text",
+        ElementTag.Button => "button",
+        ElementTag.Input => "input",
+        ElementTag.Image => "img",
+        ElementTag.Path => "path",
+        ElementTag.ScrollView => "scroll-view",
+        ElementTag.VirtualList => "virtual-list",
+        ElementTag.Portal => "portal",
+        ElementTag.Overlay => "overlay",
+        _ => tag.ToString().ToLowerInvariant()
+    };
 
     private StyleOverrideDto[]? CollectInlineOverrides(NodeId node)
     {

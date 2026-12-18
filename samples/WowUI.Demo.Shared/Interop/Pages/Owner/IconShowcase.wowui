@@ -1,0 +1,50 @@
+@namespace WowUI.Demo.Shared.Interop.Pages.Owner;
+@using WowUI.Controls;
+@using WowUI.Reactive;
+@using WowUI.Style;
+@import PluginLogo = "../../Assets/plugin-logo.svg";
+@import "../../Assets/save-icon.svg";
+
+@component IconShowcase {
+  public Signal<ColorRgba> AccentColor { get; } = new(ColorRgba.FromHex("#1677FF"));
+  public Signal<string> Glyph { get; } = new("\uE74E");
+  public Signal<int> SaveClickCount { get; } = new(0);
+
+  private void HandleSaveIconClick()
+  {
+    SaveClickCount.Value++;
+  }
+
+  return (
+    <div class="icon-showcase">
+      <div class="icon-row">
+        <PluginLogo Size={28f} />
+        <SaveIcon Size={16f} Color={AccentColor.Value} OnClick={HandleSaveIconClick} />
+        <FontIcon FontFamily="FluentIcons" Glyph={Glyph.Value} Size={18f} />
+      </div>
+      <text class="glyph-sample">{Glyph.Value}</text>
+    </div>
+  );
+}
+
+<style scoped token="AliasToken">
+.icon-showcase {
+  flex-direction: column;
+  gap: {token.MarginSM};
+  padding: {token.PaddingMD};
+  background: {token.ColorBgContainer};
+  border-radius: {token.BorderRadiusLG};
+}
+
+.icon-row {
+  flex-direction: row;
+  align-items: center;
+  gap: {token.MarginSM};
+}
+
+.glyph-sample {
+  font-family: "FluentIcons";
+  font-size: 18px;
+  color: {token.ColorPrimary};
+}
+</style>

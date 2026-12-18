@@ -2,6 +2,9 @@
   <PropertyGroup>
     <EnableDefaultWowUiItems Condition="'$(EnableDefaultWowUiItems)' == ''">true</EnableDefaultWowUiItems>
     <EnableDefaultWowUiWatchItems Condition="'$(EnableDefaultWowUiWatchItems)' == ''">true</EnableDefaultWowUiWatchItems>
+    <EnableDefaultWowUiStyleItems Condition="'$(EnableDefaultWowUiStyleItems)' == ''">true</EnableDefaultWowUiStyleItems>
+    <EnableDefaultWowUiSvgItems Condition="'$(EnableDefaultWowUiSvgItems)' == ''">true</EnableDefaultWowUiSvgItems>
+    <EnableDefaultWowUiUpToDateCheck Condition="'$(EnableDefaultWowUiUpToDateCheck)' == ''">true</EnableDefaultWowUiUpToDateCheck>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(EnableDefaultWowUiItems)' == 'true'">
@@ -14,10 +17,42 @@
            Exclude="bin\**\*.wowui;obj\**\*.wowui;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(EnableDefaultWowUiStyleItems)' == 'true'">
+    <AdditionalFiles Include="**\*.css;**\*.less"
+                     Exclude="bin\**;obj\**;wwwroot\**;node_modules\**;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(EnableDefaultWowUiStyleItems)' == 'true' and '$(EnableDefaultWowUiWatchItems)' == 'true'">
+    <Watch Include="**\*.css;**\*.less"
+           Exclude="bin\**;obj\**;wwwroot\**;node_modules\**;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(EnableDefaultWowUiSvgItems)' == 'true'">
+    <AdditionalFiles Include="**\*.svg"
+                     Exclude="bin\**;obj\**;wwwroot\**;node_modules\**;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(EnableDefaultWowUiSvgItems)' == 'true' and '$(EnableDefaultWowUiWatchItems)' == 'true'">
+    <Watch Include="**\*.svg"
+           Exclude="bin\**;obj\**;wwwroot\**;node_modules\**;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(EnableDefaultWowUiUpToDateCheck)' == 'true'">
+    <UpToDateCheckInput Include="**\*.wowui;**\*.css;**\*.less"
+                        Exclude="bin\**;obj\**;wwwroot\**;node_modules\**;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(EnableDefaultWowUiUpToDateCheck)' == 'true' and '$(EnableDefaultWowUiSvgItems)' == 'true'">
+    <UpToDateCheckInput Include="**\*.svg"
+                        Exclude="bin\**;obj\**;wwwroot\**;node_modules\**;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+  </ItemGroup>
+
   <ItemGroup>
     <CompilerVisibleProperty Include="WowUICompilationMode" />
     <CompilerVisibleProperty Include="WowUIResolvedCompilationMode" />
     <CompilerVisibleProperty Include="PublishAot" />
     <CompilerVisibleProperty Include="PublishTrimmed" />
+    <CompilerVisibleProperty Include="ProjectDir" />
+    <CompilerVisibleProperty Include="MSBuildProjectDirectory" />
   </ItemGroup>
 </Project>

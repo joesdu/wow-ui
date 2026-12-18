@@ -2333,8 +2333,9 @@ public sealed class FlexLayoutEngine
     private TextMetrics MeasureNodeText(NodeArena arena, NodeId node, float maxWidth)
     {
         var text = arena.GetText(node) ?? string.Empty;
-        var fontSize = arena.GetVisualStyle(node).FontSize;
-        var req = new TextMeasureRequest(text, fontSize, maxWidth);
+        ref var visual = ref arena.GetVisualStyle(node);
+        var fontFamily = visual.FontFamilyAtom != 0 ? FontFamilyAtomRegistry.Resolve(visual.FontFamilyAtom) : null;
+        var req = new TextMeasureRequest(text, visual.FontSize, maxWidth, FontFamily: fontFamily);
         return _textMeasurer.Measure(in req);
     }
 

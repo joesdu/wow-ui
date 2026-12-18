@@ -40,7 +40,7 @@ public sealed record LspDocumentSymbol(
 /// <summary>Single incremental or full content change from <c>textDocument/didChange</c>.</summary>
 public sealed record LspTextDocumentContentChangeEvent(LspRange? Range, string Text);
 
-/// <summary>Bidirectional UTF-16 source mapping entry between a <c>.wowui</c> file and its projected C# document.</summary>
+/// <summary>Bidirectional UTF-16 source mapping entry between a <c>.wowui</c> (or imported stylesheet) file and its projected C# document.</summary>
 public sealed record ProjectedSourceMapping(
     int SourceStartOffset,
     int SourceLength,
@@ -48,15 +48,35 @@ public sealed record ProjectedSourceMapping(
     int ProjectedStartOffset,
     int ProjectedLength,
     LspRange ProjectedRange,
-    string Kind);
+    string Kind,
+    string? SourceUri = null);
 
-/// <summary>Response payload for the custom <c>wowui/projectedDocument</c> LSP request.</summary>
+/// <summary>Response payload for the custom <c>wowui/projectedDocument</c> request and <c>wowui/projectedDocumentChanged</c> notification.</summary>
 public sealed record ProjectedDocumentResult(
     string SourceUri,
     string ProjectedUri,
     int Version,
-    string Code,
-    IReadOnlyList<ProjectedSourceMapping> Mappings);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Code,
+    IReadOnlyList<ProjectedSourceMapping> Mappings,
+    bool IsFallback = false,
+    bool HeaderIncomplete = false,
+    string? ComponentFullName = null);
+
+/// <summary>Response payload for the custom <c>wowui/mapPosition</c> bidirectional source-map request.</summary>
+public sealed record LspPositionMapResult(string Uri, LspPosition Position, string Kind);
+
+/// <summary>Reference search context from <c>textDocument/references</c>.</summary>
+public sealed record LspReferenceContext(bool IncludeDeclaration = true);
+
+/// <summary>Workspace file watcher change event from <c>workspace/didChangeWatchedFiles</c> (1=Created, 2=Changed, 3=Deleted).</summary>
+public sealed record LspFileEvent(string Uri, int Type);
+
+/// <summary>Notification batch entry emitted when a document or one of its cross-file dependencies changes.</summary>
+public sealed record LspDocumentUpdate(
+    string Uri,
+    int? Version,
+    IReadOnlyList<LspDiagnostic>? Diagnostics,
+    ProjectedDocumentResult? ProjectedDocument = null);
 
 internal sealed record LspMarkupContent(string Kind, string Value);
 
@@ -77,6 +97,7 @@ internal sealed record LspServerCapabilities(
     int TextDocumentSync,
     bool HoverProvider,
     bool DefinitionProvider,
+    bool ReferencesProvider,
     bool DocumentSymbolProvider,
     LspCompletionOptions CompletionProvider,
     LspSemanticTokensOptions SemanticTokensProvider);
@@ -99,6 +120,8 @@ internal static class LspCompletionItemKind
     public const int Keyword = 14;
     public const int Snippet = 15;
     public const int Color = 16;
+    public const int File = 17;
+    public const int Folder = 19;
     public const int Event = 23;
 }
 
@@ -123,6 +146,7 @@ internal static class LspSymbolKind
 [JsonSerializable(typeof(LspPosition))]
 [JsonSerializable(typeof(LspRange))]
 [JsonSerializable(typeof(LspLocation))]
+[JsonSerializable(typeof(IReadOnlyList<LspLocation>))]
 [JsonSerializable(typeof(LspDiagnostic))]
 [JsonSerializable(typeof(IReadOnlyList<LspDiagnostic>))]
 [JsonSerializable(typeof(LspCompletionItem))]
@@ -138,6 +162,10 @@ internal static class LspSymbolKind
 [JsonSerializable(typeof(ProjectedSourceMapping))]
 [JsonSerializable(typeof(IReadOnlyList<ProjectedSourceMapping>))]
 [JsonSerializable(typeof(ProjectedDocumentResult))]
+[JsonSerializable(typeof(LspPositionMapResult))]
+[JsonSerializable(typeof(LspReferenceContext))]
+[JsonSerializable(typeof(LspFileEvent))]
+[JsonSerializable(typeof(IReadOnlyList<LspFileEvent>))]
 [JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(JsonElement))]
 internal sealed partial class LspJsonContext : JsonSerializerContext;

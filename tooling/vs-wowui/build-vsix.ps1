@@ -13,8 +13,9 @@
       4. Extracts the .vsix into an isolated temp directory, loads the compiled net472 WowUI.VisualStudio.dll
          in .NET Framework, checks MEF [Export]/[ContentType]/[FileExtension] metadata, instantiates
          WowUiLanguageClient, invokes ActivateAsync() live to launch the VSIX-bundled server\wowui-lsp.exe,
-         and executes a live LSP v2 round-trip (initialize, didOpen, completion, wowui/projectedDocument,
-         shutdown, exit) over Connection.Output/Input streams with clean process disposal.
+         and executes a live LSP v2 round-trip (initialize with referencesProvider, classic + C+D
+         @component didOpen/didChange, completion, wowui/projectedDocument with isFallback and
+         componentFullName, wowui/projectedDocumentChanged, shutdown, exit) over Connection streams.
 
 .PARAMETER SkipStage
     Skip running stage-lsp.ps1 if server/wowui-lsp.exe is already staged.
@@ -292,9 +293,25 @@ public static class WowUiVsixContractResolver
         throw "Extracted VSIX server binary missing at $resolvedServer."
     }
 
-    # Instantiate WowUiLanguageClient and call ActivateAsync() live
+    # Instantiate WowUiLanguageClient and verify FilesToWatch + design-time bridge metadata
     $client = [System.Activator]::CreateInstance($clientType)
     try {
+        $watched = @($client.FilesToWatch)
+        foreach ($requiredGlob in @('**/*.wowui', '**/*.cs', '**/*.css', '**/*.less', '**/*.svg')) {
+            if ($watched -notcontains $requiredGlob) {
+                throw "WowUiLanguageClient.FilesToWatch missing required glob '$requiredGlob'. Actual: $($watched -join ', ')"
+            }
+        }
+        $projMethodConst = $clientType.GetField('ProjectedDocumentMethod').GetValue($null)
+        $projChangedConst = $clientType.GetField('ProjectedDocumentChangedNotification').GetValue($null)
+        $mapPosConst = $clientType.GetField('MapPositionMethod').GetValue($null)
+        if ($projMethodConst -ne 'wowui/projectedDocument' -or $projChangedConst -ne 'wowui/projectedDocumentChanged' -or $mapPosConst -ne 'wowui/mapPosition') {
+            throw "Unexpected design-time bridge constants on WowUiLanguageClient: '$projMethodConst', '$projChangedConst', '$mapPosConst'."
+        }
+        if ($null -eq $clientType.GetEvent('ProjectedDocumentChanged')) {
+            throw 'WowUiLanguageClient is missing public ProjectedDocumentChanged event.'
+        }
+
         $connTask = $client.ActivateAsync([System.Threading.CancellationToken]::None)
         $conn = $connTask.GetAwaiter().GetResult()
         if ($null -eq $conn) {
@@ -302,6 +319,7 @@ public static class WowUiVsixContractResolver
         }
 
         $utf8 = New-Object System.Text.UTF8Encoding($false)
+        $pendingNotifications = New-Object System.Collections.Generic.List[string]
 
         function Send-LspMessage([System.IO.Stream]$outStream, [string]$json) {
             $body = $utf8.GetBytes($json)
@@ -337,43 +355,118 @@ public static class WowUiVsixContractResolver
             return $utf8.GetString($buf)
         }
 
-        # 1. initialize
-        Send-LspMessage $conn.Writer '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":1,"rootUri":null,"capabilities":{}}}'
-        $initResp = Read-LspMessage $conn.Reader
-        if ($initResp -notmatch '"textDocumentSync"\s*:\s*2' -or $initResp -notmatch '"definitionProvider"\s*:\s*true') {
-            throw "Unexpected initialize response: $initResp"
+        function Wait-LspResponse([System.IO.Stream]$inStream, [int]$expectedId) {
+            $idPattern = '"id"\s*:\s*' + $expectedId + '(?!\d)'
+            for ($attempt = 0; $attempt -lt 32; $attempt++) {
+                $msg = Read-LspMessage $inStream
+                if ($msg -match $idPattern) {
+                    return $msg
+                }
+                $pendingNotifications.Add($msg)
+            }
+            throw "Did not receive LSP response for id $expectedId within 32 messages."
         }
 
-        # 2. didOpen a .wowui file with token expression and unknown CSS property (WOW011)
+        function Wait-LspNotification([System.IO.Stream]$inStream, [string]$methodName, [string]$containsPattern = '') {
+            $methodPattern = '"method"\s*:\s*"' + [regex]::Escape($methodName) + '"'
+            for ($i = 0; $i -lt $pendingNotifications.Count; $i++) {
+                $candidate = $pendingNotifications[$i]
+                if ($candidate -match $methodPattern -and ([string]::IsNullOrEmpty($containsPattern) -or $candidate -match $containsPattern)) {
+                    $pendingNotifications.RemoveAt($i)
+                    return $candidate
+                }
+            }
+            for ($attempt = 0; $attempt -lt 32; $attempt++) {
+                $msg = Read-LspMessage $inStream
+                if ($msg -match $methodPattern -and ([string]::IsNullOrEmpty($containsPattern) -or $msg -match $containsPattern)) {
+                    return $msg
+                }
+                $pendingNotifications.Add($msg)
+            }
+            throw "Did not receive LSP notification '$methodName' matching '$containsPattern' within 32 messages."
+        }
+
+        # 1. initialize -> check textDocumentSync:2, definitionProvider:true, referencesProvider:true
+        Send-LspMessage $conn.Writer '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":1,"rootUri":null,"capabilities":{}}}'
+        $initResp = Wait-LspResponse $conn.Reader 1
+        if ($initResp -notmatch '"textDocumentSync"\s*:\s*2' -or $initResp -notmatch '"definitionProvider"\s*:\s*true' -or $initResp -notmatch '"referencesProvider"\s*:\s*true') {
+            throw "Unexpected initialize response (expected textDocumentSync:2, definitionProvider:true, referencesProvider:true): $initResp"
+        }
+        Send-LspMessage $conn.Writer '{"jsonrpc":"2.0","method":"initialized","params":{}}'
+
+        # 2. didOpen a classic .wowui file with token expression and unknown CSS property (WOW011)
         $docUri = 'file:///C:/temp/VsixSmoke.wowui'
         $docText = "<script>`npublic int Count = 1;`n</script>`n<template>`n  <div class=`"card`">{Count}</div>`n</template>`n<style token=`"AliasToken`">`n.card { color: {token.ColorPrimary}; bogus-prop: 1px; }`n</style>`n"
         $escapedText = $docText.Replace('\', '\\').Replace('"', '\"').Replace("`n", '\n')
         Send-LspMessage $conn.Writer ("{`"jsonrpc`":`"2.0`",`"method`":`"textDocument/didOpen`",`"params`":{`"textDocument`":{`"uri`":`"$docUri`",`"languageId`":`"wowui`",`"version`":1,`"text`":`"$escapedText`"}}}")
 
         # Expect publishDiagnostics with WOW011
-        $diagMsg = Read-LspMessage $conn.Reader
-        if ($diagMsg -notmatch 'textDocument/publishDiagnostics' -or $diagMsg -notmatch 'WOW011') {
+        $diagMsg = Wait-LspNotification $conn.Reader 'textDocument/publishDiagnostics' 'VsixSmoke\.wowui'
+        if ($diagMsg -notmatch 'WOW011') {
             throw "Expected WOW011 diagnostic after didOpen, got: $diagMsg"
         }
 
         # 3. Request completion inside {token.ColorPrimary} (line 7, char 22 -> after "{token.")
         Send-LspMessage $conn.Writer ("{`"jsonrpc`":`"2.0`",`"id`":2,`"method`":`"textDocument/completion`",`"params`":{`"textDocument`":{`"uri`":`"$docUri`"},`"position`":{`"line`":7,`"character`":22}}}")
-        $compResp = Read-LspMessage $conn.Reader
+        $compResp = Wait-LspResponse $conn.Reader 2
         if ($compResp -notmatch '"ColorPrimary"') {
             throw "Expected ColorPrimary token completion, got: $compResp"
         }
 
-        # 4. Request virtual C# projection (wowui/projectedDocument)
+        # 4. Request virtual C# projection (wowui/projectedDocument) for classic component
         Send-LspMessage $conn.Writer ("{`"jsonrpc`":`"2.0`",`"id`":3,`"method`":`"wowui/projectedDocument`",`"params`":{`"textDocument`":{`"uri`":`"$docUri`"}}}")
-        $projResp = Read-LspMessage $conn.Reader
+        $projResp = Wait-LspResponse $conn.Reader 3
         if ($projResp -notmatch 'VsixSmoke\.wowui\.g\.cs' -or $projResp -notmatch '"mappings"') {
             throw "Expected VsixSmoke.wowui.g.cs virtual C# projection with mappings, got: $projResp"
         }
 
-        # 5. Clean shutdown + exit
-        Send-LspMessage $conn.Writer '{"jsonrpc":"2.0","id":4,"method":"shutdown","params":null}'
-        $shutResp = Read-LspMessage $conn.Reader
-        if ($shutResp -notmatch '"id"\s*:\s*4') {
+        # 5. Exercise C+D @component didOpen, projectedDocument (isFallback:false, componentFullName),
+        #    wowui/projectedDocumentChanged notification + client bridge event, and fault-tolerant fallback
+        $cdDocUri = 'file:///C:/temp/VsixCdCard.wowui'
+        $cdDocText = "@namespace Vsix.Smoke;`n`n@component VsixCdCard(string Title) {`n    return (`n        <div class=`"card`">`n            <text>{Title}</text>`n        </div>`n    );`n}`n"
+        $cdEscaped = $cdDocText.Replace('\', '\\').Replace('"', '\"').Replace("`n", '\n')
+        Send-LspMessage $conn.Writer ("{`"jsonrpc`":`"2.0`",`"method`":`"textDocument/didOpen`",`"params`":{`"textDocument`":{`"uri`":`"$cdDocUri`",`"languageId`":`"wowui`",`"version`":1,`"text`":`"$cdEscaped`"}}}")
+
+        $cdDiag = Wait-LspNotification $conn.Reader 'textDocument/publishDiagnostics' 'VsixCdCard\.wowui'
+        if ($cdDiag -match '"severity"\s*:\s*1') {
+            throw "Expected 0 error diagnostics for valid C+D @component, got: $cdDiag"
+        }
+
+        $cdProjPush = Wait-LspNotification $conn.Reader 'wowui/projectedDocumentChanged' 'VsixCdCard\.wowui'
+        $script:receivedProjPayload = $null
+        $projHandler = [System.EventHandler[string]]{
+            param($sender, $payload)
+            $script:receivedProjPayload = $payload
+        }
+        $client.add_ProjectedDocumentChanged($projHandler)
+        $client.OnProjectedDocumentChanged($cdProjPush)
+        $client.remove_ProjectedDocumentChanged($projHandler)
+        if ($script:receivedProjPayload -ne $cdProjPush) {
+            throw 'WowUiLanguageClient.ProjectedDocumentChanged event did not deliver expected payload.'
+        }
+
+        Send-LspMessage $conn.Writer ("{`"jsonrpc`":`"2.0`",`"id`":4,`"method`":`"wowui/projectedDocument`",`"params`":{`"textDocument`":{`"uri`":`"$cdDocUri`"}}}")
+        $cdProjResp = Wait-LspResponse $conn.Reader 4
+        if ($cdProjResp -notmatch '"componentFullName"\s*:\s*"Vsix\.Smoke\.VsixCdCard"' -or $cdProjResp -notmatch '"isFallback"\s*:\s*false') {
+            throw "Expected C+D projection with componentFullName=Vsix.Smoke.VsixCdCard and isFallback=false, got: $cdProjResp"
+        }
+
+        # Break C+D body while keeping @component header intact -> isFallback:true preserves VsixCdCard & Title
+        $cdBrokenText = "@namespace Vsix.Smoke;`n`n@component VsixCdCard(string Title) {`n    return (`n        <div class=`"card`" attr={>`n            <text>{Title}</text>`n        </div>`n    );`n}`n"
+        $cdBrokenEscaped = $cdBrokenText.Replace('\', '\\').Replace('"', '\"').Replace("`n", '\n')
+        Send-LspMessage $conn.Writer ("{`"jsonrpc`":`"2.0`",`"method`":`"textDocument/didChange`",`"params`":{`"textDocument`":{`"uri`":`"$cdDocUri`",`"version`":2},`"contentChanges`":[{`"text`":`"$cdBrokenEscaped`"}]}}")
+        $null = Wait-LspNotification $conn.Reader 'textDocument/publishDiagnostics' 'VsixCdCard\.wowui'
+
+        Send-LspMessage $conn.Writer ("{`"jsonrpc`":`"2.0`",`"id`":5,`"method`":`"wowui/projectedDocument`",`"params`":{`"textDocument`":{`"uri`":`"$cdDocUri`"}}}")
+        $cdFallbackResp = Wait-LspResponse $conn.Reader 5
+        if ($cdFallbackResp -notmatch '"isFallback"\s*:\s*true' -or $cdFallbackResp -notmatch '"componentFullName"\s*:\s*"Vsix\.Smoke\.VsixCdCard"' -or $cdFallbackResp -notmatch 'Title') {
+            throw "Expected fault-tolerant C+D fallback projection preserving VsixCdCard and Title, got: $cdFallbackResp"
+        }
+
+        # 6. Clean shutdown + exit
+        Send-LspMessage $conn.Writer '{"jsonrpc":"2.0","id":6,"method":"shutdown","params":null}'
+        $shutResp = Wait-LspResponse $conn.Reader 6
+        if ($shutResp -notmatch '"id"\s*:\s*6(?!\d)') {
             throw "Unexpected shutdown response: $shutResp"
         }
         Send-LspMessage $conn.Writer '{"jsonrpc":"2.0","method":"exit","params":null}'
@@ -382,7 +475,7 @@ public static class WowUiVsixContractResolver
         $client.Dispose()
     }
 
-    Write-Host '    PASS - Live WowUiLanguageClient.ActivateAsync() verified (MEF exports, textDocumentSync:2, WOW011, ColorPrimary completion, VsixSmoke.wowui.g.cs projection, clean exit)' -ForegroundColor Green
+    Write-Host '    PASS - Live WowUiLanguageClient.ActivateAsync() verified (MEF exports, FilesToWatch globs, referencesProvider, classic + C+D @component projections & fallback, clean exit)' -ForegroundColor Green
 } finally {
     if ('WowUiVsixContractResolver' -as [type]) {
         [WowUiVsixContractResolver]::Clear()

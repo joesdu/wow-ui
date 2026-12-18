@@ -265,6 +265,28 @@ partial class UserCard : WowComponent
 > - **C# 15 Collection Expression Arguments**：让纯 C# 声明式构建 UI 树时语法更简洁自然（如 `new Stack([ ..items ])`）。
 > - **增量构建提速**：配合 .NET 11 默认启用的 Warm MSBuild Server 与增量 Source Generator，单文件 `.wowui` 编辑重编延迟可控制在百毫秒级。
 
+### 3.3 C+D 组件语法、多源样式、SVG 编译与双向互操作架构
+
+在保留经典三段式 `.wowui` 100% 向后兼容的基础上，编译器、样式引擎、热重载与语言服务统一支持 **C+D `@component` 声明形式**、**编译期 `.svg` 矢量直导** 与 **纯 C# `DeclarativeComponent` ↔ `.wowui` 双向无缝混用**（完整语法与 `WOW021`–`WOW031` 诊断规范见 [WOWUI_SYNTAX.md](WOWUI_SYNTAX.md)）：
+
+1. **项目导出索引与按依赖切片增量缓存（`WowUiSourceGenerator`）**：
+   - 将单文件生成升级为值等价 Roslyn 增量管线（`SourceInput` → `ExportHeader` → `StyleInput` / `SvgInput` → `CodeBehindInfo` → `ScopedInput` → `EmittedOutput` / `SvgEmittedOutput`）；
+   - `ExportHeader` 仅抽取命名空间、显式导出名（如 `index.wowui` 导出 `OwnerPage`）、参数签名、静态 `<slot name="...">` 与路径导入，屏蔽实现体与样式内容变更；`ScopedInput` 按单个组件实际引用的外部文件与同名 `partial` 代码后置切片，确保修改无关 `.cs`、未引用的 `.css`/`.less`/`.svg` 或其他组件样式/实现体时命中 Roslyn 增量缓存；
+   - 严格校验项目相对路径 `@import`（存在性 `WOW021`、防越界/绝对路径/远程 URI `WOW022`、跨平台大小写 `WOW023`、重复样式 `WOW024`、非法扩展或递归样式导入 `WOW025`、重名导出 `WOW026`、别名歧义 `WOW027`），路径失败时绝不退回全局同名组件；
+   - 配套 `WowUiInteropAnalyzer` 在编译期对用户 C# 代码与 `#line` 映射后的 `.wowui.g.cs` 校验互操作契约（如禁止将异步 `Func<Task>`/`async () => ...` 赋给同步 `void` 事件属性，报 `WOW029`；静态插槽不匹配报 `WOW030`）。
+2. **多源样式来源与统一作用域（Multi-Source Style Origins）**：
+   - 单个组件可同时组合多份外置 `@import "*.css"` / `"*.less"` 与本地 `<style>` 块，按「外部导入声明顺序 → 内嵌块最后」独立编译（LESS 变量与 Mixin 不跨文件泄漏），并保留每条规则的原始文件路径、行列与来源序元数据（用于精准诊断、DevTools 溯源与 `#line` 映射）；
+   - 全来源共享该组件单一 Design Token 类型（默认 `AliasToken`，纯外置样式可通过空 `<style scoped token="CardToken"></style>` 指定组件 Token）；C+D 组件默认启用 `scoped` 作用域隔离。
+3. **多目录热重载样式与 SVG 依赖监视（`WowUiStyleWatcher`）**：
+   - Debug 样式热重载从单文件扩展为依赖图驱动的多目录监视（含跨目录共享 `.css`/`.less`/`.svg`、编辑器原子替换保存与重命名），样式文件变更时仅重求值受影响组件的有序多源样式表，完整保留保留树节点、输入框文本与焦点；语法错误时保留最后一次有效样式不中断预览，组件结构、`@import` 目标或导入 `.svg` 变更时自动校验 `WOW031` 并转交结构热更新路径。
+4. **编译期 `.svg` 子集编译与运行时 SVG 双路径**：
+   - **编译期零 XML 路径（Native AOT 优先）**：`SvgAssetParser`（`WowUI.Compiler.Core`，`netstandard2.0;net11.0` 双目标，禁止 DTD/XXE）解析 UI SVG XML 子集（`<path>`、`<rect>`、`<circle>`、`<ellipse>`、`<line>`、`<polyline>`、`<polygon>`、嵌套 `<g>` 属性继承、内联 `style` 与 2D 仿射 `transform` 预烘焙）并产出精准行列 `WOW031`；`WowUiSourceGenerator` 维护**纯路径 `svgIndex`**（仅存原始/规范路径而不含 XML 正文，修改 `.svg` 内容时仅重编该 SVG 组件，导入它的 `.wowui` 保持 100% 增量缓存命中），并仅对实际被 `.wowui` 导入的 `.svg` 发射 `WowUI.Generated.Svg.*` 强类型 `WowComponent`（进程级静态共享 `SharedSpec`、零 `System.Xml` 运行时依赖，暴露 `Size`/`Width`/`Height`/`Color`/`Rotate`/`ClassName`/`OnClick` 响应式属性）。
+   - **运行时动态 SVG 路径**：对于网络或配置动态下发的 SVG 文本，`SvgDocumentParser`（`WowUI.Style`，禁用 DTD/外部实体解析器并限制最大文档长度，零反射）配合 `SvgIcon` / `Ui.Svg`（内置线程安全 256 项有界 LRU 缓存与 `viewBox` 等比缩放）安全转换为 GPU `NodeVectorPathSpec`。
+5. **纯 C# `DeclarativeUi` 控制流与声明式体验增强**：
+   - `UiChildrenBuilder` 支持在 `Ui.Div("cls", b => { ... })`、`Ui.If(..., b => { ... })` 等语句块中直接书写标准 C# `if`/`for`/`foreach`/`switch` 与局部变量，所有容器/构建器自动跳过可空 `UiNode?` 并提供零分配单例 `Ui.Empty`；
+   - `Ui.Dynamic` 提供锚点隔离的局部响应式逃生舱（求值阶段追踪控制流读取的 Signal，挂载阶段 `RunUntracked` 隔离内部细粒度 `Effect` 防止外层重挂载）；
+   - `Ui.ForReactive` 在 `KeyedListReconciler` 之上向回调注入每项独立 `IReadOnlySignal<TItem>` 与 `IReadOnlySignal<int>` 实现原地无重建更新；泛型 `Ui.Switch<TValue>` 基于值相等比较保持同分支子树存活，辅以 `Ui.Repeat`/`Ui.Each` 静态展开，达成与 `.wowui` 控制流一致的零反射性能与人体工学体验。
+
 ---
 
 ## 4. 统一响应式架构：Signals + MVVM + Rx.NET / R3
@@ -439,6 +461,14 @@ NImpeller 仅负责 GPU 渲染和段落文本排版（`Paragraph`），**不包�
    - **增量重排（Incremental Layout）与 Relayout Boundary**：仿照 Flutter 机制，当一个节点尺寸固定（如 `width: 300px; height: 200px` 或 `contain: layout`）时自动成为重排边界，其内部文本变化不会向上冒泡触发全屏重排；
    - **测量缓存（Layout Cache）**：类似 Taffy 的 9-slot 测量缓存，避免嵌套 Flex 容器在二次测量时出现指数级退化（$O(2^n) \to O(n)$）。
 
+### 5.7 零分配 `font-family` 继承链路与 `FontIcon` 图标字体路由
+
+为支持自定义字体栈与第三方图标字体（如 Segoe Fluent Icons、Material Icons、FontAwesome、Iconfont）且不破坏帧热路径 `0 B / 0 GC` 约束，WowUI 建立端到端原子化字体族链路：
+
+1. **原子驻留表（`FontFamilyAtomRegistry`，`WowUI.Core`）**：将规范化后的 CSS `font-family` 字符串大小写不敏感地驻留为 16 位 `ushort` 原子（`0` = 未设置/默认），写入加锁去重，热路径 `Resolve(ushort)` 保证 **100% 无锁、$O(1)$、零分配**。
+2. **样式继承与布局传递**：`StyleResolver` 将 `font-family`（来自 CSS 规则、`style:fontFamily`/`style:font-family` 或 `InlineStyleBuilder.FontFamily`）写入 `NodeVisualStyle.FontFamilyAtom`，并随 `InheritedPropertyFlags.FontFamily` 沿保留树增量向下继承；`FlexLayoutEngine` 在文本测量时零分配解析 `FontFamilyAtom` 并透传至 `TextMeasureRequest.FontFamily`。
+3. **管线段落样式缓存与图标字形路由**：`RenderFramePipeline` 维护按字体族与对齐方式键控的不可变 `TextParagraphStyle` 缓存（`_fontFamilyStyleCache` / `_fontFamilyAlignedStyleCache`），避免每帧重建段落样式对象；`FontFallbackResolver` 在脚本分段时识别显式注册为 `FontScriptCoverage.Symbol` 的专用图标字体及 Unicode BMP 私用区（`U+E000..U+F8FF`）字形，确保 `FontIcon` / `Ui.FontIcon` 在纯图标与中英混排文本中均精准命中目标字形面。
+
 ---
 
 ## 6. 基于 NImpeller 的原生 GPU 渲染管线
@@ -588,11 +618,14 @@ flowchart LR
     LSP -->|"ILanguageClient over stdio"| VS
 ```
 
-- **共享词法与诊断内核（`WowUI.Compiler.Core`）**：同时被 Roslyn Source Generator（`netstandard2.0`）和 `WowUI.LanguageServer`（`net11.0` Native AOT）引用，确保命令行编译错误、VS Code 红色波浪线与 Visual Studio 诊断 100% 一致。
-- **共享 TextMate 语法高亮（`tooling/grammars/`）**：一份 `wowui.tmLanguage.json` 同时服务 VS Code（`contributes.grammars`）和 Visual Studio（`.pkgdef` 注册 `TextMate\Repositories`），覆盖 `@namespace`/`@param`/`@if`/`@for` 指令、`<script>` C# 15、`<template>` JSX 绑定（`bind:`/`class:`/`style:`）与 `<style scoped token="...">` 嵌套 CSS + `{token.*}` 插值。
-- **零反射 Native AOT LSP Server（`WowUI.LanguageServer`）**：使用 `System.Text.Json` 源生成实现标准 JSON-RPC over `--stdio`，冷启动 < 20ms，提供实时语法诊断、组件标签/CSS 属性/Design Token（如 `token.ColorPrimary`）自动补全与悬停文档；后续可进一步通过虚拟投影文档（Virtual Projected C# / CSS Buffers）接入完整 Roslyn 语义补全与跳转定义。
+- **共享词法与诊断内核（`WowUI.Compiler.Core`）**：同时被 Roslyn Source Generator（`netstandard2.0`）和 `WowUI.LanguageServer`（`net11.0` Native AOT）引用，确保命令行编译错误、VS Code 红色波浪线与 Visual Studio 诊断（`WOW001`–`WOW031`）100% 一致。
+- **共享 TextMate 语法高亮（`tooling/grammars/`）**：一份 `wowui.tmLanguage.json` 同时服务 VS Code（`contributes.grammars`）和 Visual Studio（`.pkgdef` 注册 `TextMate\Repositories`），覆盖 `@component`/`@namespace`/`@using`/`@import`/`@param`/`@if`/`@for` 指令、`<script>` 与 `@component` 内嵌 C# 15、`<template>` / `return (...)` 视图绑定（`bind:`/`class:`/`style:`/`state:`）与 `<style scoped token="...">` 嵌套 CSS/LESS + `{token.*}` 插值。
+- **零反射 Native AOT 统一语言服务与双向契约引擎（`WowUI.LanguageServer`）**：
+  - 使用 `System.Text.Json` 源生成实现标准 JSON-RPC over `--stdio`（`textDocumentSync: 2` 增量同步），同时实时跟踪未保存的 `.wowui` / `.cs` / `.css` / `.less` / `.svg` 编辑器缓冲区及 `workspace/didChangeWatchedFiles` 磁盘事件，无需手动 Build 即可驱动跨文件诊断刷新；
+  - **统一双向组件契约（`WorkspaceSymbolIndex` / `ComponentContract`）**：自动合并 `.wowui` 声明、同名 `partial` `.wowui.cs` 代码后置与纯 C# `WowComponent`/`DeclarativeComponent`（含基类继承与只读/框架内部属性过滤），向 `.wowui`、`.cs` 与受管外置 `.css`/`.less` 提供双向补全、悬停、F12 跳转定义、跨语言 `textDocument/references`、分层大纲与语义着色（仅对受管样式与 WowUI 符号响应，不接管全局 C#/CSS 编辑器）；
+  - **容错设计时虚拟投影（`WowUiCSharpProjection`）**：通过 `wowui/projectedDocument`、`wowui/projectedDocumentChanged`（驱动 VS Code 实时 `wowui-generated:` 虚拟文档）与 `wowui/mapPosition` 提供覆盖组件声明、参数、脚本、模板表达式及外置 `.css`/`.less` `{token.*}` 的双向 UTF-16 映射；当视图处于半编辑态（如 `OnSave={`）但声明头可恢复时，自动发射 `EmitFallbackSkeleton` 保留公开类型与参数签名，并保持 `wowui-lsp` 与运行库 100% Native AOT 零反射边界。
 - **双模式开发工作流**：
-  - **Debug 模式**：支持 JIT + Hot Reload，修改 `<style>` 时热替换 `StyleSheet`（< 10ms，保留状态）；
+  - **Debug 模式**：支持 JIT + Hot Reload，修改内嵌 `<style>` 或外置 `@import` 样式文件时热替换受影响组件 `StyleSheet`（保留节点、文本与焦点）；
   - **Release 模式**：一键发布为单文件 Native AOT / WASM-AOT 产物。
 
 ### 9.2 F12 级 UI 调试器架构（布局审查 / Token 调优 / 性能 / 内存）

@@ -1,0 +1,24 @@
+@namespace WowUI.Demo.Shared.Interop.Pages.Owner;
+@using WowUI.Demo.Shared;
+@using WowUI.Demo.Shared.Interop.Localization;
+@import "./Components/PageShell.wowui";
+@import "../../Styles/fields.css";
+@import "./index.less";
+
+@component OwnerPage(OwnerText T = OwnerText.ZhCN) {
+  return (
+    <PageShell Title={T.MyPlugins}>
+      <button slot="extra" onClick={SaveTxtAsync}
+              state:disabled={Saving.Value}>
+        {Saving.Value ? T.Saving : T.Save}
+      </button>
+      <WowCard Title={T.Description}>
+        <input class="note" bind:value={Txt.Value} />
+      </WowCard>
+    </PageShell>
+  );
+}
+
+<style scoped lang="css" token="AliasToken">
+.note { border-radius: {token.BorderRadiusLG}; }
+</style>

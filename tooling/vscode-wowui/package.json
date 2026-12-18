@@ -10,6 +10,7 @@
   "categories": ["Programming Languages", "Debuggers"],
   "activationEvents": [
     "onLanguage:wowui",
+    "workspaceContains:**/*.wowui",
     "onCommand:wowui.openDevTools",
     "onCommand:wowui.showProjectedCSharp"
   ],
@@ -39,6 +40,17 @@
         }
       }
     ],
+    "snippets": [
+      {
+        "language": "wowui",
+        "path": "./snippets/wowui.code-snippets"
+      }
+    ],
+    "configurationDefaults": {
+      "explorer.fileNesting.patterns": {
+        "*.wowui": "${capture}.wowui.cs, ${capture}.less, ${capture}.css"
+      }
+    },
     "commands": [
       {
         "command": "wowui.openDevTools",

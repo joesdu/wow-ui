@@ -89,18 +89,19 @@ public static class WowUiSemanticTokensProvider
     {
         "VirtualKey", "ElementTag", "ThemeAlgorithm", "DisplayMode", "FlexDirection",
         "JustifyContent", "AlignItems", "PositionType", "OverflowMode", "CursorKind",
-        "DesktopKey", "TouchPhase", "EventPhase"
+        "DesktopKey", "TouchPhase", "EventPhase", "ElementStateFlags"
     };
 
     private static readonly HashSet<string> KnownClasses = new(StringComparer.Ordinal)
     {
-        "Signal", "Computed", "ReactiveEffect", "ObservableObject", "RelayCommand", "AsyncRelayCommand",
+        "Signal", "IReadOnlySignal", "Computed", "ReactiveEffect", "ObservableObject", "RelayCommand", "AsyncRelayCommand",
         "RoutedEvent", "NodeArena", "ConfigProvider", "ThemeConfig", "SeedTokenPatch", "AliasToken",
         "MapToken", "SeedToken", "ButtonToken", "List", "Dictionary", "HashSet", "Queue", "Stack",
         "ObservableCollection", "Task", "ValueTask", "Action", "Func", "Predicate", "Console",
         "Math", "MathF", "String", "StringBuilder", "Enumerable", "Environment", "File", "Path",
         "Exception", "InvalidOperationException", "ArgumentException", "ArgumentNullException",
-        "FastColor", "StyleResolver", "ReactiveScheduler", "WowComponent"
+        "FastColor", "StyleResolver", "ReactiveScheduler", "WowComponent", "DeclarativeComponent",
+        "AntComponentBase", "Ui", "UiAsyncRuntime"
     };
 
     private static readonly HashSet<string> CssValueKeywords = new(StringComparer.OrdinalIgnoreCase)
@@ -135,6 +136,9 @@ public static class WowUiSemanticTokensProvider
     }
 
     internal static LspSemanticTokensResult Compute(IncrementalTextBuffer buffer, IndexedWowDocument indexed)
+        => Compute(buffer, indexed, workspace: null);
+
+    internal static LspSemanticTokensResult Compute(IncrementalTextBuffer buffer, IndexedWowDocument indexed, WorkspaceSymbolIndex? workspace)
     {
         var source = buffer.Text;
         if (string.IsNullOrEmpty(source))
@@ -144,7 +148,7 @@ public static class WowUiSemanticTokensProvider
 
         var lineMap = buffer;
         var tokens = new List<RawToken>(256);
-        var symbols = BuildCSharpSymbolTable(source, indexed);
+        var symbols = BuildCSharpSymbolTable(source, indexed, workspace);
         var ast = indexed.Ast;
 
         var scriptStart = ast.ScriptSpan.Length > 0 ? ast.ScriptSpan.StartOffset : -1;
@@ -153,17 +157,36 @@ public static class WowUiSemanticTokensProvider
         var templateEnd = templateStart >= 0 ? Math.Min(source.Length, templateStart + ast.TemplateSpan.Length) : -1;
         var styleStart = ast.StyleSpan.Length > 0 ? ast.StyleSpan.StartOffset : -1;
         var styleEnd = styleStart >= 0 ? Math.Min(source.Length, styleStart + ast.StyleSpan.Length) : -1;
+        var headerStart = ast.ComponentHeaderSpan.Length > 0 ? ast.ComponentHeaderSpan.StartOffset : -1;
+        var headerEnd = headerStart >= 0 ? Math.Min(source.Length, headerStart + ast.ComponentHeaderSpan.Length) : -1;
+        var bodyStart = ast.ComponentBodySpan.Length > 0 ? ast.ComponentBodySpan.StartOffset : -1;
+        var bodyEnd = bodyStart >= 0 ? Math.Min(source.Length, bodyStart + ast.ComponentBodySpan.Length) : -1;
 
-        // 1. Top-level directives outside <script>/<template>/<style>
-        TokenizeTopLevelDirectives(source, lineMap, tokens, symbols, scriptStart, scriptEnd, templateStart, templateEnd, styleStart, styleEnd);
+        // 1. Top-level directives outside <script>/<template>/<style>/@component
+        TokenizeTopLevelDirectives(source, lineMap, tokens, symbols, scriptStart, scriptEnd, templateStart, templateEnd, styleStart, styleEnd, headerStart, headerEnd, bodyStart, bodyEnd);
 
-        // 2. <script>...</script> C#
+        // 1b. C+D @component header declaration (@component Name<T>(Type Param = default) where T : ...)
+        if (ast.SyntaxKind == WowComponentSyntaxKind.ComponentDeclaration && headerStart >= 0 && headerEnd > headerStart)
+        {
+            TokenizeComponentDeclarationHeader(source, ast, lineMap, tokens, symbols);
+        }
+
+        // 1c. C+D top-level `return` keyword before `(...)`
+        if (ast.SyntaxKind == WowComponentSyntaxKind.ComponentDeclaration &&
+            !ast.ReturnSpan.IsEmpty &&
+            ast.ReturnSpan.StartOffset + 6 <= source.Length &&
+            source.AsSpan(ast.ReturnSpan.StartOffset, 6).SequenceEqual("return".AsSpan()))
+        {
+            AddSpanToken(lineMap, tokens, ast.ReturnSpan.StartOffset, 6, TokKeyword, 0);
+        }
+
+        // 2. <script>...</script> or @component member zone C#
         if (scriptStart >= 0 && scriptEnd > scriptStart)
         {
             TokenizeCSharpSlice(source, scriptStart, scriptEnd, lineMap, tokens, symbols);
         }
 
-        // 3. <template>...</template>
+        // 3. <template>...</template> or @component return (...) template
         if (templateStart >= 0 && templateEnd > templateStart)
         {
             TokenizeTemplateSlice(source, templateStart, templateEnd, lineMap, tokens, symbols);
@@ -178,10 +201,20 @@ public static class WowUiSemanticTokensProvider
         return EncodeTokens(tokens);
     }
 
-    private static CSharpSymbolTable BuildCSharpSymbolTable(string source, IndexedWowDocument indexed)
+    private static CSharpSymbolTable BuildCSharpSymbolTable(string source, IndexedWowDocument indexed, WorkspaceSymbolIndex? workspace)
     {
         var table = new CSharpSymbolTable();
         table.Parameters.Add("value");
+
+        if (!string.IsNullOrWhiteSpace(indexed.ComponentName))
+        {
+            table.Types.Add(indexed.ComponentName);
+        }
+
+        for (var i = 0; i < indexed.Ast.TypeParams.Count; i++)
+        {
+            table.Types.Add(indexed.Ast.TypeParams[i].Name);
+        }
 
         for (var i = 0; i < indexed.Params.Count; i++)
         {
@@ -205,6 +238,30 @@ public static class WowUiSemanticTokensProvider
                 case ScriptMemberKind.Method:
                     table.Methods.Add(m.Name);
                     break;
+            }
+        }
+
+        if (workspace is not null)
+        {
+            var codeBehind = workspace.GetCodeBehindMembers(indexed);
+            for (var i = 0; i < codeBehind.Count; i++)
+            {
+                var m = codeBehind[i];
+                switch (m.Kind)
+                {
+                    case ScriptMemberKind.Type:
+                        table.Types.Add(m.Name);
+                        break;
+                    case ScriptMemberKind.Property:
+                        table.Properties.Add(m.Name);
+                        break;
+                    case ScriptMemberKind.Field:
+                        table.Fields.Add(m.Name);
+                        break;
+                    case ScriptMemberKind.Method:
+                        table.Methods.Add(m.Name);
+                        break;
+                }
             }
         }
 
@@ -368,7 +425,9 @@ public static class WowUiSemanticTokensProvider
         CSharpSymbolTable symbols,
         int scriptStart, int scriptEnd,
         int templateStart, int templateEnd,
-        int styleStart, int styleEnd)
+        int styleStart, int styleEnd,
+        int headerStart, int headerEnd,
+        int bodyStart, int bodyEnd)
     {
         var lineStart = 0;
         while (lineStart < source.Length)
@@ -379,7 +438,9 @@ public static class WowUiSemanticTokensProvider
             var insideSection =
                 (scriptStart >= 0 && lineStart >= scriptStart && lineStart < scriptEnd) ||
                 (templateStart >= 0 && lineStart >= templateStart && lineStart < templateEnd) ||
-                (styleStart >= 0 && lineStart >= styleStart && lineStart < styleEnd);
+                (styleStart >= 0 && lineStart >= styleStart && lineStart < styleEnd) ||
+                (headerStart >= 0 && lineStart >= headerStart && lineStart < headerEnd) ||
+                (bodyStart >= 0 && lineStart >= bodyStart && lineStart < bodyEnd);
 
             if (!insideSection)
             {
@@ -393,9 +454,17 @@ public static class WowUiSemanticTokensProvider
                     if (directive is "@namespace" or "@using" or "@import" or "@param" or "@inherits" or "@typeparam" or "@stylekey" or "@codebehind" or "@inject" or "@viewmodel")
                     {
                         AddSpanToken(lineMap, tokens, kwStart, p - kwStart, TokKeyword, 0);
-                        if (directive is "@namespace" or "@using")
+                        if (directive == "@namespace")
                         {
                             TokenizeNamespaceSegments(source, p, lineEnd, lineMap, tokens);
+                        }
+                        else if (directive == "@using")
+                        {
+                            TokenizeUsingDirectiveRemainder(source, p, lineEnd, lineMap, tokens);
+                        }
+                        else if (directive == "@import")
+                        {
+                            TokenizeImportDirectiveRemainder(source, p, lineEnd, lineMap, tokens, symbols);
                         }
                         else
                         {
@@ -408,6 +477,190 @@ public static class WowUiSemanticTokensProvider
             lineStart = lineEnd;
             if (lineStart < source.Length && source[lineStart] == '\r') lineStart++;
             if (lineStart < source.Length && source[lineStart] == '\n') lineStart++;
+        }
+    }
+
+    private static void TokenizeUsingDirectiveRemainder(
+        string source,
+        int start,
+        int end,
+        IncrementalTextBuffer lineMap,
+        List<RawToken> tokens)
+    {
+        var eqIdx = source.IndexOf('=', start, Math.Max(0, end - start));
+        if (eqIdx > start)
+        {
+            var aliasPos = SkipWsOnLine(source, start, eqIdx);
+            var aliasEnd = aliasPos;
+            while (aliasEnd < eqIdx && IsIdentPart(source[aliasEnd])) aliasEnd++;
+            if (aliasEnd > aliasPos)
+            {
+                AddSpanToken(lineMap, tokens, aliasPos, aliasEnd - aliasPos, TokType, ModDeclaration);
+            }
+            AddSpanToken(lineMap, tokens, eqIdx, 1, TokOperator, 0);
+            TokenizeQualifiedTypeSegments(source, eqIdx + 1, end, lineMap, tokens);
+            return;
+        }
+
+        var p = SkipWsOnLine(source, start, end);
+        if (p + 6 <= end && source.AsSpan(p, 6).SequenceEqual("static".AsSpan()) &&
+            (p + 6 == end || char.IsWhiteSpace(source[p + 6])))
+        {
+            AddSpanToken(lineMap, tokens, p, 6, TokKeyword, 0);
+            TokenizeQualifiedTypeSegments(source, p + 6, end, lineMap, tokens);
+            return;
+        }
+
+        TokenizeNamespaceSegments(source, start, end, lineMap, tokens);
+    }
+
+    private static void TokenizeImportDirectiveRemainder(
+        string source,
+        int start,
+        int end,
+        IncrementalTextBuffer lineMap,
+        List<RawToken> tokens,
+        CSharpSymbolTable symbols)
+    {
+        var p = SkipWsOnLine(source, start, end);
+        if (p >= end) return;
+
+        // Check for alias before '=': `@import AdminCard = "./admin/WowCard.wowui";` or `@import Alias = Ns.Type`
+        var eqIdx = source.IndexOf('=', p, end - p);
+        var quoteIdx = source.IndexOf('"', p, end - p);
+        if (eqIdx > p && (quoteIdx < 0 || eqIdx < quoteIdx))
+        {
+            var aliasEnd = p;
+            while (aliasEnd < eqIdx && IsIdentPart(source[aliasEnd])) aliasEnd++;
+            if (aliasEnd > p)
+            {
+                AddSpanToken(lineMap, tokens, p, aliasEnd - p, TokType, ModDeclaration);
+            }
+            AddSpanToken(lineMap, tokens, eqIdx, 1, TokOperator, 0);
+            p = SkipWsOnLine(source, eqIdx + 1, end);
+        }
+
+        if (p < end && (source[p] == '"' || source[p] == '\''))
+        {
+            var sStart = p;
+            var sEnd = SkipSimpleQuoted(source, p, end, source[p]);
+            AddSpanToken(lineMap, tokens, sStart, sEnd - sStart, TokString, 0);
+            return;
+        }
+
+        TokenizeCSharpSlice(source, p, end, lineMap, tokens, symbols);
+    }
+
+    private static void TokenizeQualifiedTypeSegments(
+        string source,
+        int start,
+        int end,
+        IncrementalTextBuffer lineMap,
+        List<RawToken> tokens)
+    {
+        var parts = new List<(int Start, int Length)>(4);
+        var p = start;
+        while (p < end)
+        {
+            if (IsIdentStart(source[p]))
+            {
+                var wStart = p;
+                while (p < end && IsIdentPart(source[p])) p++;
+                parts.Add((wStart, p - wStart));
+                continue;
+            }
+            p++;
+        }
+
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var (segStart, segLen) = parts[i];
+            var isLast = i == parts.Count - 1;
+            var word = source.Substring(segStart, segLen);
+            var kind = isLast ? ClassifyTypeName(word) : TokNamespace;
+            AddSpanToken(lineMap, tokens, segStart, segLen, kind, 0);
+        }
+    }
+
+    private static void TokenizeComponentDeclarationHeader(
+        string source,
+        WowUiDocument ast,
+        IncrementalTextBuffer lineMap,
+        List<RawToken> tokens,
+        CSharpSymbolTable symbols)
+    {
+        var hStart = ast.ComponentHeaderSpan.StartOffset;
+        var hEnd = Math.Min(source.Length, ast.ComponentHeaderSpan.EndOffset);
+        if (hEnd <= hStart) return;
+
+        // 1. `@component` keyword
+        var p = SkipWs(source, hStart, hEnd);
+        if (p < hEnd && source[p] == '@')
+        {
+            var kwStart = p;
+            p++;
+            while (p < hEnd && IsIdentPart(source[p])) p++;
+            AddSpanToken(lineMap, tokens, kwStart, p - kwStart, TokKeyword, 0);
+        }
+
+        // 2. Component class name
+        if (!ast.ComponentNameSpan.IsEmpty)
+        {
+            AddMultiLineToken(source, lineMap, tokens, ast.ComponentNameSpan.StartOffset, Math.Min(source.Length, ast.ComponentNameSpan.EndOffset), TokClass, ModDeclaration);
+            p = Math.Max(p, Math.Min(hEnd, ast.ComponentNameSpan.EndOffset));
+        }
+
+        // 3. Optional generic type parameters `<T1, T2>`
+        p = SkipWs(source, p, hEnd);
+        if (p < hEnd && source[p] == '<')
+        {
+            var angleEnd = FindMatchingDelimiter(source, p + 1, hEnd, '<', '>');
+            var gPos = p + 1;
+            while (gPos < angleEnd)
+            {
+                if (IsIdentStart(source[gPos]))
+                {
+                    var tpStart = gPos;
+                    while (gPos < angleEnd && IsIdentPart(source[gPos])) gPos++;
+                    AddSpanToken(lineMap, tokens, tpStart, gPos - tpStart, TokType, ModDeclaration);
+                    continue;
+                }
+                gPos++;
+            }
+            p = angleEnd < hEnd ? angleEnd + 1 : hEnd;
+        }
+
+        // 4. Parameter list `(Type Param = default, ...)`
+        p = SkipWs(source, p, hEnd);
+        if (p < hEnd && source[p] == '(')
+        {
+            var parenEnd = FindMatchingDelimiter(source, p + 1, hEnd, '(', ')');
+            for (var i = 0; i < ast.Params.Count; i++)
+            {
+                var param = ast.Params[i];
+                if (param.Span.StartOffset < p || param.Span.StartOffset > parenEnd) continue;
+
+                if (!param.TypeSpan.IsEmpty)
+                {
+                    TokenizeCSharpSlice(source, param.TypeSpan.StartOffset, Math.Min(parenEnd, param.TypeSpan.EndOffset), lineMap, tokens, symbols);
+                }
+                if (!param.NameSpan.IsEmpty)
+                {
+                    AddMultiLineToken(source, lineMap, tokens, param.NameSpan.StartOffset, Math.Min(parenEnd, param.NameSpan.EndOffset), TokParameter, ModDeclaration);
+                }
+                if (!param.DefaultExpressionSpan.IsEmpty)
+                {
+                    TokenizeCSharpSlice(source, param.DefaultExpressionSpan.StartOffset, Math.Min(parenEnd, param.DefaultExpressionSpan.EndOffset), lineMap, tokens, symbols);
+                }
+            }
+            p = parenEnd < hEnd ? parenEnd + 1 : hEnd;
+        }
+
+        // 5. Optional `where` constraints or `: BaseType` before `{`
+        p = SkipWs(source, p, hEnd);
+        if (p < hEnd)
+        {
+            TokenizeCSharpSlice(source, p, hEnd, lineMap, tokens, symbols);
         }
     }
 

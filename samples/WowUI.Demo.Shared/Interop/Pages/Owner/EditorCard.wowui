@@ -1,0 +1,34 @@
+@namespace WowUI.Demo.Shared.Interop.Pages.Owner;
+@using System.Threading.Tasks;
+@using WowUI.Demo.Shared.Interop.Controls;
+@using WowUI.Demo.Shared.Interop.Localization;
+@using WowUI.Reactive;
+
+@component EditorCard(
+  IReadOnlySignal<OwnerText> Copy,
+  IReadOnlySignal<bool> Saving,
+  Func<Task> OnSave
+) {
+  return (
+    <div class="page">
+      <div class="toolbar">
+        <slot name="title" />
+        <SaveButton Busy={Saving.Value} OnSave={OnSave}>
+          <text>{Saving.Value ? Copy.Value.Saving : Copy.Value.Save}</text>
+        </SaveButton>
+      </div>
+      <div class="card"><slot /></div>
+    </div>
+  );
+}
+
+<style scoped token="AliasToken">
+.page { flex-direction: column; gap: {token.MarginSM}; }
+.toolbar { flex-direction: row; align-items: center; gap: {token.MarginSM}; }
+.card {
+  flex-direction: column;
+  padding: {token.PaddingMD};
+  background: {token.ColorBgContainer};
+  border-radius: {token.BorderRadiusLG};
+}
+</style>

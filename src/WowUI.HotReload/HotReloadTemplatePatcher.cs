@@ -38,9 +38,9 @@ internal sealed class HotReloadTemplatePatchPlan
 }
 
 /// <summary>
-/// Zero-reflection AST-to-NodeArena fast-path patcher for safe &lt;template&gt; edits
-/// (static text content and static <c>class</c> attributes) when element tree topology,
-/// directives, &lt;script&gt;, and dynamic bindings remain unchanged.
+/// Zero-reflection AST-to-NodeArena fast-path patcher for safe template edits
+/// (both legacy &lt;template&gt; and C+D <c>@component { ... return (...); }</c> static text content and static <c>class</c> attributes)
+/// when element tree topology, directives, C# members, and dynamic bindings remain unchanged.
 /// </summary>
 internal static class HotReloadTemplatePatcher
 {
@@ -51,15 +51,12 @@ internal static class HotReloadTemplatePatcher
         if (previousDoc is null || nextDoc is null) return null;
         if (previousDoc.TemplateRoot is null || nextDoc.TemplateRoot is null) return null;
 
-        for (var i = 0; i < nextDoc.Diagnostics.Count; i++)
+        if (HotReloadStyleEvaluator.HasFatalDiagnostics(nextDoc))
         {
-            if (nextDoc.Diagnostics[i].Severity == WowDiagnosticSeverity.Error)
-            {
-                return null;
-            }
+            return null;
         }
 
-        if (!HasSameNonTemplateSections(previousDoc, nextDoc))
+        if (!HotReloadStyleEvaluator.HasSameNonTemplateSections(previousDoc, nextDoc))
         {
             return null;
         }
@@ -76,10 +73,7 @@ internal static class HotReloadTemplatePatcher
             return null;
         }
 
-        var styleChanged = !string.Equals(
-            NormalizeText(previousDoc.StyleRaw),
-            NormalizeText(nextDoc.StyleRaw),
-            StringComparison.Ordinal);
+        var styleChanged = !HotReloadStyleEvaluator.HasSameStyles(previousDoc, nextDoc);
 
         return new HotReloadTemplatePatchPlan
         {
@@ -502,65 +496,6 @@ internal static class HotReloadTemplatePatcher
         }
         return depth == 0;
     }
-
-    private static bool HasSameNonTemplateSections(WowUiDocument a, WowUiDocument b)
-    {
-        if (!string.Equals(a.Namespace, b.Namespace, StringComparison.Ordinal)
-            || !string.Equals(a.ComponentName, b.ComponentName, StringComparison.Ordinal)
-            || a.StyleScoped != b.StyleScoped
-            || !string.Equals(a.StyleTokenType, b.StyleTokenType, StringComparison.Ordinal)
-            || !string.Equals(a.StyleLang, b.StyleLang, StringComparison.Ordinal)
-            || !string.Equals(a.BaseType, b.BaseType, StringComparison.Ordinal)
-            || !string.Equals(a.StyleKeyName, b.StyleKeyName, StringComparison.Ordinal)
-            || a.CodeBehindHooks != b.CodeBehindHooks
-            || !string.Equals(NormalizeText(a.ScriptCode), NormalizeText(b.ScriptCode), StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        if (a.Usings.Count != b.Usings.Count || a.Imports.Count != b.Imports.Count || a.Params.Count != b.Params.Count || a.TypeParams.Count != b.TypeParams.Count)
-        {
-            return false;
-        }
-
-        for (var i = 0; i < a.TypeParams.Count; i++)
-        {
-            if (!string.Equals(a.TypeParams[i].Name, b.TypeParams[i].Name, StringComparison.Ordinal)
-                || !string.Equals(a.TypeParams[i].ConstraintClause, b.TypeParams[i].ConstraintClause, StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-
-        for (var i = 0; i < a.Usings.Count; i++)
-        {
-            if (!string.Equals(a.Usings[i], b.Usings[i], StringComparison.Ordinal)) return false;
-        }
-
-        for (var i = 0; i < a.Imports.Count; i++)
-        {
-            if (!string.Equals(a.Imports[i].Alias, b.Imports[i].Alias, StringComparison.Ordinal)
-                || !string.Equals(a.Imports[i].Target, b.Imports[i].Target, StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-
-        for (var i = 0; i < a.Params.Count; i++)
-        {
-            if (!string.Equals(a.Params[i].TypeName, b.Params[i].TypeName, StringComparison.Ordinal)
-                || !string.Equals(a.Params[i].PropertyName, b.Params[i].PropertyName, StringComparison.Ordinal)
-                || !string.Equals(a.Params[i].DefaultExpression, b.Params[i].DefaultExpression, StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static string NormalizeText(string? s)
-        => string.IsNullOrEmpty(s) ? string.Empty : s.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
 
     private static ElementTag MapElementTag(string tag) => tag.ToLowerInvariant() switch
     {

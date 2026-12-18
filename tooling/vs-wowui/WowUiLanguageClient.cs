@@ -33,18 +33,57 @@ namespace WowUI.VisualStudio
     [ContentType(WowUiContentTypeDefinitions.ContentTypeName)]
     public sealed class WowUiLanguageClient : ILanguageClient, IDisposable
     {
+        private static readonly string[] WatchedFileGlobs =
+        {
+            "**/*.wowui",
+            "**/*.cs",
+            "**/*.css",
+            "**/*.less",
+            "**/*.svg"
+        };
+
         private readonly object _processLock = new object();
         private Process? _serverProcess;
         private bool _disposed;
 
+        /// <summary>Custom LSP request method for retrieving a virtual projected C# document (<c>.g.cs</c>).</summary>
+        public const string ProjectedDocumentMethod = "wowui/projectedDocument";
+
+        /// <summary>Custom LSP server-to-client notification pushed when a projected C# document updates or is removed.</summary>
+        public const string ProjectedDocumentChangedNotification = "wowui/projectedDocumentChanged";
+
+        /// <summary>Custom LSP request method for bidirectional UTF-16 position mapping between <c>.wowui</c> and <c>.g.cs</c>.</summary>
+        public const string MapPositionMethod = "wowui/mapPosition";
+
         public string Name => "WowUI Language Server";
         public IEnumerable<string>? ConfigurationSections => null;
         public object? InitializationOptions => null;
-        public IEnumerable<string> FilesToWatch => new[] { "**/*.wowui" };
+        public IEnumerable<string> FilesToWatch => WatchedFileGlobs;
         public bool ShowNotificationOnInitializeFailed => true;
 
         public event AsyncEventHandler<EventArgs>? StartAsync;
         public event AsyncEventHandler<EventArgs>? StopAsync;
+
+        /// <summary>
+        /// Raised when a <c>wowui/projectedDocumentChanged</c> notification JSON payload is forwarded
+        /// from <c>wowui-lsp</c> for host Roslyn workspace synchronization and diagnostics inspection.
+        /// </summary>
+        public event EventHandler<string>? ProjectedDocumentChanged;
+
+        /// <summary>
+        /// Dispatches a raw <c>wowui/projectedDocumentChanged</c> JSON payload to subscribers of
+        /// <see cref="ProjectedDocumentChanged"/>.
+        /// </summary>
+        /// <param name="projectedDocumentJson">Serialized JSON payload of the projected document notification.</param>
+        public void OnProjectedDocumentChanged(string projectedDocumentJson)
+        {
+            if (string.IsNullOrEmpty(projectedDocumentJson))
+            {
+                return;
+            }
+
+            ProjectedDocumentChanged?.Invoke(this, projectedDocumentJson);
+        }
 
         /// <summary>Resolves the bundled Native AOT wowui-lsp.exe path next to this extension assembly.</summary>
         public static string ResolveBundledServerPath()

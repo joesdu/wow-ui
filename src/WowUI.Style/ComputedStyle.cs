@@ -169,7 +169,8 @@ internal enum InheritedPropertyFlags : byte
     FontSize = 1 << 1,
     FontWeight = 1 << 2,
     LineHeight = 1 << 3,
-    All = Color | FontSize | FontWeight | LineHeight
+    FontFamily = 1 << 4,
+    All = Color | FontSize | FontWeight | LineHeight | FontFamily
 }
 
 /// <summary>
@@ -181,13 +182,15 @@ internal struct InheritedStyle
     public float FontSize;
     public int FontWeight;
     public float LineHeight;
+    public ushort FontFamilyAtom;
 
     public static InheritedStyle Default => new()
     {
         TextColorRgba = NodeVisualStyle.Default.TextColorRgba,
         FontSize = NodeVisualStyle.Default.FontSize,
         FontWeight = ComputedStyle.DefaultFontWeight,
-        LineHeight = ComputedStyle.DefaultLineHeight
+        LineHeight = ComputedStyle.DefaultLineHeight,
+        FontFamilyAtom = 0
     };
 
     public static InheritedStyle FromComputed(in ComputedStyle style) => new()
@@ -195,7 +198,8 @@ internal struct InheritedStyle
         TextColorRgba = style.TextColorRgba,
         FontSize = style.FontSize,
         FontWeight = style.FontWeight,
-        LineHeight = style.LineHeight
+        LineHeight = style.LineHeight,
+        FontFamilyAtom = style.FontFamilyAtom
     };
 }
 
@@ -236,6 +240,12 @@ public struct ComputedStyle
     /// <summary>Inherited CSS line-height value (default 1.5).</summary>
     public float LineHeight;
 
+    /// <summary>Inherited CSS <c>font-family</c> atom interned via <see cref="FontFamilyAtomRegistry"/> (<c>0</c> = default/unset).</summary>
+    public ushort FontFamilyAtom;
+
+    /// <summary>Resolved inherited CSS <c>font-family</c> string, or <see langword="null"/> when unset.</summary>
+    public readonly string? FontFamily => FontFamilyAtomRegistry.Resolve(FontFamilyAtom);
+
     public float Opacity;
     public float TranslateX;
     public float TranslateY;
@@ -265,6 +275,7 @@ public struct ComputedStyle
         FontSize = inherited.FontSize,
         FontWeight = inherited.FontWeight,
         LineHeight = inherited.LineHeight,
+        FontFamilyAtom = inherited.FontFamilyAtom,
         Opacity = NodeVisualStyle.Default.Opacity,
         ScaleX = 1f,
         ScaleY = 1f,
@@ -297,6 +308,7 @@ public struct ComputedStyle
             FontSize = visual.FontSize,
             FontWeight = DefaultFontWeight,
             LineHeight = DefaultLineHeight,
+            FontFamilyAtom = visual.FontFamilyAtom,
             Opacity = visual.Opacity,
             TranslateX = visual.TranslateX,
             TranslateY = visual.TranslateY,
@@ -1147,7 +1159,8 @@ internal sealed class ArenaStyleState
             TextColorRgba = parentVisual.TextColorRgba,
             FontSize = parentVisual.FontSize > 0f ? parentVisual.FontSize : NodeVisualStyle.Default.FontSize,
             FontWeight = ComputedStyle.DefaultFontWeight,
-            LineHeight = ComputedStyle.DefaultLineHeight
+            LineHeight = ComputedStyle.DefaultLineHeight,
+            FontFamilyAtom = parentVisual.FontFamilyAtom
         };
     }
 
@@ -1207,6 +1220,7 @@ internal sealed class ArenaStyleState
             if ((ruleExplicit & InheritedPropertyFlags.FontSize) == 0) _ruleComputed[idx].FontSize = inherited.FontSize;
             if ((ruleExplicit & InheritedPropertyFlags.FontWeight) == 0) _ruleComputed[idx].FontWeight = inherited.FontWeight;
             if ((ruleExplicit & InheritedPropertyFlags.LineHeight) == 0) _ruleComputed[idx].LineHeight = inherited.LineHeight;
+            if ((ruleExplicit & InheritedPropertyFlags.FontFamily) == 0) _ruleComputed[idx].FontFamilyAtom = inherited.FontFamilyAtom;
         }
 
         if (inlineStyle is null)
@@ -1377,6 +1391,21 @@ internal sealed class ArenaStyleState
             }
         }
 
+        if ((passMask & InheritedPropertyFlags.FontFamily) != 0)
+        {
+            if (next.FontFamilyAtom != sourceStyle.FontFamilyAtom || visual.FontFamilyAtom != sourceStyle.FontFamilyAtom)
+            {
+                next.FontFamilyAtom = sourceStyle.FontFamilyAtom;
+                visual.FontFamilyAtom = sourceStyle.FontFamilyAtom;
+                dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+                impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+            }
+            if ((ruleUpdateMask & InheritedPropertyFlags.FontFamily) != 0)
+            {
+                _ruleComputed[idx].FontFamilyAtom = sourceStyle.FontFamilyAtom;
+            }
+        }
+
         if (hasEmDependency)
         {
             // Re-resolve pending em-based lengths against the updated font size (and mark Style dirty if font-size itself used em).
@@ -1489,6 +1518,7 @@ internal sealed class ArenaStyleState
         if (previous.FontSize != next.FontSize) changed |= InheritedPropertyFlags.FontSize;
         if (previous.FontWeight != next.FontWeight) changed |= InheritedPropertyFlags.FontWeight;
         if (previous.LineHeight != next.LineHeight) changed |= InheritedPropertyFlags.LineHeight;
+        if (previous.FontFamilyAtom != next.FontFamilyAtom) changed |= InheritedPropertyFlags.FontFamily;
         return changed;
     }
 

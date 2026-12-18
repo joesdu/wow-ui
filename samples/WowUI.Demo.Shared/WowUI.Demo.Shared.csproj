@@ -6,6 +6,20 @@
   <ItemGroup>
     <AdditionalFiles Include="**\*.wowui" />
     <Watch Include="**\*.wowui" />
+    <AdditionalFiles Include="**\*.css;**\*.less"
+                     Exclude="bin\**;obj\**;wwwroot\**;node_modules\**;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+    <Watch Include="**\*.css;**\*.less"
+           Exclude="bin\**;obj\**;wwwroot\**;node_modules\**;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+    <AdditionalFiles Include="**\*.svg"
+                     Exclude="bin\**;obj\**;wwwroot\**;node_modules\**;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+    <Watch Include="**\*.svg"
+           Exclude="bin\**;obj\**;wwwroot\**;node_modules\**;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+    <UpToDateCheckInput Include="**\*.wowui;**\*.css;**\*.less;**\*.svg"
+                        Exclude="bin\**;obj\**;wwwroot\**;node_modules\**;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+  </ItemGroup>
+  <ItemGroup>
+    <CompilerVisibleProperty Include="ProjectDir" />
+    <CompilerVisibleProperty Include="MSBuildProjectDirectory" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\WowUI.Core\WowUI.Core.csproj" />

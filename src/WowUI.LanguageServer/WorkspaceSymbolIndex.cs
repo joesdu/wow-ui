@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using WowUI.Compiler.Core;
 
 namespace WowUI.LanguageServer;
@@ -10,12 +12,29 @@ internal enum ScriptMemberKind
     Type = 4
 }
 
+internal enum ComponentKind
+{
+    WowUi = 0,
+    PureCSharp = 1,
+    MixedPartial = 2,
+    SvgAsset = 3
+}
+
+internal enum ComponentResolutionStatus
+{
+    Resolved = 0,
+    NotFound = 1,
+    PathImportFailed = 2,
+    Ambiguous = 3
+}
+
 internal sealed record IndexedParam(
     string Name,
     string TypeName,
     string? DefaultExpression,
     LspRange Range,
-    LspRange NameRange);
+    LspRange NameRange,
+    LspRange? TypeRange = null);
 
 internal sealed record IndexedScriptMember(
     string Name,
@@ -26,7 +45,15 @@ internal sealed record IndexedScriptMember(
     LspRange NameRange,
     string? OwnerTypeName = null,
     int StartOffset = 0,
-    int EndOffset = 0);
+    int EndOffset = 0,
+    bool IsPublic = false,
+    bool IsStatic = false,
+    bool IsWritable = false,
+    bool IsReadOnlyProperty = false,
+    string? DefaultExpression = null,
+    string? SourceUri = null);
+
+internal sealed record IndexedSlot(string? Name, LspRange Range, string? SourceUri = null);
 
 internal sealed record IndexedCSharpType(
     string Name,
@@ -39,7 +66,47 @@ internal sealed record IndexedCSharpType(
     int BodyStartOffset,
     int BodyEndOffset,
     IReadOnlyList<string> BaseTypes,
-    IReadOnlyList<IndexedScriptMember> Members);
+    IReadOnlyList<IndexedScriptMember> Members,
+    bool IsAbstract = false,
+    bool IsStatic = false,
+    bool IsPartial = false,
+    int TypeParamCount = 0,
+    bool HasExplicitConstructors = false,
+    bool HasPublicParameterlessConstructor = true,
+    IReadOnlyList<IndexedSlot>? StaticSlots = null,
+    bool HasDefaultSlot = false,
+    bool HasDynamicSlots = false);
+
+internal sealed record IndexedCSharpFile(
+    string Uri,
+    string OriginalPath,
+    string NormalizedPath,
+    string SourceText,
+    string Namespace,
+    IReadOnlyList<string> Usings,
+    IReadOnlyDictionary<string, string> UsingAliases,
+    IReadOnlyList<IndexedCSharpType> Types,
+    bool IsOpenBuffer);
+
+internal sealed record IndexedStyleFile(
+    string Uri,
+    string OriginalPath,
+    string NormalizedPath,
+    string Lang,
+    string SourceText,
+    bool IsOpenBuffer,
+    IReadOnlyList<IndexedLessVariable> LessVariables,
+    IReadOnlyList<IndexedLessMixin> LessMixins);
+
+internal sealed record IndexedSvgDocument(
+    string Uri,
+    string FilePath,
+    string NormalizedPath,
+    string SourceText,
+    bool IsOpenBuffer,
+    SvgAssetDocument Document,
+    string DerivedExportName,
+    string GeneratedFullTypeName);
 
 internal sealed record IndexedLessVariable(
     string Name,
@@ -57,8 +124,6 @@ internal sealed record IndexedLessMixin(
     int ScopeStartOffset,
     int ScopeEndOffset);
 
-internal sealed record IndexedSlot(string? Name, LspRange Range);
-
 internal sealed record IndexedLoopVariable(
     string Name,
     string SourceExpression,
@@ -67,16 +132,109 @@ internal sealed record IndexedLoopVariable(
     int ScopeEndOffset,
     LspRange NameRange);
 
+internal sealed record ComponentContractMember(
+    string Name,
+    string TypeName,
+    bool IsNullable,
+    bool IsWritable,
+    bool IsEventDelegate,
+    bool IsAsyncDelegate,
+    bool IsSyncActionDelegate,
+    string? DefaultExpression,
+    string SourceUri,
+    LspRange Range,
+    LspRange NameRange,
+    bool IsFromParam = false);
+
+internal sealed class ComponentContract
+{
+    public ComponentKind Kind { get; }
+    public string Name { get; }
+    public string Namespace { get; }
+    public string FullName { get; }
+    public string PrimaryUri { get; }
+    public LspRange PrimaryRange { get; }
+    public LspRange DeclarationNameRange { get; }
+    public IReadOnlyList<string> AllSourceUris { get; }
+    public bool HasParameterlessConstructor { get; }
+    public bool IsGeneric { get; }
+    public int TypeParamCount { get; }
+    public IReadOnlyList<ComponentContractMember> Parameters { get; }
+    public IReadOnlyList<ComponentContractMember> ReadOnlyProperties { get; }
+    public IReadOnlyList<IndexedScriptMember> CodeBehindMembers { get; }
+    public IReadOnlyList<IndexedSlot> StaticSlots { get; }
+    public bool HasDefaultSlot { get; }
+    public bool HasDynamicSlots { get; }
+    public IndexedWowDocument? WowDocument { get; }
+    public IReadOnlyList<IndexedCSharpType> PartialCSharpTypes { get; }
+    public IndexedSvgDocument? SvgDocument { get; }
+
+    public ComponentContract(
+        ComponentKind kind,
+        string name,
+        string @namespace,
+        string primaryUri,
+        LspRange primaryRange,
+        LspRange declarationNameRange,
+        IReadOnlyList<string> allSourceUris,
+        bool hasParameterlessConstructor,
+        int typeParamCount,
+        IReadOnlyList<ComponentContractMember> parameters,
+        IReadOnlyList<ComponentContractMember> readOnlyProperties,
+        IReadOnlyList<IndexedScriptMember> codeBehindMembers,
+        IReadOnlyList<IndexedSlot> staticSlots,
+        bool hasDefaultSlot,
+        bool hasDynamicSlots,
+        IndexedWowDocument? wowDocument,
+        IReadOnlyList<IndexedCSharpType> partialCSharpTypes,
+        IndexedSvgDocument? svgDocument = null,
+        string? fullNameOverride = null)
+    {
+        Kind = kind;
+        Name = name;
+        Namespace = @namespace;
+        FullName = !string.IsNullOrEmpty(fullNameOverride)
+            ? fullNameOverride
+            : (string.IsNullOrEmpty(@namespace) ? name : $"{@namespace}.{name}");
+        PrimaryUri = primaryUri;
+        PrimaryRange = primaryRange;
+        DeclarationNameRange = declarationNameRange;
+        AllSourceUris = allSourceUris;
+        HasParameterlessConstructor = hasParameterlessConstructor;
+        TypeParamCount = typeParamCount;
+        IsGeneric = typeParamCount > 0;
+        Parameters = parameters;
+        ReadOnlyProperties = readOnlyProperties;
+        CodeBehindMembers = codeBehindMembers;
+        StaticSlots = staticSlots;
+        HasDefaultSlot = hasDefaultSlot;
+        HasDynamicSlots = hasDynamicSlots;
+        WowDocument = wowDocument;
+        PartialCSharpTypes = partialCSharpTypes;
+        SvgDocument = svgDocument;
+    }
+}
+
+internal sealed record ComponentResolutionResult(
+    ComponentResolutionStatus Status,
+    ComponentContract? Contract = null,
+    IReadOnlyList<ComponentContract>? AmbiguousCandidates = null,
+    string? FailedImportPath = null);
+
 internal sealed class IndexedWowDocument
 {
     public string Uri { get; }
     public string FilePath { get; }
+    public string NormalizedPath { get; }
+    public string SourceText { get; }
+    public bool IsOpenBuffer { get; }
     public string ComponentName { get; }
     public string Namespace { get; }
     public string FullName { get; }
     public string StyleTokenType { get; }
     public string StyleLang { get; }
     public LspRange ComponentRange { get; }
+    public LspRange DeclarationNameRange { get; }
     public WowUiDocument Ast { get; }
     public IReadOnlyList<IndexedParam> Params { get; }
     public IReadOnlyList<IndexedScriptMember> ScriptMembers { get; }
@@ -89,8 +247,12 @@ internal sealed class IndexedWowDocument
     public IndexedWowDocument(
         string uri,
         string filePath,
+        string normalizedPath,
+        string sourceText,
+        bool isOpenBuffer,
         WowUiDocument ast,
         LspRange componentRange,
+        LspRange declarationNameRange,
         IReadOnlyList<IndexedParam> @params,
         IReadOnlyList<IndexedScriptMember> scriptMembers,
         IReadOnlyList<IndexedLessVariable> lessVariables,
@@ -101,6 +263,9 @@ internal sealed class IndexedWowDocument
     {
         Uri = uri;
         FilePath = filePath;
+        NormalizedPath = normalizedPath;
+        SourceText = sourceText;
+        IsOpenBuffer = isOpenBuffer;
         Ast = ast;
         ComponentName = ast.ComponentName;
         Namespace = ast.Namespace;
@@ -108,6 +273,7 @@ internal sealed class IndexedWowDocument
         StyleTokenType = string.IsNullOrWhiteSpace(ast.StyleTokenType) ? "AliasToken" : ast.StyleTokenType!.Trim();
         StyleLang = ast.StyleLang;
         ComponentRange = componentRange;
+        DeclarationNameRange = declarationNameRange;
         Params = @params;
         ScriptMembers = scriptMembers;
         NestedTypes = nestedTypes ?? [];
@@ -119,11 +285,13 @@ internal sealed class IndexedWowDocument
 }
 
 /// <summary>
-/// Zero-reflection workspace and per-file symbol index scanning <c>.wowui</c> files on disk and open editor buffers.
-/// Indexes custom PascalCase components, <c>@param</c> declarations, <c>&lt;script&gt;</c> C# members,
-/// LESS <c>@var</c> and <c>.mixin()</c> definitions, <c>&lt;slot&gt;</c> outlets, and <c>@for</c> loop variables.
+/// Zero-reflection bidirectional workspace and open-buffer symbol index across <c>.wowui</c>, <c>.cs</c>,
+/// <c>.css</c>, and <c>.less</c> files. Implements <see cref="IWowUiExternalFileResolver"/> so unsaved buffers
+/// override disk immediately without manual builds, and merges <c>.wowui</c> declarations, partial <c>.wowui.cs</c>
+/// code-behind, pure C# <c>WowComponent</c>/<c>DeclarativeComponent</c> classes, and inherited members into
+/// unified <see cref="ComponentContract"/> records.
 /// </summary>
-internal sealed class WorkspaceSymbolIndex
+internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
 {
     private static readonly HashSet<string> SkippedDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -144,14 +312,54 @@ internal sealed class WorkspaceSymbolIndex
         "lock", "checked", "unchecked", "yield", "namespace", "get", "set", "init", "add", "remove"
     };
 
-    private readonly Dictionary<string, IndexedWowDocument> _byKey = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, List<IndexedCSharpType>> _csTypesByName = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _indexedCsFiles = new(StringComparer.OrdinalIgnoreCase);
-    private int _indexedCsFileCount;
-    private const int MaxWorkspaceCsFiles = 600;
-    private const int MaxCsFileBytes = 256 * 1024;
+    internal static readonly HashSet<string> FrameworkInternalProperties = new(StringComparer.Ordinal)
+    {
+        "DefaultSlot", "RootNode", "MountedChildren", "StyleKey",
+        "IsStyleScoped", "ActiveStyleSheet", "UnmountToken", "ComponentStyleKey"
+    };
 
+    private static readonly HashSet<string> KnownComponentBaseTypes = new(StringComparer.Ordinal)
+    {
+        "WowComponent", "DeclarativeComponent", "AntComponentBase"
+    };
+
+    private static readonly HashSet<string> KnownNonInpcTypes = new(StringComparer.Ordinal)
+    {
+        "string", "String", "int", "Int32", "long", "Int64", "float", "Single", "double", "Double",
+        "decimal", "Decimal", "bool", "Boolean", "byte", "Byte", "short", "Int16", "uint", "UInt32",
+        "ulong", "UInt64", "char", "Char", "Guid", "DateTime", "TimeSpan", "NodeId", "ColorRgba",
+        "Task", "ValueTask", "Action", "Func", "CancellationToken"
+    };
+
+    private const int MaxWorkspaceCsFiles = 4000;
+    private const int MaxCsFileBytes = 512 * 1024;
+    private const int MaxStyleFileBytes = 512 * 1024;
+    private const int MaxWorkspaceSvgFiles = 4000;
+    private const int MaxSvgFileBytes = 512 * 1024;
+    private const string SvgGeneratedNamespace = "WowUI.Generated.Svg";
+
+    private readonly List<string> _workspaceRoots = [];
+    private readonly Dictionary<string, IndexedWowDocument> _byKey = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (string OriginalPath, string Text)> _pendingWowFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, IndexedCSharpFile> _csFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, List<IndexedCSharpType>> _csTypesByName = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IndexedStyleFile> _styleFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, IndexedSvgDocument> _svgByKey = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _openSvgBuffers = new(StringComparer.OrdinalIgnoreCase);
+
+    private int _mutationVersion;
+    private int _cachedContractsVersion = -1;
+    private List<ComponentContract>? _cachedContracts;
+    private Dictionary<string, List<ComponentContract>>? _cachedContractsByFullName;
+    private Dictionary<string, List<ComponentContract>>? _cachedContractsByName;
+
+    public string? ProjectRoot => _workspaceRoots.Count > 0 ? _workspaceRoots[0] : null;
+    public IReadOnlyList<string> WorkspaceRoots => _workspaceRoots;
     public IEnumerable<IndexedWowDocument> AllDocuments => _byKey.Values;
+    public IEnumerable<IndexedCSharpFile> AllCSharpFiles => _csFiles.Values;
+    public IEnumerable<IndexedStyleFile> AllStyleFiles => _styleFiles.Values;
+    public IEnumerable<IndexedSvgDocument> AllSvgDocuments => _svgByKey.Values;
+
     public IEnumerable<IndexedCSharpType> AllWorkspaceCSharpTypes
     {
         get
@@ -163,76 +371,128 @@ internal sealed class WorkspaceSymbolIndex
         }
     }
 
-    public IndexedCSharpType? ResolveCSharpType(IndexedWowDocument? fromDoc, string rawTypeName)
+    // =========================================================================
+    // IWowUiExternalFileResolver implementation (open buffers override disk)
+    // =========================================================================
+
+    public WowPathResolutionResult ResolvePath(string importingFilePath, string relativeImportPath)
     {
-        var simple = StripTypeDecorators(rawTypeName);
-        if (string.IsNullOrEmpty(simple)) return null;
+        var effectiveRoot = FindContainingWorkspaceRoot(importingFilePath);
+        var knownPaths = CollectKnownImportableOriginalPaths();
+        return WowUiPathResolver.ResolveAgainstKnownFiles(importingFilePath, relativeImportPath, effectiveRoot, knownPaths);
+    }
 
-        // 1. Prefer nested types declared in the active .wowui file
-        if (fromDoc is not null)
+    public bool TryGetFileText(string normalizedPath, out string text)
+    {
+        var key = NormalizeKey(normalizedPath);
+        if (_byKey.TryGetValue(key, out var wowDoc))
         {
-            for (var i = 0; i < fromDoc.NestedTypes.Count; i++)
-            {
-                if (string.Equals(fromDoc.NestedTypes[i].Name, simple, StringComparison.Ordinal))
-                {
-                    return fromDoc.NestedTypes[i];
-                }
-            }
+            text = wowDoc.SourceText;
+            return true;
+        }
+        if (_pendingWowFiles.TryGetValue(key, out var pending))
+        {
+            text = pending.Text;
+            return true;
+        }
+        if (_styleFiles.TryGetValue(key, out var styleFile))
+        {
+            text = styleFile.SourceText;
+            return true;
+        }
+        if (_openSvgBuffers.TryGetValue(key, out var openSvgText))
+        {
+            text = openSvgText;
+            return true;
+        }
+        if (_svgByKey.TryGetValue(key, out var svgDoc))
+        {
+            text = svgDoc.SourceText;
+            return true;
+        }
+        if (_csFiles.TryGetValue(key, out var csFile))
+        {
+            text = csFile.SourceText;
+            return true;
         }
 
-        // 2. Workspace .cs files (prefer matching namespace / @using)
-        if (_csTypesByName.TryGetValue(simple, out var candidates) && candidates.Count > 0)
-        {
-            if (candidates.Count == 1 || fromDoc is null)
-            {
-                return candidates[0];
-            }
+        text = string.Empty;
+        return false;
+    }
 
-            for (var i = 0; i < candidates.Count; i++)
-            {
-                if (string.Equals(candidates[i].Namespace, fromDoc.Namespace, StringComparison.Ordinal))
-                {
-                    return candidates[i];
-                }
-            }
-            for (var i = 0; i < candidates.Count; i++)
-            {
-                if (fromDoc.Ast.Usings.Contains(candidates[i].Namespace))
-                {
-                    return candidates[i];
-                }
-            }
-            return candidates[0];
+    public bool TryGetStyleText(string normalizedPath, out string text)
+    {
+        var key = NormalizeKey(normalizedPath);
+        if (_styleFiles.TryGetValue(key, out var styleFile))
+        {
+            text = styleFile.SourceText;
+            return true;
+        }
+        text = string.Empty;
+        return false;
+    }
+
+    private string? FindContainingWorkspaceRoot(string importingFilePath)
+    {
+        if (_workspaceRoots.Count == 0 || string.IsNullOrWhiteSpace(importingFilePath))
+        {
+            return null;
         }
 
-        // 3. Nested types in other open/workspace .wowui files
-        foreach (var doc in _byKey.Values)
+        var normImporter = WowUiPathResolver.NormalizePath(importingFilePath);
+        for (var i = 0; i < _workspaceRoots.Count; i++)
         {
-            for (var i = 0; i < doc.NestedTypes.Count; i++)
+            var root = _workspaceRoots[i].TrimEnd('/');
+            if (normImporter.Length > root.Length &&
+                normImporter.StartsWith(root, StringComparison.OrdinalIgnoreCase) &&
+                normImporter[root.Length] == '/')
             {
-                if (string.Equals(doc.NestedTypes[i].Name, simple, StringComparison.Ordinal))
-                {
-                    return doc.NestedTypes[i];
-                }
+                return _workspaceRoots[i];
             }
         }
 
         return null;
     }
 
-    internal static string StripTypeDecorators(string rawTypeName)
+    private List<string> CollectKnownImportableOriginalPaths()
     {
-        if (string.IsNullOrWhiteSpace(rawTypeName)) return string.Empty;
-        var s = rawTypeName.Trim();
-        var lt = s.IndexOf('<');
-        if (lt >= 0) s = s.Substring(0, lt);
-        var br = s.IndexOf('[');
-        if (br >= 0) s = s.Substring(0, br);
-        s = s.TrimEnd('?', ' ');
-        var dot = s.LastIndexOf('.');
-        if (dot >= 0 && dot + 1 < s.Length) s = s.Substring(dot + 1);
-        return s.Trim();
+        var list = new List<string>(_byKey.Count + _styleFiles.Count + _svgByKey.Count + _pendingWowFiles.Count);
+        foreach (var doc in _byKey.Values)
+        {
+            if (!string.IsNullOrWhiteSpace(doc.FilePath))
+            {
+                list.Add(doc.FilePath);
+            }
+        }
+        foreach (var kv in _pendingWowFiles)
+        {
+            if (!_byKey.ContainsKey(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value.OriginalPath))
+            {
+                list.Add(kv.Value.OriginalPath);
+            }
+        }
+        foreach (var sf in _styleFiles.Values)
+        {
+            if (!string.IsNullOrWhiteSpace(sf.OriginalPath))
+            {
+                list.Add(sf.OriginalPath);
+            }
+        }
+        foreach (var svg in _svgByKey.Values)
+        {
+            if (!string.IsNullOrWhiteSpace(svg.FilePath))
+            {
+                list.Add(svg.FilePath);
+            }
+        }
+        return list;
     }
+
+    public IReadOnlyList<string> GetKnownImportableFiles() => CollectKnownImportableOriginalPaths();
+
+    // =========================================================================
+    // Workspace scanning & live multi-file buffer updates
+    // =========================================================================
 
     public void ScanWorkspace(string? rootUriOrPath)
     {
@@ -242,30 +502,151 @@ internal sealed class WorkspaceSymbolIndex
             return;
         }
 
-        ScanDirectory(rootPath);
+        var fullRoot = Path.GetFullPath(rootPath);
+        var normRoot = WowUiPathResolver.NormalizePath(fullRoot);
+        var alreadyTracked = false;
+        for (var i = 0; i < _workspaceRoots.Count; i++)
+        {
+            if (string.Equals(_workspaceRoots[i], normRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                alreadyTracked = true;
+                break;
+            }
+        }
+        if (!alreadyTracked)
+        {
+            _workspaceRoots.Add(normRoot);
+        }
+
+        var wowFiles = new List<string>();
+        var csFiles = new List<string>();
+        var styleFiles = new List<string>();
+        var svgFiles = new List<string>();
+        CollectWorkspaceFiles(fullRoot, wowFiles, csFiles, styleFiles, svgFiles);
+
+        // Phase 1: Index .css/.less styles, .svg vector assets, and .cs files, and stage .wowui texts so path imports resolve during phase 2
+        for (var i = 0; i < styleFiles.Count; i++)
+        {
+            var file = styleFiles[i];
+            var fullPath = Path.GetFullPath(file);
+            var key = NormalizeKey(fullPath);
+            if (_styleFiles.TryGetValue(key, out var existing) && existing.IsOpenBuffer) continue;
+
+            try
+            {
+                using var handle = File.OpenHandle(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                if (RandomAccess.GetLength(handle) > MaxStyleFileBytes) continue;
+                var text = File.ReadAllText(fullPath);
+                IndexStyleDocumentCore(new Uri(fullPath).AbsoluteUri, fullPath, text, isOpenBuffer: false);
+            }
+            catch (IOException)
+            {
+                // Ignore transiently locked files during workspace scan.
+            }
+        }
+
+        var svgCount = _svgByKey.Count;
+        for (var i = 0; i < svgFiles.Count && svgCount < MaxWorkspaceSvgFiles; i++)
+        {
+            var file = svgFiles[i];
+            var fullPath = Path.GetFullPath(file);
+            var key = NormalizeKey(fullPath);
+            if (_openSvgBuffers.ContainsKey(key) || (_svgByKey.TryGetValue(key, out var existingSvg) && existingSvg.IsOpenBuffer)) continue;
+            if (_svgByKey.ContainsKey(key)) continue;
+
+            try
+            {
+                using var handle = File.OpenHandle(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                if (RandomAccess.GetLength(handle) > MaxSvgFileBytes) continue;
+                var text = File.ReadAllText(fullPath);
+                IndexSvgDocumentCore(new Uri(fullPath).AbsoluteUri, fullPath, text, isOpenBuffer: false);
+                svgCount++;
+            }
+            catch (IOException)
+            {
+                // Ignore transiently locked files during workspace scan.
+            }
+        }
+
+        var csCount = _csFiles.Count;
+        for (var i = 0; i < csFiles.Count && csCount < MaxWorkspaceCsFiles; i++)
+        {
+            var file = csFiles[i];
+            var fullPath = Path.GetFullPath(file);
+            var key = NormalizeKey(fullPath);
+            if (_csFiles.TryGetValue(key, out var existing) && existing.IsOpenBuffer) continue;
+            if (_csFiles.ContainsKey(key)) continue;
+
+            try
+            {
+                using var handle = File.OpenHandle(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                if (RandomAccess.GetLength(handle) > MaxCsFileBytes) continue;
+                var text = File.ReadAllText(fullPath);
+                IndexCSharpDocumentCore(new Uri(fullPath).AbsoluteUri, fullPath, text, isOpenBuffer: false);
+                csCount++;
+            }
+            catch (IOException)
+            {
+                // Ignore transiently locked files during workspace scan.
+            }
+        }
+
+        var stagedWow = new List<(string Uri, string FullPath, string Key, string Text)>(wowFiles.Count);
+        for (var i = 0; i < wowFiles.Count; i++)
+        {
+            var fullPath = Path.GetFullPath(wowFiles[i]);
+            var key = NormalizeKey(fullPath);
+            if (_byKey.TryGetValue(key, out var existing) && existing.IsOpenBuffer) continue;
+            if (_byKey.ContainsKey(key)) continue;
+
+            try
+            {
+                var text = File.ReadAllText(fullPath);
+                _pendingWowFiles[key] = (fullPath, text);
+                stagedWow.Add((new Uri(fullPath).AbsoluteUri, fullPath, key, text));
+            }
+            catch (IOException)
+            {
+                // Ignore transiently locked files during workspace scan.
+            }
+        }
+
+        // Phase 2: Parse all staged .wowui files with full external file resolution available
+        for (var i = 0; i < stagedWow.Count; i++)
+        {
+            var item = stagedWow[i];
+            var buffer = new IncrementalTextBuffer(item.Text);
+            var ast = WowUiParser.Parse(item.FullPath, item.Text, this);
+            _byKey[item.Key] = BuildIndexedDocument(item.Uri, item.FullPath, item.Key, item.Text, isOpenBuffer: false, buffer, ast);
+        }
+        _pendingWowFiles.Clear();
+        InvalidateContracts();
     }
 
-    public IndexedWowDocument IndexDocument(string uri, IncrementalTextBuffer buffer, WowUiDocument ast)
+    public IndexedWowDocument IndexDocument(string uri, IncrementalTextBuffer buffer, WowUiDocument ast, bool isOpenBuffer = true)
     {
         var filePath = TryToLocalPath(uri) ?? uri;
-        var indexed = BuildIndexedDocument(uri, filePath, buffer, ast);
-        _byKey[NormalizeKey(uri)] = indexed;
+        var key = NormalizeKey(filePath);
+        var indexed = BuildIndexedDocument(uri, filePath, key, buffer.Text, isOpenBuffer, buffer, ast);
+        _byKey[key] = indexed;
+        InvalidateContracts();
         return indexed;
     }
 
     public void RemoveDocument(string uri)
     {
-        var key = NormalizeKey(uri);
-        var localPath = TryToLocalPath(uri);
-        if (!string.IsNullOrEmpty(localPath) && File.Exists(localPath))
+        var filePath = TryToLocalPath(uri) ?? uri;
+        var key = NormalizeKey(filePath);
+        if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
         {
-            // Keep workspace disk copy indexed when editor tab closes.
             try
             {
-                var diskText = File.ReadAllText(localPath);
+                var fullPath = Path.GetFullPath(filePath);
+                var diskText = File.ReadAllText(fullPath);
                 var buf = new IncrementalTextBuffer(diskText);
-                var ast = WowUiParser.Parse(localPath, diskText);
-                _byKey[key] = BuildIndexedDocument(uri, localPath, buf, ast);
+                var ast = WowUiParser.Parse(fullPath, diskText, this);
+                _byKey[key] = BuildIndexedDocument(uri, fullPath, key, diskText, isOpenBuffer: false, buf, ast);
+                InvalidateContracts();
                 return;
             }
             catch (IOException)
@@ -274,147 +655,1582 @@ internal sealed class WorkspaceSymbolIndex
             }
         }
 
-        _byKey.Remove(key);
+        if (_byKey.Remove(key))
+        {
+            InvalidateContracts();
+        }
     }
 
-    public bool TryGet(string uri, out IndexedWowDocument? indexed)
-        => _byKey.TryGetValue(NormalizeKey(uri), out indexed);
+    public IndexedCSharpFile IndexCSharpDocument(string uri, string text, bool isOpenBuffer = true)
+    {
+        var filePath = TryToLocalPath(uri) ?? uri;
+        var entry = IndexCSharpDocumentCore(uri, filePath, text ?? string.Empty, isOpenBuffer);
+        InvalidateContracts();
+        return entry;
+    }
+
+    public void RemoveCSharpDocument(string uri)
+    {
+        var filePath = TryToLocalPath(uri) ?? uri;
+        var key = NormalizeKey(filePath);
+        if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
+        {
+            try
+            {
+                var fullPath = Path.GetFullPath(filePath);
+                var diskText = File.ReadAllText(fullPath);
+                IndexCSharpDocumentCore(uri, fullPath, diskText, isOpenBuffer: false);
+                InvalidateContracts();
+                return;
+            }
+            catch (IOException)
+            {
+                // Fall through to remove stale entry.
+            }
+        }
+
+        RemoveCSharpFileByKey(key);
+        InvalidateContracts();
+    }
+
+    public IndexedStyleFile IndexStyleDocument(string uri, string text, bool isOpenBuffer = true)
+    {
+        var filePath = TryToLocalPath(uri) ?? uri;
+        var entry = IndexStyleDocumentCore(uri, filePath, text ?? string.Empty, isOpenBuffer);
+        InvalidateContracts();
+        return entry;
+    }
+
+    public void RemoveStyleDocument(string uri)
+    {
+        var filePath = TryToLocalPath(uri) ?? uri;
+        var key = NormalizeKey(filePath);
+        if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
+        {
+            try
+            {
+                var fullPath = Path.GetFullPath(filePath);
+                var diskText = File.ReadAllText(fullPath);
+                IndexStyleDocumentCore(uri, fullPath, diskText, isOpenBuffer: false);
+                InvalidateContracts();
+                return;
+            }
+            catch (IOException)
+            {
+                // Fall through to remove stale entry.
+            }
+        }
+
+        if (_styleFiles.Remove(key))
+        {
+            InvalidateContracts();
+        }
+    }
+
+    public IndexedSvgDocument IndexSvgDocument(string uri, string text, bool isOpenBuffer = true)
+    {
+        var filePath = TryToLocalPath(uri) ?? uri;
+        var entry = IndexSvgDocumentCore(uri, filePath, text ?? string.Empty, isOpenBuffer);
+        InvalidateContracts();
+        return entry;
+    }
+
+    public void RemoveSvgDocument(string uri)
+    {
+        var filePath = TryToLocalPath(uri) ?? uri;
+        var key = NormalizeKey(filePath);
+        _openSvgBuffers.Remove(key);
+
+        if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
+        {
+            try
+            {
+                var fullPath = Path.GetFullPath(filePath);
+                using var handle = File.OpenHandle(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                if (RandomAccess.GetLength(handle) <= MaxSvgFileBytes)
+                {
+                    var diskText = File.ReadAllText(fullPath);
+                    IndexSvgDocumentCore(uri, fullPath, diskText, isOpenBuffer: false);
+                    InvalidateContracts();
+                    return;
+                }
+            }
+            catch (IOException)
+            {
+                // Fall through to remove stale entry.
+            }
+        }
+
+        if (_svgByKey.Remove(key))
+        {
+            InvalidateContracts();
+        }
+    }
+
+    public void RefreshWatchedFileFromDisk(string uri, int changeType)
+    {
+        var filePath = TryToLocalPath(uri);
+        if (string.IsNullOrEmpty(filePath)) return;
+        var key = NormalizeKey(filePath);
+
+        if (IsWowUiPath(filePath))
+        {
+            if (_byKey.TryGetValue(key, out var openDoc) && openDoc.IsOpenBuffer)
+            {
+                return; // Open unsaved buffer overrides disk.
+            }
+
+            if (changeType == 3 || !File.Exists(filePath))
+            {
+                if (_byKey.Remove(key)) InvalidateContracts();
+                return;
+            }
+
+            try
+            {
+                var fullPath = Path.GetFullPath(filePath);
+                var text = File.ReadAllText(fullPath);
+                var buf = new IncrementalTextBuffer(text);
+                var ast = WowUiParser.Parse(fullPath, text, this);
+                _byKey[key] = BuildIndexedDocument(new Uri(fullPath).AbsoluteUri, fullPath, key, text, isOpenBuffer: false, buf, ast);
+                InvalidateContracts();
+            }
+            catch (IOException) { }
+            return;
+        }
+
+        if (IsCSharpPath(filePath))
+        {
+            if (_csFiles.TryGetValue(key, out var openCs) && openCs.IsOpenBuffer)
+            {
+                return;
+            }
+
+            if (changeType == 3 || !File.Exists(filePath))
+            {
+                RemoveCSharpFileByKey(key);
+                InvalidateContracts();
+                return;
+            }
+
+            var fileName = Path.GetFileName(filePath);
+            if (fileName.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".Designer.cs", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            try
+            {
+                var fullPath = Path.GetFullPath(filePath);
+                using var handle = File.OpenHandle(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                if (RandomAccess.GetLength(handle) > MaxCsFileBytes) return;
+                var text = File.ReadAllText(fullPath);
+                IndexCSharpDocumentCore(new Uri(fullPath).AbsoluteUri, fullPath, text, isOpenBuffer: false);
+                InvalidateContracts();
+            }
+            catch (IOException) { }
+            return;
+        }
+
+        if (IsStylePath(filePath))
+        {
+            if (_styleFiles.TryGetValue(key, out var openStyle) && openStyle.IsOpenBuffer)
+            {
+                return;
+            }
+
+            if (changeType == 3 || !File.Exists(filePath))
+            {
+                if (_styleFiles.Remove(key)) InvalidateContracts();
+                return;
+            }
+
+            try
+            {
+                var fullPath = Path.GetFullPath(filePath);
+                using var handle = File.OpenHandle(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                if (RandomAccess.GetLength(handle) > MaxStyleFileBytes) return;
+                var text = File.ReadAllText(fullPath);
+                IndexStyleDocumentCore(new Uri(fullPath).AbsoluteUri, fullPath, text, isOpenBuffer: false);
+                InvalidateContracts();
+            }
+            catch (IOException) { }
+            return;
+        }
+
+        if (IsSvgPath(filePath))
+        {
+            if (_openSvgBuffers.ContainsKey(key) || (_svgByKey.TryGetValue(key, out var openSvg) && openSvg.IsOpenBuffer))
+            {
+                return;
+            }
+
+            if (changeType == 3 || !File.Exists(filePath))
+            {
+                if (_svgByKey.Remove(key)) InvalidateContracts();
+                return;
+            }
+
+            try
+            {
+                var fullPath = Path.GetFullPath(filePath);
+                using var handle = File.OpenHandle(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                if (RandomAccess.GetLength(handle) > MaxSvgFileBytes) return;
+                var text = File.ReadAllText(fullPath);
+                IndexSvgDocumentCore(new Uri(fullPath).AbsoluteUri, fullPath, text, isOpenBuffer: false);
+                InvalidateContracts();
+            }
+            catch (IOException) { }
+        }
+    }
+
+    public bool TryGet(string uriOrPath, out IndexedWowDocument? indexed)
+        => _byKey.TryGetValue(NormalizeKey(uriOrPath), out indexed);
+
+    public bool TryGetCSharpFile(string uriOrPath, out IndexedCSharpFile? csFile)
+        => _csFiles.TryGetValue(NormalizeKey(uriOrPath), out csFile);
+
+    public bool TryGetStyleFile(string uriOrPath, out IndexedStyleFile? styleFile)
+        => _styleFiles.TryGetValue(NormalizeKey(uriOrPath), out styleFile);
+
+    public bool TryGetSvgDocument(string uriOrPath, out IndexedSvgDocument? svgDoc)
+        => _svgByKey.TryGetValue(NormalizeKey(uriOrPath), out svgDoc);
+
+    // =========================================================================
+    // C# Type & Partial Fragment Resolution
+    // =========================================================================
+
+    public IReadOnlyList<IndexedCSharpType> ResolveAllCSharpTypeParts(IndexedWowDocument? fromDoc, string rawTypeName)
+    {
+        var simple = StripTypeDecorators(rawTypeName);
+        if (string.IsNullOrEmpty(simple)) return [];
+
+        // Resolve @using Alias = Ns.Type;
+        string? explicitNamespace = null;
+        if (fromDoc is not null)
+        {
+            for (var i = 0; i < fromDoc.Ast.UsingDirectives.Count; i++)
+            {
+                var ud = fromDoc.Ast.UsingDirectives[i];
+                if (ud.IsAlias && string.Equals(ud.Alias, simple, StringComparison.Ordinal))
+                {
+                    var target = ud.Target.Trim();
+                    var lastDot = target.LastIndexOf('.');
+                    if (lastDot > 0)
+                    {
+                        explicitNamespace = target.Substring(0, lastDot);
+                        simple = StripTypeDecorators(target.Substring(lastDot + 1));
+                    }
+                    else
+                    {
+                        simple = StripTypeDecorators(target);
+                    }
+                    break;
+                }
+            }
+        }
+
+        // 1. Nested types in active .wowui file
+        if (fromDoc is not null && explicitNamespace is null)
+        {
+            List<IndexedCSharpType>? nestedMatches = null;
+            for (var i = 0; i < fromDoc.NestedTypes.Count; i++)
+            {
+                if (string.Equals(fromDoc.NestedTypes[i].Name, simple, StringComparison.Ordinal))
+                {
+                    nestedMatches ??= [];
+                    nestedMatches.Add(fromDoc.NestedTypes[i]);
+                }
+            }
+            if (nestedMatches is not null) return nestedMatches;
+        }
+
+        // 2. Workspace .cs files (merge all partial fragments in the chosen namespace!)
+        if (_csTypesByName.TryGetValue(simple, out var candidates) && candidates.Count > 0)
+        {
+            if (explicitNamespace is not null)
+            {
+                var exact = FilterByNamespace(candidates, explicitNamespace);
+                if (exact.Count > 0) return exact;
+            }
+
+            if (fromDoc is not null)
+            {
+                var sameNs = FilterByNamespace(candidates, fromDoc.Namespace);
+                if (sameNs.Count > 0) return sameNs;
+
+                for (var i = 0; i < fromDoc.Ast.Usings.Count; i++)
+                {
+                    var usingNs = FilterByNamespace(candidates, fromDoc.Ast.Usings[i]);
+                    if (usingNs.Count > 0) return usingNs;
+                }
+
+                for (var i = 0; i < fromDoc.Ast.Imports.Count; i++)
+                {
+                    var imp = fromDoc.Ast.Imports[i];
+                    if (imp.Kind == WowImportKind.NamespaceOrType && !imp.IsAlias)
+                    {
+                        var impNs = FilterByNamespace(candidates, imp.Target);
+                        if (impNs.Count > 0) return impNs;
+                    }
+                }
+            }
+
+            var chosenNs = candidates[0].Namespace;
+            return FilterByNamespace(candidates, chosenNs);
+        }
+
+        // 3. Nested types in other open/workspace .wowui files
+        foreach (var doc in _byKey.Values)
+        {
+            for (var i = 0; i < doc.NestedTypes.Count; i++)
+            {
+                if (string.Equals(doc.NestedTypes[i].Name, simple, StringComparison.Ordinal))
+                {
+                    return [doc.NestedTypes[i]];
+                }
+            }
+        }
+
+        return [];
+    }
+
+    public IndexedCSharpType? ResolveCSharpType(IndexedWowDocument? fromDoc, string rawTypeName)
+    {
+        var parts = ResolveAllCSharpTypeParts(fromDoc, rawTypeName);
+        return parts.Count > 0 ? parts[0] : null;
+    }
+
+    public IReadOnlyList<IndexedCSharpType> GetPartialCSharpFragments(string @namespace, string typeName)
+    {
+        if (!_csTypesByName.TryGetValue(typeName, out var candidates) || candidates.Count == 0)
+        {
+            return [];
+        }
+
+        var result = new List<IndexedCSharpType>();
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            var c = candidates[i];
+            if (string.Equals(c.Namespace, @namespace, StringComparison.Ordinal))
+            {
+                result.Add(c);
+            }
+        }
+        return result;
+    }
+
+    public IReadOnlyList<IndexedScriptMember> GetCodeBehindMembers(IndexedWowDocument indexed)
+    {
+        var partials = GetPartialCSharpFragments(indexed.Namespace, indexed.ComponentName);
+        if (partials.Count == 0) return [];
+
+        var list = new List<IndexedScriptMember>();
+        for (var i = 0; i < partials.Count; i++)
+        {
+            var p = partials[i];
+            for (var m = 0; m < p.Members.Count; m++)
+            {
+                list.Add(p.Members[m]);
+            }
+        }
+        return list;
+    }
+
+    // =========================================================================
+    // Unified Bidirectional Component Contract & Strict Resolution
+    // =========================================================================
+
+    public IReadOnlyList<ComponentContract> GetAllComponentContracts()
+    {
+        EnsureContractsBuilt();
+        return _cachedContracts!;
+    }
+
+    public ComponentContract? GetContractForWowDocument(IndexedWowDocument doc)
+    {
+        EnsureContractsBuilt();
+        if (_cachedContractsByFullName!.TryGetValue(doc.FullName, out var list))
+        {
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (list[i].WowDocument is not null &&
+                    string.Equals(list[i].WowDocument!.NormalizedPath, doc.NormalizedPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    return list[i];
+                }
+            }
+            if (list.Count > 0) return list[0];
+        }
+        return null;
+    }
+
+    public bool HasDuplicateComponentExport(IndexedWowDocument doc, out string? conflictingUri)
+    {
+        conflictingUri = null;
+        if (string.IsNullOrWhiteSpace(doc.ComponentName)) return false;
+
+        foreach (var other in _byKey.Values)
+        {
+            if (string.Equals(other.NormalizedPath, doc.NormalizedPath, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            if (string.Equals(other.FullName, doc.FullName, StringComparison.Ordinal))
+            {
+                conflictingUri = other.Uri;
+                return true;
+            }
+        }
+
+        // Also check non-partial C# classes declaring the exact same FullName
+        var csParts = GetPartialCSharpFragments(doc.Namespace, doc.ComponentName);
+        for (var i = 0; i < csParts.Count; i++)
+        {
+            if (!csParts[i].IsPartial)
+            {
+                conflictingUri = csParts[i].Uri;
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     public IndexedWowDocument? ResolveComponent(IndexedWowDocument fromDoc, string tagName)
     {
-        if (string.IsNullOrWhiteSpace(tagName)) return null;
+        var res = ResolveComponentContract(fromDoc, tagName);
+        return res.Status == ComponentResolutionStatus.Resolved ? res.Contract?.WowDocument : null;
+    }
 
-        // 1. Check @import aliases
-        var resolvedName = tagName;
+    public ComponentResolutionResult ResolveComponentContract(IndexedWowDocument fromDoc, string tagName)
+    {
+        if (string.IsNullOrWhiteSpace(tagName))
+        {
+            return new ComponentResolutionResult(ComponentResolutionStatus.NotFound);
+        }
+
+        EnsureContractsBuilt();
+
+        // 1. Quoted path @import in fromDoc (exact alias or exported component name; NEVER fall back on path failure!)
+        List<ComponentContract>? pathMatches = null;
+        string? failedPathImport = null;
+
         for (var i = 0; i < fromDoc.Ast.Imports.Count; i++)
         {
             var imp = fromDoc.Ast.Imports[i];
+            if (imp.Kind != WowImportKind.ComponentFile && imp.Kind != WowImportKind.SvgFile) continue;
+
+            if (imp.Kind == WowImportKind.SvgFile)
+            {
+                if (imp.IsAlias && string.Equals(imp.Alias, tagName, StringComparison.Ordinal))
+                {
+                    var res = ResolvePath(fromDoc.FilePath, imp.Target);
+                    if (!res.IsSuccess)
+                    {
+                        return new ComponentResolutionResult(ComponentResolutionStatus.PathImportFailed, FailedImportPath: imp.Target);
+                    }
+
+                    if (_svgByKey.TryGetValue(NormalizeKey(res.NormalizedPath), out var svgDoc))
+                    {
+                        return new ComponentResolutionResult(
+                            ComponentResolutionStatus.Resolved,
+                            BuildSvgComponentContract(svgDoc, imp.Alias!));
+                    }
+
+                    return new ComponentResolutionResult(ComponentResolutionStatus.PathImportFailed, FailedImportPath: imp.Target);
+                }
+
+                if (!imp.IsAlias)
+                {
+                    var derived = SvgAssetParser.DeriveComponentNameFromFilePath(imp.Target);
+                    var res = ResolvePath(fromDoc.FilePath, imp.Target);
+                    if (res.IsSuccess)
+                    {
+                        if (_svgByKey.TryGetValue(NormalizeKey(res.NormalizedPath), out var svgDoc) &&
+                            string.Equals(svgDoc.DerivedExportName, tagName, StringComparison.Ordinal))
+                        {
+                            pathMatches ??= [];
+                            AddUniqueContract(pathMatches, BuildSvgComponentContract(svgDoc, svgDoc.DerivedExportName));
+                        }
+                    }
+                    else if (string.Equals(derived, tagName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        failedPathImport ??= imp.Target;
+                    }
+                }
+
+                continue;
+            }
+
             if (imp.IsAlias && string.Equals(imp.Alias, tagName, StringComparison.Ordinal))
             {
-                resolvedName = imp.Target;
-                break;
-            }
-        }
-
-        // 2. Exact FullName match (e.g. WowUI.Demo.Shared.WowButton)
-        foreach (var doc in _byKey.Values)
-        {
-            if (string.Equals(doc.FullName, resolvedName, StringComparison.Ordinal))
-            {
-                return doc;
-            }
-        }
-
-        // 3. Same namespace as current document
-        if (!resolvedName.Contains('.', StringComparison.Ordinal) && !string.IsNullOrEmpty(fromDoc.Namespace))
-        {
-            var sameNs = fromDoc.Namespace + "." + resolvedName;
-            foreach (var doc in _byKey.Values)
-            {
-                if (string.Equals(doc.FullName, sameNs, StringComparison.Ordinal))
+                var res = ResolvePath(fromDoc.FilePath, imp.Target);
+                if (!res.IsSuccess)
                 {
-                    return doc;
+                    return new ComponentResolutionResult(ComponentResolutionStatus.PathImportFailed, FailedImportPath: imp.Target);
+                }
+
+                if (_byKey.TryGetValue(NormalizeKey(res.NormalizedPath), out var targetDoc))
+                {
+                    var contract = GetContractForWowDocument(targetDoc);
+                    if (contract is not null)
+                    {
+                        return new ComponentResolutionResult(ComponentResolutionStatus.Resolved, contract);
+                    }
+                }
+
+                return new ComponentResolutionResult(ComponentResolutionStatus.PathImportFailed, FailedImportPath: imp.Target);
+            }
+
+            if (!imp.IsAlias)
+            {
+                var res = ResolvePath(fromDoc.FilePath, imp.Target);
+                if (res.IsSuccess)
+                {
+                    if (_byKey.TryGetValue(NormalizeKey(res.NormalizedPath), out var targetDoc) &&
+                        string.Equals(targetDoc.ComponentName, tagName, StringComparison.Ordinal))
+                    {
+                        var contract = GetContractForWowDocument(targetDoc);
+                        if (contract is not null)
+                        {
+                            pathMatches ??= [];
+                            AddUniqueContract(pathMatches, contract);
+                        }
+                    }
+                }
+                else
+                {
+                    var stem = Path.GetFileNameWithoutExtension(imp.Target.Replace('\\', '/'));
+                    if (string.Equals(stem, tagName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        failedPathImport ??= imp.Target;
+                    }
                 }
             }
         }
 
-        // 4. Imported namespaces (@import Ns / @using Ns)
-        if (!resolvedName.Contains('.', StringComparison.Ordinal))
+        if (pathMatches is not null && pathMatches.Count > 0)
         {
+            return pathMatches.Count == 1
+                ? new ComponentResolutionResult(ComponentResolutionStatus.Resolved, pathMatches[0])
+                : new ComponentResolutionResult(ComponentResolutionStatus.Ambiguous, AmbiguousCandidates: pathMatches);
+        }
+
+        if (failedPathImport is not null)
+        {
+            return new ComponentResolutionResult(ComponentResolutionStatus.PathImportFailed, FailedImportPath: failedPathImport);
+        }
+
+        // 2. Legacy unquoted @import Alias = Target
+        for (var i = 0; i < fromDoc.Ast.Imports.Count; i++)
+        {
+            var imp = fromDoc.Ast.Imports[i];
+            if (imp.Kind == WowImportKind.NamespaceOrType &&
+                imp.IsAlias &&
+                string.Equals(imp.Alias, tagName, StringComparison.Ordinal))
+            {
+                var byFull = FindContractsByFullName(imp.Target);
+                if (byFull.Count == 1) return new ComponentResolutionResult(ComponentResolutionStatus.Resolved, byFull[0]);
+                if (byFull.Count > 1) return new ComponentResolutionResult(ComponentResolutionStatus.Ambiguous, AmbiguousCandidates: byFull);
+
+                if (fromDoc.Ast.SyntaxKind == WowComponentSyntaxKind.LegacyThreeSection)
+                {
+                    var simpleTarget = StripTypeDecorators(imp.Target);
+                    var legacyMatch = FindSingleLegacyWowContract(simpleTarget);
+                    if (legacyMatch is not null)
+                    {
+                        return new ComponentResolutionResult(ComponentResolutionStatus.Resolved, legacyMatch);
+                    }
+                }
+
+                return new ComponentResolutionResult(ComponentResolutionStatus.NotFound);
+            }
+        }
+
+        // 3. C# type alias @using UiCard = Market.Components.WowCard;
+        for (var i = 0; i < fromDoc.Ast.UsingDirectives.Count; i++)
+        {
+            var ud = fromDoc.Ast.UsingDirectives[i];
+            if (ud.IsAlias && string.Equals(ud.Alias, tagName, StringComparison.Ordinal))
+            {
+                var byFull = FindContractsByFullName(ud.Target);
+                if (byFull.Count == 1) return new ComponentResolutionResult(ComponentResolutionStatus.Resolved, byFull[0]);
+                if (byFull.Count > 1) return new ComponentResolutionResult(ComponentResolutionStatus.Ambiguous, AmbiguousCandidates: byFull);
+                return new ComponentResolutionResult(ComponentResolutionStatus.NotFound);
+            }
+        }
+
+        // 4. Exact FullName match (e.g. WowUI.Demo.Shared.WowButton)
+        var exactMatches = FindContractsByFullName(tagName);
+        if (exactMatches.Count == 1) return new ComponentResolutionResult(ComponentResolutionStatus.Resolved, exactMatches[0]);
+        if (exactMatches.Count > 1) return new ComponentResolutionResult(ComponentResolutionStatus.Ambiguous, AmbiguousCandidates: exactMatches);
+
+        if (!tagName.Contains('.', StringComparison.Ordinal))
+        {
+            // 5. Same namespace as fromDoc (both .wowui and pure C# components)
+            if (!string.IsNullOrEmpty(fromDoc.Namespace))
+            {
+                var sameNsMatches = FindContractsByFullName(fromDoc.Namespace + "." + tagName);
+                if (sameNsMatches.Count == 1) return new ComponentResolutionResult(ComponentResolutionStatus.Resolved, sameNsMatches[0]);
+                if (sameNsMatches.Count > 1) return new ComponentResolutionResult(ComponentResolutionStatus.Ambiguous, AmbiguousCandidates: sameNsMatches);
+            }
+
+            // 6. Visible namespaces from @using and legacy non-alias @import
+            var visibleNamespaces = new HashSet<string>(StringComparer.Ordinal);
+            for (var i = 0; i < fromDoc.Ast.UsingDirectives.Count; i++)
+            {
+                var ud = fromDoc.Ast.UsingDirectives[i];
+                if (!ud.IsAlias && !ud.IsStatic && !string.IsNullOrWhiteSpace(ud.Target))
+                {
+                    visibleNamespaces.Add(ud.Target.Trim());
+                }
+            }
+            for (var i = 0; i < fromDoc.Ast.Usings.Count; i++)
+            {
+                var u = fromDoc.Ast.Usings[i].Trim();
+                if (!u.Contains('=', StringComparison.Ordinal) && !u.StartsWith("static ", StringComparison.Ordinal))
+                {
+                    visibleNamespaces.Add(u);
+                }
+            }
             for (var i = 0; i < fromDoc.Ast.Imports.Count; i++)
             {
                 var imp = fromDoc.Ast.Imports[i];
-                if (imp.IsAlias) continue;
-                var candidate = imp.Target + "." + resolvedName;
-                foreach (var doc in _byKey.Values)
+                if (imp.Kind == WowImportKind.NamespaceOrType && !imp.IsAlias && !string.IsNullOrWhiteSpace(imp.Target))
                 {
-                    if (string.Equals(doc.FullName, candidate, StringComparison.Ordinal))
-                    {
-                        return doc;
-                    }
+                    visibleNamespaces.Add(imp.Target.Trim());
                 }
             }
 
-            for (var i = 0; i < fromDoc.Ast.Usings.Count; i++)
+            List<ComponentContract>? nsMatches = null;
+            foreach (var ns in visibleNamespaces)
             {
-                var candidate = fromDoc.Ast.Usings[i] + "." + resolvedName;
-                foreach (var doc in _byKey.Values)
+                var found = FindContractsByFullName(ns + "." + tagName);
+                for (var k = 0; k < found.Count; k++)
                 {
-                    if (string.Equals(doc.FullName, candidate, StringComparison.Ordinal))
-                    {
-                        return doc;
-                    }
+                    nsMatches ??= [];
+                    AddUniqueContract(nsMatches, found[k]);
                 }
+            }
+
+            if (nsMatches is not null && nsMatches.Count > 0)
+            {
+                return nsMatches.Count == 1
+                    ? new ComponentResolutionResult(ComponentResolutionStatus.Resolved, nsMatches[0])
+                    : new ComponentResolutionResult(ComponentResolutionStatus.Ambiguous, AmbiguousCandidates: nsMatches);
             }
         }
 
-        // 5. Simple component name fallback
-        var simpleName = resolvedName.Contains('.', StringComparison.Ordinal)
-            ? resolvedName.Substring(resolvedName.LastIndexOf('.') + 1)
-            : resolvedName;
-
-        foreach (var doc in _byKey.Values)
+        // 7. Legacy-only fallback (NEVER used for C+D ComponentDeclaration files!)
+        if (fromDoc.Ast.SyntaxKind == WowComponentSyntaxKind.LegacyThreeSection)
         {
-            if (string.Equals(doc.ComponentName, simpleName, StringComparison.Ordinal))
+            var simpleName = StripTypeDecorators(tagName);
+            var legacyMatch = FindSingleLegacyWowContract(simpleName);
+            if (legacyMatch is not null)
             {
-                return doc;
+                return new ComponentResolutionResult(ComponentResolutionStatus.Resolved, legacyMatch);
             }
+        }
+
+        return new ComponentResolutionResult(ComponentResolutionStatus.NotFound);
+    }
+
+    public ComponentContract? ResolveComponentFromCSharpFile(IndexedCSharpFile csFile, string typeName)
+    {
+        if (string.IsNullOrWhiteSpace(typeName)) return null;
+        EnsureContractsBuilt();
+
+        var cleaned = StripTypeDecorators(typeName);
+        if (csFile.UsingAliases.TryGetValue(cleaned, out var aliasedTarget))
+        {
+            var aliased = FindContractsByFullName(aliasedTarget);
+            if (aliased.Count == 1) return aliased[0];
+        }
+
+        if (typeName.Contains('.', StringComparison.Ordinal))
+        {
+            var full = FindContractsByFullName(typeName.Trim());
+            if (full.Count == 1) return full[0];
+        }
+
+        if (!string.IsNullOrEmpty(csFile.Namespace))
+        {
+            var sameNs = FindContractsByFullName(csFile.Namespace + "." + cleaned);
+            if (sameNs.Count == 1) return sameNs[0];
+        }
+
+        List<ComponentContract>? visible = null;
+        for (var i = 0; i < csFile.Usings.Count; i++)
+        {
+            var found = FindContractsByFullName(csFile.Usings[i] + "." + cleaned);
+            for (var k = 0; k < found.Count; k++)
+            {
+                visible ??= [];
+                AddUniqueContract(visible, found[k]);
+            }
+        }
+        if (visible is not null && visible.Count == 1) return visible[0];
+
+        // If namespace wasn't specified in a small snippet file, allow unambiguous simple name match
+        if (string.IsNullOrEmpty(csFile.Namespace) &&
+            _cachedContractsByName!.TryGetValue(cleaned, out var byName) &&
+            byName.Count == 1)
+        {
+            return byName[0];
         }
 
         return null;
     }
 
-    private void ScanDirectory(string dir)
+    public IReadOnlyList<ComponentContract> GetVisibleComponentsForDocument(IndexedWowDocument fromDoc)
     {
-        try
+        EnsureContractsBuilt();
+        var visibleNamespaces = new HashSet<string>(StringComparer.Ordinal);
+        if (!string.IsNullOrEmpty(fromDoc.Namespace))
         {
-            foreach (var file in Directory.EnumerateFiles(dir, "*.wowui"))
+            visibleNamespaces.Add(fromDoc.Namespace);
+        }
+        for (var i = 0; i < fromDoc.Ast.UsingDirectives.Count; i++)
+        {
+            var ud = fromDoc.Ast.UsingDirectives[i];
+            if (!ud.IsAlias && !ud.IsStatic && !string.IsNullOrWhiteSpace(ud.Target))
             {
-                try
-                {
-                    var uri = new Uri(Path.GetFullPath(file)).AbsoluteUri;
-                    var key = NormalizeKey(uri);
-                    if (_byKey.ContainsKey(key)) continue;
+                visibleNamespaces.Add(ud.Target.Trim());
+            }
+        }
+        for (var i = 0; i < fromDoc.Ast.Usings.Count; i++)
+        {
+            var u = fromDoc.Ast.Usings[i].Trim();
+            if (!u.Contains('=', StringComparison.Ordinal)) visibleNamespaces.Add(u);
+        }
+        for (var i = 0; i < fromDoc.Ast.Imports.Count; i++)
+        {
+            var imp = fromDoc.Ast.Imports[i];
+            if (imp.Kind == WowImportKind.NamespaceOrType && !imp.IsAlias)
+            {
+                visibleNamespaces.Add(imp.Target.Trim());
+            }
+        }
 
-                    var text = File.ReadAllText(file);
-                    var buffer = new IncrementalTextBuffer(text);
-                    var ast = WowUiParser.Parse(file, text);
-                    _byKey[key] = BuildIndexedDocument(uri, file, buffer, ast);
-                }
-                catch (IOException)
+        var result = new List<ComponentContract>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Path-imported components and SVG vector assets
+        for (var i = 0; i < fromDoc.Ast.Imports.Count; i++)
+        {
+            var imp = fromDoc.Ast.Imports[i];
+            if (imp.Kind == WowImportKind.ComponentFile)
+            {
+                var res = ResolvePath(fromDoc.FilePath, imp.Target);
+                if (res.IsSuccess && _byKey.TryGetValue(NormalizeKey(res.NormalizedPath), out var targetDoc))
                 {
-                    // Ignore transiently locked files during workspace scan.
+                    var c = GetContractForWowDocument(targetDoc);
+                    if (c is not null && seen.Add(c.PrimaryUri))
+                    {
+                        result.Add(c);
+                    }
+                }
+            }
+            else if (imp.Kind == WowImportKind.SvgFile)
+            {
+                var res = ResolvePath(fromDoc.FilePath, imp.Target);
+                if (res.IsSuccess && _svgByKey.TryGetValue(NormalizeKey(res.NormalizedPath), out var svgDoc))
+                {
+                    var exposedName = imp.IsAlias && !string.IsNullOrEmpty(imp.Alias)
+                        ? imp.Alias!
+                        : svgDoc.DerivedExportName;
+                    if (seen.Add(svgDoc.Uri + "|" + exposedName))
+                    {
+                        result.Add(BuildSvgComponentContract(svgDoc, exposedName));
+                    }
+                }
+            }
+        }
+
+        // Same namespace + @using visible components (both .wowui and pure C#!)
+        for (var i = 0; i < _cachedContracts!.Count; i++)
+        {
+            var c = _cachedContracts[i];
+            if (fromDoc.Ast.SyntaxKind == WowComponentSyntaxKind.LegacyThreeSection)
+            {
+                // Preserve legacy workspace visibility for .wowui + visible pure C# components
+                if (c.WowDocument is not null || visibleNamespaces.Contains(c.Namespace))
+                {
+                    if (seen.Add(c.PrimaryUri)) result.Add(c);
+                }
+            }
+            else if (visibleNamespaces.Contains(c.Namespace))
+            {
+                if (seen.Add(c.PrimaryUri)) result.Add(c);
+            }
+        }
+
+        return result;
+    }
+
+    public IReadOnlyList<ComponentContract> GetVisibleComponentsForCSharpFile(IndexedCSharpFile csFile)
+    {
+        EnsureContractsBuilt();
+        var visibleNs = new HashSet<string>(csFile.Usings, StringComparer.Ordinal);
+        if (!string.IsNullOrEmpty(csFile.Namespace))
+        {
+            visibleNs.Add(csFile.Namespace);
+        }
+
+        var result = new List<ComponentContract>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < _cachedContracts!.Count; i++)
+        {
+            var c = _cachedContracts[i];
+            if (c.WowDocument is null) continue;
+            if (string.IsNullOrEmpty(csFile.Namespace) || visibleNs.Contains(c.Namespace))
+            {
+                if (seen.Add(c.FullName)) result.Add(c);
+            }
+        }
+        return result;
+    }
+
+    public IReadOnlyList<IndexedWowDocument> GetImportingComponentsForStyle(string styleUriOrPath)
+    {
+        var styleKey = NormalizeKey(styleUriOrPath);
+        var result = new List<IndexedWowDocument>();
+
+        foreach (var doc in _byKey.Values)
+        {
+            for (var i = 0; i < doc.Ast.Imports.Count; i++)
+            {
+                var imp = doc.Ast.Imports[i];
+                if (imp.Kind != WowImportKind.StyleFile) continue;
+                var res = ResolvePath(doc.FilePath, imp.Target);
+                if (res.IsSuccess && string.Equals(NormalizeKey(res.NormalizedPath), styleKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    result.Add(doc);
+                    break;
+                }
+            }
+        }
+
+        return result;
+    }
+
+    public WowUiEmitOptions BuildEmitOptions(IndexedWowDocument indexed)
+    {
+        var resolvedTypes = new Dictionary<string, string>(StringComparer.Ordinal);
+        var resolvedNames = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        for (var i = 0; i < indexed.Ast.Imports.Count; i++)
+        {
+            var imp = indexed.Ast.Imports[i];
+            if (imp.Kind == WowImportKind.ComponentFile)
+            {
+                var res = ResolvePath(indexed.FilePath, imp.Target);
+                if (res.IsSuccess && _byKey.TryGetValue(NormalizeKey(res.NormalizedPath), out var targetDoc))
+                {
+                    resolvedTypes[imp.Target] = targetDoc.FullName;
+                    resolvedNames[imp.Target] = targetDoc.ComponentName;
+                }
+            }
+            else if (imp.Kind == WowImportKind.SvgFile)
+            {
+                var res = ResolvePath(indexed.FilePath, imp.Target);
+                if (res.IsSuccess && _svgByKey.TryGetValue(NormalizeKey(res.NormalizedPath), out var svgDoc))
+                {
+                    resolvedTypes[imp.Target] = svgDoc.GeneratedFullTypeName;
+                    resolvedNames[imp.Target] = svgDoc.DerivedExportName;
+                }
+            }
+        }
+
+        var externalSignals = new HashSet<string>(StringComparer.Ordinal);
+        var externalRoots = new HashSet<string>(StringComparer.Ordinal);
+        var partials = GetPartialCSharpFragments(indexed.Namespace, indexed.ComponentName);
+
+        for (var i = 0; i < partials.Count; i++)
+        {
+            var p = partials[i];
+            for (var m = 0; m < p.Members.Count; m++)
+            {
+                var mem = p.Members[m];
+                if (mem.Kind != ScriptMemberKind.Field && mem.Kind != ScriptMemberKind.Property) continue;
+                if (mem.IsStatic) continue;
+
+                var simpleType = StripTypeDecorators(mem.TypeName);
+                if (string.Equals(simpleType, "Signal", StringComparison.Ordinal))
+                {
+                    externalSignals.Add(mem.Name);
+                }
+                else if (!string.Equals(simpleType, "IReadOnlySignal", StringComparison.Ordinal) &&
+                         !string.Equals(simpleType, "Computed", StringComparison.Ordinal) &&
+                         !KnownNonInpcTypes.Contains(simpleType))
+                {
+                    externalRoots.Add(mem.Name);
+                }
+            }
+        }
+
+        return new WowUiEmitOptions
+        {
+            ResolvedPathImportTypes = resolvedTypes.Count > 0 ? resolvedTypes : null,
+            ResolvedPathImportExportNames = resolvedNames.Count > 0 ? resolvedNames : null,
+            ExternalDeclaredSignals = externalSignals.Count > 0 ? externalSignals : null,
+            ExternalValueRoots = externalRoots.Count > 0 ? externalRoots : null
+        };
+    }
+
+    public bool IsKnownNonComponentCSharpType(IndexedWowDocument fromDoc, string tagName)
+    {
+        var parts = ResolveAllCSharpTypeParts(fromDoc, tagName);
+        if (parts.Count == 0) return false;
+        // If it derives from WowComponent/DeclarativeComponent/AntComponentBase, it IS a component
+        return !IsDerivedFromComponent(parts[0].Namespace, parts[0].Name);
+    }
+
+    // =========================================================================
+    // Contract construction (cached per _mutationVersion)
+    // =========================================================================
+
+    private void InvalidateContracts()
+    {
+        _mutationVersion++;
+    }
+
+    private void EnsureContractsBuilt()
+    {
+        if (_cachedContracts is not null && _cachedContractsVersion == _mutationVersion)
+        {
+            return;
+        }
+
+        var contracts = new List<ComponentContract>();
+        var byFullName = new Dictionary<string, List<ComponentContract>>(StringComparer.Ordinal);
+        var byName = new Dictionary<string, List<ComponentContract>>(StringComparer.Ordinal);
+        var mergedCSharpFullNames = new HashSet<string>(StringComparer.Ordinal);
+
+        // 1. All .wowui components (merged with any partial C# fragments + base classes)
+        foreach (var doc in _byKey.Values)
+        {
+            if (string.IsNullOrWhiteSpace(doc.ComponentName)) continue;
+            var partials = GetPartialCSharpFragments(doc.Namespace, doc.ComponentName);
+            var contract = BuildContractFromWowDocument(doc, partials);
+            contracts.Add(contract);
+            AddToIndex(byFullName, contract.FullName, contract);
+            AddToIndex(byName, contract.Name, contract);
+            if (partials.Count > 0)
+            {
+                mergedCSharpFullNames.Add(contract.FullName);
+            }
+        }
+
+        // 2. All pure C# components inheriting directly or transitively from WowComponent / DeclarativeComponent / AntComponentBase
+        var csGroups = new Dictionary<string, List<IndexedCSharpType>>(StringComparer.Ordinal);
+        foreach (var csFile in _csFiles.Values)
+        {
+            for (var i = 0; i < csFile.Types.Count; i++)
+            {
+                var t = csFile.Types[i];
+                if (t.Kind != "class" && t.Kind != "record") continue;
+                var fullName = string.IsNullOrEmpty(t.Namespace) ? t.Name : $"{t.Namespace}.{t.Name}";
+                if (mergedCSharpFullNames.Contains(fullName)) continue;
+
+                if (!csGroups.TryGetValue(fullName, out var list))
+                {
+                    list = [];
+                    csGroups[fullName] = list;
+                }
+                list.Add(t);
+            }
+        }
+
+        foreach (var kv in csGroups)
+        {
+            var group = kv.Value;
+            if (group.Count == 0) continue;
+            var first = group[0];
+            if (!IsDerivedFromComponent(first.Namespace, first.Name)) continue;
+
+            var contract = BuildContractFromPureCSharp(group);
+            contracts.Add(contract);
+            AddToIndex(byFullName, contract.FullName, contract);
+            AddToIndex(byName, contract.Name, contract);
+        }
+
+        _cachedContracts = contracts;
+        _cachedContractsByFullName = byFullName;
+        _cachedContractsByName = byName;
+        _cachedContractsVersion = _mutationVersion;
+    }
+
+    private ComponentContract BuildContractFromWowDocument(
+        IndexedWowDocument doc,
+        IReadOnlyList<IndexedCSharpType> partials)
+    {
+        var kind = partials.Count > 0 ? ComponentKind.MixedPartial : ComponentKind.WowUi;
+        var sourceUris = new List<string> { doc.Uri };
+        var seenUris = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { doc.Uri };
+
+        var parameters = new List<ComponentContractMember>();
+        var readOnlyProps = new List<ComponentContractMember>();
+        var codeBehindMembers = new List<IndexedScriptMember>();
+        var seenParamNames = new HashSet<string>(StringComparer.Ordinal);
+        var seenReadOnlyNames = new HashSet<string>(StringComparer.Ordinal);
+
+        // 1. @param / @component(...) declarations
+        for (var i = 0; i < doc.Params.Count; i++)
+        {
+            var p = doc.Params[i];
+            if (!seenParamNames.Add(p.Name)) continue;
+            ClassifyDelegateType(p.TypeName, out var isEvent, out var isAsync, out var isSyncAction);
+            parameters.Add(new ComponentContractMember(
+                p.Name,
+                p.TypeName,
+                IsNullable: p.TypeName.TrimEnd().EndsWith('?'),
+                IsWritable: true,
+                IsEventDelegate: isEvent,
+                IsAsyncDelegate: isAsync,
+                IsSyncActionDelegate: isSyncAction,
+                DefaultExpression: p.DefaultExpression,
+                SourceUri: doc.Uri,
+                Range: p.Range,
+                NameRange: p.NameRange,
+                IsFromParam: true));
+        }
+
+        // 2. <script> / @component C# members
+        for (var i = 0; i < doc.ScriptMembers.Count; i++)
+        {
+            var m = doc.ScriptMembers[i];
+            codeBehindMembers.Add(m);
+            ClassifyCSharpMemberForContract(m, doc.Uri, parameters, readOnlyProps, seenParamNames, seenReadOnlyNames);
+        }
+
+        // 3. Partial C# code-behind fragments
+        var hasAbstract = false;
+        var hasStatic = false;
+        var hasExplicitCtor = false;
+        var hasPublicParamlessCtor = false;
+        var hasDefaultSlot = false;
+        var hasDynamicSlots = false;
+        var staticSlots = new List<IndexedSlot>(doc.Slots.Count);
+        var seenSlotNames = new HashSet<string>(StringComparer.Ordinal);
+
+        for (var i = 0; i < doc.Slots.Count; i++)
+        {
+            var s = doc.Slots[i];
+            if (string.IsNullOrEmpty(s.Name))
+            {
+                hasDefaultSlot = true;
+            }
+            else if (seenSlotNames.Add(s.Name!))
+            {
+                staticSlots.Add(s with { SourceUri = doc.Uri });
+            }
+        }
+
+        var baseTypesQueue = new Queue<string>();
+        if (!string.IsNullOrWhiteSpace(doc.Ast.BaseType))
+        {
+            baseTypesQueue.Enqueue(doc.Ast.BaseType!.Trim());
+        }
+
+        for (var i = 0; i < partials.Count; i++)
+        {
+            var part = partials[i];
+            if (seenUris.Add(part.Uri)) sourceUris.Add(part.Uri);
+            if (part.IsAbstract) hasAbstract = true;
+            if (part.IsStatic) hasStatic = true;
+            if (part.HasExplicitConstructors)
+            {
+                hasExplicitCtor = true;
+                if (part.HasPublicParameterlessConstructor) hasPublicParamlessCtor = true;
+            }
+            if (part.HasDefaultSlot) hasDefaultSlot = true;
+            if (part.HasDynamicSlots) hasDynamicSlots = true;
+            if (part.StaticSlots is not null)
+            {
+                for (var s = 0; s < part.StaticSlots.Count; s++)
+                {
+                    var slot = part.StaticSlots[s];
+                    if (string.IsNullOrEmpty(slot.Name)) hasDefaultSlot = true;
+                    else if (seenSlotNames.Add(slot.Name!)) staticSlots.Add(slot);
                 }
             }
 
-            if (_indexedCsFileCount < MaxWorkspaceCsFiles)
+            for (var b = 0; b < part.BaseTypes.Count; b++)
             {
-                foreach (var csFile in Directory.EnumerateFiles(dir, "*.cs"))
+                baseTypesQueue.Enqueue(part.BaseTypes[b]);
+            }
+
+            for (var m = 0; m < part.Members.Count; m++)
+            {
+                var mem = part.Members[m];
+                codeBehindMembers.Add(mem);
+                ClassifyCSharpMemberForContract(mem, part.Uri, parameters, readOnlyProps, seenParamNames, seenReadOnlyNames);
+            }
+        }
+
+        // 4. Inherited base-class properties & slots (depth <= 8)
+        CollectInheritedContractMembers(
+            doc,
+            doc.Namespace,
+            baseTypesQueue,
+            parameters,
+            readOnlyProps,
+            codeBehindMembers,
+            staticSlots,
+            seenParamNames,
+            seenReadOnlyNames,
+            seenSlotNames,
+            ref hasDefaultSlot,
+            ref hasDynamicSlots);
+
+        var constructible = !hasAbstract && !hasStatic && (!hasExplicitCtor || hasPublicParamlessCtor);
+        var typeParamCount = doc.Ast.TypeParams.Count;
+        if (typeParamCount == 0 && partials.Count > 0)
+        {
+            typeParamCount = partials[0].TypeParamCount;
+        }
+
+        return new ComponentContract(
+            kind,
+            doc.ComponentName,
+            doc.Namespace,
+            doc.Uri,
+            doc.ComponentRange,
+            doc.DeclarationNameRange,
+            sourceUris,
+            constructible,
+            typeParamCount,
+            parameters,
+            readOnlyProps,
+            codeBehindMembers,
+            staticSlots,
+            hasDefaultSlot,
+            hasDynamicSlots,
+            doc,
+            partials);
+    }
+
+    private ComponentContract BuildContractFromPureCSharp(List<IndexedCSharpType> parts)
+    {
+        var primary = parts[0];
+        var sourceUris = new List<string>(parts.Count);
+        var seenUris = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        var parameters = new List<ComponentContractMember>();
+        var readOnlyProps = new List<ComponentContractMember>();
+        var allMembers = new List<IndexedScriptMember>();
+        var seenParamNames = new HashSet<string>(StringComparer.Ordinal);
+        var seenReadOnlyNames = new HashSet<string>(StringComparer.Ordinal);
+        var staticSlots = new List<IndexedSlot>();
+        var seenSlotNames = new HashSet<string>(StringComparer.Ordinal);
+        var baseTypesQueue = new Queue<string>();
+
+        var hasAbstract = false;
+        var hasStatic = false;
+        var hasExplicitCtor = false;
+        var hasPublicParamlessCtor = false;
+        var hasDefaultSlot = false;
+        var hasDynamicSlots = false;
+        var typeParamCount = 0;
+
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var part = parts[i];
+            if (seenUris.Add(part.Uri)) sourceUris.Add(part.Uri);
+            if (part.IsAbstract) hasAbstract = true;
+            if (part.IsStatic) hasStatic = true;
+            if (part.TypeParamCount > typeParamCount) typeParamCount = part.TypeParamCount;
+            if (part.HasExplicitConstructors)
+            {
+                hasExplicitCtor = true;
+                if (part.HasPublicParameterlessConstructor) hasPublicParamlessCtor = true;
+            }
+            if (part.HasDefaultSlot) hasDefaultSlot = true;
+            if (part.HasDynamicSlots) hasDynamicSlots = true;
+            if (part.StaticSlots is not null)
+            {
+                for (var s = 0; s < part.StaticSlots.Count; s++)
                 {
-                    if (_indexedCsFileCount >= MaxWorkspaceCsFiles) break;
-                    var fileName = Path.GetFileName(csFile);
-                    if (fileName.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) ||
-                        fileName.EndsWith(".Designer.cs", StringComparison.OrdinalIgnoreCase))
+                    var slot = part.StaticSlots[s];
+                    if (string.IsNullOrEmpty(slot.Name)) hasDefaultSlot = true;
+                    else if (seenSlotNames.Add(slot.Name!)) staticSlots.Add(slot);
+                }
+            }
+            for (var b = 0; b < part.BaseTypes.Count; b++)
+            {
+                baseTypesQueue.Enqueue(part.BaseTypes[b]);
+            }
+            for (var m = 0; m < part.Members.Count; m++)
+            {
+                var mem = part.Members[m];
+                allMembers.Add(mem);
+                ClassifyCSharpMemberForContract(mem, part.Uri, parameters, readOnlyProps, seenParamNames, seenReadOnlyNames);
+            }
+        }
+
+        CollectInheritedContractMembers(
+            fromDoc: null,
+            primary.Namespace,
+            baseTypesQueue,
+            parameters,
+            readOnlyProps,
+            allMembers,
+            staticSlots,
+            seenParamNames,
+            seenReadOnlyNames,
+            seenSlotNames,
+            ref hasDefaultSlot,
+            ref hasDynamicSlots);
+
+        var constructible = !hasAbstract && !hasStatic && (!hasExplicitCtor || hasPublicParamlessCtor);
+
+        return new ComponentContract(
+            ComponentKind.PureCSharp,
+            primary.Name,
+            primary.Namespace,
+            primary.Uri,
+            primary.Range,
+            primary.NameRange,
+            sourceUris,
+            constructible,
+            typeParamCount,
+            parameters,
+            readOnlyProps,
+            allMembers,
+            staticSlots,
+            hasDefaultSlot,
+            hasDynamicSlots,
+            wowDocument: null,
+            parts);
+    }
+
+    private void CollectInheritedContractMembers(
+        IndexedWowDocument? fromDoc,
+        string originNamespace,
+        Queue<string> baseTypesQueue,
+        List<ComponentContractMember> parameters,
+        List<ComponentContractMember> readOnlyProps,
+        List<IndexedScriptMember> allMembers,
+        List<IndexedSlot> staticSlots,
+        HashSet<string> seenParamNames,
+        HashSet<string> seenReadOnlyNames,
+        HashSet<string> seenSlotNames,
+        ref bool hasDefaultSlot,
+        ref bool hasDynamicSlots)
+    {
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        var depth = 0;
+        while (baseTypesQueue.Count > 0 && depth < 8)
+        {
+            depth++;
+            var levelCount = baseTypesQueue.Count;
+            for (var l = 0; l < levelCount; l++)
+            {
+                var rawBase = baseTypesQueue.Dequeue();
+                var simple = StripTypeDecorators(rawBase);
+                if (string.IsNullOrEmpty(simple) || !visited.Add(simple)) continue;
+                if (KnownComponentBaseTypes.Contains(simple)) continue;
+
+                // Check .wowui base component first
+                foreach (var wowDoc in _byKey.Values)
+                {
+                    if (string.Equals(wowDoc.ComponentName, simple, StringComparison.Ordinal) &&
+                        (string.IsNullOrEmpty(originNamespace) || string.Equals(wowDoc.Namespace, originNamespace, StringComparison.Ordinal) ||
+                         (fromDoc is not null && fromDoc.Ast.Usings.Contains(wowDoc.Namespace))))
                     {
-                        continue;
+                        for (var p = 0; p < wowDoc.Params.Count; p++)
+                        {
+                            var pr = wowDoc.Params[p];
+                            if (!seenParamNames.Add(pr.Name)) continue;
+                            ClassifyDelegateType(pr.TypeName, out var isEvent, out var isAsync, out var isSyncAction);
+                            parameters.Add(new ComponentContractMember(
+                                pr.Name,
+                                pr.TypeName,
+                                pr.TypeName.TrimEnd().EndsWith('?'),
+                                IsWritable: true,
+                                isEvent,
+                                isAsync,
+                                isSyncAction,
+                                pr.DefaultExpression,
+                                wowDoc.Uri,
+                                pr.Range,
+                                pr.NameRange,
+                                IsFromParam: true));
+                        }
+                        if (!string.IsNullOrWhiteSpace(wowDoc.Ast.BaseType))
+                        {
+                            baseTypesQueue.Enqueue(wowDoc.Ast.BaseType!.Trim());
+                        }
+                        break;
+                    }
+                }
+
+                // Check C# base class fragments
+                var baseParts = ResolveAllCSharpTypeParts(fromDoc, rawBase);
+                for (var p = 0; p < baseParts.Count; p++)
+                {
+                    var bp = baseParts[p];
+                    if (bp.HasDefaultSlot) hasDefaultSlot = true;
+                    if (bp.HasDynamicSlots) hasDynamicSlots = true;
+                    if (bp.StaticSlots is not null)
+                    {
+                        for (var s = 0; s < bp.StaticSlots.Count; s++)
+                        {
+                            var slot = bp.StaticSlots[s];
+                            if (string.IsNullOrEmpty(slot.Name)) hasDefaultSlot = true;
+                            else if (seenSlotNames.Add(slot.Name!)) staticSlots.Add(slot);
+                        }
                     }
 
-                    var fullPath = Path.GetFullPath(csFile);
-                    var key = fullPath.Replace('\\', '/');
-                    if (!_indexedCsFiles.Add(key)) continue;
+                    for (var m = 0; m < bp.Members.Count; m++)
+                    {
+                        var mem = bp.Members[m];
+                        allMembers.Add(mem);
+                        ClassifyCSharpMemberForContract(mem, bp.Uri, parameters, readOnlyProps, seenParamNames, seenReadOnlyNames);
+                    }
 
-                    try
+                    for (var b = 0; b < bp.BaseTypes.Count; b++)
                     {
-                        using var handle = File.OpenHandle(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                        if (RandomAccess.GetLength(handle) > MaxCsFileBytes) continue;
-                        var text = File.ReadAllText(fullPath);
-                        IndexWorkspaceCSharpFile(new Uri(fullPath).AbsoluteUri, text);
-                        _indexedCsFileCount++;
+                        baseTypesQueue.Enqueue(bp.BaseTypes[b]);
                     }
-                    catch (IOException)
+                }
+            }
+        }
+    }
+
+    private static void ClassifyCSharpMemberForContract(
+        IndexedScriptMember member,
+        string sourceUri,
+        List<ComponentContractMember> parameters,
+        List<ComponentContractMember> readOnlyProps,
+        HashSet<string> seenParamNames,
+        HashSet<string> seenReadOnlyNames)
+    {
+        if (member.Kind != ScriptMemberKind.Property) return;
+        if (!member.IsPublic || member.IsStatic) return;
+        if (FrameworkInternalProperties.Contains(member.Name)) return;
+
+        ClassifyDelegateType(member.TypeName, out var isEvent, out var isAsync, out var isSyncAction);
+        var contractMember = new ComponentContractMember(
+            member.Name,
+            member.TypeName,
+            IsNullable: member.TypeName.TrimEnd().EndsWith('?'),
+            IsWritable: member.IsWritable,
+            IsEventDelegate: isEvent,
+            IsAsyncDelegate: isAsync,
+            IsSyncActionDelegate: isSyncAction,
+            DefaultExpression: member.DefaultExpression,
+            SourceUri: member.SourceUri ?? sourceUri,
+            Range: member.Range,
+            NameRange: member.NameRange,
+            IsFromParam: false);
+
+        if (member.IsWritable)
+        {
+            if (seenParamNames.Add(member.Name))
+            {
+                parameters.Add(contractMember);
+            }
+        }
+        else if (member.IsReadOnlyProperty)
+        {
+            if (!seenParamNames.Contains(member.Name) && seenReadOnlyNames.Add(member.Name))
+            {
+                readOnlyProps.Add(contractMember);
+            }
+        }
+    }
+
+    internal static void ClassifyDelegateType(
+        string rawTypeName,
+        out bool isEventDelegate,
+        out bool isAsyncDelegate,
+        out bool isSyncActionDelegate)
+    {
+        isEventDelegate = false;
+        isAsyncDelegate = false;
+        isSyncActionDelegate = false;
+
+        if (string.IsNullOrWhiteSpace(rawTypeName)) return;
+        var norm = NormalizeDelegateTypeString(rawTypeName);
+
+        if (norm is "Action" or "Action<RoutedEvent>")
+        {
+            isEventDelegate = true;
+            isSyncActionDelegate = true;
+            return;
+        }
+
+        if (norm is "Func<Task>" or "Func<ValueTask>" or
+            "Func<RoutedEvent,Task>" or "Func<RoutedEvent,ValueTask>" or
+            "Func<CancellationToken,Task>" or "Func<CancellationToken,ValueTask>")
+        {
+            isEventDelegate = true;
+            isAsyncDelegate = true;
+            return;
+        }
+
+        if (norm.StartsWith("Action<", StringComparison.Ordinal) ||
+            norm.StartsWith("Func<", StringComparison.Ordinal) ||
+            norm is "EventHandler" ||
+            norm.StartsWith("EventHandler<", StringComparison.Ordinal))
+        {
+            isEventDelegate = true;
+        }
+    }
+
+    private static string NormalizeDelegateTypeString(string raw)
+    {
+        var sb = new StringBuilder(raw.Length);
+        for (var i = 0; i < raw.Length; i++)
+        {
+            var c = raw[i];
+            if (!char.IsWhiteSpace(c)) sb.Append(c);
+        }
+        var s = sb.ToString().TrimEnd('?');
+        s = s.Replace("global::", string.Empty, StringComparison.Ordinal)
+             .Replace("System.Threading.Tasks.", string.Empty, StringComparison.Ordinal)
+             .Replace("System.Threading.", string.Empty, StringComparison.Ordinal)
+             .Replace("WowUI.Core.", string.Empty, StringComparison.Ordinal)
+             .Replace("System.", string.Empty, StringComparison.Ordinal);
+        return s;
+    }
+
+    private bool IsDerivedFromComponent(string @namespace, string typeName)
+    {
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        var queue = new Queue<(string Ns, string Name)>();
+        queue.Enqueue((@namespace, typeName));
+        var depth = 0;
+
+        while (queue.Count > 0 && depth <= 8)
+        {
+            depth++;
+            var count = queue.Count;
+            for (var i = 0; i < count; i++)
+            {
+                var (ns, name) = queue.Dequeue();
+                var simple = StripTypeDecorators(name);
+                if (string.IsNullOrEmpty(simple)) continue;
+                if (KnownComponentBaseTypes.Contains(simple)) return true;
+                if (!visited.Add(ns + "|" + simple)) continue;
+
+                // Check matching C# partial fragments
+                if (_csTypesByName.TryGetValue(simple, out var candidates))
+                {
+                    var matchedNs = FilterByNamespace(candidates, ns);
+                    var toInspect = matchedNs.Count > 0 ? matchedNs : candidates;
+                    for (var c = 0; c < toInspect.Count; c++)
                     {
-                        // Ignore transiently locked files during workspace scan.
+                        var bt = toInspect[c].BaseTypes;
+                        for (var b = 0; b < bt.Count; b++)
+                        {
+                            var bSimple = StripTypeDecorators(bt[b]);
+                            if (KnownComponentBaseTypes.Contains(bSimple)) return true;
+                            queue.Enqueue((toInspect[c].Namespace, bSimple));
+                        }
                     }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private List<ComponentContract> FindContractsByFullName(string fullName)
+    {
+        EnsureContractsBuilt();
+        return _cachedContractsByFullName!.TryGetValue(fullName.Trim(), out var list) ? list : [];
+    }
+
+    private ComponentContract? FindSingleLegacyWowContract(string simpleName)
+    {
+        EnsureContractsBuilt();
+        if (!_cachedContractsByName!.TryGetValue(simpleName, out var list)) return null;
+        ComponentContract? match = null;
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (list[i].WowDocument is null) continue;
+            if (match is not null) return null; // Ambiguous
+            match = list[i];
+        }
+        return match;
+    }
+
+    private static void AddUniqueContract(List<ComponentContract> list, ComponentContract item)
+    {
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (string.Equals(list[i].FullName, item.FullName, StringComparison.Ordinal) &&
+                string.Equals(list[i].PrimaryUri, item.PrimaryUri, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+        }
+        list.Add(item);
+    }
+
+    private static void AddToIndex(Dictionary<string, List<ComponentContract>> map, string key, ComponentContract item)
+    {
+        if (!map.TryGetValue(key, out var list))
+        {
+            list = [];
+            map[key] = list;
+        }
+        list.Add(item);
+    }
+
+    private static List<IndexedCSharpType> FilterByNamespace(List<IndexedCSharpType> candidates, string ns)
+    {
+        var result = new List<IndexedCSharpType>();
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            if (string.Equals(candidates[i].Namespace, ns, StringComparison.Ordinal))
+            {
+                result.Add(candidates[i]);
+            }
+        }
+        return result;
+    }
+
+    // =========================================================================
+    // Directory enumeration & file indexing helpers
+    // =========================================================================
+
+    private static void CollectWorkspaceFiles(
+        string dir,
+        List<string> wowFiles,
+        List<string> csFiles,
+        List<string> styleFiles,
+        List<string> svgFiles)
+    {
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(dir))
+            {
+                if (IsWowUiPath(file))
+                {
+                    wowFiles.Add(file);
+                }
+                else if (IsCSharpPath(file))
+                {
+                    var fileName = Path.GetFileName(file);
+                    if (!fileName.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) &&
+                        !fileName.EndsWith(".Designer.cs", StringComparison.OrdinalIgnoreCase))
+                    {
+                        csFiles.Add(file);
+                    }
+                }
+                else if (IsStylePath(file))
+                {
+                    styleFiles.Add(file);
+                }
+                else if (IsSvgPath(file))
+                {
+                    svgFiles.Add(file);
                 }
             }
 
@@ -422,7 +2238,7 @@ internal sealed class WorkspaceSymbolIndex
             {
                 var name = Path.GetFileName(sub);
                 if (SkippedDirectories.Contains(name)) continue;
-                ScanDirectory(sub);
+                CollectWorkspaceFiles(sub, wowFiles, csFiles, styleFiles, svgFiles);
             }
         }
         catch (UnauthorizedAccessException)
@@ -434,6 +2250,207 @@ internal sealed class WorkspaceSymbolIndex
             // Ignore transient filesystem errors.
         }
     }
+
+    private IndexedCSharpFile IndexCSharpDocumentCore(string uri, string originalPath, string source, bool isOpenBuffer)
+    {
+        var key = NormalizeKey(originalPath);
+        RemoveCSharpFileByKey(key);
+
+        var buffer = new IncrementalTextBuffer(source);
+        var ns = ExtractCSharpNamespace(source);
+        ExtractCSharpUsings(source, out var usings, out var aliases);
+        var topMembers = new List<IndexedScriptMember>();
+        var types = new List<IndexedCSharpType>();
+        ScanCSharpRegion(uri, ns, buffer, 0, source.Length, topMembers, types, enclosingTypeName: null, depth: 0);
+
+        for (var i = 0; i < types.Count; i++)
+        {
+            var t = types[i];
+            if (!_csTypesByName.TryGetValue(t.Name, out var list))
+            {
+                list = [];
+                _csTypesByName[t.Name] = list;
+            }
+            list.Add(t);
+        }
+
+        var entry = new IndexedCSharpFile(uri, originalPath, key, source, ns, usings, aliases, types, isOpenBuffer);
+        _csFiles[key] = entry;
+        return entry;
+    }
+
+    private void RemoveCSharpFileByKey(string key)
+    {
+        if (!_csFiles.TryGetValue(key, out var prev)) return;
+        _csFiles.Remove(key);
+
+        for (var i = 0; i < prev.Types.Count; i++)
+        {
+            var t = prev.Types[i];
+            if (_csTypesByName.TryGetValue(t.Name, out var list))
+            {
+                for (var j = list.Count - 1; j >= 0; j--)
+                {
+                    if (string.Equals(NormalizeKey(list[j].Uri), key, StringComparison.OrdinalIgnoreCase))
+                    {
+                        list.RemoveAt(j);
+                    }
+                }
+                if (list.Count == 0)
+                {
+                    _csTypesByName.Remove(t.Name);
+                }
+            }
+        }
+    }
+
+    private IndexedStyleFile IndexStyleDocumentCore(string uri, string originalPath, string source, bool isOpenBuffer)
+    {
+        var key = NormalizeKey(originalPath);
+        var lang = originalPath.EndsWith(".less", StringComparison.OrdinalIgnoreCase) ? "less" : "css";
+        var buffer = new IncrementalTextBuffer(source);
+        var vars = new List<IndexedLessVariable>();
+        var mixins = new List<IndexedLessMixin>();
+        if (source.Length > 0)
+        {
+            ScanLessSymbolsInSlice(buffer, 0, source.Length, vars, mixins);
+        }
+
+        var entry = new IndexedStyleFile(uri, originalPath, key, lang, source, isOpenBuffer, vars, mixins);
+        _styleFiles[key] = entry;
+        return entry;
+    }
+
+    private IndexedSvgDocument IndexSvgDocumentCore(string uri, string originalPath, string source, bool isOpenBuffer)
+    {
+        var key = NormalizeKey(originalPath);
+        if (isOpenBuffer)
+        {
+            _openSvgBuffers[key] = source;
+        }
+        else
+        {
+            _openSvgBuffers.Remove(key);
+        }
+
+        var parsed = SvgAssetParser.Parse(originalPath, source);
+        var fullTypeName = BuildGeneratedSvgFullTypeName(key, out var derivedExportName);
+        var entry = new IndexedSvgDocument(
+            uri,
+            originalPath,
+            key,
+            source,
+            isOpenBuffer,
+            parsed,
+            derivedExportName,
+            fullTypeName);
+        _svgByKey[key] = entry;
+        return entry;
+    }
+
+    public static ComponentContract BuildSvgComponentContract(IndexedSvgDocument svgDoc, string exposedName)
+    {
+        var svg = svgDoc.Document;
+        var zeroRange = new LspRange(new LspPosition(0, 0), new LspPosition(0, 0));
+        var defaultSizeExpr = FormatSvgFloatLiteral(ResolveDefaultSvgSize(svg));
+
+        var parameters = new ComponentContractMember[]
+        {
+            new("Size", "float", IsNullable: false, IsWritable: true, IsEventDelegate: false, IsAsyncDelegate: false, IsSyncActionDelegate: false, defaultSizeExpr, svgDoc.Uri, zeroRange, zeroRange, IsFromParam: false),
+            new("Width", "float?", IsNullable: true, IsWritable: true, IsEventDelegate: false, IsAsyncDelegate: false, IsSyncActionDelegate: false, DefaultExpression: null, svgDoc.Uri, zeroRange, zeroRange, IsFromParam: false),
+            new("Height", "float?", IsNullable: true, IsWritable: true, IsEventDelegate: false, IsAsyncDelegate: false, IsSyncActionDelegate: false, DefaultExpression: null, svgDoc.Uri, zeroRange, zeroRange, IsFromParam: false),
+            new("Color", "ColorRgba?", IsNullable: true, IsWritable: true, IsEventDelegate: false, IsAsyncDelegate: false, IsSyncActionDelegate: false, DefaultExpression: null, svgDoc.Uri, zeroRange, zeroRange, IsFromParam: false),
+            new("Rotate", "float", IsNullable: false, IsWritable: true, IsEventDelegate: false, IsAsyncDelegate: false, IsSyncActionDelegate: false, DefaultExpression: "0f", svgDoc.Uri, zeroRange, zeroRange, IsFromParam: false),
+            new("ClassName", "string?", IsNullable: true, IsWritable: true, IsEventDelegate: false, IsAsyncDelegate: false, IsSyncActionDelegate: false, DefaultExpression: null, svgDoc.Uri, zeroRange, zeroRange, IsFromParam: false),
+            new("OnClick", "Action?", IsNullable: true, IsWritable: true, IsEventDelegate: true, IsAsyncDelegate: false, IsSyncActionDelegate: true, DefaultExpression: null, svgDoc.Uri, zeroRange, zeroRange, IsFromParam: false)
+        };
+
+        return new ComponentContract(
+            ComponentKind.SvgAsset,
+            exposedName,
+            SvgGeneratedNamespace,
+            svgDoc.Uri,
+            zeroRange,
+            zeroRange,
+            [svgDoc.Uri],
+            hasParameterlessConstructor: true,
+            typeParamCount: 0,
+            parameters,
+            readOnlyProperties: [],
+            codeBehindMembers: [],
+            staticSlots: [],
+            hasDefaultSlot: false,
+            hasDynamicSlots: false,
+            wowDocument: null,
+            partialCSharpTypes: [],
+            svgDocument: svgDoc,
+            fullNameOverride: svgDoc.GeneratedFullTypeName);
+    }
+
+    internal static string BuildGeneratedSvgFullTypeName(string normalizedPath, out string derivedName)
+    {
+        derivedName = SvgAssetParser.DeriveComponentNameFromFilePath(normalizedPath);
+        var hash = ComputePathHash(normalizedPath);
+        return $"{SvgGeneratedNamespace}.{derivedName}_{hash:x8}";
+    }
+
+    internal static uint ComputePathHash(string? filePath)
+    {
+        if (string.IsNullOrEmpty(filePath))
+        {
+            return 0u;
+        }
+
+        uint hash = 2166136261u;
+        for (var i = 0; i < filePath.Length; i++)
+        {
+            var c = filePath[i];
+            if (c == '\\') c = '/';
+            hash ^= char.ToLowerInvariant(c);
+            hash *= 16777619u;
+        }
+        return hash;
+    }
+
+    private static float ResolveDefaultSvgSize(SvgAssetDocument svg)
+    {
+        var vw = svg.ViewBoxWidth > 0f && !float.IsNaN(svg.ViewBoxWidth) && !float.IsInfinity(svg.ViewBoxWidth)
+            ? svg.ViewBoxWidth
+            : 24f;
+        var vh = svg.ViewBoxHeight > 0f && !float.IsNaN(svg.ViewBoxHeight) && !float.IsInfinity(svg.ViewBoxHeight)
+            ? svg.ViewBoxHeight
+            : 24f;
+
+        if (svg.ExplicitWidth.HasValue && svg.ExplicitWidth.Value > 0f &&
+            svg.ExplicitHeight.HasValue && svg.ExplicitHeight.Value > 0f)
+        {
+            return Math.Max(svg.ExplicitWidth.Value, svg.ExplicitHeight.Value);
+        }
+        if (svg.ExplicitWidth.HasValue && svg.ExplicitWidth.Value > 0f)
+        {
+            return svg.ExplicitWidth.Value;
+        }
+        if (svg.ExplicitHeight.HasValue && svg.ExplicitHeight.Value > 0f)
+        {
+            return svg.ExplicitHeight.Value;
+        }
+        return Math.Max(vw, vh);
+    }
+
+    private static string FormatSvgFloatLiteral(float value)
+    {
+        if (float.IsNaN(value) || float.IsInfinity(value) || value == 0f)
+        {
+            return "0f";
+        }
+        return value.ToString("0.####", CultureInfo.InvariantCulture) + "f";
+    }
+
+    internal static bool IsWowUiPath(string path) => path.EndsWith(".wowui", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsCSharpPath(string path) => path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsStylePath(string path)
+        => path.EndsWith(".css", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".less", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsSvgPath(string path) => path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase);
 
     internal static string? TryToLocalPath(string? uriOrPath)
     {
@@ -450,27 +2467,83 @@ internal sealed class WorkspaceSymbolIndex
         return trimmed;
     }
 
-    private static string NormalizeKey(string uri)
+    internal static string ToUri(string pathOrUri)
     {
-        var local = TryToLocalPath(uri);
+        if (string.IsNullOrWhiteSpace(pathOrUri)) return string.Empty;
+        if (pathOrUri.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+        {
+            return pathOrUri;
+        }
+
+        var norm = WowUiPathResolver.NormalizePath(pathOrUri);
+        if (norm.Length >= 2 && char.IsAsciiLetter(norm[0]) && norm[1] == ':')
+        {
+            try
+            {
+                return new Uri(norm.Replace('/', Path.DirectorySeparatorChar)).AbsoluteUri;
+            }
+            catch (UriFormatException)
+            {
+                return "file:///" + norm;
+            }
+        }
+        if (norm.StartsWith('/'))
+        {
+            return "file://" + norm;
+        }
+        return "file:///" + norm;
+    }
+
+    internal static string NormalizeKey(string uriOrPath)
+    {
+        var local = TryToLocalPath(uriOrPath);
         if (!string.IsNullOrEmpty(local))
         {
-            return local.Replace('\\', '/');
+            return WowUiPathResolver.NormalizePath(local);
         }
-        return uri;
+        return WowUiPathResolver.NormalizePath(uriOrPath);
     }
+
+    internal static string StripTypeDecorators(string rawTypeName)
+    {
+        if (string.IsNullOrWhiteSpace(rawTypeName)) return string.Empty;
+        var s = rawTypeName.Trim();
+        var lt = s.IndexOf('<');
+        if (lt >= 0) s = s.Substring(0, lt);
+        var br = s.IndexOf('[');
+        if (br >= 0) s = s.Substring(0, br);
+        s = s.TrimEnd('?', ' ');
+        var dot = s.LastIndexOf('.');
+        if (dot >= 0 && dot + 1 < s.Length) s = s.Substring(dot + 1);
+        return s.Trim();
+    }
+
+    // =========================================================================
+    // IndexedWowDocument builder
+    // =========================================================================
 
     private static IndexedWowDocument BuildIndexedDocument(
         string uri,
         string filePath,
+        string normalizedPath,
+        string sourceText,
+        bool isOpenBuffer,
         IncrementalTextBuffer buffer,
         WowUiDocument ast)
     {
-        var componentRange = !ast.NamespaceSpan.IsEmpty
-            ? SpanToRange(buffer, ast.NamespaceSpan)
-            : (ast.TemplateRoot is not null && !ast.TemplateRoot.TagSpan.IsEmpty
-                ? SpanToRange(buffer, ast.TemplateRoot.TagSpan)
-                : new LspRange(new LspPosition(0, 0), new LspPosition(0, 0)));
+        var declNameRange = !ast.ComponentNameSpan.IsEmpty
+            ? SpanToRange(buffer, ast.ComponentNameSpan)
+            : (!ast.NamespaceSpan.IsEmpty
+                ? SpanToRange(buffer, ast.NamespaceSpan)
+                : (ast.TemplateRoot is not null && !ast.TemplateRoot.TagSpan.IsEmpty
+                    ? SpanToRange(buffer, ast.TemplateRoot.TagSpan)
+                    : new LspRange(new LspPosition(0, 0), new LspPosition(0, 0))));
+
+        var componentRange = ast.SyntaxKind == WowComponentSyntaxKind.ComponentDeclaration && !ast.ComponentNameSpan.IsEmpty
+            ? declNameRange
+            : (!ast.NamespaceSpan.IsEmpty
+                ? SpanToRange(buffer, ast.NamespaceSpan)
+                : declNameRange);
 
         var indexedParams = new List<IndexedParam>(ast.Params.Count);
         for (var i = 0; i < ast.Params.Count; i++)
@@ -479,26 +2552,37 @@ internal sealed class WorkspaceSymbolIndex
             var fullRange = !p.Span.IsEmpty
                 ? SpanToRange(buffer, p.Span)
                 : new LspRange(new LspPosition(Math.Max(0, p.Line - 1), 0), new LspPosition(Math.Max(0, p.Line - 1), p.PropertyName.Length));
-            var nameRange = FindIdentifierRangeWithin(buffer, p.Span, p.PropertyName) ?? fullRange;
-            indexedParams.Add(new IndexedParam(p.PropertyName, p.TypeName, p.DefaultExpression, fullRange, nameRange));
+            var nameRange = !p.NameSpan.IsEmpty
+                ? SpanToRange(buffer, p.NameSpan)
+                : (FindIdentifierRangeWithin(buffer, p.Span, p.PropertyName) ?? fullRange);
+            LspRange? typeRange = !p.TypeSpan.IsEmpty ? SpanToRange(buffer, p.TypeSpan) : null;
+            indexedParams.Add(new IndexedParam(p.PropertyName, p.TypeName, p.DefaultExpression, fullRange, nameRange, typeRange));
         }
 
         var scriptMembers = new List<IndexedScriptMember>();
         var nestedTypes = new List<IndexedCSharpType>();
         ScanScriptMembers(uri, ast.Namespace, buffer, ast, scriptMembers, nestedTypes);
+
         var lessVars = new List<IndexedLessVariable>();
         var lessMixins = new List<IndexedLessMixin>();
-        ScanLessSymbols(buffer, ast, lessVars, lessMixins);
+        if (!ast.StyleSpan.IsEmpty && ast.StyleSpan.Length > 0)
+        {
+            ScanLessSymbolsInSlice(buffer, ast.StyleSpan.StartOffset, Math.Min(ast.StyleSpan.EndOffset, buffer.Length), lessVars, lessMixins);
+        }
 
         var slots = new List<IndexedSlot>();
         var loopVars = new List<IndexedLoopVariable>();
-        CollectTemplateSymbols(buffer, ast.TemplateRootNodes, slots, loopVars);
+        CollectTemplateSymbols(uri, buffer, ast.TemplateRootNodes, slots, loopVars);
 
         return new IndexedWowDocument(
             uri,
             filePath,
+            normalizedPath,
+            sourceText,
+            isOpenBuffer,
             ast,
             componentRange,
+            declNameRange,
             indexedParams,
             scriptMembers,
             lessVars,
@@ -509,6 +2593,7 @@ internal sealed class WorkspaceSymbolIndex
     }
 
     private static void CollectTemplateSymbols(
+        string uri,
         IncrementalTextBuffer buffer,
         List<WowTemplateNode> nodes,
         List<IndexedSlot> slots,
@@ -520,21 +2605,21 @@ internal sealed class WorkspaceSymbolIndex
             switch (node)
             {
                 case WowSlotNode slot:
-                    slots.Add(new IndexedSlot(slot.Name, SpanToRange(buffer, slot.TagSpan)));
-                    CollectTemplateSymbols(buffer, slot.FallbackChildren, slots, loopVars);
+                    slots.Add(new IndexedSlot(slot.Name, SpanToRange(buffer, !slot.NameSpan.IsEmpty ? slot.NameSpan : slot.TagSpan), uri));
+                    CollectTemplateSymbols(uri, buffer, slot.FallbackChildren, slots, loopVars);
                     break;
                 case WowTemplateElement elem:
                     if (elem.IsSlotOutlet)
                     {
                         elem.Attributes.TryGetValue("name", out var slotName);
-                        slots.Add(new IndexedSlot(slotName, SpanToRange(buffer, elem.TagSpan)));
+                        slots.Add(new IndexedSlot(slotName, SpanToRange(buffer, elem.TagSpan), uri));
                     }
-                    CollectTemplateSymbols(buffer, elem.ChildNodes, slots, loopVars);
+                    CollectTemplateSymbols(uri, buffer, elem.ChildNodes, slots, loopVars);
                     break;
                 case WowIfNode ifNode:
                     for (var b = 0; b < ifNode.Branches.Count; b++)
                     {
-                        CollectTemplateSymbols(buffer, ifNode.Branches[b].Body, slots, loopVars);
+                        CollectTemplateSymbols(uri, buffer, ifNode.Branches[b].Body, slots, loopVars);
                     }
                     break;
                 case WowForNode forNode:
@@ -564,12 +2649,12 @@ internal sealed class WorkspaceSymbolIndex
                             forNode.Span.EndOffset,
                             idxRange));
                     }
-                    CollectTemplateSymbols(buffer, forNode.Body, slots, loopVars);
+                    CollectTemplateSymbols(uri, buffer, forNode.Body, slots, loopVars);
                     break;
                 case WowSwitchNode switchNode:
                     for (var c = 0; c < switchNode.Cases.Count; c++)
                     {
-                        CollectTemplateSymbols(buffer, switchNode.Cases[c].Body, slots, loopVars);
+                        CollectTemplateSymbols(uri, buffer, switchNode.Cases[c].Body, slots, loopVars);
                     }
                     break;
             }
@@ -579,27 +2664,6 @@ internal sealed class WorkspaceSymbolIndex
     // =========================================================================
     // Zero-reflection <script> & workspace .cs C# member/type scanner
     // =========================================================================
-
-    private void IndexWorkspaceCSharpFile(string uri, string source)
-    {
-        if (string.IsNullOrEmpty(source)) return;
-        var buffer = new IncrementalTextBuffer(source);
-        var ns = ExtractCSharpNamespace(source);
-        var topMembers = new List<IndexedScriptMember>();
-        var types = new List<IndexedCSharpType>();
-        ScanCSharpRegion(uri, ns, buffer, 0, source.Length, topMembers, types, enclosingTypeName: null, depth: 0);
-
-        for (var i = 0; i < types.Count; i++)
-        {
-            var t = types[i];
-            if (!_csTypesByName.TryGetValue(t.Name, out var list))
-            {
-                list = [];
-                _csTypesByName[t.Name] = list;
-            }
-            list.Add(t);
-        }
-    }
 
     private static string ExtractCSharpNamespace(string source)
     {
@@ -642,6 +2706,78 @@ internal sealed class WorkspaceSymbolIndex
         return string.Empty;
     }
 
+    private static void ExtractCSharpUsings(
+        string source,
+        out List<string> usings,
+        out Dictionary<string, string> aliases)
+    {
+        usings = [];
+        aliases = new Dictionary<string, string>(StringComparer.Ordinal);
+        var pos = 0;
+        var end = source.Length;
+
+        while (pos < end)
+        {
+            SkipCSharpTrivia(source, ref pos, end);
+            if (pos >= end) break;
+            if (source[pos] == '#')
+            {
+                while (pos < end && source[pos] != '\n') pos++;
+                continue;
+            }
+            if (source[pos] == '[')
+            {
+                SkipBalanced(source, ref pos, end, '[', ']');
+                continue;
+            }
+            if (IsIdentStart(source[pos]))
+            {
+                var start = pos;
+                while (pos < end && IsIdentPart(source[pos])) pos++;
+                var word = source.Substring(start, pos - start);
+                if (word == "global")
+                {
+                    SkipCSharpTrivia(source, ref pos, end);
+                    var nextStart = pos;
+                    while (pos < end && IsIdentPart(source[pos])) pos++;
+                    word = source.Substring(nextStart, pos - nextStart);
+                }
+
+                if (word == "using")
+                {
+                    SkipCSharpTrivia(source, ref pos, end);
+                    var stmtStart = pos;
+                    while (pos < end && source[pos] != ';' && source[pos] != '\n') pos++;
+                    var raw = source.Substring(stmtStart, pos - stmtStart).Trim();
+                    if (pos < end && source[pos] == ';') pos++;
+
+                    if (raw.StartsWith("static ", StringComparison.Ordinal)) continue;
+                    var eq = raw.IndexOf('=');
+                    if (eq > 0)
+                    {
+                        var alias = raw.Substring(0, eq).Trim();
+                        var target = raw.Substring(eq + 1).Trim();
+                        if (alias.Length > 0 && target.Length > 0)
+                        {
+                            aliases[alias] = target;
+                        }
+                    }
+                    else if (raw.Length > 0 && !raw.Contains('(', StringComparison.Ordinal))
+                    {
+                        usings.Add(raw);
+                    }
+                    continue;
+                }
+
+                if (word is "class" or "struct" or "interface" or "enum" or "record")
+                {
+                    break;
+                }
+            }
+            pos++;
+        }
+    }
+
     private static void ScanScriptMembers(
         string uri,
         string ns,
@@ -672,6 +2808,23 @@ internal sealed class WorkspaceSymbolIndex
         string? enclosingTypeName,
         int depth)
     {
+        bool dummyExplicit = false, dummyParamless = false;
+        ScanCSharpRegionCore(uri, ns, buffer, baseStart, end, members, types, enclosingTypeName, depth, ref dummyExplicit, ref dummyParamless);
+    }
+
+    private static void ScanCSharpRegionCore(
+        string uri,
+        string ns,
+        IncrementalTextBuffer buffer,
+        int baseStart,
+        int end,
+        List<IndexedScriptMember> members,
+        List<IndexedCSharpType> types,
+        string? enclosingTypeName,
+        int depth,
+        ref bool hasExplicitConstructors,
+        ref bool hasPublicParameterlessConstructor)
+    {
         if (depth > 4) return;
         var src = buffer.Text;
         var pos = baseStart;
@@ -681,14 +2834,12 @@ internal sealed class WorkspaceSymbolIndex
             SkipCSharpTrivia(src, ref pos, end);
             if (pos >= end) break;
 
-            // Skip preprocessor lines (#if, #pragma, #nullable, etc.)
             if (src[pos] == '#')
             {
                 while (pos < end && src[pos] != '\n') pos++;
                 continue;
             }
 
-            // Skip attributes [Attr(...)]
             if (src[pos] == '[')
             {
                 SkipBalanced(src, ref pos, end, '[', ']');
@@ -707,12 +2858,15 @@ internal sealed class WorkspaceSymbolIndex
             var parenDepth = 0;
             var angleDepth = 0;
             var sawAssign = false;
+            var assignPos = -1;
             var sawLambdaArrow = false;
             var sawColon = false;
             var firstParenIdx = -1;
+            var firstParenCloseIdx = -1;
             var firstBraceIdx = -1;
             var bodyCloseIdx = -1;
             var declEnd = pos;
+            var typeArgCountAfterName = 0;
 
             while (pos < end)
             {
@@ -752,6 +2906,7 @@ internal sealed class WorkspaceSymbolIndex
                     if (c == '=' && !sawAssign)
                     {
                         sawAssign = true;
+                        assignPos = pos;
                         pos++;
                         continue;
                     }
@@ -767,7 +2922,6 @@ internal sealed class WorkspaceSymbolIndex
                         SkipBalanced(src, ref pos, end, '{', '}');
                         bodyCloseIdx = pos > firstBraceIdx && src[pos - 1] == '}' ? pos - 1 : pos;
 
-                        // If this is a block-scoped `namespace Foo { ... }`, scan inside it directly!
                         if (headerTokens.Count > 0 && headerTokens[0].Text == "namespace")
                         {
                             var blockNs = headerTokens.Count > 1
@@ -779,11 +2933,11 @@ internal sealed class WorkspaceSymbolIndex
                             break;
                         }
 
-                        // Optional property initializer after { get; set; } = ...;
                         var peek = pos;
                         SkipCSharpTrivia(src, ref peek, end);
                         if (peek < end && src[peek] == '=')
                         {
+                            assignPos = peek;
                             pos = peek + 1;
                             while (pos < end)
                             {
@@ -803,6 +2957,7 @@ internal sealed class WorkspaceSymbolIndex
                     {
                         firstParenIdx = pos;
                         SkipBalanced(src, ref pos, end, '(', ')');
+                        firstParenCloseIdx = pos > firstParenIdx && src[pos - 1] == ')' ? pos - 1 : pos;
                         continue;
                     }
                 }
@@ -811,7 +2966,17 @@ internal sealed class WorkspaceSymbolIndex
                 {
                     if (c == '<')
                     {
+                        if (angleDepth == 0)
+                        {
+                            typeArgCountAfterName = 1;
+                        }
                         angleDepth++;
+                        pos++;
+                        continue;
+                    }
+                    if (c == ',' && angleDepth == 1)
+                    {
+                        typeArgCountAfterName++;
                         pos++;
                         continue;
                     }
@@ -828,6 +2993,7 @@ internal sealed class WorkspaceSymbolIndex
                         while (pos < end && IsIdentPart(src[pos])) pos++;
                         var tokText = src.Substring(tokStart, pos - tokStart);
                         headerTokens.Add((tokText, tokStart, pos));
+                        typeArgCountAfterName = 0;
                         continue;
                     }
                 }
@@ -843,18 +3009,30 @@ internal sealed class WorkspaceSymbolIndex
 
             if (headerTokens.Count == 0) continue;
 
-            // Skip top-level using/namespace directives in .cs files
             if (headerTokens[0].Text is "using" or "global" or "namespace")
             {
                 continue;
             }
 
-            // Check for type declaration: record / class / struct / enum / interface
+            var isPublic = false;
+            var isStatic = false;
+            var isAbstract = false;
+            var isPartial = false;
+            for (var i = 0; i < headerTokens.Count; i++)
+            {
+                var tok = headerTokens[i].Text;
+                if (tok == "public") isPublic = true;
+                else if (tok is "static" or "const") isStatic = true;
+                else if (tok == "abstract") isAbstract = true;
+                else if (tok == "partial") isPartial = true;
+            }
+
+            // Type declaration: record / class / struct / enum / interface
             var typeKeywordIdx = -1;
             for (var i = 0; i < headerTokens.Count; i++)
             {
                 var t = headerTokens[i].Text;
-                if (t == "record" || t == "class" || t == "struct" || t == "enum" || t == "interface")
+                if (t is "record" or "class" or "struct" or "enum" or "interface")
                 {
                     typeKeywordIdx = i;
                     break;
@@ -887,27 +3065,58 @@ internal sealed class WorkspaceSymbolIndex
                         nameRange,
                         OwnerTypeName: enclosingTypeName,
                         StartOffset: declStart,
-                        EndOffset: declEnd));
+                        EndOffset: declEnd,
+                        IsPublic: isPublic,
+                        IsStatic: isStatic,
+                        SourceUri: uri));
 
                     var nestedMembers = new List<IndexedScriptMember>();
+                    var typeExplicitCtor = false;
+                    var typePublicParamlessCtor = false;
+                    var typeSlots = new List<IndexedSlot>();
+                    var typeHasDefaultSlot = false;
+                    var typeHasDynamicSlots = false;
+
+                    // Primary constructor check on class/record: e.g. `public class Foo(int x)`
+                    if ((typeKind == "class" || typeKind == "record") && firstParenIdx >= 0 && firstParenIdx < headerEnd)
+                    {
+                        typeExplicitCtor = true;
+                        if (AreAllConstructorParamsOptional(src, firstParenIdx + 1, firstParenCloseIdx))
+                        {
+                            typePublicParamlessCtor = true;
+                        }
+                    }
+
                     if (firstBraceIdx >= 0 && bodyCloseIdx > firstBraceIdx)
                     {
                         if (typeKind == "enum")
                         {
-                            ScanEnumMembers(buffer, src, firstBraceIdx + 1, bodyCloseIdx, typeTok.Text, nestedMembers);
+                            ScanEnumMembers(uri, buffer, src, firstBraceIdx + 1, bodyCloseIdx, typeTok.Text, nestedMembers);
                         }
                         else
                         {
-                            ScanCSharpRegion(uri, ns, buffer, firstBraceIdx + 1, bodyCloseIdx, nestedMembers, types, enclosingTypeName: typeTok.Text, depth: depth + 1);
+                            ScanCSharpRegionCore(
+                                uri,
+                                ns,
+                                buffer,
+                                firstBraceIdx + 1,
+                                bodyCloseIdx,
+                                nestedMembers,
+                                types,
+                                enclosingTypeName: typeTok.Text,
+                                depth: depth + 1,
+                                ref typeExplicitCtor,
+                                ref typePublicParamlessCtor);
+                            ScanCSharpBodyForSlots(uri, buffer, src, firstBraceIdx + 1, bodyCloseIdx, typeSlots, out typeHasDefaultSlot, out typeHasDynamicSlots);
                         }
                     }
 
-                    // Primary constructor parameters on records (e.g. `public record Item(string Id, string Title);`)
                     if (typeKind == "record" && firstParenIdx >= 0 && firstParenIdx < headerEnd)
                     {
-                        ScanRecordPrimaryConstructorProps(buffer, src, firstParenIdx, headerEnd, typeTok.Text, nestedMembers);
+                        ScanRecordPrimaryConstructorProps(uri, buffer, src, firstParenIdx, headerEnd, typeTok.Text, nestedMembers);
                     }
 
+                    var finalHasParamless = !isAbstract && !isStatic && (!typeExplicitCtor || typePublicParamlessCtor);
                     types.Add(new IndexedCSharpType(
                         typeTok.Text,
                         typeKind,
@@ -919,23 +3128,39 @@ internal sealed class WorkspaceSymbolIndex
                         BodyStartOffset: firstBraceIdx >= 0 ? firstBraceIdx : declStart,
                         BodyEndOffset: bodyCloseIdx >= 0 ? bodyCloseIdx : declEnd,
                         BaseTypes: baseTypes,
-                        Members: nestedMembers));
+                        Members: nestedMembers,
+                        IsAbstract: isAbstract,
+                        IsStatic: isStatic,
+                        IsPartial: isPartial,
+                        TypeParamCount: typeArgCountAfterName,
+                        HasExplicitConstructors: typeExplicitCtor,
+                        HasPublicParameterlessConstructor: finalHasParamless,
+                        StaticSlots: typeSlots.Count > 0 ? typeSlots : null,
+                        HasDefaultSlot: typeHasDefaultSlot,
+                        HasDynamicSlots: typeHasDynamicSlots));
                 }
                 continue;
             }
 
-            // Pick last non-modifier token before '(' / '=' / '{' / '=>' as member name
             var nameToken = headerTokens[^1];
             if (CSharpModifiers.Contains(nameToken.Text) || CSharpKeywords.Contains(nameToken.Text))
             {
                 continue;
             }
 
-            // Constructors inside a class (`public SaveFormViewModel()`) have no return type before nameToken
+            // Constructor inside a class (`public SaveButton(...)`)
             if (enclosingTypeName is not null &&
                 firstParenIdx >= 0 &&
                 string.Equals(nameToken.Text, enclosingTypeName, StringComparison.Ordinal))
             {
+                if (!isStatic)
+                {
+                    hasExplicitConstructors = true;
+                    if (isPublic && AreAllConstructorParamsOptional(src, firstParenIdx + 1, firstParenCloseIdx))
+                    {
+                        hasPublicParameterlessConstructor = true;
+                    }
+                }
                 continue;
             }
 
@@ -954,6 +3179,8 @@ internal sealed class WorkspaceSymbolIndex
                 : "var";
 
             ScriptMemberKind kind;
+            var isWritable = false;
+            var isReadOnlyProp = false;
             if (firstParenIdx >= 0)
             {
                 kind = ScriptMemberKind.Method;
@@ -961,10 +3188,22 @@ internal sealed class WorkspaceSymbolIndex
             else if (firstBraceIdx >= 0 || sawLambdaArrow)
             {
                 kind = ScriptMemberKind.Property;
+                if (firstBraceIdx >= 0 && bodyCloseIdx > firstBraceIdx)
+                {
+                    isWritable = HasAccessiblePropertySetter(src, firstBraceIdx + 1, bodyCloseIdx);
+                }
+                isReadOnlyProp = isPublic && !isStatic && !isWritable;
             }
             else
             {
                 kind = ScriptMemberKind.Field;
+            }
+
+            string? defaultExpr = null;
+            if (assignPos >= 0 && assignPos + 1 < declEnd)
+            {
+                var rawDef = src.Substring(assignPos + 1, declEnd - assignPos - 1).Trim().TrimEnd(';').Trim();
+                if (rawDef.Length > 0 && rawDef.Length <= 80) defaultExpr = rawDef;
             }
 
             var sigEnd = firstBraceIdx >= 0 ? firstBraceIdx : declEnd;
@@ -978,7 +3217,195 @@ internal sealed class WorkspaceSymbolIndex
                 buffer.GetRange(nameToken.Start, nameToken.End - nameToken.Start),
                 OwnerTypeName: enclosingTypeName,
                 StartOffset: declStart,
-                EndOffset: declEnd));
+                EndOffset: declEnd,
+                IsPublic: isPublic,
+                IsStatic: isStatic,
+                IsWritable: isWritable,
+                IsReadOnlyProperty: isReadOnlyProp,
+                DefaultExpression: defaultExpr,
+                SourceUri: uri));
+        }
+    }
+
+    private static bool AreAllConstructorParamsOptional(string src, int start, int end)
+    {
+        if (end <= start) return true;
+        var pos = start;
+        SkipCSharpTrivia(src, ref pos, end);
+        if (pos >= end) return true;
+
+        var segStart = pos;
+        var depth = 0;
+        var angle = 0;
+        while (pos <= end)
+        {
+            var atEnd = pos == end;
+            var c = atEnd ? ',' : src[pos];
+            if (!atEnd && TrySkipCSharpStringOrChar(src, ref pos, end)) continue;
+            if (!atEnd && c is '(' or '[' or '{') depth++;
+            else if (!atEnd && c is ')' or ']' or '}' && depth > 0) depth--;
+            else if (!atEnd && c == '<') angle++;
+            else if (!atEnd && c == '>' && angle > 0) angle--;
+            else if (atEnd || (c == ',' && depth == 0 && angle == 0))
+            {
+                var seg = src.Substring(segStart, pos - segStart).Trim();
+                if (seg.Length > 0 && !seg.Contains('=', StringComparison.Ordinal) && !seg.StartsWith("params ", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+                segStart = pos + 1;
+            }
+            pos++;
+        }
+        return true;
+    }
+
+    private static bool HasAccessiblePropertySetter(string src, int bodyStart, int bodyEnd)
+    {
+        var pos = bodyStart;
+        var prevModifier = string.Empty;
+        while (pos < bodyEnd)
+        {
+            SkipCSharpTrivia(src, ref pos, bodyEnd);
+            if (pos >= bodyEnd) break;
+            var c = src[pos];
+            if (TrySkipCSharpStringOrChar(src, ref pos, bodyEnd)) continue;
+            if (c == '[')
+            {
+                SkipBalanced(src, ref pos, bodyEnd, '[', ']');
+                continue;
+            }
+            if (c == '{')
+            {
+                SkipBalanced(src, ref pos, bodyEnd, '{', '}');
+                prevModifier = string.Empty;
+                continue;
+            }
+            if (c == '=' && pos + 1 < bodyEnd && src[pos + 1] == '>')
+            {
+                // Skip expression-bodied accessor until ';'
+                pos += 2;
+                while (pos < bodyEnd && src[pos] != ';')
+                {
+                    if (TrySkipCSharpStringOrChar(src, ref pos, bodyEnd)) continue;
+                    if (src[pos] == '{') { SkipBalanced(src, ref pos, bodyEnd, '{', '}'); continue; }
+                    pos++;
+                }
+                if (pos < bodyEnd && src[pos] == ';') pos++;
+                prevModifier = string.Empty;
+                continue;
+            }
+            if (c == ';')
+            {
+                prevModifier = string.Empty;
+                pos++;
+                continue;
+            }
+            if (IsIdentStart(c))
+            {
+                var wStart = pos;
+                while (pos < bodyEnd && IsIdentPart(src[pos])) pos++;
+                var word = src.Substring(wStart, pos - wStart);
+                if (word is "private" or "protected" or "internal")
+                {
+                    prevModifier = word;
+                    continue;
+                }
+                if (word is "set" or "init")
+                {
+                    return string.IsNullOrEmpty(prevModifier);
+                }
+                if (word == "get")
+                {
+                    prevModifier = string.Empty;
+                }
+                continue;
+            }
+            pos++;
+        }
+        return false;
+    }
+
+    private static void ScanCSharpBodyForSlots(
+        string uri,
+        IncrementalTextBuffer buffer,
+        string src,
+        int start,
+        int end,
+        List<IndexedSlot> slots,
+        out bool hasDefaultSlot,
+        out bool hasDynamicSlots)
+    {
+        hasDefaultSlot = false;
+        hasDynamicSlots = false;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var pos = start;
+
+        while (pos < end)
+        {
+            SkipCSharpTrivia(src, ref pos, end);
+            if (pos >= end) break;
+            if (TrySkipCSharpStringOrChar(src, ref pos, end)) continue;
+
+            if (IsIdentStart(src[pos]))
+            {
+                var wStart = pos;
+                while (pos < end && IsIdentPart(src[pos])) pos++;
+                var word = src.Substring(wStart, pos - wStart);
+
+                if (word == "DefaultSlot")
+                {
+                    hasDefaultSlot = true;
+                    continue;
+                }
+
+                var isSlotCall = word is "GetSlot" or "HasSlot" or "MountSlot";
+                if (!isSlotCall && word == "Slot" && wStart >= 1 && src[wStart - 1] == '.')
+                {
+                    isSlotCall = true;
+                }
+
+                if (isSlotCall)
+                {
+                    var look = pos;
+                    SkipCSharpTrivia(src, ref look, end);
+                    if (look < end && src[look] == '(')
+                    {
+                        var argStart = look + 1;
+                        SkipCSharpTrivia(src, ref argStart, end);
+                        if (argStart < end && src[argStart] == ')')
+                        {
+                            // Ui.Slot() -> default slot
+                            hasDefaultSlot = true;
+                            slots.Add(new IndexedSlot(null, buffer.GetRange(wStart, look - wStart + 2), uri));
+                        }
+                        else if (argStart < end && src[argStart] == '"')
+                        {
+                            var strEnd = argStart + 1;
+                            while (strEnd < end && src[strEnd] != '"' && src[strEnd] != '\n')
+                            {
+                                if (src[strEnd] == '\\' && strEnd + 1 < end) { strEnd += 2; continue; }
+                                strEnd++;
+                            }
+                            if (strEnd < end && src[strEnd] == '"')
+                            {
+                                var slotName = src.Substring(argStart + 1, strEnd - argStart - 1);
+                                if (!string.IsNullOrWhiteSpace(slotName) && seen.Add(slotName))
+                                {
+                                    slots.Add(new IndexedSlot(slotName, buffer.GetRange(argStart + 1, strEnd - argStart - 1), uri));
+                                }
+                            }
+                        }
+                        else if (word is "GetSlot" or "HasSlot" or "MountSlot" or "Slot")
+                        {
+                            hasDynamicSlots = true;
+                        }
+                    }
+                }
+                continue;
+            }
+
+            pos++;
         }
     }
 
@@ -1034,6 +3461,7 @@ internal sealed class WorkspaceSymbolIndex
     }
 
     private static void ScanEnumMembers(
+        string uri,
         IncrementalTextBuffer buffer,
         string src,
         int start,
@@ -1062,7 +3490,10 @@ internal sealed class WorkspaceSymbolIndex
                     range,
                     OwnerTypeName: enumName,
                     StartOffset: nStart,
-                    EndOffset: pos));
+                    EndOffset: pos,
+                    IsPublic: true,
+                    IsStatic: true,
+                    SourceUri: uri));
                 while (pos < end && src[pos] != ',') pos++;
                 if (pos < end) pos++;
                 continue;
@@ -1072,6 +3503,7 @@ internal sealed class WorkspaceSymbolIndex
     }
 
     private static void ScanRecordPrimaryConstructorProps(
+        string uri,
         IncrementalTextBuffer buffer,
         string src,
         int parenStart,
@@ -1091,13 +3523,13 @@ internal sealed class WorkspaceSymbolIndex
                 depth--;
                 if (depth == 0)
                 {
-                    TryAddParamAsProperty(buffer, src, segStart, pos, recordName, members);
+                    TryAddParamAsProperty(uri, buffer, src, segStart, pos, recordName, members);
                     break;
                 }
             }
             else if (c == ',' && depth == 1)
             {
-                TryAddParamAsProperty(buffer, src, segStart, pos, recordName, members);
+                TryAddParamAsProperty(uri, buffer, src, segStart, pos, recordName, members);
                 segStart = pos + 1;
             }
             pos++;
@@ -1105,6 +3537,7 @@ internal sealed class WorkspaceSymbolIndex
     }
 
     private static void TryAddParamAsProperty(
+        string uri,
         IncrementalTextBuffer buffer,
         string src,
         int start,
@@ -1113,8 +3546,13 @@ internal sealed class WorkspaceSymbolIndex
         List<IndexedScriptMember> members)
     {
         var raw = src.Substring(start, Math.Max(0, end - start));
+        string? defaultExpr = null;
         var eq = raw.IndexOf('=');
-        if (eq >= 0) raw = raw.Substring(0, eq);
+        if (eq >= 0)
+        {
+            defaultExpr = raw.Substring(eq + 1).Trim();
+            raw = raw.Substring(0, eq);
+        }
         raw = raw.Trim();
         var lastSpace = raw.LastIndexOfAny([' ', '\t', '\r', '\n']);
         if (lastSpace <= 0 || lastSpace + 1 >= raw.Length) return;
@@ -1122,40 +3560,47 @@ internal sealed class WorkspaceSymbolIndex
         var name = raw.Substring(lastSpace + 1).Trim();
         if (name.Length == 0 || !IsIdentStart(name[0])) return;
         var r = buffer.GetRange(start, Math.Max(1, end - start));
+        var nameIdx = src.IndexOf(name, start, StringComparison.Ordinal);
+        var nameRange = nameIdx >= start && nameIdx + name.Length <= end
+            ? buffer.GetRange(nameIdx, name.Length)
+            : r;
         members.Add(new IndexedScriptMember(
             name,
             ScriptMemberKind.Property,
             typeText,
             $"{typeText} {name} {{ get; init; }}",
             r,
-            r,
+            nameRange,
             OwnerTypeName: recordName,
             StartOffset: start,
-            EndOffset: end));
+            EndOffset: end,
+            IsPublic: true,
+            IsStatic: false,
+            IsWritable: true,
+            IsReadOnlyProperty: false,
+            DefaultExpression: defaultExpr,
+            SourceUri: uri));
     }
 
     // =========================================================================
-    // Zero-reflection LESS @var & .mixin() scanner
+    // Zero-reflection LESS @var & .mixin() scanner (inline + external .less)
     // =========================================================================
 
-    private static void ScanLessSymbols(
+    internal static void ScanLessSymbolsInSlice(
         IncrementalTextBuffer buffer,
-        WowUiDocument ast,
+        int styleStart,
+        int styleEnd,
         List<IndexedLessVariable> vars,
         List<IndexedLessMixin> mixins)
     {
-        if (ast.StyleSpan.IsEmpty || ast.StyleSpan.Length == 0)
+        var src = buffer.Text;
+        if (styleEnd <= styleStart || styleEnd > src.Length)
         {
             return;
         }
 
-        var src = buffer.Text;
-        var styleStart = ast.StyleSpan.StartOffset;
-        var styleEnd = Math.Min(ast.StyleSpan.EndOffset, src.Length);
         var scopeStack = new Stack<int>();
         scopeStack.Push(styleStart);
-
-        // Pre-compute matching brace ends for every '{' so each symbol carries its exact lexical scope.
         var braceEnds = ComputeBraceEndMap(src, styleStart, styleEnd);
 
         var pos = styleStart;
@@ -1188,7 +3633,6 @@ internal sealed class WorkspaceSymbolIndex
                 ? styleEnd
                 : (braceEnds.TryGetValue(currentScopeStart, out var mappedEnd) ? mappedEnd : styleEnd);
 
-            // LESS variable declaration: @var-name: value;
             if (c == '@' && pos + 1 < styleEnd && IsLessIdentStart(src[pos + 1]))
             {
                 var nameStart = pos;
@@ -1213,14 +3657,8 @@ internal sealed class WorkspaceSymbolIndex
                         else if (ch == '}' && braceDepth > 0) braceDepth--;
                         else if (ch == '(') parenDepth++;
                         else if (ch == ')' && parenDepth > 0) parenDepth--;
-                        else if (ch == ';' && braceDepth == 0 && parenDepth == 0)
-                        {
-                            break;
-                        }
-                        else if (ch == '}' && braceDepth == 0 && parenDepth == 0)
-                        {
-                            break;
-                        }
+                        else if (ch == ';' && braceDepth == 0 && parenDepth == 0) break;
+                        else if (ch == '}' && braceDepth == 0 && parenDepth == 0) break;
                         pos++;
                     }
                     var valEnd = pos;
@@ -1238,7 +3676,6 @@ internal sealed class WorkspaceSymbolIndex
                 }
             }
 
-            // LESS mixin definition: .mixin-name(@a, @b: 10px) { ... }
             if (c == '.' && pos + 1 < styleEnd && IsLessIdentStart(src[pos + 1]))
             {
                 var nameStart = pos;
@@ -1292,10 +3729,7 @@ internal sealed class WorkspaceSymbolIndex
         var pos = start;
         while (pos < end)
         {
-            if (TrySkipCssUrl(src, start, ref pos, end))
-            {
-                continue;
-            }
+            if (TrySkipCssUrl(src, start, ref pos, end)) continue;
             var c = src[pos];
             if (c == '/' && pos + 1 < end && src[pos + 1] == '/' && (pos == start || src[pos - 1] != ':'))
             {
@@ -1314,14 +3748,8 @@ internal sealed class WorkspaceSymbolIndex
                 SkipQuoted(src, ref pos, end);
                 continue;
             }
-            if (c == '{')
-            {
-                stack.Push(pos);
-            }
-            else if (c == '}' && stack.Count > 0)
-            {
-                map[stack.Pop()] = pos;
-            }
+            if (c == '{') stack.Push(pos);
+            else if (c == '}' && stack.Count > 0) map[stack.Pop()] = pos;
             pos++;
         }
         return map;
@@ -1355,7 +3783,7 @@ internal sealed class WorkspaceSymbolIndex
         return null;
     }
 
-    private static void SkipCSharpTrivia(string src, ref int pos, int end)
+    internal static void SkipCSharpTrivia(string src, ref int pos, int end)
     {
         while (pos < end)
         {
@@ -1403,7 +3831,6 @@ internal sealed class WorkspaceSymbolIndex
 
     private static bool TrySkipCssUrl(string src, int start, ref int pos, int end)
     {
-        // Match unquoted/quoted CSS url(...) so embedded https:// or protocol-relative // is never treated as a comment.
         if (pos + 4 > end) return false;
         if (pos > start && IsLessIdentPart(src[pos - 1])) return false;
         if ((src[pos] != 'u' && src[pos] != 'U') ||
@@ -1436,12 +3863,11 @@ internal sealed class WorkspaceSymbolIndex
         return true;
     }
 
-    private static bool TrySkipCSharpStringOrChar(string src, ref int pos, int end)
+    internal static bool TrySkipCSharpStringOrChar(string src, ref int pos, int end)
     {
         if (pos >= end) return false;
         var c = src[pos];
 
-        // Char literal
         if (c == '\'')
         {
             pos++;
@@ -1454,14 +3880,11 @@ internal sealed class WorkspaceSymbolIndex
             return true;
         }
 
-        // Prefix check for verbatim (@"...", @$"...", $@"...") and raw ($"""...""", """...""")
         var p = pos;
-        var dollarCount = 0;
         var isVerbatim = false;
         while (p < end && (src[p] == '$' || src[p] == '@'))
         {
-            if (src[p] == '$') dollarCount++;
-            else if (src[p] == '@') isVerbatim = true;
+            if (src[p] == '@') isVerbatim = true;
             p++;
         }
 
@@ -1470,7 +3893,6 @@ internal sealed class WorkspaceSymbolIndex
             return false;
         }
 
-        // Raw string literal: 3 or more consecutive opening quotes (cannot combine with @)
         if (!isVerbatim && p + 2 < end && src[p + 1] == '"' && src[p + 2] == '"')
         {
             var quoteCount = 0;
@@ -1495,10 +3917,9 @@ internal sealed class WorkspaceSymbolIndex
             return true;
         }
 
-        // Verbatim string literal: "" is escaped quote, \ is literal
         if (isVerbatim)
         {
-            p++; // skip opening '"'
+            p++;
             while (p < end)
             {
                 if (src[p] == '"')
@@ -1517,9 +3938,7 @@ internal sealed class WorkspaceSymbolIndex
             return true;
         }
 
-        // Regular or single-line interpolated string literal
-        _ = dollarCount;
-        p++; // skip opening '"'
+        p++;
         while (p < end)
         {
             if (src[p] == '\\' && p + 1 < end) { p += 2; continue; }

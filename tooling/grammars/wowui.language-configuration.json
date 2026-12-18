@@ -26,10 +26,19 @@
     ["'", "'"],
     ["<", ">"]
   ],
+  "colorizedBracketPairs": [
+    ["{", "}"],
+    ["[", "]"],
+    ["(", ")"]
+  ],
+  "indentationRules": {
+    "increaseIndentPattern": "^((?!//).)*(\\{[^}\"'`]*|\\([^)\"'`]*|\\[[^\\]\"'`]*)$",
+    "decreaseIndentPattern": "^((?!.*?/\\*).*\\*/)?\\s*[\\}\\)\\]].*$"
+  },
   "folding": {
     "markers": {
-      "start": "^\\s*<(script|template|style)\\b",
-      "end": "^\\s*</(script|template|style)>"
+      "start": "^\\s*(?:<(script|template|style)\\b(?![^>]*/>)(?![^\\r\\n]*</\\1>)|#region\\b)",
+      "end": "^\\s*(?:</(script|template|style)>|#endregion\\b)"
     }
   }
 }

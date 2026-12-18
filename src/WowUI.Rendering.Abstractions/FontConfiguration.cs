@@ -98,6 +98,22 @@ public static class FontFallbackResolver
         return false;
     }
 
+    /// <summary>
+    /// Returns true if <paramref name="ch"/> falls in the Unicode BMP Private Use Area (<c>U+E000..U+F8FF</c>)
+    /// commonly used by icon fonts such as Segoe Fluent Icons, FontAwesome, Material Icons, and Iconfont.
+    /// </summary>
+    public static bool IsPrivateUseOrIconGlyph(char ch) => ch >= '\uE000' && ch <= '\uF8FF';
+
+    /// <summary>Returns true if any character in <paramref name="text"/> is a Private Use Area icon glyph.</summary>
+    public static bool ContainsPrivateUseOrIconGlyph(ReadOnlySpan<char> text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (IsPrivateUseOrIconGlyph(text[i])) return true;
+        }
+        return false;
+    }
+
     /// <summary>Normalizes a CSS generic font family name or quoted family token into a WowUI family alias.</summary>
     public static string NormalizeFamilyName(string rawName, string primaryFamily = FontRegistryOptions.DefaultSansFamily)
     {
@@ -238,8 +254,9 @@ public static class FontFallbackResolver
     }
 
     /// <summary>
-    /// Splits <paramref name="text"/> into minimal contiguous runs routed to the appropriate Latin vs CJK family
-    /// in the fallback chain so Latin glyphs keep crisp primary sans/mono faces while CJK glyphs use the CJK fallback family.
+    /// Splits <paramref name="text"/> into minimal contiguous runs routed to the appropriate Latin, CJK, or
+    /// Symbol/PUA icon family in the fallback chain so Latin glyphs keep crisp primary sans/mono faces,
+    /// CJK glyphs use the CJK fallback family, and explicit custom icon fonts / PUA glyphs route to their icon face.
     /// </summary>
     public static void SegmentTextByScript(
         ReadOnlySpan<char> text,
@@ -250,8 +267,55 @@ public static class FontFallbackResolver
     {
         if (text.Length == 0) return;
 
+        // When the caller explicitly requests a dedicated custom Symbol-only icon font at the head of the chain
+        // (e.g. font-family: 'Segoe Fluent Icons' or 'MaterialIcons' registered with FontScriptCoverage.Symbol),
+        // route the entire run directly to that custom icon family (supporting both PUA codepoints and ligature names).
+        if (fallbackChain.Count > 0)
+        {
+            var primary = fallbackChain[0];
+            if (!IsBuiltInDefaultFamily(primary))
+            {
+                var primaryCoverage = coverageLookup(primary);
+                if ((primaryCoverage & FontScriptCoverage.Symbol) != 0
+                    && (primaryCoverage & (FontScriptCoverage.Latin | FontScriptCoverage.Cjk | FontScriptCoverage.Monospace)) == 0)
+                {
+                    destination.Add(new ScriptFontRun(0, text.Length, primary, RequiresCjk: false));
+                    return;
+                }
+            }
+        }
+
         var latinFamily = ResolveFamilyForScript(fallbackChain, FontScriptCoverage.Latin, coverageLookup, defaultFamily);
         var cjkFamily = ResolveFamilyForScript(fallbackChain, FontScriptCoverage.Cjk, coverageLookup, latinFamily);
+
+        if (ContainsPrivateUseOrIconGlyph(text))
+        {
+            var symbolFamily = TryFindFamilyWithCoverage(fallbackChain, FontScriptCoverage.Symbol, coverageLookup) ?? latinFamily;
+
+            if (string.Equals(latinFamily, cjkFamily, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(latinFamily, symbolFamily, StringComparison.OrdinalIgnoreCase))
+            {
+                destination.Add(new ScriptFontRun(0, text.Length, latinFamily, ContainsCjkOrWideGlyph(text)));
+                return;
+            }
+
+            var iconRunStart = 0;
+            ResolveCharRun(text[0], latinFamily, cjkFamily, symbolFamily, out var runFamily, out var runIsCjk);
+            for (var i = 1; i < text.Length; i++)
+            {
+                ResolveCharRun(text[i], latinFamily, cjkFamily, symbolFamily, out var charFamily, out var charIsCjk);
+                if (charIsCjk != runIsCjk || !string.Equals(charFamily, runFamily, StringComparison.OrdinalIgnoreCase))
+                {
+                    destination.Add(new ScriptFontRun(iconRunStart, i - iconRunStart, runFamily, runIsCjk));
+                    iconRunStart = i;
+                    runFamily = charFamily;
+                    runIsCjk = charIsCjk;
+                }
+            }
+
+            destination.Add(new ScriptFontRun(iconRunStart, text.Length - iconRunStart, runFamily, runIsCjk));
+            return;
+        }
 
         // Fast path: if the same family handles both scripts, emit a single run without scanning per-character splits.
         if (string.Equals(latinFamily, cjkFamily, StringComparison.OrdinalIgnoreCase))
@@ -261,18 +325,65 @@ public static class FontFallbackResolver
         }
 
         var runStart = 0;
-        var runIsCjk = IsCjkOrWideChar(text[0]);
+        var runIsCjkStd = IsCjkOrWideChar(text[0]);
         for (var i = 1; i < text.Length; i++)
         {
             var charIsCjk = IsCjkOrWideChar(text[i]);
-            if (charIsCjk != runIsCjk)
+            if (charIsCjk != runIsCjkStd)
             {
-                destination.Add(new ScriptFontRun(runStart, i - runStart, runIsCjk ? cjkFamily : latinFamily, runIsCjk));
+                destination.Add(new ScriptFontRun(runStart, i - runStart, runIsCjkStd ? cjkFamily : latinFamily, runIsCjkStd));
                 runStart = i;
-                runIsCjk = charIsCjk;
+                runIsCjkStd = charIsCjk;
             }
         }
 
-        destination.Add(new ScriptFontRun(runStart, text.Length - runStart, runIsCjk ? cjkFamily : latinFamily, runIsCjk));
+        destination.Add(new ScriptFontRun(runStart, text.Length - runStart, runIsCjkStd ? cjkFamily : latinFamily, runIsCjkStd));
+    }
+
+    private static bool IsBuiltInDefaultFamily(string family)
+        => string.Equals(family, FontRegistryOptions.DefaultSansFamily, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(family, FontRegistryOptions.DefaultCjkFamily, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(family, FontRegistryOptions.DefaultMonoFamily, StringComparison.OrdinalIgnoreCase);
+
+    private static string? TryFindFamilyWithCoverage(
+        IReadOnlyList<string> fallbackChain,
+        FontScriptCoverage requiredScript,
+        Func<string, FontScriptCoverage> coverageLookup)
+    {
+        for (var i = 0; i < fallbackChain.Count; i++)
+        {
+            var candidate = fallbackChain[i];
+            if ((coverageLookup(candidate) & requiredScript) != 0)
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private static void ResolveCharRun(
+        char ch,
+        string latinFamily,
+        string cjkFamily,
+        string symbolFamily,
+        out string family,
+        out bool requiresCjk)
+    {
+        if (IsPrivateUseOrIconGlyph(ch))
+        {
+            family = symbolFamily;
+            requiresCjk = false;
+        }
+        else if (IsCjkOrWideChar(ch))
+        {
+            family = cjkFamily;
+            requiresCjk = true;
+        }
+        else
+        {
+            family = latinFamily;
+            requiresCjk = false;
+        }
     }
 }

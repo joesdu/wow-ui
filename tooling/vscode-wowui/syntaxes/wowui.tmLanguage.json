@@ -4,6 +4,7 @@
   "scopeName": "source.wowui",
   "fileTypes": ["wowui"],
   "patterns": [
+    { "include": "#component-block" },
     { "include": "#directives" },
     { "include": "#script-block" },
     { "include": "#template-block" },
@@ -12,10 +13,99 @@
     { "include": "#csharp-comments" }
   ],
   "repository": {
+    "component-block": {
+      "begin": "^\\s*(@component)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.directive.wowui" },
+        "2": { "name": "entity.name.type.class.wowui" }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.section.block.end.wowui" }
+      },
+      "name": "meta.component.wowui",
+      "patterns": [
+        { "include": "#csharp-comments" },
+        { "include": "#csharp-strings" },
+        { "include": "#component-header-parens" },
+        { "include": "#component-body" },
+        { "include": "#csharp-code" }
+      ]
+    },
+    "component-header-parens": {
+      "begin": "\\(",
+      "beginCaptures": { "0": { "name": "punctuation.section.parens.begin.cs" } },
+      "end": "\\)",
+      "endCaptures": { "0": { "name": "punctuation.section.parens.end.cs" } },
+      "name": "meta.component.parameters.wowui",
+      "patterns": [
+        { "include": "#csharp-comments" },
+        { "include": "#csharp-strings" },
+        { "include": "#component-header-parens" },
+        { "include": "#csharp-nested-braces" },
+        { "include": "#csharp-code" }
+      ]
+    },
+    "component-body": {
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": { "name": "punctuation.section.block.begin.wowui" }
+      },
+      "end": "(?=\\})",
+      "contentName": "meta.component.body.wowui",
+      "patterns": [
+        { "include": "#csharp-comments" },
+        { "include": "#csharp-strings" },
+        { "include": "#component-return-view" },
+        { "include": "#component-nested-csharp-block" },
+        { "include": "#csharp-code" }
+      ]
+    },
+    "component-return-view": {
+      "begin": "(?<![.@])\\b(return)\\s*(\\()",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.flow.cs" },
+        "2": { "name": "punctuation.section.parens.begin.wowui" }
+      },
+      "end": "\\)",
+      "endCaptures": {
+        "0": { "name": "punctuation.section.parens.end.wowui" }
+      },
+      "name": "meta.component.return-view.wowui",
+      "patterns": [
+        { "include": "#template-content" },
+        { "include": "#template-nested-parens" }
+      ]
+    },
+    "component-nested-csharp-block": {
+      "begin": "\\{",
+      "beginCaptures": { "0": { "name": "punctuation.section.block.begin.cs" } },
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.section.block.end.cs" } },
+      "patterns": [
+        { "include": "#component-nested-csharp-block" },
+        { "include": "#csharp-code" }
+      ]
+    },
     "directives": {
       "patterns": [
         {
-          "match": "^\\s*(@(?:namespace|using|import|param|inherits|typeparam|codebehind|inject|viewmodel))\\b(.*)$",
+          "match": "^\\s*(@import)\\s+(?:([A-Za-z_][A-Za-z0-9_]*)\\s*(=)\\s*)?(?:((\")[^\"\\r\\n]*(\"))|((')[^'\\r\\n]*(')))\\s*(;)?",
+          "captures": {
+            "1": { "name": "keyword.control.directive.wowui" },
+            "2": { "name": "entity.name.type.component.wowui" },
+            "3": { "name": "keyword.operator.cs" },
+            "4": { "name": "string.quoted.double.wowui" },
+            "5": { "name": "punctuation.definition.string.begin.wowui" },
+            "6": { "name": "punctuation.definition.string.end.wowui" },
+            "7": { "name": "string.quoted.single.wowui" },
+            "8": { "name": "punctuation.definition.string.begin.wowui" },
+            "9": { "name": "punctuation.definition.string.end.wowui" },
+            "10": { "name": "punctuation.separator.cs" }
+          }
+        },
+        {
+          "match": "^\\s*(@(?:namespace|using|import|param|inherits|typeparam|codebehind|inject|viewmodel|stylekey))\\b(.*)$",
           "captures": {
             "1": { "name": "keyword.control.directive.wowui" },
             "2": {
@@ -177,6 +267,17 @@
         { "include": "#csharp-code" }
       ]
     },
+    "csharp-nested-parens": {
+      "begin": "\\(",
+      "beginCaptures": { "0": { "name": "punctuation.section.parens.begin.cs" } },
+      "end": "\\)",
+      "endCaptures": { "0": { "name": "punctuation.section.parens.end.cs" } },
+      "patterns": [
+        { "include": "#csharp-nested-parens" },
+        { "include": "#csharp-nested-braces" },
+        { "include": "#csharp-code" }
+      ]
+    },
     "csharp-attributes": {
       "match": "(\\[)\\s*(?:(assembly|module|field|event|method|param|property|return|type)\\s*(:)\\s*)?([A-Za-z_][A-Za-z0-9_.]*)(?=\\s*(?:\\(|\\]|,))",
       "captures": {
@@ -312,12 +413,44 @@
         "3": { "name": "punctuation.definition.tag.end.wowui" }
       },
       "patterns": [
+        { "include": "#template-content" }
+      ]
+    },
+    "template-content": {
+      "patterns": [
         { "include": "#template-comments" },
         { "include": "#template-control-flow" },
+        { "include": "#template-slot-template-tag" },
         { "include": "#template-slot-tags" },
         { "include": "#template-component-tags" },
         { "include": "#template-tags" },
         { "include": "#csharp-interpolation" }
+      ]
+    },
+    "template-nested-parens": {
+      "begin": "\\(",
+      "end": "\\)",
+      "patterns": [
+        { "include": "#template-content" },
+        { "include": "#template-nested-parens" }
+      ]
+    },
+    "template-slot-template-tag": {
+      "begin": "(<)(template)\\b(?=[^>]*\\bslot\\s*=)([^>]*?)(?<!/)(>)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.wowui" },
+        "2": { "name": "entity.name.tag.template.wowui" },
+        "3": { "patterns": [{ "include": "#template-attributes" }] },
+        "4": { "name": "punctuation.definition.tag.end.wowui" }
+      },
+      "end": "(</)(template)(>)",
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.wowui" },
+        "2": { "name": "entity.name.tag.template.wowui" },
+        "3": { "name": "punctuation.definition.tag.end.wowui" }
+      },
+      "patterns": [
+        { "include": "#template-content" }
       ]
     },
     "template-comments": {
@@ -327,6 +460,20 @@
     },
     "template-control-flow": {
       "patterns": [
+        {
+          "begin": "(@(?:if|else\\s+if|for|switch))\\s*(?=\\([^\\r\\n]*\\)\\s*\\{)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.flow.wowui" }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": { "name": "punctuation.section.block.end.wowui" }
+          },
+          "patterns": [
+            { "include": "#template-control-flow-parens" },
+            { "include": "#template-control-flow-body" }
+          ]
+        },
         {
           "begin": "(@(?:if|else\\s+if|for|switch))\\s*(\\()",
           "beginCaptures": {
@@ -339,13 +486,61 @@
           },
           "patterns": [
             { "match": "\\b(key|index)(:)", "captures": { "1": { "name": "entity.other.attribute-name.wowui" }, "2": { "name": "punctuation.separator.colon.cs" } } },
+            { "include": "#csharp-nested-parens" },
+            { "include": "#csharp-nested-braces" },
             { "include": "#csharp-code" }
           ]
+        },
+        {
+          "begin": "(@else)\\s*(\\{)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.flow.wowui" },
+            "2": { "name": "punctuation.section.block.begin.wowui" }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": { "name": "punctuation.section.block.end.wowui" }
+          },
+          "patterns": [
+            { "include": "#template-content" }
+          ]
+        },
+        {
+          "match": "(@case)\\s+((?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|[^:\"'\\r\\n])+)(:)",
+          "captures": {
+            "1": { "name": "keyword.control.flow.wowui" },
+            "2": {
+              "patterns": [
+                { "include": "#csharp-code" }
+              ]
+            },
+            "3": { "name": "punctuation.separator.colon.cs" }
+          }
         },
         {
           "match": "(@(?:else|case|default))\\b",
           "name": "keyword.control.flow.wowui"
         }
+      ]
+    },
+    "template-control-flow-parens": {
+      "begin": "\\(",
+      "beginCaptures": { "0": { "name": "punctuation.section.parens.begin.cs" } },
+      "end": "\\)",
+      "endCaptures": { "0": { "name": "punctuation.section.parens.end.cs" } },
+      "patterns": [
+        { "match": "\\b(key|index)(:)", "captures": { "1": { "name": "entity.other.attribute-name.wowui" }, "2": { "name": "punctuation.separator.colon.cs" } } },
+        { "include": "#csharp-nested-parens" },
+        { "include": "#csharp-nested-braces" },
+        { "include": "#csharp-code" }
+      ]
+    },
+    "template-control-flow-body": {
+      "begin": "\\{",
+      "beginCaptures": { "0": { "name": "punctuation.section.block.begin.wowui" } },
+      "end": "(?=\\})",
+      "patterns": [
+        { "include": "#template-content" }
       ]
     },
     "template-slot-tags": {
@@ -387,7 +582,7 @@
     "template-attributes": {
       "patterns": [
         {
-          "match": "\\b(bind|class|style)(:)([A-Za-z0-9_\\-]+)",
+          "match": "\\b(bind|class|style|state)(:)([A-Za-z0-9_\\-]+)",
           "captures": {
             "1": { "name": "keyword.other.binding.wowui" },
             "2": { "name": "punctuation.separator.binding.wowui" },
@@ -605,7 +800,7 @@
           ]
         },
         {
-          "match": "\\b(div|span|text|button|input|img|image|scrollview|canvas|from|to|body|html|p|a|ul|li|h[1-6]|table|tr|td|th|label|form|section|header|footer|main|nav|article)\\b",
+          "match": "(?<![A-Za-z0-9_\\-])(div|span|text|button|input|img|image|scroll-view|scrollview|virtual-list|portal|overlay|path|canvas|from|to|body|html|p|a|ul|li|h[1-6]|table|tr|td|th|label|form|section|header|footer|main|nav|article)(?![A-Za-z0-9_\\-])",
           "name": "entity.name.tag.css"
         },
         {

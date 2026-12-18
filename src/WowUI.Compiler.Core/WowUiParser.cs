@@ -15,6 +15,13 @@ namespace WowUI.Compiler.Core;
 public static class WowUiParser
 {
     public static WowUiDocument Parse(string filePath, string source)
+        => Parse(filePath, source, externalFileResolver: null);
+
+    /// <summary>
+    /// Parses a <c>.wowui</c> component (legacy three-section or C+D <c>@component</c> syntax),
+    /// optionally resolving external <c>.wowui</c>, <c>.css</c>, and <c>.less</c> imports via <paramref name="externalFileResolver"/>.
+    /// </summary>
+    public static WowUiDocument Parse(string filePath, string source, IWowUiExternalFileResolver? externalFileResolver)
     {
         source ??= string.Empty;
         filePath ??= string.Empty;
@@ -37,12 +44,12 @@ public static class WowUiParser
             return doc;
         }
 
-        WowUiLexer.ScanTopLevel(source, lineMap, out var directives, out var sections, doc.Diagnostics);
+        WowUiLexer.ScanTopLevel(source, lineMap, out var directives, out var sections, out var componentDecls, doc.Diagnostics);
         ParseDirectives(source, directives, lineMap, doc);
 
         WowSectionSlice? scriptSection = null;
         WowSectionSlice? templateSection = null;
-        WowSectionSlice? styleSection = null;
+        var styleSections = new List<WowSectionSlice>();
 
         for (var i = 0; i < sections.Count; i++)
         {
@@ -55,70 +62,240 @@ public static class WowUiParser
             {
                 templateSection = s;
             }
-            else if (string.Equals(s.TagName, "style", StringComparison.OrdinalIgnoreCase) && styleSection is null)
+            else if (string.Equals(s.TagName, "style", StringComparison.OrdinalIgnoreCase))
             {
-                styleSection = s;
+                styleSections.Add(s);
             }
         }
 
-        if (scriptSection != null)
+        if (componentDecls.Count > 0)
         {
-            doc.ScriptCode = scriptSection.Content;
-            doc.ScriptStartLine = scriptSection.ContentSpan.StartLine;
-            doc.ScriptSpan = scriptSection.ContentSpan;
-        }
+            doc.SyntaxKind = WowComponentSyntaxKind.ComponentDeclaration;
+            doc.StyleScoped = true;
 
-        if (templateSection is null)
-        {
-            var firstLineEnd = WowUiLexer.FindLineEnd(source, 0);
-            doc.Diagnostics.Add(new WowDiagnostic(
-                "WOW002",
-                "Missing <template> section in .wowui file.",
-                WowDiagnosticSeverity.Error,
-                lineMap.GetSpan(0, firstLineEnd)));
+            for (var i = 1; i < componentDecls.Count; i++)
+            {
+                doc.Diagnostics.Add(new WowDiagnostic(
+                    "WOW028",
+                    "Only one '@component' declaration is allowed per .wowui file.",
+                    WowDiagnosticSeverity.Error,
+                    componentDecls[i].KeywordSpan));
+            }
+
+            if (templateSection != null)
+            {
+                doc.Diagnostics.Add(new WowDiagnostic(
+                    "WOW028",
+                    "Cannot mix '@component' declaration with legacy '<template>' section in the same file.",
+                    WowDiagnosticSeverity.Error,
+                    templateSection.OpenTagSpan));
+            }
+
+            if (scriptSection != null)
+            {
+                doc.Diagnostics.Add(new WowDiagnostic(
+                    "WOW028",
+                    "Cannot mix '@component' declaration with legacy '<script>' section in the same file.",
+                    WowDiagnosticSeverity.Error,
+                    scriptSection.OpenTagSpan));
+            }
+
+            ParseComponentDeclaration(source, componentDecls[0], lineMap, doc);
         }
         else
         {
-            doc.TemplateRaw = templateSection.Content;
-            doc.TemplateStartLine = templateSection.ContentSpan.StartLine;
-            doc.TemplateSpan = templateSection.ContentSpan;
+            doc.SyntaxKind = WowComponentSyntaxKind.LegacyThreeSection;
 
-            var templateParser = new TemplateRecursiveParser(
-                source,
-                templateSection.ContentSpan.StartOffset,
-                templateSection.ContentSpan.EndOffset,
-                lineMap,
-                doc.Diagnostics);
-
-            var rootNodes = templateParser.ParseRoot();
-            for (var i = 0; i < rootNodes.Count; i++)
+            if (scriptSection != null)
             {
-                var node = rootNodes[i];
-                doc.TemplateRootNodes.Add(node);
-                if (node is WowTemplateElement elem)
+                doc.ScriptCode = scriptSection.Content;
+                doc.ScriptStartLine = scriptSection.ContentSpan.StartLine;
+                doc.ScriptSpan = scriptSection.ContentSpan;
+            }
+
+            if (templateSection is null)
+            {
+                var firstLineEnd = WowUiLexer.FindLineEnd(source, 0);
+                doc.Diagnostics.Add(new WowDiagnostic(
+                    "WOW002",
+                    "Missing <template> section in .wowui file.",
+                    WowDiagnosticSeverity.Error,
+                    lineMap.GetSpan(0, firstLineEnd)));
+            }
+            else
+            {
+                doc.TemplateRaw = templateSection.Content;
+                doc.TemplateStartLine = templateSection.ContentSpan.StartLine;
+                doc.TemplateSpan = templateSection.ContentSpan;
+
+                var templateParser = new TemplateRecursiveParser(
+                    source,
+                    templateSection.ContentSpan.StartOffset,
+                    templateSection.ContentSpan.EndOffset,
+                    lineMap,
+                    doc.Diagnostics);
+
+                var rootNodes = templateParser.ParseRoot();
+                for (var i = 0; i < rootNodes.Count; i++)
                 {
-                    if (doc.TemplateRoot is null)
+                    var node = rootNodes[i];
+                    doc.TemplateRootNodes.Add(node);
+                    if (node is WowTemplateElement elem)
                     {
-                        doc.TemplateRoot = elem;
-                    }
-                    else
-                    {
-                        doc.Diagnostics.Add(new WowDiagnostic(
-                            "WOW006",
-                            "Template must have a single root element.",
-                            WowDiagnosticSeverity.Warning,
-                            elem.TagSpan));
+                        if (doc.TemplateRoot is null)
+                        {
+                            doc.TemplateRoot = elem;
+                        }
+                        else
+                        {
+                            doc.Diagnostics.Add(new WowDiagnostic(
+                                "WOW006",
+                                "Template must have a single root element.",
+                                WowDiagnosticSeverity.Warning,
+                                elem.TagSpan));
+                        }
                     }
                 }
             }
         }
 
-        if (styleSection != null)
+        // Parse <style> header attributes first so StyleTokenType and StyleScoped apply to all style sources
+        var hasExternalStyleImports = false;
+        for (var i = 0; i < doc.Imports.Count; i++)
         {
-            ParseStyleSection(source, styleSection, lineMap, doc);
+            if (doc.Imports[i].Kind == WowImportKind.StyleFile)
+            {
+                hasExternalStyleImports = true;
+                break;
+            }
+        }
+
+        var inlineStyleLangs = new List<string>(styleSections.Count);
+        if (styleSections.Count > 0)
+        {
+            var firstStyle = styleSections[0];
+            doc.StyleRaw = firstStyle.Content;
+            doc.StyleStartLine = firstStyle.ContentSpan.StartLine;
+            doc.StyleSpan = firstStyle.ContentSpan;
+
+            ParseStyleSectionHeader(firstStyle, doc, out var firstLang);
+            inlineStyleLangs.Add(firstLang);
+
+            for (var i = 1; i < styleSections.Count; i++)
+            {
+                inlineStyleLangs.Add(ExtractStyleLangOnly(styleSections[i], doc));
+            }
+        }
+        else if (doc.SyntaxKind == WowComponentSyntaxKind.ComponentDeclaration || hasExternalStyleImports)
+        {
+            doc.StyleScoped = true;
+            doc.StyleTokenType = "AliasToken";
+        }
+
+        // Resolve external component imports (validation) and compile external style imports in declaration order
+        ProcessExternalImports(filePath, doc, externalFileResolver);
+
+        // Compile inline <style> block(s) last so inline rules override equal-specificity external rules
+        for (var i = 0; i < styleSections.Count; i++)
+        {
+            CompileInlineStyleSection(source, filePath, styleSections[i], inlineStyleLangs[i], lineMap, doc);
         }
 
         return doc;
+    }
+
+    /// <summary>
+    /// Extracts a lightweight component header summary (namespace, exported component name, parameters,
+    /// generic type parameters, imports, usings, style metadata, and declared slots) without compiling CSS/LESS.
+    /// </summary>
+    public static WowUiComponentHeaderSummary ParseHeaderSummary(string filePath, string source)
+    {
+        source ??= string.Empty;
+        filePath ??= string.Empty;
+
+        var fallbackName = ExtractComponentName(filePath);
+        var doc = new WowUiDocument(filePath, fallbackName)
+        {
+            SourceLength = source.Length
+        };
+
+        var declaredSlots = new List<string>();
+        var hasDefaultSlot = false;
+
+        if (!string.IsNullOrWhiteSpace(source))
+        {
+            var lineMap = new SourceLineMap(source);
+            var scratchDiags = new List<WowDiagnostic>();
+            WowUiLexer.ScanTopLevel(source, lineMap, out var directives, out var sections, out var componentDecls, scratchDiags);
+            ParseDirectives(source, directives, lineMap, doc);
+
+            WowSectionSlice? templateSection = null;
+            WowSectionSlice? styleSection = null;
+            for (var i = 0; i < sections.Count; i++)
+            {
+                var s = sections[i];
+                if (string.Equals(s.TagName, "template", StringComparison.OrdinalIgnoreCase) && templateSection is null)
+                {
+                    templateSection = s;
+                }
+                else if (string.Equals(s.TagName, "style", StringComparison.OrdinalIgnoreCase) && styleSection is null)
+                {
+                    styleSection = s;
+                }
+            }
+
+            if (componentDecls.Count > 0)
+            {
+                doc.SyntaxKind = WowComponentSyntaxKind.ComponentDeclaration;
+                doc.StyleScoped = true;
+                var comp = componentDecls[0];
+                ParseComponentHeaderOnly(source, comp, lineMap, doc);
+                if (comp.HasReturn && comp.TemplateStartOffset >= 0 && comp.TemplateEndOffset > comp.TemplateStartOffset)
+                {
+                    ScanDeclaredSlots(source, comp.TemplateStartOffset, comp.TemplateEndOffset, declaredSlots, ref hasDefaultSlot);
+                }
+            }
+            else
+            {
+                doc.SyntaxKind = WowComponentSyntaxKind.LegacyThreeSection;
+                if (templateSection != null)
+                {
+                    ScanDeclaredSlots(
+                        source,
+                        templateSection.ContentSpan.StartOffset,
+                        templateSection.ContentSpan.EndOffset,
+                        declaredSlots,
+                        ref hasDefaultSlot);
+                }
+            }
+
+            if (styleSection != null)
+            {
+                ParseStyleSectionHeader(styleSection, doc, out _);
+            }
+            else
+            {
+                doc.StyleTokenType = "AliasToken";
+            }
+        }
+
+        return new WowUiComponentHeaderSummary(
+            doc.FilePath,
+            doc.Namespace,
+            doc.ComponentName,
+            doc.HasExplicitComponentName,
+            doc.SyntaxKind,
+            doc.HasHeaderErrors,
+            doc.BaseType,
+            doc.StyleKeyName,
+            string.IsNullOrWhiteSpace(doc.StyleTokenType) ? "AliasToken" : doc.StyleTokenType!.Trim(),
+            doc.StyleScoped,
+            doc.TypeParams,
+            doc.Params,
+            doc.Imports,
+            doc.UsingDirectives,
+            declaredSlots,
+            hasDefaultSlot);
     }
 
     private static string ExtractComponentName(string filePath)
@@ -151,7 +328,10 @@ public static class WowUiParser
             var d = directives[i];
             if (string.Equals(d.Keyword, "@namespace", StringComparison.Ordinal))
             {
-                var ns = d.Body.Trim().TrimEnd(';').Trim();
+                var nsEnd = TrimTrailingSemicolonAndWhitespace(source, d.BodyOffset, d.BodyOffset + d.BodyLength);
+                var ns = nsEnd > d.BodyOffset
+                    ? source.Substring(d.BodyOffset, nsEnd - d.BodyOffset).Trim()
+                    : string.Empty;
                 if (ns.Length == 0 || !IsValidQualifiedIdentifier(ns))
                 {
                     doc.Diagnostics.Add(new WowDiagnostic(
@@ -163,24 +343,12 @@ public static class WowUiParser
                 else
                 {
                     doc.Namespace = ns;
-                    doc.NamespaceSpan = lineMap.GetTrimmedSpan(source, d.BodyOffset, d.BodyLength);
+                    doc.NamespaceSpan = lineMap.GetTrimmedSpan(source, d.BodyOffset, nsEnd - d.BodyOffset);
                 }
             }
             else if (string.Equals(d.Keyword, "@using", StringComparison.Ordinal))
             {
-                var u = d.Body.Trim().TrimEnd(';').Trim();
-                if (u.Length == 0)
-                {
-                    doc.Diagnostics.Add(new WowDiagnostic(
-                        "WOW003",
-                        "Invalid @using directive: expected a C# namespace or alias.",
-                        WowDiagnosticSeverity.Error,
-                        d.Span));
-                }
-                else
-                {
-                    doc.Usings.Add(u);
-                }
+                ParseUsingDirective(source, d, lineMap, doc);
             }
             else if (string.Equals(d.Keyword, "@import", StringComparison.Ordinal))
             {
@@ -330,38 +498,280 @@ public static class WowUiParser
         doc.TypeParams.Add(new WowTypeParamDirective(name, constraint, d.Span.StartLine, d.Span));
     }
 
+    private static int TrimTrailingSemicolonAndWhitespace(string source, int start, int end)
+    {
+        while (end > start && (source[end - 1] == ';' || char.IsWhiteSpace(source[end - 1])))
+        {
+            end--;
+        }
+        return end;
+    }
+
+    private static void ParseUsingDirective(
+        string source,
+        WowTopLevelDirectiveToken d,
+        SourceLineMap lineMap,
+        WowUiDocument doc)
+    {
+        var bodyEnd = TrimTrailingSemicolonAndWhitespace(source, d.BodyOffset, d.BodyOffset + d.BodyLength);
+        var rawSpan = lineMap.GetTrimmedSpan(source, d.BodyOffset, bodyEnd - d.BodyOffset);
+        var rawText = rawSpan.IsEmpty ? string.Empty : source.Substring(rawSpan.StartOffset, rawSpan.Length);
+        if (rawText.Length == 0)
+        {
+            doc.Diagnostics.Add(new WowDiagnostic(
+                "WOW003",
+                "Invalid @using directive: expected a C# namespace or alias.",
+                WowDiagnosticSeverity.Error,
+                d.Span));
+            return;
+        }
+
+        doc.Usings.Add(rawText);
+
+        var isStatic = false;
+        var contentStart = rawSpan.StartOffset;
+        var contentEnd = rawSpan.EndOffset;
+        if (rawText.StartsWith("static", StringComparison.Ordinal) &&
+            rawText.Length > 6 &&
+            char.IsWhiteSpace(rawText[6]))
+        {
+            isStatic = true;
+            contentStart += 6;
+            while (contentStart < contentEnd && char.IsWhiteSpace(source[contentStart])) contentStart++;
+        }
+
+        var contentText = contentEnd > contentStart
+            ? source.Substring(contentStart, contentEnd - contentStart)
+            : string.Empty;
+        var eqRel = !isStatic ? FindTopLevelEquals(contentText) : -1;
+        if (eqRel > 0)
+        {
+            var aliasSpan = lineMap.GetTrimmedSpan(source, contentStart, eqRel);
+            var alias = source.Substring(aliasSpan.StartOffset, aliasSpan.Length);
+            var targetSpan = lineMap.GetTrimmedSpan(source, contentStart + eqRel + 1, contentEnd - (contentStart + eqRel + 1));
+            var target = source.Substring(targetSpan.StartOffset, targetSpan.Length);
+
+            doc.UsingDirectives.Add(new WowUsingDirective(
+                rawText,
+                alias,
+                target,
+                isAlias: true,
+                isStatic: false,
+                d.Span.StartLine,
+                d.Span,
+                aliasSpan,
+                targetSpan));
+        }
+        else
+        {
+            var targetSpan = lineMap.GetTrimmedSpan(source, contentStart, contentEnd - contentStart);
+            var target = targetSpan.IsEmpty ? string.Empty : source.Substring(targetSpan.StartOffset, targetSpan.Length);
+            doc.UsingDirectives.Add(new WowUsingDirective(
+                rawText,
+                alias: null,
+                target,
+                isAlias: false,
+                isStatic: isStatic,
+                d.Span.StartLine,
+                d.Span,
+                WowSourceSpan.Empty,
+                targetSpan));
+        }
+    }
+
     private static void ParseImportDirective(
         string source,
         WowTopLevelDirectiveToken d,
         SourceLineMap lineMap,
         WowUiDocument doc)
     {
-        var bodyEnd = d.BodyOffset + d.BodyLength;
-        while (bodyEnd > d.BodyOffset && (source[bodyEnd - 1] == ';' || char.IsWhiteSpace(source[bodyEnd - 1])))
-        {
-            bodyEnd--;
-        }
-
-        var body = bodyEnd > d.BodyOffset
-            ? source.Substring(d.BodyOffset, bodyEnd - d.BodyOffset).Trim()
-            : string.Empty;
+        var bodyEnd = TrimTrailingSemicolonAndWhitespace(source, d.BodyOffset, d.BodyOffset + d.BodyLength);
+        var trimmedBodySpan = lineMap.GetTrimmedSpan(source, d.BodyOffset, bodyEnd - d.BodyOffset);
+        var body = trimmedBodySpan.IsEmpty
+            ? string.Empty
+            : source.Substring(trimmedBodySpan.StartOffset, trimmedBodySpan.Length);
 
         if (body.Length == 0)
         {
             doc.Diagnostics.Add(new WowDiagnostic(
                 "WOW003",
-                "Invalid @import directive. Expected '@import Namespace' or '@import Alias = Namespace.Type'.",
+                "Invalid @import directive. Expected '@import \"./Component.wowui\";', '@import \"./styles.less\";', '@import Namespace', or '@import Alias = Namespace.Type'.",
                 WowDiagnosticSeverity.Error,
                 d.Span));
             return;
         }
 
-        var eq = body.IndexOf('=');
+        var eq = FindTopLevelEquals(body);
+        string? alias = null;
+        var aliasSpan = WowSourceSpan.Empty;
+        int rhsAbsStart;
+        int rhsAbsEnd;
+
         if (eq >= 0)
         {
-            var alias = body.Substring(0, eq).Trim();
-            var target = body.Substring(eq + 1).Trim();
-            if (!IsValidSimpleIdentifier(alias) || !IsValidTypeExpression(target))
+            aliasSpan = lineMap.GetTrimmedSpan(source, trimmedBodySpan.StartOffset, eq);
+            alias = aliasSpan.IsEmpty ? string.Empty : source.Substring(aliasSpan.StartOffset, aliasSpan.Length);
+            rhsAbsStart = trimmedBodySpan.StartOffset + eq + 1;
+            rhsAbsEnd = trimmedBodySpan.EndOffset;
+        }
+        else
+        {
+            rhsAbsStart = trimmedBodySpan.StartOffset;
+            rhsAbsEnd = trimmedBodySpan.EndOffset;
+        }
+
+        var rhsSpan = lineMap.GetTrimmedSpan(source, rhsAbsStart, rhsAbsEnd - rhsAbsStart);
+        var rhs = rhsSpan.IsEmpty ? string.Empty : source.Substring(rhsSpan.StartOffset, rhsSpan.Length);
+
+        // Quoted file path import: @import "./Component.wowui"; / @import Alias = "./Card.wowui"; / @import "./index.less";
+        if (rhs.Length > 0 && (rhs[0] == '"' || rhs[0] == '\''))
+        {
+            var quote = rhs[0];
+            if (rhs.Length < 2 || rhs[rhs.Length - 1] != quote)
+            {
+                doc.Diagnostics.Add(new WowDiagnostic(
+                    "WOW003",
+                    $"Unterminated path literal in @import directive: '@import {body}'.",
+                    WowDiagnosticSeverity.Error,
+                    d.Span));
+                return;
+            }
+
+            if (alias != null && !IsValidSimpleIdentifier(alias))
+            {
+                doc.Diagnostics.Add(new WowDiagnostic(
+                    "WOW003",
+                    $"Invalid @import alias '{alias}'. Expected a valid C# identifier.",
+                    WowDiagnosticSeverity.Error,
+                    aliasSpan.IsEmpty ? d.Span : aliasSpan));
+                return;
+            }
+
+            var rawPath = rhs.Substring(1, rhs.Length - 2);
+            var pathSpan = lineMap.GetSpan(rhsSpan.StartOffset + 1, Math.Max(0, rhsSpan.Length - 2));
+
+            if (WowUiPathResolver.IsRemoteOrSchemeUri(rawPath))
+            {
+                doc.Diagnostics.Add(new WowDiagnostic(
+                    "WOW022",
+                    $"Remote or URI-scheme @import '{rawPath}' is not supported. Use a project-relative file path.",
+                    WowDiagnosticSeverity.Error,
+                    pathSpan.IsEmpty ? d.Span : pathSpan));
+                doc.Imports.Add(new WowImportDirective(
+                    alias,
+                    rawPath,
+                    d.Span.StartLine,
+                    d.Span,
+                    pathSpan,
+                    WowImportKind.UnsupportedFile,
+                    styleLang: null,
+                    aliasSpan: aliasSpan));
+                return;
+            }
+
+            if (WowUiPathResolver.IsRootedOrAbsolutePath(rawPath))
+            {
+                doc.Diagnostics.Add(new WowDiagnostic(
+                    "WOW022",
+                    $"Absolute or rooted @import path '{rawPath}' is not supported. Use a project-relative path starting with './' or '../'.",
+                    WowDiagnosticSeverity.Error,
+                    pathSpan.IsEmpty ? d.Span : pathSpan));
+                doc.Imports.Add(new WowImportDirective(
+                    alias,
+                    rawPath,
+                    d.Span.StartLine,
+                    d.Span,
+                    pathSpan,
+                    WowImportKind.UnsupportedFile,
+                    styleLang: null,
+                    aliasSpan: aliasSpan));
+                return;
+            }
+
+            if (rawPath.EndsWith(".wowui", StringComparison.OrdinalIgnoreCase))
+            {
+                doc.Imports.Add(new WowImportDirective(
+                    alias,
+                    rawPath,
+                    d.Span.StartLine,
+                    d.Span,
+                    pathSpan,
+                    WowImportKind.ComponentFile,
+                    styleLang: null,
+                    aliasSpan: aliasSpan));
+                return;
+            }
+
+            if (rawPath.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
+            {
+                doc.Imports.Add(new WowImportDirective(
+                    alias,
+                    rawPath,
+                    d.Span.StartLine,
+                    d.Span,
+                    pathSpan,
+                    WowImportKind.SvgFile,
+                    styleLang: null,
+                    aliasSpan: aliasSpan));
+                return;
+            }
+
+            if (rawPath.EndsWith(".css", StringComparison.OrdinalIgnoreCase) ||
+                rawPath.EndsWith(".less", StringComparison.OrdinalIgnoreCase))
+            {
+                if (alias != null)
+                {
+                    doc.Diagnostics.Add(new WowDiagnostic(
+                        "WOW025",
+                        $"Aliases are not supported on stylesheet @import '{rawPath}'. Remove the alias '{alias} ='.",
+                        WowDiagnosticSeverity.Error,
+                        d.Span));
+                    doc.Imports.Add(new WowImportDirective(
+                        alias,
+                        rawPath,
+                        d.Span.StartLine,
+                        d.Span,
+                        pathSpan,
+                        WowImportKind.UnsupportedFile,
+                        styleLang: null,
+                        aliasSpan: aliasSpan));
+                    return;
+                }
+
+                var styleLang = rawPath.EndsWith(".less", StringComparison.OrdinalIgnoreCase) ? "less" : "css";
+                doc.Imports.Add(new WowImportDirective(
+                    alias: null,
+                    rawPath,
+                    d.Span.StartLine,
+                    d.Span,
+                    pathSpan,
+                    WowImportKind.StyleFile,
+                    styleLang: styleLang,
+                    aliasSpan: WowSourceSpan.Empty));
+                return;
+            }
+
+            doc.Diagnostics.Add(new WowDiagnostic(
+                "WOW025",
+                $"Unsupported @import file type '{rawPath}'. Only '.wowui', '.svg', '.css', and '.less' files can be imported; reference C# types with '@using'.",
+                WowDiagnosticSeverity.Error,
+                pathSpan.IsEmpty ? d.Span : pathSpan));
+            doc.Imports.Add(new WowImportDirective(
+                alias,
+                rawPath,
+                d.Span.StartLine,
+                d.Span,
+                pathSpan,
+                WowImportKind.UnsupportedFile,
+                styleLang: null,
+                aliasSpan: aliasSpan));
+            return;
+        }
+
+        // Legacy unquoted namespace or type alias import
+        if (eq >= 0)
+        {
+            if (string.IsNullOrEmpty(alias) || !IsValidSimpleIdentifier(alias!) || !IsValidTypeExpression(rhs))
             {
                 doc.Diagnostics.Add(new WowDiagnostic(
                     "WOW003",
@@ -371,12 +781,15 @@ public static class WowUiParser
                 return;
             }
 
-            var eqAbs = source.IndexOf('=', d.BodyOffset);
-            var targetSpan = eqAbs >= 0 && eqAbs + 1 <= bodyEnd
-                ? lineMap.GetTrimmedSpan(source, eqAbs + 1, bodyEnd - (eqAbs + 1))
-                : d.Span;
-
-            doc.Imports.Add(new WowImportDirective(alias, target, d.Span.StartLine, d.Span, targetSpan));
+            doc.Imports.Add(new WowImportDirective(
+                alias,
+                rhs,
+                d.Span.StartLine,
+                d.Span,
+                rhsSpan.IsEmpty ? d.Span : rhsSpan,
+                WowImportKind.NamespaceOrType,
+                styleLang: null,
+                aliasSpan: aliasSpan));
         }
         else
         {
@@ -390,8 +803,15 @@ public static class WowUiParser
                 return;
             }
 
-            var targetSpan = lineMap.GetTrimmedSpan(source, d.BodyOffset, bodyEnd - d.BodyOffset);
-            doc.Imports.Add(new WowImportDirective(null, body, d.Span.StartLine, d.Span, targetSpan));
+            doc.Imports.Add(new WowImportDirective(
+                null,
+                body,
+                d.Span.StartLine,
+                d.Span,
+                trimmedBodySpan,
+                WowImportKind.NamespaceOrType,
+                styleLang: null,
+                aliasSpan: WowSourceSpan.Empty));
         }
     }
 
@@ -412,7 +832,8 @@ public static class WowUiParser
         string? defaultExpr = null;
         var defaultSpan = WowSourceSpan.Empty;
         var eq = FindTopLevelEquals(bodyRaw);
-        string declPart;
+        int declAbsStart = bodyOffset;
+        int declAbsEnd = bodyEnd;
 
         if (eq > 0)
         {
@@ -420,16 +841,12 @@ public static class WowUiParser
             var exprRawLen = bodyEnd - exprAbsStart;
             defaultSpan = lineMap.GetTrimmedSpan(source, exprAbsStart, exprRawLen);
             defaultExpr = source.Substring(defaultSpan.StartOffset, defaultSpan.Length);
-            declPart = bodyRaw.Substring(0, eq).Trim();
-        }
-        else
-        {
-            declPart = bodyRaw.Trim();
+            declAbsEnd = bodyOffset + eq;
         }
 
-        if (TrySplitTypeAndName(declPart, out var typeName, out var propName))
+        if (TrySplitTypeAndNameWithSpans(source, declAbsStart, declAbsEnd, lineMap, out var typeName, out var typeSpan, out var propName, out var nameSpan))
         {
-            doc.Params.Add(new WowParamDirective(typeName, propName, defaultExpr, d.Span.StartLine, defaultSpan, d.Span));
+            doc.Params.Add(new WowParamDirective(typeName, propName, defaultExpr, d.Span.StartLine, defaultSpan, d.Span, nameSpan, typeSpan));
         }
         else
         {
@@ -447,26 +864,65 @@ public static class WowUiParser
         var angle = 0;
         var paren = 0;
         var bracket = 0;
-        var quote = '\0';
-        for (var i = 0; i < text.Length; i++)
+        var brace = 0;
+        var i = 0;
+        var len = text.Length;
+        while (i < len)
         {
             var c = text[i];
-            if (quote != '\0')
-            {
-                if (c == '\\' && i + 1 < text.Length) { i++; continue; }
-                if (c == quote) quote = '\0';
-                continue;
-            }
-            if (c == '"' || c == '\'') quote = c;
-            else if (c == '<') angle++;
+            if (WowUiLexer.TrySkipCSharpStringLiteral(text, ref i, len)) continue;
+            if (c == '\'') { WowUiLexer.SkipCSharpCharLiteral(text, ref i, len); continue; }
+            if (c == '<') angle++;
             else if (c == '>' && angle > 0) angle--;
             else if (c == '(') paren++;
             else if (c == ')' && paren > 0) paren--;
             else if (c == '[') bracket++;
             else if (c == ']' && bracket > 0) bracket--;
-            else if (c == '=' && angle == 0 && paren == 0 && bracket == 0) return i;
+            else if (c == '{') brace++;
+            else if (c == '}' && brace > 0) brace--;
+            else if (c == '=' && angle == 0 && paren == 0 && bracket == 0 && brace == 0)
+            {
+                var prev = i > 0 ? text[i - 1] : '\0';
+                var next = i + 1 < len ? text[i + 1] : '\0';
+                if (prev != '=' && prev != '!' && prev != '<' && prev != '>' && next != '=' && next != '>')
+                {
+                    return i;
+                }
+            }
+            i++;
         }
         return -1;
+    }
+
+    private static bool TrySplitTypeAndNameWithSpans(
+        string source,
+        int absStart,
+        int absEnd,
+        SourceLineMap lineMap,
+        out string typeName,
+        out WowSourceSpan typeSpan,
+        out string propName,
+        out WowSourceSpan nameSpan)
+    {
+        typeName = string.Empty;
+        typeSpan = WowSourceSpan.Empty;
+        propName = string.Empty;
+        nameSpan = WowSourceSpan.Empty;
+
+        var trimmedSpan = lineMap.GetTrimmedSpan(source, absStart, Math.Max(0, absEnd - absStart));
+        if (trimmedSpan.IsEmpty) return false;
+
+        var declPart = source.Substring(trimmedSpan.StartOffset, trimmedSpan.Length);
+        var lastSpace = FindLastTopLevelWhitespace(declPart);
+        if (lastSpace <= 0) return false;
+
+        typeSpan = lineMap.GetTrimmedSpan(source, trimmedSpan.StartOffset, lastSpace);
+        nameSpan = lineMap.GetTrimmedSpan(source, trimmedSpan.StartOffset + lastSpace + 1, trimmedSpan.Length - lastSpace - 1);
+        if (typeSpan.IsEmpty || nameSpan.IsEmpty) return false;
+
+        typeName = source.Substring(typeSpan.StartOffset, typeSpan.Length);
+        propName = source.Substring(nameSpan.StartOffset, nameSpan.Length);
+        return typeName.Length > 0 && IsValidSimpleIdentifier(propName);
     }
 
     private static bool TrySplitTypeAndName(string declPart, out string typeName, out string propName)
@@ -475,7 +931,15 @@ public static class WowUiParser
         propName = string.Empty;
         if (string.IsNullOrWhiteSpace(declPart)) return false;
 
-        // Property name is the final identifier token after whitespace at top-level generic depth 0
+        var lastSpace = FindLastTopLevelWhitespace(declPart);
+        if (lastSpace <= 0) return false;
+        typeName = declPart.Substring(0, lastSpace).Trim();
+        propName = declPart.Substring(lastSpace + 1).Trim();
+        return typeName.Length > 0 && IsValidSimpleIdentifier(propName);
+    }
+
+    private static int FindLastTopLevelWhitespace(string declPart)
+    {
         var lastSpace = -1;
         var angle = 0;
         var paren = 0;
@@ -494,37 +958,931 @@ public static class WowUiParser
                 lastSpace = i;
             }
         }
-
-        if (lastSpace <= 0) return false;
-        typeName = declPart.Substring(0, lastSpace).Trim();
-        propName = declPart.Substring(lastSpace + 1).Trim();
-        return typeName.Length > 0 && IsValidSimpleIdentifier(propName);
+        return lastSpace;
     }
 
     // =========================================================================
-    // 2. Style Section Header + CSS/LESS Compilation + Selector Validation
+    // 1B. C+D @component Declaration Parser & Top-Level Statement Validation
     // =========================================================================
 
-    private static void ParseStyleSection(
+    private static void ParseComponentDeclaration(
         string source,
-        WowSectionSlice styleSection,
+        WowComponentSlice slice,
         SourceLineMap lineMap,
         WowUiDocument doc)
     {
-        doc.StyleRaw = styleSection.Content;
-        doc.StyleStartLine = styleSection.ContentSpan.StartLine;
-        doc.StyleSpan = styleSection.ContentSpan;
+        ParseComponentHeaderOnly(source, slice, lineMap, doc);
 
-        var scoped = false;
+        if (!slice.HasBody)
+        {
+            doc.HasHeaderErrors = true;
+            doc.Diagnostics.Add(new WowDiagnostic(
+                "WOW028",
+                $"Expected '{{' to open '@component {doc.ComponentName}' body.",
+                WowDiagnosticSeverity.Error,
+                slice.HeaderSpan));
+            return;
+        }
+
+        if (!slice.HasCloseBrace)
+        {
+            doc.Diagnostics.Add(new WowDiagnostic(
+                "WOW028",
+                $"Unclosed '@component {doc.ComponentName}' block; expected '}}'.",
+                WowDiagnosticSeverity.Error,
+                slice.KeywordSpan));
+        }
+
+        // Extract C# member block before top-level 'return'
+        var rawScriptStart = slice.BodyOpenBraceOffset + 1;
+        var rawScriptEnd = slice.HasReturn
+            ? slice.ReturnKeywordOffset
+            : (slice.HasCloseBrace ? slice.BodyCloseBraceOffset : slice.BodySpan.EndOffset);
+
+        if (rawScriptEnd > rawScriptStart)
+        {
+            SliceComponentScript(source, rawScriptStart, rawScriptEnd, lineMap, doc);
+            if (!string.IsNullOrWhiteSpace(doc.ScriptCode))
+            {
+                ValidateComponentMemberRegion(source, doc.ScriptSpan.StartOffset, doc.ScriptSpan.EndOffset, lineMap, doc.Diagnostics);
+            }
+        }
+
+        if (!slice.HasReturn)
+        {
+            doc.Diagnostics.Add(new WowDiagnostic(
+                "WOW028",
+                $"Missing 'return (...)' view expression inside '@component {doc.ComponentName}'.",
+                WowDiagnosticSeverity.Error,
+                slice.KeywordSpan));
+            return;
+        }
+
+        if (slice.TemplateStartOffset < 0)
+        {
+            doc.Diagnostics.Add(new WowDiagnostic(
+                "WOW028",
+                "Invalid 'return' statement inside '@component'. Expected 'return (<Root>...</Root>);'.",
+                WowDiagnosticSeverity.Error,
+                lineMap.GetSpan(slice.ReturnKeywordOffset, 6)));
+            return;
+        }
+
+        var returnEnd = slice.ReturnEndOffset > slice.ReturnKeywordOffset
+            ? slice.ReturnEndOffset
+            : Math.Max(slice.ReturnKeywordOffset + 6, slice.TemplateEndOffset);
+        doc.ReturnSpan = lineMap.GetSpan(slice.ReturnKeywordOffset, returnEnd - slice.ReturnKeywordOffset);
+
+        if (slice.ReturnParenUnclosed)
+        {
+            doc.Diagnostics.Add(new WowDiagnostic(
+                "WOW028",
+                "Unclosed 'return (...)' view expression in '@component'; expected ')'.",
+                WowDiagnosticSeverity.Error,
+                lineMap.GetSpan(slice.ReturnKeywordOffset, 6)));
+        }
+
+        var templateLen = Math.Max(0, slice.TemplateEndOffset - slice.TemplateStartOffset);
+        doc.TemplateRaw = source.Substring(slice.TemplateStartOffset, templateLen);
+        doc.TemplateSpan = lineMap.GetSpan(slice.TemplateStartOffset, templateLen);
+        doc.TemplateStartLine = doc.TemplateSpan.StartLine;
+
+        var templateParser = new TemplateRecursiveParser(
+            source,
+            slice.TemplateStartOffset,
+            slice.TemplateEndOffset,
+            lineMap,
+            doc.Diagnostics);
+
+        var rootNodes = templateParser.ParseRoot(stopOnCloseParen: slice.ReturnHasParens);
+        WowTemplateNode? firstNonElementRoot = null;
+        for (var i = 0; i < rootNodes.Count; i++)
+        {
+            var node = rootNodes[i];
+            doc.TemplateRootNodes.Add(node);
+            if (node is WowTemplateElement elem)
+            {
+                if (doc.TemplateRoot is null)
+                {
+                    doc.TemplateRoot = elem;
+                }
+                else
+                {
+                    doc.Diagnostics.Add(new WowDiagnostic(
+                        "WOW028",
+                        "'@component' return view must have a single root element; multiple root elements are not supported.",
+                        WowDiagnosticSeverity.Error,
+                        elem.TagSpan));
+                }
+            }
+            else if (firstNonElementRoot is null)
+            {
+                firstNonElementRoot = node;
+            }
+        }
+
+        if (doc.TemplateRoot is null)
+        {
+            doc.Diagnostics.Add(new WowDiagnostic(
+                "WOW028",
+                "'@component' return view must return a single root element.",
+                WowDiagnosticSeverity.Error,
+                firstNonElementRoot != null && !firstNonElementRoot.Span.IsEmpty ? firstNonElementRoot.Span : doc.ReturnSpan));
+        }
+        else if (firstNonElementRoot != null)
+        {
+            doc.Diagnostics.Add(new WowDiagnostic(
+                "WOW028",
+                "'@component' return view must have a single root element without sibling top-level nodes.",
+                WowDiagnosticSeverity.Error,
+                firstNonElementRoot.Span.IsEmpty ? doc.ReturnSpan : firstNonElementRoot.Span));
+        }
+
+        if (slice.TrailingCodeStartOffset >= 0 && slice.TrailingCodeEndOffset > slice.TrailingCodeStartOffset)
+        {
+            var trailSpan = lineMap.GetTrimmedSpan(
+                source,
+                slice.TrailingCodeStartOffset,
+                slice.TrailingCodeEndOffset - slice.TrailingCodeStartOffset);
+            if (!trailSpan.IsEmpty)
+            {
+                doc.Diagnostics.Add(new WowDiagnostic(
+                    "WOW028",
+                    "Unexpected code after 'return (...)' inside '@component'. The view return must be the final item in the component body.",
+                    WowDiagnosticSeverity.Error,
+                    trailSpan));
+            }
+        }
+    }
+
+    private static void ParseComponentHeaderOnly(
+        string source,
+        WowComponentSlice slice,
+        SourceLineMap lineMap,
+        WowUiDocument doc)
+    {
+        doc.ComponentHeaderSpan = slice.HeaderSpan;
+        doc.ComponentBodySpan = slice.BodySpan;
+
+        var pos = slice.HeaderBodyStartOffset;
+        var end = slice.HeaderBodyEndOffset;
+        WowUiLexer.SkipCSharpWhitespaceAndComments(source, ref pos, end);
+
+        // 1. Exported component name
+        var nameStart = pos;
+        while (pos < end && (char.IsLetterOrDigit(source[pos]) || source[pos] == '_')) pos++;
+        var name = pos > nameStart ? source.Substring(nameStart, pos - nameStart) : string.Empty;
+
+        if (name.Length == 0 || !IsValidSimpleIdentifier(name))
+        {
+            doc.HasHeaderErrors = true;
+            var errSpan = pos > nameStart ? lineMap.GetSpan(nameStart, pos - nameStart) : slice.KeywordSpan;
+            doc.Diagnostics.Add(new WowDiagnostic(
+                "WOW028",
+                "Expected a valid component identifier after '@component'.",
+                WowDiagnosticSeverity.Error,
+                errSpan));
+        }
+        else
+        {
+            doc.ComponentName = name;
+            doc.HasExplicitComponentName = true;
+            doc.ComponentNameSpan = lineMap.GetSpan(nameStart, pos - nameStart);
+        }
+
+        WowUiLexer.SkipCSharpWhitespaceAndComments(source, ref pos, end);
+
+        // 2. Optional generic type parameter list <T1, T2>
+        var inlineTypeParams = new List<(string Name, WowSourceSpan Span, string? Constraint)>();
+        if (pos < end && source[pos] == '<')
+        {
+            var angleStart = pos;
+            var angleClose = FindMatchingDelimiterInCSharp(source, pos, end, '<', '>');
+            if (angleClose < 0)
+            {
+                doc.HasHeaderErrors = true;
+                doc.Diagnostics.Add(new WowDiagnostic(
+                    "WOW028",
+                    "Unclosed generic type parameter list '<...>' on '@component'.",
+                    WowDiagnosticSeverity.Error,
+                    lineMap.GetSpan(angleStart, Math.Max(1, end - angleStart))));
+                pos = end;
+            }
+            else
+            {
+                var tpRanges = SplitCSharpTopLevelCommaRanges(source, angleStart + 1, angleClose);
+                for (var i = 0; i < tpRanges.Count; i++)
+                {
+                    var tpSpan = TrimCSharpSpan(source, tpRanges[i].Start, tpRanges[i].End, lineMap);
+                    if (tpSpan.IsEmpty) continue;
+                    var tpName = source.Substring(tpSpan.StartOffset, tpSpan.Length);
+                    if (!IsValidSimpleIdentifier(tpName))
+                    {
+                        doc.HasHeaderErrors = true;
+                        doc.Diagnostics.Add(new WowDiagnostic(
+                            "WOW028",
+                            $"Invalid generic type parameter '{tpName}' on '@component'.",
+                            WowDiagnosticSeverity.Error,
+                            tpSpan));
+                        continue;
+                    }
+                    inlineTypeParams.Add((tpName, tpSpan, null));
+                }
+                pos = angleClose + 1;
+            }
+        }
+
+        WowUiLexer.SkipCSharpWhitespaceAndComments(source, ref pos, end);
+
+        // 3. Optional parameter list (Type Name = default, ...)
+        if (pos < end && source[pos] == '(')
+        {
+            var parenStart = pos;
+            var parenClose = FindMatchingDelimiterInCSharp(source, pos, end, '(', ')');
+            int paramListEnd;
+            if (parenClose < 0)
+            {
+                doc.HasHeaderErrors = true;
+                doc.Diagnostics.Add(new WowDiagnostic(
+                    "WOW028",
+                    "Unclosed parameter list '(...)' on '@component'.",
+                    WowDiagnosticSeverity.Error,
+                    lineMap.GetSpan(parenStart, Math.Max(1, end - parenStart))));
+                paramListEnd = end;
+                pos = end;
+            }
+            else
+            {
+                paramListEnd = parenClose;
+                pos = parenClose + 1;
+            }
+
+            ParseComponentParameterList(source, parenStart + 1, paramListEnd, lineMap, doc);
+        }
+
+        WowUiLexer.SkipCSharpWhitespaceAndComments(source, ref pos, end);
+
+        // 4. Optional 'where T : ...' generic constraint clauses
+        if (pos < end)
+        {
+            ParseComponentWhereClauses(source, pos, end, lineMap, inlineTypeParams, doc);
+        }
+
+        for (var i = 0; i < inlineTypeParams.Count; i++)
+        {
+            var tp = inlineTypeParams[i];
+            doc.TypeParams.Add(new WowTypeParamDirective(tp.Name, tp.Constraint, tp.Span.StartLine, tp.Span));
+        }
+    }
+
+    private static void ParseComponentParameterList(
+        string source,
+        int start,
+        int end,
+        SourceLineMap lineMap,
+        WowUiDocument doc)
+    {
+        var ranges = SplitCSharpTopLevelCommaRanges(source, start, end);
+        for (var i = 0; i < ranges.Count; i++)
+        {
+            var paramSpan = TrimCSharpSpan(source, ranges[i].Start, ranges[i].End, lineMap);
+            if (paramSpan.IsEmpty) continue;
+
+            var paramRaw = source.Substring(paramSpan.StartOffset, paramSpan.Length);
+            var eq = FindTopLevelEquals(paramRaw);
+
+            string? defaultExpr = null;
+            var defaultSpan = WowSourceSpan.Empty;
+            var declAbsStart = paramSpan.StartOffset;
+            var declAbsEnd = paramSpan.EndOffset;
+
+            if (eq > 0)
+            {
+                defaultSpan = TrimCSharpSpan(source, paramSpan.StartOffset + eq + 1, paramSpan.EndOffset, lineMap);
+                if (defaultSpan.IsEmpty)
+                {
+                    doc.HasHeaderErrors = true;
+                    doc.Diagnostics.Add(new WowDiagnostic(
+                        "WOW028",
+                        "Missing default value expression after '=' in '@component' parameter.",
+                        WowDiagnosticSeverity.Error,
+                        paramSpan));
+                }
+                else
+                {
+                    defaultExpr = source.Substring(defaultSpan.StartOffset, defaultSpan.Length);
+                }
+                declAbsEnd = paramSpan.StartOffset + eq;
+            }
+
+            if (TrySplitTypeAndNameWithSpans(
+                source,
+                declAbsStart,
+                declAbsEnd,
+                lineMap,
+                out var typeName,
+                out var typeSpan,
+                out var propName,
+                out var nameSpan))
+            {
+                doc.Params.Add(new WowParamDirective(
+                    typeName,
+                    propName,
+                    defaultExpr,
+                    paramSpan.StartLine,
+                    defaultSpan,
+                    paramSpan,
+                    nameSpan,
+                    typeSpan));
+            }
+            else
+            {
+                doc.HasHeaderErrors = true;
+                doc.Diagnostics.Add(new WowDiagnostic(
+                    "WOW028",
+                    $"Invalid parameter declaration '{paramRaw}' in '@component'. Expected 'Type Name [= default]'.",
+                    WowDiagnosticSeverity.Error,
+                    paramSpan));
+            }
+        }
+    }
+
+    private static void ParseComponentWhereClauses(
+        string source,
+        int start,
+        int end,
+        SourceLineMap lineMap,
+        List<(string Name, WowSourceSpan Span, string? Constraint)> inlineTypeParams,
+        WowUiDocument doc)
+    {
+        var wherePositions = new List<int>();
+        var pos = start;
+        var angle = 0;
+        var paren = 0;
+        var bracket = 0;
+
+        while (pos < end)
+        {
+            WowUiLexer.SkipCSharpWhitespaceAndComments(source, ref pos, end);
+            if (pos >= end) break;
+
+            var c = source[pos];
+            if (WowUiLexer.TrySkipCSharpStringLiteral(source, ref pos, end)) continue;
+            if (c == '\'') { WowUiLexer.SkipCSharpCharLiteral(source, ref pos, end); continue; }
+            if (c == '<') { angle++; pos++; continue; }
+            if (c == '>' && angle > 0) { angle--; pos++; continue; }
+            if (c == '(') { paren++; pos++; continue; }
+            if (c == ')' && paren > 0) { paren--; pos++; continue; }
+            if (c == '[') { bracket++; pos++; continue; }
+            if (c == ']' && bracket > 0) { bracket--; pos++; continue; }
+
+            if (angle == 0 && paren == 0 && bracket == 0 &&
+                pos + 5 <= end &&
+                string.Compare(source, pos, "where", 0, 5, StringComparison.Ordinal) == 0 &&
+                (pos == start || !WowUiLexer.IsIdentPart(source[pos - 1])) &&
+                (pos + 5 == end || !WowUiLexer.IsIdentPart(source[pos + 5])))
+            {
+                wherePositions.Add(pos);
+                pos += 5;
+                continue;
+            }
+
+            if (wherePositions.Count == 0)
+            {
+                doc.HasHeaderErrors = true;
+                var badSpan = TrimCSharpSpan(source, pos, end, lineMap);
+                doc.Diagnostics.Add(new WowDiagnostic(
+                    "WOW028",
+                    $"Unexpected token in '@component' header: '{source.Substring(badSpan.StartOffset, badSpan.Length)}'.",
+                    WowDiagnosticSeverity.Error,
+                    badSpan));
+                return;
+            }
+
+            pos++;
+        }
+
+        for (var i = 0; i < wherePositions.Count; i++)
+        {
+            var clauseStart = wherePositions[i];
+            var clauseEnd = i + 1 < wherePositions.Count ? wherePositions[i + 1] : end;
+            var clauseSpan = TrimCSharpSpan(source, clauseStart, clauseEnd, lineMap);
+            if (clauseSpan.IsEmpty) continue;
+
+            var clauseText = source.Substring(clauseSpan.StartOffset, clauseSpan.Length);
+            var afterWhere = clauseSpan.StartOffset + 5;
+            WowUiLexer.SkipCSharpWhitespaceAndComments(source, ref afterWhere, clauseSpan.EndOffset);
+            var targetStart = afterWhere;
+            while (afterWhere < clauseSpan.EndOffset && WowUiLexer.IsIdentPart(source[afterWhere])) afterWhere++;
+            var targetName = afterWhere > targetStart ? source.Substring(targetStart, afterWhere - targetStart) : string.Empty;
+
+            var matched = false;
+            for (var t = 0; t < inlineTypeParams.Count; t++)
+            {
+                if (string.Equals(inlineTypeParams[t].Name, targetName, StringComparison.Ordinal))
+                {
+                    var existing = inlineTypeParams[t].Constraint;
+                    var combined = string.IsNullOrEmpty(existing) ? clauseText : existing + " " + clauseText;
+                    inlineTypeParams[t] = (inlineTypeParams[t].Name, inlineTypeParams[t].Span, combined);
+                    matched = true;
+                    break;
+                }
+            }
+
+            if (!matched)
+            {
+                doc.HasHeaderErrors = true;
+                doc.Diagnostics.Add(new WowDiagnostic(
+                    "WOW028",
+                    $"Generic constraint '{clauseText}' does not match any type parameter on '@component {doc.ComponentName}'.",
+                    WowDiagnosticSeverity.Error,
+                    clauseSpan));
+            }
+        }
+    }
+
+    private static void SliceComponentScript(
+        string source,
+        int rawStart,
+        int rawEnd,
+        SourceLineMap lineMap,
+        WowUiDocument doc)
+    {
+        var sStart = rawStart;
+        var sEnd = rawEnd;
+
+        // Skip leading blank lines while keeping indentation of the first non-blank line intact
+        while (sStart < sEnd)
+        {
+            var probe = sStart;
+            while (probe < sEnd && (source[probe] == ' ' || source[probe] == '\t')) probe++;
+            if (probe < sEnd && source[probe] == '\r')
+            {
+                probe++;
+                if (probe < sEnd && source[probe] == '\n') probe++;
+                sStart = probe;
+                continue;
+            }
+            if (probe < sEnd && source[probe] == '\n')
+            {
+                sStart = probe + 1;
+                continue;
+            }
+            break;
+        }
+
+        // Trim trailing whitespace and blank lines before 'return'
+        while (sEnd > sStart && char.IsWhiteSpace(source[sEnd - 1]))
+        {
+            sEnd--;
+        }
+
+        if (sEnd <= sStart) return;
+
+        doc.ScriptCode = source.Substring(sStart, sEnd - sStart);
+        doc.ScriptSpan = lineMap.GetSpan(sStart, sEnd - sStart);
+        doc.ScriptStartLine = doc.ScriptSpan.StartLine;
+    }
+
+    private static void ValidateComponentMemberRegion(
+        string source,
+        int start,
+        int end,
+        SourceLineMap lineMap,
+        List<WowDiagnostic> diagnostics)
+    {
+        var pos = start;
+        var braceDepth = 0;
+        var parenDepth = 0;
+        var bracketDepth = 0;
+        var atStatementStart = true;
+
+        while (pos < end)
+        {
+            if (char.IsWhiteSpace(source[pos])) { pos++; continue; }
+
+            var c = source[pos];
+            if (c == '/' && pos + 1 < end && source[pos + 1] == '/')
+            {
+                pos += 2;
+                while (pos < end && source[pos] != '\r' && source[pos] != '\n') pos++;
+                continue;
+            }
+            if (c == '/' && pos + 1 < end && source[pos + 1] == '*')
+            {
+                var close = source.IndexOf("*/", pos + 2, StringComparison.Ordinal);
+                pos = close >= 0 && close + 2 <= end ? close + 2 : end;
+                continue;
+            }
+            if (c == '#' && WowUiLexer.IsLineStart(source, pos))
+            {
+                while (pos < end && source[pos] != '\r' && source[pos] != '\n') pos++;
+                continue;
+            }
+            if (WowUiLexer.TrySkipCSharpStringLiteral(source, ref pos, end))
+            {
+                if (braceDepth == 0 && parenDepth == 0 && bracketDepth == 0) atStatementStart = false;
+                continue;
+            }
+            if (c == '\'')
+            {
+                WowUiLexer.SkipCSharpCharLiteral(source, ref pos, end);
+                if (braceDepth == 0 && parenDepth == 0 && bracketDepth == 0) atStatementStart = false;
+                continue;
+            }
+
+            // Attributes like [ObservableProperty] at member start do not leave statement-start state
+            if (c == '[' && braceDepth == 0 && parenDepth == 0 && bracketDepth == 0 && atStatementStart)
+            {
+                var closeBracket = FindMatchingDelimiterInCSharp(source, pos, end, '[', ']');
+                pos = closeBracket >= 0 ? closeBracket + 1 : end;
+                continue;
+            }
+
+            if (c == '{') { braceDepth++; atStatementStart = false; pos++; continue; }
+            if (c == '}')
+            {
+                if (braceDepth > 0) braceDepth--;
+                if (braceDepth == 0 && parenDepth == 0 && bracketDepth == 0) atStatementStart = true;
+                pos++;
+                continue;
+            }
+            if (c == '(') { parenDepth++; if (braceDepth == 0) atStatementStart = false; pos++; continue; }
+            if (c == ')') { if (parenDepth > 0) parenDepth--; pos++; continue; }
+            if (c == '[') { bracketDepth++; if (braceDepth == 0) atStatementStart = false; pos++; continue; }
+            if (c == ']') { if (bracketDepth > 0) bracketDepth--; pos++; continue; }
+            if (c == ';' && braceDepth == 0 && parenDepth == 0 && bracketDepth == 0)
+            {
+                atStatementStart = true;
+                pos++;
+                continue;
+            }
+
+            if (braceDepth == 0 && parenDepth == 0 && bracketDepth == 0 && atStatementStart &&
+                (WowUiLexer.IsAsciiLetter(c) || c == '_'))
+            {
+                var wordStart = pos++;
+                while (pos < end && WowUiLexer.IsIdentPart(source[pos])) pos++;
+                var word = source.Substring(wordStart, pos - wordStart);
+
+                if (IsDisallowedTopLevelStatementKeyword(word))
+                {
+                    diagnostics.Add(new WowDiagnostic(
+                        "WOW028",
+                        $"Top-level '{word}' statement is not allowed inside '@component'. Only C# class members (fields, properties, methods, nested types) and the final 'return (...)' view are permitted.",
+                        WowDiagnosticSeverity.Error,
+                        lineMap.GetSpan(wordStart, pos - wordStart)));
+                    atStatementStart = false;
+                    continue;
+                }
+
+                // Detect bare top-level call or assignment statements: Foo(); / Foo.Bar(); / Foo.Bar = 1; / x++;
+                if (IsBareTopLevelExecutableStatement(source, pos, end, out var stmtEnd))
+                {
+                    var stmtSpan = lineMap.GetTrimmedSpan(source, wordStart, stmtEnd - wordStart);
+                    diagnostics.Add(new WowDiagnostic(
+                        "WOW028",
+                        "Top-level executable statements are not allowed inside '@component'. Move imperative logic into a method or lifecycle override.",
+                        WowDiagnosticSeverity.Error,
+                        stmtSpan));
+                    pos = stmtEnd;
+                    atStatementStart = true;
+                    continue;
+                }
+
+                atStatementStart = false;
+                continue;
+            }
+
+            if (braceDepth == 0 && parenDepth == 0 && bracketDepth == 0)
+            {
+                atStatementStart = false;
+            }
+            pos++;
+        }
+    }
+
+    private static bool IsDisallowedTopLevelStatementKeyword(string word) => word switch
+    {
+        "if" or "for" or "foreach" or "while" or "do" or "switch" or "try" or "catch" or
+        "finally" or "throw" or "using" or "lock" or "break" or "continue" or "goto" or
+        "yield" or "await" or "var" => true,
+        _ => false
+    };
+
+    private static bool IsBareTopLevelExecutableStatement(string source, int afterFirstIdent, int end, out int stmtEnd)
+    {
+        stmtEnd = afterFirstIdent;
+        var probe = afterFirstIdent;
+
+        // Follow optional dotted member chain (e.g. Saving.Value or Console.WriteLine)
+        while (probe < end)
+        {
+            WowUiLexer.SkipCSharpWhitespaceAndComments(source, ref probe, end);
+            if (probe < end && source[probe] == '.')
+            {
+                probe++;
+                WowUiLexer.SkipCSharpWhitespaceAndComments(source, ref probe, end);
+                if (probe < end && (WowUiLexer.IsAsciiLetter(source[probe]) || source[probe] == '_'))
+                {
+                    probe++;
+                    while (probe < end && WowUiLexer.IsIdentPart(source[probe])) probe++;
+                    continue;
+                }
+                return false;
+            }
+            break;
+        }
+
+        WowUiLexer.SkipCSharpWhitespaceAndComments(source, ref probe, end);
+        if (probe >= end) return false;
+
+        // Pattern 1: Ident(.Ident)* (...);  (bare invocation — constructors always have '{', ':', or '=>', never ';')
+        if (source[probe] == '(')
+        {
+            var close = FindMatchingDelimiterInCSharp(source, probe, end, '(', ')');
+            if (close < 0) return false;
+            var afterClose = close + 1;
+            WowUiLexer.SkipCSharpWhitespaceAndComments(source, ref afterClose, end);
+            if (afterClose < end && source[afterClose] == ';')
+            {
+                stmtEnd = afterClose + 1;
+                return true;
+            }
+            return false;
+        }
+
+        // Pattern 2: Ident(.Ident)* = ...; / += / -= / *= / /= / ++ / --
+        var c = source[probe];
+        var next = probe + 1 < end ? source[probe + 1] : '\0';
+        var isAssignOrMutate =
+            (c == '=' && next != '=' && next != '>') ||
+            ((c == '+' || c == '-' || c == '*' || c == '/' || c == '%' || c == '&' || c == '|' || c == '^') && next == '=') ||
+            (c == '+' && next == '+') ||
+            (c == '-' && next == '-');
+
+        if (isAssignOrMutate)
+        {
+            var scan = probe;
+            var p = 0;
+            var b = 0;
+            var br = 0;
+            while (scan < end)
+            {
+                if (WowUiLexer.TrySkipCSharpStringLiteral(source, ref scan, end)) continue;
+                if (source[scan] == '\'') { WowUiLexer.SkipCSharpCharLiteral(source, ref scan, end); continue; }
+                if (source[scan] == '(') p++;
+                else if (source[scan] == ')' && p > 0) p--;
+                else if (source[scan] == '[') b++;
+                else if (source[scan] == ']' && b > 0) b--;
+                else if (source[scan] == '{') br++;
+                else if (source[scan] == '}' && br > 0) br--;
+                else if (source[scan] == ';' && p == 0 && b == 0 && br == 0)
+                {
+                    stmtEnd = scan + 1;
+                    return true;
+                }
+                scan++;
+            }
+        }
+
+        return false;
+    }
+
+    private static int FindMatchingDelimiterInCSharp(string source, int start, int end, char open, char close)
+    {
+        if (start >= end || source[start] != open) return -1;
+        var pos = start + 1;
+        var depth = 1;
+        while (pos < end)
+        {
+            var c = source[pos];
+            if (c == '/' && pos + 1 < end && source[pos + 1] == '/')
+            {
+                pos += 2;
+                while (pos < end && source[pos] != '\r' && source[pos] != '\n') pos++;
+                continue;
+            }
+            if (c == '/' && pos + 1 < end && source[pos + 1] == '*')
+            {
+                var closeComment = source.IndexOf("*/", pos + 2, StringComparison.Ordinal);
+                pos = closeComment >= 0 && closeComment + 2 <= end ? closeComment + 2 : end;
+                continue;
+            }
+            if (WowUiLexer.TrySkipCSharpStringLiteral(source, ref pos, end)) continue;
+            if (c == '\'') { WowUiLexer.SkipCSharpCharLiteral(source, ref pos, end); continue; }
+
+            if (c == open) depth++;
+            else if (c == close)
+            {
+                depth--;
+                if (depth == 0) return pos;
+            }
+            pos++;
+        }
+        return -1;
+    }
+
+    private static List<(int Start, int End)> SplitCSharpTopLevelCommaRanges(string source, int start, int end)
+    {
+        var ranges = new List<(int Start, int End)>();
+        var pos = start;
+        var segStart = start;
+        var paren = 0;
+        var bracket = 0;
+        var brace = 0;
+        var angle = 0;
+
+        while (pos < end)
+        {
+            var c = source[pos];
+            if (c == '/' && pos + 1 < end && source[pos + 1] == '/')
+            {
+                pos += 2;
+                while (pos < end && source[pos] != '\r' && source[pos] != '\n') pos++;
+                continue;
+            }
+            if (c == '/' && pos + 1 < end && source[pos + 1] == '*')
+            {
+                var closeComment = source.IndexOf("*/", pos + 2, StringComparison.Ordinal);
+                pos = closeComment >= 0 && closeComment + 2 <= end ? closeComment + 2 : end;
+                continue;
+            }
+            if (WowUiLexer.TrySkipCSharpStringLiteral(source, ref pos, end)) continue;
+            if (c == '\'') { WowUiLexer.SkipCSharpCharLiteral(source, ref pos, end); continue; }
+
+            if (c == '(') paren++;
+            else if (c == ')' && paren > 0) paren--;
+            else if (c == '[') bracket++;
+            else if (c == ']' && bracket > 0) bracket--;
+            else if (c == '{') brace++;
+            else if (c == '}' && brace > 0) brace--;
+            else if (c == '<') angle++;
+            else if (c == '>' && angle > 0) angle--;
+            else if (c == ',' && paren == 0 && bracket == 0 && brace == 0 && angle == 0)
+            {
+                ranges.Add((segStart, pos));
+                segStart = pos + 1;
+            }
+
+            pos++;
+        }
+
+        ranges.Add((segStart, end));
+        return ranges;
+    }
+
+    private static WowSourceSpan TrimCSharpSpan(string source, int start, int end, SourceLineMap lineMap)
+    {
+        var s = start;
+        var e = end;
+        WowUiLexer.SkipCSharpWhitespaceAndComments(source, ref s, e);
+
+        // Trim trailing whitespace and trailing /* ... */ block comments
+        while (e > s)
+        {
+            if (char.IsWhiteSpace(source[e - 1]))
+            {
+                e--;
+                continue;
+            }
+            if (e - s >= 4 && source[e - 1] == '/' && source[e - 2] == '*')
+            {
+                var open = source.LastIndexOf("/*", e - 3, e - 2 - s, StringComparison.Ordinal);
+                if (open >= s)
+                {
+                    e = open;
+                    continue;
+                }
+            }
+            break;
+        }
+
+        return e > s ? lineMap.GetSpan(s, e - s) : WowSourceSpan.Empty;
+    }
+
+    private static void ScanDeclaredSlots(
+        string source,
+        int start,
+        int end,
+        List<string> namedSlots,
+        ref bool hasDefaultSlot)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var pos = start;
+
+        while (pos < end)
+        {
+            var c = source[pos];
+            if (c == '<' && pos + 3 < end && source[pos + 1] == '!' && source[pos + 2] == '-' && source[pos + 3] == '-')
+            {
+                var close = source.IndexOf("-->", pos + 4, StringComparison.Ordinal);
+                pos = close >= 0 && close + 3 <= end ? close + 3 : end;
+                continue;
+            }
+            if (c == '{')
+            {
+                if (!WowUiLexer.TrySkipBalancedBraces(source, ref pos, end))
+                {
+                    pos++;
+                }
+                continue;
+            }
+            if (c == '<' && pos + 5 <= end &&
+                string.Compare(source, pos + 1, "slot", 0, 4, StringComparison.Ordinal) == 0)
+            {
+                var after = pos + 5;
+                if (after < end && (char.IsWhiteSpace(source[after]) || source[after] == '>' || source[after] == '/'))
+                {
+                    var scan = after;
+                    string? slotName = null;
+                    while (scan < end && source[scan] != '>')
+                    {
+                        while (scan < end && char.IsWhiteSpace(source[scan])) scan++;
+                        if (scan >= end || source[scan] == '>' || (source[scan] == '/' && scan + 1 < end && source[scan + 1] == '>'))
+                        {
+                            break;
+                        }
+
+                        var attrStart = scan;
+                        while (scan < end && !char.IsWhiteSpace(source[scan]) && source[scan] != '=' && source[scan] != '>' && source[scan] != '/')
+                        {
+                            scan++;
+                        }
+                        var attrName = source.Substring(attrStart, scan - attrStart);
+                        while (scan < end && char.IsWhiteSpace(source[scan])) scan++;
+                        if (scan < end && source[scan] == '=')
+                        {
+                            scan++;
+                            while (scan < end && char.IsWhiteSpace(source[scan])) scan++;
+                            string? attrVal = null;
+                            if (scan < end && (source[scan] == '"' || source[scan] == '\''))
+                            {
+                                var q = source[scan++];
+                                var vStart = scan;
+                                while (scan < end && source[scan] != q) scan++;
+                                attrVal = source.Substring(vStart, scan - vStart);
+                                if (scan < end && source[scan] == q) scan++;
+                            }
+                            else if (scan < end && source[scan] == '{')
+                            {
+                                if (!WowUiLexer.TrySkipBalancedBraces(source, ref scan, end)) scan++;
+                            }
+                            else
+                            {
+                                var vStart = scan;
+                                while (scan < end && !char.IsWhiteSpace(source[scan]) && source[scan] != '>' && source[scan] != '/') scan++;
+                                attrVal = source.Substring(vStart, scan - vStart);
+                            }
+
+                            if (string.Equals(attrName, "name", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(attrVal))
+                            {
+                                slotName = attrVal!.Trim();
+                            }
+                        }
+                        else if (scan == attrStart)
+                        {
+                            scan++;
+                        }
+                    }
+
+                    if (string.IsNullOrEmpty(slotName))
+                    {
+                        hasDefaultSlot = true;
+                    }
+                    else if (seen.Add(slotName!))
+                    {
+                        namedSlots.Add(slotName!);
+                    }
+
+                    pos = scan < end ? scan + 1 : end;
+                    continue;
+                }
+            }
+
+            pos++;
+        }
+    }
+
+    // =========================================================================
+    // 2. Style Section Header + Multi-Source CSS/LESS Compilation + Selector Validation
+    // =========================================================================
+
+    private static void ParseStyleSectionHeader(
+        WowSectionSlice styleSection,
+        WowUiDocument doc,
+        out string lang)
+    {
+        var scoped = doc.SyntaxKind == WowComponentSyntaxKind.ComponentDeclaration;
         var tokenType = "AliasToken";
-        var lang = "css";
+        lang = "css";
 
         for (var i = 0; i < styleSection.Attributes.Count; i++)
         {
             var attr = styleSection.Attributes[i];
             if (string.Equals(attr.Name, "scoped", StringComparison.OrdinalIgnoreCase))
             {
-                scoped = true;
+                scoped = !(attr.HasValue && string.Equals(attr.Value?.Trim(), "false", StringComparison.OrdinalIgnoreCase));
             }
             else if (string.Equals(attr.Name, "token", StringComparison.OrdinalIgnoreCase) && attr.HasValue)
             {
@@ -566,18 +1924,235 @@ public static class WowUiParser
         doc.StyleScoped = scoped;
         doc.StyleTokenType = tokenType;
         doc.StyleLang = lang;
+    }
+
+    private static string ExtractStyleLangOnly(WowSectionSlice styleSection, WowUiDocument doc)
+    {
+        for (var i = 0; i < styleSection.Attributes.Count; i++)
+        {
+            var attr = styleSection.Attributes[i];
+            if (string.Equals(attr.Name, "lang", StringComparison.OrdinalIgnoreCase) && attr.HasValue)
+            {
+                var rawLang = (attr.Value ?? string.Empty).Trim().ToLowerInvariant();
+                if (rawLang == "css" || rawLang == "less")
+                {
+                    return rawLang;
+                }
+
+                doc.Diagnostics.Add(new WowDiagnostic(
+                    "WOW010",
+                    $"Unsupported <style lang=\"{attr.Value}\">. Expected \"css\" or \"less\".",
+                    WowDiagnosticSeverity.Error,
+                    attr.Span));
+                return "css";
+            }
+        }
+        return "css";
+    }
+
+    private static void ProcessExternalImports(
+        string filePath,
+        WowUiDocument doc,
+        IWowUiExternalFileResolver? externalFileResolver)
+    {
+        var seenStylePaths = new HashSet<string>(StringComparer.Ordinal);
+        var effectiveTokenType = string.IsNullOrWhiteSpace(doc.StyleTokenType) ? "AliasToken" : doc.StyleTokenType!.Trim();
+
+        for (var i = 0; i < doc.Imports.Count; i++)
+        {
+            var imp = doc.Imports[i];
+            if (imp.Kind == WowImportKind.ComponentFile || imp.Kind == WowImportKind.SvgFile)
+            {
+                if (externalFileResolver != null)
+                {
+                    var res = externalFileResolver.ResolvePath(filePath, imp.Target);
+                    if (!res.IsSuccess)
+                    {
+                        EmitPathResolutionDiagnostic(doc.Diagnostics, imp, res);
+                    }
+                }
+                continue;
+            }
+
+            if (imp.Kind != WowImportKind.StyleFile)
+            {
+                continue;
+            }
+
+            if (externalFileResolver != null)
+            {
+                var res = externalFileResolver.ResolvePath(filePath, imp.Target);
+                if (!res.IsSuccess)
+                {
+                    EmitPathResolutionDiagnostic(doc.Diagnostics, imp, res);
+                    continue;
+                }
+
+                if (!seenStylePaths.Add(res.NormalizedPath))
+                {
+                    doc.Diagnostics.Add(new WowDiagnostic(
+                        "WOW024",
+                        $"Duplicate stylesheet @import '{imp.Target}' in component '{doc.ComponentName}'.",
+                        WowDiagnosticSeverity.Warning,
+                        imp.Span));
+                    continue;
+                }
+
+                if (!externalFileResolver.TryGetFileText(res.NormalizedPath, out var styleText))
+                {
+                    doc.Diagnostics.Add(new WowDiagnostic(
+                        "WOW021",
+                        $"Imported stylesheet '{imp.Target}' could not be read from project inputs.",
+                        WowDiagnosticSeverity.Error,
+                        imp.TargetSpan.IsEmpty ? imp.Span : imp.TargetSpan));
+                    continue;
+                }
+
+                var styleFilePath = string.IsNullOrEmpty(res.ActualPath) ? res.NormalizedPath : res.ActualPath!;
+                var order = doc.StyleSources.Count;
+                var styleLineMap = new SourceLineMap(styleText);
+                var styleRules = new List<WowCssRule>();
+                var styleDiags = new List<WowDiagnostic>();
+                var lang = string.Equals(imp.StyleLang, "less", StringComparison.OrdinalIgnoreCase) ? "less" : "css";
+
+                LessCompiler.Compile(
+                    styleText,
+                    styleText,
+                    0,
+                    isLess: lang == "less",
+                    styleLineMap,
+                    styleRules,
+                    styleDiags,
+                    sourceFilePath: styleFilePath,
+                    styleSourceOrder: order);
+
+                ValidateCssSelectors(styleRules, styleDiags);
+                CssPropertyCatalog.ValidateDeclarations(styleRules, styleDiags);
+
+                for (var d = 0; d < styleDiags.Count; d++)
+                {
+                    doc.Diagnostics.Add(styleDiags[d].WithFilePath(styleFilePath));
+                }
+
+                var styleSource = new WowStyleSource(
+                    WowStyleSourceKind.External,
+                    styleFilePath,
+                    imp.Target,
+                    lang,
+                    doc.StyleScoped,
+                    effectiveTokenType,
+                    styleText,
+                    startLine: 1,
+                    span: styleLineMap.GetSpan(0, styleText.Length),
+                    order: order,
+                    rules: styleRules);
+
+                doc.StyleSources.Add(styleSource);
+                for (var r = 0; r < styleRules.Count; r++)
+                {
+                    doc.CssRules.Add(styleRules[r]);
+                }
+            }
+            else
+            {
+                var dedupKey = WowUiPathResolver.TryCombineRelativePath(filePath, imp.Target, out var combined, out _)
+                    ? combined
+                    : WowUiPathResolver.NormalizePath(imp.Target);
+
+                if (!seenStylePaths.Add(dedupKey))
+                {
+                    doc.Diagnostics.Add(new WowDiagnostic(
+                        "WOW024",
+                        $"Duplicate stylesheet @import '{imp.Target}' in component '{doc.ComponentName}'.",
+                        WowDiagnosticSeverity.Warning,
+                        imp.Span));
+                }
+            }
+        }
+    }
+
+    private static void EmitPathResolutionDiagnostic(
+        List<WowDiagnostic> diagnostics,
+        WowImportDirective imp,
+        WowPathResolutionResult res)
+    {
+        var span = imp.TargetSpan.IsEmpty ? imp.Span : imp.TargetSpan;
+        switch (res.Status)
+        {
+            case WowPathResolutionStatus.EscapesProjectRoot:
+            case WowPathResolutionStatus.RemoteOrAbsoluteUri:
+            case WowPathResolutionStatus.InvalidPath:
+                diagnostics.Add(new WowDiagnostic(
+                    "WOW022",
+                    res.ErrorMessage ?? $"Imported path '{imp.Target}' escapes the project root or uses an unsupported URI.",
+                    WowDiagnosticSeverity.Error,
+                    span));
+                break;
+
+            case WowPathResolutionStatus.CaseMismatch:
+                diagnostics.Add(new WowDiagnostic(
+                    "WOW023",
+                    res.ErrorMessage ?? $"Imported file path '{imp.Target}' has a case mismatch. Actual path: '{res.ActualPath ?? res.NormalizedPath}'.",
+                    WowDiagnosticSeverity.Error,
+                    span));
+                break;
+
+            default:
+                diagnostics.Add(new WowDiagnostic(
+                    "WOW021",
+                    res.ErrorMessage ?? $"Imported file '{imp.Target}' was not found or is not declared in project inputs.",
+                    WowDiagnosticSeverity.Error,
+                    span));
+                break;
+        }
+    }
+
+    private static void CompileInlineStyleSection(
+        string source,
+        string filePath,
+        WowSectionSlice styleSection,
+        string lang,
+        SourceLineMap lineMap,
+        WowUiDocument doc)
+    {
+        var order = doc.StyleSources.Count;
+        var inlineRules = new List<WowCssRule>();
 
         LessCompiler.Compile(
             source,
             styleSection.Content,
             styleSection.ContentSpan.StartOffset,
-            isLess: lang == "less",
+            isLess: string.Equals(lang, "less", StringComparison.OrdinalIgnoreCase),
             lineMap,
-            doc.CssRules,
-            doc.Diagnostics);
+            inlineRules,
+            doc.Diagnostics,
+            sourceFilePath: filePath,
+            styleSourceOrder: order);
 
-        ValidateCssSelectors(doc.CssRules, doc.Diagnostics);
-        CssPropertyCatalog.ValidateDeclarations(doc.CssRules, doc.Diagnostics);
+        ValidateCssSelectors(inlineRules, doc.Diagnostics);
+        CssPropertyCatalog.ValidateDeclarations(inlineRules, doc.Diagnostics);
+
+        if (!string.IsNullOrWhiteSpace(styleSection.Content))
+        {
+            var effectiveTokenType = string.IsNullOrWhiteSpace(doc.StyleTokenType) ? "AliasToken" : doc.StyleTokenType!.Trim();
+            doc.StyleSources.Add(new WowStyleSource(
+                WowStyleSourceKind.Inline,
+                filePath,
+                importPath: null,
+                lang,
+                doc.StyleScoped,
+                effectiveTokenType,
+                styleSection.Content,
+                styleSection.ContentSpan.StartLine,
+                styleSection.ContentSpan,
+                order,
+                inlineRules));
+        }
+
+        for (var i = 0; i < inlineRules.Count; i++)
+        {
+            doc.CssRules.Add(inlineRules[i]);
+        }
     }
 
     private static void ValidateCssSelectors(List<WowCssRule> rules, List<WowDiagnostic> diagnostics)
@@ -670,14 +2245,22 @@ public static class WowUiParser
             _diagnostics = diagnostics;
         }
 
-        public List<WowTemplateNode> ParseRoot()
+        public List<WowTemplateNode> ParseRoot(bool stopOnCloseParen = false)
         {
-            return ParseNodeList(stopOnCloseBrace: false, stopOnSwitchArm: false, currentElementTag: null, out _);
+            return ParseNodeList(stopOnCloseBrace: false, stopOnSwitchArm: false, stopOnCloseParen: stopOnCloseParen, currentElementTag: null, out _);
         }
 
         private List<WowTemplateNode> ParseNodeList(
             bool stopOnCloseBrace,
             bool stopOnSwitchArm,
+            string? currentElementTag,
+            out WowSourceSpan matchedCloseTagSpan)
+            => ParseNodeList(stopOnCloseBrace, stopOnSwitchArm, stopOnCloseParen: false, currentElementTag, out matchedCloseTagSpan);
+
+        private List<WowTemplateNode> ParseNodeList(
+            bool stopOnCloseBrace,
+            bool stopOnSwitchArm,
+            bool stopOnCloseParen,
             string? currentElementTag,
             out WowSourceSpan matchedCloseTagSpan)
         {
@@ -692,6 +2275,12 @@ public static class WowUiParser
                 if (_pos >= _end) break;
 
                 var c = _source[_pos];
+
+                // Terminate C+D 'return (...)' cleanly on ')' only at root level when no open elements or control blocks remain
+                if (stopOnCloseParen && currentElementTag is null && _openElementStack.Count == 0 && c == ')')
+                {
+                    break;
+                }
 
                 // Terminate control-flow block on '}' when directly at block level (not inside an element's text)
                 if (stopOnCloseBrace && currentElementTag is null && c == '}')
@@ -802,7 +2391,10 @@ public static class WowUiParser
 
                 // Literal text run (preserve single leading space if preceded by a sibling node like '{a} {b}')
                 var textStart = hadLeadingWs && nodes.Count > 0 ? wsStart : _pos;
-                var textNode = ParseTextNode(textStart, stopOnCloseBrace && currentElementTag is null);
+                var textNode = ParseTextNode(
+                    textStart,
+                    stopOnCloseBrace && currentElementTag is null,
+                    stopOnCloseParen && currentElementTag is null && _openElementStack.Count == 0);
                 if (textNode != null) nodes.Add(textNode);
             }
 
@@ -936,9 +2528,28 @@ public static class WowUiParser
                 IsSelfClosing = isSelfClosing
             };
 
+            Dictionary<string, string>? seenCustomEventAttrs = elem.IsCustomComponent
+                ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                : null;
+
             for (var i = 0; i < attributes.Count; i++)
             {
                 var a = attributes[i];
+                if (seenCustomEventAttrs != null && IsEventLikeAttributeName(a.Name))
+                {
+                    if (seenCustomEventAttrs.TryGetValue(a.Name, out var existingEventAttr))
+                    {
+                        _diagnostics.Add(new WowDiagnostic(
+                            "WOW029",
+                            $"Duplicate event attribute '{a.Name}' on component '<{tagName}>' conflicts with '{existingEventAttr}'. Specify each event handler only once.",
+                            WowDiagnosticSeverity.Error,
+                            a.Span));
+                    }
+                    else
+                    {
+                        seenCustomEventAttrs[a.Name] = a.Name;
+                    }
+                }
                 elem.AttributeNodes.Add(a);
                 elem.Attributes[a.Name] = a.Value;
                 elem.AttributeValueSpans[a.Name] = a.ValueSpan;
@@ -1750,13 +3361,20 @@ public static class WowUiParser
             return new WowTemplateInterpolationNode(expr, exprSpan, fullSpan);
         }
 
-        private WowTemplateTextNode? ParseTextNode(int textStart, bool stopOnCloseBrace)
+        private static bool IsEventLikeAttributeName(string name)
+            => name.Length > 2
+               && (name[0] == 'o' || name[0] == 'O')
+               && name[1] == 'n'
+               && name[2] >= 'A' && name[2] <= 'Z';
+
+        private WowTemplateTextNode? ParseTextNode(int textStart, bool stopOnCloseBrace, bool stopOnCloseParen = false)
         {
             while (_pos < _end)
             {
                 var c = _source[_pos];
                 if (c == '<' || c == '{') break;
                 if (stopOnCloseBrace && c == '}') break;
+                if (stopOnCloseParen && c == ')') break;
                 if (c == '@' && _pos + 1 < _end && _source[_pos + 1] == '@')
                 {
                     _pos += 2;

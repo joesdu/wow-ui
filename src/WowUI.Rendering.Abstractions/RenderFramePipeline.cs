@@ -79,6 +79,8 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     private readonly DisplayList _displayList = new();
     private readonly Dictionary<uint, BoundaryCacheEntry> _boundaryCache = new();
     private readonly Dictionary<uint, TextParagraphStyle> _nodeTextStyles = new();
+    private readonly Dictionary<string, TextParagraphStyle> _fontFamilyStyleCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string FontFamily, TextParagraphStyle BaseStyle), TextParagraphStyle> _fontFamilyAlignedStyleCache = new();
     private readonly Dictionary<uint, NodeClipSpec> _nodeClips = new();
     private readonly Dictionary<uint, NodeTransformSpec> _nodeTransforms = new();
     private readonly Dictionary<uint, BoxShadowEffect[]> _nodeBoxShadows = new();
@@ -1743,6 +1745,15 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                 effectiveStyle = ResolveDirectTextAlignmentStyle(node, layoutExtTable);
             }
 
+            if (visual.FontFamilyAtom != 0)
+            {
+                var nodeFontFamily = FontFamilyAtomRegistry.Resolve(visual.FontFamilyAtom);
+                if (!string.IsNullOrEmpty(nodeFontFamily))
+                {
+                    effectiveStyle = ApplyNodeFontFamily(effectiveStyle, nodeFontFamily);
+                }
+            }
+
             var hasInputState = false;
             NodeTextInputState inputState = default;
             var showingPlaceholder = false;
@@ -2338,6 +2349,14 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
 
         ref var box = ref _arena.GetBoxModel(node);
         ref var visual = ref _arena.GetVisualStyle(node);
+        if (visual.FontFamilyAtom != 0)
+        {
+            var nodeFontFamily = FontFamilyAtomRegistry.Resolve(visual.FontFamilyAtom);
+            if (!string.IsNullOrEmpty(nodeFontFamily))
+            {
+                style = ApplyNodeFontFamily(style, nodeFontFamily);
+            }
+        }
         var maxWidth = box.ContentBox.Width > 0f ? MathF.Ceiling(box.ContentBox.Width) : float.PositiveInfinity;
         var metrics = _backend.RichTextMeasurer is { } richMeasurer
             ? richMeasurer.MeasureRichText(text, visual.FontSize, maxWidth, style)
@@ -2591,6 +2610,59 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
 
         return baseColor;
     }
+
+    private TextParagraphStyle ApplyNodeFontFamily(TextParagraphStyle? effectiveStyle, string nodeFontFamily)
+    {
+        if (effectiveStyle is null)
+        {
+            if (!_fontFamilyStyleCache.TryGetValue(nodeFontFamily, out var cached))
+            {
+                cached = new TextParagraphStyle { FontFamily = nodeFontFamily }.CreateImmutableSnapshot();
+                _fontFamilyStyleCache[nodeFontFamily] = cached;
+            }
+            return cached;
+        }
+
+        if (!string.IsNullOrWhiteSpace(effectiveStyle.FontFamily))
+        {
+            return effectiveStyle;
+        }
+
+        if (ReferenceEquals(effectiveStyle, s_alignCenterTop)
+            || ReferenceEquals(effectiveStyle, s_alignRightTop)
+            || ReferenceEquals(effectiveStyle, s_alignLeftMiddle)
+            || ReferenceEquals(effectiveStyle, s_alignCenterMiddle)
+            || ReferenceEquals(effectiveStyle, s_alignRightMiddle))
+        {
+            var key = (nodeFontFamily, effectiveStyle);
+            if (!_fontFamilyAlignedStyleCache.TryGetValue(key, out var cachedAligned))
+            {
+                cachedAligned = CloneWithFontFamily(effectiveStyle, nodeFontFamily);
+                _fontFamilyAlignedStyleCache[key] = cachedAligned;
+            }
+            return cachedAligned;
+        }
+
+        return CloneWithFontFamily(effectiveStyle, nodeFontFamily);
+    }
+
+    private static TextParagraphStyle CloneWithFontFamily(TextParagraphStyle source, string fontFamily)
+        => new TextParagraphStyle
+        {
+            FontWeight = source.FontWeight,
+            FontStyle = source.FontStyle,
+            LineHeight = source.LineHeight,
+            MaxLines = source.MaxLines,
+            Ellipsis = source.Ellipsis,
+            FontFamily = fontFamily,
+            FontFallbackChain = source.FontFallbackChain,
+            Alignment = source.Alignment,
+            BaselineAlignment = source.BaselineAlignment,
+            TargetBaselineOffset = source.TargetBaselineOffset,
+            Decorations = source.Decorations,
+            DecorationColorRgba = source.DecorationColorRgba,
+            Spans = source.Spans
+        }.CreateImmutableSnapshot();
 
     private static double ElapsedMs(long start, long end)
         => (end - start) * 1000.0 / Stopwatch.Frequency;

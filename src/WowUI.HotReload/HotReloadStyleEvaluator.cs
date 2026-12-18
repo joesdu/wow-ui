@@ -22,10 +22,15 @@ public enum WowUiChangeClassification : byte
     ParseError = 3
 }
 
-/// <summary>Diagnostic produced while parsing or evaluating a hot-reloaded &lt;style&gt; block.</summary>
-public readonly record struct HotReloadStyleDiagnostic(string Code, string Message, int Line);
+/// <summary>Diagnostic produced while parsing or evaluating a hot-reloaded stylesheet source.</summary>
+public readonly record struct HotReloadStyleDiagnostic(
+    string Code,
+    string Message,
+    int Line,
+    string? FilePath = null,
+    int Column = 0);
 
-/// <summary>Result of evaluating a .wowui &lt;style&gt; section into a <see cref="ResolvedStyleSheet"/>.</summary>
+/// <summary>Result of evaluating a .wowui &lt;style&gt; section (and any imported external stylesheets) into a <see cref="ResolvedStyleSheet"/>.</summary>
 public sealed class HotReloadStyleEvaluationResult
 {
     public HotReloadStyleEvaluationResult(
@@ -46,7 +51,7 @@ public sealed class HotReloadStyleEvaluationResult
     /// <summary>Evaluated stylesheet when <see cref="Succeeded"/> is true; otherwise null.</summary>
     public ResolvedStyleSheet? StyleSheet { get; }
 
-    /// <summary>Any parse or evaluation diagnostics collected while evaluating &lt;style&gt;.</summary>
+    /// <summary>Any parse or evaluation diagnostics collected while evaluating component stylesheets.</summary>
     public IReadOnlyList<HotReloadStyleDiagnostic> Diagnostics { get; }
 
     /// <summary>Parse + evaluation wall time in milliseconds.</summary>
@@ -54,25 +59,22 @@ public sealed class HotReloadStyleEvaluationResult
 }
 
 /// <summary>
-/// 100% reflection-free runtime evaluator for .wowui &lt;style&gt; sections backed by <see cref="WowUiParser"/>.
+/// 100% reflection-free runtime evaluator for legacy and C+D .wowui inline and imported external stylesheets backed by <see cref="WowUiParser"/>.
 /// Resolves {token.*} expressions against the active <see cref="AliasToken"/> via a compiled static switch table.
 /// </summary>
 public static class HotReloadStyleEvaluator
 {
     /// <summary>
-    /// Compares two pre-parsed <see cref="WowUiDocument"/> snapshots to determine whether only &lt;style&gt; changed.
+    /// Compares two pre-parsed <see cref="WowUiDocument"/> snapshots to determine whether only styles (inline or external) changed.
     /// </summary>
     public static WowUiChangeClassification ClassifyChange(WowUiDocument previousDocument, WowUiDocument nextDocument)
     {
         ArgumentNullException.ThrowIfNull(previousDocument);
         ArgumentNullException.ThrowIfNull(nextDocument);
 
-        for (var i = 0; i < nextDocument.Diagnostics.Count; i++)
+        if (HasFatalDiagnostics(nextDocument))
         {
-            if (nextDocument.Diagnostics[i].Severity == WowDiagnosticSeverity.Error)
-            {
-                return WowUiChangeClassification.ParseError;
-            }
+            return WowUiChangeClassification.ParseError;
         }
 
         if (!HasSameStructuralSections(previousDocument, nextDocument))
@@ -80,15 +82,26 @@ public static class HotReloadStyleEvaluator
             return WowUiChangeClassification.Structural;
         }
 
-        return string.Equals(NormalizeText(previousDocument.StyleRaw), NormalizeText(nextDocument.StyleRaw), StringComparison.Ordinal)
+        return HasSameStyles(previousDocument, nextDocument)
             ? WowUiChangeClassification.Unchanged
             : WowUiChangeClassification.StyleOnly;
     }
 
     /// <summary>
-    /// Compares two versions of a .wowui file to determine whether only &lt;style&gt; changed.
+    /// Compares two versions of a .wowui file to determine whether only styles changed.
     /// </summary>
     public static WowUiChangeClassification ClassifyChange(string previousSource, string nextSource, string filePath = "Component.wowui")
+        => ClassifyChange(previousSource, nextSource, filePath, externalFileResolver: null);
+
+    /// <summary>
+    /// Compares two versions of a .wowui file (resolving external imports via <paramref name="externalFileResolver"/>)
+    /// to determine whether only styles changed.
+    /// </summary>
+    public static WowUiChangeClassification ClassifyChange(
+        string previousSource,
+        string nextSource,
+        string filePath,
+        IWowUiExternalFileResolver? externalFileResolver)
     {
         ArgumentNullException.ThrowIfNull(previousSource);
         ArgumentNullException.ThrowIfNull(nextSource);
@@ -98,13 +111,13 @@ public static class HotReloadStyleEvaluator
             return WowUiChangeClassification.Unchanged;
         }
 
-        var prevDoc = WowUiParser.Parse(filePath, previousSource);
-        var nextDoc = WowUiParser.Parse(filePath, nextSource);
+        var prevDoc = WowUiParser.Parse(filePath, previousSource, externalFileResolver);
+        var nextDoc = WowUiParser.Parse(filePath, nextSource, externalFileResolver);
         return ClassifyChange(prevDoc, nextDoc);
     }
 
     /// <summary>
-    /// Parses a .wowui document and evaluates its &lt;style&gt; rules against <paramref name="theme"/>
+    /// Parses a .wowui document and evaluates its stylesheet rules against <paramref name="theme"/>
     /// without reflection or code generation.
     /// </summary>
     public static HotReloadStyleEvaluationResult EvaluateStyle(
@@ -112,17 +125,30 @@ public static class HotReloadStyleEvaluator
         string source,
         ushort scopeId,
         in ResolvedTheme theme)
+        => EvaluateStyle(filePath, source, scopeId, in theme, externalFileResolver: null);
+
+    /// <summary>
+    /// Parses a .wowui document (resolving any external <c>@import</c> stylesheets via <paramref name="externalFileResolver"/>)
+    /// and evaluates all merged stylesheet rules in cascade order against <paramref name="theme"/>
+    /// without reflection or code generation.
+    /// </summary>
+    public static HotReloadStyleEvaluationResult EvaluateStyle(
+        string filePath,
+        string source,
+        ushort scopeId,
+        in ResolvedTheme theme,
+        IWowUiExternalFileResolver? externalFileResolver)
     {
         ArgumentNullException.ThrowIfNull(filePath);
         ArgumentNullException.ThrowIfNull(source);
 
         var t0 = Stopwatch.GetTimestamp();
-        var doc = WowUiParser.Parse(filePath, source);
+        var doc = WowUiParser.Parse(filePath, source, externalFileResolver);
         return EvaluateDocument(doc, scopeId, in theme, t0);
     }
 
     /// <summary>
-    /// Evaluates a pre-parsed <see cref="WowUiDocument"/>'s &lt;style&gt; rules against <paramref name="theme"/>
+    /// Evaluates a pre-parsed <see cref="WowUiDocument"/>'s merged stylesheet rules against <paramref name="theme"/>
     /// without re-parsing the source file.
     /// </summary>
     public static HotReloadStyleEvaluationResult EvaluateDocument(
@@ -142,11 +168,13 @@ public static class HotReloadStyleEvaluator
     {
         var diagnostics = new List<HotReloadStyleDiagnostic>();
         var hasFatalError = false;
+        var docFilePath = string.IsNullOrEmpty(doc.FilePath) ? null : doc.FilePath;
 
         for (var i = 0; i < doc.Diagnostics.Count; i++)
         {
             var d = doc.Diagnostics[i];
-            diagnostics.Add(new HotReloadStyleDiagnostic(d.Code, d.Message, d.Line));
+            var diagFilePath = !string.IsNullOrEmpty(d.FilePath) ? d.FilePath : docFilePath;
+            diagnostics.Add(new HotReloadStyleDiagnostic(d.Code, d.Message, d.Line, diagFilePath, d.Column));
             if (d.Severity == WowDiagnosticSeverity.Error)
             {
                 hasFatalError = true;
@@ -162,12 +190,43 @@ public static class HotReloadStyleEvaluator
                 elapsedMs: ElapsedMs(startTimestamp, Stopwatch.GetTimestamp()));
         }
 
-        if (!HasBalancedBraces(doc.StyleRaw))
+        var hasInlineSource = false;
+        for (var i = 0; i < doc.StyleSources.Count; i++)
+        {
+            var src = doc.StyleSources[i];
+            if (src.Kind == WowStyleSourceKind.Inline)
+            {
+                hasInlineSource = true;
+            }
+
+            if (!HasBalancedBraces(src.RawText, src.StartLine, out var errLine, out var errCol))
+            {
+                var srcFilePath = !string.IsNullOrEmpty(src.FilePath) ? src.FilePath : docFilePath;
+                var label = src.Kind == WowStyleSourceKind.External
+                    ? $"external stylesheet '{src.ImportPath ?? src.FilePath}'"
+                    : "<style> block";
+                diagnostics.Add(new HotReloadStyleDiagnostic(
+                    "WOWHR01",
+                    $"Unbalanced braces in {label}; keeping previous valid stylesheet.",
+                    errLine,
+                    srcFilePath,
+                    errCol));
+                return new HotReloadStyleEvaluationResult(
+                    succeeded: false,
+                    styleSheet: null,
+                    diagnostics: diagnostics,
+                    elapsedMs: ElapsedMs(startTimestamp, Stopwatch.GetTimestamp()));
+            }
+        }
+
+        if (!hasInlineSource && !HasBalancedBraces(doc.StyleRaw, doc.StyleStartLine, out var rawErrLine, out var rawErrCol))
         {
             diagnostics.Add(new HotReloadStyleDiagnostic(
                 "WOWHR01",
                 "Unbalanced braces in <style> block; keeping previous valid stylesheet.",
-                doc.StyleStartLine));
+                rawErrLine,
+                docFilePath,
+                rawErrCol));
             return new HotReloadStyleEvaluationResult(
                 succeeded: false,
                 styleSheet: null,
@@ -188,20 +247,27 @@ public static class HotReloadStyleEvaluator
             var rule = doc.CssRules[i];
             if (rule.Declarations.Count == 0) continue;
 
+            var ruleSourceFile = !string.IsNullOrEmpty(rule.SourceFilePath)
+                ? rule.SourceFilePath
+                : docFilePath;
+
             if (!StyleSelector.TryParseList(rule.Selector, out var selectors, out var selectorError) || selectors is null)
             {
+                var selectorCol = rule.SelectorSpan.IsEmpty ? 0 : rule.SelectorSpan.StartColumn;
                 diagnostics.Add(new HotReloadStyleDiagnostic(
                     "WOWHR02",
                     $"Invalid CSS selector '{rule.Selector}': {selectorError}",
-                    rule.Line));
+                    rule.Line,
+                    ruleSourceFile,
+                    selectorCol));
                 hasFatalError = true;
                 continue;
             }
 
             for (var s = 0; s < selectors.Length; s++)
             {
-                var rb = builder.Rule(selectors[s]);
-                if (!ApplyDeclarations(rb, rule.Declarations, in token, isCustomComponentToken, diagnostics))
+                var rb = builder.Rule(selectors[s]).FromSource(ruleSourceFile, rule.Line);
+                if (!ApplyDeclarations(rb, rule.Declarations, in token, isCustomComponentToken, ruleSourceFile, diagnostics))
                 {
                     hasFatalError = true;
                 }
@@ -225,8 +291,23 @@ public static class HotReloadStyleEvaluator
             elapsedMs: ElapsedMs(startTimestamp, Stopwatch.GetTimestamp()));
     }
 
-    private static bool HasSameStructuralSections(WowUiDocument a, WowUiDocument b)
+    internal static bool HasFatalDiagnostics(WowUiDocument doc)
     {
+        for (var i = 0; i < doc.Diagnostics.Count; i++)
+        {
+            if (doc.Diagnostics[i].Severity == WowDiagnosticSeverity.Error)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    internal static bool HasSameNonTemplateSections(WowUiDocument a, WowUiDocument b)
+    {
+        if (a.SyntaxKind != b.SyntaxKind) return false;
+        if (!string.Equals(a.ComponentName, b.ComponentName, StringComparison.Ordinal)) return false;
+        if (a.HasExplicitComponentName != b.HasExplicitComponentName) return false;
         if (!string.Equals(a.Namespace, b.Namespace, StringComparison.Ordinal)) return false;
         if (a.StyleScoped != b.StyleScoped) return false;
         if (!string.Equals(a.StyleTokenType, b.StyleTokenType, StringComparison.Ordinal)) return false;
@@ -235,7 +316,6 @@ public static class HotReloadStyleEvaluator
         if (!string.Equals(a.StyleKeyName, b.StyleKeyName, StringComparison.Ordinal)) return false;
         if (a.CodeBehindHooks != b.CodeBehindHooks) return false;
         if (!string.Equals(NormalizeText(a.ScriptCode), NormalizeText(b.ScriptCode), StringComparison.Ordinal)) return false;
-        if (!string.Equals(NormalizeText(a.TemplateRaw), NormalizeText(b.TemplateRaw), StringComparison.Ordinal)) return false;
 
         if (a.Usings.Count != b.Usings.Count) return false;
         for (var i = 0; i < a.Usings.Count; i++)
@@ -243,11 +323,30 @@ public static class HotReloadStyleEvaluator
             if (!string.Equals(a.Usings[i], b.Usings[i], StringComparison.Ordinal)) return false;
         }
 
+        if (a.UsingDirectives.Count != b.UsingDirectives.Count) return false;
+        for (var i = 0; i < a.UsingDirectives.Count; i++)
+        {
+            var ua = a.UsingDirectives[i];
+            var ub = b.UsingDirectives[i];
+            if (ua.IsAlias != ub.IsAlias
+                || ua.IsStatic != ub.IsStatic
+                || !string.Equals(ua.RawText, ub.RawText, StringComparison.Ordinal)
+                || !string.Equals(ua.Alias, ub.Alias, StringComparison.Ordinal)
+                || !string.Equals(ua.Target, ub.Target, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
         if (a.Imports.Count != b.Imports.Count) return false;
         for (var i = 0; i < a.Imports.Count; i++)
         {
-            if (!string.Equals(a.Imports[i].Alias, b.Imports[i].Alias, StringComparison.Ordinal) ||
-                !string.Equals(a.Imports[i].Target, b.Imports[i].Target, StringComparison.Ordinal))
+            var ia = a.Imports[i];
+            var ib = b.Imports[i];
+            if (ia.Kind != ib.Kind
+                || !string.Equals(ia.Alias, ib.Alias, StringComparison.Ordinal)
+                || !string.Equals(ia.Target, ib.Target, StringComparison.Ordinal)
+                || !string.Equals(ia.StyleLang, ib.StyleLang, StringComparison.Ordinal))
             {
                 return false;
             }
@@ -279,18 +378,73 @@ public static class HotReloadStyleEvaluator
         return true;
     }
 
-    private static string NormalizeText(string text)
-        => text.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+    internal static bool HasSameStyles(WowUiDocument a, WowUiDocument b)
+        => string.Equals(NormalizeText(a.StyleRaw), NormalizeText(b.StyleRaw), StringComparison.Ordinal)
+           && HasSameStyleSources(a.StyleSources, b.StyleSources);
 
-    private static bool HasBalancedBraces(string css)
+    private static bool HasSameStructuralSections(WowUiDocument a, WowUiDocument b)
+        => HasSameNonTemplateSections(a, b)
+           && string.Equals(NormalizeText(a.TemplateRaw), NormalizeText(b.TemplateRaw), StringComparison.Ordinal);
+
+    private static bool HasSameStyleSources(List<WowStyleSource> a, List<WowStyleSource> b)
     {
+        if (a.Count != b.Count) return false;
+        for (var i = 0; i < a.Count; i++)
+        {
+            var sa = a[i];
+            var sb = b[i];
+            if (sa.Kind != sb.Kind
+                || sa.Scoped != sb.Scoped
+                || !string.Equals(sa.FilePath, sb.FilePath, StringComparison.Ordinal)
+                || !string.Equals(sa.ImportPath, sb.ImportPath, StringComparison.Ordinal)
+                || !string.Equals(sa.Lang, sb.Lang, StringComparison.Ordinal)
+                || !string.Equals(sa.TokenType, sb.TokenType, StringComparison.Ordinal)
+                || !string.Equals(NormalizeText(sa.RawText), NormalizeText(sb.RawText), StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static string NormalizeText(string? text)
+        => string.IsNullOrEmpty(text) ? string.Empty : text.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+
+    private static bool HasBalancedBraces(string css, int startLine, out int errorLine, out int errorColumn)
+    {
+        var line = Math.Max(1, startLine);
+        var col = 1;
+        var lastOpenLine = line;
+        var lastOpenCol = col;
         var depth = 0;
         var inBlockComment = false;
         var inLineComment = false;
         var quote = '\0';
+
         for (var i = 0; i < css.Length; i++)
         {
             var ch = css[i];
+            var curLine = line;
+            var curCol = col;
+
+            if (ch == '\n')
+            {
+                line++;
+                col = 1;
+            }
+            else if (ch == '\r')
+            {
+                if (i + 1 >= css.Length || css[i + 1] != '\n')
+                {
+                    line++;
+                }
+                col = 1;
+            }
+            else
+            {
+                col++;
+            }
+
             if (inLineComment)
             {
                 if (ch == '\r' || ch == '\n') inLineComment = false;
@@ -302,12 +456,26 @@ public static class HotReloadStyleEvaluator
                 {
                     inBlockComment = false;
                     i++;
+                    col++;
                 }
                 continue;
             }
             if (quote != '\0')
             {
-                if (ch == '\\' && i + 1 < css.Length) { i++; continue; }
+                if (ch == '\\' && i + 1 < css.Length)
+                {
+                    i++;
+                    if (css[i] == '\n')
+                    {
+                        line++;
+                        col = 1;
+                    }
+                    else
+                    {
+                        col++;
+                    }
+                    continue;
+                }
                 if (ch == quote) quote = '\0';
                 continue;
             }
@@ -315,30 +483,58 @@ public static class HotReloadStyleEvaluator
             if (ch == '"' || ch == '\'')
             {
                 quote = ch;
+                lastOpenLine = curLine;
+                lastOpenCol = curCol;
                 continue;
             }
             if (i + 1 < css.Length && ch == '/' && css[i + 1] == '*')
             {
                 inBlockComment = true;
+                lastOpenLine = curLine;
+                lastOpenCol = curCol;
                 i++;
+                col++;
                 continue;
             }
             if (i + 1 < css.Length && ch == '/' && css[i + 1] == '/')
             {
                 inLineComment = true;
                 i++;
+                col++;
                 continue;
             }
 
-            if (ch == '{') depth++;
+            if (ch == '{')
+            {
+                if (depth == 0)
+                {
+                    lastOpenLine = curLine;
+                    lastOpenCol = curCol;
+                }
+                depth++;
+            }
             else if (ch == '}')
             {
                 depth--;
-                if (depth < 0) return false;
+                if (depth < 0)
+                {
+                    errorLine = curLine;
+                    errorColumn = curCol;
+                    return false;
+                }
             }
         }
 
-        return depth == 0 && !inBlockComment && quote == '\0';
+        if (depth != 0 || inBlockComment || quote != '\0')
+        {
+            errorLine = lastOpenLine;
+            errorColumn = lastOpenCol;
+            return false;
+        }
+
+        errorLine = 0;
+        errorColumn = 0;
+        return true;
     }
 
     private static bool ApplyDeclarations(
@@ -346,6 +542,7 @@ public static class HotReloadStyleEvaluator
         List<WowCssDeclaration> declarations,
         in AliasToken token,
         bool isCustomComponentToken,
+        string? sourceFilePath,
         List<HotReloadStyleDiagnostic> diagnostics)
     {
         var hasExplicitBorderColor = false;
@@ -354,18 +551,29 @@ public static class HotReloadStyleEvaluator
         CssLength borderWidth = default;
         var noFatalTokenError = true;
 
-        void RecordValueDiag(string propName, string rawValue, int line)
+        void RecordValueDiag(string propName, string rawValue, WowCssDeclaration decl)
         {
+            var col = !decl.ValueSpan.IsEmpty
+                ? decl.ValueSpan.StartColumn
+                : (!decl.PropertySpan.IsEmpty ? decl.PropertySpan.StartColumn : 0);
+
             if (isCustomComponentToken && rawValue.Contains("token.", StringComparison.Ordinal))
             {
                 diagnostics.Add(new HotReloadStyleDiagnostic(
                     "WOWHR04",
                     $"Custom component token expression '{rawValue}' for '{propName}' requires full hot reload; keeping previous valid stylesheet.",
-                    line));
+                    decl.Line,
+                    sourceFilePath,
+                    col));
                 noFatalTokenError = false;
                 return;
             }
-            diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Invalid {propName} '{rawValue}'.", line));
+            diagnostics.Add(new HotReloadStyleDiagnostic(
+                "WOWHR03",
+                $"Invalid {propName} '{rawValue}'.",
+                decl.Line,
+                sourceFilePath,
+                col));
         }
 
         for (var i = 0; i < declarations.Count; i++)
@@ -379,68 +587,84 @@ public static class HotReloadStyleEvaluator
                 case "flex-direction":
                     if (string.Equals(raw, "row", StringComparison.OrdinalIgnoreCase)) rb.FlexRow();
                     else if (string.Equals(raw, "column", StringComparison.OrdinalIgnoreCase)) rb.FlexColumn();
-                    else diagnostics.Add(new HotReloadStyleDiagnostic("WOWHR03", $"Unknown flex-direction '{raw}'.", d.Line));
+                    else
+                    {
+                        var col = !d.ValueSpan.IsEmpty
+                            ? d.ValueSpan.StartColumn
+                            : (!d.PropertySpan.IsEmpty ? d.PropertySpan.StartColumn : 0);
+                        diagnostics.Add(new HotReloadStyleDiagnostic(
+                            "WOWHR03",
+                            $"Unknown flex-direction '{raw}'.",
+                            d.Line,
+                            sourceFilePath,
+                            col));
+                    }
                     break;
 
                 case "width":
                     if (TryEvaluateLength(raw, in token, out var w)) rb.Width(w);
-                    else RecordValueDiag("width", raw, d.Line);
+                    else RecordValueDiag("width", raw, d);
                     break;
 
                 case "height":
                     if (TryEvaluateLength(raw, in token, out var h)) rb.Height(h);
-                    else RecordValueDiag("height", raw, d.Line);
+                    else RecordValueDiag("height", raw, d);
                     break;
 
                 case "gap":
                     if (TryEvaluateLength(raw, in token, out var gap)) rb.Gap(gap);
-                    else RecordValueDiag("gap", raw, d.Line);
+                    else RecordValueDiag("gap", raw, d);
                     break;
 
                 case "flex-grow":
                     if (TryEvaluateFloat(raw, in token, out var grow)) rb.FlexGrow(grow);
-                    else RecordValueDiag("flex-grow", raw, d.Line);
+                    else RecordValueDiag("flex-grow", raw, d);
                     break;
 
                 case "padding":
                     if (TryEvaluateEdgeInsets(raw, in token, out var pad)) rb.Padding(pad);
-                    else RecordValueDiag("padding", raw, d.Line);
+                    else RecordValueDiag("padding", raw, d);
                     break;
 
                 case "margin":
                     if (TryEvaluateEdgeInsets(raw, in token, out var margin)) rb.Margin(margin);
-                    else RecordValueDiag("margin", raw, d.Line);
+                    else RecordValueDiag("margin", raw, d);
                     break;
 
                 case "border-radius":
                     if (TryEvaluateLength(raw, in token, out var radius)) rb.BorderRadius(radius);
-                    else RecordValueDiag("border-radius", raw, d.Line);
+                    else RecordValueDiag("border-radius", raw, d);
                     break;
 
                 case "font-size":
                     if (TryEvaluateLength(raw, in token, out var fontSize)) rb.FontSize(fontSize);
-                    else RecordValueDiag("font-size", raw, d.Line);
+                    else RecordValueDiag("font-size", raw, d);
                     break;
 
                 case "font-weight":
                     if (TryEvaluateFontWeight(raw, in token, out var fontWeight)) rb.FontWeight(fontWeight);
-                    else RecordValueDiag("font-weight", raw, d.Line);
+                    else RecordValueDiag("font-weight", raw, d);
                     break;
 
                 case "line-height":
                     if (TryEvaluateFloat(raw, in token, out var lineHeight)) rb.LineHeight(lineHeight);
-                    else RecordValueDiag("line-height", raw, d.Line);
+                    else RecordValueDiag("line-height", raw, d);
+                    break;
+
+                case "font-family":
+                    if (TryEvaluateFontFamily(raw, out var fontFamily)) rb.FontFamily(fontFamily);
+                    else RecordValueDiag("font-family", raw, d);
                     break;
 
                 case "opacity":
                     if (TryEvaluateFloat(raw, in token, out var opacity)) rb.Opacity(opacity);
-                    else RecordValueDiag("opacity", raw, d.Line);
+                    else RecordValueDiag("opacity", raw, d);
                     break;
 
                 case "background":
                 case "background-color":
                     if (TryEvaluateColor(raw, in token, out var bg)) rb.Background(bg);
-                    else RecordValueDiag("background color", raw, d.Line);
+                    else RecordValueDiag("background color", raw, d);
                     break;
 
                 case "border-color":
@@ -452,7 +676,7 @@ public static class HotReloadStyleEvaluator
                     }
                     else
                     {
-                        RecordValueDiag("border-color", raw, d.Line);
+                        RecordValueDiag("border-color", raw, d);
                     }
                     break;
 
@@ -464,7 +688,7 @@ public static class HotReloadStyleEvaluator
                     }
                     else
                     {
-                        RecordValueDiag("border-width", raw, d.Line);
+                        RecordValueDiag("border-width", raw, d);
                     }
                     break;
 
@@ -478,13 +702,13 @@ public static class HotReloadStyleEvaluator
                     }
                     else
                     {
-                        RecordValueDiag("border shorthand", raw, d.Line);
+                        RecordValueDiag("border shorthand", raw, d);
                     }
                     break;
 
                 case "color":
                     if (TryEvaluateColor(raw, in token, out var fg)) rb.Color(fg);
-                    else RecordValueDiag("color", raw, d.Line);
+                    else RecordValueDiag("color", raw, d);
                     break;
 
                 case "justify-content":
@@ -642,6 +866,31 @@ public static class HotReloadStyleEvaluator
 
         weight = 400;
         return false;
+    }
+
+    /// <summary>Validates and normalizes a CSS <c>font-family</c> value without reflection.</summary>
+    public static bool TryEvaluateFontFamily(string raw, out string normalizedFamily)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            normalizedFamily = string.Empty;
+            return false;
+        }
+
+        var trimmed = raw.Trim();
+        if (trimmed.StartsWith('{') && trimmed.EndsWith('}'))
+        {
+            var expr = trimmed.Substring(1, trimmed.Length - 2).Trim();
+            if (expr.Length >= 2 && expr[0] == '"' && expr[^1] == '"')
+            {
+                return CssPropertyCatalog.TryParseFontFamily(expr, out normalizedFamily);
+            }
+
+            normalizedFamily = string.Empty;
+            return false;
+        }
+
+        return CssPropertyCatalog.TryParseFontFamily(trimmed, out normalizedFamily);
     }
 
     /// <summary>Evaluates a float literal (with optional px suffix) or {token.*} expression without reflection.</summary>

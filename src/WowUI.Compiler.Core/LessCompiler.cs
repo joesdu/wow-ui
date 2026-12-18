@@ -37,7 +37,9 @@ public static class LessCompiler
         bool isLess,
         SourceLineMap lineMap,
         List<WowCssRule> outputRules,
-        List<WowDiagnostic> diagnostics)
+        List<WowDiagnostic> diagnostics,
+        string? sourceFilePath = null,
+        int styleSourceOrder = 0)
     {
         var pos = 0;
         var rootBlock = ParseBlock(
@@ -51,7 +53,7 @@ public static class LessCompiler
             diagnostics);
 
         var rootScope = new LessScope(parent: null);
-        var ctx = new EvalContext(fullSource, lineMap, diagnostics, isLess);
+        var ctx = new EvalContext(fullSource, lineMap, diagnostics, isLess, sourceFilePath, styleSourceOrder);
         EvaluateBlock(
             rootBlock,
             rootScope,
@@ -425,6 +427,17 @@ public static class LessCompiler
         SourceLineMap lineMap,
         List<WowDiagnostic> diagnostics)
     {
+        // 0. Reject recursive CSS/LESS @import inside stylesheets (WOW025)
+        if (IsCssImportAtRule(stmtText))
+        {
+            diagnostics.Add(new WowDiagnostic(
+                "WOW025",
+                "Recursive '@import' inside CSS/LESS stylesheets is not supported. Import external stylesheets at the top level of the '.wowui' component instead.",
+                WowDiagnosticSeverity.Error,
+                stmtSpan));
+            return;
+        }
+
         // 1. LESS variable declaration: @name: value;
         if (isLess && stmtText[0] == '@' && !stmtText.StartsWith("@{", StringComparison.Ordinal))
         {
@@ -584,6 +597,22 @@ public static class LessCompiler
         // Disambiguate 'border:solid {token.X}' (known CSS property) from 'button:hover { ... }' (tag + pseudo-class)
         var propName = prefix.Substring(0, colonIdx).Trim();
         return IsKnownCssPropertyName(propName);
+    }
+
+    private static bool IsCssImportAtRule(string stmtText)
+    {
+        if (stmtText.Length < 7 || !stmtText.StartsWith("@import", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (stmtText.Length == 7)
+        {
+            return true;
+        }
+
+        var next = stmtText[7];
+        return char.IsWhiteSpace(next) || next == '"' || next == '\'' || next == '(';
     }
 
     private static bool IsKnownCssPropertyName(string propName)
@@ -988,16 +1017,26 @@ public static class LessCompiler
         public SourceLineMap LineMap { get; }
         public List<WowDiagnostic> Diagnostics { get; }
         public bool IsLess { get; }
+        public string? SourceFilePath { get; }
+        public int StyleSourceOrder { get; }
         public HashSet<LessMixinDef> ActiveMixins { get; } = new HashSet<LessMixinDef>();
         public int MixinDepth { get; set; }
         public int VariableDepth { get; set; }
 
-        public EvalContext(string fullSource, SourceLineMap lineMap, List<WowDiagnostic> diagnostics, bool isLess)
+        public EvalContext(
+            string fullSource,
+            SourceLineMap lineMap,
+            List<WowDiagnostic> diagnostics,
+            bool isLess,
+            string? sourceFilePath = null,
+            int styleSourceOrder = 0)
         {
             FullSource = fullSource;
             LineMap = lineMap;
             Diagnostics = diagnostics;
             IsLess = isLess;
+            SourceFilePath = sourceFilePath;
+            StyleSourceOrder = styleSourceOrder;
         }
     }
 
@@ -1258,7 +1297,12 @@ public static class LessCompiler
                     : rule.RawSelector;
 
                 var resolvedSelector = ResolveSelector(parentSelector, expandedSelector);
-                var childRule = new WowCssRule(resolvedSelector, rule.SelectorSpan.StartLine, rule.SelectorSpan);
+                var childRule = new WowCssRule(
+                    resolvedSelector,
+                    rule.SelectorSpan.StartLine,
+                    rule.SelectorSpan,
+                    ctx.SourceFilePath,
+                    ctx.StyleSourceOrder);
                 outputRules.Add(childRule);
 
                 EvaluateBlock(rule.Body, scope, resolvedSelector, rule.SelectorSpan, childRule, outputRules, ctx);

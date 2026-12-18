@@ -3,11 +3,10 @@ using WowUI.Compiler.Core;
 namespace WowUI.LanguageServer;
 
 /// <summary>
-/// Context-aware, zero-reflection C# IntelliSense completion engine for <c>&lt;script&gt;</c> blocks
-/// and <c>&lt;template&gt;</c> C# expressions (<c>{expr}</c>, <c>@if (...)</c>, <c>@for (...)</c>, <c>@switch (...)</c>).
-/// Supports enclosing nested types, inheritance chains (e.g. <c>ObservableObject</c>), chained dot-member
-/// completions (<c>Vm.SaveCommand.</c>, <c>UserName.Value.</c>, <c>e.</c>, <c>ColorRgba.</c>),
-/// method/setter parameters (<c>value</c>, <c>e</c>), local variables, workspace <c>.cs</c> types, and C# keywords.
+/// Context-aware, zero-reflection C# IntelliSense completion and member resolution engine for
+/// <c>&lt;script&gt;</c> blocks, C+D <c>@component</c> bodies, template C# expressions
+/// (<c>{expr}</c>, <c>@if (...)</c>, <c>@for (...)</c>, <c>@switch (...)</c>), and C# <c>.cs</c> files
+/// referencing <c>.wowui</c> components.
 /// </summary>
 internal static class CSharpCompletionEngine
 {
@@ -53,11 +52,101 @@ internal static class CSharpCompletionEngine
             new("Subscribe", LspCompletionItemKind.Method, "IDisposable", "public IDisposable Subscribe(Action<T> listener)"),
             new("SubscriberCount", LspCompletionItemKind.Property, "int", "public int SubscriberCount { get; }")
         ],
+        ["IReadOnlySignal"] =
+        [
+            new("Value", LspCompletionItemKind.Property, "T", "T Value { get; } — reads reactive signal value with fine-grained dependency tracking"),
+            new("Peek", LspCompletionItemKind.Method, "T", "T Peek() — reads current value without registering a reactive dependency"),
+            new("Subscribe", LspCompletionItemKind.Method, "IDisposable", "IDisposable Subscribe(Action<T> listener)"),
+            new("SubscriberCount", LspCompletionItemKind.Property, "int", "int SubscriberCount { get; }")
+        ],
         ["Computed"] =
         [
             new("Value", LspCompletionItemKind.Property, "T", "public T Value { get; } — lazily evaluated memoized derived value"),
             new("Peek", LspCompletionItemKind.Method, "T", "public T Peek() — reads without registering a reactive dependency"),
             new("Dispose", LspCompletionItemKind.Method, "void", "public void Dispose()")
+        ],
+        ["WowComponent"] =
+        [
+            new("UnmountToken", LspCompletionItemKind.Property, "CancellationToken", "protected CancellationToken UnmountToken { get; } — canceled automatically when component unmounts"),
+            new("RootNode", LspCompletionItemKind.Property, "NodeId", "public NodeId RootNode { get; } — root arena node mounted by this component"),
+            new("DefaultSlot", LspCompletionItemKind.Property, "object?", "public SlotContent? DefaultSlot { get; set; } — default child slot content"),
+            new("OnMounted", LspCompletionItemKind.Method, "void", "protected virtual void OnMounted()"),
+            new("OnUnmounting", LspCompletionItemKind.Method, "void", "protected virtual void OnUnmounting()"),
+            new("OnParametersUpdated", LspCompletionItemKind.Method, "void", "public virtual void OnParametersUpdated()"),
+            new("OnMountedAsync", LspCompletionItemKind.Method, "Task", "protected virtual Task OnMountedAsync(CancellationToken ct)"),
+            new("RunAsync", LspCompletionItemKind.Method, "Task", "protected Task RunAsync(Func<CancellationToken, Task> work)"),
+            new("SetSlot", LspCompletionItemKind.Method, "void", "public void SetSlot(string name, SlotContent content)"),
+            new("GetSlot", LspCompletionItemKind.Method, "object?", "protected SlotContent? GetSlot(string name)"),
+            new("HasSlot", LspCompletionItemKind.Method, "bool", "protected bool HasSlot(string name)")
+        ],
+        ["DeclarativeComponent"] =
+        [
+            new("Render", LspCompletionItemKind.Method, "UiNode", "protected abstract UiNode Render()"),
+            new("BuildStyles", LspCompletionItemKind.Method, "void", "protected virtual void BuildStyles(StyleSheetBuilder css, in AliasToken token)"),
+            new("StyleKey", LspCompletionItemKind.Property, "ComponentStyleKey", "public virtual ComponentStyleKey StyleKey { get; }"),
+            new("UnmountToken", LspCompletionItemKind.Property, "CancellationToken", "protected CancellationToken UnmountToken { get; }"),
+            new("RootNode", LspCompletionItemKind.Property, "NodeId", "public NodeId RootNode { get; }"),
+            new("DefaultSlot", LspCompletionItemKind.Property, "object?", "public SlotContent? DefaultSlot { get; set; }"),
+            new("OnMounted", LspCompletionItemKind.Method, "void", "protected virtual void OnMounted()"),
+            new("OnUnmounting", LspCompletionItemKind.Method, "void", "protected virtual void OnUnmounting()"),
+            new("OnParametersUpdated", LspCompletionItemKind.Method, "void", "public virtual void OnParametersUpdated()"),
+            new("OnMountedAsync", LspCompletionItemKind.Method, "Task", "protected virtual Task OnMountedAsync(CancellationToken ct)"),
+            new("RunAsync", LspCompletionItemKind.Method, "Task", "protected Task RunAsync(Func<CancellationToken, Task> work)")
+        ],
+        ["AntComponentBase"] =
+        [
+            new("UnmountToken", LspCompletionItemKind.Property, "CancellationToken", "protected CancellationToken UnmountToken { get; }"),
+            new("RootNode", LspCompletionItemKind.Property, "NodeId", "public NodeId RootNode { get; }"),
+            new("DefaultSlot", LspCompletionItemKind.Property, "object?", "public SlotContent? DefaultSlot { get; set; }"),
+            new("OnMounted", LspCompletionItemKind.Method, "void", "protected virtual void OnMounted()"),
+            new("OnUnmounting", LspCompletionItemKind.Method, "void", "protected virtual void OnUnmounting()"),
+            new("OnParametersUpdated", LspCompletionItemKind.Method, "void", "public virtual void OnParametersUpdated()"),
+            new("OnMountedAsync", LspCompletionItemKind.Method, "Task", "protected virtual Task OnMountedAsync(CancellationToken ct)"),
+            new("RunAsync", LspCompletionItemKind.Method, "Task", "protected Task RunAsync(Func<CancellationToken, Task> work)")
+        ],
+        ["Ui"] =
+        [
+            new("Div", LspCompletionItemKind.Method, "UiNode", "public static UiNode Div(params UiNode[] children)", IsStatic: true),
+            new("Span", LspCompletionItemKind.Method, "UiNode", "public static UiNode Span(params UiNode[] children)", IsStatic: true),
+            new("Text", LspCompletionItemKind.Method, "UiNode", "public static UiNode Text(string content)", IsStatic: true),
+            new("Button", LspCompletionItemKind.Method, "UiNode", "public static UiNode Button(string label)", IsStatic: true),
+            new("Input", LspCompletionItemKind.Method, "UiNode", "public static UiNode Input(Signal<string> binding)", IsStatic: true),
+            new("Slot", LspCompletionItemKind.Method, "UiNode", "public static UiNode Slot(string? name = null)", IsStatic: true),
+            new("Component", LspCompletionItemKind.Method, "UiNode", "public static UiNode Component<T>(Func<T> factory) where T : WowComponent", IsStatic: true),
+            new("If", LspCompletionItemKind.Method, "UiNode", "public static UiNode If(Func<bool> condition, Func<UiNode> whenTrue)", IsStatic: true),
+            new("For", LspCompletionItemKind.Method, "UiNode", "public static UiNode For<T, TKey>(Func<IEnumerable<T>> items, Func<T, TKey> keySelector, Func<T, UiNode> render)", IsStatic: true)
+        ],
+        ["UiAsyncRuntime"] =
+        [
+            new("RunFireAndForget", LspCompletionItemKind.Method, "void", "public static void RunFireAndForget(Func<Task> taskFactory)", IsStatic: true)
+        ],
+        ["CancellationToken"] =
+        [
+            new("None", LspCompletionItemKind.Property, "CancellationToken", "public static CancellationToken None { get; }", IsStatic: true),
+            new("IsCancellationRequested", LspCompletionItemKind.Property, "bool", "public bool IsCancellationRequested { get; }"),
+            new("CanBeCanceled", LspCompletionItemKind.Property, "bool", "public bool CanBeCanceled { get; }"),
+            new("ThrowIfCancellationRequested", LspCompletionItemKind.Method, "void", "public void ThrowIfCancellationRequested()"),
+            new("Register", LspCompletionItemKind.Method, "IDisposable", "public CancellationTokenRegistration Register(Action callback)")
+        ],
+        ["Func"] =
+        [
+            new("Invoke", LspCompletionItemKind.Method, "T", "public T Invoke(...)")
+        ],
+        ["Action"] =
+        [
+            new("Invoke", LspCompletionItemKind.Method, "void", "public void Invoke(...)")
+        ],
+        ["ElementStateFlags"] =
+        [
+            new("None", LspCompletionItemKind.Enum, "ElementStateFlags", "ElementStateFlags.None", IsStatic: true),
+            new("Hover", LspCompletionItemKind.Enum, "ElementStateFlags", "ElementStateFlags.Hover", IsStatic: true),
+            new("Active", LspCompletionItemKind.Enum, "ElementStateFlags", "ElementStateFlags.Active", IsStatic: true),
+            new("Focus", LspCompletionItemKind.Enum, "ElementStateFlags", "ElementStateFlags.Focus", IsStatic: true),
+            new("FocusVisible", LspCompletionItemKind.Enum, "ElementStateFlags", "ElementStateFlags.FocusVisible", IsStatic: true),
+            new("Disabled", LspCompletionItemKind.Enum, "ElementStateFlags", "ElementStateFlags.Disabled", IsStatic: true),
+            new("Checked", LspCompletionItemKind.Enum, "ElementStateFlags", "ElementStateFlags.Checked", IsStatic: true),
+            new("Selected", LspCompletionItemKind.Enum, "ElementStateFlags", "ElementStateFlags.Selected", IsStatic: true),
+            new("Loading", LspCompletionItemKind.Enum, "ElementStateFlags", "ElementStateFlags.Loading", IsStatic: true)
         ],
         ["ColorRgba"] =
         [
@@ -210,6 +299,12 @@ internal static class CSharpCompletionEngine
             new("FromResult", LspCompletionItemKind.Method, "Task<T>", "public static Task<T> FromResult<T>(T result)", IsStatic: true),
             new("IsCompleted", LspCompletionItemKind.Property, "bool", "public bool IsCompleted { get; }"),
             new("Result", LspCompletionItemKind.Property, "T", "public T Result { get; }")
+        ],
+        ["ValueTask"] =
+        [
+            new("CompletedTask", LspCompletionItemKind.Property, "ValueTask", "public static ValueTask CompletedTask { get; }", IsStatic: true),
+            new("IsCompleted", LspCompletionItemKind.Property, "bool", "public bool IsCompleted { get; }"),
+            new("Result", LspCompletionItemKind.Property, "T", "public T Result { get; }")
         ]
     };
 
@@ -261,6 +356,8 @@ internal static class CSharpCompletionEngine
         new("typeof", LspCompletionItemKind.Keyword, "C# operator", SortText: "3_typeof")
     ];
 
+    private const string CurrentComponentTypeSentinel = "__WOWUI_CURRENT_COMPONENT__";
+
     public static List<LspCompletionItem> GetScriptCompletions(
         WorkspaceSymbolIndex workspace,
         IndexedWowDocument indexed,
@@ -278,37 +375,29 @@ internal static class CSharpCompletionEngine
             return ResolveMemberChainCompletions(workspace, indexed, enclosingType, locals, chain, offset);
         }
 
-        // 2. Identifier completion in scope
         var items = new List<LspCompletionItem>(64);
         var seen = new HashSet<string>(StringComparer.Ordinal);
-
         void AddUnique(LspCompletionItem item)
         {
-            if (seen.Add(item.Label))
-            {
-                items.Add(item);
-            }
+            if (seen.Add(item.Label)) items.Add(item);
         }
 
-        // 2a. Local variables & method/setter parameters (highest priority: 0_)
+        // 2a. Local variables & method/setter parameters
         for (var i = 0; i < locals.Count; i++)
         {
             var local = locals[i];
             AddUnique(new LspCompletionItem(
                 local.Name,
-                local.IsParameter ? LspCompletionItemKind.Variable : LspCompletionItemKind.Variable,
+                LspCompletionItemKind.Variable,
                 local.IsParameter ? $"(parameter) {local.TypeName} {local.Name}" : $"(local) {local.TypeName} {local.Name}",
                 SortText: "0_" + local.Name));
         }
 
-        // 2b. If inside a nested class/struct/record (e.g. SaveFormViewModel):
-        //     surface its own members FIRST, then inherited base-class members (ObservableObject)!
+        // 2b. Inside nested type (e.g. SaveFormViewModel)
         if (enclosingType is not null)
         {
             AddTypeMembers(enclosingType.Members, "0_", AddUnique);
             AddInheritedMembers(workspace, indexed, enclosingType, "1_", AddUnique);
-
-            // Outer component @param / <script> members and nested types at lower priority
             AddNestedTypesAndWorkspaceTypes(workspace, indexed, "2_", AddUnique);
             for (var i = 0; i < scriptBuiltIns.Count; i++)
             {
@@ -318,7 +407,7 @@ internal static class CSharpCompletionEngine
             return items;
         }
 
-        // 2c. Top-level <script> (component body): @param + component members + nested types + built-ins + keywords
+        // 2c. Top-level <script> or @component body
         for (var i = 0; i < indexed.Params.Count; i++)
         {
             var p = indexed.Params[i];
@@ -331,6 +420,15 @@ internal static class CSharpCompletionEngine
         }
 
         AddTypeMembers(indexed.ScriptMembers, "1_", AddUnique);
+        AddTypeMembers(workspace.GetCodeBehindMembers(indexed), "1_", AddUnique);
+
+        // Inherited component base members (e.g. UnmountToken, OnMounted, RunAsync)
+        var baseType = !string.IsNullOrWhiteSpace(indexed.Ast.BaseType) ? indexed.Ast.BaseType!.Trim() : "WowComponent";
+        CollectAllMembersForType(workspace, indexed, baseType, staticOnly: false, item =>
+        {
+            AddUnique(item with { SortText = "2_" + item.Label });
+        });
+
         AddNestedTypesAndWorkspaceTypes(workspace, indexed, "2_", AddUnique);
         for (var i = 0; i < scriptBuiltIns.Count; i++)
         {
@@ -348,7 +446,6 @@ internal static class CSharpCompletionEngine
     {
         var locals = CollectTemplateLoopLocals(indexed, offset);
 
-        // 1. Dot member-access completion inside {Vm.|}, bind:value={UserName.|}, onClick={() => EventLog.|}, @if (Vm.CanSave)
         if (TryExtractMemberAccessChain(linePrefix, out var chain))
         {
             return ResolveMemberChainCompletions(workspace, indexed, enclosingType: null, locals, chain, offset);
@@ -361,7 +458,6 @@ internal static class CSharpCompletionEngine
             if (seen.Add(item.Label)) items.Add(item);
         }
 
-        // @for loop variables in scope
         for (var i = 0; i < indexed.LoopVariables.Count; i++)
         {
             var lv = indexed.LoopVariables[i];
@@ -375,7 +471,6 @@ internal static class CSharpCompletionEngine
             }
         }
 
-        // @param properties
         for (var i = 0; i < indexed.Params.Count; i++)
         {
             var p = indexed.Params[i];
@@ -387,9 +482,288 @@ internal static class CSharpCompletionEngine
                 SortText: "1_" + p.Name));
         }
 
-        // Top-level <script> members
         AddTypeMembers(indexed.ScriptMembers, "2_", AddUnique);
+        AddTypeMembers(workspace.GetCodeBehindMembers(indexed), "2_", AddUnique);
         return items;
+    }
+
+    public static List<LspCompletionItem> GetComponentHeaderTypeCompletions(
+        WorkspaceSymbolIndex workspace,
+        IndexedWowDocument indexed)
+    {
+        var items = new List<LspCompletionItem>(48);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        void AddUnique(LspCompletionItem item)
+        {
+            if (seen.Add(item.Label)) items.Add(item);
+        }
+
+        string[] primitives = ["string", "int", "bool", "float", "double", "decimal", "object"];
+        for (var i = 0; i < primitives.Length; i++)
+        {
+            AddUnique(new LspCompletionItem(primitives[i], LspCompletionItemKind.Keyword, "C# primitive type", SortText: "0_" + primitives[i]));
+        }
+
+        string[] commonTypes = ["IReadOnlySignal", "Signal", "Action", "Func", "Task", "ValueTask", "CancellationToken", "ColorRgba", "NodeId", "RoutedEvent", "List", "Dictionary"];
+        for (var i = 0; i < commonTypes.Length; i++)
+        {
+            AddUnique(new LspCompletionItem(commonTypes[i], LspCompletionItemKind.Class, $"type {commonTypes[i]}", SortText: "1_" + commonTypes[i]));
+        }
+
+        AddNestedTypesAndWorkspaceTypes(workspace, indexed, "1_", AddUnique);
+        return items;
+    }
+
+    /// <summary>
+    /// Provides bidirectional C# -> <c>.wowui</c> completions inside a <c>.cs</c> file:
+    /// object initializer properties for <c>new WowUiComponent { ... }</c>, component class names after <c>new </c>,
+    /// and slot names inside <c>.Slot("...")</c>.
+    /// </summary>
+    public static List<LspCompletionItem> GetCSharpFileCompletions(
+        WorkspaceSymbolIndex workspace,
+        IndexedCSharpFile csFile,
+        string source,
+        int offset,
+        string linePrefix)
+    {
+        var items = new List<LspCompletionItem>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        void AddUnique(LspCompletionItem item)
+        {
+            if (seen.Add(item.Label)) items.Add(item);
+        }
+
+        // 1. Inside .Slot("|" chained after Ui.Component(() => new EditorCard ...))
+        if (TryFindSlotStringContextInCSharp(source, offset, out var slotTargetType))
+        {
+            var slotContract = workspace.ResolveComponentFromCSharpFile(csFile, slotTargetType);
+            if (slotContract is not null)
+            {
+                for (var i = 0; i < slotContract.StaticSlots.Count; i++)
+                {
+                    var s = slotContract.StaticSlots[i];
+                    if (!string.IsNullOrEmpty(s.Name))
+                    {
+                        AddUnique(new LspCompletionItem(
+                            s.Name!,
+                            LspCompletionItemKind.Property,
+                            $"Named slot of {slotContract.FullName}",
+                            SortText: "0_" + s.Name));
+                    }
+                }
+                if (items.Count > 0) return items;
+            }
+        }
+
+        // 2. Inside `new ComponentName { ... }` object initializer at property name position
+        if (TryFindEnclosingObjectInitializer(source, offset, out var initTypeName, out var atMemberNamePos) && atMemberNamePos)
+        {
+            var contract = workspace.ResolveComponentFromCSharpFile(csFile, initTypeName);
+            if (contract is not null)
+            {
+                for (var i = 0; i < contract.Parameters.Count; i++)
+                {
+                    var p = contract.Parameters[i];
+                    var defStr = string.IsNullOrEmpty(p.DefaultExpression) ? string.Empty : $" = {p.DefaultExpression}";
+                    AddUnique(new LspCompletionItem(
+                        p.Name,
+                        p.IsEventDelegate ? LspCompletionItemKind.Event : LspCompletionItemKind.Property,
+                        $"{contract.Name}.{p.Name}: {p.TypeName}{defStr}",
+                        InsertText: $"{p.Name} = ",
+                        SortText: "0_" + p.Name));
+                }
+                return items;
+            }
+        }
+
+        // 3. After `new ` -> offer visible .wowui component class names
+        if (IsAfterNewKeyword(linePrefix))
+        {
+            var visible = workspace.GetVisibleComponentsForCSharpFile(csFile);
+            for (var i = 0; i < visible.Count; i++)
+            {
+                var c = visible[i];
+                AddUnique(new LspCompletionItem(
+                    c.Name,
+                    LspCompletionItemKind.Class,
+                    $"WowUI component ({c.FullName})",
+                    SortText: "0_" + c.Name));
+            }
+        }
+
+        return items;
+    }
+
+    internal static bool TryFindEnclosingObjectInitializer(
+        string source,
+        int offset,
+        out string typeName,
+        out bool atMemberNamePosition)
+    {
+        typeName = string.Empty;
+        atMemberNamePosition = false;
+        if (string.IsNullOrEmpty(source) || offset <= 0) return false;
+
+        var pos = Math.Min(offset - 1, source.Length - 1);
+        var braceDepth = 0;
+        var parenDepth = 0;
+        var sawEqualsInCurrentEntry = false;
+        var openBracePos = -1;
+
+        while (pos >= 0)
+        {
+            var c = source[pos];
+            if (c == '}') { braceDepth++; pos--; continue; }
+            if (c == '{')
+            {
+                if (braceDepth == 0)
+                {
+                    openBracePos = pos;
+                    break;
+                }
+                braceDepth--;
+                pos--;
+                continue;
+            }
+            if (c == ')') { parenDepth++; pos--; continue; }
+            if (c == '(')
+            {
+                if (parenDepth == 0) return false;
+                parenDepth--;
+                pos--;
+                continue;
+            }
+
+            if (braceDepth == 0 && parenDepth == 0)
+            {
+                if (c == ',')
+                {
+                    // Previous member entry finished; everything before this comma doesn't affect current entry
+                    sawEqualsInCurrentEntry = false;
+                    // Keep walking backwards to find the enclosing '{'
+                    pos--;
+                    while (pos >= 0)
+                    {
+                        var ch = source[pos];
+                        if (ch == '}') braceDepth++;
+                        else if (ch == '{')
+                        {
+                            if (braceDepth == 0) { openBracePos = pos; break; }
+                            braceDepth--;
+                        }
+                        pos--;
+                    }
+                    break;
+                }
+                if (c == '=' && (pos == 0 || source[pos - 1] != '=') && (pos + 1 >= source.Length || source[pos + 1] != '>'))
+                {
+                    sawEqualsInCurrentEntry = true;
+                }
+            }
+            pos--;
+        }
+
+        if (openBracePos <= 0) return false;
+
+        // Inspect tokens immediately preceding `{` for `new TypeName` or `new TypeName()`
+        var back = openBracePos - 1;
+        while (back >= 0 && char.IsWhiteSpace(source[back])) back--;
+
+        // Skip optional constructor args `(...)`
+        if (back >= 0 && source[back] == ')')
+        {
+            var pDepth = 1;
+            back--;
+            while (back >= 0 && pDepth > 0)
+            {
+                if (source[back] == ')') pDepth++;
+                else if (source[back] == '(') pDepth--;
+                back--;
+            }
+            while (back >= 0 && char.IsWhiteSpace(source[back])) back--;
+        }
+
+        // Skip optional generic args `<...>`
+        if (back >= 0 && source[back] == '>')
+        {
+            var aDepth = 1;
+            back--;
+            while (back >= 0 && aDepth > 0)
+            {
+                if (source[back] == '>') aDepth++;
+                else if (source[back] == '<') aDepth--;
+                back--;
+            }
+            while (back >= 0 && char.IsWhiteSpace(source[back])) back--;
+        }
+
+        var nameEnd = back + 1;
+        while (back >= 0 && (WorkspaceSymbolIndex.IsIdentPart(source[back]) || source[back] == '.'))
+        {
+            back--;
+        }
+        var nameStart = back + 1;
+        if (nameEnd <= nameStart) return false;
+        var candidate = source.Substring(nameStart, nameEnd - nameStart);
+
+        while (back >= 0 && char.IsWhiteSpace(source[back])) back--;
+        var kwEnd = back + 1;
+        while (back >= 0 && WorkspaceSymbolIndex.IsIdentPart(source[back])) back--;
+        var kwStart = back + 1;
+        if (kwEnd <= kwStart || !source.AsSpan(kwStart, kwEnd - kwStart).SequenceEqual("new".AsSpan()))
+        {
+            return false;
+        }
+
+        typeName = candidate;
+        atMemberNamePosition = !sawEqualsInCurrentEntry;
+        return true;
+    }
+
+    internal static bool TryFindSlotStringContextInCSharp(string source, int offset, out string componentTypeName)
+    {
+        componentTypeName = string.Empty;
+        if (string.IsNullOrEmpty(source) || offset <= 0) return false;
+
+        // Check if cursor is inside `.Slot("..."`
+        var lineStart = source.LastIndexOf('\n', Math.Min(offset - 1, source.Length - 1));
+        var start = lineStart < 0 ? 0 : lineStart + 1;
+        var prefix = source.Substring(start, Math.Min(offset, source.Length) - start);
+        var slotIdx = prefix.LastIndexOf(".Slot(", StringComparison.Ordinal);
+        if (slotIdx < 0) return false;
+
+        var afterSlot = prefix.Substring(slotIdx + ".Slot(".Length).TrimStart();
+        if (!afterSlot.StartsWith('"')) return false;
+        // Must still be inside the first string literal (or right on it)
+        var secondQuote = afterSlot.IndexOf('"', 1);
+        if (secondQuote >= 0 && afterSlot.IndexOf(',', secondQuote) >= 0) return false;
+
+        // Look backwards from `.Slot(` for `new <ComponentName>` within preceding 600 chars
+        var searchStart = Math.Max(0, start + slotIdx - 600);
+        var slice = source.Substring(searchStart, start + slotIdx - searchStart);
+        var compIdx = slice.LastIndexOf("Ui.Component", StringComparison.Ordinal);
+        if (compIdx < 0) return false;
+
+        var newIdx = slice.IndexOf("new ", compIdx, StringComparison.Ordinal);
+        if (newIdx < 0) return false;
+        var p = newIdx + 4;
+        while (p < slice.Length && char.IsWhiteSpace(slice[p])) p++;
+        var tStart = p;
+        while (p < slice.Length && (WorkspaceSymbolIndex.IsIdentPart(slice[p]) || slice[p] == '.')) p++;
+        if (p <= tStart) return false;
+        componentTypeName = slice.Substring(tStart, p - tStart);
+        return true;
+    }
+
+    private static bool IsAfterNewKeyword(string linePrefix)
+    {
+        var pos = linePrefix.Length;
+        while (pos > 0 && WorkspaceSymbolIndex.IsIdentPart(linePrefix[pos - 1])) pos--;
+        if (pos == 0 || !char.IsWhiteSpace(linePrefix[pos - 1])) return false;
+        while (pos > 0 && char.IsWhiteSpace(linePrefix[pos - 1])) pos--;
+        var end = pos;
+        while (pos > 0 && WorkspaceSymbolIndex.IsIdentPart(linePrefix[pos - 1])) pos--;
+        return end - pos == 3 && linePrefix.AsSpan(pos, 3).SequenceEqual("new".AsSpan());
     }
 
     internal static IndexedCSharpType? FindEnclosingNestedType(IndexedWowDocument indexed, int offset)
@@ -412,7 +786,11 @@ internal static class CSharpCompletionEngine
         return best;
     }
 
-    internal static IndexedScriptMember? ResolveMemberInEnclosingScope(IndexedWowDocument indexed, string ident, int offset)
+    internal static IndexedScriptMember? ResolveMemberInEnclosingScope(
+        WorkspaceSymbolIndex workspace,
+        IndexedWowDocument indexed,
+        string ident,
+        int offset)
     {
         var enclosing = FindEnclosingNestedType(indexed, offset);
         if (enclosing is not null)
@@ -434,6 +812,15 @@ internal static class CSharpCompletionEngine
             }
         }
 
+        var codeBehind = workspace.GetCodeBehindMembers(indexed);
+        for (var i = 0; i < codeBehind.Count; i++)
+        {
+            if (string.Equals(codeBehind[i].Name, ident, StringComparison.Ordinal))
+            {
+                return codeBehind[i];
+            }
+        }
+
         for (var i = 0; i < indexed.NestedTypes.Count; i++)
         {
             var t = indexed.NestedTypes[i];
@@ -449,6 +836,163 @@ internal static class CSharpCompletionEngine
         return null;
     }
 
+    /// <summary>
+    /// Resolves a chained dot-member reference under the cursor (e.g. <c>T.MyPlugins</c>, <c>Drafts.SaveAsync</c>,
+    /// <c>Copy.Value.Saving</c>) to its declaring <see cref="IndexedScriptMember"/> across workspace <c>.cs</c> types.
+    /// </summary>
+    internal static bool TryResolveChainedMemberAtCursor(
+        WorkspaceSymbolIndex workspace,
+        IndexedWowDocument indexed,
+        string source,
+        int offset,
+        string lineText,
+        int col,
+        out IndexedScriptMember? member,
+        out string? ownerTypeName)
+    {
+        member = null;
+        ownerTypeName = null;
+        if (string.IsNullOrEmpty(lineText)) return false;
+
+        // Extract identifier around col
+        var probe = Math.Min(col, lineText.Length - 1);
+        if (probe > 0 && !WorkspaceSymbolIndex.IsIdentPart(lineText[probe]) && WorkspaceSymbolIndex.IsIdentPart(lineText[probe - 1]))
+        {
+            probe--;
+        }
+        if (probe < 0 || !WorkspaceSymbolIndex.IsIdentPart(lineText[probe])) return false;
+
+        var idStart = probe;
+        while (idStart > 0 && WorkspaceSymbolIndex.IsIdentPart(lineText[idStart - 1])) idStart--;
+        var idEnd = probe + 1;
+        while (idEnd < lineText.Length && WorkspaceSymbolIndex.IsIdentPart(lineText[idEnd])) idEnd++;
+
+        var memberName = lineText.Substring(idStart, idEnd - idStart);
+        var beforeIdent = lineText.Substring(0, idStart);
+        if (!TryExtractMemberAccessChain(beforeIdent, out var chain) || chain.Count == 0)
+        {
+            return false;
+        }
+
+        var enclosingType = FindEnclosingNestedType(indexed, offset);
+        var locals = enclosingType is not null || (!indexed.Ast.ScriptSpan.IsEmpty && offset >= indexed.Ast.ScriptSpan.StartOffset && offset <= indexed.Ast.ScriptSpan.EndOffset)
+            ? CollectEnclosingScopeLocals(source, indexed, enclosingType, offset)
+            : CollectTemplateLoopLocals(indexed, offset);
+
+        var currentType = ResolveRootIdentifierType(workspace, indexed, enclosingType, locals, chain[0], offset, out _);
+        for (var i = 1; i < chain.Count && !string.IsNullOrEmpty(currentType); i++)
+        {
+            currentType = ResolveMemberType(workspace, indexed, currentType!, chain[i]);
+        }
+
+        if (string.IsNullOrEmpty(currentType)) return false;
+
+        if (currentType == CurrentComponentTypeSentinel)
+        {
+            var localMatch = ResolveMemberInEnclosingScope(workspace, indexed, memberName, offset);
+            if (localMatch is not null)
+            {
+                member = localMatch;
+                ownerTypeName = indexed.ComponentName;
+                return true;
+            }
+            return false;
+        }
+
+        var found = FindIndexedMemberOnType(workspace, indexed, currentType!, memberName, out var owner);
+        if (found is not null)
+        {
+            member = found;
+            ownerTypeName = owner;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Determines whether an attribute event binding expression (e.g. <c>SaveTxtAsync</c>, <c>OnSave</c>,
+    /// <c>async () => ...</c>) produces or represents an async <c>Task</c>/<c>ValueTask</c> delegate,
+    /// used to diagnose sync/async delegate mismatches (<c>WOW029</c>).
+    /// </summary>
+    internal static bool IsAsyncDelegateExpression(
+        WorkspaceSymbolIndex workspace,
+        IndexedWowDocument indexed,
+        string rawExpr,
+        int offset)
+    {
+        if (string.IsNullOrWhiteSpace(rawExpr)) return false;
+        var expr = rawExpr.Trim();
+        if (expr.Length >= 2 && expr[0] == '{' && expr[expr.Length - 1] == '}')
+        {
+            expr = expr.Substring(1, expr.Length - 2).Trim();
+        }
+        if (expr.Length == 0) return false;
+
+        // Explicit async lambda: `async () => ...` or `async e => ...`
+        if (expr.StartsWith("async ", StringComparison.Ordinal) || expr.StartsWith("async(", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        // Ignore compound / lambda sync wrappers like `() => UiAsyncRuntime.RunFireAndForget(...)`
+        if (expr.Contains("=>", StringComparison.Ordinal) || expr.Contains('(', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        // Single identifier: check @param, <script>, .wowui.cs code-behind
+        if (IsValidIdentifier(expr))
+        {
+            for (var i = 0; i < indexed.Params.Count; i++)
+            {
+                if (string.Equals(indexed.Params[i].Name, expr, StringComparison.Ordinal))
+                {
+                    WorkspaceSymbolIndex.ClassifyDelegateType(indexed.Params[i].TypeName, out _, out var isAsync, out _);
+                    return isAsync;
+                }
+            }
+
+            var member = ResolveMemberInEnclosingScope(workspace, indexed, expr, offset);
+            if (member is not null)
+            {
+                return IsAsyncMemberOrDelegate(member);
+            }
+            return false;
+        }
+
+        // Dotted chain: e.g. Vm.SaveAsync or Drafts.SaveAsync
+        var dot = expr.LastIndexOf('.');
+        if (dot > 0 && dot + 1 < expr.Length)
+        {
+            var memberName = expr.Substring(dot + 1).Trim();
+            var containerExpr = expr.Substring(0, dot).Trim();
+            var locals = CollectTemplateLoopLocals(indexed, offset);
+            var containerType = ResolveExpressionChainType(workspace, indexed, enclosingType: null, locals, containerExpr, offset, depth: 0, resolvingLoopVars: null);
+            if (!string.IsNullOrEmpty(containerType))
+            {
+                var found = FindIndexedMemberOnType(workspace, indexed, containerType!, memberName, out _);
+                if (found is not null)
+                {
+                    return IsAsyncMemberOrDelegate(found);
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsAsyncMemberOrDelegate(IndexedScriptMember member)
+    {
+        if (member.Kind == ScriptMemberKind.Method)
+        {
+            var retSimple = WorkspaceSymbolIndex.StripTypeDecorators(member.TypeName);
+            return retSimple is "Task" or "ValueTask";
+        }
+
+        WorkspaceSymbolIndex.ClassifyDelegateType(member.TypeName, out _, out var isAsync, out _);
+        return isAsync;
+    }
+
     // =========================================================================
     // Dot-chain extraction and chained type resolution
     // =========================================================================
@@ -459,7 +1003,6 @@ internal static class CSharpCompletionEngine
         if (string.IsNullOrEmpty(linePrefix)) return false;
 
         var pos = linePrefix.Length;
-        // Skip partial identifier currently being typed after the last '.' (e.g. `SaveCommand.Not|`)
         while (pos > 0 && WorkspaceSymbolIndex.IsIdentPart(linePrefix[pos - 1]))
         {
             pos--;
@@ -470,13 +1013,11 @@ internal static class CSharpCompletionEngine
             return false;
         }
 
-        // Walk backwards across `.ident` or `?.ident` segments
         while (pos > 0 && linePrefix[pos - 1] == '.')
         {
-            pos--; // consume '.'
-            if (pos > 0 && linePrefix[pos - 1] == '?') pos--; // consume optional '?' in '?.'
+            pos--;
+            if (pos > 0 && linePrefix[pos - 1] == '?') pos--;
 
-            // Skip optional call args `(...)` or indexer `[...]` attached to segment
             while (pos > 0 && (linePrefix[pos - 1] == ')' || linePrefix[pos - 1] == ']'))
             {
                 var close = linePrefix[pos - 1];
@@ -527,9 +1068,8 @@ internal static class CSharpCompletionEngine
 
         var rootName = chain[0];
         var isStaticAccess = false;
-        string? currentType = ResolveRootIdentifierType(workspace, indexed, enclosingType, locals, rootName, offset, out isStaticAccess);
+        var currentType = ResolveRootIdentifierType(workspace, indexed, enclosingType, locals, rootName, offset, out isStaticAccess);
 
-        // Walk intermediate segments: e.g. `Vm` -> `SaveCommand` -> `RelayCommand`
         for (var i = 1; i < chain.Count && !string.IsNullOrEmpty(currentType); i++)
         {
             currentType = ResolveMemberType(workspace, indexed, currentType!, chain[i]);
@@ -538,6 +1078,20 @@ internal static class CSharpCompletionEngine
 
         if (string.IsNullOrEmpty(currentType))
         {
+            return items;
+        }
+
+        if (currentType == CurrentComponentTypeSentinel)
+        {
+            for (var i = 0; i < indexed.Params.Count; i++)
+            {
+                var p = indexed.Params[i];
+                AddUnique(new LspCompletionItem(p.Name, LspCompletionItemKind.Property, $"@param {p.TypeName} {p.Name}", SortText: "0_" + p.Name));
+            }
+            AddTypeMembers(indexed.ScriptMembers, "0_", AddUnique);
+            AddTypeMembers(workspace.GetCodeBehindMembers(indexed), "0_", AddUnique);
+            var baseType = !string.IsNullOrWhiteSpace(indexed.Ast.BaseType) ? indexed.Ast.BaseType!.Trim() : "WowComponent";
+            CollectAllMembersForType(workspace, indexed, baseType, staticOnly: false, item => AddUnique(item with { SortText = "1_" + item.Label }));
             return items;
         }
 
@@ -564,16 +1118,18 @@ internal static class CSharpCompletionEngine
 
         if (rootName == "this")
         {
-            return enclosingType?.Name;
+            return enclosingType is not null ? enclosingType.Name : CurrentComponentTypeSentinel;
         }
         if (rootName == "base")
         {
-            return enclosingType is not null && enclosingType.BaseTypes.Count > 0
-                ? enclosingType.BaseTypes[0]
-                : null;
+            if (enclosingType is not null)
+            {
+                return enclosingType.BaseTypes.Count > 0 ? enclosingType.BaseTypes[0] : null;
+            }
+            return !string.IsNullOrWhiteSpace(indexed.Ast.BaseType) ? indexed.Ast.BaseType!.Trim() : "WowComponent";
         }
 
-        // 1. Local variables & parameters (skip untyped "var" placeholders from @for so step 5 resolves their element type)
+        // 1. Local variables & parameters
         for (var i = locals.Count - 1; i >= 0; i--)
         {
             if (string.Equals(locals[i].Name, rootName, StringComparison.Ordinal))
@@ -593,7 +1149,7 @@ internal static class CSharpCompletionEngine
             if (!string.IsNullOrEmpty(memberType)) return memberType;
         }
 
-        // 3. @param properties
+        // 3. @param / @component(...) parameters
         for (var i = 0; i < indexed.Params.Count; i++)
         {
             if (string.Equals(indexed.Params[i].Name, rootName, StringComparison.Ordinal))
@@ -602,7 +1158,7 @@ internal static class CSharpCompletionEngine
             }
         }
 
-        // 4. Top-level <script> members
+        // 4. Top-level <script> / @component members
         for (var i = 0; i < indexed.ScriptMembers.Count; i++)
         {
             var m = indexed.ScriptMembers[i];
@@ -617,7 +1173,28 @@ internal static class CSharpCompletionEngine
             }
         }
 
-        // 5. @for loop variables in template (supports dotted SourceExpression like `Vm.Items` or `Items.Value` with cycle guard)
+        // 4b. Paired .wowui.cs / partial class code-behind members
+        var codeBehind = workspace.GetCodeBehindMembers(indexed);
+        for (var i = 0; i < codeBehind.Count; i++)
+        {
+            var m = codeBehind[i];
+            if (string.Equals(m.Name, rootName, StringComparison.Ordinal))
+            {
+                if (m.Kind == ScriptMemberKind.Type)
+                {
+                    isStaticAccess = true;
+                    return m.Name;
+                }
+                return m.TypeName;
+            }
+        }
+
+        // 4c. Inherited component base members (e.g. UnmountToken -> CancellationToken)
+        var baseType = !string.IsNullOrWhiteSpace(indexed.Ast.BaseType) ? indexed.Ast.BaseType!.Trim() : "WowComponent";
+        var inheritedType = FindMemberTypeOnType(workspace, indexed, baseType, rootName);
+        if (!string.IsNullOrEmpty(inheritedType)) return inheritedType;
+
+        // 5. @for loop variables in template
         for (var i = indexed.LoopVariables.Count - 1; i >= 0; i--)
         {
             var lv = indexed.LoopVariables[i];
@@ -650,8 +1227,8 @@ internal static class CSharpCompletionEngine
             }
         }
 
-        // 6. Static type name (ColorRgba., MathF., Console., VirtualKey., workspace .cs class, etc.)
-        if (BuiltInTypeMembers.ContainsKey(rootName) || workspace.ResolveCSharpType(indexed, rootName) is not null)
+        // 6. Static type name (ColorRgba., MathF., Ui., UiAsyncRuntime., workspace .cs class, etc.)
+        if (BuiltInTypeMembers.ContainsKey(rootName) || workspace.ResolveAllCSharpTypeParts(indexed, rootName).Count > 0)
         {
             isStaticAccess = true;
             return rootName;
@@ -673,7 +1250,6 @@ internal static class CSharpCompletionEngine
         var trimmed = sourceExpression.Trim();
         if (trimmed.Length == 0 || depth > 8) return null;
 
-        // Strip trailing null-forgiving '!' or empty invocation '()' on segments
         var rawSegments = trimmed.Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (rawSegments.Length == 0) return null;
 
@@ -717,10 +1293,24 @@ internal static class CSharpCompletionEngine
         string containerRawType,
         string memberName)
     {
+        if (containerRawType == CurrentComponentTypeSentinel)
+        {
+            for (var i = 0; i < indexed.Params.Count; i++)
+            {
+                if (string.Equals(indexed.Params[i].Name, memberName, StringComparison.Ordinal))
+                {
+                    return indexed.Params[i].TypeName;
+                }
+            }
+            var mem = ResolveMemberInEnclosingScope(workspace, indexed, memberName, offset: -1);
+            if (mem is not null) return mem.TypeName;
+            var baseType = !string.IsNullOrWhiteSpace(indexed.Ast.BaseType) ? indexed.Ast.BaseType!.Trim() : "WowComponent";
+            return FindMemberTypeOnType(workspace, indexed, baseType, memberName);
+        }
+
         var genericArg = ExtractFirstGenericArg(containerRawType);
         var simple = NormalizeTypeAlias(WorkspaceSymbolIndex.StripTypeDecorators(containerRawType));
 
-        // 1. Built-in type catalog (supports generic T substitution like Signal<ColorRgba>.Value -> ColorRgba)
         if (BuiltInTypeMembers.TryGetValue(simple, out var builtIns))
         {
             for (var i = 0; i < builtIns.Length; i++)
@@ -732,9 +1322,49 @@ internal static class CSharpCompletionEngine
             }
         }
 
-        // 2. Indexed type + base types
         var resolved = FindMemberTypeOnType(workspace, indexed, simple, memberName);
         return resolved is null ? null : SubstituteGeneric(resolved, genericArg);
+    }
+
+    private static IndexedScriptMember? FindIndexedMemberOnType(
+        WorkspaceSymbolIndex workspace,
+        IndexedWowDocument indexed,
+        string typeName,
+        string memberName,
+        out string? ownerTypeName)
+    {
+        ownerTypeName = null;
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        var queue = new Queue<string>();
+        queue.Enqueue(NormalizeTypeAlias(WorkspaceSymbolIndex.StripTypeDecorators(typeName)));
+
+        var depth = 0;
+        while (queue.Count > 0 && depth < 8)
+        {
+            depth++;
+            var cur = queue.Dequeue();
+            if (string.IsNullOrEmpty(cur) || !visited.Add(cur)) continue;
+
+            var parts = workspace.ResolveAllCSharpTypeParts(indexed, cur);
+            for (var p = 0; p < parts.Count; p++)
+            {
+                var csType = parts[p];
+                for (var i = 0; i < csType.Members.Count; i++)
+                {
+                    if (string.Equals(csType.Members[i].Name, memberName, StringComparison.Ordinal))
+                    {
+                        ownerTypeName = csType.Name;
+                        return csType.Members[i];
+                    }
+                }
+                for (var i = 0; i < csType.BaseTypes.Count; i++)
+                {
+                    queue.Enqueue(NormalizeTypeAlias(WorkspaceSymbolIndex.StripTypeDecorators(csType.BaseTypes[i])));
+                }
+            }
+        }
+
+        return null;
     }
 
     private static string? FindMemberTypeOnType(
@@ -747,14 +1377,17 @@ internal static class CSharpCompletionEngine
         var queue = new Queue<string>();
         queue.Enqueue(NormalizeTypeAlias(WorkspaceSymbolIndex.StripTypeDecorators(typeName)));
 
-        while (queue.Count > 0)
+        var depth = 0;
+        while (queue.Count > 0 && depth < 8)
         {
+            depth++;
             var cur = queue.Dequeue();
             if (string.IsNullOrEmpty(cur) || !visited.Add(cur)) continue;
 
-            var csType = workspace.ResolveCSharpType(indexed, cur);
-            if (csType is not null)
+            var parts = workspace.ResolveAllCSharpTypeParts(indexed, cur);
+            for (var p = 0; p < parts.Count; p++)
             {
+                var csType = parts[p];
                 for (var i = 0; i < csType.Members.Count; i++)
                 {
                     if (string.Equals(csType.Members[i].Name, memberName, StringComparison.Ordinal))
@@ -803,20 +1436,17 @@ internal static class CSharpCompletionEngine
             var sortPrefix = depth == 0 ? "0_" : "1_";
             depth++;
 
-            var csType = workspace.ResolveCSharpType(indexed, cur);
-            if (csType is not null)
+            var parts = workspace.ResolveAllCSharpTypeParts(indexed, cur);
+            for (var p = 0; p < parts.Count; p++)
             {
+                var csType = parts[p];
                 for (var i = 0; i < csType.Members.Count; i++)
                 {
                     var m = csType.Members[i];
-                    var isMemberStatic = m.Signature.Contains(" static ", StringComparison.Ordinal) ||
-                                         m.Signature.StartsWith("static ", StringComparison.Ordinal) ||
-                                         m.Signature.Contains(" const ", StringComparison.Ordinal) ||
-                                         csType.Kind == "enum";
+                    var isMemberStatic = m.IsStatic || csType.Kind == "enum";
                     if (staticOnly && !isMemberStatic) continue;
                     if (!staticOnly && isMemberStatic && csType.Kind != "enum") continue;
 
-                    // Skip private members of external types when accessing via dot on another instance
                     if (m.Signature.StartsWith("private ", StringComparison.Ordinal) &&
                         !string.Equals(csType.Uri, indexed.Uri, StringComparison.OrdinalIgnoreCase))
                     {
@@ -896,7 +1526,6 @@ internal static class CSharpCompletionEngine
 
         if (enclosingMember is null) return locals;
 
-        // 1. Property setter implicit `value` parameter
         if (enclosingMember.Kind == ScriptMemberKind.Property)
         {
             var bodySlice = source.Substring(enclosingMember.StartOffset, Math.Max(0, Math.Min(offset, source.Length) - enclosingMember.StartOffset));
@@ -906,7 +1535,6 @@ internal static class CSharpCompletionEngine
             }
         }
 
-        // 2. Method parameters: `public void OnRoutedClick(RoutedEvent e)`
         if (enclosingMember.Kind == ScriptMemberKind.Method)
         {
             var openParen = source.IndexOf('(', enclosingMember.StartOffset);
@@ -920,7 +1548,6 @@ internal static class CSharpCompletionEngine
             }
         }
 
-        // 3. Local variable declarations before `offset`: `var x = ...;`, `Type y = ...;`
         var scanStart = enclosingMember.StartOffset;
         var scanEnd = Math.Min(offset, source.Length);
         var bodyBrace = source.IndexOf('{', scanStart);
@@ -949,7 +1576,6 @@ internal static class CSharpCompletionEngine
                 var eq = raw.IndexOf('=');
                 if (eq >= 0) raw = raw.Substring(0, eq);
                 raw = raw.Trim();
-                // Strip leading parameter modifiers (ref/out/in/params/this)
                 var parts = raw.Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
                 if (parts.Length >= 2)
                 {
@@ -981,7 +1607,6 @@ internal static class CSharpCompletionEngine
             var line = src.Substring(pos, lineEnd - pos).Trim();
             if (line.Length > 4 && !line.StartsWith("//", StringComparison.Ordinal))
             {
-                // Match `var name = ...` or `TypeName name = ...`
                 var eq = line.IndexOf('=');
                 if (eq > 0 && (eq + 1 >= line.Length || (line[eq + 1] != '=' && line[eq + 1] != '>')))
                 {
@@ -1011,6 +1636,7 @@ internal static class CSharpCompletionEngine
 
     private static string InferTypeFromRhs(string rhs)
     {
+        if (rhs == "UnmountToken") return "CancellationToken";
         if (rhs.StartsWith("new ", StringComparison.Ordinal))
         {
             var rest = rhs.Substring(4).TrimStart();
@@ -1150,9 +1776,8 @@ internal static class CSharpCompletionEngine
         {
             return trimmed.Substring(0, trimmed.Length - 2);
         }
-        // Unwrap Signal<List<T>> -> List<T> -> T
         var simple = WorkspaceSymbolIndex.StripTypeDecorators(trimmed);
-        if (simple is "Signal" or "Computed")
+        if (simple is "Signal" or "IReadOnlySignal" or "Computed")
         {
             return ExtractElementType(ExtractFirstGenericArg(trimmed));
         }
@@ -1182,7 +1807,7 @@ internal static class CSharpCompletionEngine
         return -1;
     }
 
-    private static bool IsValidIdentifier(string s)
+    internal static bool IsValidIdentifier(string s)
     {
         if (string.IsNullOrEmpty(s) || !WorkspaceSymbolIndex.IsIdentStart(s[0])) return false;
         for (var i = 1; i < s.Length; i++)

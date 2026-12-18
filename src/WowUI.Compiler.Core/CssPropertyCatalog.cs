@@ -30,6 +30,7 @@ public static class CssPropertyCatalog
         "background",
         "background-color",
         "color",
+        "font-family",
         "font-size",
         "font-weight",
         "line-height",
@@ -180,7 +181,20 @@ public static class CssPropertyCatalog
                 }
 
                 var raw = decl.RawValue.Trim();
-                if (raw.Length == 0 || IsSingleBraceExpression(raw))
+                if (raw.Length == 0)
+                {
+                    if (prop == "font-family")
+                    {
+                        diagnostics.Add(new WowDiagnostic(
+                            "WOW011",
+                            $"Unsupported CSS value '' for property '{decl.Property}': expected a non-empty font family name or fallback list.",
+                            WowDiagnosticSeverity.Warning,
+                            valSpan));
+                    }
+                    continue;
+                }
+
+                if (IsSingleBraceExpression(raw))
                 {
                     continue;
                 }
@@ -339,9 +353,94 @@ public static class CssPropertyCatalog
                 return TryParseBorderShorthand(raw, out _, out _) ? null : "expected '<width> <style> <color>' or 'none'.";
             case "box-shadow":
                 return TryParseBoxShadow(raw, out _, out _) ? null : "expected 'none' or 1-3 '<offset-x> <offset-y> [blur [spread]] [color] [inset]' layers.";
+            case "font-family":
+                return TryParseFontFamily(raw, out _) ? null : "expected a non-empty font family name or comma-separated fallback list.";
             default:
                 return null;
         }
+    }
+
+    // =========================================================================
+    // Font-Family Parser & Validator
+    // =========================================================================
+
+    /// <summary>
+    /// Validates and normalizes a static CSS <c>font-family</c> declaration value
+    /// (e.g. <c>"Segoe UI"</c>, <c>'FluentIcons'</c>, <c>monospace</c>, <c>"Inter", sans-serif</c>)
+    /// into a clean comma-separated family list without outer quotes.
+    /// </summary>
+    public static bool TryParseFontFamily(string raw, out string normalizedFamily)
+    {
+        normalizedFamily = string.Empty;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+
+        var trimmed = raw.Trim();
+        var segments = SplitTopLevelCommas(trimmed);
+        if (segments.Count == 0) return false;
+
+        var cleaned = new List<string>(segments.Count);
+        for (var i = 0; i < segments.Count; i++)
+        {
+            var seg = segments[i].Trim();
+            if (seg.Length == 0) return false;
+
+            if (seg[0] == '"' || seg[0] == '\'')
+            {
+                if (!TryUnescapeQuotedFontName(seg, seg[0], out var inner))
+                {
+                    return false;
+                }
+                cleaned.Add(inner);
+            }
+            else
+            {
+                // Unquoted CSS family names cannot contain stray quotes or block/statement delimiters.
+                for (var c = 0; c < seg.Length; c++)
+                {
+                    var ch = seg[c];
+                    if (ch == '"' || ch == '\'' || ch == ';' || ch == '{' || ch == '}')
+                    {
+                        return false;
+                    }
+                }
+                cleaned.Add(seg);
+            }
+        }
+
+        normalizedFamily = cleaned.Count == 1 ? cleaned[0] : string.Join(", ", cleaned);
+        return normalizedFamily.Length > 0;
+    }
+
+    private static bool TryUnescapeQuotedFontName(string seg, char quote, out string inner)
+    {
+        inner = string.Empty;
+        if (seg.Length < 2 || seg[0] != quote || seg[seg.Length - 1] != quote)
+        {
+            return false;
+        }
+
+        var sb = new StringBuilder(seg.Length - 2);
+        for (var i = 1; i < seg.Length - 1; i++)
+        {
+            var ch = seg[i];
+            if (ch == '\\')
+            {
+                if (i + 1 >= seg.Length - 1)
+                {
+                    return false;
+                }
+                sb.Append(seg[++i]);
+                continue;
+            }
+            if (ch == quote)
+            {
+                return false;
+            }
+            sb.Append(ch);
+        }
+
+        inner = sb.ToString().Trim();
+        return inner.Length > 0;
     }
 
     // =========================================================================

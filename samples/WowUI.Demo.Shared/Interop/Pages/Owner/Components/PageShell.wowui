@@ -1,0 +1,13 @@
+@namespace WowUI.Demo.Shared.Interop.Pages.Owner.Components;
+
+@component PageShell(string Title = "") {
+  return (
+    <div class="page">
+      <div class="toolbar">
+        <text>{Title}</text>
+        <slot name="extra" />
+      </div>
+      <slot />
+    </div>
+  );
+}

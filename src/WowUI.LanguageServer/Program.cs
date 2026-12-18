@@ -18,8 +18,9 @@ public static class Program
             TextDocumentSync: 2, // Incremental
             HoverProvider: true,
             DefinitionProvider: true,
+            ReferencesProvider: true,
             DocumentSymbolProvider: true,
-            CompletionProvider: new LspCompletionOptions([".", "<", "@", ":", "{", " ", "\""]),
+            CompletionProvider: new LspCompletionOptions([".", "<", "@", ":", "{", " ", "\"", "/"]),
             SemanticTokensProvider: new LspSemanticTokensOptions(
                 new LspSemanticTokensLegend(WowUiSemanticTokensProvider.TokenTypesArray, WowUiSemanticTokensProvider.TokenModifiersArray),
                 Full: true)),
@@ -114,7 +115,7 @@ public static class Program
                             ? vEl.GetInt32()
                             : 0;
                         var diags = service.OpenDocument(uri, text, version);
-                        await PublishDiagnosticsAsync(output, uri, version, diags);
+                        await PublishDocumentNotificationsAsync(output, service, uri, version, diags);
                     }
                     else if (method == "textDocument/didChange")
                     {
@@ -142,23 +143,70 @@ public static class Program
                             }
 
                             var diags = service.ApplyIncrementalChanges(uri, changes, version);
-                            await PublishDiagnosticsAsync(output, uri, version, diags);
+                            await PublishDocumentNotificationsAsync(output, service, uri, version, diags);
                         }
                     }
                     else if (method == "textDocument/didClose")
                     {
                         var uri = root.GetProperty("params").GetProperty("textDocument").GetProperty("uri").GetString() ?? string.Empty;
                         service.CloseDocument(uri);
-                        await PublishDiagnosticsAsync(output, uri, version: null, []);
+                        var isCs = IsCSharpUri(uri);
+                        var isStyle = IsStyleUri(uri);
+                        var isSvg = IsSvgUri(uri);
+                        if (!isCs)
+                        {
+                            await PublishDiagnosticsAsync(output, uri, version: null, []);
+                        }
+                        if (!isCs && !isStyle && !isSvg)
+                        {
+                            var projectedUri = uri.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) ? uri : uri + ".g.cs";
+                            await PublishProjectedDocumentChangedAsync(
+                                output,
+                                new ProjectedDocumentResult(uri, projectedUri, Version: 0, Code: null, Mappings: []));
+                        }
+                        var affected = service.RefreshAffectedOpenDocuments(uri);
+                        await PublishUpdatesAsync(output, affected);
                     }
                     else if (method == "textDocument/didSave")
                     {
                         var p = root.GetProperty("params");
+                        var uri = p.GetProperty("textDocument").GetProperty("uri").GetString() ?? string.Empty;
                         if (p.TryGetProperty("text", out var tEl) && tEl.ValueKind == JsonValueKind.String)
                         {
-                            var uri = p.GetProperty("textDocument").GetProperty("uri").GetString() ?? string.Empty;
                             var diags = service.UpdateDocument(uri, tEl.GetString() ?? string.Empty);
-                            await PublishDiagnosticsAsync(output, uri, version: null, diags);
+                            await PublishDocumentNotificationsAsync(output, service, uri, version: null, diags);
+                        }
+                        else if (!string.IsNullOrEmpty(uri))
+                        {
+                            var updates = service.HandleWatchedFilesChanged([new LspFileEvent(uri, 2)]);
+                            await PublishUpdatesAsync(output, updates);
+                        }
+                    }
+                    else if (method == "workspace/didChangeWatchedFiles")
+                    {
+                        var p = root.GetProperty("params");
+                        if (p.TryGetProperty("changes", out var changesEl) && changesEl.ValueKind == JsonValueKind.Array)
+                        {
+                            var len = changesEl.GetArrayLength();
+                            var events = new List<LspFileEvent>(len);
+                            for (var i = 0; i < len; i++)
+                            {
+                                var item = changesEl[i];
+                                if (item.ValueKind != JsonValueKind.Object) continue;
+                                var evUri = item.TryGetProperty("uri", out var uEl) && uEl.ValueKind == JsonValueKind.String
+                                    ? uEl.GetString() ?? string.Empty
+                                    : string.Empty;
+                                var evType = item.TryGetProperty("type", out var tEl) && tEl.ValueKind == JsonValueKind.Number
+                                    ? tEl.GetInt32()
+                                    : 2;
+                                if (!string.IsNullOrEmpty(evUri))
+                                {
+                                    events.Add(new LspFileEvent(evUri, evType));
+                                }
+                            }
+
+                            var updates = service.HandleWatchedFilesChanged(events);
+                            await PublishUpdatesAsync(output, updates);
                         }
                     }
                     else if (method == "textDocument/completion" && hasId)
@@ -194,6 +242,23 @@ public static class Program
                             : JsonSerializer.Serialize(location, LspJsonContext.Default.LspLocation);
                         await WriteResponseAsync(output, idEl.GetRawText(), json);
                     }
+                    else if (method == "textDocument/references" && hasId)
+                    {
+                        var p = root.GetProperty("params");
+                        var uri = p.GetProperty("textDocument").GetProperty("uri").GetString() ?? string.Empty;
+                        var pos = ReadPosition(p.GetProperty("position"));
+                        var includeDecl = true;
+                        if (p.TryGetProperty("context", out var ctxEl) &&
+                            ctxEl.ValueKind == JsonValueKind.Object &&
+                            ctxEl.TryGetProperty("includeDeclaration", out var incEl) &&
+                            (incEl.ValueKind == JsonValueKind.True || incEl.ValueKind == JsonValueKind.False))
+                        {
+                            includeDecl = incEl.GetBoolean();
+                        }
+                        var locations = service.GetReferences(uri, pos, includeDecl);
+                        var json = JsonSerializer.Serialize(locations, LspJsonContext.Default.IReadOnlyListLspLocation);
+                        await WriteResponseAsync(output, idEl.GetRawText(), json);
+                    }
                     else if (method == "textDocument/documentSymbol" && hasId)
                     {
                         var p = root.GetProperty("params");
@@ -218,6 +283,28 @@ public static class Program
                         var json = projected is null
                             ? "null"
                             : JsonSerializer.Serialize(projected.ToResult(), LspJsonContext.Default.ProjectedDocumentResult);
+                        await WriteResponseAsync(output, idEl.GetRawText(), json);
+                    }
+                    else if (method == "wowui/mapPosition" && hasId)
+                    {
+                        var p = root.GetProperty("params");
+                        string uri;
+                        if (p.TryGetProperty("uri", out var directUri) && directUri.ValueKind == JsonValueKind.String)
+                        {
+                            uri = directUri.GetString() ?? string.Empty;
+                        }
+                        else
+                        {
+                            uri = p.GetProperty("textDocument").GetProperty("uri").GetString() ?? string.Empty;
+                        }
+                        var pos = ReadPosition(p.GetProperty("position"));
+                        var direction = p.TryGetProperty("direction", out var dirEl) && dirEl.ValueKind == JsonValueKind.String
+                            ? dirEl.GetString() ?? "toProjected"
+                            : "toProjected";
+                        var mapped = service.MapPosition(uri, pos, direction);
+                        var json = mapped is null
+                            ? "null"
+                            : JsonSerializer.Serialize(mapped, LspJsonContext.Default.LspPositionMapResult);
                         await WriteResponseAsync(output, idEl.GetRawText(), json);
                     }
                     else if (hasId)
@@ -246,6 +333,73 @@ public static class Program
         }
 
         return 0;
+    }
+
+    private static async Task PublishDocumentNotificationsAsync(
+        Stream stdout,
+        WowUiLanguageService service,
+        string uri,
+        int? version,
+        IReadOnlyList<LspDiagnostic> diagnostics)
+    {
+        var isCs = IsCSharpUri(uri);
+        var isStyle = IsStyleUri(uri);
+        var isSvg = IsSvgUri(uri);
+
+        if (!isCs && !isStyle && !isSvg)
+        {
+            await PublishDiagnosticsAsync(stdout, uri, version, diagnostics);
+            var projected = service.GetProjectedDocument(uri);
+            if (projected is not null)
+            {
+                await PublishProjectedDocumentChangedAsync(stdout, projected.ToResult());
+            }
+        }
+        else if (isStyle && service.IsManagedExternalStyleUri(uri))
+        {
+            await PublishDiagnosticsAsync(stdout, uri, version, diagnostics);
+        }
+        else if (isSvg)
+        {
+            await PublishDiagnosticsAsync(stdout, uri, version, diagnostics);
+        }
+
+        var affected = service.RefreshAffectedOpenDocuments(uri);
+        await PublishUpdatesAsync(stdout, affected);
+    }
+
+    private static async Task PublishUpdatesAsync(Stream stdout, IReadOnlyList<LspDocumentUpdate> updates)
+    {
+        for (var i = 0; i < updates.Count; i++)
+        {
+            var u = updates[i];
+            if (u.Diagnostics is not null)
+            {
+                await PublishDiagnosticsAsync(stdout, u.Uri, u.Version, u.Diagnostics);
+            }
+            if (u.ProjectedDocument is not null)
+            {
+                await PublishProjectedDocumentChangedAsync(stdout, u.ProjectedDocument);
+            }
+        }
+    }
+
+    private static bool IsCSharpUri(string uri)
+    {
+        var path = WorkspaceSymbolIndex.TryToLocalPath(uri) ?? uri;
+        return WorkspaceSymbolIndex.IsCSharpPath(path);
+    }
+
+    private static bool IsStyleUri(string uri)
+    {
+        var path = WorkspaceSymbolIndex.TryToLocalPath(uri) ?? uri;
+        return WorkspaceSymbolIndex.IsStylePath(path);
+    }
+
+    private static bool IsSvgUri(string uri)
+    {
+        var path = WorkspaceSymbolIndex.TryToLocalPath(uri) ?? uri;
+        return WorkspaceSymbolIndex.IsSvgPath(path);
     }
 
     private static void InitializeWorkspaceFromParams(WowUiLanguageService service, JsonElement initParams)
@@ -304,6 +458,15 @@ public static class Program
         var payload = new LspPublishDiagnosticsParams(uri, version, diagnostics);
         var paramsJson = JsonSerializer.Serialize(payload, LspJsonContext.Default.LspPublishDiagnosticsParams);
         var msg = $"{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{paramsJson}}}";
+        await WriteMessageAsync(stdout, msg);
+    }
+
+    private static async Task PublishProjectedDocumentChangedAsync(
+        Stream stdout,
+        ProjectedDocumentResult projected)
+    {
+        var paramsJson = JsonSerializer.Serialize(projected, LspJsonContext.Default.ProjectedDocumentResult);
+        var msg = $"{{\"jsonrpc\":\"2.0\",\"method\":\"wowui/projectedDocumentChanged\",\"params\":{paramsJson}}}";
         await WriteMessageAsync(stdout, msg);
     }
 

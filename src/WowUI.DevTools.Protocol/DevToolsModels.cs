@@ -19,6 +19,16 @@ public sealed record BoxModelDto(
 /// <summary>Single active inline style override applied to an element (shown in DevTools element.style).</summary>
 public sealed record StyleOverrideDto(string Property, string Value);
 
+/// <summary>Single matched stylesheet rule with source origin and cascade override diagnostics.</summary>
+public sealed record StyleRuleMatchDto(
+    string Selector,
+    string? SourceFile,
+    int SourceLine,
+    int SourceOrder,
+    bool IsScoped,
+    string[] Declarations,
+    string[]? OverriddenProperties = null);
+
 /// <summary>Computed visual style summary for an inspected element node.</summary>
 public sealed record ComputedStyleDto(
     string BackgroundHex,
@@ -50,7 +60,8 @@ public sealed record ElementNodeDto(
     BoxModelDto BoxModel,
     ComputedStyleDto ComputedStyle,
     ElementNodeDto[] Children,
-    StyleOverrideDto[]? InlineOverrides = null);
+    StyleOverrideDto[]? InlineOverrides = null,
+    StyleRuleMatchDto[]? MatchedRules = null);
 
 /// <summary>Active resolved Design Token theme snapshot.</summary>
 public sealed record ThemeTokenSnapshotDto(
@@ -199,6 +210,8 @@ public sealed record DevToolsWsMessageDto(
 [JsonSerializable(typeof(ElementNodeDto))]
 [JsonSerializable(typeof(StyleOverrideDto))]
 [JsonSerializable(typeof(StyleOverrideDto[]))]
+[JsonSerializable(typeof(StyleRuleMatchDto))]
+[JsonSerializable(typeof(StyleRuleMatchDto[]))]
 [JsonSerializable(typeof(ThemeTokenSnapshotDto))]
 [JsonSerializable(typeof(MemoryTelemetryDto))]
 [JsonSerializable(typeof(MemorySampleDto))]

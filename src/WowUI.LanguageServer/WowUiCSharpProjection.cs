@@ -1,18 +1,19 @@
 using System.Globalization;
-using System.Text;
 using WowUI.Compiler.Core;
 
 namespace WowUI.LanguageServer;
 
 /// <summary>
 /// Virtual C# projection of a <c>.wowui</c> component with a deterministic bidirectional UTF-16 source map
-/// linking <c>&lt;script&gt;</c> code, <c>@param</c> defaults, template <c>{expr}</c> / control-flow expressions,
-/// and <c>&lt;style&gt;</c> <c>{token.*}</c> expressions to the emitted <c>.g.cs</c> document.
+/// linking component declarations, <c>@param</c> / <c>@component</c> parameters, <c>&lt;script&gt;</c> / body code,
+/// template <c>{expr}</c> / control-flow expressions, and inline or external <c>.css</c>/<c>.less</c> <c>{token.*}</c>
+/// expressions to the emitted <c>.g.cs</c> document.
 /// </summary>
 public sealed class WowUiProjectedDocument
 {
     private readonly IncrementalTextBuffer _sourceBuffer;
     private readonly IncrementalTextBuffer _projectedBuffer;
+    private readonly Dictionary<string, IncrementalTextBuffer>? _externalBuffers;
 
     /// <summary>Original <c>.wowui</c> document URI.</summary>
     public string SourceUri { get; }
@@ -26,7 +27,16 @@ public sealed class WowUiProjectedDocument
     /// <summary>Projected deterministic C# source code emitted via <see cref="WowUiCodeEmitter"/>.</summary>
     public string Code => _projectedBuffer.Text;
 
-    /// <summary>Ordered bidirectional UTF-16 source mappings between <c>.wowui</c> and projected <c>.g.cs</c>.</summary>
+    /// <summary>True when the template body was incomplete/broken and a design-time fallback skeleton was emitted.</summary>
+    public bool IsFallback { get; }
+
+    /// <summary>True when the component declaration header or parameter list contained syntax errors.</summary>
+    public bool HeaderIncomplete { get; }
+
+    /// <summary>Fully qualified C# component name (e.g. <c>Market.Pages.Owner.EditorCard</c>).</summary>
+    public string? ComponentFullName { get; }
+
+    /// <summary>Ordered bidirectional UTF-16 source mappings between source files and projected <c>.g.cs</c>.</summary>
     public IReadOnlyList<ProjectedSourceMapping> Mappings { get; }
 
     internal WowUiProjectedDocument(
@@ -35,7 +45,11 @@ public sealed class WowUiProjectedDocument
         int version,
         IncrementalTextBuffer sourceBuffer,
         IncrementalTextBuffer projectedBuffer,
-        IReadOnlyList<ProjectedSourceMapping> mappings)
+        IReadOnlyList<ProjectedSourceMapping> mappings,
+        bool isFallback = false,
+        bool headerIncomplete = false,
+        string? componentFullName = null,
+        Dictionary<string, IncrementalTextBuffer>? externalBuffers = null)
     {
         SourceUri = sourceUri;
         ProjectedUri = projectedUri;
@@ -43,6 +57,10 @@ public sealed class WowUiProjectedDocument
         _sourceBuffer = sourceBuffer;
         _projectedBuffer = projectedBuffer;
         Mappings = mappings;
+        IsFallback = isFallback;
+        HeaderIncomplete = headerIncomplete;
+        ComponentFullName = componentFullName;
+        _externalBuffers = externalBuffers;
     }
 
     /// <summary>Maps a 0-based UTF-16 offset in the <c>.wowui</c> source to its corresponding offset and position in the projected C# file.</summary>
@@ -51,6 +69,10 @@ public sealed class WowUiProjectedDocument
         for (var i = 0; i < Mappings.Count; i++)
         {
             var m = Mappings[i];
+            if (m.SourceUri is not null && !SameUri(m.SourceUri, SourceUri))
+            {
+                continue;
+            }
             var srcEnd = m.SourceStartOffset + m.SourceLength;
             if (sourceOffset >= m.SourceStartOffset && sourceOffset <= srcEnd)
             {
@@ -75,6 +97,56 @@ public sealed class WowUiProjectedDocument
         return TryMapSourceToProjected(offset, out _, out projectedPosition);
     }
 
+    /// <summary>Maps a 0-based LSP position in either the <c>.wowui</c> file or an imported external stylesheet to its projected C# position and mapping kind.</summary>
+    public bool TryMapSourceToProjected(string uri, LspPosition sourcePosition, out LspPosition projectedPosition, out string kind)
+    {
+        ArgumentNullException.ThrowIfNull(sourcePosition);
+
+        var isPrimary = SameUri(uri, SourceUri);
+        IncrementalTextBuffer? targetBuffer = isPrimary ? _sourceBuffer : FindExternalBuffer(uri);
+        if (targetBuffer is not null)
+        {
+            var sourceOffset = targetBuffer.GetOffset(sourcePosition);
+            for (var i = 0; i < Mappings.Count; i++)
+            {
+                var m = Mappings[i];
+                var mappingIsPrimary = m.SourceUri is null || SameUri(m.SourceUri, SourceUri);
+                if (isPrimary != mappingIsPrimary) continue;
+                if (!isPrimary && !SameUri(m.SourceUri!, uri)) continue;
+
+                var srcEnd = m.SourceStartOffset + m.SourceLength;
+                if (sourceOffset >= m.SourceStartOffset && sourceOffset <= srcEnd)
+                {
+                    var delta = sourceOffset - m.SourceStartOffset;
+                    var clampedDelta = Math.Min(delta, m.ProjectedLength);
+                    projectedPosition = _projectedBuffer.GetPosition(m.ProjectedStartOffset + clampedDelta);
+                    kind = m.Kind;
+                    return true;
+                }
+            }
+        }
+        else
+        {
+            // Fallback range match when external buffer was not cached
+            for (var i = 0; i < Mappings.Count; i++)
+            {
+                var m = Mappings[i];
+                var mUri = m.SourceUri ?? SourceUri;
+                if (!SameUri(mUri, uri)) continue;
+                if (ComparePos(sourcePosition, m.SourceRange.Start) >= 0 && ComparePos(sourcePosition, m.SourceRange.End) <= 0)
+                {
+                    projectedPosition = m.ProjectedRange.Start;
+                    kind = m.Kind;
+                    return true;
+                }
+            }
+        }
+
+        projectedPosition = new LspPosition(0, 0);
+        kind = string.Empty;
+        return false;
+    }
+
     /// <summary>Maps a 0-based UTF-16 offset in the projected C# document back to the <c>.wowui</c> source.</summary>
     public bool TryMapProjectedToSource(int projectedOffset, out int sourceOffset, out LspPosition sourcePosition)
     {
@@ -87,7 +159,10 @@ public sealed class WowUiProjectedDocument
                 var delta = projectedOffset - m.ProjectedStartOffset;
                 var clampedDelta = Math.Min(delta, m.SourceLength);
                 sourceOffset = m.SourceStartOffset + clampedDelta;
-                sourcePosition = _sourceBuffer.GetPosition(sourceOffset);
+                var targetBuf = (m.SourceUri is not null && !SameUri(m.SourceUri, SourceUri))
+                    ? FindExternalBuffer(m.SourceUri) ?? _sourceBuffer
+                    : _sourceBuffer;
+                sourcePosition = targetBuf.GetPosition(sourceOffset);
                 return true;
             }
         }
@@ -105,43 +180,189 @@ public sealed class WowUiProjectedDocument
         return TryMapProjectedToSource(offset, out _, out sourcePosition);
     }
 
-    /// <summary>Converts this projection into the wire DTO returned by <c>wowui/projectedDocument</c>.</summary>
+    /// <summary>Maps a 0-based LSP position in the projected C# document back to its exact originating URI (<c>.wowui</c> or external <c>.css</c>/<c>.less</c>), position, and kind.</summary>
+    public bool TryMapProjectedToSource(LspPosition projectedPosition, out string targetUri, out LspPosition sourcePosition, out string kind)
+    {
+        ArgumentNullException.ThrowIfNull(projectedPosition);
+        var projectedOffset = _projectedBuffer.GetOffset(projectedPosition);
+
+        for (var i = 0; i < Mappings.Count; i++)
+        {
+            var m = Mappings[i];
+            var projEnd = m.ProjectedStartOffset + m.ProjectedLength;
+            if (projectedOffset >= m.ProjectedStartOffset && projectedOffset <= projEnd)
+            {
+                var delta = projectedOffset - m.ProjectedStartOffset;
+                var clampedDelta = Math.Min(delta, m.SourceLength);
+                targetUri = m.SourceUri ?? SourceUri;
+                kind = m.Kind;
+
+                if (m.SourceUri is null || SameUri(m.SourceUri, SourceUri))
+                {
+                    sourcePosition = _sourceBuffer.GetPosition(m.SourceStartOffset + clampedDelta);
+                }
+                else
+                {
+                    var extBuf = FindExternalBuffer(m.SourceUri);
+                    sourcePosition = extBuf is not null
+                        ? extBuf.GetPosition(m.SourceStartOffset + clampedDelta)
+                        : new LspPosition(m.SourceRange.Start.Line, m.SourceRange.Start.Character + clampedDelta);
+                }
+                return true;
+            }
+        }
+
+        targetUri = SourceUri;
+        sourcePosition = new LspPosition(0, 0);
+        kind = string.Empty;
+        return false;
+    }
+
+    /// <summary>Converts this projection into the wire DTO returned by <c>wowui/projectedDocument</c> and <c>wowui/projectedDocumentChanged</c>.</summary>
     public ProjectedDocumentResult ToResult()
-        => new(SourceUri, ProjectedUri, Version, Code, Mappings);
+        => new(SourceUri, ProjectedUri, Version, Code, Mappings, IsFallback, HeaderIncomplete, ComponentFullName);
+
+    private IncrementalTextBuffer? FindExternalBuffer(string uri)
+    {
+        if (_externalBuffers is null) return null;
+        var key = WorkspaceSymbolIndex.NormalizeKey(uri);
+        return _externalBuffers.TryGetValue(key, out var buf) ? buf : null;
+    }
+
+    private static bool SameUri(string a, string b)
+        => string.Equals(WorkspaceSymbolIndex.NormalizeKey(a), WorkspaceSymbolIndex.NormalizeKey(b), StringComparison.OrdinalIgnoreCase);
+
+    private static int ComparePos(LspPosition a, LspPosition b)
+        => a.Line != b.Line ? a.Line.CompareTo(b.Line) : a.Character.CompareTo(b.Character);
 }
 
 /// <summary>
-/// Builds deterministic <see cref="WowUiProjectedDocument"/> instances for Roslyn C# projection hosts
+/// Builds deterministic, fault-tolerant <see cref="WowUiProjectedDocument"/> instances for Roslyn C# projection hosts
 /// (VS Code C# Dev Kit / Visual Studio Roslyn) using <see cref="WowUiCodeEmitter"/> with zero reflection.
 /// </summary>
 public static class WowUiCSharpProjection
 {
     /// <summary>Projects a parsed <c>.wowui</c> document into C# and computes its bidirectional UTF-16 source map.</summary>
     public static WowUiProjectedDocument Project(string sourceUri, IncrementalTextBuffer sourceBuffer, WowUiDocument doc)
+        => Project(sourceUri, sourceBuffer, doc, emitOptions: null, externalBufferLookup: null);
+
+    /// <summary>
+    /// Projects a parsed <c>.wowui</c> document into C# using optional cross-file <see cref="WowUiEmitOptions"/>
+    /// and external stylesheet buffer lookup, automatically falling back to <see cref="WowUiCodeEmitter.EmitFallbackSkeleton"/>
+    /// when the view template is missing or syntactically incomplete while preserving recoverable component signatures.
+    /// </summary>
+    public static WowUiProjectedDocument Project(
+        string sourceUri,
+        IncrementalTextBuffer sourceBuffer,
+        WowUiDocument doc,
+        WowUiEmitOptions? emitOptions,
+        Func<string, IncrementalTextBuffer?>? externalBufferLookup = null)
     {
         ArgumentNullException.ThrowIfNull(sourceBuffer);
         ArgumentNullException.ThrowIfNull(doc);
 
-        var code = doc.TemplateRoot is not null
-            ? WowUiCodeEmitter.EmitComponentCode(doc)
-            : EmitFallbackSkeleton(doc);
+        var isFallback = ShouldUseFallbackSkeleton(doc);
+        var code = isFallback
+            ? WowUiCodeEmitter.EmitFallbackSkeleton(doc, emitOptions)
+            : WowUiCodeEmitter.EmitComponentCode(doc, emitOptions);
 
         var projectedBuffer = new IncrementalTextBuffer(code, sourceBuffer.Version);
-        var mappings = ExtractMappings(sourceBuffer, projectedBuffer, doc);
+        var externalBuffers = BuildExternalStyleBuffers(doc, externalBufferLookup);
+        var mappings = ExtractMappings(sourceUri, sourceBuffer, projectedBuffer, doc, externalBuffers, externalBufferLookup);
+        AppendExplicitDeclarationMappings(sourceBuffer, projectedBuffer, doc, mappings);
+
         var projectedUri = sourceUri.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase)
             ? sourceUri
             : sourceUri + ".g.cs";
+        var fullName = string.IsNullOrWhiteSpace(doc.ComponentName)
+            ? null
+            : (string.IsNullOrWhiteSpace(doc.Namespace) ? doc.ComponentName : $"{doc.Namespace}.{doc.ComponentName}");
 
-        return new WowUiProjectedDocument(sourceUri, projectedUri, sourceBuffer.Version, sourceBuffer, projectedBuffer, mappings);
+        return new WowUiProjectedDocument(
+            sourceUri,
+            projectedUri,
+            sourceBuffer.Version,
+            sourceBuffer,
+            projectedBuffer,
+            mappings,
+            isFallback,
+            doc.HasHeaderErrors,
+            fullName,
+            externalBuffers.Count > 0 ? externalBuffers : null);
+    }
+
+    private static bool ShouldUseFallbackSkeleton(WowUiDocument doc)
+    {
+        if (doc.TemplateRoot is null)
+        {
+            return true;
+        }
+
+        var docNormPath = WorkspaceSymbolIndex.NormalizeKey(doc.FilePath);
+        for (var i = 0; i < doc.Diagnostics.Count; i++)
+        {
+            var d = doc.Diagnostics[i];
+            if (d.Severity != WowDiagnosticSeverity.Error) continue;
+            if (!string.IsNullOrEmpty(d.FilePath) &&
+                !string.Equals(WorkspaceSymbolIndex.NormalizeKey(d.FilePath!), docNormPath, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (d.Code is not ("WOW004" or "WOW005" or "WOW007" or "WOW028"))
+            {
+                continue;
+            }
+
+            // Treat fatal template / return-region errors as broken view -> emit fault-tolerant skeleton
+            var inTemplate = !doc.TemplateSpan.IsEmpty &&
+                             d.StartOffset >= doc.TemplateSpan.StartOffset &&
+                             d.StartOffset <= doc.TemplateSpan.EndOffset;
+            var inReturn = !doc.ReturnSpan.IsEmpty &&
+                           d.StartOffset >= doc.ReturnSpan.StartOffset &&
+                           d.StartOffset <= doc.ReturnSpan.EndOffset;
+            if (inTemplate || inReturn || doc.TemplateSpan.IsEmpty)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static Dictionary<string, IncrementalTextBuffer> BuildExternalStyleBuffers(
+        WowUiDocument doc,
+        Func<string, IncrementalTextBuffer?>? externalBufferLookup)
+    {
+        var map = new Dictionary<string, IncrementalTextBuffer>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < doc.StyleSources.Count; i++)
+        {
+            var ss = doc.StyleSources[i];
+            if (ss.Kind != WowStyleSourceKind.External || string.IsNullOrWhiteSpace(ss.FilePath))
+            {
+                continue;
+            }
+
+            var key = WorkspaceSymbolIndex.NormalizeKey(ss.FilePath);
+            if (map.ContainsKey(key)) continue;
+
+            var fromLookup = externalBufferLookup?.Invoke(ss.FilePath);
+            map[key] = fromLookup ?? new IncrementalTextBuffer(ss.RawText);
+        }
+        return map;
     }
 
     private static List<ProjectedSourceMapping> ExtractMappings(
+        string sourceUri,
         IncrementalTextBuffer sourceBuffer,
         IncrementalTextBuffer projectedBuffer,
-        WowUiDocument doc)
+        WowUiDocument doc,
+        Dictionary<string, IncrementalTextBuffer> externalBuffers,
+        Func<string, IncrementalTextBuffer?>? externalBufferLookup)
     {
         var mappings = new List<ProjectedSourceMapping>(16);
         var lineCount = projectedBuffer.LineCount;
+        var primaryKey = WorkspaceSymbolIndex.NormalizeKey(string.IsNullOrEmpty(doc.FilePath) ? sourceUri : doc.FilePath);
 
         for (var lineIdx = 0; lineIdx < lineCount; lineIdx++)
         {
@@ -157,7 +378,7 @@ public static class WowUiCSharpProjection
             }
 
             // Enhanced #line (L1, C1) - (L2, C2) offset "file"
-            if (TryParseEnhancedLineDirective(trimmed, out var sLine, out var sCol, out var eLine, out var eCol, out var charOffset))
+            if (TryParseEnhancedLineDirective(trimmed, out var sLine, out var sCol, out var eLine, out var eCol, out var charOffset, out var directiveFilePath))
             {
                 var defaultIdx = FindNextLineDefault(projectedBuffer, lineIdx + 1);
                 if (defaultIdx <= lineIdx + 1)
@@ -165,15 +386,35 @@ public static class WowUiCSharpProjection
                     continue;
                 }
 
+                var isExternal = IsExternalDirectivePath(directiveFilePath, primaryKey);
+                string? mappingSourceUri = null;
+                var activeSrcBuffer = sourceBuffer;
+                if (isExternal && !string.IsNullOrWhiteSpace(directiveFilePath))
+                {
+                    var extKey = WorkspaceSymbolIndex.NormalizeKey(directiveFilePath!);
+                    mappingSourceUri = WorkspaceSymbolIndex.ToUri(directiveFilePath!);
+                    if (!externalBuffers.TryGetValue(extKey, out var extBuf))
+                    {
+                        extBuf = externalBufferLookup?.Invoke(directiveFilePath!);
+                        if (extBuf is not null) externalBuffers[extKey] = extBuf;
+                    }
+                    if (extBuf is null)
+                    {
+                        lineIdx = defaultIdx;
+                        continue;
+                    }
+                    activeSrcBuffer = extBuf;
+                }
+
                 var projStartLine = lineIdx + 1;
                 var projEndLine = defaultIdx - 1;
 
                 if (sLine == eLine && projStartLine == projEndLine)
                 {
-                    var srcStart = sourceBuffer.GetOffset(new LspPosition(sLine - 1, sCol - 1));
-                    var srcEnd = sourceBuffer.GetOffset(new LspPosition(eLine - 1, eCol - 1));
+                    var srcStart = activeSrcBuffer.GetOffset(new LspPosition(sLine - 1, sCol - 1));
+                    var srcEnd = activeSrcBuffer.GetOffset(new LspPosition(eLine - 1, eCol - 1));
                     var srcLen = Math.Max(0, srcEnd - srcStart);
-                    var srcText = srcLen > 0 ? sourceBuffer.Text.Substring(srcStart, srcLen) : string.Empty;
+                    var srcText = srcLen > 0 ? activeSrcBuffer.Text.Substring(srcStart, srcLen) : string.Empty;
 
                     var projLineText = projectedBuffer.GetLineText(projStartLine);
                     var baseCol = Math.Min(Math.Max(0, charOffset), projLineText.Length);
@@ -193,14 +434,16 @@ public static class WowUiCSharpProjection
 
                     if (srcLen > 0 && projLen > 0)
                     {
+                        var kind = isExternal ? "style-token" : ClassifyKind(doc, srcStart);
                         mappings.Add(new ProjectedSourceMapping(
                             srcStart,
                             srcLen,
-                            sourceBuffer.GetRange(srcStart, srcLen),
+                            activeSrcBuffer.GetRange(srcStart, srcLen),
                             projStart,
                             projLen,
                             projectedBuffer.GetRange(projStart, projLen),
-                            ClassifyKind(doc, srcStart)));
+                            kind,
+                            mappingSourceUri));
                     }
                 }
                 else
@@ -209,14 +452,14 @@ public static class WowUiCSharpProjection
                     for (var k = 0; k < mappedLines; k++)
                     {
                         var srcLine0 = (sLine - 1) + k;
-                        if (srcLine0 < 0 || srcLine0 >= sourceBuffer.LineCount) break;
+                        if (srcLine0 < 0 || srcLine0 >= activeSrcBuffer.LineCount) break;
 
                         var srcColStart = k == 0 ? Math.Max(0, sCol - 1) : 0;
-                        var srcLineLen = sourceBuffer.GetLineLength(srcLine0);
+                        var srcLineLen = activeSrcBuffer.GetLineLength(srcLine0);
                         var srcColEnd = (k == mappedLines - 1 && srcLine0 == eLine - 1)
                             ? Math.Min(Math.Max(srcColStart, eCol - 1), srcLineLen)
                             : srcLineLen;
-                        var srcStart = sourceBuffer.GetLineStartOffset(srcLine0) + Math.Min(srcColStart, srcLineLen);
+                        var srcStart = activeSrcBuffer.GetLineStartOffset(srcLine0) + Math.Min(srcColStart, srcLineLen);
                         var srcLen = Math.Max(0, srcColEnd - srcColStart);
 
                         var pLine0 = projStartLine + k;
@@ -227,14 +470,16 @@ public static class WowUiCSharpProjection
 
                         if (srcLen > 0 && pLen > 0)
                         {
+                            var kind = isExternal ? "style-token" : ClassifyKind(doc, srcStart);
                             mappings.Add(new ProjectedSourceMapping(
                                 srcStart,
                                 srcLen,
-                                sourceBuffer.GetRange(srcStart, srcLen),
+                                activeSrcBuffer.GetRange(srcStart, srcLen),
                                 pStart,
                                 pLen,
                                 projectedBuffer.GetRange(pStart, pLen),
-                                ClassifyKind(doc, srcStart)));
+                                kind,
+                                mappingSourceUri));
                         }
                     }
                 }
@@ -243,8 +488,8 @@ public static class WowUiCSharpProjection
                 continue;
             }
 
-            // Standard #line <lineNumber> "file" (emitted for <script> block)
-            if (TryParseSimpleLineDirective(trimmed, out var scriptLine1))
+            // Standard #line <lineNumber> "file" (emitted for <script> / @component C# member block)
+            if (TryParseSimpleLineDirective(trimmed, out var scriptLine1, out _))
             {
                 var defaultIdx = FindNextLineDefault(projectedBuffer, lineIdx + 1);
                 if (defaultIdx <= lineIdx + 1)
@@ -299,8 +544,135 @@ public static class WowUiCSharpProjection
         return mappings;
     }
 
+    private static void AppendExplicitDeclarationMappings(
+        IncrementalTextBuffer sourceBuffer,
+        IncrementalTextBuffer projectedBuffer,
+        WowUiDocument doc,
+        List<ProjectedSourceMapping> mappings)
+    {
+        var hasCompDecl = false;
+        var mappedParamOffsets = new HashSet<int>();
+        for (var i = 0; i < mappings.Count; i++)
+        {
+            if (mappings[i].Kind == "component-declaration")
+            {
+                hasCompDecl = true;
+            }
+            else if (mappings[i].Kind == "param-declaration")
+            {
+                mappedParamOffsets.Add(mappings[i].SourceStartOffset);
+            }
+        }
+
+        if (!hasCompDecl && !string.IsNullOrWhiteSpace(doc.ComponentName))
+        {
+            var srcSpan = !doc.ComponentNameSpan.IsEmpty ? doc.ComponentNameSpan : doc.NamespaceSpan;
+            if (!srcSpan.IsEmpty)
+            {
+                var needle = "public partial class " + doc.ComponentName;
+                var idx = projectedBuffer.Text.IndexOf(needle, StringComparison.Ordinal);
+                if (idx >= 0)
+                {
+                    var nameProjStart = idx + "public partial class ".Length;
+                    var nameProjLen = doc.ComponentName.Length;
+                    mappings.Add(new ProjectedSourceMapping(
+                        srcSpan.StartOffset,
+                        srcSpan.Length,
+                        sourceBuffer.GetRange(srcSpan.StartOffset, srcSpan.Length),
+                        nameProjStart,
+                        nameProjLen,
+                        projectedBuffer.GetRange(nameProjStart, nameProjLen),
+                        "component-declaration"));
+                }
+            }
+        }
+
+        for (var i = 0; i < doc.Params.Count; i++)
+        {
+            var p = doc.Params[i];
+            var srcSpan = !p.NameSpan.IsEmpty ? p.NameSpan : p.Span;
+            if (srcSpan.IsEmpty || mappedParamOffsets.Contains(srcSpan.StartOffset))
+            {
+                continue;
+            }
+
+            var collapsedType = p.TypeName.Replace("\r\n", " ", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal).Replace("\r", " ", StringComparison.Ordinal);
+            var propLineNeedle = $"    public {collapsedType} {p.PropertyName}";
+            var idx = projectedBuffer.Text.IndexOf(propLineNeedle, StringComparison.Ordinal);
+            if (idx >= 0)
+            {
+                var propNameProjStart = idx + $"    public {collapsedType} ".Length;
+                var propNameProjLen = p.PropertyName.Length;
+                mappings.Add(new ProjectedSourceMapping(
+                    srcSpan.StartOffset,
+                    srcSpan.Length,
+                    sourceBuffer.GetRange(srcSpan.StartOffset, srcSpan.Length),
+                    propNameProjStart,
+                    propNameProjLen,
+                    projectedBuffer.GetRange(propNameProjStart, propNameProjLen),
+                    "param-declaration"));
+            }
+        }
+
+        for (var i = 0; i < doc.Imports.Count; i++)
+        {
+            var imp = doc.Imports[i];
+            if ((imp.Kind != WowImportKind.ComponentFile && imp.Kind != WowImportKind.SvgFile) ||
+                !imp.IsAlias ||
+                string.IsNullOrWhiteSpace(imp.Alias) ||
+                imp.AliasSpan.IsEmpty ||
+                imp.AliasSpan.StartOffset < 0 ||
+                imp.AliasSpan.StartOffset + imp.AliasSpan.Length > sourceBuffer.Length)
+            {
+                continue;
+            }
+
+            var usingNeedle = $"\nusing {imp.Alias} = ";
+            var idx = projectedBuffer.Text.IndexOf(usingNeedle, StringComparison.Ordinal);
+            if (idx >= 0)
+            {
+                var aliasProjStart = idx + "\nusing ".Length;
+                var aliasProjLen = imp.Alias!.Length;
+                mappings.Add(new ProjectedSourceMapping(
+                    imp.AliasSpan.StartOffset,
+                    imp.AliasSpan.Length,
+                    sourceBuffer.GetRange(imp.AliasSpan.StartOffset, imp.AliasSpan.Length),
+                    aliasProjStart,
+                    aliasProjLen,
+                    projectedBuffer.GetRange(aliasProjStart, aliasProjLen),
+                    "import-alias"));
+            }
+        }
+    }
+
     private static string ClassifyKind(WowUiDocument doc, int sourceOffset)
     {
+        if (!doc.ComponentNameSpan.IsEmpty &&
+            sourceOffset >= doc.ComponentNameSpan.StartOffset &&
+            sourceOffset <= doc.ComponentNameSpan.EndOffset)
+        {
+            return "component-declaration";
+        }
+
+        for (var i = 0; i < doc.Params.Count; i++)
+        {
+            var p = doc.Params[i];
+            if (!p.NameSpan.IsEmpty && sourceOffset >= p.NameSpan.StartOffset && sourceOffset <= p.NameSpan.EndOffset)
+            {
+                return "param-declaration";
+            }
+            if (!p.Span.IsEmpty && sourceOffset >= p.Span.StartOffset && sourceOffset <= p.Span.EndOffset)
+            {
+                if (!p.DefaultExpressionSpan.IsEmpty &&
+                    sourceOffset >= p.DefaultExpressionSpan.StartOffset &&
+                    sourceOffset <= p.DefaultExpressionSpan.EndOffset)
+                {
+                    return "param-default";
+                }
+                return "param-declaration";
+            }
+        }
+
         if (!doc.ScriptSpan.IsEmpty && sourceOffset >= doc.ScriptSpan.StartOffset && sourceOffset <= doc.ScriptSpan.EndOffset)
         {
             return "script";
@@ -314,6 +686,13 @@ public static class WowUiCSharpProjection
             return "template-expression";
         }
         return "param-default";
+    }
+
+    private static bool IsExternalDirectivePath(string? directiveFilePath, string primaryKey)
+    {
+        if (string.IsNullOrWhiteSpace(directiveFilePath)) return false;
+        var norm = WorkspaceSymbolIndex.NormalizeKey(directiveFilePath!);
+        return !string.Equals(norm, primaryKey, StringComparison.OrdinalIgnoreCase);
     }
 
     private static int FindNextLineDefault(IncrementalTextBuffer buffer, int startLine)
@@ -334,9 +713,11 @@ public static class WowUiCSharpProjection
         out int startCol,
         out int endLine,
         out int endCol,
-        out int charOffset)
+        out int charOffset,
+        out string? filePath)
     {
         startLine = startCol = endLine = endCol = charOffset = 0;
+        filePath = null;
         // Format: #line (L1, C1) - (L2, C2) offset "path"
         var rest = trimmed.Substring("#line ".Length).TrimStart();
         if (rest.Length == 0 || rest[0] != '(') return false;
@@ -356,7 +737,18 @@ public static class WowUiCSharpProjection
         if (quoteIdx <= 0) return false;
 
         var offsetText = after.Substring(0, quoteIdx).Trim();
-        return int.TryParse(offsetText, NumberStyles.Integer, CultureInfo.InvariantCulture, out charOffset);
+        if (!int.TryParse(offsetText, NumberStyles.Integer, CultureInfo.InvariantCulture, out charOffset))
+        {
+            return false;
+        }
+
+        var closeQuote = after.LastIndexOf('"');
+        if (closeQuote > quoteIdx)
+        {
+            filePath = after.Substring(quoteIdx + 1, closeQuote - quoteIdx - 1).Replace("\\\\", "\\", StringComparison.Ordinal);
+        }
+
+        return true;
     }
 
     private static bool TryParseIntPair(string inner, out int a, out int b)
@@ -368,86 +760,27 @@ public static class WowUiCSharpProjection
             && int.TryParse(inner.Substring(comma + 1).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out b);
     }
 
-    private static bool TryParseSimpleLineDirective(string trimmed, out int lineNumber)
+    private static bool TryParseSimpleLineDirective(string trimmed, out int lineNumber, out string? filePath)
     {
         lineNumber = 0;
+        filePath = null;
         var rest = trimmed.Substring("#line ".Length).TrimStart();
         if (rest.Length == 0 || !char.IsDigit(rest[0])) return false;
 
         var endDigits = 0;
         while (endDigits < rest.Length && char.IsDigit(rest[endDigits])) endDigits++;
-        return int.TryParse(rest.AsSpan(0, endDigits), NumberStyles.Integer, CultureInfo.InvariantCulture, out lineNumber);
-    }
-
-    private static string EmitFallbackSkeleton(WowUiDocument doc)
-    {
-        var sb = new StringBuilder(1024);
-        sb.Append("// <auto-generated />\n");
-        sb.Append("#nullable enable\n");
-        sb.Append("using System;\n");
-        sb.Append("using WowUI.Core;\n");
-        sb.Append("using WowUI.Reactive;\n");
-        sb.Append("using WowUI.Style;\n");
-        for (var i = 0; i < doc.Usings.Count; i++)
+        if (!int.TryParse(rest.AsSpan(0, endDigits), NumberStyles.Integer, CultureInfo.InvariantCulture, out lineNumber))
         {
-            sb.Append("using ").Append(doc.Usings[i]).Append(";\n");
-        }
-        for (var i = 0; i < doc.Imports.Count; i++)
-        {
-            var imp = doc.Imports[i];
-            sb.Append("using ").Append(imp.IsAlias ? $"{imp.Alias} = {imp.Target}" : imp.Target).Append(";\n");
-        }
-        sb.Append('\n');
-        sb.Append("namespace ").Append(doc.Namespace).Append(";\n\n");
-        var baseType = !string.IsNullOrWhiteSpace(doc.BaseType) ? doc.BaseType!.Trim() : "WowComponent";
-        sb.Append("public partial class ").Append(doc.ComponentName);
-        if (doc.TypeParams.Count > 0)
-        {
-            sb.Append('<');
-            for (var i = 0; i < doc.TypeParams.Count; i++)
-            {
-                if (i > 0) sb.Append(", ");
-                sb.Append(doc.TypeParams[i].Name);
-            }
-            sb.Append('>');
-        }
-        sb.Append(" : ").Append(baseType).Append('\n');
-        for (var i = 0; i < doc.TypeParams.Count; i++)
-        {
-            var constraint = doc.TypeParams[i].ConstraintClause;
-            if (!string.IsNullOrWhiteSpace(constraint))
-            {
-                sb.Append("    ").Append(constraint!.Trim()).Append('\n');
-            }
-        }
-        sb.Append("{\n");
-
-        for (var i = 0; i < doc.Params.Count; i++)
-        {
-            var p = doc.Params[i];
-            sb.Append("    public ").Append(p.TypeName).Append(' ').Append(p.PropertyName).Append(" { get; set; }");
-            if (!string.IsNullOrEmpty(p.DefaultExpression) && !p.DefaultExpressionSpan.IsEmpty)
-            {
-                var sp = p.DefaultExpressionSpan;
-                sb.Append(" =\n#line (").Append(sp.StartLine).Append(", ").Append(sp.StartColumn)
-                  .Append(") - (").Append(sp.EndLine).Append(", ").Append(sp.EndColumn)
-                  .Append(") 8 \"").Append(doc.FilePath.Replace("\\", "\\\\")).Append("\"\n        ")
-                  .Append(p.DefaultExpression!.Replace("\r\n", "\n"))
-                  .Append("\n#line default\n        ;");
-            }
-            sb.Append('\n');
+            return false;
         }
 
-        if (!string.IsNullOrWhiteSpace(doc.ScriptCode))
+        var quoteIdx = rest.IndexOf('"', endDigits);
+        var closeQuote = rest.LastIndexOf('"');
+        if (quoteIdx >= 0 && closeQuote > quoteIdx)
         {
-            sb.Append("    #line ").Append(doc.ScriptStartLine).Append(" \"")
-              .Append(doc.FilePath.Replace("\\", "\\\\")).Append("\"\n");
-            sb.Append(doc.ScriptCode.Replace("\r\n", "\n")).Append('\n');
-            sb.Append("    #line default\n");
+            filePath = rest.Substring(quoteIdx + 1, closeQuote - quoteIdx - 1).Replace("\\\\", "\\", StringComparison.Ordinal);
         }
 
-        sb.Append("    protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables) => NodeId.None;\n");
-        sb.Append("}\n");
-        return sb.ToString();
+        return true;
     }
 }

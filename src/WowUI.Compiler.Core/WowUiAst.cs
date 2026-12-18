@@ -11,6 +11,45 @@ public enum WowDiagnosticSeverity
     Error = 3
 }
 
+/// <summary>Top-level syntax form of a <c>.wowui</c> single-file component.</summary>
+public enum WowComponentSyntaxKind
+{
+    /// <summary>Legacy three-section syntax (<c>&lt;script&gt;</c>, <c>&lt;template&gt;</c>, <c>&lt;style&gt;</c>).</summary>
+    LegacyThreeSection = 0,
+
+    /// <summary>C+D <c>@component Name(...) { ... return (...); }</c> declaration syntax.</summary>
+    ComponentDeclaration = 1
+}
+
+/// <summary>Classification of a top-level <c>@import</c> directive target.</summary>
+public enum WowImportKind
+{
+    /// <summary>Legacy unquoted C# namespace or type alias import.</summary>
+    NamespaceOrType = 0,
+
+    /// <summary>Quoted relative path import pointing to a <c>.wowui</c> component file.</summary>
+    ComponentFile = 1,
+
+    /// <summary>Quoted relative path import pointing to a <c>.css</c> or <c>.less</c> stylesheet file.</summary>
+    StyleFile = 2,
+
+    /// <summary>Quoted import with an unsupported file extension, invalid alias, or remote URI.</summary>
+    UnsupportedFile = 3,
+
+    /// <summary>Quoted relative path import pointing to a <c>.svg</c> vector asset file.</summary>
+    SvgFile = 4
+}
+
+/// <summary>Origin kind of a compiled stylesheet attached to a component.</summary>
+public enum WowStyleSourceKind
+{
+    /// <summary>Inline <c>&lt;style&gt;</c> block inside the <c>.wowui</c> file.</summary>
+    Inline = 0,
+
+    /// <summary>External <c>.css</c> or <c>.less</c> stylesheet imported via top-level <c>@import</c>.</summary>
+    External = 1
+}
+
 /// <summary>Positioned diagnostic produced by lexing, parsing, LESS compilation, or semantic validation.</summary>
 public sealed class WowDiagnostic
 {
@@ -25,12 +64,16 @@ public sealed class WowDiagnostic
     public int EndColumn { get; }     // 1-based end column (exclusive)
     public WowSourceSpan Span { get; }
 
-    public WowDiagnostic(string code, string message, WowDiagnosticSeverity severity, WowSourceSpan span)
+    /// <summary>Optional originating file path when the diagnostic comes from an imported external file.</summary>
+    public string? FilePath { get; }
+
+    public WowDiagnostic(string code, string message, WowDiagnosticSeverity severity, WowSourceSpan span, string? filePath = null)
     {
         Code = code;
         Message = message;
         Severity = severity;
         Span = span;
+        FilePath = filePath;
         StartOffset = span.StartOffset;
         Length = span.Length;
         Line = span.StartLine;
@@ -39,7 +82,7 @@ public sealed class WowDiagnostic
         EndColumn = span.EndColumn;
     }
 
-    public WowDiagnostic(string code, string message, WowDiagnosticSeverity severity, int line, int column, int length = 1)
+    public WowDiagnostic(string code, string message, WowDiagnosticSeverity severity, int line, int column, int length = 1, string? filePath = null)
         : this(
             code,
             message,
@@ -50,12 +93,76 @@ public sealed class WowDiagnostic
                 startLine: Math.Max(1, line),
                 startColumn: Math.Max(1, column),
                 endLine: Math.Max(1, line),
-                endColumn: Math.Max(1, column) + Math.Max(0, length)))
+                endColumn: Math.Max(1, column) + Math.Max(0, length)),
+            filePath)
     {
+    }
+
+    /// <summary>Returns a diagnostic identical to this instance tagged with <paramref name="filePath"/>.</summary>
+    public WowDiagnostic WithFilePath(string? filePath)
+    {
+        if (string.Equals(FilePath, filePath, StringComparison.Ordinal))
+        {
+            return this;
+        }
+        return new WowDiagnostic(Code, Message, Severity, Span, filePath);
     }
 }
 
-/// <summary>Parsed <c>@import Namespace</c> or <c>@import Alias = Namespace.Type</c> directive.</summary>
+/// <summary>Structured representation of a top-level <c>@using</c> directive.</summary>
+public sealed class WowUsingDirective
+{
+    /// <summary>Normalized C# using specification without leading <c>@using</c> or trailing semicolon.</summary>
+    public string RawText { get; }
+
+    /// <summary>Optional alias identifier for <c>@using Alias = Target;</c>.</summary>
+    public string? Alias { get; }
+
+    /// <summary>Namespace or qualified type target of the directive.</summary>
+    public string Target { get; }
+
+    /// <summary>True when this directive declares a C# using alias.</summary>
+    public bool IsAlias { get; }
+
+    /// <summary>True when this directive uses the <c>static</c> modifier.</summary>
+    public bool IsStatic { get; }
+
+    /// <summary>1-based line number of the directive.</summary>
+    public int Line { get; }
+
+    /// <summary>Full source span of the directive.</summary>
+    public WowSourceSpan Span { get; }
+
+    /// <summary>Source span of the alias identifier when <see cref="IsAlias"/> is true.</summary>
+    public WowSourceSpan AliasSpan { get; }
+
+    /// <summary>Source span of the target namespace or type.</summary>
+    public WowSourceSpan TargetSpan { get; }
+
+    public WowUsingDirective(
+        string rawText,
+        string? alias,
+        string target,
+        bool isAlias,
+        bool isStatic,
+        int line,
+        WowSourceSpan span = default,
+        WowSourceSpan aliasSpan = default,
+        WowSourceSpan targetSpan = default)
+    {
+        RawText = rawText;
+        Alias = alias;
+        Target = target;
+        IsAlias = isAlias;
+        IsStatic = isStatic;
+        Line = line;
+        Span = span;
+        AliasSpan = aliasSpan;
+        TargetSpan = targetSpan;
+    }
+}
+
+/// <summary>Parsed top-level <c>@import</c> directive covering legacy namespace/type imports and quoted component/style file imports.</summary>
 public sealed class WowImportDirective
 {
     public string? Alias { get; }
@@ -65,18 +172,36 @@ public sealed class WowImportDirective
     public WowSourceSpan TargetSpan { get; }
     public bool IsAlias => !string.IsNullOrEmpty(Alias);
 
+    /// <summary>Classification of the import target.</summary>
+    public WowImportKind Kind { get; }
+
+    /// <summary>True when this directive imports a quoted file path rather than a legacy C# namespace or type.</summary>
+    public bool IsPathImport => Kind != WowImportKind.NamespaceOrType;
+
+    /// <summary>Stylesheet language (<c>"css"</c> or <c>"less"</c>) when <see cref="Kind"/> is <see cref="WowImportKind.StyleFile"/>.</summary>
+    public string? StyleLang { get; }
+
+    /// <summary>Source span of the alias identifier when <see cref="IsAlias"/> is true.</summary>
+    public WowSourceSpan AliasSpan { get; }
+
     public WowImportDirective(
         string? alias,
         string target,
         int line,
         WowSourceSpan span = default,
-        WowSourceSpan targetSpan = default)
+        WowSourceSpan targetSpan = default,
+        WowImportKind kind = WowImportKind.NamespaceOrType,
+        string? styleLang = null,
+        WowSourceSpan aliasSpan = default)
     {
         Alias = alias;
         Target = target;
         Line = line;
         Span = span;
         TargetSpan = targetSpan;
+        Kind = kind;
+        StyleLang = styleLang;
+        AliasSpan = aliasSpan;
     }
 }
 
@@ -97,7 +222,7 @@ public sealed class WowTypeParamDirective
     }
 }
 
-/// <summary>Parsed <c>@param Type Name [= default]</c> directive.</summary>
+/// <summary>Parsed <c>@param Type Name [= default]</c> or <c>@component Name(Type Param [= default])</c> parameter declaration.</summary>
 public sealed class WowParamDirective
 {
     public string TypeName { get; }
@@ -107,13 +232,21 @@ public sealed class WowParamDirective
     public WowSourceSpan DefaultExpressionSpan { get; }
     public WowSourceSpan Span { get; }
 
+    /// <summary>Exact source span of <see cref="PropertyName"/>.</summary>
+    public WowSourceSpan NameSpan { get; }
+
+    /// <summary>Exact source span of <see cref="TypeName"/>.</summary>
+    public WowSourceSpan TypeSpan { get; }
+
     public WowParamDirective(
         string typeName,
         string propertyName,
         string? defaultExpression,
         int line,
         WowSourceSpan defaultExpressionSpan = default,
-        WowSourceSpan span = default)
+        WowSourceSpan span = default,
+        WowSourceSpan nameSpan = default,
+        WowSourceSpan typeSpan = default)
     {
         TypeName = typeName;
         PropertyName = propertyName;
@@ -121,6 +254,8 @@ public sealed class WowParamDirective
         Line = line;
         DefaultExpressionSpan = defaultExpressionSpan;
         Span = span;
+        NameSpan = nameSpan;
+        TypeSpan = typeSpan;
     }
 }
 
@@ -451,11 +586,93 @@ public sealed class WowCssRule
     public int Line { get; }
     public WowSourceSpan SelectorSpan { get; }
 
-    public WowCssRule(string selector, int line, WowSourceSpan selectorSpan = default)
+    /// <summary>Originating stylesheet file path (external <c>.css</c>/<c>.less</c> or owning <c>.wowui</c>).</summary>
+    public string? SourceFilePath { get; set; }
+
+    /// <summary>Zero-based cascade order of the owning <see cref="WowStyleSource"/> within the component.</summary>
+    public int StyleSourceOrder { get; set; }
+
+    public WowCssRule(
+        string selector,
+        int line,
+        WowSourceSpan selectorSpan = default,
+        string? sourceFilePath = null,
+        int styleSourceOrder = 0)
     {
         Selector = selector;
         Line = line;
         SelectorSpan = selectorSpan;
+        SourceFilePath = sourceFilePath;
+        StyleSourceOrder = styleSourceOrder;
+    }
+}
+
+/// <summary>Single ordered stylesheet source (external <c>@import</c> or inline <c>&lt;style&gt;</c>) attached to a component.</summary>
+public sealed class WowStyleSource
+{
+    /// <summary>Whether this stylesheet originated from an inline <c>&lt;style&gt;</c> block or an external <c>@import</c>.</summary>
+    public WowStyleSourceKind Kind { get; }
+
+    /// <summary>Resolved file path of the stylesheet (or owning <c>.wowui</c> file for inline blocks).</summary>
+    public string FilePath { get; }
+
+    /// <summary>Original relative import path written in <c>@import "..."</c>, or <c>null</c> for inline styles.</summary>
+    public string? ImportPath { get; }
+
+    /// <summary>Stylesheet language (<c>"css"</c> or <c>"less"</c>).</summary>
+    public string Lang { get; }
+
+    /// <summary>Whether rules from this source are scoped to the component.</summary>
+    public bool Scoped { get; }
+
+    /// <summary>Effective design token type name used when evaluating <c>{token.*}</c> expressions in this source.</summary>
+    public string? TokenType { get; }
+
+    /// <summary>Raw source text of the stylesheet.</summary>
+    public string RawText { get; }
+
+    /// <summary>1-based starting line of <see cref="RawText"/> in <see cref="FilePath"/>.</summary>
+    public int StartLine { get; }
+
+    /// <summary>UTF-16 source span of <see cref="RawText"/> in <see cref="FilePath"/>.</summary>
+    public WowSourceSpan Span { get; }
+
+    /// <summary>Compiled CSS rules produced from this source.</summary>
+    public List<WowCssRule> Rules { get; } = new List<WowCssRule>();
+
+    /// <summary>Zero-based cascade order of this stylesheet source (external imports 0..k-1, inline block last).</summary>
+    public int Order { get; }
+
+    public WowStyleSource(
+        WowStyleSourceKind kind,
+        string filePath,
+        string? importPath,
+        string lang,
+        bool scoped,
+        string? tokenType,
+        string rawText,
+        int startLine,
+        WowSourceSpan span,
+        int order,
+        IEnumerable<WowCssRule>? rules = null)
+    {
+        Kind = kind;
+        FilePath = filePath ?? string.Empty;
+        ImportPath = importPath;
+        Lang = string.IsNullOrWhiteSpace(lang) ? "css" : lang;
+        Scoped = scoped;
+        TokenType = tokenType;
+        RawText = rawText ?? string.Empty;
+        StartLine = Math.Max(1, startLine);
+        Span = span;
+        Order = order;
+        if (rules != null)
+        {
+            foreach (var r in rules)
+            {
+                Rules.Add(r);
+            }
+        }
     }
 }
 
@@ -463,16 +680,42 @@ public sealed class WowCssRule
 public sealed class WowUiDocument
 {
     public string FilePath { get; }
-    public string ComponentName { get; }
+    public string ComponentName { get; set; }
     public int SourceLength { get; set; }
     public string Namespace { get; set; } = "WowUI.Generated";
     public WowSourceSpan NamespaceSpan { get; set; }
+
+    /// <summary>Top-level syntax form of this component file.</summary>
+    public WowComponentSyntaxKind SyntaxKind { get; set; } = WowComponentSyntaxKind.LegacyThreeSection;
+
+    /// <summary>True when <see cref="ComponentName"/> was explicitly declared via <c>@component Name</c>.</summary>
+    public bool HasExplicitComponentName { get; set; }
+
+    /// <summary>Exact source span of the exported component name in a <c>@component</c> declaration.</summary>
+    public WowSourceSpan ComponentNameSpan { get; set; }
+
+    /// <summary>Source span covering the <c>@component</c> header up to the opening brace.</summary>
+    public WowSourceSpan ComponentHeaderSpan { get; set; }
+
+    /// <summary>Source span covering the <c>@component</c> body block <c>{ ... }</c>.</summary>
+    public WowSourceSpan ComponentBodySpan { get; set; }
+
+    /// <summary>Source span covering the top-level <c>return (...)</c> view expression inside <c>@component</c>.</summary>
+    public WowSourceSpan ReturnSpan { get; set; }
+
+    /// <summary>True when the component declaration header or parameter list had syntax errors.</summary>
+    public bool HasHeaderErrors { get; set; }
+
     public string? BaseType { get; set; }
     public WowSourceSpan BaseTypeSpan { get; set; }
     public string? StyleKeyName { get; set; }
     public List<WowTypeParamDirective> TypeParams { get; } = new List<WowTypeParamDirective>();
     public bool CodeBehindHooks { get; set; }
     public List<string> Usings { get; } = new List<string>();
+
+    /// <summary>Structured <c>@using</c> directives kept in sync with <see cref="Usings"/>.</summary>
+    public List<WowUsingDirective> UsingDirectives { get; } = new List<WowUsingDirective>();
+
     public List<WowImportDirective> Imports { get; } = new List<WowImportDirective>();
     public List<WowParamDirective> Params { get; } = new List<WowParamDirective>();
     public string ScriptCode { get; set; } = string.Empty;
@@ -489,6 +732,10 @@ public sealed class WowUiDocument
     public string? StyleTokenType { get; set; }
     public string StyleLang { get; set; } = "css";
     public bool StyleScoped { get; set; } = true;
+
+    /// <summary>Ordered stylesheet sources (external <c>.css</c>/<c>.less</c> imports in declaration order, followed by inline <c>&lt;style&gt;</c>).</summary>
+    public List<WowStyleSource> StyleSources { get; } = new List<WowStyleSource>();
+
     public List<WowCssRule> CssRules { get; } = new List<WowCssRule>();
     public List<WowDiagnostic> Diagnostics { get; } = new List<WowDiagnostic>();
 
@@ -496,5 +743,65 @@ public sealed class WowUiDocument
     {
         FilePath = filePath;
         ComponentName = componentName;
+    }
+}
+
+/// <summary>
+/// Lightweight component header summary extracted without full LESS compilation,
+/// used by incremental Roslyn project export indexing and the language server.
+/// </summary>
+public sealed class WowUiComponentHeaderSummary
+{
+    public string FilePath { get; }
+    public string Namespace { get; }
+    public string ComponentName { get; }
+    public bool HasExplicitComponentName { get; }
+    public WowComponentSyntaxKind SyntaxKind { get; }
+    public bool HasHeaderErrors { get; }
+    public string? BaseType { get; }
+    public string? StyleKeyName { get; }
+    public string StyleTokenType { get; }
+    public bool StyleScoped { get; }
+    public IReadOnlyList<WowTypeParamDirective> TypeParams { get; }
+    public IReadOnlyList<WowParamDirective> Params { get; }
+    public IReadOnlyList<WowImportDirective> Imports { get; }
+    public IReadOnlyList<WowUsingDirective> UsingDirectives { get; }
+    public IReadOnlyList<string> DeclaredSlotNames { get; }
+    public bool HasDefaultSlot { get; }
+
+    public WowUiComponentHeaderSummary(
+        string filePath,
+        string @namespace,
+        string componentName,
+        bool hasExplicitComponentName,
+        WowComponentSyntaxKind syntaxKind,
+        bool hasHeaderErrors,
+        string? baseType,
+        string? styleKeyName,
+        string styleTokenType,
+        bool styleScoped,
+        IReadOnlyList<WowTypeParamDirective> typeParams,
+        IReadOnlyList<WowParamDirective> @params,
+        IReadOnlyList<WowImportDirective> imports,
+        IReadOnlyList<WowUsingDirective> usingDirectives,
+        IReadOnlyList<string> declaredSlotNames,
+        bool hasDefaultSlot)
+    {
+        FilePath = filePath ?? string.Empty;
+        Namespace = string.IsNullOrWhiteSpace(@namespace) ? "WowUI.Generated" : @namespace;
+        ComponentName = componentName ?? string.Empty;
+        HasExplicitComponentName = hasExplicitComponentName;
+        SyntaxKind = syntaxKind;
+        HasHeaderErrors = hasHeaderErrors;
+        BaseType = baseType;
+        StyleKeyName = styleKeyName;
+        StyleTokenType = string.IsNullOrWhiteSpace(styleTokenType) ? "AliasToken" : styleTokenType;
+        StyleScoped = styleScoped;
+        TypeParams = typeParams ?? Array.Empty<WowTypeParamDirective>();
+        Params = @params ?? Array.Empty<WowParamDirective>();
+        Imports = imports ?? Array.Empty<WowImportDirective>();
+        UsingDirectives = usingDirectives ?? Array.Empty<WowUsingDirective>();
+        DeclaredSlotNames = declaredSlotNames ?? Array.Empty<string>();
+        HasDefaultSlot = hasDefaultSlot;
     }
 }

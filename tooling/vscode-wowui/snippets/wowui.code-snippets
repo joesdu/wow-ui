@@ -1,0 +1,86 @@
+{
+  "WowUI Component (C+D)": {
+    "scope": "wowui",
+    "prefix": "wow-component",
+    "body": [
+      "@namespace ${1:MyApp.Components};",
+      "",
+      "@component ${2:MyComponent}(${3:string Title}) {",
+      "    return (",
+      "        <div class=\"${4:root}\">",
+      "            <text>{${5:Title}}</text>",
+      "            $0",
+      "        </div>",
+      "    );",
+      "}"
+    ],
+    "description": "Create a C+D @component declaration with a return view"
+  },
+  "WowUI Component with Scoped Style (C+D)": {
+    "scope": "wowui",
+    "prefix": "wow-component-style",
+    "body": [
+      "@namespace ${1:MyApp.Components};",
+      "",
+      "@component ${2:MyComponent}(${3:string Title}) {",
+      "    return (",
+      "        <div class=\"${4:root}\">",
+      "            <text>{${5:Title}}</text>",
+      "            $0",
+      "        </div>",
+      "    );",
+      "}",
+      "",
+      "<style scoped lang=\"${6|css,less|}\" token=\"${7:AliasToken}\">",
+      ".${4:root} {",
+      "    padding: {token.PaddingMD};",
+      "    background: {token.ColorBgContainer};",
+      "    border-radius: {token.BorderRadiusLG};",
+      "}",
+      "</style>"
+    ],
+    "description": "Create a C+D @component with a scoped Token style block"
+  },
+  "WowUI Component Path Import": {
+    "scope": "wowui",
+    "prefix": "wow-import-comp",
+    "body": [
+      "@import \"${1:./components/Name.wowui}\";"
+    ],
+    "description": "Import a local .wowui component by relative path"
+  },
+  "WowUI Style Path Import": {
+    "scope": "wowui",
+    "prefix": "wow-import-style",
+    "body": [
+      "@import \"${1:./index.less}\";"
+    ],
+    "description": "Import an external .less or .css stylesheet by relative path"
+  },
+  "WowUI Keyed @for Loop": {
+    "scope": "wowui",
+    "prefix": "wow-for",
+    "body": [
+      "@for (var ${1:item} in ${2:Items.Value}; key: ${1:item}.${3:Id}) {",
+      "    $0",
+      "}"
+    ],
+    "description": "Create a keyed @for loop preserving element identity"
+  },
+  "WowUI Named Slot": {
+    "scope": "wowui",
+    "prefix": "wow-slot",
+    "body": [
+      "<slot name=\"${1:extra}\" />"
+    ],
+    "description": "Insert a named <slot /> placeholder"
+  },
+  "WowUI Element State Binding": {
+    "scope": "wowui",
+    "prefix": "wow-state",
+    "body": [
+      "state:${1|disabled,loading,selected,checked,focused|}={${2:Saving.Value}}"
+    ],
+    "description": "Bind a reactive boolean expression to a WowUI element state flag"
+  }
+}

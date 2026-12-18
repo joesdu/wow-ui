@@ -57,6 +57,7 @@ public struct NodeVisualStyle
     public float TranslateY;
     public uint StyleSheetHandle;
     public uint ThemeHash;
+    public ushort FontFamilyAtom;
 
     public static NodeVisualStyle Default => new()
     {

@@ -55,6 +55,7 @@ internal static class CssValueCatalog
     private static readonly string[] GridLineKeywords = ["auto", "1", "span 2", "1 / -1"];
     private static readonly string[] BorderKeywords = ["none", "1px solid {token.ColorBorder}"];
     private static readonly string[] BoxShadowKeywords = ["none", "{token.BoxShadow}", "{token.BoxShadowSecondary}", "{token.BoxShadowTertiary}"];
+    private static readonly string[] FontFamilyKeywords = ["sans-serif", "system-ui", "monospace", "inherit"];
     private static readonly string[] FontWeightKeywords = ["400", "500", "600", "700", "normal", "bold"];
 
     private static readonly Dictionary<string, CssPropertyMetadata> Lookup = BuildCatalog();
@@ -108,6 +109,7 @@ internal static class CssValueCatalog
         Add("background", "Solid color or linear/radial gradient background.", "<color> | linear-gradient(...) | radial-gradient(...) | {token.ColorBg*}", Empty, color: true);
         Add("background-color", "Solid background fill color.", "<color> | {token.ColorBg*}", Empty, color: true);
         Add("color", "Inherited foreground text color.", "<color> | {token.ColorText*}", Empty, color: true);
+        Add("font-family", "Specifies the font family or icon font alias (inherited; e.g. \"FluentIcons\", sans-serif, monospace).", "<family-name># | sans-serif | system-ui | monospace | inherit | {token.FontFamily*}", FontFamilyKeywords);
         Add("font-size", "Inherited text font size in logical pixels.", "<length> | {token.FontSize*}", Empty, length: true);
         Add("font-weight", "Inherited text font weight (100-900).", "100..900 | normal | bold | {token.FontWeightStrong}", FontWeightKeywords);
         Add("line-height", "Inherited paragraph line-height multiplier or length.", "<number> | <length> | {token.LineHeight*}", Empty, length: true);

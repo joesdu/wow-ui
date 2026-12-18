@@ -1,14 +1,38 @@
 // Zero-dependency VS Code extension for WowUI (.wowui).
 // Connects directly to the shared Native AOT .NET 11 Language Server (wowui-lsp --stdio)
-// supporting LSP v2 incremental sync (textDocumentSync: 2), compiler-metadata completions,
-// hover docs, Go-to-Definition, hierarchical DocumentSymbol outline, and virtual C# projection.
+// supporting LSP v2 incremental sync (textDocumentSync: 2), live unsaved .cs/.css/.less/.svg
+// companion sync, bidirectional C# <-> .wowui completion/hover/definition/references,
+// hierarchical DocumentSymbol outline, semantic tokens, and live virtual C# projection.
 const cp = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
+const SYNCED_LANGUAGE_IDS = new Set(['wowui', 'csharp', 'css', 'less', 'svg']);
+const SYNCED_EXTENSIONS = new Set(['.wowui', '.cs', '.css', '.less', '.svg']);
+const ALLOWED_SCHEMES = new Set(['', 'file', 'vscode-remote', 'vscode-vfs']);
+const IGNORED_SCHEMES = new Set([
+  'git',
+  'untitled',
+  'wowui-generated',
+  'output',
+  'inmemory',
+  'debug',
+  'vscode-scm',
+  'diff',
+  'merge-conflict',
+  'vscode-terminal',
+  'comment'
+]);
+
+const PROJECTED_SCHEME = 'wowui-generated';
+const WATCHED_FILES_GLOB = '**/*.{wowui,cs,css,less,svg}';
+
 let lspProcess = null;
 let nextRequestId = 1;
 const pendingRequests = new Map();
+const projectedDocuments = new Map();
+const virtualToProjectedUri = new Map();
+let projectedDocEmitter = null;
 let diagnosticsCollection = null;
 let rxBuffer = Buffer.alloc(0);
 let initializedPromise = null;
@@ -17,6 +41,85 @@ let activeVscode = null;
 function getVscode() {
   if (activeVscode) return activeVscode;
   return require('vscode');
+}
+
+function getUriScheme(uri) {
+  if (!uri) return '';
+  if (typeof uri.scheme === 'string' && uri.scheme.length > 0) {
+    return uri.scheme.toLowerCase();
+  }
+  const str = typeof uri.toString === 'function' ? uri.toString() : String(uri);
+  const colon = str.indexOf(':');
+  if (colon > 0) {
+    return str.slice(0, colon).toLowerCase();
+  }
+  return '';
+}
+
+function getUriExtension(uri, fileName) {
+  const candidate = (typeof fileName === 'string' && fileName.length > 0)
+    ? fileName
+    : (uri && typeof uri.fsPath === 'string' && uri.fsPath.length > 0)
+      ? uri.fsPath
+      : (uri && typeof uri.toString === 'function' ? uri.toString() : '');
+  if (!candidate) return '';
+  const clean = candidate.split(/[?#]/)[0];
+  return path.extname(clean).toLowerCase();
+}
+
+function resolveSyncedLanguageId(doc) {
+  if (!doc) return null;
+  if (typeof doc.languageId === 'string' && SYNCED_LANGUAGE_IDS.has(doc.languageId)) {
+    return doc.languageId;
+  }
+  const ext = getUriExtension(doc.uri, doc.fileName);
+  if (ext === '.wowui') return 'wowui';
+  if (ext === '.cs') return 'csharp';
+  if (ext === '.css') return 'css';
+  if (ext === '.less') return 'less';
+  if (ext === '.svg') return 'svg';
+  return null;
+}
+
+function isSyncedDocument(doc) {
+  if (!doc || !doc.uri) return false;
+  const scheme = getUriScheme(doc.uri);
+  if (IGNORED_SCHEMES.has(scheme) || !ALLOWED_SCHEMES.has(scheme)) {
+    return false;
+  }
+  return resolveSyncedLanguageId(doc) !== null;
+}
+
+function isWatchedUri(uri) {
+  if (!uri) return false;
+  const scheme = getUriScheme(uri);
+  if (IGNORED_SCHEMES.has(scheme) || !ALLOWED_SCHEMES.has(scheme)) {
+    return false;
+  }
+  return SYNCED_EXTENSIONS.has(getUriExtension(uri));
+}
+
+function toVirtualProjectedUriString(projectedUri) {
+  if (!projectedUri) return '';
+  if (projectedUri.startsWith(`${PROJECTED_SCHEME}:`)) return projectedUri;
+  const colon = projectedUri.indexOf(':');
+  if (colon > 0) {
+    return `${PROJECTED_SCHEME}:${projectedUri.slice(colon + 1)}`;
+  }
+  return `${PROJECTED_SCHEME}:///${projectedUri.replace(/^\/+/, '')}`;
+}
+
+function getProjectedDocument(uriOrKey) {
+  if (!uriOrKey) return null;
+  const key = typeof uriOrKey === 'string' ? uriOrKey : uriOrKey.toString();
+  if (projectedDocuments.has(key)) {
+    return projectedDocuments.get(key);
+  }
+  const mapped = virtualToProjectedUri.get(key);
+  if (mapped && projectedDocuments.has(mapped)) {
+    return projectedDocuments.get(mapped);
+  }
+  return null;
 }
 
 function settleAllPending(value) {
@@ -56,6 +159,11 @@ function sendLspRequest(method, params) {
 
 function sendLspNotification(method, params) {
   sendLspMessage({ jsonrpc: '2.0', method, params });
+}
+
+function notifyWatchedFiles(changes) {
+  if (!Array.isArray(changes) || changes.length === 0) return;
+  sendLspNotification('workspace/didChangeWatchedFiles', { changes });
 }
 
 function mapLspRangeToVscode(vscode, range) {
@@ -142,6 +250,48 @@ function resolveServerLaunchSpec(extensionPath, workspaceRoot, configuredPath) {
   };
 }
 
+function handleLspMessage(vscode, msg) {
+  if (msg.id !== undefined && pendingRequests.has(msg.id)) {
+    const resolver = pendingRequests.get(msg.id);
+    pendingRequests.delete(msg.id);
+    resolver(msg.error ? null : msg.result);
+    return;
+  }
+
+  if (msg.method === 'textDocument/publishDiagnostics' && diagnosticsCollection && msg.params && msg.params.uri) {
+    const uri = vscode.Uri.parse(msg.params.uri);
+    const items = (msg.params.diagnostics || []).map((d) => {
+      const range = mapLspRangeToVscode(vscode, d.range);
+      const sev = d.severity === 1
+        ? vscode.DiagnosticSeverity.Error
+        : d.severity === 2
+          ? vscode.DiagnosticSeverity.Warning
+          : vscode.DiagnosticSeverity.Information;
+      const diag = new vscode.Diagnostic(range, d.message, sev);
+      diag.code = d.code;
+      diag.source = d.source || 'wowui';
+      return diag;
+    });
+    diagnosticsCollection.set(uri, items);
+    return;
+  }
+
+  if (msg.method === 'wowui/projectedDocumentChanged' && msg.params && msg.params.projectedUri) {
+    const projectedUri = msg.params.projectedUri;
+    const virtualUriStr = toVirtualProjectedUriString(projectedUri);
+    if (msg.params.code === null || msg.params.code === undefined) {
+      projectedDocuments.delete(projectedUri);
+      virtualToProjectedUri.delete(virtualUriStr);
+    } else {
+      projectedDocuments.set(projectedUri, msg.params);
+      virtualToProjectedUri.set(virtualUriStr, projectedUri);
+    }
+    if (projectedDocEmitter && virtualUriStr) {
+      projectedDocEmitter.fire(vscode.Uri.parse(virtualUriStr));
+    }
+  }
+}
+
 function handleLspChunk(chunk) {
   const vscode = getVscode();
   rxBuffer = Buffer.concat([rxBuffer, chunk]);
@@ -164,26 +314,7 @@ function handleLspChunk(chunk) {
 
     try {
       const msg = JSON.parse(jsonText);
-      if (msg.id !== undefined && pendingRequests.has(msg.id)) {
-        const resolver = pendingRequests.get(msg.id);
-        pendingRequests.delete(msg.id);
-        resolver(msg.error ? null : msg.result);
-      } else if (msg.method === 'textDocument/publishDiagnostics' && diagnosticsCollection) {
-        const uri = vscode.Uri.parse(msg.params.uri);
-        const items = (msg.params.diagnostics || []).map((d) => {
-          const range = mapLspRangeToVscode(vscode, d.range);
-          const sev = d.severity === 1
-            ? vscode.DiagnosticSeverity.Error
-            : d.severity === 2
-              ? vscode.DiagnosticSeverity.Warning
-              : vscode.DiagnosticSeverity.Information;
-          const diag = new vscode.Diagnostic(range, d.message, sev);
-          diag.code = d.code;
-          diag.source = d.source || 'wowui';
-          return diag;
-        });
-        diagnosticsCollection.set(uri, items);
-      }
+      handleLspMessage(vscode, msg);
     } catch {
       // Ignore malformed chunk
     }
@@ -240,11 +371,15 @@ function startLanguageServer(context) {
     rootUri,
     workspaceFolders: workspaceFolders.length > 0 ? workspaceFolders : null,
     capabilities: {
+      workspace: {
+        didChangeWatchedFiles: { dynamicRegistration: false }
+      },
       textDocument: {
         synchronization: { dynamicRegistration: false, didSave: true },
         completion: { completionItem: { snippetSupport: false } },
         hover: { contentFormat: ['markdown', 'plaintext'] },
         definition: { linkSupport: false },
+        references: { dynamicRegistration: false },
         documentSymbol: { hierarchicalDocumentSymbolSupport: true }
       }
     }
@@ -259,39 +394,167 @@ function startLanguageServer(context) {
 }
 
 function notifyOpenDocument(doc) {
-  if (!doc || doc.languageId !== 'wowui') return;
+  if (!isSyncedDocument(doc)) return;
+  const languageId = resolveSyncedLanguageId(doc) || doc.languageId;
   sendLspNotification('textDocument/didOpen', {
     textDocument: {
       uri: doc.uri.toString(),
-      languageId: 'wowui',
-      version: doc.version,
-      text: doc.getText()
+      languageId,
+      version: typeof doc.version === 'number' ? doc.version : 1,
+      text: typeof doc.getText === 'function' ? doc.getText() : ''
     }
   });
+}
+
+async function provideCompletionsFor(vscode, document, position) {
+  if (!isSyncedDocument(document)) return [];
+  const result = await sendLspRequest('textDocument/completion', {
+    textDocument: { uri: document.uri.toString() },
+    position: { line: position.line, character: position.character }
+  });
+  if (!Array.isArray(result) || result.length === 0) return [];
+  return result.map((item) => {
+    const ci = new vscode.CompletionItem(item.label, mapCompletionKind(vscode, item.kind));
+    ci.detail = item.detail;
+    if (item.documentation) ci.documentation = new vscode.MarkdownString(item.documentation);
+    if (item.insertText) ci.insertText = item.insertText;
+    if (item.filterText) ci.filterText = item.filterText;
+    if (item.sortText) ci.sortText = item.sortText;
+    return ci;
+  });
+}
+
+async function provideHoverFor(vscode, document, position) {
+  if (!isSyncedDocument(document)) return null;
+  const result = await sendLspRequest('textDocument/hover', {
+    textDocument: { uri: document.uri.toString() },
+    position: { line: position.line, character: position.character }
+  });
+  if (!result || !result.contents) return null;
+  const markdown = typeof result.contents === 'string'
+    ? result.contents
+    : (result.contents.value || '');
+  if (!markdown) return null;
+  const range = result.range ? mapLspRangeToVscode(vscode, result.range) : undefined;
+  return new vscode.Hover(new vscode.MarkdownString(markdown), range);
+}
+
+async function provideDefinitionFor(vscode, document, position) {
+  if (!isSyncedDocument(document)) return null;
+  const result = await sendLspRequest('textDocument/definition', {
+    textDocument: { uri: document.uri.toString() },
+    position: { line: position.line, character: position.character }
+  });
+  if (!result) return null;
+  const locations = Array.isArray(result) ? result : [result];
+  const mapped = locations
+    .filter((loc) => loc && loc.uri && loc.range)
+    .map((loc) => new vscode.Location(vscode.Uri.parse(loc.uri), mapLspRangeToVscode(vscode, loc.range)));
+  return mapped.length > 0 ? mapped : null;
+}
+
+async function provideReferencesFor(vscode, document, position, refContext) {
+  if (!isSyncedDocument(document)) return [];
+  const result = await sendLspRequest('textDocument/references', {
+    textDocument: { uri: document.uri.toString() },
+    position: { line: position.line, character: position.character },
+    context: { includeDeclaration: refContext ? Boolean(refContext.includeDeclaration) : true }
+  });
+  if (!Array.isArray(result) || result.length === 0) return [];
+  return result
+    .filter((loc) => loc && loc.uri && loc.range)
+    .map((loc) => new vscode.Location(vscode.Uri.parse(loc.uri), mapLspRangeToVscode(vscode, loc.range)));
 }
 
 function activate(context, vscodeOverride) {
   activeVscode = vscodeOverride || null;
   const vscode = getVscode();
 
+  projectedDocuments.clear();
+  virtualToProjectedUri.clear();
+  projectedDocEmitter = null;
+
   diagnosticsCollection = vscode.languages.createDiagnosticCollection('wowui');
   context.subscriptions.push(diagnosticsCollection);
 
-  const initReady = startLanguageServer(context);
-  initReady.then(() => {
-    if (Array.isArray(vscode.workspace.textDocuments)) {
+  if (
+    typeof vscode.workspace.registerTextDocumentContentProvider === 'function' &&
+    typeof vscode.EventEmitter === 'function'
+  ) {
+    projectedDocEmitter = new vscode.EventEmitter();
+    context.subscriptions.push(
+      projectedDocEmitter,
+      vscode.workspace.registerTextDocumentContentProvider(PROJECTED_SCHEME, {
+        onDidChange: projectedDocEmitter.event,
+        provideTextDocumentContent(uri) {
+          const entry = getProjectedDocument(uri);
+          return entry && typeof entry.code === 'string' ? entry.code : '';
+        }
+      })
+    );
+  }
+
+  const initReady = startLanguageServer(context).then((result) => {
+    if (result && Array.isArray(vscode.workspace.textDocuments)) {
       for (const openDoc of vscode.workspace.textDocuments) {
         notifyOpenDocument(openDoc);
       }
     }
+    return result;
   });
+
+  if (typeof vscode.workspace.createFileSystemWatcher === 'function') {
+    const watcher = vscode.workspace.createFileSystemWatcher(WATCHED_FILES_GLOB);
+    if (watcher) {
+      context.subscriptions.push(watcher);
+      if (typeof watcher.onDidCreate === 'function') {
+        context.subscriptions.push(
+          watcher.onDidCreate((uri) => {
+            if (isWatchedUri(uri)) notifyWatchedFiles([{ uri: uri.toString(), type: 1 }]);
+          })
+        );
+      }
+      if (typeof watcher.onDidChange === 'function') {
+        context.subscriptions.push(
+          watcher.onDidChange((uri) => {
+            if (isWatchedUri(uri)) notifyWatchedFiles([{ uri: uri.toString(), type: 2 }]);
+          })
+        );
+      }
+      if (typeof watcher.onDidDelete === 'function') {
+        context.subscriptions.push(
+          watcher.onDidDelete((uri) => {
+            if (isWatchedUri(uri)) notifyWatchedFiles([{ uri: uri.toString(), type: 3 }]);
+          })
+        );
+      }
+    }
+  }
+
+  if (typeof vscode.workspace.onDidRenameFiles === 'function') {
+    context.subscriptions.push(
+      vscode.workspace.onDidRenameFiles((evt) => {
+        if (!evt || !Array.isArray(evt.files)) return;
+        const changes = [];
+        for (const pair of evt.files) {
+          if (pair?.oldUri && isWatchedUri(pair.oldUri)) {
+            changes.push({ uri: pair.oldUri.toString(), type: 3 });
+          }
+          if (pair?.newUri && isWatchedUri(pair.newUri)) {
+            changes.push({ uri: pair.newUri.toString(), type: 1 });
+          }
+        }
+        notifyWatchedFiles(changes);
+      })
+    );
+  }
 
   context.subscriptions.push(
     vscode.workspace.onDidOpenTextDocument((doc) => {
       notifyOpenDocument(doc);
     }),
     vscode.workspace.onDidChangeTextDocument((evt) => {
-      if (evt.document.languageId === 'wowui') {
+      if (evt && evt.document && isSyncedDocument(evt.document)) {
         sendLspNotification('textDocument/didChange', {
           textDocument: {
             uri: evt.document.uri.toString(),
@@ -302,7 +565,7 @@ function activate(context, vscodeOverride) {
       }
     }),
     vscode.workspace.onDidSaveTextDocument((doc) => {
-      if (doc.languageId === 'wowui') {
+      if (isSyncedDocument(doc)) {
         sendLspNotification('textDocument/didSave', {
           textDocument: { uri: doc.uri.toString() },
           text: doc.getText()
@@ -310,57 +573,69 @@ function activate(context, vscodeOverride) {
       }
     }),
     vscode.workspace.onDidCloseTextDocument((doc) => {
-      if (doc.languageId === 'wowui') {
+      if (isSyncedDocument(doc)) {
         sendLspNotification('textDocument/didClose', {
           textDocument: { uri: doc.uri.toString() }
         });
-        diagnosticsCollection.delete(doc.uri);
+        if (diagnosticsCollection) {
+          diagnosticsCollection.delete(doc.uri);
+        }
       }
     }),
+    // Primary .wowui language providers
     vscode.languages.registerCompletionItemProvider('wowui', {
-      async provideCompletionItems(document, position) {
-        const result = await sendLspRequest('textDocument/completion', {
-          textDocument: { uri: document.uri.toString() },
-          position: { line: position.line, character: position.character }
-        });
-        return (result || []).map((item) => {
-          const ci = new vscode.CompletionItem(item.label, mapCompletionKind(vscode, item.kind));
-          ci.detail = item.detail;
-          if (item.documentation) ci.documentation = new vscode.MarkdownString(item.documentation);
-          if (item.insertText) ci.insertText = item.insertText;
-          if (item.filterText) ci.filterText = item.filterText;
-          if (item.sortText) ci.sortText = item.sortText;
-          return ci;
-        });
+      provideCompletionItems(document, position) {
+        return provideCompletionsFor(vscode, document, position);
       }
     }, '.', '<', '@', ':', '{', ' ', '"'),
     vscode.languages.registerHoverProvider('wowui', {
-      async provideHover(document, position) {
-        const result = await sendLspRequest('textDocument/hover', {
-          textDocument: { uri: document.uri.toString() },
-          position: { line: position.line, character: position.character }
-        });
-        if (!result || !result.contents) return null;
-        const markdown = typeof result.contents === 'string'
-          ? result.contents
-          : (result.contents.value || '');
-        const range = result.range ? mapLspRangeToVscode(vscode, result.range) : undefined;
-        return new vscode.Hover(new vscode.MarkdownString(markdown), range);
+      provideHover(document, position) {
+        return provideHoverFor(vscode, document, position);
       }
     }),
     vscode.languages.registerDefinitionProvider('wowui', {
-      async provideDefinition(document, position) {
-        const result = await sendLspRequest('textDocument/definition', {
-          textDocument: { uri: document.uri.toString() },
-          position: { line: position.line, character: position.character }
-        });
-        if (!result) return null;
-        const locations = Array.isArray(result) ? result : [result];
-        return locations
-          .filter((loc) => loc && loc.uri && loc.range)
-          .map((loc) => new vscode.Location(vscode.Uri.parse(loc.uri), mapLspRangeToVscode(vscode, loc.range)));
+      provideDefinition(document, position) {
+        return provideDefinitionFor(vscode, document, position);
       }
     }),
+    // Non-intrusive C# <-> .wowui interop bridge (returns null / [] for non-WowUI symbols so Roslyn stays in control)
+    vscode.languages.registerCompletionItemProvider('csharp', {
+      provideCompletionItems(document, position) {
+        return provideCompletionsFor(vscode, document, position);
+      }
+    }, ' ', '{', ',', '\n'),
+    vscode.languages.registerHoverProvider('csharp', {
+      provideHover(document, position) {
+        return provideHoverFor(vscode, document, position);
+      }
+    }),
+    vscode.languages.registerDefinitionProvider('csharp', {
+      provideDefinition(document, position) {
+        return provideDefinitionFor(vscode, document, position);
+      }
+    }),
+    // Non-intrusive external CSS / LESS bridge (server only responds for stylesheets imported by .wowui components)
+    vscode.languages.registerCompletionItemProvider(['css', 'less'], {
+      provideCompletionItems(document, position) {
+        return provideCompletionsFor(vscode, document, position);
+      }
+    }, '.', '{'),
+    vscode.languages.registerHoverProvider(['css', 'less'], {
+      provideHover(document, position) {
+        return provideHoverFor(vscode, document, position);
+      }
+    }),
+    // Cross-language Find All References (.wowui <-> .cs)
+    ...(typeof vscode.languages.registerReferenceProvider === 'function'
+      ? [
+          vscode.languages.registerReferenceProvider(['wowui', 'csharp'], {
+            provideReferences(document, position, refContext) {
+              return provideReferencesFor(vscode, document, position, refContext);
+            }
+          })
+        ]
+      : []),
+    // DocumentSymbol & SemanticTokens stay strictly scoped to .wowui (never hijack global C#/CSS/LESS/SVG editors)
     vscode.languages.registerDocumentSymbolProvider('wowui', {
       async provideDocumentSymbols(document) {
         const result = await sendLspRequest('textDocument/documentSymbol', {
@@ -407,6 +682,18 @@ function activate(context, vscodeOverride) {
         textDocument: { uri: editor.document.uri.toString() }
       });
       if (!result || !result.code) return;
+      if (result.projectedUri) {
+        const virtualUriStr = toVirtualProjectedUriString(result.projectedUri);
+        projectedDocuments.set(result.projectedUri, result);
+        virtualToProjectedUri.set(virtualUriStr, result.projectedUri);
+        if (projectedDocEmitter && virtualUriStr) {
+          const virtualUri = vscode.Uri.parse(virtualUriStr);
+          projectedDocEmitter.fire(virtualUri);
+          const doc = await vscode.workspace.openTextDocument(virtualUri);
+          await vscode.window.showTextDocument(doc, { preview: true });
+          return;
+        }
+      }
       const doc = await vscode.workspace.openTextDocument({ language: 'csharp', content: result.code });
       await vscode.window.showTextDocument(doc, { preview: true });
     })
@@ -416,24 +703,79 @@ function activate(context, vscodeOverride) {
 }
 
 async function deactivate() {
-  if (lspProcess) {
+  const proc = lspProcess;
+  if (proc) {
+    let exited = proc.exitCode !== null || proc.signalCode !== null;
+    let resolveExit = null;
+    const onProcDone = () => {
+      exited = true;
+      if (resolveExit) {
+        const r = resolveExit;
+        resolveExit = null;
+        r();
+      }
+    };
+    proc.once('exit', onProcDone);
+    proc.once('close', onProcDone);
+    proc.once('error', onProcDone);
+
     try {
+      let shutdownTimer = null;
       await Promise.race([
         sendLspRequest('shutdown', null),
-        new Promise((resolve) => setTimeout(resolve, 500))
+        new Promise((resolve) => {
+          shutdownTimer = setTimeout(resolve, 500);
+        })
       ]);
+      if (shutdownTimer) clearTimeout(shutdownTimer);
       sendLspNotification('exit', null);
+      if (proc.stdin && !proc.stdin.destroyed) {
+        try {
+          proc.stdin.end();
+        } catch {
+          // Ignore stdin close errors
+        }
+      }
     } catch {
       // Ignore shutdown transport errors
     }
-    try {
-      lspProcess.kill();
-    } catch {
-      // Ignore already exited process
+
+    if (!exited && proc.exitCode === null && proc.signalCode === null) {
+      try {
+        proc.kill();
+      } catch {
+        // Ignore already exited process
+      }
     }
-    lspProcess = null;
+
+    if (!exited && proc.exitCode === null && proc.signalCode === null) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          if (resolveExit) {
+            resolveExit = null;
+            resolve();
+          }
+        }, 1500);
+        resolveExit = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+    }
+
+    proc.removeListener('exit', onProcDone);
+    proc.removeListener('close', onProcDone);
+    proc.removeListener('error', onProcDone);
+    if (lspProcess === proc) {
+      lspProcess = null;
+    }
   }
-  pendingRequests.clear();
+  settleAllPending(null);
+  projectedDocuments.clear();
+  virtualToProjectedUri.clear();
+  projectedDocEmitter = null;
+  diagnosticsCollection = null;
+  rxBuffer = Buffer.alloc(0);
   initializedPromise = null;
   activeVscode = null;
 }
@@ -445,5 +787,10 @@ module.exports = {
   mapCompletionKind,
   mapSymbolKind,
   mapDocumentSymbol,
-  resolveServerLaunchSpec
+  resolveServerLaunchSpec,
+  isSyncedDocument,
+  isWatchedUri,
+  WATCHED_FILES_GLOB,
+  getProjectedDocument,
+  toVirtualProjectedUriString
 };
