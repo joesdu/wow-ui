@@ -808,6 +808,35 @@ public sealed class GalleryDemoTests
         Assert.InRange(dialogBox.Y, 200f, 450f);
         Assert.InRange(dialogBox.X, 380f, 460f);
 
+        // Verify Modal's Cancel, Confirm, and × buttons emit horizontally & vertically centered DrawText styles.
+        var centeredLabelsFound = new HashSet<string>(StringComparer.Ordinal);
+        void ScanDisplayList(DisplayList dl)
+        {
+            for (var i = 0; i < dl.Commands.Count; i++)
+            {
+                var c = dl.Commands[i];
+                if (c.Kind == DisplayListCommandKind.DrawLayer
+                    && capturedFrame!.TryGetLayer(c.LayerId, out var nested)
+                    && nested is not null)
+                {
+                    ScanDisplayList(nested);
+                }
+                else if (c.Kind == DisplayListCommandKind.DrawText
+                    && c.Text is "Cancel" or "Confirm" or "×")
+                {
+                    Assert.NotNull(c.TextStyle);
+                    Assert.Equal(TextAlignment.Center, c.TextStyle!.Alignment);
+                    Assert.Equal(TextBaselineAlignment.Middle, c.TextStyle.BaselineAlignment);
+                    centeredLabelsFound.Add(c.Text);
+                }
+            }
+        }
+        Assert.True(capturedFrame!.TryGetLayer(overlays.OverlayLayerRoot.RawValue, out var overlayLayer) && overlayLayer is not null);
+        ScanDisplayList(overlayLayer!);
+        Assert.Contains("Cancel", centeredLabelsFound);
+        Assert.Contains("Confirm", centeredLabelsFound);
+        Assert.Contains("×", centeredLabelsFound);
+
         // Clicking backdrop directly ABOVE the centered dialog must dismiss it (not be trapped by wrapper).
         Assert.True(overlays.HandlePointerDown(dialogBox.X + dialogBox.Width * 0.5f, 40f));
         Assert.False(gallery.Modal.Open);

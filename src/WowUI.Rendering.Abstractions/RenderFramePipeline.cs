@@ -55,6 +55,17 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         public bool IsDirty = true;
     }
 
+    private static readonly TextParagraphStyle s_alignCenterTop =
+        new TextParagraphStyle { Alignment = TextAlignment.Center, BaselineAlignment = TextBaselineAlignment.Top }.CreateImmutableSnapshot();
+    private static readonly TextParagraphStyle s_alignRightTop =
+        new TextParagraphStyle { Alignment = TextAlignment.Right, BaselineAlignment = TextBaselineAlignment.Top }.CreateImmutableSnapshot();
+    private static readonly TextParagraphStyle s_alignLeftMiddle =
+        new TextParagraphStyle { Alignment = TextAlignment.Left, BaselineAlignment = TextBaselineAlignment.Middle }.CreateImmutableSnapshot();
+    private static readonly TextParagraphStyle s_alignCenterMiddle =
+        new TextParagraphStyle { Alignment = TextAlignment.Center, BaselineAlignment = TextBaselineAlignment.Middle }.CreateImmutableSnapshot();
+    private static readonly TextParagraphStyle s_alignRightMiddle =
+        new TextParagraphStyle { Alignment = TextAlignment.Right, BaselineAlignment = TextBaselineAlignment.Middle }.CreateImmutableSnapshot();
+
     private readonly NodeArena _arena;
     private readonly ReactiveScheduler _reactive;
     private readonly FlexLayoutEngine _layout;
@@ -1558,6 +1569,10 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                     }
                     : effectiveStyle.WithBaselineAlignment(TextBaselineAlignment.Alphabetic, inheritedBaselineTarget);
             }
+            else if (effectiveStyle is null)
+            {
+                effectiveStyle = ResolveDirectTextAlignmentStyle(node, layoutExtTable);
+            }
 
             if (hasSpans && effectiveStyle is not null)
             {
@@ -1851,6 +1866,61 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             }
             child = _arena.GetTopology(child).NextSibling;
         }
+    }
+
+    private TextParagraphStyle? ResolveDirectTextAlignmentStyle(NodeId node, LayoutStyleTable? layoutExtTable)
+    {
+        if (!_arena.GetTopology(node).FirstChild.IsNone)
+        {
+            return null;
+        }
+
+        ref var spec = ref _arena.GetLayoutSpec(node);
+        var hasExt = layoutExtTable is not null && layoutExtTable.HasStyle(_arena, node);
+        var ext = hasExt ? layoutExtTable!.Get(_arena, node) : default;
+
+        var isRow = hasExt && ext.HasFlexDirection
+            ? ext.FlexDirection is FlexDirection.Row or FlexDirection.RowReverse
+            : spec.IsFlexRow;
+        var justify = hasExt && ext.HasJustifyContent
+            ? ext.JustifyContent
+            : (JustifyContent)spec.JustifyContent;
+        var align = hasExt && ext.HasAlignItems
+            ? ext.AlignItems
+            : (AlignItems)spec.AlignItems;
+
+        TextAlignment horiz;
+        bool vertMiddle;
+        if (isRow)
+        {
+            horiz = justify switch
+            {
+                JustifyContent.Center => TextAlignment.Center,
+                JustifyContent.End => TextAlignment.Right,
+                _ => TextAlignment.Left
+            };
+            vertMiddle = align == AlignItems.Center;
+        }
+        else
+        {
+            horiz = align switch
+            {
+                AlignItems.Center => TextAlignment.Center,
+                AlignItems.End => TextAlignment.Right,
+                _ => TextAlignment.Left
+            };
+            vertMiddle = justify == JustifyContent.Center;
+        }
+
+        return (horiz, vertMiddle) switch
+        {
+            (TextAlignment.Left, true) => s_alignLeftMiddle,
+            (TextAlignment.Center, false) => s_alignCenterTop,
+            (TextAlignment.Center, true) => s_alignCenterMiddle,
+            (TextAlignment.Right, false) => s_alignRightTop,
+            (TextAlignment.Right, true) => s_alignRightMiddle,
+            _ => null
+        };
     }
 
     private bool TryMeasureNodeAlphabeticBaseline(NodeId node, out float alphabeticBaseline)
