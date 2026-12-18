@@ -305,7 +305,281 @@ internal static class CSharpCompletionEngine
             new("CompletedTask", LspCompletionItemKind.Property, "ValueTask", "public static ValueTask CompletedTask { get; }", IsStatic: true),
             new("IsCompleted", LspCompletionItemKind.Property, "bool", "public bool IsCompleted { get; }"),
             new("Result", LspCompletionItemKind.Property, "T", "public T Result { get; }")
+        ],
+        ["int"] =
+        [
+            new("Parse", LspCompletionItemKind.Method, "int", "public static int Parse(string s)", IsStatic: true),
+            new("TryParse", LspCompletionItemKind.Method, "bool", "public static bool TryParse(string? s, out int result)", IsStatic: true),
+            new("MaxValue", LspCompletionItemKind.Field, "int", "public const int MaxValue = 2147483647", IsStatic: true),
+            new("MinValue", LspCompletionItemKind.Field, "int", "public const int MinValue = -2147483648", IsStatic: true),
+            new("ToString", LspCompletionItemKind.Method, "string", "public string ToString(string? format = null)"),
+            new("CompareTo", LspCompletionItemKind.Method, "int", "public int CompareTo(int value)")
+        ],
+        ["long"] =
+        [
+            new("Parse", LspCompletionItemKind.Method, "long", "public static long Parse(string s)", IsStatic: true),
+            new("TryParse", LspCompletionItemKind.Method, "bool", "public static bool TryParse(string? s, out long result)", IsStatic: true),
+            new("MaxValue", LspCompletionItemKind.Field, "long", "public const long MaxValue", IsStatic: true),
+            new("MinValue", LspCompletionItemKind.Field, "long", "public const long MinValue", IsStatic: true),
+            new("ToString", LspCompletionItemKind.Method, "string", "public string ToString(string? format = null)")
+        ],
+        ["float"] =
+        [
+            new("Parse", LspCompletionItemKind.Method, "float", "public static float Parse(string s)", IsStatic: true),
+            new("TryParse", LspCompletionItemKind.Method, "bool", "public static bool TryParse(string? s, out float result)", IsStatic: true),
+            new("IsNaN", LspCompletionItemKind.Method, "bool", "public static bool IsNaN(float f)", IsStatic: true),
+            new("IsFinite", LspCompletionItemKind.Method, "bool", "public static bool IsFinite(float f)", IsStatic: true),
+            new("NaN", LspCompletionItemKind.Field, "float", "public const float NaN", IsStatic: true),
+            new("ToString", LspCompletionItemKind.Method, "string", "public string ToString(string? format = null)")
+        ],
+        ["double"] =
+        [
+            new("Parse", LspCompletionItemKind.Method, "double", "public static double Parse(string s)", IsStatic: true),
+            new("TryParse", LspCompletionItemKind.Method, "bool", "public static bool TryParse(string? s, out double result)", IsStatic: true),
+            new("IsNaN", LspCompletionItemKind.Method, "bool", "public static bool IsNaN(double d)", IsStatic: true),
+            new("IsFinite", LspCompletionItemKind.Method, "bool", "public static bool IsFinite(double d)", IsStatic: true),
+            new("ToString", LspCompletionItemKind.Method, "string", "public string ToString(string? format = null)")
+        ],
+        ["decimal"] =
+        [
+            new("Parse", LspCompletionItemKind.Method, "decimal", "public static decimal Parse(string s)", IsStatic: true),
+            new("TryParse", LspCompletionItemKind.Method, "bool", "public static bool TryParse(string? s, out decimal result)", IsStatic: true),
+            new("Zero", LspCompletionItemKind.Field, "decimal", "public const decimal Zero = 0m", IsStatic: true),
+            new("ToString", LspCompletionItemKind.Method, "string", "public string ToString(string? format = null)")
+        ],
+        ["bool"] =
+        [
+            new("Parse", LspCompletionItemKind.Method, "bool", "public static bool Parse(string value)", IsStatic: true),
+            new("TryParse", LspCompletionItemKind.Method, "bool", "public static bool TryParse(string? value, out bool result)", IsStatic: true),
+            new("ToString", LspCompletionItemKind.Method, "string", "public string ToString()")
+        ],
+        ["StringBuilder"] =
+        [
+            new("Append", LspCompletionItemKind.Method, "StringBuilder", "public StringBuilder Append(string? value)"),
+            new("AppendLine", LspCompletionItemKind.Method, "StringBuilder", "public StringBuilder AppendLine(string? value = null)"),
+            new("Insert", LspCompletionItemKind.Method, "StringBuilder", "public StringBuilder Insert(int index, string? value)"),
+            new("Remove", LspCompletionItemKind.Method, "StringBuilder", "public StringBuilder Remove(int startIndex, int length)"),
+            new("Replace", LspCompletionItemKind.Method, "StringBuilder", "public StringBuilder Replace(string oldValue, string? newValue)"),
+            new("Clear", LspCompletionItemKind.Method, "StringBuilder", "public StringBuilder Clear()"),
+            new("Length", LspCompletionItemKind.Property, "int", "public int Length { get; set; }"),
+            new("ToString", LspCompletionItemKind.Method, "string", "public override string ToString()")
+        ],
+        ["DateTime"] =
+        [
+            new("Now", LspCompletionItemKind.Property, "DateTime", "public static DateTime Now { get; }", IsStatic: true),
+            new("UtcNow", LspCompletionItemKind.Property, "DateTime", "public static DateTime UtcNow { get; }", IsStatic: true),
+            new("Today", LspCompletionItemKind.Property, "DateTime", "public static DateTime Today { get; }", IsStatic: true),
+            new("MinValue", LspCompletionItemKind.Field, "DateTime", "public static readonly DateTime MinValue", IsStatic: true),
+            new("MaxValue", LspCompletionItemKind.Field, "DateTime", "public static readonly DateTime MaxValue", IsStatic: true),
+            new("Parse", LspCompletionItemKind.Method, "DateTime", "public static DateTime Parse(string s)", IsStatic: true),
+            new("TryParse", LspCompletionItemKind.Method, "bool", "public static bool TryParse(string? s, out DateTime result)", IsStatic: true),
+            new("Year", LspCompletionItemKind.Property, "int", "public int Year { get; }"),
+            new("Month", LspCompletionItemKind.Property, "int", "public int Month { get; }"),
+            new("Day", LspCompletionItemKind.Property, "int", "public int Day { get; }"),
+            new("Hour", LspCompletionItemKind.Property, "int", "public int Hour { get; }"),
+            new("Minute", LspCompletionItemKind.Property, "int", "public int Minute { get; }"),
+            new("Second", LspCompletionItemKind.Property, "int", "public int Second { get; }"),
+            new("DayOfWeek", LspCompletionItemKind.Property, "DayOfWeek", "public DayOfWeek DayOfWeek { get; }"),
+            new("Date", LspCompletionItemKind.Property, "DateTime", "public DateTime Date { get; }"),
+            new("TimeOfDay", LspCompletionItemKind.Property, "TimeSpan", "public TimeSpan TimeOfDay { get; }"),
+            new("AddDays", LspCompletionItemKind.Method, "DateTime", "public DateTime AddDays(double value)"),
+            new("AddHours", LspCompletionItemKind.Method, "DateTime", "public DateTime AddHours(double value)"),
+            new("AddMinutes", LspCompletionItemKind.Method, "DateTime", "public DateTime AddMinutes(double value)"),
+            new("AddSeconds", LspCompletionItemKind.Method, "DateTime", "public DateTime AddSeconds(double value)"),
+            new("ToLocalTime", LspCompletionItemKind.Method, "DateTime", "public DateTime ToLocalTime()"),
+            new("ToUniversalTime", LspCompletionItemKind.Method, "DateTime", "public DateTime ToUniversalTime()"),
+            new("ToString", LspCompletionItemKind.Method, "string", "public string ToString(string? format = null)")
+        ],
+        ["TimeSpan"] =
+        [
+            new("Zero", LspCompletionItemKind.Field, "TimeSpan", "public static readonly TimeSpan Zero", IsStatic: true),
+            new("FromMilliseconds", LspCompletionItemKind.Method, "TimeSpan", "public static TimeSpan FromMilliseconds(double value)", IsStatic: true),
+            new("FromSeconds", LspCompletionItemKind.Method, "TimeSpan", "public static TimeSpan FromSeconds(double value)", IsStatic: true),
+            new("FromMinutes", LspCompletionItemKind.Method, "TimeSpan", "public static TimeSpan FromMinutes(double value)", IsStatic: true),
+            new("FromHours", LspCompletionItemKind.Method, "TimeSpan", "public static TimeSpan FromHours(double value)", IsStatic: true),
+            new("FromDays", LspCompletionItemKind.Method, "TimeSpan", "public static TimeSpan FromDays(double value)", IsStatic: true),
+            new("TotalMilliseconds", LspCompletionItemKind.Property, "double", "public double TotalMilliseconds { get; }"),
+            new("TotalSeconds", LspCompletionItemKind.Property, "double", "public double TotalSeconds { get; }"),
+            new("TotalMinutes", LspCompletionItemKind.Property, "double", "public double TotalMinutes { get; }"),
+            new("TotalHours", LspCompletionItemKind.Property, "double", "public double TotalHours { get; }")
+        ],
+        ["Guid"] =
+        [
+            new("NewGuid", LspCompletionItemKind.Method, "Guid", "public static Guid NewGuid()", IsStatic: true),
+            new("Empty", LspCompletionItemKind.Field, "Guid", "public static readonly Guid Empty", IsStatic: true),
+            new("Parse", LspCompletionItemKind.Method, "Guid", "public static Guid Parse(string input)", IsStatic: true),
+            new("TryParse", LspCompletionItemKind.Method, "bool", "public static bool TryParse(string? input, out Guid result)", IsStatic: true),
+            new("ToString", LspCompletionItemKind.Method, "string", "public string ToString(string? format = null)")
+        ],
+        ["Path"] =
+        [
+            new("Combine", LspCompletionItemKind.Method, "string", "public static string Combine(params string[] paths)", IsStatic: true),
+            new("Join", LspCompletionItemKind.Method, "string", "public static string Join(params string?[] paths)", IsStatic: true),
+            new("GetFileName", LspCompletionItemKind.Method, "string", "public static string GetFileName(string path)", IsStatic: true),
+            new("GetFileNameWithoutExtension", LspCompletionItemKind.Method, "string", "public static string GetFileNameWithoutExtension(string path)", IsStatic: true),
+            new("GetExtension", LspCompletionItemKind.Method, "string", "public static string GetExtension(string path)", IsStatic: true),
+            new("GetDirectoryName", LspCompletionItemKind.Method, "string?", "public static string? GetDirectoryName(string? path)", IsStatic: true),
+            new("GetFullPath", LspCompletionItemKind.Method, "string", "public static string GetFullPath(string path)", IsStatic: true)
+        ],
+        ["File"] =
+        [
+            new("Exists", LspCompletionItemKind.Method, "bool", "public static bool Exists(string? path)", IsStatic: true),
+            new("ReadAllText", LspCompletionItemKind.Method, "string", "public static string ReadAllText(string path)", IsStatic: true),
+            new("ReadAllTextAsync", LspCompletionItemKind.Method, "Task<string>", "public static Task<string> ReadAllTextAsync(string path, CancellationToken ct = default)", IsStatic: true),
+            new("WriteAllText", LspCompletionItemKind.Method, "void", "public static void WriteAllText(string path, string? contents)", IsStatic: true),
+            new("WriteAllTextAsync", LspCompletionItemKind.Method, "Task", "public static Task WriteAllTextAsync(string path, string? contents, CancellationToken ct = default)", IsStatic: true),
+            new("ReadAllBytes", LspCompletionItemKind.Method, "byte[]", "public static byte[] ReadAllBytes(string path)", IsStatic: true),
+            new("Delete", LspCompletionItemKind.Method, "void", "public static void Delete(string path)", IsStatic: true)
+        ],
+        ["Directory"] =
+        [
+            new("Exists", LspCompletionItemKind.Method, "bool", "public static bool Exists(string? path)", IsStatic: true),
+            new("CreateDirectory", LspCompletionItemKind.Method, "DirectoryInfo", "public static DirectoryInfo CreateDirectory(string path)", IsStatic: true),
+            new("GetFiles", LspCompletionItemKind.Method, "string[]", "public static string[] GetFiles(string path, string searchPattern = \"*\")", IsStatic: true),
+            new("GetDirectories", LspCompletionItemKind.Method, "string[]", "public static string[] GetDirectories(string path)", IsStatic: true)
+        ],
+        ["Environment"] =
+        [
+            new("NewLine", LspCompletionItemKind.Property, "string", "public static string NewLine { get; }", IsStatic: true),
+            new("CurrentDirectory", LspCompletionItemKind.Property, "string", "public static string CurrentDirectory { get; set; }", IsStatic: true),
+            new("MachineName", LspCompletionItemKind.Property, "string", "public static string MachineName { get; }", IsStatic: true),
+            new("UserName", LspCompletionItemKind.Property, "string", "public static string UserName { get; }", IsStatic: true),
+            new("GetEnvironmentVariable", LspCompletionItemKind.Method, "string?", "public static string? GetEnvironmentVariable(string variable)", IsStatic: true)
+        ],
+        ["JsonSerializer"] =
+        [
+            new("Serialize", LspCompletionItemKind.Method, "string", "public static string Serialize<T>(T value, JsonTypeInfo<T> jsonTypeInfo)", IsStatic: true),
+            new("Deserialize", LspCompletionItemKind.Method, "T?", "public static T? Deserialize<T>(string json, JsonTypeInfo<T> jsonTypeInfo)", IsStatic: true)
+        ],
+        ["Regex"] =
+        [
+            new("IsMatch", LspCompletionItemKind.Method, "bool", "public static bool IsMatch(string input, string pattern)", IsStatic: true),
+            new("Match", LspCompletionItemKind.Method, "Match", "public static Match Match(string input, string pattern)", IsStatic: true),
+            new("Matches", LspCompletionItemKind.Method, "MatchCollection", "public static MatchCollection Matches(string input, string pattern)", IsStatic: true),
+            new("Replace", LspCompletionItemKind.Method, "string", "public static string Replace(string input, string pattern, string replacement)", IsStatic: true)
+        ],
+        ["HttpClient"] =
+        [
+            new("GetStringAsync", LspCompletionItemKind.Method, "Task<string>", "public Task<string> GetStringAsync(string? requestUri, CancellationToken ct = default)"),
+            new("GetAsync", LspCompletionItemKind.Method, "Task<HttpResponseMessage>", "public Task<HttpResponseMessage> GetAsync(string? requestUri, CancellationToken ct = default)"),
+            new("PostAsync", LspCompletionItemKind.Method, "Task<HttpResponseMessage>", "public Task<HttpResponseMessage> PostAsync(string? requestUri, HttpContent? content, CancellationToken ct = default)"),
+            new("BaseAddress", LspCompletionItemKind.Property, "Uri?", "public Uri? BaseAddress { get; set; }"),
+            new("Timeout", LspCompletionItemKind.Property, "TimeSpan", "public TimeSpan Timeout { get; set; }"),
+            new("Dispose", LspCompletionItemKind.Method, "void", "public void Dispose()")
+        ],
+        ["CancellationTokenSource"] =
+        [
+            new("Token", LspCompletionItemKind.Property, "CancellationToken", "public CancellationToken Token { get; }"),
+            new("Cancel", LspCompletionItemKind.Method, "void", "public void Cancel()"),
+            new("CancelAfter", LspCompletionItemKind.Method, "void", "public void CancelAfter(int millisecondsDelay)"),
+            new("IsCancellationRequested", LspCompletionItemKind.Property, "bool", "public bool IsCancellationRequested { get; }"),
+            new("Dispose", LspCompletionItemKind.Method, "void", "public void Dispose()")
+        ],
+        ["Exception"] =
+        [
+            new("Message", LspCompletionItemKind.Property, "string", "public virtual string Message { get; }"),
+            new("StackTrace", LspCompletionItemKind.Property, "string?", "public virtual string? StackTrace { get; }"),
+            new("InnerException", LspCompletionItemKind.Property, "Exception?", "public Exception? InnerException { get; }"),
+            new("ToString", LspCompletionItemKind.Method, "string", "public override string ToString()")
+        ],
+        ["HashSet"] =
+        [
+            new("Add", LspCompletionItemKind.Method, "bool", "public bool Add(T item)"),
+            new("Remove", LspCompletionItemKind.Method, "bool", "public bool Remove(T item)"),
+            new("Contains", LspCompletionItemKind.Method, "bool", "public bool Contains(T item)"),
+            new("Clear", LspCompletionItemKind.Method, "void", "public void Clear()"),
+            new("Count", LspCompletionItemKind.Property, "int", "public int Count { get; }")
+        ],
+        ["IEnumerable"] =
+        [
+            new("GetEnumerator", LspCompletionItemKind.Method, "IEnumerator<T>", "IEnumerator<T> GetEnumerator()")
+        ],
+        ["IReadOnlyList"] =
+        [
+            new("Count", LspCompletionItemKind.Property, "int", "int Count { get; }")
+        ],
+        ["IList"] =
+        [
+            new("Add", LspCompletionItemKind.Method, "void", "void Add(T item)"),
+            new("Remove", LspCompletionItemKind.Method, "bool", "bool Remove(T item)"),
+            new("Clear", LspCompletionItemKind.Method, "void", "void Clear()"),
+            new("Contains", LspCompletionItemKind.Method, "bool", "bool Contains(T item)"),
+            new("Count", LspCompletionItemKind.Property, "int", "int Count { get; }")
+        ],
+        ["Enum"] =
+        [
+            new("Parse", LspCompletionItemKind.Method, "TEnum", "public static TEnum Parse<TEnum>(string value) where TEnum : struct", IsStatic: true),
+            new("TryParse", LspCompletionItemKind.Method, "bool", "public static bool TryParse<TEnum>(string? value, out TEnum result) where TEnum : struct", IsStatic: true),
+            new("GetValues", LspCompletionItemKind.Method, "TEnum[]", "public static TEnum[] GetValues<TEnum>() where TEnum : struct", IsStatic: true),
+            new("GetNames", LspCompletionItemKind.Method, "string[]", "public static string[] GetNames<TEnum>() where TEnum : struct", IsStatic: true)
+        ],
+        ["Convert"] =
+        [
+            new("ToInt32", LspCompletionItemKind.Method, "int", "public static int ToInt32(object? value)", IsStatic: true),
+            new("ToDouble", LspCompletionItemKind.Method, "double", "public static double ToDouble(object? value)", IsStatic: true),
+            new("ToBoolean", LspCompletionItemKind.Method, "bool", "public static bool ToBoolean(object? value)", IsStatic: true),
+            new("ToBase64String", LspCompletionItemKind.Method, "string", "public static string ToBase64String(byte[] inArray)", IsStatic: true),
+            new("FromBase64String", LspCompletionItemKind.Method, "byte[]", "public static byte[] FromBase64String(string s)", IsStatic: true)
+        ],
+        ["Nullable"] =
+        [
+            new("HasValue", LspCompletionItemKind.Property, "bool", "public bool HasValue { get; }"),
+            new("Value", LspCompletionItemKind.Property, "T", "public T Value { get; }"),
+            new("GetValueOrDefault", LspCompletionItemKind.Method, "T", "public T GetValueOrDefault(T defaultValue = default)")
+        ],
+        ["Array"] =
+        [
+            new("Length", LspCompletionItemKind.Property, "int", "public int Length { get; }"),
+            new("Empty", LspCompletionItemKind.Method, "T[]", "public static T[] Empty<T>()", IsStatic: true),
+            new("Sort", LspCompletionItemKind.Method, "void", "public static void Sort<T>(T[] array)", IsStatic: true),
+            new("IndexOf", LspCompletionItemKind.Method, "int", "public static int IndexOf<T>(T[] array, T value)", IsStatic: true)
+        ],
+        ["ThemeEngine"] =
+        [
+            new("Resolve", LspCompletionItemKind.Method, "ResolvedTheme", "public static ResolvedTheme Resolve(ThemeConfig? config = null)", IsStatic: true)
+        ],
+        ["Debug"] =
+        [
+            new("WriteLine", LspCompletionItemKind.Method, "void", "public static void WriteLine(string? message)", IsStatic: true),
+            new("Assert", LspCompletionItemKind.Method, "void", "public static void Assert(bool condition, string? message = null)", IsStatic: true)
         ]
+    };
+
+    private static readonly BuiltInMember[] LinqExtensionMembers =
+    [
+        new("Where", LspCompletionItemKind.Method, "IEnumerable<T>", "(extension) IEnumerable<T> Where(Func<T, bool> predicate)"),
+        new("Select", LspCompletionItemKind.Method, "IEnumerable<TResult>", "(extension) IEnumerable<TResult> Select<TResult>(Func<T, TResult> selector)"),
+        new("First", LspCompletionItemKind.Method, "T", "(extension) T First(Func<T, bool>? predicate = null)"),
+        new("FirstOrDefault", LspCompletionItemKind.Method, "T?", "(extension) T? FirstOrDefault(Func<T, bool>? predicate = null)"),
+        new("Last", LspCompletionItemKind.Method, "T", "(extension) T Last(Func<T, bool>? predicate = null)"),
+        new("LastOrDefault", LspCompletionItemKind.Method, "T?", "(extension) T? LastOrDefault(Func<T, bool>? predicate = null)"),
+        new("SingleOrDefault", LspCompletionItemKind.Method, "T?", "(extension) T? SingleOrDefault(Func<T, bool>? predicate = null)"),
+        new("Any", LspCompletionItemKind.Method, "bool", "(extension) bool Any(Func<T, bool>? predicate = null)"),
+        new("All", LspCompletionItemKind.Method, "bool", "(extension) bool All(Func<T, bool> predicate)"),
+        new("Count", LspCompletionItemKind.Method, "int", "(extension) int Count(Func<T, bool>? predicate = null)"),
+        new("OrderBy", LspCompletionItemKind.Method, "IEnumerable<T>", "(extension) IOrderedEnumerable<T> OrderBy<TKey>(Func<T, TKey> keySelector)"),
+        new("OrderByDescending", LspCompletionItemKind.Method, "IEnumerable<T>", "(extension) IOrderedEnumerable<T> OrderByDescending<TKey>(Func<T, TKey> keySelector)"),
+        new("Distinct", LspCompletionItemKind.Method, "IEnumerable<T>", "(extension) IEnumerable<T> Distinct()"),
+        new("Take", LspCompletionItemKind.Method, "IEnumerable<T>", "(extension) IEnumerable<T> Take(int count)"),
+        new("Skip", LspCompletionItemKind.Method, "IEnumerable<T>", "(extension) IEnumerable<T> Skip(int count)"),
+        new("ToList", LspCompletionItemKind.Method, "List<T>", "(extension) List<T> ToList()"),
+        new("ToArray", LspCompletionItemKind.Method, "T[]", "(extension) T[] ToArray()"),
+        new("Sum", LspCompletionItemKind.Method, "int", "(extension) numeric Sum(Func<T, ...> selector)"),
+        new("Min", LspCompletionItemKind.Method, "T?", "(extension) T? Min()"),
+        new("Max", LspCompletionItemKind.Method, "T?", "(extension) T? Max()")
+    ];
+
+    private static readonly BuiltInMember[] ObjectBaseMembers =
+    [
+        new("ToString", LspCompletionItemKind.Method, "string", "public virtual string? ToString()"),
+        new("Equals", LspCompletionItemKind.Method, "bool", "public virtual bool Equals(object? obj)"),
+        new("GetHashCode", LspCompletionItemKind.Method, "int", "public virtual int GetHashCode()"),
+        new("GetType", LspCompletionItemKind.Method, "Type", "public Type GetType()")
+    ];
+
+    private static readonly HashSet<string> EnumerableCollectionTypes = new(StringComparer.Ordinal)
+    {
+        "List", "ObservableCollection", "IEnumerable", "IReadOnlyList", "IList", "ICollection", "IReadOnlyCollection", "HashSet", "Queue", "Stack", "Array"
     };
 
     private static readonly LspCompletionItem[] CSharpKeywordCompletions =
@@ -397,7 +671,29 @@ internal static class CSharpCompletionEngine
         ["HashSet"] = "System.Collections.Generic",
         ["Task"] = "System.Threading.Tasks",
         ["ValueTask"] = "System.Threading.Tasks",
-        ["CancellationToken"] = "System.Threading"
+        ["CancellationToken"] = "System.Threading",
+        ["CancellationTokenSource"] = "System.Threading",
+        ["StringBuilder"] = "System.Text",
+        ["JsonSerializer"] = "System.Text.Json",
+        ["Regex"] = "System.Text.RegularExpressions",
+        ["HttpClient"] = "System.Net.Http",
+        ["Path"] = "System.IO",
+        ["File"] = "System.IO",
+        ["Directory"] = "System.IO",
+        ["Debug"] = "System.Diagnostics",
+        ["IEnumerable"] = "System.Collections.Generic",
+        ["IReadOnlyList"] = "System.Collections.Generic",
+        ["IList"] = "System.Collections.Generic",
+        ["DateTime"] = "System",
+        ["TimeSpan"] = "System",
+        ["Guid"] = "System",
+        ["Environment"] = "System",
+        ["Convert"] = "System",
+        ["Exception"] = "System",
+        ["Enum"] = "System",
+        ["Math"] = "System",
+        ["MathF"] = "System",
+        ["Console"] = "System"
     };
 
     /// <summary>Returns the canonical namespace for a well-known WowUI/BCL type name, if known.</summary>
@@ -413,7 +709,7 @@ internal static class CSharpCompletionEngine
         IReadOnlyList<LspCompletionItem> scriptBuiltIns)
     {
         var enclosingType = FindEnclosingNestedType(indexed, offset);
-        var locals = CollectEnclosingScopeLocals(source, indexed, enclosingType, offset);
+        var locals = CollectEnclosingScopeLocals(workspace, source, indexed, enclosingType, offset);
 
         // 1. Dot member-access completion: e.g. SaveCommand.|, Vm.|, Vm.SaveCommand.|, e.|, ColorRgba.|, this.|, base.|
         if (TryExtractMemberAccessChain(linePrefix, out var chain))
@@ -426,6 +722,17 @@ internal static class CSharpCompletionEngine
         void AddUnique(LspCompletionItem item)
         {
             if (seen.Add(item.Label)) items.Add(item);
+        }
+
+        // 1b. Target-typed `= new |` constructor suggestion (e.g. `List<string> items = new |`)
+        if (TryExtractNewTargetType(linePrefix, out var targetNewType))
+        {
+            AddUnique(new LspCompletionItem(
+                targetNewType,
+                LspCompletionItemKind.Class,
+                $"Construct new {targetNewType}(...)",
+                InsertText: targetNewType + "()",
+                SortText: "00_" + targetNewType));
         }
 
         // 2a. Local variables & method/setter parameters
@@ -930,8 +1237,11 @@ internal static class CSharpCompletionEngine
         }
 
         var enclosingType = FindEnclosingNestedType(indexed, offset);
-        var locals = enclosingType is not null || (!indexed.Ast.ScriptSpan.IsEmpty && offset >= indexed.Ast.ScriptSpan.StartOffset && offset <= indexed.Ast.ScriptSpan.EndOffset)
-            ? CollectEnclosingScopeLocals(source, indexed, enclosingType, offset)
+        var inCSharpBody = enclosingType is not null ||
+            (!indexed.Ast.ScriptSpan.IsEmpty && offset >= indexed.Ast.ScriptSpan.StartOffset && offset <= indexed.Ast.ScriptSpan.EndOffset) ||
+            (!indexed.Ast.ComponentBodySpan.IsEmpty && offset >= indexed.Ast.ComponentBodySpan.StartOffset && offset <= indexed.Ast.ComponentBodySpan.EndOffset && (indexed.Ast.ReturnSpan.IsEmpty || offset < indexed.Ast.ReturnSpan.StartOffset));
+        var locals = inCSharpBody
+            ? CollectEnclosingScopeLocals(workspace, source, indexed, enclosingType, offset)
             : CollectTemplateLoopLocals(indexed, offset);
 
         var currentType = ResolveRootIdentifierType(workspace, indexed, enclosingType, locals, chain[0], offset, out _);
@@ -1150,8 +1460,50 @@ internal static class CSharpCompletionEngine
             return items;
         }
 
-        CollectAllMembersForType(workspace, indexed, currentType!, isStaticAccess, AddUnique);
+        // If static access targeted an unimported type (e.g. `AntButtonType.` or `Path.`), attach auto-@using edit!
+        LspTextEdit? autoUsingEdit = null;
+        if (isStaticAccess && chain.Count == 1)
+        {
+            autoUsingEdit = ResolveAutoUsingEditForStaticRoot(workspace, indexed, rootName);
+        }
+
+        CollectAllMembersForType(workspace, indexed, currentType!, isStaticAccess, item =>
+        {
+            if (autoUsingEdit is not null && item.AdditionalTextEdits is null)
+            {
+                AddUnique(item with { AdditionalTextEdits = [autoUsingEdit] });
+            }
+            else
+            {
+                AddUnique(item);
+            }
+        });
         return items;
+    }
+
+    private static LspTextEdit? ResolveAutoUsingEditForStaticRoot(
+        WorkspaceSymbolIndex workspace,
+        IndexedWowDocument indexed,
+        string rootTypeName)
+    {
+        if (TryGetWellKnownNamespace(rootTypeName, out var wkNs))
+        {
+            return AutoImportHelper.CreateAddUsingEdit(indexed, wkNs);
+        }
+
+        var matches = workspace.FindTypesBySimpleName(rootTypeName);
+        if (matches.Count == 1 && !string.IsNullOrWhiteSpace(matches[0].Namespace))
+        {
+            return AutoImportHelper.CreateAddUsingEdit(indexed, matches[0].Namespace);
+        }
+
+        var comps = workspace.FindComponentsBySimpleName(rootTypeName);
+        if (comps.Count == 1 && !string.IsNullOrWhiteSpace(comps[0].Namespace))
+        {
+            return AutoImportHelper.CreateAddUsingEdit(indexed, comps[0].Namespace);
+        }
+
+        return null;
     }
 
     private static string? ResolveRootIdentifierType(
@@ -1282,11 +1634,15 @@ internal static class CSharpCompletionEngine
             }
         }
 
-        // 6. Static type name (ColorRgba., MathF., Ui., UiAsyncRuntime., workspace .cs class, etc.)
-        if (BuiltInTypeMembers.ContainsKey(rootName) || workspace.ResolveAllCSharpTypeParts(indexed, rootName).Count > 0)
+        // 6. Static type name (ColorRgba., DateTime., Path., AntButtonType., workspace/metadata .cs class, etc.)
+        var normalizedRoot = NormalizeTypeAlias(rootName);
+        if (BuiltInTypeMembers.ContainsKey(normalizedRoot) ||
+            workspace.ResolveAllCSharpTypeParts(indexed, rootName).Count > 0 ||
+            workspace.FindTypesBySimpleName(rootName).Count > 0 ||
+            workspace.FindComponentsBySimpleName(rootName).Count > 0)
         {
             isStaticAccess = true;
-            return rootName;
+            return normalizedRoot;
         }
 
         return null;
@@ -1363,8 +1719,9 @@ internal static class CSharpCompletionEngine
             return FindMemberTypeOnType(workspace, indexed, baseType, memberName);
         }
 
-        var genericArg = ExtractFirstGenericArg(containerRawType);
-        var simple = NormalizeTypeAlias(WorkspaceSymbolIndex.StripTypeDecorators(containerRawType));
+        var isArray = containerRawType.TrimEnd('?', '!').EndsWith("[]", StringComparison.Ordinal);
+        var genericArg = isArray ? ExtractElementType(containerRawType) : ExtractFirstGenericArg(containerRawType);
+        var simple = isArray ? "Array" : NormalizeTypeAlias(WorkspaceSymbolIndex.StripTypeDecorators(containerRawType));
 
         if (BuiltInTypeMembers.TryGetValue(simple, out var builtIns))
         {
@@ -1374,6 +1731,25 @@ internal static class CSharpCompletionEngine
                 {
                     return SubstituteGeneric(builtIns[i].ReturnType, genericArg);
                 }
+            }
+        }
+
+        if (isArray || EnumerableCollectionTypes.Contains(simple))
+        {
+            for (var i = 0; i < LinqExtensionMembers.Length; i++)
+            {
+                if (string.Equals(LinqExtensionMembers[i].Name, memberName, StringComparison.Ordinal))
+                {
+                    return SubstituteGeneric(LinqExtensionMembers[i].ReturnType, genericArg);
+                }
+            }
+        }
+
+        for (var i = 0; i < ObjectBaseMembers.Length; i++)
+        {
+            if (string.Equals(ObjectBaseMembers[i].Name, memberName, StringComparison.Ordinal))
+            {
+                return ObjectBaseMembers[i].ReturnType;
             }
         }
 
@@ -1506,10 +1882,16 @@ internal static class CSharpCompletionEngine
         bool staticOnly,
         Action<LspCompletionItem> emit)
     {
-        var genericArg = ExtractFirstGenericArg(rawTypeName);
+        var trimmedRaw = rawTypeName.Trim();
+        var isNullableValue = trimmedRaw.EndsWith('?');
+        var isArray = trimmedRaw.TrimEnd('?', '!').EndsWith("[]", StringComparison.Ordinal);
+        var genericArg = isArray ? ExtractElementType(trimmedRaw) : ExtractFirstGenericArg(trimmedRaw);
+        var rootSimple = isArray ? "Array" : NormalizeTypeAlias(WorkspaceSymbolIndex.StripTypeDecorators(trimmedRaw));
+        var isEnumerable = isArray || EnumerableCollectionTypes.Contains(rootSimple);
+
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var queue = new Queue<string>();
-        queue.Enqueue(NormalizeTypeAlias(WorkspaceSymbolIndex.StripTypeDecorators(rawTypeName)));
+        queue.Enqueue(rootSimple);
 
         var depth = 0;
         while (queue.Count > 0 && depth < 8)
@@ -1520,6 +1902,11 @@ internal static class CSharpCompletionEngine
             depth++;
 
             var parts = workspace.ResolveAllCSharpTypeParts(indexed, cur);
+            if (parts.Count == 0)
+            {
+                var unimportedParts = workspace.FindTypesBySimpleName(cur);
+                if (unimportedParts.Count > 0) parts = unimportedParts;
+            }
             for (var p = 0; p < parts.Count; p++)
             {
                 var csType = parts[p];
@@ -1545,7 +1932,9 @@ internal static class CSharpCompletionEngine
 
                 for (var i = 0; i < csType.BaseTypes.Count; i++)
                 {
-                    queue.Enqueue(NormalizeTypeAlias(WorkspaceSymbolIndex.StripTypeDecorators(csType.BaseTypes[i])));
+                    var bt = NormalizeTypeAlias(WorkspaceSymbolIndex.StripTypeDecorators(csType.BaseTypes[i]));
+                    if (EnumerableCollectionTypes.Contains(bt)) isEnumerable = true;
+                    queue.Enqueue(bt);
                 }
             }
 
@@ -1619,6 +2008,44 @@ internal static class CSharpCompletionEngine
                 }
             }
         }
+
+        if (!staticOnly)
+        {
+            if (isNullableValue && rootSimple is "int" or "long" or "float" or "double" or "decimal" or "bool" or "DateTime" or "TimeSpan" or "Guid")
+            {
+                var nullableBuiltIns = BuiltInTypeMembers["Nullable"];
+                for (var i = 0; i < nullableBuiltIns.Length; i++)
+                {
+                    emit(new LspCompletionItem(
+                        nullableBuiltIns[i].Name,
+                        nullableBuiltIns[i].Kind,
+                        SubstituteGeneric(nullableBuiltIns[i].Detail, rootSimple),
+                        SortText: "0_" + nullableBuiltIns[i].Name));
+                }
+            }
+
+            if (isEnumerable)
+            {
+                var linqEdit = AutoImportHelper.CreateAddUsingEdit(indexed, "System.Linq");
+                var linqEdits = linqEdit is not null ? (IReadOnlyList<LspTextEdit>)[linqEdit] : null;
+                for (var i = 0; i < LinqExtensionMembers.Length; i++)
+                {
+                    var l = LinqExtensionMembers[i];
+                    emit(new LspCompletionItem(
+                        l.Name,
+                        l.Kind,
+                        SubstituteGeneric(l.Detail, genericArg),
+                        SortText: "2_" + l.Name,
+                        AdditionalTextEdits: linqEdits));
+                }
+            }
+
+            for (var i = 0; i < ObjectBaseMembers.Length; i++)
+            {
+                var ob = ObjectBaseMembers[i];
+                emit(new LspCompletionItem(ob.Name, ob.Kind, ob.Detail, SortText: "3_" + ob.Name));
+            }
+        }
     }
 
     private static ComponentContract? ResolveComponentForType(
@@ -1652,7 +2079,7 @@ internal static class CSharpCompletionEngine
         }
 
         var enclosingType = FindEnclosingNestedType(indexed, offset);
-        var locals = CollectEnclosingScopeLocals(source, indexed, enclosingType, offset);
+        var locals = CollectEnclosingScopeLocals(workspace, source, indexed, enclosingType, offset);
         var signatures = new List<LspSignatureInformation>(4);
         var seenLabels = new HashSet<string>(StringComparer.Ordinal);
 
@@ -1846,6 +2273,7 @@ internal static class CSharpCompletionEngine
     }
 
     private static List<LocalSymbol> CollectEnclosingScopeLocals(
+        WorkspaceSymbolIndex workspace,
         string source,
         IndexedWowDocument indexed,
         IndexedCSharpType? enclosingType,
@@ -1865,39 +2293,121 @@ internal static class CSharpCompletionEngine
             }
         }
 
-        if (enclosingMember is null) return locals;
+        var scanEnd = Math.Min(offset, source.Length);
 
-        if (enclosingMember.Kind == ScriptMemberKind.Property)
+        if (enclosingMember is not null)
         {
-            var bodySlice = source.Substring(enclosingMember.StartOffset, Math.Max(0, Math.Min(offset, source.Length) - enclosingMember.StartOffset));
-            if (bodySlice.Contains("set", StringComparison.Ordinal) || bodySlice.Contains("init", StringComparison.Ordinal))
+            if (enclosingMember.Kind == ScriptMemberKind.Property)
             {
-                locals.Add(new LocalSymbol("value", enclosingMember.TypeName, IsParameter: true));
-            }
-        }
-
-        if (enclosingMember.Kind == ScriptMemberKind.Method)
-        {
-            var openParen = source.IndexOf('(', enclosingMember.StartOffset);
-            if (openParen >= 0 && openParen < offset)
-            {
-                var closeParen = FindMatchingClose(source, openParen + 1, Math.Min(source.Length, enclosingMember.EndOffset), '(', ')');
-                if (closeParen > openParen)
+                var bodySlice = source.Substring(enclosingMember.StartOffset, Math.Max(0, scanEnd - enclosingMember.StartOffset));
+                if (bodySlice.Contains("set", StringComparison.Ordinal) || bodySlice.Contains("init", StringComparison.Ordinal))
                 {
-                    ParseParameterDeclarations(source, openParen + 1, closeParen, locals);
+                    locals.Add(new LocalSymbol("value", enclosingMember.TypeName, IsParameter: true));
                 }
             }
+
+            if (enclosingMember.Kind == ScriptMemberKind.Method)
+            {
+                var openParen = source.IndexOf('(', enclosingMember.StartOffset);
+                if (openParen >= 0 && openParen < offset)
+                {
+                    var closeParen = FindMatchingClose(source, openParen + 1, Math.Min(source.Length, enclosingMember.EndOffset), '(', ')');
+                    if (closeParen > openParen)
+                    {
+                        ParseParameterDeclarations(source, openParen + 1, closeParen, locals);
+                    }
+                }
+            }
+
+            var bodyBrace = source.IndexOf('{', enclosingMember.StartOffset);
+            if (bodyBrace >= 0 && bodyBrace < scanEnd)
+            {
+                ScanLocalDeclarations(workspace, indexed, enclosingType, source, bodyBrace + 1, scanEnd, offset, locals);
+            }
+            return locals;
         }
 
-        var scanStart = enclosingMember.StartOffset;
-        var scanEnd = Math.Min(offset, source.Length);
-        var bodyBrace = source.IndexOf('{', scanStart);
-        if (bodyBrace >= 0 && bodyBrace < scanEnd)
+        // Fault-tolerant fallback when typing inside an UNCLOSED method body (e.g. `public void OnClick(RoutedEvent e) { |`)!
+        var regionStart = enclosingType is not null
+            ? Math.Max(0, enclosingType.BodyStartOffset)
+            : (WowUiLanguageService.TryFindComponentBodyOpenBrace(source, indexed.Ast, out var compOpen)
+                ? compOpen + 1
+                : (!indexed.Ast.ScriptSpan.IsEmpty ? indexed.Ast.ScriptSpan.StartOffset : 0));
+
+        if (regionStart < scanEnd && TryFindEnclosingUnclosedMethodBody(source, regionStart, scanEnd, out var methodOpenParen, out var methodCloseParen, out var methodBodyBrace))
         {
-            ScanLocalDeclarations(source, bodyBrace + 1, scanEnd, locals);
+            if (methodOpenParen >= 0 && methodCloseParen > methodOpenParen)
+            {
+                ParseParameterDeclarations(source, methodOpenParen + 1, methodCloseParen, locals);
+            }
+            if (methodBodyBrace >= 0 && methodBodyBrace < scanEnd)
+            {
+                ScanLocalDeclarations(workspace, indexed, enclosingType, source, methodBodyBrace + 1, scanEnd, offset, locals);
+            }
         }
 
         return locals;
+    }
+
+    private static bool TryFindEnclosingUnclosedMethodBody(
+        string source,
+        int regionStart,
+        int offset,
+        out int openParen,
+        out int closeParen,
+        out int bodyBrace)
+    {
+        openParen = closeParen = bodyBrace = -1;
+        var braceStack = new Stack<int>(8);
+        for (var i = regionStart; i < offset; i++)
+        {
+            var c = source[i];
+            if (c == '/' && i + 1 < offset && source[i + 1] == '/')
+            {
+                while (i < offset && source[i] != '\n') i++;
+                continue;
+            }
+            if (c == '"' || c == '\'')
+            {
+                var q = c;
+                i++;
+                while (i < offset)
+                {
+                    if (source[i] == '\\' && i + 1 < offset) { i += 2; continue; }
+                    if (source[i] == q) break;
+                    i++;
+                }
+                continue;
+            }
+            if (c == '{') braceStack.Push(i);
+            else if (c == '}' && braceStack.Count > 0) braceStack.Pop();
+        }
+
+        if (braceStack.Count == 0) return false;
+        var arr = braceStack.ToArray();
+        bodyBrace = arr[^1];
+
+        var p = bodyBrace - 1;
+        while (p >= regionStart && char.IsWhiteSpace(source[p])) p--;
+        if (p >= regionStart && source[p] == ')')
+        {
+            closeParen = p;
+            var depth = 1;
+            p--;
+            while (p >= regionStart && depth > 0)
+            {
+                if (source[p] == ')') depth++;
+                else if (source[p] == '(') depth--;
+                if (depth == 0)
+                {
+                    openParen = p;
+                    break;
+                }
+                p--;
+            }
+        }
+
+        return true;
     }
 
     private static void ParseParameterDeclarations(string src, int start, int end, List<LocalSymbol> locals)
@@ -1938,7 +2448,15 @@ internal static class CSharpCompletionEngine
         }
     }
 
-    private static void ScanLocalDeclarations(string src, int start, int end, List<LocalSymbol> locals)
+    private static void ScanLocalDeclarations(
+        WorkspaceSymbolIndex workspace,
+        IndexedWowDocument indexed,
+        IndexedCSharpType? enclosingType,
+        string src,
+        int start,
+        int end,
+        int offset,
+        List<LocalSymbol> locals)
     {
         var pos = start;
         while (pos < end)
@@ -1946,12 +2464,32 @@ internal static class CSharpCompletionEngine
             var lineEnd = pos;
             while (lineEnd < end && src[lineEnd] != '\n' && src[lineEnd] != ';') lineEnd++;
             var line = src.Substring(pos, lineEnd - pos).Trim();
-            if (line.Length > 4 && !line.StartsWith("//", StringComparison.Ordinal))
+            if (line.Length > 3 && !line.StartsWith("//", StringComparison.Ordinal))
             {
-                var eq = line.IndexOf('=');
-                if (eq > 0 && (eq + 1 >= line.Length || (line[eq + 1] != '=' && line[eq + 1] != '>')))
+                if (TryParseForeachLocal(workspace, indexed, enclosingType, locals, line, offset, out var foreachLocal))
                 {
-                    var lhs = line.Substring(0, eq).Trim();
+                    locals.Add(foreachLocal);
+                    pos = lineEnd + 1;
+                    continue;
+                }
+
+                if (TryParseCatchLocal(line, out var catchLocal))
+                {
+                    locals.Add(catchLocal);
+                    pos = lineEnd + 1;
+                    continue;
+                }
+
+                var cleanLine = line;
+                if (cleanLine.StartsWith("using ", StringComparison.Ordinal))
+                {
+                    cleanLine = cleanLine.Substring(6).TrimStart();
+                }
+
+                var eq = FindAssignmentEquals(cleanLine);
+                if (eq > 0)
+                {
+                    var lhs = cleanLine.Substring(0, eq).Trim();
                     var lastSpace = lhs.LastIndexOfAny([' ', '\t']);
                     if (lastSpace > 0 && lastSpace + 1 < lhs.Length)
                     {
@@ -1963,8 +2501,9 @@ internal static class CSharpCompletionEngine
                         }
                         if (IsValidIdentifier(namePart) && IsLikelyTypeExpression(typePart))
                         {
+                            var rhs = cleanLine.Substring(eq + 1).Trim();
                             var resolvedType = typePart == "var"
-                                ? InferTypeFromRhs(line.Substring(eq + 1).Trim())
+                                ? InferTypeFromRhs(workspace, indexed, enclosingType, locals, rhs, offset)
                                 : typePart;
                             locals.Add(new LocalSymbol(namePart, resolvedType, IsParameter: false));
                         }
@@ -1975,14 +2514,109 @@ internal static class CSharpCompletionEngine
         }
     }
 
-    private static string InferTypeFromRhs(string rhs)
+    private static int FindAssignmentEquals(string line)
     {
+        var angleDepth = 0;
+        var parenDepth = 0;
+        for (var i = 0; i < line.Length; i++)
+        {
+            var c = line[i];
+            if (c == '<') angleDepth++;
+            else if (c == '>' && angleDepth > 0) angleDepth--;
+            else if (c == '(') parenDepth++;
+            else if (c == ')' && parenDepth > 0) parenDepth--;
+            else if (c == '=' && angleDepth == 0 && parenDepth == 0)
+            {
+                var prev = i > 0 ? line[i - 1] : '\0';
+                var next = i + 1 < line.Length ? line[i + 1] : '\0';
+                if (prev is '!' or '=' or '<' or '>' or '+' or '-' or '*' or '/' or '?' or '&' or '|' or '^') continue;
+                if (next is '=' or '>') continue;
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static bool TryParseForeachLocal(
+        WorkspaceSymbolIndex workspace,
+        IndexedWowDocument indexed,
+        IndexedCSharpType? enclosingType,
+        List<LocalSymbol> locals,
+        string line,
+        int offset,
+        out LocalSymbol local)
+    {
+        local = default;
+        if (!line.StartsWith("foreach", StringComparison.Ordinal)) return false;
+        var open = line.IndexOf('(');
+        var close = line.LastIndexOf(')');
+        if (open < 0 || close <= open + 4) return false;
+
+        var inner = line.Substring(open + 1, close - open - 1).Trim();
+        var inIdx = inner.IndexOf(" in ", StringComparison.Ordinal);
+        if (inIdx <= 0) return false;
+
+        var lhs = inner.Substring(0, inIdx).Trim();
+        var sourceExpr = inner.Substring(inIdx + 4).Trim();
+        var lastSpace = lhs.LastIndexOfAny([' ', '\t']);
+        if (lastSpace <= 0) return false;
+
+        var typePart = lhs.Substring(0, lastSpace).Trim();
+        var namePart = lhs.Substring(lastSpace + 1).Trim();
+        if (!IsValidIdentifier(namePart)) return false;
+
+        var resolvedType = typePart;
+        if (typePart == "var")
+        {
+            var colType = ResolveExpressionChainType(workspace, indexed, enclosingType, locals, sourceExpr, offset, depth: 0, resolvingLoopVars: null);
+            resolvedType = ExtractElementType(colType) ?? "object";
+        }
+        local = new LocalSymbol(namePart, resolvedType, IsParameter: false);
+        return true;
+    }
+
+    private static bool TryParseCatchLocal(string line, out LocalSymbol local)
+    {
+        local = default;
+        if (!line.StartsWith("catch", StringComparison.Ordinal)) return false;
+        var open = line.IndexOf('(');
+        var close = line.IndexOf(')', Math.Max(0, open));
+        if (open < 0 || close <= open + 2) return false;
+
+        var inner = line.Substring(open + 1, close - open - 1).Trim();
+        var parts = inner.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 2 && IsValidIdentifier(parts[1]))
+        {
+            local = new LocalSymbol(parts[1], parts[0], IsParameter: false);
+            return true;
+        }
+        return false;
+    }
+
+    private static string InferTypeFromRhs(
+        WorkspaceSymbolIndex workspace,
+        IndexedWowDocument indexed,
+        IndexedCSharpType? enclosingType,
+        List<LocalSymbol> locals,
+        string rhs,
+        int offset)
+    {
+        if (string.IsNullOrWhiteSpace(rhs)) return "var";
+
+        var isAwaited = false;
+        if (rhs.StartsWith("await ", StringComparison.Ordinal))
+        {
+            isAwaited = true;
+            rhs = rhs.Substring(6).TrimStart();
+        }
+
         if (rhs == "UnmountToken") return "CancellationToken";
         if (rhs.StartsWith("new ", StringComparison.Ordinal))
         {
             var rest = rhs.Substring(4).TrimStart();
-            var stop = rest.IndexOfAny(['(', '{', ' ', '\t']);
-            return stop > 0 ? rest.Substring(0, stop) : rest;
+            var stop = rest.IndexOfAny(['(', '{', '[', ';']);
+            var candidate = (stop > 0 ? rest.Substring(0, stop) : rest).Trim();
+            if (!string.IsNullOrEmpty(candidate)) return candidate;
         }
         if (rhs.StartsWith('"') || rhs.StartsWith("$\"", StringComparison.Ordinal) || rhs.StartsWith("@\"", StringComparison.Ordinal))
         {
@@ -1996,7 +2630,81 @@ internal static class CSharpCompletionEngine
             if (rhs.Contains('.')) return "double";
             return "int";
         }
+
+        var chainExpr = rhs.TrimEnd(';').Trim();
+        var resolved = ResolveExpressionChainType(workspace, indexed, enclosingType, locals, chainExpr, offset, depth: 0, resolvingLoopVars: null);
+        if (!string.IsNullOrEmpty(resolved))
+        {
+            if (isAwaited)
+            {
+                var simple = WorkspaceSymbolIndex.StripTypeDecorators(resolved!);
+                if (simple is "Task" or "ValueTask")
+                {
+                    return ExtractFirstGenericArg(resolved!) ?? "void";
+                }
+            }
+            return resolved!;
+        }
+
         return "var";
+    }
+
+    private static bool TryExtractNewTargetType(string linePrefix, out string targetType)
+    {
+        targetType = string.Empty;
+        var trimmed = linePrefix.TrimEnd();
+        if (!trimmed.EndsWith("new", StringComparison.Ordinal) &&
+            !linePrefix.EndsWith("new ", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var newIdx = linePrefix.LastIndexOf("new", StringComparison.Ordinal);
+        if (newIdx <= 0) return false;
+        var beforeNew = linePrefix.Substring(0, newIdx).TrimEnd();
+        if (!beforeNew.EndsWith('=')) return false;
+
+        var lhs = beforeNew.Substring(0, beforeNew.Length - 1).Trim();
+        var braceIdx = lhs.IndexOf('{');
+        if (braceIdx > 0) lhs = lhs.Substring(0, braceIdx).Trim();
+
+        var lastSpace = lhs.LastIndexOfAny([' ', '\t']);
+        if (lastSpace <= 0) return false;
+        var beforeName = lhs.Substring(0, lastSpace).Trim();
+        var tokens = SplitTypePrefixTokens(beforeName);
+        if (tokens.Count == 0) return false;
+        var candidate = tokens[^1];
+        if (candidate is "var" or "return" or "throw" or "yield") return false;
+        if (!IsLikelyTypeExpression(candidate)) return false;
+
+        targetType = candidate;
+        return true;
+    }
+
+    private static List<string> SplitTypePrefixTokens(string text)
+    {
+        var result = new List<string>(4);
+        var angleDepth = 0;
+        var start = -1;
+        for (var i = 0; i <= text.Length; i++)
+        {
+            var c = i < text.Length ? text[i] : ' ';
+            if (c == '<') angleDepth++;
+            else if (c == '>' && angleDepth > 0) angleDepth--;
+            if (angleDepth == 0 && char.IsWhiteSpace(c))
+            {
+                if (start >= 0)
+                {
+                    result.Add(text.Substring(start, i - start));
+                    start = -1;
+                }
+            }
+            else if (start < 0)
+            {
+                start = i;
+            }
+        }
+        return result;
     }
 
     // =========================================================================
@@ -2252,7 +2960,15 @@ internal static class CSharpCompletionEngine
     {
         if (string.IsNullOrEmpty(s)) return false;
         if (s is "return" or "if" or "else" or "case" or "await" or "throw" or "yield") return false;
-        if (s.Contains(' ') || s.Contains('(') || s.Contains('"')) return false;
+        if (s.Contains('(') || s.Contains('"')) return false;
+        var angleDepth = 0;
+        for (var i = 0; i < s.Length; i++)
+        {
+            var c = s[i];
+            if (c == '<') angleDepth++;
+            else if (c == '>' && angleDepth > 0) angleDepth--;
+            else if (char.IsWhiteSpace(c) && angleDepth == 0) return false;
+        }
         return WorkspaceSymbolIndex.IsIdentStart(s[0]);
     }
 }

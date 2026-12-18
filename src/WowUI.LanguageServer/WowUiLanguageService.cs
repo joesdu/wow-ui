@@ -585,8 +585,9 @@ public sealed class WowUiLanguageService
             return GetStyleCompletionsCore(isLess, indexed.StyleTokenType, indexed.LessVariables, indexed.LessMixins, offset, prefix);
         }
 
-        // 3. Explicit token. completion anywhere (e.g. partial file before </style>)
-        if (TryParseTokenChainBeforeCursor(prefix, out var tokenParentPath, out var afterTokenDot, out var inTokenBraces))
+        // 3. Explicit token. completion (only outside C# <script> / @component body unless inside `{token.`)
+        if (!IsInsideScriptSection(buffer.Text, ast, offset) &&
+            TryParseTokenChainBeforeCursor(prefix, out var tokenParentPath, out var afterTokenDot, out var inTokenBraces))
         {
             return BuildTokenCompletionItems(indexed.StyleTokenType, tokenParentPath, afterTokenDot, inTokenBraces);
         }
@@ -725,6 +726,9 @@ public sealed class WowUiLanguageService
             }
         }
 
+        // 3. Extra quick fixes: generate missing event handler method & organize/sort @using directives
+        WowUiDocumentFeatures.AppendExtraCodeActions(uri, buffer, indexed, _workspace, range, actions, seenTitles);
+
         return actions;
     }
 
@@ -751,6 +755,91 @@ public sealed class WowUiLanguageService
         }
 
         return null;
+    }
+
+    /// <summary>Formats an entire <c>.wowui</c> document (LSP <c>textDocument/formatting</c>).</summary>
+    public IReadOnlyList<LspTextEdit> FormatDocument(string uri, LspFormattingOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (ClassifyUri(uri) != DocumentKind.WowUi || !TryGetOpenWowDocument(uri, out var state) || state is null)
+        {
+            return [];
+        }
+
+        return WowUiFormatter.FormatDocument(state.Buffer, state.Ast, options);
+    }
+
+    /// <summary>Formats a selected line range inside a <c>.wowui</c> document (LSP <c>textDocument/rangeFormatting</c>).</summary>
+    public IReadOnlyList<LspTextEdit> FormatRange(string uri, LspRange range, LspFormattingOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(range);
+        ArgumentNullException.ThrowIfNull(options);
+        if (ClassifyUri(uri) != DocumentKind.WowUi || !TryGetOpenWowDocument(uri, out var state) || state is null)
+        {
+            return [];
+        }
+
+        return WowUiFormatter.FormatRange(state.Buffer, state.Ast, range, options);
+    }
+
+    /// <summary>Formats on-type when the user types <c>;</c>, <c>}</c>, or <c>\n</c> in a <c>.wowui</c> document (LSP <c>textDocument/onTypeFormatting</c>).</summary>
+    public IReadOnlyList<LspTextEdit> FormatOnType(string uri, LspPosition position, string ch, LspFormattingOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(position);
+        ArgumentNullException.ThrowIfNull(options);
+        if (ClassifyUri(uri) != DocumentKind.WowUi || !TryGetOpenWowDocument(uri, out var state) || state is null)
+        {
+            return [];
+        }
+
+        return WowUiFormatter.FormatOnType(state.Buffer, state.Ast, position, ch ?? string.Empty, options);
+    }
+
+    /// <summary>Returns all occurrences of the symbol, CSS class, or LESS variable under cursor (LSP <c>textDocument/documentHighlight</c>).</summary>
+    public IReadOnlyList<LspDocumentHighlight> GetDocumentHighlights(string uri, LspPosition position)
+    {
+        ArgumentNullException.ThrowIfNull(position);
+        if (ClassifyUri(uri) != DocumentKind.WowUi || !TryGetOpenWowDocument(uri, out var state) || state is null)
+        {
+            return [];
+        }
+
+        return WowUiDocumentFeatures.GetDocumentHighlights(state.Buffer, state.Indexed, position);
+    }
+
+    /// <summary>Returns collapsible folding ranges for directives, C# blocks, templates, and styles (LSP <c>textDocument/foldingRange</c>).</summary>
+    public IReadOnlyList<LspFoldingRange> GetFoldingRanges(string uri)
+    {
+        if (ClassifyUri(uri) != DocumentKind.WowUi || !TryGetOpenWowDocument(uri, out var state) || state is null)
+        {
+            return [];
+        }
+
+        return WowUiDocumentFeatures.GetFoldingRanges(state.Buffer, state.Ast);
+    }
+
+    /// <summary>Validates whether the token under cursor supports rename (LSP <c>textDocument/prepareRename</c>).</summary>
+    public LspPrepareRenameResult? PrepareRename(string uri, LspPosition position)
+    {
+        ArgumentNullException.ThrowIfNull(position);
+        if (ClassifyUri(uri) != DocumentKind.WowUi || !TryGetOpenWowDocument(uri, out var state) || state is null)
+        {
+            return null;
+        }
+
+        return WowUiDocumentFeatures.PrepareRename(state.Buffer, state.Indexed, position);
+    }
+
+    /// <summary>Renames a C# symbol, CSS class, or LESS variable across all sections of the <c>.wowui</c> document (LSP <c>textDocument/rename</c>).</summary>
+    public LspWorkspaceEdit? Rename(string uri, LspPosition position, string newName)
+    {
+        ArgumentNullException.ThrowIfNull(position);
+        if (ClassifyUri(uri) != DocumentKind.WowUi || !TryGetOpenWowDocument(uri, out var state) || state is null)
+        {
+            return null;
+        }
+
+        return WowUiDocumentFeatures.Rename(uri, state.Buffer, state.Indexed, position, newName);
     }
 
     private void CollectOverlappingUnresolvedTags(
@@ -4955,25 +5044,27 @@ public sealed class WowUiLanguageService
 
     private static bool IsInsideScriptSection(string source, WowUiDocument ast, int offset)
     {
-        if (ast.SyntaxKind == WowComponentSyntaxKind.ComponentDeclaration)
+        if (ast.SyntaxKind == WowComponentSyntaxKind.ComponentDeclaration ||
+            source.Contains("@component", StringComparison.Ordinal))
         {
-            if (TryFindReturnTemplateStart(source, ast, out var returnTemplateStart) && offset >= returnTemplateStart)
+            if (TryFindComponentBodyOpenBrace(source, ast, out var bodyOpenBrace) && offset > bodyOpenBrace)
             {
-                return false;
-            }
+                if (TryFindReturnTemplateStart(source, ast, out var returnTemplateStart) && offset >= returnTemplateStart)
+                {
+                    return false;
+                }
 
-            if (!ast.ComponentBodySpan.IsEmpty &&
-                offset > ast.ComponentBodySpan.StartOffset &&
-                offset < ast.ComponentBodySpan.EndOffset)
-            {
-                if (!ast.ReturnSpan.IsEmpty)
+                var styleIdx = source.IndexOf("<style", bodyOpenBrace, StringComparison.OrdinalIgnoreCase);
+                if (styleIdx >= 0 && offset >= styleIdx)
                 {
-                    return offset < ast.ReturnSpan.StartOffset;
+                    return false;
                 }
-                if (!ast.TemplateSpan.IsEmpty)
+
+                if (!ast.ComponentBodySpan.IsEmpty && offset >= ast.ComponentBodySpan.EndOffset)
                 {
-                    return offset < ast.TemplateSpan.StartOffset;
+                    return false;
                 }
+
                 return true;
             }
         }
@@ -4994,12 +5085,16 @@ public sealed class WowUiLanguageService
             return true;
         }
 
-        // Fault-tolerant C+D fallback: even when user is mid-typing an unclosed tag like `<AntButton ` inside `return ( ... );`
+        // Fault-tolerant C+D fallback: even when user is mid-typing an unclosed tag like `<AntButton ` inside top-level `return ( ... );`
         if (TryFindReturnTemplateStart(source, ast, out var returnTemplateStart) && offset >= returnTemplateStart)
         {
             var styleIdx = source.IndexOf("<style", returnTemplateStart, StringComparison.OrdinalIgnoreCase);
             if (styleIdx < 0 || offset < styleIdx)
             {
+                if (!ast.ComponentBodySpan.IsEmpty && offset >= ast.ComponentBodySpan.EndOffset)
+                {
+                    return false;
+                }
                 return true;
             }
         }
@@ -5007,7 +5102,44 @@ public sealed class WowUiLanguageService
         return IsInsideRawTag(source, "<template", "</template>", offset);
     }
 
-    private static bool TryFindReturnTemplateStart(string source, WowUiDocument ast, out int returnTemplateStart)
+    internal static bool TryFindComponentBodyOpenBrace(string source, WowUiDocument ast, out int openBraceOffset)
+    {
+        openBraceOffset = -1;
+        if (!ast.ComponentBodySpan.IsEmpty && ast.ComponentBodySpan.StartOffset < source.Length)
+        {
+            openBraceOffset = ast.ComponentBodySpan.StartOffset;
+            return true;
+        }
+
+        var compIdx = source.IndexOf("@component", StringComparison.Ordinal);
+        if (compIdx < 0) return false;
+
+        var styleIdx = source.IndexOf("<style", compIdx, StringComparison.OrdinalIgnoreCase);
+        var limit = styleIdx >= 0 ? styleIdx : source.Length;
+        var parenDepth = 0;
+        var inString = false;
+        for (var i = compIdx + "@component".Length; i < limit; i++)
+        {
+            var c = source[i];
+            if (inString)
+            {
+                if (c == '\\' && i + 1 < limit) { i++; continue; }
+                if (c == '"') inString = false;
+                continue;
+            }
+            if (c == '"') { inString = true; continue; }
+            if (c == '(') parenDepth++;
+            else if (c == ')' && parenDepth > 0) parenDepth--;
+            else if (c == '{' && parenDepth == 0)
+            {
+                openBraceOffset = i;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    internal static bool TryFindReturnTemplateStart(string source, WowUiDocument ast, out int returnTemplateStart)
     {
         returnTemplateStart = -1;
         if (ast.SyntaxKind != WowComponentSyntaxKind.ComponentDeclaration &&
@@ -5022,30 +5154,95 @@ public sealed class WowUiLanguageService
             return true;
         }
 
-        var searchStart = !ast.ComponentBodySpan.IsEmpty ? ast.ComponentBodySpan.StartOffset : 0;
-        var styleIdx = source.IndexOf("<style", searchStart, StringComparison.OrdinalIgnoreCase);
+        if (!TryFindComponentBodyOpenBrace(source, ast, out var bodyOpen))
+        {
+            return false;
+        }
+
+        var styleIdx = source.IndexOf("<style", bodyOpen, StringComparison.OrdinalIgnoreCase);
         var searchEnd = styleIdx >= 0 ? styleIdx : source.Length;
 
-        var pos = searchStart;
+        // Track brace depth from `@component ... {` (depth 1) so `return (...)` inside helper methods (depth >= 2)
+        // is NEVER mistaken for the top-level component view `return (...)`!
+        var braceDepth = 1;
+        var pos = bodyOpen + 1;
         while (pos < searchEnd)
         {
-            var idx = source.IndexOf("return", pos, searchEnd - pos, StringComparison.Ordinal);
-            if (idx < 0) break;
-
-            var validBefore = idx == 0 || !WorkspaceSymbolIndex.IsIdentPart(source[idx - 1]);
-            var afterIdx = idx + "return".Length;
-            var validAfter = afterIdx < searchEnd && !WorkspaceSymbolIndex.IsIdentPart(source[afterIdx]);
-            if (validBefore && validAfter)
+            var c = source[pos];
+            if (c == '/' && pos + 1 < searchEnd && source[pos + 1] == '/')
             {
-                var p = afterIdx;
+                pos += 2;
+                while (pos < searchEnd && source[pos] != '\n') pos++;
+                continue;
+            }
+            if (c == '/' && pos + 1 < searchEnd && source[pos + 1] == '*')
+            {
+                pos += 2;
+                while (pos + 1 < searchEnd && !(source[pos] == '*' && source[pos + 1] == '/')) pos++;
+                pos = Math.Min(searchEnd, pos + 2);
+                continue;
+            }
+            if (c == '@' && pos + 1 < searchEnd && source[pos + 1] == '"')
+            {
+                pos += 2;
+                while (pos < searchEnd)
+                {
+                    if (source[pos] == '"')
+                    {
+                        if (pos + 1 < searchEnd && source[pos + 1] == '"') { pos += 2; continue; }
+                        pos++;
+                        break;
+                    }
+                    pos++;
+                }
+                continue;
+            }
+            if (c == '"' || c == '\'')
+            {
+                var q = c;
+                pos++;
+                while (pos < searchEnd)
+                {
+                    if (source[pos] == '\\' && pos + 1 < searchEnd) { pos += 2; continue; }
+                    if (source[pos] == q) { pos++; break; }
+                    pos++;
+                }
+                continue;
+            }
+
+            if (c == '{')
+            {
+                braceDepth++;
+                pos++;
+                continue;
+            }
+            if (c == '}')
+            {
+                braceDepth--;
+                pos++;
+                if (braceDepth <= 0) break;
+                continue;
+            }
+
+            if (braceDepth == 1 &&
+                c == 'r' &&
+                pos + 6 <= searchEnd &&
+                string.CompareOrdinal(source, pos, "return", 0, 6) == 0 &&
+                (pos == 0 || !WorkspaceSymbolIndex.IsIdentPart(source[pos - 1])) &&
+                (pos + 6 >= searchEnd || !WorkspaceSymbolIndex.IsIdentPart(source[pos + 6])))
+            {
+                var p = pos + 6;
                 while (p < searchEnd && char.IsWhiteSpace(source[p])) p++;
                 if (p < searchEnd && (source[p] == '(' || source[p] == '<'))
                 {
                     returnTemplateStart = p;
                     return true;
                 }
+                pos += 6;
+                continue;
             }
-            pos = idx + "return".Length;
+
+            pos++;
         }
 
         return false;

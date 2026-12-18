@@ -383,7 +383,13 @@ function startLanguageServer(context) {
         hover: { contentFormat: ['markdown', 'plaintext'] },
         definition: { linkSupport: false },
         references: { dynamicRegistration: false },
-        documentSymbol: { hierarchicalDocumentSymbolSupport: true }
+        documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+        formatting: { dynamicRegistration: false },
+        rangeFormatting: { dynamicRegistration: false },
+        onTypeFormatting: { dynamicRegistration: false },
+        documentHighlight: { dynamicRegistration: false },
+        foldingRange: { dynamicRegistration: false },
+        rename: { dynamicRegistration: false, prepareSupport: true }
       }
     }
   }).then((result) => {
@@ -446,7 +452,9 @@ async function provideCodeActionsFor(vscode, document, range) {
   });
   if (!Array.isArray(result) || result.length === 0) return [];
   return result.map((act) => {
-    const kind = vscode.CodeActionKind?.QuickFix || act.kind || 'quickfix';
+    const kind = act.kind === 'source.organizeImports'
+      ? (vscode.CodeActionKind?.SourceOrganizeImports || act.kind)
+      : (vscode.CodeActionKind?.QuickFix || act.kind || 'quickfix');
     const ca = typeof vscode.CodeAction === 'function'
       ? new vscode.CodeAction(act.title, kind)
       : { title: act.title, kind };
@@ -533,6 +541,139 @@ async function provideReferencesFor(vscode, document, position, refContext) {
   return result
     .filter((loc) => loc && loc.uri && loc.range)
     .map((loc) => new vscode.Location(vscode.Uri.parse(loc.uri), mapLspRangeToVscode(vscode, loc.range)));
+}
+
+function mapLspTextEdits(vscode, edits) {
+  if (!Array.isArray(edits) || edits.length === 0) return [];
+  return edits
+    .filter((te) => te && te.range && typeof te.newText === 'string')
+    .map((te) =>
+      vscode.TextEdit && typeof vscode.TextEdit.replace === 'function'
+        ? vscode.TextEdit.replace(mapLspRangeToVscode(vscode, te.range), te.newText)
+        : (typeof vscode.TextEdit === 'function'
+            ? new vscode.TextEdit(mapLspRangeToVscode(vscode, te.range), te.newText)
+            : { range: mapLspRangeToVscode(vscode, te.range), newText: te.newText })
+    );
+}
+
+function mapFormattingOptions(options) {
+  return {
+    tabSize: typeof options?.tabSize === 'number' && options.tabSize > 0 ? options.tabSize : 4,
+    insertSpaces: options?.insertSpaces !== false
+  };
+}
+
+async function provideDocumentFormattingFor(vscode, document, options) {
+  if (!isSyncedDocument(document)) return [];
+  const result = await sendLspRequest('textDocument/formatting', {
+    textDocument: { uri: document.uri.toString() },
+    options: mapFormattingOptions(options)
+  });
+  return mapLspTextEdits(vscode, result);
+}
+
+async function provideDocumentRangeFormattingFor(vscode, document, range, options) {
+  if (!isSyncedDocument(document)) return [];
+  const result = await sendLspRequest('textDocument/rangeFormatting', {
+    textDocument: { uri: document.uri.toString() },
+    range: {
+      start: { line: range.start.line, character: range.start.character },
+      end: { line: range.end.line, character: range.end.character }
+    },
+    options: mapFormattingOptions(options)
+  });
+  return mapLspTextEdits(vscode, result);
+}
+
+async function provideOnTypeFormattingFor(vscode, document, position, ch, options) {
+  if (!isSyncedDocument(document)) return [];
+  const result = await sendLspRequest('textDocument/onTypeFormatting', {
+    textDocument: { uri: document.uri.toString() },
+    position: { line: position.line, character: position.character },
+    ch: typeof ch === 'string' ? ch : '',
+    options: mapFormattingOptions(options)
+  });
+  return mapLspTextEdits(vscode, result);
+}
+
+async function provideDocumentHighlightsFor(vscode, document, position) {
+  if (!isSyncedDocument(document)) return [];
+  const result = await sendLspRequest('textDocument/documentHighlight', {
+    textDocument: { uri: document.uri.toString() },
+    position: { line: position.line, character: position.character }
+  });
+  if (!Array.isArray(result) || result.length === 0) return [];
+  return result
+    .filter((h) => h && h.range)
+    .map((h) => {
+      const range = mapLspRangeToVscode(vscode, h.range);
+      if (typeof vscode.DocumentHighlight === 'function') {
+        const kind = h.kind === 3
+          ? vscode.DocumentHighlightKind?.Write
+          : h.kind === 2
+            ? vscode.DocumentHighlightKind?.Read
+            : vscode.DocumentHighlightKind?.Text;
+        return new vscode.DocumentHighlight(range, kind);
+      }
+      return { range, kind: h.kind || 1 };
+    });
+}
+
+async function provideFoldingRangesFor(vscode, document) {
+  if (!isSyncedDocument(document)) return [];
+  const result = await sendLspRequest('textDocument/foldingRange', {
+    textDocument: { uri: document.uri.toString() }
+  });
+  if (!Array.isArray(result) || result.length === 0) return [];
+  return result
+    .filter((f) => f && typeof f.startLine === 'number' && typeof f.endLine === 'number')
+    .map((f) => {
+      if (typeof vscode.FoldingRange === 'function') {
+        const kind = f.kind === 'comment'
+          ? vscode.FoldingRangeKind?.Comment
+          : f.kind === 'imports'
+            ? vscode.FoldingRangeKind?.Imports
+            : f.kind === 'region'
+              ? vscode.FoldingRangeKind?.Region
+              : undefined;
+        return new vscode.FoldingRange(f.startLine, f.endLine, kind);
+      }
+      return f;
+    });
+}
+
+async function prepareRenameFor(vscode, document, position) {
+  if (!isSyncedDocument(document)) return null;
+  const result = await sendLspRequest('textDocument/prepareRename', {
+    textDocument: { uri: document.uri.toString() },
+    position: { line: position.line, character: position.character }
+  });
+  if (!result || !result.range) return null;
+  return {
+    range: mapLspRangeToVscode(vscode, result.range),
+    placeholder: result.placeholder || ''
+  };
+}
+
+async function provideRenameEditsFor(vscode, document, position, newName) {
+  if (!isSyncedDocument(document)) return null;
+  const result = await sendLspRequest('textDocument/rename', {
+    textDocument: { uri: document.uri.toString() },
+    position: { line: position.line, character: position.character },
+    newName
+  });
+  if (!result || !result.changes) return null;
+  if (typeof vscode.WorkspaceEdit === 'function') {
+    const we = new vscode.WorkspaceEdit();
+    for (const [uriStr, edits] of Object.entries(result.changes)) {
+      const targetUri = vscode.Uri.parse(uriStr);
+      for (const te of edits || []) {
+        we.replace(targetUri, mapLspRangeToVscode(vscode, te.range), te.newText);
+      }
+    }
+    return we;
+  }
+  return result;
 }
 
 function activate(context, vscodeOverride) {
@@ -704,6 +845,63 @@ function activate(context, vscodeOverride) {
         return provideDefinitionFor(vscode, document, position);
       }
     }),
+    ...(typeof vscode.languages.registerDocumentFormattingEditProvider === 'function'
+      ? [
+          vscode.languages.registerDocumentFormattingEditProvider('wowui', {
+            provideDocumentFormattingEdits(document, options) {
+              return provideDocumentFormattingFor(vscode, document, options);
+            }
+          })
+        ]
+      : []),
+    ...(typeof vscode.languages.registerDocumentRangeFormattingEditProvider === 'function'
+      ? [
+          vscode.languages.registerDocumentRangeFormattingEditProvider('wowui', {
+            provideDocumentRangeFormattingEdits(document, range, options) {
+              return provideDocumentRangeFormattingFor(vscode, document, range, options);
+            }
+          })
+        ]
+      : []),
+    ...(typeof vscode.languages.registerOnTypeFormattingEditProvider === 'function'
+      ? [
+          vscode.languages.registerOnTypeFormattingEditProvider('wowui', {
+            provideOnTypeFormattingEdits(document, position, ch, options) {
+              return provideOnTypeFormattingFor(vscode, document, position, ch, options);
+            }
+          }, ';', '}', '\n')
+        ]
+      : []),
+    ...(typeof vscode.languages.registerDocumentHighlightProvider === 'function'
+      ? [
+          vscode.languages.registerDocumentHighlightProvider('wowui', {
+            provideDocumentHighlights(document, position) {
+              return provideDocumentHighlightsFor(vscode, document, position);
+            }
+          })
+        ]
+      : []),
+    ...(typeof vscode.languages.registerFoldingRangeProvider === 'function'
+      ? [
+          vscode.languages.registerFoldingRangeProvider('wowui', {
+            provideFoldingRanges(document) {
+              return provideFoldingRangesFor(vscode, document);
+            }
+          })
+        ]
+      : []),
+    ...(typeof vscode.languages.registerRenameProvider === 'function'
+      ? [
+          vscode.languages.registerRenameProvider('wowui', {
+            prepareRename(document, position) {
+              return prepareRenameFor(vscode, document, position);
+            },
+            provideRenameEdits(document, position, newName) {
+              return provideRenameEditsFor(vscode, document, position, newName);
+            }
+          })
+        ]
+      : []),
     // Non-intrusive C# <-> .wowui interop bridge (returns null / [] for non-WowUI symbols so Roslyn stays in control)
     vscode.languages.registerCompletionItemProvider('csharp', {
       provideCompletionItems(document, position) {

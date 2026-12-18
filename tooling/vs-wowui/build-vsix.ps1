@@ -480,11 +480,21 @@ public static class WowUiVsixContractResolver
             throw "Did not receive LSP notification '$methodName' matching '$containsPattern' within 32 messages."
         }
 
-        # 1. initialize -> check textDocumentSync:2, definitionProvider:true, referencesProvider:true
+        # 1. initialize -> check textDocumentSync:2, definitionProvider, referencesProvider, codeActionProvider, signatureHelpProvider, formatting/highlight/folding/rename
         Send-LspMessage $conn.Writer '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":1,"rootUri":null,"capabilities":{}}}'
         $initResp = Wait-LspResponse $conn.Reader 1
-        if ($initResp -notmatch '"textDocumentSync"\s*:\s*2' -or $initResp -notmatch '"definitionProvider"\s*:\s*true' -or $initResp -notmatch '"referencesProvider"\s*:\s*true' -or $initResp -notmatch '"codeActionProvider"\s*:\s*true' -or $initResp -notmatch '"signatureHelpProvider"') {
-            throw "Unexpected initialize response (expected textDocumentSync:2, definitionProvider, referencesProvider, codeActionProvider, signatureHelpProvider): $initResp"
+        if ($initResp -notmatch '"textDocumentSync"\s*:\s*2' -or
+            $initResp -notmatch '"definitionProvider"\s*:\s*true' -or
+            $initResp -notmatch '"referencesProvider"\s*:\s*true' -or
+            $initResp -notmatch '"codeActionProvider"\s*:\s*true' -or
+            $initResp -notmatch '"signatureHelpProvider"' -or
+            $initResp -notmatch '"documentFormattingProvider"\s*:\s*true' -or
+            $initResp -notmatch '"documentRangeFormattingProvider"\s*:\s*true' -or
+            $initResp -notmatch '"documentOnTypeFormattingProvider"' -or
+            $initResp -notmatch '"documentHighlightProvider"\s*:\s*true' -or
+            $initResp -notmatch '"foldingRangeProvider"\s*:\s*true' -or
+            $initResp -notmatch '"renameProvider"') {
+            throw "Unexpected initialize response (missing expected M20/M21 capabilities): $initResp"
         }
         Send-LspMessage $conn.Writer '{"jsonrpc":"2.0","method":"initialized","params":{}}'
 
@@ -557,10 +567,23 @@ public static class WowUiVsixContractResolver
             throw "Expected fault-tolerant C+D fallback projection preserving VsixCdCard and Title, got: $cdFallbackResp"
         }
 
+        # 5b. Live textDocument/onTypeFormatting (';') round-trip on classic <script> statement
+        $fmtDocUri = 'file:///C:/temp/VsixFmt.wowui'
+        $fmtDocText = "@component VsixFmt {`npublic int Value=1+2;`nreturn (<div>{Value}</div>);`n}`n"
+        $fmtEscaped = $fmtDocText.Replace('\', '\\').Replace('"', '\"').Replace("`n", '\n')
+        Send-LspMessage $conn.Writer ("{`"jsonrpc`":`"2.0`",`"method`":`"textDocument/didOpen`",`"params`":{`"textDocument`":{`"uri`":`"$fmtDocUri`",`"languageId`":`"wowui`",`"version`":1,`"text`":`"$fmtEscaped`"}}}")
+        $null = Wait-LspNotification $conn.Reader 'textDocument/publishDiagnostics' 'VsixFmt\.wowui'
+        Send-LspMessage $conn.Writer ("{`"jsonrpc`":`"2.0`",`"id`":6,`"method`":`"textDocument/onTypeFormatting`",`"params`":{`"textDocument`":{`"uri`":`"$fmtDocUri`"},`"position`":{`"line`":1,`"character`":21},`"ch`":`";`",`"options`":{`"tabSize`":4,`"insertSpaces`":true}}}")
+        $fmtResp = Wait-LspResponse $conn.Reader 6
+        $fmtObj = $fmtResp | ConvertFrom-Json
+        if ($null -eq $fmtObj.result -or $fmtObj.result.Count -lt 1 -or $fmtObj.result[0].newText -ne '    public int Value = 1 + 2;') {
+            throw "Expected onTypeFormatting (';') to format statement to '    public int Value = 1 + 2;', got: $fmtResp"
+        }
+
         # 6. Clean shutdown + exit
-        Send-LspMessage $conn.Writer '{"jsonrpc":"2.0","id":6,"method":"shutdown","params":null}'
-        $shutResp = Wait-LspResponse $conn.Reader 6
-        if ($shutResp -notmatch '"id"\s*:\s*6(?!\d)') {
+        Send-LspMessage $conn.Writer '{"jsonrpc":"2.0","id":7,"method":"shutdown","params":null}'
+        $shutResp = Wait-LspResponse $conn.Reader 7
+        if ($shutResp -notmatch '"id"\s*:\s*7(?!\d)') {
             throw "Unexpected shutdown response: $shutResp"
         }
         Send-LspMessage $conn.Writer '{"jsonrpc":"2.0","method":"exit","params":null}'

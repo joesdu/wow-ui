@@ -21,12 +21,18 @@ public static class Program
             ReferencesProvider: true,
             DocumentSymbolProvider: true,
             CodeActionProvider: true,
+            DocumentFormattingProvider: true,
+            DocumentRangeFormattingProvider: true,
+            DocumentOnTypeFormattingProvider: new LspDocumentOnTypeFormattingOptions(";", ["}", "\n"]),
+            DocumentHighlightProvider: true,
+            FoldingRangeProvider: true,
+            RenameProvider: new LspRenameOptions(PrepareProvider: true),
             CompletionProvider: new LspCompletionOptions([".", "<", "@", ":", "{", " ", "\"", "/", "="]),
             SignatureHelpProvider: new LspSignatureHelpOptions(["(", ","]),
             SemanticTokensProvider: new LspSemanticTokensOptions(
                 new LspSemanticTokensLegend(WowUiSemanticTokensProvider.TokenTypesArray, WowUiSemanticTokensProvider.TokenModifiersArray),
                 Full: true)),
-        new LspServerInfo("wowui-lsp", "0.3.0"));
+        new LspServerInfo("wowui-lsp", "0.4.0"));
 
     /// <summary>Entry point running the stdio JSON-RPC 2.0 LSP server.</summary>
     public static async Task<int> Main(string[] args)
@@ -297,6 +303,78 @@ public static class Program
                             : JsonSerializer.Serialize(sigHelp, LspJsonContext.Default.LspSignatureHelp);
                         await WriteResponseAsync(output, idEl.GetRawText(), json);
                     }
+                    else if (method == "textDocument/formatting" && hasId)
+                    {
+                        var p = root.GetProperty("params");
+                        var uri = p.GetProperty("textDocument").GetProperty("uri").GetString() ?? string.Empty;
+                        var opts = ReadFormattingOptions(p);
+                        var edits = service.FormatDocument(uri, opts);
+                        var json = JsonSerializer.Serialize(edits, LspJsonContext.Default.IReadOnlyListLspTextEdit);
+                        await WriteResponseAsync(output, idEl.GetRawText(), json);
+                    }
+                    else if (method == "textDocument/rangeFormatting" && hasId)
+                    {
+                        var p = root.GetProperty("params");
+                        var uri = p.GetProperty("textDocument").GetProperty("uri").GetString() ?? string.Empty;
+                        var range = ReadRange(p.GetProperty("range"));
+                        var opts = ReadFormattingOptions(p);
+                        var edits = service.FormatRange(uri, range, opts);
+                        var json = JsonSerializer.Serialize(edits, LspJsonContext.Default.IReadOnlyListLspTextEdit);
+                        await WriteResponseAsync(output, idEl.GetRawText(), json);
+                    }
+                    else if (method == "textDocument/onTypeFormatting" && hasId)
+                    {
+                        var p = root.GetProperty("params");
+                        var uri = p.GetProperty("textDocument").GetProperty("uri").GetString() ?? string.Empty;
+                        var pos = ReadPosition(p.GetProperty("position"));
+                        var ch = p.TryGetProperty("ch", out var chEl) && chEl.ValueKind == JsonValueKind.String
+                            ? chEl.GetString() ?? string.Empty
+                            : string.Empty;
+                        var opts = ReadFormattingOptions(p);
+                        var edits = service.FormatOnType(uri, pos, ch, opts);
+                        var json = JsonSerializer.Serialize(edits, LspJsonContext.Default.IReadOnlyListLspTextEdit);
+                        await WriteResponseAsync(output, idEl.GetRawText(), json);
+                    }
+                    else if (method == "textDocument/documentHighlight" && hasId)
+                    {
+                        var p = root.GetProperty("params");
+                        var uri = p.GetProperty("textDocument").GetProperty("uri").GetString() ?? string.Empty;
+                        var pos = ReadPosition(p.GetProperty("position"));
+                        var highlights = service.GetDocumentHighlights(uri, pos);
+                        var json = JsonSerializer.Serialize(highlights, LspJsonContext.Default.IReadOnlyListLspDocumentHighlight);
+                        await WriteResponseAsync(output, idEl.GetRawText(), json);
+                    }
+                    else if (method == "textDocument/foldingRange" && hasId)
+                    {
+                        var p = root.GetProperty("params");
+                        var uri = p.GetProperty("textDocument").GetProperty("uri").GetString() ?? string.Empty;
+                        var folds = service.GetFoldingRanges(uri);
+                        var json = JsonSerializer.Serialize(folds, LspJsonContext.Default.IReadOnlyListLspFoldingRange);
+                        await WriteResponseAsync(output, idEl.GetRawText(), json);
+                    }
+                    else if (method == "textDocument/prepareRename" && hasId)
+                    {
+                        var p = root.GetProperty("params");
+                        var uri = p.GetProperty("textDocument").GetProperty("uri").GetString() ?? string.Empty;
+                        var pos = ReadPosition(p.GetProperty("position"));
+                        var prep = service.PrepareRename(uri, pos);
+                        var json = prep is null
+                            ? "null"
+                            : JsonSerializer.Serialize(prep, LspJsonContext.Default.LspPrepareRenameResult);
+                        await WriteResponseAsync(output, idEl.GetRawText(), json);
+                    }
+                    else if (method == "textDocument/rename" && hasId)
+                    {
+                        var p = root.GetProperty("params");
+                        var uri = p.GetProperty("textDocument").GetProperty("uri").GetString() ?? string.Empty;
+                        var pos = ReadPosition(p.GetProperty("position"));
+                        var newName = p.GetProperty("newName").GetString() ?? string.Empty;
+                        var edit = service.Rename(uri, pos, newName);
+                        var json = edit is null
+                            ? "null"
+                            : JsonSerializer.Serialize(edit, LspJsonContext.Default.LspWorkspaceEdit);
+                        await WriteResponseAsync(output, idEl.GetRawText(), json);
+                    }
                     else if (method == "wowui/projectedDocument" && hasId)
                     {
                         var p = root.GetProperty("params");
@@ -470,6 +548,24 @@ public static class Program
 
     private static LspRange ReadRange(JsonElement rangeEl)
         => new(ReadPosition(rangeEl.GetProperty("start")), ReadPosition(rangeEl.GetProperty("end")));
+
+    private static LspFormattingOptions ReadFormattingOptions(JsonElement paramsEl)
+    {
+        var tabSize = 4;
+        var insertSpaces = true;
+        if (paramsEl.TryGetProperty("options", out var optEl) && optEl.ValueKind == JsonValueKind.Object)
+        {
+            if (optEl.TryGetProperty("tabSize", out var tsEl) && tsEl.ValueKind == JsonValueKind.Number)
+            {
+                tabSize = tsEl.GetInt32();
+            }
+            if (optEl.TryGetProperty("insertSpaces", out var isEl) && (isEl.ValueKind == JsonValueKind.True || isEl.ValueKind == JsonValueKind.False))
+            {
+                insertSpaces = isEl.GetBoolean();
+            }
+        }
+        return new LspFormattingOptions(tabSize, insertSpaces);
+    }
 
     private static async Task PublishDiagnosticsAsync(
         Stream stdout,

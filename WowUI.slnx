@@ -91,6 +91,7 @@
     <File Path="tooling/vscode-wowui/test/lsp-e2e.test.js" />
     <File Path="tooling/vscode-wowui/test/preview-e2e.test.js" />
     <File Path="tooling/vscode-wowui/test/auto-import-e2e.test.js" />
+    <File Path="tooling/vscode-wowui/test/csharp-format-features-e2e.test.js" />
     <File Path="tooling/vscode-wowui/README.md" />
   </Folder>
   <Folder Name="/tooling/VisualStudio/">

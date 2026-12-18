@@ -558,6 +558,18 @@
 
 ---
 
+## M21 `.wowui` C# 智能感知重构、三模式格式化器与全套编辑器体验升级
+
+> 彻底解决 `.wowui` 中 C# 区域提示缺失与无格式化的问题，并补齐现代 IDE 必备能力（Native AOT 零反射 0 IL 警告，严守 5.50 MB 预算）。
+
+- [x] **M21-01** 修复 C+D `@component` 未闭合方法/组件与方法内 `return (...)` 导致的 C# 区域误判（按大括号深度跳过注释/字符串、支持未闭合 `@component {` 回退并阻止 `token.` 劫持 C# 局部变量）；增强未闭合方法体参数/局部变量、`var` 链式推导、`foreach`/`catch`/`using var`/`await`、带空格泛型，以及全量 BCL / LINQ（自动 `@using System.Linq;`）/ `object` / `= new` 目标类型与未导入静态类型自动 `@using` 补全。完成于 2026-12-19；验证：`csharp-format-features-e2e.test.js` 全项 C# 智能提示回归通过。
+- [x] **M21-02** 实现三模式 `.wowui` 格式化器 `WowUiFormatter`：`textDocument/formatting`（整文档，幂等）、`textDocument/rangeFormatting`（选区）与 `textDocument/onTypeFormatting`（输入 `;`、`}`、`\n` 即时自动格式化），统一覆盖指令区、C# 脚本区、模板区与 `<style>` CSS/LESS 区。完成于 2026-12-19；验证：`csharp-format-features-e2e.test.js`（`;`/`}`/`\n`/选区/全文档幂等）与 `build-vsix.ps1` 第 4 步实机 `;` 格式化往返通过。
+- [x] **M21-03** 补齐现代编辑器增强能力：`textDocument/documentHighlight`（C#/CSS 同符号高亮）、`textDocument/foldingRange`（指令/区块/方法/模板/样式折叠）、`textDocument/prepareRename` + `textDocument/rename`（`F2` 跨区安全重命名，含 CSS 类名 `<template>` ↔ `<style>` 同步重命名），以及新增 `Generate event handler method`（自动对齐当前文件缩进）与 `Organize and sort '@using' directives` CodeActions。完成于 2026-12-19；验证：`csharp-format-features-e2e.test.js` 全部通过。
+- [x] **M21-04** 双端扩展升级：VS Code v0.3.2（`tooling/vscode-wowui/extension.js`）接入全部格式化、高亮、折叠与重命名 Provider 并打包 `wowui-vscode-0.3.2*.vsix`；Visual Studio VSIX v0.3.2（`tooling/vs-wowui`）内嵌最新 Native AOT `wowui-lsp.exe` v0.4.0（`5.26 MB`）与 `preview\wowui-preview-host.exe` 并扩展 `build-vsix.ps1` 第 4 步实机能力与 `;` 格式化往返校验。完成于 2026-12-19；验证：`.\tooling\vs-wowui\build-vsix.ps1` 全 4 步 PASS（`artifacts/vsix/WowUI.VisualStudio.vsix` v0.3.2.219782820，9.24 MB，41 OPC 条目，0 警告）。
+- [x] **M21-05** 全量自动化测试、AOT 预算门禁、VS 2026 实机验证与文档同步。完成于 2026-12-19；验证：`.\build\verify.ps1` PASS（完整重建 0 警告 0 错误、`WowUI.Tests` 1,086/1,086 PASS、无头演示通过）；`tests/WowUI.PreviewHost.Tests` 4/4 PASS；`.\build\check-aot-budget.ps1 -Target wowui-lsp -NoPublish` PASS（**0 IL 警告、`5.26 MB <= 5.50 MB`、冷启动中位 `27.1 ms <= 80.0 ms`**）；VS Code `bun test` **24/24 PASS（422 项断言，3.24s）**；已在真实 **Visual Studio Enterprise 2026 Insiders (`18.14.12515.351`)** 经 `VSIXInstaller /quiet`（退出码 `0`）原地升级 `v0.3.2.219782820` 并完成实机键入验收：输入 `int total=ClickCount.Value+1;` 即时触发 `textDocument/onTypeFormatting` 自动格式化为 `int total = ClickCount.Value + 1;`，`items.` 与 `DateTime.` 均实时弹出原生 C# 智能提示，`Ctrl+K, Ctrl+D` 触发 `textDocument/formatting` 整理全文档，LSP 日志记录 `completion`/`onTypeFormatting`/`formatting`/`foldingRange`/`documentHighlight`/`codeAction` 且 **0 报错**，3 张 `2576×1408` 实机截屏（`artifacts/verify/vs2026-m21-*.png`）人工目检通过。注：VS Code 桌面 GUI 手工键入未实测（本机无 `code` CLI，已由 Bun 自动化 E2E 覆盖）。
+
+---
+
 ## M20 `WowUI.Lucide.Icons` 原生 GPU 矢量图标库（Lucide `v1.94.0`）
 
 - [x] **M20-01** 新增 `src/WowUI.Lucide.Icons`（零 `WowUI.AntDesign` 依赖、零反射、零 `System.Xml` 运行时依赖，完整移植并兼容 [lucide.dev/icons](https://lucide.dev/icons) 官方 `v1.94.0` 全量 **2,199 个图标 + 325 个官方别名**，附 ISC + Feather MIT 归属声明 `THIRD-PARTY-NOTICES.md` 与可复现离线同步脚本 `tools/Sync-LucideIcons.ps1`）：基于 WowUI 原生 `WowComponent` + 挂载作用域惰性 `Signal<T>` + `ElementTag.Path` / `VectorPathTable` + `[DesignToken]` `LucideIconToken`（源生成 `LucideIconTokenPatch` 与独立 `LucideIconConfig`）+ `AnimationController` 旋转动画（遵循 `SeedToken.Motion`）实现；采用三层按需导入与 Native AOT 裁剪架构（独立零注册表图标类 `LucideHouse`/`LucideSearch` 等自动全量 Tree-Shaking、受控子集动态查找 `LucideIconRegistry`、独立命名空间按需全量目录 `WowUI.Lucide.Icons.Catalog.LucideIconCatalog`），同时支持 `.wowui`（含 `@using Alias = WowUI.Lucide.Icons.LucideXxx;` 单图标按需导入）与纯 C# `DeclarativeUi`（`Lucide.Icon<T>` / `b.Lucide<T>`）双向互操作，并在 `samples/WowUI.Demo.Gallery` 接入 20 图标按需展示卡、补齐 `docs/LUCIDE_ICONS.md` 与 `tests/WowUI.Tests/LucideIconsTests.cs`。完成于 2026-12-18；验证：

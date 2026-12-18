@@ -55,6 +55,18 @@ public sealed record LspSignatureHelp(
     int ActiveSignature = 0,
     int ActiveParameter = 0);
 
+/// <summary>Formatting options sent by <c>textDocument/formatting</c>, <c>rangeFormatting</c>, and <c>onTypeFormatting</c>.</summary>
+public sealed record LspFormattingOptions(int TabSize = 4, bool InsertSpaces = true);
+
+/// <summary>Document highlight item returned by <c>textDocument/documentHighlight</c> (Kind: 1=Text, 2=Read, 3=Write).</summary>
+public sealed record LspDocumentHighlight(LspRange Range, int Kind = 1);
+
+/// <summary>Folding range returned by <c>textDocument/foldingRange</c>.</summary>
+public sealed record LspFoldingRange(int StartLine, int EndLine, string? Kind = null);
+
+/// <summary>Prepare-rename response payload returned by <c>textDocument/prepareRename</c>.</summary>
+public sealed record LspPrepareRenameResult(LspRange Range, string Placeholder);
+
 /// <summary>Markdown hover payload returned by <see cref="WowUiLanguageService.GetHover"/>.</summary>
 public sealed record LspHover(string Contents, LspRange? Range = null);
 
@@ -118,6 +130,10 @@ internal sealed record LspCompletionOptions(string[] TriggerCharacters);
 
 internal sealed record LspSignatureHelpOptions(string[] TriggerCharacters);
 
+internal sealed record LspDocumentOnTypeFormattingOptions(string FirstTriggerCharacter, string[] MoreTriggerCharacter);
+
+internal sealed record LspRenameOptions(bool PrepareProvider);
+
 internal sealed record LspSemanticTokensLegend(string[] TokenTypes, string[] TokenModifiers);
 
 internal sealed record LspSemanticTokensOptions(LspSemanticTokensLegend Legend, bool Full);
@@ -132,6 +148,12 @@ internal sealed record LspServerCapabilities(
     bool ReferencesProvider,
     bool DocumentSymbolProvider,
     bool CodeActionProvider,
+    bool DocumentFormattingProvider,
+    bool DocumentRangeFormattingProvider,
+    LspDocumentOnTypeFormattingOptions DocumentOnTypeFormattingProvider,
+    bool DocumentHighlightProvider,
+    bool FoldingRangeProvider,
+    LspRenameOptions RenameProvider,
     LspCompletionOptions CompletionProvider,
     LspSignatureHelpOptions SignatureHelpProvider,
     LspSemanticTokensOptions SemanticTokensProvider);
@@ -189,6 +211,12 @@ internal static class LspSymbolKind
 [JsonSerializable(typeof(LspParameterInformation))]
 [JsonSerializable(typeof(LspSignatureInformation))]
 [JsonSerializable(typeof(LspSignatureHelp))]
+[JsonSerializable(typeof(LspFormattingOptions))]
+[JsonSerializable(typeof(LspDocumentHighlight))]
+[JsonSerializable(typeof(IReadOnlyList<LspDocumentHighlight>))]
+[JsonSerializable(typeof(LspFoldingRange))]
+[JsonSerializable(typeof(IReadOnlyList<LspFoldingRange>))]
+[JsonSerializable(typeof(LspPrepareRenameResult))]
 [JsonSerializable(typeof(LspLocation))]
 [JsonSerializable(typeof(IReadOnlyList<LspLocation>))]
 [JsonSerializable(typeof(LspDiagnostic))]

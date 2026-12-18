@@ -7,7 +7,7 @@
     <TargetFramework>net472</TargetFramework>
     <RootNamespace>WowUI.VisualStudio</RootNamespace>
     <AssemblyName>WowUI.VisualStudio</AssemblyName>
-    <Version>0.3.1</Version>
+    <Version>0.3.2</Version>
     <!-- Automatically append a monotonic 4th revision segment (UTC seconds since 2020-01-01)
          to the intermediate extension.vsixmanifest on each build so VSIXInstaller upgrades
          in-place without requiring manual uninstallation. Pass -p:VsixAutoRevision=false
