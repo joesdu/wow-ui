@@ -25,7 +25,7 @@
 
 ## 2. 安装 NuGet 包
 
-WowUI 按清晰的分层发布 21 个库包（详见 [VERSIONING.md](VERSIONING.md)）。一个标准 Windows 桌面 `.wowui` + Ant Design 应用只需引用 3 个包：
+WowUI 按清晰的分层发布 27 个库包（详见 [VERSIONING.md](VERSIONING.md)）。一个标准 Windows 桌面 `.wowui` + Ant Design 应用只需引用 3 个包：
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
@@ -66,7 +66,7 @@ WowUI 按清晰的分层发布 21 个库包（详见 [VERSIONING.md](VERSIONING.
 ### 本地打包与离线验证（仓库内开发）
 
 ```powershell
-# 打包全部 21 个库到 artifacts/nupkgs/ 并自动执行独立外部消费者烟雾测试
+# 打包全部 27 个库到 artifacts/nupkgs/ 并自动执行独立外部消费者烟雾测试
 .\build\pack.ps1
 ```
 
@@ -181,7 +181,14 @@ while (window.PollEvents())
     pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
     if (pipeline.NeedsFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor))
     {
-        Win32NativeWindow.WaitForVsync();
+        if (OperatingSystem.IsWindows())
+        {
+            Win32NativeWindow.WaitForVsync();
+        }
+        else
+        {
+            window.WaitForEvents(8);
+        }
     }
     else
     {
@@ -295,6 +302,9 @@ dotnet publish samples/WowUI.Demo.Gallery -c Release -r win-x64 -o artifacts/aot
 ```powershell
 dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -p:WowUIVerifyTrimmed=true -o artifacts/trimmed/win-x64
 ```
+
+> [!WARNING]
+> **仓库外独立 NuGet 消费者注意**：本仓库内因 `Directory.Build.props` 在 `Restore` 前导入了 `WowUI.Core.props`，`-p:WowUICompilationMode=Aot|TrimmedJit` 与 `-p:WowUIVerifyTrimmed=true` 会直接生效；但在仓库外仅通过 `<PackageReference>` 引用的项目中，NuGet `Restore` 阶段会跳过 `nuget.g.props`（`ExcludeRestorePackageImports=true`），请显式使用 `-p:PublishAot=true` 或 `-p:PublishTrimmed=true -p:SelfContained=true -p:TrimMode=full`（或在 `.csproj` 中配置 `<PublishAot>true</PublishAot>`）。详见 [教程第 10 章 §10.5](tutorial/10-devtools-hotreload-aot-and-crossplatform.md)。
 
 ---
 

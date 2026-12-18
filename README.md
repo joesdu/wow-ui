@@ -15,6 +15,7 @@
 
 ## 开发须知
 
+- **从入门到精通教程**：[docs/tutorial/README.md](docs/tutorial/README.md)（10 章实战系列，从安装本地包、编写 `.wowui` 组件、构建桌面 APP 到组件库组合、复杂布局与 Native AOT 发布）
 - **执行计划**：[docs/ROADMAP.md](docs/ROADMAP.md)（任务顺序、状态、验收标准、技术债、待决策事项）
 - **架构设计**：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - **组件与图标指南**：[docs/COMPONENTS.md](docs/COMPONENTS.md) · [docs/LUCIDE_ICONS.md](docs/LUCIDE_ICONS.md)（Lucide v1.94.0 原生 GPU 矢量图标库）

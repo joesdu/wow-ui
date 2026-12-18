@@ -1,12 +1,12 @@
 # WowUI 版本策略、包分层与 Native AOT 兼容性保证（Versioning & Packaging）
 
-本文档定义 WowUI 的 **SemVer 2.0** 版本规范、21 个 NuGet 包的分层依赖拓扑、`WowUI.Compiler` 分析器传递约定、Native AOT / 裁剪兼容性承诺以及发布检查清单。
+本文档定义 WowUI 的 **SemVer 2.0** 版本规范、27 个 NuGet 包的分层依赖拓扑、`WowUI.Compiler` 分析器传递约定、Native AOT / 裁剪兼容性承诺以及发布检查清单。
 
 ---
 
 ## 1. SemVer 2.0 版本策略
 
-WowUI 严格遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本号在根目录 `Directory.Build.props` 的 `<Version>` 统一维护（所有 21 个 NuGet 包采用 **锁步版本（Lockstep Versioning）** 同步发布）：
+WowUI 严格遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本号在根目录 `Directory.Build.props` 的 `<Version>` 统一维护（所有 27 个 NuGet 包采用 **锁步版本（Lockstep Versioning）** 同步发布）：
 
 | 阶段 | 版本格式 | 兼容性承诺 |
 | :--- | :--- | :--- |
@@ -24,7 +24,7 @@ WowUI 严格遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本号�
 
 ## 2. NuGet 包分层与依赖图
 
-WowUI 将全部 21 个可打包库划分为 6 个清晰层次（`samples/*`、`tests/*`、`benchmarks/*`、`tooling/*` 与独立 AOT CLI `WowUI.LanguageServer` 均通过 `Directory.Build.props` 设为 `<IsPackable>false</IsPackable>`）：
+WowUI 将全部 27 个可打包库划分为 6 个清晰层次（`samples/*`、`tests/*`、`benchmarks/*`、`tooling/*` 与独立 AOT CLI `WowUI.LanguageServer` 均通过 `Directory.Build.props` 设为 `<IsPackable>false</IsPackable>`）：
 
 ```mermaid
 flowchart BT
@@ -60,6 +60,14 @@ flowchart BT
     CTRL --> LAYOUT
     CTRL --> PABS
     ANTD["WowUI.AntDesign"] --> CTRL
+    ANTDM["WowUI.AntDesign.Mobile"] --> CTRL
+    ANTDC["WowUI.AntDesign.Charts"] --> CTRL
+    ANTDX["WowUI.AntDesign.X"] --> ANTD
+    ANTDX --> CTRL
+    ANTDW3["WowUI.AntDesign.Web3"] --> ANTD
+    ANTDW3 --> CTRL
+    LUCIDE["WowUI.Lucide.Icons"] --> CTRL
+    ARC["WowUI.ArcDesign"] --> CTRL
 
     CCORE["WowUI.Compiler.Core"]
     COMP["WowUI.Compiler (Analyzer + buildTransitive)"]
@@ -77,7 +85,7 @@ flowchart BT
     DT --> RABS
 ```
 
-### 2.1 全量 21 个 NuGet 包清单
+### 2.1 全量 27 个 NuGet 包清单
 
 | 分层 | Package ID | TFM | `.snupkg` | 关键第三方依赖 | 职责 |
 | :--- | :--- | :--- | :-: | :--- | :--- |
@@ -96,7 +104,13 @@ flowchart BT
 | | `WowUI.Platform.Mobile` | `net11.0` | 是 | 无（传递 Impeller） | Android（`SurfaceView`/`ANativeWindow` + Vulkan/GLES 生命周期恢复）与 iOS（`UIView`/`CAMetalLayer` + 静态 `impeller.framework`），通过 `EnableMobileTargets=true` 开启条件目标 |
 | | `WowUI.Platform.Browser` | `net11.0` | 是 | 无（传递 Web） | Browser / WebAssembly 宿主（`SkiaWasmRenderBackend`、`[JSImport]`/`wowui-skwasm.js`、隐藏 `<input>` IME、字体加载与 ARIA 投影），通过 `EnableWasmTarget=true` 开启条件目标 |
 | **控件与组件库** | `WowUI.Controls` | `net11.0` | 是 | 无 | `ScrollView`、`VirtualListHost`、`OverlayPositioner`、`PortalOverlayManager`、`TextEditModel`、`DeclarativeUi` |
-| | `WowUI.AntDesign` | `net11.0` | 是 | 无（传递 `WowUI.Controls`） | Ant Design v5 25 套样式表、全量 Basic/Form/Feedback/Data Display 组件与 22 组组件 Token |
+| | `WowUI.AntDesign` | `net11.0` | 是 | 无（传递 `WowUI.Controls`） | Ant Design v5/v6 完整 70 组件（102 组 `.wowui` + `.wowui.cs`）、57 组组件 Token 与 86 个内置图标 |
+| | `WowUI.AntDesign.Mobile` | `net11.0` | 是 | 无（传递 `WowUI.Controls`，零桌面 AntD 依赖） | Ant Design Mobile v5 移动端 69 组件、`AdmThemeToken` 与 30 个移动端 GPU 矢量图标 |
+| | `WowUI.AntDesign.Charts` | `net11.0` | 是 | 无（传递 `WowUI.Controls`） | 纯 C# 原生 GPU 矢量图表库（37 族 / 42 个图表类、`ChartContainer`、`ChartThemeToken`） |
+| | `WowUI.AntDesign.X` | `net11.0` | 是 | 无（传递 `WowUI.AntDesign` / `WowUI.Controls`） | RICH AI 对话与 Agent 16 类组件及零反射流式 SDK（`XStream`/`XRequest`/`XAgent`/`XChatController`） |
+| | `WowUI.AntDesign.Web3` | `net11.0` | 是 | 无（传递 `WowUI.AntDesign` / `WowUI.Controls`） | Web3 多链 dApp 12 个组件、6 大链族适配器基类与离线 `Web3MockAdapter` |
+| | `WowUI.Lucide.Icons` | `net11.0` | 是 | 无（传递 `WowUI.Controls`） | Lucide `v1.94.0` 原生 GPU 矢量图标库（2,199 图标 + 325 别名，三层按需 Native AOT Tree-Shaking） |
+| | `WowUI.ArcDesign` | `net11.0` | 是 | 无（传递 `WowUI.Controls`） | 276 个 C+D 组件、OKLCH 8 强调色、Compact/AntD 圆角与 Dock/Workflow/EditorsPro/AI/Blocks/Mobile 模块 |
 | **编译器与工具** | `WowUI.Compiler.Core` | `netstandard2.0;net11.0` | 是 | 无 | `.wowui` 词法/语法/AST/LESS/CSS 属性目录与代码发射器 |
 | | `WowUI.Compiler` | `netstandard2.0`（分析器） | 否 | 无（内置全部 Core 源码） | Roslyn 增量源生成器（`analyzers/dotnet/cs/WowUI.Compiler.dll` + `buildTransitive/WowUI.Compiler.props`） |
 | | `WowUI.HotReload` | `net11.0` | 是 | 无 | Debug 双路径热重载（Release/AOT 静态裁剪） |
@@ -167,6 +181,6 @@ WowUI.Compiler.<version>.nupkg
    ```powershell
    .\build\pack.ps1
    ```
-   确认全部 21 个 `.nupkg` 与 20 个 `.snupkg` 产物完整、`WowUI.Compiler` 含 `analyzers/dotnet/cs/WowUI.Compiler.dll` 与 `buildTransitive/WowUI.Compiler.props`，且仓库外独立 `.NET 11` 消费者项目通过 `[NuGetSmoke] PASS`。
+   确认全部 27 个 `.nupkg` 与 26 个 `.snupkg` 产物完整、`WowUI.Compiler` 含 `analyzers/dotnet/cs/WowUI.Compiler.dll` 与 `buildTransitive/WowUI.Compiler.props`，且仓库外独立 `.NET 11` 消费者项目通过 `[NuGetSmoke] PASS`。
 5. **CI 多平台矩阵通过**：确认 `.github/workflows/ci.yml` 中零署名守卫、Windows x64 全量校验 + AOT + 打包、Linux/macOS 跨平台单测与 AOT `wowui-lsp` 发布、以及 VS Code 扩展 Bun CI 全部绿灯。
 6. **推送包与符号**：按包层级顺序推送 `artifacts/nupkgs/*.nupkg` 与 `*.snupkg`（经仓库维护者明确批准后执行）。
