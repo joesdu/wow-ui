@@ -23,8 +23,15 @@ dotnet build tooling/WowUI.PreviewHost/WowUI.PreviewHost.csproj -c Debug -warnas
 Set-Location tooling/vscode-wowui
 bun test
 
-# 3. 打包标准 OPC .vsix 归档（输出 wowui-vscode-0.3.0.vsix，已被 .gitignore 忽略）
+# 3. 打包标准 OPC .vsix 归档（默认自动递增三段式 SemVer Patch，如 wowui-vscode-0.3.219781600.vsix，不修改 package.json，已被 .gitignore 忽略）
 bun run scripts/package-vsix.js
+
+# 可选：内嵌 Native AOT wowui-lsp.exe（自动递增版本号会让 VS Code 解压到新版本目录，避免运行中 exe 的 Windows 文件锁）
+bun run scripts/package-vsix.js --bundle-lsp ..\..\artifacts\aot-lsp\win-x64\wowui-lsp.exe
+
+# 可选：打固定正式版（保留 package.json 原始版本或显式指定三段式版本号，用于发布）
+bun run scripts/package-vsix.js --no-auto-version
+bun run scripts/package-vsix.js --version 0.3.2
 ```
 
 > 注：语法文件唯一真源为 `tooling/grammars/wowui.tmLanguage.json`，`syntaxes/wowui.tmLanguage.json` 必须与其保持字节一致（由 `bun test` 与 `dotnet test` 双重校验）。

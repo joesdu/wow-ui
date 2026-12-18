@@ -23,13 +23,21 @@
 .PARAMETER OutputDir
     Optional directory where a copy of WowUI.VisualStudio.vsix is placed (default: artifacts/vsix).
 
+.PARAMETER VsixVersion
+    Optional explicit 2-to-4-part VSIX manifest version override (for example 0.3.2).
+
+.PARAMETER NoAutoRevision
+    Disable automatic monotonic 4th-segment VSIX revision stamping and use the exact version from source.extension.vsixmanifest.
+
 .EXAMPLE
     .\tooling\vs-wowui\build-vsix.ps1
 #>
 [CmdletBinding()]
 param(
     [switch]$SkipStage,
-    [string]$OutputDir = ''
+    [string]$OutputDir = '',
+    [string]$VsixVersion = '',
+    [switch]$NoAutoRevision
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,8 +47,16 @@ $repoRoot = Split-Path -Parent (Split-Path -Parent $vsDir)
 $stageScript = Join-Path $vsDir 'stage-lsp.ps1'
 $stagePreviewScript = Join-Path $vsDir 'stage-preview.ps1'
 $csprojPath = Join-Path $vsDir 'WowUI.VisualStudio.csproj'
+$sourceManifestPath = Join-Path $vsDir 'source.extension.vsixmanifest'
 $vsixPath = Join-Path $vsDir 'bin\Release\net472\WowUI.VisualStudio.vsix'
 $grammarsDir = Join-Path $repoRoot 'tooling\grammars'
+
+[xml]$sourceManifestDoc = Get-Content $sourceManifestPath -Raw
+$sourceNsMgr = New-Object System.Xml.XmlNamespaceManager($sourceManifestDoc.NameTable)
+$sourceNsMgr.AddNamespace('v', 'http://schemas.microsoft.com/developer/vsx-schema/2011')
+$baseManifestVersionText = $sourceManifestDoc.SelectSingleNode('/v:PackageManifest/v:Metadata/v:Identity/@Version', $sourceNsMgr).Value
+$baseManifestVersion = [System.Version]::Parse($baseManifestVersionText)
+$sourceManifestBeforeBytes = [System.IO.File]::ReadAllBytes($sourceManifestPath)
 
 if ($env:OS -ne 'Windows_NT') {
     Write-Error 'build-vsix.ps1 requires Windows (.NET Framework 4.7.2 + MSVC Native AOT).'
@@ -77,7 +93,22 @@ if ($LASTEXITCODE -ne 0) {
     Write-Error "dotnet restore failed with exit code $LASTEXITCODE."
     exit 1
 }
-& dotnet build $csprojPath -c Release -p:DeployExtension=false --no-incremental --no-restore -warnaserror -nologo
+$buildArgs = @(
+    'build', $csprojPath,
+    '-c', 'Release',
+    '-p:DeployExtension=false',
+    '--no-incremental',
+    '--no-restore',
+    '-warnaserror',
+    '-nologo'
+)
+if (-not [string]::IsNullOrWhiteSpace($VsixVersion)) {
+    $buildArgs += "-p:VsixVersion=$VsixVersion"
+}
+if ($NoAutoRevision) {
+    $buildArgs += '-p:VsixAutoRevision=false'
+}
+& dotnet @buildArgs
 if ($LASTEXITCODE -ne 0) {
     Write-Error "dotnet build failed with exit code $LASTEXITCODE."
     exit 1
@@ -132,13 +163,63 @@ try {
         throw "Invalid OPC [Content_Types].xml contains leading period in Extension attribute: $ctXml"
     }
 
-    # Check extension.vsixmanifest targets VS 2022/2026 [17.0,19.0) and lists MEF + pkgdef assets
+    # Check extension.vsixmanifest targets VS 2022/2026 [17.0,19.0), lists MEF + pkgdef assets,
+    # and matches catalog.json / manifest.json versions cleanly.
     $mfStream = $entryMap['extension.vsixmanifest'].Open()
     $mfReader = New-Object System.IO.StreamReader($mfStream)
     $mfXml = $mfReader.ReadToEnd()
     $mfReader.Dispose()
     if ($mfXml -notmatch 'Version="\[17\.0,19\.0\)"' -or $mfXml -notmatch 'Path="WowUI\.VisualStudio\.dll"' -or $mfXml -notmatch 'Path="WowUI\.VisualStudio\.pkgdef"') {
         throw "extension.vsixmanifest missing expected installation target or assets."
+    }
+
+    [xml]$builtManifestDoc = $mfXml
+    $builtNsMgr = New-Object System.Xml.XmlNamespaceManager($builtManifestDoc.NameTable)
+    $builtNsMgr.AddNamespace('v', 'http://schemas.microsoft.com/developer/vsx-schema/2011')
+    $builtVersionText = $builtManifestDoc.SelectSingleNode('/v:PackageManifest/v:Metadata/v:Identity/@Version', $builtNsMgr).Value
+    $builtVersion = [System.Version]::Parse($builtVersionText)
+
+    $catStream = $entryMap['catalog.json'].Open()
+    $catReader = New-Object System.IO.StreamReader($catStream)
+    $catJson = $catReader.ReadToEnd() | ConvertFrom-Json
+    $catReader.Dispose()
+
+    $manStream = $entryMap['manifest.json'].Open()
+    $manReader = New-Object System.IO.StreamReader($manStream)
+    $manJson = $manReader.ReadToEnd() | ConvertFrom-Json
+    $manReader.Dispose()
+
+    if ($manJson.version -ne $builtVersionText) {
+        throw "manifest.json version '$($manJson.version)' does not match extension.vsixmanifest version '$builtVersionText'."
+    }
+    foreach ($pkg in $catJson.packages) {
+        if ($pkg.version -ne $builtVersionText) {
+            throw "catalog.json package '$($pkg.id)' version '$($pkg.version)' does not match extension.vsixmanifest version '$builtVersionText'."
+        }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($VsixVersion)) {
+        if ($builtVersionText -ne $VsixVersion) {
+            throw "Expected explicit VSIX version '$VsixVersion', got '$builtVersionText'."
+        }
+    } elseif ($NoAutoRevision) {
+        if ($builtVersionText -ne $baseManifestVersionText) {
+            throw "Expected base VSIX version '$baseManifestVersionText' with -NoAutoRevision, got '$builtVersionText'."
+        }
+    } else {
+        if ($builtVersion.Revision -le 0 -or $builtVersion -le $baseManifestVersion) {
+            throw "Expected auto-incremented 4-part VSIX version strictly greater than '$baseManifestVersionText', got '$builtVersionText'."
+        }
+    }
+
+    $sourceManifestAfterBytes = [System.IO.File]::ReadAllBytes($sourceManifestPath)
+    if ($sourceManifestBeforeBytes.Length -ne $sourceManifestAfterBytes.Length) {
+        throw 'Build unexpectedly modified tracked source.extension.vsixmanifest.'
+    }
+    for ($i = 0; $i -lt $sourceManifestBeforeBytes.Length; $i++) {
+        if ($sourceManifestBeforeBytes[$i] -ne $sourceManifestAfterBytes[$i]) {
+            throw "Build unexpectedly modified tracked source.extension.vsixmanifest at byte $i."
+        }
     }
 
     # Verify bundled TextMate grammar & language config are byte-identical to tooling/grammars
@@ -160,7 +241,7 @@ try {
         }
     }
 
-    Write-Host ('    PASS - Verified {0} VSIX entries (manifest, OPC Content_Types, byte-identical grammars, {1:N2} MB AOT wowui-lsp.exe)' -f $zip.Entries.Count, ($entryMap['server/wowui-lsp.exe'].Length / 1MB)) -ForegroundColor Green
+    Write-Host ('    PASS - Verified {0} VSIX entries (v{1}, manifest/catalog/manifest.json synced, OPC Content_Types, byte-identical grammars, {2:N2} MB AOT wowui-lsp.exe)' -f $zip.Entries.Count, $builtVersionText, ($entryMap['server/wowui-lsp.exe'].Length / 1MB)) -ForegroundColor Green
 } finally {
     $zip.Dispose()
 }
@@ -565,5 +646,5 @@ public static class WowUiVsixContractResolver
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 $destVsix = Join-Path $OutputDir 'WowUI.VisualStudio.vsix'
 Copy-Item $vsixPath $destVsix -Force
-Write-Host ('VSIX BUILD & E2E VERIFICATION PASSED -> {0} ({1:N2} MB)' -f $destVsix, ($vsixSize / 1MB)) -ForegroundColor Green
+Write-Host ('VSIX BUILD & E2E VERIFICATION PASSED -> {0} (v{1}, {2:N2} MB)' -f $destVsix, $builtVersionText, ($vsixSize / 1MB)) -ForegroundColor Green
 exit 0

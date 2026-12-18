@@ -6,6 +6,46 @@ const path = require('path');
 const zlib = require('zlib');
 
 const EXTENSION_DIR = path.resolve(__dirname, '..');
+const STRICT_SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const MAX_INT32 = 2147483647;
+// Shared UTC 2020-01-01T00:00:00Z epoch with tooling/vs-wowui (valid through year 2088 within Int32).
+const AUTO_VERSION_EPOCH_SECONDS = 1577836800;
+let lastAutoPatch = 0;
+
+function parseStrictThreePartSemver(versionText, label) {
+  const text = String(versionText ?? '').trim();
+  const match = STRICT_SEMVER_RE.exec(text);
+  if (!match) {
+    throw new Error(`Invalid ${label} '${versionText}'. VS Code extensions require a strict 3-part numeric SemVer (Major.Minor.Patch, e.g. 0.3.1).`);
+  }
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  if (major > MAX_INT32 || minor > MAX_INT32 || patch > MAX_INT32) {
+    throw new Error(`Invalid ${label} '${versionText}'. Each numeric version segment must be <= ${MAX_INT32}.`);
+  }
+  return { major, minor, patch, text };
+}
+
+function resolvePackageVersion(baseVersion, options = {}) {
+  const base = parseStrictThreePartSemver(baseVersion, 'package.json version');
+
+  if (options.version !== undefined && options.version !== null && String(options.version).trim().length > 0) {
+    return parseStrictThreePartSemver(options.version, '--version').text;
+  }
+
+  if (options.autoVersion === false) {
+    return base.text;
+  }
+
+  const elapsedSeconds = Math.floor(Date.now() / 1000) - AUTO_VERSION_EPOCH_SECONDS;
+  const nextPatch = Math.max(base.patch + 1, elapsedSeconds, lastAutoPatch + 1);
+  if (nextPatch > MAX_INT32) {
+    throw new Error(`Computed auto-increment patch version '${nextPatch}' exceeds Int32.MaxValue (${MAX_INT32}).`);
+  }
+  lastAutoPatch = nextPatch;
+  return `${base.major}.${base.minor}.${nextPatch}`;
+}
 
 // Precomputed IEEE 802.3 CRC-32 lookup table
 const CRC_TABLE = new Uint32Array(256);
@@ -222,6 +262,8 @@ function readZipArchive(vsixBuffer) {
 function packageVsix(options = {}) {
   const pkgPath = path.join(EXTENSION_DIR, 'package.json');
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  const effectiveVersion = resolvePackageVersion(pkg.version, options);
+  const packagedPkg = { ...pkg, version: effectiveVersion };
 
   // Enforce canonical grammar and language-configuration byte-identity before packaging
   const canonicalGrammar = path.resolve(EXTENSION_DIR, '..', 'grammars', 'wowui.tmLanguage.json');
@@ -245,7 +287,6 @@ function packageVsix(options = {}) {
   }
 
   const relativeFiles = [
-    'package.json',
     'extension.js',
     'previewClient.js',
     'previewPanel.js',
@@ -267,7 +308,8 @@ function packageVsix(options = {}) {
 
   const entries = [
     { zipPath: '[Content_Types].xml', data: buildContentTypesXml(bundledServerZipPath) },
-    { zipPath: 'extension.vsixmanifest', data: buildVsixManifest(pkg) }
+    { zipPath: 'extension.vsixmanifest', data: buildVsixManifest(packagedPkg) },
+    { zipPath: 'extension/package.json', data: Buffer.from(`${JSON.stringify(packagedPkg, null, 2)}\n`, 'utf8') }
   ];
 
   for (const rel of relativeFiles) {
@@ -291,7 +333,7 @@ function packageVsix(options = {}) {
   const archiveBuffer = createZipArchive(entries);
   const outputPath = options.outputPath
     ? path.resolve(options.outputPath)
-    : path.join(EXTENSION_DIR, `${pkg.name}-${pkg.version}.vsix`);
+    : path.join(EXTENSION_DIR, `${pkg.name}-${effectiveVersion}.vsix`);
 
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   fs.writeFileSync(outputPath, archiveBuffer);
@@ -322,8 +364,17 @@ function packageVsix(options = {}) {
   if (/Extension="\./.test(contentTypesXml)) {
     throw new Error('VSIX verification failed: [Content_Types].xml Default Extension attributes must not start with a leading period (ECMA-376).');
   }
+  const archivedPkg = JSON.parse(unpacked.get('extension/package.json').toString('utf8'));
+  const archivedManifestXml = unpacked.get('extension.vsixmanifest').toString('utf8');
+  if (archivedPkg.version !== effectiveVersion) {
+    throw new Error(`VSIX verification failed: extension/package.json version '${archivedPkg.version}' != expected '${effectiveVersion}'.`);
+  }
+  if (!archivedManifestXml.includes(`Version="${xmlEscape(effectiveVersion)}"`)) {
+    throw new Error(`VSIX verification failed: extension.vsixmanifest missing expected Version="${effectiveVersion}".`);
+  }
 
   return {
+    version: effectiveVersion,
     outputPath,
     sizeBytes: archiveBuffer.length,
     entries: Array.from(unpacked.keys())
@@ -334,6 +385,8 @@ if (require.main === module) {
   const args = process.argv.slice(2);
   let outputPath = null;
   let bundleLspPath = null;
+  let version = null;
+  let autoVersion = true;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '-o' || args[i] === '--out') {
       if (!args[i + 1]) {
@@ -347,12 +400,23 @@ if (require.main === module) {
         process.exit(1);
       }
       bundleLspPath = args[++i];
+    } else if (args[i] === '--version') {
+      if (!args[i + 1]) {
+        console.error('Error: --version requires a 3-part SemVer string (e.g. 0.3.2).');
+        process.exit(1);
+      }
+      version = args[++i];
+    } else if (args[i] === '--no-auto-version') {
+      autoVersion = false;
+    } else {
+      console.error(`Error: unknown argument '${args[i]}'.`);
+      process.exit(1);
     }
   }
 
   try {
-    const result = packageVsix({ outputPath, bundleLspPath });
-    console.log(`Packaged VSIX: ${result.outputPath} (${result.sizeBytes} bytes, ${result.entries.length} entries)`);
+    const result = packageVsix({ outputPath, bundleLspPath, version, autoVersion });
+    console.log(`Packaged VSIX: ${result.outputPath} (v${result.version}, ${result.sizeBytes} bytes, ${result.entries.length} entries)`);
     for (const entry of result.entries) {
       console.log(`  - ${entry}`);
     }
@@ -362,4 +426,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { packageVsix, readZipArchive, createZipArchive };
+module.exports = { packageVsix, readZipArchive, createZipArchive, resolvePackageVersion };

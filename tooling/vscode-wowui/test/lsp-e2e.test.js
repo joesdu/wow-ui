@@ -331,6 +331,81 @@ describe('WowUI VS Code Extension & Grammar Schema', () => {
       if (fs.existsSync(tmpBundled)) fs.unlinkSync(tmpBundled);
     }
   });
+
+  test('package-vsix.js auto-increments strict 3-part SemVer without modifying source package.json and supports release overrides', () => {
+    const sourcePkgPath = path.join(EXT_DIR, 'package.json');
+    const sourcePkgBefore = fs.readFileSync(sourcePkgPath);
+    const basePkg = JSON.parse(sourcePkgBefore.toString('utf8'));
+    const [baseMajor, baseMinor, basePatch] = basePkg.version.split('.').map(Number);
+
+    const tmp1 = path.join(os.tmpdir(), `wowui-vscode-ver1-${Date.now()}.vsix`);
+    const tmp2 = path.join(os.tmpdir(), `wowui-vscode-ver2-${Date.now()}.vsix`);
+    const tmpFixed = path.join(os.tmpdir(), `wowui-vscode-fixed-${Date.now()}.vsix`);
+    const tmpOverride = path.join(os.tmpdir(), `wowui-vscode-override-${Date.now()}.vsix`);
+    const strictThreePart = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+    try {
+      const r1 = packageVsix({ outputPath: tmp1 });
+      const r2 = packageVsix({ outputPath: tmp2 });
+
+      expect(strictThreePart.test(r1.version)).toBe(true);
+      expect(strictThreePart.test(r2.version)).toBe(true);
+
+      const [m1, n1, p1] = r1.version.split('.').map(Number);
+      const [m2, n2, p2] = r2.version.split('.').map(Number);
+      expect(m1).toBe(baseMajor);
+      expect(n1).toBe(baseMinor);
+      expect(m2).toBe(baseMajor);
+      expect(n2).toBe(baseMinor);
+      expect(p1).toBeGreaterThan(basePatch);
+      expect(p2).toBeGreaterThan(p1);
+
+      // Verify both extension/package.json and extension.vsixmanifest inside the VSIX carry the auto version
+      const files1 = readZipArchive(fs.readFileSync(tmp1));
+      const archivedPkg1 = JSON.parse(files1.get('extension/package.json').toString('utf8'));
+      const manifest1 = files1.get('extension.vsixmanifest').toString('utf8');
+      expect(archivedPkg1.version).toBe(r1.version);
+      expect(manifest1).toContain(`Version="${r1.version}"`);
+
+      // CLI --no-auto-version keeps exact base version from source package.json
+      const fixedProc = Bun.spawnSync([
+        'bun', 'run', path.join(EXT_DIR, 'scripts', 'package-vsix.js'),
+        '--no-auto-version', '--out', tmpFixed
+      ]);
+      expect(fixedProc.exitCode).toBe(0);
+      const fixedFiles = readZipArchive(fs.readFileSync(tmpFixed));
+      const fixedPkg = JSON.parse(fixedFiles.get('extension/package.json').toString('utf8'));
+      expect(fixedPkg.version).toBe(basePkg.version);
+      expect(fixedFiles.get('extension.vsixmanifest').toString('utf8')).toContain(`Version="${basePkg.version}"`);
+
+      // CLI --version overrides cleanly with strict 3-part SemVer
+      const overrideProc = Bun.spawnSync([
+        'bun', 'run', path.join(EXT_DIR, 'scripts', 'package-vsix.js'),
+        '--version', '0.3.9', '--out', tmpOverride
+      ]);
+      expect(overrideProc.exitCode).toBe(0);
+      const overrideFiles = readZipArchive(fs.readFileSync(tmpOverride));
+      const overridePkg = JSON.parse(overrideFiles.get('extension/package.json').toString('utf8'));
+      expect(overridePkg.version).toBe('0.3.9');
+      expect(overrideFiles.get('extension.vsixmanifest').toString('utf8')).toContain('Version="0.3.9"');
+
+      // Invalid 4-part or prerelease versions are rejected
+      expect(() => packageVsix({ outputPath: tmpOverride, version: '0.3.1.123' })).toThrow(/3-part numeric SemVer/i);
+      expect(() => packageVsix({ outputPath: tmpOverride, version: '0.3.1-dev.1' })).toThrow(/3-part numeric SemVer/i);
+      const badCli = Bun.spawnSync([
+        'bun', 'run', path.join(EXT_DIR, 'scripts', 'package-vsix.js'),
+        '--version', '0.3.1.123', '--out', tmpOverride
+      ]);
+      expect(badCli.exitCode).not.toBe(0);
+
+      // Tracked source package.json remains byte-identical
+      expect(fs.readFileSync(sourcePkgPath).equals(sourcePkgBefore)).toBe(true);
+    } finally {
+      for (const f of [tmp1, tmp2, tmpFixed, tmpOverride]) {
+        if (fs.existsSync(f)) fs.unlinkSync(f);
+      }
+    }
+  });
   test('extension.js isSyncedDocument filters workspace files and ignores virtual/non-workspace schemes', () => {
     const mkUri = (str, scheme) => ({
       scheme,

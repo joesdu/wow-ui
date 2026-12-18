@@ -23,4 +23,13 @@ Visual Studio 2022 / 2026（`[17.0,19.0)` `amd64`）VSIX 扩展工程，与 VS C
 
 ## 在 Visual Studio IDE 中安装与调试
 
-双击 `artifacts\vsix\WowUI.VisualStudio.vsix` 即可安装到 Visual Studio 2022 / 2026（`amd64`）；打开任意 `.wowui` 文件后，点击编辑器最右侧竖向 **Preview** 按钮即可展开实时交互分栏预览。`tooling/vs-wowui/server/`、`bin/`、`obj/` 均已由 `.gitignore` 忽略不入库。
+双击 `artifacts\vsix\WowUI.VisualStudio.vsix` 即可安装或**直接覆盖升级**到 Visual Studio 2022 / 2026（`amd64`），无需先卸载旧版：每次构建（无论是 `build-vsix.ps1`、`dotnet build` 还是 VS IDE 内编译）都会自动在中间清单中附加单调递增的第 4 段修订号（如 `0.3.1.219781151`，基于 UTC 2020-01-01 起的秒数，且不修改仓库跟踪的 `source.extension.vsixmanifest`），从而让 `VSIXInstaller` 自动识别为更新版本并原地替换旧版。
+
+如需打包固定正式版本号（不含第 4 段自动修订号，例如发布到 Marketplace），可传入 `-NoAutoRevision` 或显式 `-VsixVersion`：
+
+```powershell
+.\tooling\vs-wowui\build-vsix.ps1 -NoAutoRevision
+.\tooling\vs-wowui\build-vsix.ps1 -VsixVersion 0.3.2
+```
+
+打开任意 `.wowui` 文件后，点击编辑器最右侧竖向 **Preview** 按钮即可展开实时交互分栏预览。`tooling/vs-wowui/server/`、`preview/`、`bin/`、`obj/` 均已由 `.gitignore` 忽略不入库。

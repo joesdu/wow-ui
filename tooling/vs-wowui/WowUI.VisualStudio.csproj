@@ -8,6 +8,11 @@
     <RootNamespace>WowUI.VisualStudio</RootNamespace>
     <AssemblyName>WowUI.VisualStudio</AssemblyName>
     <Version>0.3.1</Version>
+    <!-- Automatically append a monotonic 4th revision segment (UTC seconds since 2020-01-01)
+         to the intermediate extension.vsixmanifest on each build so VSIXInstaller upgrades
+         in-place without requiring manual uninstallation. Pass -p:VsixAutoRevision=false
+         or -p:VsixVersion=x.y.z for fixed release versions. -->
+    <VsixAutoRevision Condition="'$(VsixAutoRevision)' == ''">true</VsixAutoRevision>
     <GeneratePkgDefFile>false</GeneratePkgDefFile>
     <CreateVsixContainer>true</CreateVsixContainer>
     <DeployExtension>false</DeployExtension>
@@ -66,4 +71,62 @@
 
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
   <Import Project="$(VSToolsPath)\VSSDK\Microsoft.VsSDK.targets" Condition="'$(VSToolsPath)' != '' and Exists('$(VSToolsPath)\VSSDK\Microsoft.VsSDK.targets')" />
+
+  <!-- Stamp the intermediate extension.vsixmanifest (never the tracked source.extension.vsixmanifest)
+       before VsixUtil packages catalog.json / manifest.json / .vsix so every rebuild has a strictly
+       higher System.Version and upgrades in-place in Visual Studio without manual uninstall. -->
+  <Target Name="StampVsixManifestVersion"
+          AfterTargets="DetokenizeVsixManifestFile"
+          BeforeTargets="GetVsixSourceItems;CopyVsixManifestFile;GenerateResourcePackagesManifest;CreateVsixContainer;GetVsixDeploymentPath"
+          Condition="Exists('$(IntermediateVsixManifest)') and Exists('@(SourceVsixManifest)')">
+    <PropertyGroup>
+      <_VsixManifestNs>&lt;Namespace Prefix='v' Uri='http://schemas.microsoft.com/developer/vsx-schema/2011' /&gt;</_VsixManifestNs>
+    </PropertyGroup>
+
+    <XmlPeek XmlInputPath="@(SourceVsixManifest)"
+             Namespaces="$(_VsixManifestNs)"
+             Query="/v:PackageManifest/v:Metadata/v:Identity/@Version">
+      <Output TaskParameter="Result" PropertyName="_BaseVsixManifestVersion" />
+    </XmlPeek>
+
+    <Error Condition="'$(VsixVersion)' != '' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(VsixVersion)', '^\d+\.\d+(?:\.\d+){0,2}$'))"
+           Text="Invalid VsixVersion '$(VsixVersion)'. Visual Studio VSIX manifests require a 2-to-4-part numeric System.Version (for example 0.3.1 or 0.3.1.12345)." />
+
+    <PropertyGroup Condition="'$(VsixVersion)' != ''">
+      <_EffectiveVsixVersion>$(VsixVersion)</_EffectiveVsixVersion>
+    </PropertyGroup>
+
+    <PropertyGroup Condition="'$(VsixVersion)' == '' and '$(VsixAutoRevision)' == 'true'">
+      <_VsixThreePart>$([System.Text.RegularExpressions.Regex]::Match('$(_BaseVsixManifestVersion)', '^\d+\.\d+\.\d+').Value)</_VsixThreePart>
+      <_VsixTwoPart>$([System.Text.RegularExpressions.Regex]::Match('$(_BaseVsixManifestVersion)', '^\d+\.\d+').Value)</_VsixTwoPart>
+      <_BaseVsixVersionPrefix Condition="'$(_VsixThreePart)' != ''">$(_VsixThreePart)</_BaseVsixVersionPrefix>
+      <_BaseVsixVersionPrefix Condition="'$(_VsixThreePart)' == '' and '$(_VsixTwoPart)' != ''">$(_VsixTwoPart).0</_BaseVsixVersionPrefix>
+      <_VsixEpochSeconds>1577836800</_VsixEpochSeconds>
+      <_VsixNowUnix>$([System.DateTimeOffset]::UtcNow.ToUnixTimeSeconds())</_VsixNowUnix>
+      <_VsixElapsedSeconds>$([MSBuild]::Subtract($(_VsixNowUnix), $(_VsixEpochSeconds)))</_VsixElapsedSeconds>
+      <_VsixAutoRevisionNumber>$([System.Convert]::ToInt32($([System.Math]::Min(2147483647, $([System.Math]::Max(1, $(_VsixElapsedSeconds)))))))</_VsixAutoRevisionNumber>
+      <_EffectiveVsixVersion>$(_BaseVsixVersionPrefix).$(_VsixAutoRevisionNumber)</_EffectiveVsixVersion>
+    </PropertyGroup>
+
+    <PropertyGroup Condition="'$(VsixVersion)' == '' and '$(VsixAutoRevision)' != 'true'">
+      <_EffectiveVsixVersion>$(_BaseVsixManifestVersion)</_EffectiveVsixVersion>
+    </PropertyGroup>
+
+    <Error Condition="'$(_EffectiveVsixVersion)' == ''"
+           Text="Unable to determine effective VSIX version from '@(SourceVsixManifest)' (base version: '$(_BaseVsixManifestVersion)')." />
+
+    <XmlPeek XmlInputPath="$(IntermediateVsixManifest)"
+             Namespaces="$(_VsixManifestNs)"
+             Query="/v:PackageManifest/v:Metadata/v:Identity/@Version">
+      <Output TaskParameter="Result" PropertyName="_CurrentIntermediateVsixVersion" />
+    </XmlPeek>
+
+    <XmlPoke Condition="'$(_CurrentIntermediateVsixVersion)' != '$(_EffectiveVsixVersion)'"
+             XmlInputPath="$(IntermediateVsixManifest)"
+             Namespaces="$(_VsixManifestNs)"
+             Query="/v:PackageManifest/v:Metadata/v:Identity/@Version"
+             Value="$(_EffectiveVsixVersion)" />
+
+    <Message Importance="High" Text="WowUI.VisualStudio VSIX version: $(_EffectiveVsixVersion)" />
+  </Target>
 </Project>
