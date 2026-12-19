@@ -392,6 +392,43 @@ internal static class AssemblyMetadataScanner
                     ? $"public {kind} {simpleName}<{new string(',', typeParamCount - 1)}>"
                     : $"public {kind} {simpleName}";
 
+                var staticSlots = new List<IndexedSlot>();
+                var seenSlotNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var hasDeclaredSlotsAttr = false;
+                var attrHasDefaultSlot = false;
+                var attrHasDynamicSlots = false;
+
+                if (!isEnum && !isInterface)
+                {
+                    hasDeclaredSlotsAttr = TryReadDeclaredSlotsAttributes(
+                        reader,
+                        td,
+                        uri,
+                        emptyRange,
+                        out attrHasDefaultSlot,
+                        out attrHasDynamicSlots,
+                        staticSlots,
+                        seenSlotNames);
+
+                    // Merge conventional public writable WowSlot? "*Slot" properties (e.g. LeadingSlot -> "leading",
+                    // FooterSlot -> "footer") so portal-backed and pre-attribute NuGet assemblies still get named slot
+                    // completion and never suffer false-positive WOW030 diagnostics.
+                    for (var m = 0; m < members.Count; m++)
+                    {
+                        var mem = members[m];
+                        if (mem.Kind == ScriptMemberKind.Property
+                            && mem.IsPublic
+                            && !mem.IsStatic
+                            && mem.IsWritable
+                            && IsWowSlotTypeName(mem.TypeName)
+                            && TryInferSlotNameFromProperty(mem.Name, out var inferredSlot)
+                            && seenSlotNames.Add(inferredSlot))
+                        {
+                            staticSlots.Add(new IndexedSlot(inferredSlot, emptyRange, uri));
+                        }
+                    }
+                }
+
                 types.Add(new IndexedCSharpType(
                     Name: simpleName,
                     Kind: kind,
@@ -410,9 +447,11 @@ internal static class AssemblyMetadataScanner
                     TypeParamCount: typeParamCount,
                     HasExplicitConstructors: hasExplicitCtor,
                     HasPublicParameterlessConstructor: !hasExplicitCtor || hasPublicParamlessCtor,
-                    StaticSlots: null,
-                    HasDefaultSlot: true,
-                    HasDynamicSlots: false));
+                    StaticSlots: staticSlots.Count > 0 ? staticSlots : null,
+                    HasDefaultSlot: hasDeclaredSlotsAttr ? attrHasDefaultSlot : !isAbstract,
+                    HasDynamicSlots: hasDeclaredSlotsAttr && attrHasDynamicSlots,
+                    IsMetadata: true,
+                    HasKnownSlotMetadata: hasDeclaredSlotsAttr));
             }
 
             if (types.Count == 0) return null;
@@ -449,6 +488,132 @@ internal static class AssemblyMetadataScanner
             }
         }
         return !anyNonOptional;
+    }
+
+    private static bool TryReadDeclaredSlotsAttributes(
+        MetadataReader reader,
+        TypeDefinition td,
+        string uri,
+        LspRange emptyRange,
+        out bool hasDefaultSlot,
+        out bool hasDynamicSlots,
+        List<IndexedSlot> staticSlots,
+        HashSet<string> seenSlotNames)
+    {
+        hasDefaultSlot = false;
+        hasDynamicSlots = false;
+        var foundAny = false;
+
+        foreach (var attrHandle in td.GetCustomAttributes())
+        {
+            var ca = reader.GetCustomAttribute(attrHandle);
+            if (!IsWowDeclaredSlotsAttribute(reader, ca.Constructor))
+            {
+                continue;
+            }
+
+            try
+            {
+                var blob = reader.GetBlobReader(ca.Value);
+                if (blob.Length < 8 || blob.ReadUInt16() != 0x0001)
+                {
+                    continue;
+                }
+
+                var def = blob.ReadBoolean();
+                var dyn = blob.ReadBoolean();
+                var count = blob.ReadUInt32();
+
+                foundAny = true;
+                if (def) hasDefaultSlot = true;
+                if (dyn) hasDynamicSlots = true;
+
+                if (count != uint.MaxValue && count <= 256)
+                {
+                    for (uint i = 0; i < count; i++)
+                    {
+                        var slotName = blob.ReadSerializedString();
+                        if (!string.IsNullOrWhiteSpace(slotName))
+                        {
+                            var trimmed = slotName.Trim();
+                            if (seenSlotNames.Add(trimmed))
+                            {
+                                staticSlots.Add(new IndexedSlot(trimmed, emptyRange, uri));
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore malformed custom attribute blobs.
+            }
+        }
+
+        return foundAny;
+    }
+
+    private static bool IsWowDeclaredSlotsAttribute(MetadataReader reader, EntityHandle ctorHandle)
+    {
+        try
+        {
+            EntityHandle attrTypeHandle;
+            if (ctorHandle.Kind == HandleKind.MemberReference)
+            {
+                attrTypeHandle = reader.GetMemberReference((MemberReferenceHandle)ctorHandle).Parent;
+            }
+            else if (ctorHandle.Kind == HandleKind.MethodDefinition)
+            {
+                attrTypeHandle = reader.GetMethodDefinition((MethodDefinitionHandle)ctorHandle).GetDeclaringType();
+            }
+            else
+            {
+                return false;
+            }
+
+            if (attrTypeHandle.Kind == HandleKind.TypeReference)
+            {
+                var tr = reader.GetTypeReference((TypeReferenceHandle)attrTypeHandle);
+                return string.Equals(reader.GetString(tr.Name), "WowDeclaredSlotsAttribute", StringComparison.Ordinal)
+                    && string.Equals(reader.GetString(tr.Namespace), "WowUI.Core", StringComparison.Ordinal);
+            }
+
+            if (attrTypeHandle.Kind == HandleKind.TypeDefinition)
+            {
+                var td = reader.GetTypeDefinition((TypeDefinitionHandle)attrTypeHandle);
+                return string.Equals(reader.GetString(td.Name), "WowDeclaredSlotsAttribute", StringComparison.Ordinal)
+                    && string.Equals(reader.GetString(td.Namespace), "WowUI.Core", StringComparison.Ordinal);
+            }
+        }
+        catch
+        {
+            // Ignore unreadable metadata handles.
+        }
+
+        return false;
+    }
+
+    private static bool IsWowSlotTypeName(string typeName)
+    {
+        if (string.IsNullOrWhiteSpace(typeName)) return false;
+        var clean = typeName.Trim().TrimEnd('?');
+        return string.Equals(clean, "WowSlot", StringComparison.Ordinal)
+            || clean.EndsWith(".WowSlot", StringComparison.Ordinal);
+    }
+
+    private static bool TryInferSlotNameFromProperty(string propertyName, out string slotName)
+    {
+        slotName = string.Empty;
+        if (string.IsNullOrEmpty(propertyName)
+            || !propertyName.EndsWith("Slot", StringComparison.Ordinal)
+            || propertyName.Length <= 4
+            || string.Equals(propertyName, "DefaultSlot", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        slotName = propertyName[..^4].ToLowerInvariant();
+        return slotName.Length > 0;
     }
 
     private static string ResolveTypeName(MetadataReader reader, EntityHandle handle)

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using WowUI.Compiler.Core;
 using WowUI.LanguageServer;
 using Xunit;
 
@@ -700,6 +701,172 @@ public sealed class LanguageServerInteropTests
 
         // Unknown named slot on PageShell -> WOW030
         Assert.Contains(diags, d => d.Code == "WOW030" && d.Message.Contains("ghost", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ExternalNuGetAssembly_ArcWindowDeclaredSlotsMetadata_EliminatesFalseWOW030AndValidatesTypos()
+    {
+        // Verify compiler emits [WowDeclaredSlots] onto ArcWindow.wowui and omits it for slot-less components.
+        var emitterDoc = WowUiParser.Parse("SlotEmitterSample.wowui", """
+            @namespace Demo.Slots;
+            @component SlotEmitterSample() {
+                return (
+                    <div>
+                        <slot name="leading" />
+                        <slot />
+                        <slot name="actions" />
+                    </div>
+                );
+            }
+            """);
+        var emitted = WowUiCodeEmitter.EmitComponentCode(emitterDoc);
+        Assert.Contains("[global::WowUI.Core.WowDeclaredSlots(true, false, \"leading\", \"actions\")]", emitted, StringComparison.Ordinal);
+
+        var noSlotDoc = WowUiParser.Parse("LeafSample.wowui", """
+            @namespace Demo.Slots;
+            @component LeafSample() {
+                return (<div />);
+            }
+            """);
+        Assert.DoesNotContain("WowDeclaredSlots", WowUiCodeEmitter.EmitComponentCode(noSlotDoc), StringComparison.Ordinal);
+
+        // Scan the real compiled WowUI.ArcDesign.dll PE metadata (simulating an external NuGet consumer with no source files).
+        var arcDesignDll = typeof(WowUI.ArcDesign.ArcWindow).Assembly.Location;
+        Assert.True(File.Exists(arcDesignDll), $"Expected compiled ArcDesign assembly at {arcDesignDll}.");
+
+        var lsp = new WowUiLanguageService();
+        Assert.True(lsp.IndexMetadataAssembly(arcDesignDll));
+
+        const string shellSource = """
+            @namespace VelaShell.PluginHost;
+            @using WowUI.ArcDesign;
+
+            @component PluginHostShellWindow() {
+                return (
+                    <ArcWindow Title="Plugin Host">
+                        <div slot="leading"><text>Nav</text></div>
+                        <div slot="center"><text>Search</text></div>
+                        <div slot="actions"><text>Run</text></div>
+                        <div slot="toolbar"><text>Tools</text></div>
+                        <div slot="statusbar"><text>Ready</text></div>
+                        <div slot="nonexistent_typo"><text>Bad</text></div>
+                        <div slot=""><text>Complete</text></div>
+                        <text>Body</text>
+                    </ArcWindow>
+                );
+            }
+            """;
+
+        var shellUri = VirtualUri("external/PluginHostShellWindow.wowui");
+        var diags = lsp.OpenDocument(shellUri, shellSource, version: 1);
+
+        // Valid named slots from ArcWindow PE metadata must produce ZERO WOW030 diagnostics.
+        Assert.DoesNotContain(diags, d => d.Code == "WOW030" && d.Message.Contains("leading", StringComparison.Ordinal) && d.Message.StartsWith("Unknown slot 'leading'", StringComparison.Ordinal));
+        Assert.DoesNotContain(diags, d => d.Code == "WOW030" && d.Message.StartsWith("Unknown slot 'center'", StringComparison.Ordinal));
+        Assert.DoesNotContain(diags, d => d.Code == "WOW030" && d.Message.StartsWith("Unknown slot 'actions'", StringComparison.Ordinal));
+        Assert.DoesNotContain(diags, d => d.Code == "WOW030" && d.Message.StartsWith("Unknown slot 'toolbar'", StringComparison.Ordinal));
+        Assert.DoesNotContain(diags, d => d.Code == "WOW030" && d.Message.StartsWith("Unknown slot 'statusbar'", StringComparison.Ordinal));
+
+        // Genuine typo slot must still be caught with exact declared slots listed from PE metadata.
+        var typoDiag = Assert.Single(diags, d => d.Code == "WOW030");
+        Assert.Contains("nonexistent_typo", typoDiag.Message, StringComparison.Ordinal);
+        Assert.Contains("leading", typoDiag.Message, StringComparison.Ordinal);
+        Assert.Contains("actions", typoDiag.Message, StringComparison.Ordinal);
+        Assert.Contains("statusbar", typoDiag.Message, StringComparison.Ordinal);
+
+        // Named slot completion inside <ArcWindow> suggests all 5 PE-declared slots.
+        var slotPos = FindPosition(shellSource, "slot=\"\"", "slot=\"".Length);
+        var completions = lsp.GetCompletions(shellUri, slotPos);
+        Assert.Contains(completions, c => c.Label == "leading");
+        Assert.Contains(completions, c => c.Label == "center");
+        Assert.Contains(completions, c => c.Label == "actions");
+        Assert.Contains(completions, c => c.Label == "toolbar");
+        Assert.Contains(completions, c => c.Label == "statusbar");
+
+        // Hover over <ArcWindow> lists its named slots from PE metadata.
+        var hover = lsp.GetHover(shellUri, FindPosition(shellSource, "<ArcWindow", 3));
+        Assert.NotNull(hover);
+        Assert.Contains("leading", hover!.Contents, StringComparison.Ordinal);
+        Assert.Contains("actions", hover.Contents, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ExternalLegacyPeAssembly_WithoutWowDeclaredSlotsAttribute_InfersSlotPropertiesAndAvoidsFalseWOW030()
+    {
+        // Compile a temporary external DLL containing a component with LeadingSlot/ActionsSlot but NO [WowDeclaredSlots]
+        // attribute (simulating older NuGet packages such as 0.2.0-beta.2 or portal-backed pure-C# components).
+        const string legacyCs = """
+            using WowUI.Core;
+            namespace LegacyExt;
+            public class LegacyShell : WowComponent
+            {
+                public WowSlot? LeadingSlot { get; set; }
+                public WowSlot? ActionsSlot { get; set; }
+                protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables) => NodeId.None;
+            }
+            """;
+
+        var tmpDir = Path.Combine(Path.GetTempPath(), "wowui-legacy-pe-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var dllPath = Path.Combine(tmpDir, "LegacyExt.dll");
+            var parseOpts = Microsoft.CodeAnalysis.CSharp.CSharpParseOptions.Default.WithLanguageVersion(Microsoft.CodeAnalysis.CSharp.LanguageVersion.Preview);
+            var runtimeRefDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
+            var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create(
+                "LegacyExt",
+                [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(legacyCs, parseOpts)],
+                [
+                    Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+                    Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(Path.Combine(runtimeRefDir, "System.Runtime.dll")),
+                    Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(typeof(WowUI.Core.WowComponent).Assembly.Location)
+                ],
+                new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary));
+
+            using (var fs = File.Create(dllPath))
+            {
+                var emitRes = compilation.Emit(fs);
+                Assert.True(emitRes.Success, string.Join('\n', emitRes.Diagnostics));
+            }
+
+            var lsp = new WowUiLanguageService();
+            Assert.True(lsp.IndexMetadataAssembly(dllPath));
+
+            const string consumerWow = """
+                @namespace Demo.LegacyConsumer;
+                @using LegacyExt;
+
+                @component ConsumerView() {
+                    return (
+                        <LegacyShell>
+                            <div slot="leading"><text>L</text></div>
+                            <div slot="actions"><text>A</text></div>
+                            <div slot="custom_dynamic"><text>D</text></div>
+                            <div slot=""><text>C</text></div>
+                        </LegacyShell>
+                    );
+                }
+                """;
+
+            var consumerUri = VirtualUri("legacy/ConsumerView.wowui");
+            var diags = lsp.OpenDocument(consumerUri, consumerWow, version: 1);
+
+            // Unannotated external DLL must NOT trigger false-positive WOW030 errors.
+            Assert.DoesNotContain(diags, d => d.Code == "WOW030");
+
+            // Conventional *Slot properties are still inferred for editor autocomplete.
+            var slotPos = FindPosition(consumerWow, "slot=\"\"", "slot=\"".Length);
+            var completions = lsp.GetCompletions(consumerUri, slotPos);
+            Assert.Contains(completions, c => c.Label == "leading");
+            Assert.Contains(completions, c => c.Label == "actions");
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir))
+            {
+                Directory.Delete(tmpDir, recursive: true);
+            }
+        }
     }
 
     // =========================================================================

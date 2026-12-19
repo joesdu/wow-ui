@@ -76,7 +76,8 @@ internal sealed record IndexedCSharpType(
     IReadOnlyList<IndexedSlot>? StaticSlots = null,
     bool HasDefaultSlot = false,
     bool HasDynamicSlots = false,
-    bool IsMetadata = false);
+    bool IsMetadata = false,
+    bool HasKnownSlotMetadata = true);
 
 internal sealed record IndexedCSharpFile(
     string Uri,
@@ -2373,6 +2374,7 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
         }
 
         // 4. Inherited base-class properties & slots (depth <= 8)
+        var wowHasKnownSlotMetadata = true;
         CollectInheritedContractMembers(
             doc,
             doc.Namespace,
@@ -2385,7 +2387,8 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
             seenReadOnlyNames,
             seenSlotNames,
             ref hasDefaultSlot,
-            ref hasDynamicSlots);
+            ref hasDynamicSlots,
+            ref wowHasKnownSlotMetadata);
 
         var constructible = !hasAbstract && !hasStatic && (!hasExplicitCtor || hasPublicParamlessCtor);
         var typeParamCount = doc.Ast.TypeParams.Count;
@@ -2435,6 +2438,7 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
         var hasPublicParamlessCtor = false;
         var hasDefaultSlot = false;
         var hasDynamicSlots = false;
+        var hasKnownSlotMetadata = false;
         var typeParamCount = 0;
 
         for (var i = 0; i < parts.Count; i++)
@@ -2449,8 +2453,12 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
                 hasExplicitCtor = true;
                 if (part.HasPublicParameterlessConstructor) hasPublicParamlessCtor = true;
             }
-            if (part.HasDefaultSlot) hasDefaultSlot = true;
-            if (part.HasDynamicSlots) hasDynamicSlots = true;
+            if (!part.IsMetadata || part.HasKnownSlotMetadata)
+            {
+                hasKnownSlotMetadata = true;
+                if (part.HasDefaultSlot) hasDefaultSlot = true;
+                if (part.HasDynamicSlots) hasDynamicSlots = true;
+            }
             if (part.StaticSlots is not null)
             {
                 for (var s = 0; s < part.StaticSlots.Count; s++)
@@ -2484,7 +2492,16 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
             seenReadOnlyNames,
             seenSlotNames,
             ref hasDefaultSlot,
-            ref hasDynamicSlots);
+            ref hasDynamicSlots,
+            ref hasKnownSlotMetadata);
+
+        // External PE assemblies compiled without [WowDeclaredSlots] do not carry closed-world slot metadata:
+        // keep inferred *Slot completions available while disabling false-positive WOW030 diagnostics.
+        if (!hasKnownSlotMetadata)
+        {
+            hasDefaultSlot = true;
+            hasDynamicSlots = true;
+        }
 
         var constructible = !hasAbstract && !hasStatic && (!hasExplicitCtor || hasPublicParamlessCtor);
 
@@ -2520,7 +2537,8 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
         HashSet<string> seenReadOnlyNames,
         HashSet<string> seenSlotNames,
         ref bool hasDefaultSlot,
-        ref bool hasDynamicSlots)
+        ref bool hasDynamicSlots,
+        ref bool hasKnownSlotMetadata)
     {
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var depth = 0;
@@ -2574,8 +2592,12 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
                 for (var p = 0; p < baseParts.Count; p++)
                 {
                     var bp = baseParts[p];
-                    if (bp.HasDefaultSlot) hasDefaultSlot = true;
-                    if (bp.HasDynamicSlots) hasDynamicSlots = true;
+                    if (!bp.IsMetadata || bp.HasKnownSlotMetadata)
+                    {
+                        hasKnownSlotMetadata = true;
+                        if (bp.HasDefaultSlot) hasDefaultSlot = true;
+                        if (bp.HasDynamicSlots) hasDynamicSlots = true;
+                    }
                     if (bp.StaticSlots is not null)
                     {
                         for (var s = 0; s < bp.StaticSlots.Count; s++)

@@ -135,7 +135,7 @@ public static class WowUiCodeEmitter
         var baseListName = !hasBaseType && GetBuiltInThemeTokenExpr(tokenType) != null
             ? baseTypeName + ", global::WowUI.Style.IThemeableComponent"
             : baseTypeName;
-        EmitClassDeclarationHeader(sb, doc, baseListName, hasTypeParams, emitDeclLines);
+        EmitClassDeclarationHeader(sb, doc, baseListName, hasTypeParams, emitDeclLines, emitSlotMetadata: true);
         sb.Append("{\n");
         if (!hasTypeParams)
         {
@@ -367,7 +367,7 @@ public static class WowUiCodeEmitter
             sb.Append('\n');
         }
 
-        EmitClassDeclarationHeader(sb, doc, baseTypeName, hasTypeParams, emitDeclLines);
+        EmitClassDeclarationHeader(sb, doc, baseTypeName, hasTypeParams, emitDeclLines, emitSlotMetadata: false);
         sb.Append("{\n");
         if (!hasTypeParams)
         {
@@ -813,13 +813,106 @@ public static class WowUiCodeEmitter
         sb.Append("namespace ").Append(doc.Namespace).Append(";\n\n");
     }
 
+    private static void EmitDeclaredSlotsAttribute(StringBuilder sb, WowUiDocument doc)
+    {
+        if (doc.TemplateRootNodes.Count == 0)
+        {
+            return;
+        }
+
+        var hasDefaultSlot = false;
+        var namedSlots = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        CollectTemplateSlots(doc.TemplateRootNodes, namedSlots, seen, ref hasDefaultSlot);
+
+        if (!hasDefaultSlot && namedSlots.Count == 0)
+        {
+            return;
+        }
+
+        sb.Append("[global::WowUI.Core.WowDeclaredSlots(")
+          .Append(hasDefaultSlot ? "true" : "false")
+          .Append(", false");
+        for (var i = 0; i < namedSlots.Count; i++)
+        {
+            sb.Append(", \"").Append(EscapeString(namedSlots[i])).Append('"');
+        }
+        sb.Append(")]\n");
+    }
+
+    private static void CollectTemplateSlots(
+        List<WowTemplateNode> nodes,
+        List<string> namedSlots,
+        HashSet<string> seen,
+        ref bool hasDefaultSlot)
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
+            if (node is WowSlotNode slot)
+            {
+                if (string.IsNullOrWhiteSpace(slot.Name))
+                {
+                    hasDefaultSlot = true;
+                }
+                else
+                {
+                    var name = slot.Name!.Trim();
+                    if (seen.Add(name))
+                    {
+                        namedSlots.Add(name);
+                    }
+                }
+
+                if (slot.FallbackChildren.Count > 0)
+                {
+                    CollectTemplateSlots(slot.FallbackChildren, namedSlots, seen, ref hasDefaultSlot);
+                }
+            }
+            else if (node is WowTemplateElement elem && elem.ChildNodes.Count > 0)
+            {
+                CollectTemplateSlots(elem.ChildNodes, namedSlots, seen, ref hasDefaultSlot);
+            }
+            else if (node is WowIfNode ifNode)
+            {
+                for (var b = 0; b < ifNode.Branches.Count; b++)
+                {
+                    if (ifNode.Branches[b].Body.Count > 0)
+                    {
+                        CollectTemplateSlots(ifNode.Branches[b].Body, namedSlots, seen, ref hasDefaultSlot);
+                    }
+                }
+            }
+            else if (node is WowForNode forNode && forNode.Body.Count > 0)
+            {
+                CollectTemplateSlots(forNode.Body, namedSlots, seen, ref hasDefaultSlot);
+            }
+            else if (node is WowSwitchNode switchNode)
+            {
+                for (var c = 0; c < switchNode.Cases.Count; c++)
+                {
+                    if (switchNode.Cases[c].Body.Count > 0)
+                    {
+                        CollectTemplateSlots(switchNode.Cases[c].Body, namedSlots, seen, ref hasDefaultSlot);
+                    }
+                }
+            }
+        }
+    }
+
     private static void EmitClassDeclarationHeader(
         StringBuilder sb,
         WowUiDocument doc,
         string baseTypeName,
         bool hasTypeParams,
-        bool emitDeclLines)
+        bool emitDeclLines,
+        bool emitSlotMetadata)
     {
+        if (emitSlotMetadata)
+        {
+            EmitDeclaredSlotsAttribute(sb, doc);
+        }
+
         if (emitDeclLines && !doc.ComponentNameSpan.IsEmpty && !string.IsNullOrEmpty(doc.FilePath))
         {
             var sp = doc.ComponentNameSpan;

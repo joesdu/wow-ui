@@ -209,6 +209,10 @@ public sealed class WowUiLanguageService
     public void InitializeWorkspace(string? rootUriOrPath)
         => _workspace.ScanWorkspace(rootUriOrPath);
 
+    /// <summary>Indexes public types, members, and <see cref="WowUI.Core.WowDeclaredSlotsAttribute"/> metadata from a compiled .NET PE assembly.</summary>
+    public bool IndexMetadataAssembly(string dllPath)
+        => _workspace.IndexMetadataAssembly(dllPath);
+
     /// <summary>Opens or replaces a <c>.wowui</c>, <c>.cs</c>, <c>.css</c>, <c>.less</c>, or <c>.svg</c> document in memory and returns its diagnostics.</summary>
     public IReadOnlyList<LspDiagnostic> OpenDocument(string uri, string text, int version = 0)
     {
