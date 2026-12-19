@@ -104,11 +104,12 @@ public sealed class AdmIcon : AdmComponentBase
     /// <inheritdoc />
     protected override void BuildAdmStyles(StyleSheetBuilder css, in AdmThemeToken token)
     {
+        // Do not override CSS 'color' here so AdmIcon inherits semantic colors from parent
+        // controls (AdmRate, AdmToast, AdmResult, AdmNoticeBar, AdmErrorBlock, AdmButton, etc.).
         css.Rule(".adm-icon")
            .FlexRow()
            .JustifyCenter()
-           .AlignCenter()
-           .Color(token.ColorText);
+           .AlignCenter();
     }
 
     /// <inheritdoc />

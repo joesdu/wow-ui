@@ -118,12 +118,24 @@ public sealed class AdmPageIndicator : AdmComponentBase
            .BorderRadius(2f)
            .Background(token.ColorPrimary);
 
+        css.Rule(".adm-page-indicator-dot-active-vertical")
+           .Width(4f)
+           .Height(13f)
+           .BorderRadius(2f)
+           .Background(token.ColorPrimary);
+
         css.Rule(".adm-page-indicator-dot-white")
            .Background(new ColorRgba(255, 255, 255, 128));
 
         css.Rule(".adm-page-indicator-dot-white-active")
            .Width(13f)
            .Height(4f)
+           .BorderRadius(2f)
+           .Background(token.ColorWhite);
+
+        css.Rule(".adm-page-indicator-dot-white-active-vertical")
+           .Width(4f)
+           .Height(13f)
            .BorderRadius(2f)
            .Background(token.ColorWhite);
     }
@@ -146,12 +158,19 @@ public sealed class AdmPageIndicator : AdmComponentBase
                     var count = Total;
                     var active = Current;
                     var isWhite = Color == AdmPageIndicatorColor.White;
+                    var isVertical = Direction == AdmPageIndicatorDirection.Vertical;
                     inner.Repeat(count, i =>
                     {
                         var isActive = i == active;
-                        var dotClass = isWhite
-                            ? (isActive ? "adm-page-indicator-dot adm-page-indicator-dot-white-active" : "adm-page-indicator-dot adm-page-indicator-dot-white")
-                            : (isActive ? "adm-page-indicator-dot adm-page-indicator-dot-active" : "adm-page-indicator-dot");
+                        var dotClass = (isWhite, isActive, isVertical) switch
+                        {
+                            (true, true, true) => "adm-page-indicator-dot adm-page-indicator-dot-white-active-vertical",
+                            (true, true, false) => "adm-page-indicator-dot adm-page-indicator-dot-white-active",
+                            (true, false, _) => "adm-page-indicator-dot adm-page-indicator-dot-white",
+                            (false, true, true) => "adm-page-indicator-dot adm-page-indicator-dot-active-vertical",
+                            (false, true, false) => "adm-page-indicator-dot adm-page-indicator-dot-active",
+                            _ => "adm-page-indicator-dot"
+                        };
                         return Ui.Div(dotClass);
                     });
                 });

@@ -95,7 +95,7 @@ public sealed class AdmSideBar : AdmComponentBase
     private IReadOnlyList<AdmSideBarItem> _items = EmptyItems;
     private Signal<IReadOnlyList<AdmSideBarItem>>? _itemsSig;
 
-    private float _width = 104f;
+    private float _width = 118f;
     private Signal<float>? _widthSig;
 
     /// <inheritdoc />
@@ -131,7 +131,7 @@ public sealed class AdmSideBar : AdmComponentBase
         get => _widthSig is not null ? _widthSig.Value : _width;
         set
         {
-            var safe = float.IsFinite(value) && value > 0f ? value : 104f;
+            var safe = float.IsFinite(value) && value > 0f ? value : 118f;
             if (_widthSig is not null) _widthSig.Value = safe;
             _width = safe;
         }
@@ -171,9 +171,9 @@ public sealed class AdmSideBar : AdmComponentBase
         css.Rule(".adm-side-bar-item")
            .FlexRow()
            .AlignCenter()
-           .Gap(6f)
+           .Gap(4f)
            .Height(48f)
-           .Padding(0f, 12f)
+           .Padding(0f, 8f)
            .Background(token.ColorBox)
            .BorderWidth(0f)
            .Color(token.ColorText)

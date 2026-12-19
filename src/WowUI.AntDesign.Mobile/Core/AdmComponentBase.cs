@@ -489,13 +489,12 @@ public abstract class AdmWowComponentBase : WowComponent, IAdmComponent
             return;
         }
 
+        // Always re-apply once RootNode is live so source-generated RegisterGeneratedStyleSheet
+        // executes ApplyExtendedLayoutTree(arena, RootNode, in token) (which skips while RootNode.IsNone in OnBuilt).
         var ancestorCfg = AdmConfigContext.Resolve(Config, arena, root);
-        if (!ReferenceEquals(ancestorCfg, _resolvedConfig))
-        {
-            _resolvedConfig = ancestorCfg;
-            var theme = ancestorCfg.Theme;
-            ApplyTheme(arena, in theme, ancestorCfg.StyleCache);
-        }
+        _resolvedConfig = ancestorCfg;
+        var theme = ancestorCfg.Theme;
+        ApplyTheme(arena, in theme, ancestorCfg.StyleCache);
     }
 
     /// <inheritdoc />

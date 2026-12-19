@@ -1,5 +1,6 @@
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -204,6 +205,7 @@ public sealed class AdmPicker : AdmComponentBase
     private string? _title;
     private Signal<string?>? _titleSig;
 
+    private readonly NodeRef _overlayRef = new();
     private IReadOnlyList<string> _draftValue = Array.Empty<string>();
 
     /// <inheritdoc />
@@ -294,6 +296,11 @@ public sealed class AdmPicker : AdmComponentBase
     /// <inheritdoc />
     protected override void BuildAdmStyles(StyleSheetBuilder css, in AdmThemeToken token)
     {
+        css.Rule(".adm-picker-overlay")
+           .FlexColumn()
+           .JustifyContent((byte)JustifyContent.End)
+           .Background(token.ColorMask);
+
         css.Rule(".adm-picker-sheet")
            .FlexColumn()
            .Width(CssLength.Percent(100f))
@@ -337,34 +344,54 @@ public sealed class AdmPicker : AdmComponentBase
 
         var root = Ui.Div("adm-picker-host", b =>
         {
-            b.If(() => Visible, () => Ui.Div("adm-picker-sheet", sheet =>
-            {
-                sheet.Div("adm-picker-header", hdr =>
+            b.If(() => Visible, () => Ui.Div("adm-picker-overlay")
+                .Ref(_overlayRef)
+                .OnClick(Close)
+                .Child(Ui.Div("adm-picker-sheet", sheet =>
                 {
-                    hdr.Button(() => CancelText ?? ResolvedConfig.Strings.Cancel)
-                       .Class("adm-picker-btn adm-picker-btn-cancel")
-                       .OnClick(Close);
-                    hdr.Text(() => Title ?? string.Empty).Class("adm-picker-title");
-                    hdr.Button(() => ConfirmText ?? ResolvedConfig.Strings.Confirm)
-                       .Class("adm-picker-btn")
-                       .OnClick(Confirm);
-                });
+                    sheet.Div("adm-picker-header", hdr =>
+                    {
+                        hdr.Button(() => CancelText ?? ResolvedConfig.Strings.Cancel)
+                           .Class("adm-picker-btn adm-picker-btn-cancel")
+                           .OnClick(Close);
+                        hdr.Text(() => Title ?? string.Empty).Class("adm-picker-title");
+                        hdr.Button(() => ConfirmText ?? ResolvedConfig.Strings.Confirm)
+                           .Class("adm-picker-btn")
+                           .OnClick(Confirm);
+                    });
 
-                sheet.Component(() => new AdmPickerView())
-                     .Bind(v =>
-                     {
-                         v.Columns = Columns;
-                         v.Value = _draftValue;
-                         v.OnChange = vals =>
+                    sheet.Component(() => new AdmPickerView())
+                         .Bind(v =>
                          {
-                             _draftValue = vals;
-                             OnChange?.Invoke(vals);
-                         };
-                     });
-            }));
+                             v.Columns = Columns;
+                             v.Value = _draftValue;
+                             v.OnChange = vals =>
+                             {
+                                 _draftValue = vals;
+                                 OnChange?.Invoke(vals);
+                             };
+                         });
+                }).OnClick((RoutedEvent e) => e.StopPropagation())));
         });
 
         return ConfigureRoot(root, defaultRole: SemanticsRole.Dialog, defaultNameGetter: () => Title ?? "Picker");
+    }
+
+    /// <inheritdoc />
+    protected override void OnRootMounted(NodeArena arena, NodeId rootNode, ref DisposableBag disposables)
+    {
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            _ = Visible;
+            var ov = _overlayRef.Current;
+            if (!ov.IsNone && arena.IsAlive(ov))
+            {
+                ref var ext = ref LayoutStyleTable.Edit(arena, ov);
+                ext.Position = PositionType.Fixed;
+                ext.SetInset(LayoutLength.Px(0f));
+                ext.SetZIndex(1000);
+            }
+        }, ReactiveScheduler.Current));
     }
 
     private static string[] BuildDefaultSelection(

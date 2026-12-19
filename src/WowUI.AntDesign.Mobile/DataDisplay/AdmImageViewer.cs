@@ -26,6 +26,7 @@ public sealed class AdmImageViewer : AdmComponentBase
     private int _defaultIndex;
     private int _currentIndex;
     private Signal<int>? _currentIndexSig;
+    private readonly NodeRef _overlayRef = new();
 
     /// <inheritdoc />
     public override ComponentStyleKey StyleKey => ComponentKey;
@@ -228,10 +229,27 @@ public sealed class AdmImageViewer : AdmComponentBase
                         .OnClick(Next)
                         .Child(Ui.Component(() => new AdmIcon { Name = AdmIconName.RightOutline, Size = 20f, Color = ColorRgba.FromHex("#FFFFFF") })));
                 });
-            }));
+            }).Ref(_overlayRef));
         });
 
         return ConfigureRoot(root, defaultRole: SemanticsRole.Dialog, defaultNameGetter: () => "ImageViewer");
+    }
+
+    /// <inheritdoc />
+    protected override void OnRootMounted(NodeArena arena, NodeId rootNode, ref DisposableBag disposables)
+    {
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            _ = Visible;
+            var ov = _overlayRef.Current;
+            if (!ov.IsNone && arena.IsAlive(ov))
+            {
+                ref var ext = ref LayoutStyleTable.Edit(arena, ov);
+                ext.Position = PositionType.Fixed;
+                ext.SetInset(LayoutLength.Px(0f));
+                ext.SetZIndex(1100);
+            }
+        }, ReactiveScheduler.Current));
     }
 
     /// <inheritdoc />

@@ -170,6 +170,16 @@ public sealed class AdmFloatingPanel : AdmComponentBase
     /// <inheritdoc />
     protected override void OnRootMounted(NodeArena arena, NodeId rootNode, ref DisposableBag disposables)
     {
+        if (arena.IsAlive(rootNode))
+        {
+            ref var rootExt = ref LayoutStyleTable.Edit(arena, rootNode);
+            rootExt.Position = PositionType.Fixed;
+            rootExt.InsetLeft = LayoutLength.Px(0f);
+            rootExt.InsetRight = LayoutLength.Px(0f);
+            rootExt.InsetBottom = LayoutLength.Px(0f);
+            rootExt.SetZIndex(900);
+        }
+
         var body = _bodyRef.Current;
         if (!body.IsNone && arena.IsAlive(body))
         {

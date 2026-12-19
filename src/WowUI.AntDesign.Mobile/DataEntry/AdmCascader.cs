@@ -317,6 +317,7 @@ public sealed class AdmCascader : AdmComponentBase
 
     private string? _confirmText;
     private string? _cancelText;
+    private readonly NodeRef _overlayRef = new();
     private IReadOnlyList<string> _draftValue = Array.Empty<string>();
     private IReadOnlyList<AdmCascaderOption> _draftOptions = EmptyOptions;
 
@@ -409,6 +410,11 @@ public sealed class AdmCascader : AdmComponentBase
     /// <inheritdoc />
     protected override void BuildAdmStyles(StyleSheetBuilder css, in AdmThemeToken token)
     {
+        css.Rule(".adm-cascader-overlay")
+           .FlexColumn()
+           .JustifyContent((byte)JustifyContent.End)
+           .Background(token.ColorMask);
+
         css.Rule(".adm-cascader-sheet")
            .FlexColumn()
            .Width(CssLength.Percent(100f))
@@ -452,35 +458,55 @@ public sealed class AdmCascader : AdmComponentBase
 
         var root = Ui.Div("adm-cascader-host", b =>
         {
-            b.If(() => Visible, () => Ui.Div("adm-cascader-sheet", sheet =>
-            {
-                sheet.Div("adm-cascader-header", hdr =>
+            b.If(() => Visible, () => Ui.Div("adm-cascader-overlay")
+                .Ref(_overlayRef)
+                .OnClick(Close)
+                .Child(Ui.Div("adm-cascader-sheet", sheet =>
                 {
-                    hdr.Button(() => CancelText ?? ResolvedConfig.Strings.Cancel)
-                       .Class("adm-cascader-btn adm-cascader-btn-cancel")
-                       .OnClick(Close);
-                    hdr.Text(() => Title ?? string.Empty).Class("adm-cascader-title");
-                    hdr.Button(() => ConfirmText ?? ResolvedConfig.Strings.Confirm)
-                       .Class("adm-cascader-btn")
-                       .OnClick(Confirm);
-                });
+                    sheet.Div("adm-cascader-header", hdr =>
+                    {
+                        hdr.Button(() => CancelText ?? ResolvedConfig.Strings.Cancel)
+                           .Class("adm-cascader-btn adm-cascader-btn-cancel")
+                           .OnClick(Close);
+                        hdr.Text(() => Title ?? string.Empty).Class("adm-cascader-title");
+                        hdr.Button(() => ConfirmText ?? ResolvedConfig.Strings.Confirm)
+                           .Class("adm-cascader-btn")
+                           .OnClick(Confirm);
+                    });
 
-                sheet.Component(() => new AdmCascaderView())
-                     .Bind(v =>
-                     {
-                         v.Options = Options;
-                         v.Value = _draftValue;
-                         v.OnChange = (vals, opts) =>
+                    sheet.Component(() => new AdmCascaderView())
+                         .Bind(v =>
                          {
-                             _draftValue = vals;
-                             _draftOptions = opts;
-                             OnChange?.Invoke(vals, opts);
-                         };
-                     });
-            }));
+                             v.Options = Options;
+                             v.Value = _draftValue;
+                             v.OnChange = (vals, opts) =>
+                             {
+                                 _draftValue = vals;
+                                 _draftOptions = opts;
+                                 OnChange?.Invoke(vals, opts);
+                             };
+                         });
+                }).OnClick((RoutedEvent e) => e.StopPropagation())));
         });
 
         return ConfigureRoot(root, defaultRole: SemanticsRole.Dialog, defaultNameGetter: () => Title ?? "Cascader");
+    }
+
+    /// <inheritdoc />
+    protected override void OnRootMounted(NodeArena arena, NodeId rootNode, ref DisposableBag disposables)
+    {
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            _ = Visible;
+            var ov = _overlayRef.Current;
+            if (!ov.IsNone && arena.IsAlive(ov))
+            {
+                ref var ext = ref LayoutStyleTable.Edit(arena, ov);
+                ext.Position = PositionType.Fixed;
+                ext.SetInset(LayoutLength.Px(0f));
+                ext.SetZIndex(1000);
+            }
+        }, ReactiveScheduler.Current));
     }
 
     /// <inheritdoc />

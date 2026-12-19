@@ -130,17 +130,21 @@ public sealed class AdmWaterMark : AdmComponentBase
         }
     }
 
+    /// <summary>When true, pins the watermark across the full viewport (<see cref="PositionType.Fixed"/>).</summary>
+    public bool FullPage { get; set; }
+
     /// <inheritdoc />
     protected override void BuildAdmStyles(StyleSheetBuilder css, in AdmThemeToken token)
     {
         css.Rule(".adm-watermark")
            .FlexColumn()
+           .JustifyContent((byte)JustifyContent.SpaceAround)
            .Width(CssLength.Percent(100f))
-           .Height(CssLength.Percent(100f));
+           .Padding(12f, 8f);
 
         css.Rule(".adm-watermark-row")
            .FlexRow()
-           .JustifyContent(4)
+           .JustifyContent((byte)JustifyContent.SpaceAround)
            .AlignCenter()
            .Width(CssLength.Percent(100f));
 
@@ -205,8 +209,17 @@ public sealed class AdmWaterMark : AdmComponentBase
         {
             SemanticsTree.SetSemantics(arena, rootNode, isHidden: true);
             ref var ext = ref LayoutStyleTable.Edit(arena, rootNode);
-            ext.Position = PositionType.Absolute;
-            ext.SetInset(LayoutLength.Px(0f));
+            if (FullPage)
+            {
+                ext.Position = PositionType.Fixed;
+                ext.SetInset(LayoutLength.Px(0f));
+                ext.SetZIndex(800);
+            }
+            else
+            {
+                ext.Position = PositionType.Relative;
+                ext.MinHeight = LayoutLength.Px(140f);
+            }
         }
     }
 

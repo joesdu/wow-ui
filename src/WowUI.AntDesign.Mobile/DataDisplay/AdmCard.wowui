@@ -21,6 +21,7 @@
             <slot name="extra" />
           </div>
         </div>
+        <div class="adm-card-divider" />
       }
       <div class="adm-card-body" onClick={HandleBodyClick}>
         <slot />
@@ -43,8 +44,11 @@
   justify-content: space-between;
   min-height: 44px;
   padding: 12px 0px;
-  border-width: {token.HairlineWidth};
-  border-color: {token.ColorBorder};
+}
+.adm-card-divider {
+  width: 100%;
+  height: 1px;
+  background: {token.ColorBorder};
 }
 .adm-card-header-title {
   flex-direction: row;

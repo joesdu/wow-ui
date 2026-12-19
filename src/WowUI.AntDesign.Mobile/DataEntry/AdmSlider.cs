@@ -41,6 +41,12 @@ public sealed class AdmSlider : AdmComponentBase
     private Signal<bool>? _disabledSig;
 
     private readonly NodeRef _trackRef = new();
+    private readonly NodeRef _fillRef = new();
+    private readonly NodeRef _thumbStartRef = new();
+    private readonly NodeRef _thumbEndRef = new();
+    private bool _dragging;
+    private bool _draggingStartThumb;
+    private int _capturedPointerId = -1;
 
     /// <inheritdoc />
     public override ComponentStyleKey StyleKey => ComponentKey;
@@ -211,6 +217,7 @@ public sealed class AdmSlider : AdmComponentBase
         css.Rule(".adm-slider-thumb")
            .Width(24f)
            .Height(24f)
+           .Margin(new CssEdgeInsets(CssLength.Zero, CssLength.Zero, CssLength.Zero, CssLength.Px(-12f)))
            .BorderRadius(12f)
            .Background(token.ColorBackground)
            .Border(2f, token.ColorPrimary);
@@ -246,13 +253,18 @@ public sealed class AdmSlider : AdmComponentBase
             .ClassWhen("adm-slider-disabled", () => Disabled)
             .StateWhen(ElementStateFlags.Disabled, () => Disabled)
             .On(EventKind.PointerDown, HandleTrackPointerDown)
+            .On(EventKind.PointerMove, HandleTrackPointerMove)
+            .On(EventKind.PointerUp, HandleTrackPointerUp)
+            .On(EventKind.LostPointerCapture, HandleLostCapture)
             .Children(b =>
             {
                 b.Div("adm-slider-track", track =>
                 {
                     track.Div("adm-slider-fill")
+                         .Ref(_fillRef)
                          .StyleWhen(s => s.Width(CssLength.Percent(FillWidthPercent)));
-                    track.Div("adm-slider-thumb");
+                    track.If(() => Range, () => Ui.Div("adm-slider-thumb").Ref(_thumbStartRef));
+                    track.Div("adm-slider-thumb").Ref(_thumbEndRef);
                 }).Ref(_trackRef);
 
                 b.If(() => Ticks, () => Ui.Div("adm-slider-ticks", ticksRow =>
@@ -276,6 +288,59 @@ public sealed class AdmSlider : AdmComponentBase
             enabledGetter: () => !Disabled);
     }
 
+    /// <inheritdoc />
+    protected override void OnRootMounted(NodeArena arena, NodeId rootNode, ref DisposableBag disposables)
+    {
+        var track = _trackRef.Current;
+        if (!track.IsNone && arena.IsAlive(track))
+        {
+            LayoutStyleTable.Edit(arena, track).Position = PositionType.Relative;
+        }
+
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var startPct = FillStartPercent;
+            var widthPct = FillWidthPercent;
+            var endPct = Math.Clamp(startPct + widthPct, 0f, 100f);
+            var isRange = Range;
+
+            var fill = _fillRef.Current;
+            if (!fill.IsNone && arena.IsAlive(fill))
+            {
+                ref var fExt = ref LayoutStyleTable.Edit(arena, fill);
+                fExt.Position = PositionType.Absolute;
+                fExt.InsetTop = LayoutLength.Px(0f);
+                fExt.InsetLeft = LayoutLength.Percent(startPct);
+                arena.MarkDirty(fill, DirtyFlags.Layout | DirtyFlags.Paint);
+            }
+
+            if (isRange)
+            {
+                var startThumb = _thumbStartRef.Current;
+                if (!startThumb.IsNone && arena.IsAlive(startThumb))
+                {
+                    ref var sExt = ref LayoutStyleTable.Edit(arena, startThumb);
+                    sExt.Position = PositionType.Absolute;
+                    sExt.InsetTop = LayoutLength.Px(-10f);
+                    sExt.InsetLeft = LayoutLength.Percent(startPct);
+                    arena.GetLayoutSpec(startThumb).Margin = new EdgeInsets(0f, 0f, 0f, -12f);
+                    arena.MarkDirty(startThumb, DirtyFlags.Layout | DirtyFlags.Paint);
+                }
+            }
+
+            var endThumb = _thumbEndRef.Current;
+            if (!endThumb.IsNone && arena.IsAlive(endThumb))
+            {
+                ref var eExt = ref LayoutStyleTable.Edit(arena, endThumb);
+                eExt.Position = PositionType.Absolute;
+                eExt.InsetTop = LayoutLength.Px(-10f);
+                eExt.InsetLeft = LayoutLength.Percent(endPct);
+                arena.GetLayoutSpec(endThumb).Margin = new EdgeInsets(0f, 0f, 0f, -12f);
+                arena.MarkDirty(endThumb, DirtyFlags.Layout | DirtyFlags.Paint);
+            }
+        }, ReactiveScheduler.Current));
+    }
+
     private void HandleTrackPointerDown(RoutedEvent evt)
     {
         if (Disabled) return;
@@ -283,15 +348,24 @@ public sealed class AdmSlider : AdmComponentBase
         var track = _trackRef.Current;
         if (arena is null || track.IsNone || !arena.IsAlive(track)) return;
 
-        var box = arena.GetBoxModel(track).BorderBox;
+        var box = OverlayPositioner.ComputeNodeViewportRect(arena, track);
+        if (box.Width <= 0f) box = arena.GetBoxModel(track).BorderBox;
         if (box.Width <= 0f) return;
 
         var ratio = Math.Clamp((evt.PointerX - box.X) / box.Width, 0f, 1f);
         var raw = Min + ratio * (Max - Min);
+        _dragging = true;
+        if (!RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            _capturedPointerId = evt.PointerId;
+            arena.SetPointerCapture(RootNode, evt.PointerId);
+        }
+
         if (Range)
         {
             var cur = RangeValue;
-            if (MathF.Abs(raw - cur.Start) <= MathF.Abs(raw - cur.End))
+            _draggingStartThumb = MathF.Abs(raw - cur.Start) <= MathF.Abs(raw - cur.End);
+            if (_draggingStartThumb)
             {
                 SetRangeValue(raw, cur.End);
             }
@@ -304,6 +378,54 @@ public sealed class AdmSlider : AdmComponentBase
         {
             SetValue(raw);
         }
+    }
+
+    private void HandleTrackPointerMove(RoutedEvent evt)
+    {
+        if (!_dragging || Disabled) return;
+        var arena = MountedArena;
+        var track = _trackRef.Current;
+        if (arena is null || track.IsNone || !arena.IsAlive(track)) return;
+
+        var box = OverlayPositioner.ComputeNodeViewportRect(arena, track);
+        if (box.Width <= 0f) box = arena.GetBoxModel(track).BorderBox;
+        if (box.Width <= 0f) return;
+
+        var ratio = Math.Clamp((evt.PointerX - box.X) / box.Width, 0f, 1f);
+        var raw = Min + ratio * (Max - Min);
+        if (Range)
+        {
+            var cur = RangeValue;
+            if (_draggingStartThumb)
+            {
+                SetRangeValue(raw, cur.End);
+            }
+            else
+            {
+                SetRangeValue(cur.Start, raw);
+            }
+        }
+        else
+        {
+            SetValue(raw);
+        }
+    }
+
+    private void HandleTrackPointerUp(RoutedEvent evt)
+    {
+        if (!_dragging) return;
+        _dragging = false;
+        if (_capturedPointerId >= 0 && MountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            arena.ReleasePointerCapture(RootNode, _capturedPointerId);
+        }
+        _capturedPointerId = -1;
+    }
+
+    private void HandleLostCapture(RoutedEvent _)
+    {
+        _dragging = false;
+        _capturedPointerId = -1;
     }
 
     private float Snap(float raw)

@@ -1643,6 +1643,163 @@ public sealed class AntdMobileTests
     }
 
     // =========================================================================
+    // 7. Mobile GPU Audit Regression Tests (P0-1..3, P1-1..7, P2-1..3)
+    // =========================================================================
+
+    [Fact]
+    public void MobileAuditRegressions_FixedOverlays_InputTypingPassword_IconInheritance_RangeSlider_HalfRate_CalendarMonth()
+    {
+        var arena = new NodeArena();
+        var scheduler = ReactiveScheduler.Current;
+        var layout = new FlexLayoutEngine();
+        var cache = new StyleSheetCache();
+        var root = arena.CreateNode(ElementTag.Root, "root");
+        StyleResolver.SetInlineStyle(arena, root, new StyleDeclaration { Width = 390f, Height = 780f });
+        var ctx = new AdmConfigContext(theme: LightTheme, locale: AdmLocale.EnUS, styleCache: cache);
+        AdmConfigContext.SetForArena(arena, ctx);
+        using var ctxScope = ctx.EnterScope();
+        var baseline = arena.ActiveCount;
+
+        // 1. P0-1: Initial Visible=true .wowui overlays (AdmActionSheet, AdmDialog) & AdmSwitch apply extended layout on Mount
+        var actionSheet = new AdmActionSheet
+        {
+            Visible = true,
+            Actions = [new AdmActionSheetAction("a", "Share")]
+        };
+        actionSheet.Mount(arena, root);
+        scheduler.FlushFrame();
+        var sheetOverlay = FindNodeByClass(arena, actionSheet.RootNode, CssAtomRegistry.Intern("adm-action-sheet-overlay"));
+        Assert.False(sheetOverlay.IsNone);
+        Assert.Equal(PositionType.Fixed, LayoutStyleTable.For(arena).Get(arena, sheetOverlay).Position);
+        UnmountAndDispose(actionSheet, arena);
+
+        var dialog = new AdmDialog { Visible = true, Title = "Hi", Content = "Body" };
+        dialog.Mount(arena, root);
+        scheduler.FlushFrame();
+        var dlgOverlay = FindNodeByClass(arena, dialog.RootNode, CssAtomRegistry.Intern("adm-dialog-overlay"));
+        Assert.False(dlgOverlay.IsNone);
+        Assert.Equal(PositionType.Fixed, LayoutStyleTable.For(arena).Get(arena, dlgOverlay).Position);
+        UnmountAndDispose(dialog, arena);
+
+        var loadingSwitch = new AdmSwitch { Checked = true, Loading = true };
+        loadingSwitch.Mount(arena, root);
+        scheduler.FlushFrame();
+        Assert.Equal(51f, LayoutStyleTable.For(arena).Get(arena, loadingSwitch.RootNode).MinWidth.Value, precision: 1);
+        UnmountAndDispose(loadingSwitch, arena);
+
+        // 2. P0-2: AdmInput & AdmSearchBar real incremental typing + Backspace + Password visual masking
+        var input = new AdmInput { Type = AdmInputType.Password };
+        input.Mount(arena, root);
+        scheduler.FlushFrame();
+        foreach (var ch in "ABC")
+        {
+            arena.DispatchEvent(new RoutedEvent(EventKind.TextInput, input.InputNode) { Text = ch.ToString(), IsIncrementalTextInput = true });
+            scheduler.FlushFrame();
+        }
+        Assert.Equal("ABC", input.Value);
+        Assert.Equal("\u2022\u2022\u2022", arena.GetText(input.InputNode));
+        arena.DispatchEvent(new RoutedEvent(EventKind.KeyDown, input.InputNode) { KeyCode = (int)VirtualKey.Backspace });
+        scheduler.FlushFrame();
+        Assert.Equal("AB", input.Value);
+        Assert.Equal("\u2022\u2022", arena.GetText(input.InputNode));
+        UnmountAndDispose(input, arena);
+
+        var searchBar = new AdmSearchBar { Placeholder = "Search" };
+        searchBar.Mount(arena, root);
+        scheduler.FlushFrame();
+        var sbInput = FindFirstNodeByTag(arena, searchBar.RootNode, ElementTag.Input);
+        Assert.False(sbInput.IsNone);
+        foreach (var ch in "GPU")
+        {
+            arena.DispatchEvent(new RoutedEvent(EventKind.TextInput, sbInput) { Text = ch.ToString(), IsIncrementalTextInput = true });
+            scheduler.FlushFrame();
+        }
+        arena.DispatchEvent(new RoutedEvent(EventKind.KeyDown, sbInput) { KeyCode = (int)VirtualKey.Backspace });
+        scheduler.FlushFrame();
+        Assert.Equal("GP", searchBar.Value);
+        UnmountAndDispose(searchBar, arena);
+
+        // 3. P0-3: AdmIcon inherits parent CSS semantic color (e.g. gold in AdmRate, white in AdmToast)
+        var toast = new AdmToast();
+        toast.Mount(arena, root);
+        toast.Show("Saved", AdmToastIcon.Success, duration: 0);
+        scheduler.FlushFrame();
+        StyleResolver.ResolveTree(arena, root);
+        var toastIconNode = FindFirstNodeByTag(arena, toast.RootNode, ElementTag.Path);
+        Assert.False(toastIconNode.IsNone);
+        Assert.Equal(ColorRgba.FromHex("#FFFFFF").Packed, arena.GetVisualStyle(toastIconNode).TextColorRgba);
+        UnmountAndDispose(toast, arena);
+
+        // 4. P1-1 & P1-2: Pure C# overlays use PositionType.Fixed & AdmCalendarPicker syncs DisplayMonth from Value
+        var calPicker = new AdmCalendarPicker { Visible = true, Value = new DateOnly(2026, 12, 19) };
+        calPicker.Mount(arena, root);
+        scheduler.FlushFrame();
+        Assert.Equal(new DateOnly(2026, 12, 1), calPicker.DisplayMonth);
+        var calOverlay = FindNodeByClass(arena, calPicker.RootNode, CssAtomRegistry.Intern("adm-calendar-picker-overlay"));
+        Assert.False(calOverlay.IsNone);
+        Assert.Equal(PositionType.Fixed, LayoutStyleTable.For(arena).Get(arena, calOverlay).Position);
+        UnmountAndDispose(calPicker, arena);
+
+        var fp = new AdmFloatingPanel { Anchors = [120f, 300f] };
+        fp.Mount(arena, root);
+        scheduler.FlushFrame();
+        Assert.Equal(PositionType.Fixed, LayoutStyleTable.For(arena).Get(arena, fp.RootNode).Position);
+        Assert.Equal(0f, LayoutStyleTable.For(arena).Get(arena, fp.RootNode).InsetBottom.Value, precision: 1);
+        UnmountAndDispose(fp, arena);
+
+        // 5. P1-3: AdmSlider Range mode renders 2 thumbs with exact InsetLeft percentages
+        var rangeSlider = new AdmSlider { Range = true, Min = 0f, Max = 100f };
+        rangeSlider.SetRangeValue(25f, 80f);
+        rangeSlider.Mount(arena, root);
+        scheduler.FlushFrame();
+        StyleResolver.ResolveTree(arena, root);
+        layout.ComputeLayout(arena, root, 390f, 780f);
+        var thumbAtom = CssAtomRegistry.Intern("adm-slider-thumb");
+        var thumbCount = CountNodesByClass(arena, rangeSlider.RootNode, thumbAtom);
+        Assert.Equal(2, thumbCount);
+        var fillNode = FindNodeByClass(arena, rangeSlider.RootNode, CssAtomRegistry.Intern("adm-slider-fill"));
+        Assert.Equal(25f, LayoutStyleTable.For(arena).Get(arena, fillNode).InsetLeft.Value, precision: 1);
+        UnmountAndDispose(rangeSlider, arena);
+
+        // 6. P1-4: AdmRate renders clipped half-star wrapper for 3.5 with AllowHalf=true
+        var rate = new AdmRate { Count = 5, AllowHalf = true, Value = 3.5f };
+        rate.Mount(arena, root);
+        scheduler.FlushFrame();
+        Assert.False(FindNodeByClass(arena, rate.RootNode, CssAtomRegistry.Intern("adm-rate-half-clip")).IsNone);
+        UnmountAndDispose(rate, arena);
+
+        scheduler.FlushFrame();
+        Assert.Equal(baseline, arena.ActiveCount);
+    }
+
+    private static NodeId FindNodeByClass(NodeArena arena, NodeId current, ushort classAtom)
+    {
+        if (current.IsNone || !arena.IsAlive(current)) return NodeId.None;
+        if (arena.GetClassAtoms(current).Contains(classAtom)) return current;
+        var child = arena.GetTopology(current).FirstChild;
+        while (!child.IsNone)
+        {
+            var found = FindNodeByClass(arena, child, classAtom);
+            if (!found.IsNone) return found;
+            child = arena.GetTopology(child).NextSibling;
+        }
+        return NodeId.None;
+    }
+
+    private static int CountNodesByClass(NodeArena arena, NodeId current, ushort classAtom)
+    {
+        if (current.IsNone || !arena.IsAlive(current)) return 0;
+        var count = arena.GetClassAtoms(current).Contains(classAtom) ? 1 : 0;
+        var child = arena.GetTopology(current).FirstChild;
+        while (!child.IsNone)
+        {
+            count += CountNodesByClass(arena, child, classAtom);
+            child = arena.GetTopology(child).NextSibling;
+        }
+        return count;
+    }
+
+    // =========================================================================
     // Helpers
     // =========================================================================
 

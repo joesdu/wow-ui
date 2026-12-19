@@ -137,6 +137,11 @@ public sealed class AdmErrorBlock : AdmComponentBase
         css.Rule(".adm-error-block-full")
            .Height(CssLength.Percent(100f));
 
+        css.Rule(".adm-error-block-icon-empty").Color(token.ColorLight);
+        css.Rule(".adm-error-block-icon-busy").Color(token.ColorWarning);
+        css.Rule(".adm-error-block-icon-disconnected").Color(token.ColorDanger);
+        css.Rule(".adm-error-block-icon-default").Color(token.ColorPrimary);
+
         css.Rule(".adm-error-block-title")
            .FontSize(token.FontSizeLG)
            .FontWeight(500)
@@ -160,14 +165,19 @@ public sealed class AdmErrorBlock : AdmComponentBase
             .ClassWhen("adm-error-block-full", () => FullPage)
             .Children(b =>
             {
-                b.Component(() => new AdmIcon { Size = 56f })
-                 .Bind(icon => icon.Name = Status switch
-                 {
-                     AdmErrorBlockStatus.Empty => AdmIconName.PictureOutline,
-                     AdmErrorBlockStatus.Busy => AdmIconName.ExclamationCircleFill,
-                     AdmErrorBlockStatus.Disconnected => AdmIconName.CloseCircleFill,
-                     _ => AdmIconName.InformationCircleFill
-                 });
+                b.Div()
+                 .ClassWhen("adm-error-block-icon-empty", () => Status == AdmErrorBlockStatus.Empty)
+                 .ClassWhen("adm-error-block-icon-busy", () => Status == AdmErrorBlockStatus.Busy)
+                 .ClassWhen("adm-error-block-icon-disconnected", () => Status == AdmErrorBlockStatus.Disconnected)
+                 .ClassWhen("adm-error-block-icon-default", () => Status == AdmErrorBlockStatus.Default)
+                 .Child(Ui.Component(() => new AdmIcon { Size = 56f })
+                     .Bind(icon => icon.Name = Status switch
+                     {
+                         AdmErrorBlockStatus.Empty => AdmIconName.PictureOutline,
+                         AdmErrorBlockStatus.Busy => AdmIconName.ExclamationCircleFill,
+                         AdmErrorBlockStatus.Disconnected => AdmIconName.CloseCircleFill,
+                         _ => AdmIconName.InformationCircleFill
+                     }));
                 b.Text(() => ResolvedTitle).Class("adm-error-block-title");
                 b.Text(() => ResolvedDescription).Class("adm-error-block-desc");
                 b.Slot();

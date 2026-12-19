@@ -1,5 +1,6 @@
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -192,6 +193,8 @@ public sealed class AdmCalendarPicker : AdmComponentBase
     private Signal<(DateOnly Start, DateOnly End)?>? _rangeValueSig;
 
     private DateOnly _displayMonth = new(2026, 1, 1);
+    private bool _displayMonthExplicit;
+    private readonly NodeRef _overlayRef = new();
     private DateOnly? _draftValue;
     private (DateOnly Start, DateOnly End)? _draftRange;
 
@@ -210,6 +213,7 @@ public sealed class AdmCalendarPicker : AdmComponentBase
             {
                 _draftValue = Value;
                 _draftRange = RangeValue;
+                SyncDisplayMonthFromSelection();
             }
         }
     }
@@ -245,6 +249,7 @@ public sealed class AdmCalendarPicker : AdmComponentBase
             if (_valueSig is not null) _valueSig.Value = value;
             _value = value;
             _draftValue = value;
+            SyncDisplayMonthFromSelection();
         }
     }
 
@@ -257,11 +262,33 @@ public sealed class AdmCalendarPicker : AdmComponentBase
             if (_rangeValueSig is not null) _rangeValueSig.Value = value;
             _rangeValue = value;
             _draftRange = value;
+            SyncDisplayMonthFromSelection();
         }
     }
 
     /// <summary>Initial calendar month displayed when opened.</summary>
-    public DateOnly DisplayMonth { get => _displayMonth; set => _displayMonth = new DateOnly(value.Year, value.Month, 1); }
+    public DateOnly DisplayMonth
+    {
+        get => _displayMonth;
+        set
+        {
+            _displayMonth = new DateOnly(value.Year, value.Month, 1);
+            _displayMonthExplicit = true;
+        }
+    }
+
+    private void SyncDisplayMonthFromSelection()
+    {
+        if (_displayMonthExplicit) return;
+        if (_draftValue is { } d)
+        {
+            _displayMonth = new DateOnly(d.Year, d.Month, 1);
+        }
+        else if (_draftRange is { } r)
+        {
+            _displayMonth = new DateOnly(r.Start.Year, r.Start.Month, 1);
+        }
+    }
 
     /// <summary>Optional inclusive minimum selectable date.</summary>
     public DateOnly? Min { get; set; }
@@ -313,6 +340,11 @@ public sealed class AdmCalendarPicker : AdmComponentBase
     /// <inheritdoc />
     protected override void BuildAdmStyles(StyleSheetBuilder css, in AdmThemeToken token)
     {
+        css.Rule(".adm-calendar-picker-overlay")
+           .FlexColumn()
+           .JustifyContent((byte)JustifyContent.End)
+           .Background(token.ColorMask);
+
         css.Rule(".adm-calendar-picker-sheet")
            .FlexColumn()
            .Width(CssLength.Percent(100f))
@@ -348,50 +380,71 @@ public sealed class AdmCalendarPicker : AdmComponentBase
         _rangeValueSig = new Signal<(DateOnly, DateOnly)?>(_rangeValue, scheduler);
         _draftValue = _value;
         _draftRange = _rangeValue;
+        SyncDisplayMonthFromSelection();
 
         var root = Ui.Div("adm-calendar-picker-host", b =>
         {
-            b.If(() => Visible, () => Ui.Div("adm-calendar-picker-sheet", sheet =>
-            {
-                sheet.Div("adm-calendar-picker-header", hdr =>
+            b.If(() => Visible, () => Ui.Div("adm-calendar-picker-overlay")
+                .Ref(_overlayRef)
+                .OnClick(Close)
+                .Child(Ui.Div("adm-calendar-picker-sheet", sheet =>
                 {
-                    hdr.Button(() => CancelText ?? ResolvedConfig.Strings.Cancel)
-                       .Style(s => s.Background(new ColorRgba(0, 0, 0, 0)).BorderWidth(0f))
-                       .OnClick(Close);
-                    hdr.Text(() => Title ?? string.Empty).Class("adm-calendar-picker-title");
-                    hdr.Button()
-                       .Style(s => s.Background(new ColorRgba(0, 0, 0, 0)).BorderWidth(0f))
-                       .OnClick(Close)
-                       .Child(Ui.Component(() => new AdmIcon { Name = AdmIconName.CloseOutline, Size = 18f }));
-                });
-
-                sheet.Component(() => new AdmCalendarPickerView())
-                     .Bind(v =>
-                     {
-                         v.SelectionMode = SelectionMode;
-                         v.Value = _draftValue;
-                         v.RangeValue = _draftRange;
-                         v.DisplayMonth = DisplayMonth;
-                         v.Min = Min;
-                         v.Max = Max;
-                         v.OnChange = d => _draftValue = d;
-                         v.OnRangeChange = r => _draftRange = r;
-                     });
-
-                sheet.Div("adm-calendar-picker-footer", foot =>
-                {
-                    foot.Component(() => new AdmButton
+                    sheet.Div("adm-calendar-picker-header", hdr =>
                     {
-                        Color = AdmButtonColor.Primary,
-                        Block = true,
-                        Shape = AdmButtonShape.Rounded,
-                        OnClick = Confirm
-                    }).Bind(btn => btn.Text = ConfirmText ?? ResolvedConfig.Strings.Confirm);
-                });
-            }));
+                        hdr.Button(() => CancelText ?? ResolvedConfig.Strings.Cancel)
+                           .Style(s => s.Background(new ColorRgba(0, 0, 0, 0)).BorderWidth(0f))
+                           .OnClick(Close);
+                        hdr.Text(() => Title ?? string.Empty).Class("adm-calendar-picker-title");
+                        hdr.Button()
+                           .Style(s => s.Background(new ColorRgba(0, 0, 0, 0)).BorderWidth(0f))
+                           .OnClick(Close)
+                           .Child(Ui.Component(() => new AdmIcon { Name = AdmIconName.CloseOutline, Size = 18f }));
+                    });
+
+                    sheet.Component(() => new AdmCalendarPickerView())
+                         .Bind(v =>
+                         {
+                             v.SelectionMode = SelectionMode;
+                             v.Value = _draftValue;
+                             v.RangeValue = _draftRange;
+                             v.DisplayMonth = DisplayMonth;
+                             v.Min = Min;
+                             v.Max = Max;
+                             v.OnChange = d => _draftValue = d;
+                             v.OnRangeChange = r => _draftRange = r;
+                         });
+
+                    sheet.Div("adm-calendar-picker-footer", foot =>
+                    {
+                        foot.Component(() => new AdmButton
+                        {
+                            Color = AdmButtonColor.Primary,
+                            Block = true,
+                            Shape = AdmButtonShape.Rounded,
+                            OnClick = Confirm
+                        }).Bind(btn => btn.Text = ConfirmText ?? ResolvedConfig.Strings.Confirm);
+                    });
+                }).OnClick((RoutedEvent e) => e.StopPropagation())));
         });
 
         return ConfigureRoot(root, defaultRole: SemanticsRole.Dialog, defaultNameGetter: () => Title ?? "CalendarPicker");
+    }
+
+    /// <inheritdoc />
+    protected override void OnRootMounted(NodeArena arena, NodeId rootNode, ref DisposableBag disposables)
+    {
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            _ = Visible;
+            var ov = _overlayRef.Current;
+            if (!ov.IsNone && arena.IsAlive(ov))
+            {
+                ref var ext = ref LayoutStyleTable.Edit(arena, ov);
+                ext.Position = PositionType.Fixed;
+                ext.SetInset(LayoutLength.Px(0f));
+                ext.SetZIndex(1000);
+            }
+        }, ReactiveScheduler.Current));
     }
 
     /// <inheritdoc />

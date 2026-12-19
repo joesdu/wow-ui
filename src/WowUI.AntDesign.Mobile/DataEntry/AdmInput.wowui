@@ -21,8 +21,9 @@
       state:disabled={Disabled}
     >
       <input
+        ref={_inputNode}
         class="adm-input-element"
-        bind:value={BoundValue.Value}
+        tabindex={Disabled ? -1 : 0}
         state:disabled={Disabled}
       />
       @if (string.IsNullOrEmpty(BoundValue.Value) && !string.IsNullOrEmpty(Placeholder)) {

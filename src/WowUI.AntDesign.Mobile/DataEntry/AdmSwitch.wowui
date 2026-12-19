@@ -20,7 +20,10 @@
       state:loading={Loading}
       onClick={Toggle}
     >
-      <div class="adm-switch-inner">
+      <div
+        class="adm-switch-inner"
+        class:adm-switch-inner-end={Checked && string.IsNullOrEmpty(CheckedText)}
+      >
         @if (Checked && !string.IsNullOrEmpty(CheckedText)) {
           <text class="adm-switch-label">{CheckedText}</text>
         }
@@ -33,7 +36,7 @@
           }
         </div>
         @if (!Checked && !string.IsNullOrEmpty(UncheckedText)) {
-          <text class="adm-switch-label">{UncheckedText}</text>
+          <text class="adm-switch-label adm-switch-label-unchecked">{UncheckedText}</text>
         }
       </div>
     </button>
@@ -64,6 +67,9 @@
   width: 100%;
   gap: 4px;
 }
+.adm-switch-inner-end {
+  justify-content: flex-end;
+}
 .adm-switch-handle {
   flex-direction: row;
   justify-content: center;
@@ -77,6 +83,9 @@
   padding: 0px 4px;
   font-size: {token.FontSizeSM};
   color: {token.ColorWhite};
+}
+.adm-switch-label-unchecked {
+  color: {token.ColorTextSecondary};
 }
 .adm-switch-loading {
   font-size: {token.FontSizeXS};

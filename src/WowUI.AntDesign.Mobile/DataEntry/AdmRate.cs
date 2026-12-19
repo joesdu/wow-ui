@@ -1,6 +1,7 @@
 using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -150,18 +151,44 @@ public sealed class AdmRate : AdmComponentBase
             {
                 var count = Count;
                 var val = Value;
+                var halfEnabled = AllowHalf;
                 inner.Repeat(count, i =>
                 {
                     var starNumber = i + 1;
-                    var filled = val >= starNumber - (AllowHalf ? 0.5f : 0.001f);
-                    return Ui.Button()
-                        .Class(filled ? "adm-rate-star adm-rate-star-active" : "adm-rate-star")
-                        .OnClick(() => SelectValue(starNumber))
-                        .Child(Ui.Component(() => new AdmIcon
+                    var isFull = val >= starNumber - 0.001f;
+                    var isHalf = halfEnabled && !isFull && val >= starNumber - 0.5f;
+                    var btnRef = new NodeRef();
+                    var btn = Ui.Button()
+                        .Ref(btnRef)
+                        .Class(isFull ? "adm-rate-star adm-rate-star-active" : "adm-rate-star")
+                        .OnClick((RoutedEvent evt) =>
                         {
-                            Name = filled ? AdmIconName.StarFill : AdmIconName.StarOutline,
+                            if (halfEnabled && MountedArena is { } arena && !btnRef.Current.IsNone && arena.IsAlive(btnRef.Current) && evt.PointerX > 0f)
+                            {
+                                var box = OverlayPositioner.ComputeNodeViewportRect(arena, btnRef.Current);
+                                if (box.Width > 1f && evt.PointerX < box.X + box.Width * 0.5f)
+                                {
+                                    SelectValue(starNumber - 0.5f);
+                                    return;
+                                }
+                            }
+                            SelectValue(starNumber);
+                        });
+
+                    if (isHalf)
+                    {
+                        btn.Child(Ui.Component(() => new AdmHalfStarIcon()));
+                    }
+                    else
+                    {
+                        btn.Child(Ui.Component(() => new AdmIcon
+                        {
+                            Name = isFull ? AdmIconName.StarFill : AdmIconName.StarOutline,
                             Size = 22f
                         }));
+                    }
+
+                    return btn;
                 });
             });
         });
@@ -191,5 +218,71 @@ public sealed class AdmRate : AdmComponentBase
         _allowHalfSig = null;
         _allowClearSig = null;
         _readOnlySig = null;
+    }
+
+    /// <summary>Half-star composite icon overlaying a left-clipped gold <see cref="AdmIconName.StarFill"/> onto a muted <see cref="AdmIconName.StarOutline"/>.</summary>
+    private sealed class AdmHalfStarIcon : AdmComponentBase
+    {
+        public static readonly ComponentStyleKey HalfStarKey = ComponentStyleKey.Register("WowUI.AntDesign.Mobile.AdmHalfStarIcon");
+
+        private readonly NodeRef _clipRef = new();
+
+        public override ComponentStyleKey StyleKey => HalfStarKey;
+
+        protected override void BuildAdmStyles(StyleSheetBuilder css, in AdmThemeToken token)
+        {
+            css.Rule(".adm-rate-half-wrap")
+               .FlexRow()
+               .AlignCenter()
+               .JustifyCenter()
+               .Width(22f)
+               .Height(22f)
+               .Color(token.ColorLight);
+
+            css.Rule(".adm-rate-half-clip")
+               .FlexRow()
+               .AlignCenter()
+               .Width(11f)
+               .Height(22f)
+               .Color(ColorRgba.FromHex("#FFD21E"));
+        }
+
+        protected override UiNode Render()
+        {
+            var root = Ui.Div("adm-rate-half-wrap", b =>
+            {
+                b.Component(() => new AdmIcon { Name = AdmIconName.StarOutline, Size = 22f });
+                b.Div("adm-rate-half-clip", clip =>
+                {
+                    clip.Component(() => new AdmIcon { Name = AdmIconName.StarFill, Size = 22f })
+                        .Bind(_ => { });
+                }).Ref(_clipRef);
+            });
+            return ConfigureRoot(root, defaultRole: SemanticsRole.None);
+        }
+
+        protected override void OnRootMounted(NodeArena arena, NodeId rootNode, ref DisposableBag disposables)
+        {
+            if (arena.IsAlive(rootNode))
+            {
+                LayoutStyleTable.Edit(arena, rootNode).Position = PositionType.Relative;
+            }
+            var clip = _clipRef.Current;
+            if (!clip.IsNone && arena.IsAlive(clip))
+            {
+                ref var ext = ref LayoutStyleTable.Edit(arena, clip);
+                ext.Position = PositionType.Absolute;
+                ext.InsetLeft = LayoutLength.Px(0f);
+                ext.InsetTop = LayoutLength.Px(0f);
+                ext.SetOverflow(OverflowMode.Hidden);
+                var fillChild = arena.GetTopology(clip).FirstChild;
+                if (!fillChild.IsNone && arena.IsAlive(fillChild))
+                {
+                    ref var fExt = ref LayoutStyleTable.Edit(arena, fillChild);
+                    fExt.HasFlexShrink = true;
+                    fExt.FlexShrink = 0f;
+                }
+            }
+        }
     }
 }

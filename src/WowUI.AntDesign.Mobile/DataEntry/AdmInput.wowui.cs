@@ -31,10 +31,14 @@ public enum AdmInputType : byte
 public partial class AdmInput
 {
     private readonly TextEditModel _editModel = new(isMultiline: false);
+    private NodeId _inputNode = NodeId.None;
     private bool _syncing;
 
     /// <summary>Reactive two-way text value mirrored to the underlying <c>input</c> element.</summary>
     public Signal<string> BoundValue { get; } = new(string.Empty);
+
+    /// <summary>Underlying <c>&lt;input&gt;</c> node handle.</summary>
+    public NodeId InputNode => _inputNode;
 
     /// <summary>Underlying grapheme-safe <see cref="TextEditModel"/> supporting selection, Undo/Redo, and IME.</summary>
     public TextEditModel EditModel => _editModel;
@@ -92,26 +96,46 @@ public partial class AdmInput
         BoundValue.Value = _editModel.Text;
 
         var scheduler = ReactiveScheduler.Current;
+        var inputNode = _inputNode;
+
+        void SyncInputVisualText()
+        {
+            if (inputNode.IsNone || !arena.IsAlive(inputNode)) return;
+            var raw = BoundValue.Peek() ?? string.Empty;
+            var display = Type == AdmInputType.Password ? new string('\u2022', raw.Length) : raw;
+            arena.SetText(inputNode, display);
+        }
+
+        // Effect 1: External Value / Type / MaxLength / ReadOnly / Disabled prop changes -> sync model & visual text.
+        // Uses BoundValue.Peek() so internal typing updates to BoundValue never loop back and overwrite with stale Value.
         disposables.Add(new ReactiveEffect(() =>
         {
             _editModel.IsReadOnly = ReadOnly || Disabled;
             _editModel.MaxLength = MaxLength;
             var extVal = Value ?? string.Empty;
-            if (!_syncing && !string.Equals(extVal, BoundValue.Value, StringComparison.Ordinal))
+            _ = Type;
+            if (!_syncing && !string.Equals(extVal, BoundValue.Peek(), StringComparison.Ordinal))
             {
                 ApplyNormalizedValue(extVal, fireChange: false);
             }
+            SyncInputVisualText();
         }, scheduler));
 
+        // Effect 2: Direct BoundValue signal updates -> sync model, Value prop, visual text & OnChange.
         disposables.Add(new ReactiveEffect(() =>
         {
             var current = BoundValue.Value ?? string.Empty;
-            if (_syncing) return;
+            if (_syncing)
+            {
+                SyncInputVisualText();
+                return;
+            }
             if (Disabled || ReadOnly)
             {
                 _syncing = true;
                 try { BoundValue.Value = _editModel.Text; }
                 finally { _syncing = false; }
+                SyncInputVisualText();
                 return;
             }
 
@@ -119,7 +143,60 @@ public partial class AdmInput
             {
                 ApplyNormalizedValue(current, fireChange: true);
             }
+            SyncInputVisualText();
         }, scheduler));
+
+        if (!inputNode.IsNone && arena.IsAlive(inputNode))
+        {
+            void OnTextInput(RoutedEvent evt)
+            {
+                if (Disabled || ReadOnly) return;
+                var incoming = evt.Text ?? string.Empty;
+                var current = _editModel.Text;
+                var next = evt.IsIncrementalTextInput ? current + incoming : incoming;
+                ApplyNormalizedValue(next, fireChange: true);
+                SyncInputVisualText();
+                TextInputStateTable.For(arena).NotifyCaretActivity(arena, inputNode);
+                evt.PreventDefault();
+            }
+
+            void OnKeyDown(RoutedEvent evt)
+            {
+                if (Disabled) return;
+                var key = (VirtualKey)evt.KeyCode;
+                if (key == VirtualKey.Enter)
+                {
+                    SubmitEnter();
+                    evt.PreventDefault();
+                    return;
+                }
+
+                if (key == VirtualKey.Backspace && !ReadOnly)
+                {
+                    var current = _editModel.Text;
+                    if (current.Length > 0)
+                    {
+                        var trimLen = current.Length >= 2 && char.IsLowSurrogate(current[^1]) && char.IsHighSurrogate(current[^2]) ? 2 : 1;
+                        ApplyNormalizedValue(current[..^trimLen], fireChange: true);
+                        SyncInputVisualText();
+                        TextInputStateTable.For(arena).NotifyCaretActivity(arena, inputNode);
+                    }
+                    evt.PreventDefault();
+                }
+            }
+
+            arena.AddEventListener(inputNode, EventKind.TextInput, OnTextInput);
+            arena.AddEventListener(inputNode, EventKind.KeyDown, OnKeyDown);
+            disposables.Add(new ActionDisposable(() =>
+            {
+                if (arena.IsAlive(inputNode))
+                {
+                    arena.RemoveEventListener(inputNode, EventKind.TextInput, OnTextInput);
+                    arena.RemoveEventListener(inputNode, EventKind.KeyDown, OnKeyDown);
+                }
+                _inputNode = NodeId.None;
+            }));
+        }
 
         InitializeAdmRoot(
             arena,
