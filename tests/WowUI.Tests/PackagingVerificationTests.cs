@@ -582,8 +582,14 @@ public sealed partial class PackagingVerificationTests
         Assert.Contains("src/WowUI.LanguageServer", content, StringComparison.Ordinal);
         Assert.Contains("check-aot-budget.ps1 -SkipGpu", content, StringComparison.Ordinal);
         Assert.Contains("pack.ps1", content, StringComparison.Ordinal);
-        Assert.Contains("actions/upload-artifact@v4", content, StringComparison.Ordinal);
-        Assert.Contains("actions/download-artifact@v4", content, StringComparison.Ordinal);
+        Assert.Contains("actions/checkout@v7", content, StringComparison.Ordinal);
+        Assert.Contains("actions/setup-dotnet@v6", content, StringComparison.Ordinal);
+        Assert.Contains("actions/upload-artifact@v7", content, StringComparison.Ordinal);
+        Assert.Contains("actions/download-artifact@v8", content, StringComparison.Ordinal);
+        Assert.DoesNotContain("actions/checkout@v4", content, StringComparison.Ordinal);
+        Assert.DoesNotContain("actions/setup-dotnet@v4", content, StringComparison.Ordinal);
+        Assert.DoesNotContain("actions/upload-artifact@v4", content, StringComparison.Ordinal);
+        Assert.DoesNotContain("actions/download-artifact@v4", content, StringComparison.Ordinal);
         Assert.Contains("dotnet-quality: preview", content, StringComparison.Ordinal);
         Assert.Contains("wowui-lsp-linux-x64", content, StringComparison.Ordinal);
         Assert.Contains("WOWUI_LSP_PATH", content, StringComparison.Ordinal);

@@ -265,7 +265,8 @@ public sealed class SkiaFontManager : IDisposable
             for (var i = 0; i < _faces.Count; i++)
             {
                 var candidate = _faces[i].Typeface;
-                if (candidate.GetGlyph(codepoint) != 0)
+                using var probeFont = new SKFont(candidate);
+                if (probeFont.GetGlyph(codepoint) != 0)
                 {
                     return candidate;
                 }

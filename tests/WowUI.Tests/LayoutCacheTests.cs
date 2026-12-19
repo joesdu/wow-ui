@@ -2,7 +2,6 @@ using System.Diagnostics;
 using WowUI.Core;
 using WowUI.Layout;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace WowUI.Tests;
 

@@ -1431,7 +1431,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
             _pathCache.Clear();
         }
 
-        var skPath = new SKPath
+        using var builder = new SKPathBuilder
         {
             FillType = fillRule == VectorFillRule.EvenOdd ? SKPathFillType.EvenOdd : SKPathFillType.Winding
         };
@@ -1444,27 +1444,28 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
             switch (verbs[i])
             {
                 case VectorPathVerb.MoveTo:
-                    skPath.MoveTo(pts[pi], pts[pi + 1]);
+                    builder.MoveTo(pts[pi], pts[pi + 1]);
                     pi += 2;
                     break;
                 case VectorPathVerb.LineTo:
-                    skPath.LineTo(pts[pi], pts[pi + 1]);
+                    builder.LineTo(pts[pi], pts[pi + 1]);
                     pi += 2;
                     break;
                 case VectorPathVerb.QuadTo:
-                    skPath.QuadTo(pts[pi], pts[pi + 1], pts[pi + 2], pts[pi + 3]);
+                    builder.QuadTo(pts[pi], pts[pi + 1], pts[pi + 2], pts[pi + 3]);
                     pi += 4;
                     break;
                 case VectorPathVerb.CubicTo:
-                    skPath.CubicTo(pts[pi], pts[pi + 1], pts[pi + 2], pts[pi + 3], pts[pi + 4], pts[pi + 5]);
+                    builder.CubicTo(pts[pi], pts[pi + 1], pts[pi + 2], pts[pi + 3], pts[pi + 4], pts[pi + 5]);
                     pi += 6;
                     break;
                 case VectorPathVerb.Close:
-                    skPath.Close();
+                    builder.Close();
                     break;
             }
         }
 
+        var skPath = builder.Detach();
         _pathCache[key] = skPath;
         return skPath;
     }
@@ -2003,7 +2004,8 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
     {
         if (string.IsNullOrEmpty(sample)) return primary;
         var cp = DecodeFirstCodePointSafe(sample);
-        if (primary.GetGlyph(cp) != 0)
+        using var probeFont = new SKFont(primary);
+        if (probeFont.GetGlyph(cp) != 0)
         {
             return primary;
         }

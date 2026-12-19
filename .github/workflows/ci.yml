@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout full history
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -80,10 +80,10 @@ jobs:
       - commit-attribution-guard
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup .NET 11 Preview SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
           dotnet-quality: preview
@@ -101,9 +101,9 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          dotnet test WowUI.slnx -c Debug --no-build -nologo --logger trx --results-directory artifacts/test-results/debug
+          dotnet test --solution WowUI.slnx -c Debug --no-build --results-directory artifacts/test-results/debug --results-directory-layout per-module -- --report-xunit-trx
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet test WowUI.slnx -c Release --no-build -nologo --filter "FullyQualifiedName~ZeroAlloc"
+          dotnet test --project tests/WowUI.Tests/WowUI.Tests.csproj -c Release --no-build -- --filter "FullyQualifiedName~ZeroAlloc"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run headless demos
@@ -139,7 +139,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload NuGet packages artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: wowui-nupkgs
           path: |
@@ -149,7 +149,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Windows Native AOT wowui-lsp artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: wowui-lsp-win-x64
           path: artifacts/aot-budget/wowui-lsp/win-x64/wowui-lsp.exe
@@ -173,10 +173,10 @@ jobs:
             rid: osx-arm64
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup .NET 11 Preview SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
           dotnet-quality: preview
@@ -199,8 +199,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dotnet test WowUI.slnx -c Release --no-build -nologo
-          dotnet test WowUI.slnx -c Release --no-build -nologo --filter "FullyQualifiedName~CrossPlatformDesktopTests|FullyQualifiedName~MobilePlatformTests|FullyQualifiedName~SkiaWasmBackendTests"
+          dotnet test --solution WowUI.slnx -c Release --no-build
+          dotnet test --project tests/WowUI.Tests/WowUI.Tests.csproj -c Release --no-build -- --filter "FullyQualifiedName~CrossPlatformDesktopTests|FullyQualifiedName~MobilePlatformTests|FullyQualifiedName~SkiaWasmBackendTests"
 
       - name: Verify headless demos on non-Windows platform
         shell: bash
@@ -230,7 +230,7 @@ jobs:
           echo "Native AOT wowui-lsp (${{ matrix.rid }}) stdio round-trip verified."
 
       - name: Upload Native AOT wowui-lsp (${{ matrix.rid }})
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: wowui-lsp-${{ matrix.rid }}
           path: artifacts/aot-lsp/${{ matrix.rid }}/wowui-lsp
@@ -276,7 +276,7 @@ jobs:
 
       - name: Upload macOS Metal screenshot and AOT verification logs
         if: always() && matrix.rid == 'osx-arm64'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: wowui-macos-metal-evidence
           path: artifacts/macos/
@@ -291,10 +291,10 @@ jobs:
       - cross-platform
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download Native AOT wowui-lsp (linux-x64) for live LSP E2E tests
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: wowui-lsp-linux-x64
           path: artifacts/aot-lsp/linux-x64
@@ -314,7 +314,7 @@ jobs:
           diff -u tooling/grammars/wowui.language-configuration.json tooling/vscode-wowui/language-configuration.json
 
       - name: Setup .NET 11 Preview SDK and PreviewHost runtime prerequisites
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
           dotnet-quality: preview
@@ -364,7 +364,7 @@ jobs:
           echo "Verified VSIX package: $VSIX_FILE"
 
       - name: Upload VS Code extension .vsix artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: wowui-vscode-vsix
           path: tooling/vscode-wowui/*.vsix
@@ -378,10 +378,10 @@ jobs:
       - commit-attribution-guard
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup .NET 11 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
@@ -529,7 +529,7 @@ jobs:
 
       - name: Upload iOS Simulator screenshot and verification logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: wowui-ios-simulator-evidence
           path: artifacts/ios/

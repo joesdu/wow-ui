@@ -3,7 +3,6 @@ using WowUI.AntDesign;
 using WowUI.Core;
 using WowUI.Style;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace WowUI.Tests;
 

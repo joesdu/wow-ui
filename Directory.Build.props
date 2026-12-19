@@ -9,7 +9,7 @@
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <Authors>WowUI Team</Authors>
     <Product>WowUI</Product>
-    <Version>0.1.0-alpha.1</Version>
+    <Version>0.1.0-alpha.2</Version>
     <RepositoryType>git</RepositoryType>
     <!-- Default AOT & Trimming readiness for all net11.0 library/app targets -->
     <IsAotCompatible Condition="'$(TargetFramework)' == 'net11.0'">true</IsAotCompatible>

@@ -36,3 +36,6 @@ dotnet_code_quality.CA1822.api_surface = private, internal
 [tests/**.cs]
 # CA1707: underscores in test method names follow the Subject_Condition_Expectation naming convention.
 dotnet_diagnostic.CA1707.severity = none
+# xUnit1051: existing deterministic headless/in-memory unit tests exercise explicit CancellationToken flows directly
+# rather than threading TestContext.Current.CancellationToken into every synchronous helper call.
+dotnet_diagnostic.xUnit1051.severity = none

@@ -41,7 +41,7 @@ public sealed class PreviewHostTests
     {
         var root = FindRepoRoot();
         var showcasePath = Path.Combine(root, "samples", "WowUI.Demo.Shared", "ShowcaseApp.wowui");
-        var source = await File.ReadAllTextAsync(showcasePath);
+        var source = await File.ReadAllTextAsync(showcasePath, TestContext.Current.CancellationToken);
 
         using var manager = new PreviewSessionManager();
         var lightFrame = await manager.OpenAsync(
@@ -106,7 +106,7 @@ public sealed class PreviewHostTests
     {
         var root = FindRepoRoot();
         var fixturePath = Path.Combine(root, "tests", "WowUI.PreviewHost.Tests", "Fixtures", "PreviewFixtureCard.wowui");
-        var source = await File.ReadAllTextAsync(fixturePath);
+        var source = await File.ReadAllTextAsync(fixturePath, TestContext.Current.CancellationToken);
 
         using var manager = new PreviewSessionManager();
         var initial = await manager.OpenAsync(
@@ -161,7 +161,7 @@ public sealed class PreviewHostTests
 .badge-box { padding: 8px; background: {token.ColorPrimaryBg}; border-radius: 6px; }
 .badge-label { font-size: 14px; color: {token.ColorPrimary}; }
 </style>
-""");
+""", TestContext.Current.CancellationToken);
 
             var pagePath = Path.Combine(tmpDir, "StandalonePage.wowui");
             var pageSource = """
@@ -191,7 +191,7 @@ public sealed class PreviewHostTests
 }
 </style>
 """;
-            await File.WriteAllTextAsync(pagePath, pageSource);
+            await File.WriteAllTextAsync(pagePath, pageSource, TestContext.Current.CancellationToken);
 
             using var manager = new PreviewSessionManager();
             var frame = await manager.OpenAsync(
@@ -274,7 +274,7 @@ public sealed class PreviewHostTests
     {
         var root = FindRepoRoot();
         var showcasePath = Path.Combine(root, "samples", "WowUI.Demo.Shared", "ShowcaseApp.wowui");
-        var source = await File.ReadAllTextAsync(showcasePath);
+        var source = await File.ReadAllTextAsync(showcasePath, TestContext.Current.CancellationToken);
 
         using var manager = new PreviewSessionManager();
         var pushedFrames = 0;

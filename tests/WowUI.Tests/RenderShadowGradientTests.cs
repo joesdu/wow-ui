@@ -6,7 +6,6 @@ using WowUI.Rendering.Impeller;
 using WowUI.Rendering.Web;
 using WowUI.Style;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace WowUI.Tests;
 

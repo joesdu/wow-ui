@@ -111,8 +111,8 @@ $steps.Add(@{ Name = 'Build'; Action = {
 } })
 
 $steps.Add(@{ Name = 'Test'; Action = {
-    $run = Invoke-Native 'dotnet' @('test', 'WowUI.slnx', '-c', $Configuration, '--no-build', '-nologo', '-v', 'q')
-    $summary = ($run.Output | Where-Object { $_ -match 'WowUI\.Tests\.dll' } | Select-Object -Last 1)
+    $run = Invoke-Native 'dotnet' @('test', '--solution', 'WowUI.slnx', '-c', $Configuration, '--no-build')
+    $summary = ($run.Output | Where-Object { $_ -match 'WowUI\.Tests\.dll.*\[\+\d+/x\d+/\?\d+\]' } | Select-Object -Last 1)
     if ($run.ExitCode -ne 0) { return New-StepResult $false "dotnet test failed (exit $($run.ExitCode))" $run.Output }
     if (-not $summary) { $summary = 'tests passed' }
     return New-StepResult $true ($summary.Trim()) $null
@@ -151,9 +151,9 @@ if ($Aot) {
         $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
         $vcTools = $null
         if (Test-Path $vswhere) {
-            $vcTools = & $vswhere -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            $vcTools = & $vswhere -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
         }
-        if (-not $vcTools) {
+        if (-not $vcTools -and -not (Get-Command 'link.exe' -ErrorAction SilentlyContinue)) {
             return New-StepResult $false 'MSVC C++ build tools not found (install Visual Studio Build Tools with the C++ desktop workload)' $null
         }
         $run = Invoke-Native 'dotnet' @('publish', $demoProject, '-c', 'Release', '-r', 'win-x64', '-o', $aotOutput, '-warnaserror', '-nologo', '-v', 'q')

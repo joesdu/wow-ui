@@ -4,18 +4,15 @@
     <AvaloniaNImpellerVersion>3.50.0.7</AvaloniaNImpellerVersion>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Roslyn Compiler / Source Generator -->
-    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="4.12.0" />
-    <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="3.11.0" />
-
+    <!-- Roslyn Compiler / Source Generator (aligned with .NET SDK 11.0.101 Roslyn 5.12.0.0) -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.12.0" />
     <!-- Native GPU Renderer -->
     <PackageVersion Include="Avalonia.NImpeller" Version="$(AvaloniaNImpellerVersion)" />
-
     <!-- WebAssembly Skwasm / Skia Renderer (D-01 Confirmed) -->
-    <PackageVersion Include="SkiaSharp" Version="3.119.4" />
+    <PackageVersion Include="SkiaSharp" Version="4.159.0" />
     <PackageVersion Include="SkiaSharp.NativeAssets.WebAssembly" Version="3.119.4" />
-    <PackageVersion Include="SkiaSharp.NativeAssets.Linux" Version="3.119.4" />
-
+    <PackageVersion Include="SkiaSharp.NativeAssets.Linux" Version="4.159.0" />
     <!-- Pure-Managed SIMD Image Codecs (MIT, AOT-safe, zero native deps; D-07) -->
     <PackageVersion Include="Sdcb.SimdCodecs.Abstractions" Version="2.1.0" />
     <PackageVersion Include="Sdcb.SimdCodecs.Png" Version="2.1.0" />
@@ -24,21 +21,17 @@
     <PackageVersion Include="Sdcb.SimdCodecs.Bmp" Version="2.1.0" />
     <PackageVersion Include="Sdcb.SimdCodecs.Gif" Version="2.1.0" />
     <PackageVersion Include="Sdcb.SimdCodecs.Qoi" Version="2.1.0" />
-
     <!-- Reactive Ecosystems -->
     <PackageVersion Include="R3" Version="1.3.1" />
-    <PackageVersion Include="System.Reactive" Version="7.0.0" />
-
+    <PackageVersion Include="System.Reactive" Version="8.0.0-preview.1" />
     <!-- MVVM Ecosystem (D-06 Confirmed) -->
     <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-
     <!-- Application Hosting & Dependency Injection (D-11 Confirmed) -->
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
-
     <!-- Testing & Benchmarking -->
-    <PackageVersion Include="BenchmarkDotNet" Version="0.14.0" />
+    <PackageVersion Include="BenchmarkDotNet" Version="0.16.0-preview.2" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
-    <PackageVersion Include="xunit" Version="2.9.3" />
-    <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <PackageVersion Include="xunit.v3" Version="4.0.4" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
   </ItemGroup>
 </Project>

@@ -149,6 +149,17 @@ public sealed class PerfBudgetTests
         Assert.DoesNotContain("$sorted[[int]($count / 2)]", scriptText, StringComparison.Ordinal);
         Assert.DoesNotContain("&&", scriptText, StringComparison.Ordinal);
         Assert.DoesNotContain("||", scriptText, StringComparison.Ordinal);
+        Assert.Contains("-prerelease", scriptText, StringComparison.Ordinal);
+
+        // Regression guard for TD-16: verify.ps1 must also stay pure ASCII and pass -prerelease to vswhere
+        // so Visual Studio Insiders / preview C++ toolsets are detected cleanly.
+        var verifyPath = Path.Combine(repoRoot, "build", "verify.ps1");
+        Assert.True(File.Exists(verifyPath), $"Expected verification script at {verifyPath}.");
+        var verifyBytes = File.ReadAllBytes(verifyPath);
+        Assert.Equal(0, verifyBytes.Count(static b => b > 0x7F));
+        var verifyText = Encoding.ASCII.GetString(verifyBytes);
+        Assert.Contains("-prerelease", verifyText, StringComparison.Ordinal);
+        Assert.Contains("link.exe", verifyText, StringComparison.Ordinal);
     }
 
     [Fact]

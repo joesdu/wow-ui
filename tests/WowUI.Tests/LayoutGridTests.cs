@@ -855,8 +855,9 @@ public sealed class LayoutGridTests
         // Verify cached vs uncached parity on nested Grid-in-Flex-in-Grid tree (0px drift)
         var uncachedEngine = new FlexLayoutEngine(DeterministicGridTextMeasurer.Instance) { EnableMeasureCache = false };
         LayoutFixtureCase? fixtureCase = null;
-        foreach (var candidate in GridFixtures())
+        foreach (var row in GridFixtures())
         {
+            var candidate = row.Data;
             if (candidate.Name == "Grid_13_FlexInGrid_GridInFlex_GridInGrid_Nesting")
             {
                 fixtureCase = candidate;
