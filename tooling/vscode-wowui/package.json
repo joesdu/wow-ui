@@ -12,7 +12,10 @@
     "onLanguage:wowui",
     "workspaceContains:**/*.wowui",
     "onCommand:wowui.openPreviewToSide",
+    "onCommand:wowui.openPreviewBelow",
     "onCommand:wowui.openPreview",
+    "onCommand:wowui.togglePreviewSplitLayout",
+    "onCommand:wowui.closePreview",
     "onCommand:wowui.openDevTools",
     "onCommand:wowui.showProjectedCSharp"
   ],
@@ -60,8 +63,23 @@
         "icon": "$(open-preview)"
       },
       {
+        "command": "wowui.openPreviewBelow",
+        "title": "WowUI: Open Live Preview Below",
+        "icon": "$(split-vertical)"
+      },
+      {
         "command": "wowui.openPreview",
         "title": "WowUI: Open Live Preview"
+      },
+      {
+        "command": "wowui.togglePreviewSplitLayout",
+        "title": "WowUI: Toggle Preview Split Layout (Side / Bottom)",
+        "icon": "$(editor-layout)"
+      },
+      {
+        "command": "wowui.closePreview",
+        "title": "WowUI: Close Live Preview",
+        "icon": "$(close)"
       },
       {
         "command": "wowui.openDevTools",
@@ -77,7 +95,12 @@
         {
           "when": "resourceLangId == wowui",
           "command": "wowui.openPreviewToSide",
-          "group": "navigation"
+          "group": "navigation@1"
+        },
+        {
+          "when": "resourceLangId == wowui",
+          "command": "wowui.openPreviewBelow",
+          "group": "navigation@2"
         }
       ]
     },
@@ -96,9 +119,15 @@
         },
         "wowui.preview.defaultTheme": {
           "type": "string",
-          "enum": ["light", "dark", "compact", "dark-compact"],
-          "default": "light",
-          "description": "Default Design Token theme preset used when opening a WowUI Live Preview."
+          "enum": ["auto", "light", "dark", "compact", "dark-compact"],
+          "default": "auto",
+          "description": "Default Design Token theme preset used when opening a WowUI Live Preview ('auto' follows VS Code Dark/Light theme)."
+        },
+        "wowui.preview.defaultViewport": {
+          "type": "string",
+          "enum": ["auto", "960x640", "1280x800", "768x1024", "390x844"],
+          "default": "auto",
+          "description": "Default viewport mode used when opening a WowUI Live Preview ('auto' dynamically fits the split panel size)."
         },
         "wowui.preview.autoRebuildOnSave": {
           "type": "boolean",

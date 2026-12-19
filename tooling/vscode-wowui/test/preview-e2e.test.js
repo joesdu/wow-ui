@@ -20,12 +20,15 @@ function findPreviewHostSpec() {
   return spec;
 }
 
-function createMockVscode() {
+function createMockVscode(options = {}) {
   const revealed = [];
   const postedMessages = [];
+  const executedCommands = [];
+  const panelReveals = [];
   let webviewMessageHandler = null;
   let disposeHandler = null;
   let panelRef = null;
+  let panelDisposed = false;
 
   class Range {
     constructor(sl, sc, el, ec) {
@@ -36,10 +39,17 @@ function createMockVscode() {
 
   const vscode = {
     Range,
-    ViewColumn: { Active: 1, Beside: 2, One: 1 },
+    ViewColumn: { Active: 1, Beside: 2, One: 1, Two: 2 },
+    ColorThemeKind: { Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 },
     Uri: {
       file(fsPath) {
         return { fsPath, scheme: 'file', toString: () => `file:///${fsPath.replace(/\\/g, '/')}` };
+      }
+    },
+    commands: {
+      async executeCommand(cmd, ...args) {
+        executedCommands.push({ cmd, args });
+        return true;
       }
     },
     workspace: {
@@ -47,7 +57,8 @@ function createMockVscode() {
         return {
           get(key) {
             if (key === 'preview.hostPath') return '';
-            if (key === 'preview.defaultTheme') return 'light';
+            if (key === 'preview.defaultTheme') return options.defaultTheme ?? 'light';
+            if (key === 'preview.defaultViewport') return options.defaultViewport ?? 'auto';
             if (key === 'preview.autoRebuildOnSave') return false;
             return '';
           }
@@ -58,12 +69,16 @@ function createMockVscode() {
       }
     },
     window: {
+      activeColorTheme: { kind: options.colorThemeKind ?? 1 },
+      visibleTextEditors: options.visibleTextEditors ?? [],
       createWebviewPanel(viewType, title, showOpts, opts) {
+        panelDisposed = false;
         panelRef = {
           viewType,
           title,
           showOpts,
           opts,
+          viewColumn: showOpts?.viewColumn ?? 2,
           webview: {
             cspSource: 'vscode-webview://mock',
             html: '',
@@ -76,19 +91,24 @@ function createMockVscode() {
               return { dispose() {} };
             }
           },
-          reveal() {},
+          reveal(col, preserveFocus) {
+            panelReveals.push({ col, preserveFocus });
+            if (col !== undefined) panelRef.viewColumn = col;
+          },
           onDidDispose(cb) {
             disposeHandler = cb;
             return { dispose() {} };
           },
           dispose() {
+            if (panelDisposed) return;
+            panelDisposed = true;
             if (disposeHandler) disposeHandler();
           }
         };
         return panelRef;
       },
       async showTextDocument(doc, opts) {
-        revealed.push({ filePath: doc.uri.fsPath, selection: opts?.selection });
+        revealed.push({ filePath: doc.uri.fsPath, viewColumn: opts?.viewColumn, selection: opts?.selection });
         return { revealRange() {} };
       }
     }
@@ -98,38 +118,53 @@ function createMockVscode() {
     vscode,
     revealed,
     postedMessages,
+    executedCommands,
+    panelReveals,
     sendFromWebview: (msg) => webviewMessageHandler && webviewMessageHandler(msg),
-    getPanel: () => panelRef
+    getPanel: () => panelRef,
+    isPanelDisposed: () => panelDisposed
   };
 }
 
 describe('WowUI VS Code Live Preview (M19-03)', () => {
-  test('package.json contributes preview commands, editor title icon, and configuration', () => {
+  test('package.json contributes preview commands, split/close actions, editor title icons, and configuration', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'package.json'), 'utf8'));
     expect(pkg.version).toBe('0.3.2');
     const cmdIds = pkg.contributes.commands.map((c) => c.command);
     expect(cmdIds).toContain('wowui.openPreviewToSide');
+    expect(cmdIds).toContain('wowui.openPreviewBelow');
     expect(cmdIds).toContain('wowui.openPreview');
+    expect(cmdIds).toContain('wowui.togglePreviewSplitLayout');
+    expect(cmdIds).toContain('wowui.closePreview');
 
     const titleMenus = pkg.contributes.menus['editor/title'];
     expect(Array.isArray(titleMenus)).toBe(true);
     expect(titleMenus.some((m) => m.command === 'wowui.openPreviewToSide' && m.when === 'resourceLangId == wowui')).toBe(true);
+    expect(titleMenus.some((m) => m.command === 'wowui.openPreviewBelow' && m.when === 'resourceLangId == wowui')).toBe(true);
 
     const cfgProps = pkg.contributes.configuration.properties;
     expect(cfgProps['wowui.preview.hostPath']).toBeDefined();
     expect(cfgProps['wowui.preview.defaultTheme']).toBeDefined();
+    expect(cfgProps['wowui.preview.defaultTheme'].enum).toContain('auto');
+    expect(cfgProps['wowui.preview.defaultViewport']).toBeDefined();
+    expect(cfgProps['wowui.preview.defaultViewport'].default).toBe('auto');
     expect(cfgProps['wowui.preview.autoRebuildOnSave']).toBeDefined();
   });
 
-  test('buildPreviewWebviewHtml renders complete interactive toolbar and inspect HUD', () => {
-    const html = buildPreviewWebviewHtml('vscode-webview://test', { theme: 'dark', width: 960, height: 640 });
+  test('buildPreviewWebviewHtml renders complete interactive toolbar, split layout toggle, close button, Auto Fit ResizeObserver, and inspect HUD', () => {
+    const html = buildPreviewWebviewHtml('vscode-webview://test', { theme: 'dark', themePreset: 'auto', viewportPreset: 'auto', width: 960, height: 640 });
     expect(html).toContain('Content-Security-Policy');
     expect(html).toContain('id="mode-badge"');
     expect(html).toContain('id="theme-select"');
+    expect(html).toContain('value="auto">Auto (VS Code)');
     expect(html).toContain('id="viewport-select"');
+    expect(html).toContain('value="auto">Auto Fit');
     expect(html).toContain('id="scenario-select"');
     expect(html).toContain('id="inspect-btn"');
     expect(html).toContain('id="rebuild-btn"');
+    expect(html).toContain('id="split-layout-btn"');
+    expect(html).toContain('id="close-preview-btn"');
+    expect(html).toContain('ResizeObserver');
     expect(html).toContain('id="preview-img"');
     expect(html).toContain('id="inspect-hud"');
     expect(html).toContain('id="diag-drawer"');
@@ -272,6 +307,59 @@ describe('WowUI VS Code Live Preview (M19-03)', () => {
       expect(mock.revealed.length).toBeGreaterThan(0);
       expect(mock.revealed[0].filePath.toLowerCase()).toBe(SHOWCASE_FILE.toLowerCase());
       expect(mock.revealed[0].selection.start.line).toBeGreaterThan(20);
+    } finally {
+      await controller.dispose();
+    }
+  }, 20000);
+
+  test('WowUiPreviewController supports Auto Fit ready resize, split layout toggle, open below, preserving group on tab switch, and independent close/reopen', async () => {
+    const mock = createMockVscode({ defaultTheme: 'auto', colorThemeKind: 2 });
+    const controller = new WowUiPreviewController(() => mock.vscode, EXT_DIR, REPO_ROOT);
+    try {
+      const showcaseSource = fs.readFileSync(SHOWCASE_FILE, 'utf8');
+      const doc = {
+        uri: mock.vscode.Uri.file(SHOWCASE_FILE),
+        fileName: SHOWCASE_FILE,
+        getText: () => showcaseSource
+      };
+
+      // Open below invokes editorLayoutTwoRows and auto-detects VS Code Dark theme
+      const frame = await controller.openPreviewBelow(doc);
+      expect(frame).toBeTruthy();
+      expect(frame.theme).toBe('dark');
+      expect(mock.executedCommands.some((c) => c.cmd === 'workbench.action.editorLayoutTwoRows')).toBe(true);
+
+      // Webview 'ready' with measured Auto Fit panel size updates preview dimensions
+      await mock.sendFromWebview({ type: 'ready', width: 540, height: 340, scale: 1 });
+      expect(controller.options.width).toBe(540);
+      expect(controller.options.height).toBe(340);
+
+      // Webview toggleSplitLayout invokes workbench.action.toggleEditorGroupLayout
+      await mock.sendFromWebview({ type: 'toggleSplitLayout' });
+      expect(mock.executedCommands.some((c) => c.cmd === 'workbench.action.toggleEditorGroupLayout')).toBe(true);
+
+      // Switching active .wowui editor preserves existing custom viewColumn (e.g. column 3) instead of hijacking back to Beside
+      mock.getPanel().viewColumn = 3;
+      const otherDoc = {
+        uri: mock.vscode.Uri.file(path.join(REPO_ROOT, 'samples', 'WowUI.Demo.Shared', 'CounterCard.wowui')),
+        fileName: path.join(REPO_ROOT, 'samples', 'WowUI.Demo.Shared', 'CounterCard.wowui'),
+        getText: () => showcaseSource
+      };
+      controller.onActiveEditorChanged({ document: otherDoc });
+      await new Promise((r) => setTimeout(r, 80));
+      expect(mock.panelReveals.some((r) => r.col === 3)).toBe(true);
+
+      // Closing preview from toolbar message independently disposes panel & resets state without reopening source file
+      await mock.sendFromWebview({ type: 'closePreview' });
+      expect(mock.isPanelDisposed()).toBe(true);
+      expect(controller.panel).toBeNull();
+      expect(controller.activeFilePath).toBeNull();
+
+      // Reopening preview in the same session works cleanly
+      const reopenedFrame = await controller.openPreview(doc, true);
+      expect(reopenedFrame).toBeTruthy();
+      expect(reopenedFrame.mode).toBe('live');
+      expect(controller.panel).not.toBeNull();
     } finally {
       await controller.dispose();
     }

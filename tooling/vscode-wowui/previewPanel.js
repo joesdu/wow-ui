@@ -7,11 +7,13 @@ function buildPreviewWebviewHtml(cspSource, initialOptions) {
   const safeCsp = cspSource || "'self'";
   const initJson = JSON.stringify(initialOptions || {
     theme: 'light',
+    themePreset: 'auto',
     primaryColor: '',
     width: 960,
     height: 640,
     inspectEnabled: false,
-    mode: 'auto'
+    mode: 'auto',
+    viewportPreset: 'auto'
   });
 
   return `<!DOCTYPE html>
@@ -38,13 +40,46 @@ function buildPreviewWebviewHtml(cspSource, initialOptions) {
   }
   .toolbar {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
     padding: 6px 10px;
     background: var(--vscode-editorWidget-background, #252526);
     border-bottom: 1px solid var(--vscode-panel-border, #3c3c3c);
     user-select: none;
+  }
+  .toolbar-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+  }
+  .toolbar-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    background: transparent;
+    border-color: transparent;
+  }
+  .icon-btn:hover {
+    background: var(--vscode-toolbar-hoverBackground, rgba(255,255,255,0.1));
+    border-color: var(--vscode-panel-border, #555);
+  }
+  .icon-btn.close-btn:hover {
+    background: #c42b1c;
+    border-color: #c42b1c;
+    color: #ffffff;
   }
   .badge {
     display: inline-flex;
@@ -169,35 +204,53 @@ function buildPreviewWebviewHtml(cspSource, initialOptions) {
 </head>
 <body>
   <div class="toolbar">
-    <span id="mode-badge" class="badge badge-building">INIT</span>
-    <span class="sep"></span>
-    <select id="theme-select" title="Design Token Theme">
-      <option value="light">Light</option>
-      <option value="dark">Dark</option>
-      <option value="compact">Compact</option>
-      <option value="dark-compact">Dark + Compact</option>
-    </select>
-    <div class="swatches" title="Primary Accent Color">
-      <button class="swatch selected" data-color="" style="background:#1677FF" title="Default (#1677FF)"></button>
-      <button class="swatch" data-color="#722ED1" style="background:#722ED1" title="Purple (#722ED1)"></button>
-      <button class="swatch" data-color="#52C41A" style="background:#52C41A" title="Green (#52C41A)"></button>
-      <button class="swatch" data-color="#FA541C" style="background:#FA541C" title="Volcano (#FA541C)"></button>
-      <button class="swatch" data-color="#EB2F96" style="background:#EB2F96" title="Magenta (#EB2F96)"></button>
+    <div class="toolbar-left">
+      <span id="mode-badge" class="badge badge-building">INIT</span>
+      <span class="sep"></span>
+      <select id="theme-select" title="Design Token Theme">
+        <option value="auto">Auto (VS Code)</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+        <option value="compact">Compact</option>
+        <option value="dark-compact">Dark + Compact</option>
+      </select>
+      <div class="swatches" title="Primary Accent Color">
+        <button class="swatch selected" data-color="" style="background:#1677FF" title="Default (#1677FF)"></button>
+        <button class="swatch" data-color="#722ED1" style="background:#722ED1" title="Purple (#722ED1)"></button>
+        <button class="swatch" data-color="#52C41A" style="background:#52C41A" title="Green (#52C41A)"></button>
+        <button class="swatch" data-color="#FA541C" style="background:#FA541C" title="Volcano (#FA541C)"></button>
+        <button class="swatch" data-color="#EB2F96" style="background:#EB2F96" title="Magenta (#EB2F96)"></button>
+      </div>
+      <span class="sep"></span>
+      <select id="viewport-select" title="Viewport Preset">
+        <option value="auto">Auto Fit</option>
+        <option value="960x640">Laptop 960×640</option>
+        <option value="1280x800">Desktop 1280×800</option>
+        <option value="768x1024">Tablet 768×1024</option>
+        <option value="390x844">Mobile 390×844</option>
+      </select>
+      <select id="scenario-select" title="[WowPreview] Scenario" style="max-width:190px;"></select>
+      <span class="sep"></span>
+      <button id="inspect-btn" title="Inspect Box Model & Click to Reveal .wowui Source">Inspect</button>
+      <button id="mode-toggle-btn" title="Toggle Auto (Live) vs Static AST Only">Auto</button>
+      <button id="rebuild-btn" title="Rebuild Project for Live Runtime">↻ Rebuild</button>
+      <span id="metrics-text" class="metrics">--</span>
     </div>
-    <span class="sep"></span>
-    <select id="viewport-select" title="Viewport Preset">
-      <option value="960x640">Laptop 960×640</option>
-      <option value="1280x800">Desktop 1280×800</option>
-      <option value="768x1024">Tablet 768×1024</option>
-      <option value="390x844">Mobile 390×844</option>
-      <option value="auto">Auto Fit Panel</option>
-    </select>
-    <select id="scenario-select" title="[WowPreview] Scenario" style="max-width:190px;"></select>
-    <span class="sep"></span>
-    <button id="inspect-btn" title="Inspect Box Model & Click to Reveal .wowui Source">Inspect</button>
-    <button id="mode-toggle-btn" title="Toggle Auto (Live) vs Static AST Only">Auto</button>
-    <button id="rebuild-btn" title="Rebuild Project for Live Runtime">↻ Rebuild</button>
-    <span id="metrics-text" class="metrics">--</span>
+    <div class="toolbar-actions">
+      <span class="sep"></span>
+      <button id="split-layout-btn" class="icon-btn" title="Toggle Side-by-Side / Top-Bottom Split (切换左右/上下分屏)">
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2">
+          <rect x="1.5" y="2.5" width="11" height="9" rx="1" />
+          <line x1="1.5" y1="7" x2="12.5" y2="7" />
+        </svg>
+      </button>
+      <button id="close-preview-btn" class="icon-btn close-btn" title="Close Live Preview (关闭预览视图)">
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+          <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" />
+          <line x1="9.5" y1="2.5" x2="2.5" y2="9.5" />
+        </svg>
+      </button>
+    </div>
   </div>
 
   <div id="stage-wrap" class="stage-wrap">
@@ -217,6 +270,7 @@ function buildPreviewWebviewHtml(cspSource, initialOptions) {
   const vscode = acquireVsCodeApi();
   const state = Object.assign({
     theme: 'light',
+    themePreset: 'auto',
     primaryColor: '',
     width: 960,
     height: 640,
@@ -224,12 +278,13 @@ function buildPreviewWebviewHtml(cspSource, initialOptions) {
     scenarioId: '',
     inspectEnabled: false,
     mode: 'auto',
-    viewportPreset: '960x640'
+    viewportPreset: 'auto'
   }, ${initJson});
 
   let logicalW = state.width;
   let logicalH = state.height;
   let moveTimer = null;
+  let resizeTimer = null;
   let pendingMove = null;
   let currentDiagnostics = [];
 
@@ -240,6 +295,8 @@ function buildPreviewWebviewHtml(cspSource, initialOptions) {
   const inspectBtn = document.getElementById('inspect-btn');
   const modeToggleBtn = document.getElementById('mode-toggle-btn');
   const rebuildBtn = document.getElementById('rebuild-btn');
+  const splitLayoutBtn = document.getElementById('split-layout-btn');
+  const closePreviewBtn = document.getElementById('close-preview-btn');
   const metricsText = document.getElementById('metrics-text');
   const stageWrap = document.getElementById('stage-wrap');
   const canvasFrame = document.getElementById('canvas-frame');
@@ -249,17 +306,39 @@ function buildPreviewWebviewHtml(cspSource, initialOptions) {
   const diagDrawer = document.getElementById('diag-drawer');
   const diagCount = document.getElementById('diag-count');
 
-  themeSelect.value = state.theme || 'light';
+  themeSelect.value = state.themePreset || state.theme || 'auto';
+  viewportSelect.value = state.viewportPreset || 'auto';
+
+  function getDeviceScale() {
+    return window.devicePixelRatio
+      ? Math.min(2, Math.max(1, Math.round(window.devicePixelRatio * 10) / 10))
+      : 1;
+  }
+
+  function syncAutoFitDimensions() {
+    if (state.viewportPreset !== 'auto') return false;
+    const availW = Math.floor((stageWrap.clientWidth || 0) - 32);
+    const availH = Math.floor((stageWrap.clientHeight || 0) - 32);
+    if (availW <= 40 || availH <= 40) return false;
+    const nextW = Math.max(220, Math.min(2560, availW));
+    const nextH = Math.max(140, Math.min(1600, availH));
+    if (Math.abs(nextW - state.width) < 4 && Math.abs(nextH - state.height) < 4) {
+      return false;
+    }
+    state.width = nextW;
+    state.height = nextH;
+    return true;
+  }
 
   function emitOptions() {
     vscode.postMessage({
       type: 'setOptions',
       options: {
-        theme: state.theme,
+        theme: state.themePreset === 'auto' ? 'auto' : state.theme,
         primaryColor: state.primaryColor || null,
         width: state.width,
         height: state.height,
-        scale: window.devicePixelRatio ? Math.min(2, Math.max(1, Math.round(window.devicePixelRatio * 10) / 10)) : 1,
+        scale: getDeviceScale(),
         scenarioId: state.scenarioId || null,
         inspectEnabled: state.inspectEnabled,
         mode: state.mode
@@ -267,8 +346,22 @@ function buildPreviewWebviewHtml(cspSource, initialOptions) {
     });
   }
 
+  function scheduleAutoFitResize() {
+    if (state.viewportPreset !== 'auto') return;
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      resizeTimer = null;
+      if (syncAutoFitDimensions()) {
+        emitOptions();
+      }
+    }, 85);
+  }
+
   themeSelect.addEventListener('change', () => {
-    state.theme = themeSelect.value;
+    state.themePreset = themeSelect.value;
+    if (themeSelect.value !== 'auto') {
+      state.theme = themeSelect.value;
+    }
     emitOptions();
   });
 
@@ -284,8 +377,7 @@ function buildPreviewWebviewHtml(cspSource, initialOptions) {
   viewportSelect.addEventListener('change', () => {
     state.viewportPreset = viewportSelect.value;
     if (state.viewportPreset === 'auto') {
-      state.width = Math.max(320, Math.floor(stageWrap.clientWidth - 40));
-      state.height = Math.max(240, Math.floor(stageWrap.clientHeight - 40));
+      syncAutoFitDimensions();
     } else {
       const parts = state.viewportPreset.split('x');
       state.width = parseInt(parts[0], 10) || 960;
@@ -315,6 +407,14 @@ function buildPreviewWebviewHtml(cspSource, initialOptions) {
 
   rebuildBtn.addEventListener('click', () => {
     vscode.postMessage({ type: 'rebuild' });
+  });
+
+  splitLayoutBtn.addEventListener('click', () => {
+    vscode.postMessage({ type: 'toggleSplitLayout' });
+  });
+
+  closePreviewBtn.addEventListener('click', () => {
+    vscode.postMessage({ type: 'closePreview' });
   });
 
   diagCount.addEventListener('click', () => {
@@ -381,13 +481,11 @@ function buildPreviewWebviewHtml(cspSource, initialOptions) {
     }
   });
 
-  window.addEventListener('resize', () => {
-    if (state.viewportPreset === 'auto') {
-      state.width = Math.max(320, Math.floor(stageWrap.clientWidth - 40));
-      state.height = Math.max(240, Math.floor(stageWrap.clientHeight - 40));
-      emitOptions();
-    }
-  });
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(() => scheduleAutoFitResize());
+    ro.observe(stageWrap);
+  }
+  window.addEventListener('resize', scheduleAutoFitResize);
 
   function renderDiagnostics(list) {
     currentDiagnostics = Array.isArray(list) ? list : [];
@@ -493,7 +591,15 @@ function buildPreviewWebviewHtml(cspSource, initialOptions) {
     }
   });
 
-  vscode.postMessage({ type: 'ready' });
+  if (state.viewportPreset === 'auto') {
+    syncAutoFitDimensions();
+  }
+  vscode.postMessage({
+    type: 'ready',
+    width: state.viewportPreset === 'auto' ? state.width : undefined,
+    height: state.viewportPreset === 'auto' ? state.height : undefined,
+    scale: getDeviceScale()
+  });
 </script>
 </body>
 </html>`;
@@ -508,6 +614,8 @@ class WowUiPreviewController {
     this.panel = null;
     this.sessionId = 'vscode-preview-1';
     this.activeFilePath = null;
+    this.followIdeTheme = false;
+    this.viewportPreset = 'auto';
     this.options = {
       theme: 'light',
       primaryColor: null,
@@ -521,6 +629,21 @@ class WowUiPreviewController {
     this.changeDebounceTimer = null;
     this.lastFrame = null;
     this.unsubscribeNotifications = null;
+  }
+
+  _isIdeDarkTheme(vscode, colorThemeOverride) {
+    const ct = colorThemeOverride || vscode?.window?.activeColorTheme;
+    if (!ct || typeof ct.kind !== 'number') return false;
+    const darkKind = vscode?.ColorThemeKind?.Dark ?? 2;
+    const hcDarkKind = vscode?.ColorThemeKind?.HighContrast ?? 3;
+    return ct.kind === darkKind || ct.kind === hcDarkKind;
+  }
+
+  _resolveEffectiveTheme(vscode, requestedTheme, colorThemeOverride) {
+    if (!requestedTheme || requestedTheme === 'auto') {
+      return this._isIdeDarkTheme(vscode, colorThemeOverride) ? 'dark' : 'light';
+    }
+    return requestedTheme;
   }
 
   _ensureClient() {
@@ -569,7 +692,19 @@ class WowUiPreviewController {
       const endLine = Math.max(line, (loc.endLine || loc.line || 1) - 1);
       const endCol = Math.max(col, (loc.endColumn || loc.column || 1) - 1);
       const range = new vscode.Range(line, col, endLine, endCol);
-      const viewCol = vscode.ViewColumn ? vscode.ViewColumn.One : 1;
+
+      let viewCol = vscode.ViewColumn ? vscode.ViewColumn.One : 1;
+      const visibleEditors = Array.isArray(vscode.window?.visibleTextEditors)
+        ? vscode.window.visibleTextEditors
+        : [];
+      const matchingEditor = visibleEditors.find((ed) => {
+        const p = ed?.document?.uri?.fsPath || ed?.document?.fileName || '';
+        return p && p.toLowerCase() === loc.filePath.toLowerCase();
+      });
+      if (matchingEditor && matchingEditor.viewColumn !== undefined) {
+        viewCol = matchingEditor.viewColumn;
+      }
+
       const editor = await vscode.window.showTextDocument(doc, {
         viewColumn: viewCol,
         preserveFocus: false,
@@ -583,16 +718,37 @@ class WowUiPreviewController {
     }
   }
 
-  async openPreview(document, beside = true) {
+  async openPreview(document, besideOrOptions = true) {
     const vscode = this.getVscode();
     if (!document || !document.uri) return null;
     const filePath = document.uri.fsPath || document.fileName;
     if (!filePath) return null;
 
+    const opts = typeof besideOrOptions === 'object' && besideOrOptions !== null
+      ? besideOrOptions
+      : { beside: Boolean(besideOrOptions) };
+    const beside = opts.beside !== undefined ? Boolean(opts.beside) : true;
+    const preserveColumn = Boolean(opts.preserveColumn);
+
     const cfg = vscode.workspace.getConfiguration('wowui');
+    let initialThemePreset = this.followIdeTheme ? 'auto' : this.options.theme;
     if (!this.panel) {
-      const defaultTheme = cfg.get('preview.defaultTheme') || 'light';
-      this.options = { ...this.options, theme: defaultTheme };
+      const configuredTheme = cfg.get('preview.defaultTheme') || 'auto';
+      initialThemePreset = configuredTheme;
+      this.followIdeTheme = configuredTheme === 'auto';
+      const effectiveTheme = this._resolveEffectiveTheme(vscode, configuredTheme);
+      const configuredViewport = cfg.get('preview.defaultViewport') || 'auto';
+      this.viewportPreset = configuredViewport;
+      let width = this.options.width;
+      let height = this.options.height;
+      if (configuredViewport !== 'auto') {
+        const parts = String(configuredViewport).split('x');
+        if (parts.length === 2) {
+          width = parseInt(parts[0], 10) || width;
+          height = parseInt(parts[1], 10) || height;
+        }
+      }
+      this.options = { ...this.options, theme: effectiveTheme, width, height };
     }
 
     this.activeFilePath = filePath;
@@ -602,28 +758,55 @@ class WowUiPreviewController {
       : (vscode.ViewColumn ? vscode.ViewColumn.Active : 1);
 
     if (!this.panel) {
-      this.panel = vscode.window.createWebviewPanel(
+      const panel = vscode.window.createWebviewPanel(
         'wowui.livePreview',
         title,
         { viewColumn: column, preserveFocus: true },
         { enableScripts: true, retainContextWhenHidden: true }
       );
-      this.panel.webview.html = buildPreviewWebviewHtml(this.panel.webview.cspSource, this.options);
+      this.panel = panel;
+      panel.webview.html = buildPreviewWebviewHtml(panel.webview.cspSource, {
+        ...this.options,
+        themePreset: initialThemePreset,
+        viewportPreset: this.viewportPreset
+      });
 
-      this.panel.webview.onDidReceiveMessage((msg) => {
+      panel.webview.onDidReceiveMessage((msg) => {
         this._handleWebviewMessage(msg);
       });
 
-      this.panel.onDidDispose(() => {
-        this.panel = null;
-        if (this.client) {
-          this.client.request('preview/close', { sessionId: this.sessionId }).catch(() => {});
+      panel.onDidDispose(() => {
+        if (this.panel === panel) {
+          this.panel = null;
+        }
+        this.activeFilePath = null;
+        this.lastFrame = null;
+        if (this.changeDebounceTimer) {
+          clearTimeout(this.changeDebounceTimer);
+          this.changeDebounceTimer = null;
+        }
+        const activeClient = this.client;
+        if (activeClient) {
+          this.client = null;
+          if (this.unsubscribeNotifications) {
+            this.unsubscribeNotifications();
+            this.unsubscribeNotifications = null;
+          }
+          activeClient
+            .request('preview/close', { sessionId: this.sessionId })
+            .catch(() => {})
+            .finally(() => {
+              activeClient.dispose().catch(() => {});
+            });
         }
       });
     } else {
       this.panel.title = title;
       if (typeof this.panel.reveal === 'function') {
-        this.panel.reveal(column, true);
+        const targetCol = preserveColumn && this.panel.viewColumn !== undefined
+          ? this.panel.viewColumn
+          : column;
+        this.panel.reveal(targetCol, true);
       }
     }
 
@@ -645,9 +828,100 @@ class WowUiPreviewController {
     return frame;
   }
 
+  async openPreviewBelow(document) {
+    const vscode = this.getVscode();
+    const frame = await this.openPreview(document, { beside: true });
+    if (typeof vscode.commands?.executeCommand === 'function') {
+      try {
+        await vscode.commands.executeCommand('workbench.action.editorLayoutTwoRows');
+      } catch {
+        try {
+          await vscode.commands.executeCommand('workbench.action.toggleEditorGroupLayout');
+        } catch {
+          // Ignore if host environment does not support layout commands.
+        }
+      }
+    }
+    return frame;
+  }
+
+  async toggleSplitLayout() {
+    const vscode = this.getVscode();
+    if (typeof vscode.commands?.executeCommand !== 'function') return false;
+    try {
+      await vscode.commands.executeCommand('workbench.action.toggleEditorGroupLayout');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  closePreview() {
+    if (!this.panel) return false;
+    const panel = this.panel;
+    try {
+      panel.dispose();
+    } catch {
+      this.panel = null;
+    }
+    return true;
+  }
+
+  onColorThemeChanged(colorTheme) {
+    if (!this.followIdeTheme || !this.panel || !this.client) return;
+    const vscode = this.getVscode();
+    const nextTheme = this._resolveEffectiveTheme(vscode, 'auto', colorTheme);
+    if (nextTheme === this.options.theme) return;
+    this.options = { ...this.options, theme: nextTheme };
+    this.client
+      .request('preview/setOptions', {
+        sessionId: this.sessionId,
+        options: this.options
+      })
+      .then((frame) => {
+        if (frame && this.panel && this.panel.webview) {
+          this.lastFrame = frame;
+          this.panel.webview.postMessage({ type: 'frame', frame });
+        }
+      })
+      .catch(() => {});
+  }
+
   async _handleWebviewMessage(msg) {
-    if (!msg || !this.client) return;
+    if (!msg) return;
+
+    if (msg.type === 'toggleSplitLayout') {
+      await this.toggleSplitLayout();
+      return;
+    }
+
+    if (msg.type === 'closePreview') {
+      this.closePreview();
+      return;
+    }
+
+    if (!this.client) return;
+
     if (msg.type === 'ready') {
+      const hasViewport = typeof msg.width === 'number' && msg.width >= 200 &&
+        typeof msg.height === 'number' && msg.height >= 120;
+      if (hasViewport && (Math.abs(msg.width - this.options.width) >= 4 || Math.abs(msg.height - this.options.height) >= 4)) {
+        this.options = {
+          ...this.options,
+          width: Math.round(msg.width),
+          height: Math.round(msg.height),
+          scale: typeof msg.scale === 'number' && msg.scale >= 1 ? msg.scale : this.options.scale
+        };
+        const frame = await this.client.request('preview/setOptions', {
+          sessionId: this.sessionId,
+          options: this.options
+        });
+        if (frame && this.panel && this.panel.webview) {
+          this.lastFrame = frame;
+          this.panel.webview.postMessage({ type: 'frame', frame });
+          return;
+        }
+      }
       if (this.lastFrame && this.panel && this.panel.webview) {
         this.panel.webview.postMessage({ type: 'frame', frame: this.lastFrame });
       }
@@ -655,7 +929,15 @@ class WowUiPreviewController {
     }
 
     if (msg.type === 'setOptions' && msg.options) {
-      this.options = { ...this.options, ...msg.options };
+      const vscode = this.getVscode();
+      const incoming = { ...msg.options };
+      if (incoming.theme === 'auto') {
+        this.followIdeTheme = true;
+        incoming.theme = this._resolveEffectiveTheme(vscode, 'auto');
+      } else if (typeof incoming.theme === 'string' && incoming.theme.length > 0) {
+        this.followIdeTheme = false;
+      }
+      this.options = { ...this.options, ...incoming };
       const frame = await this.client.request('preview/setOptions', {
         sessionId: this.sessionId,
         options: this.options
@@ -759,7 +1041,7 @@ class WowUiPreviewController {
     const filePath = doc.uri?.fsPath || doc.fileName || '';
     if (!filePath.toLowerCase().endsWith('.wowui')) return;
     if (this.activeFilePath && this.activeFilePath.toLowerCase() === filePath.toLowerCase()) return;
-    this.openPreview(doc, true).catch(() => {});
+    this.openPreview(doc, { beside: true, preserveColumn: true }).catch(() => {});
   }
 
   async dispose() {

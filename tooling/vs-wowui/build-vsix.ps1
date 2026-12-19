@@ -356,20 +356,29 @@ public static class WowUiVsixContractResolver
     $extDll = Join-Path $extractDir 'WowUI.VisualStudio.dll'
     $extAsm = [System.Reflection.Assembly]::LoadFrom($extDll)
 
-    # Verify MEF Export & ContentType metadata for both LSP client and Live Preview split margin
+    # Verify MEF Export & ContentType metadata for LSP client and all 4 Live Preview dock margin providers
     $clientType = $extAsm.GetType('WowUI.VisualStudio.WowUiLanguageClient', $true)
     $ctDefType = $extAsm.GetType('WowUI.VisualStudio.WowUiContentTypeDefinitions', $true)
-    $marginProviderType = $extAsm.GetType('WowUI.VisualStudio.WowUiPreviewMarginProvider', $true)
+    $marginProviderExpectations = @(
+        @{ TypeName = 'WowUI.VisualStudio.WowUiPreviewMarginProvider'; Container = 'Right' },
+        @{ TypeName = 'WowUI.VisualStudio.WowUiPreviewBottomMarginProvider'; Container = 'Bottom' },
+        @{ TypeName = 'WowUI.VisualStudio.WowUiPreviewLeftMarginProvider'; Container = 'Left' },
+        @{ TypeName = 'WowUI.VisualStudio.WowUiPreviewTopMarginProvider'; Container = 'Top' }
+    )
 
     $exportAttr = $clientType.GetCustomAttributes($false) | Where-Object { $_.GetType().Name -eq 'ExportAttribute' } | Select-Object -First 1
     $ctAttr = $clientType.GetCustomAttributes($false) | Where-Object { $_.GetType().Name -eq 'ContentTypeAttribute' } | Select-Object -First 1
     if (-not $exportAttr -or -not $ctAttr) {
         throw 'WowUiLanguageClient is missing required MEF [Export] or [ContentType] attributes.'
     }
-    $marginExportAttr = $marginProviderType.GetCustomAttributes($false) | Where-Object { $_.GetType().Name -eq 'ExportAttribute' } | Select-Object -First 1
-    $marginCtAttr = $marginProviderType.GetCustomAttributes($false) | Where-Object { $_.GetType().Name -eq 'ContentTypeAttribute' } | Select-Object -First 1
-    if (-not $marginExportAttr -or -not $marginCtAttr) {
-        throw 'WowUiPreviewMarginProvider is missing required MEF [Export] or [ContentType] attributes.'
+    foreach ($spec in $marginProviderExpectations) {
+        $mpType = $extAsm.GetType($spec.TypeName, $true)
+        $mpExport = $mpType.GetCustomAttributes($false) | Where-Object { $_.GetType().Name -eq 'ExportAttribute' } | Select-Object -First 1
+        $mpCt = $mpType.GetCustomAttributes($false) | Where-Object { $_.GetType().Name -eq 'ContentTypeAttribute' } | Select-Object -First 1
+        $mpContainer = $mpType.GetCustomAttributes($false) | Where-Object { $_.GetType().Name -eq 'MarginContainerAttribute' } | Select-Object -First 1
+        if (-not $mpExport -or -not $mpCt -or -not $mpContainer -or $mpContainer.MarginContainer -ne $spec.Container) {
+            throw "$($spec.TypeName) missing expected MEF attributes or MarginContainer '$($spec.Container)'."
+        }
     }
     $extProp = $ctDefType.GetProperty('WowUiFileExtension', [System.Reflection.BindingFlags]::Static -bor [System.Reflection.BindingFlags]::NonPublic)
     $feAttr = $extProp.GetCustomAttributes($false) | Where-Object { $_.GetType().Name -eq 'FileExtensionAttribute' } | Select-Object -First 1
@@ -652,7 +661,141 @@ public static class WowUiVsixContractResolver
         $previewClient.Dispose()
     }
 
-    Write-Host '    PASS - Live WowUiPreviewHostClient (.NET Framework) verified (MEF WowUiPreviewMarginProvider, live ShowcaseApp PNG, Inspect source mapping, dark theme switch, hot-patched style, clean shutdown)' -ForegroundColor Green
+    # 8. Verify resizable 4-dock split layout geometry, persistence, and WPF WowUiPreviewControl toolbar actions
+    $dockEnumType = $extAsm.GetType('WowUI.VisualStudio.WowUiPreviewDock', $true)
+    $layoutPrefsType = $extAsm.GetType('WowUI.VisualStudio.WowUiPreviewLayoutPreferences', $true)
+    $layoutStateType = $extAsm.GetType('WowUI.VisualStudio.WowUiPreviewLayoutState', $true)
+
+    $dockRight = [Enum]::Parse($dockEnumType, 'Right')
+    $dockBottom = [Enum]::Parse($dockEnumType, 'Bottom')
+    $dockLeft = [Enum]::Parse($dockEnumType, 'Left')
+    $dockTop = [Enum]::Parse($dockEnumType, 'Top')
+
+    # Verify drag math in all 4 dock orientations & clamping invariants
+    $wRightWider = $layoutPrefsType.GetMethod('ComputeDraggedSize').Invoke($null, @($dockRight, 600.0, -140.0, 0.0, 1400.0, 6.0))
+    $wRightNarrower = $layoutPrefsType.GetMethod('ComputeDraggedSize').Invoke($null, @($dockRight, 600.0, 200.0, 0.0, 1400.0, 6.0))
+    $wLeftWider = $layoutPrefsType.GetMethod('ComputeDraggedSize').Invoke($null, @($dockLeft, 500.0, 120.0, 0.0, 1400.0, 6.0))
+    $hBottomTaller = $layoutPrefsType.GetMethod('ComputeDraggedSize').Invoke($null, @($dockBottom, 360.0, 0.0, -110.0, 1000.0, 6.0))
+    $hTopTaller = $layoutPrefsType.GetMethod('ComputeDraggedSize').Invoke($null, @($dockTop, 360.0, 0.0, 90.0, 1000.0, 6.0))
+    $wClampedMax = $layoutPrefsType.GetMethod('ComputeDraggedSize').Invoke($null, @($dockRight, 600.0, -2000.0, 0.0, 1000.0, 6.0))
+    $wClampedMin = $layoutPrefsType.GetMethod('ComputeDraggedSize').Invoke($null, @($dockRight, 600.0, 2000.0, 0.0, 1000.0, 6.0))
+    if ($wRightWider -ne 740.0 -or $wRightNarrower -ne 400.0 -or $wLeftWider -ne 620.0 -or
+        $hBottomTaller -ne 470.0 -or $hTopTaller -ne 450.0 -or
+        $wClampedMax -ne 814.0 -or $wClampedMin -ne 240.0) {
+        throw "Unexpected ComputeDraggedSize results: RightWider=$wRightWider, RightNarrower=$wRightNarrower, LeftWider=$wLeftWider, BottomTaller=$hBottomTaller, TopTaller=$hTopTaller, Max=$wClampedMax, Min=$wClampedMin"
+    }
+
+    # Verify orientation toggle & swap transitions
+    if ($layoutPrefsType.GetMethod('ToggleOrientation').Invoke($null, @($dockRight)) -ne $dockBottom -or
+        $layoutPrefsType.GetMethod('ToggleOrientation').Invoke($null, @($dockBottom)) -ne $dockRight -or
+        $layoutPrefsType.GetMethod('SwapDock').Invoke($null, @($dockRight)) -ne $dockLeft -or
+        $layoutPrefsType.GetMethod('SwapDock').Invoke($null, @($dockBottom)) -ne $dockTop) {
+        throw 'Unexpected ToggleOrientation or SwapDock transition.'
+    }
+
+    # Verify JSON layout preference persistence round-trip
+    $tmpPrefsPath = [string](Join-Path $extractDir 'vs-preview-layout-test.json')
+    $st = [Activator]::CreateInstance($layoutStateType)
+    $st.Dock = $dockBottom
+    $st.HorizontalRatio = 0.55
+    $st.VerticalRatio = 0.38
+    $null = $layoutPrefsType.GetMethod('Save').Invoke($null, [object[]]@($st, $tmpPrefsPath))
+    $loadedSt = $layoutPrefsType.GetMethod('Load').Invoke($null, [object[]]@($tmpPrefsPath))
+    if ($loadedSt.Dock -ne $dockBottom -or [Math]::Abs($loadedSt.HorizontalRatio - 0.55) -gt 0.001 -or [Math]::Abs($loadedSt.VerticalRatio - 0.38) -gt 0.001) {
+        throw "Layout preference persistence mismatch: Dock=$($loadedSt.Dock), H=$($loadedSt.HorizontalRatio), V=$($loadedSt.VerticalRatio)"
+    }
+
+    # Verify WPF WowUiPreviewControl instantiation, dock buttons, swap, close event, and non-blocking Dispose on an STA thread
+    $runWpfCheck = {
+        param($loadedAsm, $dockBottomVal, $dockTopVal, $dockLeftVal, $dockRightVal)
+        Add-Type -AssemblyName PresentationCore, PresentationFramework, WindowsBase
+        $ctrlType = $loadedAsm.GetType('WowUI.VisualStudio.WowUiPreviewControl', $true)
+        $ctrl = [Activator]::CreateInstance($ctrlType, @($true, $null))
+        try {
+            $ctrl.SetActiveDock($dockBottomVal)
+            $ctrl.SetActiveDock($dockTopVal)
+            $ctrl.SetActiveDock($dockLeftVal)
+            $ctrl.SetActiveDock($dockRightVal)
+
+            $snap = $ctrl.CaptureUiState()
+            $ctrl.ApplyUiState($snap)
+
+            $flags = [System.Reflection.BindingFlags]::Instance -bor [System.Reflection.BindingFlags]::NonPublic
+            $splitVBtn = $ctrlType.GetField('_splitVerticalButton', $flags).GetValue($ctrl)
+            $splitHBtn = $ctrlType.GetField('_splitHorizontalButton', $flags).GetValue($ctrl)
+            $swapBtn = $ctrlType.GetField('_swapPanesButton', $flags).GetValue($ctrl)
+            $closeBtn = $ctrlType.GetField('_closeButton', $flags).GetValue($ctrl)
+            if ($null -eq $splitVBtn -or $null -eq $splitHBtn -or $null -eq $swapBtn -or $null -eq $closeBtn) {
+                throw 'WowUiPreviewControl is missing required split/swap/close toolbar controls.'
+            }
+            if ($splitVBtn.IsChecked -ne $true -or $splitHBtn.IsChecked -ne $false) {
+                throw "Expected vertical split checked for Dock=Right, got V=$($splitVBtn.IsChecked), H=$($splitHBtn.IsChecked)."
+            }
+
+            # Wire DockChangeRequested, SwapPanesRequested, and CloseRequested dynamically without parse-time type literals
+            $script:dockEvents = New-Object System.Collections.ArrayList
+            $script:swapCount = 0
+            $script:closeCount = 0
+            $dockEvtInfo = $ctrlType.GetEvent('DockChangeRequested')
+            $swapEvtInfo = $ctrlType.GetEvent('SwapPanesRequested')
+            $closeEvtInfo = $ctrlType.GetEvent('CloseRequested')
+
+            $dockSb = { param($sender, $dockArg) [void]$script:dockEvents.Add($dockArg.ToString()) }
+            $swapSb = { param($sender, $evtArgs) $script:swapCount++ }
+            $closeSb = { param($sender, $evtArgs) $script:closeCount++ }
+
+            $dockDel = $dockSb -as $dockEvtInfo.EventHandlerType
+            $swapDel = $swapSb -as $swapEvtInfo.EventHandlerType
+            $closeDel = $closeSb -as $closeEvtInfo.EventHandlerType
+            $dockEvtInfo.AddEventHandler($ctrl, $dockDel)
+            $swapEvtInfo.AddEventHandler($ctrl, $swapDel)
+            $closeEvtInfo.AddEventHandler($ctrl, $closeDel)
+
+            $splitHBtn.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+            $swapBtn.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+            $closeBtn.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+
+            if ($script:dockEvents.Count -lt 1 -or $script:dockEvents[0] -ne 'Bottom') {
+                throw "Expected DockChangeRequested='Bottom' when clicking top-bottom split button, got: $($script:dockEvents -join ',')"
+            }
+            if ($script:swapCount -ne 1) {
+                throw "Expected SwapPanesRequested to fire once, got $($script:swapCount)."
+            }
+            if ($script:closeCount -ne 1) {
+                throw "Expected CloseRequested to fire once, got $($script:closeCount)."
+            }
+        } finally {
+            $swDispose = [System.Diagnostics.Stopwatch]::StartNew()
+            $ctrl.Dispose()
+            $swDispose.Stop()
+            if ($swDispose.ElapsedMilliseconds -gt 500) {
+                throw "WowUiPreviewControl.Dispose() blocked UI thread for $($swDispose.ElapsedMilliseconds)ms."
+            }
+        }
+    }
+
+    if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -eq [System.Threading.ApartmentState]::STA) {
+        & $runWpfCheck $extAsm $dockBottom $dockTop $dockLeft $dockRight
+    } else {
+        $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
+        $rs.ApartmentState = [System.Threading.ApartmentState]::STA
+        $rs.ThreadOptions = [System.Management.Automation.Runspaces.PSThreadOptions]::ReuseThread
+        $rs.Open()
+        try {
+            $ps = [powershell]::Create()
+            $ps.Runspace = $rs
+            [void]$ps.AddScript($runWpfCheck).AddArgument($extAsm).AddArgument($dockBottom).AddArgument($dockTop).AddArgument($dockLeft).AddArgument($dockRight)
+            $null = $ps.Invoke()
+            if ($ps.HadErrors) {
+                throw "WPF STA runspace error: $($ps.Streams.Error[0])"
+            }
+        } finally {
+            $rs.Close()
+            $rs.Dispose()
+        }
+    }
+
+    Write-Host '    PASS - Live WowUiPreviewHostClient + 4-Dock Split Layout + WPF Toolbar/Close (.NET Framework) verified' -ForegroundColor Green
 } finally {
     if ('WowUiVsixContractResolver' -as [type]) {
         [WowUiVsixContractResolver]::Clear()

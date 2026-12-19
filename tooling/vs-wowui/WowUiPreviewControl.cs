@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -11,9 +12,22 @@ using System.Windows.Media.Imaging;
 namespace WowUI.VisualStudio
 {
     /// <summary>
+    /// Snapshot of toolbar selections preserved when the user closes and later reopens the Live Preview panel
+    /// within the same editor tab.
+    /// </summary>
+    public sealed class WowUiPreviewUiSnapshot
+    {
+        public string ThemeSelection { get; set; } = "auto (VS)";
+        public string PrimarySelection { get; set; } = "Default (#1677FF)";
+        public string ViewportSelection { get; set; } = "Auto Fit";
+        public bool InspectEnabled { get; set; }
+        public bool StaticOnly { get; set; }
+    }
+
+    /// <summary>
     /// Native WPF interactive preview surface hosted inside the Visual Studio <c>.wowui</c> editor split margin.
     /// Zero external UI runtime dependencies; renders lossless frames from <see cref="WowUiPreviewHostClient"/>
-    /// and forwards pointer, wheel, keyboard, theme, viewport, scenario, and inspect interactions.
+    /// and forwards pointer, wheel, keyboard, theme, viewport, scenario, layout split, and inspect interactions.
     /// </summary>
     public sealed class WowUiPreviewControl : UserControl, IDisposable
     {
@@ -32,6 +46,10 @@ namespace WowUI.VisualStudio
         private readonly ToggleButton _modeToggle;
         private readonly Button _rebuildButton;
         private readonly TextBlock _metricsText;
+        private readonly ToggleButton _splitVerticalButton;
+        private readonly ToggleButton _splitHorizontalButton;
+        private readonly Button _swapPanesButton;
+        private readonly Button _closeButton;
         private readonly ScrollViewer _scroller;
         private readonly Image _frameImage;
         private readonly Border _inspectHud;
@@ -50,9 +68,13 @@ namespace WowUI.VisualStudio
         private bool _updatingControls;
         private bool _started;
         private bool _disposed;
+        private WowUiPreviewDock _activeDock = WowUiPreviewDock.Right;
         private DateTime _lastMoveSentUtc = DateTime.MinValue;
 
         public event EventHandler<WowUiPreviewSourceLocation>? RevealSourceRequested;
+        public event EventHandler<WowUiPreviewDock>? DockChangeRequested;
+        public event EventHandler? SwapPanesRequested;
+        public event EventHandler? CloseRequested;
 
         public WowUiPreviewControl(bool initialIdeIsDark = true, Color? editorBackground = null)
         {
@@ -63,6 +85,10 @@ namespace WowUI.VisualStudio
 
             SetResourceReference(BackgroundProperty, "WowBgBase");
             SetResourceReference(ForegroundProperty, "WowFgPrimary");
+            HorizontalAlignment = HorizontalAlignment.Stretch;
+            VerticalAlignment = VerticalAlignment.Stretch;
+            AutomationProperties.SetAutomationId(this, "WowUiPreviewControlRoot");
+            AutomationProperties.SetName(this, "WowUI Live Preview");
 
             var root = new Grid();
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -70,16 +96,124 @@ namespace WowUI.VisualStudio
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            // Top toolbar
+            // Top toolbar: left wrapping preview options + right always-pinned split layout & close controls
+            var toolbarGrid = new Grid();
+            toolbarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            toolbarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
             var toolbar = new WrapPanel
             {
                 Orientation = Orientation.Horizontal,
-                Margin = new Thickness(8, 6, 8, 6)
+                Margin = new Thickness(8, 4, 4, 4),
+                VerticalAlignment = VerticalAlignment.Center
             };
+            Grid.SetColumn(toolbar, 0);
+            toolbarGrid.Children.Add(toolbar);
+
+            var layoutCluster = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(4, 6, 8, 6)
+            };
+
+            var clusterSepLeft = new Border
+            {
+                Width = 1,
+                Height = 16,
+                Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            clusterSepLeft.SetResourceReference(Border.BackgroundProperty, "WowBorder");
+            layoutCluster.Children.Add(clusterSepLeft);
+
+            _splitVerticalButton = new ToggleButton
+            {
+                Content = WowUiVsTheme.CreateSplitVerticalIcon(14),
+                Margin = new Thickness(0, 0, 2, 0),
+                ToolTip = "Side-by-Side Split (左右分屏)",
+                IsChecked = true
+            };
+            AutomationProperties.SetAutomationId(_splitVerticalButton, "WowUiSplitVerticalButton");
+            AutomationProperties.SetName(_splitVerticalButton, "Side-by-Side Split");
+            _splitVerticalButton.SetResourceReference(FrameworkElement.StyleProperty, "WowIconToggleButtonStyle");
+            layoutCluster.Children.Add(_splitVerticalButton);
+
+            _splitHorizontalButton = new ToggleButton
+            {
+                Content = WowUiVsTheme.CreateSplitHorizontalIcon(14),
+                Margin = new Thickness(0, 0, 2, 0),
+                ToolTip = "Top-Bottom Split (上下分屏)",
+                IsChecked = false
+            };
+            AutomationProperties.SetAutomationId(_splitHorizontalButton, "WowUiSplitHorizontalButton");
+            AutomationProperties.SetName(_splitHorizontalButton, "Top-Bottom Split");
+            _splitHorizontalButton.SetResourceReference(FrameworkElement.StyleProperty, "WowIconToggleButtonStyle");
+            layoutCluster.Children.Add(_splitHorizontalButton);
+
+            _splitVerticalButton.Click += (_, _) =>
+            {
+                if (_updatingControls || _disposed) return;
+                _splitVerticalButton.IsChecked = true;
+                _splitHorizontalButton.IsChecked = false;
+                DockChangeRequested?.Invoke(this, WowUiPreviewLayoutPreferences.ToVerticalSplit(_activeDock));
+            };
+            _splitHorizontalButton.Click += (_, _) =>
+            {
+                if (_updatingControls || _disposed) return;
+                _splitHorizontalButton.IsChecked = true;
+                _splitVerticalButton.IsChecked = false;
+                DockChangeRequested?.Invoke(this, WowUiPreviewLayoutPreferences.ToHorizontalSplit(_activeDock));
+            };
+
+            _swapPanesButton = new Button
+            {
+                Content = WowUiVsTheme.CreateSwapPanesIcon(verticalAxis: false, size: 14),
+                Margin = new Thickness(0, 0, 4, 0),
+                ToolTip = "Swap Left / Right Panes (左右互换视图)"
+            };
+            AutomationProperties.SetAutomationId(_swapPanesButton, "WowUiSwapPanesButton");
+            AutomationProperties.SetName(_swapPanesButton, "Swap Code and Preview Panes");
+            _swapPanesButton.SetResourceReference(FrameworkElement.StyleProperty, "WowIconButtonStyle");
+            _swapPanesButton.Click += (_, _) =>
+            {
+                if (_disposed) return;
+                SwapPanesRequested?.Invoke(this, EventArgs.Empty);
+            };
+            layoutCluster.Children.Add(_swapPanesButton);
+
+            var clusterSepRight = new Border
+            {
+                Width = 1,
+                Height = 16,
+                Margin = new Thickness(2, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            clusterSepRight.SetResourceReference(Border.BackgroundProperty, "WowBorder");
+            layoutCluster.Children.Add(clusterSepRight);
+
+            _closeButton = new Button
+            {
+                Content = WowUiVsTheme.CreateCloseIcon(12),
+                ToolTip = "Close Live Preview (关闭预览视图)"
+            };
+            AutomationProperties.SetAutomationId(_closeButton, "WowUiClosePreviewButton");
+            AutomationProperties.SetName(_closeButton, "Close Live Preview");
+            _closeButton.SetResourceReference(FrameworkElement.StyleProperty, "WowCloseButtonStyle");
+            _closeButton.Click += (_, _) =>
+            {
+                if (_disposed) return;
+                CloseRequested?.Invoke(this, EventArgs.Empty);
+            };
+            layoutCluster.Children.Add(_closeButton);
+
+            Grid.SetColumn(layoutCluster, 1);
+            toolbarGrid.Children.Add(layoutCluster);
+
             var toolbarBorder = new Border
             {
                 BorderThickness = new Thickness(0, 0, 0, 1),
-                Child = toolbar
+                Child = toolbarGrid
             };
             toolbarBorder.SetResourceReference(Border.BackgroundProperty, "WowBgToolbar");
             toolbarBorder.SetResourceReference(Border.BorderBrushProperty, "WowBorder");
@@ -95,7 +229,7 @@ namespace WowUI.VisualStudio
             {
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(8, 2, 8, 2),
-                Margin = new Thickness(0, 0, 6, 0),
+                Margin = new Thickness(0, 2, 6, 2),
                 VerticalAlignment = VerticalAlignment.Center,
                 Background = new SolidColorBrush(Color.FromArgb(48, 22, 119, 255)),
                 BorderBrush = new SolidColorBrush(Color.FromArgb(128, 22, 119, 255)),
@@ -123,7 +257,7 @@ namespace WowUI.VisualStudio
             _inspectToggle = new ToggleButton
             {
                 Content = "Inspect",
-                Margin = new Thickness(4, 0, 4, 0),
+                Margin = new Thickness(2, 2, 4, 2),
                 Height = 24
             };
             _inspectToggle.Checked += (_, _) => OnToolbarOptionsChanged();
@@ -133,7 +267,7 @@ namespace WowUI.VisualStudio
             _modeToggle = new ToggleButton
             {
                 Content = "Static Only",
-                Margin = new Thickness(0, 0, 4, 0),
+                Margin = new Thickness(0, 2, 4, 2),
                 Height = 24
             };
             _modeToggle.Checked += (_, _) => OnToolbarOptionsChanged();
@@ -143,7 +277,7 @@ namespace WowUI.VisualStudio
             _rebuildButton = new Button
             {
                 Content = "Rebuild",
-                Margin = new Thickness(0, 0, 8, 0),
+                Margin = new Thickness(0, 2, 8, 2),
                 Height = 24
             };
             _rebuildButton.Click += (_, _) => _ = TriggerRebuildAsync();
@@ -153,6 +287,7 @@ namespace WowUI.VisualStudio
             {
                 Text = "--",
                 VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 2, 4, 2),
                 FontSize = 11
             };
             _metricsText.SetResourceReference(TextBlock.ForegroundProperty, "WowFgSecondary");
@@ -289,9 +424,147 @@ namespace WowUI.VisualStudio
 
             Content = root;
 
-            _client.FrameReceived += (_, frame) => { _ = Dispatcher.BeginInvoke(new Action(() => ApplyFrame(frame))); };
-            _client.StatusChanged += (_, status) => { _ = Dispatcher.BeginInvoke(new Action(() => ApplyStatus(status))); };
-            _client.SourceRevealed += (_, loc) => { _ = Dispatcher.BeginInvoke(new Action(() => RevealSourceRequested?.Invoke(this, loc))); };
+            _client.FrameReceived += OnClientFrameReceived;
+            _client.StatusChanged += OnClientStatusChanged;
+            _client.SourceRevealed += OnClientSourceRevealed;
+        }
+
+        private void OnClientFrameReceived(object? sender, WowUiPreviewFrame frame)
+        {
+            if (_disposed) return;
+            _ = Dispatcher.BeginInvoke(new Action(() => ApplyFrame(frame)));
+        }
+
+        private void OnClientStatusChanged(object? sender, WowUiPreviewStatus status)
+        {
+            if (_disposed) return;
+            _ = Dispatcher.BeginInvoke(new Action(() => ApplyStatus(status)));
+        }
+
+        private void OnClientSourceRevealed(object? sender, WowUiPreviewSourceLocation loc)
+        {
+            if (_disposed) return;
+            _ = Dispatcher.BeginInvoke(new Action(() => RevealSourceRequested?.Invoke(this, loc)));
+        }
+
+        /// <summary>
+        /// Synchronizes the toolbar split layout toggle indicators and swap arrow orientation with the active dock side.
+        /// </summary>
+        public void SetActiveDock(WowUiPreviewDock dock)
+        {
+            if (_disposed) return;
+            _activeDock = dock;
+            var isHorizontal = WowUiPreviewLayoutPreferences.IsHorizontalSplit(dock);
+
+            _updatingControls = true;
+            try
+            {
+                _splitVerticalButton.IsChecked = !isHorizontal;
+                _splitHorizontalButton.IsChecked = isHorizontal;
+                _swapPanesButton.Content = WowUiVsTheme.CreateSwapPanesIcon(verticalAxis: isHorizontal, size: 14);
+                _swapPanesButton.ToolTip = isHorizontal
+                    ? (dock == WowUiPreviewDock.Bottom
+                        ? "Move Preview Above Code (上下互换：预览移至上方)"
+                        : "Move Preview Below Code (上下互换：预览移至下方)")
+                    : (dock == WowUiPreviewDock.Right
+                        ? "Move Preview to Left of Code (左右互换：预览移至左侧)"
+                        : "Move Preview to Right of Code (左右互换：预览移至右侧)");
+            }
+            finally
+            {
+                _updatingControls = false;
+            }
+
+            NotifyHostResized();
+        }
+
+        /// <summary>
+        /// Schedules a debounced viewport measurement so <c>Auto Fit</c> tracks splitter drags and dock switches cleanly.
+        /// </summary>
+        public void NotifyHostResized()
+        {
+            if (!_autoFitViewport || !_started || _disposed) return;
+            _resizeDebounce.Stop();
+            _resizeDebounce.Start();
+        }
+
+        /// <summary>Captures current toolbar selections so reopening preview preserves user choices.</summary>
+        public WowUiPreviewUiSnapshot CaptureUiState()
+        {
+            return new WowUiPreviewUiSnapshot
+            {
+                ThemeSelection = (_themeCombo.SelectedItem as string) ?? "auto (VS)",
+                PrimarySelection = (_primaryCombo.SelectedItem as string) ?? "Default (#1677FF)",
+                ViewportSelection = (_viewportCombo.SelectedItem as string) ?? "Auto Fit",
+                InspectEnabled = _inspectToggle.IsChecked == true,
+                StaticOnly = _modeToggle.IsChecked == true
+            };
+        }
+
+        /// <summary>Restores toolbar selections before opening a document session.</summary>
+        public void ApplyUiState(WowUiPreviewUiSnapshot? snapshot)
+        {
+            if (snapshot == null || _disposed) return;
+            _updatingControls = true;
+            try
+            {
+                SelectComboString(_themeCombo, snapshot.ThemeSelection);
+                SelectComboString(_primaryCombo, snapshot.PrimarySelection);
+                SelectComboString(_viewportCombo, snapshot.ViewportSelection);
+                _inspectToggle.IsChecked = snapshot.InspectEnabled;
+                _modeToggle.IsChecked = snapshot.StaticOnly;
+
+                var themeSel = (_themeCombo.SelectedItem as string) ?? "auto (VS)";
+                if (string.Equals(themeSel, "auto (VS)", StringComparison.OrdinalIgnoreCase))
+                {
+                    _followIdeTheme = true;
+                    _options.Theme = _ideIsDark ? "dark" : "light";
+                }
+                else
+                {
+                    _followIdeTheme = false;
+                    _options.Theme = themeSel;
+                }
+
+                var primarySel = (_primaryCombo.SelectedItem as string) ?? string.Empty;
+                _options.PrimaryColor = primarySel.StartsWith("#", StringComparison.Ordinal) ? primarySel : null;
+
+                var vpSel = (_viewportCombo.SelectedItem as string) ?? "Auto Fit";
+                if (string.Equals(vpSel, "Auto Fit", StringComparison.OrdinalIgnoreCase))
+                {
+                    _autoFitViewport = true;
+                }
+                else
+                {
+                    _autoFitViewport = false;
+                    var parts = vpSel.Split('x');
+                    if (parts.Length == 2 && int.TryParse(parts[0], out var w) && int.TryParse(parts[1], out var h))
+                    {
+                        _options.Width = w;
+                        _options.Height = h;
+                    }
+                }
+
+                _options.InspectEnabled = snapshot.InspectEnabled;
+                _options.Mode = snapshot.StaticOnly ? "static" : "auto";
+            }
+            finally
+            {
+                _updatingControls = false;
+            }
+        }
+
+        private static void SelectComboString(ComboBox combo, string? value)
+        {
+            if (string.IsNullOrEmpty(value)) return;
+            for (var i = 0; i < combo.Items.Count; i++)
+            {
+                if (string.Equals(combo.Items[i] as string, value, StringComparison.OrdinalIgnoreCase))
+                {
+                    combo.SelectedIndex = i;
+                    return;
+                }
+            }
         }
 
         /// <summary>
@@ -324,7 +597,7 @@ namespace WowUI.VisualStudio
             {
                 Width = width,
                 Height = 24,
-                Margin = new Thickness(0, 0, 4, 0),
+                Margin = new Thickness(0, 2, 4, 2),
                 FontSize = 11
             };
             for (var i = 0; i < items.Length; i++)
@@ -355,8 +628,8 @@ namespace WowUI.VisualStudio
             var availW = _scroller.ActualWidth > 48 ? (int)Math.Floor(_scroller.ActualWidth - 32) : 0;
             var availH = _scroller.ActualHeight > 48 ? (int)Math.Floor(_scroller.ActualHeight - 32) : 0;
             if (availW <= 0 || availH <= 0) return false;
-            var targetW = Math.Max(320, Math.Min(2560, availW));
-            var targetH = Math.Max(260, Math.Min(1600, availH));
+            var targetW = Math.Max(220, Math.Min(2560, availW));
+            var targetH = Math.Max(140, Math.Min(1600, availH));
             if (Math.Abs(targetW - _options.Width) < 4 && Math.Abs(targetH - _options.Height) < 4)
             {
                 return false;
@@ -372,9 +645,10 @@ namespace WowUI.VisualStudio
             _filePath = filePath;
             _latestSource = source ?? string.Empty;
             _options.Scale = ResolveDpiScale();
+            var syncedBeforeOpen = false;
             if (_autoFitViewport)
             {
-                SyncAutoFitViewportSize();
+                syncedBeforeOpen = SyncAutoFitViewportSize();
             }
 
             if (!_started)
@@ -382,6 +656,7 @@ namespace WowUI.VisualStudio
                 _started = true;
                 _statusText.Text = "Starting WowUI PreviewHost...";
                 var init = await _client.StartAsync(filePath).ConfigureAwait(true);
+                if (_disposed) return;
                 if (init == null)
                 {
                     _statusText.Text = "Unable to launch wowui-preview-host. Build tooling/WowUI.PreviewHost first.";
@@ -390,15 +665,28 @@ namespace WowUI.VisualStudio
                 }
             }
 
+            if (_autoFitViewport && !syncedBeforeOpen)
+            {
+                SyncAutoFitViewportSize();
+            }
+
             var frame = await _client.OpenAsync(
                 _sessionId,
                 _filePath,
                 _latestSource,
                 Path.GetDirectoryName(_filePath),
                 _options).ConfigureAwait(true);
+            if (_disposed) return;
             if (frame != null)
             {
                 ApplyFrame(frame);
+            }
+
+            if (_autoFitViewport && _scroller.ActualWidth <= 48)
+            {
+                _ = Dispatcher.BeginInvoke(
+                    new Action(NotifyHostResized),
+                    System.Windows.Threading.DispatcherPriority.Loaded);
             }
         }
 
@@ -677,7 +965,35 @@ namespace WowUI.VisualStudio
             if (_disposed) return;
             _disposed = true;
             _resizeDebounce.Stop();
-            _client.Dispose();
+            _client.FrameReceived -= OnClientFrameReceived;
+            _client.StatusChanged -= OnClientStatusChanged;
+            _client.SourceRevealed -= OnClientSourceRevealed;
+
+            var clientToShutdown = _client;
+            var sessionId = _sessionId;
+            var wasStarted = _started;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    if (wasStarted && clientToShutdown.IsRunning)
+                    {
+                        using (var cts = new System.Threading.CancellationTokenSource(300))
+                        {
+                            await clientToShutdown.CloseSessionAsync(sessionId, cts.Token).ConfigureAwait(false);
+                        }
+                        await clientToShutdown.ShutdownAsync().ConfigureAwait(false);
+                    }
+                }
+                catch
+                {
+                    // Best-effort non-blocking shutdown.
+                }
+                finally
+                {
+                    clientToShutdown.Dispose();
+                }
+            });
         }
 
         private sealed class ScenarioItem

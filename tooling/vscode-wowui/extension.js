@@ -801,6 +801,15 @@ function activate(context, vscodeOverride) {
           })
         ]
       : []),
+    ...(typeof vscode.window?.onDidChangeActiveColorTheme === 'function'
+      ? [
+          vscode.window.onDidChangeActiveColorTheme((colorTheme) => {
+            if (previewController) {
+              previewController.onColorThemeChanged(colorTheme);
+            }
+          })
+        ]
+      : []),
     vscode.workspace.onDidCloseTextDocument((doc) => {
       if (isSyncedDocument(doc)) {
         sendLspNotification('textDocument/didClose', {
@@ -978,12 +987,25 @@ function activate(context, vscodeOverride) {
     vscode.commands.registerCommand('wowui.openPreviewToSide', async () => {
       const editor = vscode.window?.activeTextEditor;
       if (!editor || !previewController) return null;
-      return previewController.openPreview(editor.document, true);
+      return previewController.openPreview(editor.document, { beside: true });
+    }),
+    vscode.commands.registerCommand('wowui.openPreviewBelow', async () => {
+      const editor = vscode.window?.activeTextEditor;
+      if (!editor || !previewController) return null;
+      return previewController.openPreviewBelow(editor.document);
     }),
     vscode.commands.registerCommand('wowui.openPreview', async () => {
       const editor = vscode.window?.activeTextEditor;
       if (!editor || !previewController) return null;
-      return previewController.openPreview(editor.document, false);
+      return previewController.openPreview(editor.document, { beside: false });
+    }),
+    vscode.commands.registerCommand('wowui.togglePreviewSplitLayout', async () => {
+      if (!previewController) return false;
+      return previewController.toggleSplitLayout();
+    }),
+    vscode.commands.registerCommand('wowui.closePreview', () => {
+      if (!previewController) return false;
+      return previewController.closePreview();
     }),
     vscode.commands.registerCommand('wowui.openDevTools', () => {
       const url = vscode.workspace.getConfiguration('wowui').get('devtools.url') || 'http://127.0.0.1:9229/';

@@ -1,7 +1,10 @@
 using System;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Shapes;
 
 namespace WowUI.VisualStudio
 {
@@ -212,6 +215,232 @@ namespace WowUI.VisualStudio
     </Setter>
   </Style>
 
+  <Style x:Key=""WowIconButtonStyle"" TargetType=""Button"">
+    <Setter Property=""Background"" Value=""Transparent"" />
+    <Setter Property=""Foreground"" Value=""{DynamicResource WowFgPrimary}"" />
+    <Setter Property=""BorderBrush"" Value=""Transparent"" />
+    <Setter Property=""BorderThickness"" Value=""1"" />
+    <Setter Property=""Width"" Value=""24"" />
+    <Setter Property=""Height"" Value=""24"" />
+    <Setter Property=""Padding"" Value=""0"" />
+    <Setter Property=""Cursor"" Value=""Hand"" />
+    <Setter Property=""SnapsToDevicePixels"" Value=""True"" />
+    <Setter Property=""Template"">
+      <Setter.Value>
+        <ControlTemplate TargetType=""Button"">
+          <Border x:Name=""bd""
+                  Background=""{TemplateBinding Background}""
+                  BorderBrush=""{TemplateBinding BorderBrush}""
+                  BorderThickness=""{TemplateBinding BorderThickness}""
+                  CornerRadius=""4""
+                  Padding=""{TemplateBinding Padding}"">
+            <ContentPresenter HorizontalAlignment=""Center"" VerticalAlignment=""Center"" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property=""IsMouseOver"" Value=""True"">
+              <Setter TargetName=""bd"" Property=""Background"" Value=""{DynamicResource WowBgControlHover}"" />
+              <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""{DynamicResource WowBorder}"" />
+            </Trigger>
+            <Trigger Property=""IsPressed"" Value=""True"">
+              <Setter TargetName=""bd"" Property=""Background"" Value=""{DynamicResource WowBgControlPressed}"" />
+            </Trigger>
+            <Trigger Property=""IsEnabled"" Value=""False"">
+              <Setter Property=""Opacity"" Value=""0.45"" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key=""WowIconToggleButtonStyle"" TargetType=""ToggleButton"">
+    <Setter Property=""Background"" Value=""Transparent"" />
+    <Setter Property=""Foreground"" Value=""{DynamicResource WowFgPrimary}"" />
+    <Setter Property=""BorderBrush"" Value=""Transparent"" />
+    <Setter Property=""BorderThickness"" Value=""1"" />
+    <Setter Property=""Width"" Value=""24"" />
+    <Setter Property=""Height"" Value=""24"" />
+    <Setter Property=""Padding"" Value=""0"" />
+    <Setter Property=""Cursor"" Value=""Hand"" />
+    <Setter Property=""SnapsToDevicePixels"" Value=""True"" />
+    <Setter Property=""Template"">
+      <Setter.Value>
+        <ControlTemplate TargetType=""ToggleButton"">
+          <Border x:Name=""bd""
+                  Background=""{TemplateBinding Background}""
+                  BorderBrush=""{TemplateBinding BorderBrush}""
+                  BorderThickness=""{TemplateBinding BorderThickness}""
+                  CornerRadius=""4""
+                  Padding=""{TemplateBinding Padding}"">
+            <ContentPresenter HorizontalAlignment=""Center"" VerticalAlignment=""Center"" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property=""IsMouseOver"" Value=""True"">
+              <Setter TargetName=""bd"" Property=""Background"" Value=""{DynamicResource WowBgControlHover}"" />
+              <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""{DynamicResource WowBorder}"" />
+            </Trigger>
+            <Trigger Property=""IsChecked"" Value=""True"">
+              <Setter TargetName=""bd"" Property=""Background"" Value=""{DynamicResource WowAccentSubtle}"" />
+              <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""{DynamicResource WowAccent}"" />
+            </Trigger>
+            <MultiTrigger>
+              <MultiTrigger.Conditions>
+                <Condition Property=""IsChecked"" Value=""True"" />
+                <Condition Property=""IsMouseOver"" Value=""True"" />
+              </MultiTrigger.Conditions>
+              <Setter TargetName=""bd"" Property=""Background"" Value=""{DynamicResource WowAccentSubtle}"" />
+              <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""{DynamicResource WowAccentHover}"" />
+            </MultiTrigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key=""WowCloseButtonStyle"" TargetType=""Button"">
+    <Setter Property=""Background"" Value=""Transparent"" />
+    <Setter Property=""Foreground"" Value=""{DynamicResource WowFgPrimary}"" />
+    <Setter Property=""BorderBrush"" Value=""Transparent"" />
+    <Setter Property=""BorderThickness"" Value=""1"" />
+    <Setter Property=""Width"" Value=""24"" />
+    <Setter Property=""Height"" Value=""24"" />
+    <Setter Property=""Padding"" Value=""0"" />
+    <Setter Property=""Cursor"" Value=""Hand"" />
+    <Setter Property=""SnapsToDevicePixels"" Value=""True"" />
+    <Setter Property=""Template"">
+      <Setter.Value>
+        <ControlTemplate TargetType=""Button"">
+          <Border x:Name=""bd""
+                  Background=""{TemplateBinding Background}""
+                  BorderBrush=""{TemplateBinding BorderBrush}""
+                  BorderThickness=""{TemplateBinding BorderThickness}""
+                  CornerRadius=""4"">
+            <ContentPresenter HorizontalAlignment=""Center"" VerticalAlignment=""Center"" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property=""IsMouseOver"" Value=""True"">
+              <Setter TargetName=""bd"" Property=""Background"" Value=""{DynamicResource WowCloseHoverBg}"" />
+              <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""{DynamicResource WowCloseHoverBg}"" />
+              <Setter Property=""Foreground"" Value=""#FFFFFF"" />
+            </Trigger>
+            <Trigger Property=""IsPressed"" Value=""True"">
+              <Setter TargetName=""bd"" Property=""Background"" Value=""{DynamicResource WowClosePressedBg}"" />
+              <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""{DynamicResource WowClosePressedBg}"" />
+              <Setter Property=""Foreground"" Value=""#FFFFFF"" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key=""WowRailButtonStyle"" TargetType=""Button"">
+    <Setter Property=""Background"" Value=""Transparent"" />
+    <Setter Property=""Foreground"" Value=""{DynamicResource WowFgPrimary}"" />
+    <Setter Property=""BorderBrush"" Value=""Transparent"" />
+    <Setter Property=""BorderThickness"" Value=""1"" />
+    <Setter Property=""Padding"" Value=""6,3,6,3"" />
+    <Setter Property=""FontSize"" Value=""11"" />
+    <Setter Property=""Cursor"" Value=""Hand"" />
+    <Setter Property=""SnapsToDevicePixels"" Value=""True"" />
+    <Setter Property=""Template"">
+      <Setter.Value>
+        <ControlTemplate TargetType=""Button"">
+          <Border x:Name=""bd""
+                  Background=""{TemplateBinding Background}""
+                  BorderBrush=""{TemplateBinding BorderBrush}""
+                  BorderThickness=""{TemplateBinding BorderThickness}""
+                  CornerRadius=""3""
+                  Padding=""{TemplateBinding Padding}"">
+            <ContentPresenter HorizontalAlignment=""Center"" VerticalAlignment=""Center"" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property=""IsMouseOver"" Value=""True"">
+              <Setter TargetName=""bd"" Property=""Background"" Value=""{DynamicResource WowBgControlHover}"" />
+              <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""{DynamicResource WowBorder}"" />
+            </Trigger>
+            <Trigger Property=""IsPressed"" Value=""True"">
+              <Setter TargetName=""bd"" Property=""Background"" Value=""{DynamicResource WowAccentSubtle}"" />
+              <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""{DynamicResource WowAccent}"" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key=""WowVerticalSplitterThumbStyle"" TargetType=""Thumb"">
+    <Setter Property=""Width"" Value=""6"" />
+    <Setter Property=""Cursor"" Value=""SizeWE"" />
+    <Setter Property=""SnapsToDevicePixels"" Value=""True"" />
+    <Setter Property=""Template"">
+      <Setter.Value>
+        <ControlTemplate TargetType=""Thumb"">
+          <Grid x:Name=""root"" Background=""{DynamicResource WowSplitterBg}"">
+            <Border x:Name=""line"" Width=""1"" HorizontalAlignment=""Center"" Background=""{DynamicResource WowBorder}"" />
+            <Border x:Name=""grip""
+                    Width=""2""
+                    Height=""36""
+                    CornerRadius=""1""
+                    HorizontalAlignment=""Center""
+                    VerticalAlignment=""Center""
+                    Background=""{DynamicResource WowSplitterGrip}"" />
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property=""IsMouseOver"" Value=""True"">
+              <Setter TargetName=""root"" Property=""Background"" Value=""{DynamicResource WowAccentSubtle}"" />
+              <Setter TargetName=""line"" Property=""Background"" Value=""{DynamicResource WowSplitterHover}"" />
+              <Setter TargetName=""grip"" Property=""Background"" Value=""{DynamicResource WowSplitterHover}"" />
+              <Setter TargetName=""grip"" Property=""Height"" Value=""52"" />
+            </Trigger>
+            <Trigger Property=""IsDragging"" Value=""True"">
+              <Setter TargetName=""root"" Property=""Background"" Value=""{DynamicResource WowAccentSubtle}"" />
+              <Setter TargetName=""line"" Property=""Background"" Value=""{DynamicResource WowSplitterHover}"" />
+              <Setter TargetName=""grip"" Property=""Background"" Value=""{DynamicResource WowSplitterHover}"" />
+              <Setter TargetName=""grip"" Property=""Height"" Value=""64"" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key=""WowHorizontalSplitterThumbStyle"" TargetType=""Thumb"">
+    <Setter Property=""Height"" Value=""6"" />
+    <Setter Property=""Cursor"" Value=""SizeNS"" />
+    <Setter Property=""SnapsToDevicePixels"" Value=""True"" />
+    <Setter Property=""Template"">
+      <Setter.Value>
+        <ControlTemplate TargetType=""Thumb"">
+          <Grid x:Name=""root"" Background=""{DynamicResource WowSplitterBg}"">
+            <Border x:Name=""line"" Height=""1"" VerticalAlignment=""Center"" Background=""{DynamicResource WowBorder}"" />
+            <Border x:Name=""grip""
+                    Width=""36""
+                    Height=""2""
+                    CornerRadius=""1""
+                    HorizontalAlignment=""Center""
+                    VerticalAlignment=""Center""
+                    Background=""{DynamicResource WowSplitterGrip}"" />
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property=""IsMouseOver"" Value=""True"">
+              <Setter TargetName=""root"" Property=""Background"" Value=""{DynamicResource WowAccentSubtle}"" />
+              <Setter TargetName=""line"" Property=""Background"" Value=""{DynamicResource WowSplitterHover}"" />
+              <Setter TargetName=""grip"" Property=""Background"" Value=""{DynamicResource WowSplitterHover}"" />
+              <Setter TargetName=""grip"" Property=""Width"" Value=""52"" />
+            </Trigger>
+            <Trigger Property=""IsDragging"" Value=""True"">
+              <Setter TargetName=""root"" Property=""Background"" Value=""{DynamicResource WowAccentSubtle}"" />
+              <Setter TargetName=""line"" Property=""Background"" Value=""{DynamicResource WowSplitterHover}"" />
+              <Setter TargetName=""grip"" Property=""Background"" Value=""{DynamicResource WowSplitterHover}"" />
+              <Setter TargetName=""grip"" Property=""Width"" Value=""64"" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <Style TargetType=""ListBoxItem"">
     <Setter Property=""Background"" Value=""Transparent"" />
     <Setter Property=""Foreground"" Value=""{DynamicResource WowFgPrimary}"" />
@@ -284,6 +513,11 @@ namespace WowUI.VisualStudio
                 dict["WowStatusFg"] = Freeze(Color.FromRgb(204, 204, 204));
                 dict["WowDiagBg"] = Freeze(Color.FromRgb(30, 30, 32));
                 dict["WowDiagFg"] = Freeze(Color.FromRgb(250, 197, 61));
+                dict["WowCloseHoverBg"] = Freeze(Color.FromRgb(196, 43, 28));
+                dict["WowClosePressedBg"] = Freeze(Color.FromRgb(166, 29, 20));
+                dict["WowSplitterBg"] = Freeze(Color.FromRgb(36, 36, 38));
+                dict["WowSplitterGrip"] = Freeze(Color.FromRgb(116, 116, 126));
+                dict["WowSplitterHover"] = Freeze(Color.FromRgb(22, 119, 255));
             }
             else
             {
@@ -306,6 +540,11 @@ namespace WowUI.VisualStudio
                 dict["WowStatusFg"] = Freeze(Color.FromRgb(48, 48, 52));
                 dict["WowDiagBg"] = Freeze(Color.FromRgb(250, 250, 252));
                 dict["WowDiagFg"] = Freeze(Color.FromRgb(180, 83, 9));
+                dict["WowCloseHoverBg"] = Freeze(Color.FromRgb(232, 17, 35));
+                dict["WowClosePressedBg"] = Freeze(Color.FromRgb(196, 43, 28));
+                dict["WowSplitterBg"] = Freeze(Color.FromRgb(236, 237, 242));
+                dict["WowSplitterGrip"] = Freeze(Color.FromRgb(148, 152, 168));
+                dict["WowSplitterHover"] = Freeze(Color.FromRgb(22, 119, 255));
             }
         }
 
@@ -314,6 +553,136 @@ namespace WowUI.VisualStudio
             var brush = new SolidColorBrush(color);
             brush.Freeze();
             return brush;
+        }
+
+        private static Binding CreateForegroundBinding()
+            => new Binding("Foreground")
+            {
+                RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(Control), 1)
+            };
+
+        /// <summary>Creates a crisp 14x14 side-by-side (vertical split) vector icon.</summary>
+        public static UIElement CreateSplitVerticalIcon(double size = 14)
+        {
+            var canvas = new Canvas
+            {
+                Width = 14,
+                Height = 14,
+                UseLayoutRounding = true,
+                SnapsToDevicePixels = true
+            };
+            var outline = new Path
+            {
+                Data = Geometry.Parse("M 1.5,2.5 H 12.5 V 11.5 H 1.5 Z M 7,2.5 V 11.5"),
+                StrokeThickness = 1.2,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round
+            };
+            outline.SetBinding(Shape.StrokeProperty, CreateForegroundBinding());
+
+            var fillPane = new Rectangle
+            {
+                Width = 4.5,
+                Height = 7.8,
+                Opacity = 0.28
+            };
+            fillPane.SetBinding(Shape.FillProperty, CreateForegroundBinding());
+            Canvas.SetLeft(fillPane, 7.5);
+            Canvas.SetTop(fillPane, 3.1);
+
+            canvas.Children.Add(fillPane);
+            canvas.Children.Add(outline);
+            return WrapIcon(canvas, size);
+        }
+
+        /// <summary>Creates a crisp 14x14 top-bottom (horizontal split) vector icon.</summary>
+        public static UIElement CreateSplitHorizontalIcon(double size = 14)
+        {
+            var canvas = new Canvas
+            {
+                Width = 14,
+                Height = 14,
+                UseLayoutRounding = true,
+                SnapsToDevicePixels = true
+            };
+            var outline = new Path
+            {
+                Data = Geometry.Parse("M 1.5,2.5 H 12.5 V 11.5 H 1.5 Z M 1.5,7 H 12.5"),
+                StrokeThickness = 1.2,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round
+            };
+            outline.SetBinding(Shape.StrokeProperty, CreateForegroundBinding());
+
+            var fillPane = new Rectangle
+            {
+                Width = 9.8,
+                Height = 3.5,
+                Opacity = 0.28
+            };
+            fillPane.SetBinding(Shape.FillProperty, CreateForegroundBinding());
+            Canvas.SetLeft(fillPane, 2.1);
+            Canvas.SetTop(fillPane, 7.5);
+
+            canvas.Children.Add(fillPane);
+            canvas.Children.Add(outline);
+            return WrapIcon(canvas, size);
+        }
+
+        /// <summary>Creates a crisp 14x14 swap-panes vector icon (horizontal arrows or vertical arrows).</summary>
+        public static UIElement CreateSwapPanesIcon(bool verticalAxis, double size = 14)
+        {
+            var path = new Path
+            {
+                Width = 14,
+                Height = 14,
+                Data = Geometry.Parse(verticalAxis
+                    ? "M 4.5,11.5 V 2.5 M 2.5,4.5 L 4.5,2.5 L 6.5,4.5 M 9.5,2.5 V 11.5 M 7.5,9.5 L 9.5,11.5 L 11.5,9.5"
+                    : "M 2.5,4.5 H 11.5 M 9.5,2.5 L 11.5,4.5 L 9.5,6.5 M 11.5,9.5 H 2.5 M 4.5,7.5 L 2.5,9.5 L 4.5,11.5"),
+                StrokeThickness = 1.25,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                UseLayoutRounding = true,
+                SnapsToDevicePixels = true
+            };
+            path.SetBinding(Shape.StrokeProperty, CreateForegroundBinding());
+            return WrapIcon(path, size);
+        }
+
+        /// <summary>Creates a crisp 14x14 close (X) vector icon.</summary>
+        public static UIElement CreateCloseIcon(double size = 12)
+        {
+            var path = new Path
+            {
+                Width = 14,
+                Height = 14,
+                Data = Geometry.Parse("M 3.5,3.5 L 10.5,10.5 M 10.5,3.5 L 3.5,10.5"),
+                StrokeThickness = 1.4,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                UseLayoutRounding = true,
+                SnapsToDevicePixels = true
+            };
+            path.SetBinding(Shape.StrokeProperty, CreateForegroundBinding());
+            return WrapIcon(path, size);
+        }
+
+        private static UIElement WrapIcon(FrameworkElement icon, double size)
+        {
+            if (Math.Abs(size - 14.0) < 0.01)
+            {
+                return icon;
+            }
+            return new Viewbox
+            {
+                Width = size,
+                Height = size,
+                Stretch = Stretch.Uniform,
+                Child = icon
+            };
         }
     }
 }

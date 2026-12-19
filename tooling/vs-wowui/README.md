@@ -3,7 +3,7 @@
 Visual Studio 2022 / 2026（`[17.0,19.0)` `amd64`）VSIX 扩展工程，与 VS Code 扩展共享：
 1. `tooling/grammars/wowui.tmLanguage.json` 与 `wowui.language-configuration.json`（通过 `.pkgdef` 注册至 `TextMate\Repositories`）；
 2. `src/WowUI.LanguageServer`（通过 MEF `ILanguageClient` `WowUiLanguageClient` 以 `--stdio` 启动打包在扩展内的 Native AOT `server\wowui-lsp.exe`，支持 LSP v2 增量同步、补全、悬停、跳转定义、查找引用、语义着色、文档大纲与虚拟 C# 投影）；
-3. `tooling/WowUI.PreviewHost`（通过 MEF 右侧可折叠分栏边距 `WowUiPreviewMarginProvider` + 原生 WPF `WowUiPreviewControl` + `WowUiPreviewHostClient` 接入双模混合实时预览：真实运行态渲染、`HotReload` 亚 50ms 样式/静态模板原地补丁、编译报错时 Static AST 零编译兜底、Light/Dark/Compact 主题与视口/`[WowPreview]` 场景切换，以及 Inspect 盒模型点击跳转编辑器光标）。
+3. `tooling/WowUI.PreviewHost`（通过 MEF 四向可调分栏边距 `WowUiPreviewMarginProvider` / `Bottom` / `Left` / `Top` + 原生 WPF `WowUiPreviewControl` + `WowUiPreviewHostClient` 接入双模混合实时预览：真实运行态渲染、`HotReload` 亚 50ms 样式/静态模板原地补丁、编译报错时 Static AST 零编译兜底、支持拖拽分隔条自由调整宽/高度与双击重置 50/50、左右分屏/上下分屏/互换视图一键切换并记忆布局、工具栏独立关闭 `×` 按钮且无需重开文件、Light/Dark/Compact 主题与视口/`[WowPreview]` 场景切换，以及 Inspect 盒模型点击跳转编辑器光标）。
 
 ## 一键构建与端到端实测（无需安装完整 VS IDE）
 
@@ -32,4 +32,4 @@ Visual Studio 2022 / 2026（`[17.0,19.0)` `amd64`）VSIX 扩展工程，与 VS C
 .\tooling\vs-wowui\build-vsix.ps1 -VsixVersion 0.3.2
 ```
 
-打开任意 `.wowui` 文件后，点击编辑器最右侧竖向 **Preview** 按钮即可展开实时交互分栏预览。`tooling/vs-wowui/server/`、`preview/`、`bin/`、`obj/` 均已由 `.gitignore` 忽略不入库。
+打开任意 `.wowui` 文件后，点击编辑器右侧顶部精简 **Preview** 栏（或快捷 **左右分屏** / **上下分屏** 图标，右键可直选四向停靠）即可展开实时交互分栏预览；拖动分隔条即可无抖动调整宽度或高度（双击分隔条重置 50/50），点击预览工具栏右上角的 **左右分屏 / 上下分屏 / 互换视图 / 关闭 (`×`)** 按钮可随时切换布局或独立关闭预览并归还编辑器焦点。`tooling/vs-wowui/server/`、`preview/`、`bin/`、`obj/` 均已由 `.gitignore` 忽略不入库。
