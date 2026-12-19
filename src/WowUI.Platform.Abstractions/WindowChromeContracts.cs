@@ -122,6 +122,12 @@ public sealed class WindowCreateOptions
 
     /// <summary>Logical pixel extent of borderless interactive resize corners (default <c>10</c> px).</summary>
     public float ResizeCornerThickness { get; init; } = 10f;
+
+    /// <summary>
+    /// When <see langword="true"/>, creates the native window hidden so the host can render and present the
+    /// initial GPU frame before calling <c>Show()</c>, eliminating blank/white startup flashes.
+    /// </summary>
+    public bool DeferShow { get; init; }
 }
 
 /// <summary>

@@ -50,6 +50,9 @@ public interface INativeDesktopWindow : IWindowChromeController, IDisposable
     event Action<float, float>? PointerDown;
     event Action<float, float>? PointerUp;
     event Action<float, float>? PointerDoubleClick;
+    event Action<DesktopPointerEvent>? PointerButtonDown { add { } remove { } }
+    event Action<DesktopPointerEvent>? PointerButtonUp { add { } remove { } }
+    event Action<DesktopPointerEvent>? PointerButtonDoubleClick { add { } remove { } }
     event Action? PointerCaptureLost;
     event Action<MouseWheelEvent>? MouseWheel;
     event Action<DesktopKey>? KeyDown;
@@ -63,6 +66,9 @@ public interface INativeDesktopWindow : IWindowChromeController, IDisposable
     event Action<ExternalDragEventArgs>? ExternalDragDrop;
     event Action? PaintRequested;
 
+    /// <summary>Returns the currently held keyboard modifier keys (Control/Shift/Alt/Meta) for pointer interactions.</summary>
+    KeyModifiers CurrentModifiers => KeyModifiers.None;
+
     void SetCursor(CursorKind cursor);
     void CapturePointer();
     void ReleasePointer();
@@ -72,6 +78,9 @@ public interface INativeDesktopWindow : IWindowChromeController, IDisposable
     bool WaitForEvents(int timeoutMs = Timeout.Infinite);
     void PostWakeUp();
     bool SetClientSize(int logicalWidth, int logicalHeight);
+
+    /// <summary>Reveals a window created with <see cref="WindowCreateOptions.DeferShow"/> after its initial frame is presented.</summary>
+    void Show() { }
 
     /// <summary>
     /// Requests closing the window with the given <paramref name="reason"/>, raising

@@ -121,12 +121,17 @@ public partial class ArcIcon
         var vb = ViewBoxSize > 0f ? ViewBoxSize : 24f;
         var stroke = StrokeWidth > 0f ? StrokeWidth : 1.75f;
         var explicitColor = Color;
-        // When mounted standalone in Dark mode without a parent setting CSS color, avoid rendering dark #1F1F1F on dark background.
+        // When mounted standalone directly under Root in Dark mode without an enclosing styled component,
+        // avoid rendering default #1F1F1F on a dark background; nested icons inherit parent CSS color (e.g. ArcButton primary foreground).
         if (!explicitColor.HasValue
             && CurrentTheme.Alias.Map.IsDark
             && arena.GetVisualStyle(node).TextColorRgba == NodeVisualStyle.Default.TextColorRgba)
         {
-            explicitColor = CurrentArcToken.Foreground;
+            var parent = arena.GetTopology(node).Parent;
+            if (parent.IsNone || !arena.IsAlive(parent) || arena.GetTag(parent) == ElementTag.Root)
+            {
+                explicitColor = CurrentArcToken.Foreground;
+            }
         }
         var layer = Filled
             ? new VectorPathLayer(

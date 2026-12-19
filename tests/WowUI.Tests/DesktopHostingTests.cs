@@ -10,6 +10,7 @@ using WowUI.Compiler.Core;
 using WowUI.Core;
 using WowUI.Desktop;
 using WowUI.Hosting;
+using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Style;
 using Xunit;
@@ -183,6 +184,54 @@ public sealed class DesktopHostingTests
         Assert.Equal(ArcAppearance.Dark, provider.CurrentConfig.Appearance);
         Assert.Equal(ArcGlobalToken.FromAlias(in alias).Background.Packed, session.Pipeline.ClearColorRgba);
         Assert.IsType<ArcDesignSystem>(Assert.Single(app.Services.GetServices<IWowUIDesignSystem>()));
+
+        // Ambient ArcThemeContext must be registered even without explicit Locale/Direction so dynamically mounted components stay Dark.
+        var ambient = ArcThemeContext.TryGetForNode(session.Arena, session.Context.Root);
+        Assert.NotNull(ambient);
+        Assert.Same(provider, ambient.Provider);
+    }
+
+    [Fact]
+    public void InputRouter_RoutesDoubleClick_RightClick_MiddleClick_AndDefaultWheelScroll()
+    {
+        var builder = CreateHeadlessBuilder();
+        using var app = builder.Build();
+        using var session = app.CreateSession();
+        var win = (HeadlessDesktopWindow)session.Window;
+
+        var scroll = session.Arena.CreateNode(ElementTag.ScrollView, "WheelScroller");
+        StyleResolver.SetInlineStyle(session.Arena, scroll, new StyleDeclaration { Width = 300f, Height = 200f });
+        LayoutStyleTable.Edit(session.Arena, scroll).SetOverflow(OverflowMode.Hidden, OverflowMode.Scroll);
+        session.Arena.AppendChild(session.Context.Root, scroll);
+
+        var body = session.Arena.CreateNode(ElementTag.Div, "WheelBody");
+        StyleResolver.SetInlineStyle(session.Arena, body, new StyleDeclaration { Width = 300f, Height = 600f });
+        session.Arena.AppendChild(scroll, body);
+
+        var dblClicks = 0;
+        var rightDowns = 0;
+        var middleDowns = 0;
+        session.Arena.AddEventListener(body, EventKind.DoubleClick, e =>
+        {
+            if (e.ClickCount >= 2) dblClicks++;
+        });
+        session.Arena.AddEventListener(body, EventKind.PointerDown, e =>
+        {
+            if (e.PointerButton == 2) rightDowns++;
+            else if (e.PointerButton == 1) middleDowns++;
+        });
+
+        _ = session.RenderFrame(16.0);
+        win.SimulateDoubleClick(50f, 50f);
+        win.SimulateRightClick(50f, 50f);
+        win.SimulateMiddleClick(50f, 50f);
+        win.SimulateWheel(new MouseWheelEvent(50f, 50f, 0f, -1f, -120, false));
+        _ = session.RenderFrame(16.0);
+
+        Assert.Equal(1, dblClicks);
+        Assert.Equal(1, rightDowns);
+        Assert.Equal(1, middleDowns);
+        Assert.True(LayoutStyleTable.GetScrollState(session.Arena, scroll).ScrollOffsetY > 0f);
     }
 
     [Fact]

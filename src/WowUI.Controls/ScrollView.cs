@@ -968,6 +968,7 @@ public sealed class ScrollViewController : IDisposable
 
         if (HandleWheel(evt.DeltaX, evt.DeltaY))
         {
+            evt.PreventDefault();
             evt.StopPropagation();
         }
     }

@@ -229,7 +229,8 @@ public sealed class WowUIDesktopApplication : IDisposable
         var logger = _host.Services.GetService<ILoggerFactory>()?.CreateLogger("WowUI.Desktop");
         var windowCreateStart = Stopwatch.GetTimestamp();
         var ownerHwnd = owner?.Window.NativeWindowHandle ?? 0;
-        var platform = CreatePlatform(secOptions, ownerHwnd, isModal, out var window);
+        var deferShow = !secOptions.Headless && mount is not null;
+        var platform = CreatePlatform(secOptions, ownerHwnd, isModal, out var window, deferShow);
         var windowCreated = Stopwatch.GetTimestamp();
         IRenderBackend? backend = null;
         WowUIDesktopSession? session = null;
@@ -269,6 +270,14 @@ public sealed class WowUIDesktopApplication : IDisposable
                 mount(session, _host.Services);
             }
 
+            if (deferShow)
+            {
+                // Render & present Frame 1 onto the hidden swapchain before revealing the window so it appears instantly without blank/white flash.
+                _ = session.RenderFrame(0.0);
+                session.Backend.Flush();
+                window.Show();
+            }
+
             var ownedBackend = backend;
             var ownedSession = session;
             session.Disposed = () =>
@@ -306,9 +315,10 @@ public sealed class WowUIDesktopApplication : IDisposable
         WowUIDesktopOptions options,
         nint ownerHwnd,
         bool isModal,
-        out INativeDesktopWindow window)
+        out INativeDesktopWindow window,
+        bool deferShow = false)
     {
-        var createOptions = options.ToWindowCreateOptions(ownerHwnd, isModal);
+        var createOptions = options.ToWindowCreateOptions(ownerHwnd, isModal, deferShow);
         if (options.Headless)
         {
             window = new HeadlessDesktopWindow(options.Width, options.Height, options: createOptions);

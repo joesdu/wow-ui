@@ -226,7 +226,7 @@ public sealed class WowUIDesktopOptions
         FileDialogs = FileDialogs
     };
 
-    internal WindowCreateOptions ToWindowCreateOptions(nint ownerWindowHandle = 0, bool isModal = false) => new()
+    internal WindowCreateOptions ToWindowCreateOptions(nint ownerWindowHandle = 0, bool isModal = false, bool deferShow = false) => new()
     {
         ChromeMode = ChromeMode,
         MinLogicalWidth = MinWidth,
@@ -234,7 +234,8 @@ public sealed class WowUIDesktopOptions
         CenterOnScreen = CenterOnScreen,
         UseNativeMacOsTrafficLights = UseNativeMacOsTrafficLights,
         OwnerWindowHandle = ownerWindowHandle,
-        IsModal = isModal
+        IsModal = isModal,
+        DeferShow = deferShow
     };
 
     private static int ReadInt(IConfiguration section, string key, int fallback)

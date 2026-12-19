@@ -173,11 +173,11 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
     }
 
     private const float UnconstrainedParagraphWidth = 100_000f;
-    private const int MaxPlainParagraphCacheEntries = 128;
-    private const int MaxRichParagraphCacheEntries = 48;
-    private const int MaxTextMetricsCacheEntries = 384;
-    private const int MaxBlurMaskFilterCacheEntries = 32;
-    private const long StaleParagraphFrameAge = 6L;
+    private const int MaxPlainParagraphCacheEntries = 1024;
+    private const int MaxRichParagraphCacheEntries = 1024;
+    private const int MaxTextMetricsCacheEntries = 2048;
+    private const int MaxBlurMaskFilterCacheEntries = 64;
+    private const long StaleParagraphFrameAge = 60L;
 
     private ImpellerGraphicsApi _graphicsApi;
     private readonly ImpellerFontRegistry _fontRegistry;
@@ -227,7 +227,15 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
     private long _displayListCacheHits;
     private long _displayListCacheMisses;
 
+    // Process-shared Win32 Vulkan loader & ImpellerContext so secondary/modal windows reuse the already-compiled
+    // VkDevice and Impeller shader pipeline library instead of paying 250-500ms Vulkan context init per window.
+    private static readonly Lock s_sharedWin32VulkanLock = new();
+    private static Win32VulkanLoader? s_sharedWin32Loader;
+    private static ImpellerContext? s_sharedWin32Context;
+    private static nint s_sharedWin32VkInstance;
+
     private Win32VulkanLoader? _vulkanLoader;
+    private bool _borrowsSharedWin32Context;
     private IVulkanSurfaceProvider? _contextVulkanProvider;
     private IVulkanSurfaceProvider? _activeVulkanProvider;
     private IMetalDrawableSource? _metalDrawableSource;
@@ -638,21 +646,73 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
             Volatile.Write(ref _isSurfaceMinimized, false);
             Volatile.Write(ref _swapchainNeedsRecreate, false);
 
-            var t0 = Stopwatch.GetTimestamp();
-            _vulkanLoader = new Win32VulkanLoader { PreferUncappedPresentMode = _preferUncappedPresentMode };
-            var tLoader = Stopwatch.GetTimestamp();
+            double loaderMs;
+            double contextMs;
+            if (!enableValidation)
+            {
+                Win32VulkanLoader sharedLoader;
+                ImpellerContext sharedCtx;
+                nint sharedVkInstance;
+                lock (s_sharedWin32VulkanLock)
+                {
+                    if (s_sharedWin32Context is not null && s_sharedWin32Loader is not null && s_sharedWin32VkInstance != 0)
+                    {
+                        sharedLoader = s_sharedWin32Loader;
+                        sharedLoader.PreferUncappedPresentMode = _preferUncappedPresentMode;
+                        sharedCtx = s_sharedWin32Context;
+                        sharedVkInstance = s_sharedWin32VkInstance;
+                        loaderMs = 0.0;
+                        contextMs = 0.0;
+                    }
+                    else
+                    {
+                        var t0 = Stopwatch.GetTimestamp();
+                        sharedLoader = new Win32VulkanLoader { PreferUncappedPresentMode = _preferUncappedPresentMode };
+                        var tLoader = Stopwatch.GetTimestamp();
 
-            Func<nint, nint, nint> procResolver = _vulkanLoader.GetInstanceProcAddr;
-            var ctx = ImpellerContext.CreateVulkanNew(procResolver, enableValidation);
-            if (ctx is null)
-                throw new InvalidOperationException("ImpellerContext.CreateVulkanNew returned null. Verify Vulkan GPU support.");
-            Volatile.Write(ref _context, ctx);
+                        Func<nint, nint, nint> procResolver = sharedLoader.GetInstanceProcAddr;
+                        sharedCtx = ImpellerContext.CreateVulkanNew(procResolver, false)
+                            ?? throw new InvalidOperationException("ImpellerContext.CreateVulkanNew returned null. Verify Vulkan GPU support.");
 
-            var vkInfo = ctx.GetVulkanInfo()
-                ?? throw new InvalidOperationException("ImpellerContext.GetVulkanInfo() failed after Vulkan context creation.");
-            var tContext = Stopwatch.GetTimestamp();
+                        var vkInfo = sharedCtx.GetVulkanInfo()
+                            ?? throw new InvalidOperationException("ImpellerContext.GetVulkanInfo() failed after Vulkan context creation.");
+                        var tContext = Stopwatch.GetTimestamp();
 
-            _vkInstance = vkInfo.Vk_instance;
+                        sharedVkInstance = vkInfo.Vk_instance;
+                        s_sharedWin32Loader = sharedLoader;
+                        s_sharedWin32Context = sharedCtx;
+                        s_sharedWin32VkInstance = sharedVkInstance;
+                        loaderMs = ElapsedMs(t0, tLoader);
+                        contextMs = ElapsedMs(tLoader, tContext);
+                    }
+                }
+                _borrowsSharedWin32Context = true;
+                _vulkanLoader = sharedLoader;
+                Volatile.Write(ref _context, sharedCtx);
+                _vkInstance = sharedVkInstance;
+            }
+            else
+            {
+                var t0 = Stopwatch.GetTimestamp();
+                _vulkanLoader = new Win32VulkanLoader { PreferUncappedPresentMode = _preferUncappedPresentMode };
+                var tLoader = Stopwatch.GetTimestamp();
+
+                Func<nint, nint, nint> procResolver = _vulkanLoader.GetInstanceProcAddr;
+                var ctx = ImpellerContext.CreateVulkanNew(procResolver, enableValidation);
+                if (ctx is null)
+                    throw new InvalidOperationException("ImpellerContext.CreateVulkanNew returned null. Verify Vulkan GPU support.");
+                Volatile.Write(ref _context, ctx);
+
+                var vkInfo = ctx.GetVulkanInfo()
+                    ?? throw new InvalidOperationException("ImpellerContext.GetVulkanInfo() failed after Vulkan context creation.");
+                var tContext = Stopwatch.GetTimestamp();
+
+                _vkInstance = vkInfo.Vk_instance;
+                loaderMs = ElapsedMs(t0, tLoader);
+                contextMs = ElapsedMs(tLoader, tContext);
+            }
+
+            var tSwapStart = Stopwatch.GetTimestamp();
             _graphicsApi = ImpellerGraphicsApi.Vulkan;
             Volatile.Write(ref _activeSurfaceKind, (int)ImpellerSurfaceKind.Win32Vulkan);
             Volatile.Write(ref _activePlatformLabel, "Win32");
@@ -666,9 +726,9 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
             Volatile.Write(ref _hasAttachedSurface, 1);
 
             _startupTimings = new ImpellerStartupTimings(
-                VulkanLoaderMs: ElapsedMs(t0, tLoader),
-                VulkanContextMs: ElapsedMs(tLoader, tContext),
-                SwapchainCreateMs: ElapsedMs(tContext, tSwapchain),
+                VulkanLoaderMs: loaderMs,
+                VulkanContextMs: contextMs,
+                SwapchainCreateMs: ElapsedMs(tSwapStart, tSwapchain),
                 FontFileReadMs: fontReadMs,
                 FontRegisterMs: fontRegMs,
                 FontBytesLoaded: fontBytes,
@@ -2358,7 +2418,18 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         var ownershipTransferred = false;
         try
         {
-            var swapchain = _context.VulkanSwapchainCreateNew(rawSurface);
+            ImpellerVulkanSwapchain? swapchain;
+            if (_borrowsSharedWin32Context)
+            {
+                lock (s_sharedWin32VulkanLock)
+                {
+                    swapchain = _context.VulkanSwapchainCreateNew(rawSurface);
+                }
+            }
+            else
+            {
+                swapchain = _context.VulkanSwapchainCreateNew(rawSurface);
+            }
             if (swapchain is null)
             {
                 throw new InvalidOperationException("ImpellerContext.VulkanSwapchainCreateNew returned null.");
@@ -2582,8 +2653,19 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
             return false;
 
         // Dispose existing swapchain first (Impeller releases the old VkSwapchainKHR and its owned VkSurfaceKHR).
-        _swapchain?.Dispose();
-        _swapchain = null;
+        if (_borrowsSharedWin32Context)
+        {
+            lock (s_sharedWin32VulkanLock)
+            {
+                _swapchain?.Dispose();
+                _swapchain = null;
+            }
+        }
+        else
+        {
+            _swapchain?.Dispose();
+            _swapchain = null;
+        }
         Volatile.Write(ref _swapchainPhysicalWidth, 0);
         Volatile.Write(ref _swapchainPhysicalHeight, 0);
 
@@ -2591,7 +2673,18 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         try
         {
             rawSurface = _vulkanLoader.CreateWin32Surface(_vkInstance, _hInstance, _hwnd);
-            var next = _context.VulkanSwapchainCreateNew(rawSurface);
+            ImpellerVulkanSwapchain? next;
+            if (_borrowsSharedWin32Context)
+            {
+                lock (s_sharedWin32VulkanLock)
+                {
+                    next = _context.VulkanSwapchainCreateNew(rawSurface);
+                }
+            }
+            else
+            {
+                next = _context.VulkanSwapchainCreateNew(rawSurface);
+            }
             if (next is null)
             {
                 _vulkanLoader.DestroySurface(_vkInstance, rawSurface);
@@ -2737,15 +2830,15 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
 
     private void SweepStaleNativeParagraphs()
     {
-        if (_nativeSingleLineParagraphCache.Count > 48)
+        if (_nativeSingleLineParagraphCache.Count > 512)
         {
             SweepStaleSingleLineParagraphs(evictIfStillFull: false);
         }
-        if (_nativeParagraphCache.Count > 32)
+        if (_nativeParagraphCache.Count > 512)
         {
             SweepStalePlainParagraphs(evictIfStillFull: false);
         }
-        if (_nativeRichParagraphCache.Count > 16)
+        if (_nativeRichParagraphCache.Count > 512)
         {
             SweepStaleRichParagraphs(evictIfStillFull: false);
         }
@@ -2792,10 +2885,22 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
                 }
                 _staleSingleLineParagraphKeys.Clear();
             }
-            else
+            else if (_nativeSingleLineParagraphCache.Count >= MaxPlainParagraphCacheEntries * 2)
             {
-                foreach (var entry in _nativeSingleLineParagraphCache.Values) entry.Paragraph.Dispose();
-                _nativeSingleLineParagraphCache.Clear();
+                var evictTarget = _nativeSingleLineParagraphCache.Count / 4;
+                foreach (var pair in _nativeSingleLineParagraphCache)
+                {
+                    _staleSingleLineParagraphKeys.Add(pair.Key);
+                    if (_staleSingleLineParagraphKeys.Count >= evictTarget) break;
+                }
+                for (var i = 0; i < _staleSingleLineParagraphKeys.Count; i++)
+                {
+                    if (_nativeSingleLineParagraphCache.Remove(_staleSingleLineParagraphKeys[i], out var evicted))
+                    {
+                        evicted.Paragraph.Dispose();
+                    }
+                }
+                _staleSingleLineParagraphKeys.Clear();
             }
         }
     }
@@ -2842,10 +2947,22 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
                 }
                 _stalePlainParagraphKeys.Clear();
             }
-            else
+            else if (_nativeParagraphCache.Count >= MaxPlainParagraphCacheEntries * 2)
             {
-                foreach (var entry in _nativeParagraphCache.Values) entry.Paragraph.Dispose();
-                _nativeParagraphCache.Clear();
+                var evictTarget = _nativeParagraphCache.Count / 4;
+                foreach (var pair in _nativeParagraphCache)
+                {
+                    _stalePlainParagraphKeys.Add(pair.Key);
+                    if (_stalePlainParagraphKeys.Count >= evictTarget) break;
+                }
+                for (var i = 0; i < _stalePlainParagraphKeys.Count; i++)
+                {
+                    if (_nativeParagraphCache.Remove(_stalePlainParagraphKeys[i], out var evicted))
+                    {
+                        evicted.Paragraph.Dispose();
+                    }
+                }
+                _stalePlainParagraphKeys.Clear();
             }
         }
     }
@@ -2892,10 +3009,22 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
                 }
                 _staleRichParagraphKeys.Clear();
             }
-            else
+            else if (_nativeRichParagraphCache.Count >= MaxRichParagraphCacheEntries * 2)
             {
-                foreach (var entry in _nativeRichParagraphCache.Values) entry.Paragraph.Dispose();
-                _nativeRichParagraphCache.Clear();
+                var evictTarget = _nativeRichParagraphCache.Count / 4;
+                foreach (var pair in _nativeRichParagraphCache)
+                {
+                    _staleRichParagraphKeys.Add(pair.Key);
+                    if (_staleRichParagraphKeys.Count >= evictTarget) break;
+                }
+                for (var i = 0; i < _staleRichParagraphKeys.Count; i++)
+                {
+                    if (_nativeRichParagraphCache.Remove(_staleRichParagraphKeys[i], out var evicted))
+                    {
+                        evicted.Paragraph.Dispose();
+                    }
+                }
+                _staleRichParagraphKeys.Clear();
             }
         }
     }
@@ -4494,11 +4623,23 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         }
         else
         {
-            _swapchain?.Dispose();
-            _swapchain = null;
+            if (_borrowsSharedWin32Context)
+            {
+                lock (s_sharedWin32VulkanLock)
+                {
+                    _swapchain?.Dispose();
+                    _swapchain = null;
+                }
+                Interlocked.Exchange(ref _context, null);
+            }
+            else
+            {
+                _swapchain?.Dispose();
+                _swapchain = null;
 
-            var ctx = Interlocked.Exchange(ref _context, null);
-            ctx?.Dispose();
+                var ctx = Interlocked.Exchange(ref _context, null);
+                ctx?.Dispose();
+            }
         }
 
         _vkInstance = 0;
@@ -4520,8 +4661,12 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         Volatile.Write(ref _isSurfaceMinimized, false);
         Volatile.Write(ref _swapchainNeedsRecreate, false);
 
-        _vulkanLoader?.Dispose();
+        if (!_borrowsSharedWin32Context)
+        {
+            _vulkanLoader?.Dispose();
+        }
         _vulkanLoader = null;
+        _borrowsSharedWin32Context = false;
         PublishCacheStats();
     }
 

@@ -1037,6 +1037,38 @@ public sealed class LayoutOverflowZeroAllocTests
         Assert.Equal(1, pipeline.GetBoundaryRecordCount(content));
     }
 
+    [Fact]
+    public void ScrollContainer_PreservesNaturalChildHeight_WhenDefaultFlexShrinkIsOne()
+    {
+        var arena = new NodeArena();
+        var engine = new FlexLayoutEngine();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var scroller = arena.CreateNode(ElementTag.ScrollView, "Scroller");
+        arena.GetLayoutSpec(scroller) = new NodeLayoutSpec { FlexGrow = 1f, FlexShrink = 1f };
+        LayoutStyleTable.Edit(arena, scroller).SetOverflow(OverflowMode.Hidden, OverflowMode.Scroll);
+        arena.AppendChild(root, scroller);
+
+        // CreateNode initializes FlexShrink = 1f with HasFlexShrink = false (matching CSS default).
+        var body = arena.CreateNode(ElementTag.Div, "Body");
+        arena.AppendChild(scroller, body);
+        for (var i = 0; i < 10; i++)
+        {
+            var row = arena.CreateNode(ElementTag.Div, $"Row{i}");
+            ref var rs = ref arena.GetLayoutSpec(row);
+            rs.HasExplicitHeight = true;
+            rs.Height = 60f;
+            arena.AppendChild(body, row);
+        }
+
+        engine.ComputeLayout(arena, root, 400f, 300f);
+
+        Assert.Equal(300f, arena.GetBoxModel(scroller).BorderBox.Height, 0.1f);
+        Assert.Equal(600f, arena.GetBoxModel(body).BorderBox.Height, 0.1f);
+        var bounds = engine.GetScrollBounds(arena, scroller);
+        Assert.Equal(600f, bounds.ScrollContentHeight, 0.1f);
+        Assert.Equal(300f, bounds.MaxScrollY, 0.1f);
+    }
+
     private sealed class ZeroAllocCountingBackend : IRenderBackend
     {
         public string BackendName => nameof(ZeroAllocCountingBackend);

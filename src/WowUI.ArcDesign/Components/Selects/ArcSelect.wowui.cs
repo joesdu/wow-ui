@@ -353,6 +353,9 @@ public partial class ArcSelect<TValue>
         return false;
     }
 
+    private PortalOverlayManager? EffectiveOverlayManager
+        => OverlayManager ?? (MountedArena is { } a ? PortalOverlayManager.TryGetForArena(a) : null);
+
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
@@ -369,7 +372,7 @@ public partial class ArcSelect<TValue>
         disposables.Add(new ReactiveEffect(() =>
         {
             var isOpen = Open;
-            var mgr = OverlayManager;
+            var mgr = EffectiveOverlayManager;
             if (!arena.IsAlive(rootNode)) return;
             if (isOpen && mgr is not null)
             {
@@ -461,7 +464,7 @@ public partial class ArcSelect<TValue>
     {
         var scopeId = ArcSelectStyles.StyleKey.ScopeId;
         var theme = CurrentTheme;
-        var globalToken = ResolveArcToken(in theme, Config, out _);
+        var globalToken = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
         var token = ArcSelectToken.FromGlobal(in globalToken);
         var cache = ResolveStyleCache();
 

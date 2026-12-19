@@ -67,30 +67,43 @@ public sealed class ArcDesignSystem : IWowUIDesignSystem
         {
             context.Direction = explicitDirection == ArcDirection.Rtl ? LayoutDirection.Rtl : LayoutDirection.Ltr;
         }
-        if (_options?.Locale is not null || _options?.Direction is not null)
-        {
-            var cfg = _provider.CurrentConfig;
-            var resolvedLocale = _options.Locale
-                ?? (LocalizationAmbient.TryGet(context.Arena) is { } loc ? ArcLocale.FromCulture(loc.Culture) : ArcLocale.EnUS);
-            var ambient = new ArcThemeContext(
-                _provider,
-                cfg.Density,
-                cfg.CornerStyle,
-                cfg.MotionLevel,
-                ArcControlSize.Medium,
-                disabled: false,
-                _options.Direction ?? ArcDirection.Ltr,
-                resolvedLocale);
-            mountScope = ArcThemeContext.Push(context.Arena, ambient);
-            subtreeScope = ArcThemeContext.RegisterSubtreeScope(context.Arena, context.Root, ambient);
-        }
+        var cfg = _provider.CurrentConfig;
+        var resolvedLocale = _options?.Locale
+            ?? (LocalizationAmbient.TryGet(context.Arena) is { } loc ? ArcLocale.FromCulture(loc.Culture) : ArcLocale.EnUS);
+        var resolvedDirection = _options?.Direction
+            ?? (context.Direction == LayoutDirection.Rtl ? ArcDirection.Rtl : ArcDirection.Ltr);
+        var ambient = new ArcThemeContext(
+            _provider,
+            cfg.Density,
+            cfg.CornerStyle,
+            cfg.MotionLevel,
+            ArcControlSize.Medium,
+            disabled: false,
+            resolvedDirection,
+            resolvedLocale);
+        mountScope = ArcThemeContext.Push(context.Arena, ambient);
+        subtreeScope = ArcThemeContext.RegisterSubtreeScope(context.Arena, context.Root, ambient);
 
         var themeScheduler = (_provider.Theme as Signal<ResolvedTheme>)?.Scheduler ?? context.Scheduler;
         var initialized = false;
         var themeEffect = new ReactiveEffect(() =>
         {
             _ = _provider.Theme.Value;
-            if (initialized) context.InvalidateTheme();
+            var latestCfg = _provider.CurrentConfig;
+            ambient.Density = latestCfg.Density;
+            ambient.CornerStyle = latestCfg.CornerStyle;
+            ambient.MotionLevel = latestCfg.MotionLevel;
+            if (initialized)
+            {
+                if (ReferenceEquals(themeScheduler, context.Scheduler))
+                {
+                    context.InvalidateTheme();
+                }
+                else
+                {
+                    context.Scheduler.PostToFrame(context.InvalidateTheme);
+                }
+            }
             initialized = true;
         }, themeScheduler);
 
@@ -107,7 +120,8 @@ public sealed class ArcDesignSystem : IWowUIDesignSystem
         ArgumentNullException.ThrowIfNull(context);
         var theme = ReactiveScheduler.RunUntracked(() => _provider.Theme.Value);
         var alias = theme.Alias;
-        var arcToken = ArcGlobalToken.FromAlias(in alias);
+        var patch = _provider.GlobalTokenOverride;
+        var arcToken = ArcGlobalToken.FromAlias(in alias, in patch);
         context.ActiveTheme = theme;
         context.ActiveStyleCache = _provider.StyleCache;
         context.Animations.ApplyThemeMotion(in theme);

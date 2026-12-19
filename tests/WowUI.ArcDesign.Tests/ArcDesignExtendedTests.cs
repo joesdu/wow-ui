@@ -477,6 +477,12 @@ public sealed class ArcDesignExtendedTests
             Assert.True(specialToken.GlassTrackBg.R < 60 && specialToken.GlassTrackBg.G < 60 && specialToken.GlassTrackBg.B < 60,
                 $"Dark GlassTrackBg should be dark neutral, got #{specialToken.GlassTrackBg.R:X2}{specialToken.GlassTrackBg.G:X2}{specialToken.GlassTrackBg.B:X2}.");
 
+            var darkOverlay = ArcOverlayToken.FromGlobal(in darkGlobal);
+            Assert.True(darkOverlay.TooltipBg.R < 80 && darkOverlay.TooltipBg.G < 80 && darkOverlay.TooltipBg.B < 80,
+                $"Dark TooltipBg should use elevated dark surface, got #{darkOverlay.TooltipBg.R:X2}{darkOverlay.TooltipBg.G:X2}{darkOverlay.TooltipBg.B:X2}.");
+            Assert.True(darkOverlay.TooltipForeground.R > 180 && darkOverlay.TooltipForeground.G > 180 && darkOverlay.TooltipForeground.B > 180,
+                "Dark TooltipForeground should use high-contrast light text.");
+
             var arena = new NodeArena();
             var root = arena.CreateNode(ElementTag.Root, "Root");
             var icon = new ArcIcon { Name = ArcIconName.Sparkles, Size = 20f, Config = darkCfg };

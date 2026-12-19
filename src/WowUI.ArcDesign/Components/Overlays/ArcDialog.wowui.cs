@@ -124,6 +124,10 @@ public partial class ArcDialog
         {
             _activeOverlays = _overlayManager;
         }
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays)
+        {
+            _activeOverlays = ambientOverlays;
+        }
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "arc-dialog-portal");

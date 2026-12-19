@@ -157,6 +157,10 @@ public partial class ArcPopover
         {
             _activeOverlays = _overlayManager;
         }
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays)
+        {
+            _activeOverlays = ambientOverlays;
+        }
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "arc-popover-portal");
@@ -216,7 +220,7 @@ public partial class ArcPopover
         }
 
         var theme = CurrentTheme;
-        var global = ResolveArcToken(in theme, Config, out _);
+        var global = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
         var token = ArcOverlayToken.FromGlobal(in global);
         var scopeId = StyleKey.ScopeId;
         var w = float.IsFinite(PopupWidth) && PopupWidth > 0f ? PopupWidth : 260f;

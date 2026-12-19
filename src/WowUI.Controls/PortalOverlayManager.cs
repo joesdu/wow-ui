@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using WowUI.Core;
 using WowUI.Layout;
@@ -277,6 +278,8 @@ public sealed class OverlayEntry
 /// </summary>
 public sealed class PortalOverlayManager : IDisposable
 {
+    private static readonly ConditionalWeakTable<NodeArena, PortalOverlayManager> AmbientManagers = new();
+
     private readonly NodeArena _arena;
     private readonly NodeId _overlayLayerRoot;
     private readonly FocusManager? _focusManager;
@@ -339,7 +342,16 @@ public sealed class PortalOverlayManager : IDisposable
         {
             arena.AppendChild(parentRoot, layerRoot);
         }
-        return new PortalOverlayManager(arena, layerRoot, focusManager, baseZIndex, zIndexStep);
+        var manager = new PortalOverlayManager(arena, layerRoot, focusManager, baseZIndex, zIndexStep);
+        AmbientManagers.AddOrUpdate(arena, manager);
+        return manager;
+    }
+
+    /// <summary>Returns the ambient top-level <see cref="PortalOverlayManager"/> attached to <paramref name="arena"/> via <see cref="Create"/>, or <see langword="null"/>.</summary>
+    public static PortalOverlayManager? TryGetForArena(NodeArena arena)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        return AmbientManagers.TryGetValue(arena, out var manager) && !manager._disposed ? manager : null;
     }
 
     /// <summary>Arena owning the overlay layer and portal nodes.</summary>
@@ -1037,6 +1049,10 @@ public sealed class PortalOverlayManager : IDisposable
             return;
         }
         _disposed = true;
+        if (AmbientManagers.TryGetValue(_arena, out var current) && ReferenceEquals(current, this))
+        {
+            AmbientManagers.Remove(_arena);
+        }
         CloseAll(OverlayDismissReason.OverlayLayerDisposed);
     }
 

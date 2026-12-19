@@ -57,17 +57,23 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
     public event Action<float, float>? PointerMoved;
     public event Action<float, float>? PointerDown;
     public event Action<float, float>? PointerUp;
+    public event Action<float, float>? PointerDoubleClick;
+    public event Action<DesktopPointerEvent>? PointerButtonDown;
+    public event Action<DesktopPointerEvent>? PointerButtonUp;
+    public event Action<DesktopPointerEvent>? PointerButtonDoubleClick;
     public event Action? PointerCaptureLost;
     public event Action<MouseWheelEvent>? MouseWheel;
     public event Action<VirtualKey, KeyModifiers>? VirtualKeyDown;
     public event Action<string>? TextInput;
     public event Action<ExternalDragEventArgs>? ExternalDragDrop;
 
+    /// <inheritdoc />
+    public KeyModifiers CurrentModifiers { get; set; }
+
     // Not produced by a headless window.
     public event Action<bool>? MaximizeButtonNcHoverChanged { add { } remove { } }
     public event Action<bool>? MinimizedStateChanged { add { } remove { } }
     public event Action<float>? DpiChanged { add { } remove { } }
-    public event Action<float, float>? PointerDoubleClick { add { } remove { } }
     public event Action<DesktopKey>? KeyDown { add { } remove { } }
     public event Action? ImeCompositionStarted { add { } remove { } }
     public event Action<ImeCompositionUpdate>? ImeCompositionUpdated { add { } remove { } }
@@ -86,6 +92,34 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
         SimulatePointerMove(x, y);
         SimulatePointerDown(x, y);
         SimulatePointerUp(x, y);
+    }
+
+    public void SimulateDoubleClick(float x, float y)
+    {
+        SimulatePointerMove(x, y);
+        SimulatePointerDown(x, y);
+        PointerDoubleClick?.Invoke(x, y);
+        SimulatePointerUp(x, y);
+    }
+
+    public void SimulateRightClick(float x, float y, KeyModifiers modifiers = KeyModifiers.None)
+    {
+        SimulatePointerMove(x, y);
+        PointerButtonDown?.Invoke(new DesktopPointerEvent(x, y, Button: 2, Modifiers: modifiers, ClickCount: 1));
+        PointerButtonUp?.Invoke(new DesktopPointerEvent(x, y, Button: 2, Modifiers: modifiers, ClickCount: 1));
+    }
+
+    public void SimulateMiddleClick(float x, float y, KeyModifiers modifiers = KeyModifiers.None)
+    {
+        SimulatePointerMove(x, y);
+        PointerButtonDown?.Invoke(new DesktopPointerEvent(x, y, Button: 1, Modifiers: modifiers, ClickCount: 1));
+        PointerButtonUp?.Invoke(new DesktopPointerEvent(x, y, Button: 1, Modifiers: modifiers, ClickCount: 1));
+    }
+
+    public void SimulatePointerButtonDoubleClick(float x, float y, int button = 0, KeyModifiers modifiers = KeyModifiers.None)
+    {
+        SimulatePointerMove(x, y);
+        PointerButtonDoubleClick?.Invoke(new DesktopPointerEvent(x, y, Button: button, Modifiers: modifiers, ClickCount: 2));
     }
 
     public void SimulateWheel(MouseWheelEvent wheel) => MouseWheel?.Invoke(wheel);

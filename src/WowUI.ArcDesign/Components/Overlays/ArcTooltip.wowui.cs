@@ -28,6 +28,7 @@ public partial class ArcTooltip
     private long _pendingStartTimestamp;
     private TimeSpan _pendingDelay;
     private bool _closingInternally;
+    private bool _suppressFocusUntilBlur;
 
     /// <summary>Controllable clock used for open delay scheduling (defaults to <see cref="TimeProvider.System"/>).</summary>
     public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
@@ -122,6 +123,10 @@ public partial class ArcTooltip
         {
             _activeOverlays = _overlayManager;
         }
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays)
+        {
+            _activeOverlays = ambientOverlays;
+        }
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "arc-tooltip-portal");
@@ -129,8 +134,23 @@ public partial class ArcTooltip
             _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
         }
 
-        void OnFocus(RoutedEvent _) => ScheduleTransition(true);
-        void OnBlur(RoutedEvent _) => Hide();
+        void OnFocus(RoutedEvent _)
+        {
+            if (!_suppressFocusUntilBlur)
+            {
+                ScheduleTransition(true);
+            }
+        }
+        void OnBlur(RoutedEvent _)
+        {
+            _suppressFocusUntilBlur = false;
+            Hide();
+        }
+        void OnPointerDown(RoutedEvent _)
+        {
+            _suppressFocusUntilBlur = true;
+            Hide();
+        }
 
         if (!_triggerNode.IsNone && arena.IsAlive(_triggerNode))
         {
@@ -138,6 +158,8 @@ public partial class ArcTooltip
             arena.AddEventListener(_triggerNode, EventKind.Focus, OnFocus, useCapture: false);
             arena.AddEventListener(_triggerNode, EventKind.Blur, OnBlur, useCapture: true);
             arena.AddEventListener(_triggerNode, EventKind.Blur, OnBlur, useCapture: false);
+            arena.AddEventListener(_triggerNode, EventKind.PointerDown, OnPointerDown, useCapture: true);
+            arena.AddEventListener(_triggerNode, EventKind.PointerDown, OnPointerDown, useCapture: false);
         }
 
         var scheduler = _mountedScheduler;
@@ -150,12 +172,15 @@ public partial class ArcTooltip
         disposables.Add(new ActionDisposable(() =>
         {
             CancelDelayTimer();
+            _suppressFocusUntilBlur = false;
             if (!_triggerNode.IsNone && arena.IsAlive(_triggerNode))
             {
                 arena.RemoveEventListener(_triggerNode, EventKind.Focus, OnFocus, useCapture: true);
                 arena.RemoveEventListener(_triggerNode, EventKind.Focus, OnFocus, useCapture: false);
                 arena.RemoveEventListener(_triggerNode, EventKind.Blur, OnBlur, useCapture: true);
                 arena.RemoveEventListener(_triggerNode, EventKind.Blur, OnBlur, useCapture: false);
+                arena.RemoveEventListener(_triggerNode, EventKind.PointerDown, OnPointerDown, useCapture: true);
+                arena.RemoveEventListener(_triggerNode, EventKind.PointerDown, OnPointerDown, useCapture: false);
             }
             CloseOverlayCore();
             _activeOverlays = null;
@@ -197,7 +222,7 @@ public partial class ArcTooltip
         }
 
         var theme = CurrentTheme;
-        var global = ResolveArcToken(in theme, Config, out _);
+        var global = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
         var token = ArcOverlayToken.FromGlobal(in global);
         var scopeId = StyleKey.ScopeId;
         var scheduler = _mountedScheduler ?? ReactiveScheduler.Current;
@@ -273,7 +298,11 @@ public partial class ArcTooltip
     }
 
     private void HandleEnter() => ScheduleTransition(true);
-    private void HandleLeave() => Hide();
+    private void HandleLeave()
+    {
+        _suppressFocusUntilBlur = false;
+        Hide();
+    }
 
     private void ScheduleTransition(bool targetVisible)
     {

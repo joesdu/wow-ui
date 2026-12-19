@@ -34,6 +34,8 @@
   align-items: center;
   background: {token.TooltipBg};
   color: {token.TooltipForeground};
+  border-width: {token.BorderWidth};
+  border-color: {token.BorderColor};
   border-radius: {token.TooltipRadius};
   box-shadow: {token.RaisedShadow};
   padding: {token.Global.Space1} {token.Global.Space2};

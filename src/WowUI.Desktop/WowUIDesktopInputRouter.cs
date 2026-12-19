@@ -1,6 +1,7 @@
 using WowUI.Core;
 using WowUI.DevTools;
 using WowUI.Hosting;
+using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Desktop;
 using WowUI.Reactive;
@@ -79,6 +80,10 @@ public sealed class WowUIDesktopInputRouter
         _window.PointerMoved += OnPointerMoved;
         _window.PointerDown += OnPointerDown;
         _window.PointerUp += OnPointerUp;
+        _window.PointerDoubleClick += OnPointerDoubleClick;
+        _window.PointerButtonDown += OnPointerButtonDown;
+        _window.PointerButtonUp += OnPointerButtonUp;
+        _window.PointerButtonDoubleClick += OnPointerButtonDoubleClick;
         _window.PointerCaptureLost += OnPointerCaptureLost;
         _window.MouseWheel += OnMouseWheel;
         _window.VirtualKeyDown += OnVirtualKeyDown;
@@ -91,6 +96,10 @@ public sealed class WowUIDesktopInputRouter
         _window.PointerMoved -= OnPointerMoved;
         _window.PointerDown -= OnPointerDown;
         _window.PointerUp -= OnPointerUp;
+        _window.PointerDoubleClick -= OnPointerDoubleClick;
+        _window.PointerButtonDown -= OnPointerButtonDown;
+        _window.PointerButtonUp -= OnPointerButtonUp;
+        _window.PointerButtonDoubleClick -= OnPointerButtonDoubleClick;
         _window.PointerCaptureLost -= OnPointerCaptureLost;
         _window.MouseWheel -= OnMouseWheel;
         _window.VirtualKeyDown -= OnVirtualKeyDown;
@@ -128,14 +137,15 @@ public sealed class WowUIDesktopInputRouter
             return;
         }
 
+        var modifiers = _window.CurrentModifiers;
         if (IsAlive(_pressedNode))
         {
-            Arena.DispatchEvent(new RoutedEvent(EventKind.PointerMove, _pressedNode) { PointerX = x, PointerY = y });
+            Arena.DispatchEvent(new RoutedEvent(EventKind.PointerMove, _pressedNode) { PointerX = x, PointerY = y, Modifiers = modifiers });
             Invalidate();
         }
         else if (IsAlive(hit))
         {
-            Arena.DispatchEvent(new RoutedEvent(EventKind.PointerMove, hit) { PointerX = x, PointerY = y });
+            Arena.DispatchEvent(new RoutedEvent(EventKind.PointerMove, hit) { PointerX = x, PointerY = y, Modifiers = modifiers });
         }
 
         if (hit != _hoveredNode)
@@ -143,7 +153,11 @@ public sealed class WowUIDesktopInputRouter
             Arena.UpdatePointerHover(hit, x, y);
             _hoveredNode = hit;
             _window.SetCursor(IsAlive(hit) ? ResolveCursor(hit) : CursorKind.Default);
-            Invalidate();
+            var stats = StyleResolver.ResolveDirtyTree(Arena, Root);
+            if (stats.Impact != StyleChangeImpact.None)
+            {
+                _pipeline.RequestFrame();
+            }
         }
 
         if (DevToolsFeature.IsSupported && DeveloperToolsHook is not null)
@@ -185,8 +199,86 @@ public sealed class WowUIDesktopInputRouter
         if (focusTarget.IsNone) _context.Focus.ClearFocus();
         else _context.Focus.Focus(focusTarget, FocusOrigin.PointerInput);
 
-        Arena.DispatchEvent(new RoutedEvent(EventKind.PointerDown, hit) { PointerX = x, PointerY = y });
+        var modifiers = _window.CurrentModifiers;
+        Arena.DispatchEvent(new RoutedEvent(EventKind.PointerDown, hit) { PointerX = x, PointerY = y, PointerButton = 0, Modifiers = modifiers });
         _dragDrop.OnPointerDown(hit, x, y);
+        Invalidate();
+    }
+
+    public void OnPointerDoubleClick(float x, float y)
+        => OnPointerButtonDoubleClick(new DesktopPointerEvent(x, y, Button: 0, Modifiers: _window.CurrentModifiers, ClickCount: 2));
+
+    public void OnPointerButtonDown(DesktopPointerEvent evt)
+    {
+        if (evt.Button == 0)
+        {
+            OnPointerDown(evt.LogicalX, evt.LogicalY);
+            return;
+        }
+        if (IsInputBlocked?.Invoke() == true) return;
+        using var scope = EnterScope();
+
+        if (_context.Overlays.HandlePointerDown(evt.LogicalX, evt.LogicalY))
+        {
+            Invalidate();
+            // Right-clicking outside an open menu closes it and allows opening a new context menu at the target.
+            if (evt.Button != 2) return;
+        }
+
+        var hit = _context.Layout.HitTest(Arena, Root, evt.LogicalX, evt.LogicalY);
+        if (!IsAlive(hit)) return;
+
+        Arena.DispatchEvent(new RoutedEvent(EventKind.PointerDown, hit)
+        {
+            PointerX = evt.LogicalX,
+            PointerY = evt.LogicalY,
+            PointerButton = evt.Button,
+            ClickCount = evt.ClickCount,
+            Modifiers = evt.Modifiers
+        });
+        Invalidate();
+    }
+
+    public void OnPointerButtonUp(DesktopPointerEvent evt)
+    {
+        if (evt.Button == 0)
+        {
+            OnPointerUp(evt.LogicalX, evt.LogicalY);
+            return;
+        }
+        if (IsInputBlocked?.Invoke() == true) return;
+        using var scope = EnterScope();
+
+        var hit = _context.Layout.HitTest(Arena, Root, evt.LogicalX, evt.LogicalY);
+        if (!IsAlive(hit)) return;
+
+        Arena.DispatchEvent(new RoutedEvent(EventKind.PointerUp, hit)
+        {
+            PointerX = evt.LogicalX,
+            PointerY = evt.LogicalY,
+            PointerButton = evt.Button,
+            ClickCount = evt.ClickCount,
+            Modifiers = evt.Modifiers
+        });
+        Invalidate();
+    }
+
+    public void OnPointerButtonDoubleClick(DesktopPointerEvent evt)
+    {
+        if (IsInputBlocked?.Invoke() == true) return;
+        using var scope = EnterScope();
+
+        var hit = _context.Layout.HitTest(Arena, Root, evt.LogicalX, evt.LogicalY);
+        if (!IsAlive(hit)) return;
+
+        Arena.DispatchEvent(new RoutedEvent(EventKind.DoubleClick, hit)
+        {
+            PointerX = evt.LogicalX,
+            PointerY = evt.LogicalY,
+            PointerButton = evt.Button,
+            ClickCount = Math.Max(2, evt.ClickCount),
+            Modifiers = evt.Modifiers
+        });
         Invalidate();
     }
 
@@ -220,11 +312,12 @@ public sealed class WowUIDesktopInputRouter
         }
         if (!IsAlive(released)) return;
 
-        Arena.DispatchEvent(new RoutedEvent(EventKind.PointerUp, released) { PointerX = x, PointerY = y });
+        var modifiers = _window.CurrentModifiers;
+        Arena.DispatchEvent(new RoutedEvent(EventKind.PointerUp, released) { PointerX = x, PointerY = y, PointerButton = 0, Modifiers = modifiers });
         var clickTarget = FindCommonAncestor(released, hit);
         if (clickTarget != Root && IsAlive(clickTarget))
         {
-            Arena.DispatchEvent(new RoutedEvent(EventKind.Click, clickTarget) { PointerX = x, PointerY = y });
+            Arena.DispatchEvent(new RoutedEvent(EventKind.Click, clickTarget) { PointerX = x, PointerY = y, PointerButton = 0, Modifiers = modifiers });
         }
         Invalidate();
     }
@@ -253,13 +346,18 @@ public sealed class WowUIDesktopInputRouter
         {
             return;
         }
-        Arena.DispatchEvent(new RoutedEvent(EventKind.Scroll, hit)
+        var scrollEvt = new RoutedEvent(EventKind.Scroll, hit)
         {
             PointerX = wheel.LogicalX,
             PointerY = wheel.LogicalY,
             DeltaX = wheel.DeltaX * PixelsPerWheelNotch,
             DeltaY = -wheel.DeltaY * PixelsPerWheelNotch
-        });
+        };
+        Arena.DispatchEvent(scrollEvt);
+        if (!scrollEvt.IsDefaultPrevented && !scrollEvt.IsPropagationStopped)
+        {
+            TryPerformDefaultWheelScroll(hit, scrollEvt.DeltaX, scrollEvt.DeltaY);
+        }
         _pipeline.RequestFrame();
     }
 
@@ -354,6 +452,26 @@ public sealed class WowUIDesktopInputRouter
     {
         StyleResolver.ResolveDirtyTree(Arena, Root);
         _pipeline.RequestFrame();
+    }
+
+    private void TryPerformDefaultWheelScroll(NodeId startNode, float deltaX, float deltaY)
+    {
+        var cur = startNode;
+        while (IsAlive(cur))
+        {
+            var ext = LayoutStyleTable.GetStyle(Arena, cur);
+            if (ext.IsScrollContainer)
+            {
+                var applyDx = ext.IsScrollableX ? deltaX : 0f;
+                var applyDy = ext.IsScrollableY ? deltaY : 0f;
+                if ((applyDx != 0f || applyDy != 0f)
+                    && LayoutStyleTable.ScrollBy(Arena, cur, applyDx, applyDy))
+                {
+                    return;
+                }
+            }
+            cur = Arena.GetTopology(cur).Parent;
+        }
     }
 
     private bool IsAlive(NodeId node) => !node.IsNone && Arena.IsAlive(node);

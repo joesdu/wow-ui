@@ -106,6 +106,10 @@ public partial class ArcDropdownMenu
         {
             _activeOverlays = _overlayManager;
         }
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays)
+        {
+            _activeOverlays = ambientOverlays;
+        }
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "arc-dropdown-portal");
@@ -162,7 +166,7 @@ public partial class ArcDropdownMenu
         }
 
         var theme = CurrentTheme;
-        var global = ResolveArcToken(in theme, Config, out _);
+        var global = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
         var token = ArcMenuToken.FromGlobal(in global);
         var cache = ResolveStyleCache();
         var scopeId = StyleKey.ScopeId;

@@ -60,8 +60,8 @@ public readonly record struct ArcOverlayToken(
     /// <summary>Derives overlay token values directly from a resolved <see cref="ArcGlobalToken"/>.</summary>
     public static ArcOverlayToken FromGlobal(in ArcGlobalToken global, in ArcOverlayTokenPatch patch = default)
     {
-        var tooltipBg = global.IsDark ? global.Neutral2 : global.Neutral10;
-        var tooltipFg = global.IsDark ? global.Neutral11 : global.Neutral0;
+        var tooltipBg = global.IsDark ? global.SurfaceRaised : global.Neutral10;
+        var tooltipFg = global.IsDark ? global.Foreground : global.Neutral0;
         var dangerFg = ArcOklch.Contrast(global.Neutral0, global.Danger) >= 4.5
             ? global.Neutral0
             : global.Neutral11;

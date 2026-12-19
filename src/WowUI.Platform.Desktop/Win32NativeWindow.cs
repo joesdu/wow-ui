@@ -62,6 +62,12 @@ public static class Win32InputDecoder
     public const uint WmLeftButtonDown = 0x0201;
     public const uint WmLeftButtonUp = 0x0202;
     public const uint WmLeftButtonDoubleClick = 0x0203;
+    public const uint WmRightButtonDown = 0x0204;
+    public const uint WmRightButtonUp = 0x0205;
+    public const uint WmRightButtonDoubleClick = 0x0206;
+    public const uint WmMiddleButtonDown = 0x0207;
+    public const uint WmMiddleButtonUp = 0x0208;
+    public const uint WmMiddleButtonDoubleClick = 0x0209;
     public const uint WmCaptureChanged = 0x0215;
 
     public const int IdcArrow = 32512;
@@ -271,6 +277,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const int SW_SHOW = 5;
     private const int SW_MINIMIZE = 6;
     private const int SW_RESTORE = 9;
+    private const uint PM_NOREMOVE = 0x0000;
     private const uint PM_REMOVE = 0x0001;
     private const int IDC_ARROW = 32512;
 
@@ -341,6 +348,12 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint WM_LBUTTONDOWN = Win32InputDecoder.WmLeftButtonDown;
     private const uint WM_LBUTTONUP = Win32InputDecoder.WmLeftButtonUp;
     private const uint WM_LBUTTONDBLCLK = Win32InputDecoder.WmLeftButtonDoubleClick;
+    private const uint WM_RBUTTONDOWN = Win32InputDecoder.WmRightButtonDown;
+    private const uint WM_RBUTTONUP = Win32InputDecoder.WmRightButtonUp;
+    private const uint WM_RBUTTONDBLCLK = Win32InputDecoder.WmRightButtonDoubleClick;
+    private const uint WM_MBUTTONDOWN = Win32InputDecoder.WmMiddleButtonDown;
+    private const uint WM_MBUTTONUP = Win32InputDecoder.WmMiddleButtonUp;
+    private const uint WM_MBUTTONDBLCLK = Win32InputDecoder.WmMiddleButtonDoubleClick;
     private const uint WM_MOUSEWHEEL = 0x020A;
     private const uint WM_MOUSEHWHEEL = 0x020E;
     private const uint WM_CAPTURECHANGED = Win32InputDecoder.WmCaptureChanged;
@@ -372,6 +385,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private readonly float _resizeCornerThickness;
     private readonly nint _ownerHwnd;
     private readonly bool _isModal;
+    private bool _shown;
     private int _ownerRestored;
     private bool _closeConfirmed;
     private WindowVisualState _windowState = WindowVisualState.Normal;
@@ -452,7 +466,13 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     public event Action<float, float>? PointerDown;
     public event Action<float, float>? PointerUp;
     public event Action<float, float>? PointerDoubleClick;
+    public event Action<DesktopPointerEvent>? PointerButtonDown;
+    public event Action<DesktopPointerEvent>? PointerButtonUp;
+    public event Action<DesktopPointerEvent>? PointerButtonDoubleClick;
     public event Action? PointerCaptureLost;
+
+    /// <inheritdoc />
+    public KeyModifiers CurrentModifiers => ReadCurrentKeyModifiers();
     public event Action<MouseWheelEvent>? MouseWheel;
     public event Action<DesktopKey>? KeyDown;
     public event Action<VirtualKey, KeyModifiers>? VirtualKeyDown;
@@ -546,25 +566,43 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         var posX = CW_USEDEFAULT;
         var posY = CW_USEDEFAULT;
 
+        _ownerHwnd = options?.OwnerWindowHandle ?? 0;
+        _isModal = options?.IsModal == true && _ownerHwnd != 0;
+
         if (options?.CenterOnScreen == true)
         {
-            var primaryMonitor = MonitorFromPoint(default, MONITOR_DEFAULTTOPRIMARY);
+            RECT ownerRect = default;
+            var hasOwnerRect = _ownerHwnd != 0 && GetWindowRect(_ownerHwnd, &ownerRect) != 0;
+            var monitor = hasOwnerRect
+                ? MonitorFromWindow(_ownerHwnd, MONITOR_DEFAULTTONEAREST)
+                : MonitorFromPoint(default, MONITOR_DEFAULTTOPRIMARY);
             var monInfo = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
-            if (primaryMonitor != 0 && GetMonitorInfoW(primaryMonitor, &monInfo) != 0)
+            if (monitor != 0 && GetMonitorInfoW(monitor, &monInfo) != 0)
             {
-                var workW = monInfo.rcWork.Right - monInfo.rcWork.Left;
-                var workH = monInfo.rcWork.Bottom - monInfo.rcWork.Top;
-                posX = monInfo.rcWork.Left + Math.Max(0, (workW - winWidth) / 2);
-                posY = monInfo.rcWork.Top + Math.Max(0, (workH - winHeight) / 2);
+                var work = monInfo.rcWork;
+                if (hasOwnerRect)
+                {
+                    var ownerW = ownerRect.Right - ownerRect.Left;
+                    var ownerH = ownerRect.Bottom - ownerRect.Top;
+                    var desiredX = ownerRect.Left + (ownerW - winWidth) / 2;
+                    var desiredY = ownerRect.Top + (ownerH - winHeight) / 2;
+                    posX = Math.Clamp(desiredX, work.Left, Math.Max(work.Left, work.Right - winWidth));
+                    posY = Math.Clamp(desiredY, work.Top, Math.Max(work.Top, work.Bottom - winHeight));
+                }
+                else
+                {
+                    var workW = work.Right - work.Left;
+                    var workH = work.Bottom - work.Top;
+                    posX = work.Left + Math.Max(0, (workW - winWidth) / 2);
+                    posY = work.Top + Math.Max(0, (workH - winHeight) / 2);
+                }
             }
         }
 
-        var initialStyle = _chromeMode == WindowChromeMode.Borderless
+        var deferShow = options?.DeferShow == true;
+        var initialStyle = (_chromeMode == WindowChromeMode.Borderless || deferShow)
             ? WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN
             : WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE;
-
-        _ownerHwnd = options?.OwnerWindowHandle ?? 0;
-        _isModal = options?.IsModal == true && _ownerHwnd != 0;
 
         fixed (char* pClass = _className)
         fixed (char* pTitle = title)
@@ -618,6 +656,20 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
         _dropTarget = Win32DropTarget.TryAttach(this);
 
+        if (!deferShow)
+        {
+            Show();
+        }
+    }
+
+    /// <summary>Reveals a window created with <see cref="WindowCreateOptions.DeferShow"/> after its initial GPU frame is ready.</summary>
+    public void Show()
+    {
+        if (Hwnd == 0 || IsClosing || _shown)
+        {
+            return;
+        }
+        _shown = true;
         // ShowWindow returns the previous visibility state and UpdateWindow only forces an initial WM_PAINT;
         // neither result indicates a failure that needs handling.
         _ = ShowWindow(Hwnd, SW_SHOW);
@@ -914,6 +966,20 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             {
                 IsClosing = true;
                 return false;
+            }
+            // Coalesce consecutive queued WM_MOUSEMOVE messages for the same window without reordering clicks or keys.
+            if (msg.message == WM_MOUSEMOVE)
+            {
+                MSG next;
+                while (PeekMessageW(&next, 0, 0, 0, PM_NOREMOVE) != 0
+                    && next.message == WM_MOUSEMOVE
+                    && next.hwnd == msg.hwnd)
+                {
+                    if (PeekMessageW(&msg, 0, 0, 0, PM_REMOVE) == 0)
+                    {
+                        break;
+                    }
+                }
             }
             // TranslateMessage returns whether a WM_CHAR was produced, not an error code.
             _ = TranslateMessage(&msg);
@@ -1942,6 +2008,30 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                             PointerDoubleClick?.Invoke(lx, ly);
                             break;
                     }
+                }
+                return 0;
+
+            case WM_RBUTTONDOWN:
+            case WM_RBUTTONUP:
+            case WM_RBUTTONDBLCLK:
+            case WM_MBUTTONDOWN:
+            case WM_MBUTTONUP:
+            case WM_MBUTTONDBLCLK:
+                var (auxX, auxY) = Win32InputDecoder.DecodeLogicalPoint(lParam, ScaleFactor);
+                var auxBtn = msg is WM_RBUTTONDOWN or WM_RBUTTONUP or WM_RBUTTONDBLCLK ? 2 : 1;
+                var auxMods = ReadCurrentKeyModifiers();
+                if (msg is WM_RBUTTONDOWN or WM_MBUTTONDOWN)
+                {
+                    PointerButtonDown?.Invoke(new DesktopPointerEvent(auxX, auxY, auxBtn, auxMods, ClickCount: 1));
+                }
+                else if (msg is WM_RBUTTONUP or WM_MBUTTONUP)
+                {
+                    PointerButtonUp?.Invoke(new DesktopPointerEvent(auxX, auxY, auxBtn, auxMods, ClickCount: 1));
+                }
+                else
+                {
+                    PointerButtonDown?.Invoke(new DesktopPointerEvent(auxX, auxY, auxBtn, auxMods, ClickCount: 2));
+                    PointerButtonDoubleClick?.Invoke(new DesktopPointerEvent(auxX, auxY, auxBtn, auxMods, ClickCount: 2));
                 }
                 return 0;
 

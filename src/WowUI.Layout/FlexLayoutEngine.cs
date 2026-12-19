@@ -1183,6 +1183,7 @@ public sealed class FlexLayoutEngine
 
         var mainAvail = isRow ? innerAvailW : innerAvailH;
         var crossAvail = isRow ? innerAvailH : innerAvailW;
+        var mainScrollable = isRow ? ext.IsScrollableX : ext.IsScrollableY;
         var containerMainDefinite = isRow ? containerContentW : containerContentH;
         var containerCrossDefinite = isRow ? containerContentH : containerContentW;
 
@@ -1239,7 +1240,11 @@ public sealed class FlexLayoutEngine
                 }
 
                 item.FlexGrow = MathF.Max(0f, cs.FlexGrow);
-                item.FlexShrink = MathF.Max(0f, ce.HasFlexShrink ? ce.FlexShrink : cs.FlexShrink);
+                // Inside a scroll container along its scrollable main axis, items without an explicit flex-shrink
+                // preserve their natural content size so the container overflows and becomes scrollable instead of squishing children.
+                item.FlexShrink = (mainScrollable && !ce.HasFlexShrink)
+                    ? 0f
+                    : MathF.Max(0f, ce.HasFlexShrink ? ce.FlexShrink : cs.FlexShrink);
                 item.AutoMargins = ce.AutoMargins;
                 item.EffectiveAlign = ResolveAlignSelf(ce.AlignSelf, alignItems);
 

@@ -42,6 +42,14 @@ public readonly record struct MouseWheelEvent(
     short RawDelta,
     bool IsHorizontal);
 
+/// <summary>Pointer button event carrying logical window coordinates, button index (0=Left, 1=Middle, 2=Right), keyboard modifiers, and click count.</summary>
+public readonly record struct DesktopPointerEvent(
+    float LogicalX,
+    float LogicalY,
+    int Button = 0,
+    KeyModifiers Modifiers = KeyModifiers.None,
+    int ClickCount = 1);
+
 /// <summary>Live IME composition (preedit) update payload containing the preedit string and UTF-16 caret offset within it.</summary>
 public readonly record struct ImeCompositionUpdate(string Text, int CaretIndex);
 

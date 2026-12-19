@@ -5,6 +5,27 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.2.0-beta.4] - 2026-12-20
+
+Maintenance Beta release fixing Arc Design dynamic-component theming, scroll container flexbox sizing & default wheel scrolling, desktop right/middle/double-click pointer routing, ambient portal overlays, and Impeller paragraph cache performance.
+
+### Added
+
+- **Desktop Pointer Buttons, Double-Click & Modifiers**: Added `DesktopPointerEvent` in `WowUI.Platform.Abstractions`, `PointerButtonDown` / `PointerButtonUp` / `PointerButtonDoubleClick` / `CurrentModifiers` on `INativeDesktopWindow`, Win32 `WM_RBUTTON*` / `WM_MBUTTON*` handling, and full routing in `WowUIDesktopInputRouter` (including `EventKind.DoubleClick` and `KeyModifiers` propagation).
+- **Ambient `PortalOverlayManager.TryGetForArena`**: Registered top-level overlay layers per `NodeArena` so Arc Design popups, tooltips, selects, and context menus mount on the window's top-level overlay layer automatically (avoiding `overflow: hidden` clipping and enabling Escape / click-outside light-dismiss).
+
+### Fixed
+
+- **Arc Design Dynamic Theme Context & `GlobalTokenOverride`**: Always register `ArcThemeContext` in `ArcDesignSystem.Attach` (even without explicit `Locale`/`Direction`), propagate `GlobalTokenOverride` across `ArcDesignSystem.ApplyTheme` / `ArcComponentBase.CurrentArcToken` / overlay components, and marshal cross-window theme updates safely across secondary-window `ReactiveScheduler`s.
+- **Scroll Container Flexbox Sizing & Default Mouse-Wheel Scrolling**: Preserve natural content size for children without explicit `flex-shrink` inside scrollable flex containers in `FlexLayoutEngine`, mark consumed scroll events with `PreventDefault()` in `ScrollViewController`, and add default ancestor wheel-scroll fallback in `WowUIDesktopInputRouter`.
+- **Arc Design Polish (`ArcTooltip`, `ArcIcon`, `ArcSelect`)**: Use dark elevated `SurfaceRaised` surface with crisp border and light `Foreground` text for `ArcTooltip` in Dark mode (dismissing immediately on `PointerDown`), allow nested `ArcIcon`s to inherit parent button `currentColor` while preserving standalone dark-mode visibility, and let `ArcSelect` fit narrow flex columns without right-edge overflow.
+- **Instant Secondary Window Open & Zero Blank Flash**: Share the process-wide Win32 Vulkan `ImpellerContext` across desktop windows (eliminating redundant Vulkan device & shader pipeline compilation per secondary/modal window), center owned dialogs over their owner window, and defer `ShowWindow(SW_SHOW)` until after Frame 1 is rendered and flushed via `WindowCreateOptions.DeferShow`.
+- **Impeller Paragraph Cache Thrashing & Hover Pacing**: Raised paragraph/metrics cache limits and prevented mid-frame full cache wipes when >48 styled texts appear on screen, coalesced consecutive `WM_MOUSEMOVE` messages in `Win32NativeWindow.PollEvents()`, and skipped unnecessary frame requests in `WowUIDesktopInputRouter.OnPointerMoved` when `:hover` produces `StyleChangeImpact.None`.
+
+### Changed
+
+- Synchronized all 33 NuGet packages and all 5 `dotnet new` templates to `0.2.0-beta.4`.
+
 ## [0.2.0-beta.3] - 2026-12-20
 
 Maintenance Beta release adding cross-assembly named-slot PE metadata so external NuGet consumers get accurate named-slot completions, hover docs, and typo diagnostics without false `WOW030` errors.

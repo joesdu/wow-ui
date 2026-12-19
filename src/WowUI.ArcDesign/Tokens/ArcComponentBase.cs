@@ -292,16 +292,21 @@ public abstract class ArcComponentBase : WowComponent, IArcCascadeThemedComponen
                 ? PeekTheme(ambient.Provider)
                 : DefaultArcThemeCache.Value));
 
-    /// <summary>Resolved <see cref="ArcGlobalToken"/> matching <see cref="CurrentTheme"/>.</summary>
+    /// <summary>Resolved <see cref="ArcGlobalToken"/> matching <see cref="CurrentTheme"/> and any active <see cref="ArcGlobalTokenPatch"/>.</summary>
     protected ArcGlobalToken CurrentArcToken
     {
         get
         {
             var theme = CurrentTheme;
             var alias = theme.Alias;
-            return ArcGlobalToken.FromAlias(in alias);
+            var patch = ResolveActiveConfigProvider()?.GlobalTokenOverride ?? default;
+            return ArcGlobalToken.FromAlias(in alias, in patch);
         }
     }
+
+    /// <summary>Returns the explicit <see cref="Config"/> or ambient <see cref="ArcThemeContext.Provider"/> for this component.</summary>
+    protected ArcConfigProvider? ResolveActiveConfigProvider()
+        => Config ?? (_arena is not null ? ArcThemeContext.TryGetForNode(_arena, RootNode)?.Provider : null);
 
     /// <summary>Resolves <see cref="ArcGlobalToken"/> and patch hash from <paramref name="theme"/> and optional <paramref name="config"/>.</summary>
     protected static ArcGlobalToken ResolveArcToken(in ResolvedTheme theme, ArcConfigProvider? config, out uint patchHash)
@@ -529,22 +534,44 @@ public abstract class ArcComponentBase : WowComponent, IArcCascadeThemedComponen
             return null;
         }
 
-        var scheduler = ResolveThemeScheduler(cfg);
+        var themeScheduler = ResolveThemeScheduler(cfg);
+        var targetScheduler = ReactiveScheduler.Current;
         return new ReactiveEffect(() =>
         {
             var nextTheme = cfg.Theme.Value;
-            if (!arena.IsAlive(rootNode))
+            if (ReferenceEquals(themeScheduler, targetScheduler))
             {
-                return;
-            }
+                if (!arena.IsAlive(rootNode))
+                {
+                    return;
+                }
 
-            _ = ReactiveScheduler.RunUntracked(() =>
+                _ = ReactiveScheduler.RunUntracked(() =>
+                {
+                    RegisterThemeCascade(arena, in nextTheme, cfg.StyleCache, cfg);
+                    StyleResolver.ResolveTree(arena, rootNode);
+                    return 0;
+                });
+            }
+            else
             {
-                RegisterThemeCascade(arena, in nextTheme, cfg.StyleCache, cfg);
-                StyleResolver.ResolveTree(arena, rootNode);
-                return 0;
-            });
-        }, scheduler);
+                targetScheduler.PostToFrame(() =>
+                {
+                    using var scope = targetScheduler.EnterScope();
+                    if (!arena.IsAlive(rootNode))
+                    {
+                        return;
+                    }
+
+                    _ = ReactiveScheduler.RunUntracked(() =>
+                    {
+                        RegisterThemeCascade(arena, in nextTheme, cfg.StyleCache, cfg);
+                        StyleResolver.ResolveTree(arena, rootNode);
+                        return 0;
+                    });
+                });
+            }
+        }, themeScheduler);
     }
 
     protected void ApplyRootSemantics(
