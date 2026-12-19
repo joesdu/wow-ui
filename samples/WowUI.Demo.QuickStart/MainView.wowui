@@ -1,0 +1,78 @@
+@namespace WowUI.Demo.QuickStart
+@using WowUI.AntDesign
+@using WowUI.Reactive
+@using WowUI.Style
+
+<script>
+private readonly GreetingService _greeting;
+private readonly ConfigProvider _theme;
+private bool _dark;
+
+// Constructor parameters are resolved from dependency injection by WowUIDesktopApplication.Run<MainView>().
+public MainView(GreetingService greeting, ConfigProvider theme)
+{
+    _greeting = greeting;
+    _theme = theme;
+}
+
+public Signal<int> ClickCount { get; } = new(0);
+public Signal<string> Message { get; } = new("Dependency injection, Ant Design and the GPU window are ready.");
+
+public void Increment()
+{
+    ClickCount.Value++;
+    Message.Value = _greeting.Greet(ClickCount.Value);
+}
+
+public void ToggleTheme()
+{
+    _dark = !_dark;
+    _theme.UpdateTheme(new ThemeConfig { Algorithms = [_dark ? ThemeAlgorithm.Dark : ThemeAlgorithm.Default] });
+}
+</script>
+
+<template>
+  <div class="page">
+    <div class="card">
+      <text class="title">Hello, WowUI.Desktop</text>
+      <text class="message">{Message.Value}</text>
+      <div class="actions">
+        <AntButton Type={AntButtonType.Primary} Text="Click me" OnClick={Increment} />
+        <AntButton Text="Toggle theme" OnClick={ToggleTheme} />
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+.page {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.card {
+  flex-direction: column;
+  width: 460px;
+  padding: {token.PaddingLG};
+  gap: {token.MarginMD};
+  background: {token.ColorBgContainer};
+  border: 1px solid {token.ColorBorderSecondary};
+  border-radius: {token.BorderRadiusLG};
+}
+
+.title {
+  font-size: {token.FontSizeHeading3};
+  color: {token.ColorText};
+}
+
+.message {
+  font-size: {token.FontSizeLG};
+  color: {token.ColorTextSecondary};
+}
+
+.actions {
+  flex-direction: row;
+  gap: {token.MarginSM};
+}
+</style>

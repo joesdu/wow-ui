@@ -32,6 +32,9 @@
     <!-- MVVM Ecosystem (D-06 Confirmed) -->
     <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
 
+    <!-- Application Hosting & Dependency Injection (D-11 Confirmed) -->
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
+
     <!-- Testing & Benchmarking -->
     <PackageVersion Include="BenchmarkDotNet" Version="0.14.0" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />

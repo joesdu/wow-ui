@@ -26,6 +26,7 @@
     <ProjectReference Include="..\..\src\WowUI.Rendering.Web\WowUI.Rendering.Web.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Platform.Abstractions\WowUI.Platform.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Platform.Desktop\WowUI.Platform.Desktop.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Desktop\WowUI.Desktop.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Platform.Browser\WowUI.Platform.Browser.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Platform.Mobile\WowUI.Platform.Mobile.csproj" />
     <ProjectReference Include="..\..\src\WowUI.AntDesign\WowUI.AntDesign.csproj" />

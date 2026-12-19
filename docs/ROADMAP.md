@@ -64,6 +64,7 @@
 | TD-13 | ~~`DualThreadPipelined` 仅为枚举值，未实现~~ 已解决 | M4-09 ✔ |
 | TD-14 | ~~CI 工作流云端实跑待接入远程仓库验证~~ 已解决：经用户确认创建私有仓库 `joesdu/wow-ui` 并推送 `main`，GitHub Actions Run `49878629309` 全部 5 个作业（含 `windows-latest`、`ubuntu-latest`、`macos-latest` 与 `vscode-extension`）首次即全绿通过 | M10-05 ✔、M0-08 ✔ |
 | TD-15 | ~~冷启动阶段拆分采集与 AOT 预算待收敛~~ 已解决：`M4-07` 按需加载 CJK 字体将字体 I/O 由 `22.1 MB / 26.8 ms` 降至 `3.3 MB / 9.7 ms`；`M10-03` 建立全 4 个 AOT 目标的显式体积与 5 轮中位冷启动预算（`build/aot-budgets.json`）及自动化门禁 `build/check-aot-budget.ps1`（含 `Speed` vs `Size` 评估，剩余主耗时为 Vulkan 上下文初始化 ~97 ms + Swapchain ~25 ms，实测全部远低于 300 ms 预算） | M4-07 ✔、M10-03 ✔ |
+| TD-16 | `build/verify.ps1` 的 `AOT publish` 步骤用 `vswhere -products * -requires ...VC.Tools.x86.x64` 检测 MSVC，未加 `-prerelease`；本机 VC 工具当前仅在 VS 2026 Insiders 中被检出，导致该步误报失败（`dotnet publish` 本身可正常 AOT 链接） | 待处理（需用户确认是否加 `-prerelease`） |
 
 ## 2. 待决策事项（D）
 
@@ -79,6 +80,7 @@
 | D-08 | 热重载架构与状态保留策略 | **已确认（2026-12-16）**：仅 Debug 双路径热重载 —— (a) `.NET MetadataUpdateHandler` 全组件重挂载 + 零反射显式状态包（`HotReloadStateBag` / `IHotReloadState`）；(b) `FileSystemWatcher` + `WowUI.Compiler.Core` `<style>` 极速路径（< 100 ms、零节点重建、100% 保留状态）；通过静态特性开关（`WowUI.HotReload.IsSupported`）在 Release / Native AOT 中完全裁剪 | HR-01 前（已确认） |
 | D-09 | 完整 Ant Design 组件库形态与代码后置约定 | **已确认（2026-12-17）**：保留既有 25 个组件公共 API 向后兼容，先以 `Component.wowui` + `Component.wowui.cs`（IDE 嵌套代码后置）逐一实现缺失的 ~44 个 AntD 官网组件，再按分组迁移已有 25 个组件并补齐子组件/API；向后兼容地为 `WowUI.Compiler` 补齐 `@inherits`、`@typeparam` 与代码后置构建钩子 | M11-01 前（已确认） |
 | D-10 | AntD 矢量图标与图形渲染策略 | **已确认（2026-12-17）**：在 `DisplayList` / `NImpeller` / `Skwasm` 补齐零依赖原生矢量 `DrawPath`（支持 SVG Path 图标、圆形/仪表盘 `Progress` 与 `Empty` 插画），`QRCode` 采用纯 C# ISO/IEC 18004 矩阵编码输出 `DecodedImage` | M11-02 前（已确认） |
+| D-11 | 桌面快速宿主包形态与依赖注入方案 | **已确认（2026-12-19）**：新增 `WowUI.Desktop`（类 `Avalonia.Desktop` 一站式引用）基于 `Microsoft.Extensions.Hosting 11.0.1` 通用主机（DI / Configuration / Logging / `IHostedService`）；默认**不携带任何 UI 库**，UI 库通过平台无关的 `WowUI.Hosting`（仅依赖 `Microsoft.Extensions.DependencyInjection.Abstractions`）以 `.UseAntDesign()` / `.UseArcDesign()` 等扩展按需接入；测试包沿用 `0.1.0-alpha.1` 推送至用户自建 BaGetter（`https://bagetter.easilynet.top`，无 ApiKey） | M22-01 前（已确认） |
 
 ---
 
@@ -605,3 +607,21 @@
   - 实机 WebAssembly 浏览器验收（`samples/WowUI.Demo.Browser` 新增 `BrowserLucideCard` 接入 20 个按需 Lucide 图标）：`dotnet publish samples/WowUI.Demo.Browser -c Release -p:EnableWasmTarget=true -warnaserror` 0 警告 0 错误，`WowUI.Lucide.Icons.*.wasm` 经 `PublishTrimmed=true` 由 `1.23 MB` 裁剪至 **`30.3 KB`（Brotli 仅 `10.6 KB`，裁剪率 97.6%）**，`dotnet.native.wasm` 保持 `7.63 MB`（`.br` `2.21 MB`）零原生膨胀；真实浏览器加载 `http://127.0.0.1:41937/`（`Skia WASM -> WebGL2 Blit`、`1280×760`、`CascadiaCode`、`SKPicture Layers: 5`）完成点击 `Rocket` 图标实时交互（`Selected: Rocket (Skwasm Interactive)`）、`Light ↔ Dark` 实时换肤、0 控制台错误及明暗双主题实机截屏人工目检通过；`Demo.Browser` Release `net11.0` 构建与运行通过（`LightNonBg=928872/1166400`、`DarkNonBg=948799/1166400`）；`bun test samples/WowUI.Demo.Browser/test/skwasm-host.test.js` 6/7 通过（1 项既有未改动的 Web Notifications API 用例失败）。
   - 注：Windows x64 与 WebAssembly 端已实机验证；macOS / Linux / Android / iOS 平台运行时未在本机重跑。
 - [x] **M20-02** `WowUI.Lucide.Icons` 全量 2,199 图标 + 325 官方别名实机 Vulkan GPU 审查（0 缺陷通过）：逐一挂载全部 2,199 个图标核验非空 `VectorPathTable` 几何与双零泄漏卸载（`Icons=2199/2199`、`Bad=0`、`Leaks=0`），并实机验证 `LucideIconRegistry`、`LucideIconConfig`、`LucideIconTokenPatch`、`Spin` 旋转动画零泄漏与明暗双主题 CSS 色继承/缩放与绝对线宽/自定义填充/旋转/别名渲染。完成于 2026-12-19；验证：`WowUI.Lucide.Icons` Release `--no-incremental -warnaserror` 0 警告 0 错误；相关单测包含于 73/73 PASS；明暗双主题 Vulkan 截屏（40 图标网格 + 7 变体）人工目检通过；注：Windows x64 Vulkan 已实机验证，非 Windows 端未在本机重跑（未验证）。
+
+---
+
+## M22 `WowUI.Desktop` 快速宿主包与 NuGet 测试源发布
+
+> 目标：让应用只需 `<PackageReference Include="WowUI.Desktop" />` + 数行 `Program.cs` 即可启动 GPU 窗口，并直接使用依赖注入开发（`D-11`）。`samples/WowUI.Demo.Desktop` 为全量回归测试台，保持不变；新增 `samples/WowUI.Demo.QuickStart` 作为最小用法示例。
+
+- [x] **M22-01** 新增平台无关 `src/WowUI.Hosting`（`IWowUIBuilder` / `IWowUIDesignSystem` / `WowUIContext`）与 `src/WowUI.Desktop`（`WowUIDesktopApplication.CreateBuilder(args)` 通用主机、窗口/Impeller 后端/输入路由/按需渲染循环/DI 平台服务注册、`WowUI.Compiler` 分析器随包传递）；`WowUI.Style` 新增 `IThemeableComponent`，`.wowui` 生成组件与 `DeclarativeComponent` 实现之。完成于 2026-12-19；验证：见 M22-04 汇总。
+- [x] **M22-02** `WowUI.AntDesign` `.UseAntDesign()` 与 `WowUI.ArcDesign` `.UseArcDesign()` 宿主扩展（环境 Config 注入、全量样式表注册、主题切换自动重应用）。完成于 2026-12-19；验证：见 M22-04 汇总。
+- [x] **M22-03** `samples/WowUI.Demo.QuickStart` 最小示例 + 无头单元测试 + GPU / Native AOT 冒烟。完成于 2026-12-19；验证：见 M22-04 汇总。
+- [x] **M22-04** `build/pack.ps1` 纳入新包并以 `WowUI.Desktop` 单包引用做仓库外消费者烟雾；新增 `build/push.ps1` 推送至 BaGetter 测试源并从远程源回装验证。完成于 2026-12-19；验证（M22 全部）：
+  - `.\build\verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp`：完整重建 0 警告 0 错误、**1,104/1,104** 测试（含新增 `DesktopHostingTests` 11 项）、无头、GPU 45/45 均 PASS；`AOT publish` 步骤因 `vswhere` 仅在 VS 2026 Insiders（预发行版）中检出 VC 工具而误报「MSVC 未找到」（见 TD-16），改为手动执行：`Demo.Desktop` 与 `Demo.QuickStart` Native AOT 发布均 **0 个 IL2xxx/IL3xxx 警告**，AOT 产物 GPU 冒烟分别 45/45（15.03 MB）与 45/45（14.08 MB，含 `Microsoft.Extensions.Hosting`）。
+  - `Demo.QuickStart` JIT 与 AOT Vulkan 截屏（`artifacts/verify/quickstart-light.bmp`、`quickstart-aot.bmp`）及 `gpu.bmp` 人工目检通过；`--headless` 3/3 帧退出码 0。
+  - `.\build\pack.ps1` 4/4 PASS：`29 .nupkg, 28 .snupkg`；`WowUI.Desktop` nuspec 含 `WowUI.Compiler include="All"`；新增步骤 `[DesktopNuGetSmoke] PASS | Clicks=1 | ButtonBg=#1677FF | RunFrames=5 | RunExit=0`（仅引用 `WowUI.Desktop` + `WowUI.AntDesign`，无 `WowUI.Compiler`、无 `<AdditionalFiles>`）。
+  - `.\build\push.ps1` 3/3 PASS：29 个 `.nupkg`（28 个附 `.snupkg`）推送至 `https://bagetter.easilynet.top`，v3 `PackageBaseAddress` 全部列出 `0.1.0-alpha.1`；仅从远程源还原的仓库外消费者构建 `-warnaserror` 并无头运行 `[RemoteNuGetSmoke] PASS`。
+  - 注：仅 Windows x64 实机验证；`WowUI.Desktop` 在 macOS / Linux 上的窗口路径复用既有 `DesktopPlatformHost`，未在本机运行（未验证）。
+
+> 下一个任务：暂无（**M22 全部完成**）。

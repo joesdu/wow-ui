@@ -1,0 +1,341 @@
+using System.Diagnostics;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using WowUI.Controls;
+using WowUI.Core;
+using WowUI.Hosting;
+using WowUI.Layout;
+using WowUI.Platform.Desktop;
+using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
+using WowUI.Rendering.Impeller;
+using WowUI.Style;
+
+namespace WowUI.Desktop;
+
+/// <summary>
+/// One running WowUI window: node tree, reactive scheduler, layout, render pipeline, overlays, focus, input routing,
+/// design systems and the mounted root component. Created by <see cref="WowUIDesktopApplication"/>; use it directly
+/// only for custom render loops and tests.
+/// </summary>
+public sealed partial class WowUIDesktopSession : IDisposable
+{
+    private readonly WowUIDesktopOptions _options;
+    private readonly IWowUIDesignSystem[] _designSystems;
+    private readonly List<IDisposable> _designSystemHandles = new();
+    private readonly ILogger _logger;
+    private readonly UiSynchronizationContextScope _syncContextScope;
+    private readonly StyleSheetCache _defaultStyleCache = new();
+    private readonly ResolvedTheme _defaultTheme = ThemeEngine.Resolve();
+    private bool _ownsRootComponent;
+    private bool _disposed;
+
+    internal WowUIDesktopSession(
+        INativeDesktopWindow window,
+        IRenderBackend backend,
+        DesktopPlatformHost platform,
+        IServiceProvider services,
+        WowUIDesktopOptions options,
+        IEnumerable<IWowUIDesignSystem> designSystems,
+        ILogger? logger)
+    {
+        Window = window;
+        Backend = backend;
+        Platform = platform;
+        _options = options;
+        _designSystems = designSystems.ToArray();
+        _logger = logger ?? NullLogger.Instance;
+
+        Arena = new NodeArena();
+        Scheduler = ReactiveScheduler.Current;
+        Scheduler.FrameWorkEnqueued += window.PostWakeUp;
+        Dispatcher = Scheduler.CreateDispatcher(window.PostWakeUp);
+        _syncContextScope = UiAsyncRuntime.InstallSynchronizationContext(Dispatcher);
+
+        var layout = new FlexLayoutEngine();
+        Pipeline = new RenderFramePipeline(Arena, Scheduler, layout, backend);
+        var animations = new AnimationController();
+        animations.AttachToArena(Arena);
+        Pipeline.Animations = animations;
+
+        var root = Arena.CreateNode(ElementTag.Root, "WowUIDesktopRoot");
+        Pipeline.StyleRecalcHook = () => StyleResolver.ResolveDirtyTree(Arena, root);
+        var focus = new FocusManager(Arena);
+        var overlays = PortalOverlayManager.Create(Arena, root, focus);
+
+        Context = new WowUIContext(Arena, root, Scheduler, layout, focus, overlays, animations, services, Pipeline.RequestFrame);
+        Context.SetViewport(window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+
+        foreach (var designSystem in _designSystems)
+        {
+            if (designSystem.Attach(Context) is { } handle)
+            {
+                _designSystemHandles.Add(handle);
+            }
+        }
+
+        Input = new WowUIDesktopInputRouter(Context, Pipeline, window, _designSystems);
+        Input.Attach();
+        window.Resized += OnResized;
+        window.PaintRequested += Pipeline.RequestFrame;
+        if (OperatingSystem.IsWindows() && window is Win32NativeWindow win32)
+        {
+            win32.ModalTickRequested += OnModalTick;
+        }
+    }
+
+    public INativeDesktopWindow Window { get; }
+    public IRenderBackend Backend { get; }
+
+    /// <summary>Platform services (clipboard, IME, accessibility, tray, notifications) for <see cref="Window"/>.</summary>
+    public DesktopPlatformHost Platform { get; }
+
+    public WowUIContext Context { get; }
+    public NodeArena Arena { get; }
+    public ReactiveScheduler Scheduler { get; }
+    public RenderFramePipeline Pipeline { get; }
+    public WowUIDesktopInputRouter Input { get; }
+
+    /// <summary>UI-thread dispatcher; also installed as the <see cref="SynchronizationContext"/> so <c>await</c> resumes on the UI thread.</summary>
+    public IUiDispatcher Dispatcher { get; }
+
+    /// <summary>Mounted application root component.</summary>
+    public WowComponent? RootComponent { get; private set; }
+
+    /// <summary>Number of non-skipped frames rendered so far.</summary>
+    public int RenderedFrames { get; private set; }
+
+    /// <summary>Mounts <paramref name="component"/> as the application root and applies the theme.</summary>
+    /// <param name="ownsComponent">When true the session disposes the component on close.</param>
+    public void Mount(WowComponent component, bool ownsComponent = true)
+    {
+        ArgumentNullException.ThrowIfNull(component);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (RootComponent is not null)
+        {
+            throw new InvalidOperationException("A root component is already mounted.");
+        }
+
+        RootComponent = component;
+        _ownsRootComponent = ownsComponent;
+        component.Mount(Arena, Context.Root);
+        ApplyTheme();
+    }
+
+    /// <summary>Re-applies all design systems (or the default theme) and re-syncs the viewport.</summary>
+    public void ApplyTheme()
+    {
+        _ = Context.ConsumeThemeInvalidation();
+        if (_designSystems.Length == 0)
+        {
+            Context.ClearColorRgba = _defaultTheme.Alias.ColorBgContainer.Packed;
+            Context.Foreground = _defaultTheme.Alias.ColorText;
+            if (RootComponent is IThemeableComponent themeable)
+            {
+                themeable.ApplyTheme(Arena, in _defaultTheme, _defaultStyleCache);
+            }
+        }
+        else
+        {
+            foreach (var designSystem in _designSystems)
+            {
+                designSystem.ApplyTheme(Context, RootComponent);
+            }
+        }
+
+        Pipeline.ClearColorRgba = Context.ClearColorRgba;
+        SyncViewport();
+    }
+
+    /// <summary>Renders one frame if anything changed (or a frame was requested).</summary>
+    public FrameMetrics RenderFrame(double deltaMs)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (Context.IsThemeInvalidated)
+        {
+            ApplyTheme();
+        }
+
+        var width = Window.LogicalWidth;
+        var height = Window.LogicalHeight;
+        StyleResolver.ResolveDirtyTree(Arena, Context.Root);
+        var metrics = Pipeline.TickFrame(Context.Root, width, height, Window.ScaleFactor, deltaMs);
+        if (Context.Overlays.HasPendingAnchorReposition
+            && Context.Overlays.SyncPendingAnchors(new LayoutRect(0f, 0f, width, height)) > 0)
+        {
+            Pipeline.RequestFrame();
+        }
+        if (!metrics.Skipped)
+        {
+            RenderedFrames++;
+        }
+        return metrics;
+    }
+
+    /// <summary>Runs the event / render loop until the window closes. Returns the process exit code.</summary>
+    public int Run()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var autoExit = _options.AutoExitAfterFrames;
+        var start = Stopwatch.GetTimestamp();
+        var lastTick = start;
+
+        while (Window.PollEvents())
+        {
+            if (Window.IsMinimized || Window.LogicalWidth <= 0f || Window.LogicalHeight <= 0f)
+            {
+                Window.WaitForEvents(_options.IdleWaitMs);
+                continue;
+            }
+
+            var now = Stopwatch.GetTimestamp();
+            var deltaMs = Math.Clamp(Stopwatch.GetElapsedTime(lastTick, now).TotalMilliseconds, 0.0, 50.0);
+            lastTick = now;
+            if (autoExit > 0)
+            {
+                Pipeline.RequestFrame();
+            }
+
+            var metrics = RenderFrame(deltaMs);
+            if (!metrics.Skipped && RenderedFrames == 1)
+            {
+                Log.FirstFrame(_logger, Stopwatch.GetElapsedTime(start).TotalMilliseconds, Backend.BackendName, Arena.ActiveCount, metrics.DrawCommands);
+            }
+
+            if (autoExit > 0 && RenderedFrames >= autoExit)
+            {
+                Backend.Flush();
+                CaptureScreenshot();
+                Window.RequestClose();
+                break;
+            }
+
+            if (autoExit == 0 && !Pipeline.NeedsFrame(Context.Root, Window.LogicalWidth, Window.LogicalHeight, Window.ScaleFactor))
+            {
+                Window.WaitForEvents(_options.IdleWaitMs);
+            }
+        }
+
+        Backend.Flush();
+        if (autoExit <= 0)
+        {
+            return 0;
+        }
+
+        var presented = Backend is ImpellerRenderBackend impeller ? impeller.GpuPresentedFrames : RenderedFrames;
+        var ok = RenderedFrames >= autoExit && presented >= RenderedFrames;
+        Log.AutoExit(_logger, ok ? "PASS" : "FAIL", RenderedFrames, presented, Backend.BackendName);
+        return ok ? 0 : 1;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        Input.Detach();
+        Window.Resized -= OnResized;
+        Window.PaintRequested -= Pipeline.RequestFrame;
+        if (OperatingSystem.IsWindows() && Window is Win32NativeWindow win32)
+        {
+            win32.ModalTickRequested -= OnModalTick;
+        }
+
+        if (RootComponent is { } component)
+        {
+            component.Unmount(Arena);
+            if (_ownsRootComponent) component.Dispose();
+        }
+        foreach (var handle in _designSystemHandles)
+        {
+            handle.Dispose();
+        }
+        _designSystemHandles.Clear();
+        Context.Overlays.Dispose();
+        Scheduler.FrameWorkEnqueued -= Window.PostWakeUp;
+        _syncContextScope.Dispose();
+        Disposed?.Invoke();
+        Disposed = null;
+    }
+
+    /// <summary>Teardown of resources owned by the creator (backend, platform window); runs last in <see cref="Dispose"/>.</summary>
+    internal Action? Disposed { get; set; }
+
+    private void OnResized(int physicalWidth, int physicalHeight, float scaleFactor)
+    {
+        SyncViewport();
+        Context.Overlays.RepositionAll(new LayoutRect(0f, 0f, Window.LogicalWidth, Window.LogicalHeight));
+    }
+
+    private void OnModalTick()
+    {
+        if (Window.IsMinimized || Window.LogicalWidth <= 0f || Window.LogicalHeight <= 0f) return;
+        _ = RenderFrame(8.0);
+    }
+
+    private void SyncViewport()
+    {
+        var width = Window.LogicalWidth;
+        var height = Window.LogicalHeight;
+        Context.SetViewport(width, height, Window.ScaleFactor);
+
+        var rootStyle = new StyleDeclaration { Width = width, Height = height };
+        if (Context.Background is { } background) rootStyle.Background = background;
+        if (Context.Foreground is { } foreground) rootStyle.Color = foreground;
+        StyleResolver.SetInlineStyle(Arena, Context.Root, rootStyle);
+
+        if (_options.StretchRootToWindow && RootComponent is { RootNode: var node } && !node.IsNone && Arena.IsAlive(node))
+        {
+            StyleResolver.SetInlineStyle(Arena, node, new StyleDeclaration { Width = width, Height = height });
+        }
+
+        StyleResolver.ResolveTree(Arena, Context.Root);
+        if (Arena.IsAlive(Context.Overlays.OverlayLayerRoot))
+        {
+            StyleResolver.ResolveTree(Arena, Context.Overlays.OverlayLayerRoot);
+        }
+        Arena.MarkDirty(Context.Root, DirtyFlags.Layout | DirtyFlags.Paint);
+        Pipeline.RequestFrame();
+    }
+
+    private void CaptureScreenshot()
+    {
+        var path = _options.ScreenshotPath;
+        if (string.IsNullOrWhiteSpace(path)) return;
+        if (!OperatingSystem.IsWindows() || Window is not Win32NativeWindow win32)
+        {
+            Log.ScreenshotUnsupported(_logger, path);
+            return;
+        }
+
+        var directory = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        Win32NativeWindow.WaitForVsync();
+        if (win32.CaptureClientAreaBmp(path))
+        {
+            Log.ScreenshotSaved(_logger, path);
+        }
+        else
+        {
+            Log.ScreenshotFailed(_logger, path);
+        }
+    }
+
+    private static partial class Log
+    {
+        [LoggerMessage(1, LogLevel.Information, "First frame in {ElapsedMs:F0} ms | Backend={Backend} | Nodes={Nodes} | DrawCommands={Commands}")]
+        public static partial void FirstFrame(ILogger logger, double elapsedMs, string backend, int nodes, int commands);
+
+        [LoggerMessage(2, LogLevel.Information, "Auto-exit {Result} | Rendered={Rendered} | Presented={Presented} | Backend={Backend}")]
+        public static partial void AutoExit(ILogger logger, string result, int rendered, int presented, string backend);
+
+        [LoggerMessage(3, LogLevel.Warning, "Screenshot capture is only supported on Windows native windows; skipped {Path}.")]
+        public static partial void ScreenshotUnsupported(ILogger logger, string path);
+
+        [LoggerMessage(4, LogLevel.Information, "Screenshot saved to {Path}")]
+        public static partial void ScreenshotSaved(ILogger logger, string path);
+
+        [LoggerMessage(5, LogLevel.Warning, "Screenshot capture failed for {Path}")]
+        public static partial void ScreenshotFailed(ILogger logger, string path);
+    }
+}

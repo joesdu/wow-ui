@@ -17,6 +17,9 @@
                         <AntButton> + ConfigProvider) without manual <AdditionalFiles>, builds
                         with -warnaserror, runs it, and verifies layout, events, theming, and
                         [DesignToken] source generation.
+      4. Desktop smoke - creates a second isolated consumer referencing ONLY WowUI.Desktop + WowUI.AntDesign
+                        (no WowUI.Compiler reference), compiles a .wowui root component with constructor
+                        injection, and runs it headless through WowUIDesktopApplication + UseAntDesign().
 
     This file is intentionally ASCII-only for Windows PowerShell 5.1 compatibility.
 
@@ -96,6 +99,73 @@ function Get-ExpectedPackableIds {
         Where-Object { $_.BaseName -ne 'WowUI.LanguageServer' } |
         Sort-Object BaseName
     return @($projects | ForEach-Object { $_.BaseName })
+}
+
+function Get-CentralPackageProperty {
+    param([string]$Root, [string]$Name)
+    [xml]$xml = Get-Content -Path (Join-Path $Root 'Directory.Packages.props') -Raw
+    $node = $xml.SelectSingleNode("/Project/PropertyGroup/$Name")
+    if (-not $node) { throw "Could not read <$Name> from Directory.Packages.props" }
+    return $node.InnerText.Trim()
+}
+
+# Creates the isolated consumer feed: seeds cached third-party packages (never WowUI.*) from the host global
+# cache so smoke tests run in seconds, and writes a nuget.config resolving every WowUI.* package strictly from
+# the freshly packed output. Each seed is @(idPrefix, version); a $null version copies all cached versions.
+function Initialize-SmokeWorkspace {
+    param([string]$TempRoot, [string]$PackagesDir, [object[]]$Seeds)
+
+    $globalCacheRun = Invoke-Native 'dotnet' @('nuget', 'locals', 'global-packages', '--list')
+    $globalCacheDir = $null
+    if ($globalCacheRun.ExitCode -eq 0) {
+        $cacheLine = ($globalCacheRun.Output | Select-Object -First 1)
+        if ($cacheLine -match 'global-packages:\s*(.+)$') {
+            $candidateDir = $Matches[1].Trim()
+            if (Test-Path $candidateDir) { $globalCacheDir = $candidateDir }
+        }
+    }
+    if ($globalCacheDir) {
+        Get-ChildItem -Path $globalCacheDir -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            $dirName = $_.Name.ToLowerInvariant()
+            foreach ($seed in $Seeds) {
+                $prefix = $seed[0]
+                $seedVersion = $seed[1]
+                if ($dirName -ne $prefix -and -not $dirName.StartsWith($prefix, [System.StringComparison]::Ordinal)) { continue }
+                if ($null -eq $seedVersion) {
+                    Copy-Item -Path $_.FullName -Destination (Join-Path $PackagesDir $_.Name) -Recurse -Force
+                }
+                else {
+                    $versionDir = Join-Path $_.FullName $seedVersion
+                    if (Test-Path $versionDir) {
+                        $targetDir = Join-Path $PackagesDir $_.Name
+                        New-Item -Path $targetDir -ItemType Directory -Force | Out-Null
+                        Copy-Item -Path $versionDir -Destination (Join-Path $targetDir $seedVersion) -Recurse -Force
+                    }
+                }
+                break
+            }
+        }
+    }
+
+    $nugetConfig = @"
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="local-wowui" value="$outputFullPath" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="local-wowui">
+      <package pattern="WowUI.*" />
+    </packageSource>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+  </packageSourceMapping>
+</configuration>
+"@
+    [System.IO.File]::WriteAllText((Join-Path $TempRoot 'nuget.config'), $nugetConfig, [System.Text.UTF8Encoding]::new($false))
 }
 
 $version = Get-RepoPackageVersion -Root $repoRoot
@@ -191,6 +261,16 @@ $steps.Add(@{ Name = 'Verify nupkg layout'; Action = {
                     return New-StepResult $false 'buildTransitive/WowUI.Compiler.props missing AdditionalFiles/Watch globs for *.wowui' @($propsText)
                 }
             }
+
+            # WowUI.Desktop must flow the .wowui source generator (analyzers + buildTransitive) to consumers.
+            if ($id -eq 'WowUI.Desktop') {
+                if ($nuspecText -notmatch '<dependency id="WowUI\.Compiler" version="[^"]+" include="All"') {
+                    return New-StepResult $false 'WowUI.Desktop nuspec must depend on WowUI.Compiler with include="All"' @($nuspecText)
+                }
+                if ($nuspecText -notmatch '<dependency id="Microsoft\.Extensions\.Hosting"') {
+                    return New-StepResult $false 'WowUI.Desktop nuspec must depend on Microsoft.Extensions.Hosting' @($nuspecText)
+                }
+            }
         }
         finally {
             $zip.Dispose()
@@ -209,50 +289,9 @@ if (-not $SkipSmokeTest) {
         New-Item -Path $packagesDir -ItemType Directory -Force | Out-Null
 
         try {
-            # Seed cached third-party transitive dependencies (never WowUI.*) from the host global cache
-            # into our isolated package folder so the smoke test runs in seconds and works offline,
-            # while still resolving every WowUI.* package strictly from artifacts/nupkgs.
-            $globalCacheRun = Invoke-Native 'dotnet' @('nuget', 'locals', 'global-packages', '--list')
-            $globalCacheDir = $null
-            if ($globalCacheRun.ExitCode -eq 0) {
-                $cacheLine = ($globalCacheRun.Output | Select-Object -First 1)
-                if ($cacheLine -match 'global-packages:\s*(.+)$') {
-                    $candidateDir = $Matches[1].Trim()
-                    if (Test-Path $candidateDir) { $globalCacheDir = $candidateDir }
-                }
-            }
-            if ($globalCacheDir) {
-                $seedPrefixes = @('communitytoolkit.mvvm', 'sdcb.simdcodecs.')
-                Get-ChildItem -Path $globalCacheDir -Directory -ErrorAction SilentlyContinue | ForEach-Object {
-                    $dirName = $_.Name.ToLowerInvariant()
-                    foreach ($prefix in $seedPrefixes) {
-                        if ($dirName -eq $prefix -or $dirName.StartsWith($prefix, [System.StringComparison]::Ordinal)) {
-                            Copy-Item -Path $_.FullName -Destination (Join-Path $packagesDir $_.Name) -Recurse -Force
-                            break
-                        }
-                    }
-                }
-            }
-
-            $nugetConfig = @"
-<?xml version="1.0" encoding="utf-8"?>
-<configuration>
-  <packageSources>
-    <clear />
-    <add key="local-wowui" value="$outputFullPath" />
-    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
-  </packageSources>
-  <packageSourceMapping>
-    <packageSource key="local-wowui">
-      <package pattern="WowUI.*" />
-    </packageSource>
-    <packageSource key="nuget.org">
-      <package pattern="*" />
-    </packageSource>
-  </packageSourceMapping>
-</configuration>
-"@
-            [System.IO.File]::WriteAllText((Join-Path $tempRoot 'nuget.config'), $nugetConfig, [System.Text.UTF8Encoding]::new($false))
+            Initialize-SmokeWorkspace -TempRoot $tempRoot -PackagesDir $packagesDir -Seeds @(
+                @('communitytoolkit.mvvm', $null),
+                @('sdcb.simdcodecs.', $null))
 
             # Intentionally omits <AdditionalFiles Include="**\*.wowui" /> to verify buildTransitive/WowUI.Compiler.props.
             $csproj = @"
@@ -499,6 +538,177 @@ return 0;
             finally {
                 Pop-Location
             }
+        }
+        finally {
+            if (-not $KeepTempDir -and (Test-Path $tempRoot)) {
+                Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    } })
+
+    # Single-package desktop consumer: only WowUI.Desktop + WowUI.AntDesign, no WowUI.Compiler reference and no
+    # <AdditionalFiles>, proving the source generator flows through WowUI.Desktop. Runs headless (no GPU).
+    $steps.Add(@{ Name = 'Desktop consumer smoke test'; Action = {
+        $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('wowui-desktop-smoke-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+        $projectDir = Join-Path $tempRoot 'DesktopSmoke'
+        $packagesDir = Join-Path $tempRoot 'packages'
+        New-Item -Path $projectDir -ItemType Directory -Force | Out-Null
+        New-Item -Path $packagesDir -ItemType Directory -Force | Out-Null
+
+        try {
+            $nimpellerVersion = Get-CentralPackageProperty -Root $repoRoot -Name 'AvaloniaNImpellerVersion'
+            Initialize-SmokeWorkspace -TempRoot $tempRoot -PackagesDir $packagesDir -Seeds @(
+                @('communitytoolkit.mvvm', $null),
+                @('sdcb.simdcodecs.', $null),
+                @('avalonia.nimpeller', $nimpellerVersion))
+
+            $csproj = @"
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>preview</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WowUI.Desktop" Version="$version" />
+    <PackageReference Include="WowUI.AntDesign" Version="$version" />
+  </ItemGroup>
+</Project>
+"@
+            $csprojPath = Join-Path $projectDir 'DesktopSmoke.csproj'
+            [System.IO.File]::WriteAllText($csprojPath, $csproj, [System.Text.UTF8Encoding]::new($false))
+
+            $wowui = @'
+@namespace DesktopSmoke
+@using WowUI.AntDesign
+@using WowUI.Reactive
+
+<script>
+private readonly CounterService _counter;
+
+public MainView(CounterService counter)
+{
+    _counter = counter;
+}
+
+public AntButton? ActionButtonRef { get; private set; }
+public Signal<int> Clicks { get; } = new(0);
+
+public void Increment()
+{
+    Clicks.Value = _counter.Next();
+}
+</script>
+
+<template>
+  <div class="page">
+    <text class="title">Clicks: {Clicks.Value}</text>
+    <AntButton ref={ActionButtonRef} Type={AntButtonType.Primary} Text="Go" OnClick={Increment} />
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+.page {
+  flex-direction: column;
+  padding: 16px;
+  gap: 8px;
+  background: {token.ColorBgContainer};
+}
+
+.title {
+  font-size: {token.FontSizeLG};
+  color: {token.ColorText};
+}
+</style>
+'@
+            [System.IO.File]::WriteAllText((Join-Path $projectDir 'MainView.wowui'), $wowui, [System.Text.UTF8Encoding]::new($false))
+
+            $programCs = @'
+using DesktopSmoke;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using WowUI.AntDesign;
+using WowUI.Controls;
+using WowUI.Desktop;
+using WowUI.Style;
+
+var builder = WowUIDesktopApplication.CreateBuilder(["--headless", "--smoke-test", "5"]);
+builder.Logging.ClearProviders();
+builder.Services.AddSingleton<CounterService>();
+builder.UseAntDesign();
+using var app = builder.Build();
+
+string buttonBg;
+using (var session = app.CreateSession<MainView>())
+{
+    var view = (MainView)session.RootComponent!;
+    _ = session.RenderFrame(16.0);
+    var button = view.ActionButtonRef!.RootNode;
+    var primary = app.Services.GetRequiredService<ConfigProvider>().Theme.Value.Alias.ColorPrimary;
+    var bg = ColorRgba.FromPacked(StyleResolver.GetComputedStyle(session.Arena, button).BackgroundRgba);
+    if (bg != primary)
+    {
+        Console.Error.WriteLine($"Expected UseAntDesign() primary button background {primary.ToHex()}, got {bg.ToHex()}.");
+        return 1;
+    }
+    buttonBg = bg.ToHex();
+
+    var rect = OverlayPositioner.ComputeNodeViewportRect(session.Arena, button);
+    ((HeadlessDesktopWindow)session.Window).SimulateClick(rect.X + rect.Width * 0.5f, rect.Y + rect.Height * 0.5f);
+    _ = session.RenderFrame(16.0);
+    if (view.Clicks.Peek() != 1)
+    {
+        Console.Error.WriteLine($"Expected 1 routed click through the injected CounterService, got {view.Clicks.Peek()}.");
+        return 1;
+    }
+}
+
+var runExit = app.Run<MainView>();
+if (runExit != 0)
+{
+    Console.Error.WriteLine($"Headless Run<MainView>() returned {runExit}.");
+    return 1;
+}
+
+Console.WriteLine($"[DesktopNuGetSmoke] PASS | Clicks=1 | ButtonBg={buttonBg} | RunFrames={app.Options.AutoExitAfterFrames} | RunExit={runExit}");
+return 0;
+
+namespace DesktopSmoke
+{
+    public sealed class CounterService
+    {
+        private int _count;
+        public int Next() => ++_count;
+    }
+}
+'@
+            [System.IO.File]::WriteAllText((Join-Path $projectDir 'Program.cs'), $programCs, [System.Text.UTF8Encoding]::new($false))
+
+            $buildRun = Invoke-Native 'dotnet' @(
+                'build', $csprojPath,
+                '-c', $Configuration,
+                "-p:RestorePackagesPath=$packagesDir",
+                '-warnaserror',
+                '-nologo',
+                '-v', 'q'
+            )
+            if ($buildRun.ExitCode -ne 0) {
+                return New-StepResult $false "desktop consumer dotnet build failed (exit $($buildRun.ExitCode))" $buildRun.Output
+            }
+
+            $execRun = Invoke-Native 'dotnet' @('run', '--project', $csprojPath, '-c', $Configuration, '--no-build')
+            if ($execRun.ExitCode -ne 0) {
+                return New-StepResult $false "desktop consumer app exited with code $($execRun.ExitCode)" $execRun.Output
+            }
+
+            $passLine = ($execRun.Output | Where-Object { $_ -match '^\[DesktopNuGetSmoke\] PASS' } | Select-Object -Last 1)
+            if (-not $passLine) {
+                return New-StepResult $false 'missing [DesktopNuGetSmoke] PASS marker in desktop consumer output' $execRun.Output
+            }
+            return New-StepResult $true $passLine.Trim() $null
         }
         finally {
             if (-not $KeepTempDir -and (Test-Path $tempRoot)) {

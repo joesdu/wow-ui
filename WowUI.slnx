@@ -24,6 +24,7 @@
     <File Path="build/verify.ps1" />
     <File Path="build/visual-diff.ps1" />
     <File Path="build/pack.ps1" />
+    <File Path="build/push.ps1" />
     <File Path="build/check-aot-budget.ps1" />
     <File Path="build/aot-budgets.json" />
   </Folder>
@@ -47,6 +48,8 @@
   <Folder Name="/src/Platforms/">
     <Project Path="src/WowUI.Platform.Abstractions/WowUI.Platform.Abstractions.csproj" />
     <Project Path="src/WowUI.Platform.Desktop/WowUI.Platform.Desktop.csproj" />
+    <Project Path="src/WowUI.Hosting/WowUI.Hosting.csproj" />
+    <Project Path="src/WowUI.Desktop/WowUI.Desktop.csproj" />
     <Project Path="src/WowUI.Platform.Mobile/WowUI.Platform.Mobile.csproj" />
     <Project Path="src/WowUI.Platform.Browser/WowUI.Platform.Browser.csproj" />
   </Folder>
@@ -118,6 +121,7 @@
   <Folder Name="/samples/">
     <Project Path="samples/WowUI.Demo.Shared/WowUI.Demo.Shared.csproj" />
     <Project Path="samples/WowUI.Demo.Desktop/WowUI.Demo.Desktop.csproj" />
+    <Project Path="samples/WowUI.Demo.QuickStart/WowUI.Demo.QuickStart.csproj" />
     <Project Path="samples/WowUI.Demo.Gallery/WowUI.Demo.Gallery.csproj" />
     <Project Path="samples/WowUI.Demo.ArcGallery/WowUI.Demo.ArcGallery.csproj" />
     <Project Path="samples/WowUI.Demo.HotReload/WowUI.Demo.HotReload.csproj" />

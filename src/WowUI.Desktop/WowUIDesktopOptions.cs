@@ -1,0 +1,101 @@
+using System.Globalization;
+using Microsoft.Extensions.Configuration;
+using WowUI.Platform.Abstractions;
+
+namespace WowUI.Desktop;
+
+/// <summary>
+/// Main window and render loop options. Values from the <c>WowUI</c> configuration section (appsettings.json,
+/// environment variables <c>WowUI__Title</c>, command line <c>--WowUI:Title=...</c>) override values set in code.
+/// </summary>
+public sealed class WowUIDesktopOptions
+{
+    /// <summary>Configuration section bound onto these options.</summary>
+    public const string SectionName = "WowUI";
+
+    /// <summary>Window title.</summary>
+    public string Title { get; set; } = "WowUI";
+
+    /// <summary>Initial client width in logical pixels.</summary>
+    public int Width { get; set; } = 1280;
+
+    /// <summary>Initial client height in logical pixels.</summary>
+    public int Height { get; set; } = 800;
+
+    /// <summary>Minimum client width in logical pixels (<c>0</c> = platform default).</summary>
+    public float MinWidth { get; set; }
+
+    /// <summary>Minimum client height in logical pixels (<c>0</c> = platform default).</summary>
+    public float MinHeight { get; set; }
+
+    /// <summary>Centers the window on the primary work area.</summary>
+    public bool CenterOnScreen { get; set; } = true;
+
+    /// <summary>OS title bar (<see cref="WindowChromeMode.System"/>) or custom-drawn chrome (<see cref="WindowChromeMode.Borderless"/>).</summary>
+    public WindowChromeMode ChromeMode { get; set; } = WindowChromeMode.System;
+
+    /// <summary>Windows only: present through DirectComposition for flicker-free live resize.</summary>
+    public bool EnableDirectComposition { get; set; } = true;
+
+    /// <summary>Sizes the root component to the window client area on every resize.</summary>
+    public bool StretchRootToWindow { get; set; } = true;
+
+    /// <summary>Maximum wait (ms) for OS events while idle; the loop renders only when something changed.</summary>
+    public int IdleWaitMs { get; set; } = 50;
+
+    /// <summary>
+    /// Renders without a native window or GPU (CI / tests). Also enabled by the <c>--headless</c> command line switch.
+    /// Headless runs exit after <see cref="AutoExitAfterFrames"/> frames (default 3).
+    /// </summary>
+    public bool Headless { get; set; }
+
+    /// <summary>Closes the window after this many rendered frames (<c>0</c> = run until closed). Command line: <c>--smoke-test N</c>.</summary>
+    public int AutoExitAfterFrames { get; set; }
+
+    /// <summary>Windows only: saves the client area as BMP before auto-exit. Command line: <c>--screenshot path.bmp</c>.</summary>
+    public string? ScreenshotPath { get; set; }
+
+    internal static readonly Dictionary<string, string> CommandLineSwitchMappings = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["--smoke-test"] = SectionName + ":" + nameof(AutoExitAfterFrames),
+        ["--screenshot"] = SectionName + ":" + nameof(ScreenshotPath),
+    };
+
+    /// <summary>Overrides option values present in <paramref name="section"/> (AOT-safe, no reflection binder).</summary>
+    internal void ApplyConfiguration(IConfiguration section)
+    {
+        Title = section[nameof(Title)] ?? Title;
+        Width = ReadInt(section, nameof(Width), Width);
+        Height = ReadInt(section, nameof(Height), Height);
+        MinWidth = ReadFloat(section, nameof(MinWidth), MinWidth);
+        MinHeight = ReadFloat(section, nameof(MinHeight), MinHeight);
+        CenterOnScreen = ReadBool(section, nameof(CenterOnScreen), CenterOnScreen);
+        EnableDirectComposition = ReadBool(section, nameof(EnableDirectComposition), EnableDirectComposition);
+        StretchRootToWindow = ReadBool(section, nameof(StretchRootToWindow), StretchRootToWindow);
+        IdleWaitMs = ReadInt(section, nameof(IdleWaitMs), IdleWaitMs);
+        Headless = ReadBool(section, nameof(Headless), Headless);
+        AutoExitAfterFrames = ReadInt(section, nameof(AutoExitAfterFrames), AutoExitAfterFrames);
+        ScreenshotPath = section[nameof(ScreenshotPath)] ?? ScreenshotPath;
+        if (Enum.TryParse<WindowChromeMode>(section[nameof(ChromeMode)], ignoreCase: true, out var chrome))
+        {
+            ChromeMode = chrome;
+        }
+    }
+
+    internal WindowCreateOptions ToWindowCreateOptions() => new()
+    {
+        ChromeMode = ChromeMode,
+        MinLogicalWidth = MinWidth,
+        MinLogicalHeight = MinHeight,
+        CenterOnScreen = CenterOnScreen
+    };
+
+    private static int ReadInt(IConfiguration section, string key, int fallback)
+        => int.TryParse(section[key], NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : fallback;
+
+    private static float ReadFloat(IConfiguration section, string key, float fallback)
+        => float.TryParse(section[key], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : fallback;
+
+    private static bool ReadBool(IConfiguration section, string key, bool fallback)
+        => bool.TryParse(section[key], out var v) ? v : fallback;
+}

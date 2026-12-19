@@ -28,3 +28,6 @@ tooling/vs-wowui/*.vsix
 .DS_Store
 Thumbs.db
 .idea/
+
+# Local secrets (e.g. NUGET_API_KEY for build/push.ps1)
+.env

@@ -1,0 +1,157 @@
+using WowUI.Core;
+using WowUI.Platform.Abstractions;
+using WowUI.Platform.Desktop;
+using WowUI.Rendering.Abstractions;
+
+namespace WowUI.Desktop;
+
+/// <summary>
+/// Window-less <see cref="INativeDesktopWindow"/> used by <see cref="WowUIDesktopOptions.Headless"/> runs and unit tests.
+/// <c>Simulate*</c> methods raise the same input events a native window would.
+/// </summary>
+public sealed class HeadlessDesktopWindow : INativeDesktopWindow
+{
+    public HeadlessDesktopWindow(int logicalWidth = 1280, int logicalHeight = 800, float scaleFactor = 1f)
+    {
+        ScaleFactor = scaleFactor;
+        PhysicalWidth = (int)MathF.Round(logicalWidth * scaleFactor);
+        PhysicalHeight = (int)MathF.Round(logicalHeight * scaleFactor);
+        UiThreadId = Environment.CurrentManagedThreadId;
+    }
+
+    public TargetPlatformKind Platform => OperatingSystem.IsMacOS() ? TargetPlatformKind.MacOS
+        : OperatingSystem.IsLinux() ? TargetPlatformKind.Linux
+        : TargetPlatformKind.Windows;
+    public WindowChromeMode ChromeMode => WindowChromeMode.System;
+    public WindowVisualState WindowState { get; private set; } = WindowVisualState.Normal;
+    public bool UsesNativeTrafficLights => false;
+    public float NativeTitleBarHeight => 0f;
+    public Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
+    public nint NativeWindowHandle => 0;
+    public int UiThreadId { get; }
+    public int PhysicalWidth { get; private set; }
+    public int PhysicalHeight { get; private set; }
+    public float ScaleFactor { get; private set; }
+    public float LogicalWidth => PhysicalWidth / ScaleFactor;
+    public float LogicalHeight => PhysicalHeight / ScaleFactor;
+    public bool IsMinimized => WindowState == WindowVisualState.Minimized;
+    public bool IsClosing { get; private set; }
+    public CursorKind Cursor { get; set; }
+    public Func<CursorKind>? CursorResolver { get; set; }
+    public string Title { get; private set; } = string.Empty;
+    public bool IsPointerCaptured { get; private set; }
+    public bool IsDisposed { get; private set; }
+
+    public event Action? Destroying;
+    public event Action<int, int, float>? Resized;
+    public event Action<WindowVisualState>? WindowStateChanged;
+    public event Action<float, float>? PointerMoved;
+    public event Action<float, float>? PointerDown;
+    public event Action<float, float>? PointerUp;
+    public event Action? PointerCaptureLost;
+    public event Action<MouseWheelEvent>? MouseWheel;
+    public event Action<VirtualKey, KeyModifiers>? VirtualKeyDown;
+    public event Action<string>? TextInput;
+
+    // Not produced by a headless window.
+    public event Action<bool>? MaximizeButtonNcHoverChanged { add { } remove { } }
+    public event Action<bool>? MinimizedStateChanged { add { } remove { } }
+    public event Action<float>? DpiChanged { add { } remove { } }
+    public event Action<float, float>? PointerDoubleClick { add { } remove { } }
+    public event Action<DesktopKey>? KeyDown { add { } remove { } }
+    public event Action? ImeCompositionStarted { add { } remove { } }
+    public event Action<ImeCompositionUpdate>? ImeCompositionUpdated { add { } remove { } }
+    public event Action<string>? ImeCompositionCommitted { add { } remove { } }
+    public event Action? ImeCompositionCanceled { add { } remove { } }
+    public event Action? ImeCompositionEnded { add { } remove { } }
+    public event Action? PaintRequested { add { } remove { } }
+
+    public void SimulatePointerMove(float x, float y) => PointerMoved?.Invoke(x, y);
+    public void SimulatePointerDown(float x, float y) => PointerDown?.Invoke(x, y);
+    public void SimulatePointerUp(float x, float y) => PointerUp?.Invoke(x, y);
+
+    /// <summary>Simulates a full click (move, press, release) at logical <paramref name="x"/>, <paramref name="y"/>.</summary>
+    public void SimulateClick(float x, float y)
+    {
+        SimulatePointerMove(x, y);
+        SimulatePointerDown(x, y);
+        SimulatePointerUp(x, y);
+    }
+
+    public void SimulateWheel(MouseWheelEvent wheel) => MouseWheel?.Invoke(wheel);
+    public void SimulateKeyDown(VirtualKey key, KeyModifiers modifiers = KeyModifiers.None) => VirtualKeyDown?.Invoke(key, modifiers);
+    public void SimulateTextInput(string text) => TextInput?.Invoke(text);
+
+    /// <summary>Simulates a client-area resize to the given logical size.</summary>
+    public void SimulateResize(int logicalWidth, int logicalHeight, float? scaleFactor = null)
+    {
+        ScaleFactor = scaleFactor ?? ScaleFactor;
+        PhysicalWidth = (int)MathF.Round(logicalWidth * ScaleFactor);
+        PhysicalHeight = (int)MathF.Round(logicalHeight * ScaleFactor);
+        Resized?.Invoke(PhysicalWidth, PhysicalHeight, ScaleFactor);
+    }
+
+    public void SetTitle(string title) => Title = title ?? string.Empty;
+    public void SetCursor(CursorKind cursor) => Cursor = cursor;
+    public void CapturePointer() => IsPointerCaptured = true;
+
+    public void ReleasePointer()
+    {
+        if (!IsPointerCaptured) return;
+        IsPointerCaptured = false;
+        PointerCaptureLost?.Invoke();
+    }
+
+    public bool UpdateImeWindowPosition(LayoutRect logicalCaretRect) => false;
+    public bool CancelImeComposition() => false;
+    public bool PollEvents() => !IsClosing;
+    public bool WaitForEvents(int timeoutMs = Timeout.Infinite) => !IsClosing;
+    public void PostWakeUp() { }
+    public bool SetClientSize(int logicalWidth, int logicalHeight)
+    {
+        SimulateResize(logicalWidth, logicalHeight);
+        return true;
+    }
+
+    public void Minimize() => SetState(WindowVisualState.Minimized);
+    public void Maximize() => SetState(WindowVisualState.Maximized);
+    public void Restore() => SetState(WindowVisualState.Normal);
+    public void RequestClose() => IsClosing = true;
+    public void BeginMoveDrag() { }
+    public void BeginResizeDrag(WindowResizeEdge edge) { }
+
+    public void Dispose()
+    {
+        if (IsDisposed) return;
+        IsDisposed = true;
+        Destroying?.Invoke();
+    }
+
+    private void SetState(WindowVisualState state)
+    {
+        WindowState = state;
+        WindowStateChanged?.Invoke(state);
+    }
+}
+
+/// <summary>Render backend that records frame submissions without a GPU.</summary>
+public sealed class HeadlessRenderBackend : IRenderBackend
+{
+    /// <summary>Number of frames submitted by the pipeline.</summary>
+    public int SubmittedFrames { get; private set; }
+
+    /// <summary>Command count of the most recently submitted display list.</summary>
+    public int LastCommandCount { get; private set; }
+
+    public string BackendName => "Headless";
+    public RenderExecutionMode ExecutionMode => RenderExecutionMode.SingleThreaded;
+
+    public void SubmitFrame(DisplayList displayList, float viewportWidth, float viewportHeight, float scaleFactor)
+    {
+        SubmittedFrames++;
+        LastCommandCount = displayList.CommandCount;
+    }
+
+    public GpuCacheStats GetCacheStats() => new(BackendName, 0, 0, 0, 0);
+    public void Dispose() { }
+}

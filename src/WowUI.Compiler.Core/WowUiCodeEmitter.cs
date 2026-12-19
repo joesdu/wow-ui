@@ -130,7 +130,12 @@ public static class WowUiCodeEmitter
             sb.Append('\n');
         }
 
-        EmitClassDeclarationHeader(sb, doc, baseTypeName, hasTypeParams, emitDeclLines);
+        // Components owning the built-in ApplyTheme(arena, theme, cache) overload expose it through IThemeableComponent
+        // so application hosts can theme any root component without reflection.
+        var baseListName = !hasBaseType && GetBuiltInThemeTokenExpr(tokenType) != null
+            ? baseTypeName + ", global::WowUI.Style.IThemeableComponent"
+            : baseTypeName;
+        EmitClassDeclarationHeader(sb, doc, baseListName, hasTypeParams, emitDeclLines);
         sb.Append("{\n");
         if (!hasTypeParams)
         {

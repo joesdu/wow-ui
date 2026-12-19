@@ -575,6 +575,26 @@ sequenceDiagram
    - **Web IME 与移动端软键盘**：通过单个透明隐藏 `<input>` / `<textarea>` 代理 `compositionstart / compositionupdate / compositionend` 事件，并与 WowUI 光标坐标同步定位候选框，确保中/日/韩输入法与手机虚拟键盘丝滑可用；
    - **语义化无障碍投影（Semantics Tree）**：在所有 6 个平台统一维护轻量化语义树（仅在系统检测到屏幕阅读器开启时激活，零常规性能开销），分别桥接 Windows UI Automation、macOS/iOS Accessibility、Android AccessibilityNodeProvider 及 Web 隐藏 ARIA DOM 投影。
 
+### 7.5 应用宿主：`WowUI.Hosting` + `WowUI.Desktop`（`D-11` 已确认）
+
+目标：应用只引用 `WowUI.Desktop`（+ 可选 UI 库），以 .NET 通用主机方式开发，不再手写窗口 / 后端 / 管线 / 输入 / 渲染循环。
+
+```text
+WowUI.Desktop  ── Microsoft.Extensions.Hosting（DI / Configuration / Logging / IHostedService）
+   │              WowUI.Platform.Desktop + WowUI.Rendering.Impeller + WowUI.Compiler（include="All"，分析器随包传递）
+   └─ WowUI.Hosting（平台无关，零额外依赖）── IWowUIBuilder / IWowUIDesignSystem / WowUIContext
+          ▲                     ▲
+   WowUI.AntDesign         WowUI.ArcDesign        （UI 库仅依赖 WowUI.Hosting，不依赖任何平台宿主）
+   .UseAntDesign()         .UseArcDesign()
+```
+
+- **入口**：`WowUIDesktopApplication.CreateBuilder(args)` 返回实现 `IHostApplicationBuilder` 的构建器（标准 `Microsoft.Extensions.*` 扩展方法可直接使用）；`Build().Run<TRoot>()` 启动托管服务、在调用线程创建窗口并运行按需渲染循环，窗口关闭后停止主机。根组件优先从 DI 解析，未注册时用 `ActivatorUtilities` 构造函数注入（泛型参数带 `DynamicallyAccessedMembers(PublicConstructors)`，Native AOT 0 IL 警告）。
+- **会话 `WowUIDesktopSession`**：每窗口一份 `NodeArena` / `ReactiveScheduler` / `RenderFramePipeline` / `FocusManager` / `PortalOverlayManager` / `AnimationController`，安装 UI `SynchronizationContext`；`WowUIDesktopInputRouter` 负责命中测试、hover/active、焦点与 Tab、弹层轻关闭、点击合成与光标；`IHostApplicationLifetime.StopApplication()` 经 UI 调度器关闭窗口。
+- **主题契约**：`WowUI.Style.IThemeableComponent` 由所有无 `@inherits` 的 `.wowui` 生成组件与 `DeclarativeComponent` 实现，宿主据此零反射为任意根组件应用主题；无设计系统时使用 `ThemeEngine.Resolve()` 默认主题。
+- **设计系统 `IWowUIDesignSystem`**：`Attach`（根组件挂载前安装环境配置，如 AntD 的 `AntConfigContext` 栈 + 根子树作用域，并以 `ReactiveEffect` 监听主题信号调用 `WowUIContext.InvalidateTheme()`）→ `ApplyTheme`（注册全部样式表、主题化根组件、设置清屏色 / 根背景 / 继承前景色）→ 释放 `Attach` 返回的句柄。`ConfigProvider` / `ArcConfigProvider` 为 DI 单例，在 UI 线程惰性创建，使其 `Signal` 绑定 UI 调度器。
+- **DI 生命周期**：DI 容器会释放其工厂返回的 `IDisposable` 实例，因此窗口持有的托盘 / 通知 / 无障碍 / 窗口对象只经非可释放外观 `IWowUIDesktopServices` 暴露；直接注册的仅有 `IClipboard`、`IUiDispatcher`、`WowUIContext`。
+- **配置**：`WowUI` 配置节覆盖代码中的 `WowUIDesktopOptions`（手写读取，无反射绑定器）；`--headless`（`HeadlessDesktopWindow` + `HeadlessRenderBackend`，供 CI 与单元测试）、`--smoke-test N`、`--screenshot path.bmp` 为内置开关。
+
 ---
 
 ## 8. 面向高性能的内存与 AOT 工程规范
@@ -706,6 +726,8 @@ WowUI/
 │   ├── WowUI.Rendering.Web/         # D-01 Skwasm/Skia WASM 渲染后端 + WebGPU WOW2 二进制编码兼容
 │   ├── WowUI.Platform.Abstractions/ # IPlatformHost、ISurfaceLifecycleHost、Touch、IImeBridge、IAccessibilityBridge
 │   ├── WowUI.Platform.Desktop/      # D-05 纯原生桌面宿主（Win32 Vulkan + macOS Cocoa/Metal + Linux Wayland/X11/Vulkan）
+│   ├── WowUI.Hosting/               # D-11 平台无关应用宿主契约（IWowUIBuilder / IWowUIDesignSystem / WowUIContext）
+│   ├── WowUI.Desktop/               # D-11 一站式桌面应用包（通用主机 + DI + 窗口 + 渲染循环 + 源生成器传递）
 │   ├── WowUI.Platform.Mobile/       # Android (Vulkan/GLES + 生命周期恢复) & iOS (Metal + 静态 impeller.framework)
 │   ├── WowUI.Platform.Browser/      # WebAssembly [JSImport] Skwasm Canvas / 隐藏 input IME / Font / ARIA 宿主
 │   ├── WowUI.Controls/              # 无样式原生原语控件 (Input, ScrollView, VirtualList, Portal, Overlay)

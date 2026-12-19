@@ -2466,7 +2466,7 @@ public delegate void DeclarativeStyleBuilder(StyleSheetBuilder css, in AliasToke
 /// isolated component style scopes, cached Design Token stylesheets, fine-grained reactive updates, control flow slots,
 /// child component ownership, and default/named slot projection.
 /// </summary>
-public abstract class DeclarativeComponent : WowComponent
+public abstract class DeclarativeComponent : WowComponent, IThemeableComponent
 {
     /// <summary>Component style key identifying this component's CSS scope (default <c>0</c> = unscoped).</summary>
     public virtual ComponentStyleKey StyleKey => default;

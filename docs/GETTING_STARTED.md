@@ -25,11 +25,12 @@
 
 ## 2. 安装 NuGet 包
 
-WowUI 按清晰的分层发布 27 个库包（详见 [VERSIONING.md](VERSIONING.md)）。一个标准 Windows 桌面 `.wowui` + Ant Design 应用只需引用 3 个包：
+WowUI 按清晰的分层发布 29 个库包（详见 [VERSIONING.md](VERSIONING.md)）。**推荐**：桌面应用只需引用一站式宿主包 `WowUI.Desktop`（类似 `Avalonia.Desktop`，`D-11`），再按需添加 UI 库：
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <!-- 正式应用可改为 WinExe 以隐藏 Windows 控制台窗口 -->
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
     <LangVersion>preview</LangVersion>
@@ -38,15 +39,30 @@ WowUI 按清晰的分层发布 27 个库包（详见 [VERSIONING.md](VERSIONING.
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Ant Design v5 组件库（自动传递 WowUI.Controls / Core / Reactive / Mvvm / Style / Layout） -->
+    <!-- 通用主机（DI / 配置 / 日志）+ 原生窗口 + Impeller 渲染 + 输入路由 + 渲染循环 + .wowui 源生成器 -->
+    <PackageReference Include="WowUI.Desktop" Version="0.1.0-alpha.1" />
+    <!-- 可选 UI 库：通过 builder.UseAntDesign() 接入；Arc Design 为 WowUI.ArcDesign + UseArcDesign() -->
     <PackageReference Include="WowUI.AntDesign" Version="0.1.0-alpha.1" />
-    <!-- 桌面原生窗口与 Avalonia.NImpeller Vulkan 渲染后端 -->
-    <PackageReference Include="WowUI.Platform.Desktop" Version="0.1.0-alpha.1" />
-    <!-- Roslyn 增量源生成器（含 buildTransitive/WowUI.Compiler.props，自动收集 **/*.wowui） -->
-    <PackageReference Include="WowUI.Compiler" Version="0.1.0-alpha.1" />
   </ItemGroup>
 </Project>
 ```
+
+> [!TIP]
+> 测试包已发布到自建 BaGetter 源 `https://bagetter.easilynet.top/v3/index.json`。在项目目录放置 `nuget.config`，把 `WowUI.*` 映射到该源即可：
+>
+> ```xml
+> <configuration>
+>   <packageSources>
+>     <add key="wowui" value="https://bagetter.easilynet.top/v3/index.json" />
+>   </packageSources>
+>   <packageSourceMapping>
+>     <packageSource key="wowui"><package pattern="WowUI.*" /></packageSource>
+>     <packageSource key="nuget.org"><package pattern="*" /></packageSource>
+>   </packageSourceMapping>
+> </configuration>
+> ```
+
+不使用 `WowUI.Desktop`、需要完全手动组装窗口与渲染循环时（见 §3.2.1），可改为引用 3 个底层包：`WowUI.AntDesign`、`WowUI.Platform.Desktop` 与 `WowUI.Compiler`。
 
 > [!NOTE]
 > 安装 `WowUI.Compiler` 后，其内置的 `buildTransitive/WowUI.Compiler.props` 会自动将 `**\*.wowui` 注册为 `<AdditionalFiles>` 与 `<Watch>`，**无需**在 `.csproj` 中手写 `<AdditionalFiles Include="**\*.wowui" />`。如需手动接管，可在 `.csproj` 中设置 `<EnableDefaultWowUiItems>false</EnableDefaultWowUiItems>`。
@@ -66,8 +82,11 @@ WowUI 按清晰的分层发布 27 个库包（详见 [VERSIONING.md](VERSIONING.
 ### 本地打包与离线验证（仓库内开发）
 
 ```powershell
-# 打包全部 27 个库到 artifacts/nupkgs/ 并自动执行独立外部消费者烟雾测试
+# 打包全部 29 个库到 artifacts/nupkgs/ 并自动执行两组独立外部消费者烟雾测试（含 WowUI.Desktop 单包引用）
 .\build\pack.ps1
+
+# 推送到 BaGetter 测试源并从远程源回装验证（有 ApiKey 时设置 $env:WOWUI_NUGET_API_KEY）
+.\build\push.ps1
 ```
 
 ---
@@ -126,6 +145,36 @@ public void Increment()
 ```
 
 ### 3.2 启动原生 GPU 窗口（`Program.cs`）
+
+使用 `WowUI.Desktop`，入口与 ASP.NET Core / MAUI 一致：
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using WowUI.AntDesign;
+using WowUI.Desktop;
+using MyWowApp;
+
+var builder = WowUIDesktopApplication.CreateBuilder(args);
+builder.Window.Title = "My WowUI App";
+builder.Window.Width = 960;
+builder.Window.Height = 540;
+
+builder.Services.AddSingleton<GreetingService>();   // 普通 DI 注册；appsettings.json / 环境变量 / 日志均已就绪
+builder.UseAntDesign();                             // 注入 ConfigProvider、注册全部 AntD 样式表、主题切换自动重应用
+
+using var app = builder.Build();
+return app.Run<HelloCard>();                        // 根组件构造函数参数由 DI 解析
+```
+
+- 根组件可在 `<script>` 中声明构造函数接收依赖，例如 `public HelloCard(GreetingService greeting, ConfigProvider theme)`；注入 `ConfigProvider` 后调用 `UpdateTheme(...)` 即可全局换肤。此时组件中的 `Config={ThemeConfig}` 可省略，AntD 组件自动使用应用级配置。
+- 窗口平台服务可直接注入：`IClipboard`、`IUiDispatcher`、`WowUIContext`；托盘、通知、无障碍、IME 与窗口控制通过 `IWowUIDesktopServices` 获取。
+- `builder.Window` 的取值会被配置节 `WowUI` 覆盖（如 `--WowUI:Title=...`）；`--headless` 无窗口运行，`--smoke-test N` 渲染 N 帧后退出，`--screenshot path.bmp` 退出前截图（Windows）。
+- `IHostedService` 随窗口启动与停止；调用 `IHostApplicationLifetime.StopApplication()` 会关闭窗口。
+- 完整示例：`samples/WowUI.Demo.QuickStart`。
+
+#### 3.2.1 进阶：手动组装渲染循环
+
+不引用 `WowUI.Desktop` 时，需要自行创建窗口、后端、管线并编写事件循环：
 
 ```csharp
 using WowUI.AntDesign;
@@ -200,6 +249,9 @@ while (window.PollEvents())
 ### 3.3 体验仓库内置示例
 
 ```powershell
+# WowUI.Desktop 最小示例（DI + UseAntDesign，支持 --headless / --smoke-test 30 / --screenshot）
+dotnet run --project samples/WowUI.Demo.QuickStart
+
 # 完整桌面演示（支持 --headless / --smoke-test 45 / --screenshot）
 dotnet run --project samples/WowUI.Demo.Desktop
 

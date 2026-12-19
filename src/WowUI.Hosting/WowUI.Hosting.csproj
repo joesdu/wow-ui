@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>WowUI.Hosting</RootNamespace>
+    <Description>Platform-neutral WowUI application hosting contracts (IWowUIBuilder, IWowUIDesignSystem, WowUIContext) used by WowUI.Desktop and UI libraries such as UseAntDesign() / UseArcDesign().</Description>
+    <PackageTags>wowui;hosting;dependency-injection;design-system;aot;dotnet</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Controls\WowUI.Controls.csproj" />
+  </ItemGroup>
+</Project>

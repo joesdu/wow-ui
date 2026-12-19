@@ -96,6 +96,12 @@ dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -o artifacts/aot
 .\artifacts\aot\win-x64\WowUI.Demo.Desktop.exe --smoke-test 45
 ```
 
+```powershell
+# NuGet：打包 + 两组仓库外消费者烟雾；推送到 BaGetter 测试源并从远程源回装验证
+.\build\pack.ps1
+.\build\push.ps1        # ApiKey 依次取 -ApiKey、$env:WOWUI_NUGET_API_KEY（进程/用户级）、仓库根 .env 的 NUGET_API_KEY（已 git 忽略，切勿提交或打印）
+```
+
 > 不要用全局 `-p:PublishTrimmed=true` 发布示例：该属性会在还原阶段作用到 netstandard2.0 源生成器项目并报 NETSDK1124。请使用项目级开关 `WowUIVerifyTrimmed`。
 
 一个任务只有满足以下全部条件才算完成：

@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Use WinExe in real apps to hide the console window on Windows. -->
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>WowUI.Demo.QuickStart</RootNamespace>
+    <WowUICompilationMode Condition="'$(WowUICompilationMode)' == '' and '$(PublishAot)' == '' and '$(WowUIVerifyTrimmed)' != 'true'">Aot</WowUICompilationMode>
+    <PublishAot Condition="'$(WowUICompilationMode)' == 'Aot' and '$(PublishAot)' == ''">true</PublishAot>
+  </PropertyGroup>
+  <!-- NuGet consumers only need:
+         <PackageReference Include="WowUI.Desktop" />
+         <PackageReference Include="WowUI.AntDesign" />
+       The analyzer references below replace what the WowUI.Desktop package flows transitively. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\WowUI.Desktop\WowUI.Desktop.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.AntDesign\WowUI.AntDesign.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Compiler\WowUI.Compiler.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\WowUI.Compiler.Core\WowUI.Compiler.Core.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      SetTargetFramework="TargetFramework=netstandard2.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <AdditionalFiles Include="**\*.wowui" />
+    <Watch Include="**\*.wowui" />
+  </ItemGroup>
+</Project>
