@@ -31,6 +31,26 @@ namespace WowUI.VisualStudio
     /// </summary>
     public sealed class WowUiPreviewControl : UserControl, IDisposable
     {
+        private static readonly SolidColorBrush LiveBgBrush = CreateFrozenBrush(Color.FromArgb(48, 82, 196, 26));
+        private static readonly SolidColorBrush LiveBorderBrush = CreateFrozenBrush(Color.FromArgb(128, 82, 196, 26));
+        private static readonly SolidColorBrush LiveFgBrush = CreateFrozenBrush(Color.FromRgb(115, 209, 61));
+        private static readonly SolidColorBrush HotBgBrush = CreateFrozenBrush(Color.FromArgb(48, 19, 194, 194));
+        private static readonly SolidColorBrush HotBorderBrush = CreateFrozenBrush(Color.FromArgb(128, 19, 194, 194));
+        private static readonly SolidColorBrush HotFgBrush = CreateFrozenBrush(Color.FromRgb(54, 207, 201));
+        private static readonly SolidColorBrush StaticBgBrush = CreateFrozenBrush(Color.FromArgb(48, 250, 173, 20));
+        private static readonly SolidColorBrush StaticBorderBrush = CreateFrozenBrush(Color.FromArgb(128, 250, 173, 20));
+        private static readonly SolidColorBrush StaticFgBrush = CreateFrozenBrush(Color.FromRgb(255, 197, 61));
+        private static readonly SolidColorBrush BuildBgBrush = CreateFrozenBrush(Color.FromArgb(48, 22, 119, 255));
+        private static readonly SolidColorBrush BuildBorderBrush = CreateFrozenBrush(Color.FromArgb(128, 22, 119, 255));
+        private static readonly SolidColorBrush BuildFgBrush = CreateFrozenBrush(Color.FromRgb(105, 177, 255));
+
+        private static SolidColorBrush CreateFrozenBrush(Color c)
+        {
+            var b = new SolidColorBrush(c);
+            b.Freeze();
+            return b;
+        }
+
         private readonly string _sessionId = "vs-" + Guid.NewGuid().ToString("N");
         private readonly WowUiPreviewHostClient _client = new WowUiPreviewHostClient();
         private readonly WowUiPreviewOptions _options = new WowUiPreviewOptions();
@@ -68,8 +88,26 @@ namespace WowUI.VisualStudio
         private bool _updatingControls;
         private bool _started;
         private bool _disposed;
+        private bool _hostDragging;
         private WowUiPreviewDock _activeDock = WowUiPreviewDock.Right;
         private DateTime _lastMoveSentUtc = DateTime.MinValue;
+        private long _lastAppliedFrameSequence;
+        private string _lastScenarioKey = string.Empty;
+        private string _lastDiagnosticsKey = string.Empty;
+
+        // Latest-wins in-flight coalescing so rapid typing, resizing, or mouse moves never back up PreviewHost
+        private bool _updateInFlight;
+        private bool _hasPendingUpdate;
+        private string _pendingUpdateSource = string.Empty;
+        private bool _pendingUpdateRebuild;
+        private bool _optionsInFlight;
+        private bool _hasPendingOptions;
+        private bool _moveInFlight;
+        private bool _hasPendingMove;
+        private float _pendingMoveX;
+        private float _pendingMoveY;
+        private float _lastSentMoveX = float.NaN;
+        private float _lastSentMoveY = float.NaN;
 
         public event EventHandler<WowUiPreviewSourceLocation>? RevealSourceRequested;
         public event EventHandler<WowUiPreviewDock>? DockChangeRequested;
@@ -365,7 +403,7 @@ namespace WowUI.VisualStudio
             };
             _scroller.SizeChanged += (_, _) =>
             {
-                if (_autoFitViewport && _started && !_disposed)
+                if (_autoFitViewport && _started && !_disposed && !_hostDragging)
                 {
                     _resizeDebounce.Stop();
                     _resizeDebounce.Start();
@@ -479,11 +517,29 @@ namespace WowUI.VisualStudio
         }
 
         /// <summary>
+        /// Pauses Auto Fit re-renders while the user is actively dragging a splitter so WPF layout runs at full frame rate,
+        /// then triggers one crisp re-render immediately upon drag completion.
+        /// </summary>
+        public void SetHostDragging(bool isDragging)
+        {
+            if (_disposed) return;
+            _hostDragging = isDragging;
+            if (isDragging)
+            {
+                _resizeDebounce.Stop();
+            }
+            else if (_autoFitViewport && _started && SyncAutoFitViewportSize())
+            {
+                _ = ApplyOptionsAsync();
+            }
+        }
+
+        /// <summary>
         /// Schedules a debounced viewport measurement so <c>Auto Fit</c> tracks splitter drags and dock switches cleanly.
         /// </summary>
         public void NotifyHostResized()
         {
-            if (!_autoFitViewport || !_started || _disposed) return;
+            if (!_autoFitViewport || !_started || _disposed || _hostDragging) return;
             _resizeDebounce.Stop();
             _resizeDebounce.Start();
         }
@@ -694,10 +750,38 @@ namespace WowUI.VisualStudio
         {
             if (_disposed || !_started || string.IsNullOrWhiteSpace(_filePath)) return;
             _latestSource = source ?? string.Empty;
-            var frame = await _client.UpdateDocumentAsync(_sessionId, _filePath, _latestSource, triggerRebuild).ConfigureAwait(true);
-            if (frame != null)
+
+            if (_updateInFlight)
             {
-                ApplyFrame(frame);
+                _hasPendingUpdate = true;
+                _pendingUpdateSource = _latestSource;
+                _pendingUpdateRebuild |= triggerRebuild;
+                return;
+            }
+
+            _updateInFlight = true;
+            try
+            {
+                var nextSource = _latestSource;
+                var nextRebuild = triggerRebuild;
+                while (!_disposed && _started)
+                {
+                    _hasPendingUpdate = false;
+                    var frame = await _client.UpdateDocumentAsync(_sessionId, _filePath, nextSource, nextRebuild).ConfigureAwait(true);
+                    if (_disposed) return;
+                    if (frame != null)
+                    {
+                        ApplyFrame(frame);
+                    }
+                    if (!_hasPendingUpdate) break;
+                    nextSource = _pendingUpdateSource;
+                    nextRebuild = _pendingUpdateRebuild;
+                    _pendingUpdateRebuild = false;
+                }
+            }
+            finally
+            {
+                _updateInFlight = false;
             }
         }
 
@@ -754,10 +838,31 @@ namespace WowUI.VisualStudio
 
         private async Task ApplyOptionsAsync()
         {
-            var frame = await _client.SetOptionsAsync(_sessionId, _options).ConfigureAwait(true);
-            if (frame != null)
+            if (_disposed || !_started) return;
+            if (_optionsInFlight)
             {
-                ApplyFrame(frame);
+                _hasPendingOptions = true;
+                return;
+            }
+
+            _optionsInFlight = true;
+            try
+            {
+                while (!_disposed && _started)
+                {
+                    _hasPendingOptions = false;
+                    var frame = await _client.SetOptionsAsync(_sessionId, _options).ConfigureAwait(true);
+                    if (_disposed) return;
+                    if (frame != null)
+                    {
+                        ApplyFrame(frame);
+                    }
+                    if (!_hasPendingOptions) break;
+                }
+            }
+            finally
+            {
+                _optionsInFlight = false;
             }
         }
 
@@ -778,31 +883,44 @@ namespace WowUI.VisualStudio
             if (string.Equals(status.State, "building", StringComparison.OrdinalIgnoreCase))
             {
                 _modeBadgeText.Text = "BUILDING";
-                _modeBadge.Background = new SolidColorBrush(Color.FromArgb(48, 22, 119, 255));
-                _modeBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(128, 22, 119, 255));
-                _modeBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(105, 177, 255));
+                _modeBadge.Background = BuildBgBrush;
+                _modeBadge.BorderBrush = BuildBorderBrush;
+                _modeBadgeText.Foreground = BuildFgBrush;
             }
         }
 
         private void ApplyFrame(WowUiPreviewFrame frame)
         {
             if (_disposed) return;
+            if (frame.FrameSequence > 0 && frame.FrameSequence < _lastAppliedFrameSequence)
+            {
+                return;
+            }
+            if (frame.FrameSequence > 0)
+            {
+                _lastAppliedFrameSequence = frame.FrameSequence;
+            }
 
             _logicalWidth = Math.Max(1, frame.LogicalWidth);
             _logicalHeight = Math.Max(1, frame.LogicalHeight);
-            _frameImage.Width = _logicalWidth;
-            _frameImage.Height = _logicalHeight;
+            if (Math.Abs(_frameImage.Width - _logicalWidth) > 0.5) _frameImage.Width = _logicalWidth;
+            if (Math.Abs(_frameImage.Height - _logicalHeight) > 0.5) _frameImage.Height = _logicalHeight;
 
-            if (!string.IsNullOrEmpty(frame.PngBase64))
+            if (frame.DecodedBitmap != null)
+            {
+                _frameImage.Source = frame.DecodedBitmap;
+            }
+            else if (!string.IsNullOrEmpty(frame.PngBase64))
             {
                 try
                 {
                     var bytes = Convert.FromBase64String(frame.PngBase64);
-                    using (var ms = new MemoryStream(bytes))
+                    using (var ms = new MemoryStream(bytes, writable: false))
                     {
                         var bmp = new BitmapImage();
                         bmp.BeginInit();
                         bmp.CacheOption = BitmapCacheOption.OnLoad;
+                        bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
                         bmp.StreamSource = ms;
                         bmp.EndInit();
                         bmp.Freeze();
@@ -817,24 +935,33 @@ namespace WowUI.VisualStudio
 
             if (string.Equals(frame.Mode, "live", StringComparison.OrdinalIgnoreCase))
             {
-                _modeBadgeText.Text = "LIVE";
-                _modeBadge.Background = new SolidColorBrush(Color.FromArgb(48, 82, 196, 26));
-                _modeBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(128, 82, 196, 26));
-                _modeBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(115, 209, 61));
+                if (!string.Equals(_modeBadgeText.Text, "LIVE", StringComparison.Ordinal))
+                {
+                    _modeBadgeText.Text = "LIVE";
+                    _modeBadge.Background = LiveBgBrush;
+                    _modeBadge.BorderBrush = LiveBorderBrush;
+                    _modeBadgeText.Foreground = LiveFgBrush;
+                }
             }
             else if (string.Equals(frame.Mode, "hot-patched", StringComparison.OrdinalIgnoreCase))
             {
-                _modeBadgeText.Text = "HOT PATCH";
-                _modeBadge.Background = new SolidColorBrush(Color.FromArgb(48, 19, 194, 194));
-                _modeBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(128, 19, 194, 194));
-                _modeBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(54, 207, 201));
+                if (!string.Equals(_modeBadgeText.Text, "HOT PATCH", StringComparison.Ordinal))
+                {
+                    _modeBadgeText.Text = "HOT PATCH";
+                    _modeBadge.Background = HotBgBrush;
+                    _modeBadge.BorderBrush = HotBorderBrush;
+                    _modeBadgeText.Foreground = HotFgBrush;
+                }
             }
             else
             {
-                _modeBadgeText.Text = "STATIC AST";
-                _modeBadge.Background = new SolidColorBrush(Color.FromArgb(48, 250, 173, 20));
-                _modeBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(128, 250, 173, 20));
-                _modeBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(255, 197, 61));
+                if (!string.Equals(_modeBadgeText.Text, "STATIC AST", StringComparison.Ordinal))
+                {
+                    _modeBadgeText.Text = "STATIC AST";
+                    _modeBadge.Background = StaticBgBrush;
+                    _modeBadge.BorderBrush = StaticBorderBrush;
+                    _modeBadgeText.Foreground = StaticFgBrush;
+                }
             }
 
             _metricsText.Text = $"{frame.RenderMs:0.0} ms · {frame.NodeCount} nodes";
@@ -850,28 +977,39 @@ namespace WowUI.VisualStudio
 
             if (frame.Scenarios != null)
             {
-                _updatingControls = true;
-                try
+                var sb = new System.Text.StringBuilder(frame.Scenarios.Length * 24);
+                for (var i = 0; i < frame.Scenarios.Length; i++)
                 {
-                    _scenarioCombo.Items.Clear();
-                    var selectedIdx = 0;
-                    for (var i = 0; i < frame.Scenarios.Length; i++)
+                    sb.Append(frame.Scenarios[i].Id).Append(':').Append(frame.Scenarios[i].Name).Append('|');
+                }
+                sb.Append('#').Append(frame.ActiveScenarioId);
+                var scenarioKey = sb.ToString();
+                if (!string.Equals(scenarioKey, _lastScenarioKey, StringComparison.Ordinal))
+                {
+                    _lastScenarioKey = scenarioKey;
+                    _updatingControls = true;
+                    try
                     {
-                        var sc = frame.Scenarios[i];
-                        _scenarioCombo.Items.Add(new ScenarioItem(sc.Id, sc.Name));
-                        if (string.Equals(sc.Id, frame.ActiveScenarioId, StringComparison.Ordinal))
+                        _scenarioCombo.Items.Clear();
+                        var selectedIdx = 0;
+                        for (var i = 0; i < frame.Scenarios.Length; i++)
                         {
-                            selectedIdx = i;
+                            var sc = frame.Scenarios[i];
+                            _scenarioCombo.Items.Add(new ScenarioItem(sc.Id, sc.Name));
+                            if (string.Equals(sc.Id, frame.ActiveScenarioId, StringComparison.Ordinal))
+                            {
+                                selectedIdx = i;
+                            }
+                        }
+                        if (_scenarioCombo.Items.Count > 0)
+                        {
+                            _scenarioCombo.SelectedIndex = selectedIdx;
                         }
                     }
-                    if (_scenarioCombo.Items.Count > 0)
+                    finally
                     {
-                        _scenarioCombo.SelectedIndex = selectedIdx;
+                        _updatingControls = false;
                     }
-                }
-                finally
-                {
-                    _updatingControls = false;
                 }
             }
 
@@ -884,33 +1022,101 @@ namespace WowUI.VisualStudio
                 Canvas.SetTop(_inspectHud, b.Y > 28 ? b.Y - 26 : b.Y + b.Height + 6);
                 _inspectHud.Visibility = Visibility.Visible;
             }
-            else
+            else if (_inspectHud.Visibility != Visibility.Collapsed)
             {
                 _inspectHud.Visibility = Visibility.Collapsed;
             }
 
-            _diagnosticsList.Items.Clear();
             if (frame.Diagnostics != null && frame.Diagnostics.Length > 0)
             {
+                var dsb = new System.Text.StringBuilder(frame.Diagnostics.Length * 32);
                 for (var i = 0; i < frame.Diagnostics.Length; i++)
                 {
-                    _diagnosticsList.Items.Add(frame.Diagnostics[i]);
+                    var d = frame.Diagnostics[i];
+                    dsb.Append(d.Code).Append(':').Append(d.Line).Append(':').Append(d.Message).Append('|');
                 }
-                _diagnosticsList.Visibility = Visibility.Visible;
+                var diagKey = dsb.ToString();
+                if (!string.Equals(diagKey, _lastDiagnosticsKey, StringComparison.Ordinal))
+                {
+                    _lastDiagnosticsKey = diagKey;
+                    _diagnosticsList.Items.Clear();
+                    for (var i = 0; i < frame.Diagnostics.Length; i++)
+                    {
+                        _diagnosticsList.Items.Add(frame.Diagnostics[i]);
+                    }
+                }
+                if (_diagnosticsList.Visibility != Visibility.Visible)
+                {
+                    _diagnosticsList.Visibility = Visibility.Visible;
+                }
             }
-            else
+            else if (_diagnosticsList.Visibility != Visibility.Collapsed || _lastDiagnosticsKey.Length > 0)
             {
+                _lastDiagnosticsKey = string.Empty;
+                _diagnosticsList.Items.Clear();
                 _diagnosticsList.Visibility = Visibility.Collapsed;
             }
         }
 
         private void OnImageMouseMove(object sender, MouseEventArgs e)
         {
-            var now = DateTime.UtcNow;
-            if ((now - _lastMoveSentUtc).TotalMilliseconds < 28) return;
-            _lastMoveSentUtc = now;
+            if (!_started || _disposed) return;
             var pt = e.GetPosition(_frameImage);
-            _ = SendPointerAsync("move", (float)pt.X, (float)pt.Y);
+            var fx = (float)Math.Round(pt.X);
+            var fy = (float)Math.Round(pt.Y);
+            if (!float.IsNaN(_lastSentMoveX) && Math.Abs(fx - _lastSentMoveX) < 1f && Math.Abs(fy - _lastSentMoveY) < 1f)
+            {
+                return;
+            }
+
+            if (_moveInFlight)
+            {
+                _hasPendingMove = true;
+                _pendingMoveX = fx;
+                _pendingMoveY = fy;
+                return;
+            }
+
+            var now = DateTime.UtcNow;
+            if ((now - _lastMoveSentUtc).TotalMilliseconds < 33)
+            {
+                _hasPendingMove = true;
+                _pendingMoveX = fx;
+                _pendingMoveY = fy;
+                return;
+            }
+
+            _ = PumpMouseMoveAsync(fx, fy);
+        }
+
+        private async Task PumpMouseMoveAsync(float x, float y)
+        {
+            _moveInFlight = true;
+            try
+            {
+                var nextX = x;
+                var nextY = y;
+                while (!_disposed && _started)
+                {
+                    _hasPendingMove = false;
+                    _lastMoveSentUtc = DateTime.UtcNow;
+                    _lastSentMoveX = nextX;
+                    _lastSentMoveY = nextY;
+                    await _client.SendPointerEventAsync(_sessionId, "move", nextX, nextY).ConfigureAwait(true);
+                    if (!_hasPendingMove) break;
+                    if (Math.Abs(_pendingMoveX - _lastSentMoveX) < 1f && Math.Abs(_pendingMoveY - _lastSentMoveY) < 1f)
+                    {
+                        _hasPendingMove = false;
+                        break;
+                    }
+                    nextX = _pendingMoveX;
+                    nextY = _pendingMoveY;
+                }
+            }
+            finally
+            {
+                _moveInFlight = false;
+            }
         }
 
         private void OnImageMouseDown(object sender, MouseButtonEventArgs e)

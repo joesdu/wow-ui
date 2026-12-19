@@ -30,6 +30,7 @@ public static class PreviewStdioServer
 
         var ownsManager = manager is null;
         manager ??= new PreviewSessionManager();
+        var reader = new FramedStreamReader(input);
         var writeLock = new SemaphoreSlim(1, 1);
         var shutdownRequested = false;
 
@@ -75,7 +76,7 @@ public static class PreviewStdioServer
         {
             while (true)
             {
-                var payload = await ReadMessageAsync(input).ConfigureAwait(false);
+                var payload = await reader.ReadMessageAsync().ConfigureAwait(false);
                 if (payload is null)
                 {
                     break;
@@ -283,72 +284,119 @@ public static class PreviewStdioServer
         }
     }
 
-    private static async Task<string?> ReadMessageAsync(Stream stream)
+    private sealed class FramedStreamReader
     {
-        var headerBytes = new List<byte>(128);
-        var single = new byte[1];
-        var crlfState = 0;
+        private readonly Stream _stream;
+        private readonly byte[] _buf = new byte[8192];
+        private readonly List<byte> _headerBytes = new(128);
+        private int _pos;
+        private int _len;
 
-        while (true)
+        public FramedStreamReader(Stream stream) => _stream = stream;
+
+        private async ValueTask<int> ReadByteBufferedAsync()
         {
-            var n = await stream.ReadAsync(single.AsMemory(0, 1)).ConfigureAwait(false);
-            if (n == 0) return null;
-            var b = single[0];
-            headerBytes.Add(b);
-            if (headerBytes.Count > MaxHeaderBytes) return null;
-
-            crlfState = (crlfState, b) switch
+            if (_pos >= _len)
             {
-                (0, (byte)'\r') => 1,
-                (1, (byte)'\n') => 2,
-                (2, (byte)'\r') => 3,
-                (3, (byte)'\n') => 4,
-                (_, (byte)'\r') => 1,
-                _ => 0
-            };
-
-            if (crlfState == 4) break;
+                _len = await _stream.ReadAsync(_buf).ConfigureAwait(false);
+                _pos = 0;
+                if (_len == 0) return -1;
+            }
+            return _buf[_pos++];
         }
 
-        var rawHeader = headerBytes.ToArray();
-        var headerStart = 0;
-        // Strip optional UTF-8 BOM (EF BB BF) emitted by .NET Framework / Visual Studio / PowerShell pipe hosts.
-        while (headerStart + 3 <= rawHeader.Length &&
-               rawHeader[headerStart] == 0xEF &&
-               rawHeader[headerStart + 1] == 0xBB &&
-               rawHeader[headerStart + 2] == 0xBF)
+        private async ValueTask<bool> ReadExactAsync(byte[] destination)
         {
-            headerStart += 3;
-        }
-
-        var headerText = Encoding.ASCII.GetString(rawHeader, headerStart, rawHeader.Length - headerStart);
-        var contentLength = -1;
-        var lines = headerText.Split(["\r\n"], StringSplitOptions.RemoveEmptyEntries);
-        for (var i = 0; i < lines.Length; i++)
-        {
-            var line = lines[i].Trim();
-            const string prefix = "Content-Length:";
-            if (line.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            var offset = 0;
+            var remaining = destination.Length;
+            while (remaining > 0)
             {
-                var raw = line[prefix.Length..].Trim();
-                if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+                var buffered = _len - _pos;
+                if (buffered > 0)
                 {
-                    contentLength = parsed;
+                    var take = Math.Min(buffered, remaining);
+                    Buffer.BlockCopy(_buf, _pos, destination, offset, take);
+                    _pos += take;
+                    offset += take;
+                    remaining -= take;
+                    continue;
+                }
+
+                if (remaining >= _buf.Length)
+                {
+                    var n = await _stream.ReadAsync(destination.AsMemory(offset, remaining)).ConfigureAwait(false);
+                    if (n == 0) return false;
+                    offset += n;
+                    remaining -= n;
+                }
+                else
+                {
+                    _len = await _stream.ReadAsync(_buf).ConfigureAwait(false);
+                    _pos = 0;
+                    if (_len == 0) return false;
                 }
             }
+            return true;
         }
 
-        if (contentLength < 0 || contentLength > MaxMessageBytes) return null;
-
-        var body = new byte[contentLength];
-        var read = 0;
-        while (read < contentLength)
+        public async Task<string?> ReadMessageAsync()
         {
-            var n = await stream.ReadAsync(body.AsMemory(read, contentLength - read)).ConfigureAwait(false);
-            if (n == 0) return null;
-            read += n;
-        }
+            _headerBytes.Clear();
+            var crlfState = 0;
 
-        return Encoding.UTF8.GetString(body);
+            while (true)
+            {
+                var b = await ReadByteBufferedAsync().ConfigureAwait(false);
+                if (b < 0) return null;
+                _headerBytes.Add((byte)b);
+                if (_headerBytes.Count > MaxHeaderBytes) return null;
+
+                crlfState = (crlfState, (byte)b) switch
+                {
+                    (0, (byte)'\r') => 1,
+                    (1, (byte)'\n') => 2,
+                    (2, (byte)'\r') => 3,
+                    (3, (byte)'\n') => 4,
+                    (_, (byte)'\r') => 1,
+                    _ => 0
+                };
+
+                if (crlfState == 4) break;
+            }
+
+            var rawHeader = _headerBytes.ToArray();
+            var headerStart = 0;
+            // Strip optional UTF-8 BOM (EF BB BF) emitted by .NET Framework / Visual Studio / PowerShell pipe hosts.
+            while (headerStart + 3 <= rawHeader.Length &&
+                   rawHeader[headerStart] == 0xEF &&
+                   rawHeader[headerStart + 1] == 0xBB &&
+                   rawHeader[headerStart + 2] == 0xBF)
+            {
+                headerStart += 3;
+            }
+
+            var headerText = Encoding.ASCII.GetString(rawHeader, headerStart, rawHeader.Length - headerStart);
+            var contentLength = -1;
+            var lines = headerText.Split(["\r\n"], StringSplitOptions.RemoveEmptyEntries);
+            for (var i = 0; i < lines.Length; i++)
+            {
+                var line = lines[i].Trim();
+                const string prefix = "Content-Length:";
+                if (line.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    var raw = line[prefix.Length..].Trim();
+                    if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+                    {
+                        contentLength = parsed;
+                    }
+                }
+            }
+
+            if (contentLength < 0 || contentLength > MaxMessageBytes) return null;
+
+            var body = new byte[contentLength];
+            if (!await ReadExactAsync(body).ConfigureAwait(false)) return null;
+            return Encoding.UTF8.GetString(body);
+        }
     }
 }

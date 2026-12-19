@@ -29,6 +29,7 @@ internal sealed class PreviewSession : IDisposable
 
     private readonly PreviewSourceMapper _sourceMapper = new();
     private readonly Dictionary<string, (string FilePath, WowUiDocument Document)> _childDocCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Stack<NodeId> _nodeCountStack = new(64);
 
     private string _filePath = string.Empty;
     private string _currentSource = string.Empty;
@@ -61,6 +62,9 @@ internal sealed class PreviewSession : IDisposable
     private string _statusMessage = "Ready";
     private IReadOnlyList<PreviewDiagnostic> _diagnostics = Array.Empty<PreviewDiagnostic>();
     private PreviewSourceLocation? _inspectHighlight;
+    private uint _lastInspectNodeId;
+    private string _lastEmittedCursor = "default";
+    private PreviewScenarioInfo[]? _cachedScenarioInfos;
     private long _frameSequence;
     private CancellationTokenSource? _buildCts;
     private bool _disposed;
@@ -111,7 +115,7 @@ internal sealed class PreviewSession : IDisposable
         if (string.Equals(_options.Mode, "static", StringComparison.OrdinalIgnoreCase))
         {
             MountStaticAst(parsedDoc, extraDiagnostics: null, statusMessage: "Static AST mode");
-            return RenderAndEmitFrame();
+            return RenderAndEmitFrame(emitNotification: false);
         }
 
         // Scheme C: Try immediate Live mount if a compiled assembly already exists on disk;
@@ -129,7 +133,7 @@ internal sealed class PreviewSession : IDisposable
                     TryApplyUnsavedDiffOnOpen(parsedDoc);
                 }
 
-                var frame = RenderAndEmitFrame();
+                var frame = RenderAndEmitFrame(emitNotification: false);
                 if (allowBackgroundBuild && fileWriteUtc > dllWriteUtc.AddSeconds(1))
                 {
                     StartBackgroundBuild(parsedDoc);
@@ -142,7 +146,7 @@ internal sealed class PreviewSession : IDisposable
                 ? Array.Empty<PreviewDiagnostic>()
                 : [new PreviewDiagnostic("PRV001", liveError, "info", _filePath, 1, 1)];
             MountStaticAst(parsedDoc, diag, statusMessage: "Static AST fallback (building live assembly...)");
-            var fallbackFrame = RenderAndEmitFrame();
+            var fallbackFrame = RenderAndEmitFrame(emitNotification: false);
             if (allowBackgroundBuild)
             {
                 StartBackgroundBuild(parsedDoc);
@@ -156,7 +160,7 @@ internal sealed class PreviewSession : IDisposable
             statusMessage: _projectInfo is not null
                 ? "Instant Static AST preview (building project...)"
                 : "Static AST preview (no owning .csproj found)");
-        var initialFrame = RenderAndEmitFrame();
+        var initialFrame = RenderAndEmitFrame(emitNotification: false);
         if (allowBackgroundBuild && _projectInfo is not null)
         {
             StartBackgroundBuild(parsedDoc);
@@ -176,6 +180,10 @@ internal sealed class PreviewSession : IDisposable
 
         if (isMainFile)
         {
+            if (!triggerRebuild && LastFrame is not null && string.Equals(_currentSource, source, StringComparison.Ordinal))
+            {
+                return LastFrame;
+            }
             _currentSource = source;
         }
 
@@ -185,7 +193,7 @@ internal sealed class PreviewSession : IDisposable
         {
             _lastDocument = nextDoc;
             MountStaticAst(nextDoc, extraDiagnostics: null, statusMessage: "Static AST mode");
-            return RenderAndEmitFrame();
+            return RenderAndEmitFrame(emitNotification: false);
         }
 
         // Fast-path hot patching when currently in live/hot-patched mode
@@ -201,7 +209,7 @@ internal sealed class PreviewSession : IDisposable
             {
                 _diagnostics = ExtractParseDiagnostics(nextDoc);
                 _statusMessage = "Syntax error — keeping last valid live frame";
-                return RenderAndEmitFrame();
+                return RenderAndEmitFrame(emitNotification: false);
             }
 
             if (classification == WowUiChangeClassification.StyleOnly)
@@ -209,7 +217,7 @@ internal sealed class PreviewSession : IDisposable
                 if (TryHotPatchStyles(nextDoc))
                 {
                     _lastDocument = nextDoc;
-                    return RenderAndEmitFrame();
+                    return RenderAndEmitFrame(emitNotification: false);
                 }
             }
             else if (classification == WowUiChangeClassification.Structural &&
@@ -220,7 +228,7 @@ internal sealed class PreviewSession : IDisposable
                 {
                     StartBackgroundBuild(nextDoc);
                 }
-                return RenderAndEmitFrame();
+                return RenderAndEmitFrame(emitNotification: false);
             }
             else if (classification == WowUiChangeClassification.Unchanged)
             {
@@ -228,7 +236,7 @@ internal sealed class PreviewSession : IDisposable
                 {
                     StartBackgroundBuild(nextDoc);
                 }
-                return RenderAndEmitFrame();
+                return LastFrame ?? RenderAndEmitFrame(emitNotification: false);
             }
         }
 
@@ -242,7 +250,7 @@ internal sealed class PreviewSession : IDisposable
             statusMessage: triggerRebuild
                 ? "Rebuilding live component..."
                 : "Static AST preview (save or Rebuild for live runtime)");
-        var frame = RenderAndEmitFrame();
+        var frame = RenderAndEmitFrame(emitNotification: false);
 
         if (triggerRebuild && _projectInfo is not null)
         {
@@ -254,16 +262,27 @@ internal sealed class PreviewSession : IDisposable
 
     public PreviewFrameNotification SetOptions(PreviewOptions newOptions)
     {
+        var prev = _options;
         var sanitized = SanitizeOptions(newOptions);
-        var modeChanged = !string.Equals(_options.Mode, sanitized.Mode, StringComparison.OrdinalIgnoreCase);
-        var scenarioChanged = !string.Equals(_options.ScenarioId, sanitized.ScenarioId, StringComparison.Ordinal);
-        var themeChanged = !string.Equals(_options.Theme, sanitized.Theme, StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(_options.PrimaryColor, sanitized.PrimaryColor, StringComparison.OrdinalIgnoreCase);
+        var modeChanged = !string.Equals(prev.Mode, sanitized.Mode, StringComparison.OrdinalIgnoreCase);
+        var scenarioChanged = !string.Equals(prev.ScenarioId, sanitized.ScenarioId, StringComparison.Ordinal);
+        var themeChanged = !string.Equals(prev.Theme, sanitized.Theme, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(prev.PrimaryColor, sanitized.PrimaryColor, StringComparison.OrdinalIgnoreCase);
+        var viewportChanged = prev.Width != sanitized.Width
+            || prev.Height != sanitized.Height
+            || MathF.Abs(prev.Scale - sanitized.Scale) > 0.001f;
+        var inspectChanged = prev.InspectEnabled != sanitized.InspectEnabled;
+
+        if (!modeChanged && !scenarioChanged && !themeChanged && !viewportChanged && !inspectChanged && LastFrame is not null)
+        {
+            return LastFrame;
+        }
 
         _options = sanitized;
         if (!sanitized.InspectEnabled)
         {
             _inspectHighlight = null;
+            _lastInspectNodeId = 0;
         }
 
         _theme = PreviewThemeHelper.ResolveTheme(_options.Theme, _options.PrimaryColor);
@@ -293,13 +312,13 @@ internal sealed class PreviewSession : IDisposable
                 _theme = PreviewThemeHelper.ResolveTheme(_options.Theme, _options.PrimaryColor);
                 if (TryMountScenarioInstance(_loadedBundle, chosen, _lastDocument, out var err))
                 {
-                    return RenderAndEmitFrame();
+                    return RenderAndEmitFrame(emitNotification: false);
                 }
                 MountStaticAst(
                     _lastDocument,
                     string.IsNullOrEmpty(err) ? null : [new PreviewDiagnostic("PRV002", err, "warning", _filePath, 1, 1)],
                     "Static AST fallback");
-                return RenderAndEmitFrame();
+                return RenderAndEmitFrame(emitNotification: false);
             }
         }
 
@@ -308,14 +327,14 @@ internal sealed class PreviewSession : IDisposable
             ReapplyTheme();
         }
 
-        return RenderAndEmitFrame();
+        return RenderAndEmitFrame(emitNotification: false);
     }
 
-    public PreviewFrameNotification HandlePointerEvent(PreviewPointerEventParams p)
+    public PreviewFrameNotification? HandlePointerEvent(PreviewPointerEventParams p)
     {
         if (_arena is null || _layout is null || _input is null || _scheduler is null)
         {
-            return RenderAndEmitFrame();
+            return null;
         }
 
         using var scope = _scheduler.EnterScope();
@@ -324,23 +343,37 @@ internal sealed class PreviewSession : IDisposable
         {
             if (string.Equals(p.Kind, "leave", StringComparison.OrdinalIgnoreCase))
             {
+                if (_inspectHighlight is null && _lastInspectNodeId == 0)
+                {
+                    return null;
+                }
                 _inspectHighlight = null;
-                return RenderAndEmitFrame();
+                _lastInspectNodeId = 0;
+                return RenderAndEmitFrame(emitNotification: true);
             }
 
             if (string.Equals(p.Kind, "move", StringComparison.OrdinalIgnoreCase))
             {
                 var hit = _layout.HitTest(_arena, _hostRoot, p.X, p.Y);
-                _inspectHighlight = !hit.IsNone && hit != _hostRoot
+                var nextNodeId = !hit.IsNone && hit != _hostRoot ? hit.RawValue : 0u;
+                if (nextNodeId == _lastInspectNodeId)
+                {
+                    return null;
+                }
+                _lastInspectNodeId = nextNodeId;
+                _inspectHighlight = nextNodeId != 0
                     ? _sourceMapper.ResolveNodeSource(_arena, hit, _filePath)
                     : null;
-                return RenderAndEmitFrame();
+                return RenderAndEmitFrame(emitNotification: true);
             }
 
             if (string.Equals(p.Kind, "down", StringComparison.OrdinalIgnoreCase))
             {
                 var hit = _layout.HitTest(_arena, _hostRoot, p.X, p.Y);
-                if (!hit.IsNone && hit != _hostRoot)
+                var nextNodeId = !hit.IsNone && hit != _hostRoot ? hit.RawValue : 0u;
+                var changed = nextNodeId != _lastInspectNodeId;
+                _lastInspectNodeId = nextNodeId;
+                if (nextNodeId != 0)
                 {
                     _inspectHighlight = _sourceMapper.ResolveNodeSource(_arena, hit, _filePath);
                     if (_inspectHighlight is not null)
@@ -348,52 +381,58 @@ internal sealed class PreviewSession : IDisposable
                         _onRevealSource(new PreviewRevealSourceNotification(_sessionId, _inspectHighlight));
                     }
                 }
-                return RenderAndEmitFrame();
+                return changed ? RenderAndEmitFrame(emitNotification: true) : null;
             }
 
-            return RenderAndEmitFrame();
+            return null;
         }
 
+        bool dirty;
         switch (p.Kind.ToLowerInvariant())
         {
             case "move":
-                _input.OnPointerMove(p.X, p.Y);
+                dirty = _input.OnPointerMove(p.X, p.Y);
                 break;
             case "down":
-                _input.OnPointerDown(p.X, p.Y);
+                dirty = _input.OnPointerDown(p.X, p.Y);
                 break;
             case "up":
-                _input.OnPointerUp(p.X, p.Y);
+                dirty = _input.OnPointerUp(p.X, p.Y);
                 break;
             case "wheel":
-                _input.OnWheel(p.X, p.Y, p.DeltaX, p.DeltaY);
+                dirty = _input.OnWheel(p.X, p.Y, p.DeltaX, p.DeltaY);
                 break;
             case "leave":
-                _input.OnPointerLeave();
+                dirty = _input.OnPointerLeave();
                 break;
+            default:
+                return null;
         }
 
-        return RenderAndEmitFrame();
+        // Skip expensive rasterization + PNG encoding when pointer move/leave caused no visual, cursor, or animation change.
+        if (!dirty &&
+            string.Equals(_input.Cursor, _lastEmittedCursor, StringComparison.Ordinal) &&
+            (_pipeline is null || !_pipeline.HasActiveAnimations))
+        {
+            return null;
+        }
+
+        return RenderAndEmitFrame(emitNotification: true);
     }
 
-    public PreviewFrameNotification HandleKeyEvent(PreviewKeyEventParams p)
+    public PreviewFrameNotification? HandleKeyEvent(PreviewKeyEventParams p)
     {
         if (_input is null || _scheduler is null)
         {
-            return RenderAndEmitFrame();
+            return null;
         }
 
         using var scope = _scheduler.EnterScope();
-        if (string.Equals(p.Kind, "text", StringComparison.OrdinalIgnoreCase))
-        {
-            _input.OnTextInput(p.Text);
-        }
-        else
-        {
-            _input.OnKeyDown(p.Key, p.Ctrl, p.Shift, p.Alt, p.Meta);
-        }
+        var handled = string.Equals(p.Kind, "text", StringComparison.OrdinalIgnoreCase)
+            ? _input.OnTextInput(p.Text)
+            : _input.OnKeyDown(p.Key, p.Ctrl, p.Shift, p.Alt, p.Meta);
 
-        return RenderAndEmitFrame();
+        return handled ? RenderAndEmitFrame(emitNotification: true) : null;
     }
 
     public PreviewInspectResult InspectAt(float x, float y, bool reveal)
@@ -438,7 +477,7 @@ internal sealed class PreviewSession : IDisposable
         {
             var doc = _lastDocument ?? WowUiParser.Parse(_filePath, _currentSource, _resolver);
             MountStaticAst(doc, extraDiagnostics: null, statusMessage: "Static AST preview (no .csproj)");
-            return RenderAndEmitFrame();
+            return RenderAndEmitFrame(emitNotification: false);
         }
 
         _onStatus(new PreviewStatusNotification(_sessionId, _filePath, "building", $"Building {_projectInfo.AssemblyName}..."));
@@ -449,7 +488,7 @@ internal sealed class PreviewSession : IDisposable
         {
             try
             {
-                tcs.TrySetResult(ApplyBuildResult(build));
+                tcs.TrySetResult(ApplyBuildResult(build, emitNotification: false));
             }
             catch (Exception ex)
             {
@@ -480,7 +519,7 @@ internal sealed class PreviewSession : IDisposable
                 _postToSessionThread(() =>
                 {
                     if (cts.IsCancellationRequested || _disposed) return;
-                    ApplyBuildResult(result);
+                    ApplyBuildResult(result, emitNotification: true);
                 });
             }
             catch (OperationCanceledException)
@@ -495,13 +534,13 @@ internal sealed class PreviewSession : IDisposable
                     if (_disposed) return;
                     _diagnostics = [new PreviewDiagnostic("BUILD", ex.Message, "error", _filePath, 1, 1)];
                     _onStatus(new PreviewStatusNotification(_sessionId, _filePath, "fallback", $"Build error: {ex.Message}"));
-                    RenderAndEmitFrame();
+                    RenderAndEmitFrame(emitNotification: true);
                 });
             }
         });
     }
 
-    private PreviewFrameNotification ApplyBuildResult(PreviewAssemblyLoader.BuildResult build)
+    private PreviewFrameNotification ApplyBuildResult(PreviewAssemblyLoader.BuildResult build, bool emitNotification)
     {
         var doc = _lastDocument ?? WowUiParser.Parse(_filePath, _currentSource, _resolver);
         if (build.Succeeded && !string.IsNullOrEmpty(build.OutputAssemblyPath))
@@ -511,7 +550,7 @@ internal sealed class PreviewSession : IDisposable
                 _diagnostics = build.Diagnostics;
                 _statusMessage = $"Live ({build.Summary})";
                 _onStatus(new PreviewStatusNotification(_sessionId, _filePath, "ready", _statusMessage));
-                return RenderAndEmitFrame();
+                return RenderAndEmitFrame(emitNotification);
             }
 
             var combined = new List<PreviewDiagnostic>(build.Diagnostics);
@@ -521,12 +560,12 @@ internal sealed class PreviewSession : IDisposable
             }
             MountStaticAst(doc, combined, "Static AST fallback (live instantiation unavailable)");
             _onStatus(new PreviewStatusNotification(_sessionId, _filePath, "fallback", _statusMessage));
-            return RenderAndEmitFrame();
+            return RenderAndEmitFrame(emitNotification);
         }
 
         MountStaticAst(doc, build.Diagnostics, $"Static AST fallback — {build.Summary}");
         _onStatus(new PreviewStatusNotification(_sessionId, _filePath, "fallback", _statusMessage));
-        return RenderAndEmitFrame();
+        return RenderAndEmitFrame(emitNotification);
     }
 
     private bool TryMountLiveFromAssembly(string assemblyPath, WowUiDocument doc, out string? error)
@@ -556,6 +595,11 @@ internal sealed class PreviewSession : IDisposable
                 ?? scenarios[0];
 
             _scenarios = scenarios;
+            _cachedScenarioInfos = new PreviewScenarioInfo[scenarios.Count];
+            for (var i = 0; i < scenarios.Count; i++)
+            {
+                _cachedScenarioInfos[i] = scenarios[i].Info;
+            }
             if (!TryMountScenarioInstance(nextBundle, chosen, doc, out error))
             {
                 nextBundle.Dispose();
@@ -913,7 +957,7 @@ internal sealed class PreviewSession : IDisposable
         }
     }
 
-    private PreviewFrameNotification RenderAndEmitFrame()
+    private PreviewFrameNotification RenderAndEmitFrame(bool emitNotification = true)
     {
         EnsurePipelineInitialized();
 
@@ -952,11 +996,13 @@ internal sealed class PreviewSession : IDisposable
         var base64 = Convert.ToBase64String(pngBytes);
         sw.Stop();
 
-        var nodeCount = CountAliveNodes(_arena, _hostRoot);
+        var nodeCount = CountAliveNodes(_arena, _hostRoot, _nodeCountStack);
         var seq = ++_frameSequence;
-        var scenarioInfos = _scenarios.Count > 0
-            ? _scenarios.Select(static s => s.Info).ToArray()
-            : [new PreviewScenarioInfo("default", $"Default ({_lastDocument?.ComponentName ?? "Component"})", "default")];
+        var scenarioInfos = _cachedScenarioInfos ??
+            [new PreviewScenarioInfo("default", $"Default ({_lastDocument?.ComponentName ?? "Component"})", "default")];
+
+        var cursor = _options.InspectEnabled ? "crosshair" : (_input?.Cursor ?? "default");
+        _lastEmittedCursor = cursor;
 
         var notification = new PreviewFrameNotification(
             SessionId: _sessionId,
@@ -973,7 +1019,7 @@ internal sealed class PreviewSession : IDisposable
             RenderMs: Math.Round(sw.Elapsed.TotalMilliseconds, 2),
             NodeCount: nodeCount,
             ComponentName: _lastDocument?.ComponentName ?? Path.GetFileNameWithoutExtension(_filePath),
-            Cursor: _options.InspectEnabled ? "crosshair" : (_input?.Cursor ?? "default"),
+            Cursor: cursor,
             Theme: PreviewThemeHelper.NormalizeThemeName(_options.Theme),
             PrimaryColor: _options.PrimaryColor,
             Scenarios: scenarioInfos,
@@ -982,7 +1028,10 @@ internal sealed class PreviewSession : IDisposable
             InspectHighlight: _inspectHighlight);
 
         LastFrame = notification;
-        _onFrame(notification);
+        if (emitNotification)
+        {
+            _onFrame(notification);
+        }
         return notification;
     }
 
@@ -1043,6 +1092,8 @@ internal sealed class PreviewSession : IDisposable
         _mountedRoot = NodeId.None;
         _lastGlobalHotSheet = null;
         _inspectHighlight = null;
+        _lastInspectNodeId = 0;
+        _lastEmittedCursor = "default";
 
         _backend?.Dispose();
         _backend = null;
@@ -1121,11 +1172,11 @@ internal sealed class PreviewSession : IDisposable
         return list;
     }
 
-    private static int CountAliveNodes(NodeArena arena, NodeId root)
+    private static int CountAliveNodes(NodeArena arena, NodeId root, Stack<NodeId> stack)
     {
         if (root.IsNone || !arena.IsAlive(root)) return 0;
         var count = 0;
-        var stack = new Stack<NodeId>(32);
+        stack.Clear();
         stack.Push(root);
         while (stack.Count > 0)
         {

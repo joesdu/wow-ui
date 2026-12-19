@@ -148,6 +148,7 @@ namespace WowUI.VisualStudio
         private WowUiPreviewControl? _previewControl;
         private WowUiPreviewUiSnapshot? _savedUiState;
         private WowUiPreviewDock _activeDock;
+        private int _lastSentSnapshotVersion = -1;
         private bool _isExpanded;
         private bool _isDragging;
         private bool _disposed;
@@ -165,13 +166,16 @@ namespace WowUI.VisualStudio
             _layoutState = WowUiPreviewLayoutPreferences.Load();
             _activeDock = _layoutState.Dock;
 
-            _debounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
+            _debounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
             _debounceTimer.Tick += (_, _) =>
             {
                 _debounceTimer.Stop();
                 if (_isExpanded && _previewControl != null && !_disposed)
                 {
-                    _ = _previewControl.UpdateDocumentAsync(_textView.TextBuffer.CurrentSnapshot.GetText(), triggerRebuild: false);
+                    var snapshot = _textView.TextBuffer.CurrentSnapshot;
+                    if (snapshot.Version.VersionNumber == _lastSentSnapshotVersion) return;
+                    _lastSentSnapshotVersion = snapshot.Version.VersionNumber;
+                    _ = _previewControl.UpdateDocumentAsync(snapshot.GetText(), triggerRebuild: false);
                 }
             };
 
@@ -257,7 +261,9 @@ namespace WowUI.VisualStudio
             WowUiPreviewLayoutPreferences.Save(_layoutState);
 
             var filePath = _textDocument?.FilePath ?? string.Empty;
-            var source = _textView.TextBuffer.CurrentSnapshot.GetText();
+            var snapshot = _textView.TextBuffer.CurrentSnapshot;
+            _lastSentSnapshotVersion = snapshot.Version.VersionNumber;
+            var source = snapshot.GetText();
             if (!string.IsNullOrWhiteSpace(filePath))
             {
                 _ = _previewControl.OpenDocumentAsync(filePath, source);
@@ -360,6 +366,7 @@ namespace WowUI.VisualStudio
         public void SetDragging(bool isDragging)
         {
             _isDragging = isDragging;
+            _previewControl?.SetHostDragging(isDragging);
         }
 
         public void ApplyDraggedSize(WowUiPreviewDock dock, double startSize, double deltaX, double deltaY)
@@ -480,7 +487,7 @@ namespace WowUI.VisualStudio
             if (totalHostSize <= 0.0) return;
 
             var desired = WowUiPreviewLayoutPreferences.ComputeSizeFromState(_layoutState, _activeDock, totalHostSize);
-            if (Math.Abs(desired - slot.CurrentPreviewSize) >= 2.0)
+            if (Math.Abs(desired - slot.CurrentPreviewSize) >= 4.0)
             {
                 slot.SetPreviewSize(desired);
             }
@@ -507,7 +514,9 @@ namespace WowUI.VisualStudio
             if ((e.FileActionType & FileActionTypes.ContentSavedToDisk) != 0)
             {
                 _debounceTimer.Stop();
-                _ = _previewControl.UpdateDocumentAsync(_textView.TextBuffer.CurrentSnapshot.GetText(), triggerRebuild: true);
+                var snapshot = _textView.TextBuffer.CurrentSnapshot;
+                _lastSentSnapshotVersion = snapshot.Version.VersionNumber;
+                _ = _previewControl.UpdateDocumentAsync(snapshot.GetText(), triggerRebuild: true);
             }
         }
 

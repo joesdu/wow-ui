@@ -286,6 +286,9 @@ function buildPreviewWebviewHtml(cspSource, initialOptions) {
   let moveTimer = null;
   let resizeTimer = null;
   let pendingMove = null;
+  let lastSentMoveX = NaN;
+  let lastSentMoveY = NaN;
+  let lastFrameSequence = 0;
   let currentDiagnostics = [];
 
   const modeBadge = document.getElementById('mode-badge');
@@ -430,16 +433,24 @@ function buildPreviewWebviewHtml(cspSource, initialOptions) {
   }
 
   imgEl.addEventListener('pointermove', (evt) => {
-    pendingMove = toLogicalCoords(evt);
+    const p = toLogicalCoords(evt);
+    const rx = Math.round(p.x);
+    const ry = Math.round(p.y);
+    if (rx === lastSentMoveX && ry === lastSentMoveY) return;
+    pendingMove = { x: rx, y: ry };
     if (!moveTimer) {
       moveTimer = setTimeout(() => {
         moveTimer = null;
         if (pendingMove) {
-          const p = pendingMove;
+          const next = pendingMove;
           pendingMove = null;
-          vscode.postMessage({ type: 'pointer', kind: 'move', x: p.x, y: p.y });
+          if (next.x !== lastSentMoveX || next.y !== lastSentMoveY) {
+            lastSentMoveX = next.x;
+            lastSentMoveY = next.y;
+            vscode.postMessage({ type: 'pointer', kind: 'move', x: next.x, y: next.y });
+          }
         }
-      }, 28);
+      }, 33);
     }
   });
 
@@ -532,6 +543,12 @@ function buildPreviewWebviewHtml(cspSource, initialOptions) {
 
     if (msg.type === 'frame' && msg.frame) {
       const f = msg.frame;
+      if (typeof f.frameSequence === 'number' && f.frameSequence > 0 && f.frameSequence < lastFrameSequence) {
+        return;
+      }
+      if (typeof f.frameSequence === 'number' && f.frameSequence > 0) {
+        lastFrameSequence = f.frameSequence;
+      }
       logicalW = f.logicalWidth || 960;
       logicalH = f.logicalHeight || 640;
 
@@ -629,6 +646,12 @@ class WowUiPreviewController {
     this.changeDebounceTimer = null;
     this.lastFrame = null;
     this.unsubscribeNotifications = null;
+    this._updateInFlight = false;
+    this._pendingUpdate = null;
+    this._optionsInFlight = false;
+    this._pendingOptions = false;
+    this._moveInFlight = false;
+    this._pendingMove = null;
   }
 
   _isIdeDarkTheme(vscode, colorThemeOverride) {
@@ -887,6 +910,92 @@ class WowUiPreviewController {
       .catch(() => {});
   }
 
+  _postFrame(frame) {
+    if (!frame) return;
+    this.lastFrame = frame;
+    if (this.panel && this.panel.webview) {
+      this.panel.webview.postMessage({ type: 'frame', frame });
+    }
+  }
+
+  async _flushOptions() {
+    if (!this.client) return;
+    if (this._optionsInFlight) {
+      this._pendingOptions = true;
+      return;
+    }
+    this._optionsInFlight = true;
+    try {
+      while (this.client && this.panel) {
+        this._pendingOptions = false;
+        const frame = await this.client.request('preview/setOptions', {
+          sessionId: this.sessionId,
+          options: this.options
+        });
+        this._postFrame(frame);
+        if (!this._pendingOptions) break;
+      }
+    } finally {
+      this._optionsInFlight = false;
+    }
+  }
+
+  async _flushPointerMove(msg) {
+    if (!this.client) return;
+    if (this._moveInFlight) {
+      this._pendingMove = msg;
+      return;
+    }
+    this._moveInFlight = true;
+    try {
+      let current = msg;
+      while (current && this.client && this.panel) {
+        this._pendingMove = null;
+        await this.client.request('preview/pointerEvent', {
+          sessionId: this.sessionId,
+          kind: 'move',
+          x: current.x || 0,
+          y: current.y || 0,
+          deltaX: 0,
+          deltaY: 0,
+          button: 0
+        });
+        current = this._pendingMove;
+      }
+    } finally {
+      this._moveInFlight = false;
+    }
+  }
+
+  async _flushDocumentUpdate(filePath, source, triggerRebuild) {
+    if (!this.client || !this.panel) return;
+    if (this._updateInFlight) {
+      this._pendingUpdate = {
+        filePath,
+        source,
+        triggerRebuild: Boolean(triggerRebuild || this._pendingUpdate?.triggerRebuild)
+      };
+      return;
+    }
+    this._updateInFlight = true;
+    try {
+      let cur = { filePath, source, triggerRebuild: Boolean(triggerRebuild) };
+      while (cur && this.client && this.panel) {
+        this._pendingUpdate = null;
+        const frame = await this.client.request('preview/updateDocument', {
+          sessionId: this.sessionId,
+          filePath: cur.filePath,
+          source: cur.source,
+          triggerRebuild: cur.triggerRebuild
+        });
+        this._postFrame(frame);
+        cur = this._pendingUpdate;
+      }
+    } finally {
+      this._updateInFlight = false;
+    }
+  }
+
   async _handleWebviewMessage(msg) {
     if (!msg) return;
 
@@ -912,15 +1021,8 @@ class WowUiPreviewController {
           height: Math.round(msg.height),
           scale: typeof msg.scale === 'number' && msg.scale >= 1 ? msg.scale : this.options.scale
         };
-        const frame = await this.client.request('preview/setOptions', {
-          sessionId: this.sessionId,
-          options: this.options
-        });
-        if (frame && this.panel && this.panel.webview) {
-          this.lastFrame = frame;
-          this.panel.webview.postMessage({ type: 'frame', frame });
-          return;
-        }
+        await this._flushOptions();
+        return;
       }
       if (this.lastFrame && this.panel && this.panel.webview) {
         this.panel.webview.postMessage({ type: 'frame', frame: this.lastFrame });
@@ -938,18 +1040,15 @@ class WowUiPreviewController {
         this.followIdeTheme = false;
       }
       this.options = { ...this.options, ...incoming };
-      const frame = await this.client.request('preview/setOptions', {
-        sessionId: this.sessionId,
-        options: this.options
-      });
-      if (frame && this.panel && this.panel.webview) {
-        this.lastFrame = frame;
-        this.panel.webview.postMessage({ type: 'frame', frame });
-      }
+      await this._flushOptions();
       return;
     }
 
     if (msg.type === 'pointer') {
+      if (msg.kind === 'move') {
+        await this._flushPointerMove(msg);
+        return;
+      }
       await this.client.request('preview/pointerEvent', {
         sessionId: this.sessionId,
         kind: msg.kind,
@@ -977,10 +1076,11 @@ class WowUiPreviewController {
     }
 
     if (msg.type === 'rebuild') {
-      await this.client.request('preview/rebuild', {
+      const frame = await this.client.request('preview/rebuild', {
         sessionId: this.sessionId,
         forceRebuild: true
       });
+      this._postFrame(frame);
       return;
     }
 
@@ -1004,13 +1104,9 @@ class WowUiPreviewController {
     this.changeDebounceTimer = setTimeout(() => {
       this.changeDebounceTimer = null;
       if (!this.panel || !this.client) return;
-      this.client.request('preview/updateDocument', {
-        sessionId: this.sessionId,
-        filePath,
-        source: typeof document.getText === 'function' ? document.getText() : '',
-        triggerRebuild: false
-      }).catch(() => {});
-    }, 45);
+      const source = typeof document.getText === 'function' ? document.getText() : '';
+      this._flushDocumentUpdate(filePath, source, false).catch(() => {});
+    }, 110);
   }
 
   onDocumentSaved(document) {
@@ -1027,12 +1123,8 @@ class WowUiPreviewController {
       this.changeDebounceTimer = null;
     }
 
-    this.client.request('preview/updateDocument', {
-      sessionId: this.sessionId,
-      filePath,
-      source: typeof document.getText === 'function' ? document.getText() : '',
-      triggerRebuild
-    }).catch(() => {});
+    const source = typeof document.getText === 'function' ? document.getText() : '';
+    this._flushDocumentUpdate(filePath, source, triggerRebuild).catch(() => {});
   }
 
   onActiveEditorChanged(editor) {

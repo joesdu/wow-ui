@@ -268,4 +268,36 @@ public sealed class PreviewHostTests
         Assert.Contains("\"mode\":\"static-ast\"", rawOut, StringComparison.Ordinal);
         Assert.Contains("\"id\":4", rawOut, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task IdlePointerMove_SkipsRedundantRender_And_OpenDoesNotDuplicateFrameNotification()
+    {
+        var root = FindRepoRoot();
+        var showcasePath = Path.Combine(root, "samples", "WowUI.Demo.Shared", "ShowcaseApp.wowui");
+        var source = await File.ReadAllTextAsync(showcasePath);
+
+        using var manager = new PreviewSessionManager();
+        var pushedFrames = 0;
+        manager.FrameProduced += _ => Interlocked.Increment(ref pushedFrames);
+
+        var frame = await manager.OpenAsync(
+            new PreviewOpenParams("t-perf", showcasePath, source, root, new PreviewOptions(Width: 800, Height: 500, Mode: "auto")),
+            allowBackgroundBuild: false);
+        Assert.NotNull(frame);
+        Assert.Equal(0, pushedFrames); // Returned via RPC result; no duplicate notification
+
+        // First move onto empty area establishes hovered node; subsequent moves inside the same empty area must skip rendering
+        await manager.PointerEventAsync(new PreviewPointerEventParams("t-perf", "move", 700f, 450f));
+        var beforeIdleMoves = pushedFrames;
+        var idle1 = await manager.PointerEventAsync(new PreviewPointerEventParams("t-perf", "move", 705f, 450f));
+        var idle2 = await manager.PointerEventAsync(new PreviewPointerEventParams("t-perf", "move", 710f, 450f));
+        Assert.Null(idle1);
+        Assert.Null(idle2);
+        Assert.Equal(beforeIdleMoves, pushedFrames);
+
+        // Moving onto the primary button triggers hover change and emits exactly one updated frame
+        var hoverFrame = await manager.PointerEventAsync(new PreviewPointerEventParams("t-perf", "move", 80f, 140f));
+        Assert.NotNull(hoverFrame);
+        Assert.Equal(beforeIdleMoves + 1, pushedFrames);
+    }
 }

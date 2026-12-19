@@ -28,6 +28,8 @@ public sealed class WowUiLanguageService
         public WowUiDocument Ast { get; set; }
         public IndexedWowDocument Indexed { get; set; }
         public WowUiProjectedDocument? CachedProjection { get; set; }
+        public bool LastEditChangedPublicSurface { get; set; } = true;
+        public bool LastEditChangedStyleLinks { get; set; } = true;
 
         public OpenDocumentState(string uri, IncrementalTextBuffer buffer, WowUiDocument ast, IndexedWowDocument indexed)
         {
@@ -336,35 +338,53 @@ public sealed class WowUiLanguageService
     /// </summary>
     public IReadOnlyList<LspDocumentUpdate> RefreshAffectedOpenDocuments(string changedUri)
     {
-        var updates = new List<LspDocumentUpdate>();
         var changedKey = WorkspaceSymbolIndex.NormalizeKey(changedUri);
         var changedKind = ClassifyUri(changedUri);
 
-        // Re-parse open .wowui documents that may depend on changedUri
-        foreach (var state in _documents.Values)
+        var skipOtherWowDocs = false;
+        var skipExternalStyles = false;
+        if (changedKind == DocumentKind.WowUi &&
+            TryGetOpenWowDocument(changedUri, out var changedState) &&
+            changedState is not null)
         {
-            if (string.Equals(WorkspaceSymbolIndex.NormalizeKey(state.Uri), changedKey, StringComparison.OrdinalIgnoreCase))
+            skipOtherWowDocs = !changedState.LastEditChangedPublicSurface;
+            skipExternalStyles = !changedState.LastEditChangedStyleLinks;
+            if (skipOtherWowDocs && skipExternalStyles)
             {
-                continue;
+                return [];
             }
+        }
 
-            if (changedKind == DocumentKind.Style && !DocumentImportsStyle(state.Indexed, changedKey))
+        var updates = new List<LspDocumentUpdate>();
+
+        // Re-parse open .wowui documents that may depend on changedUri
+        if (!skipOtherWowDocs)
+        {
+            foreach (var state in _documents.Values)
             {
-                continue;
-            }
+                if (string.Equals(WorkspaceSymbolIndex.NormalizeKey(state.Uri), changedKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
 
-            if (changedKind == DocumentKind.Svg && !DocumentImportsSvg(state.Indexed, changedKey))
-            {
-                continue;
-            }
+                if (changedKind == DocumentKind.Style && !DocumentImportsStyle(state.Indexed, changedKey))
+                {
+                    continue;
+                }
 
-            var diags = ReparseExisting(state);
-            var proj = GetProjectedDocument(state.Uri)?.ToResult();
-            updates.Add(new LspDocumentUpdate(state.Uri, state.Buffer.Version, diags, proj));
+                if (changedKind == DocumentKind.Svg && !DocumentImportsSvg(state.Indexed, changedKey))
+                {
+                    continue;
+                }
+
+                var diags = ReparseExisting(state);
+                var proj = GetProjectedDocument(state.Uri)?.ToResult();
+                updates.Add(new LspDocumentUpdate(state.Uri, state.Buffer.Version, diags, proj));
+            }
         }
 
         // If a .wowui file changed (e.g. StyleTokenType or @import), refresh diagnostics on open imported stylesheets
-        if (changedKind == DocumentKind.WowUi)
+        if (changedKind == DocumentKind.WowUi && !skipExternalStyles)
         {
             foreach (var other in _otherDocuments.Values)
             {
@@ -386,9 +406,18 @@ public sealed class WowUiLanguageService
         ArgumentNullException.ThrowIfNull(changes);
         if (changes.Count == 0) return [];
 
+        var anyChanged = false;
         for (var i = 0; i < changes.Count; i++)
         {
-            _workspace.RefreshWatchedFileFromDisk(changes[i].Uri, changes[i].Type);
+            if (_workspace.RefreshWatchedFileFromDisk(changes[i].Uri, changes[i].Type))
+            {
+                anyChanged = true;
+            }
+        }
+
+        if (!anyChanged)
+        {
+            return [];
         }
 
         var updates = new List<LspDocumentUpdate>(_documents.Count);
@@ -1779,12 +1808,41 @@ public sealed class WowUiLanguageService
 
     private List<LspDiagnostic> ReparseExisting(OpenDocumentState state)
     {
+        var prevAst = state.Ast;
+        var prevIndexed = state.Indexed;
         var filePath = WorkspaceSymbolIndex.TryToLocalPath(state.Uri) ?? state.Uri;
         var ast = WowUiParser.Parse(filePath, state.Buffer.Text, _workspace);
         state.Ast = ast;
-        state.Indexed = _workspace.IndexDocument(state.Uri, state.Buffer, ast, isOpenBuffer: true);
+        state.Indexed = _workspace.IndexDocument(state.Uri, state.Buffer, ast, isOpenBuffer: true, out var publicSurfaceChanged);
+        state.LastEditChangedPublicSurface = publicSurfaceChanged;
+        state.LastEditChangedStyleLinks =
+            !string.Equals(prevIndexed.StyleTokenType, state.Indexed.StyleTokenType, StringComparison.Ordinal) ||
+            !HaveSameStyleLinks(prevAst, ast);
         state.CachedProjection = null;
         return BuildFullWowDiagnostics(state);
+    }
+
+    private static bool HaveSameStyleLinks(WowUiDocument prev, WowUiDocument next)
+    {
+        if (prev.StyleSources.Count != next.StyleSources.Count) return false;
+        for (var i = 0; i < prev.StyleSources.Count; i++)
+        {
+            if (prev.StyleSources[i].Kind != next.StyleSources[i].Kind ||
+                !string.Equals(prev.StyleSources[i].ImportPath, next.StyleSources[i].ImportPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+        if (prev.Imports.Count != next.Imports.Count) return false;
+        for (var i = 0; i < prev.Imports.Count; i++)
+        {
+            if (prev.Imports[i].Kind != next.Imports[i].Kind ||
+                !string.Equals(prev.Imports[i].Target, next.Imports[i].Target, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private List<LspDiagnostic> ReindexOtherOpenDocument(OpenOtherDocumentState other)

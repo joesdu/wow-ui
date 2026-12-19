@@ -167,9 +167,14 @@ internal sealed class ComponentContract
     public IReadOnlyList<IndexedSlot> StaticSlots { get; }
     public bool HasDefaultSlot { get; }
     public bool HasDynamicSlots { get; }
-    public IndexedWowDocument? WowDocument { get; }
+    public IndexedWowDocument? WowDocument { get; private set; }
     public IReadOnlyList<IndexedCSharpType> PartialCSharpTypes { get; }
     public IndexedSvgDocument? SvgDocument { get; }
+
+    internal void UpdateWowDocument(IndexedWowDocument document)
+    {
+        WowDocument = document;
+    }
 
     public ComponentContract(
         ComponentKind kind,
@@ -383,10 +388,17 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
     private readonly Dictionary<string, string> _openSvgBuffers = new(StringComparer.OrdinalIgnoreCase);
 
     private int _mutationVersion;
+    private int _csMutationVersion;
+    private int _knownFilesVersion;
+    private int _cachedKnownFilesVersion = -1;
+    private List<string>? _cachedKnownImportablePaths;
+    private int _cachedPureCSharpVersion = -1;
+    private Dictionary<string, ComponentContract>? _cachedPureCSharpByFullName;
     private int _cachedContractsVersion = -1;
     private List<ComponentContract>? _cachedContracts;
     private Dictionary<string, List<ComponentContract>>? _cachedContractsByFullName;
     private Dictionary<string, List<ComponentContract>>? _cachedContractsByName;
+    private Dictionary<string, ComponentContract>? _cachedWowContractsByKey;
 
     public string? ProjectRoot => _workspaceRoots.Count > 0 ? _workspaceRoots[0] : null;
     public IReadOnlyList<string> WorkspaceRoots => _workspaceRoots;
@@ -491,6 +503,13 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
 
     private List<string> CollectKnownImportableOriginalPaths()
     {
+        if (_cachedKnownImportablePaths is not null &&
+            _cachedKnownFilesVersion == _knownFilesVersion &&
+            _pendingWowFiles.Count == 0)
+        {
+            return _cachedKnownImportablePaths;
+        }
+
         var list = new List<string>(_byKey.Count + _styleFiles.Count + _svgByKey.Count + _pendingWowFiles.Count);
         foreach (var doc in _byKey.Values)
         {
@@ -520,6 +539,13 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
                 list.Add(svg.FilePath);
             }
         }
+
+        if (_pendingWowFiles.Count == 0)
+        {
+            _cachedKnownImportablePaths = list;
+            _cachedKnownFilesVersion = _knownFilesVersion;
+        }
+
         return list;
     }
 
@@ -655,7 +681,8 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
             _byKey[item.Key] = BuildIndexedDocument(item.Uri, item.FullPath, item.Key, item.Text, isOpenBuffer: false, buffer, ast);
         }
         _pendingWowFiles.Clear();
-        InvalidateContracts();
+        _knownFilesVersion++;
+        InvalidateCSharpContracts();
     }
 
     /// <summary>
@@ -745,7 +772,7 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
             list.Add(t);
         }
 
-        InvalidateContracts();
+        InvalidateCSharpContracts();
         return true;
     }
 
@@ -829,11 +856,55 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
     }
 
     public IndexedWowDocument IndexDocument(string uri, IncrementalTextBuffer buffer, WowUiDocument ast, bool isOpenBuffer = true)
+        => IndexDocument(uri, buffer, ast, isOpenBuffer, out _);
+
+    public IndexedWowDocument IndexDocument(
+        string uri,
+        IncrementalTextBuffer buffer,
+        WowUiDocument ast,
+        bool isOpenBuffer,
+        out bool publicSurfaceChanged)
     {
         var filePath = TryToLocalPath(uri) ?? uri;
         var key = NormalizeKey(filePath);
+        var hadPrev = _byKey.TryGetValue(key, out var prev);
         var indexed = BuildIndexedDocument(uri, filePath, key, buffer.Text, isOpenBuffer, buffer, ast);
         _byKey[key] = indexed;
+        if (!hadPrev)
+        {
+            _knownFilesVersion++;
+        }
+
+        if (hadPrev && prev is not null && HasSamePublicContract(prev, indexed))
+        {
+            publicSurfaceChanged = false;
+            if (_cachedContracts is not null &&
+                _cachedContractsVersion == _mutationVersion &&
+                _cachedWowContractsByKey is not null &&
+                _cachedWowContractsByKey.TryGetValue(key, out var existingContract))
+            {
+                existingContract.UpdateWowDocument(indexed);
+            }
+            return indexed;
+        }
+
+        publicSurfaceChanged = true;
+        if (hadPrev &&
+            prev is not null &&
+            !string.IsNullOrWhiteSpace(prev.ComponentName) &&
+            !string.IsNullOrWhiteSpace(indexed.ComponentName) &&
+            string.Equals(prev.FullName, indexed.FullName, StringComparison.Ordinal) &&
+            _cachedContracts is not null &&
+            _cachedContractsVersion == _mutationVersion &&
+            _cachedWowContractsByKey is not null &&
+            _cachedWowContractsByKey.TryGetValue(key, out var oldContract))
+        {
+            var partials = GetPartialCSharpFragments(indexed.Namespace, indexed.ComponentName);
+            var updatedContract = BuildContractFromWowDocument(indexed, partials);
+            ReplaceCachedWowContractInPlace(key, oldContract, updatedContract);
+            return indexed;
+        }
+
         InvalidateContracts();
         return indexed;
     }
@@ -862,6 +933,7 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
 
         if (_byKey.Remove(key))
         {
+            _knownFilesVersion++;
             InvalidateContracts();
         }
     }
@@ -870,7 +942,7 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
     {
         var filePath = TryToLocalPath(uri) ?? uri;
         var entry = IndexCSharpDocumentCore(uri, filePath, text ?? string.Empty, isOpenBuffer);
-        InvalidateContracts();
+        InvalidateCSharpContracts();
         return entry;
     }
 
@@ -885,7 +957,7 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
                 var fullPath = Path.GetFullPath(filePath);
                 var diskText = File.ReadAllText(fullPath);
                 IndexCSharpDocumentCore(uri, fullPath, diskText, isOpenBuffer: false);
-                InvalidateContracts();
+                InvalidateCSharpContracts();
                 return;
             }
             catch (IOException)
@@ -895,14 +967,16 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
         }
 
         RemoveCSharpFileByKey(key);
-        InvalidateContracts();
+        InvalidateCSharpContracts();
     }
 
     public IndexedStyleFile IndexStyleDocument(string uri, string text, bool isOpenBuffer = true)
     {
         var filePath = TryToLocalPath(uri) ?? uri;
+        var key = NormalizeKey(filePath);
+        var isNew = !_styleFiles.ContainsKey(key);
         var entry = IndexStyleDocumentCore(uri, filePath, text ?? string.Empty, isOpenBuffer);
-        InvalidateContracts();
+        if (isNew) _knownFilesVersion++;
         return entry;
     }
 
@@ -917,7 +991,6 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
                 var fullPath = Path.GetFullPath(filePath);
                 var diskText = File.ReadAllText(fullPath);
                 IndexStyleDocumentCore(uri, fullPath, diskText, isOpenBuffer: false);
-                InvalidateContracts();
                 return;
             }
             catch (IOException)
@@ -928,7 +1001,7 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
 
         if (_styleFiles.Remove(key))
         {
-            InvalidateContracts();
+            _knownFilesVersion++;
         }
     }
 
@@ -972,122 +1045,180 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
         }
     }
 
-    public void RefreshWatchedFileFromDisk(string uri, int changeType)
+    private static bool IsUnderSkippedDirectory(string filePath)
+    {
+        if (string.IsNullOrEmpty(filePath)) return false;
+        var span = filePath.AsSpan();
+        var start = 0;
+        for (var i = 0; i <= span.Length; i++)
+        {
+            if (i == span.Length || span[i] == '/' || span[i] == '\\')
+            {
+                var segLen = i - start;
+                if (segLen > 0)
+                {
+                    var seg = filePath.Substring(start, segLen);
+                    if (SkippedDirectories.Contains(seg))
+                    {
+                        return true;
+                    }
+                }
+                start = i + 1;
+            }
+        }
+        return false;
+    }
+
+    public bool RefreshWatchedFileFromDisk(string uri, int changeType)
     {
         var filePath = TryToLocalPath(uri);
-        if (string.IsNullOrEmpty(filePath)) return;
+        if (string.IsNullOrEmpty(filePath) || IsUnderSkippedDirectory(filePath)) return false;
         var key = NormalizeKey(filePath);
 
         if (IsWowUiPath(filePath))
         {
             if (_byKey.TryGetValue(key, out var openDoc) && openDoc.IsOpenBuffer)
             {
-                return; // Open unsaved buffer overrides disk.
+                return false; // Open unsaved buffer overrides disk.
             }
 
             if (changeType == 3 || !File.Exists(filePath))
             {
-                if (_byKey.Remove(key)) InvalidateContracts();
-                return;
+                if (_byKey.Remove(key))
+                {
+                    _knownFilesVersion++;
+                    InvalidateContracts();
+                    return true;
+                }
+                return false;
             }
 
             try
             {
                 var fullPath = Path.GetFullPath(filePath);
                 var text = File.ReadAllText(fullPath);
+                if (_byKey.TryGetValue(key, out var prevDoc) && string.Equals(prevDoc.SourceText, text, StringComparison.Ordinal))
+                {
+                    return false;
+                }
                 var buf = new IncrementalTextBuffer(text);
                 var ast = WowUiParser.Parse(fullPath, text, this);
-                _byKey[key] = BuildIndexedDocument(new Uri(fullPath).AbsoluteUri, fullPath, key, text, isOpenBuffer: false, buf, ast);
-                InvalidateContracts();
+                IndexDocument(new Uri(fullPath).AbsoluteUri, buf, ast, isOpenBuffer: false, out _);
+                return true;
             }
-            catch (IOException) { }
-            return;
+            catch (IOException) { return false; }
         }
 
         if (IsCSharpPath(filePath))
         {
             if (_csFiles.TryGetValue(key, out var openCs) && openCs.IsOpenBuffer)
             {
-                return;
+                return false;
             }
 
             if (changeType == 3 || !File.Exists(filePath))
             {
+                if (!_csFiles.ContainsKey(key)) return false;
                 RemoveCSharpFileByKey(key);
-                InvalidateContracts();
-                return;
+                InvalidateCSharpContracts();
+                return true;
             }
 
             var fileName = Path.GetFileName(filePath);
             if (fileName.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) ||
                 fileName.EndsWith(".Designer.cs", StringComparison.OrdinalIgnoreCase))
             {
-                return;
+                return false;
             }
 
             try
             {
                 var fullPath = Path.GetFullPath(filePath);
                 using var handle = File.OpenHandle(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                if (RandomAccess.GetLength(handle) > MaxCsFileBytes) return;
+                if (RandomAccess.GetLength(handle) > MaxCsFileBytes) return false;
                 var text = File.ReadAllText(fullPath);
+                if (_csFiles.TryGetValue(key, out var prevCs) && string.Equals(prevCs.SourceText, text, StringComparison.Ordinal))
+                {
+                    return false;
+                }
                 IndexCSharpDocumentCore(new Uri(fullPath).AbsoluteUri, fullPath, text, isOpenBuffer: false);
-                InvalidateContracts();
+                InvalidateCSharpContracts();
+                return true;
             }
-            catch (IOException) { }
-            return;
+            catch (IOException) { return false; }
         }
 
         if (IsStylePath(filePath))
         {
             if (_styleFiles.TryGetValue(key, out var openStyle) && openStyle.IsOpenBuffer)
             {
-                return;
+                return false;
             }
 
             if (changeType == 3 || !File.Exists(filePath))
             {
-                if (_styleFiles.Remove(key)) InvalidateContracts();
-                return;
+                if (_styleFiles.Remove(key))
+                {
+                    _knownFilesVersion++;
+                    return true;
+                }
+                return false;
             }
 
             try
             {
                 var fullPath = Path.GetFullPath(filePath);
                 using var handle = File.OpenHandle(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                if (RandomAccess.GetLength(handle) > MaxStyleFileBytes) return;
+                if (RandomAccess.GetLength(handle) > MaxStyleFileBytes) return false;
                 var text = File.ReadAllText(fullPath);
+                if (_styleFiles.TryGetValue(key, out var prevStyle) && string.Equals(prevStyle.SourceText, text, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+                var isNew = !_styleFiles.ContainsKey(key);
                 IndexStyleDocumentCore(new Uri(fullPath).AbsoluteUri, fullPath, text, isOpenBuffer: false);
-                InvalidateContracts();
+                if (isNew) _knownFilesVersion++;
+                return true;
             }
-            catch (IOException) { }
-            return;
+            catch (IOException) { return false; }
         }
 
         if (IsSvgPath(filePath))
         {
             if (_openSvgBuffers.ContainsKey(key) || (_svgByKey.TryGetValue(key, out var openSvg) && openSvg.IsOpenBuffer))
             {
-                return;
+                return false;
             }
 
             if (changeType == 3 || !File.Exists(filePath))
             {
-                if (_svgByKey.Remove(key)) InvalidateContracts();
-                return;
+                if (_svgByKey.Remove(key))
+                {
+                    _knownFilesVersion++;
+                    return true;
+                }
+                return false;
             }
 
             try
             {
                 var fullPath = Path.GetFullPath(filePath);
                 using var handle = File.OpenHandle(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                if (RandomAccess.GetLength(handle) > MaxSvgFileBytes) return;
+                if (RandomAccess.GetLength(handle) > MaxSvgFileBytes) return false;
                 var text = File.ReadAllText(fullPath);
+                if (_svgByKey.TryGetValue(key, out var prevSvg) && string.Equals(prevSvg.SourceText, text, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+                var isNew = !_svgByKey.ContainsKey(key);
                 IndexSvgDocumentCore(new Uri(fullPath).AbsoluteUri, fullPath, text, isOpenBuffer: false);
-                InvalidateContracts();
+                if (isNew) _knownFilesVersion++;
+                return true;
             }
-            catch (IOException) { }
+            catch (IOException) { return false; }
         }
+
+        return false;
     }
 
     public bool TryGet(string uriOrPath, out IndexedWowDocument? indexed)
@@ -1918,40 +2049,122 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
         _mutationVersion++;
     }
 
-    private void EnsureContractsBuilt()
+    private void InvalidateCSharpContracts()
     {
-        if (_cachedContracts is not null && _cachedContractsVersion == _mutationVersion)
+        _csMutationVersion++;
+        _mutationVersion++;
+    }
+
+    private static bool HasSamePublicContract(IndexedWowDocument prev, IndexedWowDocument next)
+    {
+        if (!string.Equals(prev.Namespace, next.Namespace, StringComparison.Ordinal) ||
+            !string.Equals(prev.ComponentName, next.ComponentName, StringComparison.Ordinal) ||
+            !string.Equals(prev.Ast.BaseType, next.Ast.BaseType, StringComparison.Ordinal) ||
+            !string.Equals(prev.StyleTokenType, next.StyleTokenType, StringComparison.Ordinal) ||
+            prev.ComponentRange != next.ComponentRange ||
+            prev.DeclarationNameRange != next.DeclarationNameRange)
+        {
+            return false;
+        }
+
+        var prevTp = prev.Ast.TypeParams;
+        var nextTp = next.Ast.TypeParams;
+        if (prevTp.Count != nextTp.Count) return false;
+        for (var i = 0; i < prevTp.Count; i++)
+        {
+            if (!string.Equals(prevTp[i].Name, nextTp[i].Name, StringComparison.Ordinal)) return false;
+        }
+
+        if (prev.Params.Count != next.Params.Count) return false;
+        for (var i = 0; i < prev.Params.Count; i++)
+        {
+            var a = prev.Params[i];
+            var b = next.Params[i];
+            if (!string.Equals(a.Name, b.Name, StringComparison.Ordinal) ||
+                !string.Equals(a.TypeName, b.TypeName, StringComparison.Ordinal) ||
+                !string.Equals(a.DefaultExpression, b.DefaultExpression, StringComparison.Ordinal) ||
+                a.NameRange != b.NameRange)
+            {
+                return false;
+            }
+        }
+
+        if (prev.Slots.Count != next.Slots.Count) return false;
+        for (var i = 0; i < prev.Slots.Count; i++)
+        {
+            if (!string.Equals(prev.Slots[i].Name, next.Slots[i].Name, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        // Compare public non-static script members (the only ones exposed in ComponentContract)
+        var prevPubCount = 0;
+        for (var i = 0; i < prev.ScriptMembers.Count; i++)
+        {
+            if (prev.ScriptMembers[i].IsPublic && !prev.ScriptMembers[i].IsStatic) prevPubCount++;
+        }
+        var nextPubCount = 0;
+        for (var i = 0; i < next.ScriptMembers.Count; i++)
+        {
+            if (next.ScriptMembers[i].IsPublic && !next.ScriptMembers[i].IsStatic) nextPubCount++;
+        }
+        if (prevPubCount != nextPubCount) return false;
+
+        var pi = 0;
+        var ni = 0;
+        while (pi < prev.ScriptMembers.Count && ni < next.ScriptMembers.Count)
+        {
+            while (pi < prev.ScriptMembers.Count && !(prev.ScriptMembers[pi].IsPublic && !prev.ScriptMembers[pi].IsStatic)) pi++;
+            while (ni < next.ScriptMembers.Count && !(next.ScriptMembers[ni].IsPublic && !next.ScriptMembers[ni].IsStatic)) ni++;
+            if (pi >= prev.ScriptMembers.Count || ni >= next.ScriptMembers.Count) break;
+            var a = prev.ScriptMembers[pi++];
+            var b = next.ScriptMembers[ni++];
+            if (a.Kind != b.Kind ||
+                a.IsWritable != b.IsWritable ||
+                a.IsReadOnlyProperty != b.IsReadOnlyProperty ||
+                !string.Equals(a.Name, b.Name, StringComparison.Ordinal) ||
+                !string.Equals(a.TypeName, b.TypeName, StringComparison.Ordinal) ||
+                !string.Equals(a.Signature, b.Signature, StringComparison.Ordinal) ||
+                !string.Equals(a.DefaultExpression, b.DefaultExpression, StringComparison.Ordinal) ||
+                a.NameRange != b.NameRange)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private void ReplaceCachedWowContractInPlace(string key, ComponentContract oldContract, ComponentContract updatedContract)
+    {
+        _cachedWowContractsByKey![key] = updatedContract;
+
+        var idx = _cachedContracts!.IndexOf(oldContract);
+        if (idx >= 0) _cachedContracts[idx] = updatedContract;
+
+        if (_cachedContractsByFullName!.TryGetValue(oldContract.FullName, out var fullList))
+        {
+            var fi = fullList.IndexOf(oldContract);
+            if (fi >= 0) fullList[fi] = updatedContract;
+        }
+
+        if (_cachedContractsByName!.TryGetValue(oldContract.Name, out var nameList))
+        {
+            var ni = nameList.IndexOf(oldContract);
+            if (ni >= 0) nameList[ni] = updatedContract;
+        }
+    }
+
+    private void EnsurePureCSharpContractsBuilt()
+    {
+        if (_cachedPureCSharpByFullName is not null && _cachedPureCSharpVersion == _csMutationVersion)
         {
             return;
         }
 
-        var contracts = new List<ComponentContract>();
-        var byFullName = new Dictionary<string, List<ComponentContract>>(StringComparer.Ordinal);
-        var byName = new Dictionary<string, List<ComponentContract>>(StringComparer.Ordinal);
-        var mergedCSharpFullNames = new HashSet<string>(StringComparer.Ordinal);
-        var wowFullNames = new HashSet<string>(StringComparer.Ordinal);
-
-        // 1. All .wowui components (merged with any partial C# fragments + base classes)
-        foreach (var doc in _byKey.Values)
-        {
-            if (string.IsNullOrWhiteSpace(doc.ComponentName)) continue;
-            var partials = GetPartialCSharpFragments(doc.Namespace, doc.ComponentName);
-            var contract = BuildContractFromWowDocument(doc, partials);
-            contracts.Add(contract);
-            AddToIndex(byFullName, contract.FullName, contract);
-            AddToIndex(byName, contract.Name, contract);
-            wowFullNames.Add(contract.FullName);
-            if (partials.Count > 0)
-            {
-                mergedCSharpFullNames.Add(contract.FullName);
-            }
-        }
-
-        // 2. All pure C# components inheriting directly or transitively from WowComponent / DeclarativeComponent / *ComponentBase
-        //    Source files and .wowui components ALWAYS take precedence over PE metadata types of the exact same FullName.
         var csGroups = new Dictionary<string, List<IndexedCSharpType>>(StringComparer.Ordinal);
-        var sourceFullNames = new HashSet<string>(wowFullNames, StringComparer.Ordinal);
-        sourceFullNames.UnionWith(mergedCSharpFullNames);
+        var sourceFullNames = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var csFile in _csFiles.Values)
         {
@@ -1961,8 +2174,6 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
                 var t = csFile.Types[i];
                 if (t.Kind != "class" && t.Kind != "record") continue;
                 var fullName = string.IsNullOrEmpty(t.Namespace) ? t.Name : $"{t.Namespace}.{t.Name}";
-                if (mergedCSharpFullNames.Contains(fullName)) continue;
-
                 sourceFullNames.Add(fullName);
                 if (!csGroups.TryGetValue(fullName, out var list))
                 {
@@ -1992,14 +2203,55 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
             }
         }
 
+        var pureByFullName = new Dictionary<string, ComponentContract>(csGroups.Count, StringComparer.Ordinal);
         foreach (var kv in csGroups)
         {
             var group = kv.Value;
             if (group.Count == 0) continue;
             var first = group[0];
             if (!IsDerivedFromComponent(first.Namespace, first.Name)) continue;
+            pureByFullName[kv.Key] = BuildContractFromPureCSharp(group);
+        }
 
-            var contract = BuildContractFromPureCSharp(group);
+        _cachedPureCSharpByFullName = pureByFullName;
+        _cachedPureCSharpVersion = _csMutationVersion;
+    }
+
+    private void EnsureContractsBuilt()
+    {
+        if (_cachedContracts is not null && _cachedContractsVersion == _mutationVersion)
+        {
+            return;
+        }
+
+        EnsurePureCSharpContractsBuilt();
+
+        var pureMap = _cachedPureCSharpByFullName!;
+        var contracts = new List<ComponentContract>(_byKey.Count + pureMap.Count);
+        var byFullName = new Dictionary<string, List<ComponentContract>>(_byKey.Count + pureMap.Count, StringComparer.Ordinal);
+        var byName = new Dictionary<string, List<ComponentContract>>(_byKey.Count + pureMap.Count, StringComparer.Ordinal);
+        var wowByKey = new Dictionary<string, ComponentContract>(_byKey.Count, StringComparer.OrdinalIgnoreCase);
+        var wowFullNames = new HashSet<string>(StringComparer.Ordinal);
+
+        // 1. All .wowui components (merged with any partial C# fragments + base classes)
+        foreach (var kv in _byKey)
+        {
+            var doc = kv.Value;
+            if (string.IsNullOrWhiteSpace(doc.ComponentName)) continue;
+            var partials = GetPartialCSharpFragments(doc.Namespace, doc.ComponentName);
+            var contract = BuildContractFromWowDocument(doc, partials);
+            contracts.Add(contract);
+            wowByKey[kv.Key] = contract;
+            AddToIndex(byFullName, contract.FullName, contract);
+            AddToIndex(byName, contract.Name, contract);
+            wowFullNames.Add(contract.FullName);
+        }
+
+        // 2. Reuse cached pure C# + PE metadata contracts, skipping any FullName shadowed by a .wowui component
+        foreach (var kv in pureMap)
+        {
+            if (wowFullNames.Contains(kv.Key)) continue;
+            var contract = kv.Value;
             contracts.Add(contract);
             AddToIndex(byFullName, contract.FullName, contract);
             AddToIndex(byName, contract.Name, contract);
@@ -2008,6 +2260,7 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
         _cachedContracts = contracts;
         _cachedContractsByFullName = byFullName;
         _cachedContractsByName = byName;
+        _cachedWowContractsByKey = wowByKey;
         _cachedContractsVersion = _mutationVersion;
     }
 

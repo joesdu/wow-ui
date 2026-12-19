@@ -1291,6 +1291,58 @@ public sealed class LanguageServerV2Tests
         return -1;
     }
 
+    [Fact]
+    public void LanguageServer_SkipsCrossTabReparseOnPrivateBodyEdits_AndIgnoresBuildDirWatchedFiles()
+    {
+        var lsp = new WowUiLanguageService();
+        var childUri = "file:///C:/temp/perf-opt/ChildPill.wowui";
+        var parentUri = "file:///C:/temp/perf-opt/ParentHost.wowui";
+
+        var childSrc = """
+@namespace Perf.Opt;
+@component ChildPill(string Label = "Hi") {
+    private int _clicks = 0;
+    return (<div class="pill"><text>{Label}</text></div>);
+}
+""";
+        var parentSrc = """
+@namespace Perf.Opt;
+@component ParentHost {
+    return (<div><ChildPill Label="Hello" /></div>);
+}
+""";
+
+        Assert.Empty(lsp.OpenDocument(childUri, childSrc, version: 1));
+        Assert.Empty(lsp.OpenDocument(parentUri, parentSrc, version: 1));
+
+        // 1. Private body edit inside ChildPill does NOT alter public contract -> RefreshAffectedOpenDocuments skips ParentHost
+        var privateEdit = childSrc.Replace("private int _clicks = 0;", "private int _clicks = 42;", StringComparison.Ordinal);
+        lsp.ApplyIncrementalChanges(childUri, [new LspTextDocumentContentChangeEvent(null, privateEdit)], version: 2);
+        Assert.Empty(lsp.RefreshAffectedOpenDocuments(childUri));
+
+        // 2. Public parameter edit inside ChildPill DOES alter public contract -> RefreshAffectedOpenDocuments refreshes ParentHost
+        //    and immediately exposes the new parameter in completions
+        var publicEdit = privateEdit.Replace(
+            "@component ChildPill(string Label = \"Hi\")",
+            "@component ChildPill(string Label = \"Hi\", bool Highlight = false)",
+            StringComparison.Ordinal);
+        lsp.ApplyIncrementalChanges(childUri, [new LspTextDocumentContentChangeEvent(null, publicEdit)], version: 3);
+        var affected = lsp.RefreshAffectedOpenDocuments(childUri);
+        Assert.Single(affected);
+        Assert.Equal(parentUri, affected[0].Uri);
+
+        var parentCompletions = lsp.GetCompletions(parentUri, new LspPosition(2, 27));
+        Assert.Contains(parentCompletions, c => c.Label == "Highlight");
+
+        // 3. Watched file events under obj/ or bin/ are ignored without triggering any open-document reparses
+        var buildNoise = lsp.HandleWatchedFilesChanged(
+        [
+            new LspFileEvent("file:///C:/temp/perf-opt/obj/Debug/net11.0/AssemblyInfo.cs", 2),
+            new LspFileEvent("file:///C:/temp/perf-opt/bin/Debug/net11.0/Temp.cs", 2)
+        ]);
+        Assert.Empty(buildNoise);
+    }
+
     private static JsonElement FindResponse(List<JsonElement> messages, int id)
     {
         foreach (var msg in messages)

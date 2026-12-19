@@ -9,6 +9,7 @@ using System.Runtime.Serialization.Json;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Media.Imaging;
 
 namespace WowUI.VisualStudio
 {
@@ -243,6 +244,13 @@ namespace WowUI.VisualStudio
 
         [DataMember(Name = "inspectHighlight")]
         public WowUiPreviewSourceLocation? InspectHighlight { get; set; }
+
+        /// <summary>
+        /// Frozen WPF bitmap decoded on the background transport thread so the Visual Studio UI thread
+        /// assigns <c>Image.Source</c> in O(1) without Base64 or PNG decompression stalls.
+        /// </summary>
+        [IgnoreDataMember]
+        public BitmapSource? DecodedBitmap { get; internal set; }
     }
 
     [DataContract]
@@ -278,6 +286,9 @@ namespace WowUI.VisualStudio
     /// </summary>
     public sealed class WowUiPreviewHostClient : IDisposable
     {
+        private static readonly ConcurrentDictionary<Type, DataContractJsonSerializer> SerializerCache =
+            new ConcurrentDictionary<Type, DataContractJsonSerializer>();
+
         private readonly object _sync = new object();
         private readonly SemaphoreSlim _writeLock = new SemaphoreSlim(1, 1);
         private readonly ConcurrentDictionary<int, TaskCompletionSource<string?>> _pending = new ConcurrentDictionary<int, TaskCompletionSource<string?>>();
@@ -443,7 +454,7 @@ namespace WowUI.VisualStudio
                 Options = options
             };
             var raw = await SendRequestRawAsync("preview/open", SerializeJson(payload), ct).ConfigureAwait(false);
-            return raw != null ? DeserializeJson<WowUiPreviewFrame>(raw) : null;
+            return DecodeFrameOnBackground(raw);
         }
 
         public async Task<WowUiPreviewFrame?> UpdateDocumentAsync(
@@ -461,7 +472,7 @@ namespace WowUI.VisualStudio
                 TriggerRebuild = triggerRebuild
             };
             var raw = await SendRequestRawAsync("preview/updateDocument", SerializeJson(payload), ct).ConfigureAwait(false);
-            return raw != null ? DeserializeJson<WowUiPreviewFrame>(raw) : null;
+            return DecodeFrameOnBackground(raw);
         }
 
         public async Task<WowUiPreviewFrame?> SetOptionsAsync(
@@ -471,7 +482,7 @@ namespace WowUI.VisualStudio
         {
             var payload = new SetOptionsDto { SessionId = sessionId, Options = options };
             var raw = await SendRequestRawAsync("preview/setOptions", SerializeJson(payload), ct).ConfigureAwait(false);
-            return raw != null ? DeserializeJson<WowUiPreviewFrame>(raw) : null;
+            return DecodeFrameOnBackground(raw);
         }
 
         public Task SendPointerEventAsync(
@@ -538,7 +549,7 @@ namespace WowUI.VisualStudio
         {
             var payload = new RebuildDto { SessionId = sessionId, ForceRebuild = true };
             var raw = await SendRequestRawAsync("preview/rebuild", SerializeJson(payload), ct).ConfigureAwait(false);
-            return raw != null ? DeserializeJson<WowUiPreviewFrame>(raw) : null;
+            return DecodeFrameOnBackground(raw);
         }
 
         public Task CloseSessionAsync(string sessionId, CancellationToken ct = default)
@@ -625,11 +636,12 @@ namespace WowUI.VisualStudio
 
         private async Task ReadLoopAsync(Stream stdout, CancellationToken ct)
         {
+            var reader = new BufferedFramedReader(stdout);
             try
             {
                 while (!ct.IsCancellationRequested)
                 {
-                    var message = await ReadFramedMessageAsync(stdout, ct).ConfigureAwait(false);
+                    var message = await reader.ReadFramedMessageAsync(ct).ConfigureAwait(false);
                     if (message == null) break;
                     DispatchIncomingMessage(message);
                 }
@@ -669,7 +681,7 @@ namespace WowUI.VisualStudio
 
             if (string.Equals(method, "preview/frame", StringComparison.Ordinal))
             {
-                var frame = DeserializeJson<WowUiPreviewFrame>(paramsJson!);
+                var frame = DecodeFrameOnBackground(paramsJson);
                 if (frame != null) FrameReceived?.Invoke(this, frame);
             }
             else if (string.Equals(method, "preview/status", StringComparison.Ordinal))
@@ -684,70 +696,150 @@ namespace WowUI.VisualStudio
             }
         }
 
-        private static async Task<string?> ReadFramedMessageAsync(Stream stream, CancellationToken ct)
+        private static WowUiPreviewFrame? DecodeFrameOnBackground(string? json)
         {
-            var headerBytes = new List<byte>(128);
-            var single = new byte[1];
-            var state = 0;
-
-            while (true)
+            if (string.IsNullOrEmpty(json)) return null;
+            var frame = DeserializeJson<WowUiPreviewFrame>(json!);
+            if (frame != null && !string.IsNullOrEmpty(frame.PngBase64))
             {
-                var n = await stream.ReadAsync(single, 0, 1, ct).ConfigureAwait(false);
-                if (n == 0) return null;
-                var b = single[0];
-                headerBytes.Add(b);
-                if (headerBytes.Count > 65536) return null;
-
-                if (state == 0 && b == '\r') state = 1;
-                else if (state == 1 && b == '\n') state = 2;
-                else if (state == 2 && b == '\r') state = 3;
-                else if (state == 3 && b == '\n') break;
-                else state = b == '\r' ? 1 : 0;
-            }
-
-            var rawHeader = headerBytes.ToArray();
-            var headerStart = 0;
-            while (headerStart + 3 <= rawHeader.Length &&
-                   rawHeader[headerStart] == 0xEF &&
-                   rawHeader[headerStart + 1] == 0xBB &&
-                   rawHeader[headerStart + 2] == 0xBF)
-            {
-                headerStart += 3;
-            }
-
-            var headerText = Encoding.ASCII.GetString(rawHeader, headerStart, rawHeader.Length - headerStart);
-            var contentLength = -1;
-            var lines = headerText.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries);
-            for (var i = 0; i < lines.Length; i++)
-            {
-                var line = lines[i].Trim();
-                const string prefix = "Content-Length:";
-                if (line.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    if (int.TryParse(line.Substring(prefix.Length).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var len))
+                    var bytes = Convert.FromBase64String(frame.PngBase64);
+                    using (var ms = new MemoryStream(bytes, writable: false))
                     {
-                        contentLength = len;
+                        var bmp = new BitmapImage();
+                        bmp.BeginInit();
+                        bmp.CacheOption = BitmapCacheOption.OnLoad;
+                        bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                        bmp.StreamSource = ms;
+                        bmp.EndInit();
+                        bmp.Freeze();
+                        frame.DecodedBitmap = bmp;
                     }
                 }
+                catch
+                {
+                    // Non-WPF or transient decode failure: UI thread fallback remains available.
+                }
             }
-
-            if (contentLength < 0 || contentLength > 64 * 1024 * 1024) return null;
-
-            var body = new byte[contentLength];
-            var read = 0;
-            while (read < contentLength)
-            {
-                var n = await stream.ReadAsync(body, read, contentLength - read, ct).ConfigureAwait(false);
-                if (n == 0) return null;
-                read += n;
-            }
-
-            return Encoding.UTF8.GetString(body);
+            return frame;
         }
+
+        private sealed class BufferedFramedReader
+        {
+            private readonly Stream _stream;
+            private readonly byte[] _buf = new byte[8192];
+            private readonly List<byte> _headerBytes = new List<byte>(128);
+            private int _pos;
+            private int _len;
+
+            public BufferedFramedReader(Stream stream) => _stream = stream;
+
+            private async Task<int> ReadByteAsync(CancellationToken ct)
+            {
+                if (_pos >= _len)
+                {
+                    _len = await _stream.ReadAsync(_buf, 0, _buf.Length, ct).ConfigureAwait(false);
+                    _pos = 0;
+                    if (_len == 0) return -1;
+                }
+                return _buf[_pos++];
+            }
+
+            private async Task<bool> ReadExactAsync(byte[] destination, CancellationToken ct)
+            {
+                var offset = 0;
+                var remaining = destination.Length;
+                while (remaining > 0)
+                {
+                    var buffered = _len - _pos;
+                    if (buffered > 0)
+                    {
+                        var take = Math.Min(buffered, remaining);
+                        Buffer.BlockCopy(_buf, _pos, destination, offset, take);
+                        _pos += take;
+                        offset += take;
+                        remaining -= take;
+                        continue;
+                    }
+
+                    if (remaining >= _buf.Length)
+                    {
+                        var n = await _stream.ReadAsync(destination, offset, remaining, ct).ConfigureAwait(false);
+                        if (n == 0) return false;
+                        offset += n;
+                        remaining -= n;
+                    }
+                    else
+                    {
+                        _len = await _stream.ReadAsync(_buf, 0, _buf.Length, ct).ConfigureAwait(false);
+                        _pos = 0;
+                        if (_len == 0) return false;
+                    }
+                }
+                return true;
+            }
+
+            public async Task<string?> ReadFramedMessageAsync(CancellationToken ct)
+            {
+                _headerBytes.Clear();
+                var state = 0;
+
+                while (true)
+                {
+                    var bInt = await ReadByteAsync(ct).ConfigureAwait(false);
+                    if (bInt < 0) return null;
+                    var b = (byte)bInt;
+                    _headerBytes.Add(b);
+                    if (_headerBytes.Count > 65536) return null;
+
+                    if (state == 0 && b == '\r') state = 1;
+                    else if (state == 1 && b == '\n') state = 2;
+                    else if (state == 2 && b == '\r') state = 3;
+                    else if (state == 3 && b == '\n') break;
+                    else state = b == '\r' ? 1 : 0;
+                }
+
+                var rawHeader = _headerBytes.ToArray();
+                var headerStart = 0;
+                while (headerStart + 3 <= rawHeader.Length &&
+                       rawHeader[headerStart] == 0xEF &&
+                       rawHeader[headerStart + 1] == 0xBB &&
+                       rawHeader[headerStart + 2] == 0xBF)
+                {
+                    headerStart += 3;
+                }
+
+                var headerText = Encoding.ASCII.GetString(rawHeader, headerStart, rawHeader.Length - headerStart);
+                var contentLength = -1;
+                var lines = headerText.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries);
+                for (var i = 0; i < lines.Length; i++)
+                {
+                    var line = lines[i].Trim();
+                    const string prefix = "Content-Length:";
+                    if (line.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (int.TryParse(line.Substring(prefix.Length).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var len))
+                        {
+                            contentLength = len;
+                        }
+                    }
+                }
+
+                if (contentLength < 0 || contentLength > 64 * 1024 * 1024) return null;
+
+                var body = new byte[contentLength];
+                if (!await ReadExactAsync(body, ct).ConfigureAwait(false)) return null;
+                return Encoding.UTF8.GetString(body);
+            }
+        }
+
+        private static DataContractJsonSerializer GetSerializer(Type type)
+            => SerializerCache.GetOrAdd(type, static t => new DataContractJsonSerializer(t));
 
         private static string SerializeJson<T>(T value)
         {
-            var serializer = new DataContractJsonSerializer(typeof(T));
+            var serializer = GetSerializer(typeof(T));
             using (var ms = new MemoryStream())
             {
                 serializer.WriteObject(ms, value);
@@ -764,9 +856,9 @@ namespace WowUI.VisualStudio
 
             try
             {
-                var serializer = new DataContractJsonSerializer(typeof(T));
+                var serializer = GetSerializer(typeof(T));
                 var bytes = Encoding.UTF8.GetBytes(json);
-                using (var ms = new MemoryStream(bytes))
+                using (var ms = new MemoryStream(bytes, writable: false))
                 {
                     return serializer.ReadObject(ms) as T;
                 }

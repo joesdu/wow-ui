@@ -52,11 +52,12 @@ public static class Program
         ArgumentNullException.ThrowIfNull(output);
 
         service ??= new WowUiLanguageService();
+        var reader = new FramedStreamReader(input);
         var shutdownRequested = false;
 
         while (true)
         {
-            var payload = await ReadMessageAsync(input);
+            var payload = await reader.ReadMessageAsync();
             if (payload is null)
             {
                 break;
@@ -609,65 +610,114 @@ public static class Program
         await stdout.FlushAsync();
     }
 
-    private static async Task<string?> ReadMessageAsync(Stream stdin)
+    private sealed class FramedStreamReader
     {
-        var headerBuf = new List<byte>(128);
-        var one = new byte[1];
-        while (true)
+        private readonly Stream _stream;
+        private readonly byte[] _buf = new byte[8192];
+        private readonly List<byte> _headerBuf = new(128);
+        private int _pos;
+        private int _len;
+
+        public FramedStreamReader(Stream stream) => _stream = stream;
+
+        private async ValueTask<int> ReadByteBufferedAsync()
         {
-            var read = await stdin.ReadAsync(one);
-            if (read == 0) return null;
-            headerBuf.Add(one[0]);
-            var len = headerBuf.Count;
-            if (len > MaxHeaderBytes) return null;
-            if (len >= 4 &&
-                headerBuf[len - 4] == '\r' &&
-                headerBuf[len - 3] == '\n' &&
-                headerBuf[len - 2] == '\r' &&
-                headerBuf[len - 1] == '\n')
+            if (_pos >= _len)
             {
-                break;
+                _len = await _stream.ReadAsync(_buf);
+                _pos = 0;
+                if (_len == 0) return -1;
             }
+            return _buf[_pos++];
         }
 
-        var headerBytes = headerBuf.ToArray();
-        var headerStart = 0;
-        // Strip optional UTF-8 BOM (EF BB BF) emitted by some .NET Framework / PowerShell pipe hosts.
-        while (headerStart + 3 <= headerBytes.Length &&
-               headerBytes[headerStart] == 0xEF &&
-               headerBytes[headerStart + 1] == 0xBB &&
-               headerBytes[headerStart + 2] == 0xBF)
+        private async ValueTask<bool> ReadExactAsync(byte[] destination)
         {
-            headerStart += 3;
-        }
-
-        var headerText = Encoding.ASCII.GetString(headerBytes, headerStart, headerBytes.Length - headerStart);
-        var contentLength = 0;
-        foreach (var rawLine in headerText.Split("\r\n", StringSplitOptions.RemoveEmptyEntries))
-        {
-            var line = rawLine.Trim();
-            if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+            var offset = 0;
+            var remaining = destination.Length;
+            while (remaining > 0)
             {
-                if (int.TryParse(
-                    line.AsSpan("Content-Length:".Length).Trim(),
-                    NumberStyles.Integer,
-                    CultureInfo.InvariantCulture,
-                    out var parsedLength))
+                var buffered = _len - _pos;
+                if (buffered > 0)
                 {
-                    contentLength = parsedLength;
+                    var take = Math.Min(buffered, remaining);
+                    Buffer.BlockCopy(_buf, _pos, destination, offset, take);
+                    _pos += take;
+                    offset += take;
+                    remaining -= take;
+                    continue;
+                }
+
+                if (remaining >= _buf.Length)
+                {
+                    var n = await _stream.ReadAsync(destination.AsMemory(offset, remaining));
+                    if (n == 0) return false;
+                    offset += n;
+                    remaining -= n;
+                }
+                else
+                {
+                    _len = await _stream.ReadAsync(_buf);
+                    _pos = 0;
+                    if (_len == 0) return false;
                 }
             }
+            return true;
         }
 
-        if (contentLength <= 0 || contentLength > MaxMessageBytes) return null;
-        var body = new byte[contentLength];
-        var total = 0;
-        while (total < contentLength)
+        public async Task<string?> ReadMessageAsync()
         {
-            var n = await stdin.ReadAsync(body.AsMemory(total, contentLength - total));
-            if (n == 0) return null;
-            total += n;
+            _headerBuf.Clear();
+            while (true)
+            {
+                var b = await ReadByteBufferedAsync();
+                if (b < 0) return null;
+                _headerBuf.Add((byte)b);
+                var len = _headerBuf.Count;
+                if (len > MaxHeaderBytes) return null;
+                if (len >= 4 &&
+                    _headerBuf[len - 4] == '\r' &&
+                    _headerBuf[len - 3] == '\n' &&
+                    _headerBuf[len - 2] == '\r' &&
+                    _headerBuf[len - 1] == '\n')
+                {
+                    break;
+                }
+            }
+
+            var headerStart = 0;
+            // Strip optional UTF-8 BOM (EF BB BF) emitted by some .NET Framework / PowerShell pipe hosts.
+            while (headerStart + 3 <= _headerBuf.Count &&
+                   _headerBuf[headerStart] == 0xEF &&
+                   _headerBuf[headerStart + 1] == 0xBB &&
+                   _headerBuf[headerStart + 2] == 0xBF)
+            {
+                headerStart += 3;
+            }
+
+            var headerBytes = _headerBuf.ToArray();
+            var headerText = Encoding.ASCII.GetString(headerBytes, headerStart, headerBytes.Length - headerStart);
+            var contentLength = 0;
+            foreach (var rawLine in headerText.Split("\r\n", StringSplitOptions.RemoveEmptyEntries))
+            {
+                var line = rawLine.Trim();
+                if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (int.TryParse(
+                        line.AsSpan("Content-Length:".Length).Trim(),
+                        NumberStyles.Integer,
+                        CultureInfo.InvariantCulture,
+                        out var parsedLength))
+                    {
+                        contentLength = parsedLength;
+                    }
+                }
+            }
+
+            if (contentLength <= 0 || contentLength > MaxMessageBytes) return null;
+            var body = new byte[contentLength];
+            if (!await ReadExactAsync(body)) return null;
+            return Encoding.UTF8.GetString(body);
         }
-        return Encoding.UTF8.GetString(body);
     }
 }

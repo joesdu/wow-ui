@@ -575,6 +575,9 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         return (span[offset], span[offset + 1], span[offset + 2], span[offset + 3]);
     }
 
+    private static readonly SKPngEncoderOptions FastLosslessPngOptions =
+        new(SKPngEncoderFilterFlags.Sub, zLibLevel: 1);
+
     /// <summary>Encodes the most recent rendered Skia surface as lossless PNG bytes in memory.</summary>
     public byte[]? EncodeSnapshotPngBytes()
     {
@@ -582,6 +585,18 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         if (_surface is null || _surfacePhysicalWidth <= 0 || _surfacePhysicalHeight <= 0)
         {
             return null;
+        }
+
+        // Fast lossless path: peek surface pixels directly without copying into a snapshot image
+        // and encode with Sub filter + zLib level 1 (~5-8x faster than default AllFilters/level 6).
+        using var pixmap = _surface.PeekPixels();
+        if (pixmap is not null)
+        {
+            using var fastData = pixmap.Encode(FastLosslessPngOptions);
+            if (fastData is not null)
+            {
+                return fastData.ToArray();
+            }
         }
 
         using var snapshot = _surface.Snapshot();
