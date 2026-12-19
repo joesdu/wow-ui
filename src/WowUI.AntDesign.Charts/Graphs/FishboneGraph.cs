@@ -85,6 +85,16 @@ public sealed class FishboneGraph : ChartCanvasBase
         var headY = spineY - headH * 0.5f;
         var headColor = context.Token.GetSeriesColor(0);
         context.AddLayer(ChartPathBuilder.CreateRectLayer(headX, headY, headW, headH, vw, vh, headColor, radius: 6f));
+        context.AddTextAnnotation(
+            headX + headW * 0.5f,
+            spineY,
+            root.Label,
+            10.5f,
+            new WowUI.Style.ColorRgba(255, 255, 255, 255),
+            ChartTextAlign.Center,
+            fontWeight: 600,
+            maxWidth: MathF.Max(20f, headW - 6f),
+            boxHeight: headH);
         var headTip = new ChartTooltipInfo(root.Label, root.Tag ?? "Effect", root.Subtitle ?? "Primary Effect", headX + headW * 0.5f, spineY);
         context.AddHitRegion(new ChartHitRegion(headX, headY, headW, headH, headTip, root.Id));
 
@@ -139,6 +149,16 @@ public sealed class FishboneGraph : ChartCanvasBase
             var bx = Math.Clamp(tipX - badgeW * 0.5f, plot.Left, plot.Right - badgeW);
             var by = isUpper ? tipY - badgeH : tipY;
             context.AddLayer(ChartPathBuilder.CreateRectLayer(bx, by, badgeW, badgeH, vw, vh, color.WithAlpha(0.22f), radius: 3f, strokeColor: color, strokeWidth: 1.2f));
+            context.AddTextAnnotation(
+                bx + badgeW * 0.5f,
+                by + badgeH * 0.5f,
+                cause.Label,
+                9.5f,
+                context.Token.TitleColor,
+                ChartTextAlign.Center,
+                fontWeight: 600,
+                maxWidth: MathF.Max(18f, badgeW - 4f),
+                boxHeight: badgeH);
 
             var causeTip = new ChartTooltipInfo(cause.Label, "Cause", cause.Subtitle ?? $"{cause.Children?.Count ?? 0} sub-causes", tipX, tipY);
             context.AddHitRegion(new ChartHitRegion(bx, by, badgeW, badgeH, causeTip, cause.Id));
@@ -159,6 +179,16 @@ public sealed class FishboneGraph : ChartCanvasBase
                     Span<(float X, float Y)> twigPts = [(ex, sy), (sx, sy)];
                     context.AddLayer(ChartPathBuilder.CreateLineLayer(twigPts, vw, vh, color, strokeWidth: 1.4f, opacity: 0.85f));
                     context.AddLayer(ChartPathBuilder.CreateCircleLayer(ex, sy, 3f, vw, vh, color));
+                    context.AddTextAnnotation(
+                        MathF.Max(plot.Left + 2f, ex - 4f),
+                        sy,
+                        sub.Label,
+                        8.5f,
+                        context.Token.LabelColor,
+                        ChartTextAlign.Right,
+                        fontWeight: 400,
+                        maxWidth: MathF.Max(20f, ex - plot.Left - 4f),
+                        boxHeight: 12f);
 
                     var subTip = new ChartTooltipInfo(sub.Label, cause.Label, sub.Subtitle ?? LinearScale.FormatValue(sub.Value), ex, sy);
                     context.AddPointHitRegion(ex, sy, 8f, subTip, cause.Id);

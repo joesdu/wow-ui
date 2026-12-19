@@ -267,6 +267,18 @@ public sealed class NetworkGraph : ChartCanvasBase
                 strokeColor: context.Token.PlotBackgroundColor,
                 strokeWidth: 1.8f));
 
+            var lblY = screenY[i] + r + 8f <= vh - 6f ? screenY[i] + r + 8f : screenY[i] - r - 8f;
+            context.AddTextAnnotation(
+                screenX[i],
+                lblY,
+                node.Label,
+                9.5f,
+                context.Token.TitleColor,
+                ChartTextAlign.Center,
+                fontWeight: 500,
+                maxWidth: 72f,
+                boxHeight: 14f);
+
             var detail = !string.IsNullOrEmpty(node.Subtitle)
                 ? node.Subtitle!
                 : $"Degree {degree[i]} · Weight {LinearScale.FormatValue(node.Weight)}";

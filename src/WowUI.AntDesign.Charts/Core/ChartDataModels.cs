@@ -197,3 +197,31 @@ public enum TinyChartKind : byte
     /// <summary>Compact circular progress ring (<see cref="TinyRingChart"/>).</summary>
     Ring = 4
 }
+
+/// <summary>Horizontal alignment anchor for positioned canvas text annotations.</summary>
+public enum ChartTextAlign : byte
+{
+    /// <summary>Left edge anchored at <see cref="ChartTextAnnotation.X"/>.</summary>
+    Left = 0,
+
+    /// <summary>Horizontally centered around <see cref="ChartTextAnnotation.X"/>.</summary>
+    Center = 1,
+
+    /// <summary>Right edge anchored at <see cref="ChartTextAnnotation.X"/>.</summary>
+    Right = 2
+}
+
+/// <summary>
+/// Positioned GPU text annotation overlaid cleanly on top of a chart's vector canvas
+/// (used by WordCloud, Relation Graphs, Liquid/Gauge KPI readouts, Funnel, Treemap, and Venn charts).
+/// </summary>
+public readonly record struct ChartTextAnnotation(
+    float X,
+    float Y,
+    string Text,
+    float FontSize,
+    ColorRgba Color,
+    ChartTextAlign Align = ChartTextAlign.Center,
+    int FontWeight = 400,
+    float MaxWidth = 0f,
+    float BoxHeight = 0f);

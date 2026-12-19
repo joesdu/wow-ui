@@ -158,7 +158,7 @@ public sealed class WordCloudChart : ChartCanvasBase
                 ? context.Token.GetSeriesColor(i)
                 : context.Token.GetSeriesColor(colorIdx);
 
-            // Soft word bounding pill
+            // Soft word bounding pill + subtle bottom accent underline (2 vector layers per word)
             context.AddLayer(ChartPathBuilder.CreateRectLayer(
                 bestX,
                 bestY,
@@ -166,37 +166,29 @@ public sealed class WordCloudChart : ChartCanvasBase
                 boxH,
                 vw,
                 vh,
-                baseColor.WithAlpha(0.18f),
+                baseColor.WithAlpha(0.14f),
                 radius: boxH * 0.35f,
-                strokeColor: baseColor,
-                strokeWidth: 1.2f));
+                strokeColor: baseColor.WithAlpha(0.65f),
+                strokeWidth: 1.1f));
 
-            // Stylized proportional glyph-bar silhouette + underline inside the word pill
-            var innerPad = 5f;
+            var innerPad = 6f;
             var innerW = MathF.Max(6f, boxW - innerPad * 2f);
-            var underlineY = bestY + boxH - 4f;
+            var underlineY = bestY + boxH - 2.5f;
             Span<(float X, float Y)> underlinePts = [(bestX + innerPad, underlineY), (bestX + innerPad + innerW, underlineY)];
-            context.AddLayer(ChartPathBuilder.CreateLineLayer(underlinePts, vw, vh, baseColor, strokeWidth: Math.Clamp(fontPx * 0.12f, 1.4f, 3.2f)));
+            context.AddLayer(ChartPathBuilder.CreateLineLayer(underlinePts, vw, vh, baseColor.WithAlpha(0.7f), strokeWidth: Math.Clamp(fontPx * 0.09f, 1.2f, 2.4f)));
 
-            var glyphCount = Math.Clamp(datum.Text.Length, 2, 10);
-            var segW = innerW / glyphCount;
-            var barH = MathF.Max(3f, boxH * 0.34f);
-            var barY = bestY + (boxH - barH) * 0.42f;
-            for (var g = 0; g < glyphCount; g++)
-            {
-                var hScale = 0.6f + 0.4f * (((datum.Text[g % datum.Text.Length] + g * 7) % 5) / 4f);
-                var gh = barH * hScale;
-                context.AddLayer(ChartPathBuilder.CreateRectLayer(
-                    bestX + innerPad + g * segW + 1f,
-                    barY + (barH - gh) * 0.5f,
-                    MathF.Max(2f, segW - 2f),
-                    gh,
-                    vw,
-                    vh,
-                    baseColor,
-                    radius: 1f,
-                    opacity: 0.85f));
-            }
+            // Actual GPU-rendered word text sized proportionally to weight
+            var renderedFont = Math.Clamp(fontPx * 0.78f, 10f, 22f);
+            context.AddTextAnnotation(
+                bestX + boxW * 0.5f,
+                bestY + boxH * 0.48f,
+                datum.Text,
+                renderedFont,
+                baseColor,
+                ChartTextAlign.Center,
+                fontWeight: renderedFont >= 15f ? 700 : 600,
+                maxWidth: MathF.Max(20f, boxW - 4f),
+                boxHeight: boxH);
 
             var seriesKey = string.IsNullOrEmpty(datum.Category) ? "Words" : datum.Category!;
             var tip = new ChartTooltipInfo(datum.Text, seriesKey, LinearScale.FormatValue(datum.Weight), bestX + boxW * 0.5f, bestY);

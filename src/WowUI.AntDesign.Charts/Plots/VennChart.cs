@@ -141,6 +141,21 @@ public sealed class VennChart : ChartCanvasBase
                 strokeColor: color,
                 strokeWidth: 2f));
 
+            var dx = cx - plot.CenterX;
+            var dy = cy - plot.CenterY;
+            var dist = MathF.Sqrt(dx * dx + dy * dy);
+            var lblX = dist > 1f ? cx + (dx / dist) * (r * 0.34f) : cx;
+            var lblY = dist > 1f ? cy + (dy / dist) * (r * 0.34f) : cy;
+            context.AddTextAnnotation(
+                lblX,
+                lblY,
+                s.Label,
+                10.5f,
+                context.Token.TitleColor,
+                ChartTextAlign.Center,
+                fontWeight: 600,
+                maxWidth: r * 1.5f);
+
             var tip = new ChartTooltipInfo(s.Label, s.Id, LinearScale.FormatValue(s.Size), cx, cy);
             context.AddPointHitRegion(cx, cy, r * 0.72f, tip, s.Id);
         }
@@ -182,6 +197,15 @@ public sealed class VennChart : ChartCanvasBase
                 strokeWidth: 1.5f));
 
             var tip = new ChartTooltipInfo(label, "Intersection", LinearScale.FormatValue(inter.Size), ix, iy);
+            context.AddTextAnnotation(
+                ix,
+                iy - 10f,
+                LinearScale.FormatValue(inter.Size),
+                9.5f,
+                context.Token.TitleColor,
+                ChartTextAlign.Center,
+                fontWeight: 600,
+                maxWidth: 38f);
             context.AddPointHitRegion(ix, iy, 12f, tip, inter.Sets[0]);
         }
     }

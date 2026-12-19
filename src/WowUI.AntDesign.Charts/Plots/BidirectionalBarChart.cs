@@ -131,6 +131,7 @@ public sealed class BidirectionalBarChart : ChartCanvasBase
             }
         }
 
+        context.YAxisIsCategorical = true;
         for (var i = 0; i < categories.Count; i++)
         {
             context.AddYAxisLabel(categories[i]);

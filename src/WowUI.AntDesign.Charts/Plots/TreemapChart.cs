@@ -272,6 +272,21 @@ public sealed class TreemapChart : ChartCanvasBase
             strokeColor: context.Token.PlotBackgroundColor,
             strokeWidth: 1f));
 
+        if (w >= 38f && h >= 18f)
+        {
+            var labelText = h >= 34f && w >= 66f ? $"{node.Label} ({LinearScale.FormatValue(value)})" : node.Label;
+            context.AddTextAnnotation(
+                x + w * 0.5f,
+                y + h * 0.5f,
+                labelText,
+                10.5f,
+                new ColorRgba(255, 255, 255, 255),
+                ChartTextAlign.Center,
+                fontWeight: 600,
+                maxWidth: MathF.Max(24f, w - 6f),
+                boxHeight: MathF.Max(14f, h - 4f));
+        }
+
         var tip = new ChartTooltipInfo(node.Label, node.Tag ?? seriesKey, LinearScale.FormatValue(value), x + w * 0.5f, y + h * 0.5f);
         context.AddHitRegion(new ChartHitRegion(x, y, w, h, tip, seriesKey));
     }

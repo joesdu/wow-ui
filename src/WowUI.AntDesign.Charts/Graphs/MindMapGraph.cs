@@ -164,6 +164,17 @@ public sealed class MindMapGraph : ChartCanvasBase
             strokeColor: context.Token.PlotBackgroundColor,
             strokeWidth: 1.5f));
 
+        context.AddTextAnnotation(
+            rootCx,
+            rootCy,
+            root.Label,
+            10.5f,
+            new ColorRgba(255, 255, 255, 255),
+            ChartTextAlign.Center,
+            fontWeight: 600,
+            maxWidth: MathF.Max(20f, rootW - 6f),
+            boxHeight: rootH);
+
         var rootTip = new ChartTooltipInfo(root.Label, root.Tag ?? "Root", root.Subtitle ?? $"{rightBranches.Count + leftBranches.Count} branches", rootCx, rootCy);
         context.AddHitRegion(new ChartHitRegion(rootCx - rootW * 0.5f, rootCy - rootH * 0.5f, rootW, rootH, rootTip, root.Id));
         _ = maxSideDepth;
@@ -277,6 +288,17 @@ public sealed class MindMapGraph : ChartCanvasBase
 
         var accentX = dir > 0f ? rx : rx + boxW - 3f;
         context.AddLayer(ChartPathBuilder.CreateRectLayer(accentX, ry, 3f, boxH, vw, vh, branchColor, radius: 1.5f));
+
+        context.AddTextAnnotation(
+            cx + (dir > 0f ? 1.5f : -1.5f),
+            cy,
+            node.Label,
+            depth == 1 ? 10f : 9f,
+            context.Token.TitleColor,
+            ChartTextAlign.Center,
+            fontWeight: depth == 1 ? 600 : 400,
+            maxWidth: MathF.Max(16f, boxW - 6f),
+            boxHeight: boxH);
 
         var tip = new ChartTooltipInfo(
             node.Label,

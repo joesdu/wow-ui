@@ -1,6 +1,7 @@
 using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -19,6 +20,7 @@ public sealed class ChartRenderContext
     private readonly HashSet<string> _registeredLegendKeys = new(StringComparer.Ordinal);
     private readonly List<string> _xAxisLabels = new(12);
     private readonly List<string> _yAxisLabels = new(8);
+    private readonly List<ChartTextAnnotation> _textAnnotations = new(16);
     private readonly HashSet<string> _hiddenSeries;
 
     internal ChartRenderContext(
@@ -60,6 +62,12 @@ public sealed class ChartRenderContext
     /// <summary>Optional concise summary readout rendered below/beside the canvas (e.g. Liquid or Gauge percentage).</summary>
     public string? SummaryText { get; private set; }
 
+    /// <summary>When <see langword="true"/>, Y-axis labels map top-to-bottom across categorical bands rather than bottom-to-top numeric ticks.</summary>
+    public bool YAxisIsCategorical { get; set; }
+
+    /// <summary>When <see langword="true"/>, suppresses the bottom-left summary strip because the chart displays its KPI readout inside the canvas.</summary>
+    public bool SuppressBottomSummary { get; set; }
+
     /// <summary>Accumulated GPU vector path layers in paint order.</summary>
     public IReadOnlyList<VectorPathLayer> Layers => _layers;
 
@@ -74,6 +82,9 @@ public sealed class ChartRenderContext
 
     /// <summary>Ordered Y-axis labels emitted by the chart.</summary>
     public IReadOnlyList<string> YAxisLabels => _yAxisLabels;
+
+    /// <summary>Positioned text annotations rendered cleanly on top of the vector canvas.</summary>
+    public IReadOnlyList<ChartTextAnnotation> TextAnnotations => _textAnnotations;
 
     /// <summary>Returns <see langword="true"/> when <paramref name="seriesKey"/> has not been hidden via legend toggle.</summary>
     public bool IsSeriesVisible(string seriesKey)
@@ -140,6 +151,35 @@ public sealed class ChartRenderContext
     /// <summary>Sets an optional concise summary readout text (e.g. <c>65%</c>).</summary>
     public void SetSummaryText(string? text) => SummaryText = text;
 
+    /// <summary>Appends a positioned GPU text annotation overlaid on top of the vector canvas.</summary>
+    public void AddTextAnnotation(in ChartTextAnnotation annotation)
+    {
+        if (!string.IsNullOrWhiteSpace(annotation.Text)
+            && float.IsFinite(annotation.X)
+            && float.IsFinite(annotation.Y))
+        {
+            _textAnnotations.Add(annotation);
+        }
+    }
+
+    /// <summary>Appends a positioned GPU text annotation at (<paramref name="x"/>, <paramref name="y"/>) in canvas coordinates.</summary>
+    public void AddTextAnnotation(
+        float x,
+        float y,
+        string text,
+        float fontSize,
+        ColorRgba color,
+        ChartTextAlign align = ChartTextAlign.Center,
+        int fontWeight = 400,
+        float maxWidth = 0f,
+        float boxHeight = 0f)
+    {
+        if (!string.IsNullOrWhiteSpace(text) && float.IsFinite(x) && float.IsFinite(y))
+        {
+            _textAnnotations.Add(new ChartTextAnnotation(x, y, text, fontSize, color, align, fontWeight, maxWidth, boxHeight));
+        }
+    }
+
     internal VectorPathLayer[] ToLayerArray() => _layers.Count == 0 ? [] : _layers.ToArray();
 
     internal ChartHitRegion[] ToHitRegionArray() => _hitRegions.Count == 0 ? [] : _hitRegions.ToArray();
@@ -149,6 +189,8 @@ public sealed class ChartRenderContext
     internal string[] ToXAxisLabelArray() => _xAxisLabels.Count == 0 ? [] : _xAxisLabels.ToArray();
 
     internal string[] ToYAxisLabelArray() => _yAxisLabels.Count == 0 ? [] : _yAxisLabels.ToArray();
+
+    internal ChartTextAnnotation[] ToTextAnnotationArray() => _textAnnotations.Count == 0 ? [] : _textAnnotations.ToArray();
 }
 
 /// <summary>
@@ -175,9 +217,15 @@ public abstract class ChartCanvasBase : DeclarativeComponent
     private readonly Signal<ChartLegendItem[]> _legendItemsSig = new([]);
     private readonly Signal<string[]> _xAxisLabelsSig = new([]);
     private readonly Signal<string[]> _yAxisLabelsSig = new([]);
+    private readonly Signal<ChartTextAnnotation[]> _textAnnotationsSig = new([]);
+    private readonly Signal<ChartPlotBounds> _plotBoundsSig = new(new ChartPlotBounds(42f, 16f, 422f, 264f));
+    private readonly Signal<bool> _yAxisIsCategoricalSig = new(false);
+    private readonly Signal<bool> _suppressSummarySig = new(false);
     private readonly Signal<string?> _summaryTextSig = new(null);
 
     private readonly HashSet<string> _hiddenSeries = new(StringComparer.Ordinal);
+    private readonly NodeRef _stageRef = new();
+    private readonly NodeRef _tooltipRef = new();
     private ThemeConfig? _themeConfig;
     private VectorPathLayer[] _lastRenderedLayers = [];
     private ChartHitRegion[] _hitRegions = [];
@@ -286,6 +334,9 @@ public abstract class ChartCanvasBase : DeclarativeComponent
 
     /// <summary>Most recently generated Y-axis tick labels.</summary>
     public IReadOnlyList<string> YAxisLabels => _yAxisLabelsSig.Value;
+
+    /// <summary>Most recently generated positioned canvas text annotations.</summary>
+    public IReadOnlyList<ChartTextAnnotation> TextAnnotations => _textAnnotationsSig.Value;
 
     /// <summary>Mounted GPU <see cref="ElementTag.Path"/> node holding this chart's <see cref="NodeVectorPathSpec"/>.</summary>
     public NodeId CanvasNode => _canvasNode;
@@ -430,6 +481,9 @@ public abstract class ChartCanvasBase : DeclarativeComponent
         var legendItems = ctx.ToLegendArray();
         var xLabels = ctx.ToXAxisLabelArray();
         var yLabels = ctx.ToYAxisLabelArray();
+        var annotations = ctx.ToTextAnnotationArray();
+        var yCategorical = ctx.YAxisIsCategorical;
+        var suppressSummary = ctx.SuppressBottomSummary;
         var summary = ctx.SummaryText;
 
         _lastRenderedLayers = layers;
@@ -440,6 +494,10 @@ public abstract class ChartCanvasBase : DeclarativeComponent
             _legendItemsSig.Value = legendItems;
             _xAxisLabelsSig.Value = xLabels;
             _yAxisLabelsSig.Value = yLabels;
+            _textAnnotationsSig.Value = annotations;
+            _plotBoundsSig.Value = plot;
+            _yAxisIsCategoricalSig.Value = yCategorical;
+            _suppressSummarySig.Value = suppressSummary;
             _summaryTextSig.Value = summary;
             return (byte)0;
         });
@@ -452,7 +510,7 @@ public abstract class ChartCanvasBase : DeclarativeComponent
 
     /// <summary>Returns inner plot margins (<c>Left, Top, Right, Bottom</c>) in logical pixels.</summary>
     protected virtual (float Left, float Top, float Right, float Bottom) GetPlotPadding()
-        => ShowAxes ? (32f, 16f, 16f, 22f) : (8f, 8f, 8f, 8f);
+        => ShowAxes ? (42f, 16f, 16f, 18f) : (8f, 8f, 8f, 8f);
 
     /// <inheritdoc />
     protected override void BuildStyles(StyleSheetBuilder css, in AliasToken token)
@@ -521,6 +579,7 @@ public abstract class ChartCanvasBase : DeclarativeComponent
                         .Child(Ui.Dynamic(() => BuildLegendChips())));
 
                 c.Div("wow-chart-stage")
+                    .Ref(_stageRef)
                     .StyleWhen(s =>
                     {
                         var t = ChartToken;
@@ -528,16 +587,50 @@ public abstract class ChartCanvasBase : DeclarativeComponent
                          .Background(t.PlotBackgroundColor)
                          .BorderRadius(MathF.Max(2f, t.BorderRadius - 2f));
                     })
-                    .Child(Ui.Component(() => new ChartVectorSurface(this)));
+                    .Children(stage =>
+                    {
+                        stage.Component(() => new ChartVectorSurface(this));
+                        stage.If(
+                            () => ShowTooltip && ActiveTooltip.Value is not null,
+                            () => Ui.Div("wow-chart-tooltip")
+                                .Ref(_tooltipRef)
+                                .Boundary(NodeBoundaryFlags.IgnoreHitTest)
+                                .StyleWhen(s =>
+                                {
+                                    var t = ChartToken;
+                                    s.FlexRow()
+                                     .Gap(8f)
+                                     .AlignCenter()
+                                     .Padding(4f, 8f)
+                                     .Background(t.TooltipBackgroundColor)
+                                     .Border(1f, t.TooltipBorderColor)
+                                     .BorderRadius(t.Alias.BorderRadiusSM);
+                                })
+                                .Children(
+                                    Ui.Text(() => ActiveTooltip.Value?.Title ?? string.Empty)
+                                        .Class("wow-chart-tooltip-title")
+                                        .StyleWhen(s => s.Color(ChartToken.TooltipTextColor).FontSize(12f).FontWeight(600)),
+                                    Ui.Text(() => FormatTooltipDetail(ActiveTooltip.Value))
+                                        .Class("wow-chart-tooltip-value")
+                                        .StyleWhen(s => s.Color(ChartToken.LabelColor).FontSize(12f))));
+                        stage.Component(() => new ChartOverlaySurface(this));
+                    });
 
                 c.If(
                     () => ShowAxes && _xAxisLabelsSig.Value.Length > 0,
                     () => Ui.Div("wow-chart-axis-strip")
-                        .Style(s => s.FlexRow().Gap(6f).AlignCenter())
+                        .StyleWhen(s =>
+                        {
+                            var plot = _plotBoundsSig.Value;
+                            var rightPad = MathF.Max(0f, Width - plot.Right);
+                            s.FlexRow()
+                             .AlignCenter()
+                             .Padding(new CssEdgeInsets(CssLength.Zero, CssLength.Px(rightPad), CssLength.Zero, CssLength.Px(plot.Left)));
+                        })
                         .Child(Ui.Dynamic(() => BuildAxisStrip())));
 
                 c.If(
-                    () => !string.IsNullOrEmpty(_summaryTextSig.Value),
+                    () => !_suppressSummarySig.Value && !string.IsNullOrEmpty(_summaryTextSig.Value),
                     () => Ui.Text(() => _summaryTextSig.Value)
                         .Class("wow-chart-summary")
                         .StyleWhen(s =>
@@ -545,28 +638,6 @@ public abstract class ChartCanvasBase : DeclarativeComponent
                             var t = ChartToken;
                             s.Color(t.LabelColor).FontSize(t.Alias.FontSizeSM);
                         }));
-
-                c.If(
-                    () => ShowTooltip && ActiveTooltip.Value is not null,
-                    () => Ui.Div("wow-chart-tooltip")
-                        .StyleWhen(s =>
-                        {
-                            var t = ChartToken;
-                            s.FlexRow()
-                             .Gap(8f)
-                             .AlignCenter()
-                             .Padding(4f, 8f)
-                             .Background(t.TooltipBackgroundColor)
-                             .Border(1f, t.TooltipBorderColor)
-                             .BorderRadius(t.Alias.BorderRadiusSM);
-                        })
-                        .Children(
-                            Ui.Text(() => ActiveTooltip.Value?.Title ?? string.Empty)
-                                .Class("wow-chart-tooltip-title")
-                                .StyleWhen(s => s.Color(ChartToken.TooltipTextColor).FontSize(12f).FontWeight(600)),
-                            Ui.Text(() => FormatTooltipDetail(ActiveTooltip.Value))
-                                .Class("wow-chart-tooltip-value")
-                                .StyleWhen(s => s.Color(ChartToken.LabelColor).FontSize(12f))));
             });
     }
 
@@ -612,9 +683,14 @@ public abstract class ChartCanvasBase : DeclarativeComponent
         {
             for (var i = 0; i < labels.Length; i += stride)
             {
-                b.Text(labels[i])
-                    .Class("wow-chart-axis-label")
-                    .Style(s => s.Color(token.LabelColor).FontSize(11f).FlexGrow(1f));
+                var labelText = labels[i];
+                b.Div("wow-chart-axis-slot", slot =>
+                {
+                    slot.Text(labelText)
+                        .Class("wow-chart-axis-label")
+                        .Style(s => s.Color(token.LabelColor).FontSize(10.5f));
+                })
+                .Style(s => s.FlexRow().JustifyCenter().AlignCenter().FlexGrow(1f));
             }
         });
     }
@@ -722,6 +798,209 @@ public abstract class ChartCanvasBase : DeclarativeComponent
             }
 
             return (pointerX, pointerY);
+        }
+    }
+
+    /// <summary>
+    /// Internal non-hit-testing overlay surface inside <c>.wow-chart-stage</c> that configures
+    /// relative positioning on the stage, renders Y-axis tick labels and positioned
+    /// <see cref="ChartTextAnnotation"/>s, and anchors the floating <c>.wow-chart-tooltip</c> card.
+    /// </summary>
+    private sealed class ChartOverlaySurface(ChartCanvasBase owner) : WowComponent
+    {
+        protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+        {
+            var arena = ctx.Arena;
+            var scheduler = ReactiveScheduler.Current;
+            var overlayRoot = ctx.CreateElement(ElementTag.Div, "chart-text-overlay");
+            arena.SetBoundaries(overlayRoot, NodeBoundaryFlags.IgnoreHitTest);
+
+            ref var ovExt = ref LayoutStyleTable.Edit(arena, overlayRoot);
+            ovExt.Position = PositionType.Absolute;
+            ovExt.SetInset(LayoutLength.Px(0f));
+            ovExt.SetOverflow(OverflowMode.Hidden);
+            ovExt.SetZIndex(10);
+
+            var stageNode = owner._stageRef.Current;
+            if (!stageNode.IsNone && arena.IsAlive(stageNode))
+            {
+                LayoutStyleTable.Edit(arena, stageNode).Position = PositionType.Relative;
+            }
+
+            // Effect 1: Rebuild Y-axis labels and canvas text annotations whenever chart geometry updates
+            disposables.Add(new ReactiveEffect(() =>
+            {
+                if (!arena.IsAlive(overlayRoot))
+                {
+                    return;
+                }
+
+                // Destroy previous children cleanly before mounting updated labels
+                var child = arena.GetTopology(overlayRoot).FirstChild;
+                while (!child.IsNone)
+                {
+                    var next = arena.GetTopology(child).NextSibling;
+                    arena.DestroySubtree(child);
+                    child = next;
+                }
+
+                var stageNow = owner._stageRef.Current;
+                if (!stageNow.IsNone && arena.IsAlive(stageNow))
+                {
+                    LayoutStyleTable.Edit(arena, stageNow).Position = PositionType.Relative;
+                }
+
+                var token = owner.ChartToken;
+                var plot = owner._plotBoundsSig.Value;
+                var showAxes = owner.ShowAxes;
+                var yLabels = owner._yAxisLabelsSig.Value;
+                var yCategorical = owner._yAxisIsCategoricalSig.Value;
+                var annotations = owner._textAnnotationsSig.Value;
+                var canvasW = MathF.Max(1f, owner.Width);
+                var canvasH = MathF.Max(1f, owner.Height);
+
+                // 1. Render Y-axis tick/category labels aligned to plot gridlines/bands in viewBox-proportional % coords
+                if (showAxes && yLabels.Length > 0 && plot.Left >= 18f)
+                {
+                    var yColPct = Math.Clamp((plot.Left - 5f) / canvasW * 100f, 4f, 45f);
+                    var yCount = yLabels.Length;
+                    for (var i = 0; i < yCount; i++)
+                    {
+                        float centerY;
+                        if (yCategorical)
+                        {
+                            centerY = plot.Top + ((i + 0.5f) / yCount) * plot.Height;
+                        }
+                        else
+                        {
+                            var frac = yCount > 1 ? i / (float)(yCount - 1) : 0.5f;
+                            centerY = plot.Bottom - frac * plot.Height;
+                        }
+
+                        var topPct = Math.Clamp(centerY / canvasH * 100f, 0f, 100f);
+                        var slotNode = arena.CreateNode(ElementTag.Div, "chart-y-tick");
+                        arena.SetBoundaries(slotNode, NodeBoundaryFlags.IgnoreHitTest);
+                        ref var sExt = ref LayoutStyleTable.Edit(arena, slotNode);
+                        sExt.Position = PositionType.Absolute;
+                        sExt.InsetLeft = LayoutLength.Px(2f);
+                        sExt.InsetTop = LayoutLength.Percent(topPct);
+                        sExt.Width = LayoutLength.Percent(yColPct);
+                        sExt.HasJustifyContent = true;
+                        sExt.JustifyContent = JustifyContent.End;
+                        sExt.HasAlignItems = true;
+                        sExt.AlignItems = AlignItems.Center;
+                        sExt.SetOverflow(OverflowMode.Hidden);
+                        StyleResolver.SetInlineStyle(arena, slotNode, new StyleDeclaration
+                        {
+                            IsFlexRow = true,
+                            Height = 14f,
+                            Margin = new EdgeInsets(-7f, 0f, 0f, 0f)
+                        });
+                        arena.AppendChild(overlayRoot, slotNode);
+
+                        var txtNode = arena.CreateNode(ElementTag.Text, "chart-y-tick-text");
+                        arena.SetBoundaries(txtNode, NodeBoundaryFlags.IgnoreHitTest);
+                        arena.SetText(txtNode, yLabels[i]);
+                        StyleResolver.SetInlineStyle(arena, txtNode, new StyleDeclaration
+                        {
+                            FontSize = 10f,
+                            Color = token.LabelColor
+                        });
+                        arena.AppendChild(slotNode, txtNode);
+                    }
+                }
+
+                // 2. Render positioned canvas text annotations using viewBox-proportional % coordinates
+                // so overlaid labels track DrawPath viewBox scaling accurately under any container height/width.
+                for (var i = 0; i < annotations.Length; i++)
+                {
+                    var ann = annotations[i];
+                    var boxH = ann.BoxHeight > 0f ? ann.BoxHeight : MathF.Max(14f, ann.FontSize * 1.35f);
+                    var estW = ann.MaxWidth > 0f
+                        ? ann.MaxWidth
+                        : MathF.Min(canvasW, MathF.Max(20f, ann.Text.Length * ann.FontSize * 0.62f + 8f));
+                    var leftX = ann.Align switch
+                    {
+                        ChartTextAlign.Left => ann.X,
+                        ChartTextAlign.Right => ann.X - estW,
+                        _ => ann.X - estW * 0.5f
+                    };
+                    var leftPct = Math.Clamp(leftX / canvasW * 100f, 0f, 100f);
+                    var widthPct = Math.Clamp(estW / canvasW * 100f, 1f, 100f - leftPct);
+                    var centerYPct = Math.Clamp(ann.Y / canvasH * 100f, 0f, 100f);
+
+                    var wrap = arena.CreateNode(ElementTag.Div, "chart-ann");
+                    arena.SetBoundaries(wrap, NodeBoundaryFlags.IgnoreHitTest);
+                    ref var wExt = ref LayoutStyleTable.Edit(arena, wrap);
+                    wExt.Position = PositionType.Absolute;
+                    wExt.InsetLeft = LayoutLength.Percent(leftPct);
+                    wExt.InsetTop = LayoutLength.Percent(centerYPct);
+                    wExt.Width = LayoutLength.Percent(widthPct);
+                    wExt.HasJustifyContent = true;
+                    wExt.JustifyContent = ann.Align switch
+                    {
+                        ChartTextAlign.Left => JustifyContent.Start,
+                        ChartTextAlign.Right => JustifyContent.End,
+                        _ => JustifyContent.Center
+                    };
+                    wExt.HasAlignItems = true;
+                    wExt.AlignItems = AlignItems.Center;
+                    wExt.SetOverflow(OverflowMode.Hidden);
+                    StyleResolver.SetInlineStyle(arena, wrap, new StyleDeclaration
+                    {
+                        IsFlexRow = true,
+                        Height = boxH,
+                        Margin = new EdgeInsets(-boxH * 0.5f, 0f, 0f, 0f)
+                    });
+                    arena.AppendChild(overlayRoot, wrap);
+
+                    var txt = arena.CreateNode(ElementTag.Text, "chart-ann-text");
+                    arena.SetBoundaries(txt, NodeBoundaryFlags.IgnoreHitTest);
+                    arena.SetText(txt, ann.Text);
+                    StyleResolver.SetInlineStyle(arena, txt, new StyleDeclaration
+                    {
+                        FontSize = ann.FontSize,
+                        FontWeight = ann.FontWeight,
+                        Color = ann.Color
+                    });
+                    arena.AppendChild(wrap, txt);
+                }
+
+                StyleResolver.ResolveTree(arena, overlayRoot);
+                arena.MarkDirty(overlayRoot, DirtyFlags.Layout | DirtyFlags.Paint);
+            }, scheduler));
+
+            // Effect 2: Anchor floating .wow-chart-tooltip inside .wow-chart-stage near hovered point
+            disposables.Add(new ReactiveEffect(() =>
+            {
+                var tip = owner.ActiveTooltip.Value;
+                var show = owner.ShowTooltip;
+                var canvasW = MathF.Max(1f, owner.Width);
+                var canvasH = MathF.Max(1f, owner.Height);
+                if (!show || tip is null) return;
+
+                var tipNode = owner._tooltipRef.Current;
+                if (tipNode.IsNone || !arena.IsAlive(tipNode)) return;
+
+                const float estTipW = 148f;
+                const float estTipH = 28f;
+                var left = tip.AnchorX + 10f;
+                if (left + estTipW > canvasW - 4f)
+                {
+                    left = tip.AnchorX - estTipW - 10f;
+                }
+                left = Math.Clamp(left, 4f, MathF.Max(4f, canvasW - estTipW - 4f));
+                var top = Math.Clamp(tip.AnchorY - estTipH - 8f, 4f, MathF.Max(4f, canvasH - estTipH - 4f));
+
+                ref var tipExt = ref LayoutStyleTable.Edit(arena, tipNode);
+                tipExt.Position = PositionType.Absolute;
+                tipExt.InsetLeft = LayoutLength.Percent(Math.Clamp(left / canvasW * 100f, 1f, 65f));
+                tipExt.InsetTop = LayoutLength.Percent(Math.Clamp(top / canvasH * 100f, 2f, 80f));
+                tipExt.SetZIndex(20);
+                arena.MarkDirty(tipNode, DirtyFlags.Layout | DirtyFlags.Paint);
+            }, scheduler));
+
+            return overlayRoot;
         }
     }
 

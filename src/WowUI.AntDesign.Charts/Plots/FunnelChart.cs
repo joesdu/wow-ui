@@ -128,6 +128,21 @@ public sealed class FunnelChart : ChartCanvasBase
                 ];
                 context.AddLayer(ChartPathBuilder.CreatePolygonLayer(quad, vw, vh, color));
                 var maxW = MathF.Max(topW, botW);
+                var midW = (topW + botW) * 0.5f;
+                if (stageLen >= 14f && midW >= 34f)
+                {
+                    var stageLabel = midW >= 82f ? $"{cat} {FormatPercent(ratio)}" : FormatPercent(ratio);
+                    context.AddTextAnnotation(
+                        plot.CenterX,
+                        y0 + stageLen * 0.5f,
+                        stageLabel,
+                        10.5f,
+                        new WowUI.Style.ColorRgba(255, 255, 255, 255),
+                        ChartTextAlign.Center,
+                        fontWeight: 600,
+                        maxWidth: MathF.Max(28f, midW - 8f),
+                        boxHeight: stageLen);
+                }
                 var tip = new ChartTooltipInfo(cat, "Conversion", formatted, plot.CenterX, y0 + stageLen * 0.5f);
                 context.AddHitRegion(new ChartHitRegion(plot.CenterX - maxW * 0.5f, y0, maxW, stageLen, tip, cat));
             }

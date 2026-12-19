@@ -42,6 +42,10 @@ public sealed class BulletChart : ChartCanvasBase
     }
 
     /// <inheritdoc />
+    protected override (float Left, float Top, float Right, float Bottom) GetPlotPadding()
+        => ShowAxes ? (54f, 16f, 16f, 18f) : (8f, 8f, 8f, 8f);
+
+    /// <inheritdoc />
     protected override void BuildChart(ChartRenderContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -65,6 +69,7 @@ public sealed class BulletChart : ChartCanvasBase
 
         var titles = new List<string>(data.Count);
         var maxVal = 0.0;
+        context.YAxisIsCategorical = true;
         for (var i = 0; i < data.Count; i++)
         {
             var d = data[i];

@@ -194,6 +194,49 @@ public sealed class DendrogramGraph : ChartCanvasBase
             strokeColor: color,
             strokeWidth: 1.8f));
 
+        if (isLeaf)
+        {
+            if (horizontal)
+            {
+                context.AddTextAnnotation(
+                    x - nodeR - 4f,
+                    y,
+                    node.Label,
+                    9f,
+                    context.Token.TitleColor,
+                    ChartTextAlign.Right,
+                    fontWeight: 500,
+                    maxWidth: 68f,
+                    boxHeight: 14f);
+            }
+            else
+            {
+                context.AddTextAnnotation(
+                    x,
+                    y + nodeR + 8f,
+                    node.Label,
+                    9f,
+                    context.Token.TitleColor,
+                    ChartTextAlign.Center,
+                    fontWeight: 500,
+                    maxWidth: 58f,
+                    boxHeight: 14f);
+            }
+        }
+        else if (depth > 0)
+        {
+            context.AddTextAnnotation(
+                x,
+                y - nodeR - 7f,
+                node.Label,
+                8.5f,
+                context.Token.LabelColor,
+                ChartTextAlign.Center,
+                fontWeight: 500,
+                maxWidth: 66f,
+                boxHeight: 12f);
+        }
+
         var tip = new ChartTooltipInfo(
             node.Label,
             isLeaf ? "Leaf" : $"Cluster L{depth}",

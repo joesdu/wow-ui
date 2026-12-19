@@ -139,6 +139,20 @@ public sealed class IndentedTreeGraph : ChartCanvasBase
             // Leading tree bullet / expand dot
             context.AddLayer(ChartPathBuilder.CreateCircleLayer(x + 7f, y + h * 0.5f, 2.8f, vw, vh, color));
 
+            if (w >= 26f && h >= 10f)
+            {
+                context.AddTextAnnotation(
+                    x + 14f,
+                    y + h * 0.5f,
+                    node.Label,
+                    Math.Clamp(h * 0.58f, 8.5f, 10.5f),
+                    context.Token.TitleColor,
+                    ChartTextAlign.Left,
+                    fontWeight: depth == 0 ? 600 : 400,
+                    maxWidth: MathF.Max(14f, w - 18f),
+                    boxHeight: h);
+            }
+
             var tip = new ChartTooltipInfo(
                 node.Label,
                 node.Tag ?? $"Depth {depth}",

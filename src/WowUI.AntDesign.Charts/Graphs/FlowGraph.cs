@@ -299,6 +299,16 @@ internal static class LayeredGraphRenderer
                     radius: 6f,
                     strokeColor: context.Token.GetSeriesColor(visibleNodes[s].ColorIdx),
                     strokeWidth: 1f));
+                context.AddTextAnnotation(
+                    midX,
+                    midY,
+                    edge.Label,
+                    8.5f,
+                    context.Token.LabelColor,
+                    ChartTextAlign.Center,
+                    fontWeight: 500,
+                    maxWidth: MathF.Max(16f, pillW - 4f),
+                    boxHeight: pillH);
             }
 
             var edgeTitle = $"{visibleNodes[s].Node.Label} -> {visibleNodes[t].Node.Label}";
@@ -332,6 +342,17 @@ internal static class LayeredGraphRenderer
 
             // Left status bar accent inside node card
             context.AddLayer(ChartPathBuilder.CreateRectLayer(rx, ry, 4f, cardH, vw, vh, color, radius: 2f));
+
+            context.AddTextAnnotation(
+                cx + 2f,
+                cy,
+                node.Label,
+                Math.Clamp(cardH * 0.38f, 9f, 11f),
+                context.Token.TitleColor,
+                ChartTextAlign.Center,
+                fontWeight: 600,
+                maxWidth: MathF.Max(16f, cardW - 8f),
+                boxHeight: cardH);
 
             var detail = !string.IsNullOrEmpty(node.Subtitle)
                 ? node.Subtitle!

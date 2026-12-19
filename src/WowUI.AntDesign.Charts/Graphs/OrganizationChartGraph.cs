@@ -183,15 +183,27 @@ public sealed class OrganizationChartGraph : ChartCanvasBase
             strokeColor: color,
             strokeWidth: 1.4f));
 
+        var stripeH = MathF.Min(5f, cardH * 0.25f);
         context.AddLayer(ChartPathBuilder.CreateRectLayer(
             rx,
             top,
             cardW,
-            MathF.Min(5f, cardH * 0.25f),
+            stripeH,
             vw,
             vh,
             color,
             radius: 2f));
+
+        context.AddTextAnnotation(
+            cx,
+            top + stripeH + (cardH - stripeH) * 0.5f,
+            node.Label,
+            Math.Clamp(cardH * 0.34f, 8.5f, 10.5f),
+            context.Token.TitleColor,
+            ChartTextAlign.Center,
+            fontWeight: depth == 0 ? 600 : 500,
+            maxWidth: MathF.Max(16f, cardW - 6f),
+            boxHeight: MathF.Max(12f, cardH - stripeH));
 
         var subtitle = !string.IsNullOrEmpty(node.Subtitle)
             ? node.Subtitle!

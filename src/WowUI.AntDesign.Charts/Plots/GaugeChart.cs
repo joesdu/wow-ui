@@ -185,6 +185,16 @@ public sealed class GaugeChart : ChartCanvasBase
 
         var formatted = FormatPercent(percent);
         context.SetSummaryText(formatted);
+        context.SuppressBottomSummary = true;
+        context.AddTextAnnotation(
+            cx,
+            MathF.Min(vh - 12f, cy + MathF.Max(20f, radius * 0.46f)),
+            formatted,
+            Math.Clamp(radius * 0.28f, 13f, 20f),
+            context.Token.TitleColor,
+            ChartTextAlign.Center,
+            fontWeight: 700,
+            maxWidth: radius * 1.4f);
         var tip = new ChartTooltipInfo("Gauge", "Value", formatted, cx + cosN * tipLen * 0.5f, cy + sinN * tipLen * 0.5f);
         context.AddHitRegion(new ChartHitRegion(cx - radius, cy - radius, radius * 2f, radius * 2f, tip, "Gauge"));
     }

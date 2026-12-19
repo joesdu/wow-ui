@@ -80,6 +80,7 @@ public sealed class HeatmapChart : ChartCanvasBase
             return;
         }
 
+        context.YAxisIsCategorical = true;
         for (var i = 0; i < xCats.Count; i++) context.AddXAxisLabel(xCats[i]);
         for (var i = 0; i < yCats.Count; i++) context.AddYAxisLabel(yCats[i]);
 

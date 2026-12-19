@@ -122,6 +122,17 @@ public sealed class LiquidChart : ChartCanvasBase
 
         var formatted = FormatPercent(percent);
         context.SetSummaryText(formatted);
+        context.SuppressBottomSummary = true;
+        var readoutColor = percent >= 0.52 ? new ColorRgba(255, 255, 255, 255) : context.Token.TitleColor;
+        context.AddTextAnnotation(
+            cx,
+            cy,
+            formatted,
+            Math.Clamp(innerR * 0.42f, 14f, 26f),
+            readoutColor,
+            ChartTextAlign.Center,
+            fontWeight: 700,
+            maxWidth: innerR * 1.85f);
         var tip = new ChartTooltipInfo("Liquid", "Fill", formatted, cx, cy);
         context.AddHitRegion(new ChartHitRegion(cx - outerR, cy - outerR, outerR * 2f, outerR * 2f, tip, "Liquid"));
     }

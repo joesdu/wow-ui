@@ -71,6 +71,7 @@ public sealed class BarChart : ChartCanvasBase
             return;
         }
 
+        context.YAxisIsCategorical = true;
         for (var c = 0; c < categories.Count; c++)
         {
             context.AddYAxisLabel(categories[c]);

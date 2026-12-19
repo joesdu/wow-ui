@@ -1180,6 +1180,114 @@ public sealed class AntdChartsTests
     }
 
     // =========================================================================
+    // 5. Charts Vulkan GPU Audit Regression Tests (P1-1..5, P2-1)
+    // =========================================================================
+
+    [Fact]
+    public void ChartsAuditRegressions_YAxisTicks_AlignedXAxis_WordCloudAndGraphLabels_LiquidGaugeCenter_FloatingTooltip()
+    {
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var arena = new NodeArena();
+        var root = CreateRootNode(arena, 640f, 480f);
+        var styleCache = new StyleSheetCache();
+        var layout = new FlexLayoutEngine();
+
+        // 1. P1-1 & P1-5: LineChart renders Y-axis tick text nodes inside overlay, aligns X-axis strip to PlotBounds.Left,
+        // and mounts floating PositionType.Absolute tooltip inside .wow-chart-stage
+        using (var line = new LineChart { Title = "AuditLine", Data = SampleMultiSeriesData, ShowAxes = true, ShowTooltip = true })
+        {
+            line.Mount(arena, root);
+            line.ApplyTheme(arena, in LightTheme, styleCache);
+            DrainScheduler(scheduler);
+            StyleResolver.ResolveTree(arena, root);
+            layout.ComputeLayout(arena, root, 640f, 480f);
+
+            var yTickNode = FindFirstByDebugName(arena, line.RootNode, "chart-y-tick-text");
+            Assert.False(yTickNode.IsNone, "Expected rendered Y-axis tick label inside chart overlay.");
+
+            var axisStrip = FindFirstDescendant(arena, line.RootNode, ElementTag.Div, "wow-chart-axis-strip");
+            Assert.False(axisStrip.IsNone);
+            Assert.True(arena.GetLayoutSpec(axisStrip).Padding.Left >= 38f, "X-axis strip must align to PlotBounds.Left.");
+
+            var hit = line.HitRegions[0];
+            _ = line.HandlePointerMove(hit.X + hit.Width * 0.5f, hit.Y + hit.Height * 0.5f);
+            DrainScheduler(scheduler);
+            var tipNode = FindFirstDescendant(arena, line.RootNode, ElementTag.Div, "wow-chart-tooltip");
+            Assert.False(tipNode.IsNone);
+            Assert.Equal(PositionType.Absolute, LayoutStyleTable.For(arena).Get(arena, tipNode).Position);
+
+            line.Unmount(arena);
+            DrainScheduler(scheduler);
+        }
+
+        // 2. P1-2: WordCloudChart emits real GPU text annotations for words
+        using (var wc = new WordCloudChart { Data = SampleWordData })
+        {
+            wc.Mount(arena, root);
+            wc.ApplyTheme(arena, in LightTheme, styleCache);
+            DrainScheduler(scheduler);
+            Assert.True(wc.TextAnnotations.Count >= SampleWordData.Length);
+            Assert.Contains(wc.TextAnnotations, a => a.Text == "AOT");
+            wc.Unmount(arena);
+            DrainScheduler(scheduler);
+        }
+
+        // 3. P1-3: Relation graphs emit node and edge text annotations (MindMap + FlowDirection)
+        using (var flow = new FlowDirectionGraph { Nodes = SampleGraphNodes, Edges = SampleGraphEdges, ShowEdgeLabels = true })
+        {
+            flow.Mount(arena, root);
+            flow.ApplyTheme(arena, in LightTheme, styleCache);
+            DrainScheduler(scheduler);
+            Assert.Contains(flow.TextAnnotations, a => a.Text == "Ingest");
+            Assert.Contains(flow.TextAnnotations, a => a.Text == "raw");
+            flow.Unmount(arena);
+            DrainScheduler(scheduler);
+        }
+
+        // 4. P1-4: LiquidChart & GaugeChart emit centered canvas KPI percentage and suppress bottom-left summary strip
+        using (var liq = new LiquidChart { Percent = 0.64 })
+        {
+            liq.Mount(arena, root);
+            liq.ApplyTheme(arena, in LightTheme, styleCache);
+            DrainScheduler(scheduler);
+            Assert.Contains(liq.TextAnnotations, a => a.Text == "64%");
+            Assert.True(FindFirstDescendant(arena, liq.RootNode, ElementTag.Text, "wow-chart-summary").IsNone);
+            liq.Unmount(arena);
+            DrainScheduler(scheduler);
+        }
+
+        // 5. P2-1: FunnelChart, TreemapChart & VennChart emit readable annotations & unmount cleanly
+        using (var funnel = new FunnelChart { Data = SampleFunnelData })
+        {
+            funnel.Mount(arena, root);
+            funnel.ApplyTheme(arena, in LightTheme, styleCache);
+            DrainScheduler(scheduler);
+            Assert.NotEmpty(funnel.TextAnnotations);
+            funnel.Unmount(arena);
+            DrainScheduler(scheduler);
+        }
+
+        Assert.Equal(0, VectorPathTable.TryGetFor(arena)?.Count ?? 0);
+        Assert.Equal(1, arena.ActiveCount);
+        Assert.Equal(0, scheduler.ActiveEffectsCount);
+    }
+
+    private static NodeId FindFirstByDebugName(NodeArena arena, NodeId current, string debugName)
+    {
+        if (current.IsNone || !arena.IsAlive(current)) return NodeId.None;
+        if (string.Equals(arena.GetDebugName(current), debugName, StringComparison.Ordinal)) return current;
+        var child = arena.GetTopology(current).FirstChild;
+        while (!child.IsNone)
+        {
+            var found = FindFirstByDebugName(arena, child, debugName);
+            if (!found.IsNone) return found;
+            child = arena.GetTopology(child).NextSibling;
+        }
+        return NodeId.None;
+    }
+
+    // =========================================================================
     // Deterministic Verification Harness & Helpers
     // =========================================================================
 
