@@ -5,6 +5,22 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.2.0-beta.3] - 2026-12-20
+
+Maintenance Beta release adding cross-assembly named-slot PE metadata so external NuGet consumers get accurate named-slot completions, hover docs, and typo diagnostics without false `WOW030` errors.
+
+### Added
+
+- **Cross-Assembly Slot Metadata (`WowDeclaredSlotsAttribute`)**: Added `[WowDeclaredSlots]` in `WowUI.Core` and automatic emission in `WowUiCodeEmitter` for `.wowui` components declaring default or named `<slot>` outlets (e.g. `ArcWindow`'s `leading`, `center`, `actions`, `toolbar`, `statusbar` slots).
+
+### Fixed
+
+- **LSP False-Positive `WOW030` on External NuGet Components**: Upgraded `AssemblyMetadataScanner` and `WorkspaceSymbolIndex` in `WowUI.LanguageServer` to decode `[WowDeclaredSlots]` directly from PE metadata (zero-reflection Native AOT safe), merge conventional `WowSlot? *Slot` properties for pre-attribute assemblies and portal-backed components, prevent unannotated base classes from polluting derived slot contracts, and suppress false `WOW030` errors on unannotated external DLLs.
+
+### Changed
+
+- Synchronized all 33 NuGet packages and all 5 `dotnet new` templates to `0.2.0-beta.3`.
+
 ## [0.2.0-beta.2] - 2026-12-20
 
 Maintenance Beta release hardening Roslyn 5.13+ source-generator compatibility and GitHub Pages Skwasm Playground publishing.

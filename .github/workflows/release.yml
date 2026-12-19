@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'NuGet release version (e.g. 0.2.0-beta.2)'
+        description: 'NuGet release version (e.g. 0.2.0-beta.3)'
         required: false
-        default: '0.2.0-beta.2'
+        default: '0.2.0-beta.3'
         type: string
       extension_version:
         description: 'VS Code and Visual Studio extension 3-part SemVer (e.g. 0.3.2)'
