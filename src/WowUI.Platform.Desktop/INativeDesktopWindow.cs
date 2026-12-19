@@ -60,6 +60,7 @@ public interface INativeDesktopWindow : IWindowChromeController, IDisposable
     event Action<string>? ImeCompositionCommitted;
     event Action? ImeCompositionCanceled;
     event Action? ImeCompositionEnded;
+    event Action<ExternalDragEventArgs>? ExternalDragDrop;
     event Action? PaintRequested;
 
     void SetCursor(CursorKind cursor);

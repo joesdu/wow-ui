@@ -382,6 +382,111 @@ public partial class ArcDockLayout
         NotifyLayoutChanged();
     }
 
+    /// <summary>Reorders a pane within <paramref name="groupId"/> from <paramref name="fromIndex"/> to <paramref name="toIndex"/>.</summary>
+    public bool ReorderPane(string groupId, int fromIndex, int toIndex)
+    {
+        var groups = Groups;
+        if (groups is null || string.IsNullOrEmpty(groupId)) return false;
+
+        for (var g = 0; g < groups.Count; g++)
+        {
+            var group = groups[g];
+            if (!string.Equals(group.GroupId, groupId, StringComparison.Ordinal)) continue;
+            var panes = group.Panes;
+            if (panes is null || panes.Count < 2) return false;
+
+            var src = Math.Clamp(fromIndex, 0, panes.Count - 1);
+            var dst = Math.Clamp(toIndex, 0, panes.Count - 1);
+            if (src == dst) return false;
+
+            var reordered = DragDropReorder.MoveItem(panes, src, dst);
+            var nextGroups = CopyGroups(groups);
+            nextGroups[g] = group with { Panes = reordered };
+            Groups = nextGroups;
+            NotifyLayoutChanged();
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Moves <paramref name="paneId"/> from its current dock group into <paramref name="targetGroupId"/> at
+    /// optional <paramref name="targetIndex"/> (reordering in place when source and target groups are identical),
+    /// activates the moved pane, and invokes <see cref="OnLayoutChanged"/>.
+    /// </summary>
+    public bool MovePane(string paneId, string targetGroupId, int? targetIndex = null)
+    {
+        var groups = Groups;
+        if (groups is null || string.IsNullOrEmpty(paneId) || string.IsNullOrEmpty(targetGroupId)) return false;
+
+        var srcGroupIdx = -1;
+        var srcPaneIdx = -1;
+        var dstGroupIdx = -1;
+        for (var g = 0; g < groups.Count; g++)
+        {
+            if (string.Equals(groups[g].GroupId, targetGroupId, StringComparison.Ordinal))
+            {
+                dstGroupIdx = g;
+            }
+            var panes = groups[g].Panes;
+            if (srcGroupIdx < 0 && panes is not null)
+            {
+                for (var p = 0; p < panes.Count; p++)
+                {
+                    if (string.Equals(panes[p].PaneId, paneId, StringComparison.Ordinal))
+                    {
+                        srcGroupIdx = g;
+                        srcPaneIdx = p;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (srcGroupIdx < 0 || dstGroupIdx < 0) return false;
+
+        var srcGroup = groups[srcGroupIdx];
+        var srcPanes = srcGroup.Panes!;
+        var movedPane = srcPanes[srcPaneIdx];
+
+        if (srcGroupIdx == dstGroupIdx)
+        {
+            var rawIdx = targetIndex ?? (srcPanes.Count - 1);
+            var dstIdx = rawIdx > srcPaneIdx ? rawIdx - 1 : rawIdx;
+            dstIdx = Math.Clamp(dstIdx, 0, srcPanes.Count - 1);
+            if (dstIdx == srcPaneIdx) return false;
+
+            var reordered = DragDropReorder.MoveItem(srcPanes, srcPaneIdx, dstIdx);
+            var nextGroups = CopyGroups(groups);
+            nextGroups[srcGroupIdx] = srcGroup with { Panes = reordered, ActivePaneId = movedPane.PaneId };
+            Groups = nextGroups;
+            ActiveGroupId = targetGroupId;
+            NotifyLayoutChanged();
+            return true;
+        }
+
+        var remainingSrc = RemoveAt(srcPanes, srcPaneIdx);
+        var nextSrcActive = string.Equals(srcGroup.ActivePaneId, paneId, StringComparison.Ordinal)
+            ? (remainingSrc.Length > 0 ? remainingSrc[Math.Min(srcPaneIdx, remainingSrc.Length - 1)].PaneId : null)
+            : srcGroup.ActivePaneId;
+
+        var dstGroup = groups[dstGroupIdx];
+        var dstPanes = dstGroup.Panes ?? Array.Empty<ArcDockPaneModel>();
+        var insertAt = Math.Clamp(targetIndex ?? dstPanes.Count, 0, dstPanes.Count);
+        var updatedDst = new ArcDockPaneModel[dstPanes.Count + 1];
+        for (var i = 0; i < insertAt; i++) updatedDst[i] = dstPanes[i];
+        updatedDst[insertAt] = movedPane;
+        for (var i = insertAt; i < dstPanes.Count; i++) updatedDst[i + 1] = dstPanes[i];
+
+        var updatedGroups = CopyGroups(groups);
+        updatedGroups[srcGroupIdx] = srcGroup with { Panes = remainingSrc, ActivePaneId = nextSrcActive };
+        updatedGroups[dstGroupIdx] = dstGroup with { Panes = updatedDst, ActivePaneId = movedPane.PaneId };
+        Groups = updatedGroups;
+        ActiveGroupId = targetGroupId;
+        NotifyLayoutChanged();
+        return true;
+    }
+
     /// <summary>Splits the group identified by <paramref name="groupId"/> by moving its active pane into a sibling dock group.</summary>
     public bool SplitGroup(string groupId)
     {
@@ -538,6 +643,9 @@ public partial class ArcDockLayout
     private void HandlePinPane(string paneId) => PinPane(paneId);
 
     private void HandleSplitGroup(string groupId) => SplitGroup(groupId);
+
+    private void HandleMovePane(string paneId, string targetGroupId, int? targetIndex)
+        => _ = MovePane(paneId, targetGroupId, targetIndex);
 
     private void HandleFocusGroup(string groupId)
     {

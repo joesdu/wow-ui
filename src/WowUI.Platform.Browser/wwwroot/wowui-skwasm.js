@@ -26,6 +26,77 @@ export const AriaPatchKind = Object.freeze({
   Remove: 3,
 });
 
+export const DragPhase = Object.freeze({
+  Enter: 1,
+  Over: 2,
+  Leave: 3,
+  Drop: 4,
+});
+
+export const DragDropEffect = Object.freeze({
+  None: 0,
+  Copy: 1,
+  Move: 2,
+  Link: 4,
+});
+
+export function mapEffectToBrowserDropEffect(effect) {
+  if ((effect & DragDropEffect.Copy) !== 0) return 'copy';
+  if ((effect & DragDropEffect.Move) !== 0) return 'move';
+  if ((effect & DragDropEffect.Link) !== 0) return 'link';
+  return 'none';
+}
+
+export function normalizeDragEvent(phase, ev, canvasRect) {
+  const rect = canvasRect ?? { left: 0, top: 0 };
+  const dt = ev?.dataTransfer;
+  const files = [];
+  if (dt?.files && dt.files.length > 0) {
+    for (let i = 0; i < dt.files.length; i++) {
+      const f = dt.files[i];
+      if (!f) continue;
+      files.push({
+        name: String(f.name ?? ''),
+        sizeBytes: Number(f.size ?? 0) || 0,
+        contentType: String(f.type ?? ''),
+        path: String(f.webkitRelativePath || f.name || ''),
+      });
+    }
+  } else if (phase !== DragPhase.Drop && dt?.items && dt.items.length > 0) {
+    // During dragenter/dragover browsers expose DataTransferItemList metadata (kind === 'file') even before drop.
+    for (let i = 0; i < dt.items.length; i++) {
+      const item = dt.items[i];
+      if (item && item.kind === 'file') {
+        files.push({
+          name: '',
+          sizeBytes: 0,
+          contentType: String(item.type ?? ''),
+          path: '',
+        });
+      }
+    }
+  }
+
+  let text = '';
+  if (dt && typeof dt.getData === 'function') {
+    try {
+      text = String(dt.getData('text/plain') ?? '');
+    } catch {
+      text = '';
+    }
+  }
+
+  return {
+    phase,
+    logicalX: (ev?.clientX ?? 0) - rect.left,
+    logicalY: (ev?.clientY ?? 0) - rect.top,
+    modifiers: extractModifierMask(ev),
+    files,
+    filesJson: files.length > 0 ? JSON.stringify(files) : '[]',
+    text,
+  };
+}
+
 export function extractModifierMask(ev) {
   let mask = KeyModifiers.None;
   if (ev?.shiftKey) mask |= KeyModifiers.Shift;
@@ -220,6 +291,7 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
     onAriaInvoke: options.onAriaInvoke ?? (() => false),
     onNotificationActivated: options.onNotificationActivated ?? (() => {}),
     onNotificationDismissed: options.onNotificationDismissed ?? (() => {}),
+    onDragDrop: options.onDragDrop ?? (() => DragDropEffect.None),
     onStatusText: options.onStatusText ?? (() => {}),
     onFramePresented: options.onFramePresented ?? (() => {}),
   };
@@ -815,6 +887,23 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
     if (typeof ev.preventDefault === 'function') ev.preventDefault();
     callbacks.onWheel(normalizeWheelEvent(ev, getCanvasRect()));
   });
+
+  function dispatchBrowserDrag(phase, ev) {
+    if (phase !== DragPhase.Leave && typeof ev?.preventDefault === 'function') {
+      ev.preventDefault();
+    }
+    const payload = normalizeDragEvent(phase, ev, getCanvasRect());
+    const effect = Number(callbacks.onDragDrop(payload)) || DragDropEffect.None;
+    if (ev?.dataTransfer) {
+      ev.dataTransfer.dropEffect = mapEffectToBrowserDropEffect(effect);
+    }
+    return effect;
+  }
+
+  listen(canvas, 'dragenter', (ev) => dispatchBrowserDrag(DragPhase.Enter, ev));
+  listen(canvas, 'dragover', (ev) => dispatchBrowserDrag(DragPhase.Over, ev));
+  listen(canvas, 'dragleave', (ev) => dispatchBrowserDrag(DragPhase.Leave, ev));
+  listen(canvas, 'drop', (ev) => dispatchBrowserDrag(DragPhase.Drop, ev));
 
   const keyTarget = options.keyTarget ?? win;
   listen(keyTarget, 'keydown', (ev) => {

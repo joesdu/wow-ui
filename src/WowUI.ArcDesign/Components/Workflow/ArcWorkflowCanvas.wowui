@@ -21,12 +21,17 @@
   return (
     <div ref={_viewportNode}
          class="arc-workflow-canvas"
+         class:arc-workflow-canvas-drag-over={_isDragOver.Value}
          style:width={ResolvedWidth}
          style:height={ResolvedHeight}
          tabindex="0"
          onPointerDown={HandleCanvasPointerDown}
          onPointerMove={HandleCanvasPointerMove}
          onPointerUp={HandleCanvasPointerUp}
+         onDragEnter={HandleCanvasDragEnter}
+         onDragOver={HandleCanvasDragOver}
+         onDragLeave={HandleCanvasDragLeave}
+         onDrop={HandleCanvasDrop}
          onScroll={HandleCanvasScroll}
          onKeyDown={HandleCanvasKeyDown}>
       <path ref={_canvasPathNode}
@@ -85,6 +90,11 @@
   border-color: {token.BorderColor};
   border-radius: {token.RadiusPanel};
   overflow: hidden;
+
+  &.arc-workflow-canvas-drag-over {
+    border-color: {token.NodeSelectedBorderColor};
+    border-width: 2px;
+  }
 }
 
 .arc-workflow-vector-layer {

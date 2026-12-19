@@ -31,6 +31,7 @@
       onPointer: (p) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnPointerEvent?.(p.kind, p.pointerId, p.logicalX, p.logicalY, p.clickCount, p.modifiers),
       onWheel: (w) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnWheelEvent?.(w.logicalX, w.logicalY, w.deltaX, w.deltaY),
       onKey: (k) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnKeyEvent?.(k.isDown, k.code, k.key, k.modifiers),
+      onDragDrop: (d) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnDragDropEvent?.(d.phase, d.logicalX, d.logicalY, d.modifiers, d.filesJson, d.text) ?? 0,
       onStatusText: (text) => { statusEl.textContent = text; },
     });
     const { dotnet } = await import('./_framework/dotnet.js');

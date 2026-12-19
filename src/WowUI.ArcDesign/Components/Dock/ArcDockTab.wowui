@@ -17,10 +17,17 @@
   return (
     <div class="arc-dock-tab"
          class:arc-dock-tab-active={Active}
+         class:arc-dock-tab-drag-over={_isDragOver.Value}
          state:selected={Active}
+         draggable="true"
          tabindex="0"
          onClick={HandleSelect}
-         onKeyDown={HandleKeyDown}>
+         onKeyDown={HandleKeyDown}
+         onDragStart={HandleDragStart}
+         onDragOver={HandleDragOver}
+         onDragLeave={HandleDragLeave}
+         onDrop={HandleDrop}
+         onDragEnd={HandleDragEnd}>
       <span class="arc-dock-tab-indicator"
             class:arc-dock-tab-indicator-active={Active} />
       <div class="arc-dock-tab-inner">
@@ -66,6 +73,15 @@
     background: {token.TabActiveBg};
     border-color: {token.BorderSubtleColor};
     color: {token.ForegroundColor};
+  }
+
+  &:dragging {
+    opacity: 0.55;
+  }
+
+  &.arc-dock-tab-drag-over {
+    background: {token.AccentSubtleColor};
+    border-color: {token.AccentColor};
   }
 }
 

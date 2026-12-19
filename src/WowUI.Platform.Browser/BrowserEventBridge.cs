@@ -1,3 +1,4 @@
+using System.Text.Json;
 using WowUI.Core;
 using WowUI.Layout;
 using WowUI.Platform.Abstractions;
@@ -37,6 +38,7 @@ public sealed class BrowserEventBridge
     private NodeId _pressedNode = NodeId.None;
     private NodeId _focusedNode = NodeId.None;
     private FocusManager? _focusManager;
+    private DragDropCoordinator? _dragDrop;
 
     /// <summary>Creates a browser event bridge bound to <paramref name="jsHost"/>.</summary>
     public BrowserEventBridge(IBrowserJsHost jsHost)
@@ -80,8 +82,14 @@ public sealed class BrowserEventBridge
     /// <summary>Raised on normalized mouse wheel / touchpad scroll events.</summary>
     public event Action<MouseWheelEvent>? WheelEventReceived;
 
+    /// <summary>Active drag-and-drop coordinator when a scene is attached.</summary>
+    public DragDropCoordinator? DragDrop => _dragDrop;
+
     /// <summary>Raised on normalized keyboard keydown/keyup events.</summary>
     public event Action<BrowserKeyEvent>? KeyEventReceived;
+
+    /// <summary>Raised on normalized DOM <c>dragenter</c>/<c>dragover</c>/<c>dragleave</c>/<c>drop</c> events.</summary>
+    public event Action<ExternalDragEventArgs>? ExternalDragDropReceived;
 
     /// <summary>Attaches a <see cref="NodeArena"/> and <see cref="FlexLayoutEngine"/> for automatic hit-testing and routed event dispatch.</summary>
     public void AttachScene(NodeArena arena, FlexLayoutEngine layout, NodeId root)
@@ -93,11 +101,14 @@ public sealed class BrowserEventBridge
         _root = root;
         _hoveredNode = NodeId.None;
         _pressedNode = NodeId.None;
+        _dragDrop = new DragDropCoordinator(arena, (x, y) => layout.HitTest(arena, root, x, y), root);
     }
 
     /// <summary>Detaches any attached scene.</summary>
     public void DetachScene()
     {
+        _dragDrop?.CancelActiveDrag();
+        _dragDrop = null;
         _arena = null;
         _layout = null;
         _root = NodeId.None;
@@ -124,6 +135,7 @@ public sealed class BrowserEventBridge
 
         if (kind is BrowserPointerEventKind.Leave or BrowserPointerEventKind.Cancel)
         {
+            _dragDrop?.CancelActiveDrag();
             ClearHoverAndPress();
             return;
         }
@@ -132,6 +144,12 @@ public sealed class BrowserEventBridge
         switch (kind)
         {
             case BrowserPointerEventKind.Move:
+                if (_dragDrop is not null && _dragDrop.OnPointerMove(hit, logicalX, logicalY, modifiers))
+                {
+                    StyleResolver.ResolveDirtyTree(_arena, _root);
+                    _jsHost.SetCursor(_dragDrop.CurrentEffect == DragDropEffect.None ? CursorKind.NotAllowed : CursorKind.Move);
+                    return;
+                }
                 UpdateHover(hit);
                 if (!hit.IsNone && _arena.IsAlive(hit))
                 {
@@ -170,10 +188,12 @@ public sealed class BrowserEventBridge
                         Modifiers = modifiers
                     };
                     _ = _arena.DispatchEvent(ev);
+                    _dragDrop?.OnPointerDown(hit, logicalX, logicalY, modifiers);
                 }
                 break;
 
             case BrowserPointerEventKind.Up:
+                var endedDrag = _dragDrop is not null && _dragDrop.OnPointerUp(hit, logicalX, logicalY, modifiers);
                 if (!_pressedNode.IsNone && _arena.IsAlive(_pressedNode))
                 {
                     var previousPressed = _pressedNode;
@@ -190,7 +210,7 @@ public sealed class BrowserEventBridge
                     };
                     _ = _arena.DispatchEvent(upEv);
 
-                    if (previousPressed == hit)
+                    if (!endedDrag && previousPressed == hit)
                     {
                         _ = _arena.DispatchEvent(hit, EventKind.Click);
                         if (clickCount >= 2)
@@ -199,6 +219,11 @@ public sealed class BrowserEventBridge
                         }
                         StyleResolver.ResolveNode(_arena, hit);
                     }
+                }
+                if (endedDrag)
+                {
+                    StyleResolver.ResolveDirtyTree(_arena, _root);
+                    _jsHost.SetCursor(CursorKind.Default);
                 }
                 _pressedNode = NodeId.None;
                 break;
@@ -251,6 +276,83 @@ public sealed class BrowserEventBridge
             Text = key is { Length: 1 } ? key : null
         };
         _ = _arena.DispatchEvent(ev);
+    }
+
+    /// <summary>Handles an external browser DOM drag-and-drop event with already-parsed <see cref="DragDataTransfer"/>.</summary>
+    public DragDropEffect HandleExternalDragDrop(
+        ExternalDragPhase phase,
+        float logicalX,
+        float logicalY,
+        DragDataTransfer data,
+        KeyModifiers modifiers = KeyModifiers.None)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        var args = new ExternalDragEventArgs(phase, logicalX, logicalY, data, modifiers);
+        if (_dragDrop is not null && _arena is not null && !_root.IsNone && _arena.IsAlive(_root))
+        {
+            args.ResultEffect = phase switch
+            {
+                ExternalDragPhase.Enter => _dragDrop.HandleExternalDragEnter(logicalX, logicalY, data, modifiers),
+                ExternalDragPhase.Over => _dragDrop.HandleExternalDragOver(logicalX, logicalY, data, modifiers),
+                ExternalDragPhase.Drop => _dragDrop.HandleExternalDrop(logicalX, logicalY, data, modifiers),
+                ExternalDragPhase.Leave => HandleBrowserDragLeave(),
+                _ => DragDropEffect.None
+            };
+            StyleResolver.ResolveDirtyTree(_arena, _root);
+        }
+
+        ExternalDragDropReceived?.Invoke(args);
+        return args.ResultEffect;
+    }
+
+    /// <summary>
+    /// Decodes a JSON-serialized browser <c>DataTransfer</c> file array (from <c>wowui-skwasm.js</c>) and
+    /// routes the external drag-and-drop event into the attached WowUI scene.
+    /// </summary>
+    public DragDropEffect HandleExternalDragDropJson(
+        ExternalDragPhase phase,
+        float logicalX,
+        float logicalY,
+        KeyModifiers modifiers,
+        string? filesJson,
+        string? text = null)
+    {
+        IReadOnlyList<DroppedFile> files = Array.Empty<DroppedFile>();
+        if (!string.IsNullOrWhiteSpace(filesJson))
+        {
+            try
+            {
+                var parsed = JsonSerializer.Deserialize(filesJson, BrowserInteropJsonContext.Default.BrowserSelectedFilePayloadArray);
+                if (parsed is { Length: > 0 })
+                {
+                    var list = new DroppedFile[parsed.Length];
+                    for (var i = 0; i < parsed.Length; i++)
+                    {
+                        var item = parsed[i];
+                        var path = string.IsNullOrWhiteSpace(item.Path) ? item.Name : item.Path;
+                        list[i] = new DroppedFile(path, item.Name, item.SizeBytes, item.ContentType);
+                    }
+                    files = list;
+                }
+            }
+            catch (JsonException)
+            {
+                // Ignore malformed JSON payloads from external scripts.
+            }
+        }
+
+        var dt = new DragDataTransfer(DragDropOrigin.ExternalOs, NodeId.None, DragDropEffect.Copy, files);
+        if (!string.IsNullOrEmpty(text))
+        {
+            dt.SetData(DragDataTransfer.TextPlainFormat, text);
+        }
+        return HandleExternalDragDrop(phase, logicalX, logicalY, dt, modifiers);
+    }
+
+    private DragDropEffect HandleBrowserDragLeave()
+    {
+        _dragDrop?.HandleExternalDragLeave();
+        return DragDropEffect.None;
     }
 
     private static NodeId ResolveFocusableAncestor(NodeArena arena, NodeId start)

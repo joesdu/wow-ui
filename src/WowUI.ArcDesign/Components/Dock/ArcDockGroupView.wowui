@@ -17,21 +17,27 @@
   return (
     <div class="arc-dock-group"
          class:arc-dock-group-focused={Focused}
-         onPointerDown={HandleGroupPointerDown}>
+         class:arc-dock-group-drag-over={_isGroupDragOver.Value}
+         onPointerDown={HandleGroupPointerDown}
+         onDragOver={HandleGroupDragOver}
+         onDragLeave={HandleGroupDragLeave}
+         onDrop={HandleGroupDrop}>
       <div class="arc-dock-group-header"
            class:arc-dock-group-header-focused={Focused}>
         <div ref={_tabStripNode}
              class="arc-dock-group-tabs"
              onKeyDown={HandleTabStripKeyDown}>
           @for (var entry in IndexedPanes; key: entry.Pane.PaneId) {
-            <ArcDockTab PaneId={entry.Pane.PaneId}
+            <ArcDockTab GroupId={GroupId}
+                        PaneId={entry.Pane.PaneId}
                         Title={entry.Pane.Title}
                         Icon={entry.Pane.Icon}
                         Active={entry.IsActive}
                         Modified={entry.Pane.Modified}
                         CanClose={entry.Pane.CanClose}
                         OnSelect={SelectPane}
-                        OnClose={ClosePane} />
+                        OnClose={ClosePane}
+                        OnPaneDropped={HandleTabPaneDropped} />
           }
         </div>
         <div class="arc-dock-group-actions">
@@ -97,6 +103,11 @@
 
   &.arc-dock-group-focused {
     border-color: {token.AccentColor};
+  }
+
+  &.arc-dock-group-drag-over {
+    border-color: {token.AccentColor};
+    border-width: 2px;
   }
 }
 

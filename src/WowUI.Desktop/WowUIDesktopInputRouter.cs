@@ -22,6 +22,7 @@ public sealed class WowUIDesktopInputRouter
     private readonly IReadOnlyList<IWowUIDesignSystem> _designSystems;
     private readonly INativeDesktopWindow _window;
     private readonly ReactiveScheduler? _scopedScheduler;
+    private readonly DragDropCoordinator _dragDrop;
 
     private NodeId _hoveredNode = NodeId.None;
     private NodeId _pressedNode = NodeId.None;
@@ -52,6 +53,7 @@ public sealed class WowUIDesktopInputRouter
         _window = window;
         _designSystems = designSystems;
         _scopedScheduler = scopedScheduler;
+        _dragDrop = new DragDropCoordinator(context.Arena, (x, y) => context.Layout.HitTest(context.Arena, context.Root, x, y), context.Root);
     }
 
     /// <summary>Optional predicate returning <see langword="true"/> when input to this window is suppressed (e.g. an active modal child window).</summary>
@@ -66,6 +68,9 @@ public sealed class WowUIDesktopInputRouter
     /// <summary>Node pressed during the active pointer gesture.</summary>
     public NodeId PressedNode => _pressedNode;
 
+    /// <summary>Per-window drag-and-drop coordinator handling internal cross-node drags and OS external drops.</summary>
+    public DragDropCoordinator DragDrop => _dragDrop;
+
     private NodeArena Arena => _context.Arena;
     private NodeId Root => _context.Root;
 
@@ -78,6 +83,7 @@ public sealed class WowUIDesktopInputRouter
         _window.MouseWheel += OnMouseWheel;
         _window.VirtualKeyDown += OnVirtualKeyDown;
         _window.TextInput += OnTextInput;
+        _window.ExternalDragDrop += OnExternalDragDrop;
     }
 
     internal void Detach()
@@ -89,11 +95,13 @@ public sealed class WowUIDesktopInputRouter
         _window.MouseWheel -= OnMouseWheel;
         _window.VirtualKeyDown -= OnVirtualKeyDown;
         _window.TextInput -= OnTextInput;
+        _window.ExternalDragDrop -= OnExternalDragDrop;
     }
 
     internal void CancelActiveInteraction()
     {
         using var scope = EnterScope();
+        _ = _dragDrop.CancelActiveDrag();
         var active = _activeStateNode;
         _pressedNode = NodeId.None;
         _activeStateNode = NodeId.None;
@@ -113,6 +121,13 @@ public sealed class WowUIDesktopInputRouter
         if (IsInputBlocked?.Invoke() == true) return;
         using var scope = EnterScope();
         var hit = _context.Layout.HitTest(Arena, Root, x, y);
+        if (_dragDrop.OnPointerMove(hit, x, y))
+        {
+            _window.SetCursor(MapDragCursor(_dragDrop.CurrentEffect));
+            Invalidate();
+            return;
+        }
+
         if (IsAlive(_pressedNode))
         {
             Arena.DispatchEvent(new RoutedEvent(EventKind.PointerMove, _pressedNode) { PointerX = x, PointerY = y });
@@ -171,6 +186,7 @@ public sealed class WowUIDesktopInputRouter
         else _context.Focus.Focus(focusTarget, FocusOrigin.PointerInput);
 
         Arena.DispatchEvent(new RoutedEvent(EventKind.PointerDown, hit) { PointerX = x, PointerY = y });
+        _dragDrop.OnPointerDown(hit, x, y);
         Invalidate();
     }
 
@@ -187,12 +203,23 @@ public sealed class WowUIDesktopInputRouter
         var active = _activeStateNode;
         _pressedNode = NodeId.None;
         _activeStateNode = NodeId.None;
+        var hit = _context.Layout.HitTest(Arena, Root, x, y);
+        var endedDrag = _dragDrop.OnPointerUp(hit, x, y);
         _window.ReleasePointer();
 
         if (IsAlive(active)) Arena.SetStateFlag(active, ElementStateFlags.Active, false);
+        if (endedDrag)
+        {
+            _window.SetCursor(IsAlive(hit) ? ResolveCursor(hit) : CursorKind.Default);
+            if (IsAlive(released))
+            {
+                Arena.DispatchEvent(new RoutedEvent(EventKind.PointerUp, released) { PointerX = x, PointerY = y });
+            }
+            Invalidate();
+            return;
+        }
         if (!IsAlive(released)) return;
 
-        var hit = _context.Layout.HitTest(Arena, Root, x, y);
         Arena.DispatchEvent(new RoutedEvent(EventKind.PointerUp, released) { PointerX = x, PointerY = y });
         var clickTarget = FindCommonAncestor(released, hit);
         if (clickTarget != Root && IsAlive(clickTarget))
@@ -205,6 +232,7 @@ public sealed class WowUIDesktopInputRouter
     public void OnPointerCaptureLost()
     {
         using var scope = EnterScope();
+        _ = _dragDrop.CancelActiveDrag();
         var captured = _pressedNode;
         var active = _activeStateNode;
         _pressedNode = NodeId.None;
@@ -244,6 +272,12 @@ public sealed class WowUIDesktopInputRouter
             Invalidate();
             return;
         }
+        if (key == VirtualKey.Escape && _dragDrop.CancelActiveDrag())
+        {
+            _window.SetCursor(CursorKind.Default);
+            Invalidate();
+            return;
+        }
         if (key == VirtualKey.Escape && _context.Overlays.HandleKeyDown(VirtualKey.Escape, modifiers))
         {
             Invalidate();
@@ -274,6 +308,45 @@ public sealed class WowUIDesktopInputRouter
         Arena.DispatchEvent(new RoutedEvent(EventKind.TextInput, focused) { Text = text, IsIncrementalTextInput = true });
         Invalidate();
     }
+
+    /// <summary>Routes external OS drag-and-drop events (Win32 <c>IDropTarget</c>, macOS <c>NSDraggingDestination</c>, Linux Wayland/X11) into the WowUI node tree.</summary>
+    public void OnExternalDragDrop(ExternalDragEventArgs args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        if (IsInputBlocked?.Invoke() == true)
+        {
+            args.ResultEffect = DragDropEffect.None;
+            return;
+        }
+
+        using var scope = EnterScope();
+        switch (args.Phase)
+        {
+            case ExternalDragPhase.Enter:
+                args.ResultEffect = _dragDrop.HandleExternalDragEnter(args.LogicalX, args.LogicalY, args.Data, args.Modifiers);
+                break;
+            case ExternalDragPhase.Over:
+                args.ResultEffect = _dragDrop.HandleExternalDragOver(args.LogicalX, args.LogicalY, args.Data, args.Modifiers);
+                break;
+            case ExternalDragPhase.Leave:
+                _dragDrop.HandleExternalDragLeave();
+                args.ResultEffect = DragDropEffect.None;
+                break;
+            case ExternalDragPhase.Drop:
+                args.ResultEffect = _dragDrop.HandleExternalDrop(args.LogicalX, args.LogicalY, args.Data, args.Modifiers);
+                break;
+        }
+        Invalidate();
+    }
+
+    private static CursorKind MapDragCursor(DragDropEffect effect) => effect switch
+    {
+        DragDropEffect.None => CursorKind.NotAllowed,
+        DragDropEffect.Move => CursorKind.Move,
+        DragDropEffect.Copy => CursorKind.Hand,
+        DragDropEffect.Link => CursorKind.Hand,
+        _ => CursorKind.Move
+    };
 
     private ReactiveSchedulerScope EnterScope() => _scopedScheduler is not null ? _scopedScheduler.EnterScope() : default;
 

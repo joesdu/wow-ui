@@ -103,6 +103,9 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     private nint _wlPointer;
     private nint _wlKeyboard;
     private nint _wlOutput;
+    private nint _wlDataDeviceManager;
+    private uint _wlDataDeviceManagerVersion = 1u;
+    private nint _wlDataDevice;
     private nint _wlSurface;
     private nint _xdgSurface;
     private nint _xdgToplevel;
@@ -115,6 +118,13 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     private nint _pointerListener;
     private nint _keyboardListener;
     private nint _outputListener;
+    private nint _dataDeviceListener;
+    private nint _dataOfferListener;
+    private readonly Dictionary<nint, WaylandDataOfferState> _pendingOffers = new();
+    private nint _activeDragOffer;
+    private uint _activeDragSerial;
+    private float _dragLogicalX;
+    private float _dragLogicalY;
     private uint _wlSeatVersion = 1u;
     private int _initialConfigureAcked;
 
@@ -183,6 +193,7 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     public event Action<string>? ImeCompositionCommitted;
     public event Action? ImeCompositionCanceled;
     public event Action? ImeCompositionEnded;
+    public event Action<ExternalDragEventArgs>? ExternalDragDrop;
     public event Action? PaintRequested;
 
     public LinuxWaylandWindow(string title, int logicalWidth = 960, int logicalHeight = 640, WindowCreateOptions? options = null)
@@ -687,6 +698,16 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
                     (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, void>)&OnSeatCapabilities,
                     (nint)(delegate* unmanaged[Cdecl]<nint, nint, byte*, void>)&OnSeatName);
                 _ = wl_proxy_add_listener(_wlSeat, _seatListener, _windowToken);
+                TryBindDataDevice();
+            }
+        }
+        else if (iface == "wl_data_device_manager" && _wlDataDeviceManager == 0)
+        {
+            if (NativeLibrary.TryGetExport(_waylandLib, "wl_data_device_manager_interface", out var mgrIface) && mgrIface != 0)
+            {
+                _wlDataDeviceManagerVersion = Math.Min(version, LinuxDragDropProtocol.MaxSupportedWlDataDeviceManagerVersion);
+                _wlDataDeviceManager = BindRegistryGlobal(name, "wl_data_device_manager", _wlDataDeviceManagerVersion, mgrIface);
+                TryBindDataDevice();
             }
         }
         else if (iface == "wl_output" && _wlOutput == 0)
@@ -1277,6 +1298,317 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
         catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
     }
 
+    private sealed class WaylandDataOfferState
+    {
+        public List<string> MimeTypes { get; } = new(4);
+        public uint SourceActions { get; set; } = LinuxDragDropProtocol.WlDndActionCopy;
+        public uint CurrentAction { get; set; } = LinuxDragDropProtocol.WlDndActionCopy;
+    }
+
+    private void TryBindDataDevice()
+    {
+        if (_wlDataDevice != 0 || _wlDataDeviceManager == 0 || _wlSeat == 0 || !OperatingSystem.IsLinux()) return;
+        if (!NativeLibrary.TryGetExport(_waylandLib, "wl_data_device_interface", out var devIface) || devIface == 0) return;
+
+        var args = stackalloc WlArgument[2];
+        args[0] = default;
+        args[1] = new WlArgument { Handle = _wlSeat };
+        _wlDataDevice = wl_proxy_marshal_array_flags(
+            _wlDataDeviceManager,
+            LinuxDragDropProtocol.WlDataDeviceManagerGetDataDeviceOpcode,
+            devIface,
+            _wlDataDeviceManagerVersion,
+            0,
+            args);
+        if (_wlDataDevice == 0) return;
+
+        _dataOfferListener = AllocateListenerTable(
+            (nint)(delegate* unmanaged[Cdecl]<nint, nint, byte*, void>)&OnDataOfferMime,
+            (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, void>)&OnDataOfferSourceActions,
+            (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, void>)&OnDataOfferAction);
+
+        _dataDeviceListener = AllocateListenerTable(
+            (nint)(delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&OnDataDeviceOffer,
+            (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, nint, int, int, nint, void>)&OnDataDeviceEnter,
+            (nint)(delegate* unmanaged[Cdecl]<nint, nint, void>)&OnDataDeviceLeave,
+            (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, int, int, void>)&OnDataDeviceMotion,
+            (nint)(delegate* unmanaged[Cdecl]<nint, nint, void>)&OnDataDeviceDrop,
+            (nint)(delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&OnDataDeviceSelection);
+
+        _ = wl_proxy_add_listener(_wlDataDevice, _dataDeviceListener, _windowToken);
+    }
+
+    private void SendOfferAccept(nint offer, uint serial, string? mimeType)
+    {
+        if (offer == 0 || !OperatingSystem.IsLinux()) return;
+        if (mimeType is null)
+        {
+            var args = stackalloc WlArgument[2];
+            args[0] = new WlArgument { UIntValue = serial };
+            args[1] = new WlArgument { Handle = 0 };
+            _ = wl_proxy_marshal_array_flags(offer, LinuxDragDropProtocol.WlDataOfferAcceptOpcode, 0, _wlDataDeviceManagerVersion, 0, args);
+            return;
+        }
+
+        var maxBytes = Encoding.UTF8.GetByteCount(mimeType) + 1;
+        Span<byte> buf = maxBytes <= 128 ? stackalloc byte[maxBytes] : new byte[maxBytes];
+        var written = Encoding.UTF8.GetBytes(mimeType.AsSpan(), buf);
+        buf[written] = 0;
+        fixed (byte* pMime = buf)
+        {
+            var args = stackalloc WlArgument[2];
+            args[0] = new WlArgument { UIntValue = serial };
+            args[1] = new WlArgument { Handle = (nint)pMime };
+            _ = wl_proxy_marshal_array_flags(offer, LinuxDragDropProtocol.WlDataOfferAcceptOpcode, 0, _wlDataDeviceManagerVersion, 0, args);
+        }
+    }
+
+    private void SendOfferActions(nint offer, uint dndActions, uint preferredAction)
+    {
+        if (offer == 0 || _wlDataDeviceManagerVersion < 3u || !OperatingSystem.IsLinux()) return;
+        var args = stackalloc WlArgument[2];
+        args[0] = new WlArgument { UIntValue = dndActions };
+        args[1] = new WlArgument { UIntValue = preferredAction };
+        _ = wl_proxy_marshal_array_flags(offer, LinuxDragDropProtocol.WlDataOfferSetActionsOpcode, 0, _wlDataDeviceManagerVersion, 0, args);
+    }
+
+    private byte[] ReadOfferPayload(nint offer, string mimeType)
+    {
+        if (offer == 0 || !OperatingSystem.IsLinux()) return Array.Empty<byte>();
+        var pipeFds = stackalloc int[2];
+        if (pipe(pipeFds) != 0) return Array.Empty<byte>();
+
+        var readFd = pipeFds[0];
+        var writeFd = pipeFds[1];
+        try
+        {
+            var maxBytes = Encoding.UTF8.GetByteCount(mimeType) + 1;
+            Span<byte> mimeBuf = maxBytes <= 128 ? stackalloc byte[maxBytes] : new byte[maxBytes];
+            var written = Encoding.UTF8.GetBytes(mimeType.AsSpan(), mimeBuf);
+            mimeBuf[written] = 0;
+            fixed (byte* pMime = mimeBuf)
+            {
+                var args = stackalloc WlArgument[2];
+                args[0] = new WlArgument { Handle = (nint)pMime };
+                args[1] = new WlArgument { Fd = writeFd };
+                _ = wl_proxy_marshal_array_flags(offer, LinuxDragDropProtocol.WlDataOfferReceiveOpcode, 0, _wlDataDeviceManagerVersion, 0, args);
+            }
+            _ = wl_display_flush(_wlDisplay);
+            _ = close(writeFd);
+            writeFd = -1;
+
+            using var ms = new MemoryStream(512);
+            var chunk = stackalloc byte[4096];
+            var pfd = new LinuxPollFd { Fd = readFd, Events = PollIn };
+            while (ms.Length < 1024 * 1024)
+            {
+                var ready = poll(&pfd, 1, 250);
+                if (ready <= 0) break;
+                var n = read(readFd, chunk, 4096);
+                if (n <= 0) break;
+                ms.Write(new ReadOnlySpan<byte>(chunk, (int)n));
+            }
+            return ms.ToArray();
+        }
+        finally
+        {
+            if (writeFd >= 0) _ = close(writeFd);
+            if (readFd >= 0) _ = close(readFd);
+        }
+    }
+
+    private void DestroyOfferProxy(nint offer)
+    {
+        if (offer == 0) return;
+        _ = _pendingOffers.Remove(offer);
+        if (OperatingSystem.IsLinux())
+        {
+            _ = wl_proxy_marshal_array_flags(offer, LinuxDragDropProtocol.WlDataOfferDestroyOpcode, 0, _wlDataDeviceManagerVersion, WlMarshalFlagDestroy, null);
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnDataOfferMime(nint data, nint offer, byte* mimeType)
+    {
+        try
+        {
+            if (!s_windows.TryGet(data, out var win) || win is null || offer == 0 || mimeType == null) return;
+            var mime = Marshal.PtrToStringUTF8((nint)mimeType);
+            if (!string.IsNullOrEmpty(mime) && win._pendingOffers.TryGetValue(offer, out var state))
+            {
+                state.MimeTypes.Add(mime);
+            }
+        }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnDataOfferSourceActions(nint data, nint offer, uint sourceActions)
+    {
+        try
+        {
+            if (s_windows.TryGet(data, out var win) && win is not null && win._pendingOffers.TryGetValue(offer, out var state))
+            {
+                state.SourceActions = sourceActions;
+            }
+        }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnDataOfferAction(nint data, nint offer, uint dndAction)
+    {
+        try
+        {
+            if (s_windows.TryGet(data, out var win) && win is not null && win._pendingOffers.TryGetValue(offer, out var state))
+            {
+                state.CurrentAction = dndAction;
+            }
+        }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnDataDeviceOffer(nint data, nint device, nint offer)
+    {
+        try
+        {
+            if (!s_windows.TryGet(data, out var win) || win is null || offer == 0) return;
+            win._pendingOffers[offer] = new WaylandDataOfferState();
+            if (win._dataOfferListener != 0)
+            {
+                _ = wl_proxy_add_listener(offer, win._dataOfferListener, win._windowToken);
+            }
+        }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnDataDeviceEnter(nint data, nint device, uint serial, nint surface, int xFixed, int yFixed, nint offer)
+    {
+        try
+        {
+            if (!s_windows.TryGet(data, out var win) || win is null || offer == 0) return;
+            if (win._activeDragOffer != 0 && win._activeDragOffer != offer)
+            {
+                win.DestroyOfferProxy(win._activeDragOffer);
+            }
+            win._activeDragOffer = offer;
+            win._activeDragSerial = serial;
+            win._dragLogicalX = xFixed / 256f;
+            win._dragLogicalY = yFixed / 256f;
+
+            _ = win._pendingOffers.TryGetValue(offer, out var state);
+            var preferredMime = LinuxDragDropProtocol.SelectPreferredMimeType(state?.MimeTypes);
+            var allowed = LinuxDragDropProtocol.FromWaylandDndActions(state?.SourceActions ?? LinuxDragDropProtocol.WlDndActionCopy);
+            if (allowed == DragDropEffect.None) allowed = DragDropEffect.Copy;
+
+            var transfer = string.Equals(preferredMime, LinuxDragDropProtocol.MimeUriList, StringComparison.OrdinalIgnoreCase)
+                ? DragDataTransfer.CreateExternalFiles([new DroppedFile(string.Empty, string.Empty)], allowed)
+                : new DragDataTransfer(DragDropOrigin.ExternalOs, NodeId.None, allowed);
+            var args = new ExternalDragEventArgs(ExternalDragPhase.Enter, win._dragLogicalX, win._dragLogicalY, transfer, win._activeModifiers);
+            win.ExternalDragDrop?.Invoke(args);
+
+            var wlAction = LinuxDragDropProtocol.ToWaylandDndAction(args.ResultEffect);
+            win.SendOfferAccept(offer, serial, args.ResultEffect != DragDropEffect.None ? preferredMime : null);
+            win.SendOfferActions(offer, wlAction, wlAction);
+            _ = wl_display_flush(win._wlDisplay);
+        }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnDataDeviceLeave(nint data, nint device)
+    {
+        try
+        {
+            if (!s_windows.TryGet(data, out var win) || win is null) return;
+            var offer = win._activeDragOffer;
+            win._activeDragOffer = 0;
+            if (offer != 0)
+            {
+                win.ExternalDragDrop?.Invoke(new ExternalDragEventArgs(ExternalDragPhase.Leave, 0f, 0f, new DragDataTransfer(DragDropOrigin.ExternalOs)));
+                win.DestroyOfferProxy(offer);
+            }
+        }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnDataDeviceMotion(nint data, nint device, uint time, int xFixed, int yFixed)
+    {
+        try
+        {
+            if (!s_windows.TryGet(data, out var win) || win is null || win._activeDragOffer == 0) return;
+            win._dragLogicalX = xFixed / 256f;
+            win._dragLogicalY = yFixed / 256f;
+
+            _ = win._pendingOffers.TryGetValue(win._activeDragOffer, out var state);
+            var preferredMime = LinuxDragDropProtocol.SelectPreferredMimeType(state?.MimeTypes);
+            var allowed = LinuxDragDropProtocol.FromWaylandDndActions(state?.SourceActions ?? LinuxDragDropProtocol.WlDndActionCopy);
+            if (allowed == DragDropEffect.None) allowed = DragDropEffect.Copy;
+
+            var transfer = string.Equals(preferredMime, LinuxDragDropProtocol.MimeUriList, StringComparison.OrdinalIgnoreCase)
+                ? DragDataTransfer.CreateExternalFiles([new DroppedFile(string.Empty, string.Empty)], allowed)
+                : new DragDataTransfer(DragDropOrigin.ExternalOs, NodeId.None, allowed);
+            var args = new ExternalDragEventArgs(ExternalDragPhase.Over, win._dragLogicalX, win._dragLogicalY, transfer, win._activeModifiers);
+            win.ExternalDragDrop?.Invoke(args);
+
+            var wlAction = LinuxDragDropProtocol.ToWaylandDndAction(args.ResultEffect);
+            win.SendOfferAccept(win._activeDragOffer, win._activeDragSerial, args.ResultEffect != DragDropEffect.None ? preferredMime : null);
+            win.SendOfferActions(win._activeDragOffer, wlAction, wlAction);
+            _ = wl_display_flush(win._wlDisplay);
+        }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnDataDeviceDrop(nint data, nint device)
+    {
+        try
+        {
+            if (!s_windows.TryGet(data, out var win) || win is null || win._activeDragOffer == 0) return;
+            var offer = win._activeDragOffer;
+            win._activeDragOffer = 0;
+
+            _ = win._pendingOffers.TryGetValue(offer, out var state);
+            var preferredMime = LinuxDragDropProtocol.SelectPreferredMimeType(state?.MimeTypes);
+            var allowed = LinuxDragDropProtocol.FromWaylandDndActions(state?.SourceActions ?? LinuxDragDropProtocol.WlDndActionCopy);
+            if (allowed == DragDropEffect.None) allowed = DragDropEffect.Copy;
+
+            if (preferredMime is not null)
+            {
+                var rawBytes = win.ReadOfferPayload(offer, preferredMime);
+                var transfer = LinuxDragDropProtocol.DecodePayload(preferredMime, rawBytes, allowed);
+                var args = new ExternalDragEventArgs(ExternalDragPhase.Drop, win._dragLogicalX, win._dragLogicalY, transfer, win._activeModifiers);
+                win.ExternalDragDrop?.Invoke(args);
+                if (args.ResultEffect != DragDropEffect.None && win._wlDataDeviceManagerVersion >= 3u)
+                {
+                    _ = wl_proxy_marshal_array_flags(offer, LinuxDragDropProtocol.WlDataOfferFinishOpcode, 0, win._wlDataDeviceManagerVersion, 0, null);
+                }
+            }
+
+            win.DestroyOfferProxy(offer);
+            _ = wl_display_flush(win._wlDisplay);
+        }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnDataDeviceSelection(nint data, nint device, nint offer)
+    {
+        try
+        {
+            if (!s_windows.TryGet(data, out var win) || win is null) return;
+            // Selection offers are handled by LinuxClipboard; release any unused offer proxy to avoid leaks.
+            if (offer != 0 && offer != win._activeDragOffer)
+            {
+                win.DestroyOfferProxy(offer);
+            }
+        }
+        catch { /* Never propagate managed exceptions across Wayland C ABI boundaries. */ }
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -1309,6 +1641,28 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
             }
             ReleasePointerProxy();
             ReleaseKeyboardProxy();
+            if (_pendingOffers.Count > 0)
+            {
+                foreach (var offerPtr in _pendingOffers.Keys.ToArray())
+                {
+                    DestroyOfferProxy(offerPtr);
+                }
+                _pendingOffers.Clear();
+            }
+            _activeDragOffer = 0;
+            if (_wlDataDevice != 0)
+            {
+                if (_wlDataDeviceManagerVersion >= 2u)
+                {
+                    _ = wl_proxy_marshal_array_flags(_wlDataDevice, LinuxDragDropProtocol.WlDataDeviceReleaseOpcode, 0, _wlDataDeviceManagerVersion, WlMarshalFlagDestroy, null);
+                }
+                else
+                {
+                    wl_proxy_destroy(_wlDataDevice);
+                }
+                _wlDataDevice = 0;
+            }
+            if (_wlDataDeviceManager != 0) { wl_proxy_destroy(_wlDataDeviceManager); _wlDataDeviceManager = 0; }
             if (_wlSeat != 0) { wl_proxy_destroy(_wlSeat); _wlSeat = 0; }
             if (_wlOutput != 0) { wl_proxy_destroy(_wlOutput); _wlOutput = 0; }
             if (_xdgWmBase != 0)
@@ -1331,6 +1685,8 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
         FreeListenerTable(ref _pointerListener);
         FreeListenerTable(ref _keyboardListener);
         FreeListenerTable(ref _outputListener);
+        FreeListenerTable(ref _dataDeviceListener);
+        FreeListenerTable(ref _dataOfferListener);
 
         if (_waylandLib != 0)
         {

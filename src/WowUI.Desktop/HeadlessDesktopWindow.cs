@@ -61,6 +61,7 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
     public event Action<MouseWheelEvent>? MouseWheel;
     public event Action<VirtualKey, KeyModifiers>? VirtualKeyDown;
     public event Action<string>? TextInput;
+    public event Action<ExternalDragEventArgs>? ExternalDragDrop;
 
     // Not produced by a headless window.
     public event Action<bool>? MaximizeButtonNcHoverChanged { add { } remove { } }
@@ -90,6 +91,34 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
     public void SimulateWheel(MouseWheelEvent wheel) => MouseWheel?.Invoke(wheel);
     public void SimulateKeyDown(VirtualKey key, KeyModifiers modifiers = KeyModifiers.None) => VirtualKeyDown?.Invoke(key, modifiers);
     public void SimulateTextInput(string text) => TextInput?.Invoke(text);
+
+    /// <summary>Simulates an external OS drag entering the window at logical (<paramref name="x"/>, <paramref name="y"/>) and returns the negotiated effect.</summary>
+    public DragDropEffect SimulateExternalDragEnter(float x, float y, DragDataTransfer data, KeyModifiers modifiers = KeyModifiers.None)
+    {
+        var args = new ExternalDragEventArgs(ExternalDragPhase.Enter, x, y, data, modifiers);
+        ExternalDragDrop?.Invoke(args);
+        return args.ResultEffect;
+    }
+
+    /// <summary>Simulates an external OS drag moving over the window at logical (<paramref name="x"/>, <paramref name="y"/>) and returns the negotiated effect.</summary>
+    public DragDropEffect SimulateExternalDragOver(float x, float y, DragDataTransfer data, KeyModifiers modifiers = KeyModifiers.None)
+    {
+        var args = new ExternalDragEventArgs(ExternalDragPhase.Over, x, y, data, modifiers);
+        ExternalDragDrop?.Invoke(args);
+        return args.ResultEffect;
+    }
+
+    /// <summary>Simulates an external OS drag leaving the window.</summary>
+    public void SimulateExternalDragLeave()
+        => ExternalDragDrop?.Invoke(new ExternalDragEventArgs(ExternalDragPhase.Leave, 0f, 0f, new DragDataTransfer(DragDropOrigin.ExternalOs)));
+
+    /// <summary>Simulates an external OS drop at logical (<paramref name="x"/>, <paramref name="y"/>) and returns the negotiated effect.</summary>
+    public DragDropEffect SimulateExternalDrop(float x, float y, DragDataTransfer data, KeyModifiers modifiers = KeyModifiers.None)
+    {
+        var args = new ExternalDragEventArgs(ExternalDragPhase.Drop, x, y, data, modifiers);
+        ExternalDragDrop?.Invoke(args);
+        return args.ResultEffect;
+    }
 
     /// <summary>Simulates a client-area resize to the given logical size.</summary>
     public void SimulateResize(int logicalWidth, int logicalHeight, float? scaleFactor = null)

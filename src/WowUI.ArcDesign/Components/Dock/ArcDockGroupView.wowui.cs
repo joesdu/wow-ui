@@ -14,6 +14,7 @@ public partial class ArcDockGroupView
     internal sealed record IndexedPane(int Index, bool IsActive, ArcDockPaneModel Pane);
 
     private readonly ArcScopedState<string?> _uncontrolledActivePaneId = new(null);
+    private readonly ArcScopedState<bool> _isGroupDragOver = new(false);
     private NodeId _tabStripNode = NodeId.None;
     private NodeId _bodyHostNode = NodeId.None;
     private AnchorSlot? _activeContentSlot;
@@ -23,6 +24,12 @@ public partial class ArcDockGroupView
 
     /// <summary>Optional callback invoked when pointer interaction focuses this dock group.</summary>
     public Action<string>? OnFocusGroup { get; set; }
+
+    /// <summary>Optional callback invoked when a dock pane tab is dragged onto this group or reordered (paneId, targetGroupId, targetIndex).</summary>
+    public Action<string, string, int?>? OnMovePane { get; set; }
+
+    /// <summary>True while a dragged dock pane is hovering over this group container.</summary>
+    public bool IsGroupDragOver => _isGroupDragOver.Value;
 
     /// <summary>Resolved active pane identifier within this group, or <see langword="null"/> when empty.</summary>
     public string? EffectiveActivePaneId => ResolveActivePaneId(Panes, ActivePaneId ?? _uncontrolledActivePaneId.Value);
@@ -99,6 +106,7 @@ public partial class ArcDockGroupView
     {
         AttachArena(ctx.Arena);
         _uncontrolledActivePaneId.Attach(ref disposables);
+        _isGroupDragOver.Attach(ref disposables);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
@@ -156,6 +164,48 @@ public partial class ArcDockGroupView
     }
 
     private void HandleGroupPointerDown() => OnFocusGroup?.Invoke(GroupId);
+
+    private void HandleTabPaneDropped(ArcDockDragPayload payload, string targetPaneId, bool insertAfter)
+    {
+        _isGroupDragOver.Value = false;
+        if (string.IsNullOrEmpty(payload.PaneId) || string.IsNullOrEmpty(GroupId)) return;
+
+        var panes = Panes;
+        int? targetIndex = null;
+        if (panes is not null)
+        {
+            for (var i = 0; i < panes.Count; i++)
+            {
+                if (string.Equals(panes[i].PaneId, targetPaneId, StringComparison.Ordinal))
+                {
+                    targetIndex = insertAfter ? i + 1 : i;
+                    break;
+                }
+            }
+        }
+        OnMovePane?.Invoke(payload.PaneId, GroupId, targetIndex);
+    }
+
+    private void HandleGroupDragOver(RoutedEvent evt)
+    {
+        if (evt.DataTransfer?.LocalPayload is not ArcDockDragPayload) return;
+        _isGroupDragOver.Value = true;
+        evt.DataTransfer.DropEffect = DragDropEffect.Move;
+        evt.PreventDefault();
+        evt.StopPropagation();
+    }
+
+    private void HandleGroupDragLeave(RoutedEvent _) => _isGroupDragOver.Value = false;
+
+    private void HandleGroupDrop(RoutedEvent evt)
+    {
+        _isGroupDragOver.Value = false;
+        if (evt.DataTransfer?.LocalPayload is not ArcDockDragPayload payload || string.IsNullOrEmpty(GroupId)) return;
+        OnMovePane?.Invoke(payload.PaneId, GroupId, null);
+        evt.DataTransfer.DropEffect = DragDropEffect.Move;
+        evt.PreventDefault();
+        evt.StopPropagation();
+    }
 
     private void HandlePinActive()
     {

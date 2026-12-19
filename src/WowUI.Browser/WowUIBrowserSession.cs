@@ -82,6 +82,7 @@ public sealed class WowUIBrowserSession : IDisposable
             platform.Events.PointerEventReceived += OnBrowserPointerEvent;
             platform.Events.WheelEventReceived += OnBrowserWheelEvent;
             platform.Events.KeyEventReceived += OnBrowserKeyEvent;
+            platform.Events.ExternalDragDropReceived += OnBrowserExternalDragDrop;
         }
         platform.ViewportResized += OnBrowserViewportResized;
         platform.FontLoader.FontLoaded += OnFontLoaded;
@@ -265,6 +266,7 @@ public sealed class WowUIBrowserSession : IDisposable
             Platform.Events.PointerEventReceived -= OnBrowserPointerEvent;
             Platform.Events.WheelEventReceived -= OnBrowserWheelEvent;
             Platform.Events.KeyEventReceived -= OnBrowserKeyEvent;
+            Platform.Events.ExternalDragDropReceived -= OnBrowserExternalDragDrop;
         }
         Platform.ViewportResized -= OnBrowserViewportResized;
         Platform.FontLoader.FontLoaded -= OnFontLoaded;
@@ -325,6 +327,11 @@ public sealed class WowUIBrowserSession : IDisposable
     }
 
     private void OnBrowserKeyEvent(BrowserKeyEvent keyEvent)
+    {
+        if (!_disposed) RequestBrowserRender();
+    }
+
+    private void OnBrowserExternalDragDrop(ExternalDragEventArgs dragEvent)
     {
         if (!_disposed) RequestBrowserRender();
     }

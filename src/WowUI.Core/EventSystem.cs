@@ -87,6 +87,9 @@ public sealed class RoutedEvent
     /// </summary>
     public bool IsIncrementalTextInput { get; set; }
 
+    /// <summary>Drag-and-drop data transfer payload attached to <see cref="EventKind.DragStart"/> through <see cref="EventKind.DragEnd"/> events.</summary>
+    public DragDataTransfer? DataTransfer { get; set; }
+
     /// <summary>
     /// Prevents the event from advancing to subsequent nodes in the propagation path while still allowing
     /// remaining listeners on <see cref="CurrentTarget"/> to execute.
@@ -143,6 +146,7 @@ public sealed class RoutedEvent
         Modifiers = KeyModifiers.None;
         Text = null;
         IsIncrementalTextInput = false;
+        DataTransfer = null;
     }
 
     /// <summary>Returns the W3C-aligned default bubbling behavior for an <see cref="EventKind"/>.</summary>
@@ -150,6 +154,8 @@ public sealed class RoutedEvent
     {
         EventKind.PointerEnter => false,
         EventKind.PointerLeave => false,
+        EventKind.DragEnter => false,
+        EventKind.DragLeave => false,
         EventKind.Focus => false,
         EventKind.Blur => false,
         _ => true

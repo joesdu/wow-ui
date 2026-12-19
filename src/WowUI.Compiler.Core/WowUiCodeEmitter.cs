@@ -1731,6 +1731,25 @@ public static class WowUiCodeEmitter
                       .Append(tabIdx.ToString(CultureInfo.InvariantCulture)).Append(");\n");
                 }
             }
+            else if (kv.Key.Equals("draggable", StringComparison.OrdinalIgnoreCase))
+            {
+                var rawVal = kv.Value.Trim();
+                if (IsSingleBraceExpression(rawVal))
+                {
+                    var expr = UnwrapBraces(rawVal);
+                    sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
+                      .Append(".Add(new ReactiveEffect(() => { ").Append(loopLocalsReactive)
+                      .Append("__arena.SetDraggable(").Append(varName).Append(',');
+                    AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
+                    sb.Append("); })); }\n");
+                }
+                else
+                {
+                    var isDraggable = rawVal.Length == 0 || rawVal.Equals("true", StringComparison.OrdinalIgnoreCase);
+                    sb.Append(indent).Append(ctxVar).Append(".Arena.SetDraggable(").Append(varName).Append(", ")
+                      .Append(isDraggable ? "true" : "false").Append(");\n");
+                }
+            }
             else if (kv.Key.Equals("boundary", StringComparison.OrdinalIgnoreCase))
             {
                 var bVal = kv.Value.Trim().ToLowerInvariant();
@@ -3143,6 +3162,13 @@ public static class WowUiCodeEmitter
         if (attrName.Equals("onScroll", StringComparison.OrdinalIgnoreCase)) { eventKindName = "Scroll"; return true; }
         if (attrName.Equals("onPointerCancel", StringComparison.OrdinalIgnoreCase)) { eventKindName = "PointerCancel"; return true; }
         if (attrName.Equals("onTextInput", StringComparison.OrdinalIgnoreCase)) { eventKindName = "TextInput"; return true; }
+        if (attrName.Equals("onDragStart", StringComparison.OrdinalIgnoreCase)) { eventKindName = "DragStart"; return true; }
+        if (attrName.Equals("onDragMove", StringComparison.OrdinalIgnoreCase)) { eventKindName = "DragMove"; return true; }
+        if (attrName.Equals("onDragEnter", StringComparison.OrdinalIgnoreCase)) { eventKindName = "DragEnter"; return true; }
+        if (attrName.Equals("onDragOver", StringComparison.OrdinalIgnoreCase)) { eventKindName = "DragOver"; return true; }
+        if (attrName.Equals("onDragLeave", StringComparison.OrdinalIgnoreCase)) { eventKindName = "DragLeave"; return true; }
+        if (attrName.Equals("onDrop", StringComparison.OrdinalIgnoreCase)) { eventKindName = "Drop"; return true; }
+        if (attrName.Equals("onDragEnd", StringComparison.OrdinalIgnoreCase)) { eventKindName = "DragEnd"; return true; }
         eventKindName = string.Empty;
         return false;
     }
@@ -3160,6 +3186,9 @@ public static class WowUiCodeEmitter
             case "focus": flagName = "Focus"; return true;
             case "focus-visible":
             case "focusvisible": flagName = "FocusVisible"; return true;
+            case "dragging": flagName = "Dragging"; return true;
+            case "drag-over":
+            case "dragover": flagName = "DragOver"; return true;
             default: flagName = string.Empty; return false;
         }
     }
@@ -5105,6 +5134,8 @@ public static class WowUiCodeEmitter
                 case "checked": mapped = "ElementStateFlags.Checked"; break;
                 case "selected": mapped = "ElementStateFlags.Selected"; break;
                 case "loading": mapped = "ElementStateFlags.Loading"; break;
+                case "dragging": mapped = "ElementStateFlags.Dragging"; break;
+                case "drag-over": mapped = "ElementStateFlags.DragOver"; break;
                 default:
                     expr = "ElementStateFlags.None";
                     return false;

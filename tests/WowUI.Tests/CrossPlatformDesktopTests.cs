@@ -289,6 +289,7 @@ public sealed class CrossPlatformDesktopTests
         public event Action<string>? ImeCompositionCommitted;
         public event Action? ImeCompositionCanceled;
         public event Action? ImeCompositionEnded;
+        public event Action<ExternalDragEventArgs>? ExternalDragDrop { add { } remove { } }
         public event Action? PaintRequested;
 
         public void TriggerResize(int physW, int physH, float scale)

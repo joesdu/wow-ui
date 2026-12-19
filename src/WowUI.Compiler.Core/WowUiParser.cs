@@ -2216,7 +2216,9 @@ public static class WowUiParser
            pseudo == "disabled" ||
            pseudo == "checked" ||
            pseudo == "selected" ||
-           pseudo == "loading";
+           pseudo == "loading" ||
+           pseudo == "dragging" ||
+           pseudo == "drag-over";
 
     // =========================================================================
     // 3. Recursive-Descent Template AST Parser with Ancestor-Unwind Recovery

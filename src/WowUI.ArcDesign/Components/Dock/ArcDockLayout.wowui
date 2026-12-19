@@ -47,7 +47,8 @@
                                   OnClosePane={HandleClosePane}
                                   OnPinPane={HandlePinPane}
                                   OnSplitGroup={HandleSplitGroup}
-                                  OnFocusGroup={HandleFocusGroup} />
+                                  OnFocusGroup={HandleFocusGroup}
+                                  OnMovePane={HandleMovePane} />
               </div>
             }
           </div>

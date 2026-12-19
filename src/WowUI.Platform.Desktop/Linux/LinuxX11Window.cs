@@ -49,6 +49,19 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
     private readonly nuint _netWmStateMaxHAtom;
     private readonly nuint _netWmStateMaxVAtom;
     private readonly nuint _netWmMoveResizeAtom;
+    private readonly nuint _xdndAwareAtom;
+    private readonly nuint _xdndEnterAtom;
+    private readonly nuint _xdndPositionAtom;
+    private readonly nuint _xdndStatusAtom;
+    private readonly nuint _xdndLeaveAtom;
+    private readonly nuint _xdndDropAtom;
+    private readonly nuint _xdndFinishedAtom;
+    private readonly nuint _xdndActionCopyAtom;
+    private readonly nuint _xdndActionMoveAtom;
+    private readonly nuint _xdndActionLinkAtom;
+    private nuint _xdndSourceWindow;
+    private float _xdndLogicalX;
+    private float _xdndLogicalY;
     private WindowVisualState _windowState = WindowVisualState.Normal;
     private int _lastRootPointerX;
     private int _lastRootPointerY;
@@ -113,6 +126,7 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
     public event Action<string>? ImeCompositionCommitted;
     public event Action? ImeCompositionCanceled;
     public event Action? ImeCompositionEnded;
+    public event Action<ExternalDragEventArgs>? ExternalDragDrop;
     public event Action? PaintRequested;
 
     public LinuxX11Window(string title, int logicalWidth = 960, int logicalHeight = 640, WindowCreateOptions? options = null)
@@ -168,6 +182,21 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
             _netWmStateMaxHAtom = InternAtom("_NET_WM_STATE_MAXIMIZED_HORZ");
             _netWmStateMaxVAtom = InternAtom("_NET_WM_STATE_MAXIMIZED_VERT");
             _netWmMoveResizeAtom = InternAtom("_NET_WM_MOVERESIZE");
+            _xdndAwareAtom = InternAtom("XdndAware");
+            _xdndEnterAtom = InternAtom("XdndEnter");
+            _xdndPositionAtom = InternAtom("XdndPosition");
+            _xdndStatusAtom = InternAtom("XdndStatus");
+            _xdndLeaveAtom = InternAtom("XdndLeave");
+            _xdndDropAtom = InternAtom("XdndDrop");
+            _xdndFinishedAtom = InternAtom("XdndFinished");
+            _xdndActionCopyAtom = InternAtom("XdndActionCopy");
+            _xdndActionMoveAtom = InternAtom("XdndActionMove");
+            _xdndActionLinkAtom = InternAtom("XdndActionLink");
+            if (_xdndAwareAtom != 0)
+            {
+                nuint xdndVer = LinuxDragDropProtocol.XdndProtocolVersion;
+                _ = XChangeProperty(_display, _window, _xdndAwareAtom, 4 /* XA_ATOM */, 32, 0, (byte*)&xdndVer, 1);
+            }
             var deleteAtom = _wmDeleteWindowAtom;
             _ = XSetWMProtocols(_display, _window, &deleteAtom, 1);
 
@@ -486,6 +515,56 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
         _ = XFlush(_display);
     }
 
+    private void SendXdndStatus(nuint sourceWindow, DragDropEffect effect)
+    {
+        if (sourceWindow == 0 || _xdndStatusAtom == 0) return;
+        var accepted = effect != DragDropEffect.None;
+        var actionAtom = (effect & DragDropEffect.Move) != 0 ? _xdndActionMoveAtom
+            : (effect & DragDropEffect.Link) != 0 ? _xdndActionLinkAtom
+            : accepted ? _xdndActionCopyAtom : 0;
+        var reply = new XEvent
+        {
+            ClientMessage = new XClientMessageEvent
+            {
+                Type = ClientMessageEventType,
+                Window = sourceWindow,
+                MessageType = _xdndStatusAtom,
+                Format = 32,
+                Data0 = unchecked((nint)_window),
+                Data1 = accepted ? 1 : 0,
+                Data2 = 0,
+                Data3 = 0,
+                Data4 = unchecked((nint)actionAtom)
+            }
+        };
+        _ = XSendEvent(_display, sourceWindow, 0, 0, &reply);
+        _ = XFlush(_display);
+    }
+
+    private void SendXdndFinished(nuint sourceWindow, DragDropEffect effect)
+    {
+        if (sourceWindow == 0 || _xdndFinishedAtom == 0) return;
+        var accepted = effect != DragDropEffect.None;
+        var actionAtom = (effect & DragDropEffect.Move) != 0 ? _xdndActionMoveAtom
+            : (effect & DragDropEffect.Link) != 0 ? _xdndActionLinkAtom
+            : accepted ? _xdndActionCopyAtom : 0;
+        var reply = new XEvent
+        {
+            ClientMessage = new XClientMessageEvent
+            {
+                Type = ClientMessageEventType,
+                Window = sourceWindow,
+                MessageType = _xdndFinishedAtom,
+                Format = 32,
+                Data0 = unchecked((nint)_window),
+                Data1 = accepted ? 1 : 0,
+                Data2 = unchecked((nint)actionAtom)
+            }
+        };
+        _ = XSendEvent(_display, sourceWindow, 0, 0, &reply);
+        _ = XFlush(_display);
+    }
+
     private void UpdateWindowState(WindowVisualState next)
     {
         if (_windowState == next) return;
@@ -500,10 +579,41 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
         {
             case ClientMessageEventType:
             {
-                if (ev.ClientMessage.MessageType == _wmProtocolsAtom
+                var msgType = ev.ClientMessage.MessageType;
+                if (msgType == _wmProtocolsAtom
                     && unchecked((nuint)ev.ClientMessage.Data0) == _wmDeleteWindowAtom)
                 {
                     _ = TryRequestClose(WindowCloseReason.User);
+                }
+                else if (msgType == _xdndEnterAtom)
+                {
+                    _xdndSourceWindow = unchecked((nuint)ev.ClientMessage.Data0);
+                    var args = new ExternalDragEventArgs(ExternalDragPhase.Enter, _xdndLogicalX, _xdndLogicalY, DragDataTransfer.CreateExternalFiles([new DroppedFile(string.Empty, string.Empty)], DragDropEffect.Copy));
+                    ExternalDragDrop?.Invoke(args);
+                }
+                else if (msgType == _xdndPositionAtom)
+                {
+                    _xdndSourceWindow = unchecked((nuint)ev.ClientMessage.Data0);
+                    var (rx, ry) = LinuxDragDropProtocol.UnpackXdndPosition(ev.ClientMessage.Data2);
+                    var invScale = 1f / MathF.Max(0.5f, ScaleFactor);
+                    _xdndLogicalX = rx * invScale;
+                    _xdndLogicalY = ry * invScale;
+                    var args = new ExternalDragEventArgs(ExternalDragPhase.Over, _xdndLogicalX, _xdndLogicalY, DragDataTransfer.CreateExternalFiles([new DroppedFile(string.Empty, string.Empty)], DragDropEffect.Copy));
+                    ExternalDragDrop?.Invoke(args);
+                    SendXdndStatus(_xdndSourceWindow, args.ResultEffect);
+                }
+                else if (msgType == _xdndLeaveAtom)
+                {
+                    _xdndSourceWindow = 0;
+                    ExternalDragDrop?.Invoke(new ExternalDragEventArgs(ExternalDragPhase.Leave, 0f, 0f, new DragDataTransfer(DragDropOrigin.ExternalOs)));
+                }
+                else if (msgType == _xdndDropAtom)
+                {
+                    var src = unchecked((nuint)ev.ClientMessage.Data0);
+                    _xdndSourceWindow = 0;
+                    var args = new ExternalDragEventArgs(ExternalDragPhase.Drop, _xdndLogicalX, _xdndLogicalY, new DragDataTransfer(DragDropOrigin.ExternalOs, NodeId.None, DragDropEffect.Copy));
+                    ExternalDragDrop?.Invoke(args);
+                    SendXdndFinished(src, args.ResultEffect);
                 }
                 break;
             }

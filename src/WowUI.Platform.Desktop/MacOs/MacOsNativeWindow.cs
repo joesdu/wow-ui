@@ -40,6 +40,7 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
     private nint _contentView;
     private nint _metalLayer;
     private nint _metalDevice;
+    private MacOsDragDropBridge? _dragDropBridge;
     private readonly WindowChromeMode _chromeMode;
     private readonly bool _usesNativeTrafficLights;
     private float _nativeTitleBarHeight;
@@ -100,6 +101,7 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
     public event Action<string>? ImeCompositionCommitted;
     public event Action? ImeCompositionCanceled;
     public event Action? ImeCompositionEnded;
+    public event Action<ExternalDragEventArgs>? ExternalDragDrop;
     public event Action? PaintRequested;
 
     public MacOsNativeWindow(string title, int logicalWidth = 960, int logicalHeight = 640, WindowCreateOptions? options = null)
@@ -225,6 +227,7 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
             ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("makeKeyAndOrderFront:"), 0);
             ObjCRuntime.SendVoid(_nsApp, ObjCRuntime.Sel("activateIgnoringOtherApps:"), (byte)1);
             _hasBeenVisible = ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isVisible")) != 0;
+            _dragDropBridge = MacOsDragDropBridge.TryAttach(this);
         }
         finally
         {
@@ -731,6 +734,9 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
         WindowStateChanged?.Invoke(next);
     }
 
+    internal void RaiseExternalDragDrop(ExternalDragEventArgs args)
+        => ExternalDragDrop?.Invoke(args);
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -741,6 +747,9 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
         {
             Destroying?.Invoke();
         }
+
+        _dragDropBridge?.Dispose();
+        _dragDropBridge = null;
 
         if (OperatingSystem.IsMacOS())
         {

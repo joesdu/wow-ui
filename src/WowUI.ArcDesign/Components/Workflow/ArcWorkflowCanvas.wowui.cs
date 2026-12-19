@@ -15,6 +15,11 @@ public partial class ArcWorkflowCanvas
 {
     private const int MaxHistoryDepth = 64;
 
+    /// <summary>MIME format key for dragging palette nodes onto <see cref="ArcWorkflowCanvas"/>.</summary>
+    public const string WorkflowNodeDragFormat = "application/x-wowui-workflow-node";
+
+    private static long s_nextDroppedNodeSeq;
+
     internal sealed record ProjectedNode(
         ArcWorkflowNode Node,
         float ScreenX,
@@ -28,6 +33,7 @@ public partial class ArcWorkflowCanvas
     private readonly List<ArcWorkflowNode[]> _redoHistory = new(16);
     private readonly ArcScopedState<int> _historyRevision = new(0);
     private readonly ArcScopedState<int> _themeRevision = new(0);
+    private readonly ArcScopedState<bool> _isDragOver = new(false);
 
     private NodeId _viewportNode = NodeId.None;
     private NodeId _canvasPathNode = NodeId.None;
@@ -50,6 +56,12 @@ public partial class ArcWorkflowCanvas
 
     /// <summary>Mounted GPU <see cref="VectorPathTable"/> node rendering dot grid, cubic Bezier edges, and ports.</summary>
     public NodeId CanvasPathNode => _canvasPathNode;
+
+    /// <summary>True while a palette node or external OS file drag is hovering over this workflow canvas.</summary>
+    public bool IsDragOver => _isDragOver.Value;
+
+    /// <summary>Optional custom drop callback invoked with <c>(data, worldX, worldY)</c> before default node creation.</summary>
+    public Action<DragDataTransfer, float, float>? OnExternalDrop { get; set; }
 
     /// <summary>True when at least one previous graph state can be restored via <see cref="Undo"/>.</summary>
     public bool CanUndo => _historyRevision.Value >= 0 && _undoHistory.Count > 0;
@@ -111,6 +123,38 @@ public partial class ArcWorkflowCanvas
         {
             OnNodeSelect?.Invoke(id);
         }
+    }
+
+    /// <summary>Appends <paramref name="node"/> to the workflow graph, records an undo entry, selects it, and invokes <see cref="OnGraphChanged"/>.</summary>
+    public bool AddNode(ArcWorkflowNode node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        var list = Nodes ?? Array.Empty<ArcWorkflowNode>();
+        PushUndoSnapshot(CopyNodes(list));
+        var next = new ArcWorkflowNode[list.Count + 1];
+        for (var i = 0; i < list.Count; i++) next[i] = list[i];
+        next[list.Count] = node;
+        Nodes = next;
+        SelectNode(node.Id);
+        NotifyGraphChanged(next);
+        return true;
+    }
+
+    /// <summary>Converts window logical pointer coordinates into workflow canvas world coordinates.</summary>
+    public (float WorldX, float WorldY) ScreenToWorld(float pointerX, float pointerY)
+    {
+        var localX = pointerX;
+        var localY = pointerY;
+        if (MountedArena is { } arena && !_viewportNode.IsNone && arena.IsAlive(_viewportNode))
+        {
+            var box = arena.GetBoxModel(_viewportNode).BorderBox;
+            localX -= box.X;
+            localY -= box.Y;
+        }
+        var zoom = ResolvedZoom;
+        var panX = ArcWorkflowVectorHelper.SanitizeCoordinate(PanX);
+        var panY = ArcWorkflowVectorHelper.SanitizeCoordinate(PanY);
+        return ((localX - panX) / zoom, (localY - panY) / zoom);
     }
 
     /// <summary>
@@ -255,6 +299,7 @@ public partial class ArcWorkflowCanvas
         AttachArena(ctx.Arena);
         _historyRevision.Attach(ref disposables);
         _themeRevision.Attach(ref disposables);
+        _isDragOver.Attach(ref disposables);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
@@ -550,6 +595,99 @@ public partial class ArcWorkflowCanvas
             _dragStartSnapshot = null;
         }
         _isPanning = false;
+    }
+
+    private static bool CanAcceptDrop(DragDataTransfer? dt)
+        => dt is not null
+            && (dt.LocalPayload is ArcWorkflowNode
+                || dt.HasFormat(WorkflowNodeDragFormat)
+                || dt.HasFiles
+                || dt.HasFormat(DragDataTransfer.TextPlainFormat));
+
+    private void HandleCanvasDragEnter(RoutedEvent evt)
+    {
+        if (!CanAcceptDrop(evt.DataTransfer)) return;
+        _isDragOver.Value = true;
+        evt.DataTransfer!.DropEffect = DragDropEffect.Copy;
+        evt.PreventDefault();
+    }
+
+    private void HandleCanvasDragOver(RoutedEvent evt)
+    {
+        if (!CanAcceptDrop(evt.DataTransfer))
+        {
+            _isDragOver.Value = false;
+            return;
+        }
+        _isDragOver.Value = true;
+        evt.DataTransfer!.DropEffect = DragDropEffect.Copy;
+        evt.PreventDefault();
+        evt.StopPropagation();
+    }
+
+    private void HandleCanvasDragLeave(RoutedEvent _) => _isDragOver.Value = false;
+
+    private void HandleCanvasDrop(RoutedEvent evt)
+    {
+        _isDragOver.Value = false;
+        if (!CanAcceptDrop(evt.DataTransfer)) return;
+        var dt = evt.DataTransfer!;
+        var (worldX, worldY) = ScreenToWorld(evt.PointerX, evt.PointerY);
+
+        OnExternalDrop?.Invoke(dt, worldX, worldY);
+
+        var created = new List<ArcWorkflowNode>(4);
+        if (dt.LocalPayload is ArcWorkflowNode templateNode)
+        {
+            var id = string.IsNullOrWhiteSpace(templateNode.Id) || FindNodeIndex(CurrentNodes, templateNode.Id) >= 0
+                ? $"wf-drop-{Interlocked.Increment(ref s_nextDroppedNodeSeq)}"
+                : templateNode.Id;
+            created.Add(templateNode with { Id = id, X = worldX, Y = worldY });
+        }
+        else if (dt.TryGetData(WorkflowNodeDragFormat, out var nodeTitle) && !string.IsNullOrWhiteSpace(nodeTitle))
+        {
+            var id = $"wf-drop-{Interlocked.Increment(ref s_nextDroppedNodeSeq)}";
+            created.Add(new ArcWorkflowNode(id, nodeTitle.Trim(), worldX, worldY, Kind: ArcWorkflowNodeKind.Action, Badge: "Dropped"));
+        }
+        else if (dt.HasFiles)
+        {
+            for (var i = 0; i < dt.Files.Count; i++)
+            {
+                var file = dt.Files[i];
+                var id = $"wf-file-{Interlocked.Increment(ref s_nextDroppedNodeSeq)}";
+                var title = !string.IsNullOrWhiteSpace(file.Name) ? file.Name : file.Path;
+                created.Add(new ArcWorkflowNode(
+                    Id: id,
+                    Title: title,
+                    X: worldX + i * 24f,
+                    Y: worldY + i * 24f,
+                    Subtitle: file.Path,
+                    Icon: ArcIconName.FileText,
+                    Kind: ArcWorkflowNodeKind.Trigger,
+                    Badge: "File"));
+            }
+        }
+        else if (dt.TryGetData(DragDataTransfer.TextPlainFormat, out var text) && !string.IsNullOrWhiteSpace(text))
+        {
+            var id = $"wf-text-{Interlocked.Increment(ref s_nextDroppedNodeSeq)}";
+            created.Add(new ArcWorkflowNode(id, text.Trim(), worldX, worldY, Kind: ArcWorkflowNodeKind.Action));
+        }
+
+        if (created.Count > 0)
+        {
+            var list = Nodes ?? Array.Empty<ArcWorkflowNode>();
+            PushUndoSnapshot(CopyNodes(list));
+            var next = new ArcWorkflowNode[list.Count + created.Count];
+            for (var i = 0; i < list.Count; i++) next[i] = list[i];
+            for (var i = 0; i < created.Count; i++) next[list.Count + i] = created[i];
+            Nodes = next;
+            SelectNode(created[0].Id);
+            NotifyGraphChanged(next);
+        }
+
+        dt.DropEffect = DragDropEffect.Copy;
+        evt.PreventDefault();
+        evt.StopPropagation();
     }
 
     private void HandleCanvasScroll(RoutedEvent evt)

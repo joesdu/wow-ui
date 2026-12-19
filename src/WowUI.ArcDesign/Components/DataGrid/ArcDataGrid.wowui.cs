@@ -14,6 +14,12 @@ namespace WowUI.ArcDesign;
 /// </summary>
 public partial class ArcDataGrid
 {
+    /// <summary>MIME format key used when dragging <see cref="ArcDataGrid"/> column headers to reorder columns.</summary>
+    public const string ColumnDragFormat = "application/x-wowui-datagrid-column";
+
+    /// <summary>MIME format key used when dragging <see cref="ArcDataGrid"/> row handles to reorder rows.</summary>
+    public const string RowDragFormat = "application/x-wowui-datagrid-row";
+
     private readonly record struct CellCoordKey(string RowId, string ColumnKey);
 
     private readonly Dictionary<CellCoordKey, string> _cellOverrides = new();
@@ -29,8 +35,27 @@ public partial class ArcDataGrid
     private readonly ArcScopedState<string?> _sortColumnKey = new(null);
     private readonly ArcScopedState<ArcDataGridSortDirection> _sortDirection = new(ArcDataGridSortDirection.None);
     private readonly ArcScopedState<int> _revision = new(0);
+    private readonly ArcScopedState<bool> _isFileDragOver = new(false);
 
     private IReadOnlyList<ArcDataGridRow>? _lastSyncedRows;
+
+    /// <summary>Enables drag-and-drop column header reordering (default <see langword="true"/>).</summary>
+    public bool AllowColumnReorder { get; set; } = true;
+
+    /// <summary>Enables drag-and-drop row handle reordering (default <see langword="true"/>).</summary>
+    public bool AllowRowReorder { get; set; } = true;
+
+    /// <summary>True while external OS/Browser files are being dragged over this grid.</summary>
+    public bool IsFileDragOver => _isFileDragOver.Value;
+
+    /// <summary>Optional callback invoked after columns are reordered via drag-and-drop or <see cref="MoveColumn"/>.</summary>
+    public Action<IReadOnlyList<ArcDataGridColumn>>? OnColumnsReordered { get; set; }
+
+    /// <summary>Optional callback invoked after rows are reordered via drag-and-drop or <see cref="MoveRow"/>.</summary>
+    public Action<IReadOnlyList<ArcDataGridRow>>? OnRowsReordered { get; set; }
+
+    /// <summary>Optional callback invoked when external files are dropped onto this data grid.</summary>
+    public Action<IReadOnlyList<DroppedFile>>? OnFilesDropped { get; set; }
 
     /// <summary>Zero-based anchor selected row index, or <c>-1</c> when nothing is selected.</summary>
     public int SelectedRow => _selectedRow.Value;
@@ -521,6 +546,104 @@ public partial class ArcDataGrid
         _revision.Value = _revision.Peek() + 1;
     }
 
+    /// <summary>Reorders the column at <paramref name="fromIndex"/> to <paramref name="toIndex"/> and notifies <see cref="OnColumnsReordered"/>.</summary>
+    public bool MoveColumn(int fromIndex, int toIndex)
+    {
+        var cols = Columns;
+        if (cols is null || cols.Count < 2) return false;
+
+        var src = Math.Clamp(fromIndex, 0, cols.Count - 1);
+        var dst = Math.Clamp(toIndex, 0, cols.Count - 1);
+        if (src == dst) return false;
+
+        CancelEdit();
+        var reordered = DragDropReorder.MoveItem(cols, src, dst);
+        Columns = reordered;
+        _revision.Value = _revision.Peek() + 1;
+        OnColumnsReordered?.Invoke(reordered);
+        return true;
+    }
+
+    /// <summary>Reorders the row at <paramref name="fromIndex"/> to <paramref name="toIndex"/> (clearing active sort so manual order takes effect) and notifies <see cref="OnRowsReordered"/>.</summary>
+    public bool MoveRow(int fromIndex, int toIndex)
+    {
+        var ordered = BuildOrderedRows();
+        if (ordered.Count < 2) return false;
+
+        var src = Math.Clamp(fromIndex, 0, ordered.Count - 1);
+        var dst = Math.Clamp(toIndex, 0, ordered.Count - 1);
+        if (src == dst) return false;
+
+        CancelEdit();
+        var reordered = DragDropReorder.MoveItem(ordered, src, dst);
+        _lastSyncedRows = reordered;
+        ReactiveScheduler.Current.Batch(() =>
+        {
+            _sortColumnKey.Value = null;
+            _sortDirection.Value = ArcDataGridSortDirection.None;
+            Rows = reordered;
+            _revision.Value = _revision.Peek() + 1;
+        });
+        OnRowsReordered?.Invoke(reordered);
+        return true;
+    }
+
+    /// <summary>
+    /// Parses RFC 4180 CSV or TSV text into <see cref="Columns"/> (first row as headers when grid has no columns)
+    /// and replaces/populates <see cref="Rows"/>. Returns the number of imported data rows.
+    /// </summary>
+    public int ImportDelimitedText(string content, char delimiter = ',')
+    {
+        if (string.IsNullOrWhiteSpace(content)) return 0;
+
+        var parsedRows = ParseDelimitedLines(content, delimiter);
+        if (parsedRows.Count == 0) return 0;
+
+        var existingCols = Columns;
+        IReadOnlyList<ArcDataGridColumn> targetCols;
+        var dataStart = 0;
+
+        if (existingCols is null || existingCols.Count == 0)
+        {
+            var header = parsedRows[0];
+            var createdCols = new ArcDataGridColumn[header.Count];
+            for (var c = 0; c < header.Count; c++)
+            {
+                var title = string.IsNullOrWhiteSpace(header[c]) ? $"Col{c + 1}" : header[c].Trim();
+                createdCols[c] = new ArcDataGridColumn(title, title);
+            }
+            targetCols = createdCols;
+            Columns = createdCols;
+            dataStart = 1;
+        }
+        else
+        {
+            targetCols = existingCols;
+            // Skip header row if it matches existing column titles/keys.
+            if (parsedRows.Count > 1 && MatchesExistingHeader(parsedRows[0], existingCols))
+            {
+                dataStart = 1;
+            }
+        }
+
+        var imported = new List<ArcDataGridRow>(Math.Max(0, parsedRows.Count - dataStart));
+        for (var r = dataStart; r < parsedRows.Count; r++)
+        {
+            var fields = parsedRows[r];
+            var cells = new Dictionary<string, string>(targetCols.Count, StringComparer.Ordinal);
+            for (var c = 0; c < targetCols.Count; c++)
+            {
+                cells[targetCols[c].Key] = c < fields.Count ? fields[c] : string.Empty;
+            }
+            imported.Add(new ArcDataGridRow($"import-{r - dataStart + 1}", cells));
+        }
+
+        var nextRows = imported.ToArray();
+        Rows = nextRows;
+        _revision.Value = _revision.Peek() + 1;
+        return nextRows.Length;
+    }
+
     /// <summary>Exports headers and currently ordered/edited rows as RFC 4180 CSV.</summary>
     public string ExportCsv()
     {
@@ -593,6 +716,7 @@ public partial class ArcDataGrid
         _sortColumnKey.Attach(ref disposables);
         _sortDirection.Attach(ref disposables);
         _revision.Attach(ref disposables);
+        _isFileDragOver.Attach(ref disposables);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
@@ -1023,6 +1147,221 @@ public partial class ArcDataGrid
             sb.Append(ch);
         }
         sb.Append('"');
+    }
+
+    private void HandleColumnDragStart(RoutedEvent evt, int colIndex)
+    {
+        if (!AllowColumnReorder || evt.DataTransfer is not { } dt) return;
+        dt.AllowedEffects = DragDropEffect.Move;
+        dt.SetData(ColumnDragFormat, colIndex.ToString(CultureInfo.InvariantCulture));
+        dt.LocalPayload = new GridDragToken(IsColumn: true, SourceIndex: colIndex);
+        evt.StopPropagation();
+    }
+
+    private void HandleColumnDragOver(RoutedEvent evt, int targetColIndex)
+    {
+        if (!AllowColumnReorder || evt.DataTransfer?.LocalPayload is not GridDragToken { IsColumn: true } token || token.SourceIndex == targetColIndex)
+        {
+            return;
+        }
+        evt.DataTransfer.DropEffect = DragDropEffect.Move;
+        evt.PreventDefault();
+        evt.StopPropagation();
+    }
+
+    private void HandleColumnDrop(RoutedEvent evt, int targetColIndex)
+    {
+        if (!AllowColumnReorder || evt.DataTransfer?.LocalPayload is not GridDragToken { IsColumn: true } token || token.SourceIndex == targetColIndex)
+        {
+            return;
+        }
+        _ = MoveColumn(token.SourceIndex, targetColIndex);
+        evt.DataTransfer.DropEffect = DragDropEffect.Move;
+        evt.PreventDefault();
+        evt.StopPropagation();
+    }
+
+    private void HandleRowDragStart(RoutedEvent evt, int rowIndex)
+    {
+        if (!AllowRowReorder || evt.DataTransfer is not { } dt) return;
+        dt.AllowedEffects = DragDropEffect.Move;
+        dt.SetData(RowDragFormat, rowIndex.ToString(CultureInfo.InvariantCulture));
+        dt.LocalPayload = new GridDragToken(IsColumn: false, SourceIndex: rowIndex);
+        evt.StopPropagation();
+    }
+
+    private void HandleRowDragOver(RoutedEvent evt, int targetRowIndex)
+    {
+        if (!AllowRowReorder || evt.DataTransfer?.LocalPayload is not GridDragToken { IsColumn: false } token || token.SourceIndex == targetRowIndex)
+        {
+            return;
+        }
+        evt.DataTransfer.DropEffect = DragDropEffect.Move;
+        evt.PreventDefault();
+        evt.StopPropagation();
+    }
+
+    private void HandleRowDrop(RoutedEvent evt, int targetRowIndex)
+    {
+        if (!AllowRowReorder || evt.DataTransfer?.LocalPayload is not GridDragToken { IsColumn: false } token || token.SourceIndex == targetRowIndex)
+        {
+            return;
+        }
+        _ = MoveRow(token.SourceIndex, targetRowIndex);
+        evt.DataTransfer.DropEffect = DragDropEffect.Move;
+        evt.PreventDefault();
+        evt.StopPropagation();
+    }
+
+    private void HandleGridDragOver(RoutedEvent evt)
+    {
+        if (evt.DataTransfer is not { HasFiles: true } dt)
+        {
+            _isFileDragOver.Value = false;
+            return;
+        }
+        _isFileDragOver.Value = true;
+        dt.DropEffect = DragDropEffect.Copy;
+        evt.PreventDefault();
+        evt.StopPropagation();
+    }
+
+    private void HandleGridDragLeave(RoutedEvent _) => _isFileDragOver.Value = false;
+
+    private void HandleGridDragEnd(RoutedEvent _) => _isFileDragOver.Value = false;
+
+    private void HandleGridDrop(RoutedEvent evt)
+    {
+        _isFileDragOver.Value = false;
+        if (evt.DataTransfer is not { HasFiles: true } dt) return;
+
+        OnFilesDropped?.Invoke(dt.Files);
+        for (var i = 0; i < dt.Files.Count; i++)
+        {
+            var file = dt.Files[i];
+            var ext = Path.GetExtension(!string.IsNullOrWhiteSpace(file.Name) ? file.Name : file.Path);
+            if (!ext.Equals(".csv", StringComparison.OrdinalIgnoreCase)
+                && !ext.Equals(".tsv", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string? text = null;
+            if (file.ContentBytes is { Length: > 0 } raw)
+            {
+                text = Encoding.UTF8.GetString(raw);
+            }
+            else if (!string.IsNullOrWhiteSpace(file.Path) && File.Exists(file.Path))
+            {
+                try
+                {
+                    text = File.ReadAllText(file.Path, Encoding.UTF8);
+                }
+                catch
+                {
+                    // Ignore unreadable local paths.
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                _ = ImportDelimitedText(text, ext.Equals(".tsv", StringComparison.OrdinalIgnoreCase) ? '\t' : ',');
+                break;
+            }
+        }
+
+        dt.DropEffect = DragDropEffect.Copy;
+        evt.PreventDefault();
+        evt.StopPropagation();
+    }
+
+    private sealed record GridDragToken(bool IsColumn, int SourceIndex);
+
+    private static bool MatchesExistingHeader(List<string> row, IReadOnlyList<ArcDataGridColumn> cols)
+    {
+        if (row.Count == 0 || cols.Count == 0) return false;
+        var limit = Math.Min(row.Count, cols.Count);
+        for (var i = 0; i < limit; i++)
+        {
+            var token = row[i].Trim();
+            if (!string.Equals(token, cols[i].Title, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(token, cols[i].Key, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static List<List<string>> ParseDelimitedLines(string content, char delimiter)
+    {
+        var rows = new List<List<string>>(16);
+        var currentRow = new List<string>(8);
+        var field = new StringBuilder(32);
+        var inQuotes = false;
+
+        for (var i = 0; i < content.Length; i++)
+        {
+            var ch = content[i];
+            if (inQuotes)
+            {
+                if (ch == '"')
+                {
+                    if (i + 1 < content.Length && content[i + 1] == '"')
+                    {
+                        field.Append('"');
+                        i++;
+                    }
+                    else
+                    {
+                        inQuotes = false;
+                    }
+                }
+                else
+                {
+                    field.Append(ch);
+                }
+            }
+            else if (ch == '"' && field.Length == 0)
+            {
+                inQuotes = true;
+            }
+            else if (ch == delimiter)
+            {
+                currentRow.Add(field.ToString());
+                field.Clear();
+            }
+            else if (ch == '\r' || ch == '\n')
+            {
+                if (ch == '\r' && i + 1 < content.Length && content[i + 1] == '\n') i++;
+                currentRow.Add(field.ToString());
+                field.Clear();
+                if (currentRow.Count > 1 || (currentRow.Count == 1 && currentRow[0].Length > 0))
+                {
+                    rows.Add(currentRow);
+                    currentRow = new List<string>(8);
+                }
+                else
+                {
+                    currentRow.Clear();
+                }
+            }
+            else
+            {
+                field.Append(ch);
+            }
+        }
+
+        if (field.Length > 0 || currentRow.Count > 0)
+        {
+            currentRow.Add(field.ToString());
+            if (currentRow.Count > 1 || (currentRow.Count == 1 && currentRow[0].Length > 0))
+            {
+                rows.Add(currentRow);
+            }
+        }
+
+        return rows;
     }
 
     private static void AppendTsvField(StringBuilder sb, string? value)

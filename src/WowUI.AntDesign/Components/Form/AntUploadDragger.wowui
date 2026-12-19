@@ -13,7 +13,13 @@
 ) {
   return (
     <AntUpload ref={_uploadRef} Multiple={Multiple} MaxCount={MaxCount} Disabled={Disabled} OnChange={OnChange}>
-      <div class="ant-upload-drag" class:ant-upload-drag-disabled={Disabled}>
+      <div class="ant-upload-drag"
+           class:ant-upload-drag-disabled={Disabled}
+           class:ant-upload-drag-hover={_isDragOver.Value}
+           onDragEnter={HandleDragEnter}
+           onDragOver={HandleDragOver}
+           onDragLeave={HandleDragLeave}
+           onDrop={HandleDrop}>
         <AntIcon Name={AntIconName.Inbox} Size={40f} />
         <text class="ant-upload-drag-title">{EffectiveTitle}</text>
         @if (!string.IsNullOrEmpty(Hint)) {
@@ -39,6 +45,12 @@
 
   &:hover {
     border-color: {token.DraggerHoverBorderColor};
+  }
+
+  &.ant-upload-drag-hover {
+    border-color: {token.DraggerHoverBorderColor};
+    border-width: 2px;
+    background: {token.Alias.ColorPrimaryBg};
   }
 
   &.ant-upload-drag-disabled {

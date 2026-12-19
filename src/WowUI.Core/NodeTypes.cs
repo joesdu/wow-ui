@@ -50,7 +50,9 @@ public enum ElementStateFlags : uint
     Disabled = 1 << 4,
     Checked = 1 << 5,
     Selected = 1 << 6,
-    Loading = 1 << 7
+    Loading = 1 << 7,
+    Dragging = 1 << 8,
+    DragOver = 1 << 9
 }
 
 [Flags]
@@ -74,7 +76,9 @@ public enum NodeBoundaryFlags : byte
     RelayoutBoundary = 1 << 0,
     RepaintBoundary = 1 << 1,
     /// <summary>Excludes this node and its subtree from pointer hit-testing (CSS <c>pointer-events: none</c>).</summary>
-    IgnoreHitTest = 1 << 2
+    IgnoreHitTest = 1 << 2,
+    /// <summary>Marks this node as an explicit drag source for pointer-initiated drag-and-drop.</summary>
+    Draggable = 1 << 3
 }
 
 public enum EventKind : byte
@@ -97,7 +101,14 @@ public enum EventKind : byte
     LostPointerCapture = 16,
     CompositionStart = 17,
     CompositionUpdate = 18,
-    CompositionEnd = 19
+    CompositionEnd = 19,
+    DragStart = 20,
+    DragMove = 21,
+    DragEnter = 22,
+    DragOver = 23,
+    DragLeave = 24,
+    Drop = 25,
+    DragEnd = 26
 }
 
 /// <summary>Phase of a 3-phase routed event dispatch (Capture -> Target -> Bubble).</summary>

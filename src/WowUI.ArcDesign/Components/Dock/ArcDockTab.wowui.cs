@@ -4,12 +4,29 @@ using WowUI.Style;
 
 namespace WowUI.ArcDesign;
 
+/// <summary>Typed zero-reflection drag payload identifying a dock tab being dragged within or across dock groups.</summary>
+public sealed record ArcDockDragPayload(string SourceGroupId, string PaneId);
+
 /// <summary>
 /// Individual IDE dock tab strip item (<c>ArcDockTab.wowui</c> + <c>ArcDockTab.wowui.cs</c>)
-/// displaying an optional vector icon, pane title, unsaved modified dot, active accent indicator, and close trigger.
+/// displaying an optional vector icon, pane title, unsaved modified dot, active accent indicator, drag-to-reorder handle, and close trigger.
 /// </summary>
 public partial class ArcDockTab
 {
+    /// <summary>MIME format key used when dragging <see cref="ArcDockTab"/> items.</summary>
+    public const string DragFormat = "application/x-wowui-dock-pane";
+
+    private readonly ArcScopedState<bool> _isDragOver = new(false);
+
+    /// <summary>Owning dock group identifier propagated by <see cref="ArcDockGroupView"/> for cross-group tab drags.</summary>
+    public string GroupId { get; set; } = string.Empty;
+
+    /// <summary>True while another dock tab is hovering over this tab as a drop target.</summary>
+    public bool IsDragOver => _isDragOver.Value;
+
+    /// <summary>Optional callback invoked when another dock pane tab is dropped onto this tab (payload, targetPaneId, insertAfter).</summary>
+    public Action<ArcDockDragPayload, string, bool>? OnPaneDropped { get; set; }
+
     /// <summary>Programmatically selects this tab and invokes <see cref="OnSelect"/>.</summary>
     public void Select() => OnSelect?.Invoke(PaneId);
 
@@ -23,6 +40,7 @@ public partial class ArcDockTab
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
+        _isDragOver.Attach(ref disposables);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
@@ -88,5 +106,57 @@ public partial class ArcDockTab
             evt.PreventDefault();
             evt.StopPropagation();
         }
+    }
+
+    private void HandleDragStart(RoutedEvent evt)
+    {
+        if (evt.DataTransfer is not { } dt || string.IsNullOrEmpty(PaneId)) return;
+        dt.AllowedEffects = DragDropEffect.Move;
+        dt.SetData(DragFormat, PaneId);
+        dt.LocalPayload = new ArcDockDragPayload(GroupId, PaneId);
+        dt.DragPreviewText = string.IsNullOrEmpty(Title) ? PaneId : Title;
+        evt.StopPropagation();
+    }
+
+    private void HandleDragOver(RoutedEvent evt)
+    {
+        if (evt.DataTransfer?.LocalPayload is not ArcDockDragPayload payload
+            || string.Equals(payload.PaneId, PaneId, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _isDragOver.Value = true;
+        evt.DataTransfer.DropEffect = DragDropEffect.Move;
+        evt.PreventDefault();
+        evt.StopPropagation();
+    }
+
+    private void HandleDragLeave(RoutedEvent _) => _isDragOver.Value = false;
+
+    private void HandleDragEnd(RoutedEvent _) => _isDragOver.Value = false;
+
+    private void HandleDrop(RoutedEvent evt)
+    {
+        _isDragOver.Value = false;
+        if (evt.DataTransfer?.LocalPayload is not ArcDockDragPayload payload
+            || string.Equals(payload.PaneId, PaneId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var insertAfter = false;
+        if (MountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            var box = arena.GetBoxModel(RootNode).BorderBox;
+            if (box.Width > 1f)
+            {
+                insertAfter = evt.PointerX >= box.X + box.Width * 0.5f;
+            }
+        }
+
+        OnPaneDropped?.Invoke(payload, PaneId, insertAfter);
+        evt.DataTransfer.DropEffect = DragDropEffect.Move;
+        evt.PreventDefault();
+        evt.StopPropagation();
     }
 }

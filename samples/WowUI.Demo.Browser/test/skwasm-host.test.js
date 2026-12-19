@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import {
   AriaPatchKind,
+  DragDropEffect,
+  DragPhase,
   KeyModifiers,
   PointerKind,
   createWowUiSkwasmHost,
@@ -798,5 +800,75 @@ describe('wowui-skwasm.js browser host runtime', () => {
     expect(typeof registeredApi.saveFileDownload).toBe('function');
 
     host.dispose();
+  });
+
+  test('bridges browser DOM dragenter, dragover, dragleave, and drop with file metadata and dropEffect feedback', () => {
+    const env = createMockBrowserEnv();
+    const received = [];
+
+    const host = createWowUiSkwasmHost(env.canvas, {
+      window: env.win,
+      document: env.doc,
+      navigator: env.nav,
+      onDragDrop: (payload) => {
+        received.push(payload);
+        return payload.phase === DragPhase.Leave ? DragDropEffect.None : DragDropEffect.Copy;
+      },
+    });
+
+    const enterDt = {
+      dropEffect: 'none',
+      items: [{ kind: 'file', type: 'image/png' }],
+      files: [],
+      getData: () => '',
+    };
+    let enterPrevented = false;
+    env.canvas.dispatchEvent('dragenter', {
+      clientX: 120,
+      clientY: 140,
+      shiftKey: true,
+      dataTransfer: enterDt,
+      preventDefault() { enterPrevented = true; },
+    });
+    expect(enterPrevented).toBe(true);
+    expect(enterDt.dropEffect).toBe('copy');
+    expect(received[0].phase).toBe(DragPhase.Enter);
+    expect(received[0].logicalX).toBe(100);
+    expect(received[0].logicalY).toBe(100);
+    expect(received[0].modifiers).toBe(KeyModifiers.Shift);
+    expect(received[0].files.length).toBe(1);
+
+    const dropDt = {
+      dropEffect: 'none',
+      files: [
+        { name: 'design.png', size: 4096, type: 'image/png', webkitRelativePath: '' },
+        { name: 'spec.csv', size: 512, type: 'text/csv', webkitRelativePath: 'docs/spec.csv' },
+      ],
+      getData: (fmt) => (fmt === 'text/plain' ? 'dropped-note' : ''),
+    };
+    let dropPrevented = false;
+    env.canvas.dispatchEvent('drop', {
+      clientX: 170,
+      clientY: 190,
+      dataTransfer: dropDt,
+      preventDefault() { dropPrevented = true; },
+    });
+    expect(dropPrevented).toBe(true);
+    expect(dropDt.dropEffect).toBe('copy');
+    expect(received[1].phase).toBe(DragPhase.Drop);
+    expect(received[1].logicalX).toBe(150);
+    expect(received[1].logicalY).toBe(150);
+    expect(received[1].text).toBe('dropped-note');
+    expect(JSON.parse(received[1].filesJson)).toEqual([
+      { name: 'design.png', sizeBytes: 4096, contentType: 'image/png', path: 'design.png' },
+      { name: 'spec.csv', sizeBytes: 512, contentType: 'text/csv', path: 'docs/spec.csv' },
+    ]);
+
+    env.canvas.dispatchEvent('dragleave', { clientX: 0, clientY: 0, dataTransfer: { dropEffect: 'copy' } });
+    expect(received[2].phase).toBe(DragPhase.Leave);
+
+    host.dispose();
+    expect(env.canvas.listenerCount('dragover')).toBe(0);
+    expect(env.canvas.listenerCount('drop')).toBe(0);
   });
 });

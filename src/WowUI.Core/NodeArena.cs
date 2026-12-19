@@ -509,6 +509,27 @@ public sealed class NodeArena
         _boundaries[id.Index] = flags;
     }
 
+    /// <summary>Enables or disables pointer-initiated drag-and-drop on <paramref name="id"/>.</summary>
+    public void SetDraggable(NodeId id, bool draggable)
+    {
+        EnsureAlive(id);
+        if (draggable)
+        {
+            _boundaries[id.Index] |= NodeBoundaryFlags.Draggable;
+        }
+        else
+        {
+            _boundaries[id.Index] &= ~NodeBoundaryFlags.Draggable;
+        }
+    }
+
+    /// <summary>Returns <see langword="true"/> when <paramref name="id"/> is explicitly marked draggable.</summary>
+    public bool IsDraggable(NodeId id)
+    {
+        EnsureAlive(id);
+        return (_boundaries[id.Index] & NodeBoundaryFlags.Draggable) != 0;
+    }
+
     public void SetText(NodeId id, string? text)
     {
         EnsureAlive(id);
@@ -625,6 +646,19 @@ public sealed class NodeArena
             }
         }
         return removed;
+    }
+
+    /// <summary>Returns <see langword="true"/> if <paramref name="id"/> has at least one routed or legacy listener for <paramref name="kind"/>.</summary>
+    public bool HasEventListener(NodeId id, EventKind kind)
+    {
+        if (!IsAlive(id)) return false;
+        if (_eventHandlers[id.Index] is { } legacy && legacy.ContainsKey(kind))
+        {
+            return true;
+        }
+        return _routedListeners[id.Index] is { } routed
+            && routed.TryGetValue(kind, out var list)
+            && list.Count > 0;
     }
 
     /// <summary>

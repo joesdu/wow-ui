@@ -80,6 +80,7 @@
       onAriaInvoke: (nodeId) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnAriaInvoke?.(nodeId) ?? false,
       onNotificationActivated: (id, action) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnNotificationActivated?.(id, action),
       onNotificationDismissed: (id) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnNotificationDismissed?.(id),
+      onDragDrop: (d) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnDragDropEvent?.(d.phase, d.logicalX, d.logicalY, d.modifiers, d.filesJson, d.text) ?? 0,
       onStatusText: (text) => {
         runtimeState.statusText = text;
         statusEl.textContent = text;

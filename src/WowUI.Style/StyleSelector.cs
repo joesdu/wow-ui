@@ -916,6 +916,12 @@ public sealed class StyleSelector
             case "loading":
                 flag = ElementStateFlags.Loading;
                 return true;
+            case "dragging":
+                flag = ElementStateFlags.Dragging;
+                return true;
+            case "drag-over":
+                flag = ElementStateFlags.DragOver;
+                return true;
             default:
                 flag = ElementStateFlags.None;
                 return false;

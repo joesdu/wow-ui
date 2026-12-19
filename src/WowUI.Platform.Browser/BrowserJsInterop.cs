@@ -730,6 +730,21 @@ public static partial class BrowserWasmJsNative
     [JSExport]
     public static void OnNotificationDismissed(string notificationId)
         => ActiveHost?.Notifications.HandleJsDismissed(notificationId);
+
+    /// <summary>JS-exported callback invoked on DOM <c>dragenter</c>, <c>dragover</c>, <c>dragleave</c>, and <c>drop</c> events.</summary>
+    [JSExport]
+    public static int OnDragDropEvent(int phase, double logicalX, double logicalY, int modifiers, string filesJson, string text)
+    {
+        if (ActiveHost is null) return (int)DragDropEffect.None;
+        var effect = ActiveHost.Events.HandleExternalDragDropJson(
+            (ExternalDragPhase)phase,
+            (float)logicalX,
+            (float)logicalY,
+            (KeyModifiers)modifiers,
+            filesJson,
+            text);
+        return (int)effect;
+    }
 }
 
 /// <summary>Live WebAssembly <see cref="IBrowserJsHost"/> forwarding calls to <c>wwwroot/wowui-skwasm.js</c>.</summary>

@@ -19,8 +19,12 @@
   return (
     <div class="arc-datagrid"
          class:arc-datagrid-compact={Compact}
+         class:arc-datagrid-drag-over={_isFileDragOver.Value}
          tabindex="0"
-         onKeyDown={HandleGridKeyDown}>
+         onKeyDown={HandleGridKeyDown}
+         onDragOver={HandleGridDragOver}
+         onDragLeave={HandleGridDragLeave}
+         onDrop={HandleGridDrop}>
       <div class="arc-datagrid-toolbar">
         <div class="arc-datagrid-status-group">
           <text class="arc-datagrid-coord">{SelectionBadgeText}</text>
@@ -52,8 +56,13 @@
                   class:arc-datagrid-align-right={col.AlignRight}
                   class:arc-datagrid-align-center={col.AlignCenter}
                   style:width={col.WidthPx}
+                  draggable={AllowColumnReorder}
                   tabindex={col.Sortable ? 0 : -1}
-                  onClick={() => SortBy(col.Key)}>
+                  onClick={() => SortBy(col.Key)}
+                  onDragStart={(RoutedEvent evt) => HandleColumnDragStart(evt, col.ColIndex)}
+                  onDragOver={(RoutedEvent evt) => HandleColumnDragOver(evt, col.ColIndex)}
+                  onDrop={(RoutedEvent evt) => HandleColumnDrop(evt, col.ColIndex)}
+                  onDragEnd={HandleGridDragEnd}>
             <text class="arc-datagrid-th-title">{col.Title}</text>
             @if (!string.IsNullOrEmpty(col.SortIndicator)) {
               <text class="arc-datagrid-th-sort">{col.SortIndicator}</text>
@@ -79,9 +88,14 @@
               </button>
             } @else {
               <div class="arc-datagrid-row"
-                   class:arc-datagrid-row-selected={vrow.IsRowSelected}>
+                   class:arc-datagrid-row-selected={vrow.IsRowSelected}
+                   onDragOver={(RoutedEvent evt) => HandleRowDragOver(evt, vrow.DataRowIndex)}
+                   onDrop={(RoutedEvent evt) => HandleRowDrop(evt, vrow.DataRowIndex)}>
                 @if (ShowRowNumbers) {
-                  <div class="arc-datagrid-rownum-cell">
+                  <div class="arc-datagrid-rownum-cell"
+                       draggable={AllowRowReorder}
+                       onDragStart={(RoutedEvent evt) => HandleRowDragStart(evt, vrow.DataRowIndex)}
+                       onDragEnd={HandleGridDragEnd}>
                     <text class="arc-datagrid-rownum-text">{vrow.RowNumberText}</text>
                   </div>
                 }
@@ -128,6 +142,11 @@
 
   &:focus {
     border-color: {token.SelectionRingColor};
+  }
+
+  &.arc-datagrid-drag-over {
+    border-color: {token.SelectionRingColor};
+    border-width: 2px;
   }
 }
 
@@ -255,6 +274,15 @@
     background: {token.SelectionRangeBg};
     color: {token.AccentStrong};
   }
+
+  &:dragging {
+    opacity: 0.55;
+  }
+
+  &:drag-over {
+    background: {token.SelectionRangeBg};
+    border-color: {token.SelectionRingColor};
+  }
 }
 
 .arc-datagrid-th-title {
@@ -347,6 +375,10 @@
 
   &.arc-datagrid-row-selected {
     background: {token.RowHoverBg};
+  }
+
+  &:drag-over {
+    background: {token.SelectionRangeBg};
   }
 }
 

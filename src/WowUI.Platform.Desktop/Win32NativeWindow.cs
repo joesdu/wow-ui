@@ -394,6 +394,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private long _lastModalResizeTickTimestamp;
     private nint _highResWaitableTimer;
     private Win32DirectCompositionSurface? _compositionSurface;
+    private Win32DropTarget? _dropTarget;
     private bool _disposed;
 
     public int UiThreadId { get; }
@@ -461,7 +462,11 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     public event Action<ImeCompositionUpdate>? ImeCompositionUpdated;
     public event Action<string>? ImeCompositionCommitted;
     public event Action? ImeCompositionCanceled;
+    /// <summary>Active Win32 OLE <c>IDropTarget</c> (or <c>WM_DROPFILES</c> fallback) bridge for external OS drag-and-drop.</summary>
+    public Win32DropTarget? DropTarget => _dropTarget;
+
     public event Action? ImeCompositionEnded;
+    public event Action<ExternalDragEventArgs>? ExternalDragDrop;
     public event Action? PaintRequested;
     /// <summary>
     /// Raised periodically during Win32's modal window drag/resize loop (<c>WM_ENTERSIZEMOVE</c>..
@@ -610,6 +615,8 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         {
             _compositionSurface = Win32DirectCompositionSurface.TryCreate(HInstance, Hwnd, PhysicalWidth, PhysicalHeight);
         }
+
+        _dropTarget = Win32DropTarget.TryAttach(this);
 
         // ShowWindow returns the previous visibility state and UpdateWindow only forces an initial WM_PAINT;
         // neither result indicates a failure that needs handling.
@@ -1793,6 +1800,13 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 }
                 break;
 
+            case Win32DropTargetDecoder.WmDropFiles:
+                if (OperatingSystem.IsWindows())
+                {
+                    _dropTarget?.HandleWmDropFiles(unchecked((nint)wParam));
+                }
+                return 0;
+
             case WM_MOVE:
                 if (IsInSizeMoveModalLoop && !IsMinimized)
                 {
@@ -2278,6 +2292,9 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         }
     }
 
+    internal void RaiseExternalDragDrop(ExternalDragEventArgs args)
+        => ExternalDragDrop?.Invoke(args);
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -2299,6 +2316,8 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             IsClosing = true;
             RestoreModalOwnerOnce();
             NotifyDestroyingOnce();
+            _dropTarget?.Dispose();
+            _dropTarget = null;
             _compositionSurface?.Dispose();
             _compositionSurface = null;
             _ = _windows.TryUnregister(Hwnd);
@@ -2308,6 +2327,8 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         }
         else
         {
+            _dropTarget?.Dispose();
+            _dropTarget = null;
             _compositionSurface?.Dispose();
             _compositionSurface = null;
         }
