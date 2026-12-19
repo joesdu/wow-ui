@@ -7,16 +7,25 @@ const EXT_DIR = path.resolve(import.meta.dir, '..');
 const REPO_ROOT = path.resolve(EXT_DIR, '..', '..');
 
 function findAotLspBinary() {
+  if (process.env.WOWUI_LSP_PATH && fs.existsSync(process.env.WOWUI_LSP_PATH)) {
+    return process.env.WOWUI_LSP_PATH;
+  }
   const exeName = process.platform === 'win32' ? 'wowui-lsp.exe' : 'wowui-lsp';
+  const rid = process.platform === 'win32'
+    ? 'win-x64'
+    : (process.platform === 'darwin' ? 'osx-arm64' : 'linux-x64');
   const candidates = [
+    path.join(REPO_ROOT, 'artifacts', 'aot-lsp', rid, exeName),
     path.join(REPO_ROOT, 'artifacts', 'aot-lsp', 'win-x64', exeName),
+    path.join(REPO_ROOT, 'artifacts', 'aot-lsp', 'linux-x64', exeName),
+    path.join(REPO_ROOT, 'artifacts', 'aot-lsp', 'osx-arm64', exeName),
     path.join(REPO_ROOT, 'tooling', 'vs-wowui', 'server', exeName),
-    path.join(REPO_ROOT, 'src', 'WowUI.LanguageServer', 'bin', 'Release', 'net11.0', 'win-x64', 'publish', exeName)
+    path.join(REPO_ROOT, 'src', 'WowUI.LanguageServer', 'bin', 'Release', 'net11.0', rid, 'publish', exeName)
   ];
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
   }
-  throw new Error('Native AOT wowui-lsp.exe not found.');
+  throw new Error('Native AOT wowui-lsp binary not found.');
 }
 
 class StdioLspClient {

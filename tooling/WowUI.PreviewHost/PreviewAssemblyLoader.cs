@@ -262,22 +262,45 @@ internal sealed partial class PreviewAssemblyLoader
     public static string ResolveExistingOrDefaultOutputDll(string projectDir, string assemblyName, string tfm)
     {
         var debugDefault = Path.Combine(projectDir, "bin", "Debug", tfm, assemblyName + ".dll");
-        if (File.Exists(debugDefault))
+        var releaseDefault = Path.Combine(projectDir, "bin", "Release", tfm, assemblyName + ".dll");
+        var hasDebug = File.Exists(debugDefault);
+        var hasRelease = File.Exists(releaseDefault);
+
+        if (hasDebug && hasRelease)
+        {
+            return File.GetLastWriteTimeUtc(releaseDefault) > File.GetLastWriteTimeUtc(debugDefault)
+                ? releaseDefault
+                : debugDefault;
+        }
+        if (hasDebug)
         {
             return debugDefault;
         }
-
-        var debugBin = Path.Combine(projectDir, "bin", "Debug");
-        if (Directory.Exists(debugBin))
+        if (hasRelease)
         {
+            return releaseDefault;
+        }
+
+        string? newestCandidate = null;
+        var newestWriteUtc = DateTime.MinValue;
+        foreach (var cfg in new[] { "Debug", "Release" })
+        {
+            var cfgBin = Path.Combine(projectDir, "bin", cfg);
+            if (!Directory.Exists(cfgBin))
+            {
+                continue;
+            }
+
             try
             {
-                var found = Directory.GetFiles(debugBin, assemblyName + ".dll", SearchOption.AllDirectories)
-                    .OrderByDescending(File.GetLastWriteTimeUtc)
-                    .FirstOrDefault();
-                if (!string.IsNullOrEmpty(found))
+                foreach (var file in Directory.GetFiles(cfgBin, assemblyName + ".dll", SearchOption.AllDirectories))
                 {
-                    return found;
+                    var writeUtc = File.GetLastWriteTimeUtc(file);
+                    if (newestCandidate is null || writeUtc > newestWriteUtc)
+                    {
+                        newestCandidate = file;
+                        newestWriteUtc = writeUtc;
+                    }
                 }
             }
             catch
@@ -286,7 +309,7 @@ internal sealed partial class PreviewAssemblyLoader
             }
         }
 
-        return debugDefault;
+        return newestCandidate ?? debugDefault;
     }
 
     public static async Task<BuildResult> BuildProjectAsync(ProjectInfo project, CancellationToken ct)

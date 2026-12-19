@@ -313,6 +313,21 @@ jobs:
           diff -u tooling/grammars/wowui.tmLanguage.json tooling/vscode-wowui/syntaxes/wowui.tmLanguage.json
           diff -u tooling/grammars/wowui.language-configuration.json tooling/vscode-wowui/language-configuration.json
 
+      - name: Setup .NET 11 Preview SDK and PreviewHost runtime prerequisites
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+          dotnet-quality: preview
+
+      - name: Build PreviewHost and sample assemblies for live VS Code E2E tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1
+          dotnet build tooling/WowUI.PreviewHost/WowUI.PreviewHost.csproj -c Release -warnaserror -nologo
+          dotnet build samples/WowUI.Demo.Shared/WowUI.Demo.Shared.csproj -c Release -warnaserror -nologo
+
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:

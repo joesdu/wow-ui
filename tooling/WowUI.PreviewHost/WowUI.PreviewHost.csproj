@@ -12,6 +12,9 @@
     <WowUICompilationMode>Jit</WowUICompilationMode>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\src\WowUI.Core\WowUI.Core.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Reactive\WowUI.Reactive.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Reactive.R3\WowUI.Reactive.R3.csproj" />
