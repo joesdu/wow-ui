@@ -55,6 +55,7 @@
   </Folder>
   <Folder Name="/src/Controls/">
     <Project Path="src/WowUI.Controls/WowUI.Controls.csproj" />
+    <Project Path="src/WowUI.Router/WowUI.Router.csproj" />
     <Project Path="src/WowUI.AntDesign/WowUI.AntDesign.csproj" />
     <Project Path="src/WowUI.AntDesign.Mobile/WowUI.AntDesign.Mobile.csproj" />
     <Project Path="src/WowUI.AntDesign.Charts/WowUI.AntDesign.Charts.csproj" />

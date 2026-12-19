@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>WowUI.Router</RootNamespace>
+    <Description>Zero-reflection, Native AOT-safe declarative router for WowUI with typed route tables, path and query parameters, nested layouts (RouterOutlet), sync/async navigation guards, history adapters, and IWowUIBuilder.UseRouter() integration.</Description>
+    <PackageTags>wowui;router;navigation;spa;nested-layouts;ui;aot;dotnet</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Hosting\WowUI.Hosting.csproj" />
+  </ItemGroup>
+</Project>
