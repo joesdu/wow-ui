@@ -110,17 +110,17 @@
                   <ArcGauge Value={96.0} Label="AOT" Unit="%" SizePx={86f} Status={ArcStatus.Success} />
                   <ArcQrCode Value="https://docs.tkcode.si/components" SizePx={82f} />
                 </div>
-                <ArcDataFlow Title="" Subtitle="" WidthPx={460f} HeightPx={62f} />
+                <ArcDataFlow Title="" Subtitle="" WidthPx={420f} HeightPx={88f} />
               </ArcCard>
             </div>
           }
           @else if (ActivePage == ArcGalleryPage.Charts) {
             <div class="arc-page-col">
               <div class="arc-row-stretch">
-                <ArcRadarChart Title="Capabilities" Axes={RadarAxes} Series={RadarSeries} SizePx={180f} ShowLegend={false} />
-                <ArcSunburst Title="Ecosystem" Root={SunburstRoot} SizePx={180f} ShowLegend={false} />
-                <ArcFunnelChart Title="Pipeline" Stages={FunnelStages} WidthPx={260f} HeightPx={180f} ShowLegend={false} />
-                <ArcSankeyFlow Title="Data Flow" Nodes={SankeyNodes} Links={SankeyLinks} WidthPx={290f} HeightPx={180f} />
+                <ArcRadarChart Title="Capabilities" Axes={RadarAxes} Series={RadarSeries} SizePx={170f} ShowLegend={false} />
+                <ArcSunburst Title="Ecosystem" Root={SunburstRoot} SizePx={170f} ShowLegend={false} />
+                <ArcFunnelChart Title="Pipeline" Stages={FunnelStages} WidthPx={210f} HeightPx={170f} ShowLegend={false} />
+                <ArcSankeyFlow Title="Data Flow" Nodes={SankeyNodes} Links={SankeyLinks} WidthPx={250f} HeightPx={170f} />
               </div>
               <ArcCard Title="Spreadsheet DataGrid" Subtitle="Range selection, inline edit, FillDown, CSV/TSV export">
                 <ArcDataGrid Columns={GridColumns} Rows={GridRows} Compact={IsCompactMode} />
@@ -164,7 +164,7 @@
               </ArcCard>
               <ArcCard Title="Reasoning & Tool Inspector" Subtitle="Collapsible chain-of-thought + JSON args">
                 <ArcReasoningBlock Title="Radius Calibration" Content="Reduced default control radius from 18px to 6px (4px compact) to match Ant Design v5 crisp geometry." Expanded={true} DurationSeconds={1.4} TokenCount={312} />
-                <ArcToolCall ToolName="apply_theme_tokens" Status={ArcAgentStepStatus.Done} ArgumentsJson="{\"cornerStyle\":\"AntD\",\"density\":\"Compact\"}" ResultText="276 stylesheets compiled (0 warnings)" DurationMs={14} Expanded={true} />
+                <ArcToolCall ToolName="apply_theme_tokens" Status={ArcAgentStepStatus.Done} ArgumentsJson={ToolCallArgsJson} ResultText="276 stylesheets compiled (0 warnings)" DurationMs={14} Expanded={true} />
               </ArcCard>
               <ArcGlassCard Title="Frosted Glass & Activity Rings" Subtitle="GPU VectorPath concentric rings">
                 <div class="arc-row">

@@ -461,8 +461,9 @@ internal static class GridLayoutEngine
                 var mT = item.MarginTop;
                 var mB = item.MarginBottom;
 
-                var explicitW = FlexLayoutEngine.ResolveDimension(ce.Width, cs.HasExplicitWidth, cs.Width, areaW);
-                var explicitH = FlexLayoutEngine.ResolveDimension(ce.Height, cs.HasExplicitHeight, cs.Height, areaH);
+                var itemPct = engine.GetStylePercentDims(item.Node);
+                var explicitW = FlexLayoutEngine.ResolveWidthDimension(ce.Width, cs.HasExplicitWidth, cs.Width, areaW, in itemPct);
+                var explicitH = FlexLayoutEngine.ResolveHeightDimension(ce.Height, cs.HasExplicitHeight, cs.Height, areaH, in itemPct);
 
                 float childW;
                 bool childDefiniteW;
@@ -1347,7 +1348,8 @@ internal static class GridLayoutEngine
         // Percentage widths on grid items resolve against their grid area (not yet known during column sizing).
         var minW = MathF.Max(insetsH, FlexLayoutEngine.ResolveMin(ce.MinWidth, cs.MinWidth, float.NaN));
         var maxW = FlexLayoutEngine.ResolveMax(ce.MaxWidth, float.NaN);
-        var explicitPxW = FlexLayoutEngine.ResolveDimension(ce.Width, cs.HasExplicitWidth, cs.Width, float.NaN);
+        var itemPct = engine.GetStylePercentDims(item.Node);
+        var explicitPxW = FlexLayoutEngine.ResolveWidthDimension(ce.Width, cs.HasExplicitWidth, cs.Width, float.NaN, in itemPct);
 
         if (float.IsFinite(explicitPxW))
         {
@@ -1374,7 +1376,7 @@ internal static class GridLayoutEngine
 
         var minH = MathF.Max(insetsV, FlexLayoutEngine.ResolveMin(ce.MinHeight, cs.MinHeight, definiteRowH));
         var maxH = FlexLayoutEngine.ResolveMax(ce.MaxHeight, definiteRowH);
-        var explicitH = FlexLayoutEngine.ResolveDimension(ce.Height, cs.HasExplicitHeight, cs.Height, definiteRowH);
+        var explicitH = FlexLayoutEngine.ResolveHeightDimension(ce.Height, cs.HasExplicitHeight, cs.Height, definiteRowH, in itemPct);
         var knownH = float.IsFinite(explicitH) ? FlexLayoutEngine.ClampMinMax(explicitH, minH, maxH) : float.NaN;
         var childAvailH = float.IsFinite(definiteRowH)
             ? FlexLayoutEngine.AvailableSpace.Definite(MathF.Max(0f, definiteRowH - item.MarginVertical))
@@ -1438,7 +1440,8 @@ internal static class GridLayoutEngine
 
         var minH = MathF.Max(insetsV, FlexLayoutEngine.ResolveMin(ce.MinHeight, cs.MinHeight, float.NaN));
         var maxH = FlexLayoutEngine.ResolveMax(ce.MaxHeight, float.NaN);
-        var explicitPxH = FlexLayoutEngine.ResolveDimension(ce.Height, cs.HasExplicitHeight, cs.Height, float.NaN);
+        var itemPct = engine.GetStylePercentDims(item.Node);
+        var explicitPxH = FlexLayoutEngine.ResolveHeightDimension(ce.Height, cs.HasExplicitHeight, cs.Height, float.NaN, in itemPct);
         if (float.IsFinite(explicitPxH))
         {
             return FlexLayoutEngine.ClampMinMax(explicitPxH, minH, maxH) + item.MarginVertical;
@@ -1455,7 +1458,7 @@ internal static class GridLayoutEngine
 
             var minW = MathF.Max(insetsH, FlexLayoutEngine.ResolveMin(ce.MinWidth, cs.MinWidth, areaW));
             var maxW = FlexLayoutEngine.ResolveMax(ce.MaxWidth, areaW);
-            var explicitW = FlexLayoutEngine.ResolveDimension(ce.Width, cs.HasExplicitWidth, cs.Width, areaW);
+            var explicitW = FlexLayoutEngine.ResolveWidthDimension(ce.Width, cs.HasExplicitWidth, cs.Width, areaW, in itemPct);
             var autoHoriz = (item.AutoMargins & AutoMarginEdges.Horizontal) != 0;
 
             if (float.IsFinite(explicitW))

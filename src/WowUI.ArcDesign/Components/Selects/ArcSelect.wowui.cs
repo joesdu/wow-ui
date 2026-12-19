@@ -460,11 +460,21 @@ public partial class ArcSelect<TValue>
         float popupWidth)
     {
         var scopeId = ArcSelectStyles.StyleKey.ScopeId;
+        var theme = CurrentTheme;
+        var globalToken = ResolveArcToken(in theme, Config, out _);
+        var token = ArcSelectToken.FromGlobal(in globalToken);
+        var cache = ResolveStyleCache();
+
         var clsDropdown = CssAtomRegistry.Intern("arc-select-dropdown");
+        var clsSearchRow = CssAtomRegistry.Intern("arc-select-search-row");
+        var clsSearch = CssAtomRegistry.Intern("arc-select-search");
         var clsList = CssAtomRegistry.Intern("arc-select-list");
         var clsOption = CssAtomRegistry.Intern("arc-select-option");
         var clsOptionSelected = CssAtomRegistry.Intern("arc-select-option-selected");
+        var clsOptionActive = CssAtomRegistry.Intern("arc-select-option-active");
+        var clsOptionBody = CssAtomRegistry.Intern("arc-select-option-body");
         var clsOptionLabel = CssAtomRegistry.Intern("arc-select-option-label");
+        var clsOptionDesc = CssAtomRegistry.Intern("arc-select-option-desc");
         var clsEmpty = CssAtomRegistry.Intern("arc-select-empty");
         var clsEmptyText = CssAtomRegistry.Intern("arc-select-empty-text");
 
@@ -474,6 +484,66 @@ public partial class ArcSelect<TValue>
         LayoutStyleTable.Edit(arena, dropdown).Width = LayoutLength.Px(popupWidth);
         c.AttachChild(host, dropdown, before);
         _portalDropdownNode = dropdown;
+
+        if (Searchable)
+        {
+            var searchRow = c.CreateElement(ElementTag.Div, "arc-select-portal-search-row");
+            StyleResolver.SetNodeScope(arena, searchRow, scopeId);
+            arena.ToggleClass(searchRow, clsSearchRow, true);
+            arena.AppendChild(dropdown, searchRow);
+
+            var searchIcon = new ArcIcon { Name = ArcIconName.Search, Size = 14f };
+            c.MountChild(searchIcon, searchRow, ref d);
+            searchIcon.ApplyTheme(arena, in theme, cache);
+
+            var searchInput = c.CreateElement(ElementTag.Input, "arc-select-portal-search");
+            StyleResolver.SetNodeScope(arena, searchInput, scopeId);
+            arena.ToggleClass(searchInput, clsSearch, true);
+            arena.SetTabIndex(searchInput, 0);
+            arena.SetText(searchInput, _searchQuery.Peek());
+            arena.AppendChild(searchRow, searchInput);
+
+            void OnSearchTextInput(RoutedEvent evt)
+            {
+                if (!arena.IsAlive(searchInput)) return;
+                var incoming = evt.Text ?? string.Empty;
+                var next = evt.IsIncrementalTextInput
+                    ? string.Concat(arena.GetText(searchInput) ?? _searchQuery.Peek(), incoming)
+                    : incoming;
+                arena.SetText(searchInput, next);
+                TextInputStateTable.For(arena).NotifyCaretActivity(arena, searchInput);
+                SearchQuery = next;
+            }
+            void OnSearchKeyDown(RoutedEvent evt)
+            {
+                if (!arena.IsAlive(searchInput)) return;
+                if (evt.KeyCode == (ushort)VirtualKey.Backspace)
+                {
+                    var cur = arena.GetText(searchInput) ?? _searchQuery.Peek();
+                    if (cur.Length > 0)
+                    {
+                        var removeLen = cur.Length >= 2 && char.IsLowSurrogate(cur[^1]) && char.IsHighSurrogate(cur[^2]) ? 2 : 1;
+                        var next = cur[..^removeLen];
+                        arena.SetText(searchInput, next);
+                        TextInputStateTable.For(arena).NotifyCaretActivity(arena, searchInput);
+                        SearchQuery = next;
+                        evt.StopPropagation();
+                        return;
+                    }
+                }
+                HandleKeyDown(evt);
+            }
+            arena.AddEventListener(searchInput, EventKind.TextInput, OnSearchTextInput);
+            arena.AddEventListener(searchInput, EventKind.KeyDown, OnSearchKeyDown);
+            d.Add(new ActionDisposable(() =>
+            {
+                if (arena.IsAlive(searchInput))
+                {
+                    arena.RemoveEventListener(searchInput, EventKind.TextInput, OnSearchTextInput);
+                    arena.RemoveEventListener(searchInput, EventKind.KeyDown, OnSearchKeyDown);
+                }
+            }));
+        }
 
         var list = c.CreateElement(ElementTag.ScrollView, "arc-select-portal-list");
         StyleResolver.SetNodeScope(arena, list, scopeId);
@@ -501,12 +571,40 @@ public partial class ArcSelect<TValue>
                 StyleResolver.SetNodeScope(arena, btn, scopeId);
                 arena.ToggleClass(btn, clsOption, true);
                 arena.ToggleClass(btn, clsOptionSelected, row.IsSelected);
+                arena.ToggleClass(btn, clsOptionActive, row.IsHighlighted);
                 arena.SetStateFlag(btn, ElementStateFlags.Disabled, row.Option.Disabled);
+                arena.SetTabIndex(btn, row.Option.Disabled ? -1 : 0);
                 arena.AppendChild(list, btn);
 
-                var lbl = c.CreateText(btn, row.Option.Label, "arc-select-portal-option-label");
+                if (row.Option.Icon != ArcIconName.None)
+                {
+                    var optIcon = new ArcIcon { Name = row.Option.Icon, Size = 15f };
+                    c.MountChild(optIcon, btn, ref d);
+                    optIcon.ApplyTheme(arena, in theme, cache);
+                }
+
+                var optBody = c.CreateElement(ElementTag.Div, "arc-select-portal-option-body");
+                StyleResolver.SetNodeScope(arena, optBody, scopeId);
+                arena.ToggleClass(optBody, clsOptionBody, true);
+                arena.AppendChild(btn, optBody);
+
+                var lbl = c.CreateText(optBody, row.Option.Label, "arc-select-portal-option-label");
                 StyleResolver.SetNodeScope(arena, lbl, scopeId);
                 arena.ToggleClass(lbl, clsOptionLabel, true);
+
+                if (!string.IsNullOrEmpty(row.Option.Description))
+                {
+                    var desc = c.CreateText(optBody, row.Option.Description, "arc-select-portal-option-desc");
+                    StyleResolver.SetNodeScope(arena, desc, scopeId);
+                    arena.ToggleClass(desc, clsOptionDesc, true);
+                }
+
+                if (row.IsSelected)
+                {
+                    var checkIcon = new ArcIcon { Name = ArcIconName.Check, Size = 14f };
+                    c.MountChild(checkIcon, btn, ref d);
+                    checkIcon.ApplyTheme(arena, in theme, cache);
+                }
 
                 var capturedIdx = row.FilteredIndex;
                 void OnPick(RoutedEvent evt)
@@ -522,6 +620,7 @@ public partial class ArcSelect<TValue>
             }
         }
 
+        ApplyExtendedLayoutTree(arena, dropdown, in token);
         StyleResolver.ResolveTree(arena, dropdown);
     }
 

@@ -155,22 +155,13 @@ public partial class ArcMobileSheet
             }
             if (!SheetNode.IsNone && arena.IsAlive(SheetNode))
             {
-                var rect = ComputeSheetRect();
                 ApplyExtendedLayoutTree(arena, SheetNode, in token);
                 ref var sheetExt = ref LayoutStyleTable.Edit(arena, SheetNode);
-                sheetExt.Width = LayoutLength.Px(rect.Width);
-                sheetExt.Height = LayoutLength.Px(rect.Height);
+                sheetExt.Width = LayoutLength.Percent(100f);
+                sheetExt.Height = LayoutLength.Percent(100f);
                 StyleResolver.ResolveTree(arena, SheetNode);
             }
         }
-    }
-
-    private LayoutRect ComputeSheetRect()
-    {
-        var vp = ResolveViewportRect(ViewportRect);
-        var targetH = float.IsFinite(HeightPx) && HeightPx > 0f ? HeightPx : 360f;
-        var clampedH = MathF.Min(targetH, MathF.Max(140f, vp.Height));
-        return new LayoutRect(vp.X, vp.Y + MathF.Max(0f, vp.Height - clampedH), vp.Width, clampedH);
     }
 
     private void OpenOverlayCore()
@@ -187,7 +178,7 @@ public partial class ArcMobileSheet
         var cache = ResolveStyleCache();
         var scopeId = StyleKey.ScopeId;
         var locale = AmbientLocale;
-        var rect = ComputeSheetRect();
+        var targetH = float.IsFinite(HeightPx) && HeightPx > 0f ? HeightPx : 360f;
 
         var options = new OverlayOptions
         {
@@ -200,9 +191,6 @@ public partial class ArcMobileSheet
             BlockUnderlyingPointerEvents = true,
             RestoreFocusOnClose = true,
             AutoFocusFirstTabbable = true,
-            InitialRect = rect,
-            Width = rect.Width,
-            Height = rect.Height,
             OnClosed = (entry, reason) =>
             {
                 if (ReferenceEquals(_openEntry, entry))
@@ -222,6 +210,13 @@ public partial class ArcMobileSheet
 
         _openEntry = _activeOverlays.Open(options, (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
         {
+            ref var hostExt = ref LayoutStyleTable.Edit(arena, host);
+            hostExt.Position = PositionType.Fixed;
+            hostExt.InsetLeft = LayoutLength.Px(0f);
+            hostExt.InsetRight = LayoutLength.Px(0f);
+            hostExt.InsetBottom = LayoutLength.Px(0f);
+            hostExt.Height = LayoutLength.Px(targetH);
+
             var sheet = c.CreateElement(ElementTag.Div, "arc-mobile-sheet-surface");
             StyleResolver.SetNodeScope(arena, sheet, scopeId);
             arena.ToggleClass(sheet, ClsSurface, true);
@@ -370,8 +365,8 @@ public partial class ArcMobileSheet
 
             ApplyExtendedLayoutTree(arena, sheet, in token);
             ref var sheetExt = ref LayoutStyleTable.Edit(arena, sheet);
-            sheetExt.Width = LayoutLength.Px(rect.Width);
-            sheetExt.Height = LayoutLength.Px(rect.Height);
+            sheetExt.Width = LayoutLength.Percent(100f);
+            sheetExt.Height = LayoutLength.Percent(100f);
             StyleResolver.ResolveTree(arena, sheet);
             d.Add(new ActionDisposable(ClearHandles));
         });

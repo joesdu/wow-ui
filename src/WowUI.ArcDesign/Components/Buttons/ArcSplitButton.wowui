@@ -81,6 +81,7 @@
   display: flex;
   flex-direction: row;
   align-items: center;
+  align-self: flex-start;
   position: relative;
   border-radius: {token.RadiusControl};
   border-width: {token.EdgeWidth};
@@ -118,6 +119,7 @@
   flex-direction: row;
   align-items: center;
   justify-content: center;
+  flex-grow: 1;
   gap: {token.Gap};
   height: {token.HeightMD};
   padding: 0px {token.PaddingXMD};

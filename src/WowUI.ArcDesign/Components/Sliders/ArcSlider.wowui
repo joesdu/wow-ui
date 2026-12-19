@@ -27,7 +27,7 @@
          onPointerUp={HandlePointerUp}
          onKeyDown={HandleKeyDown}>
       @if (ShowValue) {
-        <div class="arc-slider-header">
+        <div class="arc-slider-header" style:width={TrackLengthPx}>
           <text class="arc-slider-readout">{FormattedValue}</text>
         </div>
       }

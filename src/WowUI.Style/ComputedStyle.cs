@@ -35,6 +35,150 @@ public readonly record struct SelectorSpecificity(ushort IdCount, ushort ClassLi
 }
 
 /// <summary>
+/// Zero-allocation deferred percentage / <c>calc(...%)</c> sizing metadata captured by <see cref="StyleResolver"/>
+/// so layout engines resolve percentage <c>width</c>/<c>height</c> directly against the true containing block
+/// computed during Flexbox/Grid layout rather than pre-layout zero dimensions.
+/// </summary>
+public readonly struct StylePercentDimensions : IEquatable<StylePercentDimensions>
+{
+    private const byte FlagWidth = 1;
+    private const byte FlagHeight = 2;
+
+    /// <summary>Percentage component of CSS <c>width</c> (e.g. <c>100</c> for <c>100%</c>).</summary>
+    public float WidthPercent { get; }
+
+    /// <summary>Pre-resolved non-percentage pixel offset of CSS <c>width</c> (non-zero for <c>calc()</c>).</summary>
+    public float WidthOffsetPx { get; }
+
+    /// <summary>Percentage component of CSS <c>height</c> (e.g. <c>100</c> for <c>100%</c>).</summary>
+    public float HeightPercent { get; }
+
+    /// <summary>Pre-resolved non-percentage pixel offset of CSS <c>height</c> (non-zero for <c>calc()</c>).</summary>
+    public float HeightOffsetPx { get; }
+
+    private readonly byte _flags;
+
+    /// <summary>True when CSS <c>width</c> depends on containing-block percentage.</summary>
+    public bool HasWidthPercent => (_flags & FlagWidth) != 0;
+
+    /// <summary>True when CSS <c>height</c> depends on containing-block percentage.</summary>
+    public bool HasHeightPercent => (_flags & FlagHeight) != 0;
+
+    /// <summary>True when either width or height carries a deferred percentage term.</summary>
+    public bool HasAny => _flags != 0;
+
+    private StylePercentDimensions(float widthPercent, float widthOffsetPx, float heightPercent, float heightOffsetPx, byte flags)
+    {
+        WidthPercent = widthPercent;
+        WidthOffsetPx = widthOffsetPx;
+        HeightPercent = heightPercent;
+        HeightOffsetPx = heightOffsetPx;
+        _flags = flags;
+    }
+
+    /// <summary>
+    /// Resolves a deferred CSS percentage width against <paramref name="containingWidth"/>.
+    /// Returns <see langword="false"/> if no percentage width is active; returns <see langword="true"/> with
+    /// <see cref="float.NaN"/> when <paramref name="containingWidth"/> is indefinite (CSS Sizing auto fallback).
+    /// </summary>
+    public bool TryResolveWidth(float containingWidth, out float resolvedPx)
+    {
+        if ((_flags & FlagWidth) == 0)
+        {
+            resolvedPx = 0f;
+            return false;
+        }
+        resolvedPx = float.IsFinite(containingWidth) && containingWidth >= 0f
+            ? MathF.Max(0f, WidthOffsetPx + (WidthPercent * containingWidth) * 0.01f)
+            : float.NaN;
+        return true;
+    }
+
+    /// <summary>
+    /// Resolves a deferred CSS percentage height against <paramref name="containingHeight"/>.
+    /// Returns <see langword="false"/> if no percentage height is active; returns <see langword="true"/> with
+    /// <see cref="float.NaN"/> when <paramref name="containingHeight"/> is indefinite (CSS Sizing auto fallback).
+    /// </summary>
+    public bool TryResolveHeight(float containingHeight, out float resolvedPx)
+    {
+        if ((_flags & FlagHeight) == 0)
+        {
+            resolvedPx = 0f;
+            return false;
+        }
+        resolvedPx = float.IsFinite(containingHeight) && containingHeight >= 0f
+            ? MathF.Max(0f, HeightOffsetPx + (HeightPercent * containingHeight) * 0.01f)
+            : float.NaN;
+        return true;
+    }
+
+    internal static StylePercentDimensions FromPending(in PendingLengthValues pending, float elementFontSize, float rootFontSize)
+    {
+        if (!pending.HasAny)
+        {
+            return default;
+        }
+
+        byte flags = 0;
+        float wp = 0f, wo = 0f, hp = 0f, ho = 0f;
+
+        if (pending.HasWidth && pending.Width.UsesPercent)
+        {
+            flags |= FlagWidth;
+            wp = pending.Width.PercentValue;
+            wo = pending.Width.Unit == CssLengthUnit.Calc
+                ? pending.Width.PxValue + pending.Width.EmValue * elementFontSize + pending.Width.RemValue * rootFontSize
+                : 0f;
+        }
+
+        if (pending.HasHeight && pending.Height.UsesPercent)
+        {
+            flags |= FlagHeight;
+            hp = pending.Height.PercentValue;
+            ho = pending.Height.Unit == CssLengthUnit.Calc
+                ? pending.Height.PxValue + pending.Height.EmValue * elementFontSize + pending.Height.RemValue * rootFontSize
+                : 0f;
+        }
+
+        return flags == 0 ? default : new StylePercentDimensions(wp, wo, hp, ho, flags);
+    }
+
+    /// <inheritdoc />
+    public bool Equals(StylePercentDimensions other)
+        => _flags == other._flags
+           && WidthPercent.Equals(other.WidthPercent)
+           && WidthOffsetPx.Equals(other.WidthOffsetPx)
+           && HeightPercent.Equals(other.HeightPercent)
+           && HeightOffsetPx.Equals(other.HeightOffsetPx);
+
+    /// <inheritdoc />
+    public override bool Equals(object? obj) => obj is StylePercentDimensions other && Equals(other);
+
+    /// <inheritdoc />
+    public override int GetHashCode() => HashCode.Combine(_flags, WidthPercent, WidthOffsetPx, HeightPercent, HeightOffsetPx);
+
+    /// <summary>Value equality operator.</summary>
+    public static bool operator ==(StylePercentDimensions left, StylePercentDimensions right) => left.Equals(right);
+
+    /// <summary>Value inequality operator.</summary>
+    public static bool operator !=(StylePercentDimensions left, StylePercentDimensions right) => !left.Equals(right);
+}
+
+/// <summary>
+/// Fast per-arena lookup table exposing deferred CSS percentage <c>width</c>/<c>height</c> metadata
+/// to layout engines with zero heap allocations per pass.
+/// </summary>
+public sealed class StylePercentDimensionTable
+{
+    private readonly ArenaStyleState _state;
+
+    internal StylePercentDimensionTable(ArenaStyleState state) => _state = state;
+
+    /// <summary>Returns the deferred percentage dimensions for <paramref name="node"/>, or default if none.</summary>
+    public StylePercentDimensions GetUnchecked(NodeId node) => _state.GetPercentDimensions(node);
+}
+
+/// <summary>
 /// Tracks which relative length units a node depends on so font-size/root changes trigger precise re-resolution.
 /// </summary>
 [Flags]
@@ -378,6 +522,8 @@ internal sealed class ArenaStyleState
     private bool[] _hasDirtyAttr;
     private RelativeLengthDeps[] _relativeDeps;
     private PendingLengthValues[]? _rulePending;
+    private StylePercentDimensions[]? _percentDims;
+    private StylePercentDimensionTable? _percentDimTable;
     private NodeCompositorTransform[]? _compositorTransforms;
     private bool _hasAnyCompositorTransforms;
     private TransitionSpec[]?[]? _ruleTransitions;
@@ -469,6 +615,7 @@ internal sealed class ArenaStyleState
             _hasDirtyAttr[idx] = false;
             _relativeDeps[idx] = RelativeLengthDeps.None;
             if (_rulePending is not null) _rulePending[idx] = default;
+            if (_percentDims is not null) _percentDims[idx] = default;
             if (_compositorTransforms is not null) _compositorTransforms[idx] = NodeCompositorTransform.Identity;
             if (_ruleTransitions is not null) _ruleTransitions[idx] = null;
             if (_ruleAnimations is not null) _ruleAnimations[idx] = Optional<AnimationSpec>.None;
@@ -517,6 +664,35 @@ internal sealed class ArenaStyleState
         _rulePending ??= new PendingLengthValues[_generations.Length];
         _rulePending[slot] = pending;
     }
+
+    public StylePercentDimensions GetPercentDimensions(NodeId node)
+    {
+        if (_percentDims is null) return default;
+        var idx = node.Index;
+        if (idx >= _generations.Length || _generations[idx] != node.Generation) return default;
+        return _percentDims[idx];
+    }
+
+    public bool SetPercentDimensionsUnchecked(int slot, in StylePercentDimensions dims)
+    {
+        if (!dims.HasAny)
+        {
+            if (_percentDims is null) return false;
+            var prev = _percentDims[slot];
+            if (!prev.HasAny) return false;
+            _percentDims[slot] = default;
+            return true;
+        }
+
+        _percentDims ??= new StylePercentDimensions[_generations.Length];
+        var existing = _percentDims[slot];
+        if (existing == dims) return false;
+        _percentDims[slot] = dims;
+        return true;
+    }
+
+    public StylePercentDimensionTable? TryGetPercentDimensionTable()
+        => _percentDims is null ? null : (_percentDimTable ??= new StylePercentDimensionTable(this));
 
     public PendingLengthValues GetRulePendingUnchecked(int slot)
         => _rulePending is not null ? _rulePending[slot] : default;
@@ -1197,7 +1373,8 @@ internal sealed class ArenaStyleState
         NodeId node,
         StyleDeclaration? inlineStyle,
         out ComputedStyle previous,
-        out InheritedPropertyFlags changedInherited)
+        out InheritedPropertyFlags changedInherited,
+        out bool percentDimsChanged)
     {
         var idx = EnsureSlot(arena, node);
         previous = GetPreviousComputedOrArena(arena, node, idx);
@@ -1253,6 +1430,8 @@ internal sealed class ArenaStyleState
             pending.ResolveInto(ref next, cbWidth, cbHeight, inherited.FontSize, _rootFontSize);
         }
 
+        var nextPct = StylePercentDimensions.FromPending(in pending, next.FontSize, _rootFontSize);
+        percentDimsChanged = SetPercentDimensionsUnchecked(idx, in nextPct);
         _relativeDeps[idx] = (_relativeDeps[idx] & RelativeLengthDeps.UsesParentFontSize) | pending.Deps;
         _computed[idx] = next;
         _hasComputed[idx] = true;
@@ -1425,6 +1604,12 @@ internal sealed class ArenaStyleState
                 GetContainingBlockSize(arena, node, out var cbW, out var cbH);
                 var prevSnap = next;
                 pending.ResolveInto(ref next, cbW, cbH, sourceStyle.FontSize, _rootFontSize);
+                var updatedPct = StylePercentDimensions.FromPending(in pending, next.FontSize, _rootFontSize);
+                if (SetPercentDimensionsUnchecked(idx, in updatedPct))
+                {
+                    dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+                    impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+                }
                 ref var layout = ref arena.GetLayoutSpec(node);
                 ref var box = ref arena.GetBoxModel(node);
                 if (prevSnap.HasExplicitWidth != next.HasExplicitWidth || prevSnap.Width != next.Width)
@@ -1554,6 +1739,7 @@ internal sealed class ArenaStyleState
         Array.Resize(ref _hasDirtyAttr, newCap);
         Array.Resize(ref _relativeDeps, newCap);
         if (_rulePending is not null) Array.Resize(ref _rulePending, newCap);
+        if (_percentDims is not null) Array.Resize(ref _percentDims, newCap);
         if (_compositorTransforms is not null)
         {
             var oldLen = _compositorTransforms.Length;

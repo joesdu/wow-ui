@@ -1,5 +1,6 @@
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -241,6 +242,11 @@ public partial class AntTour
             var header = c.CreateElement(ElementTag.Div, "ant-tour-header");
             StyleResolver.SetNodeScope(arena, header, StyleKey.ScopeId);
             arena.ToggleClass(header, clsHeader, true);
+            ref var headerExt = ref LayoutStyleTable.Edit(arena, header);
+            headerExt.HasJustifyContent = true;
+            headerExt.JustifyContent = JustifyContent.SpaceBetween;
+            headerExt.HasAlignItems = true;
+            headerExt.AlignItems = AlignItems.Center;
             arena.AppendChild(card, header);
 
             var titleNode = c.CreateText(header, step.Title, "ant-tour-title");
@@ -260,6 +266,11 @@ public partial class AntTour
             var footer = c.CreateElement(ElementTag.Div, "ant-tour-footer");
             StyleResolver.SetNodeScope(arena, footer, StyleKey.ScopeId);
             arena.ToggleClass(footer, clsFooter, true);
+            ref var footerExt = ref LayoutStyleTable.Edit(arena, footer);
+            footerExt.HasJustifyContent = true;
+            footerExt.JustifyContent = JustifyContent.SpaceBetween;
+            footerExt.HasAlignItems = true;
+            footerExt.AlignItems = AlignItems.Center;
             arena.AppendChild(card, footer);
 
             if (Indicators)

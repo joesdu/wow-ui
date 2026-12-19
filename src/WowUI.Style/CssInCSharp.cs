@@ -3119,6 +3119,8 @@ public static class StyleResolver
         }
 
         arenaState.SetRulePendingUnchecked(slot, in rulePending);
+        var finalPct = StylePercentDimensions.FromPending(in finalPending, finalComputed.FontSize, rootFontSize);
+        var percentDimsChanged = arenaState.SetPercentDimensionsUnchecked(slot, in finalPct);
         arenaState.SetRelativeDepsUnchecked(slot, finalPending.Deps);
 
         arenaState.SetRuleAndComputed(slot, in resolvedRuleComputed, ruleExplicit, in finalComputed, finalExplicit);
@@ -3148,6 +3150,11 @@ public static class StyleResolver
 
         // 2. Commit all non-animated properties (reconciling Scale/Rotate cleanly when an animation was cancelled).
         var impact = CommitComputedStyle(arena, arenaState, node, in previous, in finalComputed, updateThemeHash: true, skipProperties);
+        if (percentDimsChanged)
+        {
+            impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+            arena.MarkDirty(node, DirtyFlags.Layout | DirtyFlags.Paint);
+        }
         arena.ClearDirty(node, DirtyFlags.Style);
 
         // 3. Start newly added/changed declarative @keyframes AFTER commit so BaseValues captures newly committed next values.
@@ -3221,6 +3228,22 @@ public static class StyleResolver
     {
         var arenaState = ArenaStyleState.GetOrCreate(arena);
         return arenaState.GetComputed(arena, node);
+    }
+
+    /// <summary>
+    /// Zero-allocation lookup returning the per-arena deferred percentage dimension table when at least one
+    /// node in <paramref name="arena"/> uses CSS percentage <c>width</c>/<c>height</c>.
+    /// </summary>
+    public static bool TryGetPercentDimensionTable(NodeArena arena, out StylePercentDimensionTable? table)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        if (ArenaStyleState.TryGet(arena, out var arenaState) && arenaState is not null)
+        {
+            table = arenaState.TryGetPercentDimensionTable();
+            return table is not null;
+        }
+        table = null;
+        return false;
     }
 
     /// <summary>
@@ -3332,7 +3355,7 @@ public static class StyleResolver
         var slot = arenaState.EnsureSlot(arena, node);
         var hadPreviousComputed = arenaState.HasComputedUnchecked(slot);
         var prevAnimation = arenaState.GetNodeAnimationUnchecked(slot);
-        var next = arenaState.SetInlineAndRecompute(arena, node, inlineStyle, out var previous, out var changedInherited);
+        var next = arenaState.SetInlineAndRecompute(arena, node, inlineStyle, out var previous, out var changedInherited, out var percentDimsChanged);
 
         // Always recompute effective motion from rule-level motion + active inline override so
         // clearing or replacing an inline style never leaks stale inline transitions or animations.
@@ -3365,6 +3388,11 @@ public static class StyleResolver
         }
 
         var impact = CommitComputedStyle(arena, arenaState, node, in previous, in next, updateThemeHash: false, skipProperties);
+        if (percentDimsChanged)
+        {
+            impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+            arena.MarkDirty(node, DirtyFlags.Layout | DirtyFlags.Paint);
+        }
 
         if (animController is not null && !arenaState.SuppressAutoTransitions)
         {

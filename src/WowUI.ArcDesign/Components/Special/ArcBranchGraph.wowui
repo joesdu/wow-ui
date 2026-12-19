@@ -119,6 +119,7 @@
 .arc-branch-commit-top {
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   gap: {token.Space2};
   width: 100%;
@@ -128,6 +129,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   padding: 1px 6px;
   border-radius: {token.RadiusXS};
   background: {token.SurfaceMuted};
@@ -143,6 +145,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   padding: 1px 6px;
   border-radius: {token.RadiusPill};
 }

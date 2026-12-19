@@ -23,7 +23,7 @@
          onPointerMove={HandlePointerMove}
          onPointerUp={HandlePointerUp}
          onKeyDown={HandleKeyDown}>
-      <div class="arc-elastic-header">
+      <div class="arc-elastic-header" style:width={BaseWidth}>
         <text class="arc-elastic-value">{FormattedValue}</text>
       </div>
       <div class="arc-elastic-stage"

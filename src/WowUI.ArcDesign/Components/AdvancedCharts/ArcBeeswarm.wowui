@@ -33,7 +33,7 @@
               onPointerDown={HandleCanvasPointerDown} />
       </div>
       @if (ShowAxis && HasItems) {
-        <div class="arc-beeswarm-axis">
+        <div class="arc-beeswarm-axis" style:width={ResolvedWidth}>
           <text class="arc-beeswarm-axis-label">{MinAxisText}</text>
           <text class="arc-beeswarm-axis-label">{MidAxisText}</text>
           <text class="arc-beeswarm-axis-label">{MaxAxisText}</text>

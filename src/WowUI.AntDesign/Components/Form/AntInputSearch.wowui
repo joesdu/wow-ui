@@ -17,19 +17,22 @@
 ) {
   return (
     <div class="ant-input-search">
-      <input ref={_inputNode}
-             class="ant-input-search-input"
-             class:ant-input-search-focused={IsFocused}
-             class:ant-input-search-placeholder={IsShowingPlaceholder}
-             state:disabled={Disabled}
-             onFocus={HandleFocus}
-             onBlur={HandleBlur}
-             onKeyDown={HandleKeyDown} />
-      @if (AllowClear && !Disabled && !string.IsNullOrEmpty(Query)) {
-        <button class="ant-input-search-clear" tabindex="-1" onClick={Clear}>
-          <AntIcon Name={AntIconName.CloseCircleFilled} Size={12f} />
-        </button>
-      }
+      <div class="ant-input-search-affix"
+           class:ant-input-search-focused={IsFocused}
+           state:disabled={Disabled}>
+        <input ref={_inputNode}
+               class="ant-input-search-input"
+               class:ant-input-search-placeholder={IsShowingPlaceholder}
+               state:disabled={Disabled}
+               onFocus={HandleFocus}
+               onBlur={HandleBlur}
+               onKeyDown={HandleKeyDown} />
+        @if (AllowClear && !Disabled && !string.IsNullOrEmpty(Query)) {
+          <button class="ant-input-search-clear" tabindex="-1" onClick={Clear}>
+            <AntIcon Name={AntIconName.CloseCircleFilled} Size={12f} />
+          </button>
+        }
+      </div>
       <AntButton Type={!string.IsNullOrEmpty(EnterButtonText) ? AntButtonType.Primary : AntButtonType.Default}
                  Text={EnterButtonText ?? "Search"}
                  Loading={Loading}
@@ -43,15 +46,16 @@
 .ant-input-search {
   flex-direction: row;
   align-items: center;
-  gap: 0px;
+  gap: 4px;
 }
 
-.ant-input-search-input {
+.ant-input-search-affix {
   flex-direction: row;
   align-items: center;
   flex-grow: 1;
   height: {token.ControlHeight};
   padding: 0px {token.PaddingInline};
+  gap: 4px;
   border-width: 1px;
   border-color: {token.Alias.ColorBorder};
   border-radius: {token.Alias.BorderRadius};
@@ -60,14 +64,29 @@
 
   &:hover { border-color: {token.HoverBorderColor}; }
   &.ant-input-search-focused { border-color: {token.ActiveBorderColor}; }
+  &:disabled { opacity: 0.45; }
+}
+
+.ant-input-search-input {
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  height: 100%;
+  border-width: 0px;
+  background: transparent;
+  color: {token.Alias.ColorText};
+
   &.ant-input-search-placeholder { color: {token.PlaceholderColor}; }
 }
 
 .ant-input-search-clear {
   align-items: center;
   justify-content: center;
-  padding: 0px 4px;
+  flex-shrink: 0;
+  padding: 0px 2px;
   background: transparent;
   color: {token.Alias.ColorTextQuaternary};
+
+  &:hover { color: {token.Alias.ColorTextTertiary}; }
 }
 </style>

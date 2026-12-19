@@ -133,7 +133,7 @@ public readonly record struct ArcSpecialToken(
             ? ArcOklch.WithAlpha(PureWhite, 0.16)
             : ArcOklch.WithAlpha(PureWhite, 0.94);
         var glassTrack = g.IsDark
-            ? ArcOklch.WithAlpha(g.Neutral1, 0.68)
+            ? ArcOklch.WithAlpha(g.Neutral10, 0.72)
             : ArcOklch.WithAlpha(g.Neutral10, 0.07);
         var glowAccent = ArcOklch.WithAlpha(g.Accent, g.IsDark ? 0.42 : 0.28);
         var glowAccentSoft = ArcOklch.WithAlpha(g.Accent, g.IsDark ? 0.18 : 0.12);

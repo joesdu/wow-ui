@@ -42,6 +42,8 @@ public partial class ArcColorPicker
 
     private NodeId _triggerNode = NodeId.None;
     private NodeId _svPadNode = NodeId.None;
+    private NodeId _svPathNode = NodeId.None;
+    private NodeId _lastSvPathNode = NodeId.None;
     private NodeId _hueBarNode = NodeId.None;
     private NodeId _huePathNode = NodeId.None;
     private NodeId _alphaBarNode = NodeId.None;
@@ -86,6 +88,8 @@ public partial class ArcColorPicker
             return new ColorRgba(c.R, c.G, c.B, 255);
         }
     }
+
+    private ColorRgba PureHueColor => HsvToRgba(_hue.Value, 1f, 1f, 1f);
 
     /// <summary>Formatted uppercase hex color string (<c>#RRGGBB</c> or <c>#RRGGBBAA</c>).</summary>
     public string FormattedHex => EffectiveColor.ToHex();
@@ -396,6 +400,64 @@ public partial class ArcColorPicker
 
     private static readonly NodeVectorPathSpec SharedHueSpectrumSpec = BuildHueSpectrumSpec();
 
+    private static NodeVectorPathSpec BuildSvOverlaySpec()
+    {
+        // Exact 2D HSV gradient over PureHueColor background:
+        // 1) Horizontal white fade (alpha 1 -> 0) provides saturation axis S: 0..1.
+        // 2) Vertical black fade (alpha 0 -> 1) provides value/brightness axis V: 1..0.
+        const int satSteps = 28;
+        const int valSteps = 24;
+        var layers = new VectorPathLayer[satSteps + valSteps];
+
+        var satW = PadWidthPx / satSteps;
+        for (var i = 0; i < satSteps; i++)
+        {
+            var x0 = i * satW;
+            var x1 = x0 + satW + 0.5f;
+            var builder = new VectorPathBuilder(5);
+            builder.MoveTo(x0, 0f)
+                   .LineTo(x1, 0f)
+                   .LineTo(x1, PadHeightPx)
+                   .LineTo(x0, PadHeightPx)
+                   .Close();
+            var t = (i + 0.5f) / satSteps;
+            var alpha = (byte)Math.Clamp(MathF.Round((1f - t) * 255f), 0f, 255f);
+            var color = new ColorRgba(255, 255, 255, alpha);
+            layers[i] = new VectorPathLayer(
+                builder.Build(),
+                ViewBoxWidth: PadWidthPx,
+                ViewBoxHeight: PadHeightPx,
+                FillRgba: color.Packed,
+                UseCurrentColorForFill: false);
+        }
+
+        var valH = PadHeightPx / valSteps;
+        for (var j = 0; j < valSteps; j++)
+        {
+            var y0 = j * valH;
+            var y1 = y0 + valH + 0.5f;
+            var builder = new VectorPathBuilder(5);
+            builder.MoveTo(0f, y0)
+                   .LineTo(PadWidthPx, y0)
+                   .LineTo(PadWidthPx, y1)
+                   .LineTo(0f, y1)
+                   .Close();
+            var t = (j + 0.5f) / valSteps;
+            var alpha = (byte)Math.Clamp(MathF.Round(t * 255f), 0f, 255f);
+            var color = new ColorRgba(0, 0, 0, alpha);
+            layers[satSteps + j] = new VectorPathLayer(
+                builder.Build(),
+                ViewBoxWidth: PadWidthPx,
+                ViewBoxHeight: PadHeightPx,
+                FillRgba: color.Packed,
+                UseCurrentColorForFill: false);
+        }
+
+        return new NodeVectorPathSpec(layers);
+    }
+
+    private static readonly NodeVectorPathSpec SharedSvOverlaySpec = BuildSvOverlaySpec();
+
     private void SyncHueSpectrum(NodeArena arena)
     {
         if (!_lastHuePathNode.IsNone && _lastHuePathNode != _huePathNode && arena.IsAlive(_lastHuePathNode))
@@ -406,6 +468,16 @@ public partial class ArcColorPicker
         if (!_huePathNode.IsNone && arena.IsAlive(_huePathNode))
         {
             VectorPathTable.For(arena).Set(arena, _huePathNode, SharedHueSpectrumSpec);
+        }
+
+        if (!_lastSvPathNode.IsNone && _lastSvPathNode != _svPathNode && arena.IsAlive(_lastSvPathNode))
+        {
+            VectorPathTable.TryGetFor(arena)?.Clear(arena, _lastSvPathNode);
+        }
+        _lastSvPathNode = _svPathNode;
+        if (!_svPathNode.IsNone && arena.IsAlive(_svPathNode))
+        {
+            VectorPathTable.For(arena).Set(arena, _svPathNode, SharedSvOverlaySpec);
         }
     }
 
@@ -452,7 +524,12 @@ public partial class ArcColorPicker
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, _lastHuePathNode);
             }
+            if (!_lastSvPathNode.IsNone && arena.IsAlive(_lastSvPathNode))
+            {
+                VectorPathTable.TryGetFor(arena)?.Clear(arena, _lastSvPathNode);
+            }
             _lastHuePathNode = NodeId.None;
+            _lastSvPathNode = NodeId.None;
         }));
 
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);

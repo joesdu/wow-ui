@@ -413,4 +413,208 @@ public sealed class ArcDesignExtendedTests
         showcase.Unmount(arena);
         Assert.Equal(1, arena.ActiveCount);
     }
+
+    [Fact]
+    public void ArcAuditRegressions_SinglePassPercent_BindValueIncremental_DarkTokens_ColorPicker_SelectPortal_AndOverlays()
+    {
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var layout = new FlexLayoutEngine();
+        var lightCfg = new ArcConfigProvider(ArcThemeConfig.LightDefault, scheduler);
+        var darkCfg = new ArcConfigProvider(ArcThemeConfig.DarkCompact with { Accent = ArcAccentPreset.Violet }, scheduler);
+
+        // 1. Single-pass first-frame layout for percentage-width components (zero collapse without second ResolveTree)
+        {
+            var arena = new NodeArena();
+            var root = arena.CreateNode(ElementTag.Root, "Root");
+            var host = arena.CreateNode(ElementTag.Div, "Host");
+            arena.AppendChild(root, host);
+
+            var progress = new ArcProgress { Value = 76f, ShowLabel = true, Label = "Build", Config = lightCfg };
+            var hero = new ArcHeroSectionBlock { Config = lightCfg };
+            var radioCards = new ArcRadioCards<string>
+            {
+                Options = [new("a", "Standard", "Default"), new("b", "Compact", "Dense")],
+                Value = "a",
+                Config = lightCfg
+            };
+            var nav = new ArcMobileNavbar { Title = "Settings", Config = lightCfg };
+            var avatar = new ArcAvatar { Name = "Ada Lovelace", Size = ArcAvatarSize.LG, StatusDot = ArcPresenceStatus.Online, Config = lightCfg };
+            var sep = new ArcRibbonSeparator { Config = lightCfg };
+
+            progress.Mount(arena, host);
+            hero.Mount(arena, host);
+            radioCards.Mount(arena, host);
+            nav.Mount(arena, host);
+            avatar.Mount(arena, host);
+            sep.Mount(arena, host);
+
+            var theme = lightCfg.Theme.Value;
+            ArcFullThemeRegistry.RegisterAllSheets(arena, in theme, lightCfg.StyleCache, lightCfg);
+            StyleResolver.SetInlineStyle(arena, root, new StyleDeclaration { Width = 900f, Height = 800f });
+            StyleResolver.SetInlineStyle(arena, host, new StyleDeclaration { IsFlexRow = false, FlexGrow = 1f });
+            StyleResolver.ResolveTree(arena, root);
+            layout.ComputeLayout(arena, root, 900f, 800f);
+
+            Assert.True(arena.GetBoxModel(hero.RootNode).BorderBox.Width > 800f, "ArcHeroSectionBlock collapsed on Frame 1.");
+            Assert.True(arena.GetBoxModel(radioCards.RootNode).BorderBox.Width > 800f, "ArcRadioCards collapsed on Frame 1.");
+            Assert.True(arena.GetBoxModel(nav.RootNode).BorderBox.Width > 800f, "ArcMobileNavbar collapsed on Frame 1.");
+            Assert.Equal(avatar.EffectiveSizePx, arena.GetBoxModel(avatar.RootNode).BorderBox.Width, precision: 1);
+            Assert.True(arena.GetBoxModel(sep.RootNode).BorderBox.Height >= 18f, "ArcRibbonSeparator collapsed to 0 height.");
+
+            progress.Unmount(arena);
+            hero.Unmount(arena);
+            radioCards.Unmount(arena);
+            nav.Unmount(arena);
+            avatar.Unmount(arena);
+            sep.Unmount(arena);
+        }
+
+        // 2. Dark mode GlassTrackBg contrast & standalone dark ArcIcon visibility
+        {
+            var darkGlobal = ArcThemeConfig.DarkCompact.ResolveArcToken();
+            var specialToken = ArcSpecialToken.FromGlobal(in darkGlobal);
+            Assert.True(specialToken.GlassTrackBg.R < 60 && specialToken.GlassTrackBg.G < 60 && specialToken.GlassTrackBg.B < 60,
+                $"Dark GlassTrackBg should be dark neutral, got #{specialToken.GlassTrackBg.R:X2}{specialToken.GlassTrackBg.G:X2}{specialToken.GlassTrackBg.B:X2}.");
+
+            var arena = new NodeArena();
+            var root = arena.CreateNode(ElementTag.Root, "Root");
+            var icon = new ArcIcon { Name = ArcIconName.Sparkles, Size = 20f, Config = darkCfg };
+            icon.Mount(arena, root);
+            ArcFullThemeRegistry.ApplyFullTheme(arena, root, darkCfg);
+            Assert.True(VectorPathTable.For(arena).TryGet(arena, icon.RootNode, out var spec) && spec?.Layers is { Length: 1 });
+            var stroke = ColorRgba.FromPacked(spec!.Layers![0].StrokeRgba);
+            Assert.False(spec.Layers[0].UseCurrentColorForStroke);
+            Assert.True(stroke.R > 180 && stroke.G > 180 && stroke.B > 180, "Standalone dark ArcIcon should use bright foreground stroke.");
+            icon.Unmount(arena);
+        }
+
+        // 3. ArcColorPicker 2D SV gradient overlay + hue spectrum + clean unmount
+        {
+            var arena = new NodeArena();
+            var root = arena.CreateNode(ElementTag.Root, "Root");
+            var picker = new ArcColorPicker { Value = ColorRgba.FromHex("#7747FF"), Open = true, Config = lightCfg };
+            picker.Mount(arena, root);
+            ArcFullThemeRegistry.ApplyFullTheme(arena, root, lightCfg);
+            var vecTable = VectorPathTable.For(arena);
+            Assert.True(vecTable.Count >= 2, $"Expected both Hue and 2D SV gradient path layers, got {vecTable.Count}.");
+            picker.Unmount(arena);
+            Assert.Equal(0, vecTable.Count);
+        }
+
+        // 4. Compiled .wowui bind:value incremental typing & Backspace across ArcCombobox + ArcSelect Portal search
+        {
+            var arena = new NodeArena();
+            var root = arena.CreateNode(ElementTag.Root, "Root");
+            var focus = new FocusManager(arena);
+            using var overlays = WowUI.Controls.PortalOverlayManager.Create(arena, root, focus);
+
+            var combo = new ArcCombobox
+            {
+                Open = true,
+                Options = [new("a", "Apple"), new("b", "Banana")],
+                Config = lightCfg
+            };
+            combo.Mount(arena, root);
+            ArcFullThemeRegistry.ApplyFullTheme(arena, root, lightCfg);
+            foreach (var ch in "Ban")
+            {
+                arena.DispatchEvent(new RoutedEvent(EventKind.TextInput, combo.InputNode) { Text = ch.ToString(), IsIncrementalTextInput = true });
+            }
+            scheduler.FlushFrame();
+            Assert.Equal("Ban", combo.Query);
+            arena.DispatchEvent(new RoutedEvent(EventKind.KeyDown, combo.InputNode) { KeyCode = (ushort)VirtualKey.Backspace });
+            scheduler.FlushFrame();
+            Assert.Equal("Ba", combo.Query);
+            combo.Unmount(arena);
+
+            var sel = new ArcSelect<string>
+            {
+                Open = true,
+                Searchable = true,
+                OverlayManager = overlays,
+                Options = [new("1", "Alpha", "First", ArcIconName.Star), new("2", "Beta", "Second", ArcIconName.Check)],
+                Config = lightCfg
+            };
+            sel.Mount(arena, root);
+            ArcFullThemeRegistry.ApplyFullTheme(arena, root, lightCfg);
+            Assert.True(overlays.Count == 1);
+            var portalSearch = FindFirstByTag(arena, overlays.OverlayLayerRoot, ElementTag.Input);
+            Assert.False(portalSearch.IsNone, "ArcSelect Portal mode must render Searchable <input>.");
+            arena.DispatchEvent(new RoutedEvent(EventKind.TextInput, portalSearch) { Text = "Be", IsIncrementalTextInput = true });
+            scheduler.FlushFrame();
+            Assert.Equal("Be", sel.SearchQuery);
+            sel.Unmount(arena);
+        }
+
+        // 5. Viewport-anchored ArcDrawer fills full 1280x760 height + PendingAnchorReposition snaps initial open DropdownMenu
+        {
+            var arena = new NodeArena();
+            var root = arena.CreateNode(ElementTag.Root, "Root");
+            var host = arena.CreateNode(ElementTag.Div, "Host");
+            arena.AppendChild(root, host);
+            var focus = new FocusManager(arena);
+            using var overlays = WowUI.Controls.PortalOverlayManager.Create(arena, root, focus);
+
+            var drawer = new ArcDrawer { Open = true, Title = "Inspector", SizePx = 380f, OverlayManager = overlays, Config = lightCfg };
+            drawer.Mount(arena, host);
+            StyleResolver.SetInlineStyle(arena, root, new StyleDeclaration { Width = 1280f, Height = 760f });
+            ArcFullThemeRegistry.ApplyFullTheme(arena, root, lightCfg);
+            layout.ComputeLayout(arena, root, 1280f, 760f);
+            Assert.Equal(760f, arena.GetBoxModel(drawer.DrawerNode).BorderBox.Height, precision: 1);
+            drawer.Unmount(arena);
+
+            var menu = new ArcDropdownMenu
+            {
+                Open = true,
+                TriggerLabel = "Actions",
+                OverlayManager = overlays,
+                Items = [new("1", "New")],
+                Config = lightCfg
+            };
+            StyleResolver.SetInlineStyle(arena, host, new StyleDeclaration { Padding = new EdgeInsets(120f, 0f, 0f, 200f) });
+            menu.Mount(arena, host);
+            ArcFullThemeRegistry.ApplyFullTheme(arena, root, lightCfg);
+            Assert.True(overlays.HasPendingAnchorReposition);
+            layout.ComputeLayout(arena, root, 1280f, 760f);
+            var repositioned = overlays.SyncPendingAnchors(new LayoutRect(0f, 0f, 1280f, 760f));
+            Assert.Equal(1, repositioned);
+            Assert.False(overlays.HasPendingAnchorReposition);
+            layout.ComputeLayout(arena, root, 1280f, 760f);
+            var triggerBox = arena.GetBoxModel(menu.TriggerNode).BorderBox;
+            var popupBox = arena.GetBoxModel(overlays.Topmost!.ContentNode).BorderBox;
+            Assert.True(popupBox.X >= triggerBox.X - 2f && popupBox.Y >= triggerBox.Y + triggerBox.Height,
+                $"Expected popup below trigger ({triggerBox.X},{triggerBox.Y + triggerBox.Height}), got ({popupBox.X},{popupBox.Y}).");
+            menu.Unmount(arena);
+        }
+
+        // 6. ArcTimePicker clamps width and auto-scrolls to initial 14:30:45
+        {
+            var arena = new NodeArena();
+            var root = arena.CreateNode(ElementTag.Root, "Root");
+            var tp = new ArcTimePicker { Open = true, ShowSeconds = true, Value = new TimeOnly(14, 30, 45), Config = lightCfg };
+            tp.Mount(arena, root);
+            StyleResolver.SetInlineStyle(arena, root, new StyleDeclaration { Width = 800f, Height = 500f });
+            ArcFullThemeRegistry.ApplyFullTheme(arena, root, lightCfg);
+            layout.ComputeLayout(arena, root, 800f, 500f);
+            var firstScroll = FindFirstByTag(arena, tp.RootNode, ElementTag.ScrollView);
+            Assert.False(firstScroll.IsNone);
+            Assert.True(LayoutStyleTable.GetScrollState(arena, firstScroll).ScrollOffsetY > 0f, "Hour column should scroll to hour 14.");
+            tp.Unmount(arena);
+        }
+    }
+
+    private static NodeId FindFirstByTag(NodeArena arena, NodeId node, ElementTag tag)
+    {
+        if (!arena.IsAlive(node)) return NodeId.None;
+        if (arena.GetTag(node) == tag) return node;
+        var child = arena.GetTopology(node).FirstChild;
+        while (!child.IsNone)
+        {
+            var found = FindFirstByTag(arena, child, tag);
+            if (!found.IsNone) return found;
+            child = arena.GetTopology(child).NextSibling;
+        }
+        return NodeId.None;
+    }
 }

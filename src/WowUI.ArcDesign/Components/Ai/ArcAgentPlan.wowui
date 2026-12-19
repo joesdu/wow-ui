@@ -194,7 +194,7 @@
   flex-direction: row;
   align-items: stretch;
   gap: {token.GapSM};
-  padding: 4px 6px;
+  padding: 0px 6px;
   border-radius: {token.RadiusControl};
 
   &:hover {
@@ -238,9 +238,9 @@
 
 .arc-plan-connector {
   width: 2px;
-  min-height: 10px;
+  min-height: 12px;
   flex-grow: 1;
-  margin: 2px 0px;
+  margin: 0px;
   border-radius: {token.RadiusXS};
   background: {token.BorderSubtleColor};
 
@@ -255,10 +255,10 @@
   flex-grow: 1;
   min-width: 0px;
   gap: 2px;
-  padding: 1px 0px {token.Global.Space2} 0px;
+  padding: 2px 0px {token.Global.Space3} 0px;
 
   &.arc-plan-step-body-last {
-    padding: 1px 0px 0px 0px;
+    padding: 2px 0px 2px 0px;
   }
 }
 

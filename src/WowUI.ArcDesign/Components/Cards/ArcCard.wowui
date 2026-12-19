@@ -61,6 +61,7 @@
 .arc-card {
   display: flex;
   flex-direction: column;
+  min-width: 0px;
   background: {token.SurfaceBg};
   color: {token.Foreground};
   border-width: {token.EdgeWidth};

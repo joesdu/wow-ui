@@ -21,7 +21,7 @@
          onPointerMove={HandlePointerMove}
          onPointerUp={HandlePointerUp}
          onKeyDown={HandleKeyDown}>
-      <div class="arc-histogram-header">
+      <div class="arc-histogram-header" style:width={TrackLengthPx}>
         <text class="arc-histogram-range">{RangeLabel}</text>
         <text class="arc-histogram-meta">{BucketSummary}</text>
       </div>

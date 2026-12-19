@@ -111,22 +111,22 @@
 
   &.arc-swipe-btn-info {
     background: {token.Info};
-    color: #FFFFFF;
+    color: {token.AccentForeground};
   }
 
   &.arc-swipe-btn-success {
     background: {token.Success};
-    color: #FFFFFF;
+    color: {token.AccentForeground};
   }
 
   &.arc-swipe-btn-warning {
     background: {token.Warning};
-    color: #FFFFFF;
+    color: {token.AccentForeground};
   }
 
   &.arc-swipe-btn-danger {
     background: {token.Danger};
-    color: #FFFFFF;
+    color: {token.AccentForeground};
   }
 }
 

@@ -362,6 +362,11 @@ public abstract class ArcComponentBase : WowComponent, IArcCascadeThemedComponen
             {
                 return new LayoutRect(0f, 0f, box.Width, box.Height);
             }
+            ref var rootSpec = ref _arena.GetLayoutSpec(cur);
+            if (rootSpec.HasExplicitWidth && rootSpec.Width > 0f && rootSpec.HasExplicitHeight && rootSpec.Height > 0f)
+            {
+                return new LayoutRect(0f, 0f, rootSpec.Width, rootSpec.Height);
+            }
         }
         return new LayoutRect(0f, 0f, 1280f, 720f);
     }

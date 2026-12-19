@@ -74,15 +74,16 @@
 }
 
 .arc-activity-rings-avg {
-  font-size: {token.TypeLG};
+  font-size: {token.TypeBase};
   font-weight: {token.WeightSemibold};
-  line-height: {token.LeadingDisplay};
+  line-height: 1.1;
   color: {token.Foreground};
 }
 
 .arc-activity-rings-sub {
-  font-size: {token.TypeXS};
+  font-size: 9px;
   font-weight: {token.WeightMedium};
+  line-height: 1.1;
   color: {token.TextMuted};
 }
 

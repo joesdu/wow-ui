@@ -163,8 +163,9 @@ public partial class AntTimePicker : IAntFormStatusTarget
                     }
                     if (selectedVal > 0)
                     {
+                        var stride = DatePickerToken.FromAlias(CurrentTheme.Alias).CellHeight + 2f;
                         var selectedIdx = selectedVal / inc;
-                        scroller.ScrollTo(0f, MathF.Max(0f, selectedIdx * 26f - 52f), animated: false);
+                        scroller.ScrollTo(0f, MathF.Max(0f, selectedIdx * stride - stride * 2f), animated: false);
                     }
                 }
 
@@ -223,6 +224,12 @@ public partial class AntTimePicker : IAntFormStatusTarget
                             }
                             arena.AddEventListener(cell, EventKind.Click, Handler);
                             bagRef.Add(new ActionDisposable(() => { if (arena.IsAlive(cell)) arena.RemoveEventListener(cell, EventKind.Click, Handler); }));
+                        }
+                        var selIdx12 = (hour12 == 12 ? 0 : hour12) / inc;
+                        if (selIdx12 > 0)
+                        {
+                            var stride = DatePickerToken.FromAlias(CurrentTheme.Alias).CellHeight + 2f;
+                            scroller.ScrollTo(0f, MathF.Max(0f, selIdx12 * stride - stride * 2f), animated: false);
                         }
                     }
 

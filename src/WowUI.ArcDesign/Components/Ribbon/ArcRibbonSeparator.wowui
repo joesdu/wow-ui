@@ -17,12 +17,14 @@
 .arc-ribbon-separator {
   display: flex;
   width: 1px;
+  min-height: 24px;
   align-self: stretch;
   margin: 4px 2px;
   background: {token.SeparatorColor};
   flex-shrink: 0;
 
   &.arc-ribbon-separator-compact {
+    min-height: 18px;
     margin: 2px 1px;
   }
 }

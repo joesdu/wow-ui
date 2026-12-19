@@ -30,7 +30,7 @@
               style:width={ResolvedWidth}
               style:height={ResolvedHeight} />
       </div>
-      <div class="arc-payment-steps">
+      <div class="arc-payment-steps" style:width={ResolvedWidth}>
         <text class="arc-payment-step">Checkout</text>
         <text class="arc-payment-step">Authorize</text>
         <text class="arc-payment-step">Settled</text>

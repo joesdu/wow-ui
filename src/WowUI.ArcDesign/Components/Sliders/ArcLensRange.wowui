@@ -23,7 +23,7 @@
          onPointerMove={HandlePointerMove}
          onPointerUp={HandlePointerUp}
          onKeyDown={HandleKeyDown}>
-      <div class="arc-lens-header">
+      <div class="arc-lens-header" style:width={TrackLengthPx}>
         <text class="arc-lens-range-text">{RangeLabel}</text>
         <text class="arc-lens-span-text">{SpanLabel}</text>
       </div>

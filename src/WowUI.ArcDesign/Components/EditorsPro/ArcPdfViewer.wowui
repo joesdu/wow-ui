@@ -164,6 +164,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
   padding: {token.Space2} {token.Space3};
   gap: {token.Space2};
   background: {token.Surface};

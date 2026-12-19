@@ -1421,7 +1421,7 @@ public sealed partial class GalleryApp : IDisposable
             .AlignCenter()
             .JustifyCenter()
             .Gap(4f)
-            .Width(124f)
+            .Width(136f)
             .Height(62f)
             .Padding(6f)
             .Background(alias.ColorFillQuaternary)

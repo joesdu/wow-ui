@@ -34,6 +34,7 @@
 .ant-splitter-bar {
   align-items: center;
   justify-content: flex-start;
+  margin: 0px 4px;
   padding: 6px 0px;
   background: {token.Alias.ColorFillSecondary};
   border-radius: 3px;
@@ -51,12 +52,15 @@
 
 .ant-splitter-vertical .ant-splitter-bar {
   flex-direction: row;
+  margin: 4px 0px;
   padding: 0px 6px;
 }
 
 .ant-splitter-collapse-btn {
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 18px;
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorderSecondary};
   border-radius: 3px;
   background: {token.CollapseBg};
   color: {token.CollapseColor};

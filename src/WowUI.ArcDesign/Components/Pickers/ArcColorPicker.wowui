@@ -37,10 +37,14 @@
         <div class="arc-color-popup">
           <div ref={_svPadNode}
                class="arc-color-sv-pad"
-               style:background={EffectiveOpaqueColor}
+               style:background={PureHueColor}
                onPointerDown={HandleSvDown}
                onPointerMove={HandleSvMove}
                onPointerUp={HandleSvUp}>
+            <path ref={_svPathNode}
+                  class="arc-color-sv-canvas"
+                  style:width={PadWidthPx}
+                  style:height={PadHeightPx} />
             <div class="arc-color-sv-cursor"
                  style:translateX={SvCursorX}
                  style:translateY={SvCursorY} />
@@ -179,6 +183,11 @@
   border-color: {token.Global.Border};
   border-radius: {token.CellRadius};
   overflow: hidden;
+}
+
+.arc-color-sv-canvas {
+  position: absolute;
+  inset: 0px;
 }
 
 .arc-color-sv-cursor {

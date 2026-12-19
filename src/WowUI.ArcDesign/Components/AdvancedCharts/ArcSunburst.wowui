@@ -100,15 +100,16 @@
 }
 
 .arc-sunburst-center-val {
-  font-size: {token.TypeLG};
+  font-size: {token.TypeBase};
   font-weight: {token.WeightSemibold};
-  line-height: {token.LeadingDisplay};
+  line-height: 1.1;
   color: {token.Foreground};
 }
 
 .arc-sunburst-center-label {
-  font-size: {token.TypeXS};
+  font-size: 10px;
   font-weight: {token.WeightRegular};
+  line-height: 1.1;
   color: {token.TextMuted};
 }
 

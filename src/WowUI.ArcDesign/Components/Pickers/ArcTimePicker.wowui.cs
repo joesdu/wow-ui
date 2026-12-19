@@ -1,5 +1,6 @@
 using System.Globalization;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -14,6 +15,9 @@ public partial class ArcTimePicker
     internal readonly record struct TimeUnitItem(int Value, string Label, bool IsSelected);
 
     private NodeId _triggerNode = NodeId.None;
+    private NodeId _hourColNode = NodeId.None;
+    private NodeId _minuteColNode = NodeId.None;
+    private NodeId _secondColNode = NodeId.None;
 
     /// <summary>Placeholder text displayed when <see cref="Value"/> is <see langword="null"/>.</summary>
     public string Placeholder { get; set; } = "Select time";
@@ -54,6 +58,17 @@ public partial class ArcTimePicker
     private string DisplayText => Value.HasValue ? FormattedValue : Placeholder;
     private string NowLabel => AmbientLocale.NowText;
     private string OkLabel => AmbientLocale.OkText;
+
+    private float PopupWidthPx
+    {
+        get
+        {
+            var colCount = 2 + (ShowSeconds ? 1 : 0);
+            var colsWidth = colCount * 52f + (Use12Hour ? 48f : 0f);
+            var gaps = (colCount + (Use12Hour ? 1 : 0) - 1) * 4f;
+            return MathF.Max(144f, colsWidth + gaps + 20f);
+        }
+    }
 
     internal IReadOnlyList<TimeUnitItem> HourItems
     {
@@ -209,6 +224,45 @@ public partial class ArcTimePicker
         }
     }
 
+    private void HandleHourScroll(RoutedEvent evt) => ScrollColumn(_hourColNode, evt);
+    private void HandleMinuteScroll(RoutedEvent evt) => ScrollColumn(_minuteColNode, evt);
+    private void HandleSecondScroll(RoutedEvent evt) => ScrollColumn(_secondColNode, evt);
+
+    private void ScrollColumn(NodeId colNode, RoutedEvent evt)
+    {
+        if (MountedArena is { } arena && !colNode.IsNone && arena.IsAlive(colNode))
+        {
+            if (LayoutStyleTable.ScrollBy(arena, colNode, 0f, evt.DeltaY))
+            {
+                evt.StopPropagation();
+            }
+        }
+    }
+
+    private void SyncSelectedColumnScroll(NodeArena arena)
+    {
+        if (!Open) return;
+        var global = CurrentArcToken;
+        var token = ArcPickerToken.FromGlobal(in global);
+        var stride = token.CellSize + 2f;
+        var cur = ActiveTime;
+        var hourIdx = Use12Hour ? ((cur.Hour % 12) == 0 ? 11 : (cur.Hour % 12) - 1) : cur.Hour;
+        ScrollColumnToIndex(arena, _hourColNode, hourIdx, stride);
+        ScrollColumnToIndex(arena, _minuteColNode, cur.Minute, stride);
+        if (ShowSeconds)
+        {
+            ScrollColumnToIndex(arena, _secondColNode, cur.Second, stride);
+        }
+    }
+
+    private static void ScrollColumnToIndex(NodeArena arena, NodeId colNode, int index, float stride)
+    {
+        if (colNode.IsNone || !arena.IsAlive(colNode) || index <= 0) return;
+        LayoutStyleTable.Edit(arena, colNode).OverflowY = OverflowMode.Scroll;
+        var targetY = MathF.Max(0f, (index - 1) * stride);
+        LayoutStyleTable.SetScrollOffset(arena, colNode, 0f, targetY);
+    }
+
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
@@ -220,7 +274,12 @@ public partial class ArcTimePicker
         var scheduler = ReactiveScheduler.Current;
         disposables.Add(new ReactiveEffect(() =>
         {
+            _ = Open;
+            _ = Value;
+            _ = ShowSeconds;
+            _ = Use12Hour;
             if (!arena.IsAlive(rootNode)) return;
+            SyncSelectedColumnScroll(arena);
             ApplyRootSemantics(
                 arena,
                 rootNode,

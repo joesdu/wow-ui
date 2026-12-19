@@ -68,6 +68,7 @@ public partial class ArcIcon
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
         if (!RootNode.IsNone && arena.IsAlive(RootNode))
         {
+            SyncVectorPath(arena, RootNode);
             SyncSpinAnimation(arena, RootNode);
         }
     }
@@ -90,6 +91,13 @@ public partial class ArcIcon
         var vb = ViewBoxSize > 0f ? ViewBoxSize : 24f;
         var stroke = StrokeWidth > 0f ? StrokeWidth : 1.75f;
         var explicitColor = Color;
+        // When mounted standalone in Dark mode without a parent setting CSS color, avoid rendering dark #1F1F1F on dark background.
+        if (!explicitColor.HasValue
+            && CurrentTheme.Alias.Map.IsDark
+            && arena.GetVisualStyle(node).TextColorRgba == NodeVisualStyle.Default.TextColorRgba)
+        {
+            explicitColor = CurrentArcToken.Foreground;
+        }
         var layer = Filled
             ? new VectorPathLayer(
                 path,

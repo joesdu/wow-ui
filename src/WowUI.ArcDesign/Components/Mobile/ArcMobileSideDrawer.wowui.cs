@@ -158,23 +158,13 @@ public partial class ArcMobileSideDrawer
             }
             if (!DrawerNode.IsNone && arena.IsAlive(DrawerNode))
             {
-                var rect = ComputeDrawerRect();
                 ApplyExtendedLayoutTree(arena, DrawerNode, in token);
                 ref var panelExt = ref LayoutStyleTable.Edit(arena, DrawerNode);
-                panelExt.Width = LayoutLength.Px(rect.Width);
-                panelExt.Height = LayoutLength.Px(rect.Height);
+                panelExt.Width = LayoutLength.Percent(100f);
+                panelExt.Height = LayoutLength.Percent(100f);
                 StyleResolver.ResolveTree(arena, DrawerNode);
             }
         }
-    }
-
-    private LayoutRect ComputeDrawerRect()
-    {
-        var vp = ResolveViewportRect(ViewportRect);
-        var targetW = float.IsFinite(WidthPx) && WidthPx > 0f ? WidthPx : 300f;
-        var clampedW = MathF.Min(targetW, MathF.Max(180f, vp.Width));
-        var x = FromRight ? vp.X + MathF.Max(0f, vp.Width - clampedW) : vp.X;
-        return new LayoutRect(x, vp.Y, clampedW, vp.Height);
     }
 
     private void OpenOverlayCore()
@@ -191,7 +181,7 @@ public partial class ArcMobileSideDrawer
         var cache = ResolveStyleCache();
         var scopeId = StyleKey.ScopeId;
         var locale = AmbientLocale;
-        var rect = ComputeDrawerRect();
+        var targetW = float.IsFinite(WidthPx) && WidthPx > 0f ? WidthPx : 300f;
         var isRight = FromRight;
 
         var options = new OverlayOptions
@@ -205,9 +195,6 @@ public partial class ArcMobileSideDrawer
             BlockUnderlyingPointerEvents = true,
             RestoreFocusOnClose = true,
             AutoFocusFirstTabbable = true,
-            InitialRect = rect,
-            Width = rect.Width,
-            Height = rect.Height,
             OnClosed = (entry, reason) =>
             {
                 if (ReferenceEquals(_openEntry, entry))
@@ -227,6 +214,14 @@ public partial class ArcMobileSideDrawer
 
         _openEntry = _activeOverlays.Open(options, (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
         {
+            ref var hostExt = ref LayoutStyleTable.Edit(arena, host);
+            hostExt.Position = PositionType.Fixed;
+            hostExt.InsetTop = LayoutLength.Px(0f);
+            hostExt.InsetBottom = LayoutLength.Px(0f);
+            if (isRight) hostExt.InsetRight = LayoutLength.Px(0f);
+            else hostExt.InsetLeft = LayoutLength.Px(0f);
+            hostExt.Width = LayoutLength.Px(targetW);
+
             var panel = c.CreateElement(ElementTag.Div, "arc-mobile-drawer-panel");
             StyleResolver.SetNodeScope(arena, panel, scopeId);
             arena.ToggleClass(panel, ClsPanel, true);
@@ -359,8 +354,8 @@ public partial class ArcMobileSideDrawer
 
             ApplyExtendedLayoutTree(arena, panel, in token);
             ref var panelExt = ref LayoutStyleTable.Edit(arena, panel);
-            panelExt.Width = LayoutLength.Px(rect.Width);
-            panelExt.Height = LayoutLength.Px(rect.Height);
+            panelExt.Width = LayoutLength.Percent(100f);
+            panelExt.Height = LayoutLength.Percent(100f);
             StyleResolver.ResolveTree(arena, panel);
             d.Add(new ActionDisposable(ClearHandles));
         });

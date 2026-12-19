@@ -469,6 +469,13 @@ NImpeller 仅负责 GPU 渲染和段落文本排版（`Paragraph`），**不包�
 2. **样式继承与布局传递**：`StyleResolver` 将 `font-family`（来自 CSS 规则、`style:fontFamily`/`style:font-family` 或 `InlineStyleBuilder.FontFamily`）写入 `NodeVisualStyle.FontFamilyAtom`，并随 `InheritedPropertyFlags.FontFamily` 沿保留树增量向下继承；`FlexLayoutEngine` 在文本测量时零分配解析 `FontFamilyAtom` 并透传至 `TextMeasureRequest.FontFamily`。
 3. **管线段落样式缓存与图标字形路由**：`RenderFramePipeline` 维护按字体族与对齐方式键控的不可变 `TextParagraphStyle` 缓存（`_fontFamilyStyleCache` / `_fontFamilyAlignedStyleCache`），避免每帧重建段落样式对象；`FontFallbackResolver` 在脚本分段时识别显式注册为 `FontScriptCoverage.Symbol` 的专用图标字体及 Unicode BMP 私用区（`U+E000..U+F8FF`）字形，确保 `FontIcon` / `Ui.FontIcon` 在纯图标与中英混排文本中均精准命中目标字形面。
 
+### 5.8 延迟 CSS 百分比维度传递（`StylePercentDimensions`）
+
+当组件样式中存在 `width: 100%`、`height: 50%` 或 `width: calc(50% - 10px)` 时，样式解析阶段（`StyleResolver.ResolveTree`）尚未运行 Flexbox/Grid 布局，父容器的真实包含块尺寸仍未知。为保证单帧单遍（Single-Pass）首帧布局准确且维持 `0 B / 0 GC` 帧热路径：
+
+1. **零分配元数据表（`StylePercentDimensions` / `StylePercentDimensionTable`，`WowUI.Style`）**：`StyleResolver` 在提交节点计算样式时保留百分比比例与固定像素偏移（`Percent` + `OffsetPx`），按节点槽位惰性存储于 `ArenaStyleState` 并在节点代际变化、内联覆写或清除时同步更新与失效。
+2. **布局期真实包含块求值（`FlexLayoutEngine` / `GridLayoutEngine`，`WowUI.Layout`）**：`ComputeLayout` 在帧入口通过 `StyleResolver.TryGetPercentDimensionTable` 绑定当前 Arena 的百分比表，并在全部主/交叉轴、Grid 轨道及 9-slot 测量缓存判定中针对实际包含块尺寸求值（优先级：`NodeLayoutSpec` 显式长度 > `StylePercentDimensions` 延迟百分比 > 固定像素尺寸）。
+
 ---
 
 ## 6. 基于 NImpeller 的原生 GPU 渲染管线

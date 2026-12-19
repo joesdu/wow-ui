@@ -18,6 +18,15 @@
       <div class="ant-transfer-list">
         <div class="ant-transfer-list-header">
           <button class="ant-transfer-check-all" state:disabled={Disabled} tabindex="0" onClick={ToggleSelectAllSource}>
+            <span class="ant-transfer-checkbox"
+                  class:ant-transfer-checkbox-checked={IsAllSourceSelected}
+                  class:ant-transfer-checkbox-indeterminate={IsSourceIndeterminate}>
+              @if (IsAllSourceSelected) {
+                <AntIcon Name={AntIconName.Check} Size={10f} />
+              } @else if (IsSourceIndeterminate) {
+                <span class="ant-transfer-checkbox-dash" />
+              }
+            </span>
             <text class="ant-transfer-header-count">{SourceHeaderSummary}</text>
           </button>
           <text class="ant-transfer-header-title">{SourceTitle}</text>
@@ -32,6 +41,11 @@
                     state:disabled={Disabled || row.Item.Disabled}
                     tabindex={Disabled || row.Item.Disabled ? -1 : 0}
                     onClick={() => ToggleSourceSelect(row.Item.Key)}>
+              <span class="ant-transfer-checkbox" class:ant-transfer-checkbox-checked={row.IsSelected}>
+                @if (row.IsSelected) {
+                  <AntIcon Name={AntIconName.Check} Size={10f} />
+                }
+              </span>
               <text class="ant-transfer-item-text">{row.Item.Title}</text>
             </button>
           }
@@ -49,6 +63,15 @@
         <div class="ant-transfer-list-header">
           @if (!OneWay) {
             <button class="ant-transfer-check-all" state:disabled={Disabled} tabindex="0" onClick={ToggleSelectAllTarget}>
+              <span class="ant-transfer-checkbox"
+                    class:ant-transfer-checkbox-checked={IsAllTargetSelected}
+                    class:ant-transfer-checkbox-indeterminate={IsTargetIndeterminate}>
+                @if (IsAllTargetSelected) {
+                  <AntIcon Name={AntIconName.Check} Size={10f} />
+                } @else if (IsTargetIndeterminate) {
+                  <span class="ant-transfer-checkbox-dash" />
+                }
+              </span>
               <text class="ant-transfer-header-count">{TargetHeaderSummary}</text>
             </button>
           } @else {
@@ -66,6 +89,13 @@
                     state:disabled={Disabled || row.Item.Disabled}
                     tabindex={Disabled || row.Item.Disabled ? -1 : 0}
                     onClick={() => HandleTargetItemClick(row.Item.Key)}>
+              @if (!OneWay) {
+                <span class="ant-transfer-checkbox" class:ant-transfer-checkbox-checked={row.IsSelected}>
+                  @if (row.IsSelected) {
+                    <AntIcon Name={AntIconName.Check} Size={10f} />
+                  }
+                </span>
+              }
               <text class="ant-transfer-item-text">{row.Item.Title}</text>
             </button>
           }
@@ -106,8 +136,40 @@
 }
 
 .ant-transfer-check-all {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
   background: transparent;
   color: {token.Alias.ColorTextSecondary};
+}
+
+.ant-transfer-checkbox {
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorder};
+  border-radius: 3px;
+  background: {token.Alias.ColorBgContainer};
+  color: {token.Alias.ColorTextLightSolid};
+
+  &.ant-transfer-checkbox-checked {
+    border-color: {token.Alias.ColorPrimary};
+    background: {token.Alias.ColorPrimary};
+  }
+
+  &.ant-transfer-checkbox-indeterminate {
+    border-color: {token.Alias.ColorPrimary};
+  }
+}
+
+.ant-transfer-checkbox-dash {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  background: {token.Alias.ColorPrimary};
 }
 
 .ant-transfer-header-count,
@@ -137,6 +199,7 @@
 .ant-transfer-item {
   flex-direction: row;
   align-items: center;
+  gap: 8px;
   height: {token.ItemHeight};
   padding: 0px 8px;
   border-radius: {token.Alias.BorderRadiusSM};

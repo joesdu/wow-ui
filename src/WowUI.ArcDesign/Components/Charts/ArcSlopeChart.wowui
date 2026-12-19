@@ -14,7 +14,7 @@
 ) {
   return (
     <div class="arc-slope-chart">
-      <div class="arc-slope-axes-header">
+      <div class="arc-slope-axes-header" style:width={ResolvedWidth}>
         <text class="arc-slope-axis-title">{LeftTitle}</text>
         <text class="arc-slope-axis-title">{RightTitle}</text>
       </div>

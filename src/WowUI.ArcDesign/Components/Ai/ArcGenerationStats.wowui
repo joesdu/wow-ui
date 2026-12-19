@@ -39,7 +39,6 @@
       </div>
       <div class="arc-genstats-sep" />
       <div class="arc-genstats-item">
-        <ArcIcon Name={ArcIconName.DollarSign} Size={11f} />
         <text class="arc-genstats-value">{CostLabel}</text>
       </div>
     </div>

@@ -224,6 +224,7 @@ public sealed class OverlayEntry
     public bool IsOpen { get; internal set; }
 
     internal bool IsAutoHeightCentered { get; set; }
+    internal bool NeedsAnchorReposition { get; set; }
 
     internal PortalOverlayManager Owner => _manager;
     internal Action<OverlayEntry, OverlayDismissReason>? OnDismissing { get; }
@@ -537,6 +538,45 @@ public sealed class PortalOverlayManager : IDisposable
         return entry;
     }
 
+    /// <summary>True when at least one open anchored overlay was opened before its anchor had non-zero layout bounds.</summary>
+    public bool HasPendingAnchorReposition
+    {
+        get
+        {
+            for (var i = 0; i < _stack.Count; i++)
+            {
+                if (_stack[i].IsOpen && _stack[i].NeedsAnchorReposition) return true;
+            }
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Repositions any open anchored overlays whose anchor had zero layout bounds when opened.
+    /// </summary>
+    /// <returns>Number of pending anchored overlays repositioned.</returns>
+    public int SyncPendingAnchors(LayoutRect viewportRect)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var updated = 0;
+        for (var i = 0; i < _stack.Count; i++)
+        {
+            var entry = _stack[i];
+            if (entry.IsOpen && entry.NeedsAnchorReposition && !entry.AnchorNode.IsNone && _arena.IsAlive(entry.AnchorNode))
+            {
+                var anchorBox = OverlayPositioner.ComputeNodeViewportRect(_arena, entry.AnchorNode);
+                if (anchorBox.Width > 0f || anchorBox.Height > 0f)
+                {
+                    if (RepositionToAnchor(entry, viewportRect).HasValue)
+                    {
+                        updated++;
+                    }
+                }
+            }
+        }
+        return updated;
+    }
+
     /// <summary>
     /// Convenience helper opening an anchor-positioned overlay (Dropdown, Popover, or Tooltip) aligned to
     /// <paramref name="anchorNode"/>'s live viewport rectangle via <see cref="OverlayPositioner.Compute"/>.
@@ -570,7 +610,7 @@ public sealed class PortalOverlayManager : IDisposable
             autoFlip,
             autoShift);
 
-        return Open(new OverlayOptions
+        var entry = Open(new OverlayOptions
         {
             Kind = kind,
             AnchorNode = anchorNode,
@@ -580,6 +620,8 @@ public sealed class PortalOverlayManager : IDisposable
             RestoreFocusOnClose = restoreFocusOnClose,
             OnClosed = onClosed
         }, renderContent);
+        entry.NeedsAnchorReposition = anchorRect.Width <= 0f && anchorRect.Height <= 0f;
+        return entry;
     }
 
     /// <summary>
@@ -927,6 +969,10 @@ public sealed class PortalOverlayManager : IDisposable
         var resolvedW = popupWidth ?? (prev is { PopupWidth: > 0f } ? prev.Value.PopupWidth : contentBox.Width);
         var resolvedH = popupHeight ?? (prev is { PopupHeight: > 0f } ? prev.Value.PopupHeight : contentBox.Height);
         var anchorRect = OverlayPositioner.ComputeNodeViewportRect(_arena, entry.AnchorNode);
+        if (anchorRect.Width > 0f || anchorRect.Height > 0f)
+        {
+            entry.NeedsAnchorReposition = false;
+        }
 
         var request = new OverlayPlacementRequest(
             AnchorRect: anchorRect,

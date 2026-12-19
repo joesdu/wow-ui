@@ -38,9 +38,9 @@
       </button>
 
       @if (Open) {
-        <div class="arc-time-picker-popup">
+        <div class="arc-time-picker-popup" style:width={PopupWidthPx}>
           <div class="arc-time-picker-columns">
-            <scroll-view class="arc-time-picker-col">
+            <scroll-view ref={_hourColNode} class="arc-time-picker-col" onScroll={HandleHourScroll}>
               @for (var h in HourItems; key: h.Value) {
                 <button class="arc-time-picker-cell"
                         class:arc-time-picker-cell-selected={h.IsSelected}
@@ -51,7 +51,7 @@
               }
             </scroll-view>
 
-            <scroll-view class="arc-time-picker-col">
+            <scroll-view ref={_minuteColNode} class="arc-time-picker-col" onScroll={HandleMinuteScroll}>
               @for (var m in MinuteItems; key: m.Value) {
                 <button class="arc-time-picker-cell"
                         class:arc-time-picker-cell-selected={m.IsSelected}
@@ -63,7 +63,7 @@
             </scroll-view>
 
             @if (ShowSeconds) {
-              <scroll-view class="arc-time-picker-col">
+              <scroll-view ref={_secondColNode} class="arc-time-picker-col" onScroll={HandleSecondScroll}>
                 @for (var s in SecondItems; key: s.Value) {
                   <button class="arc-time-picker-cell"
                           class:arc-time-picker-cell-selected={s.IsSelected}
@@ -193,6 +193,7 @@
 .arc-time-picker-popup {
   display: flex;
   flex-direction: column;
+  align-self: flex-start;
   background: {token.PanelBg};
   border-width: {token.Global.EdgeWidth};
   border-color: {token.Global.Border};

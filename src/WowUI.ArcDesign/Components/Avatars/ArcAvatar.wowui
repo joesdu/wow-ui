@@ -17,6 +17,8 @@
 ) {
   return (
     <div class="arc-avatar-wrap"
+         style:width={EffectiveSizePx}
+         style:height={EffectiveSizePx}
          tabindex={OnClick is not null ? 0 : -1}
          onClick={HandleClick}
          onKeyDown={HandleKeyDown}>

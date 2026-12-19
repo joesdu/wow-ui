@@ -168,27 +168,13 @@ public partial class ArcDrawer
             }
             if (!DrawerNode.IsNone && arena.IsAlive(DrawerNode))
             {
-                var rect = ComputeDrawerRect();
                 ApplyExtendedLayoutTree(arena, DrawerNode, in token);
                 ref var panelExt = ref LayoutStyleTable.Edit(arena, DrawerNode);
-                panelExt.Width = LayoutLength.Px(rect.Width);
-                panelExt.Height = LayoutLength.Px(rect.Height);
+                panelExt.Width = LayoutLength.Percent(100f);
+                panelExt.Height = LayoutLength.Percent(100f);
                 StyleResolver.ResolveTree(arena, DrawerNode);
             }
         }
-    }
-
-    private LayoutRect ComputeDrawerRect()
-    {
-        var vp = ResolveViewportRect(ViewportRect);
-        var extent = float.IsFinite(SizePx) && SizePx > 0f ? SizePx : 380f;
-        return Placement switch
-        {
-            ArcDrawerPlacement.Left => new LayoutRect(vp.X, vp.Y, MathF.Min(extent, vp.Width), vp.Height),
-            ArcDrawerPlacement.Top => new LayoutRect(vp.X, vp.Y, vp.Width, MathF.Min(extent, vp.Height)),
-            ArcDrawerPlacement.Bottom => new LayoutRect(vp.X, vp.Y + MathF.Max(0f, vp.Height - extent), vp.Width, MathF.Min(extent, vp.Height)),
-            _ => new LayoutRect(vp.X + MathF.Max(0f, vp.Width - extent), vp.Y, MathF.Min(extent, vp.Width), vp.Height)
-        };
     }
 
     private void OpenOverlayCore()
@@ -205,7 +191,7 @@ public partial class ArcDrawer
         var cache = ResolveStyleCache();
         var scopeId = StyleKey.ScopeId;
         var locale = AmbientLocale;
-        var rect = ComputeDrawerRect();
+        var extent = float.IsFinite(SizePx) && SizePx > 0f ? SizePx : 380f;
 
         var options = new OverlayOptions
         {
@@ -218,9 +204,6 @@ public partial class ArcDrawer
             BlockUnderlyingPointerEvents = true,
             RestoreFocusOnClose = true,
             AutoFocusFirstTabbable = true,
-            InitialRect = rect,
-            Width = rect.Width,
-            Height = rect.Height,
             OnClosed = (entry, reason) =>
             {
                 if (ReferenceEquals(_openEntry, entry))
@@ -240,6 +223,36 @@ public partial class ArcDrawer
 
         _openEntry = _activeOverlays.Open(options, (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
         {
+            ref var hostExt = ref LayoutStyleTable.Edit(arena, host);
+            hostExt.Position = PositionType.Fixed;
+            switch (Placement)
+            {
+                case ArcDrawerPlacement.Left:
+                    hostExt.InsetLeft = LayoutLength.Px(0f);
+                    hostExt.InsetTop = LayoutLength.Px(0f);
+                    hostExt.InsetBottom = LayoutLength.Px(0f);
+                    hostExt.Width = LayoutLength.Px(extent);
+                    break;
+                case ArcDrawerPlacement.Top:
+                    hostExt.InsetLeft = LayoutLength.Px(0f);
+                    hostExt.InsetRight = LayoutLength.Px(0f);
+                    hostExt.InsetTop = LayoutLength.Px(0f);
+                    hostExt.Height = LayoutLength.Px(extent);
+                    break;
+                case ArcDrawerPlacement.Bottom:
+                    hostExt.InsetLeft = LayoutLength.Px(0f);
+                    hostExt.InsetRight = LayoutLength.Px(0f);
+                    hostExt.InsetBottom = LayoutLength.Px(0f);
+                    hostExt.Height = LayoutLength.Px(extent);
+                    break;
+                default:
+                    hostExt.InsetRight = LayoutLength.Px(0f);
+                    hostExt.InsetTop = LayoutLength.Px(0f);
+                    hostExt.InsetBottom = LayoutLength.Px(0f);
+                    hostExt.Width = LayoutLength.Px(extent);
+                    break;
+            }
+
             var panel = c.CreateElement(ElementTag.Div, "arc-drawer-panel");
             StyleResolver.SetNodeScope(arena, panel, scopeId);
             arena.ToggleClass(panel, ClsPanel, true);
@@ -336,8 +349,8 @@ public partial class ArcDrawer
 
             ApplyExtendedLayoutTree(arena, panel, in token);
             ref var panelExt = ref LayoutStyleTable.Edit(arena, panel);
-            panelExt.Width = LayoutLength.Px(rect.Width);
-            panelExt.Height = LayoutLength.Px(rect.Height);
+            panelExt.Width = LayoutLength.Percent(100f);
+            panelExt.Height = LayoutLength.Percent(100f);
             StyleResolver.ResolveTree(arena, panel);
             d.Add(new ActionDisposable(ClearHandles));
         });

@@ -126,7 +126,7 @@
 .arc-transfer {
   display: flex;
   flex-direction: row;
-  align-items: center;
+  align-items: flex-start;
   gap: {token.Global.Space3};
 
   &.arc-transfer-disabled {
@@ -274,6 +274,7 @@
 .arc-transfer-controls {
   display: flex;
   flex-direction: column;
+  align-self: center;
   gap: {token.Global.Space2};
 }
 

@@ -159,30 +159,12 @@ public partial class ArcMobileActionSheet
             }
             if (!SheetNode.IsNone && arena.IsAlive(SheetNode))
             {
-                var rect = ComputeSheetRect(in token);
                 ApplyExtendedLayoutTree(arena, SheetNode, in token);
                 ref var sheetExt = ref LayoutStyleTable.Edit(arena, SheetNode);
-                sheetExt.Width = LayoutLength.Px(rect.Width);
+                sheetExt.Width = LayoutLength.Percent(100f);
                 StyleResolver.ResolveTree(arena, SheetNode);
             }
         }
-    }
-
-    private LayoutRect ComputeSheetRect(in ArcMobileToken token)
-    {
-        var vp = ResolveViewportRect(ViewportRect);
-        var width = MathF.Min(vp.Width, 480f);
-        var optionCount = Actions?.Count ?? 0;
-        var hasHeader = !string.IsNullOrEmpty(Title) || !string.IsNullOrEmpty(Description);
-        var hasCancel = !string.IsNullOrEmpty(CancelText);
-        var estimatedH = (hasHeader ? 56f : 0f)
-            + optionCount * (token.TouchTargetHeight + 8f)
-            + (hasCancel ? token.TouchTargetHeight + token.Gap : 0f)
-            + token.PaddingY * 2f;
-        var clampedH = MathF.Min(MathF.Max(120f, estimatedH), MathF.Max(120f, vp.Height * 0.85f));
-        var x = vp.X + MathF.Max(0f, (vp.Width - width) * 0.5f);
-        var y = vp.Y + MathF.Max(0f, vp.Height - clampedH);
-        return new LayoutRect(x, y, width, clampedH);
     }
 
     private void OpenOverlayCore()
@@ -198,7 +180,6 @@ public partial class ArcMobileActionSheet
         _scrimBg = token.Scrim;
         var cache = ResolveStyleCache();
         var scopeId = StyleKey.ScopeId;
-        var rect = ComputeSheetRect(in token);
 
         var options = new OverlayOptions
         {
@@ -211,9 +192,6 @@ public partial class ArcMobileActionSheet
             BlockUnderlyingPointerEvents = true,
             RestoreFocusOnClose = true,
             AutoFocusFirstTabbable = true,
-            InitialRect = rect,
-            Width = rect.Width,
-            Height = rect.Height,
             OnClosed = (entry, reason) =>
             {
                 if (ReferenceEquals(_openEntry, entry))
@@ -232,6 +210,15 @@ public partial class ArcMobileActionSheet
 
         _openEntry = _activeOverlays.Open(options, (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
         {
+            ref var hostExt = ref LayoutStyleTable.Edit(arena, host);
+            hostExt.Position = PositionType.Fixed;
+            hostExt.InsetLeft = LayoutLength.Px(0f);
+            hostExt.InsetRight = LayoutLength.Px(0f);
+            hostExt.InsetBottom = LayoutLength.Px(12f);
+            hostExt.AutoMargins = AutoMarginEdges.Left | AutoMarginEdges.Right;
+            hostExt.Width = LayoutLength.Px(480f);
+            hostExt.MaxWidth = LayoutLength.Percent(100f);
+
             var shell = c.CreateElement(ElementTag.Div, "arc-mobile-actionsheet-shell");
             StyleResolver.SetNodeScope(arena, shell, scopeId);
             arena.ToggleClass(shell, ClsShell, true);
@@ -404,7 +391,7 @@ public partial class ArcMobileActionSheet
 
             ApplyExtendedLayoutTree(arena, shell, in token);
             ref var shellExt = ref LayoutStyleTable.Edit(arena, shell);
-            shellExt.Width = LayoutLength.Px(rect.Width);
+            shellExt.Width = LayoutLength.Percent(100f);
             StyleResolver.ResolveTree(arena, shell);
             d.Add(new ActionDisposable(() => SheetNode = NodeId.None));
         });

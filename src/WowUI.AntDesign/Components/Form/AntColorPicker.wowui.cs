@@ -1,6 +1,7 @@
 using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
@@ -23,6 +24,14 @@ public sealed record AntColorPreset(string Label, IReadOnlyList<ColorRgba> Color
 /// </summary>
 public partial class AntColorPicker
 {
+    private const float SbPadWidth = 234f;
+    private const float SbPadHeight = 96f;
+    private const float SliderTrackLength = 222f;
+    private const float SbThumbDiameter = 12f;
+
+    private static readonly NodeVectorPathSpec SharedSbOverlaySpec = BuildSbOverlaySpec();
+    private static readonly NodeVectorPathSpec SharedHueSpectrumSpec = BuildHueSpectrumSpec();
+
     private readonly ScopedState<ColorRgba> _uncontrolledColor = new(ColorRgba.FromHex("#1677FF"));
     private readonly ScopedState<AntColorFormat> _activeFormat = new(AntColorFormat.Hex);
     private NodeId _triggerNode = NodeId.None;
@@ -31,6 +40,8 @@ public partial class AntColorPicker
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _openEntry;
     private NodeId _readoutNode = NodeId.None;
+    private NodeId _sbPadNode = NodeId.None;
+    private NodeId _sbThumbNode = NodeId.None;
     private AntSlider? _hueSlider;
     private AntSlider? _alphaSlider;
     private bool _syncingSliders;
@@ -38,6 +49,63 @@ public partial class AntColorPicker
     private float _saturation = 1f;
     private float _brightness = 1f;
     private float _alpha = 1f;
+
+    private static NodeVectorPathSpec BuildSbOverlaySpec()
+    {
+        // Composite 2D HSB shading over the pure-hue pad background:
+        // 1) Left-to-right white fade (saturation 0 -> 1)
+        // 2) Top-to-bottom black fade (brightness 1 -> 0)
+        const int hSteps = 28;
+        const int vSteps = 24;
+        var layers = new VectorPathLayer[hSteps + vSteps];
+        var idx = 0;
+
+        var bandW = SbPadWidth / hSteps;
+        for (var i = 0; i < hSteps; i++)
+        {
+            var x0 = i * bandW;
+            var x1 = MathF.Min(SbPadWidth, (i + 1) * bandW + 0.6f);
+            var t = (i + 0.5f) / hSteps;
+            var alpha = (byte)Math.Clamp((int)MathF.Round((1f - t) * 255f), 0, 255);
+            var builder = new VectorPathBuilder(5);
+            builder.MoveTo(x0, 0f).LineTo(x1, 0f).LineTo(x1, SbPadHeight).LineTo(x0, SbPadHeight).Close();
+            layers[idx++] = new VectorPathLayer(builder.Build(), SbPadWidth, SbPadHeight, new ColorRgba(255, 255, 255, alpha).Packed, UseCurrentColorForFill: false);
+        }
+
+        var bandH = SbPadHeight / vSteps;
+        for (var j = 0; j < vSteps; j++)
+        {
+            var y0 = j * bandH;
+            var y1 = MathF.Min(SbPadHeight, (j + 1) * bandH + 0.6f);
+            var t = (j + 0.5f) / vSteps;
+            var alpha = (byte)Math.Clamp((int)MathF.Round(t * 255f), 0, 255);
+            var builder = new VectorPathBuilder(5);
+            builder.MoveTo(0f, y0).LineTo(SbPadWidth, y0).LineTo(SbPadWidth, y1).LineTo(0f, y1).Close();
+            layers[idx++] = new VectorPathLayer(builder.Build(), SbPadWidth, SbPadHeight, new ColorRgba(0, 0, 0, alpha).Packed, UseCurrentColorForFill: false);
+        }
+
+        return new NodeVectorPathSpec(layers);
+    }
+
+    private static NodeVectorPathSpec BuildHueSpectrumSpec()
+    {
+        const int steps = 36;
+        const float h = 8f;
+        var layers = new VectorPathLayer[steps];
+        var bandW = SliderTrackLength / steps;
+        for (var i = 0; i < steps; i++)
+        {
+            var x0 = i * bandW;
+            var x1 = MathF.Min(SliderTrackLength, (i + 1) * bandW + 0.6f);
+            var hue = (i + 0.5f) / steps * 360f;
+            var color = HsbToRgba(hue, 1f, 1f, 1f);
+            var builder = new VectorPathBuilder(5);
+            builder.MoveTo(x0, 0f).LineTo(x1, 0f).LineTo(x1, h).LineTo(x0, h).Close();
+            layers[i] = new VectorPathLayer(builder.Build(), SliderTrackLength, h, color.Packed, UseCurrentColorForFill: false);
+        }
+
+        return new NodeVectorPathSpec(layers);
+    }
 
     /// <summary>Optional preset color groups shown inside the picker panel.</summary>
     public IReadOnlyList<AntColorPreset>? Presets { get; set; }
@@ -87,6 +155,7 @@ public partial class AntColorPicker
         if (!Value.HasValue) _uncontrolledColor.Value = color;
         SyncReadoutNode();
         SyncOpenSliders();
+        SyncSbPadVisuals();
         OnChange?.Invoke(color, FormatColor(color, ActiveFormat));
     }
 
@@ -101,6 +170,7 @@ public partial class AntColorPicker
         var next = HsbToRgba(_hue, _saturation, _brightness, _alpha);
         if (!Value.HasValue) _uncontrolledColor.Value = next;
         SyncReadoutNode();
+        SyncSbPadVisuals();
         OnChange?.Invoke(next, FormatColor(next, ActiveFormat));
     }
 
@@ -130,8 +200,48 @@ public partial class AntColorPicker
         if (!Value.HasValue) _uncontrolledColor.Value = empty;
         SyncReadoutNode();
         SyncOpenSliders();
+        SyncSbPadVisuals();
         OnClear?.Invoke();
         OnChange?.Invoke(empty, FormatColor(empty, ActiveFormat));
+    }
+
+    private void SyncSbPadVisuals()
+    {
+        if (MountedArena is not { } arena) return;
+
+        if (!_sbPadNode.IsNone && arena.IsAlive(_sbPadNode))
+        {
+            StyleResolver.SetInlineStyle(arena, _sbPadNode, new StyleDeclaration
+            {
+                Width = SbPadWidth,
+                Height = SbPadHeight,
+                BorderRadius = 4f,
+                Background = HsbToRgba(_hue, 1f, 1f, 1f)
+            });
+            StyleResolver.ResolveNode(arena, _sbPadNode);
+        }
+
+        if (!_sbThumbNode.IsNone && arena.IsAlive(_sbThumbNode))
+        {
+            var half = SbThumbDiameter * 0.5f;
+            var left = Math.Clamp(_saturation * SbPadWidth - half, 0f, SbPadWidth - SbThumbDiameter);
+            var top = Math.Clamp((1f - _brightness) * SbPadHeight - half, 0f, SbPadHeight - SbThumbDiameter);
+            ref var thumbExt = ref LayoutStyleTable.Edit(arena, _sbThumbNode);
+            thumbExt.Position = PositionType.Absolute;
+            thumbExt.InsetLeft = LayoutLength.Px(left);
+            thumbExt.InsetTop = LayoutLength.Px(top);
+            StyleResolver.SetInlineStyle(arena, _sbThumbNode, new StyleDeclaration
+            {
+                Width = SbThumbDiameter,
+                Height = SbThumbDiameter,
+                BorderRadius = half,
+                Border = new EdgeInsets(2f, 2f, 2f, 2f),
+                BorderColor = new ColorRgba(255, 255, 255, 255),
+                Background = HsbToRgba(_hue, _saturation, _brightness, 1f)
+            });
+            StyleResolver.ResolveNode(arena, _sbThumbNode);
+            arena.MarkDirty(_sbThumbNode, DirtyFlags.Layout | DirtyFlags.Paint);
+        }
     }
 
     private void SyncOpenSliders()
@@ -170,7 +280,7 @@ public partial class AntColorPicker
 
         var hasMultiGroupPresets = Presets is { Count: > 1 };
         var presetRowsHeight = Presets is { Count: > 0 } ? Presets.Count * 36f : 32f;
-        var padHeight = 96f;
+        var padHeight = SbPadHeight + 8f;
         _openEntry = _activeOverlays.OpenAnchored(
             kind: OverlayKind.Popover,
             anchorNode: _triggerNode,
@@ -186,39 +296,53 @@ public partial class AntColorPicker
                 arena.ToggleClass(panel, clsPanel, true);
                 c.AttachChild(host, panel, before);
 
-                // 2D Saturation (X) / Brightness (Y) interactive color pad
+                // 2D Saturation (X) / Brightness (Y) interactive color pad:
+                // Pure hue base + static 2D white/black gradient VectorPath overlay + reticle thumb
                 var sbPad = c.CreateElement(ElementTag.Div, "ant-color-picker-sb-pad");
+                _sbPadNode = sbPad;
                 StyleResolver.SetNodeScope(arena, sbPad, StyleKey.ScopeId);
+                ref var sbPadExt = ref LayoutStyleTable.Edit(arena, sbPad);
+                sbPadExt.Position = PositionType.Relative;
+                sbPadExt.SetOverflow(OverflowMode.Hidden);
                 StyleResolver.SetInlineStyle(arena, sbPad, new StyleDeclaration
                 {
-                    Width = 220f,
-                    Height = 88f,
+                    Width = SbPadWidth,
+                    Height = SbPadHeight,
                     BorderRadius = 4f,
-                    Background = HsbToRgba(_hue, MathF.Max(0.25f, _saturation), MathF.Max(0.25f, _brightness), 1f)
+                    Background = HsbToRgba(_hue, 1f, 1f, 1f)
                 });
                 arena.AppendChild(panel, sbPad);
+
+                var sbOverlay = c.CreateElement(ElementTag.Path, "ant-color-picker-sb-overlay");
+                arena.SetBoundaries(sbOverlay, arena.GetBoundaries(sbOverlay) | NodeBoundaryFlags.IgnoreHitTest);
+                ref var sbOverlayExt = ref LayoutStyleTable.Edit(arena, sbOverlay);
+                sbOverlayExt.Position = PositionType.Absolute;
+                sbOverlayExt.InsetLeft = LayoutLength.Px(0f);
+                sbOverlayExt.InsetTop = LayoutLength.Px(0f);
+                StyleResolver.SetInlineStyle(arena, sbOverlay, new StyleDeclaration
+                {
+                    Width = SbPadWidth,
+                    Height = SbPadHeight
+                });
+                arena.AppendChild(sbPad, sbOverlay);
+                VectorPathTable.For(arena).Set(arena, sbOverlay, SharedSbOverlaySpec);
+
+                var sbThumb = c.CreateElement(ElementTag.Div, "ant-color-picker-sb-thumb");
+                _sbThumbNode = sbThumb;
+                arena.SetBoundaries(sbThumb, arena.GetBoundaries(sbThumb) | NodeBoundaryFlags.IgnoreHitTest);
+                arena.AppendChild(sbPad, sbThumb);
+                SyncSbPadVisuals();
 
                 var sbDragging = false;
                 void UpdateSbFromPointer(RoutedEvent evt)
                 {
                     var vp = OverlayPositioner.ComputeNodeViewportRect(arena, sbPad);
-                    var w = vp.Width > 1f ? vp.Width : 220f;
-                    var h = vp.Height > 1f ? vp.Height : 88f;
+                    var w = vp.Width > 1f ? vp.Width : SbPadWidth;
+                    var h = vp.Height > 1f ? vp.Height : SbPadHeight;
                     var nextS = Math.Clamp((evt.PointerX - vp.X) / w, 0f, 1f);
                     var nextB = 1f - Math.Clamp((evt.PointerY - vp.Y) / h, 0f, 1f);
                     var nextA = _alpha <= 0.001f ? 1f : _alpha;
                     SetHsb(_hue, nextS, nextB, nextA);
-                    if (arena.IsAlive(sbPad))
-                    {
-                        StyleResolver.SetInlineStyle(arena, sbPad, new StyleDeclaration
-                        {
-                            Width = 220f,
-                            Height = 88f,
-                            BorderRadius = 4f,
-                            Background = HsbToRgba(_hue, _saturation, _brightness, 1f)
-                        });
-                        StyleResolver.ResolveNode(arena, sbPad);
-                    }
                 }
                 void OnSbDown(RoutedEvent evt)
                 {
@@ -240,6 +364,10 @@ public partial class AntColorPicker
                 arena.AddEventListener(sbPad, EventKind.LostPointerCapture, OnSbLostCapture);
                 d.Add(new ActionDisposable(() =>
                 {
+                    if (arena.IsAlive(sbOverlay))
+                    {
+                        VectorPathTable.TryGetFor(arena)?.Clear(arena, sbOverlay);
+                    }
                     if (arena.IsAlive(sbPad))
                     {
                         arena.RemoveEventListener(sbPad, EventKind.PointerDown, OnSbDown);
@@ -249,13 +377,44 @@ public partial class AntColorPicker
                     }
                 }));
 
+                // Rainbow hue spectrum track behind interactive AntSlider
+                var hueWrap = c.CreateElement(ElementTag.Div, "ant-color-picker-hue-wrap");
+                ref var hueWrapExt = ref LayoutStyleTable.Edit(arena, hueWrap);
+                hueWrapExt.Position = PositionType.Relative;
+                StyleResolver.SetInlineStyle(arena, hueWrap, new StyleDeclaration { Width = SbPadWidth });
+                arena.AppendChild(panel, hueWrap);
+
+                var hueSpectrum = c.CreateElement(ElementTag.Path, "ant-color-picker-hue-spectrum");
+                arena.SetBoundaries(hueSpectrum, arena.GetBoundaries(hueSpectrum) | NodeBoundaryFlags.IgnoreHitTest);
+                ref var hueSpecExt = ref LayoutStyleTable.Edit(arena, hueSpectrum);
+                hueSpecExt.Position = PositionType.Absolute;
+                hueSpecExt.InsetLeft = LayoutLength.Px(6f);
+                hueSpecExt.InsetTop = LayoutLength.Px(8f);
+                hueSpecExt.SetOverflow(OverflowMode.Hidden);
+                StyleResolver.SetInlineStyle(arena, hueSpectrum, new StyleDeclaration
+                {
+                    Width = SliderTrackLength,
+                    Height = 8f,
+                    BorderRadius = 4f
+                });
+                arena.AppendChild(hueWrap, hueSpectrum);
+                VectorPathTable.For(arena).Set(arena, hueSpectrum, SharedHueSpectrumSpec);
+                d.Add(new ActionDisposable(() =>
+                {
+                    if (arena.IsAlive(hueSpectrum))
+                    {
+                        VectorPathTable.TryGetFor(arena)?.Clear(arena, hueSpectrum);
+                    }
+                }));
+
                 var hueSlider = new AntSlider
                 {
                     Min = 0f,
                     Max = 360f,
                     Step = 1f,
                     DefaultValue = _hue,
-                    TrackLengthPx = 220f,
+                    Included = false,
+                    TrackLengthPx = SliderTrackLength,
                     OnChange = h =>
                     {
                         if (_syncingSliders) return;
@@ -264,21 +423,18 @@ public partial class AntColorPicker
                         var b = (_brightness <= 0.001f || _alpha <= 0.001f) ? 1f : _brightness;
                         var a = _alpha <= 0.001f ? 1f : _alpha;
                         SetHsb(h, s, b, a);
-                        if (arena.IsAlive(sbPad))
-                        {
-                            StyleResolver.SetInlineStyle(arena, sbPad, new StyleDeclaration
-                            {
-                                Width = 220f,
-                                Height = 88f,
-                                BorderRadius = 4f,
-                                Background = HsbToRgba(_hue, _saturation, _brightness, 1f)
-                            });
-                            StyleResolver.ResolveNode(arena, sbPad);
-                        }
                     }
                 };
                 _hueSlider = hueSlider;
-                c.MountChild(hueSlider, panel, ref d);
+                c.MountChild(hueSlider, hueWrap, ref d);
+                var hueRail = arena.GetTopology(hueSlider.RootNode).FirstChild;
+                if (!hueRail.IsNone && arena.IsAlive(hueRail))
+                {
+                    StyleResolver.SetInlineStyle(arena, hueRail, new StyleDeclaration
+                    {
+                        Background = new ColorRgba(0, 0, 0, 0)
+                    });
+                }
 
                 AntSlider? alphaSlider = null;
                 if (!DisabledAlpha)
@@ -289,7 +445,7 @@ public partial class AntColorPicker
                         Max = 100f,
                         Step = 1f,
                         DefaultValue = _alpha * 100f,
-                        TrackLengthPx = 220f,
+                        TrackLengthPx = SliderTrackLength,
                         OnChange = a => { if (!_syncingSliders) SetHsb(_hue, _saturation, _brightness, a / 100f); }
                     };
                     _alphaSlider = alphaSlider;
@@ -361,7 +517,7 @@ public partial class AntColorPicker
                 }
                 StyleResolver.ResolveTree(arena, panel);
             },
-            onClosed: (_, _) => { _openEntry = null; _readoutNode = NodeId.None; _hueSlider = null; _alphaSlider = null; });
+            onClosed: (_, _) => { _openEntry = null; _readoutNode = NodeId.None; _sbPadNode = NodeId.None; _sbThumbNode = NodeId.None; _hueSlider = null; _alphaSlider = null; });
     }
 
     public void ClosePanel()

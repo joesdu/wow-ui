@@ -97,7 +97,8 @@
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  gap: {token.Space3};
+  flex-shrink: 0;
+  gap: {token.Space2};
   padding: {token.Space2} {token.Space3};
   border-width: 1px;
   border-color: {token.BorderSubtle};
@@ -108,6 +109,7 @@
   display: flex;
   flex-direction: row;
   align-items: center;
+  flex-shrink: 0;
   gap: {token.Space1};
 }
 

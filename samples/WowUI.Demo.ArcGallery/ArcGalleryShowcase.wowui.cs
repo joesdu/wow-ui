@@ -90,10 +90,10 @@ public partial class ArcGalleryShowcase
 
     public IReadOnlyList<ArcDataGridColumn> GridColumns { get; } =
     [
-        new("pkg", "Package", 160f),
-        new("count", "Components", 110f, Numeric: true, Align: ArcDataGridColumnAlign.Right),
-        new("radius", "Control Radius", 120f),
-        new("aot", "Native AOT", 110f)
+        new("pkg", "Package", 260f),
+        new("count", "Components", 150f, Numeric: true, Align: ArcDataGridColumnAlign.Right),
+        new("radius", "Control Radius", 180f),
+        new("aot", "Native AOT", 180f)
     ];
 
     public IReadOnlyList<ArcDataGridRow> GridRows { get; } =
@@ -126,8 +126,16 @@ public partial class ArcGalleryShowcase
 
     public IReadOnlyList<ArcDockGroupModel> DockGroups { get; } =
     [
-        new("editor", [new("app", "App.wowui", ArcIconName.FileCode, Modified: true), new("tokens", "Tokens.cs", ArcIconName.Code)], "app"),
-        new("inspector", [new("props", "Properties", ArcIconName.SlidersHorizontal), new("term", "Terminal", ArcIconName.Terminal)], "props")
+        new("editor",
+        [
+            new("app", "App.wowui", ArcIconName.FileCode, Modified: true, ContentText: "@component App() {\n  return <ArcCard Title=\"Live\" />;\n}"),
+            new("tokens", "Tokens.cs", ArcIconName.Code, ContentText: "public readonly record struct ArcGlobalToken(...);")
+        ], "app"),
+        new("inspector",
+        [
+            new("props", "Props", ArcIconName.SlidersHorizontal, ContentText: "RadiusControl: 6px (4px compact)\nBackend: NImpeller Vulkan GPU"),
+            new("term", "Term", ArcIconName.Terminal, ContentText: "$ dotnet test -> 276 components PASS")
+        ], "props")
     ];
 
     public IReadOnlyList<ArcWorkflowNode> WorkflowNodes { get; } =
@@ -154,6 +162,8 @@ public partial class ArcGalleryShowcase
 
     public string DiffBefore { get; } = "RadiusControl = 18px;\nRadiusPanel = 26px;\nControlHeight = 44px;";
     public string DiffAfter { get; } = "RadiusControl = 6px;\nRadiusPanel = 8px;\nControlHeight = 28px; // Compact";
+
+    public string ToolCallArgsJson { get; } = "{\"cornerStyle\":\"AntD\",\"density\":\"Compact\"}";
 
     public string SampleA2UiJson { get; } = """
         {

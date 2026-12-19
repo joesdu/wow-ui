@@ -66,7 +66,7 @@
   gap: 8px;
 
   &.ant-alert-with-description {
-    padding: {token.WithDescriptionPadding};
+    padding: 16px {token.PaddingHorizontal};
     gap: 12px;
   }
 
@@ -132,6 +132,7 @@
 .ant-alert-close-icon {
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   padding: 2px 4px;
   background: transparent;
   color: {token.Alias.ColorTextDescription};

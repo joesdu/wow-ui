@@ -137,14 +137,29 @@ public partial class AntAffix
         {
             ext.Position = PositionType.Fixed;
             ext.ZIndex = 10;
+            var containerTop = 0f;
+            var containerBottomInset = 0f;
+            if (_targetScrollView is { } sv && !sv.ScrollNode.IsNone && arena.IsAlive(sv.ScrollNode))
+            {
+                var scrollRect = OverlayPositioner.ComputeNodeViewportRect(arena, sv.ScrollNode);
+                if (scrollRect.Height > 0f)
+                {
+                    containerTop = MathF.Max(0f, scrollRect.Y);
+                    var vp = ResolveViewportRect(default);
+                    if (vp.Height > 0f)
+                    {
+                        containerBottomInset = MathF.Max(0f, vp.Height - (scrollRect.Y + scrollRect.Height));
+                    }
+                }
+            }
             if (OffsetBottom.HasValue)
             {
                 ext.InsetTop = LayoutLength.Auto;
-                ext.InsetBottom = LayoutLength.Px(OffsetBottom.Value);
+                ext.InsetBottom = LayoutLength.Px(containerBottomInset + OffsetBottom.Value);
             }
             else
             {
-                ext.InsetTop = LayoutLength.Px(OffsetTop ?? 0f);
+                ext.InsetTop = LayoutLength.Px(containerTop + (OffsetTop ?? 0f));
                 ext.InsetBottom = LayoutLength.Auto;
             }
         }

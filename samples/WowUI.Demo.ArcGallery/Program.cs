@@ -150,6 +150,8 @@ static int RunGpuWindow(ArcThemeConfig initialConfig, ArcGalleryPage initialPage
 
     var root = arena.CreateNode(ElementTag.Root, "ArcGalleryRoot");
     pipeline.StyleRecalcHook = () => StyleResolver.ResolveDirtyTree(arena, root);
+    var focus = new FocusManager(arena);
+    using var overlays = PortalOverlayManager.Create(arena, root, focus);
 
     var config = new ArcConfigProvider(initialConfig, scheduler);
     var showcase = new ArcGalleryShowcase
@@ -174,7 +176,8 @@ static int RunGpuWindow(ArcThemeConfig initialConfig, ArcGalleryPage initialPage
         {
             Width = window.LogicalWidth,
             Height = window.LogicalHeight,
-            Background = arcToken.Background
+            Background = arcToken.Background,
+            Color = arcToken.Foreground
         });
         if (!showcase.RootNode.IsNone && arena.IsAlive(showcase.RootNode))
         {
@@ -185,6 +188,10 @@ static int RunGpuWindow(ArcThemeConfig initialConfig, ArcGalleryPage initialPage
             });
         }
         StyleResolver.ResolveTree(arena, root);
+        if (arena.IsAlive(overlays.OverlayLayerRoot))
+        {
+            StyleResolver.ResolveTree(arena, overlays.OverlayLayerRoot);
+        }
         arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
     }
 
@@ -198,15 +205,212 @@ static int RunGpuWindow(ArcThemeConfig initialConfig, ArcGalleryPage initialPage
     showcase.Mount(arena, root);
     ApplyViewportAndTheme();
 
+    NodeId hoveredNode = NodeId.None;
+    NodeId pressedNode = NodeId.None;
+    NodeId activeStateNode = NodeId.None;
+
+    static NodeId FindFocusable(NodeArena a, NodeId start)
+    {
+        var cur = start;
+        while (!cur.IsNone && a.IsAlive(cur))
+        {
+            if (a.IsFocusable(cur) || a.GetTag(cur) is ElementTag.Input or ElementTag.Button) return cur;
+            cur = a.GetTopology(cur).Parent;
+        }
+        return NodeId.None;
+    }
+
+    static NodeId FindContainedInput(NodeArena a, NodeId node)
+    {
+        var cur = a.GetTopology(node).FirstChild;
+        while (!cur.IsNone && a.IsAlive(cur))
+        {
+            if (a.GetTag(cur) == ElementTag.Input && (a.GetState(cur) & ElementStateFlags.Disabled) == 0) return cur;
+            var nested = FindContainedInput(a, cur);
+            if (!nested.IsNone) return nested;
+            cur = a.GetTopology(cur).NextSibling;
+        }
+        return NodeId.None;
+    }
+
+    static NodeId FindCommonAncestor(NodeArena a, NodeId x, NodeId y)
+    {
+        if (x.IsNone || y.IsNone || !a.IsAlive(x) || !a.IsAlive(y)) return NodeId.None;
+        if (x == y) return x;
+        var curX = x;
+        while (!curX.IsNone && a.IsAlive(curX))
+        {
+            var curY = y;
+            while (!curY.IsNone && a.IsAlive(curY))
+            {
+                if (curX == curY) return curX;
+                curY = a.GetTopology(curY).Parent;
+            }
+            curX = a.GetTopology(curX).Parent;
+        }
+        return NodeId.None;
+    }
+
+    window.PointerMoved += (x, y) =>
+    {
+        var hit = layout.HitTest(arena, root, x, y);
+        if (!pressedNode.IsNone && arena.IsAlive(pressedNode))
+        {
+            arena.DispatchEvent(new RoutedEvent(EventKind.PointerMove, pressedNode) { PointerX = x, PointerY = y });
+            scheduler.FlushFrame();
+            StyleResolver.ResolveDirtyTree(arena, root);
+            pipeline.RequestFrame();
+        }
+        else if (!hit.IsNone && arena.IsAlive(hit))
+        {
+            arena.DispatchEvent(new RoutedEvent(EventKind.PointerMove, hit) { PointerX = x, PointerY = y });
+        }
+
+        if (hit != hoveredNode)
+        {
+            arena.UpdatePointerHover(hit, x, y);
+            hoveredNode = hit;
+            StyleResolver.ResolveDirtyTree(arena, root);
+            if (!hit.IsNone && arena.IsAlive(hit))
+            {
+                var tag = arena.GetTag(hit);
+                var cursor = tag == ElementTag.Input
+                    ? CursorKind.Text
+                    : (FindFocusable(arena, hit) is { IsNone: false } f && arena.GetTag(f) == ElementTag.Button ? CursorKind.Hand : CursorKind.Default);
+                window.SetCursor(cursor);
+            }
+            else
+            {
+                window.SetCursor(CursorKind.Default);
+            }
+            pipeline.RequestFrame();
+        }
+    };
+
     window.PointerDown += (x, y) =>
     {
-        var target = LayoutStacking.HitTest(arena, root, x, y);
-        if (!target.IsNone)
+        if (overlays.HandlePointerDown(x, y))
         {
-            arena.DispatchEvent(new RoutedEvent(EventKind.PointerDown, target) { PointerX = x, PointerY = y });
-            arena.DispatchEvent(new RoutedEvent(EventKind.Click, target) { PointerX = x, PointerY = y });
             scheduler.FlushFrame();
-            ApplyViewportAndTheme();
+            StyleResolver.ResolveDirtyTree(arena, root);
+            pipeline.RequestFrame();
+            return;
+        }
+
+        var hit = layout.HitTest(arena, root, x, y);
+        pressedNode = hit;
+        if (!hit.IsNone && arena.IsAlive(hit))
+        {
+            window.CapturePointer();
+            var focusTarget = FindFocusable(arena, hit);
+            if (focusTarget.IsNone) focusTarget = FindContainedInput(arena, hit);
+            activeStateNode = !focusTarget.IsNone ? focusTarget : hit;
+            arena.SetStateFlag(activeStateNode, ElementStateFlags.Active, true);
+            if (!focusTarget.IsNone) focus.Focus(focusTarget, FocusOrigin.PointerInput);
+            else focus.ClearFocus();
+
+            arena.DispatchEvent(new RoutedEvent(EventKind.PointerDown, hit) { PointerX = x, PointerY = y });
+            scheduler.FlushFrame();
+            StyleResolver.ResolveDirtyTree(arena, root);
+            pipeline.RequestFrame();
+        }
+    };
+
+    window.PointerUp += (x, y) =>
+    {
+        var released = pressedNode;
+        var active = activeStateNode;
+        pressedNode = NodeId.None;
+        activeStateNode = NodeId.None;
+        window.ReleasePointer();
+
+        if (!active.IsNone && arena.IsAlive(active))
+        {
+            arena.SetStateFlag(active, ElementStateFlags.Active, false);
+        }
+
+        if (!released.IsNone && arena.IsAlive(released))
+        {
+            var hit = layout.HitTest(arena, root, x, y);
+            arena.DispatchEvent(new RoutedEvent(EventKind.PointerUp, released) { PointerX = x, PointerY = y });
+            var clickTarget = FindCommonAncestor(arena, released, hit);
+            if (!clickTarget.IsNone && clickTarget != root && arena.IsAlive(clickTarget))
+            {
+                arena.DispatchEvent(new RoutedEvent(EventKind.Click, clickTarget) { PointerX = x, PointerY = y });
+            }
+            scheduler.FlushFrame();
+            StyleResolver.ResolveDirtyTree(arena, root);
+            pipeline.RequestFrame();
+        }
+    };
+
+    window.PointerCaptureLost += () =>
+    {
+        var captured = pressedNode;
+        var active = activeStateNode;
+        pressedNode = NodeId.None;
+        activeStateNode = NodeId.None;
+        if (!active.IsNone && arena.IsAlive(active)) arena.SetStateFlag(active, ElementStateFlags.Active, false);
+        if (!captured.IsNone && arena.IsAlive(captured))
+        {
+            arena.DispatchEvent(new RoutedEvent(EventKind.PointerUp, captured));
+            StyleResolver.ResolveDirtyTree(arena, root);
+            pipeline.RequestFrame();
+        }
+    };
+
+    window.MouseWheel += wheel =>
+    {
+        const float PixelsPerWheelNotch = 64f;
+        var hit = layout.HitTest(arena, root, wheel.LogicalX, wheel.LogicalY);
+        if (!hit.IsNone && arena.IsAlive(hit))
+        {
+            arena.DispatchEvent(new RoutedEvent(EventKind.Scroll, hit)
+            {
+                PointerX = wheel.LogicalX,
+                PointerY = wheel.LogicalY,
+                DeltaX = wheel.DeltaX * PixelsPerWheelNotch,
+                DeltaY = -wheel.DeltaY * PixelsPerWheelNotch
+            });
+            scheduler.FlushFrame();
+            pipeline.RequestFrame();
+        }
+    };
+
+    window.VirtualKeyDown += (vk, mods) =>
+    {
+        if (vk == VirtualKey.Escape && overlays.HandleKeyDown(VirtualKey.Escape, mods))
+        {
+            scheduler.FlushFrame();
+            StyleResolver.ResolveDirtyTree(arena, root);
+            pipeline.RequestFrame();
+            return;
+        }
+        if (vk == VirtualKey.Tab)
+        {
+            _ = (mods & KeyModifiers.Shift) == 0 ? focus.MoveFocusNext(root) : focus.MoveFocusPrevious(root);
+            StyleResolver.ResolveDirtyTree(arena, root);
+            pipeline.RequestFrame();
+            return;
+        }
+        var focused = focus.FocusedNode;
+        if (!focused.IsNone && arena.IsAlive(focused))
+        {
+            arena.DispatchEvent(new RoutedEvent(EventKind.KeyDown, focused) { KeyCode = (ushort)vk, Modifiers = mods });
+            scheduler.FlushFrame();
+            StyleResolver.ResolveDirtyTree(arena, root);
+            pipeline.RequestFrame();
+        }
+    };
+
+    window.TextInput += text =>
+    {
+        var focused = focus.FocusedNode;
+        if (!focused.IsNone && arena.IsAlive(focused) && !string.IsNullOrEmpty(text))
+        {
+            arena.DispatchEvent(new RoutedEvent(EventKind.TextInput, focused) { Text = text, IsIncrementalTextInput = true });
+            scheduler.FlushFrame();
+            StyleResolver.ResolveDirtyTree(arena, root);
             pipeline.RequestFrame();
         }
     };
@@ -214,6 +418,7 @@ static int RunGpuWindow(ArcThemeConfig initialConfig, ArcGalleryPage initialPage
     window.Resized += (_, _, _) =>
     {
         ApplyViewportAndTheme();
+        overlays.RepositionAll(new LayoutRect(0f, 0f, window.LogicalWidth, window.LogicalHeight));
         pipeline.RequestFrame();
     };
 
@@ -238,6 +443,13 @@ static int RunGpuWindow(ArcThemeConfig initialConfig, ArcGalleryPage initialPage
 
         StyleResolver.ResolveDirtyTree(arena, root);
         var metrics = pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor, dt);
+        if (overlays.HasPendingAnchorReposition)
+        {
+            if (overlays.SyncPendingAnchors(new LayoutRect(0f, 0f, window.LogicalWidth, window.LogicalHeight)) > 0)
+            {
+                pipeline.RequestFrame();
+            }
+        }
         if (!metrics.Skipped)
         {
             rendered++;

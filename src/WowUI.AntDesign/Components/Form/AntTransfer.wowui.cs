@@ -64,6 +64,37 @@ public partial class AntTransfer
     private string SourceHeaderSummary => $"{SelectedSourceCount}/{SourceItems.Count}";
     private string TargetHeaderSummary => $"{SelectedTargetCount}/{TargetItems.Count}";
 
+    private bool IsAllSourceSelected => IsSideAllSelected(SourceItems);
+    private bool IsSourceIndeterminate => IsSideIndeterminate(SourceItems);
+    private bool IsAllTargetSelected => IsSideAllSelected(TargetItems);
+    private bool IsTargetIndeterminate => IsSideIndeterminate(TargetItems);
+
+    private static bool IsSideAllSelected(IReadOnlyList<TransferRow> rows)
+    {
+        var selectable = 0;
+        var selected = 0;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (rows[i].Item.Disabled) continue;
+            selectable++;
+            if (rows[i].IsSelected) selected++;
+        }
+        return selectable > 0 && selected == selectable;
+    }
+
+    private static bool IsSideIndeterminate(IReadOnlyList<TransferRow> rows)
+    {
+        var selectable = 0;
+        var selected = 0;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (rows[i].Item.Disabled) continue;
+            selectable++;
+            if (rows[i].IsSelected) selected++;
+        }
+        return selected > 0 && selected < selectable;
+    }
+
     internal IReadOnlyList<TransferRow> SourceItems => BuildSideList(isTarget: false);
     internal IReadOnlyList<TransferRow> TargetItems => BuildSideList(isTarget: true);
 

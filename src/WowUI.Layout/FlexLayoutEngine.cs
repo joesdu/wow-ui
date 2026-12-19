@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Runtime.CompilerServices;
 using WowUI.Core;
+using WowUI.Style;
 
 namespace WowUI.Layout;
 
@@ -107,6 +108,11 @@ public sealed class FlexLayoutEngine
     private ITextMeasurer _textMeasurer;
     private uint _passId;
     private uint _measurerEpoch = 1;
+    private StylePercentDimensionTable? _activePercentDims;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal StylePercentDimensions GetStylePercentDims(NodeId node)
+        => _activePercentDims is not null ? _activePercentDims.GetUnchecked(node) : default;
 
     public FlexLayoutEngine(ITextMeasurer? textMeasurer = null)
     {
@@ -187,6 +193,10 @@ public sealed class FlexLayoutEngine
         var cacheStats = default(LayoutCacheStatsAccumulator);
 
         LayoutStyleTable.TryGetTable(arena, out var extTable);
+        var prevPercentDims = _activePercentDims;
+        StyleResolver.TryGetPercentDimensionTable(arena, out _activePercentDims);
+        try
+        {
         if (!_caches.TryGetValue(arena, out var cache))
         {
             cache = new ArenaLayoutCache(arena.Capacity);
@@ -199,6 +209,7 @@ public sealed class FlexLayoutEngine
 
         ref var spec = ref arena.GetLayoutSpec(root);
         var ext = extTable is not null ? extTable.GetUnchecked(root) : default;
+        var rootPct = GetStylePercentDims(root);
 
         var insetsH = spec.Padding.Horizontal + spec.Border.Horizontal;
         var insetsV = spec.Padding.Vertical + spec.Border.Vertical;
@@ -218,8 +229,8 @@ public sealed class FlexLayoutEngine
         var minH = MathF.Max(insetsV, ResolveMin(ext.MinHeight, spec.MinHeight, viewportHeight));
         var maxH = ResolveMax(ext.MaxHeight, viewportHeight);
 
-        var explicitW = ResolveDimension(ext.Width, spec.HasExplicitWidth, spec.Width, viewportWidth);
-        var explicitH = ResolveDimension(ext.Height, spec.HasExplicitHeight, spec.Height, viewportHeight);
+        var explicitW = ResolveWidthDimension(ext.Width, spec.HasExplicitWidth, spec.Width, viewportWidth, in rootPct);
+        var explicitH = ResolveHeightDimension(ext.Height, spec.HasExplicitHeight, spec.Height, viewportHeight, in rootPct);
 
         var rootW = float.IsFinite(explicitW)
             ? ClampMinMax(explicitW, minW, maxW)
@@ -297,6 +308,11 @@ public sealed class FlexLayoutEngine
 
         LastPassCacheStats = cacheStats.ToStats();
         return new LayoutPassStats(laidOut, boundariesHit);
+        }
+        finally
+        {
+            _activePercentDims = prevPercentDims;
+        }
     }
 
     internal void PerformNodeLayout(
@@ -382,8 +398,9 @@ public sealed class FlexLayoutEngine
         }
 
         var ext = extTable is not null ? extTable.GetUnchecked(node) : default;
-        var hadExplicitW = float.IsFinite(ResolveDimension(ext.Width, spec.HasExplicitWidth, spec.Width, parentContentWidth));
-        var hadExplicitH = float.IsFinite(ResolveDimension(ext.Height, spec.HasExplicitHeight, spec.Height, parentContentHeight));
+        var pctDims = GetStylePercentDims(node);
+        var hadExplicitW = float.IsFinite(ResolveWidthDimension(ext.Width, spec.HasExplicitWidth, spec.Width, parentContentWidth, in pctDims));
+        var hadExplicitH = float.IsFinite(ResolveHeightDimension(ext.Height, spec.HasExplicitHeight, spec.Height, parentContentHeight, in pctDims));
 
         box.Margin = resolvedMargin;
         box.Border = spec.Border;
@@ -659,6 +676,7 @@ public sealed class FlexLayoutEngine
             return false;
         }
 
+        var pctDims = GetStylePercentDims(node);
         if (ext.Position == PositionType.Relative)
         {
             ComputeRelativeOffset(in ext, final.ParentContentWidth, final.ParentContentHeight, out var relDx, out var relDy);
@@ -671,7 +689,7 @@ public sealed class FlexLayoutEngine
         else if (ext.Position is PositionType.Absolute or PositionType.Fixed)
         {
             var cb = ext.Position == PositionType.Fixed ? viewportRect : final.AbsContainingBlock;
-            if (!MatchesPositionedOuterBox(in spec, in ext, cb, in final))
+            if (!MatchesPositionedOuterBox(in spec, in ext, in pctDims, cb, in final))
             {
                 return false;
             }
@@ -689,7 +707,7 @@ public sealed class FlexLayoutEngine
         var insetsH = spec.Padding.Horizontal + spec.Border.Horizontal;
         var insetsV = spec.Padding.Vertical + spec.Border.Vertical;
 
-        var explicitW = ResolveDimension(ext.Width, spec.HasExplicitWidth, spec.Width, final.ParentContentWidth);
+        var explicitW = ResolveWidthDimension(ext.Width, spec.HasExplicitWidth, spec.Width, final.ParentContentWidth, in pctDims);
         var hadExplicitW = (final.Flags & FinalLayoutEntry.FlagHadExplicitW) != 0;
         if (float.IsFinite(explicitW) != hadExplicitW)
         {
@@ -710,7 +728,7 @@ public sealed class FlexLayoutEngine
             return false;
         }
 
-        var explicitH = ResolveDimension(ext.Height, spec.HasExplicitHeight, spec.Height, final.ParentContentHeight);
+        var explicitH = ResolveHeightDimension(ext.Height, spec.HasExplicitHeight, spec.Height, final.ParentContentHeight, in pctDims);
         var hadExplicitH = (final.Flags & FinalLayoutEntry.FlagHadExplicitH) != 0;
         if (float.IsFinite(explicitH) != hadExplicitH)
         {
@@ -747,6 +765,7 @@ public sealed class FlexLayoutEngine
     private static bool MatchesPositionedOuterBox(
         in NodeLayoutSpec spec,
         in ExtendedLayoutStyle ext,
+        in StylePercentDimensions pctDims,
         LayoutRect cb,
         in FinalLayoutEntry final)
     {
@@ -780,8 +799,8 @@ public sealed class FlexLayoutEngine
         var insetsH = spec.Padding.Horizontal + spec.Border.Horizontal;
         var insetsV = spec.Padding.Vertical + spec.Border.Vertical;
 
-        var explicitW = ResolveDimension(ext.Width, spec.HasExplicitWidth, spec.Width, cb.Width);
-        var explicitH = ResolveDimension(ext.Height, spec.HasExplicitHeight, spec.Height, cb.Height);
+        var explicitW = ResolveWidthDimension(ext.Width, spec.HasExplicitWidth, spec.Width, cb.Width, in pctDims);
+        var explicitH = ResolveHeightDimension(ext.Height, spec.HasExplicitHeight, spec.Height, cb.Height, in pctDims);
         var hasExplicitW = float.IsFinite(explicitW);
         var hasExplicitH = float.IsFinite(explicitH);
 
@@ -870,9 +889,11 @@ public sealed class FlexLayoutEngine
         var minH = clampHeight ? resolvedMinH : insetsV;
         var maxH = clampHeight ? resolvedMaxH : float.PositiveInfinity;
 
+        var pctDims = GetStylePercentDims(node);
+
         if (!float.IsFinite(knownWidth))
         {
-            var explicitW = ResolveDimension(ext.Width, spec.HasExplicitWidth, spec.Width, parentContentWidth);
+            var explicitW = ResolveWidthDimension(ext.Width, spec.HasExplicitWidth, spec.Width, parentContentWidth, in pctDims);
             if (float.IsFinite(explicitW))
             {
                 knownWidth = ClampMinMax(explicitW, minW, maxW);
@@ -881,7 +902,7 @@ public sealed class FlexLayoutEngine
 
         if (!float.IsFinite(knownHeight))
         {
-            var explicitH = ResolveDimension(ext.Height, spec.HasExplicitHeight, spec.Height, parentContentHeight);
+            var explicitH = ResolveHeightDimension(ext.Height, spec.HasExplicitHeight, spec.Height, parentContentHeight, in pctDims);
             if (float.IsFinite(explicitH))
             {
                 knownHeight = ClampMinMax(explicitH, minH, maxH);
@@ -895,8 +916,8 @@ public sealed class FlexLayoutEngine
 
         // Normalize percentage parent keys: nodes without % dimensions are independent of parentContentW/H,
         // preventing spurious cache misses across deep nested auto-sized flex trees (O(2^n) -> O(n)).
-        var usesPercentW = ext.Width.IsPercent || ext.MinWidth.IsPercent || ext.MaxWidth.IsPercent;
-        var usesPercentH = ext.Height.IsPercent || ext.MinHeight.IsPercent || ext.MaxHeight.IsPercent;
+        var usesPercentW = ext.Width.IsPercent || ext.MinWidth.IsPercent || ext.MaxWidth.IsPercent || pctDims.HasWidthPercent;
+        var usesPercentH = ext.Height.IsPercent || ext.MinHeight.IsPercent || ext.MaxHeight.IsPercent || pctDims.HasHeightPercent;
         var keyParentW = usesPercentW ? parentContentWidth : float.NaN;
         var keyParentH = usesPercentH ? parentContentHeight : float.NaN;
 
@@ -1249,8 +1270,9 @@ public sealed class FlexLayoutEngine
                 item.MinCross = isRow ? itemMinH : itemMinW;
                 item.MaxCross = isRow ? itemMaxH : itemMaxW;
 
-                var itemExplicitW = ResolveDimension(ce.Width, cs.HasExplicitWidth, cs.Width, percentBasisW);
-                var itemExplicitH = ResolveDimension(ce.Height, cs.HasExplicitHeight, cs.Height, percentBasisH);
+                var itemPct = GetStylePercentDims(item.Node);
+                var itemExplicitW = ResolveWidthDimension(ce.Width, cs.HasExplicitWidth, cs.Width, percentBasisW, in itemPct);
+                var itemExplicitH = ResolveHeightDimension(ce.Height, cs.HasExplicitHeight, cs.Height, percentBasisH, in itemPct);
                 var itemExplicitMain = isRow ? itemExplicitW : itemExplicitH;
                 var itemExplicitCross = isRow ? itemExplicitH : itemExplicitW;
                 item.HasDefiniteCross = float.IsFinite(itemExplicitCross);
@@ -1440,9 +1462,10 @@ public sealed class FlexLayoutEngine
                     {
                         ref var cs = ref arena.GetLayoutSpec(item.Node);
                         var ce = extTable is not null ? extTable.GetUnchecked(item.Node) : default;
+                        var itemPct = GetStylePercentDims(item.Node);
                         var rawCross = isRow
-                            ? ResolveDimension(ce.Height, cs.HasExplicitHeight, cs.Height, percentBasisH)
-                            : ResolveDimension(ce.Width, cs.HasExplicitWidth, cs.Width, percentBasisW);
+                            ? ResolveHeightDimension(ce.Height, cs.HasExplicitHeight, cs.Height, percentBasisH, in itemPct)
+                            : ResolveWidthDimension(ce.Width, cs.HasExplicitWidth, cs.Width, percentBasisW, in itemPct);
                         item.HypotheticalCrossSize = ClampMinMax(rawCross, item.MinCross, item.MaxCross);
                     }
                     else if (singleLineDefiniteCross
@@ -1835,8 +1858,9 @@ public sealed class FlexLayoutEngine
         var mT = autoT ? 0f : cs.Margin.Top;
         var mB = autoB ? 0f : cs.Margin.Bottom;
 
-        var explicitW = ResolveDimension(ce.Width, cs.HasExplicitWidth, cs.Width, cb.Width);
-        var explicitH = ResolveDimension(ce.Height, cs.HasExplicitHeight, cs.Height, cb.Height);
+        var absPct = GetStylePercentDims(absNode);
+        var explicitW = ResolveWidthDimension(ce.Width, cs.HasExplicitWidth, cs.Width, cb.Width, in absPct);
+        var explicitH = ResolveHeightDimension(ce.Height, cs.HasExplicitHeight, cs.Height, cb.Height, in absPct);
         var hasExplicitW = float.IsFinite(explicitW);
         var hasExplicitH = float.IsFinite(explicitH);
 
@@ -2366,6 +2390,42 @@ public sealed class FlexLayoutEngine
         if (!extLen.IsAuto)
         {
             return extLen.TryResolve(containingSize, out var resolved) ? resolved : float.NaN;
+        }
+        return hasSpecLen ? specLen : float.NaN;
+    }
+
+    internal static float ResolveWidthDimension(
+        LayoutLength extLen,
+        bool hasSpecLen,
+        float specLen,
+        float containingSize,
+        in StylePercentDimensions stylePct)
+    {
+        if (!extLen.IsAuto)
+        {
+            return extLen.TryResolve(containingSize, out var resolved) ? resolved : float.NaN;
+        }
+        if (stylePct.TryResolveWidth(containingSize, out var pctResolved))
+        {
+            return pctResolved;
+        }
+        return hasSpecLen ? specLen : float.NaN;
+    }
+
+    internal static float ResolveHeightDimension(
+        LayoutLength extLen,
+        bool hasSpecLen,
+        float specLen,
+        float containingSize,
+        in StylePercentDimensions stylePct)
+    {
+        if (!extLen.IsAuto)
+        {
+            return extLen.TryResolve(containingSize, out var resolved) ? resolved : float.NaN;
+        }
+        if (stylePct.TryResolveHeight(containingSize, out var pctResolved))
+        {
+            return pctResolved;
         }
         return hasSpecLen ? specLen : float.NaN;
     }

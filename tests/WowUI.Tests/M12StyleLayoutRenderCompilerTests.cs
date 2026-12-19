@@ -450,4 +450,72 @@ public sealed class M12StyleLayoutRenderCompilerTests
         Assert.Equal(5, vhost.ItemCount);
         Assert.True(vhost.GetItemOffset(4) > 0f);
     }
+
+    [Fact]
+    public void DeferredStylePercentDimensions_ResolveInsideFlexAndGridOnFirstSinglePassAndClearOnOverride()
+    {
+        var arena = new NodeArena();
+        var layout = new FlexLayoutEngine();
+
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var shell = arena.CreateNode(ElementTag.Div, "FlexShell");
+        var flexHost = arena.CreateNode(ElementTag.Div, "FlexGrowHost");
+        var pctBar = arena.CreateNode(ElementTag.Div, "PercentBar");
+        var nestedPct = arena.CreateNode(ElementTag.Div, "NestedPercent");
+        var gridHost = arena.CreateNode(ElementTag.Div, "GridHost");
+        var gridItem = arena.CreateNode(ElementTag.Div, "GridItem");
+        var gridInner = arena.CreateNode(ElementTag.Div, "GridInner");
+
+        arena.AppendChild(root, shell);
+        arena.AppendChild(shell, flexHost);
+        arena.AppendChild(flexHost, pctBar);
+        arena.AppendChild(pctBar, nestedPct);
+        arena.AppendChild(flexHost, gridHost);
+        arena.AppendChild(gridHost, gridItem);
+        arena.AppendChild(gridItem, gridInner);
+
+        var clsPct100 = CssAtomRegistry.Intern("p0-pct-100");
+        var clsPct50Calc = CssAtomRegistry.Intern("p0-pct-50-calc");
+        var clsGrid = CssAtomRegistry.Intern("p0-grid-2col");
+        arena.ToggleClass(pctBar, clsPct100, true);
+        arena.ToggleClass(nestedPct, clsPct50Calc, true);
+        arena.ToggleClass(gridHost, clsPct100, true);
+        arena.ToggleClass(gridHost, clsGrid, true);
+        arena.ToggleClass(gridInner, clsPct100, true);
+
+        var sb = new StyleSheetBuilder(scopeId: 0);
+        sb.Rule(".p0-pct-100").Width(CssLength.Percent(100f)).Height(20f);
+        sb.Rule(".p0-pct-50-calc").Width(CssLength.Parse("calc(50% - 10px)")).Height(CssLength.Percent(100f));
+        sb.Rule(".p0-grid-2col").Height(40f);
+        StyleResolver.AddGlobalStyleSheet(arena, sb.Build());
+
+        StyleResolver.SetInlineStyle(arena, root, new StyleDeclaration { Width = 600f, Height = 300f });
+        StyleResolver.SetInlineStyle(arena, shell, new StyleDeclaration { IsFlexRow = true, FlexGrow = 1f });
+        StyleResolver.SetInlineStyle(arena, flexHost, new StyleDeclaration { IsFlexRow = false, FlexGrow = 1f });
+        ref var gridExt = ref LayoutStyleTable.Edit(arena, gridHost);
+        gridExt.Display = LayoutDisplayMode.Grid;
+        gridExt.GridTemplateColumns = GridTemplateTracks.From(GridTrackSize.Fr(1f), GridTrackSize.Fr(1f));
+
+        // Single-pass ResolveTree + ComputeLayout (no second ResolveTree hack!):
+        StyleResolver.ResolveTree(arena, root);
+        layout.ComputeLayout(arena, root, 600f, 300f);
+
+        Assert.Equal(600f, arena.GetBoxModel(pctBar).BorderBox.Width, precision: 1);
+        Assert.Equal(290f, arena.GetBoxModel(nestedPct).BorderBox.Width, precision: 1);
+        Assert.Equal(20f, arena.GetBoxModel(nestedPct).BorderBox.Height, precision: 1);
+        Assert.Equal(600f, arena.GetBoxModel(gridHost).BorderBox.Width, precision: 1);
+        Assert.Equal(300f, arena.GetBoxModel(gridItem).BorderBox.Width, precision: 1);
+        Assert.Equal(300f, arena.GetBoxModel(gridInner).BorderBox.Width, precision: 1);
+
+        // Overriding percentage rule with fixed inline px clears deferred percent cleanly.
+        StyleResolver.SetInlineStyle(arena, pctBar, new StyleDeclaration { Width = 180f, Height = 20f });
+        layout.ComputeLayout(arena, root, 600f, 300f);
+        Assert.Equal(180f, arena.GetBoxModel(pctBar).BorderBox.Width, precision: 1);
+        Assert.Equal(80f, arena.GetBoxModel(nestedPct).BorderBox.Width, precision: 1);
+
+        // Clearing inline override restores 100% cleanly.
+        StyleResolver.ClearInlineStyle(arena, pctBar);
+        layout.ComputeLayout(arena, root, 600f, 300f);
+        Assert.Equal(600f, arena.GetBoxModel(pctBar).BorderBox.Width, precision: 1);
+    }
 }

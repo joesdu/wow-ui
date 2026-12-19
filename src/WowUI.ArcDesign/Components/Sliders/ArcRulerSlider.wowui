@@ -25,7 +25,7 @@
          onPointerMove={HandlePointerMove}
          onPointerUp={HandlePointerUp}
          onKeyDown={HandleKeyDown}>
-      <div class="arc-ruler-header">
+      <div class="arc-ruler-header" style:width={TrackLengthPx}>
         <text class="arc-ruler-readout">{FormattedReadout}</text>
       </div>
       <div ref={_rulerBoxNode} class="arc-ruler-track" style:width={TrackLengthPx}>
@@ -47,7 +47,7 @@
 .arc-ruler-slider {
   display: flex;
   flex-direction: column;
-  padding: {token.Global.Space2};
+  padding: {token.Global.Space2} {token.Global.Space3};
   gap: {token.Global.Space1};
 
   &.arc-ruler-slider-disabled {
@@ -95,7 +95,7 @@
 .arc-ruler-label {
   position: absolute;
   top: 0px;
-  left: -10px;
+  left: -4px;
   font-size: {token.Global.TypeXS};
   color: {token.Global.TextMuted};
 }

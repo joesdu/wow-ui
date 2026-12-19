@@ -70,7 +70,10 @@ public sealed partial class GalleryApp
                                                     Collapsible = true,
                                                     Theme = AntSiderTheme.Dark,
                                                     DefaultSlot = (ref ComponentMountContext sctx, NodeId sparent, NodeId sbefore, ref DisposableBag sdisp) =>
-                                                        sctx.CreateText(sparent, "Sider", "MiniSiderText")
+                                                    {
+                                                        var siderTxt = sctx.CreateText(sparent, "Sider", "MiniSiderText");
+                                                        sctx.Arena.GetLayoutSpec(siderTxt).Padding = new EdgeInsets(10f, 12f, 10f, 12f);
+                                                    }
                                                 });
                                                 miniSider.Mount(mctx.Arena, mparent, mbefore);
 
@@ -83,6 +86,7 @@ public sealed partial class GalleryApp
                                                         cctx.Arena.ToggleClass(inner, ClassDemoBoxAlt, true);
                                                         cctx.Arena.SetText(inner, "AntLayoutContent");
                                                         cctx.AttachChild(cparent, inner, cbefore);
+                                                        MakeFlexFill(inner);
                                                     }
                                                 });
                                                 miniContent.Mount(mctx.Arena, mparent, mbefore);
@@ -244,7 +248,13 @@ public sealed partial class GalleryApp
                                         Size = AntCardSize.Small,
                                         Bordered = true,
                                         DefaultSlot = (ref ComponentMountContext mctx, NodeId mparent, NodeId mbefore, ref DisposableBag mdisp) =>
-                                            mctx.CreateText(mparent, label, $"MasonryTile:{idx}")
+                                        {
+                                            var body = mctx.CreateElement(ElementTag.Div, $"MasonryTileBox:{idx}");
+                                            var h = label.Contains("Tall") ? 64f : label.Contains("Med") ? 42f : 22f;
+                                            StyleResolver.SetInlineStyle(mctx.Arena, body, new StyleDeclaration { Height = h });
+                                            mctx.AttachChild(mparent, body, mbefore);
+                                            mctx.CreateText(body, label, $"MasonryTile:{idx}");
+                                        }
                                     })
                                 });
                                 masonry.Mount(ctx.Arena, parent, before);

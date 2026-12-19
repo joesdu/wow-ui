@@ -501,6 +501,174 @@ public sealed class M12AntdComponentsTests
         Assert.Equal("0.00001", stat.FormattedValue);
     }
 
+    [Fact]
+    public void AntAuditRegressions_ColorPicker2D_AffixScrollOrigin_TimePickerStride_SearchAffix_TransferCheckbox_TourHeader()
+    {
+        var arena = new NodeArena();
+        var scheduler = ReactiveScheduler.Current;
+        var layout = new FlexLayoutEngine();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var focus = new FocusManager(arena);
+        using var overlays = PortalOverlayManager.Create(arena, root, focus);
+        var theme = ThemeEngine.Resolve();
+        var cache = new StyleSheetCache();
+
+        StyleResolver.SetInlineStyle(arena, root, new StyleDeclaration { Width = 1280f, Height = 800f });
+
+        // 1. AntColorPicker mounts 2D HSB VectorPath overlay, reticle thumb, and rainbow hue spectrum
+        using var cp = new AntColorPicker
+        {
+            OverlayManager = overlays,
+            ViewportRect = new LayoutRect(0f, 0f, 1280f, 800f),
+            DefaultValue = ColorRgba.FromHex("#1677FF"),
+            AllowClear = true
+        };
+        cp.Mount(arena, root);
+        cp.ApplyTheme(arena, in theme, cache);
+        cp.OpenPanel();
+        var sbOverlay = FindNodeByDebugName(arena, overlays.OverlayLayerRoot, "ant-color-picker-sb-overlay");
+        var sbThumb = FindNodeByDebugName(arena, overlays.OverlayLayerRoot, "ant-color-picker-sb-thumb");
+        var hueSpec = FindNodeByDebugName(arena, overlays.OverlayLayerRoot, "ant-color-picker-hue-spectrum");
+        Assert.False(sbOverlay.IsNone);
+        Assert.False(sbThumb.IsNone);
+        Assert.False(hueSpec.IsNone);
+        Assert.True(VectorPathTable.For(arena).TryGet(arena, sbOverlay, out var sbPath) && sbPath?.Layers is { Length: 52 });
+        Assert.True(VectorPathTable.For(arena).TryGet(arena, hueSpec, out var huePath) && huePath?.Layers is { Length: 36 });
+        cp.ClosePanel();
+
+        // 2. AntAffix adds scroll container viewport Y when pinned inside a sub-viewport scroll pane
+        var headerBar = arena.CreateNode(ElementTag.Div, "TopHeaderBar");
+        StyleResolver.SetInlineStyle(arena, headerBar, new StyleDeclaration { Width = 1280f, Height = 84f });
+        arena.AppendChild(root, headerBar);
+
+        var scrollHost = arena.CreateNode(ElementTag.ScrollView, "SubViewportScroll");
+        StyleResolver.SetInlineStyle(arena, scrollHost, new StyleDeclaration { Width = 1280f, Height = 716f });
+        arena.AppendChild(root, scrollHost);
+        var scroller = new ScrollViewController(arena, scrollHost, ScrollPhysicsProfile.DesktopSmooth, OverflowMode.Hidden, OverflowMode.Scroll);
+
+        var tallFiller = arena.CreateNode(ElementTag.Div, "TallFiller");
+        StyleResolver.SetInlineStyle(arena, tallFiller, new StyleDeclaration { Width = 400f, Height = 2000f });
+        ref var fillerExt = ref LayoutStyleTable.Edit(arena, tallFiller);
+        fillerExt.HasFlexShrink = true;
+        fillerExt.FlexShrink = 0f;
+        arena.AppendChild(scrollHost, tallFiller);
+
+        using var affix = new AntAffix { TargetScrollView = scroller, AnchorY = 200f, OffsetTop = 12f };
+        affix.Mount(arena, scrollHost);
+        StyleResolver.ResolveTree(arena, root);
+        layout.ComputeLayout(arena, root, 1280f, 800f);
+
+        scroller.ScrollTo(0f, 400f, animated: false);
+        Assert.True(affix.IsAffixed);
+        var affixExt = LayoutStyleTable.For(arena).Get(arena, affix.ContentNode);
+        Assert.Equal(PositionType.Fixed, affixExt.Position);
+        var scrollHostTop = OverlayPositioner.ComputeNodeViewportRect(arena, scrollHost).Y;
+        Assert.True(scrollHostTop > 80f, $"Expected sub-viewport scrollHost below header, got Y={scrollHostTop}");
+        // Must sit 12px below scrollHost's viewport Y, NOT overlapping the top header bar at 12px!
+        Assert.Equal(scrollHostTop + 12f, affixExt.InsetTop.Value, precision: 1);
+        scroller.Dispose();
+
+        // 3. AntTimePicker centers minute 30 using dynamic DatePickerToken.CellHeight + 2f stride (30px -> 840px)
+        using var tp = new AntTimePicker
+        {
+            OverlayManager = overlays,
+            ViewportRect = new LayoutRect(0f, 0f, 1280f, 800f),
+            DefaultValue = new TimeOnly(14, 30, 0)
+        };
+        tp.Mount(arena, root);
+        tp.ApplyTheme(arena, in theme, cache);
+        tp.OpenPanel();
+        var minCol = FindNodeByDebugName(arena, overlays.OverlayLayerRoot, "ant-time-col", skip: 1);
+        Assert.False(minCol.IsNone);
+        var minScrollY = LayoutStyleTable.GetScrollBounds(arena, minCol).ScrollOffsetY;
+        var expectedStride = DatePickerToken.FromAlias(theme.Alias).CellHeight + 2f;
+        Assert.Equal(30f * expectedStride - expectedStride * 2f, minScrollY, precision: 1);
+        tp.ClosePanel();
+
+        // 4. AntInputSearch places clear button inside bordered .ant-input-search-affix wrapper alongside <input>
+        using var search = new AntInputSearch { DefaultValue = "AntTable", AllowClear = true };
+        search.Mount(arena, root);
+        search.ApplyTheme(arena, in theme, cache);
+        var inputParent = arena.GetTopology(search.InputNode).Parent;
+        Assert.Contains(CssAtomRegistry.Intern("ant-input-search-affix"), arena.GetClassAtoms(inputParent).ToArray());
+        var clearSibling = arena.GetTopology(search.InputNode).NextSibling;
+        Assert.False(clearSibling.IsNone);
+        Assert.Contains(CssAtomRegistry.Intern("ant-input-search-clear"), arena.GetClassAtoms(clearSibling).ToArray());
+
+        // 5. AntTransfer renders checkboxes in header & items and reflects checked/indeterminate state
+        using var transfer = new AntTransfer
+        {
+            DataSource = [new AntTransferItem("a", "Alpha"), new AntTransferItem("b", "Beta")]
+        };
+        transfer.Mount(arena, root);
+        transfer.ApplyTheme(arena, in theme, cache);
+        var clsCheckbox = CssAtomRegistry.Intern("ant-transfer-checkbox");
+        var clsIndet = CssAtomRegistry.Intern("ant-transfer-checkbox-indeterminate");
+        var clsChecked = CssAtomRegistry.Intern("ant-transfer-checkbox-checked");
+        var headerCheckbox = FindNodeByClass(arena, transfer.RootNode, clsCheckbox);
+        Assert.False(headerCheckbox.IsNone);
+        transfer.ToggleSourceSelect("a");
+        scheduler.FlushFrame();
+        Assert.Contains(clsIndet, arena.GetClassAtoms(headerCheckbox).ToArray());
+        transfer.ToggleSourceSelect("b");
+        scheduler.FlushFrame();
+        Assert.Contains(clsChecked, arena.GetClassAtoms(headerCheckbox).ToArray());
+
+        // 6. AntTour sets SpaceBetween on header and footer in LayoutStyleTable
+        using var tour = new AntTour
+        {
+            OverlayManager = overlays,
+            ViewportRect = new LayoutRect(0f, 0f, 1280f, 800f),
+            Steps = [new AntTourStep("Step 1", "Desc")],
+            Open = true
+        };
+        tour.Mount(arena, root);
+        tour.ApplyTheme(arena, in theme, cache);
+        scheduler.FlushFrame();
+        var tourHeader = FindNodeByDebugName(arena, overlays.OverlayLayerRoot, "ant-tour-header");
+        Assert.False(tourHeader.IsNone);
+        Assert.Equal(JustifyContent.SpaceBetween, LayoutStyleTable.For(arena).Get(arena, tourHeader).JustifyContent);
+        tour.Open = false;
+        scheduler.FlushFrame();
+    }
+
+    private static NodeId FindNodeByDebugName(NodeArena arena, NodeId root, string name, int skip = 0)
+    {
+        var remaining = skip;
+        return FindCore(root);
+        NodeId FindCore(NodeId cur)
+        {
+            if (cur.IsNone || !arena.IsAlive(cur)) return NodeId.None;
+            if (string.Equals(arena.GetDebugName(cur), name, StringComparison.Ordinal))
+            {
+                if (remaining == 0) return cur;
+                remaining--;
+            }
+            var child = arena.GetTopology(cur).FirstChild;
+            while (!child.IsNone)
+            {
+                var found = FindCore(child);
+                if (!found.IsNone) return found;
+                child = arena.GetTopology(child).NextSibling;
+            }
+            return NodeId.None;
+        }
+    }
+
+    private static NodeId FindNodeByClass(NodeArena arena, NodeId root, ushort classAtom)
+    {
+        if (root.IsNone || !arena.IsAlive(root)) return NodeId.None;
+        if (arena.GetClassAtoms(root).Contains(classAtom)) return root;
+        var child = arena.GetTopology(root).FirstChild;
+        while (!child.IsNone)
+        {
+            var found = FindNodeByClass(arena, child, classAtom);
+            if (!found.IsNone) return found;
+            child = arena.GetTopology(child).NextSibling;
+        }
+        return NodeId.None;
+    }
+
     private static NodeId FindNodeByText(NodeArena arena, NodeId root, string text)
     {
         if (root.IsNone || !arena.IsAlive(root)) return NodeId.None;
