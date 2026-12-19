@@ -16,6 +16,18 @@ public sealed class WowUIDesktopOptions
     /// <summary>Configuration section bound onto these options.</summary>
     public const string SectionName = "WowUI";
 
+    /// <summary>Sentinel <see cref="TargetFps"/> value that follows display VSync (when <see cref="PaceToVSync"/> is enabled).</summary>
+    public const int VSyncFps = 0;
+
+    /// <summary>Sentinel <see cref="TargetFps"/> value that disables frame-rate limiting for uncapped rendering.</summary>
+    public const int UncappedFps = -1;
+
+    /// <summary>Minimum allowed positive manual FPS cap.</summary>
+    public const int MinManualFps = 1;
+
+    /// <summary>Maximum allowed positive manual FPS cap.</summary>
+    public const int MaxManualFps = 1000;
+
     /// <summary>Window title.</summary>
     public string Title { get; set; } = "WowUI";
 
@@ -61,8 +73,19 @@ public sealed class WowUIDesktopOptions
     /// <summary>Sizes the root component to the window client area on every resize.</summary>
     public bool StretchRootToWindow { get; set; } = true;
 
-    /// <summary>Windows: waits for the display's vertical blank between consecutive frames while animating.</summary>
+    /// <summary>Windows: waits for the display's vertical blank between consecutive frames while animating (when <see cref="TargetFps"/> is <see cref="VSyncFps"/>).</summary>
     public bool PaceToVSync { get; set; } = true;
+
+    /// <summary>
+    /// Target frame rate cap in frames per second.
+    /// <list type="bullet">
+    /// <item><description><c>0</c> (<see cref="VSyncFps"/>, default): follow display VSync (honoring <see cref="PaceToVSync"/>).</description></item>
+    /// <item><description><c>&gt; 0</c> (e.g. <c>30</c>, <c>60</c>, <c>120</c>, <c>144</c>, <c>240</c>): manually lock rendering to at most this many FPS.</description></item>
+    /// <item><description><c>&lt; 0</c> (<see cref="UncappedFps"/>): uncap frame rate with no pacing wait.</description></item>
+    /// </list>
+    /// Configurable via <c>WowUI:TargetFps</c> or command line <c>--fps 60</c> / <c>--fps vsync</c> / <c>--fps uncapped</c>.
+    /// </summary>
+    public int TargetFps { get; set; } = VSyncFps;
 
     /// <summary>Maximum wait (ms) for OS events while idle; the loop renders only when something changed.</summary>
     public int IdleWaitMs { get; set; } = 50;
@@ -86,6 +109,64 @@ public sealed class WowUIDesktopOptions
     {
         ["--smoke-test"] = SectionName + ":" + nameof(AutoExitAfterFrames),
         ["--screenshot"] = SectionName + ":" + nameof(ScreenshotPath),
+        ["--fps"] = SectionName + ":" + nameof(TargetFps),
+    };
+
+    /// <summary>Normalizes a raw target FPS value into <see cref="UncappedFps"/>, <see cref="VSyncFps"/>, or [<see cref="MinManualFps"/>, <see cref="MaxManualFps"/>].</summary>
+    public static int NormalizeTargetFps(int targetFps)
+        => targetFps < 0 ? UncappedFps : targetFps == 0 ? VSyncFps : Math.Clamp(targetFps, MinManualFps, MaxManualFps);
+
+    /// <summary>
+    /// Parses a target FPS setting from configuration, CLI (<c>--fps</c>), or UI text.
+    /// Supports <c>"vsync"</c>/<c>"auto"</c>/<c>"0"</c>, <c>"uncapped"</c>/<c>"max"</c>/<c>"unlimited"</c>/<c>"off"</c>/<c>"-1"</c>,
+    /// and positive integers with optional <c>"fps"</c>/<c>"hz"</c> suffix (e.g. <c>"60"</c>, <c>"120fps"</c>, <c>"144Hz"</c>).
+    /// </summary>
+    public static bool TryParseTargetFps(string? raw, out int targetFps)
+    {
+        targetFps = VSyncFps;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+
+        var trimmed = raw.AsSpan().Trim();
+        if (trimmed.Equals("vsync", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("auto", StringComparison.OrdinalIgnoreCase))
+        {
+            targetFps = VSyncFps;
+            return true;
+        }
+
+        if (trimmed.Equals("uncapped", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("max", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("unlimited", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("off", StringComparison.OrdinalIgnoreCase))
+        {
+            targetFps = UncappedFps;
+            return true;
+        }
+
+        if (trimmed.EndsWith("fps", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed[..^3].TrimEnd();
+        }
+        else if (trimmed.EndsWith("hz", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed[..^2].TrimEnd();
+        }
+
+        if (!int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+        {
+            return false;
+        }
+
+        targetFps = NormalizeTargetFps(parsed);
+        return true;
+    }
+
+    /// <summary>Formats a normalized <see cref="TargetFps"/> value for display (e.g. <c>"VSync"</c>, <c>"60 FPS"</c>, <c>"Uncapped"</c>).</summary>
+    public static string FormatTargetFps(int targetFps) => NormalizeTargetFps(targetFps) switch
+    {
+        VSyncFps => "VSync",
+        UncappedFps => "Uncapped",
+        var fps => string.Create(CultureInfo.InvariantCulture, $"{fps} FPS")
     };
 
     /// <summary>Overrides option values present in <paramref name="section"/> (AOT-safe, no reflection binder).</summary>
@@ -102,6 +183,9 @@ public sealed class WowUIDesktopOptions
         EnableInputRouting = ReadBool(section, nameof(EnableInputRouting), EnableInputRouting);
         StretchRootToWindow = ReadBool(section, nameof(StretchRootToWindow), StretchRootToWindow);
         PaceToVSync = ReadBool(section, nameof(PaceToVSync), PaceToVSync);
+        TargetFps = TryParseTargetFps(section[nameof(TargetFps)], out var parsedFps)
+            ? parsedFps
+            : NormalizeTargetFps(TargetFps);
         IdleWaitMs = ReadInt(section, nameof(IdleWaitMs), IdleWaitMs);
         if (Enum.TryParse<RenderExecutionMode>(section[nameof(ExecutionMode)], ignoreCase: true, out var mode))
         {
@@ -134,6 +218,7 @@ public sealed class WowUIDesktopOptions
         EnableInputRouting = EnableInputRouting,
         StretchRootToWindow = StretchRootToWindow,
         PaceToVSync = PaceToVSync,
+        TargetFps = TargetFps,
         IdleWaitMs = IdleWaitMs,
         Headless = Headless,
         AutoExitAfterFrames = AutoExitAfterFrames,

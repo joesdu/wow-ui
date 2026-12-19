@@ -512,6 +512,145 @@ public sealed class DesktopHostingTests
         Assert.True(chartConfig.CurrentTheme.Alias.Map.IsDark);
     }
 
+    [Fact]
+    public void TargetFps_ParsesFormatsNormalizesAndOverridesViaCliAndConfig()
+    {
+        Assert.True(WowUIDesktopOptions.TryParseTargetFps("vsync", out var vsync));
+        Assert.Equal(WowUIDesktopOptions.VSyncFps, vsync);
+        Assert.True(WowUIDesktopOptions.TryParseTargetFps("AUTO", out var auto));
+        Assert.Equal(WowUIDesktopOptions.VSyncFps, auto);
+        Assert.True(WowUIDesktopOptions.TryParseTargetFps("0", out var zero));
+        Assert.Equal(WowUIDesktopOptions.VSyncFps, zero);
+
+        Assert.True(WowUIDesktopOptions.TryParseTargetFps("uncapped", out var uncapped));
+        Assert.Equal(WowUIDesktopOptions.UncappedFps, uncapped);
+        Assert.True(WowUIDesktopOptions.TryParseTargetFps("Max", out var max));
+        Assert.Equal(WowUIDesktopOptions.UncappedFps, max);
+        Assert.True(WowUIDesktopOptions.TryParseTargetFps("-99", out var neg));
+        Assert.Equal(WowUIDesktopOptions.UncappedFps, neg);
+
+        Assert.True(WowUIDesktopOptions.TryParseTargetFps("60", out var fps60));
+        Assert.Equal(60, fps60);
+        Assert.True(WowUIDesktopOptions.TryParseTargetFps("120fps", out var fps120));
+        Assert.Equal(120, fps120);
+        Assert.True(WowUIDesktopOptions.TryParseTargetFps(" 144 Hz ", out var fps144));
+        Assert.Equal(144, fps144);
+        Assert.True(WowUIDesktopOptions.TryParseTargetFps("5000", out var clamped));
+        Assert.Equal(WowUIDesktopOptions.MaxManualFps, clamped);
+
+        Assert.False(WowUIDesktopOptions.TryParseTargetFps("", out _));
+        Assert.False(WowUIDesktopOptions.TryParseTargetFps("fast", out _));
+
+        Assert.Equal("VSync", WowUIDesktopOptions.FormatTargetFps(0));
+        Assert.Equal("Uncapped", WowUIDesktopOptions.FormatTargetFps(-1));
+        Assert.Equal("60 FPS", WowUIDesktopOptions.FormatTargetFps(60));
+        Assert.Equal("144 FPS", WowUIDesktopOptions.FormatTargetFps(144));
+
+        var cliBuilder = CreateHeadlessBuilder("--fps", "144hz");
+        cliBuilder.Window.TargetFps = 30;
+        using (var cliApp = cliBuilder.Build())
+        {
+            Assert.Equal(144, cliApp.Options.TargetFps);
+            Assert.Equal(144, cliApp.Options.Clone().TargetFps);
+        }
+
+        var cfgBuilder = CreateHeadlessBuilder("--WowUI:TargetFps=uncapped");
+        cfgBuilder.Window.TargetFps = 60;
+        using (var cfgApp = cfgBuilder.Build())
+        {
+            Assert.Equal(WowUIDesktopOptions.UncappedFps, cfgApp.Options.TargetFps);
+        }
+    }
+
+    [Fact]
+    public void DesktopFramePacer_EnforcesManualFpsWithoutDriftOrPostIdleBurst()
+    {
+        const long freq = 10_000_000L; // 10 MHz (1 ms = 10,000 ticks)
+        var pacer = new DesktopFramePacer(targetFps: 60, timestampFrequency: freq);
+
+        Assert.True(pacer.HasManualLimit);
+        Assert.False(pacer.IsVSync);
+        Assert.False(pacer.IsUncapped);
+        Assert.Equal(60, pacer.TargetFps);
+        Assert.Equal(166_667L, pacer.IntervalTicks);
+        Assert.InRange(pacer.TargetFrameIntervalMs, 16.66, 16.67);
+        Assert.True(pacer.IsFrameDue(1_000_000L));
+        Assert.Equal(0L, pacer.GetRemainingTicks(1_000_000L));
+
+        // Frame 1 at t = 100.0 ms schedules Frame 2 at t = 116.6667 ms.
+        pacer.RecordFrameRendered(1_000_000L);
+        Assert.Equal(1_166_667L, pacer.NextFrameDueTimestamp);
+        Assert.False(pacer.IsFrameDue(1_050_000L));
+        Assert.InRange(pacer.GetRemainingMs(1_050_000L), 11.66, 11.67);
+
+        // Slightly late wakeup (+0.2 ms) keeps phase locked to the ideal schedule (no cumulative drift).
+        Assert.True(pacer.IsFrameDue(1_168_667L));
+        pacer.RecordFrameRendered(1_168_667L);
+        Assert.Equal(1_333_334L, pacer.NextFrameDueTimestamp);
+
+        // After a 5-second idle gap, the first frame is immediately due and snaps forward without catch-up bursts.
+        const long afterIdle = 51_333_334L;
+        Assert.True(pacer.IsFrameDue(afterIdle));
+        pacer.RecordFrameRendered(afterIdle);
+        Assert.Equal(afterIdle + 166_667L, pacer.NextFrameDueTimestamp);
+        Assert.False(pacer.IsFrameDue(afterIdle + 10_000L));
+
+        // Runtime switch to 30 FPS resets the deadline immediately and doubles the frame interval.
+        pacer.SetTargetFps(30);
+        Assert.Equal(30, pacer.TargetFps);
+        Assert.Equal(0L, pacer.NextFrameDueTimestamp);
+        Assert.True(pacer.IsFrameDue(afterIdle + 10_000L));
+        Assert.InRange(pacer.TargetFrameIntervalMs, 33.33, 33.34);
+
+        // VSync and Uncapped disable manual interval blocking.
+        pacer.SetTargetFps(WowUIDesktopOptions.VSyncFps);
+        Assert.True(pacer.IsVSync);
+        Assert.Equal(0.0, pacer.TargetFrameIntervalMs);
+        pacer.RecordFrameRendered(afterIdle + 10_000L);
+        Assert.True(pacer.IsFrameDue(afterIdle + 10_001L));
+
+        pacer.SetTargetFps(WowUIDesktopOptions.UncappedFps);
+        Assert.True(pacer.IsUncapped);
+        Assert.Equal(0.0, pacer.TargetFrameIntervalMs);
+        Assert.True(pacer.IsFrameDue(afterIdle + 10_001L));
+    }
+
+    [Fact]
+    public void SessionAndDesktopServices_TargetFps_RuntimeSwitchUpdatesOptionsAndRaisesEvent()
+    {
+        var builder = CreateHeadlessBuilder("--fps", "30", "--smoke-test", "3");
+        using var app = builder.Build();
+        var desktop = app.Services.GetRequiredService<IWowUIDesktopServices>();
+
+        Assert.Equal(30, desktop.TargetFps);
+        desktop.TargetFps = 75;
+        Assert.Equal(75, app.Options.TargetFps);
+
+        var observed = new List<int>();
+        using (var session = app.CreateSession<ProbeRoot>())
+        {
+            Assert.Equal(75, session.TargetFps);
+            Assert.InRange(session.TargetFrameIntervalMs, 13.33, 13.34);
+
+            session.TargetFpsChanged += observed.Add;
+            desktop.TargetFps = 60;
+            desktop.TargetFps = 60; // identical value should be a no-op
+            desktop.TargetFps = 9999; // clamped to MaxManualFps
+            desktop.TargetFps = -5; // normalized to UncappedFps
+            desktop.TargetFps = 0; // VSyncFps
+
+            Assert.Equal([60, WowUIDesktopOptions.MaxManualFps, WowUIDesktopOptions.UncappedFps, WowUIDesktopOptions.VSyncFps], observed);
+            Assert.Equal(WowUIDesktopOptions.VSyncFps, session.TargetFps);
+            Assert.Equal(WowUIDesktopOptions.VSyncFps, app.Options.TargetFps);
+
+            // Switch back to manual lock and ensure headless Run() exits promptly with exit code 0.
+            desktop.TargetFps = 30;
+            Assert.Equal(30, session.TargetFps);
+        }
+
+        Assert.Equal(0, app.Run<ProbeRoot>());
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

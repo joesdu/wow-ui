@@ -39,6 +39,19 @@
       "datatype": "string",
       "defaultValue": "WowUI Ant Design App",
       "replaces": "WowUI Ant Design App"
+    },
+    "fps": {
+      "type": "parameter",
+      "description": "Initial frame rate cap: vsync (default), a positive FPS (e.g. 30, 60, 120, 144, 240), or uncapped.",
+      "datatype": "string",
+      "defaultValue": "vsync",
+      "replaces": "vsync",
+      "onlyIf": [
+        {
+          "after": "TryParseTargetFps(\"",
+          "before": "\""
+        }
+      ]
     }
   }
 }

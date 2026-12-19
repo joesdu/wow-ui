@@ -765,11 +765,11 @@ namespace DesktopSmoke
             $listRun = Invoke-Native 'dotnet' @('new', 'list', '--debug:custom-hive', $hiveDir)
             $listText = $listRun.Output -join "`n"
             $templateCases = @(
-                @{ ShortName = 'wowui-desktop'; AppName = 'SmokeDesktopApp'; RunArgs = @('--', '--headless') },
-                @{ ShortName = 'wowui-antd';    AppName = 'SmokeAntdApp';    RunArgs = @('--', '--headless') },
-                @{ ShortName = 'wowui-arc';     AppName = 'SmokeArcApp';     RunArgs = @('--', '--headless') },
-                @{ ShortName = 'wowui-mobile';  AppName = 'SmokeMobileApp';  RunArgs = @() },
-                @{ ShortName = 'wowui-wasm';    AppName = 'SmokeWasmApp';    RunArgs = @() }
+                @{ ShortName = 'wowui-desktop'; AppName = 'SmokeDesktopApp'; NewArgs = @('--fps', '60');  ExpectedFpsToken = '60';    UiFile = 'MainView.wowui';           RunArgs = @('--', '--headless', '--fps', '120') },
+                @{ ShortName = 'wowui-antd';    AppName = 'SmokeAntdApp';    NewArgs = @('--fps', '144'); ExpectedFpsToken = '144';   UiFile = 'Pages\SettingsPage.wowui'; RunArgs = @('--', '--headless') },
+                @{ ShortName = 'wowui-arc';     AppName = 'SmokeArcApp';     NewArgs = @();               ExpectedFpsToken = 'vsync'; UiFile = 'MainView.wowui';           RunArgs = @('--', '--headless') },
+                @{ ShortName = 'wowui-mobile';  AppName = 'SmokeMobileApp';  NewArgs = @();               ExpectedFpsToken = $null;   UiFile = $null;                      RunArgs = @() },
+                @{ ShortName = 'wowui-wasm';    AppName = 'SmokeWasmApp';    NewArgs = @();               ExpectedFpsToken = $null;   UiFile = $null;                      RunArgs = @() }
             )
 
             foreach ($tc in $templateCases) {
@@ -783,9 +783,22 @@ namespace DesktopSmoke
                 $appName = $tc.AppName
                 $appDir = Join-Path $tempRoot $appName
 
-                $newRun = Invoke-Native 'dotnet' @('new', $shortName, '-n', $appName, '-o', $appDir, '--debug:custom-hive', $hiveDir)
+                $newCmdArgs = @('new', $shortName, '-n', $appName, '-o', $appDir, '--debug:custom-hive', $hiveDir) + $tc.NewArgs
+                $newRun = Invoke-Native 'dotnet' $newCmdArgs
                 if ($newRun.ExitCode -ne 0) {
                     return New-StepResult $false "dotnet new $shortName failed (exit $($newRun.ExitCode))" $newRun.Output
+                }
+
+                if ($tc.ExpectedFpsToken) {
+                    $programText = [System.IO.File]::ReadAllText((Join-Path $appDir 'Program.cs'))
+                    $expectedSnippet = 'TryParseTargetFps("' + $tc.ExpectedFpsToken + '"'
+                    if ($programText -notmatch [regex]::Escape($expectedSnippet)) {
+                        return New-StepResult $false "template $shortName Program.cs missing expected FPS token '$expectedSnippet'" @($programText)
+                    }
+                    $uiText = [System.IO.File]::ReadAllText((Join-Path $appDir $tc.UiFile))
+                    if ($uiText -notmatch 'VSync') {
+                        return New-StepResult $false "template $shortName UI file '$($tc.UiFile)' lost its VSync label after --fps replacement" @($uiText)
+                    }
                 }
 
                 $csprojPath = Join-Path $appDir "$appName.csproj"

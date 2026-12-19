@@ -259,6 +259,18 @@ public sealed partial class PackagingVerificationTests
             Assert.True(File.Exists(templateCsproj), $"Template project missing: {templateCsproj}");
             var templateCsprojText = File.ReadAllText(templateCsproj);
             Assert.Contains($"Version=\"{repoVersion}\"", templateCsprojText, StringComparison.Ordinal);
+
+            if (shortName is "wowui-desktop" or "wowui-antd" or "wowui-arc")
+            {
+                var fpsSymbol = obj.GetProperty("symbols").GetProperty("fps");
+                Assert.Equal("vsync", fpsSymbol.GetProperty("defaultValue").GetString());
+                Assert.True(fpsSymbol.TryGetProperty("onlyIf", out var onlyIf) && onlyIf.GetArrayLength() > 0,
+                    $"Template '{shortName}' fps symbol must guard replacement with onlyIf so UI VSync labels stay intact.");
+
+                var programCs = File.ReadAllText(Path.Combine(templateDir, "Program.cs"));
+                Assert.Contains("TargetFps", programCs, StringComparison.Ordinal);
+                Assert.Contains("TryParseTargetFps(\"vsync\"", programCs, StringComparison.Ordinal);
+            }
         }
     }
 

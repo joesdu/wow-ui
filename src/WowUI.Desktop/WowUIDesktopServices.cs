@@ -31,9 +31,15 @@ public interface IWowUIDesktopServices
     IUiDispatcher Dispatcher { get; }
     IWowUIWindowManager Windows { get; }
     IWowUIDeveloperTools? DeveloperTools { get; }
+
+    /// <summary>
+    /// Gets or sets the active window's target frame rate cap (<c>0</c> = VSync, <c>&gt; 0</c> = manual FPS lock,
+    /// <c>-1</c> = uncapped). Updates the render loop and swapchain present mode immediately when running.
+    /// </summary>
+    int TargetFps { get; set; }
 }
 
-internal sealed class WowUIDesktopServices(WowUIDesktopWindowManager windows) : IWowUIDesktopServices
+internal sealed class WowUIDesktopServices(WowUIDesktopWindowManager windows, WowUIDesktopOptions options) : IWowUIDesktopServices
 {
     private WowUIDesktopSession? _session;
 
@@ -53,6 +59,22 @@ internal sealed class WowUIDesktopServices(WowUIDesktopWindowManager windows) : 
     public IUiDispatcher Dispatcher => Session.Dispatcher;
     public IWowUIWindowManager Windows { get; } = windows;
     public IWowUIDeveloperTools? DeveloperTools => Session.DeveloperTools;
+
+    public int TargetFps
+    {
+        get => _session is not null ? _session.TargetFps : options.TargetFps;
+        set
+        {
+            if (_session is not null)
+            {
+                _session.TargetFps = value;
+            }
+            else
+            {
+                options.TargetFps = WowUIDesktopOptions.NormalizeTargetFps(value);
+            }
+        }
+    }
 
     internal void Attach(WowUIDesktopSession session) => _session = session;
 

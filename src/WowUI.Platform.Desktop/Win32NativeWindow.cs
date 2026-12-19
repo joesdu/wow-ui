@@ -353,6 +353,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     private const uint QS_ALLINPUT = 0x04FF;
     private const uint MWMO_INPUTAVAILABLE = 0x0004;
+    private const uint WAIT_OBJECT_0 = 0x00000000;
     private const uint WAIT_TIMEOUT = 0x00000102;
     private const uint INFINITE = 0xFFFF_FFFFu;
 
@@ -958,10 +959,9 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     /// </summary>
     public void WaitForFramePace(FramePaceMode mode, ref long lastFrameTimestamp)
     {
-        var now = Stopwatch.GetTimestamp();
         if (mode == FramePaceMode.Uncapped)
         {
-            lastFrameTimestamp = now;
+            lastFrameTimestamp = Stopwatch.GetTimestamp();
             return;
         }
 
@@ -972,8 +972,24 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             return;
         }
 
-        var targetHz = mode == FramePaceMode.Fps240 ? 240.0 : 120.0;
-        var intervalTicks = (long)(Stopwatch.Frequency / targetHz);
+        WaitForTargetFps(mode == FramePaceMode.Fps240 ? 240.0 : 120.0, ref lastFrameTimestamp);
+    }
+
+    /// <summary>
+    /// Paces the desktop render loop to an arbitrary positive <paramref name="targetFps"/> using a Windows
+    /// high-resolution waitable timer (<c>CREATE_WAITABLE_TIMER_HIGH_RESOLUTION</c>) with short spin-finish
+    /// for sub-millisecond timing accuracy and minimal CPU overhead.
+    /// </summary>
+    public void WaitForTargetFps(double targetFps, ref long lastFrameTimestamp)
+    {
+        var now = Stopwatch.GetTimestamp();
+        if (targetFps <= 0.0 || !double.IsFinite(targetFps))
+        {
+            lastFrameTimestamp = now;
+            return;
+        }
+
+        var intervalTicks = Math.Max(1L, (long)Math.Round(Stopwatch.Frequency / targetFps));
         if (lastFrameTimestamp == 0)
         {
             lastFrameTimestamp = now;
@@ -996,10 +1012,12 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             if (timer != 0)
             {
                 // Relative dueTime in negative 100ns units; wake ~0.7ms early and spin-finish for sub-0.1ms accuracy.
-                var sleep100Ns = -(long)((remainingMs - 0.7) * 10_000.0);
+                var sleepMs = remainingMs - 0.7;
+                var sleep100Ns = -(long)(sleepMs * 10_000.0);
+                var timeoutMs = (uint)Math.Clamp((int)Math.Ceiling(sleepMs) + 16, 25, 10_000);
                 if (sleep100Ns < -1000 && SetWaitableTimer(timer, &sleep100Ns, 0, 0, 0, 0) != 0)
                 {
-                    _ = WaitForSingleObject(timer, 25);
+                    _ = WaitForSingleObject(timer, timeoutMs);
                 }
             }
             else if (remainingMs > 2.5)
@@ -1014,6 +1032,56 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         }
 
         lastFrameTimestamp = targetTimestamp;
+    }
+
+    /// <summary>
+    /// Waits until <paramref name="targetTimestamp"/> (from <see cref="Stopwatch.GetTimestamp"/>) using a
+    /// high-resolution waitable timer, waking immediately if Win32 input messages arrive so the UI thread
+    /// can pump and coalesce events without stalling even under low manual FPS locks.
+    /// Returns <see langword="true"/> if woken early by incoming OS input, or <see langword="false"/> once
+    /// the target timestamp has been reached.
+    /// </summary>
+    public bool WaitUntilTimestampOrInput(long targetTimestamp)
+    {
+        if (IsClosing) return true;
+
+        var now = Stopwatch.GetTimestamp();
+        var remainingTicks = targetTimestamp - now;
+        if (remainingTicks <= 0) return false;
+
+        var remainingMs = remainingTicks * 1000.0 / Stopwatch.Frequency;
+        if (remainingMs > 1.2)
+        {
+            var timer = EnsureHighResTimer();
+            if (timer != 0)
+            {
+                var sleepMs = remainingMs - 0.7;
+                var sleep100Ns = -(long)(sleepMs * 10_000.0);
+                var timeoutMs = (uint)Math.Clamp((int)Math.Ceiling(sleepMs) + 16, 25, 10_000);
+                if (sleep100Ns < -1000 && SetWaitableTimer(timer, &sleep100Ns, 0, 0, 0, 0) != 0)
+                {
+                    var result = MsgWaitForMultipleObjectsEx(1, &timer, timeoutMs, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                    if (result == WAIT_OBJECT_0 + 1)
+                    {
+                        return true;
+                    }
+                }
+            }
+            else if (remainingMs > 2.5)
+            {
+                if (WaitForEvents((int)(remainingMs - 1.5)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        while (Stopwatch.GetTimestamp() < targetTimestamp)
+        {
+            Thread.SpinWait(16);
+        }
+
+        return false;
     }
 
     private nint EnsureHighResTimer()

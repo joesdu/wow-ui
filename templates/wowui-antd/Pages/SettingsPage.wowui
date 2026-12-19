@@ -1,19 +1,123 @@
 @namespace WowUIAntdApp.Pages
+@using System.Collections.Generic
+@using System.Globalization
 @using WowUI.AntDesign
+@using WowUI.Desktop
 @using WowUI.Reactive
 
 <script>
+private static readonly AntSegmentedOption[] BaseFpsOptions =
+[
+    new("0", "VSync"),
+    new("30", "30"),
+    new("60", "60"),
+    new("120", "120"),
+    new("144", "144"),
+    new("240", "240"),
+    new("-1", "Max")
+];
+
+private readonly IWowUIDesktopServices _desktop;
+
+public SettingsPage(IWowUIDesktopServices desktop)
+{
+    _desktop = desktop;
+    var active = _desktop.TargetFps;
+    TargetFps = new Signal<int>(active);
+    SelectedFpsKey = new Signal<string>(ToOptionKey(active));
+    FpsOptions = new Signal<IReadOnlyList<AntSegmentedOption>>(BuildFpsOptions(active));
+    FpsStatus = new Signal<string>(FormatFpsStatus(active));
+}
+
 public Signal<bool> CompactHint { get; } = new(false);
+public Signal<int> TargetFps { get; }
+public Signal<string> SelectedFpsKey { get; }
+public Signal<IReadOnlyList<AntSegmentedOption>> FpsOptions { get; }
+public Signal<string> FpsStatus { get; }
 
 public void ToggleHint() => CompactHint.Value = !CompactHint.Value;
+
+public void HandleFpsChange(string value)
+{
+    if (WowUIDesktopOptions.TryParseTargetFps(value, out var fps))
+    {
+        ApplyFps(fps);
+    }
+}
+
+public void StepFpsDown() => StepFps(-15);
+
+public void StepFpsUp() => StepFps(15);
+
+private void StepFps(int delta)
+{
+    var current = TargetFps.Peek();
+    var baseline = current > 0 ? current : 60;
+    ApplyFps(Math.Clamp(baseline + delta, 15, 360));
+}
+
+private void ApplyFps(int targetFps)
+{
+    _desktop.TargetFps = targetFps;
+    var active = _desktop.TargetFps;
+    TargetFps.Value = active;
+    FpsOptions.Value = BuildFpsOptions(active);
+    SelectedFpsKey.Value = ToOptionKey(active);
+    FpsStatus.Value = FormatFpsStatus(active);
+}
+
+private static string ToOptionKey(int fps) => fps.ToString(CultureInfo.InvariantCulture);
+
+private static IReadOnlyList<AntSegmentedOption> BuildFpsOptions(int activeFps)
+{
+    var key = ToOptionKey(activeFps);
+    for (var i = 0; i < BaseFpsOptions.Length; i++)
+    {
+        if (string.Equals(BaseFpsOptions[i].Value, key, StringComparison.Ordinal))
+        {
+            return BaseFpsOptions;
+        }
+    }
+
+    var withCustom = new AntSegmentedOption[BaseFpsOptions.Length + 1];
+    Array.Copy(BaseFpsOptions, withCustom, BaseFpsOptions.Length);
+    withCustom[^1] = new AntSegmentedOption(key, WowUIDesktopOptions.FormatTargetFps(activeFps));
+    return withCustom;
+}
+
+private static string FormatFpsStatus(int fps) => fps switch
+{
+    WowUIDesktopOptions.VSyncFps => "VSync (Auto)",
+    WowUIDesktopOptions.UncappedFps => "Uncapped",
+    _ => $"Locked at {WowUIDesktopOptions.FormatTargetFps(fps)}"
+};
 </script>
 
 <template>
   <div class="page-card">
     <text class="page-title">Settings</text>
-    <text class="page-body">Press F12 in Debug builds to inspect the live element tree and Design Tokens.</text>
-    <div class="page-actions">
-      <AntButton Text={CompactHint.Value ? "Diagnostics: Verbose" : "Diagnostics: Standard"} OnClick={ToggleHint} />
+
+    <div class="setting-group">
+      <div class="setting-header">
+        <text class="setting-label">Frame Rate Limit (FPS)</text>
+        <text class="setting-value">{FpsStatus.Value}</text>
+      </div>
+      <text class="page-body">Manually lock rendering cadence or follow display VSync. Override at launch with --fps 60.</text>
+      <AntSegmented Options={FpsOptions.Value} Value={SelectedFpsKey.Value} OnChange={HandleFpsChange} />
+      <div class="page-actions">
+        <AntButton Size={AntButtonSize.Small} Text="-15 FPS" OnClick={StepFpsDown} />
+        <AntButton Size={AntButtonSize.Small} Text="+15 FPS" OnClick={StepFpsUp} />
+      </div>
+    </div>
+
+    <div class="divider" />
+
+    <div class="setting-group">
+      <text class="setting-label">Diagnostics</text>
+      <text class="page-body">Press F12 in Debug builds to inspect the live element tree and Design Tokens.</text>
+      <div class="page-actions">
+        <AntButton Text={CompactHint.Value ? "Diagnostics: Verbose" : "Diagnostics: Standard"} OnClick={ToggleHint} />
+      </div>
     </div>
   </div>
 </template>
@@ -21,7 +125,7 @@ public void ToggleHint() => CompactHint.Value = !CompactHint.Value;
 <style scoped lang="less" token="AliasToken">
 .page-card {
   flex-direction: column;
-  max-width: 520px;
+  max-width: 620px;
   padding: {token.PaddingLG};
   gap: {token.MarginMD};
   background: {token.ColorBgContainer};
@@ -34,6 +138,27 @@ public void ToggleHint() => CompactHint.Value = !CompactHint.Value;
   color: {token.ColorText};
 }
 
+.setting-group {
+  flex-direction: column;
+  gap: {token.MarginSM};
+}
+
+.setting-header {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.setting-label {
+  font-size: {token.FontSizeHeading4};
+  color: {token.ColorText};
+}
+
+.setting-value {
+  font-size: {token.FontSizeSM};
+  color: {token.ColorPrimary};
+}
+
 .page-body {
   font-size: {token.FontSize};
   color: {token.ColorTextSecondary};
@@ -42,5 +167,10 @@ public void ToggleHint() => CompactHint.Value = !CompactHint.Value;
 .page-actions {
   flex-direction: row;
   gap: {token.MarginSM};
+}
+
+.divider {
+  height: 1px;
+  background: {token.ColorBorderSecondary};
 }
 </style>

@@ -12,6 +12,7 @@ public void Increment() => ClickCount.Value++;
   <div class="page-card">
     <text class="page-title">Welcome to WowUI + Ant Design</text>
     <text class="page-body">Fine-grained reactive counter: {ClickCount.Value}</text>
+    <text class="page-body">Open Settings to manually lock frame rate (FPS) or launch with --fps 60.</text>
     <div class="page-actions">
       <AntButton Type={AntButtonType.Primary} Text="Increment Counter" OnClick={Increment} />
     </div>

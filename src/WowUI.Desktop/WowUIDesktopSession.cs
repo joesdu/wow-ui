@@ -34,6 +34,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
     private readonly StyleSheetCache _defaultStyleCache = new();
     private readonly ResolvedTheme _defaultTheme = ThemeEngine.Resolve();
     private readonly IWowUIDeveloperToolsAttachment? _devToolsAttachment;
+    private DesktopFramePacer _pacer;
     private bool _ownsRootComponent;
     private bool _firstFrameStarted;
     private bool _closePreApproved;
@@ -60,6 +61,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
         Owner = owner;
         IsModal = isModal && owner is not null;
         _options = options;
+        _pacer = new DesktopFramePacer(options.TargetFps);
         _designSystems = designSystems.ToArray();
         _logger = logger ?? NullLogger.Instance;
         _windowManager = windowManager;
@@ -134,6 +136,11 @@ public sealed partial class WowUIDesktopSession : IDisposable
                 Input.DeveloperToolsHook = _devToolsAttachment;
             }
         }
+
+        if (_pacer.TargetFps != WowUIDesktopOptions.VSyncFps)
+        {
+            ApplyTargetFpsToHost(_pacer.TargetFps);
+        }
     }
 
     /// <summary>Stopwatch timestamps of window and render backend creation, for startup diagnostics.</summary>
@@ -144,6 +151,9 @@ public sealed partial class WowUIDesktopSession : IDisposable
 
     /// <summary>Raised after every non-skipped frame.</summary>
     public event Action<FrameMetrics>? FrameRendered;
+
+    /// <summary>Raised whenever <see cref="TargetFps"/> changes at runtime.</summary>
+    public event Action<int>? TargetFpsChanged;
 
     /// <summary>
     /// Raised before this window closes. Set <see cref="WindowClosingEventArgs.Cancel"/> to <see langword="true"/>
@@ -188,6 +198,37 @@ public sealed partial class WowUIDesktopSession : IDisposable
 
     /// <summary>Number of non-skipped frames rendered so far.</summary>
     public int RenderedFrames { get; private set; }
+
+    /// <summary>
+    /// Active target frame rate cap (<c>0</c> = VSync, <c>&gt; 0</c> = manual FPS lock, <c>-1</c> = uncapped).
+    /// Setting this property updates the render loop, Vulkan swapchain present preference, and modal resize cadence immediately.
+    /// </summary>
+    public int TargetFps
+    {
+        get => _pacer.TargetFps;
+        set => SetTargetFps(value);
+    }
+
+    /// <summary>Target interval between consecutive frames in milliseconds when a positive manual FPS cap is active; otherwise <c>0</c>.</summary>
+    public double TargetFrameIntervalMs => _pacer.TargetFrameIntervalMs;
+
+    /// <summary>
+    /// Updates the runtime target frame rate cap (<c>0</c> = VSync, <c>&gt; 0</c> = manual FPS lock clamped to
+    /// [<see cref="WowUIDesktopOptions.MinManualFps"/>, <see cref="WowUIDesktopOptions.MaxManualFps"/>], <c>&lt; 0</c> = uncapped).
+    /// </summary>
+    public void SetTargetFps(int targetFps)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var normalized = WowUIDesktopOptions.NormalizeTargetFps(targetFps);
+        if (_pacer.TargetFps == normalized) return;
+
+        _options.TargetFps = normalized;
+        _pacer.SetTargetFps(normalized);
+        ApplyTargetFpsToHost(normalized);
+        TargetFpsChanged?.Invoke(normalized);
+        Pipeline.RequestFrame();
+        Window.PostWakeUp();
+    }
 
     /// <summary>
     /// Out-of-the-box Debug developer tools controller (in-app F12 DevTools &amp; dual-path Hot Reload) when
@@ -350,13 +391,40 @@ public sealed partial class WowUIDesktopSession : IDisposable
 
     private int RunLoop(int autoExit, long start, long lastTick)
     {
+        var isHeadless = Window is HeadlessDesktopWindow;
+        _pacer.Reset();
+
         while (Window.PollEvents())
         {
             var now = Stopwatch.GetTimestamp();
-            var deltaMs = Math.Clamp(Stopwatch.GetElapsedTime(lastTick, now).TotalMilliseconds, 0.0, 50.0);
+            var primaryVisible = !Window.IsMinimized && Window.LogicalWidth > 0f && Window.LogicalHeight > 0f;
+            var hasSecondary = _windowManager is { HasSecondaryWindows: true };
+
+            // Under a positive manual FPS cap, defer rendering until the next frame deadline while still
+            // pumping and coalescing OS input messages immediately so high-polling input never exceeds TargetFps.
+            if (!isHeadless && _pacer.HasManualLimit && !_pacer.IsFrameDue(now))
+            {
+                var pendingWork = (primaryVisible
+                        && (autoExit > 0 || Pipeline.NeedsFrame(Context.Root, Window.LogicalWidth, Window.LogicalHeight, Window.ScaleFactor)))
+                    || (hasSecondary && _windowManager!.AnySecondaryNeedsFrame());
+                if (pendingWork)
+                {
+                    WaitForManualFrameSlot();
+                }
+                else
+                {
+                    Window.WaitForEvents(_options.IdleWaitMs);
+                }
+                continue;
+            }
+
+            var maxDeltaMs = _pacer.HasManualLimit
+                ? Math.Clamp(_pacer.TargetFrameIntervalMs * 1.5, 50.0, 250.0)
+                : 50.0;
+            var deltaMs = Math.Clamp(Stopwatch.GetElapsedTime(lastTick, now).TotalMilliseconds, 0.0, maxDeltaMs);
             lastTick = now;
 
-            var primaryVisible = !Window.IsMinimized && Window.LogicalWidth > 0f && Window.LogicalHeight > 0f;
+            var renderedAny = false;
             if (primaryVisible)
             {
                 if (autoExit > 0)
@@ -365,9 +433,13 @@ public sealed partial class WowUIDesktopSession : IDisposable
                 }
 
                 var metrics = RenderFrame(deltaMs);
-                if (!metrics.Skipped && RenderedFrames == 1)
+                if (!metrics.Skipped)
                 {
-                    Log.FirstFrame(_logger, Stopwatch.GetElapsedTime(start).TotalMilliseconds, Backend.BackendName, Arena.ActiveCount, metrics.DrawCommands);
+                    renderedAny = true;
+                    if (RenderedFrames == 1)
+                    {
+                        Log.FirstFrame(_logger, Stopwatch.GetElapsedTime(start).TotalMilliseconds, Backend.BackendName, Arena.ActiveCount, metrics.DrawCommands);
+                    }
                 }
 
                 if (autoExit > 0 && RenderedFrames >= autoExit)
@@ -379,8 +451,13 @@ public sealed partial class WowUIDesktopSession : IDisposable
                 }
             }
 
-            var hasSecondary = _windowManager is { HasSecondaryWindows: true };
+            hasSecondary = _windowManager is { HasSecondaryWindows: true };
             var secondaryBusy = hasSecondary && _windowManager!.TickSecondaryWindows(deltaMs) > 0;
+            if (renderedAny || secondaryBusy)
+            {
+                _pacer.RecordFrameRendered(now);
+            }
+
             var primaryNeedsFrame = primaryVisible
                 && (autoExit > 0 || Pipeline.NeedsFrame(Context.Root, Window.LogicalWidth, Window.LogicalHeight, Window.ScaleFactor));
             var secondaryNeedsFrame = hasSecondary && _windowManager!.AnySecondaryNeedsFrame();
@@ -389,9 +466,16 @@ public sealed partial class WowUIDesktopSession : IDisposable
             {
                 Window.WaitForEvents(_options.IdleWaitMs);
             }
-            else if (_options.PaceToVSync && OperatingSystem.IsWindows() && Window is Win32NativeWindow)
+            else if (!isHeadless)
             {
-                Win32NativeWindow.WaitForVsync();
+                if (_pacer.HasManualLimit)
+                {
+                    WaitForManualFrameSlot();
+                }
+                else if (_pacer.IsVSync && _options.PaceToVSync && OperatingSystem.IsWindows() && Window is Win32NativeWindow)
+                {
+                    Win32NativeWindow.WaitForVsync();
+                }
             }
         }
 
@@ -405,6 +489,53 @@ public sealed partial class WowUIDesktopSession : IDisposable
         var ok = RenderedFrames >= autoExit && presented >= RenderedFrames;
         Log.AutoExit(_logger, ok ? "PASS" : "FAIL", RenderedFrames, presented, Backend.BackendName);
         return ok ? 0 : 1;
+    }
+
+    private void ApplyTargetFpsToHost(int normalizedFps)
+    {
+        if (Backend is ImpellerRenderBackend impeller)
+        {
+            // Manual FPS lock (> 0) or uncapped (< 0) uses IMMEDIATE/MAILBOX so hardware FIFO VSync neither
+            // caps above-refresh locks (e.g. 120/144/240 FPS on a 60 Hz panel) nor adds double-buffering stalls.
+            impeller.SetPreferUncappedPresentMode(normalizedFps != WowUIDesktopOptions.VSyncFps);
+        }
+
+        if (OperatingSystem.IsWindows() && Window is Win32NativeWindow win32)
+        {
+            win32.ModalTickIntervalMs = normalizedFps switch
+            {
+                > 0 => Math.Clamp((int)Math.Round(1000.0 / normalizedFps), 4, 33),
+                < 0 => 4,
+                _ => 8
+            };
+        }
+    }
+
+    private void WaitForManualFrameSlot()
+    {
+        var due = _pacer.NextFrameDueTimestamp;
+        if (due <= 0) return;
+
+        if (OperatingSystem.IsWindows() && Window is Win32NativeWindow win32)
+        {
+            _ = win32.WaitUntilTimestampOrInput(due);
+            return;
+        }
+
+        var remainingMs = _pacer.GetRemainingMs(Stopwatch.GetTimestamp());
+        if (remainingMs > 2.5)
+        {
+            var waitMs = Math.Clamp((int)(remainingMs - 1.5), 1, 10_000);
+            if (Window.WaitForEvents(waitMs))
+            {
+                return;
+            }
+        }
+
+        while (Stopwatch.GetTimestamp() < due)
+        {
+            Thread.SpinWait(16);
+        }
     }
 
     public void Dispose()
@@ -505,7 +636,10 @@ public sealed partial class WowUIDesktopSession : IDisposable
     private void OnModalTick()
     {
         if (Window.IsMinimized || Window.LogicalWidth <= 0f || Window.LogicalHeight <= 0f) return;
-        _ = RenderFrame(8.0);
+        var dt = OperatingSystem.IsWindows() && Window is Win32NativeWindow win32
+            ? Math.Clamp(win32.ModalTickIntervalMs, 4, 33)
+            : 8.0;
+        _ = RenderFrame(dt);
     }
 
     // Inline styles commit immediately, so a resize only re-sizes the root; full resolution follows theme changes.

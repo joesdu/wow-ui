@@ -1,23 +1,52 @@
 @namespace WowUIApp
+@using WowUI.Desktop
 @using WowUI.Reactive
 
 <script>
 private readonly AppGreetingService _greetings;
+private readonly IWowUIDesktopServices _desktop;
 
-public MainView(AppGreetingService greetings)
+public MainView(AppGreetingService greetings, IWowUIDesktopServices desktop)
 {
     _greetings = greetings;
+    _desktop = desktop;
     StatusText = new Signal<string>(_greetings.FormatCounter(0));
+    TargetFps = new Signal<int>(_desktop.TargetFps);
+    FpsStatus = new Signal<string>(FormatFpsStatus(_desktop.TargetFps));
 }
 
 public Signal<int> ClickCount { get; } = new(0);
 public Signal<string> StatusText { get; }
+public Signal<int> TargetFps { get; }
+public Signal<string> FpsStatus { get; }
 
 public void Increment()
 {
     ClickCount.Value++;
     StatusText.Value = _greetings.FormatCounter(ClickCount.Value);
 }
+
+public void SetFps(int targetFps)
+{
+    _desktop.TargetFps = targetFps;
+    var active = _desktop.TargetFps;
+    TargetFps.Value = active;
+    FpsStatus.Value = FormatFpsStatus(active);
+}
+
+public void StepFps(int delta)
+{
+    var current = TargetFps.Peek();
+    var baseline = current > 0 ? current : 60;
+    SetFps(Math.Clamp(baseline + delta, 15, 360));
+}
+
+private static string FormatFpsStatus(int fps) => fps switch
+{
+    WowUIDesktopOptions.VSyncFps => "VSync (Auto)",
+    WowUIDesktopOptions.UncappedFps => "Uncapped",
+    _ => $"Locked: {WowUIDesktopOptions.FormatTargetFps(fps)}"
+};
 </script>
 
 <template>
@@ -29,6 +58,47 @@ public void Increment()
         <button class="primary-btn" tabindex="0" onClick={Increment}>
           <text class="primary-btn-label">Clicks: {ClickCount.Value}</text>
         </button>
+      </div>
+
+      <div class="divider" />
+
+      <div class="fps-section">
+        <div class="fps-header">
+          <text class="fps-title">Frame Rate Limit</text>
+          <text class="fps-badge">{FpsStatus.Value}</text>
+        </div>
+        <div class="fps-presets">
+          <button class="fps-btn" class:fps-btn-active={TargetFps.Value == WowUIDesktopOptions.VSyncFps} tabindex="0" onClick={() => SetFps(WowUIDesktopOptions.VSyncFps)}>
+            <text class="fps-btn-label" class:fps-btn-label-active={TargetFps.Value == WowUIDesktopOptions.VSyncFps}>VSync</text>
+          </button>
+          <button class="fps-btn" class:fps-btn-active={TargetFps.Value == 30} tabindex="0" onClick={() => SetFps(30)}>
+            <text class="fps-btn-label" class:fps-btn-label-active={TargetFps.Value == 30}>30</text>
+          </button>
+          <button class="fps-btn" class:fps-btn-active={TargetFps.Value == 60} tabindex="0" onClick={() => SetFps(60)}>
+            <text class="fps-btn-label" class:fps-btn-label-active={TargetFps.Value == 60}>60</text>
+          </button>
+          <button class="fps-btn" class:fps-btn-active={TargetFps.Value == 120} tabindex="0" onClick={() => SetFps(120)}>
+            <text class="fps-btn-label" class:fps-btn-label-active={TargetFps.Value == 120}>120</text>
+          </button>
+          <button class="fps-btn" class:fps-btn-active={TargetFps.Value == 144} tabindex="0" onClick={() => SetFps(144)}>
+            <text class="fps-btn-label" class:fps-btn-label-active={TargetFps.Value == 144}>144</text>
+          </button>
+          <button class="fps-btn" class:fps-btn-active={TargetFps.Value == 240} tabindex="0" onClick={() => SetFps(240)}>
+            <text class="fps-btn-label" class:fps-btn-label-active={TargetFps.Value == 240}>240</text>
+          </button>
+          <button class="fps-btn" class:fps-btn-active={TargetFps.Value == WowUIDesktopOptions.UncappedFps} tabindex="0" onClick={() => SetFps(WowUIDesktopOptions.UncappedFps)}>
+            <text class="fps-btn-label" class:fps-btn-label-active={TargetFps.Value == WowUIDesktopOptions.UncappedFps}>Max</text>
+          </button>
+        </div>
+        <div class="fps-fine">
+          <button class="fps-btn" tabindex="0" onClick={() => StepFps(-15)}>
+            <text class="fps-btn-label">-15 FPS</text>
+          </button>
+          <button class="fps-btn" tabindex="0" onClick={() => StepFps(15)}>
+            <text class="fps-btn-label">+15 FPS</text>
+          </button>
+          <text class="fps-hint">Launch flag: --fps 60 | vsync | uncapped</text>
+        </div>
       </div>
     </div>
   </div>
@@ -44,7 +114,7 @@ public void Increment()
 
 .card {
   flex-direction: column;
-  width: 460px;
+  width: 560px;
   padding: {token.PaddingLG};
   gap: {token.MarginMD};
   background: {token.ColorBgContainer};
@@ -80,5 +150,78 @@ public void Increment()
 .primary-btn-label {
   font-size: {token.FontSize};
   color: #FFFFFF;
+}
+
+.divider {
+  height: 1px;
+  background: {token.ColorBorderSecondary};
+}
+
+.fps-section {
+  flex-direction: column;
+  gap: {token.MarginSM};
+}
+
+.fps-header {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.fps-title {
+  font-size: {token.FontSizeHeading4};
+  color: {token.ColorText};
+}
+
+.fps-badge {
+  font-size: {token.FontSizeSM};
+  color: {token.ColorPrimary};
+}
+
+.fps-presets {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: {token.MarginXS};
+}
+
+.fps-fine {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: {token.MarginXS};
+}
+
+.fps-btn {
+  padding: 6px 12px;
+  background: {token.ColorBgLayout};
+  border: 1px solid {token.ColorBorderSecondary};
+  border-radius: {token.BorderRadius};
+
+  &:hover {
+    border: 1px solid {token.ColorPrimary};
+  }
+}
+
+.fps-btn-active {
+  background: {token.ColorPrimary};
+  border: 1px solid {token.ColorPrimary};
+
+  &:hover {
+    background: {token.ColorPrimaryHover};
+  }
+}
+
+.fps-btn-label {
+  font-size: {token.FontSizeSM};
+  color: {token.ColorText};
+}
+
+.fps-btn-label-active {
+  color: #FFFFFF;
+}
+
+.fps-hint {
+  font-size: {token.FontSizeSM};
+  color: {token.ColorTextSecondary};
 }
 </style>
