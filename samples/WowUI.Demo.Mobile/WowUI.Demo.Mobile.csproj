@@ -49,15 +49,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\WowUI.Platform.Mobile\WowUI.Platform.Mobile.csproj" />
-    <ProjectReference Include="..\..\src\WowUI.Platform.Abstractions\WowUI.Platform.Abstractions.csproj" />
-    <ProjectReference Include="..\..\src\WowUI.Rendering.Impeller\WowUI.Rendering.Impeller.csproj" />
-    <ProjectReference Include="..\..\src\WowUI.Rendering.Abstractions\WowUI.Rendering.Abstractions.csproj" />
-    <ProjectReference Include="..\..\src\WowUI.Core\WowUI.Core.csproj" />
-    <ProjectReference Include="..\..\src\WowUI.Layout\WowUI.Layout.csproj" />
-    <ProjectReference Include="..\..\src\WowUI.Style\WowUI.Style.csproj" />
-    <ProjectReference Include="..\..\src\WowUI.Reactive\WowUI.Reactive.csproj" />
-    <ProjectReference Include="..\..\src\WowUI.Controls\WowUI.Controls.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Mobile\WowUI.Mobile.csproj" />
     <ProjectReference Include="..\..\src\WowUI.AntDesign.Mobile\WowUI.AntDesign.Mobile.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Compiler\WowUI.Compiler.csproj"
                       OutputItemType="Analyzer"

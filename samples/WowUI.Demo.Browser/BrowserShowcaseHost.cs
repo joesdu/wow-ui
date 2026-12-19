@@ -1,9 +1,10 @@
+using Microsoft.Extensions.DependencyInjection;
 using WowUI.AntDesign;
+using WowUI.Browser;
 using WowUI.Core;
 using WowUI.Demo.Shared;
 using WowUI.Layout;
 using WowUI.Platform.Browser;
-using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
 using WowUI.Rendering.Web;
 using WowUI.Style;
@@ -19,16 +20,14 @@ public readonly record struct SkiaFramePixelStats(
     int DistinctColors);
 
 /// <summary>
-/// Hosts <see cref="ShowcaseApp"/> from <c>WowUI.Demo.Shared</c> over <see cref="BrowserPlatformHost"/> and
-/// <see cref="SkiaWasmRenderBackend"/> (D-01: Skwasm / SkiaSharp), wiring real Skia text measurement
-/// (<see cref="ITextMeasurer"/> + <see cref="IRichTextMeasurer"/>), RepaintBoundary <c>SKPicture</c> caching,
-/// Light/Dark AntD theme switching, DOM pointer/wheel/key routing, and ARIA projection.
+/// Hosts <see cref="ShowcaseApp"/> from <c>WowUI.Demo.Shared</c> through the unified
+/// <see cref="WowUIBrowserApplication"/> (<c>IWowUIBuilder</c> + <c>.UseAntDesign()</c>) Skwasm / SkiaSharp host.
 /// </summary>
 public sealed class BrowserShowcaseHost : IDisposable
 {
+    private readonly WowUIBrowserApplication _app;
+    private readonly WowUIBrowserSession _session;
     private readonly ConfigProvider _configProvider;
-    private readonly ReactiveScheduler _reactive;
-    private readonly SkiaWasmRenderBackend _skiaBackend;
     private bool _isDarkTheme;
     private string _primaryHex = "#1677FF";
     private bool _disposed;
@@ -41,108 +40,107 @@ public sealed class BrowserShowcaseHost : IDisposable
         IBrowserJsHost? jsHost = null,
         FontRegistryOptions? fontOptions = null)
     {
-        PlatformHost = new BrowserPlatformHost(logicalWidth, logicalHeight, devicePixelRatio, jsHost, fontOptions);
-        _skiaBackend = (SkiaWasmRenderBackend)PlatformHost.CreateRenderBackend();
-        _reactive = new ReactiveScheduler();
-        using var initScope = _reactive.EnterScope();
-
-        Arena = new NodeArena();
-        Layout = new FlexLayoutEngine(_skiaBackend.TextMeasurer);
-        Pipeline = new RenderFramePipeline(Arena, _reactive, Layout, _skiaBackend);
-
-        _configProvider = new ConfigProvider(new ThemeConfig
+        var builder = WowUIBrowserApplication.CreateBuilder();
+        builder.ConfigureBrowser(b =>
         {
-            Algorithms = [ThemeAlgorithm.Default],
-            Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex(_primaryHex) }
+            b.Width = logicalWidth;
+            b.Height = logicalHeight;
+            b.DevicePixelRatio = devicePixelRatio;
+            b.UseLiveBrowserViewport = false;
+            b.AccessibilityTitle = "WowUI Browser Showcase";
+            b.StretchRootToViewport = false;
+            b.JsHost = jsHost;
+            b.Fonts = fontOptions;
+        });
+        builder.UseAntDesign(o =>
+        {
+            o.Theme = new ThemeConfig
+            {
+                Algorithms = [ThemeAlgorithm.Default],
+                Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex(_primaryHex) }
+            };
         });
 
-        Root = Arena.CreateNode(ElementTag.Root, "BrowserShowcaseRoot");
-        App = new ShowcaseApp
-        {
-            OnToggleTheme = ToggleTheme,
-            OnToggleInspector = HandleToggleInspector
-        };
-        App.Mount(Arena, Root);
+        _app = builder.Build();
+        _session = _app.CreateSession();
+        _configProvider = _app.Services.GetRequiredService<ConfigProvider>();
 
-        LucideCard = new BrowserLucideCard
+        using (_session.EnterSchedulerScope())
         {
-            OnIconClicked = _ => RequestBrowserRender()
-        };
-
-        // Insert BrowserLucideCard right before the telemetry bar inside ShowcaseApp's root shell,
-        // tighten the counter card height so the full showcase + 20 Lucide icons fit in 720p viewports,
-        // and promote top-level cards to RepaintBoundaries so static cards reuse cached SKPicture layers.
-        if (!App.RootNode.IsNone && Arena.IsAlive(App.RootNode))
-        {
-            var telemetryBar = NodeId.None;
-            var childIdx = 0;
-            var section = Arena.GetTopology(App.RootNode).FirstChild;
-            while (!section.IsNone)
+            App = new ShowcaseApp
             {
-                var next = Arena.GetTopology(section).NextSibling;
-                if (childIdx == 2)
-                {
-                    StyleResolver.SetInlineStyle(Arena, section, new StyleDeclaration { Height = 142f });
-                }
-                if (next.IsNone)
-                {
-                    telemetryBar = section;
-                }
-                childIdx++;
-                section = next;
-            }
+                OnToggleTheme = ToggleTheme,
+                OnToggleInspector = HandleToggleInspector
+            };
+            _session.Mount(App, ownsComponent: true);
 
-            LucideCard.Mount(Arena, App.RootNode, telemetryBar);
-
-            section = Arena.GetTopology(App.RootNode).FirstChild;
-            while (!section.IsNone)
+            LucideCard = new BrowserLucideCard
             {
-                Arena.SetBoundaries(section, Arena.GetBoundaries(section) | NodeBoundaryFlags.RepaintBoundary);
-                section = Arena.GetTopology(section).NextSibling;
+                OnIconClicked = _ => _session.RequestBrowserRender()
+            };
+
+            if (!App.RootNode.IsNone && Arena.IsAlive(App.RootNode))
+            {
+                var telemetryBar = NodeId.None;
+                var childIdx = 0;
+                var section = Arena.GetTopology(App.RootNode).FirstChild;
+                while (!section.IsNone)
+                {
+                    var next = Arena.GetTopology(section).NextSibling;
+                    if (childIdx == 2)
+                    {
+                        StyleResolver.SetInlineStyle(Arena, section, new StyleDeclaration { Height = 142f });
+                    }
+                    if (next.IsNone)
+                    {
+                        telemetryBar = section;
+                    }
+                    childIdx++;
+                    section = next;
+                }
+
+                LucideCard.Mount(Arena, App.RootNode, telemetryBar);
+
+                section = Arena.GetTopology(App.RootNode).FirstChild;
+                while (!section.IsNone)
+                {
+                    Arena.SetBoundaries(section, Arena.GetBoundaries(section) | NodeBoundaryFlags.RepaintBoundary);
+                    section = Arena.GetTopology(section).NextSibling;
+                }
             }
         }
 
-        PlatformHost.Events.AttachScene(Arena, Layout, Root);
-        PlatformHost.Events.PointerEventReceived += OnBrowserPointerEvent;
-        PlatformHost.Events.WheelEventReceived += OnBrowserWheelEvent;
+        _session.RenderRequested += OnSessionRenderRequested;
         PlatformHost.Events.KeyEventReceived += OnBrowserKeyEvent;
-        PlatformHost.ViewportResized += OnBrowserViewportResized;
-        PlatformHost.AriaBridge.Attach(Arena, Root);
-        PlatformHost.FontLoader.FontLoaded += _ =>
-        {
-            if (!_disposed)
-            {
-                Arena.MarkDirty(Root, DirtyFlags.Layout | DirtyFlags.Paint);
-                RequestBrowserRender();
-            }
-        };
-
         ApplyTheme(dark: false, primaryHex: _primaryHex);
     }
 
     /// <summary>Raised whenever user input, theme switch, font load, or resize requires a fresh on-demand frame.</summary>
     public event Action? RenderRequested;
 
+    /// <summary>Underlying unified <see cref="WowUIBrowserSession"/> powering this showcase.</summary>
+    public WowUIBrowserSession Session => _session;
+
     /// <summary>Browser platform host managing canvas metrics, rAF, IME, clipboard, fonts, and ARIA.</summary>
-    public BrowserPlatformHost PlatformHost { get; }
+    public BrowserPlatformHost PlatformHost => _session.Platform;
 
     /// <summary>Primary D-01 Skwasm / SkiaSharp render backend (implements <see cref="IRenderBackend"/> and <see cref="IRichTextMeasurer"/>).</summary>
-    public SkiaWasmRenderBackend SkiaBackend => _skiaBackend;
+    public SkiaWasmRenderBackend SkiaBackend => _session.SkiaBackend;
 
     /// <summary>Rich text measurer backed directly by <see cref="SkiaWasmRenderBackend"/>.</summary>
-    public IRichTextMeasurer RichTextMeasurer => _skiaBackend;
+    public IRichTextMeasurer RichTextMeasurer => _session.SkiaBackend;
 
     /// <summary>UI node arena for the mounted showcase tree.</summary>
-    public NodeArena Arena { get; }
+    public NodeArena Arena => _session.Arena;
 
     /// <summary>Pure C# Flexbox layout engine wired to Skia text measurement.</summary>
-    public FlexLayoutEngine Layout { get; }
+    public FlexLayoutEngine Layout => _session.Layout;
 
     /// <summary>On-demand 6-stage frame pipeline submitting to <see cref="SkiaBackend"/>.</summary>
-    public RenderFramePipeline Pipeline { get; }
+    public RenderFramePipeline Pipeline => _session.Pipeline;
 
     /// <summary>Root node ID of the mounted scene.</summary>
-    public NodeId Root { get; }
+    public NodeId Root => _session.Context.Root;
 
     /// <summary>Mounted <see cref="ShowcaseApp"/> component instance.</summary>
     public ShowcaseApp App { get; }
@@ -157,7 +155,7 @@ public sealed class BrowserShowcaseHost : IDisposable
     public void ApplyTheme(bool dark, string primaryHex = "#1677FF")
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        using var scope = _reactive.EnterScope();
+        using var scope = _session.EnterSchedulerScope();
         _isDarkTheme = dark;
         _primaryHex = string.IsNullOrWhiteSpace(primaryHex) ? "#1677FF" : primaryHex;
 
@@ -168,15 +166,14 @@ public sealed class BrowserShowcaseHost : IDisposable
         });
 
         var theme = _configProvider.Theme.Value;
-        Pipeline.ClearColorRgba = theme.Alias.ColorBgLayout.Packed;
         App.LiveThemeText.Value = dark
-            ? $"Theme: AntD Dark ({_primaryHex}) | Skwasm / SkiaSharp 3.119.4"
-            : $"Theme: AntD Light ({_primaryHex}) | Skwasm / SkiaSharp 3.119.4";
-        App.ApplyTheme(Arena, theme, _configProvider.StyleCache);
+            ? $"Theme: AntD Dark ({_primaryHex}) | Skwasm / SkiaSharp"
+            : $"Theme: AntD Light ({_primaryHex}) | Skwasm / SkiaSharp";
+        _session.ApplyTheme();
         LucideCard.ApplyTheme(Arena, theme, _configProvider.StyleCache);
         UpdateTelemetryLine();
         Arena.MarkDirty(Root, DirtyFlags.Layout | DirtyFlags.Paint);
-        RequestBrowserRender();
+        _session.RequestBrowserRender();
     }
 
     /// <summary>Toggles between AntD Light and Dark themes.</summary>
@@ -186,32 +183,28 @@ public sealed class BrowserShowcaseHost : IDisposable
     public void IncrementCounter()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        using var scope = _reactive.EnterScope();
+        using var scope = _session.EnterSchedulerScope();
         App.HandleIncrement();
         UpdateTelemetryLine();
-        RequestBrowserRender();
+        _session.RequestBrowserRender();
     }
 
     /// <summary>Resizes the logical browser viewport and <c>devicePixelRatio</c> and marks the scene dirty.</summary>
     public void Resize(float logicalWidth, float logicalHeight, float devicePixelRatio)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        PlatformHost.OnViewportResized(logicalWidth, logicalHeight, devicePixelRatio);
-        Arena.MarkDirty(Root, DirtyFlags.Layout | DirtyFlags.Paint);
-        RequestBrowserRender();
+        _session.Resize(logicalWidth, logicalHeight, devicePixelRatio);
     }
 
     /// <summary>Executes one full pipeline tick (ReactiveFlush -> Style -> Layout -> DisplayList -> SkiaSharp raster).</summary>
     public FrameMetrics TickFrame()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        using var scope = _reactive.EnterScope();
-        var metrics = PlatformHost.CurrentMetrics;
-        var frame = Pipeline.TickFrame(Root, metrics.LogicalWidth, metrics.LogicalHeight, metrics.ScaleFactor);
+        var frame = _session.RenderFrame();
         if (!frame.Skipped)
         {
+            using var scope = _session.EnterSchedulerScope();
             UpdateTelemetryLine(frame);
-            _ = PlatformHost.AriaBridge.SyncSemantics("WowUI Browser Showcase");
         }
         return frame;
     }
@@ -222,7 +215,6 @@ public sealed class BrowserShowcaseHost : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         Pipeline.RequestFrame();
         var first = TickFrame();
-        // Flush updated telemetry text into the displayed frame so screenshots show live Skia cache & frame telemetry.
         var finalFrame = TickFrame();
         return finalFrame.Skipped ? first : finalFrame;
     }
@@ -231,9 +223,9 @@ public sealed class BrowserShowcaseHost : IDisposable
     public SkiaFramePixelStats AnalyzeCurrentFramePixels()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var pixels = _skiaBackend.PixelBufferRgba;
-        var w = _skiaBackend.SurfacePhysicalWidth;
-        var h = _skiaBackend.SurfacePhysicalHeight;
+        var pixels = SkiaBackend.PixelBufferRgba;
+        var w = SkiaBackend.SurfacePhysicalWidth;
+        var h = SkiaBackend.SurfacePhysicalHeight;
         if (pixels.IsEmpty || w <= 0 || h <= 0)
         {
             return new SkiaFramePixelStats(w, h, 0, 0, 0);
@@ -267,59 +259,36 @@ public sealed class BrowserShowcaseHost : IDisposable
     }
 
     /// <summary>Saves the most recently rasterized Skia frame as a lossless PNG.</summary>
-    public bool SaveSnapshotPng(string path) => _skiaBackend.SaveSnapshotPng(path);
+    public bool SaveSnapshotPng(string path) => SkiaBackend.SaveSnapshotPng(path);
 
     /// <summary>Saves the most recently rasterized Skia frame as an uncompressed 32-bit BI_RGB BMP.</summary>
-    public bool SaveSnapshotBmp(string path) => _skiaBackend.SaveSnapshotBmp(path);
+    public bool SaveSnapshotBmp(string path) => SkiaBackend.SaveSnapshotBmp(path);
 
     /// <inheritdoc />
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        PlatformHost.Events.PointerEventReceived -= OnBrowserPointerEvent;
-        PlatformHost.Events.WheelEventReceived -= OnBrowserWheelEvent;
+        _session.RenderRequested -= OnSessionRenderRequested;
         PlatformHost.Events.KeyEventReceived -= OnBrowserKeyEvent;
-        PlatformHost.ViewportResized -= OnBrowserViewportResized;
-        LucideCard.Unmount(Arena);
-        LucideCard.Dispose();
-        App.Unmount(Arena);
-        App.Dispose();
-        PlatformHost.Dispose();
-        _skiaBackend.Dispose();
+        using (_session.EnterSchedulerScope())
+        {
+            LucideCard.Unmount(Arena);
+            LucideCard.Dispose();
+        }
+        _session.Dispose();
+        _app.Dispose();
     }
 
-    private void RequestBrowserRender()
-    {
-        Pipeline.RequestFrame();
-        RenderRequested?.Invoke();
-    }
+    private void OnSessionRenderRequested() => RenderRequested?.Invoke();
 
     private void HandleToggleInspector()
     {
         if (_disposed) return;
-        using var scope = _reactive.EnterScope();
+        using var scope = _session.EnterSchedulerScope();
         UpdateTelemetryLine();
         Arena.MarkDirty(Root, DirtyFlags.Paint);
-        RequestBrowserRender();
-    }
-
-    private void OnBrowserPointerEvent(
-        BrowserPointerEventKind kind,
-        int pointerId,
-        float logicalX,
-        float logicalY,
-        int clickCount,
-        KeyModifiers modifiers)
-    {
-        if (_disposed) return;
-        RequestBrowserRender();
-    }
-
-    private void OnBrowserWheelEvent(WowUI.Platform.Abstractions.MouseWheelEvent wheel)
-    {
-        if (_disposed) return;
-        RequestBrowserRender();
+        _session.RequestBrowserRender();
     }
 
     private void OnBrowserKeyEvent(BrowserKeyEvent keyEvent)
@@ -337,25 +306,16 @@ public sealed class BrowserShowcaseHost : IDisposable
         }
         if (string.Equals(keyEvent.Code, "F12", StringComparison.Ordinal))
         {
-            using var scope = _reactive.EnterScope();
+            using var scope = _session.EnterSchedulerScope();
             App.HandleToggleInspector();
-            return;
         }
-        RequestBrowserRender();
-    }
-
-    private void OnBrowserViewportResized(WowUI.Platform.Abstractions.WindowMetrics metrics)
-    {
-        if (_disposed) return;
-        Arena.MarkDirty(Root, DirtyFlags.Layout | DirtyFlags.Paint);
-        RequestBrowserRender();
     }
 
     private void UpdateTelemetryLine(FrameMetrics? lastFrame = null)
     {
-        var stats = _skiaBackend.GetCacheStats();
+        var stats = SkiaBackend.GetCacheStats();
         var metrics = PlatformHost.CurrentMetrics;
-        var frameMs = lastFrame?.TotalFrameMs ?? _skiaBackend.LastRasterMs;
+        var frameMs = lastFrame?.TotalFrameMs ?? SkiaBackend.LastRasterMs;
         App.TelemetryLine.Value =
             $"Backend: {stats.BackendName} | Viewport: {metrics.LogicalWidth:F0}x{metrics.LogicalHeight:F0} @{metrics.ScaleFactor:F1}x | Frame: {frameMs:F2}ms | SKPicture Layers: {stats.CachedDisplayLists} (Hits: {stats.DisplayListCacheHits}) | Paragraphs: {stats.CachedParagraphs}";
     }

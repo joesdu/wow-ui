@@ -32,8 +32,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Demo.Shared\WowUI.Demo.Shared.csproj" />
-    <ProjectReference Include="..\..\src\WowUI.Platform.Browser\WowUI.Platform.Browser.csproj" />
-    <ProjectReference Include="..\..\src\WowUI.Rendering.Web\WowUI.Rendering.Web.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Browser\WowUI.Browser.csproj" />
     <ProjectReference Include="..\..\src\WowUI.AntDesign\WowUI.AntDesign.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Lucide.Icons\WowUI.Lucide.Icons.csproj" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux"

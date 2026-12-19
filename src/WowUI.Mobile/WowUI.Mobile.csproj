@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Default builds as net11.0 without mobile workloads; pass -p:EnableAndroidTarget=true,
+         -p:EnableIosTarget=true, or -p:EnableMobileTargets=true when mobile workloads are installed. -->
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' == 'true'">net11.0;net11.0-android;net11.0-ios</TargetFrameworks>
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableAndroidTarget)' == 'true' and '$(EnableIosTarget)' != 'true'">net11.0;net11.0-android</TargetFrameworks>
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableIosTarget)' == 'true' and '$(EnableAndroidTarget)' != 'true'">net11.0;net11.0-ios</TargetFrameworks>
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableAndroidTarget)' == 'true' and '$(EnableIosTarget)' == 'true'">net11.0;net11.0-android;net11.0-ios</TargetFrameworks>
+    <TargetFramework Condition="'$(TargetFrameworks)' == ''">net11.0</TargetFramework>
+    <RootNamespace>WowUI.Mobile</RootNamespace>
+    <Description>One-package WowUI mobile application host (Android / iOS): unified IWowUIBuilder generic host with DI, MobilePlatformHost, Impeller GPU backend, touch routing, safe-area/keyboard handling, and the .wowui source generator.</Description>
+    <PackageTags>wowui;mobile;android;ios;hosting;dependency-injection;gpu;impeller;aot;dotnet</PackageTags>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-android'">
+    <SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
+    <DefineConstants>$(DefineConstants);ANDROID</DefineConstants>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-ios'">
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <DefineConstants>$(DefineConstants);IOS</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Hosting\WowUI.Hosting.csproj" />
+    <ProjectReference Include="..\WowUI.Platform.Mobile\WowUI.Platform.Mobile.csproj" />
+    <ProjectReference Include="..\WowUI.Compiler\WowUI.Compiler.csproj"
+                      Private="false"
+                      PrivateAssets="none" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
+</Project>

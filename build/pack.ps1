@@ -266,13 +266,13 @@ $steps.Add(@{ Name = 'Verify nupkg layout'; Action = {
                 }
             }
 
-            # WowUI.Desktop must flow the .wowui source generator (analyzers + buildTransitive) to consumers.
-            if ($id -eq 'WowUI.Desktop') {
+            # WowUI.Desktop, WowUI.Mobile, and WowUI.Browser must flow the .wowui source generator (analyzers + buildTransitive) to consumers.
+            if ($id -eq 'WowUI.Desktop' -or $id -eq 'WowUI.Mobile' -or $id -eq 'WowUI.Browser') {
                 if ($nuspecText -notmatch '<dependency id="WowUI\.Compiler" version="[^"]+" include="All"') {
-                    return New-StepResult $false 'WowUI.Desktop nuspec must depend on WowUI.Compiler with include="All"' @($nuspecText)
+                    return New-StepResult $false "$id nuspec must depend on WowUI.Compiler with include=`"All`"" @($nuspecText)
                 }
                 if ($nuspecText -notmatch '<dependency id="Microsoft\.Extensions\.Hosting"') {
-                    return New-StepResult $false 'WowUI.Desktop nuspec must depend on Microsoft.Extensions.Hosting' @($nuspecText)
+                    return New-StepResult $false "$id nuspec must depend on Microsoft.Extensions.Hosting" @($nuspecText)
                 }
             }
 
