@@ -162,6 +162,20 @@ public sealed class XBubbleList : XDeclarativeComponentBase
     }
 
     /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        var messages = ResolveCurrentMessages();
+        _ = _autoScrollSignal.Value;
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.List,
+            name: "Messages",
+            value: messages.Count.ToString(CultureInfo.InvariantCulture));
+    }
+
+    /// <inheritdoc />
     protected override void BuildXStyles(StyleSheetBuilder css, in XThemeToken token)
     {
         var t = token;

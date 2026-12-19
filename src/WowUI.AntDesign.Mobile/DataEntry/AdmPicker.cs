@@ -374,7 +374,11 @@ public sealed class AdmPicker : AdmComponentBase
                 }).OnClick((RoutedEvent e) => e.StopPropagation())));
         });
 
-        return ConfigureRoot(root, defaultRole: SemanticsRole.Dialog, defaultNameGetter: () => Title ?? "Picker");
+        return ConfigureRoot(
+            root,
+            defaultRole: SemanticsRole.Dialog,
+            defaultNameGetter: () => Title ?? "Picker",
+            hiddenGetter: () => !Visible);
     }
 
     /// <inheritdoc />

@@ -69,6 +69,15 @@ public readonly struct InlineStyleBuilder(StyleDeclaration declaration) : IEquat
     public InlineStyleBuilder JustifyCenter() { _decl.JustifyContent = 1; return this; }
     public InlineStyleBuilder AlignCenter() { _decl.AlignItems = 2; return this; }
 
+    /// <summary>Sets the inherited CSS <c>direction</c> (<see cref="LayoutDirection.Ltr"/> or <see cref="LayoutDirection.Rtl"/>).</summary>
+    public InlineStyleBuilder Direction(LayoutDirection direction) { _decl.Direction = direction; return this; }
+
+    /// <summary>Sets the inherited CSS <c>direction: rtl</c>.</summary>
+    public InlineStyleBuilder Rtl() { _decl.Direction = LayoutDirection.Rtl; return this; }
+
+    /// <summary>Sets the inherited CSS <c>direction: ltr</c>.</summary>
+    public InlineStyleBuilder Ltr() { _decl.Direction = LayoutDirection.Ltr; return this; }
+
     public bool Equals(InlineStyleBuilder other) => ReferenceEquals(_decl, other._decl);
     public override bool Equals(object? obj) => obj is InlineStyleBuilder other && Equals(other);
     public override int GetHashCode() => _decl.GetHashCode();
@@ -901,6 +910,7 @@ public sealed class UiElement : UiNode
         copy.RotationDeg = source.RotationDeg;
         copy.JustifyContent = source.JustifyContent;
         copy.AlignItems = source.AlignItems;
+        copy.Direction = source.Direction;
         copy.BoxShadow = source.BoxShadow;
         copy.Transitions = source.Transitions;
         copy.Animation = source.Animation;

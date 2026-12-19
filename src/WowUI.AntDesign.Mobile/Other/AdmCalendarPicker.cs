@@ -427,7 +427,11 @@ public sealed class AdmCalendarPicker : AdmComponentBase
                 }).OnClick((RoutedEvent e) => e.StopPropagation())));
         });
 
-        return ConfigureRoot(root, defaultRole: SemanticsRole.Dialog, defaultNameGetter: () => Title ?? "CalendarPicker");
+        return ConfigureRoot(
+            root,
+            defaultRole: SemanticsRole.Dialog,
+            defaultNameGetter: () => Title ?? "CalendarPicker",
+            hiddenGetter: () => !Visible);
     }
 
     /// <inheritdoc />

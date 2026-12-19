@@ -9,7 +9,8 @@ public enum FontScriptCoverage : byte
     Cjk = 1 << 1,
     Monospace = 1 << 2,
     Symbol = 1 << 3,
-    All = Latin | Cjk | Monospace | Symbol
+    Emoji = 1 << 4,
+    All = Latin | Cjk | Monospace | Symbol | Emoji
 }
 
 /// <summary>
@@ -32,21 +33,22 @@ public sealed record FontRegistration(
 }
 
 /// <summary>
-/// Configuration for backend font registration, fallback chain ordering, and lazy CJK loading.
+/// Configuration for backend font registration, fallback chain ordering, and lazy CJK/emoji loading.
 /// </summary>
 public sealed class FontRegistryOptions
 {
     public const string DefaultSansFamily = "WowUISans";
     public const string DefaultCjkFamily = "WowUICjk";
     public const string DefaultMonoFamily = "WowUIMono";
+    public const string DefaultEmojiFamily = "WowUIEmoji";
 
-    private static readonly string[] DefaultFallbackList = [DefaultSansFamily, DefaultCjkFamily, DefaultMonoFamily];
+    private static readonly string[] DefaultFallbackList = [DefaultSansFamily, DefaultCjkFamily, DefaultMonoFamily, DefaultEmojiFamily];
 
-    /// <summary>Default configuration: eager system Latin + Mono fonts, lazy on-demand CJK font registration.</summary>
+    /// <summary>Default configuration: eager system Latin + Mono fonts, lazy on-demand CJK and color emoji font registration.</summary>
     public static FontRegistryOptions Default { get; } = new();
 
-    /// <summary>Eager configuration: loads all system fonts including CJK during backend attach (baseline comparison for TD-15).</summary>
-    public static FontRegistryOptions EagerSystemFonts { get; } = new() { LazyLoadCjkFonts = false };
+    /// <summary>Eager configuration: loads all system fonts including CJK and color emoji during backend attach (baseline comparison for TD-15).</summary>
+    public static FontRegistryOptions EagerSystemFonts { get; } = new() { LazyLoadCjkFonts = false, LazyLoadEmojiFonts = false };
 
     /// <summary>Primary sans-serif family alias used when no font family is specified.</summary>
     public string PrimaryFamily { get; init; } = DefaultSansFamily;
@@ -60,7 +62,13 @@ public sealed class FontRegistryOptions
     /// </summary>
     public bool LazyLoadCjkFonts { get; init; } = true;
 
-    /// <summary>When true, registers platform default system fonts (Segoe UI / Consolas / Microsoft YaHei on Windows).</summary>
+    /// <summary>
+    /// When true, large system color emoji font files (e.g. Segoe UI Emoji ~12.3 MB) are queued and registered on demand
+    /// only when emoji glyphs are first measured or drawn, keeping cold-start and non-emoji runs zero-I/O (TD-15).
+    /// </summary>
+    public bool LazyLoadEmojiFonts { get; init; } = true;
+
+    /// <summary>When true, registers platform default system fonts (Segoe UI / Consolas / Microsoft YaHei / Segoe UI Emoji on Windows).</summary>
     public bool IncludeSystemDefaultFonts { get; init; } = true;
 
     /// <summary>Optional application-supplied custom fonts (file paths or in-memory buffers).</summary>
@@ -68,7 +76,7 @@ public sealed class FontRegistryOptions
 }
 
 /// <summary>A contiguous slice of a text string bound to a resolved font family alias from the fallback chain.</summary>
-public readonly record struct ScriptFontRun(int Start, int Length, string FontFamily, bool RequiresCjk);
+public readonly record struct ScriptFontRun(int Start, int Length, string FontFamily, bool RequiresCjk, bool RequiresEmoji = false);
 
 /// <summary>
 /// Pure C#, Native-AOT-safe font fallback chain resolver and script-aware run segmenter.
@@ -114,6 +122,160 @@ public static class FontFallbackResolver
         return false;
     }
 
+    /// <summary>
+    /// Returns true if <paramref name="codepoint"/> is a Unicode emoji code point across supplementary emoji blocks
+    /// (<c>U+1F000..U+1FAFF</c>, including regional indicators <c>U+1F1E6..U+1F1FF</c>), BMP emoji symbols
+    /// (<c>U+2600..U+27BF</c>, technical emoji in <c>U+231A..U+23FA</c>, <c>U+2B50</c>, <c>U+2B55</c>, etc.).
+    /// Excludes CJK symbols (<c>U+3030</c>, <c>U+303D</c>, <c>U+3297</c>, <c>U+3299</c>) unless promoted by VS16,
+    /// text presentation selector VS15 (<c>U+FE0E</c>), and Latin punctuation (e.g. em-dash <c>U+2014</c>).
+    /// </summary>
+    public static bool IsEmojiCodePoint(int codepoint)
+    {
+        if ((uint)(codepoint - 0x1F000) <= (0x1FAFF - 0x1F000))
+        {
+            return true;
+        }
+
+        if ((uint)(codepoint - 0x2600) <= (0x27BF - 0x2600))
+        {
+            return true;
+        }
+
+        if ((uint)(codepoint - 0x231A) <= (0x23FA - 0x231A))
+        {
+            return codepoint <= 0x231B
+                || codepoint == 0x2328
+                || codepoint == 0x23CF
+                || (codepoint >= 0x23E9 && codepoint <= 0x23F3)
+                || codepoint >= 0x23F8;
+        }
+
+        return codepoint is 0x2B50 or 0x2B55 or 0x2B1B or 0x2B1C or 0x25FD or 0x25FE;
+    }
+
+    /// <summary>
+    /// Zero-allocation UTF-16 emoji grapheme cluster scanner. Returns the UTF-16 code unit length of the emoji cluster
+    /// starting at <paramref name="index"/>, or <c>0</c> if <paramref name="index"/> does not start an emoji sequence.
+    /// Handles surrogate pairs, keycap sequences (<c>[0-9#*]</c> + optional <c>U+FE0F</c> + <c>U+20E3</c>), regional
+    /// indicator flag pairs, VS16 (<c>U+FE0F</c>), Fitzpatrick skin tones (<c>U+1F3FB..U+1F3FF</c>), ZWJ (<c>U+200D</c>)
+    /// chains, and Unicode tag sequences (<c>U+E0020..U+E007F</c>), while excluding VS15 (<c>U+FE0E</c>) text presentation.
+    /// </summary>
+    public static int TryReadEmojiClusterLength(ReadOnlySpan<char> text, int index)
+    {
+        if (!TryDecodeCodePoint(text, index, out var firstCp, out var firstLen))
+        {
+            return 0;
+        }
+
+        // Keycap sequence: [0-9#*] + optional VS16 (U+FE0F) + Combining Enclosing Keycap (U+20E3)
+        if (IsKeycapBase(firstCp))
+        {
+            var keycapPos = index + firstLen;
+            if (keycapPos < text.Length && text[keycapPos] == '\uFE0F')
+            {
+                keycapPos++;
+            }
+            if (keycapPos < text.Length && text[keycapPos] == '\u20E3')
+            {
+                return (keycapPos + 1) - index;
+            }
+            return 0;
+        }
+
+        // Regional indicator flag pair (e.g. U+1F1FA U+1F1F8 -> US flag)
+        if (IsRegionalIndicator(firstCp))
+        {
+            var nextPos = index + firstLen;
+            if (TryDecodeCodePoint(text, nextPos, out var secondCp, out var secondLen) && IsRegionalIndicator(secondCp))
+            {
+                return (nextPos + secondLen) - index;
+            }
+            return firstLen;
+        }
+
+        var pos = index + firstLen;
+        if (IsEmojiCodePoint(firstCp))
+        {
+            // Explicit text presentation selector (VS15 U+FE0E) keeps the glyph in the text/Latin font.
+            if (pos < text.Length && text[pos] == '\uFE0E')
+            {
+                return 0;
+            }
+        }
+        else if (IsVs16PromotedEmojiBase(firstCp))
+        {
+            // Default-text symbols (e.g. U+3030, U+303D, U+3297, U+3299, ©, ®, ™) only route to emoji with VS16 (U+FE0F).
+            if (pos >= text.Length || text[pos] != '\uFE0F')
+            {
+                return 0;
+            }
+        }
+        else
+        {
+            return 0;
+        }
+
+        ConsumeEmojiExtenders(text, ref pos);
+
+        // Zero-Width Joiner (U+200D) chains (family, profession, rainbow flag, heart on fire, etc.)
+        while (pos < text.Length && text[pos] == '\u200D')
+        {
+            var afterZwj = pos + 1;
+            if (!TryDecodeCodePoint(text, afterZwj, out var joinedCp, out var joinedLen))
+            {
+                break;
+            }
+
+            var afterJoined = afterZwj + joinedLen;
+            var isValidJoinedEmoji = false;
+            if (IsEmojiCodePoint(joinedCp))
+            {
+                isValidJoinedEmoji = afterJoined >= text.Length || text[afterJoined] != '\uFE0E';
+            }
+            else if (IsVs16PromotedEmojiBase(joinedCp))
+            {
+                isValidJoinedEmoji = afterJoined < text.Length && text[afterJoined] == '\uFE0F';
+            }
+
+            if (!isValidJoinedEmoji)
+            {
+                break;
+            }
+
+            pos = afterJoined;
+            ConsumeEmojiExtenders(text, ref pos);
+        }
+
+        return pos - index;
+    }
+
+    /// <summary>Returns true if <paramref name="text"/> contains at least one emoji glyph or emoji sequence.</summary>
+    public static bool ContainsEmojiGlyph(ReadOnlySpan<char> text)
+    {
+        for (var i = 0; i < text.Length;)
+        {
+            var c = text[i];
+            if (c < 0x80)
+            {
+                // Fast ASCII skip: only digits '0'..'9', '#', '*' can begin a keycap emoji sequence.
+                if (IsKeycapBase(c) && i + 1 < text.Length && TryReadEmojiClusterLength(text, i) > 0)
+                {
+                    return true;
+                }
+                i++;
+                continue;
+            }
+
+            if (TryReadEmojiClusterLength(text, i) > 0)
+            {
+                return true;
+            }
+
+            i += char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]) ? 2 : 1;
+        }
+        return false;
+    }
+
     /// <summary>Normalizes a CSS generic font family name or quoted family token into a WowUI family alias.</summary>
     public static string NormalizeFamilyName(string rawName, string primaryFamily = FontRegistryOptions.DefaultSansFamily)
     {
@@ -141,6 +303,15 @@ public static class FontFallbackResolver
             || string.Equals(trimmed, "SimHei", StringComparison.OrdinalIgnoreCase))
         {
             return FontRegistryOptions.DefaultCjkFamily;
+        }
+
+        if (string.Equals(trimmed, "emoji", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "Segoe UI Emoji", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "Apple Color Emoji", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "Noto Color Emoji", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "Twemoji Mozilla", StringComparison.OrdinalIgnoreCase))
+        {
+            return FontRegistryOptions.DefaultEmojiFamily;
         }
 
         return trimmed;
@@ -254,9 +425,10 @@ public static class FontFallbackResolver
     }
 
     /// <summary>
-    /// Splits <paramref name="text"/> into minimal contiguous runs routed to the appropriate Latin, CJK, or
+    /// Splits <paramref name="text"/> into minimal contiguous runs routed to the appropriate Latin, CJK, Color Emoji, or
     /// Symbol/PUA icon family in the fallback chain so Latin glyphs keep crisp primary sans/mono faces,
-    /// CJK glyphs use the CJK fallback family, and explicit custom icon fonts / PUA glyphs route to their icon face.
+    /// CJK glyphs use the CJK fallback family, emoji clusters stay intact in the emoji fallback family,
+    /// and explicit custom icon fonts / PUA glyphs route to their icon face.
     /// </summary>
     public static void SegmentTextByScript(
         ReadOnlySpan<char> text,
@@ -277,7 +449,7 @@ public static class FontFallbackResolver
             {
                 var primaryCoverage = coverageLookup(primary);
                 if ((primaryCoverage & FontScriptCoverage.Symbol) != 0
-                    && (primaryCoverage & (FontScriptCoverage.Latin | FontScriptCoverage.Cjk | FontScriptCoverage.Monospace)) == 0)
+                    && (primaryCoverage & (FontScriptCoverage.Latin | FontScriptCoverage.Cjk | FontScriptCoverage.Monospace | FontScriptCoverage.Emoji)) == 0)
                 {
                     destination.Add(new ScriptFontRun(0, text.Length, primary, RequiresCjk: false));
                     return;
@@ -288,32 +460,73 @@ public static class FontFallbackResolver
         var latinFamily = ResolveFamilyForScript(fallbackChain, FontScriptCoverage.Latin, coverageLookup, defaultFamily);
         var cjkFamily = ResolveFamilyForScript(fallbackChain, FontScriptCoverage.Cjk, coverageLookup, latinFamily);
 
-        if (ContainsPrivateUseOrIconGlyph(text))
-        {
-            var symbolFamily = TryFindFamilyWithCoverage(fallbackChain, FontScriptCoverage.Symbol, coverageLookup) ?? latinFamily;
+        var hasIconGlyph = ContainsPrivateUseOrIconGlyph(text);
+        var hasEmojiGlyph = ContainsEmojiGlyph(text);
 
-            if (string.Equals(latinFamily, cjkFamily, StringComparison.OrdinalIgnoreCase)
+        if (hasIconGlyph || hasEmojiGlyph)
+        {
+            var symbolFamily = hasIconGlyph
+                ? (TryFindFamilyWithCoverage(fallbackChain, FontScriptCoverage.Symbol, coverageLookup) ?? latinFamily)
+                : latinFamily;
+            var emojiFamily = hasEmojiGlyph
+                ? (TryFindFamilyWithCoverage(fallbackChain, FontScriptCoverage.Emoji, coverageLookup) ?? latinFamily)
+                : latinFamily;
+
+            if (!hasEmojiGlyph
+                && string.Equals(latinFamily, cjkFamily, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(latinFamily, symbolFamily, StringComparison.OrdinalIgnoreCase))
             {
                 destination.Add(new ScriptFontRun(0, text.Length, latinFamily, ContainsCjkOrWideGlyph(text)));
                 return;
             }
 
-            var iconRunStart = 0;
-            ResolveCharRun(text[0], latinFamily, cjkFamily, symbolFamily, out var runFamily, out var runIsCjk);
-            for (var i = 1; i < text.Length; i++)
+            var clusterRunStart = 0;
+            ResolveClusterRun(
+                text,
+                0,
+                latinFamily,
+                cjkFamily,
+                symbolFamily,
+                emojiFamily,
+                hasIconGlyph,
+                hasEmojiGlyph,
+                out var runFamily,
+                out var runIsCjk,
+                out var runIsEmoji,
+                out var step);
+
+            var i = step;
+            while (i < text.Length)
             {
-                ResolveCharRun(text[i], latinFamily, cjkFamily, symbolFamily, out var charFamily, out var charIsCjk);
-                if (charIsCjk != runIsCjk || !string.Equals(charFamily, runFamily, StringComparison.OrdinalIgnoreCase))
+                ResolveClusterRun(
+                    text,
+                    i,
+                    latinFamily,
+                    cjkFamily,
+                    symbolFamily,
+                    emojiFamily,
+                    hasIconGlyph,
+                    hasEmojiGlyph,
+                    out var charFamily,
+                    out var charIsCjk,
+                    out var charIsEmoji,
+                    out step);
+
+                if (charIsCjk != runIsCjk
+                    || charIsEmoji != runIsEmoji
+                    || !string.Equals(charFamily, runFamily, StringComparison.OrdinalIgnoreCase))
                 {
-                    destination.Add(new ScriptFontRun(iconRunStart, i - iconRunStart, runFamily, runIsCjk));
-                    iconRunStart = i;
+                    destination.Add(new ScriptFontRun(clusterRunStart, i - clusterRunStart, runFamily, runIsCjk, runIsEmoji));
+                    clusterRunStart = i;
                     runFamily = charFamily;
                     runIsCjk = charIsCjk;
+                    runIsEmoji = charIsEmoji;
                 }
+
+                i += step;
             }
 
-            destination.Add(new ScriptFontRun(iconRunStart, text.Length - iconRunStart, runFamily, runIsCjk));
+            destination.Add(new ScriptFontRun(clusterRunStart, text.Length - clusterRunStart, runFamily, runIsCjk, runIsEmoji));
             return;
         }
 
@@ -343,7 +556,8 @@ public static class FontFallbackResolver
     private static bool IsBuiltInDefaultFamily(string family)
         => string.Equals(family, FontRegistryOptions.DefaultSansFamily, StringComparison.OrdinalIgnoreCase)
             || string.Equals(family, FontRegistryOptions.DefaultCjkFamily, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(family, FontRegistryOptions.DefaultMonoFamily, StringComparison.OrdinalIgnoreCase);
+            || string.Equals(family, FontRegistryOptions.DefaultMonoFamily, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(family, FontRegistryOptions.DefaultEmojiFamily, StringComparison.OrdinalIgnoreCase);
 
     private static string? TryFindFamilyWithCoverage(
         IReadOnlyList<string> fallbackChain,
@@ -362,28 +576,137 @@ public static class FontFallbackResolver
         return null;
     }
 
-    private static void ResolveCharRun(
-        char ch,
+    private static void ResolveClusterRun(
+        ReadOnlySpan<char> text,
+        int index,
         string latinFamily,
         string cjkFamily,
         string symbolFamily,
+        string emojiFamily,
+        bool hasIconGlyph,
+        bool hasEmojiGlyph,
         out string family,
-        out bool requiresCjk)
+        out bool requiresCjk,
+        out bool requiresEmoji,
+        out int length)
     {
-        if (IsPrivateUseOrIconGlyph(ch))
+        if (hasEmojiGlyph)
+        {
+            var emojiLen = TryReadEmojiClusterLength(text, index);
+            if (emojiLen > 0)
+            {
+                family = emojiFamily;
+                requiresCjk = false;
+                requiresEmoji = true;
+                length = emojiLen;
+                return;
+            }
+        }
+
+        var ch = text[index];
+        length = char.IsHighSurrogate(ch) && index + 1 < text.Length && char.IsLowSurrogate(text[index + 1]) ? 2 : 1;
+
+        if (hasIconGlyph && IsPrivateUseOrIconGlyph(ch))
         {
             family = symbolFamily;
             requiresCjk = false;
+            requiresEmoji = false;
         }
         else if (IsCjkOrWideChar(ch))
         {
             family = cjkFamily;
             requiresCjk = true;
+            requiresEmoji = false;
         }
         else
         {
             family = latinFamily;
             requiresCjk = false;
+            requiresEmoji = false;
+        }
+    }
+
+    private static bool TryDecodeCodePoint(ReadOnlySpan<char> text, int index, out int codepoint, out int charLen)
+    {
+        if ((uint)index >= (uint)text.Length)
+        {
+            codepoint = 0;
+            charLen = 0;
+            return false;
+        }
+
+        var c0 = text[index];
+        if (char.IsHighSurrogate(c0))
+        {
+            if (index + 1 < text.Length && char.IsLowSurrogate(text[index + 1]))
+            {
+                codepoint = char.ConvertToUtf32(c0, text[index + 1]);
+                charLen = 2;
+                return true;
+            }
+
+            codepoint = 0;
+            charLen = 0;
+            return false;
+        }
+
+        if (char.IsLowSurrogate(c0))
+        {
+            codepoint = 0;
+            charLen = 0;
+            return false;
+        }
+
+        codepoint = c0;
+        charLen = 1;
+        return true;
+    }
+
+    private static bool IsKeycapBase(int cp) => (cp >= '0' && cp <= '9') || cp == '#' || cp == '*';
+
+    private static bool IsRegionalIndicator(int cp) => (uint)(cp - 0x1F1E6) <= (0x1F1FF - 0x1F1E6);
+
+    private static bool IsSkinToneModifier(int cp) => (uint)(cp - 0x1F3FB) <= (0x1F3FF - 0x1F3FB);
+
+    private static bool IsVs16PromotedEmojiBase(int cp)
+        => cp is 0x00A9 or 0x00AE or 0x203C or 0x2049 or 0x2122 or 0x2139 or 0x24C2
+            or 0x25AA or 0x25AB or 0x25B6 or 0x25C0 or 0x25FB or 0x25FC
+            or 0x2934 or 0x2935 or 0x3030 or 0x303D or 0x3297 or 0x3299
+            || (cp >= 0x2194 && cp <= 0x2199)
+            || cp is 0x21A9 or 0x21AA
+            || (cp >= 0x2B05 && cp <= 0x2B07);
+
+    private static void ConsumeEmojiExtenders(ReadOnlySpan<char> text, ref int pos)
+    {
+        while (pos < text.Length)
+        {
+            if (text[pos] == '\uFE0F')
+            {
+                pos++;
+                continue;
+            }
+
+            if (TryDecodeCodePoint(text, pos, out var modCp, out var modLen))
+            {
+                if (IsSkinToneModifier(modCp))
+                {
+                    pos += modLen;
+                    continue;
+                }
+
+                // Unicode tag sequences (e.g. England/Scotland/Wales subdivision flags: U+E0020..U+E007E terminated by U+E007F)
+                if ((uint)(modCp - 0xE0020) <= (0xE007F - 0xE0020))
+                {
+                    pos += modLen;
+                    if (modCp == 0xE007F)
+                    {
+                        break;
+                    }
+                    continue;
+                }
+            }
+
+            break;
         }
     }
 }

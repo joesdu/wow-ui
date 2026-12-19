@@ -139,6 +139,13 @@ public enum RenderExecutionMode : byte
     DualThreadPipelined = 1
 }
 
+/// <summary>Inherited inline layout direction (CSS <c>direction: ltr | rtl</c>) shared by Style, Flexbox/Grid layout, and i18n.</summary>
+public enum LayoutDirection : byte
+{
+    Ltr = 0,
+    Rtl = 1
+}
+
 public readonly record struct LayoutRect(float X, float Y, float Width, float Height)
 {
     public float Right => X + Width;

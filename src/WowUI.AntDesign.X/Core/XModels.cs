@@ -246,6 +246,20 @@ public sealed record XLocale(
         DropFilesDescription: "点击或拖拽文件作为上下文附件",
         PinnedGroupText: "置顶对话",
         DefaultGroupText: "历史对话");
+
+    /// <summary>Resolves the closest built-in <see cref="XLocale"/> preset for a BCP-47 <paramref name="culture"/> tag.</summary>
+    public static XLocale FromCulture(string? culture)
+    {
+        if (string.IsNullOrWhiteSpace(culture))
+        {
+            return EnUS;
+        }
+
+        var span = culture.AsSpan().Trim();
+        var sep = span.IndexOfAny('-', '_');
+        var primary = sep >= 0 ? span[..sep] : span;
+        return primary.Equals("zh", StringComparison.OrdinalIgnoreCase) ? ZhCN : EnUS;
+    }
 }
 
 /// <summary>Represents a single conversation session entry in <see cref="XConversations"/>.</summary>

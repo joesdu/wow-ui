@@ -361,6 +361,7 @@ public sealed class WowUIBrowserSession : IDisposable
         var rootStyle = new StyleDeclaration { Width = width, Height = height };
         if (Context.Background is { } bg) rootStyle.Background = bg;
         if (Context.Foreground is { } fg) rootStyle.Color = fg;
+        if (Context.Direction is { } dir) rootStyle.Direction = dir;
         StyleResolver.SetInlineStyle(Arena, Context.Root, rootStyle);
 
         if (_options.StretchRootToViewport && RootComponent is { RootNode: var node } && !node.IsNone && Arena.IsAlive(node))

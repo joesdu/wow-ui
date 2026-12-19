@@ -16,6 +16,10 @@ public abstract class Web3DeclarativeComponentBase : DeclarativeComponent, IAntd
 {
     private readonly List<IScopedStateSlot> _stateSlots = new(8);
     private readonly Web3State<Web3Context?> _explicitContext;
+    private readonly Web3State<string?> _ariaLabel;
+    private readonly Web3State<string?> _ariaHelpText;
+    private readonly Web3State<SemanticsRole?> _ariaRole;
+    private readonly Web3State<bool> _ariaHidden;
     private NodeArena? _arena;
     private Web3Context? _capturedContext;
     private ResolvedTheme _lastTheme;
@@ -23,11 +27,16 @@ public abstract class Web3DeclarativeComponentBase : DeclarativeComponent, IAntd
     private ConfigProvider? _lastConfig;
     private bool _hasTheme;
     private ReactiveEffect? _configThemeEffect;
+    private ReactiveEffect? _semanticsEffect;
 
     /// <summary>Initializes shared mount-scoped state tracking for declarative Ant Design Web3 components.</summary>
     protected Web3DeclarativeComponentBase()
     {
         _explicitContext = CreateState<Web3Context?>(null);
+        _ariaLabel = CreateState<string?>(null);
+        _ariaHelpText = CreateState<string?>(null);
+        _ariaRole = CreateState<SemanticsRole?>(null);
+        _ariaHidden = CreateState(false);
     }
 
     /// <summary>Optional explicit <see cref="ConfigProvider"/> bound to this component.</summary>
@@ -38,6 +47,34 @@ public abstract class Web3DeclarativeComponentBase : DeclarativeComponent, IAntd
     {
         get => _explicitContext.Value;
         set => _explicitContext.Value = value;
+    }
+
+    /// <summary>Optional accessible name exposed to assistive technologies via <see cref="SemanticsTree"/>.</summary>
+    public string? AriaLabel
+    {
+        get => _ariaLabel.Value;
+        set => _ariaLabel.Value = value;
+    }
+
+    /// <summary>Optional accessible description/help text exposed via <see cref="SemanticsTree"/>.</summary>
+    public string? AriaHelpText
+    {
+        get => _ariaHelpText.Value;
+        set => _ariaHelpText.Value = value;
+    }
+
+    /// <summary>Optional explicit <see cref="SemanticsRole"/> overriding the component's default accessible role.</summary>
+    public SemanticsRole? AriaRole
+    {
+        get => _ariaRole.Value;
+        set => _ariaRole.Value = value;
+    }
+
+    /// <summary>When true, prunes this component's subtree from the <see cref="SemanticsTree"/> snapshot.</summary>
+    public bool AriaHidden
+    {
+        get => _ariaHidden.Value;
+        set => _ariaHidden.Value = value;
     }
 
     /// <summary>Active <see cref="NodeArena"/> while mounted, or <see langword="null"/> when unmounted.</summary>
@@ -165,6 +202,84 @@ public abstract class Web3DeclarativeComponentBase : DeclarativeComponent, IAntd
     {
     }
 
+    /// <summary>
+    /// Applies accessible semantics to <paramref name="node"/> while honoring explicit <see cref="AriaRole"/>,
+    /// <see cref="AriaLabel"/>, <see cref="AriaHelpText"/>, and <see cref="AriaHidden"/> overrides set by callers.
+    /// </summary>
+    protected void ApplyRootSemantics(
+        NodeArena arena,
+        NodeId node,
+        SemanticsRole? role = null,
+        string? name = null,
+        string? value = null,
+        string? helpText = null,
+        bool? isEnabled = null,
+        bool? isFocusable = null,
+        bool? isFocused = null,
+        bool? isChecked = null,
+        bool? isHidden = null)
+    {
+        if (node.IsNone || !arena.IsAlive(node))
+        {
+            return;
+        }
+
+        var explicitRole = AriaRole;
+        var explicitLabel = AriaLabel;
+        var explicitHelp = AriaHelpText;
+        var explicitHidden = AriaHidden;
+
+        SemanticsTree.SetSemantics(
+            arena,
+            node,
+            role: explicitRole ?? role,
+            name: explicitLabel ?? name,
+            value: value,
+            helpText: explicitHelp ?? helpText,
+            isEnabled: isEnabled,
+            isFocusable: isFocusable,
+            isFocused: isFocused,
+            isChecked: isChecked,
+            isHidden: explicitHidden ? true : isHidden);
+    }
+
+    /// <summary>
+    /// Synchronizes this component's accessibility metadata into <see cref="SemanticsTree"/>.
+    /// Executed reactively via a mount-scoped <see cref="ReactiveEffect"/> while mounted.
+    /// </summary>
+    protected virtual void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        if (rootNode.IsNone || !arena.IsAlive(rootNode))
+        {
+            return;
+        }
+
+        var explicitRole = AriaRole;
+        var explicitLabel = AriaLabel;
+        var explicitHelp = AriaHelpText;
+        var explicitHidden = AriaHidden;
+        if (!explicitRole.HasValue && explicitLabel is null && explicitHelp is null && !explicitHidden)
+        {
+            return;
+        }
+
+        if (SemanticsTree.TryGetOverride(arena, rootNode, out var existing))
+        {
+            var merged = existing with
+            {
+                Role = explicitRole ?? existing.Role,
+                Name = explicitLabel ?? existing.Name,
+                HelpText = explicitHelp ?? existing.HelpText,
+                IsHidden = explicitHidden ? true : existing.IsHidden
+            };
+            SemanticsTree.SetSemantics(arena, rootNode, in merged);
+        }
+        else
+        {
+            ApplyRootSemantics(arena, rootNode);
+        }
+    }
+
     /// <inheritdoc />
     protected sealed override void BuildStyles(StyleSheetBuilder css, in AliasToken token)
     {
@@ -197,12 +312,15 @@ public abstract class Web3DeclarativeComponentBase : DeclarativeComponent, IAntd
 
             BindConfigTheme(arena, RootNode);
             OnWeb3Mounted(arena);
+            BindSemantics(arena, RootNode);
         }
     }
 
     /// <inheritdoc />
     protected override void OnUnmounting()
     {
+        _semanticsEffect?.Dispose();
+        _semanticsEffect = null;
         _configThemeEffect?.Dispose();
         _configThemeEffect = null;
 
@@ -217,6 +335,19 @@ public abstract class Web3DeclarativeComponentBase : DeclarativeComponent, IAntd
         _hasTheme = false;
         _arena = null;
         base.OnUnmounting();
+    }
+
+    /// <inheritdoc />
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _semanticsEffect?.Dispose();
+            _semanticsEffect = null;
+            _configThemeEffect?.Dispose();
+            _configThemeEffect = null;
+        }
+        base.Dispose(disposing);
     }
 
     /// <summary>Applies <paramref name="theme"/> or <paramref name="config"/> to an optional child component.</summary>
@@ -259,6 +390,20 @@ public abstract class Web3DeclarativeComponentBase : DeclarativeComponent, IAntd
             ApplyChildTheme(children[i], arena, in theme, cache, config);
         }
         OnCascadeChildThemes(arena, in theme, cache, config);
+    }
+
+    private void BindSemantics(NodeArena arena, NodeId rootNode)
+    {
+        _semanticsEffect?.Dispose();
+        _semanticsEffect = new ReactiveEffect(() =>
+        {
+            if (!arena.IsAlive(rootNode))
+            {
+                return;
+            }
+
+            SyncSemantics(arena, rootNode);
+        }, ReactiveScheduler.Current);
     }
 
     private void BindConfigTheme(NodeArena arena, NodeId rootNode)

@@ -6,7 +6,7 @@ namespace WowUI.Rendering.Web;
 
 /// <summary>
 /// Manages Skia <see cref="SKTypeface"/> instances, web font byte buffers, system font discovery,
-/// script-aware CJK fallback, and lazy on-demand font loading for <see cref="SkiaWasmRenderBackend"/>.
+/// script-aware CJK and color emoji fallback, and lazy on-demand font loading for <see cref="SkiaWasmRenderBackend"/>.
 /// </summary>
 public sealed class SkiaFontManager : IDisposable
 {
@@ -25,10 +25,11 @@ public sealed class SkiaFontManager : IDisposable
     private readonly HashSet<string> _loadedFamilies = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, FontScriptCoverage> _familyCoverage = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<FontRegistration> _deferred = new();
-    private readonly Dictionary<(string Family, int Weight, TextFontStyle Style, bool PreferCjk), SKTypeface> _resolveCache = new();
+    private readonly Dictionary<(string Family, int Weight, TextFontStyle Style, bool PreferCjk, bool PreferEmoji), SKTypeface> _resolveCache = new();
 
     private long _fontEpoch = 1;
     private bool _cjkLoaded;
+    private bool _emojiLoaded;
     private double _lazyLoadMs;
     private long _lazyBytesLoaded;
     private int _lazyFontsLoaded;
@@ -66,6 +67,12 @@ public sealed class SkiaFontManager : IDisposable
     public bool IsCjkLoaded
     {
         get { lock (_lock) { return _cjkLoaded; } }
+    }
+
+    /// <summary>True once at least one color emoji-capable font face has been loaded.</summary>
+    public bool IsEmojiLoaded
+    {
+        get { lock (_lock) { return _emojiLoaded; } }
     }
 
     /// <summary>Cumulative milliseconds spent loading deferred fonts on demand.</summary>
@@ -172,11 +179,16 @@ public sealed class SkiaFontManager : IDisposable
     /// Materializes any deferred fonts needed by <paramref name="text"/> or explicitly named in <paramref name="fallbackChain"/>.
     /// Returns true when at least one new face was loaded.
     /// </summary>
-    public bool EnsureFontsLoadedFor(ReadOnlySpan<char> text, IReadOnlyList<string>? fallbackChain = null, bool forceCjk = false)
+    public bool EnsureFontsLoadedFor(
+        ReadOnlySpan<char> text,
+        IReadOnlyList<string>? fallbackChain = null,
+        bool forceCjk = false,
+        bool forceEmoji = false)
     {
         if (_disposed) return false;
         var needsCjk = forceCjk || FontFallbackResolver.ContainsCjkOrWideGlyph(text);
-        if (!needsCjk && (fallbackChain is null || fallbackChain.Count == 0))
+        var needsEmoji = forceEmoji || FontFallbackResolver.ContainsEmojiGlyph(text);
+        if (!needsCjk && !needsEmoji && (fallbackChain is null || fallbackChain.Count == 0))
         {
             return false;
         }
@@ -189,7 +201,7 @@ public sealed class SkiaFontManager : IDisposable
             for (var i = _deferred.Count - 1; i >= 0; i--)
             {
                 var reg = _deferred[i];
-                if (!ShouldMaterialize(reg, needsCjk, fallbackChain))
+                if (!ShouldMaterialize(reg, needsCjk, needsEmoji, fallbackChain))
                 {
                     continue;
                 }
@@ -216,7 +228,11 @@ public sealed class SkiaFontManager : IDisposable
 
     /// <summary>Forces loading of any deferred CJK fonts immediately.</summary>
     public bool EnsureCjkFontsLoaded()
-        => EnsureFontsLoadedFor(ReadOnlySpan<char>.Empty, fallbackChain: null, forceCjk: true) || IsCjkLoaded;
+        => EnsureFontsLoadedFor(ReadOnlySpan<char>.Empty, fallbackChain: null, forceCjk: true, forceEmoji: false) || IsCjkLoaded;
+
+    /// <summary>Forces loading of any deferred color emoji fonts immediately.</summary>
+    public bool EnsureEmojiFontsLoaded()
+        => EnsureFontsLoadedFor(ReadOnlySpan<char>.Empty, fallbackChain: null, forceCjk: false, forceEmoji: true) || IsEmojiLoaded;
 
     /// <summary>
     /// Resolves the closest matching <see cref="SKTypeface"/> for <paramref name="family"/>, <paramref name="fontWeight"/>,
@@ -226,14 +242,15 @@ public sealed class SkiaFontManager : IDisposable
         string? family,
         int fontWeight = 400,
         TextFontStyle fontStyle = TextFontStyle.Normal,
-        bool preferCjk = false)
+        bool preferCjk = false,
+        bool preferEmoji = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var normalizedFamily = string.IsNullOrWhiteSpace(family)
             ? _options.PrimaryFamily
             : FontFallbackResolver.NormalizeFamilyName(family, _options.PrimaryFamily);
         var clampedWeight = fontWeight > 0 ? Math.Clamp(fontWeight, 100, 900) : 400;
-        var cacheKey = (normalizedFamily, clampedWeight, fontStyle, preferCjk);
+        var cacheKey = (normalizedFamily, clampedWeight, fontStyle, preferCjk, preferEmoji);
 
         lock (_lock)
         {
@@ -243,7 +260,7 @@ public sealed class SkiaFontManager : IDisposable
                 return cached;
             }
 
-            var resolved = ResolveTypefaceCoreLocked(normalizedFamily, clampedWeight, fontStyle, preferCjk);
+            var resolved = ResolveTypefaceCoreLocked(normalizedFamily, clampedWeight, fontStyle, preferCjk, preferEmoji);
             if (_resolveCache.Count > 256)
             {
                 _resolveCache.Clear();
@@ -370,6 +387,8 @@ public sealed class SkiaFontManager : IDisposable
                     {
                         TryAddSystemFont(list, fontsDir, "simhei.ttf", FontRegistryOptions.DefaultCjkFamily, _options.LazyLoadCjkFonts, FontScriptCoverage.Cjk | FontScriptCoverage.Latin, 400, TextFontStyle.Normal);
                     }
+
+                    TryAddSystemFont(list, fontsDir, "seguiemj.ttf", FontRegistryOptions.DefaultEmojiFamily, _options.LazyLoadEmojiFonts, FontScriptCoverage.Emoji, 400, TextFontStyle.Normal);
                 }
             }
             else if (OperatingSystem.IsMacOS())
@@ -377,6 +396,7 @@ public sealed class SkiaFontManager : IDisposable
                 TryAddFirstExisting(list, ["/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/HelveticaNeue.ttc", "/Library/Fonts/Arial.ttf"], primary, false, FontScriptCoverage.Latin, 400, TextFontStyle.Normal);
                 TryAddFirstExisting(list, ["/System/Library/Fonts/Menlo.ttc", "/System/Library/Fonts/SFNSMono.ttf"], FontRegistryOptions.DefaultMonoFamily, false, FontScriptCoverage.Monospace | FontScriptCoverage.Latin, 400, TextFontStyle.Normal);
                 TryAddFirstExisting(list, ["/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/STHeiti Medium.ttc"], FontRegistryOptions.DefaultCjkFamily, _options.LazyLoadCjkFonts, FontScriptCoverage.Cjk | FontScriptCoverage.Latin, 400, TextFontStyle.Normal);
+                TryAddFirstExisting(list, ["/System/Library/Fonts/Apple Color Emoji.ttc"], FontRegistryOptions.DefaultEmojiFamily, _options.LazyLoadEmojiFonts, FontScriptCoverage.Emoji, 400, TextFontStyle.Normal);
             }
             else if (OperatingSystem.IsLinux())
             {
@@ -384,6 +404,22 @@ public sealed class SkiaFontManager : IDisposable
                 TryAddFirstExisting(list, ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"], primary, false, FontScriptCoverage.Latin, 700, TextFontStyle.Normal);
                 TryAddFirstExisting(list, ["/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", "/usr/share/fonts/TTF/DejaVuSansMono.ttf"], FontRegistryOptions.DefaultMonoFamily, false, FontScriptCoverage.Monospace | FontScriptCoverage.Latin, 400, TextFontStyle.Normal);
                 TryAddFirstExisting(list, ["/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"], FontRegistryOptions.DefaultCjkFamily, _options.LazyLoadCjkFonts, FontScriptCoverage.Cjk | FontScriptCoverage.Latin, 400, TextFontStyle.Normal);
+                TryAddFirstExisting(
+                    list,
+                    [
+                        "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+                        "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+                        "/usr/share/fonts/google-noto-emoji-fonts/NotoColorEmoji.ttf",
+                        "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",
+                        "/usr/share/fonts/truetype/emoji/NotoColorEmoji.ttf",
+                        "/usr/share/fonts/TTF/NotoColorEmoji.ttf",
+                        "/usr/share/fonts/truetype/twemoji/TwemojiMozilla.ttf"
+                    ],
+                    FontRegistryOptions.DefaultEmojiFamily,
+                    _options.LazyLoadEmojiFonts,
+                    FontScriptCoverage.Emoji,
+                    400,
+                    TextFontStyle.Normal);
             }
         }
 
@@ -398,8 +434,34 @@ public sealed class SkiaFontManager : IDisposable
         return list;
     }
 
-    private SKTypeface ResolveTypefaceCoreLocked(string family, int weight, TextFontStyle style, bool preferCjk)
+    private SKTypeface ResolveTypefaceCoreLocked(string family, int weight, TextFontStyle style, bool preferCjk, bool preferEmoji)
     {
+        if (preferEmoji)
+        {
+            if (_familyCoverage.TryGetValue(family, out var cov) && (cov & FontScriptCoverage.Emoji) != 0)
+            {
+                var emojiBest = FindBestRegisteredFaceLocked(family, weight, style);
+                if (emojiBest is not null) return emojiBest;
+            }
+
+            var defaultEmojiFace = FindBestRegisteredFaceLocked(FontRegistryOptions.DefaultEmojiFamily, weight, style);
+            if (defaultEmojiFace is not null) return defaultEmojiFace;
+
+            for (var i = 0; i < _faces.Count; i++)
+            {
+                if ((_faces[i].Coverage & FontScriptCoverage.Emoji) != 0)
+                {
+                    return _faces[i].Typeface;
+                }
+            }
+
+            if (!OperatingSystem.IsBrowser())
+            {
+                var emojiMatched = TryMatchSystemFamilyLocked(FontRegistryOptions.DefaultEmojiFamily, ToSkFontStyle(weight, style));
+                if (emojiMatched is not null) return emojiMatched;
+            }
+        }
+
         var best = FindBestRegisteredFaceLocked(family, weight, style);
         if (best is not null)
         {
@@ -476,6 +538,7 @@ public sealed class SkiaFontManager : IDisposable
             FontRegistryOptions.DefaultSansFamily => OperatingSystem.IsWindows() ? "Segoe UI" : OperatingSystem.IsMacOS() ? "Helvetica Neue" : "DejaVu Sans",
             FontRegistryOptions.DefaultMonoFamily => OperatingSystem.IsWindows() ? "Consolas" : OperatingSystem.IsMacOS() ? "Menlo" : "DejaVu Sans Mono",
             FontRegistryOptions.DefaultCjkFamily => OperatingSystem.IsWindows() ? "Microsoft YaHei" : OperatingSystem.IsMacOS() ? "PingFang SC" : "Noto Sans CJK SC",
+            FontRegistryOptions.DefaultEmojiFamily => OperatingSystem.IsWindows() ? "Segoe UI Emoji" : OperatingSystem.IsMacOS() ? "Apple Color Emoji" : "Noto Color Emoji",
             _ => family
         };
 
@@ -488,6 +551,7 @@ public sealed class SkiaFontManager : IDisposable
             if (!string.Equals(family, _options.PrimaryFamily, StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(family, FontRegistryOptions.DefaultMonoFamily, StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(family, FontRegistryOptions.DefaultCjkFamily, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(family, FontRegistryOptions.DefaultEmojiFamily, StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(tf.FamilyName, queryName, StringComparison.OrdinalIgnoreCase))
             {
                 tf.Dispose();
@@ -496,7 +560,10 @@ public sealed class SkiaFontManager : IDisposable
 
             var weight = skStyle.Weight;
             var style = skStyle.Slant == SKFontStyleSlant.Italic ? TextFontStyle.Italic : TextFontStyle.Normal;
-            _faces.Add(new FaceEntry(family, weight, style, FontScriptCoverage.All, tf, OwnsTypeface: true));
+            var coverage = string.Equals(family, FontRegistryOptions.DefaultEmojiFamily, StringComparison.OrdinalIgnoreCase)
+                ? FontScriptCoverage.Emoji
+                : FontScriptCoverage.All;
+            _faces.Add(new FaceEntry(family, weight, style, coverage, tf, OwnsTypeface: true));
             return tf;
         }
         catch
@@ -542,6 +609,10 @@ public sealed class SkiaFontManager : IDisposable
         if ((reg.ScriptCoverage & FontScriptCoverage.Cjk) != 0)
         {
             _cjkLoaded = true;
+        }
+        if ((reg.ScriptCoverage & FontScriptCoverage.Emoji) != 0)
+        {
+            _emojiLoaded = true;
         }
 
         return true;
@@ -623,9 +694,14 @@ public sealed class SkiaFontManager : IDisposable
         }
     }
 
-    private static bool ShouldMaterialize(FontRegistration reg, bool needsCjk, IReadOnlyList<string>? fallbackChain)
+    private static bool ShouldMaterialize(FontRegistration reg, bool needsCjk, bool needsEmoji, IReadOnlyList<string>? fallbackChain)
     {
         if (needsCjk && (reg.ScriptCoverage & FontScriptCoverage.Cjk) != 0)
+        {
+            return true;
+        }
+
+        if (needsEmoji && (reg.ScriptCoverage & FontScriptCoverage.Emoji) != 0)
         {
             return true;
         }
@@ -639,7 +715,7 @@ public sealed class SkiaFontManager : IDisposable
                     continue;
                 }
 
-                if ((reg.ScriptCoverage & FontScriptCoverage.Cjk) == 0 || i == 0)
+                if ((reg.ScriptCoverage & (FontScriptCoverage.Cjk | FontScriptCoverage.Emoji)) == 0 || i == 0)
                 {
                     return true;
                 }

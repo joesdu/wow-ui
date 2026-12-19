@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using WowUI.AntDesign;
 using WowUI.Core;
+using WowUI.Hosting;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -110,11 +111,23 @@ public sealed class XConfigContext
         return TryGetCurrent(arena);
     }
 
-    /// <summary>Returns the active <see cref="XLocale"/> for <paramref name="arena"/> and optional <paramref name="node"/> (defaults to <see cref="XLocale.EnUS"/>).</summary>
+    /// <summary>Returns the active <see cref="XLocale"/> for <paramref name="arena"/> and optional <paramref name="node"/> (falls back to ambient <see cref="IWowLocalizer"/> or <see cref="XLocale.EnUS"/>).</summary>
     public static XLocale GetLocale(NodeArena? arena, NodeId node = default)
-        => arena is not null
-            ? ((node.IsNone ? TryGetCurrent(arena) : TryGetForNode(arena, node))?.Locale ?? XLocale.EnUS)
-            : XLocale.EnUS;
+    {
+        if (arena is null)
+        {
+            return XLocale.EnUS;
+        }
+
+        var ctx = node.IsNone ? TryGetCurrent(arena) : TryGetForNode(arena, node);
+        if (ctx is not null)
+        {
+            return ctx.Locale;
+        }
+
+        var localizer = node.IsNone ? LocalizationAmbient.TryGet(arena) : LocalizationAmbient.TryGetForNode(arena, node);
+        return localizer is not null ? XLocale.FromCulture(localizer.Culture) : XLocale.EnUS;
+    }
 
     /// <summary>Returns the active <see cref="XThemeToken"/> for <paramref name="arena"/> and optional <paramref name="node"/>.</summary>
     public static XThemeToken GetXToken(NodeArena? arena, NodeId node = default)
@@ -240,7 +253,9 @@ public partial class XProvider
         }
         Config = provider;
 
-        var effectiveLocale = Locale ?? parentCtx?.Locale ?? XLocale.EnUS;
+        var effectiveLocale = Locale
+            ?? parentCtx?.Locale
+            ?? (LocalizationAmbient.TryGet(arena) is { } loc ? XLocale.FromCulture(loc.Culture) : XLocale.EnUS);
         var effectiveAvatar = DefaultBubbleAvatar ?? parentCtx?.DefaultBubbleAvatar;
         var effectivePatch = XToken.HasAnyOverride ? XToken : (parentCtx?.XTokenPatch ?? default);
 

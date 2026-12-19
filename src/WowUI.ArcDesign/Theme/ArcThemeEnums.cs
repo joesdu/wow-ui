@@ -223,4 +223,45 @@ public sealed record ArcLocale(
         PrevText: "上一页",
         NextText: "下一页",
         SelectPlaceholder: "请选择...");
+
+    /// <summary>Arabic (ar-SA) right-to-left Arc Design locale.</summary>
+    public static readonly ArcLocale ArSA = new(
+        Tag: "ar-SA",
+        OkText: "موافق",
+        CancelText: "إلغاء",
+        ConfirmText: "تأكيد",
+        CloseText: "إغلاق",
+        ClearText: "مسح",
+        SearchPlaceholder: "بحث...",
+        EmptyText: "لا توجد بيانات",
+        LoadingText: "جارٍ التحميل...",
+        CopiedText: "تم النسخ",
+        CopyText: "نسخ",
+        TodayText: "اليوم",
+        NowText: "الآن",
+        PrevText: "السابق",
+        NextText: "التالي",
+        SelectPlaceholder: "اختر...");
+
+    /// <summary>Resolves the closest built-in <see cref="ArcLocale"/> preset for a BCP-47 <paramref name="culture"/> tag.</summary>
+    public static ArcLocale FromCulture(string? culture)
+    {
+        if (string.IsNullOrWhiteSpace(culture))
+        {
+            return EnUS;
+        }
+
+        var span = culture.AsSpan().Trim();
+        var sep = span.IndexOfAny('-', '_');
+        var primary = sep >= 0 ? span[..sep] : span;
+        if (primary.Equals("zh", StringComparison.OrdinalIgnoreCase))
+        {
+            return ZhCN;
+        }
+        if (primary.Equals("ar", StringComparison.OrdinalIgnoreCase))
+        {
+            return ArSA;
+        }
+        return EnUS;
+    }
 }

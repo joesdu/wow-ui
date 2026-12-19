@@ -100,6 +100,7 @@ public partial class AdmActionSheet
             rootNode,
             ref disposables,
             defaultRole: SemanticsRole.Dialog,
-            defaultNameGetter: () => Extra ?? "ActionSheet");
+            defaultNameGetter: () => Extra ?? "ActionSheet",
+            hiddenGetter: () => !Visible);
     }
 }

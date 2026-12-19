@@ -75,6 +75,12 @@ public sealed class WowUIContext
     /// <summary>Optional inherited text color applied to <see cref="Root"/>; set by the active design system.</summary>
     public ColorRgba? Foreground { get; set; }
 
+    /// <summary>Optional inherited layout direction applied to <see cref="Root"/>; synced by <see cref="LocalizationDesignSystem"/> or an explicit design system.</summary>
+    public LayoutDirection? Direction { get; set; }
+
+    /// <summary>Active application localization service attached to this window, if configured via <see cref="WowLocalizationHostingExtensions.UseLocalization{TBuilder}"/>.</summary>
+    public IWowLocalizer? Localizer { get; set; }
+
     /// <summary>Most recently resolved theme applied by a primary design system, allowing companion libraries (e.g. Charts) to stay in sync without hard coupling.</summary>
     public ResolvedTheme? ActiveTheme { get; set; }
 

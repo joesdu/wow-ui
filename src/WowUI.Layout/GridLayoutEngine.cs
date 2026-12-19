@@ -186,6 +186,7 @@ internal static class GridLayoutEngine
         ref int boundariesHit,
         ref LayoutCacheStatsAccumulator cacheStats)
     {
+        var isRtl = spec.Direction == LayoutDirection.Rtl;
         var justifyContent = ext.HasJustifyContent ? ext.JustifyContent : (JustifyContent)spec.JustifyContent;
         var alignItems = ext.HasAlignItems ? ext.AlignItems : (AlignItems)spec.AlignItems;
         var justifyItems = ext.JustifyItems;
@@ -385,13 +386,16 @@ internal static class GridLayoutEngine
                 return new FlexLayoutEngine.Size2F(MathF.Max(0f, finalW), MathF.Max(0f, finalH));
             }
 
-            // Step 4: Compute finalized track positions (justify-content / align-content + gaps).
+            // Step 4: Compute finalized track positions (justify-content / align-content + gaps + direction).
             if (totalCols > 0 && colTracks is not null)
             {
+                var inlineContainerW = float.IsFinite(containerContentW) ? containerContentW : usedColsW;
                 var cursorX = colStartCursorX;
                 for (var c = 0; c < totalCols; c++)
                 {
-                    colTracks[c].Position = cursorX;
+                    colTracks[c].Position = isRtl
+                        ? (inlineContainerW - (cursorX + colTracks[c].BaseSize))
+                        : cursorX;
                     cursorX += colTracks[c].BaseSize + colGap + extraColGap;
                 }
             }
@@ -433,9 +437,19 @@ internal static class GridLayoutEngine
             for (var i = 0; i < collected; i++)
             {
                 ref var item = ref items![i];
-                var areaX = colTracks![item.ColStart].Position;
                 var lastCol = item.ColStart + item.ColSpan - 1;
-                var areaW = MathF.Max(0f, (colTracks[lastCol].Position + colTracks[lastCol].BaseSize) - areaX);
+                float areaX;
+                float areaW;
+                if (isRtl)
+                {
+                    areaX = colTracks![lastCol].Position;
+                    areaW = MathF.Max(0f, (colTracks[item.ColStart].Position + colTracks[item.ColStart].BaseSize) - areaX);
+                }
+                else
+                {
+                    areaX = colTracks![item.ColStart].Position;
+                    areaW = MathF.Max(0f, (colTracks[lastCol].Position + colTracks[lastCol].BaseSize) - areaX);
+                }
 
                 var areaY = rowTracks![item.RowStart].Position;
                 var lastRow = item.RowStart + item.RowSpan - 1;
@@ -539,7 +553,7 @@ internal static class GridLayoutEngine
                     }
                     else
                     {
-                        offsetX = 0f;
+                        offsetX = isRtl ? freeX : 0f;
                     }
                 }
                 else if (autoL)
@@ -557,8 +571,8 @@ internal static class GridLayoutEngine
                     offsetX = item.EffectiveJustify switch
                     {
                         AlignItems.Center => mL + freeX * 0.5f,
-                        AlignItems.End => areaW - mR - childW,
-                        _ => mL
+                        AlignItems.End => isRtl ? mL : (areaW - mR - childW),
+                        _ => isRtl ? (areaW - mR - childW) : mL
                     };
                 }
 
@@ -603,7 +617,7 @@ internal static class GridLayoutEngine
                 var relOffsetY = 0f;
                 if (item.Position == PositionType.Relative)
                 {
-                    FlexLayoutEngine.ComputeRelativeOffset(in ce, areaW, areaH, out relOffsetX, out relOffsetY);
+                    FlexLayoutEngine.ComputeRelativeOffset(in ce, areaW, areaH, out relOffsetX, out relOffsetY, isRtl);
                 }
 
                 engine.PerformNodeLayout(
@@ -660,7 +674,8 @@ internal static class GridLayoutEngine
                             explicitCols.Count,
                             rowTracks,
                             totalRows,
-                            explicitRows.Count);
+                            explicitRows.Count,
+                            isRtl);
                     }
 
                     engine.LayoutOutOfFlowChild(
@@ -670,8 +685,8 @@ internal static class GridLayoutEngine
                         absNode,
                         parentContentBox,
                         parentIsRow: true,
-                        parentIsMainReverse: false,
-                        parentIsWrapReverse: false,
+                        parentIsMainReverse: isRtl,
+                        parentIsCrossReverse: false,
                         parentJustify: justifyContent,
                         parentAlignItems: alignItems,
                         viewportRect: viewportRect,
@@ -1838,7 +1853,8 @@ internal static class GridLayoutEngine
         int explicitCols,
         GridTrack[] rowTracks,
         int totalRows,
-        int explicitRows)
+        int explicitRows,
+        bool isRtl)
     {
         ResolveAbsoluteAxis(
             placement.ColumnStart,
@@ -1849,6 +1865,7 @@ internal static class GridLayoutEngine
             colTracks,
             totalCols,
             explicitCols,
+            isReverse: isRtl,
             out var x0,
             out var x1);
 
@@ -1861,6 +1878,7 @@ internal static class GridLayoutEngine
             rowTracks,
             totalRows,
             explicitRows,
+            isReverse: false,
             out var y0,
             out var y1);
 
@@ -1876,6 +1894,7 @@ internal static class GridLayoutEngine
         GridTrack[] tracks,
         int totalTracks,
         int explicitTracks,
+        bool isReverse,
         out float axisStart,
         out float axisEnd)
     {
@@ -1887,12 +1906,21 @@ internal static class GridLayoutEngine
         }
 
         // W3C CSS Grid L1 §9.1: when start is auto and end is an explicit line (e.g. 'auto / 1'),
-        // start resolves to the container padding start and end resolves directly to that explicit grid line.
+        // start resolves to the container inline-start padding edge and end resolves directly to that explicit grid line.
         if (start.IsAuto && end.IsLine)
         {
             var lineIdx = ResolveAbsoluteGridLine(end.Value, explicitTracks);
-            axisStart = padStart;
-            axisEnd = ResolveGridLineCoordinate(lineIdx, tracks, totalTracks, contentOrigin, padStart, padEnd);
+            var lineCoord = ResolveGridLineCoordinate(lineIdx, tracks, totalTracks, contentOrigin, padStart, padEnd, isReverse);
+            if (isReverse)
+            {
+                axisStart = lineCoord;
+                axisEnd = padEnd;
+            }
+            else
+            {
+                axisStart = padStart;
+                axisEnd = lineCoord;
+            }
             return;
         }
 
@@ -1907,10 +1935,22 @@ internal static class GridLayoutEngine
         var clampedStart = Math.Clamp(startIdx, 0, totalTracks - 1);
         var clampedEnd = Math.Clamp(startIdx + span - 1, clampedStart, totalTracks - 1);
 
-        axisStart = start.IsAuto ? padStart : (contentOrigin + tracks[clampedStart].Position);
-        axisEnd = end.IsAuto && !start.IsLine
-            ? padEnd
-            : (contentOrigin + tracks[clampedEnd].Position + tracks[clampedEnd].BaseSize);
+        if (isReverse)
+        {
+            axisStart = end.IsAuto && !start.IsLine
+                ? padStart
+                : (contentOrigin + tracks[clampedEnd].Position);
+            axisEnd = start.IsAuto
+                ? padEnd
+                : (contentOrigin + tracks[clampedStart].Position + tracks[clampedStart].BaseSize);
+        }
+        else
+        {
+            axisStart = start.IsAuto ? padStart : (contentOrigin + tracks[clampedStart].Position);
+            axisEnd = end.IsAuto && !start.IsLine
+                ? padEnd
+                : (contentOrigin + tracks[clampedEnd].Position + tracks[clampedEnd].BaseSize);
+        }
     }
 
     private static int ResolveAbsoluteGridLine(int lineValue, int explicitTracks)
@@ -1926,8 +1966,26 @@ internal static class GridLayoutEngine
         int totalTracks,
         float contentOrigin,
         float padStart,
-        float padEnd)
+        float padEnd,
+        bool isReverse)
     {
+        if (isReverse)
+        {
+            if (zeroBasedLine <= 0)
+            {
+                return totalTracks > 0
+                    ? contentOrigin + tracks[0].Position + tracks[0].BaseSize
+                    : padEnd;
+            }
+            if (zeroBasedLine >= totalTracks)
+            {
+                return totalTracks > 0
+                    ? contentOrigin + tracks[totalTracks - 1].Position
+                    : padStart;
+            }
+            return contentOrigin + tracks[zeroBasedLine].Position + tracks[zeroBasedLine].BaseSize;
+        }
+
         if (zeroBasedLine <= 0)
         {
             return totalTracks > 0 ? contentOrigin + tracks[0].Position : padStart;

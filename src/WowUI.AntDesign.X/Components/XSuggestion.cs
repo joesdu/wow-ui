@@ -1,3 +1,4 @@
+using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Reactive;
@@ -263,6 +264,26 @@ public sealed class XSuggestion : XDeclarativeComponentBase
         .Data("open", () => IsOpen ? "true" : "false");
 
         return BindRoot(root);
+    }
+
+    /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        var isOpen = IsOpen;
+        var filtered = FilteredItems;
+        var query = _filterQuery.Value;
+        var activeIdx = _activeIndex.Value;
+        var activeLabel = isOpen && (uint)activeIdx < (uint)filtered.Count
+            ? filtered[activeIdx].Label
+            : null;
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.Group,
+            name: "Suggestions",
+            value: activeLabel ?? (isOpen ? filtered.Count.ToString(CultureInfo.InvariantCulture) : null),
+            helpText: !string.IsNullOrEmpty(query) ? query : null);
     }
 
     /// <inheritdoc />

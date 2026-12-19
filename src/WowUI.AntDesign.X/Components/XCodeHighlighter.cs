@@ -631,6 +631,23 @@ public sealed class XCodeHighlighter : XDeclarativeComponentBase
     }
 
     /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        var lang = _language.Value;
+        var code = _code.Value;
+        var copied = _copied.Value;
+        var lineCount = string.IsNullOrEmpty(code) ? 0 : XCodeLexer.Tokenize(code, lang).Count;
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.Group,
+            name: string.IsNullOrWhiteSpace(lang) ? "Code" : $"Code ({lang})",
+            value: lineCount.ToString(CultureInfo.InvariantCulture),
+            helpText: copied ? AmbientLocale.CopiedText : null);
+    }
+
+    /// <inheritdoc />
     protected override void BuildXStyles(StyleSheetBuilder css, in XThemeToken token)
     {
         var t = token;

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using WowUI.AntDesign;
 using WowUI.Core;
+using WowUI.Hosting;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -251,11 +252,23 @@ public sealed class Web3Context
         return TryGetCurrent(arena);
     }
 
-    /// <summary>Resolves the active <see cref="Web3Locale"/> for <paramref name="arena"/> and optional <paramref name="node"/>.</summary>
+    /// <summary>Resolves the active <see cref="Web3Locale"/> for <paramref name="arena"/> and optional <paramref name="node"/> (falls back to ambient <see cref="IWowLocalizer"/> or <see cref="Web3Locale.EnUS"/>).</summary>
     public static Web3Locale GetLocale(NodeArena? arena, NodeId node = default)
-        => arena is not null
-            ? ((node.IsNone ? TryGetCurrent(arena) : TryGetForNode(arena, node))?.Locale ?? Web3Locale.EnUS)
-            : Web3Locale.EnUS;
+    {
+        if (arena is null)
+        {
+            return Web3Locale.EnUS;
+        }
+
+        var ctx = node.IsNone ? TryGetCurrent(arena) : TryGetForNode(arena, node);
+        if (ctx is not null)
+        {
+            return ctx.Locale;
+        }
+
+        var localizer = node.IsNone ? LocalizationAmbient.TryGet(arena) : LocalizationAmbient.TryGetForNode(arena, node);
+        return localizer is not null ? Web3Locale.FromCulture(localizer.Culture) : Web3Locale.EnUS;
+    }
 
     internal static IDisposable RegisterSubtreeScope(NodeArena arena, NodeId rootNode, Web3Context context)
     {
@@ -340,7 +353,9 @@ public partial class Web3ConfigProvider
         AttachArena(arena);
 
         var parentCtx = Web3Context.TryGetCurrent(arena);
-        var effectiveLocale = Locale ?? parentCtx?.Locale ?? Web3Locale.EnUS;
+        var effectiveLocale = Locale
+            ?? parentCtx?.Locale
+            ?? (LocalizationAmbient.TryGet(arena) is { } loc ? Web3Locale.FromCulture(loc.Culture) : Web3Locale.EnUS);
         var context = Context;
         if (context is null)
         {

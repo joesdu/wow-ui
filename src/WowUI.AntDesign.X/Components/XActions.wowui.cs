@@ -1,5 +1,7 @@
+using System.Globalization;
 using WowUI.AntDesign;
 using WowUI.Core;
+using WowUI.Reactive;
 using WowUI.Style;
 
 namespace WowUI.AntDesign.X;
@@ -87,7 +89,26 @@ public partial class XActions
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
-        BindXThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+        var arena = ctx.Arena;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            if (!arena.IsAlive(rootNode)) return;
+            SyncSemantics(arena, rootNode);
+        }, ReactiveScheduler.Current));
+        BindXThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        if (rootNode.IsNone || !arena.IsAlive(rootNode)) return;
+        var items = EffectiveItems;
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.Group,
+            name: "Actions",
+            value: items.Count.ToString(CultureInfo.InvariantCulture));
     }
 
     protected override void RegisterOwnStyleSheet(

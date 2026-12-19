@@ -554,6 +554,28 @@ public sealed class Web3ConnectModal : Web3DeclarativeComponentBase
     }
 
     /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        var isOpen = _open.Value;
+        var title = !string.IsNullOrWhiteSpace(_title.Value)
+            ? _title.Value!
+            : ResolveLocale().SelectWallet;
+        var selectedName = _selectedWallet.Value?.Name;
+        var error = _errorMessage.Value;
+        var isConnecting = _connecting.Value;
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.Dialog,
+            name: title,
+            value: selectedName,
+            helpText: error,
+            isEnabled: !isConnecting,
+            isHidden: !isOpen);
+    }
+
+    /// <inheritdoc />
     protected override void OnCascadeChildThemes(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {
         ApplyChildTheme(_activeQrCode, arena, in theme, cache, config);

@@ -1,6 +1,7 @@
 using System.Numerics;
 using WowUI.AntDesign;
 using WowUI.Core;
+using WowUI.Reactive;
 using WowUI.Style;
 
 namespace WowUI.AntDesign.Web3;
@@ -66,7 +67,32 @@ public partial class Web3CryptoPrice
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
-        BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+        var arena = ctx.Arena;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            if (!arena.IsAlive(rootNode)) return;
+            SyncSemantics(arena, rootNode);
+        }, ReactiveScheduler.Current));
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        if (rootNode.IsNone || !arena.IsAlive(rootNode)) return;
+
+        var amount = FormattedAmount;
+        var symbol = EffectiveSymbol;
+        var fiat = FormattedFiat;
+        var display = !string.IsNullOrEmpty(symbol) ? $"{amount} {symbol}" : amount;
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.Group,
+            name: display,
+            value: fiat,
+            helpText: !string.IsNullOrEmpty(symbol) ? $"{symbol} Price" : null);
     }
 
     /// <inheritdoc />

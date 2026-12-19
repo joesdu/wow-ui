@@ -1,5 +1,6 @@
 using WowUI.AntDesign;
 using WowUI.Core;
+using WowUI.Reactive;
 using WowUI.Style;
 
 namespace WowUI.AntDesign.Web3;
@@ -69,7 +70,40 @@ public partial class Web3NftCard
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
-        BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+        var arena = ctx.Arena;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            if (!arena.IsAlive(rootNode)) return;
+            SyncSemantics(arena, rootNode);
+        }, ReactiveScheduler.Current));
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        if (rootNode.IsNone || !arena.IsAlive(rootNode)) return;
+
+        var name = EffectiveName;
+        var collection = EffectiveCollectionName;
+        var tokenId = EffectiveTokenId;
+        var description = EffectiveDescription;
+        var price = EffectivePrice;
+
+        var title = !string.IsNullOrWhiteSpace(name)
+            ? name
+            : (!string.IsNullOrWhiteSpace(tokenId) ? $"NFT #{tokenId}" : "NFT");
+        var help = !string.IsNullOrWhiteSpace(description)
+            ? description
+            : (!string.IsNullOrWhiteSpace(collection) ? collection : null);
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.Group,
+            name: title,
+            value: price?.FormatWithSymbol(),
+            helpText: help);
     }
 
     /// <inheritdoc />

@@ -114,7 +114,11 @@ public sealed class AdmMask : AdmComponentBase
                 .OnClick(() => OnMaskClick?.Invoke()));
         });
 
-        return ConfigureRoot(root, defaultRole: SemanticsRole.Group, defaultNameGetter: () => "Mask");
+        return ConfigureRoot(
+            root,
+            defaultRole: SemanticsRole.Group,
+            defaultNameGetter: () => "Mask",
+            hiddenGetter: () => !Visible);
     }
 
     /// <inheritdoc />

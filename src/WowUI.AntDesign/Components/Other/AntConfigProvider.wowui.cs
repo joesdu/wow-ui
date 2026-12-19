@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using WowUI.Core;
+using WowUI.Hosting;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -65,11 +66,23 @@ public sealed class AntConfigContext
         return TryGetCurrent(arena);
     }
 
-    /// <summary>Returns the active <see cref="AntLocale"/> for <paramref name="arena"/> (defaults to <see cref="AntLocale.EnUS"/>).</summary>
+    /// <summary>Returns the active <see cref="AntLocale"/> for <paramref name="arena"/> (falls back to ambient <see cref="IWowLocalizer"/> when no <see cref="AntConfigProvider"/> is active, or <see cref="AntLocale.EnUS"/>).</summary>
     public static AntLocale GetLocale(NodeArena? arena, NodeId node = default)
-        => arena is not null
-            ? ((node.IsNone ? TryGetCurrent(arena) : TryGetForNode(arena, node))?.Locale ?? AntLocale.EnUS)
-            : AntLocale.EnUS;
+    {
+        if (arena is null)
+        {
+            return AntLocale.EnUS;
+        }
+
+        var config = node.IsNone ? TryGetCurrent(arena) : TryGetForNode(arena, node);
+        if (config is not null)
+        {
+            return config.Locale;
+        }
+
+        var localizer = node.IsNone ? LocalizationAmbient.TryGet(arena) : LocalizationAmbient.TryGetForNode(arena, node);
+        return localizer is not null ? AntLocale.FromCulture(localizer.Culture) : AntLocale.EnUS;
+    }
 
     internal static IDisposable RegisterSubtreeScope(NodeArena arena, NodeId rootNode, AntConfigContext context)
     {
@@ -169,7 +182,9 @@ public partial class AntConfigProvider
         }
         Config = provider;
 
-        var effectiveLocale = Locale ?? parentCtx?.Locale ?? AntLocale.EnUS;
+        var effectiveLocale = Locale
+            ?? parentCtx?.Locale
+            ?? (LocalizationAmbient.TryGet(arena) is { } loc ? AntLocale.FromCulture(loc.Culture) : AntLocale.EnUS);
         _context = new AntConfigContext(provider, ComponentSize, ComponentDisabled, Direction, effectiveLocale);
         // Push during build so descendant slots/children read this provider, then pop in OnBuilt after registering subtree scope
         // so sibling AntConfigProvider instances never clobber each other!

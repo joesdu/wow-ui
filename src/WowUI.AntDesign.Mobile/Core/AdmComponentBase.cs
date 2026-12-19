@@ -18,6 +18,9 @@ public interface IAdmComponent
     /// <summary>Optional accessible name override published to <see cref="SemanticsTree"/>.</summary>
     string? AriaLabel { get; set; }
 
+    /// <summary>Optional accessible description/help text override published to <see cref="SemanticsTree"/>.</summary>
+    string? AriaHelpText { get; set; }
+
     /// <summary>Optional accessible role override published to <see cref="SemanticsTree"/>.</summary>
     SemanticsRole? AriaRole { get; set; }
 
@@ -52,6 +55,8 @@ public abstract class AdmComponentBase : DeclarativeComponent, IAdmComponent
     private Func<string?>? _ariaValueGetter;
     private Func<bool?>? _ariaCheckedGetter;
     private Func<bool?>? _ariaEnabledGetter;
+    private Func<string?>? _ariaHelpTextGetter;
+    private Func<bool?>? _ariaHiddenGetter;
     private DisposableBag _rootDisposables;
 
     /// <inheritdoc />
@@ -59,6 +64,9 @@ public abstract class AdmComponentBase : DeclarativeComponent, IAdmComponent
 
     /// <inheritdoc />
     public string? AriaLabel { get; set; }
+
+    /// <inheritdoc />
+    public string? AriaHelpText { get; set; }
 
     /// <inheritdoc />
     public SemanticsRole? AriaRole { get; set; }
@@ -142,7 +150,9 @@ public abstract class AdmComponentBase : DeclarativeComponent, IAdmComponent
         Func<string?>? defaultNameGetter = null,
         Func<string?>? valueGetter = null,
         Func<bool?>? checkedGetter = null,
-        Func<bool?>? enabledGetter = null)
+        Func<bool?>? enabledGetter = null,
+        Func<string?>? helpTextGetter = null,
+        Func<bool?>? hiddenGetter = null)
     {
         ArgumentNullException.ThrowIfNull(root);
         _resolvedConfig = AdmConfigContext.Resolve(Config);
@@ -151,6 +161,8 @@ public abstract class AdmComponentBase : DeclarativeComponent, IAdmComponent
         _ariaValueGetter = valueGetter;
         _ariaCheckedGetter = checkedGetter;
         _ariaEnabledGetter = enabledGetter;
+        _ariaHelpTextGetter = helpTextGetter;
+        _ariaHiddenGetter = hiddenGetter;
 
         if (!string.IsNullOrWhiteSpace(ClassName))
         {
@@ -163,7 +175,7 @@ public abstract class AdmComponentBase : DeclarativeComponent, IAdmComponent
         return root;
     }
 
-    /// <summary>Applies <see cref="SemanticsTree"/> overrides to <paramref name="node"/> honoring <see cref="AriaLabel"/>, <see cref="AriaRole"/>, and <see cref="AriaHidden"/>.</summary>
+    /// <summary>Applies <see cref="SemanticsTree"/> overrides to <paramref name="node"/> honoring <see cref="AriaLabel"/>, <see cref="AriaHelpText"/>, <see cref="AriaRole"/>, and <see cref="AriaHidden"/>.</summary>
     protected void ApplyAccessibility(
         NodeArena arena,
         NodeId node,
@@ -172,7 +184,8 @@ public abstract class AdmComponentBase : DeclarativeComponent, IAdmComponent
         string? value = null,
         bool? isChecked = null,
         bool? isEnabled = null,
-        string? helpText = null)
+        string? helpText = null,
+        bool? isHidden = null)
     {
         if (!arena.IsAlive(node))
         {
@@ -181,9 +194,10 @@ public abstract class AdmComponentBase : DeclarativeComponent, IAdmComponent
 
         var role = AriaRole ?? defaultRole;
         var name = AriaLabel ?? defaultName;
-        bool? hidden = AriaHidden ? true : null;
+        var effectiveHelpText = AriaHelpText ?? helpText;
+        bool? hidden = AriaHidden ? true : isHidden;
 
-        if (role.HasValue || name is not null || value is not null || isChecked.HasValue || isEnabled.HasValue || hidden.HasValue || helpText is not null)
+        if (role.HasValue || name is not null || value is not null || isChecked.HasValue || isEnabled.HasValue || hidden.HasValue || effectiveHelpText is not null)
         {
             SemanticsTree.SetSemantics(
                 arena,
@@ -191,7 +205,7 @@ public abstract class AdmComponentBase : DeclarativeComponent, IAdmComponent
                 role: role,
                 name: name,
                 value: value,
-                helpText: helpText,
+                helpText: effectiveHelpText,
                 isEnabled: isEnabled,
                 isChecked: isChecked,
                 isHidden: hidden);
@@ -232,20 +246,30 @@ public abstract class AdmComponentBase : DeclarativeComponent, IAdmComponent
                 _defaultAriaNameGetter?.Invoke(),
                 _ariaValueGetter?.Invoke(),
                 _ariaCheckedGetter?.Invoke(),
-                _ariaEnabledGetter?.Invoke());
+                _ariaEnabledGetter?.Invoke(),
+                _ariaHelpTextGetter?.Invoke(),
+                _ariaHiddenGetter?.Invoke());
         }, scheduler));
 
-        _rootDisposables.Add(new ReactiveEffect(() =>
+        if (ReferenceEquals(cfg.ThemeSignal.Scheduler, scheduler))
         {
-            var theme = cfg.ThemeSignal.Value;
-            _ = cfg.TokenPatchSignal.Value;
-            if (!arena.IsAlive(rootNode))
+            _rootDisposables.Add(new ReactiveEffect(() =>
             {
-                return;
-            }
+                var theme = cfg.ThemeSignal.Value;
+                _ = cfg.TokenPatchSignal.Value;
+                if (!arena.IsAlive(rootNode))
+                {
+                    return;
+                }
 
+                ApplyTheme(arena, in theme, cfg.StyleCache);
+            }, scheduler));
+        }
+        else if (arena.IsAlive(rootNode))
+        {
+            var theme = cfg.ThemeSignal.Peek();
             ApplyTheme(arena, in theme, cfg.StyleCache);
-        }, scheduler));
+        }
 
         OnRootMounted(arena, rootNode, ref _rootDisposables);
     }
@@ -293,6 +317,8 @@ public abstract class AdmComponentBase : DeclarativeComponent, IAdmComponent
             _ariaValueGetter = null;
             _ariaCheckedGetter = null;
             _ariaEnabledGetter = null;
+            _ariaHelpTextGetter = null;
+            _ariaHiddenGetter = null;
         }
     }
 
@@ -323,6 +349,9 @@ public abstract class AdmWowComponentBase : WowComponent, IAdmComponent
 
     /// <inheritdoc />
     public string? AriaLabel { get; set; }
+
+    /// <inheritdoc />
+    public string? AriaHelpText { get; set; }
 
     /// <inheritdoc />
     public SemanticsRole? AriaRole { get; set; }
@@ -378,7 +407,9 @@ public abstract class AdmWowComponentBase : WowComponent, IAdmComponent
         Func<string?>? defaultNameGetter = null,
         Func<string?>? valueGetter = null,
         Func<bool?>? checkedGetter = null,
-        Func<bool?>? enabledGetter = null)
+        Func<bool?>? enabledGetter = null,
+        Func<string?>? helpTextGetter = null,
+        Func<bool?>? hiddenGetter = null)
     {
         ArgumentNullException.ThrowIfNull(arena);
         _mountedArena = arena;
@@ -410,20 +441,30 @@ public abstract class AdmWowComponentBase : WowComponent, IAdmComponent
                 defaultNameGetter?.Invoke(),
                 valueGetter?.Invoke(),
                 checkedGetter?.Invoke(),
-                enabledGetter?.Invoke());
+                enabledGetter?.Invoke(),
+                helpTextGetter?.Invoke(),
+                hiddenGetter?.Invoke());
         }, scheduler));
 
-        disposables.Add(new ReactiveEffect(() =>
+        if (ReferenceEquals(cfg.ThemeSignal.Scheduler, scheduler))
         {
-            var theme = cfg.ThemeSignal.Value;
-            _ = cfg.TokenPatchSignal.Value;
-            if (!arena.IsAlive(rootNode))
+            disposables.Add(new ReactiveEffect(() =>
             {
-                return;
-            }
+                var theme = cfg.ThemeSignal.Value;
+                _ = cfg.TokenPatchSignal.Value;
+                if (!arena.IsAlive(rootNode))
+                {
+                    return;
+                }
 
+                ApplyTheme(arena, in theme, cfg.StyleCache);
+            }, scheduler));
+        }
+        else if (arena.IsAlive(rootNode))
+        {
+            var theme = cfg.ThemeSignal.Peek();
             ApplyTheme(arena, in theme, cfg.StyleCache);
-        }, scheduler));
+        }
 
         disposables.Add(new ActionDisposable(() =>
         {
@@ -433,7 +474,7 @@ public abstract class AdmWowComponentBase : WowComponent, IAdmComponent
         }));
     }
 
-    /// <summary>Applies <see cref="SemanticsTree"/> overrides to <paramref name="node"/> honoring <see cref="AriaLabel"/>, <see cref="AriaRole"/>, and <see cref="AriaHidden"/>.</summary>
+    /// <summary>Applies <see cref="SemanticsTree"/> overrides to <paramref name="node"/> honoring <see cref="AriaLabel"/>, <see cref="AriaHelpText"/>, <see cref="AriaRole"/>, and <see cref="AriaHidden"/>.</summary>
     protected void ApplyAccessibility(
         NodeArena arena,
         NodeId node,
@@ -442,7 +483,8 @@ public abstract class AdmWowComponentBase : WowComponent, IAdmComponent
         string? value = null,
         bool? isChecked = null,
         bool? isEnabled = null,
-        string? helpText = null)
+        string? helpText = null,
+        bool? isHidden = null)
     {
         if (!arena.IsAlive(node))
         {
@@ -451,9 +493,10 @@ public abstract class AdmWowComponentBase : WowComponent, IAdmComponent
 
         var role = AriaRole ?? defaultRole;
         var name = AriaLabel ?? defaultName;
-        bool? hidden = AriaHidden ? true : null;
+        var effectiveHelpText = AriaHelpText ?? helpText;
+        bool? hidden = AriaHidden ? true : isHidden;
 
-        if (role.HasValue || name is not null || value is not null || isChecked.HasValue || isEnabled.HasValue || hidden.HasValue || helpText is not null)
+        if (role.HasValue || name is not null || value is not null || isChecked.HasValue || isEnabled.HasValue || hidden.HasValue || effectiveHelpText is not null)
         {
             SemanticsTree.SetSemantics(
                 arena,
@@ -461,7 +504,7 @@ public abstract class AdmWowComponentBase : WowComponent, IAdmComponent
                 role: role,
                 name: name,
                 value: value,
-                helpText: helpText,
+                helpText: effectiveHelpText,
                 isEnabled: isEnabled,
                 isChecked: isChecked,
                 isHidden: hidden);

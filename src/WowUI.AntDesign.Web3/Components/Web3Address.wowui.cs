@@ -1,5 +1,6 @@
 using WowUI.AntDesign;
 using WowUI.Core;
+using WowUI.Reactive;
 using WowUI.Style;
 
 namespace WowUI.AntDesign.Web3;
@@ -77,7 +78,45 @@ public partial class Web3Address
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
-        BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+        var arena = ctx.Arena;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            if (!arena.IsAlive(rootNode)) return;
+            SyncSemantics(arena, rootNode);
+        }, ReactiveScheduler.Current));
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        if (rootNode.IsNone || !arena.IsAlive(rootNode)) return;
+
+        var raw = Address ?? string.Empty;
+        var display = DisplayText;
+        var copied = HasCopied;
+        var tooltip = TooltipText;
+        var locale = Web3Context.GetLocale(arena, rootNode);
+        var copyText = copied ? locale.Copied : locale.CopyAddress;
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.Group,
+            name: display.Length > 0 ? display : "Address",
+            value: raw.Length > 0 ? raw : null,
+            helpText: copied ? copyText : tooltip);
+
+        if (Copyable && !_copyButtonNode.IsNone && arena.IsAlive(_copyButtonNode))
+        {
+            SemanticsTree.SetSemantics(
+                arena,
+                _copyButtonNode,
+                role: SemanticsRole.Button,
+                name: copyText,
+                isEnabled: raw.Length > 0,
+                isFocusable: raw.Length > 0);
+        }
     }
 
     /// <inheritdoc />

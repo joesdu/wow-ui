@@ -5,9 +5,9 @@ using WowUI.Style;
 namespace WowUI.AntDesign.Mobile;
 
 /// <summary>
-/// Ant Design Mobile v5 ConfigProvider (C+D <c>@component</c>) isolating subtree theme, locale, safe-area insets,
-/// and <see cref="Controls.PortalOverlayManager"/> context for all descendant mobile components without leaking
-/// into sibling subtrees.
+/// Ant Design Mobile v5 ConfigProvider (C+D <c>@component</c>) isolating subtree theme, locale, layout direction,
+/// safe-area insets, and <see cref="Controls.PortalOverlayManager"/> context for all descendant mobile components
+/// without leaking into sibling subtrees.
 /// </summary>
 public partial class AdmConfigProvider
 {

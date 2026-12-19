@@ -143,10 +143,13 @@ public partial class ArcTabs
 
         disposables.Add(new ReactiveEffect(() =>
         {
+            var items = Items;
+            var activeKey = EffectiveActiveKey;
             var current = ActiveItem;
             if (!arena.IsAlive(rootNode)) return;
 
             ApplyRootSemantics(arena, rootNode, role: SemanticsRole.Group, name: "Tabs", value: current?.Key);
+            SyncTabItemSemantics(arena, items, activeKey);
 
             _activeContentSlot?.Dispose();
             _activeContentSlot = null;
@@ -178,6 +181,43 @@ public partial class ArcTabs
         var global = ResolveArcToken(in theme, config, out var patchHash);
         var token = ArcNavigationToken.FromGlobal(in global);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+    }
+
+    /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        if (rootNode.IsNone || !arena.IsAlive(rootNode)) return;
+        ApplyRootSemantics(arena, rootNode, role: SemanticsRole.Group, name: "Tabs", value: ActiveItem?.Key);
+        SyncTabItemSemantics(arena, Items, EffectiveActiveKey);
+    }
+
+    private void SyncTabItemSemantics(NodeArena arena, IReadOnlyList<ArcTabItem>? items, string? activeKey)
+    {
+        if (_tabListNode.IsNone || !arena.IsAlive(_tabListNode)) return;
+
+        var idx = 0;
+        var child = arena.GetTopology(_tabListNode).FirstChild;
+        while (!child.IsNone)
+        {
+            if (arena.IsAlive(child) && arena.GetTag(child) == ElementTag.Button)
+            {
+                if (items is not null && idx < items.Count)
+                {
+                    var item = items[idx];
+                    var isActive = string.Equals(item.Key, activeKey, StringComparison.Ordinal);
+                    SemanticsTree.SetSemantics(
+                        arena,
+                        child,
+                        role: SemanticsRole.TabItem,
+                        name: item.Label,
+                        isEnabled: !item.Disabled,
+                        isFocusable: !item.Disabled,
+                        isChecked: isActive);
+                }
+                idx++;
+            }
+            child = arena.GetTopology(child).NextSibling;
+        }
     }
 
     private void HandleListKeyDown(RoutedEvent evt)

@@ -244,7 +244,12 @@ public sealed class AdmModal : AdmComponentBase
             }));
         });
 
-        return ConfigureRoot(root, defaultRole: SemanticsRole.Dialog, defaultNameGetter: () => Title ?? "Modal");
+        return ConfigureRoot(
+            root,
+            defaultRole: SemanticsRole.Dialog,
+            defaultNameGetter: () => Title ?? "Modal",
+            helpTextGetter: () => Content,
+            hiddenGetter: () => !Visible);
     }
 
     /// <inheritdoc />

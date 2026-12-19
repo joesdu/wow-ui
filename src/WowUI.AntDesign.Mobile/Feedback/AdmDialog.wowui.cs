@@ -118,6 +118,8 @@ public partial class AdmDialog
             rootNode,
             ref disposables,
             defaultRole: SemanticsRole.Dialog,
-            defaultNameGetter: () => Title ?? Content ?? "Dialog");
+            defaultNameGetter: () => Title ?? Content ?? "Dialog",
+            helpTextGetter: () => Title is not null ? Content : null,
+            hiddenGetter: () => !Visible);
     }
 }

@@ -1390,6 +1390,27 @@ public sealed class XMermaid : XDeclarativeComponentBase
     }
 
     /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        var title = !string.IsNullOrWhiteSpace(_headerTitle.Value) ? _headerTitle.Value! : "Mermaid";
+        var mode = _viewMode.Value;
+        var zoom = _zoom.Value;
+        var diagram = XMermaidParser.Parse(_content.Value);
+        var modeText = mode == XMermaidViewMode.Code ? "code" : "diagram";
+        var summary = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{diagram.Kind} ({diagram.Nodes.Count} nodes, {MathF.Round(zoom * 100f):0}%)");
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.Group,
+            name: title,
+            value: modeText,
+            helpText: summary);
+    }
+
+    /// <inheritdoc />
     protected override void BuildXStyles(StyleSheetBuilder css, in XThemeToken token)
     {
         var t = token;

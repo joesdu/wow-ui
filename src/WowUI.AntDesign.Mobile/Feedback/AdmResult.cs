@@ -136,7 +136,11 @@ public sealed class AdmResult : AdmComponentBase
             b.Slot();
         });
 
-        return ConfigureRoot(root, defaultRole: SemanticsRole.Group, defaultNameGetter: () => Title ?? Status.ToString());
+        return ConfigureRoot(
+            root,
+            defaultRole: SemanticsRole.Group,
+            defaultNameGetter: () => Title ?? Status.ToString(),
+            helpTextGetter: () => Description);
     }
 
     /// <inheritdoc />

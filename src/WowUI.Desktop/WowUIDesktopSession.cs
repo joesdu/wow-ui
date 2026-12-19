@@ -652,6 +652,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
         var rootStyle = new StyleDeclaration { Width = width, Height = height };
         if (Context.Background is { } background) rootStyle.Background = background;
         if (Context.Foreground is { } foreground) rootStyle.Color = foreground;
+        if (Context.Direction is { } dir) rootStyle.Direction = dir;
         StyleResolver.SetInlineStyle(Arena, Context.Root, rootStyle);
 
         if (_options.StretchRootToWindow && RootComponent is { RootNode: var node } && !node.IsNone && Arena.IsAlive(node))

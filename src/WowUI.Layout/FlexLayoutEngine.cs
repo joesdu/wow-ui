@@ -279,7 +279,7 @@ public sealed class FlexLayoutEngine
         var relOffsetY = 0f;
         if (ext.Position == PositionType.Relative)
         {
-            ComputeRelativeOffset(in ext, viewportWidth, viewportHeight, out relOffsetX, out relOffsetY);
+            ComputeRelativeOffset(in ext, viewportWidth, viewportHeight, out relOffsetX, out relOffsetY, spec.Direction == LayoutDirection.Rtl);
         }
 
         var resolvedMargin = new EdgeInsets(marginT, marginR, marginB, marginL);
@@ -679,7 +679,9 @@ public sealed class FlexLayoutEngine
         var pctDims = GetStylePercentDims(node);
         if (ext.Position == PositionType.Relative)
         {
-            ComputeRelativeOffset(in ext, final.ParentContentWidth, final.ParentContentHeight, out var relDx, out var relDy);
+            var parent = arena.GetTopology(node).Parent;
+            var cbIsRtl = (!parent.IsNone && arena.IsAlive(parent) ? arena.GetLayoutSpec(parent).Direction : spec.Direction) == LayoutDirection.Rtl;
+            ComputeRelativeOffset(in ext, final.ParentContentWidth, final.ParentContentHeight, out var relDx, out var relDy, cbIsRtl);
             if (MathF.Abs(relDx - final.RelativeOffsetX) > FloatEpsilon
                 || MathF.Abs(relDy - final.RelativeOffsetY) > FloatEpsilon)
             {
@@ -689,7 +691,8 @@ public sealed class FlexLayoutEngine
         else if (ext.Position is PositionType.Absolute or PositionType.Fixed)
         {
             var cb = ext.Position == PositionType.Fixed ? viewportRect : final.AbsContainingBlock;
-            if (!MatchesPositionedOuterBox(in spec, in ext, in pctDims, cb, in final))
+            var cbIsRtl = ResolvePositionedContainingBlockIsRtl(arena, extTable, node, ext.Position);
+            if (!MatchesPositionedOuterBox(in spec, in ext, in pctDims, cb, cbIsRtl, in final))
             {
                 return false;
             }
@@ -767,6 +770,7 @@ public sealed class FlexLayoutEngine
         in ExtendedLayoutStyle ext,
         in StylePercentDimensions pctDims,
         LayoutRect cb,
+        bool cbIsRtl,
         in FinalLayoutEntry final)
     {
         var hasLeft = ext.InsetLeft.TryResolve(cb.Width, out var insetLeft);
@@ -829,7 +833,7 @@ public sealed class FlexLayoutEngine
 
         if (hasLeft && hasRight)
         {
-            var expectedX = SolvePositionedAxis(cb.X, cb.Width, true, insetLeft, true, insetRight, final.BorderWidth, autoL, autoR, ref mL, ref mR, final.BorderX);
+            var expectedX = SolvePositionedAxis(cb.X, cb.Width, true, insetLeft, true, insetRight, final.BorderWidth, autoL, autoR, ref mL, ref mR, final.BorderX, preferEnd: cbIsRtl);
             if (MathF.Abs(expectedX - final.BorderX) > FloatEpsilon) return false;
         }
         else if (hasLeft)
@@ -1139,13 +1143,15 @@ public sealed class FlexLayoutEngine
         ref int boundariesHit,
         ref LayoutCacheStatsAccumulator cacheStats)
     {
+        var isRtl = spec.Direction == LayoutDirection.Rtl;
         var direction = ext.HasFlexDirection
             ? ext.FlexDirection
             : (spec.IsFlexRow ? FlexDirection.Row : FlexDirection.Column);
         var isRow = direction is FlexDirection.Row or FlexDirection.RowReverse;
-        var isMainReverse = direction is FlexDirection.RowReverse or FlexDirection.ColumnReverse;
+        var isMainReverse = isRow ? ((direction == FlexDirection.RowReverse) ^ isRtl) : (direction == FlexDirection.ColumnReverse);
         var isWrap = ext.FlexWrap != FlexWrap.NoWrap;
         var isWrapReverse = ext.FlexWrap == FlexWrap.WrapReverse;
+        var isCrossReverse = isRow ? isWrapReverse : (isWrapReverse ^ isRtl);
 
         var justifyContent = ext.HasJustifyContent ? ext.JustifyContent : (JustifyContent)spec.JustifyContent;
         var alignItems = ext.HasAlignItems ? ext.AlignItems : (AlignItems)spec.AlignItems;
@@ -1229,7 +1235,7 @@ public sealed class FlexLayoutEngine
                 item.Position = ce.Position;
                 if (ce.Position == PositionType.Relative)
                 {
-                    ComputeRelativeOffset(in ce, percentBasisW, percentBasisH, out item.RelOffsetX, out item.RelOffsetY);
+                    ComputeRelativeOffset(in ce, percentBasisW, percentBasisH, out item.RelOffsetX, out item.RelOffsetY, isRtl);
                 }
 
                 item.FlexGrow = MathF.Max(0f, cs.FlexGrow);
@@ -1364,7 +1370,7 @@ public sealed class FlexLayoutEngine
                     {
                         LayoutOutOfFlowChild(
                             arena, extTable!, cache, outOfFlow![i],
-                            emptyContentBox, isRow, isMainReverse, isWrapReverse, justifyContent, alignItems,
+                            emptyContentBox, isRow, isMainReverse, isCrossReverse, justifyContent, alignItems,
                             viewportRect, nextAbsCB, ref laidOut, ref boundariesHit, ref cacheStats);
                     }
                 }
@@ -1650,7 +1656,7 @@ public sealed class FlexLayoutEngine
             for (var l = 0; l < lineCount; l++)
             {
                 ref var line = ref lines[l];
-                if (!isWrapReverse)
+                if (!isCrossReverse)
                 {
                     line.CrossPos = cursorCross;
                 }
@@ -1688,7 +1694,7 @@ public sealed class FlexLayoutEngine
                         }
                         else
                         {
-                            borderOffsetInLine = isWrapReverse ? itemCrossFree : 0f;
+                            borderOffsetInLine = isCrossReverse ? itemCrossFree : 0f;
                         }
                     }
                     else if (autoBefore)
@@ -1710,10 +1716,10 @@ public sealed class FlexLayoutEngine
                         borderOffsetInLine = item.EffectiveAlign switch
                         {
                             AlignItems.Center => item.MarginCrossBefore + (line.CrossSize - item.UsedCrossSize - item.MarginCross) * 0.5f,
-                            AlignItems.End => !isWrapReverse
+                            AlignItems.End => !isCrossReverse
                                 ? (line.CrossSize - item.MarginCrossAfter - item.UsedCrossSize)
                                 : item.MarginCrossBefore,
-                            _ => !isWrapReverse
+                            _ => !isCrossReverse
                                 ? item.MarginCrossBefore
                                 : (line.CrossSize - item.MarginCrossAfter - item.UsedCrossSize)
                         };
@@ -1788,7 +1794,7 @@ public sealed class FlexLayoutEngine
                         parentContentBox,
                         isRow,
                         isMainReverse,
-                        isWrapReverse,
+                        isCrossReverse,
                         justifyContent,
                         alignItems,
                         viewportRect,
@@ -1820,7 +1826,7 @@ public sealed class FlexLayoutEngine
         LayoutRect parentContentBox,
         bool parentIsRow,
         bool parentIsMainReverse,
-        bool parentIsWrapReverse,
+        bool parentIsCrossReverse,
         JustifyContent parentJustify,
         AlignItems parentAlignItems,
         LayoutRect viewportRect,
@@ -1927,10 +1933,10 @@ public sealed class FlexLayoutEngine
             var staticCrossPos = effectiveAlign switch
             {
                 AlignItems.Center => (parentIsRow ? mT : mL) + (crossContainer - itemCrossOuter) * 0.5f,
-                AlignItems.End => !parentIsWrapReverse
+                AlignItems.End => !parentIsCrossReverse
                     ? (crossContainer - (parentIsRow ? mB : mR) - (parentIsRow ? usedH : usedW))
                     : (parentIsRow ? mT : mL),
-                _ => !parentIsWrapReverse
+                _ => !parentIsCrossReverse
                     ? (parentIsRow ? mT : mL)
                     : (crossContainer - (parentIsRow ? mB : mR) - (parentIsRow ? usedH : usedW))
             };
@@ -1939,7 +1945,8 @@ public sealed class FlexLayoutEngine
             staticY = parentContentBox.Y + (parentIsRow ? staticCrossPos : staticMainPos);
         }
 
-        var absX = SolvePositionedAxis(cb.X, cb.Width, hasLeft, insetLeft, hasRight, insetRight, usedW, autoL, autoR, ref mL, ref mR, staticX);
+        var cbIsRtl = ResolvePositionedContainingBlockIsRtl(arena, extTable, absNode, ce.Position);
+        var absX = SolvePositionedAxis(cb.X, cb.Width, hasLeft, insetLeft, hasRight, insetRight, usedW, autoL, autoR, ref mL, ref mR, staticX, preferEnd: cbIsRtl);
         var absY = SolvePositionedAxis(cb.Y, cb.Height, hasTop, insetTop, hasBottom, insetBottom, usedH, autoT, autoB, ref mT, ref mB, staticY);
 
         PerformNodeLayout(
@@ -1988,24 +1995,62 @@ public sealed class FlexLayoutEngine
             MathF.Max(0f, borderHeight - spec.Border.Vertical));
     }
 
+    private static bool ResolvePositionedContainingBlockIsRtl(
+        NodeArena arena,
+        LayoutStyleTable? extTable,
+        NodeId node,
+        PositionType position)
+    {
+        var cur = arena.GetTopology(node).Parent;
+        var lastAlive = node;
+        while (!cur.IsNone && arena.IsAlive(cur))
+        {
+            lastAlive = cur;
+            if (position == PositionType.Absolute
+                && extTable is not null
+                && extTable.GetUnchecked(cur).Position != PositionType.Static)
+            {
+                return arena.GetLayoutSpec(cur).Direction == LayoutDirection.Rtl;
+            }
+            cur = arena.GetTopology(cur).Parent;
+        }
+        return arena.GetLayoutSpec(lastAlive).Direction == LayoutDirection.Rtl;
+    }
+
     internal static void ComputeRelativeOffset(
         in ExtendedLayoutStyle ext,
         float parentContentWidth,
         float parentContentHeight,
         out float offsetX,
-        out float offsetY)
+        out float offsetY,
+        bool isRtl = false)
     {
         offsetX = 0f;
         offsetY = 0f;
 
-        // Per CSS Positioned Layout (LTR): `left` takes precedence over `right`, and `top` takes precedence over `bottom`.
-        if (!ext.InsetLeft.IsAuto && ext.InsetLeft.TryResolve(parentContentWidth, out var left))
+        // Per CSS Positioned Layout L3: over-constrained `left`+`right` honors `left` in LTR and `right` in RTL;
+        // `top` always takes precedence over `bottom`.
+        if (isRtl)
         {
-            offsetX = left;
+            if (!ext.InsetRight.IsAuto && ext.InsetRight.TryResolve(parentContentWidth, out var right))
+            {
+                offsetX = -right;
+            }
+            else if (!ext.InsetLeft.IsAuto && ext.InsetLeft.TryResolve(parentContentWidth, out var left))
+            {
+                offsetX = left;
+            }
         }
-        else if (!ext.InsetRight.IsAuto && ext.InsetRight.TryResolve(parentContentWidth, out var right))
+        else
         {
-            offsetX = -right;
+            if (!ext.InsetLeft.IsAuto && ext.InsetLeft.TryResolve(parentContentWidth, out var left))
+            {
+                offsetX = left;
+            }
+            else if (!ext.InsetRight.IsAuto && ext.InsetRight.TryResolve(parentContentWidth, out var right))
+            {
+                offsetX = -right;
+            }
         }
 
         if (!ext.InsetTop.IsAuto && ext.InsetTop.TryResolve(parentContentHeight, out var top))
@@ -2030,7 +2075,8 @@ public sealed class FlexLayoutEngine
         bool autoMarginEnd,
         ref float marginStart,
         ref float marginEnd,
-        float staticPos)
+        float staticPos,
+        bool preferEnd = false)
     {
         if (hasStart && hasEnd)
         {
@@ -2041,6 +2087,11 @@ public sealed class FlexLayoutEngine
                 {
                     marginStart = remaining * 0.5f;
                     marginEnd = remaining * 0.5f;
+                }
+                else if (preferEnd)
+                {
+                    marginStart = remaining;
+                    marginEnd = 0f;
                 }
                 else
                 {
@@ -2055,6 +2106,10 @@ public sealed class FlexLayoutEngine
             else if (autoMarginEnd)
             {
                 marginEnd = remaining;
+            }
+            else if (preferEnd)
+            {
+                return cbOrigin + cbSize - insetEnd - marginEnd - usedSize;
             }
 
             return cbOrigin + insetStart + marginStart;

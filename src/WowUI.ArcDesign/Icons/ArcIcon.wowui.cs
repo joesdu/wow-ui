@@ -46,6 +46,12 @@ public partial class ArcIcon
             SyncSpinAnimation(arena, rootNode);
         }, scheduler));
 
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            if (!arena.IsAlive(rootNode)) return;
+            SyncSemantics(arena, rootNode);
+        }, scheduler));
+
         disposables.Add(new ActionDisposable(() =>
         {
             if (arena.IsAlive(rootNode))
@@ -71,6 +77,30 @@ public partial class ArcIcon
             SyncVectorPath(arena, RootNode);
             SyncSpinAnimation(arena, RootNode);
         }
+    }
+
+    /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        if (rootNode.IsNone || !arena.IsAlive(rootNode)) return;
+
+        var isInteractive = OnClick is not null;
+        var hasExplicitLabelOrRole = !string.IsNullOrWhiteSpace(AriaLabel) || AriaRole.HasValue;
+        if (!isInteractive && !hasExplicitLabelOrRole)
+        {
+            ApplyRootSemantics(arena, rootNode, role: SemanticsRole.None, isHidden: true);
+            return;
+        }
+
+        var fallbackName = Name != ArcIconName.None ? Name.ToString() : "Icon";
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: isInteractive ? SemanticsRole.Button : SemanticsRole.Group,
+            name: fallbackName,
+            isEnabled: true,
+            isFocusable: isInteractive,
+            isHidden: false);
     }
 
     private void HandleClick() => OnClick?.Invoke();

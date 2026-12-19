@@ -231,6 +231,42 @@ public sealed class Web3TokenSelect : Web3DeclarativeComponentBase
     }
 
     /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        var selected = _value.Value;
+        var placeholder = _placeholder.Value;
+        var disabled = _disabled.Value;
+        var isOpen = _open.Value;
+        var label = !string.IsNullOrWhiteSpace(placeholder)
+            ? placeholder!
+            : ResolveLocale().SelectToken;
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.Button,
+            name: label,
+            value: selected?.Symbol,
+            helpText: selected?.Name ?? (isOpen ? "Expanded" : null),
+            isEnabled: !disabled,
+            isFocusable: !disabled);
+
+        var trigger = TriggerNode;
+        if (!trigger.IsNone && arena.IsAlive(trigger))
+        {
+            SemanticsTree.SetSemantics(
+                arena,
+                trigger,
+                role: SemanticsRole.Button,
+                name: AriaLabel ?? label,
+                value: selected?.Symbol,
+                helpText: AriaHelpText ?? selected?.Name,
+                isEnabled: !disabled,
+                isFocusable: !disabled);
+        }
+    }
+
+    /// <inheritdoc />
     protected override void BuildWeb3Styles(StyleSheetBuilder css, in Web3ThemeToken token)
     {
         var t = token;

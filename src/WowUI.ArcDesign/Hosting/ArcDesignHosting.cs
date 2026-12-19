@@ -12,6 +12,12 @@ public sealed class ArcDesignOptions
 {
     /// <summary>Initial theme. Change it at runtime through <see cref="ArcConfigProvider.UpdateTheme(ArcThemeConfig, ArcGlobalTokenPatch)"/>.</summary>
     public ArcThemeConfig Theme { get; set; } = ArcThemeConfig.LightDefault;
+
+    /// <summary>Optional application-wide <see cref="ArcLocale"/> override. When <see langword="null"/>, components fall back to ambient <see cref="IWowLocalizer"/> or <see cref="ArcLocale.EnUS"/>.</summary>
+    public ArcLocale? Locale { get; set; }
+
+    /// <summary>Optional application-wide <see cref="ArcDirection"/> override. When <see langword="null"/>, direction follows <see cref="WowUIContext.Direction"/> or <see cref="ArcDirection.Ltr"/>.</summary>
+    public ArcDirection? Direction { get; set; }
 }
 
 /// <summary>Registers Arc Design as the design system of a WowUI application.</summary>
@@ -38,11 +44,13 @@ public static class ArcDesignHostingExtensions
 public sealed class ArcDesignSystem : IWowUIDesignSystem
 {
     private readonly ArcConfigProvider _provider;
+    private readonly ArcDesignOptions? _options;
 
-    public ArcDesignSystem(ArcConfigProvider provider)
+    public ArcDesignSystem(ArcConfigProvider provider, ArcDesignOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(provider);
         _provider = provider;
+        _options = options;
     }
 
     public string Name => "Arc Design";
@@ -53,14 +61,45 @@ public sealed class ArcDesignSystem : IWowUIDesignSystem
     public IDisposable? Attach(WowUIContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        IDisposable? mountScope = null;
+        IDisposable? subtreeScope = null;
+        if (_options?.Direction is { } explicitDirection)
+        {
+            context.Direction = explicitDirection == ArcDirection.Rtl ? LayoutDirection.Rtl : LayoutDirection.Ltr;
+        }
+        if (_options?.Locale is not null || _options?.Direction is not null)
+        {
+            var cfg = _provider.CurrentConfig;
+            var resolvedLocale = _options.Locale
+                ?? (LocalizationAmbient.TryGet(context.Arena) is { } loc ? ArcLocale.FromCulture(loc.Culture) : ArcLocale.EnUS);
+            var ambient = new ArcThemeContext(
+                _provider,
+                cfg.Density,
+                cfg.CornerStyle,
+                cfg.MotionLevel,
+                ArcControlSize.Medium,
+                disabled: false,
+                _options.Direction ?? ArcDirection.Ltr,
+                resolvedLocale);
+            mountScope = ArcThemeContext.Push(context.Arena, ambient);
+            subtreeScope = ArcThemeContext.RegisterSubtreeScope(context.Arena, context.Root, ambient);
+        }
+
         var themeScheduler = (_provider.Theme as Signal<ResolvedTheme>)?.Scheduler ?? context.Scheduler;
         var initialized = false;
-        return new ReactiveEffect(() =>
+        var themeEffect = new ReactiveEffect(() =>
         {
             _ = _provider.Theme.Value;
             if (initialized) context.InvalidateTheme();
             initialized = true;
         }, themeScheduler);
+
+        return new ActionDisposable(() =>
+        {
+            themeEffect.Dispose();
+            subtreeScope?.Dispose();
+            mountScope?.Dispose();
+        });
     }
 
     public void ApplyTheme(WowUIContext context, WowComponent? rootComponent)

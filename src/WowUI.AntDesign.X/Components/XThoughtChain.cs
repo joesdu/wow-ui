@@ -1,3 +1,4 @@
+using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Reactive;
@@ -249,6 +250,23 @@ public sealed class XThoughtChain : XDeclarativeComponentBase
         .Data("size", () => _size.Value.ToString().ToLowerInvariant());
 
         return BindRoot(root);
+    }
+
+    /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        var items = _items.Value;
+        var expanded = CurrentExpandedKeys;
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.List,
+            name: "Thought Chain",
+            value: items.Count.ToString(CultureInfo.InvariantCulture),
+            helpText: expanded.Count > 0
+                ? string.Create(CultureInfo.InvariantCulture, $"{expanded.Count} expanded")
+                : null);
     }
 
     /// <inheritdoc />

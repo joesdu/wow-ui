@@ -142,4 +142,55 @@ public sealed record AntLocale(
         ExpiredText: "二维码已过期",
         RefreshText: "点击刷新",
         ScannedText: "已扫描");
+
+    /// <summary>Arabic (ar-SA) right-to-left Ant Design locale.</summary>
+    public static readonly AntLocale ArSA = new(
+        LocaleCode: "ar-SA",
+        OkText: "موافق",
+        CancelText: "إلغاء",
+        ConfirmText: "تأكيد",
+        EmptyDescription: "لا توجد بيانات",
+        SearchPlaceholder: "ابحث هنا",
+        SelectPlaceholder: "الرجاء الاختيار",
+        DatePlaceholder: "اختر التاريخ",
+        TimePlaceholder: "اختر الوقت",
+        NowText: "الآن",
+        TodayText: "اليوم",
+        ItemsPerPage: "/ صفحة",
+        JumpTo: "الانتقال إلى",
+        Page: "صفحة",
+        PrevPage: "الصفحة السابقة",
+        NextPage: "الصفحة التالية",
+        TransferItemUnit: "عنصر",
+        TransferItemsUnit: "عناصر",
+        TransferNotFound: "غير موجود",
+        TourPrev: "السابق",
+        TourNext: "التالي",
+        TourFinish: "إنهاء",
+        UploadText: "انقر أو اسحب الملف للتحميل",
+        ExpiredText: "انتهت صلاحية رمز QR",
+        RefreshText: "تحديث",
+        ScannedText: "تم المسح");
+
+    /// <summary>Resolves the closest built-in <see cref="AntLocale"/> preset for a BCP-47 <paramref name="culture"/> tag.</summary>
+    public static AntLocale FromCulture(string? culture)
+    {
+        if (string.IsNullOrWhiteSpace(culture))
+        {
+            return EnUS;
+        }
+
+        var span = culture.AsSpan().Trim();
+        var sep = span.IndexOfAny('-', '_');
+        var primary = sep >= 0 ? span[..sep] : span;
+        if (primary.Equals("zh", StringComparison.OrdinalIgnoreCase))
+        {
+            return ZhCN;
+        }
+        if (primary.Equals("ar", StringComparison.OrdinalIgnoreCase))
+        {
+            return ArSA;
+        }
+        return EnUS;
+    }
 }

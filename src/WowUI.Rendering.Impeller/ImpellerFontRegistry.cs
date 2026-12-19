@@ -25,7 +25,8 @@ public readonly record struct FontRegistryMetrics(
     long LazyBytesLoaded,
     int LazyFontsLoaded,
     int DeferredFontsPending,
-    bool IsCjkLoaded);
+    bool IsCjkLoaded,
+    bool IsEmojiLoaded = false);
 
 /// <summary>
 /// Manages configurable eager and lazy/on-demand font registrations and script coverage metadata.
@@ -47,6 +48,7 @@ internal sealed class ImpellerFontRegistry
     private static long s_nativeStartupBytes;
     private static int s_nativeStartupFonts;
     private static bool s_nativeCjkLoaded;
+    private static bool s_nativeEmojiLoaded;
 
     // Per-instance headless / configured state
     private readonly Lock _instanceLock = new();
@@ -56,6 +58,7 @@ internal sealed class ImpellerFontRegistry
     private readonly Dictionary<string, FontScriptCoverage> _headlessFamilyCoverage = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<FontRegistration> _headlessDeferred = new();
     private bool _headlessCjkLoaded;
+    private bool _headlessEmojiLoaded;
     private int _headlessLoadedCount;
     private long _headlessBytesLoaded;
 
@@ -84,6 +87,19 @@ internal sealed class ImpellerFontRegistry
             }
 
             lock (_instanceLock) { return _headlessCjkLoaded; }
+        }
+    }
+
+    public bool IsEmojiLoaded
+    {
+        get
+        {
+            if (_isNativeAttached)
+            {
+                lock (s_nativeLock) { return s_nativeEmojiLoaded; }
+            }
+
+            lock (_instanceLock) { return _headlessEmojiLoaded; }
         }
     }
 
@@ -267,13 +283,18 @@ internal sealed class ImpellerFontRegistry
     }
 
     /// <summary>
-    /// Ensures any deferred fonts needed by <paramref name="text"/> (e.g. CJK glyphs) or explicitly named in
+    /// Ensures any deferred fonts needed by <paramref name="text"/> (e.g. CJK or color emoji glyphs) or explicitly named in
     /// <paramref name="fallbackChain"/> are loaded before paragraph shaping. Returns true if at least one font was newly materialized.
     /// </summary>
-    public bool EnsureFontsLoadedFor(ReadOnlySpan<char> text, IReadOnlyList<string>? fallbackChain = null, bool forceCjk = false)
+    public bool EnsureFontsLoadedFor(
+        ReadOnlySpan<char> text,
+        IReadOnlyList<string>? fallbackChain = null,
+        bool forceCjk = false,
+        bool forceEmoji = false)
     {
         var needsCjk = forceCjk || FontFallbackResolver.ContainsCjkOrWideGlyph(text);
-        if (!needsCjk && (fallbackChain is null || fallbackChain.Count == 0))
+        var needsEmoji = forceEmoji || FontFallbackResolver.ContainsEmojiGlyph(text);
+        if (!needsCjk && !needsEmoji && (fallbackChain is null || fallbackChain.Count == 0))
         {
             return false;
         }
@@ -294,7 +315,7 @@ internal sealed class ImpellerFontRegistry
                 for (var i = s_nativeDeferred.Count - 1; i >= 0; i--)
                 {
                     var reg = s_nativeDeferred[i];
-                    if (!ShouldMaterialize(reg, needsCjk, fallbackChain))
+                    if (!ShouldMaterialize(reg, needsCjk, needsEmoji, fallbackChain))
                     {
                         continue;
                     }
@@ -338,7 +359,7 @@ internal sealed class ImpellerFontRegistry
             for (var i = _headlessDeferred.Count - 1; i >= 0; i--)
             {
                 var reg = _headlessDeferred[i];
-                if (!ShouldMaterialize(reg, needsCjk, fallbackChain))
+                if (!ShouldMaterialize(reg, needsCjk, needsEmoji, fallbackChain))
                 {
                     continue;
                 }
@@ -358,7 +379,10 @@ internal sealed class ImpellerFontRegistry
     }
 
     public bool EnsureCjkFontsLoaded()
-        => EnsureFontsLoadedFor(ReadOnlySpan<char>.Empty, fallbackChain: null, forceCjk: true) || IsCjkLoaded;
+        => EnsureFontsLoadedFor(ReadOnlySpan<char>.Empty, fallbackChain: null, forceCjk: true, forceEmoji: false) || IsCjkLoaded;
+
+    public bool EnsureEmojiFontsLoaded()
+        => EnsureFontsLoadedFor(ReadOnlySpan<char>.Empty, fallbackChain: null, forceCjk: false, forceEmoji: true) || IsEmojiLoaded;
 
     private void InitializeHeadlessCatalog()
     {
@@ -420,6 +444,11 @@ internal sealed class ImpellerFontRegistry
         "/Library/Fonts/PingFang.ttc"
     ];
 
+    private static readonly string[] s_macOsEmojiCandidates =
+    [
+        "/System/Library/Fonts/Apple Color Emoji.ttc"
+    ];
+
     private static readonly string[] s_linuxSansPrimaryCandidates =
     [
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
@@ -466,6 +495,17 @@ internal sealed class ImpellerFontRegistry
         "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf"
     ];
 
+    private static readonly string[] s_linuxEmojiCandidates =
+    [
+        "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+        "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+        "/usr/share/fonts/google-noto-emoji-fonts/NotoColorEmoji.ttf",
+        "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",
+        "/usr/share/fonts/truetype/emoji/NotoColorEmoji.ttf",
+        "/usr/share/fonts/TTF/NotoColorEmoji.ttf",
+        "/usr/share/fonts/truetype/twemoji/TwemojiMozilla.ttf"
+    ];
+
     private static readonly string[] s_androidSansPrimaryCandidates =
     [
         "/system/fonts/Roboto-Regular.ttf",
@@ -499,6 +539,13 @@ internal sealed class ImpellerFontRegistry
         "/system/fonts/NotoSansCJK-Regular.ttc",
         "/system/fonts/NotoSansSC-Regular.otf",
         "/system/fonts/DroidSansFallback.ttf"
+    ];
+
+    private static readonly string[] s_androidEmojiCandidates =
+    [
+        "/system/fonts/NotoColorEmoji.ttf",
+        "/system/fonts/NotoColorEmojiFlags.ttf",
+        "/system/fonts/SamsungColorEmoji.ttf"
     ];
 
     private static readonly string[] s_iosSansPrimaryCandidates =
@@ -550,6 +597,14 @@ internal sealed class ImpellerFontRegistry
         "/System/Library/Fonts/STHeiti Medium.ttc"
     ];
 
+    private static readonly string[] s_iosEmojiCandidates =
+    [
+        "/System/Library/Fonts/Core/AppleColorEmoji@2x.ttc",
+        "/System/Library/Fonts/Core/AppleColorEmoji-160px.ttc",
+        "/System/Library/Fonts/Core/AppleColorEmoji.ttc",
+        "/System/Library/Fonts/Apple Color Emoji.ttc"
+    ];
+
     private List<FontRegistration> CollectConfiguredRegistrations()
     {
         var platform = OperatingSystem.IsWindows() ? SystemFontPlatform.Windows :
@@ -576,7 +631,7 @@ internal sealed class ImpellerFontRegistry
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(fileExists);
 
-        var list = new List<FontRegistration>(8);
+        var list = new List<FontRegistration>(10);
 
         if (options.IncludeSystemDefaultFonts)
         {
@@ -602,6 +657,12 @@ internal sealed class ImpellerFontRegistry
                     {
                         TryAddSystemFont(list, windowsFontsDirectory, "simhei.ttf", FontRegistryOptions.DefaultCjkFamily, lazyLoad: options.LazyLoadCjkFonts, FontScriptCoverage.Cjk | FontScriptCoverage.Latin, weight: 400, TextFontStyle.Normal, fileExists);
                     }
+
+                    // Large color emoji font (~12.3 MB Segoe UI Emoji): deferred when LazyLoadEmojiFonts is enabled (TD-15 optimization).
+                    if (!TryAddSystemFont(list, windowsFontsDirectory, "seguiemj.ttf", FontRegistryOptions.DefaultEmojiFamily, lazyLoad: options.LazyLoadEmojiFonts, FontScriptCoverage.Emoji, weight: 400, TextFontStyle.Normal, fileExists))
+                    {
+                        list.Add(new FontRegistration(FontRegistryOptions.DefaultEmojiFamily, FilePath: null, LazyLoad: options.LazyLoadEmojiFonts, ScriptCoverage: FontScriptCoverage.Emoji));
+                    }
                 }
                 else
                 {
@@ -618,6 +679,7 @@ internal sealed class ImpellerFontRegistry
                     s_macOsSansItalicCandidates,
                     s_macOsMonoCandidates,
                     s_macOsCjkCandidates,
+                    s_macOsEmojiCandidates,
                     fileExists);
             }
             else if (platform == SystemFontPlatform.Linux)
@@ -630,6 +692,7 @@ internal sealed class ImpellerFontRegistry
                     s_linuxSansItalicCandidates,
                     s_linuxMonoCandidates,
                     s_linuxCjkCandidates,
+                    s_linuxEmojiCandidates,
                     fileExists);
             }
             else if (platform == SystemFontPlatform.Android)
@@ -642,6 +705,7 @@ internal sealed class ImpellerFontRegistry
                     s_androidSansItalicCandidates,
                     s_androidMonoCandidates,
                     s_androidCjkCandidates,
+                    s_androidEmojiCandidates,
                     fileExists);
             }
             else if (platform == SystemFontPlatform.IOS)
@@ -654,6 +718,7 @@ internal sealed class ImpellerFontRegistry
                     s_iosSansItalicCandidates,
                     s_iosMonoCandidates,
                     s_iosCjkCandidates,
+                    s_iosEmojiCandidates,
                     fileExists);
             }
             else
@@ -681,6 +746,7 @@ internal sealed class ImpellerFontRegistry
         string[] sansItalicCandidates,
         string[] monoCandidates,
         string[] cjkCandidates,
+        string[] emojiCandidates,
         Func<string, bool> fileExists)
     {
         var primary = options.PrimaryFamily;
@@ -719,14 +785,29 @@ internal sealed class ImpellerFontRegistry
         {
             list.Add(new FontRegistration(FontRegistryOptions.DefaultCjkFamily, FilePath: null, LazyLoad: options.LazyLoadCjkFonts, ScriptCoverage: FontScriptCoverage.Cjk | FontScriptCoverage.Latin));
         }
+
+        var hasEmoji = TryAddFirstExistingFont(
+            list,
+            emojiCandidates,
+            FontRegistryOptions.DefaultEmojiFamily,
+            lazyLoad: options.LazyLoadEmojiFonts,
+            FontScriptCoverage.Emoji,
+            weight: 400,
+            TextFontStyle.Normal,
+            fileExists);
+        if (!hasEmoji)
+        {
+            list.Add(new FontRegistration(FontRegistryOptions.DefaultEmojiFamily, FilePath: null, LazyLoad: options.LazyLoadEmojiFonts, ScriptCoverage: FontScriptCoverage.Emoji));
+        }
     }
 
     private static void AddMetadataFallbackFonts(List<FontRegistration> list, FontRegistryOptions options)
     {
-        // Headless / minimal container fallback metadata so fallback chain and lazy CJK behavior remain deterministic.
+        // Headless / minimal container fallback metadata so fallback chain and lazy CJK/emoji behavior remain deterministic.
         list.Add(new FontRegistration(options.PrimaryFamily, FilePath: null, LazyLoad: false, ScriptCoverage: FontScriptCoverage.Latin));
         list.Add(new FontRegistration(FontRegistryOptions.DefaultMonoFamily, FilePath: null, LazyLoad: false, ScriptCoverage: FontScriptCoverage.Monospace | FontScriptCoverage.Latin));
         list.Add(new FontRegistration(FontRegistryOptions.DefaultCjkFamily, FilePath: null, LazyLoad: options.LazyLoadCjkFonts, ScriptCoverage: FontScriptCoverage.Cjk | FontScriptCoverage.Latin));
+        list.Add(new FontRegistration(FontRegistryOptions.DefaultEmojiFamily, FilePath: null, LazyLoad: options.LazyLoadEmojiFonts, ScriptCoverage: FontScriptCoverage.Emoji));
     }
 
     private static bool TryAddFirstExistingFont(
@@ -811,6 +892,10 @@ internal sealed class ImpellerFontRegistry
                     {
                         s_nativeCjkLoaded = true;
                     }
+                    if ((reg.ScriptCoverage & FontScriptCoverage.Emoji) != 0)
+                    {
+                        s_nativeEmojiLoaded = true;
+                    }
                     totalBytes += bytes.Length;
                     regMs += ElapsedMs(tReg0, Stopwatch.GetTimestamp());
                     return true;
@@ -852,6 +937,10 @@ internal sealed class ImpellerFontRegistry
         {
             _headlessCjkLoaded = true;
         }
+        if ((reg.ScriptCoverage & FontScriptCoverage.Emoji) != 0)
+        {
+            _headlessEmojiLoaded = true;
+        }
         return true;
     }
 
@@ -871,17 +960,22 @@ internal sealed class ImpellerFontRegistry
         }
     }
 
-    private static bool ShouldMaterialize(FontRegistration reg, bool needsCjk, IReadOnlyList<string>? fallbackChain)
+    private static bool ShouldMaterialize(FontRegistration reg, bool needsCjk, bool needsEmoji, IReadOnlyList<string>? fallbackChain)
     {
         if (needsCjk && (reg.ScriptCoverage & FontScriptCoverage.Cjk) != 0)
         {
             return true;
         }
 
+        if (needsEmoji && (reg.ScriptCoverage & FontScriptCoverage.Emoji) != 0)
+        {
+            return true;
+        }
+
         if (fallbackChain is not null)
         {
-            // Only explicitly requested families (before the default fallback tail, or when matching a non-CJK deferred font)
-            // trigger eager loading; CJK deferred fonts wait for actual CJK glyphs unless explicitly requested as the primary family.
+            // Only explicitly requested families (before the default fallback tail, or when matching a non-CJK/non-Emoji deferred font)
+            // trigger eager loading; CJK and emoji deferred fonts wait for matching glyphs unless explicitly requested as the primary family.
             for (var i = 0; i < fallbackChain.Count; i++)
             {
                 if (!string.Equals(fallbackChain[i], reg.FamilyAlias, StringComparison.OrdinalIgnoreCase))
@@ -889,7 +983,7 @@ internal sealed class ImpellerFontRegistry
                     continue;
                 }
 
-                if ((reg.ScriptCoverage & FontScriptCoverage.Cjk) == 0 || i == 0)
+                if ((reg.ScriptCoverage & (FontScriptCoverage.Cjk | FontScriptCoverage.Emoji)) == 0 || i == 0)
                 {
                     return true;
                 }

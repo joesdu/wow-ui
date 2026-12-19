@@ -398,6 +398,39 @@ public sealed class Web3PayPanel : Web3DeclarativeComponentBase
     }
 
     /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        var locale = ResolveLocale();
+        var amount = _amount.Value;
+        var token = _selectedToken.Value;
+        var chain = _selectedChain.Value;
+        var status = _status.Value;
+        var statusMsg = _statusMessage.Value;
+
+        var statusText = status switch
+        {
+            Web3PaymentStatus.Pending => locale.PaymentPending,
+            Web3PaymentStatus.Confirmed => locale.PaymentConfirmed,
+            Web3PaymentStatus.Failed => !string.IsNullOrWhiteSpace(statusMsg) ? statusMsg! : locale.PaymentFailed,
+            _ => "Ready"
+        };
+
+        var summaryName = $"{locale.PayNow} ({token.Symbol})";
+        var summaryValue = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{amount:0.######} {token.Symbol} on {chain.Name} - {statusText}");
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.Group,
+            name: summaryName,
+            value: summaryValue,
+            helpText: statusMsg ?? statusText,
+            isEnabled: status != Web3PaymentStatus.Pending);
+    }
+
+    /// <inheritdoc />
     protected override void OnCascadeChildThemes(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {
         ApplyChildTheme(_activeQrCode, arena, in theme, cache, config);

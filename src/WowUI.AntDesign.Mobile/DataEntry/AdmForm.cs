@@ -199,7 +199,11 @@ public sealed class AdmFormItem : AdmComponentBase
                 });
             });
 
-        return ConfigureRoot(root, defaultRole: SemanticsRole.Group, defaultNameGetter: () => Label ?? Name);
+        return ConfigureRoot(
+            root,
+            defaultRole: SemanticsRole.Group,
+            defaultNameGetter: () => Label ?? Name,
+            helpTextGetter: () => !string.IsNullOrEmpty(Error) ? Error : Help);
     }
 
     /// <inheritdoc />

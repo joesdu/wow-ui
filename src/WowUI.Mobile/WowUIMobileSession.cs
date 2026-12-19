@@ -167,6 +167,12 @@ public sealed class WowUIMobileSession : IDisposable
         }
 
         Pipeline.ClearColorRgba = Context.ClearColorRgba;
+        if (Context.Direction is { } dir)
+        {
+            var rootStyle = StyleResolver.GetInlineStyle(Arena, Context.Root) ?? new StyleDeclaration();
+            rootStyle.Direction = dir;
+            StyleResolver.SetInlineStyle(Arena, Context.Root, rootStyle);
+        }
         ApplySafeAreaPadding(Platform.CurrentMetrics.SafeArea);
         StyleResolver.ResolveTree(Arena, Context.Root);
         if (Arena.IsAlive(Context.Overlays.OverlayLayerRoot))
@@ -321,8 +327,17 @@ public sealed class WowUIMobileSession : IDisposable
         var bottom = MathF.Max(0f, safeArea.Bottom + safeArea.KeyboardHeight);
         var left = MathF.Max(0f, safeArea.Left);
 
-        ref var spec = ref Arena.GetLayoutSpec(Context.Root);
-        spec.Padding = new EdgeInsets(Top: top, Right: right, Bottom: bottom, Left: left);
+        var padding = new EdgeInsets(Top: top, Right: right, Bottom: bottom, Left: left);
+        if (StyleResolver.GetInlineStyle(Arena, Context.Root) is { } rootStyle)
+        {
+            rootStyle.Padding = padding;
+            StyleResolver.SetInlineStyle(Arena, Context.Root, rootStyle);
+        }
+        else
+        {
+            ref var spec = ref Arena.GetLayoutSpec(Context.Root);
+            spec.Padding = padding;
+        }
         Arena.MarkDirty(Context.Root, DirtyFlags.Layout | DirtyFlags.Paint);
     }
 }

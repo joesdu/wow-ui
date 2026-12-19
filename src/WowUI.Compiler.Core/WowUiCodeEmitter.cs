@@ -1001,6 +1001,7 @@ public static class WowUiCodeEmitter
         public bool NeedsBindValueHelper { get; set; }
         public bool NeedsStyleHelper { get; set; }
         public bool NeedsFontFamilyStyleHelper { get; set; }
+        public bool NeedsDirectionStyleHelper { get; set; }
         public bool NeedsUntrackedHelper { get; set; }
         public bool NeedsInpcHelper { get; set; }
         public List<LoopBinding> LoopScopes { get; } = new List<LoopBinding>();
@@ -1514,6 +1515,11 @@ public static class WowUiCodeEmitter
             if (emitCtx.NeedsFontFamilyStyleHelper)
             {
                 AppendLf(sb, "    private static void __SetStyleFontFamily(StyleDeclaration d, string? family) { if (!string.IsNullOrWhiteSpace(family)) d.FontFamily = family; else d.FontFamily = default; }");
+            }
+            if (emitCtx.NeedsDirectionStyleHelper)
+            {
+                AppendLf(sb, "    private static void __SetStyleDirection(StyleDeclaration d, global::WowUI.Core.LayoutDirection dir) { d.Direction = dir; }");
+                AppendLf(sb, "    private static void __SetStyleDirection(StyleDeclaration d, string? dir) { if (string.Equals(dir, \"rtl\", global::System.StringComparison.OrdinalIgnoreCase)) d.Direction = global::WowUI.Core.LayoutDirection.Rtl; else if (string.Equals(dir, \"ltr\", global::System.StringComparison.OrdinalIgnoreCase)) d.Direction = global::WowUI.Core.LayoutDirection.Ltr; else d.Direction = Optional<global::WowUI.Core.LayoutDirection>.None; }");
             }
         }
 
@@ -3406,13 +3412,17 @@ public static class WowUiCodeEmitter
             else if (norm == "opacity") op = (b.RawVal, b.Span);
             else if (norm == "width" || norm == "height" || norm == "background" || norm == "backgroundcolor" ||
                      norm == "color" || norm == "borderradius" || norm == "fontsize" || norm == "fontfamily" ||
-                     norm == "bordercolor" || norm == "borderwidth" || norm == "padding" ||
+                     norm == "direction" || norm == "bordercolor" || norm == "borderwidth" || norm == "padding" ||
                      norm == "margin" || norm == "gap" || norm == "scalex" || norm == "scaley" ||
                      norm == "rotate" || norm == "rotation")
             {
                 if (norm == "fontfamily")
                 {
                     emitCtx.NeedsFontFamilyStyleHelper = true;
+                }
+                else if (norm == "direction")
+                {
+                    emitCtx.NeedsDirectionStyleHelper = true;
                 }
                 layoutOrPaint.Add((norm, b.RawVal, b.Span));
             }
@@ -3482,6 +3492,7 @@ public static class WowUiCodeEmitter
                 "rotate" or "rotation" => "__SetStyleRotate",
                 "borderradius" => "__SetStyleBorderRadius",
                 "fontfamily" => "__SetStyleFontFamily",
+                "direction" => "__SetStyleDirection",
                 _ => "__SetStyleFontSize"
             };
 
@@ -3517,11 +3528,13 @@ public static class WowUiCodeEmitter
             {
                 var literalExpr = norm == "fontfamily"
                     ? ToFontFamilyExpr(trimmed)
-                    : (norm == "background" || norm == "backgroundcolor" || norm == "color" || norm == "bordercolor")
-                        ? ToColorExpr(trimmed)
-                        : (norm == "scalex" || norm == "scaley" || norm == "rotate" || norm == "rotation" || norm == "borderwidth" || norm == "padding" || norm == "margin")
-                            ? ToFloatExpr(trimmed)
-                            : ToLengthExpr(trimmed);
+                    : norm == "direction"
+                        ? ToDirectionExpr(trimmed)
+                        : (norm == "background" || norm == "backgroundcolor" || norm == "color" || norm == "bordercolor")
+                            ? ToColorExpr(trimmed)
+                            : (norm == "scalex" || norm == "scaley" || norm == "rotate" || norm == "rotation" || norm == "borderwidth" || norm == "padding" || norm == "margin")
+                                ? ToFloatExpr(trimmed)
+                                : ToLengthExpr(trimmed);
                 sb.Append(indent).Append(helperMethod).Append('(').Append(stVar).Append(", ").Append(literalExpr).Append(");\n");
                 hasStaticOnly = true;
             }
@@ -4447,6 +4460,21 @@ public static class WowUiCodeEmitter
             }
             else if (p == "border-radius") AppendCssCall(declSb, ".BorderRadius(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
             else if (p == "font-family") AppendCssCall(declSb, ".FontFamily(", ruleFilePath, v, ToFontFamilyExpr(v), d.ValueSpan);
+            else if (p == "direction")
+            {
+                if (string.Equals(v, "ltr", StringComparison.OrdinalIgnoreCase))
+                {
+                    declSb.Append(".DirectionLtr()");
+                }
+                else if (string.Equals(v, "rtl", StringComparison.OrdinalIgnoreCase))
+                {
+                    declSb.Append(".DirectionRtl()");
+                }
+                else if (IsSingleBraceExpression(v))
+                {
+                    AppendCssCall(declSb, ".Direction(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                }
+            }
             else if (p == "font-size") AppendCssCall(declSb, ".FontSize(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
             else if (p == "font-weight") AppendCssCall(declSb, ".FontWeight(", ruleFilePath, v, ToFontWeightExpr(v), d.ValueSpan);
             else if (p == "line-height") AppendCssCall(declSb, ".LineHeight(", ruleFilePath, v, ToLineHeightExpr(v), d.ValueSpan);
@@ -5274,6 +5302,15 @@ public static class WowUiCodeEmitter
             return UnwrapBraces(raw);
         if (CssPropertyCatalog.TryParseFontFamily(raw, out var normalized))
             return $"\"{EscapeString(normalized)}\"";
+        return $"\"{EscapeString(raw.Trim().Trim('"', '\''))}\"";
+    }
+
+    private static string ToDirectionExpr(string raw)
+    {
+        if (IsSingleBraceExpression(raw))
+            return UnwrapBraces(raw);
+        if (CssPropertyCatalog.TryMapDirection(raw, out var enumExpr))
+            return enumExpr;
         return $"\"{EscapeString(raw.Trim().Trim('"', '\''))}\"";
     }
 

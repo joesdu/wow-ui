@@ -27,4 +27,10 @@
   font-size: {token.FontSize};
   line-height: {token.LineHeight};
 }
+.ant-config-provider[data-dir="ltr"] {
+  direction: ltr;
+}
+.ant-config-provider[data-dir="rtl"] {
+  direction: rtl;
+}
 </style>

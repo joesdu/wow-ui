@@ -2292,9 +2292,11 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         var hasExt = layoutExtTable is not null && layoutExtTable.HasStyle(_arena, node);
         var ext = hasExt ? layoutExtTable!.Get(_arena, node) : default;
 
+        var isRtl = spec.Direction == LayoutDirection.Rtl;
         var isRow = hasExt && ext.HasFlexDirection
             ? ext.FlexDirection is FlexDirection.Row or FlexDirection.RowReverse
             : spec.IsFlexRow;
+        var isRowReverse = hasExt && ext.HasFlexDirection && ext.FlexDirection == FlexDirection.RowReverse;
         var justify = hasExt && ext.HasJustifyContent
             ? ext.JustifyContent
             : (JustifyContent)spec.JustifyContent;
@@ -2302,15 +2304,21 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             ? ext.AlignItems
             : (AlignItems)spec.AlignItems;
 
+        var startAlign = isRtl ? TextAlignment.Right : TextAlignment.Left;
+        var endAlign = isRtl ? TextAlignment.Left : TextAlignment.Right;
+
         TextAlignment horiz;
         bool vertMiddle;
         if (isRow)
         {
+            var isMainReverse = isRowReverse ^ isRtl;
+            var rowStart = isMainReverse ? TextAlignment.Right : TextAlignment.Left;
+            var rowEnd = isMainReverse ? TextAlignment.Left : TextAlignment.Right;
             horiz = justify switch
             {
                 JustifyContent.Center => TextAlignment.Center,
-                JustifyContent.End => TextAlignment.Right,
-                _ => TextAlignment.Left
+                JustifyContent.End => rowEnd,
+                _ => rowStart
             };
             vertMiddle = align == AlignItems.Center;
         }
@@ -2319,8 +2327,8 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             horiz = align switch
             {
                 AlignItems.Center => TextAlignment.Center,
-                AlignItems.End => TextAlignment.Right,
-                _ => TextAlignment.Left
+                AlignItems.End => endAlign,
+                _ => startAlign
             };
             vertMiddle = justify == JustifyContent.Center;
         }

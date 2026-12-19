@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Hosting;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -129,6 +130,8 @@ public sealed class AdmConfigContext
     /// <summary>Process-wide fallback context (light theme, <see cref="AdmLocale.ZhCN"/>, zero safe-area insets).</summary>
     public static AdmConfigContext Default { get; } = new();
 
+    private static readonly AdmConfigContext s_defaultEnUS = new(locale: AdmLocale.EnUS);
+
     private readonly Signal<ResolvedTheme> _theme;
     private readonly Signal<AdmThemeTokenPatch> _tokenPatch;
     private readonly Signal<AdmLocale> _locale;
@@ -193,17 +196,20 @@ public sealed class AdmConfigContext
     /// <summary>Reactive <see cref="PortalOverlayManager"/> signal for overlays mounted in this scope.</summary>
     public Signal<PortalOverlayManager?> PortalManagerSignal => _portalManager;
 
+    private static T ReadSignalSafe<T>(Signal<T> signal)
+        => ReferenceEquals(signal.Scheduler, ReactiveScheduler.Current) ? signal.Value : signal.Peek();
+
     /// <summary>Current resolved theme.</summary>
     public ResolvedTheme Theme
     {
-        get => _theme.Value;
+        get => ReadSignalSafe(_theme);
         set => _theme.Value = value;
     }
 
     /// <summary>Current mobile token override patch.</summary>
     public AdmThemeTokenPatch TokenPatch
     {
-        get => _tokenPatch.Value;
+        get => ReadSignalSafe(_tokenPatch);
         set => _tokenPatch.Value = value;
     }
 
@@ -212,8 +218,8 @@ public sealed class AdmConfigContext
     {
         get
         {
-            var alias = _theme.Value.Alias;
-            var patch = _tokenPatch.Value;
+            var alias = ReadSignalSafe(_theme).Alias;
+            var patch = ReadSignalSafe(_tokenPatch);
             return AdmThemeToken.FromAlias(in alias, in patch);
         }
     }
@@ -221,45 +227,45 @@ public sealed class AdmConfigContext
     /// <summary>Active mobile locale.</summary>
     public AdmLocale Locale
     {
-        get => _locale.Value;
+        get => ReadSignalSafe(_locale);
         set => _locale.Value = value;
     }
 
     /// <summary>Localized copy bundle for <see cref="Locale"/>.</summary>
-    public AdmLocaleStrings Strings => AdmLocaleStrings.For(_locale.Value);
+    public AdmLocaleStrings Strings => AdmLocaleStrings.For(ReadSignalSafe(_locale));
 
     /// <summary>Top safe-area inset in logical pixels (e.g., iOS Dynamic Island / status bar).</summary>
     public float SafeAreaTop
     {
-        get => _safeAreaTop.Value;
+        get => ReadSignalSafe(_safeAreaTop);
         set => _safeAreaTop.Value = SanitizeInset(value);
     }
 
     /// <summary>Bottom safe-area inset in logical pixels (e.g., iOS home indicator).</summary>
     public float SafeAreaBottom
     {
-        get => _safeAreaBottom.Value;
+        get => ReadSignalSafe(_safeAreaBottom);
         set => _safeAreaBottom.Value = SanitizeInset(value);
     }
 
     /// <summary>Left safe-area inset in logical pixels (landscape notch).</summary>
     public float SafeAreaLeft
     {
-        get => _safeAreaLeft.Value;
+        get => ReadSignalSafe(_safeAreaLeft);
         set => _safeAreaLeft.Value = SanitizeInset(value);
     }
 
     /// <summary>Right safe-area inset in logical pixels (landscape notch).</summary>
     public float SafeAreaRight
     {
-        get => _safeAreaRight.Value;
+        get => ReadSignalSafe(_safeAreaRight);
         set => _safeAreaRight.Value = SanitizeInset(value);
     }
 
     /// <summary>Optional <see cref="PortalOverlayManager"/> hosting popups, modals, action sheets, and toasts.</summary>
     public PortalOverlayManager? PortalManager
     {
-        get => _portalManager.Value;
+        get => ReadSignalSafe(_portalManager);
         set => _portalManager.Value = value;
     }
 
@@ -267,7 +273,59 @@ public sealed class AdmConfigContext
     public static AdmConfigContext? CurrentAmbient
         => s_ambientStack is { Count: > 0 } stack ? stack.Peek() : null;
 
-    /// <summary>Resolves the active context from explicit override, ambient mount stack, nearest ancestor <see cref="AdmConfigProvider"/> node, arena binding, or <see cref="Default"/>.</summary>
+    /// <summary>Maps a BCP-47 <paramref name="culture"/> tag to the closest built-in <see cref="AdmLocale"/> preset.</summary>
+    public static AdmLocale ResolveFromCulture(string? culture)
+    {
+        if (string.IsNullOrWhiteSpace(culture))
+        {
+            return AdmLocale.EnUS;
+        }
+
+        var span = culture.AsSpan().Trim();
+        var sep = span.IndexOfAny('-', '_');
+        var primary = sep >= 0 ? span[..sep] : span;
+        return primary.Equals("zh", StringComparison.OrdinalIgnoreCase) ? AdmLocale.ZhCN : AdmLocale.EnUS;
+    }
+
+    /// <summary>Returns the active <see cref="AdmLocale"/> for <paramref name="arena"/> and optional <paramref name="node"/>, falling back to ambient <see cref="IWowLocalizer"/> or <see cref="AdmLocale.ZhCN"/>.</summary>
+    public static AdmLocale GetLocale(NodeArena? arena, NodeId node = default)
+    {
+        if (s_ambientStack is { Count: > 0 } stack)
+        {
+            return stack.Peek().LocaleSignal.Peek();
+        }
+
+        if (arena is not null)
+        {
+            if (!node.IsNone && arena.IsAlive(node) && s_providerNodes.TryGetValue(arena, out var map) && map.Count > 0)
+            {
+                var cur = node;
+                while (!cur.IsNone && arena.IsAlive(cur))
+                {
+                    if (map.TryGetValue(cur, out var ancestorCtx))
+                    {
+                        return ancestorCtx.LocaleSignal.Peek();
+                    }
+                    cur = arena.GetTopology(cur).Parent;
+                }
+            }
+
+            if (s_arenaContexts.TryGetValue(arena, out var arenaConfig))
+            {
+                return arenaConfig.LocaleSignal.Peek();
+            }
+
+            var localizer = node.IsNone ? LocalizationAmbient.TryGet(arena) : LocalizationAmbient.TryGetForNode(arena, node);
+            if (localizer is not null)
+            {
+                return ResolveFromCulture(localizer.Culture);
+            }
+        }
+
+        return AdmLocale.ZhCN;
+    }
+
+    /// <summary>Resolves the active context from explicit override, ambient mount stack, nearest ancestor <see cref="AdmConfigProvider"/> node, arena binding, ambient <see cref="IWowLocalizer"/>, or <see cref="Default"/>.</summary>
     public static AdmConfigContext Resolve(AdmConfigContext? explicitConfig = null, NodeArena? arena = null, NodeId node = default)
     {
         if (explicitConfig is not null)
@@ -298,6 +356,12 @@ public sealed class AdmConfigContext
             if (s_arenaContexts.TryGetValue(arena, out var arenaConfig))
             {
                 return arenaConfig;
+            }
+
+            var localizer = node.IsNone ? LocalizationAmbient.TryGet(arena) : LocalizationAmbient.TryGetForNode(arena, node);
+            if (localizer is not null)
+            {
+                return ResolveFromCulture(localizer.Culture) == AdmLocale.EnUS ? s_defaultEnUS : Default;
             }
         }
 

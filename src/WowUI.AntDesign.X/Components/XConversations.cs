@@ -1,3 +1,4 @@
+using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Reactive;
@@ -194,6 +195,33 @@ public sealed class XConversations : XDeclarativeComponentBase
         });
 
         return BindRoot(root);
+    }
+
+    /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        var items = _items.Value;
+        var activeKey = CurrentActiveKey;
+
+        string? activeLabel = null;
+        if (!string.IsNullOrEmpty(activeKey))
+        {
+            for (var i = 0; i < items.Count; i++)
+            {
+                if (string.Equals(items[i].Key, activeKey, StringComparison.Ordinal))
+                {
+                    activeLabel = items[i].Label;
+                    break;
+                }
+            }
+        }
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.List,
+            name: "Conversations",
+            value: activeLabel ?? items.Count.ToString(CultureInfo.InvariantCulture));
     }
 
     /// <inheritdoc />

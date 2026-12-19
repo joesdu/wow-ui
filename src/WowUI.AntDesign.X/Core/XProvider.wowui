@@ -30,4 +30,10 @@
   font-size: {token.Alias.FontSize};
   line-height: {token.Alias.LineHeight};
 }
+.x-provider[data-dir="ltr"] {
+  direction: ltr;
+}
+.x-provider[data-dir="rtl"] {
+  direction: rtl;
+}
 </style>

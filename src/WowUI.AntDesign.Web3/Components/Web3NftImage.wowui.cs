@@ -1,5 +1,6 @@
 using WowUI.AntDesign;
 using WowUI.Core;
+using WowUI.Reactive;
 using WowUI.Style;
 
 namespace WowUI.AntDesign.Web3;
@@ -80,7 +81,35 @@ public partial class Web3NftImage
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
-        BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+        var arena = ctx.Arena;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            if (!arena.IsAlive(rootNode)) return;
+            SyncSemantics(arena, rootNode);
+        }, ReactiveScheduler.Current));
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        if (rootNode.IsNone || !arena.IsAlive(rootNode)) return;
+
+        var isLoading = Loading;
+        var isFallback = IsShowingFallback;
+        var fallback = !string.IsNullOrWhiteSpace(FallbackText)
+            ? FallbackText!
+            : (!string.IsNullOrWhiteSpace(Name) ? Name! : Web3Context.GetLocale(arena, rootNode).NftFallback);
+        var label = !string.IsNullOrWhiteSpace(Name) ? Name! : fallback;
+        var status = isLoading ? "loading" : (isFallback ? "error" : "ready");
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.Group,
+            name: label,
+            value: status,
+            helpText: isFallback ? fallback : null);
     }
 
     /// <inheritdoc />

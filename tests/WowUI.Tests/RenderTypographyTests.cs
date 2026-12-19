@@ -110,7 +110,7 @@ public sealed class RenderTypographyTests
             "'Segoe UI', \"Microsoft YaHei\", monospace, sans-serif",
             explicitFallbackChain: ["BrandFont", "WowUICjk"],
             defaultFallbackChain: FontRegistryOptions.Default.DefaultFallbackChain);
-        Assert.Equal(["WowUISans", "WowUICjk", "WowUIMono", "BrandFont"], chain);
+        Assert.Equal(["WowUISans", "WowUICjk", "WowUIMono", "BrandFont", "WowUIEmoji"], chain);
 
         static FontScriptCoverage Coverage(string family) => family switch
         {

@@ -34,6 +34,7 @@ public static class CssPropertyCatalog
         "font-size",
         "font-weight",
         "line-height",
+        "direction",
         "opacity",
         "box-shadow",
 
@@ -355,6 +356,8 @@ public static class CssPropertyCatalog
                 return TryParseBoxShadow(raw, out _, out _) ? null : "expected 'none' or 1-3 '<offset-x> <offset-y> [blur [spread]] [color] [inset]' layers.";
             case "font-family":
                 return TryParseFontFamily(raw, out _) ? null : "expected a non-empty font family name or comma-separated fallback list.";
+            case "direction":
+                return TryMapDirection(raw, out _) ? null : "expected 'ltr' or 'rtl'.";
             default:
                 return null;
         }
@@ -446,6 +449,23 @@ public static class CssPropertyCatalog
     // =========================================================================
     // Keyword Enum Mappers
     // =========================================================================
+
+    /// <summary>Maps a CSS <c>direction</c> keyword (<c>ltr</c> or <c>rtl</c>) to its fully-qualified <c>WowUI.Core.LayoutDirection</c> expression.</summary>
+    public static bool TryMapDirection(string raw, out string enumExpr)
+    {
+        if (string.Equals(raw, "ltr", StringComparison.OrdinalIgnoreCase))
+        {
+            enumExpr = "global::WowUI.Core.LayoutDirection.Ltr";
+            return true;
+        }
+        if (string.Equals(raw, "rtl", StringComparison.OrdinalIgnoreCase))
+        {
+            enumExpr = "global::WowUI.Core.LayoutDirection.Rtl";
+            return true;
+        }
+        enumExpr = string.Empty;
+        return false;
+    }
 
     public static bool TryMapDisplay(string raw, out string enumExpr)
     {

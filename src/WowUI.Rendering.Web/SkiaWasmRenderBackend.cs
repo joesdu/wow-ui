@@ -1837,7 +1837,11 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
             }
 
             // If a single token is wider than effectiveMaxW, break by characters so long words / CJK strings wrap cleanly
-            if (float.IsFinite(effectiveMaxW) && tokenWidth > effectiveMaxW + 0.01f && tok.Text.Length > 1)
+            // without ever splitting an indivisible emoji grapheme cluster or UTF-16 surrogate pair.
+            if (float.IsFinite(effectiveMaxW)
+                && tokenWidth > effectiveMaxW + 0.01f
+                && tok.Text.Length > 1
+                && FontFallbackResolver.TryReadEmojiClusterLength(tok.Text.AsSpan(), 0) != tok.Text.Length)
             {
                 var remaining = tok.Text.AsSpan();
                 while (!remaining.IsEmpty)
@@ -1852,7 +1856,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
                             currentLineWidth = 0f;
                             continue;
                         }
-                        fitCount = 1;
+                        fitCount = remaining.Length > 1 && char.IsHighSurrogate(remaining[0]) && char.IsLowSurrogate(remaining[1]) ? 2 : 1;
                     }
 
                     var piece = remaining[..fitCount].ToString();
@@ -1940,8 +1944,29 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         for (var s = 0; s < _scriptRunScratch.Count; s++)
         {
             var seg = _scriptRunScratch[s];
-            var tf = _fontManager.ResolveTypeface(seg.FontFamily, fontWeight, fontStyle, preferCjk: seg.RequiresCjk);
+            var tf = _fontManager.ResolveTypeface(seg.FontFamily, fontWeight, fontStyle, preferCjk: seg.RequiresCjk, preferEmoji: seg.RequiresEmoji);
             var span = text.AsSpan(seg.Start, seg.Length);
+
+            if (seg.RequiresEmoji)
+            {
+                // Tokenize color emoji runs on grapheme cluster boundaries so surrogate pairs, skin tones,
+                // regional indicator flags, keycaps, and ZWJ chains are never split across wraps or runs.
+                var epos = 0;
+                while (epos < span.Length)
+                {
+                    var clusterLen = FontFallbackResolver.TryReadEmojiClusterLength(span, epos);
+                    if (clusterLen <= 0)
+                    {
+                        clusterLen = char.IsHighSurrogate(span[epos]) && epos + 1 < span.Length && char.IsLowSurrogate(span[epos + 1]) ? 2 : 1;
+                    }
+
+                    var clusterStr = span.Slice(epos, clusterLen).ToString();
+                    var glyphTf = EnsureGlyphTypeface(tf, seg.FontFamily, fontWeight, fontStyle, clusterStr, isEmojiCluster: true);
+                    destination.Add(new StyledToken(clusterStr, glyphTf, fontSize, colorRgba, backgroundRgba, lineHeightMultiplier, decorations, decorationColorRgba, IsNewline: false));
+                    epos += clusterLen;
+                }
+                continue;
+            }
 
             var pos = 0;
             while (pos < span.Length)
@@ -2000,12 +2025,16 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         }
     }
 
-    private SKTypeface EnsureGlyphTypeface(SKTypeface primary, string family, int weight, TextFontStyle style, string sample)
+    private SKTypeface EnsureGlyphTypeface(SKTypeface primary, string family, int weight, TextFontStyle style, string sample, bool isEmojiCluster = false)
     {
         if (string.IsNullOrEmpty(sample)) return primary;
         var cp = DecodeFirstCodePointSafe(sample);
         using var probeFont = new SKFont(primary);
         if (probeFont.GetGlyph(cp) != 0)
+        {
+            return primary;
+        }
+        if (isEmojiCluster && sample[^1] == '\u20E3' && probeFont.GetGlyph(0x20E3) != 0)
         {
             return primary;
         }
@@ -2229,10 +2258,31 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
                 hi = mid - 1;
             }
         }
-        // Avoid splitting UTF-16 surrogate pairs
-        if (lo > 0 && lo < text.Length && char.IsHighSurrogate(text[lo - 1]))
+        // Avoid splitting UTF-16 surrogate pairs or emoji grapheme clusters
+        if (lo > 0 && lo < text.Length)
         {
-            lo--;
+            if (char.IsHighSurrogate(text[lo - 1]) && char.IsLowSurrogate(text[lo]))
+            {
+                lo--;
+            }
+
+            if (lo > 0 && FontFallbackResolver.ContainsEmojiGlyph(text))
+            {
+                var boundary = 0;
+                while (boundary < lo)
+                {
+                    var clusterLen = FontFallbackResolver.TryReadEmojiClusterLength(text, boundary);
+                    var step = clusterLen > 0
+                        ? clusterLen
+                        : (char.IsHighSurrogate(text[boundary]) && boundary + 1 < text.Length && char.IsLowSurrogate(text[boundary + 1]) ? 2 : 1);
+                    if (boundary + step > lo)
+                    {
+                        break;
+                    }
+                    boundary += step;
+                }
+                lo = boundary;
+            }
         }
         return lo;
     }
@@ -2334,7 +2384,10 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         var iChar = 0;
         while (iChar < lineSpan.Length)
         {
-            var step = (iChar + 1 < lineSpan.Length && char.IsHighSurrogate(lineSpan[iChar]) && char.IsLowSurrogate(lineSpan[iChar + 1])) ? 2 : 1;
+            var emojiLen = FontFallbackResolver.TryReadEmojiClusterLength(lineSpan, iChar);
+            var step = emojiLen > 0
+                ? emojiLen
+                : ((iChar + 1 < lineSpan.Length && char.IsHighSurrogate(lineSpan[iChar]) && char.IsLowSurrogate(lineSpan[iChar + 1])) ? 2 : 1);
             var nextEnd = iChar + step;
             var nextX = MeasureSubstringWithSkia(lineSpan[..nextEnd], safeSize, style);
             if (relX < (prevX + nextX) * 0.5f)

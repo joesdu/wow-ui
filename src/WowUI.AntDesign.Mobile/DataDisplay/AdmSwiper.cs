@@ -63,7 +63,10 @@ public sealed class AdmSwiperItem : AdmComponentBase
             root.OnClick(() => OnClick?.Invoke());
         }
 
-        return ConfigureRoot(root);
+        return ConfigureRoot(
+            root,
+            defaultRole: SemanticsRole.Group,
+            defaultNameGetter: () => !string.IsNullOrEmpty(Key) ? Key : "SwiperItem");
     }
 }
 

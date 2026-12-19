@@ -372,6 +372,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
     public int RegisteredFontCount => _fontRegistry.RegisteredFontCount;
     public int DeferredFontCount => _fontRegistry.DeferredFontCount;
     public bool IsCjkFontLoaded => _fontRegistry.IsCjkLoaded;
+    public bool IsEmojiFontLoaded => _fontRegistry.IsEmojiLoaded;
     public double LazyFontLoadMs => _fontRegistry.LazyFontLoadMs;
     public long LazyFontBytesLoaded => _fontRegistry.LazyFontBytesLoaded;
     public IReadOnlyList<string> RegisteredFontFamilies => _fontRegistry.GetRegisteredFamilies();
@@ -541,6 +542,19 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         return loaded;
     }
 
+    /// <summary>Triggers on-demand registration of deferred color emoji fonts immediately (returns true when emoji fonts are loaded).</summary>
+    public bool EnsureEmojiFontsLoaded()
+    {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+        var hadEmoji = _fontRegistry.IsEmojiLoaded;
+        var loaded = _fontRegistry.EnsureEmojiFontsLoaded();
+        if (!hadEmoji && loaded)
+        {
+            ClearTypographyCaches();
+        }
+        return loaded;
+    }
+
     /// <summary>Returns a snapshot of startup and lazy on-demand font registration metrics (TD-15).</summary>
     public FontRegistryMetrics GetFontRegistryMetrics() => new(
         StartupReadMs: _startupTimings.FontFileReadMs,
@@ -551,7 +565,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         LazyBytesLoaded: _fontRegistry.LazyFontBytesLoaded,
         LazyFontsLoaded: _fontRegistry.LazyFontsLoadedCount,
         DeferredFontsPending: _fontRegistry.DeferredFontCount,
-        IsCjkLoaded: _fontRegistry.IsCjkLoaded);
+        IsCjkLoaded: _fontRegistry.IsCjkLoaded,
+        IsEmojiLoaded: _fontRegistry.IsEmojiLoaded);
 
     /// <summary>
     /// Attaches a real Win32 window (HWND + HINSTANCE) to Flutter Impeller's Vulkan Swapchain.

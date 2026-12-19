@@ -1,6 +1,7 @@
 @namespace WowUI.AntDesign.Mobile;
 @inherits AdmWowComponentBase;
 @using WowUI.Controls;
+@using WowUI.Core;
 @using WowUI.Style;
 
 @component AdmConfigProvider(
@@ -11,10 +12,12 @@
   float SafeAreaBottom = 0f,
   float SafeAreaLeft = 0f,
   float SafeAreaRight = 0f,
-  PortalOverlayManager? PortalManager = null
+  PortalOverlayManager? PortalManager = null,
+  LayoutDirection Direction = LayoutDirection.Ltr
 ) {
   return (
-    <div class="adm-config-provider">
+    <div class="adm-config-provider"
+         data-dir={Direction == LayoutDirection.Rtl ? "rtl" : "ltr"}>
       <slot />
     </div>
   );
@@ -26,5 +29,11 @@
   width: 100%;
   background: {token.ColorBox};
   color: {token.ColorText};
+}
+.adm-config-provider[data-dir="ltr"] {
+  direction: ltr;
+}
+.adm-config-provider[data-dir="rtl"] {
+  direction: rtl;
 }
 </style>

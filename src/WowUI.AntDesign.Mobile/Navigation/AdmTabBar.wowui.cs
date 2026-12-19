@@ -19,6 +19,7 @@ public sealed class AdmTabBarItem : AdmComponentBase
     private string? _badge;
     private bool _badgeDot;
     private bool _active;
+    private Signal<bool>? _activeSig;
 
     /// <summary>Creates an empty <see cref="AdmTabBarItem"/>.</summary>
     public AdmTabBarItem()
@@ -54,7 +55,15 @@ public sealed class AdmTabBarItem : AdmComponentBase
     public bool BadgeDot { get => _badgeDot; set => _badgeDot = value; }
 
     /// <summary>Whether this standalone tab item is currently active.</summary>
-    public bool Active { get => _active; set => _active = value; }
+    public bool Active
+    {
+        get => _activeSig is not null ? _activeSig.Value : _active;
+        set
+        {
+            if (_activeSig is not null) _activeSig.Value = value;
+            _active = value;
+        }
+    }
 
     /// <summary>Optional click callback invoked when tapped in standalone slot mode.</summary>
     public Action<string>? OnSelect { get; set; }
@@ -76,6 +85,8 @@ public sealed class AdmTabBarItem : AdmComponentBase
     /// <inheritdoc />
     protected override UiNode Render()
     {
+        _activeSig = new Signal<bool>(_active, ReactiveScheduler.Current);
+
         var root = Ui.Button()
             .Class("adm-tab-bar-standalone-item")
             .ClassWhen("adm-tab-bar-standalone-item-active", () => Active)
@@ -93,7 +104,18 @@ public sealed class AdmTabBarItem : AdmComponentBase
                 b.Slot();
             });
 
-        return ConfigureRoot(root, defaultRole: SemanticsRole.TabItem, defaultNameGetter: () => Title ?? Key);
+        return ConfigureRoot(
+            root,
+            defaultRole: SemanticsRole.TabItem,
+            defaultNameGetter: () => Title ?? Key,
+            checkedGetter: () => Active);
+    }
+
+    /// <inheritdoc />
+    protected override void OnUnmounting()
+    {
+        base.OnUnmounting();
+        _activeSig = null;
     }
 }
 
@@ -142,11 +164,52 @@ public partial class AdmTabBar
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
+        var arena = ctx.Arena;
         InitializeAdmRoot(
-            ctx.Arena,
+            arena,
             rootNode,
             ref disposables,
             defaultRole: SemanticsRole.Tab,
             defaultNameGetter: () => "TabBar");
+
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var items = GetItems();
+            var activeKey = ActiveKey;
+            if (!arena.IsAlive(rootNode) || items.Count == 0)
+            {
+                return;
+            }
+
+            var barNode = arena.GetTopology(rootNode).FirstChild;
+            if (barNode.IsNone || !arena.IsAlive(barNode))
+            {
+                return;
+            }
+
+            var idx = 0;
+            var child = arena.GetTopology(barNode).FirstChild;
+            while (!child.IsNone)
+            {
+                if (arena.IsAlive(child) && arena.GetTag(child) == ElementTag.Button)
+                {
+                    if (idx < items.Count)
+                    {
+                        var item = items[idx];
+                        var isActive = string.Equals(activeKey, item.Key, StringComparison.Ordinal);
+                        SemanticsTree.SetSemantics(
+                            arena,
+                            child,
+                            role: SemanticsRole.TabItem,
+                            name: item.Title ?? item.Key,
+                            isEnabled: true,
+                            isFocusable: true,
+                            isChecked: isActive);
+                    }
+                    idx++;
+                }
+                child = arena.GetTopology(child).NextSibling;
+            }
+        }, ReactiveScheduler.Current));
     }
 }

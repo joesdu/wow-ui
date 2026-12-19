@@ -1,5 +1,6 @@
 using WowUI.AntDesign;
 using WowUI.Core;
+using WowUI.Reactive;
 using WowUI.Style;
 
 namespace WowUI.AntDesign.Web3;
@@ -141,7 +142,62 @@ public partial class Web3ConnectButton
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
-        BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+        var arena = ctx.Arena;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            if (!arena.IsAlive(rootNode)) return;
+            SyncSemantics(arena, rootNode);
+        }, ReactiveScheduler.Current));
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        if (rootNode.IsNone || !arena.IsAlive(rootNode)) return;
+
+        var isConnecting = IsConnecting;
+        var isConnected = IsConnected;
+        var disabled = Disabled;
+        var connectLabel = ResolvedConnectLabel;
+        var connectingLabel = ConnectingLabel;
+        var accountLabel = AccountLabel;
+        var balanceText = FormattedBalance;
+        var chainLabel = ChainLabel;
+
+        if (isConnecting)
+        {
+            ApplyRootSemantics(
+                arena,
+                rootNode,
+                role: SemanticsRole.Button,
+                name: connectingLabel,
+                value: "connecting",
+                isEnabled: false,
+                isFocusable: false);
+        }
+        else if (isConnected)
+        {
+            ApplyRootSemantics(
+                arena,
+                rootNode,
+                role: SemanticsRole.Group,
+                name: !string.IsNullOrEmpty(accountLabel) ? accountLabel : connectLabel,
+                value: !string.IsNullOrEmpty(balanceText) ? balanceText : (string.IsNullOrEmpty(chainLabel) ? "connected" : chainLabel),
+                helpText: !string.IsNullOrEmpty(chainLabel) ? chainLabel : null,
+                isEnabled: !disabled);
+        }
+        else
+        {
+            ApplyRootSemantics(
+                arena,
+                rootNode,
+                role: SemanticsRole.Button,
+                name: connectLabel,
+                value: "disconnected",
+                isEnabled: !disabled,
+                isFocusable: !disabled);
+        }
     }
 
     /// <inheritdoc />
@@ -155,6 +211,7 @@ public partial class Web3ConnectButton
             {
                 _ambientContext.Value = scoped;
             }
+            SyncSemantics(arena, RootNode);
         }
     }
 

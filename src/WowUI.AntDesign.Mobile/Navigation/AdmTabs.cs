@@ -94,6 +94,7 @@ public sealed class AdmTabs : AdmComponentBase
 
     private bool _stretch = true;
     private Signal<bool>? _stretchSig;
+    private readonly NodeRef _headerRef = new();
 
     /// <inheritdoc />
     public override ComponentStyleKey StyleKey => ComponentKey;
@@ -249,7 +250,7 @@ public sealed class AdmTabs : AdmComponentBase
                             });
                         return btn;
                     });
-            });
+            }).Ref(_headerRef);
 
             b.Div("adm-tabs-content", content =>
             {
@@ -271,6 +272,46 @@ public sealed class AdmTabs : AdmComponentBase
         });
 
         return ConfigureRoot(root, defaultRole: SemanticsRole.Tab, defaultNameGetter: () => "Tabs");
+    }
+
+    /// <inheritdoc />
+    protected override void OnRootMounted(NodeArena arena, NodeId rootNode, ref DisposableBag disposables)
+    {
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var items = Items;
+            var activeKey = ActiveKey;
+            var header = _headerRef.Current;
+            if (header.IsNone || !arena.IsAlive(header))
+            {
+                return;
+            }
+
+            var idx = 0;
+            var child = arena.GetTopology(header).FirstChild;
+            while (!child.IsNone)
+            {
+                if (arena.IsAlive(child) && arena.GetTag(child) == ElementTag.Button)
+                {
+                    if (idx < items.Count)
+                    {
+                        var item = items[idx];
+                        var isActive = string.Equals(activeKey, item.Key, StringComparison.Ordinal);
+                        SemanticsTree.SetSemantics(
+                            arena,
+                            child,
+                            role: SemanticsRole.TabItem,
+                            name: item.Title,
+                            helpText: item.Description,
+                            isEnabled: !item.Disabled,
+                            isFocusable: !item.Disabled,
+                            isChecked: isActive);
+                    }
+                    idx++;
+                }
+                child = arena.GetTopology(child).NextSibling;
+            }
+        }, ReactiveScheduler.Current));
     }
 
     /// <inheritdoc />

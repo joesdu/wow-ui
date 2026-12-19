@@ -314,11 +314,12 @@ internal enum InheritedPropertyFlags : byte
     FontWeight = 1 << 2,
     LineHeight = 1 << 3,
     FontFamily = 1 << 4,
-    All = Color | FontSize | FontWeight | LineHeight | FontFamily
+    Direction = 1 << 5,
+    All = Color | FontSize | FontWeight | LineHeight | FontFamily | Direction
 }
 
 /// <summary>
-/// Inheritable CSS typography/color values propagated from parent to descendant nodes.
+/// Inheritable CSS typography/color/direction values propagated from parent to descendant nodes.
 /// </summary>
 internal struct InheritedStyle
 {
@@ -327,6 +328,7 @@ internal struct InheritedStyle
     public int FontWeight;
     public float LineHeight;
     public ushort FontFamilyAtom;
+    public LayoutDirection Direction;
 
     public static InheritedStyle Default => new()
     {
@@ -334,7 +336,8 @@ internal struct InheritedStyle
         FontSize = NodeVisualStyle.Default.FontSize,
         FontWeight = ComputedStyle.DefaultFontWeight,
         LineHeight = ComputedStyle.DefaultLineHeight,
-        FontFamilyAtom = 0
+        FontFamilyAtom = 0,
+        Direction = LayoutDirection.Ltr
     };
 
     public static InheritedStyle FromComputed(in ComputedStyle style) => new()
@@ -343,7 +346,8 @@ internal struct InheritedStyle
         FontSize = style.FontSize,
         FontWeight = style.FontWeight,
         LineHeight = style.LineHeight,
-        FontFamilyAtom = style.FontFamilyAtom
+        FontFamilyAtom = style.FontFamilyAtom,
+        Direction = style.Direction
     };
 }
 
@@ -371,6 +375,9 @@ public struct ComputedStyle
     public EdgeInsets Border;
     public byte JustifyContent;
     public byte AlignItems;
+
+    /// <summary>Inherited CSS <c>direction</c> (<see cref="LayoutDirection.Ltr"/> or <see cref="LayoutDirection.Rtl"/>).</summary>
+    public LayoutDirection Direction;
 
     public uint BackgroundRgba;
     public uint BorderColorRgba;
@@ -408,6 +415,7 @@ public struct ComputedStyle
         FontSize = NodeVisualStyle.Default.FontSize,
         FontWeight = DefaultFontWeight,
         LineHeight = DefaultLineHeight,
+        Direction = LayoutDirection.Ltr,
         Opacity = NodeVisualStyle.Default.Opacity,
         ScaleX = 1f,
         ScaleY = 1f
@@ -420,6 +428,7 @@ public struct ComputedStyle
         FontWeight = inherited.FontWeight,
         LineHeight = inherited.LineHeight,
         FontFamilyAtom = inherited.FontFamilyAtom,
+        Direction = inherited.Direction,
         Opacity = NodeVisualStyle.Default.Opacity,
         ScaleX = 1f,
         ScaleY = 1f,
@@ -445,6 +454,7 @@ public struct ComputedStyle
             Border = layout.Border,
             JustifyContent = layout.JustifyContent,
             AlignItems = layout.AlignItems,
+            Direction = layout.Direction,
             BackgroundRgba = visual.BackgroundRgba,
             BorderColorRgba = visual.BorderColorRgba,
             TextColorRgba = visual.TextColorRgba,
@@ -1330,13 +1340,15 @@ internal sealed class ArenaStyleState
         }
 
         ref var parentVisual = ref arena.GetVisualStyle(parent);
+        ref var parentLayout = ref arena.GetLayoutSpec(parent);
         return new InheritedStyle
         {
             TextColorRgba = parentVisual.TextColorRgba,
             FontSize = parentVisual.FontSize > 0f ? parentVisual.FontSize : NodeVisualStyle.Default.FontSize,
             FontWeight = ComputedStyle.DefaultFontWeight,
             LineHeight = ComputedStyle.DefaultLineHeight,
-            FontFamilyAtom = parentVisual.FontFamilyAtom
+            FontFamilyAtom = parentVisual.FontFamilyAtom,
+            Direction = parentLayout.Direction
         };
     }
 
@@ -1398,6 +1410,7 @@ internal sealed class ArenaStyleState
             if ((ruleExplicit & InheritedPropertyFlags.FontWeight) == 0) _ruleComputed[idx].FontWeight = inherited.FontWeight;
             if ((ruleExplicit & InheritedPropertyFlags.LineHeight) == 0) _ruleComputed[idx].LineHeight = inherited.LineHeight;
             if ((ruleExplicit & InheritedPropertyFlags.FontFamily) == 0) _ruleComputed[idx].FontFamilyAtom = inherited.FontFamilyAtom;
+            if ((ruleExplicit & InheritedPropertyFlags.Direction) == 0) _ruleComputed[idx].Direction = inherited.Direction;
         }
 
         if (inlineStyle is null)
@@ -1585,6 +1598,22 @@ internal sealed class ArenaStyleState
             }
         }
 
+        if ((passMask & InheritedPropertyFlags.Direction) != 0)
+        {
+            ref var layout = ref arena.GetLayoutSpec(node);
+            if (next.Direction != sourceStyle.Direction || layout.Direction != sourceStyle.Direction)
+            {
+                next.Direction = sourceStyle.Direction;
+                layout.Direction = sourceStyle.Direction;
+                dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+                impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+            }
+            if ((ruleUpdateMask & InheritedPropertyFlags.Direction) != 0)
+            {
+                _ruleComputed[idx].Direction = sourceStyle.Direction;
+            }
+        }
+
         if (hasEmDependency)
         {
             // Re-resolve pending em-based lengths against the updated font size (and mark Style dirty if font-size itself used em).
@@ -1704,6 +1733,7 @@ internal sealed class ArenaStyleState
         if (previous.FontWeight != next.FontWeight) changed |= InheritedPropertyFlags.FontWeight;
         if (previous.LineHeight != next.LineHeight) changed |= InheritedPropertyFlags.LineHeight;
         if (previous.FontFamilyAtom != next.FontFamilyAtom) changed |= InheritedPropertyFlags.FontFamily;
+        if (previous.Direction != next.Direction) changed |= InheritedPropertyFlags.Direction;
         return changed;
     }
 

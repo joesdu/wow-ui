@@ -80,6 +80,10 @@ public partial class AdmNoticeBar
             rootNode,
             ref disposables,
             defaultRole: SemanticsRole.Group,
-            defaultNameGetter: () => Content);
+            defaultNameGetter: () => Content,
+            helpTextGetter: () => !string.IsNullOrEmpty(Extra)
+                ? Extra
+                : (Color != AdmNoticeBarColor.Default ? Color.ToString() : null),
+            hiddenGetter: () => Dismissed.Value);
     }
 }

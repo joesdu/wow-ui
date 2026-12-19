@@ -1,3 +1,4 @@
+using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Layout;
@@ -116,6 +117,20 @@ public sealed class XPrompts : XDeclarativeComponentBase
         });
 
         return BindRoot(root);
+    }
+
+    /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        var title = !string.IsNullOrWhiteSpace(_title.Value) ? _title.Value! : "Prompts";
+        var items = _items.Value;
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.List,
+            name: title,
+            value: items.Count.ToString(CultureInfo.InvariantCulture));
     }
 
     /// <inheritdoc />

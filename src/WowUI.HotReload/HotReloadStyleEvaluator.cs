@@ -656,6 +656,12 @@ public static class HotReloadStyleEvaluator
                     else RecordValueDiag("font-family", raw, d);
                     break;
 
+                case "direction":
+                    if (string.Equals(raw, "ltr", StringComparison.OrdinalIgnoreCase)) rb.DirectionLtr();
+                    else if (string.Equals(raw, "rtl", StringComparison.OrdinalIgnoreCase)) rb.DirectionRtl();
+                    else RecordValueDiag("direction", raw, d);
+                    break;
+
                 case "opacity":
                     if (TryEvaluateFloat(raw, in token, out var opacity)) rb.Opacity(opacity);
                     else RecordValueDiag("opacity", raw, d);

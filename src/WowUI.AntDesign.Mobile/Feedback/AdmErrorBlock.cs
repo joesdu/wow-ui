@@ -183,7 +183,11 @@ public sealed class AdmErrorBlock : AdmComponentBase
                 b.Slot();
             });
 
-        return ConfigureRoot(root, defaultRole: SemanticsRole.Group, defaultNameGetter: () => ResolvedTitle);
+        return ConfigureRoot(
+            root,
+            defaultRole: SemanticsRole.Group,
+            defaultNameGetter: () => ResolvedTitle,
+            helpTextGetter: () => ResolvedDescription);
     }
 
     /// <inheritdoc />

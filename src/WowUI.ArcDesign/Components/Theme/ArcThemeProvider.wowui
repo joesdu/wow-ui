@@ -32,4 +32,10 @@
   font-size: {token.TypeBase};
   line-height: {token.LeadingBody};
 }
+.arc-theme-provider[data-dir="ltr"] {
+  direction: ltr;
+}
+.arc-theme-provider[data-dir="rtl"] {
+  direction: rtl;
+}
 </style>

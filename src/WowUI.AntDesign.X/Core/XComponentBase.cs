@@ -139,9 +139,74 @@ public abstract class XDeclarativeComponentBase : DeclarativeComponent, IAntdThe
     private ResolvedTheme _lastTheme;
     private bool _hasTheme;
     private ReactiveEffect? _themeEffect;
+    private ReactiveEffect? _semanticsEffect;
+    private string? _ariaLabel;
+    private string? _ariaHelpText;
+    private SemanticsRole? _ariaRole;
+    private bool _ariaHidden;
+    private Signal<string?>? _ariaLabelSignal;
+    private Signal<string?>? _ariaHelpTextSignal;
+    private Signal<SemanticsRole?>? _ariaRoleSignal;
+    private Signal<bool>? _ariaHiddenSignal;
 
     /// <summary>Optional explicit <see cref="ConfigProvider"/> overriding ambient <see cref="XProvider"/> theme lookup.</summary>
     public ConfigProvider? Config { get; set; }
+
+    /// <summary>Optional accessible name exposed to assistive technologies via <see cref="SemanticsTree"/>.</summary>
+    public string? AriaLabel
+    {
+        get => _ariaLabelSignal is not null ? _ariaLabelSignal.Value : _ariaLabel;
+        set
+        {
+            _ariaLabel = value;
+            if (_ariaLabelSignal is not null)
+            {
+                _ariaLabelSignal.Value = value;
+            }
+        }
+    }
+
+    /// <summary>Optional accessible description/help text exposed via <see cref="SemanticsTree"/>.</summary>
+    public string? AriaHelpText
+    {
+        get => _ariaHelpTextSignal is not null ? _ariaHelpTextSignal.Value : _ariaHelpText;
+        set
+        {
+            _ariaHelpText = value;
+            if (_ariaHelpTextSignal is not null)
+            {
+                _ariaHelpTextSignal.Value = value;
+            }
+        }
+    }
+
+    /// <summary>Optional explicit <see cref="SemanticsRole"/> overriding the component's default accessible role.</summary>
+    public SemanticsRole? AriaRole
+    {
+        get => _ariaRoleSignal is not null ? _ariaRoleSignal.Value : _ariaRole;
+        set
+        {
+            _ariaRole = value;
+            if (_ariaRoleSignal is not null)
+            {
+                _ariaRoleSignal.Value = value;
+            }
+        }
+    }
+
+    /// <summary>When true, prunes this component's subtree from the <see cref="SemanticsTree"/> snapshot.</summary>
+    public bool AriaHidden
+    {
+        get => _ariaHiddenSignal is not null ? _ariaHiddenSignal.Value : _ariaHidden;
+        set
+        {
+            _ariaHidden = value;
+            if (_ariaHiddenSignal is not null)
+            {
+                _ariaHiddenSignal.Value = value;
+            }
+        }
+    }
 
     /// <summary>Active <see cref="NodeArena"/> while mounted, or <see langword="null"/> when unmounted.</summary>
     protected NodeArena? MountedArena => _arena;
@@ -228,6 +293,84 @@ public abstract class XDeclarativeComponentBase : DeclarativeComponent, IAntdThe
     /// <summary>Captures the active arena during declarative tree mounting via a root element ref hook.</summary>
     protected void AttachMountedArena(NodeArena arena) => _arena = arena;
 
+    /// <summary>
+    /// Applies accessible semantics to <paramref name="node"/> while honoring explicit <see cref="AriaRole"/>,
+    /// <see cref="AriaLabel"/>, <see cref="AriaHelpText"/>, and <see cref="AriaHidden"/> overrides set by callers.
+    /// </summary>
+    protected void ApplyRootSemantics(
+        NodeArena arena,
+        NodeId node,
+        SemanticsRole? role = null,
+        string? name = null,
+        string? value = null,
+        string? helpText = null,
+        bool? isEnabled = null,
+        bool? isFocusable = null,
+        bool? isFocused = null,
+        bool? isChecked = null,
+        bool? isHidden = null)
+    {
+        if (node.IsNone || !arena.IsAlive(node))
+        {
+            return;
+        }
+
+        var explicitRole = AriaRole;
+        var explicitLabel = AriaLabel;
+        var explicitHelp = AriaHelpText;
+        var explicitHidden = AriaHidden;
+
+        SemanticsTree.SetSemantics(
+            arena,
+            node,
+            role: explicitRole ?? role,
+            name: explicitLabel ?? name,
+            value: value,
+            helpText: explicitHelp ?? helpText,
+            isEnabled: isEnabled,
+            isFocusable: isFocusable,
+            isFocused: isFocused,
+            isChecked: isChecked,
+            isHidden: explicitHidden ? true : isHidden);
+    }
+
+    /// <summary>
+    /// Synchronizes this component's accessibility metadata into <see cref="SemanticsTree"/>.
+    /// Executed reactively via a mount-scoped <see cref="ReactiveEffect"/> while mounted.
+    /// </summary>
+    protected virtual void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        if (rootNode.IsNone || !arena.IsAlive(rootNode))
+        {
+            return;
+        }
+
+        var explicitRole = AriaRole;
+        var explicitLabel = AriaLabel;
+        var explicitHelp = AriaHelpText;
+        var explicitHidden = AriaHidden;
+        if (!explicitRole.HasValue && explicitLabel is null && explicitHelp is null && !explicitHidden)
+        {
+            return;
+        }
+
+        if (SemanticsTree.TryGetOverride(arena, rootNode, out var existing))
+        {
+            var merged = existing with
+            {
+                Role = explicitRole ?? existing.Role,
+                Name = explicitLabel ?? existing.Name,
+                HelpText = explicitHelp ?? existing.HelpText,
+                IsHidden = explicitHidden ? true : existing.IsHidden
+            };
+            SemanticsTree.SetSemantics(arena, rootNode, in merged);
+        }
+        else
+        {
+            ApplyRootSemantics(arena, rootNode);
+        }
+    }
+
     /// <inheritdoc />
     protected override void OnMounted()
     {
@@ -275,11 +418,34 @@ public abstract class XDeclarativeComponentBase : DeclarativeComponent, IAntdThe
             var defaultTheme = DefaultThemeCache.Value;
             ApplyTheme(arena, in defaultTheme, SharedDefaultCache.Value);
         }
+
+        var semScheduler = ReactiveScheduler.Current;
+        _ariaLabelSignal = new Signal<string?>(_ariaLabel, semScheduler);
+        _ariaHelpTextSignal = new Signal<string?>(_ariaHelpText, semScheduler);
+        _ariaRoleSignal = new Signal<SemanticsRole?>(_ariaRole, semScheduler);
+        _ariaHiddenSignal = new Signal<bool>(_ariaHidden, semScheduler);
+
+        _semanticsEffect?.Dispose();
+        _semanticsEffect = new ReactiveEffect(() =>
+        {
+            if (!arena.IsAlive(root))
+            {
+                return;
+            }
+
+            SyncSemantics(arena, root);
+        }, semScheduler);
     }
 
     /// <inheritdoc />
     protected override void OnUnmounting()
     {
+        _semanticsEffect?.Dispose();
+        _semanticsEffect = null;
+        _ariaLabelSignal = null;
+        _ariaHelpTextSignal = null;
+        _ariaRoleSignal = null;
+        _ariaHiddenSignal = null;
         _themeEffect?.Dispose();
         _themeEffect = null;
         _arena = null;
@@ -291,6 +457,12 @@ public abstract class XDeclarativeComponentBase : DeclarativeComponent, IAntdThe
     {
         if (disposing)
         {
+            _semanticsEffect?.Dispose();
+            _semanticsEffect = null;
+            _ariaLabelSignal = null;
+            _ariaHelpTextSignal = null;
+            _ariaRoleSignal = null;
+            _ariaHiddenSignal = null;
             _themeEffect?.Dispose();
             _themeEffect = null;
             _arena = null;

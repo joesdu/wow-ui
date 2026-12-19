@@ -13,6 +13,11 @@ public sealed class AdmSideBarItem : AdmComponentBase
     /// <summary>Scoped style key for <see cref="AdmSideBarItem"/>.</summary>
     public static readonly ComponentStyleKey ComponentKey = ComponentStyleKey.Register("WowUI.AntDesign.Mobile.AdmSideBarItem");
 
+    private bool _disabled;
+    private Signal<bool>? _disabledSig;
+    private bool _active;
+    private Signal<bool>? _activeSig;
+
     /// <summary>Creates an empty <see cref="AdmSideBarItem"/>.</summary>
     public AdmSideBarItem()
     {
@@ -40,10 +45,26 @@ public sealed class AdmSideBarItem : AdmComponentBase
     public string? Badge { get; set; }
 
     /// <summary>When true, disables selection.</summary>
-    public bool Disabled { get; set; }
+    public bool Disabled
+    {
+        get => _disabledSig is not null ? _disabledSig.Value : _disabled;
+        set
+        {
+            if (_disabledSig is not null) _disabledSig.Value = value;
+            _disabled = value;
+        }
+    }
 
     /// <summary>Whether this standalone sidebar item is active.</summary>
-    public bool Active { get; set; }
+    public bool Active
+    {
+        get => _activeSig is not null ? _activeSig.Value : _active;
+        set
+        {
+            if (_activeSig is not null) _activeSig.Value = value;
+            _active = value;
+        }
+    }
 
     /// <summary>Optional click callback.</summary>
     public Action<string>? OnSelect { get; set; }
@@ -66,6 +87,10 @@ public sealed class AdmSideBarItem : AdmComponentBase
     /// <inheritdoc />
     protected override UiNode Render()
     {
+        var scheduler = ReactiveScheduler.Current;
+        _disabledSig = new Signal<bool>(_disabled, scheduler);
+        _activeSig = new Signal<bool>(_active, scheduler);
+
         var root = Ui.Button(Title)
             .Class("adm-sidebar-standalone-item")
             .ClassWhen("adm-sidebar-standalone-item-active", () => Active)
@@ -75,7 +100,20 @@ public sealed class AdmSideBarItem : AdmComponentBase
                 if (!Disabled) OnSelect?.Invoke(Key);
             });
 
-        return ConfigureRoot(root, defaultRole: SemanticsRole.TabItem, defaultNameGetter: () => Title);
+        return ConfigureRoot(
+            root,
+            defaultRole: SemanticsRole.TabItem,
+            defaultNameGetter: () => Title,
+            checkedGetter: () => Active,
+            enabledGetter: () => !Disabled);
+    }
+
+    /// <inheritdoc />
+    protected override void OnUnmounting()
+    {
+        base.OnUnmounting();
+        _disabledSig = null;
+        _activeSig = null;
     }
 }
 
@@ -246,6 +284,44 @@ public sealed class AdmSideBar : AdmComponentBase
         .StyleWhen(s => s.Width(Width));
 
         return ConfigureRoot(root, defaultRole: SemanticsRole.Tab, defaultNameGetter: () => "SideBar");
+    }
+
+    /// <inheritdoc />
+    protected override void OnRootMounted(NodeArena arena, NodeId rootNode, ref DisposableBag disposables)
+    {
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var items = Items;
+            var activeKey = ActiveKey;
+            if (rootNode.IsNone || !arena.IsAlive(rootNode) || items.Count == 0)
+            {
+                return;
+            }
+
+            var idx = 0;
+            var child = arena.GetTopology(rootNode).FirstChild;
+            while (!child.IsNone)
+            {
+                if (arena.IsAlive(child) && arena.GetTag(child) == ElementTag.Button)
+                {
+                    if (idx < items.Count)
+                    {
+                        var item = items[idx];
+                        var isActive = string.Equals(activeKey, item.Key, StringComparison.Ordinal);
+                        SemanticsTree.SetSemantics(
+                            arena,
+                            child,
+                            role: SemanticsRole.TabItem,
+                            name: item.Title,
+                            isEnabled: !item.Disabled,
+                            isFocusable: !item.Disabled,
+                            isChecked: isActive);
+                    }
+                    idx++;
+                }
+                child = arena.GetTopology(child).NextSibling;
+            }
+        }, ReactiveScheduler.Current));
     }
 
     /// <inheritdoc />

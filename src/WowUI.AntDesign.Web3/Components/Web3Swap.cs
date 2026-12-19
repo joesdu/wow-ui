@@ -322,6 +322,47 @@ public sealed class Web3Swap : Web3DeclarativeComponentBase
     }
 
     /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        var locale = ResolveLocale();
+        var from = _fromToken.Value;
+        var to = _toToken.Value;
+        var fromAmt = _fromAmount.Value;
+        var swapping = _swapping.Value;
+        var error = _lastError.Value;
+        var quote = CurrentQuote;
+
+        var pairName = from is not null && to is not null
+            ? $"{locale.Swap} {from.Symbol} -> {to.Symbol}"
+            : locale.Swap;
+
+        string? valueText;
+        if (quote is not null)
+        {
+            valueText = string.Create(
+                CultureInfo.InvariantCulture,
+                $"{quote.FromAmount:0.######} {quote.FromToken.Symbol} -> {quote.ToAmount:0.######} {quote.ToToken.Symbol}");
+        }
+        else if (!string.IsNullOrWhiteSpace(fromAmt) && from is not null)
+        {
+            valueText = $"{fromAmt} {from.Symbol}";
+        }
+        else
+        {
+            valueText = null;
+        }
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.Group,
+            name: pairName,
+            value: valueText,
+            helpText: error,
+            isEnabled: !swapping);
+    }
+
+    /// <inheritdoc />
     protected override void OnCascadeChildThemes(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {
         ApplyChildTheme(_fromInput, arena, in theme, cache, config);

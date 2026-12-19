@@ -144,4 +144,18 @@ public sealed class Web3Locale
         Recipient = "收款地址",
         Network = "网络"
     };
+
+    /// <summary>Resolves the closest built-in <see cref="Web3Locale"/> preset for a BCP-47 <paramref name="culture"/> tag.</summary>
+    public static Web3Locale FromCulture(string? culture)
+    {
+        if (string.IsNullOrWhiteSpace(culture))
+        {
+            return EnUS;
+        }
+
+        var span = culture.AsSpan().Trim();
+        var sep = span.IndexOfAny('-', '_');
+        var primary = sep >= 0 ? span[..sep] : span;
+        return primary.Equals("zh", StringComparison.OrdinalIgnoreCase) ? ZhCN : EnUS;
+    }
 }

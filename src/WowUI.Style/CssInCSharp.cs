@@ -100,12 +100,13 @@ public sealed class StyleDeclaration
     private const ulong BitTransitions = 1UL << 32;
     private const ulong BitAnimation = 1UL << 33;
     private const ulong BitFontFamily = 1UL << 34;
+    private const ulong BitDirection = 1UL << 35;
 
     private const ulong LayoutGroupMask =
         BitIsFlexRow | BitWidth | BitWidthLength | BitHeight | BitHeightLength |
         BitGap | BitGapLength | BitFlexGrow | BitPadding | BitPaddingLength |
         BitMargin | BitMarginLength | BitBorder | BitBorderLength |
-        BitJustifyContent | BitAlignItems;
+        BitJustifyContent | BitAlignItems | BitDirection;
 
     private const ulong VisualGroupMask =
         BitBackground | BitBorderColor | BitColor | BitBorderRadius | BitBorderRadiusLength |
@@ -147,6 +148,7 @@ public sealed class StyleDeclaration
     private Optional<float> _rotationDeg;
     private Optional<byte> _justifyContent;
     private Optional<byte> _alignItems;
+    private Optional<LayoutDirection> _direction;
     private Optional<BoxShadowToken> _boxShadow;
     private TransitionSpec[]? _transitions;
     private Optional<AnimationSpec> _animation;
@@ -210,6 +212,10 @@ public sealed class StyleDeclaration
     public Optional<float> RotationDeg { get => _rotationDeg; set { _rotationDeg = value; UpdateMask(BitRotationDeg, value.HasValue); } }
     public Optional<byte> JustifyContent { get => _justifyContent; set { _justifyContent = value; UpdateMask(BitJustifyContent, value.HasValue); } }
     public Optional<byte> AlignItems { get => _alignItems; set { _alignItems = value; UpdateMask(BitAlignItems, value.HasValue); } }
+
+    /// <summary>Inherited CSS <c>direction</c> (<see cref="LayoutDirection.Ltr"/> or <see cref="LayoutDirection.Rtl"/>).</summary>
+    public Optional<LayoutDirection> Direction { get => _direction; set { _direction = value; UpdateMask(BitDirection, value.HasValue); } }
+
     public Optional<BoxShadowToken> BoxShadow { get => _boxShadow; set { _boxShadow = value; UpdateMask(BitBoxShadow, value.HasValue); } }
 
     /// <summary>Declarative CSS <c>transition</c> list applied to matching nodes.</summary>
@@ -331,6 +337,7 @@ public sealed class StyleDeclaration
         _rotationDeg = source._rotationDeg;
         _justifyContent = source._justifyContent;
         _alignItems = source._alignItems;
+        _direction = source._direction;
         _boxShadow = source._boxShadow;
         _transitions = source._transitions;
         _animation = source._animation;
@@ -434,6 +441,11 @@ public sealed class StyleDeclaration
 
             if ((mask & BitJustifyContent) != 0u) target.JustifyContent = _justifyContent.Value;
             if ((mask & BitAlignItems) != 0u) target.AlignItems = _alignItems.Value;
+            if ((mask & BitDirection) != 0UL)
+            {
+                target.Direction = _direction.Value;
+                explicitInherited |= InheritedPropertyFlags.Direction;
+            }
         }
 
         if ((mask & VisualGroupMask) != 0u)
@@ -1072,6 +1084,15 @@ public sealed class StyleSheetBuilder(ushort scopeId, uint themeHash = 0)
         public RuleBuilder JustifyContent(byte value) { _decl.JustifyContent = value; return this; }
         public RuleBuilder AlignCenter() { _decl.AlignItems = 2; return this; }
         public RuleBuilder AlignItems(byte value) { _decl.AlignItems = value; return this; }
+
+        /// <summary>Sets the inherited CSS <c>direction</c> (<see cref="LayoutDirection.Ltr"/> or <see cref="LayoutDirection.Rtl"/>).</summary>
+        public RuleBuilder Direction(LayoutDirection direction) { _decl.Direction = direction; return this; }
+
+        /// <summary>Sets the inherited CSS <c>direction: ltr</c>.</summary>
+        public RuleBuilder DirectionLtr() { _decl.Direction = LayoutDirection.Ltr; return this; }
+
+        /// <summary>Sets the inherited CSS <c>direction: rtl</c>.</summary>
+        public RuleBuilder DirectionRtl() { _decl.Direction = LayoutDirection.Rtl; return this; }
 
         public RuleBuilder When(ElementStateFlags nestedState, Action<RuleBuilder> configure)
         {
@@ -3496,6 +3517,11 @@ public static class StyleResolver
         {
             layout.AlignItems = next.AlignItems;
             impact |= StyleChangeImpact.LayoutAffecting;
+        }
+        if (layout.Direction != next.Direction)
+        {
+            layout.Direction = next.Direction;
+            impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
         }
 
         if ((skipProperties & AnimatableProperty.Background) == 0 && visual.BackgroundRgba != next.BackgroundRgba)

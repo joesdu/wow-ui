@@ -206,7 +206,11 @@ public sealed class AdmPopup : AdmComponentBase
                     })));
         });
 
-        return ConfigureRoot(root, defaultRole: SemanticsRole.Dialog, defaultNameGetter: () => "Popup");
+        return ConfigureRoot(
+            root,
+            defaultRole: SemanticsRole.Dialog,
+            defaultNameGetter: () => "Popup",
+            hiddenGetter: () => !Visible);
     }
 
     /// <inheritdoc />

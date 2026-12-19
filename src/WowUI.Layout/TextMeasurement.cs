@@ -123,47 +123,49 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
         while (i < line.Length)
         {
             var tokenStart = i;
-            var ch = line[i];
-            if (char.IsWhiteSpace(ch))
+            var emojiLen = TryReadEmojiClusterLength(line, i);
+            var isSingleEmojiCluster = false;
+            if (emojiLen > 0)
             {
-                while (i < line.Length && char.IsWhiteSpace(line[i])) i++;
-            }
-            else if (IsWideCharacter(ch))
-            {
-                i++;
+                i += emojiLen;
+                isSingleEmojiCluster = true;
             }
             else
             {
-                while (i < line.Length && !char.IsWhiteSpace(line[i]) && !IsWideCharacter(line[i])) i++;
+                var ch = line[i];
+                if (char.IsWhiteSpace(ch))
+                {
+                    while (i < line.Length && char.IsWhiteSpace(line[i])) i++;
+                }
+                else if (IsWideCharacter(ch))
+                {
+                    i += GetNextCodePointLength(line, i);
+                }
+                else
+                {
+                    while (i < line.Length
+                        && !char.IsWhiteSpace(line[i])
+                        && !IsWideCharacter(line[i])
+                        && TryReadEmojiClusterLength(line, i) == 0)
+                    {
+                        i += GetNextCodePointLength(line, i);
+                    }
+                }
             }
 
             var token = line[tokenStart..i];
-            var tokenWidth = MeasureSpanWidth(token, fontSize);
-            var isWhitespaceToken = char.IsWhiteSpace(token[0]);
+            var tokenWidth = isSingleEmojiCluster ? fontSize : MeasureSpanWidth(token, fontSize);
+            var isWhitespaceToken = !isSingleEmojiCluster && char.IsWhiteSpace(token[0]);
 
             if (currentLineWidth == 0f)
             {
-                if (tokenWidth <= maxWidth || isWhitespaceToken)
+                if (tokenWidth <= maxWidth || isWhitespaceToken || isSingleEmojiCluster)
                 {
                     currentLineWidth = tokenWidth;
                 }
                 else
                 {
-                    // Single token wider than maxWidth: break across lines by character.
-                    for (var c = 0; c < token.Length; c++)
-                    {
-                        var cw = EstimateCharWidth(token[c], fontSize);
-                        if (currentLineWidth > 0f && currentLineWidth + cw > maxWidth)
-                        {
-                            totalLines++;
-                            if (currentLineWidth > longestLine) longestLine = currentLineWidth;
-                            currentLineWidth = cw;
-                        }
-                        else
-                        {
-                            currentLineWidth += cw;
-                        }
-                    }
+                    BreakLongToken(token, fontSize, maxWidth, ref currentLineWidth, ref totalLines, ref longestLine);
                 }
             }
             else if (currentLineWidth + tokenWidth <= maxWidth)
@@ -178,26 +180,13 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
 
                 if (!isWhitespaceToken)
                 {
-                    if (tokenWidth <= maxWidth)
+                    if (tokenWidth <= maxWidth || isSingleEmojiCluster)
                     {
                         currentLineWidth = tokenWidth;
                     }
                     else
                     {
-                        for (var c = 0; c < token.Length; c++)
-                        {
-                            var cw = EstimateCharWidth(token[c], fontSize);
-                            if (currentLineWidth > 0f && currentLineWidth + cw > maxWidth)
-                            {
-                                totalLines++;
-                                if (currentLineWidth > longestLine) longestLine = currentLineWidth;
-                                currentLineWidth = cw;
-                            }
-                            else
-                            {
-                                currentLineWidth += cw;
-                            }
-                        }
+                        BreakLongToken(token, fontSize, maxWidth, ref currentLineWidth, ref totalLines, ref longestLine);
                     }
                 }
             }
@@ -207,12 +196,67 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
         if (currentLineWidth > longestLine) longestLine = currentLineWidth;
     }
 
+    private static void BreakLongToken(
+        ReadOnlySpan<char> token,
+        float fontSize,
+        float maxWidth,
+        ref float currentLineWidth,
+        ref int totalLines,
+        ref float longestLine)
+    {
+        var c = 0;
+        while (c < token.Length)
+        {
+            var emojiLen = TryReadEmojiClusterLength(token, c);
+            int step;
+            float cw;
+            if (emojiLen > 0)
+            {
+                step = emojiLen;
+                cw = fontSize;
+            }
+            else
+            {
+                step = GetNextCodePointLength(token, c);
+                cw = step == 2
+                    ? EstimateSupplementaryWidth(token, c, fontSize)
+                    : EstimateCharWidth(token[c], fontSize);
+            }
+
+            if (currentLineWidth > 0f && currentLineWidth + cw > maxWidth)
+            {
+                totalLines++;
+                if (currentLineWidth > longestLine) longestLine = currentLineWidth;
+                currentLineWidth = cw;
+            }
+            else
+            {
+                currentLineWidth += cw;
+            }
+
+            c += step;
+        }
+    }
+
     private static float MeasureSpanWidth(ReadOnlySpan<char> span, float fontSize)
     {
         float width = 0f;
-        for (var i = 0; i < span.Length; i++)
+        var i = 0;
+        while (i < span.Length)
         {
-            width += EstimateCharWidth(span[i], fontSize);
+            var emojiLen = TryReadEmojiClusterLength(span, i);
+            if (emojiLen > 0)
+            {
+                width += fontSize;
+                i += emojiLen;
+                continue;
+            }
+
+            var step = GetNextCodePointLength(span, i);
+            width += step == 2
+                ? EstimateSupplementaryWidth(span, i, fontSize)
+                : EstimateCharWidth(span[i], fontSize);
+            i += step;
         }
         return width;
     }
@@ -221,13 +265,25 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
     {
         float maxToken = 0f;
         float current = 0f;
-        for (var i = 0; i < span.Length; i++)
+        var i = 0;
+        while (i < span.Length)
         {
+            var emojiLen = TryReadEmojiClusterLength(span, i);
+            if (emojiLen > 0)
+            {
+                if (current > maxToken) maxToken = current;
+                current = 0f;
+                if (fontSize > maxToken) maxToken = fontSize;
+                i += emojiLen;
+                continue;
+            }
+
             var ch = span[i];
             if (char.IsWhiteSpace(ch))
             {
                 if (current > maxToken) maxToken = current;
                 current = 0f;
+                i++;
             }
             else if (IsWideCharacter(ch))
             {
@@ -235,10 +291,15 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
                 current = 0f;
                 var wide = fontSize;
                 if (wide > maxToken) maxToken = wide;
+                i++;
             }
             else
             {
-                current += EstimateCharWidth(ch, fontSize);
+                var step = GetNextCodePointLength(span, i);
+                current += step == 2
+                    ? EstimateSupplementaryWidth(span, i, fontSize)
+                    : EstimateCharWidth(ch, fontSize);
+                i += step;
             }
         }
         if (current > maxToken) maxToken = current;
@@ -247,6 +308,7 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
 
     private static float EstimateCharWidth(char ch, float fontSize)
     {
+        if (ch is '\uFE0E' or '\uFE0F' or '\u200D') return 0f;
         if (IsWideCharacter(ch)) return fontSize;
         if (ch is ' ' or 'i' or 'l' or 'I' or '.' or ',' or ':' or ';' or '!' or '|' or '\'' or '`' or 't' or 'f' or 'j' or 'r')
             return fontSize * 0.35f;
@@ -255,6 +317,170 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
         return fontSize * 0.6f;
     }
 
+    private static float EstimateSupplementaryWidth(ReadOnlySpan<char> span, int index, float fontSize)
+    {
+        var cp = char.ConvertToUtf32(span[index], span[index + 1]);
+        // Supplementary CJK Ideographs Ext B..I (U+20000..U+3FFFF) are 1.0em wide; other supplementary glyphs ~0.6em.
+        return cp >= 0x20000 && cp <= 0x3FFFF ? fontSize : fontSize * 0.6f;
+    }
+
     private static bool IsWideCharacter(char ch)
         => ch >= '\u2E80' && ch <= '\uFFEF';
+
+    private static int GetNextCodePointLength(ReadOnlySpan<char> span, int index)
+        => char.IsHighSurrogate(span[index]) && index + 1 < span.Length && char.IsLowSurrogate(span[index + 1]) ? 2 : 1;
+
+    private static bool TryDecodeCodePoint(ReadOnlySpan<char> span, int index, out int codepoint, out int charLen)
+    {
+        if ((uint)index >= (uint)span.Length)
+        {
+            codepoint = 0;
+            charLen = 0;
+            return false;
+        }
+
+        var c0 = span[index];
+        if (char.IsHighSurrogate(c0))
+        {
+            if (index + 1 < span.Length && char.IsLowSurrogate(span[index + 1]))
+            {
+                codepoint = char.ConvertToUtf32(c0, span[index + 1]);
+                charLen = 2;
+                return true;
+            }
+
+            codepoint = 0;
+            charLen = 0;
+            return false;
+        }
+
+        if (char.IsLowSurrogate(c0))
+        {
+            codepoint = 0;
+            charLen = 0;
+            return false;
+        }
+
+        codepoint = c0;
+        charLen = 1;
+        return true;
+    }
+
+    private static bool IsEmojiCodePoint(int codepoint)
+    {
+        if ((uint)(codepoint - 0x1F000) <= (0x1FAFF - 0x1F000)) return true;
+        if ((uint)(codepoint - 0x2600) <= (0x27BF - 0x2600)) return true;
+        if ((uint)(codepoint - 0x231A) <= (0x23FA - 0x231A))
+        {
+            return codepoint <= 0x231B
+                || codepoint == 0x2328
+                || codepoint == 0x23CF
+                || (codepoint >= 0x23E9 && codepoint <= 0x23F3)
+                || codepoint >= 0x23F8;
+        }
+        return codepoint is 0x2B50 or 0x2B55 or 0x2B1B or 0x2B1C or 0x25FD or 0x25FE;
+    }
+
+    private static bool IsKeycapBase(int cp) => (cp >= '0' && cp <= '9') || cp == '#' || cp == '*';
+
+    private static bool IsRegionalIndicator(int cp) => (uint)(cp - 0x1F1E6) <= (0x1F1FF - 0x1F1E6);
+
+    private static bool IsSkinToneModifier(int cp) => (uint)(cp - 0x1F3FB) <= (0x1F3FF - 0x1F3FB);
+
+    private static bool IsVs16PromotedEmojiBase(int cp)
+        => cp is 0x00A9 or 0x00AE or 0x203C or 0x2049 or 0x2122 or 0x2139 or 0x24C2
+            or 0x25AA or 0x25AB or 0x25B6 or 0x25C0 or 0x25FB or 0x25FC
+            or 0x2934 or 0x2935 or 0x3030 or 0x303D or 0x3297 or 0x3299
+            || (cp >= 0x2194 && cp <= 0x2199)
+            || cp is 0x21A9 or 0x21AA
+            || (cp >= 0x2B05 && cp <= 0x2B07);
+
+    private static void ConsumeEmojiExtenders(ReadOnlySpan<char> span, ref int pos)
+    {
+        while (pos < span.Length)
+        {
+            if (span[pos] == '\uFE0F')
+            {
+                pos++;
+                continue;
+            }
+
+            if (TryDecodeCodePoint(span, pos, out var modCp, out var modLen))
+            {
+                if (IsSkinToneModifier(modCp))
+                {
+                    pos += modLen;
+                    continue;
+                }
+
+                if ((uint)(modCp - 0xE0020) <= (0xE007F - 0xE0020))
+                {
+                    pos += modLen;
+                    if (modCp == 0xE007F) break;
+                    continue;
+                }
+            }
+
+            break;
+        }
+    }
+
+    private static int TryReadEmojiClusterLength(ReadOnlySpan<char> span, int index)
+    {
+        if (!TryDecodeCodePoint(span, index, out var firstCp, out var firstLen))
+        {
+            return 0;
+        }
+
+        if (IsKeycapBase(firstCp))
+        {
+            var keycapPos = index + firstLen;
+            if (keycapPos < span.Length && span[keycapPos] == '\uFE0F') keycapPos++;
+            if (keycapPos < span.Length && span[keycapPos] == '\u20E3') return (keycapPos + 1) - index;
+            return 0;
+        }
+
+        if (IsRegionalIndicator(firstCp))
+        {
+            var nextPos = index + firstLen;
+            if (TryDecodeCodePoint(span, nextPos, out var secondCp, out var secondLen) && IsRegionalIndicator(secondCp))
+            {
+                return (nextPos + secondLen) - index;
+            }
+            return firstLen;
+        }
+
+        var pos = index + firstLen;
+        if (IsEmojiCodePoint(firstCp))
+        {
+            if (pos < span.Length && span[pos] == '\uFE0E') return 0;
+        }
+        else if (IsVs16PromotedEmojiBase(firstCp))
+        {
+            if (pos >= span.Length || span[pos] != '\uFE0F') return 0;
+        }
+        else
+        {
+            return 0;
+        }
+
+        ConsumeEmojiExtenders(span, ref pos);
+
+        while (pos < span.Length && span[pos] == '\u200D')
+        {
+            var afterZwj = pos + 1;
+            if (!TryDecodeCodePoint(span, afterZwj, out var joinedCp, out var joinedLen)) break;
+
+            var afterJoined = afterZwj + joinedLen;
+            var isValidJoined = IsEmojiCodePoint(joinedCp)
+                ? (afterJoined >= span.Length || span[afterJoined] != '\uFE0E')
+                : (IsVs16PromotedEmojiBase(joinedCp) && afterJoined < span.Length && span[afterJoined] == '\uFE0F');
+            if (!isValidJoined) break;
+
+            pos = afterJoined;
+            ConsumeEmojiExtenders(span, ref pos);
+        }
+
+        return pos - index;
+    }
 }

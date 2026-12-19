@@ -43,6 +43,7 @@ public struct NodeLayoutSpec
     public EdgeInsets Padding;
     public byte JustifyContent; // 0=Start,1=Center,2=End,3=SpaceBetween,4=SpaceAround
     public byte AlignItems;     // 0=Stretch,1=Start,2=Center,3=End
+    public LayoutDirection Direction; // 0=Ltr,1=Rtl
 }
 
 public struct NodeVisualStyle

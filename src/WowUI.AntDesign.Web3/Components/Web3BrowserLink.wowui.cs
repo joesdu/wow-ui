@@ -1,5 +1,6 @@
 using WowUI.AntDesign;
 using WowUI.Core;
+using WowUI.Reactive;
 using WowUI.Style;
 
 namespace WowUI.AntDesign.Web3;
@@ -75,7 +76,36 @@ public partial class Web3BrowserLink
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
-        BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+        var arena = ctx.Arena;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            if (!arena.IsAlive(rootNode)) return;
+            SyncSemantics(arena, rootNode);
+        }, ReactiveScheduler.Current));
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        if (rootNode.IsNone || !arena.IsAlive(rootNode)) return;
+
+        var display = DisplayText;
+        var url = ResolvedUrl;
+        var chain = EffectiveChain;
+        var locale = Web3Context.GetLocale(arena, rootNode);
+        var label = !string.IsNullOrWhiteSpace(display) ? display : locale.ViewOnExplorer;
+        var hasUrl = !string.IsNullOrEmpty(url);
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.Button,
+            name: label,
+            value: hasUrl ? url : null,
+            helpText: $"{locale.ViewOnExplorer} ({chain.Name})",
+            isEnabled: hasUrl,
+            isFocusable: hasUrl);
     }
 
     /// <inheritdoc />
@@ -89,6 +119,7 @@ public partial class Web3BrowserLink
             {
                 _ambientContext.Value = scoped;
             }
+            SyncSemantics(arena, RootNode);
         }
     }
 

@@ -225,6 +225,42 @@ public sealed class Web3Connector : Web3DeclarativeComponentBase
     }
 
     /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        var ctx = ResolveWeb3Context() ?? _fallbackContext;
+        var locale = ctx?.Locale ?? ResolveLocale();
+        var account = ctx?.Account.Value;
+        var chain = ctx?.Chain.Value;
+        var isConnecting = ctx?.Connecting.Value == true;
+        var modalOpen = _isModalOpen.Value;
+
+        string summary;
+        if (isConnecting)
+        {
+            summary = chain is not null ? $"{locale.Connecting} ({chain.Name})" : locale.Connecting;
+        }
+        else if (account is { Status: Web3AccountStatus.Connected })
+        {
+            var acctText = !string.IsNullOrWhiteSpace(account.Name)
+                ? account.Name
+                : Web3Formatting.FormatAddress(account.Address);
+            summary = chain is not null ? $"{acctText} ({chain.Name})" : acctText;
+        }
+        else
+        {
+            summary = chain is not null ? $"Disconnected ({chain.Name})" : "Disconnected";
+        }
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.Group,
+            name: locale.ConnectWallet,
+            value: summary,
+            helpText: modalOpen ? locale.SelectWallet : chain?.Name);
+    }
+
+    /// <inheritdoc />
     protected override void OnCascadeChildThemes(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {
         ApplyChildTheme(_connectButton, arena, in theme, cache, config);

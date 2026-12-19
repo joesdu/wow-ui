@@ -57,6 +57,7 @@ internal static class CssValueCatalog
     private static readonly string[] BoxShadowKeywords = ["none", "{token.BoxShadow}", "{token.BoxShadowSecondary}", "{token.BoxShadowTertiary}"];
     private static readonly string[] FontFamilyKeywords = ["sans-serif", "system-ui", "monospace", "inherit"];
     private static readonly string[] FontWeightKeywords = ["400", "500", "600", "700", "normal", "bold"];
+    private static readonly string[] DirectionKeywords = ["ltr", "rtl"];
 
     private static readonly Dictionary<string, CssPropertyMetadata> Lookup = BuildCatalog();
 
@@ -113,6 +114,7 @@ internal static class CssValueCatalog
         Add("font-size", "Inherited text font size in logical pixels.", "<length> | {token.FontSize*}", Empty, length: true);
         Add("font-weight", "Inherited text font weight (100-900).", "100..900 | normal | bold | {token.FontWeightStrong}", FontWeightKeywords);
         Add("line-height", "Inherited paragraph line-height multiplier or length.", "<number> | <length> | {token.LineHeight*}", Empty, length: true);
+        Add("direction", "Inherited inline layout and reading direction (left-to-right or right-to-left).", "ltr | rtl", DirectionKeywords);
         Add("opacity", "Node group composited opacity (0.0 to 1.0).", "<number 0..1> | {token.Opacity*}", Empty);
         Add("box-shadow", "1 to 3 drop/inset elevation shadow layers.", "none | <x> <y> [blur [spread]] [color] [inset] | {token.BoxShadow*}", BoxShadowKeywords, color: true, shadow: true);
 

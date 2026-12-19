@@ -1,3 +1,4 @@
+using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Layout;
@@ -166,6 +167,26 @@ public sealed class XAttachments : XDeclarativeComponentBase
         .StateWhen(ElementStateFlags.Disabled, _disabled);
 
         return BindRoot(root);
+    }
+
+    /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        var items = _items.Value;
+        var disabled = _disabled.Value;
+        var title = !string.IsNullOrWhiteSpace(_placeholderTitle.Value)
+            ? _placeholderTitle.Value!
+            : "Attachments";
+        var desc = _placeholderDescription.Value;
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.List,
+            name: title,
+            value: items.Count.ToString(CultureInfo.InvariantCulture),
+            helpText: desc,
+            isEnabled: !disabled);
     }
 
     /// <inheritdoc />

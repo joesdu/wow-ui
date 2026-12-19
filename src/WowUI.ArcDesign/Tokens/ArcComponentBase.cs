@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using WowUI.Core;
+using WowUI.Hosting;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -180,10 +181,23 @@ public sealed class ArcThemeContext
         return TryGetCurrent(arena);
     }
 
+    /// <summary>Returns the active <see cref="ArcLocale"/> for <paramref name="arena"/> and optional <paramref name="node"/>, falling back to ambient <see cref="IWowLocalizer"/> or <see cref="ArcLocale.EnUS"/>.</summary>
     public static ArcLocale GetLocale(NodeArena? arena, NodeId node = default)
-        => arena is not null
-            ? ((node.IsNone ? TryGetCurrent(arena) : TryGetForNode(arena, node))?.Locale ?? ArcLocale.EnUS)
-            : ArcLocale.EnUS;
+    {
+        if (arena is null)
+        {
+            return ArcLocale.EnUS;
+        }
+
+        var ctx = node.IsNone ? TryGetCurrent(arena) : TryGetForNode(arena, node);
+        if (ctx is not null)
+        {
+            return ctx.Locale;
+        }
+
+        var localizer = node.IsNone ? LocalizationAmbient.TryGet(arena) : LocalizationAmbient.TryGetForNode(arena, node);
+        return localizer is not null ? ArcLocale.FromCulture(localizer.Culture) : ArcLocale.EnUS;
+    }
 
     internal static IDisposable RegisterSubtreeScope(NodeArena arena, NodeId rootNode, ArcThemeContext context)
     {
@@ -479,8 +493,12 @@ public abstract class ArcComponentBase : WowComponent, IArcCascadeThemedComponen
     protected ArcControlSize AmbientControlSize => ResolveAmbientThemeContext()?.ControlSize ?? ArcControlSize.Medium;
     protected ArcDensity AmbientDensity => ResolveAmbientThemeContext()?.Density ?? (CurrentTheme.Alias.Map.IsCompact ? ArcDensity.Compact : ArcDensity.Default);
     protected bool AmbientDisabled => ResolveAmbientThemeContext()?.Disabled ?? false;
-    protected ArcDirection AmbientDirection => ResolveAmbientThemeContext()?.Direction ?? ArcDirection.Ltr;
-    protected ArcLocale AmbientLocale => ResolveAmbientThemeContext()?.Locale ?? ArcLocale.EnUS;
+    protected ArcDirection AmbientDirection
+        => ResolveAmbientThemeContext()?.Direction
+           ?? (_arena is not null && LocalizationAmbient.TryGetForNode(_arena, RootNode) is { } loc && loc.Direction == LayoutDirection.Rtl
+               ? ArcDirection.Rtl
+               : ArcDirection.Ltr);
+    protected ArcLocale AmbientLocale => ArcThemeContext.GetLocale(_arena, RootNode);
 
     protected void BindConfigThemeIfPresent(NodeArena arena, NodeId rootNode, ref DisposableBag disposables)
     {

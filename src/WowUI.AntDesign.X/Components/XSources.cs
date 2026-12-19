@@ -236,6 +236,23 @@ public sealed class XSources : XDeclarativeComponentBase
     }
 
     /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        var title = !string.IsNullOrWhiteSpace(_title.Value) ? _title.Value! : AmbientLocale.SourcesTitle;
+        var items = _items.Value;
+        var active = ActiveSource;
+        var expanded = _expanded.Value;
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.List,
+            name: title,
+            value: active?.Title ?? items.Count.ToString(CultureInfo.InvariantCulture),
+            helpText: expanded ? "Expanded" : null);
+    }
+
+    /// <inheritdoc />
     protected override void BuildXStyles(StyleSheetBuilder css, in XThemeToken token)
     {
         var t = token;

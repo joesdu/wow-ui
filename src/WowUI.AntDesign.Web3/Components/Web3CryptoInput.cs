@@ -277,6 +277,49 @@ public sealed class Web3CryptoInput : Web3DeclarativeComponentBase
     }
 
     /// <inheritdoc />
+    protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
+    {
+        var amount = _value.Value;
+        var token = _selectedToken.Value;
+        var label = _label.Value;
+        var disabled = _disabled.Value;
+        var readOnly = _readOnly.Value;
+        var usd = FormattedUsdEstimate;
+
+        var symbol = token?.Symbol ?? string.Empty;
+        var effectiveName = !string.IsNullOrWhiteSpace(label)
+            ? label!
+            : (symbol.Length > 0 ? $"{symbol} Amount" : "Crypto Amount");
+        var combinedValue = symbol.Length > 0 && !string.IsNullOrWhiteSpace(amount)
+            ? $"{amount} {symbol}"
+            : amount;
+
+        ApplyRootSemantics(
+            arena,
+            rootNode,
+            role: SemanticsRole.Group,
+            name: effectiveName,
+            value: combinedValue,
+            helpText: usd,
+            isEnabled: !disabled);
+
+        var inputNode = AmountInputNode;
+        if (!inputNode.IsNone && arena.IsAlive(inputNode))
+        {
+            var canEdit = !disabled && !readOnly;
+            SemanticsTree.SetSemantics(
+                arena,
+                inputNode,
+                role: SemanticsRole.TextBox,
+                name: AriaLabel ?? effectiveName,
+                value: amount,
+                helpText: AriaHelpText ?? usd,
+                isEnabled: canEdit,
+                isFocusable: canEdit);
+        }
+    }
+
+    /// <inheritdoc />
     protected override void OnCascadeChildThemes(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ConfigProvider? config)
     {
         ApplyChildTheme(_tokenSelect, arena, in theme, cache, config);

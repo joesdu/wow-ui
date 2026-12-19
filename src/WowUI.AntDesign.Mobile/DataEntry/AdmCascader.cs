@@ -489,7 +489,11 @@ public sealed class AdmCascader : AdmComponentBase
                 }).OnClick((RoutedEvent e) => e.StopPropagation())));
         });
 
-        return ConfigureRoot(root, defaultRole: SemanticsRole.Dialog, defaultNameGetter: () => Title ?? "Cascader");
+        return ConfigureRoot(
+            root,
+            defaultRole: SemanticsRole.Dialog,
+            defaultNameGetter: () => Title ?? "Cascader",
+            hiddenGetter: () => !Visible);
     }
 
     /// <inheritdoc />

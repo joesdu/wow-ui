@@ -232,7 +232,11 @@ public sealed class AdmImageViewer : AdmComponentBase
             }).Ref(_overlayRef));
         });
 
-        return ConfigureRoot(root, defaultRole: SemanticsRole.Dialog, defaultNameGetter: () => "ImageViewer");
+        return ConfigureRoot(
+            root,
+            defaultRole: SemanticsRole.Dialog,
+            defaultNameGetter: () => "ImageViewer",
+            hiddenGetter: () => !Visible);
     }
 
     /// <inheritdoc />
