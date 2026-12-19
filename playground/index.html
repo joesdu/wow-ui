@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WowUI Skwasm Playground — .NET 11 + SkiaSharp WASM</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --pg-header-h: 44px;
+      --pg-bg: #080f1c;
+      --pg-bar: #0c1628;
+      --pg-border: #22324a;
+      --pg-text: #f1f7ff;
+      --pg-muted: #98b1cf;
+      --pg-accent: #6afad1;
+      --pg-btn-bg: rgba(255, 255, 255, 0.06);
+      --pg-btn-hover: rgba(106, 250, 209, 0.14);
+      --pg-btn-border: rgba(148, 179, 214, 0.24);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--pg-bg);
+      color: var(--pg-text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      height: 100dvh;
+    }
+
+    #playground-header {
+      flex: 0 0 var(--pg-header-h);
+      height: var(--pg-header-h);
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--pg-bar);
+      border-bottom: 1px solid var(--pg-border);
+      user-select: none;
+      z-index: 10;
+    }
+
+    .pg-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      white-space: nowrap;
+    }
+
+    .pg-title {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--pg-text);
+    }
+
+    .pg-title span {
+      color: var(--pg-accent);
+    }
+
+    .pg-badge {
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid rgba(106, 250, 209, 0.32);
+      background: rgba(106, 250, 209, 0.1);
+      color: var(--pg-accent);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+
+    .pg-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .pg-actions::-webkit-scrollbar {
+      display: none;
+    }
+
+    .pg-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 6px;
+      border: 1px solid var(--pg-btn-border);
+      background: var(--pg-btn-bg);
+      color: var(--pg-text);
+      font: 500 12px/1 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+
+    .pg-btn:hover {
+      background: var(--pg-btn-hover);
+      border-color: rgba(106, 250, 209, 0.55);
+      color: var(--pg-accent);
+    }
+
+    .pg-btn:active {
+      transform: translateY(0.5px);
+    }
+
+    .pg-btn:focus-visible {
+      outline: 2px solid var(--pg-accent);
+      outline-offset: 1px;
+    }
+
+    .pg-btn kbd {
+      display: inline-block;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: rgba(8, 15, 28, 0.72);
+      border: 1px solid rgba(148, 179, 214, 0.28);
+      color: var(--pg-accent);
+      font: 600 10px/1.2 ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+
+    .pg-home-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      color: var(--pg-muted);
+      font-size: 12px;
+      font-weight: 500;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: color 120ms ease, background 120ms ease;
+    }
+
+    .pg-home-link:hover {
+      color: var(--pg-accent);
+      background: rgba(255, 255, 255, 0.05);
+    }
+
+    #wowui-stage {
+      position: relative;
+      flex: 1 1 auto;
+      width: 100%;
+      min-height: 0;
+      overflow: hidden;
+      background: #f5f5f5;
+    }
+
+    #wowui-canvas {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+      touch-action: none;
+      outline: none;
+    }
+
+    #wowui-status {
+      position: fixed;
+      right: 12px;
+      bottom: 12px;
+      max-width: calc(100vw - 24px);
+      padding: 6px 10px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(12, 22, 40, 0.86);
+      color: #f1f7ff;
+      font-size: 12px;
+      line-height: 1.35;
+      pointer-events: none;
+      backdrop-filter: blur(6px);
+      z-index: 20;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    @media (max-width: 820px) {
+      .pg-badge {
+        display: none;
+      }
+      .pg-btn-label {
+        display: none;
+      }
+    }
+
+    @media (max-width: 520px) {
+      #playground-header {
+        padding: 0 8px;
+        gap: 6px;
+      }
+      .pg-title {
+        font-size: 13px;
+      }
+      .pg-home-text {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header id="playground-header" role="banner">
+    <div class="pg-brand">
+      <div class="pg-title">Wow<span>UI</span> Skwasm Playground</div>
+      <span class="pg-badge">.NET 11 + SkiaSharp WASM</span>
+    </div>
+    <nav class="pg-actions" aria-label="Playground quick actions">
+      <button type="button" class="pg-btn" data-shortcut-code="KeyT" data-shortcut-key="t" title="Toggle AntD Light / Dark theme (T)">
+        <kbd>T</kbd><span class="pg-btn-label">Theme</span>
+      </button>
+      <button type="button" class="pg-btn" data-shortcut-code="Space" data-shortcut-key=" " title="Increment reactive Signal counter (Space)">
+        <kbd>Space</kbd><span class="pg-btn-label">+1 Counter</span>
+      </button>
+      <button type="button" class="pg-btn" data-shortcut-code="KeyL" data-shortcut-key="l" title="Cycle en-US / zh-CN / ar-SA RTL locale (L)">
+        <kbd>L</kbd><span class="pg-btn-label">Locale / RTL</span>
+      </button>
+      <button type="button" class="pg-btn" data-shortcut-code="F12" data-shortcut-key="F12" title="Toggle F12 BoxModel inspector overlay (F12)">
+        <kbd>F12</kbd><span class="pg-btn-label">Inspector</span>
+      </button>
+      <a class="pg-home-link" href="../" title="Back to WowUI Home">
+        <span aria-hidden="true">&larr;</span><span class="pg-home-text">Back to WowUI Home</span>
+      </a>
+    </nav>
+  </header>
+
+  <div id="wowui-stage">
+    <canvas id="wowui-canvas" tabindex="0" aria-label="WowUI Skwasm Canvas"></canvas>
+    <div id="wowui-status" role="status" aria-live="polite">Loading WowUI Skwasm runtime...</div>
+  </div>
+
+  <script type="module">
+    import { createWowUiSkwasmHost, registerWasmImports } from './wowui-skwasm.js';
+
+    const stage = document.getElementById('wowui-stage');
+    const canvas = document.getElementById('wowui-canvas');
+    const statusEl = document.getElementById('wowui-status');
+
+    function measureStageViewport() {
+      const rect = stage.getBoundingClientRect();
+      const width = Math.max(1, Math.floor(rect.width || window.innerWidth || 960));
+      const height = Math.max(1, Math.floor(rect.height || Math.max(240, (window.innerHeight || 584) - 44)));
+      return { width, height, dpr: window.devicePixelRatio || 1 };
+    }
+
+    let managedExports = null;
+    const runtimeState = {
+      ready: false,
+      error: null,
+      statusText: 'Loading WowUI Skwasm runtime...',
+      presentedFrames: 0,
+      presentMode: 'none',
+      physicalWidth: 0,
+      physicalHeight: 0,
+      webgl2: false,
+    };
+    window.__wowuiState = runtimeState;
+
+    const initialViewport = measureStageViewport();
+    const host = createWowUiSkwasmHost(canvas, {
+      preferWebGl2: true,
+      logicalWidth: initialViewport.width,
+      logicalHeight: initialViewport.height,
+      devicePixelRatio: initialViewport.dpr,
+      onFrame: (ts) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnAnimationFrame?.(ts),
+      onResize: (w, h, dpr) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnViewportResize?.(w, h, dpr),
+      onPointer: (p) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnPointerEvent?.(p.kind, p.pointerId, p.logicalX, p.logicalY, p.clickCount, p.modifiers),
+      onWheel: (w) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnWheelEvent?.(w.logicalX, w.logicalY, w.deltaX, w.deltaY),
+      onKey: (k) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnKeyEvent?.(k.isDown, k.code, k.key, k.modifiers),
+      onImeCompositionStart: () => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnImeCompositionStart?.(),
+      onImeCompositionUpdate: (text, caret) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnImeCompositionUpdate?.(text, caret),
+      onImeCompositionEnd: (committed) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnImeCompositionEnd?.(committed),
+      onImeDirectInput: (text) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnImeDirectInput?.(text),
+      onAriaInvoke: (nodeId) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnAriaInvoke?.(nodeId) ?? false,
+      onNotificationActivated: (id, action) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnNotificationActivated?.(id, action),
+      onNotificationDismissed: (id) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnNotificationDismissed?.(id),
+      onDragDrop: (d) => managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnDragDropEvent?.(d.phase, d.logicalX, d.logicalY, d.modifiers, d.filesJson, d.text) ?? 0,
+      onStatusText: (text) => {
+        runtimeState.statusText = text;
+        statusEl.textContent = text;
+      },
+      onFramePresented: (info) => {
+        runtimeState.presentedFrames = info.presentedFrameCount;
+        runtimeState.presentMode = info.mode;
+        runtimeState.physicalWidth = info.physicalWidth;
+        runtimeState.physicalHeight = info.physicalHeight;
+      },
+    });
+    runtimeState.webgl2 = host.supportsWebGl2();
+
+    function dispatchShortcut(code, key) {
+      const init = { code, key, bubbles: true, cancelable: true };
+      window.dispatchEvent(new KeyboardEvent('keydown', init));
+      window.dispatchEvent(new KeyboardEvent('keyup', init));
+    }
+
+    for (const button of document.querySelectorAll('[data-shortcut-code]')) {
+      button.addEventListener('click', (ev) => {
+        const target = ev.currentTarget;
+        const code = target.getAttribute('data-shortcut-code');
+        const key = target.getAttribute('data-shortcut-key') ?? '';
+        target.blur();
+        canvas.focus({ preventScroll: true });
+        if (code) {
+          dispatchShortcut(code, key);
+        }
+      });
+    }
+
+    if (typeof ResizeObserver === 'function') {
+      const stageObserver = new ResizeObserver(() => {
+        const next = measureStageViewport();
+        const cur = host.getMetrics();
+        if (Math.abs(next.width - cur.logicalWidth) >= 1
+          || Math.abs(next.height - cur.logicalHeight) >= 1
+          || Math.abs(next.dpr - cur.devicePixelRatio) >= 0.01) {
+          const resized = host.configureCanvas(next.width, next.height, next.dpr);
+          managedExports?.WowUI?.Platform?.Browser?.BrowserWasmJsNative?.OnViewportResize?.(
+            resized.logicalWidth,
+            resized.logicalHeight,
+            resized.devicePixelRatio);
+        }
+      });
+      stageObserver.observe(stage);
+    }
+
+    try {
+      const { dotnet } = await import('./_framework/dotnet.js');
+      const { setModuleImports, getAssemblyExports } = await dotnet
+        .withDiagnosticTracing(false)
+        .create();
+
+      registerWasmImports(setModuleImports, host);
+      managedExports = await getAssemblyExports('WowUI.Platform.Browser');
+      runtimeState.ready = true;
+      statusEl.textContent = host.supportsWebGl2()
+        ? 'WowUI Skwasm (WebGL2 Ready) — starting...'
+        : 'WowUI Skwasm (2D RGBA Ready) — starting...';
+      await dotnet.runMain();
+    } catch (err) {
+      runtimeState.error = String(err?.message ?? err);
+      statusEl.textContent = `WASM runtime error: ${runtimeState.error}`;
+      console.error('[WowUI.Demo.Browser]', err);
+    }
+  </script>
+</body>
+</html>
