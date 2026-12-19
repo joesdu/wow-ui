@@ -1,4 +1,5 @@
 #if ANDROID
+#pragma warning disable CA1422 // Compatibility across Android API 24..36 SDKs
 using Android.App;
 using Android.Content.PM;
 using Android.Graphics;
@@ -310,4 +311,5 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         public bool SetBadgeCount(int count) => count >= 0;
     }
 }
+#pragma warning restore CA1422
 #endif

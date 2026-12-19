@@ -23,6 +23,7 @@
   <Folder Name="/build/">
     <File Path="build/verify.ps1" />
     <File Path="build/visual-diff.ps1" />
+    <File Path="build/check-visual-regression.ps1" />
     <File Path="build/pack.ps1" />
     <File Path="build/push.ps1" />
     <File Path="build/check-aot-budget.ps1" />

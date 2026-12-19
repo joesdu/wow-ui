@@ -121,6 +121,22 @@ jobs:
           dotnet run --project samples/WowUI.Demo.Browser -c Debug --no-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Run core component visual regression gate (build/visual-diff.ps1)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\build\check-visual-regression.ps1 -Configuration Release -NoBuild
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload visual regression diff artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: wowui-visual-regression-diff
+          path: artifacts/visual-regression/
+          retention-days: 7
+          if-no-files-found: ignore
+
       - name: Publish all 4 Native AOT targets and enforce size/LSP budgets (0 IL warnings)
         shell: powershell
         run: |
@@ -535,3 +551,129 @@ jobs:
           path: artifacts/ios/
           retention-days: 14
           if-no-files-found: warn
+
+  android-apk:
+    name: Android (Release APK Build & Impeller Packaging)
+    runs-on: ubuntu-latest
+    needs:
+      - commit-attribution-guard
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup .NET 11 Preview SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+          dotnet-quality: preview
+
+      - name: Install .NET Android workload and ensure Android SDK dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --version
+          dotnet workload install android --skip-manifest-update
+          dotnet workload list
+          if [ -n "${JAVA_HOME_21_X64:-}" ]; then
+            echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+            export JAVA_HOME="$JAVA_HOME_21_X64"
+          elif [ -n "${JAVA_HOME_17_X64:-}" ]; then
+            echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+            export JAVA_HOME="$JAVA_HOME_17_X64"
+          fi
+          java -version
+          dotnet build samples/WowUI.Demo.Mobile/WowUI.Demo.Mobile.csproj \
+            -t:InstallAndroidDependencies \
+            -f net11.0-android \
+            -p:EnableAndroidTarget=true \
+            -p:AcceptAndroidSdkLicenses=true \
+            -p:AndroidSdkDirectory="${ANDROID_HOME:-$ANDROID_SDK_ROOT}" \
+            -nologo
+
+      - name: Build Android Release APK and verify native Impeller packaging
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/android
+          dotnet publish samples/WowUI.Demo.Mobile/WowUI.Demo.Mobile.csproj \
+            -c Release \
+            -f net11.0-android \
+            -p:EnableAndroidTarget=true \
+            -p:AndroidPackageFormat=apk \
+            -p:AndroidKeyStore=false \
+            -p:AcceptAndroidSdkLicenses=true \
+            -p:AndroidSdkDirectory="${ANDROID_HOME:-$ANDROID_SDK_ROOT}" \
+            -o artifacts/android/publish \
+            -warnaserror \
+            -nologo
+
+          APK_FILE=$(find artifacts/android/publish samples/WowUI.Demo.Mobile/bin/Release/net11.0-android -name "*-Signed.apk" -o -name "*.apk" 2>/dev/null | head -n 1)
+          echo "ANDROID_APK=$APK_FILE" | tee artifacts/android/android-apk-inspect.txt
+          test -s "$APK_FILE"
+          cp "$APK_FILE" artifacts/android/WowUI.Demo.Mobile-Release.apk
+          ls -lh artifacts/android/WowUI.Demo.Mobile-Release.apk | tee -a artifacts/android/android-apk-inspect.txt
+          unzip -l artifacts/android/WowUI.Demo.Mobile-Release.apk | grep -E 'AndroidManifest\.xml|classes.*\.dex|libimpeller\.so' | tee -a artifacts/android/android-apk-inspect.txt
+          unzip -l artifacts/android/WowUI.Demo.Mobile-Release.apk | grep -q 'AndroidManifest\.xml'
+          unzip -l artifacts/android/WowUI.Demo.Mobile-Release.apk | grep -q 'libimpeller\.so'
+
+      - name: Upload Android Release APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: wowui-android-apk
+          path: |
+            artifacts/android/WowUI.Demo.Mobile-Release.apk
+            artifacts/android/android-apk-inspect.txt
+          retention-days: 14
+          if-no-files-found: error
+
+  wasm-publish:
+    name: WebAssembly (EnableWasmTarget Release Publish)
+    runs-on: ubuntu-latest
+    needs:
+      - commit-attribution-guard
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup .NET 11 Preview SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+          dotnet-quality: preview
+
+      - name: Install .NET wasm-tools workload
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --version
+          dotnet workload install wasm-tools --skip-manifest-update
+          dotnet workload list
+
+      - name: Publish Demo.Browser for browser-wasm (Skwasm / SkiaSharp)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/wasm
+          dotnet publish samples/WowUI.Demo.Browser/WowUI.Demo.Browser.csproj \
+            -c Release \
+            -p:EnableWasmTarget=true \
+            -o artifacts/wasm/publish \
+            -warnaserror \
+            -nologo
+
+          WWWROOT="artifacts/wasm/publish/wwwroot"
+          test -s "$WWWROOT/index.html"
+          test -s "$WWWROOT/wowui-skwasm.js"
+          test -s "$WWWROOT/_framework/dotnet.js"
+          WASM_BIN=$(find "$WWWROOT/_framework" -name "dotnet.native*.wasm" | head -n 1)
+          echo "WASM_NATIVE_BIN=$WASM_BIN" | tee artifacts/wasm/wasm-publish-inspect.txt
+          test -s "$WASM_BIN"
+          ls -lh "$WWWROOT/index.html" "$WWWROOT/wowui-skwasm.js" "$WASM_BIN" | tee -a artifacts/wasm/wasm-publish-inspect.txt
+
+      - name: Upload WebAssembly publish inspection log
+        uses: actions/upload-artifact@v7
+        with:
+          name: wowui-wasm-publish-evidence
+          path: artifacts/wasm/wasm-publish-inspect.txt
+          retention-days: 14
+          if-no-files-found: error

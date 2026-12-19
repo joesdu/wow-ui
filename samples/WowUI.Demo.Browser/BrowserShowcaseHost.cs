@@ -28,6 +28,7 @@ public sealed class BrowserShowcaseHost : IDisposable
     private readonly WowUIBrowserApplication _app;
     private readonly WowUIBrowserSession _session;
     private readonly ConfigProvider _configProvider;
+    private readonly bool _deterministicTelemetry;
     private bool _isDarkTheme;
     private string _primaryHex = "#1677FF";
     private bool _disposed;
@@ -38,8 +39,10 @@ public sealed class BrowserShowcaseHost : IDisposable
         float logicalHeight = 540f,
         float devicePixelRatio = 1.5f,
         IBrowserJsHost? jsHost = null,
-        FontRegistryOptions? fontOptions = null)
+        FontRegistryOptions? fontOptions = null,
+        bool deterministicTelemetry = false)
     {
+        _deterministicTelemetry = deterministicTelemetry;
         var builder = WowUIBrowserApplication.CreateBuilder();
         builder.ConfigureBrowser(b =>
         {
@@ -313,8 +316,14 @@ public sealed class BrowserShowcaseHost : IDisposable
 
     private void UpdateTelemetryLine(FrameMetrics? lastFrame = null)
     {
-        var stats = SkiaBackend.GetCacheStats();
         var metrics = PlatformHost.CurrentMetrics;
+        if (_deterministicTelemetry)
+        {
+            App.TelemetryLine.Value =
+                $"Backend: {SkiaBackend.BackendName} | Viewport: {metrics.LogicalWidth:F0}x{metrics.LogicalHeight:F0} @{metrics.ScaleFactor:F1}x | Deterministic Visual Regression";
+            return;
+        }
+        var stats = SkiaBackend.GetCacheStats();
         var frameMs = lastFrame?.TotalFrameMs ?? SkiaBackend.LastRasterMs;
         App.TelemetryLine.Value =
             $"Backend: {stats.BackendName} | Viewport: {metrics.LogicalWidth:F0}x{metrics.LogicalHeight:F0} @{metrics.ScaleFactor:F1}x | Frame: {frameMs:F2}ms | SKPicture Layers: {stats.CachedDisplayLists} (Hits: {stats.DisplayListCacheHits}) | Paragraphs: {stats.CachedParagraphs}";

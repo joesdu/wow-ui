@@ -1,5 +1,6 @@
 using System.Globalization;
 using WowUI.Demo.Browser;
+using WowUI.Rendering.Abstractions;
 #if BROWSER
 using WowUI.Platform.Browser;
 #endif
@@ -25,8 +26,31 @@ var width = ParseFloatArg(args, "--width", 960f);
 var height = ParseFloatArg(args, "--height", 540f);
 var scale = ParseFloatArg(args, "--scale", 1.5f);
 var clicks = ParseIntArg(args, "--clicks", 3);
+var deterministic = Array.Exists(args, static a => string.Equals(a, "--deterministic", StringComparison.OrdinalIgnoreCase));
 
-using var host = new BrowserShowcaseHost(width, height, scale);
+FontRegistryOptions? fontOptions = null;
+if (deterministic)
+{
+    var bundledFont = Path.Combine(AppContext.BaseDirectory, "wwwroot", "fonts", "CascadiaCode.ttf");
+    if (!File.Exists(bundledFont))
+    {
+        Console.Error.WriteLine($"[SkiaSnapshot FAIL] Bundled deterministic font not found at {bundledFont}.");
+        return 1;
+    }
+    var fontBytes = File.ReadAllBytes(bundledFont);
+    fontOptions = new FontRegistryOptions
+    {
+        IncludeSystemDefaultFonts = false,
+        LazyLoadCjkFonts = false,
+        CustomFonts =
+        [
+            new FontRegistration(FontRegistryOptions.DefaultSansFamily, FontData: fontBytes, ScriptCoverage: FontScriptCoverage.All, Weight: 400),
+            new FontRegistration(FontRegistryOptions.DefaultMonoFamily, FontData: fontBytes, ScriptCoverage: FontScriptCoverage.All, Weight: 400)
+        ]
+    };
+}
+
+using var host = new BrowserShowcaseHost(width, height, scale, fontOptions: fontOptions, deterministicTelemetry: deterministic);
 
 for (var i = 0; i < clicks; i++)
 {

@@ -34,7 +34,7 @@
     <PackageReference Include="WowUI.AntDesign" Version="0.1.0-alpha.2" />
     <PackageReference Include="WowUI.Compiler" Version="0.1.0-alpha.2" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.159.0" Condition="'$(EnableWasmTarget)' != 'true'" />
-    <PackageReference Include="SkiaSharp.NativeAssets.WebAssembly" Version="3.119.4" Condition="'$(EnableWasmTarget)' == 'true'" />
+    <PackageReference Include="SkiaSharp.NativeAssets.WebAssembly" Version="4.159.0" Condition="'$(EnableWasmTarget)' == 'true'" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(EnableWasmTarget)' != 'true'">

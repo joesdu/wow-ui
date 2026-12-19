@@ -620,11 +620,14 @@ public sealed partial class PackagingVerificationTests
         Assert.Contains("concurrency", topLevelKeys);
         Assert.Contains("jobs", topLevelKeys);
 
-        // Required 4 jobs from M10-05
+        // Required jobs from M10-05 & M26-02 (full 6-platform coverage)
         Assert.Contains("commit-attribution-guard", jobKeys);
         Assert.Contains("windows-x64", jobKeys);
         Assert.Contains("cross-platform", jobKeys);
         Assert.Contains("vscode-extension", jobKeys);
+        Assert.Contains("ios-simulator", jobKeys);
+        Assert.Contains("android-apk", jobKeys);
+        Assert.Contains("wasm-publish", jobKeys);
 
         // Verify key job commands and platform matrix coverage
         Assert.Contains(".githooks/commit-msg", content, StringComparison.Ordinal);
@@ -661,5 +664,54 @@ public sealed partial class PackagingVerificationTests
         Assert.Contains("bun run package", content, StringComparison.Ordinal);
         Assert.Contains(".vsix", content, StringComparison.Ordinal);
         Assert.Contains("tooling/vscode-wowui", content, StringComparison.Ordinal);
+        Assert.Contains("check-visual-regression.ps1", content, StringComparison.Ordinal);
+        Assert.Contains("EnableAndroidTarget=true", content, StringComparison.Ordinal);
+        Assert.Contains("AndroidPackageFormat=apk", content, StringComparison.Ordinal);
+        Assert.Contains("libimpeller\\.so", content, StringComparison.Ordinal);
+        Assert.Contains("EnableWasmTarget=true", content, StringComparison.Ordinal);
+        Assert.Contains("wasm-tools", content, StringComparison.Ordinal);
+        Assert.Contains("dotnet.native*.wasm", content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void VisualRegressionGate_ScriptIsPureAsciiAndCompressedGoldenBaselinesAreValidBmps()
+    {
+        var root = FindRepoRoot();
+        var scriptPath = Path.Combine(root, "build", "check-visual-regression.ps1");
+        Assert.True(File.Exists(scriptPath), "build/check-visual-regression.ps1 must exist.");
+
+        var bytes = File.ReadAllBytes(scriptPath);
+        Assert.Equal(0, bytes.Count(static b => b > 0x7F));
+        var text = Encoding.ASCII.GetString(bytes);
+        Assert.Contains("#Requires -Version 5.1", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(" && ", text, StringComparison.Ordinal);
+        Assert.Contains("visual-diff.ps1", text, StringComparison.Ordinal);
+        Assert.Contains("--deterministic", text, StringComparison.Ordinal);
+        Assert.Contains("[VisualRegressionGate] PASS", text, StringComparison.Ordinal);
+
+        string[] baselines = ["showcase-light.bmp.gz", "showcase-dark.bmp.gz"];
+        byte[]? lightBmp = null;
+        byte[]? darkBmp = null;
+        foreach (var file in baselines)
+        {
+            var gzPath = Path.Combine(root, "tests", "visual-baselines", file);
+            Assert.True(File.Exists(gzPath), $"Missing golden baseline: {gzPath}");
+            using var fs = File.OpenRead(gzPath);
+            using var gz = new GZipStream(fs, CompressionMode.Decompress);
+            using var ms = new MemoryStream();
+            gz.CopyTo(ms);
+            var bmp = ms.ToArray();
+            Assert.True(bmp.Length > 54 && bmp[0] == (byte)'B' && bmp[1] == (byte)'M');
+            if (file.Contains("light", StringComparison.Ordinal)) lightBmp = bmp;
+            else darkBmp = bmp;
+        }
+
+        // Golden Light & Dark baselines must self-match 0% and mutually diverge sharply.
+        var selfLight = VisualRegressionComparer.Compare(lightBmp!, lightBmp!);
+        Assert.True(selfLight.IsMatch);
+        Assert.Equal(0, selfLight.MismatchedPixels);
+
+        var crossTheme = VisualRegressionComparer.Compare(lightBmp!, darkBmp!);
+        Assert.False(crossTheme.IsMatch);
     }
 }
