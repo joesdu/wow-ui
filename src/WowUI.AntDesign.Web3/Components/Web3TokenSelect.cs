@@ -1,6 +1,7 @@
 using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Style;
 
 namespace WowUI.AntDesign.Web3;
@@ -172,6 +173,7 @@ public sealed class Web3TokenSelect : Web3DeclarativeComponentBase
                 })
                 .ClassWhen("ant-web3-token-select-symbol", () => _value.Value is not null)
                 .ClassWhen("ant-web3-token-select-placeholder", () => _value.Value is null);
+                trigger.Text(() => _open.Value ? "▴" : "▾").Class("ant-web3-token-select-caret");
             })
             .Class("ant-web3-token-select-trigger")
             .StateWhen(ElementStateFlags.Disabled, () => _disabled.Value)
@@ -187,10 +189,19 @@ public sealed class Web3TokenSelect : Web3DeclarativeComponentBase
 
                 return Ui.Div("ant-web3-token-select-dropdown", dropdown =>
                 {
-                    dropdown.Input(() => _searchQuery.Value, v => _searchQuery.Value = v)
-                        .Class("ant-web3-token-select-search")
-                        .Data("placeholder", ResolveLocale().SearchTokens)
-                        .Ref(_searchInputRef);
+                    dropdown.Div("ant-web3-token-select-search-wrap", wrap =>
+                    {
+                        wrap.Input(() => _searchQuery.Value, v => _searchQuery.Value = v)
+                            .Class("ant-web3-token-select-search")
+                            .Data("placeholder", ResolveLocale().SearchTokens)
+                            .Ref(_searchInputRef);
+                        wrap.If(
+                            () => string.IsNullOrEmpty(_searchQuery.Value),
+                            () => Ui.Text(ResolveLocale().SearchTokens)
+                                .Class("ant-web3-token-select-search-ph")
+                                .Boundary(NodeBoundaryFlags.IgnoreHitTest)
+                                .Ref(ApplyAbsolutePlaceholder));
+                    }).Ref(ApplyRelative);
 
                     dropdown.Add(Ui.ForReactive(
                         itemsGetter: () => FilteredTokens,
@@ -233,6 +244,7 @@ public sealed class Web3TokenSelect : Web3DeclarativeComponentBase
             .FlexRow()
             .AlignCenter()
             .JustifyCenter()
+            .Gap(6f)
             .Height(a.ControlHeight)
             .Padding(0f, 12f)
             .BorderRadius(a.BorderRadius)
@@ -243,6 +255,10 @@ public sealed class Web3TokenSelect : Web3DeclarativeComponentBase
             .When(ElementStateFlags.Disabled, r => r
                 .Background(a.ColorBgContainerDisabled)
                 .Color(a.ColorTextDisabled));
+
+        css.Rule(".ant-web3-token-select-caret")
+            .FontSize(10f)
+            .Color(a.ColorTextSecondary);
 
         css.Rule(ClsSymbol)
             .FontSize(a.FontSize)
@@ -262,7 +278,16 @@ public sealed class Web3TokenSelect : Web3DeclarativeComponentBase
             .Background(a.ColorBgElevated)
             .BoxShadow(a.BoxShadowSecondary);
 
+        css.Rule(".ant-web3-token-select-search-wrap")
+            .FlexRow()
+            .AlignCenter();
+
+        css.Rule(".ant-web3-token-select-search-ph")
+            .FontSize(a.FontSizeSM)
+            .Color(a.ColorTextPlaceholder);
+
         css.Rule(ClsSearch)
+            .FlexGrow(1f)
             .Height(a.ControlHeightSM)
             .Padding(4f, 8f)
             .BorderRadius(a.BorderRadiusSM)
@@ -292,5 +317,23 @@ public sealed class Web3TokenSelect : Web3DeclarativeComponentBase
         css.Rule(ClsOptionPrice)
             .FontSize(a.FontSizeSM)
             .Color(a.ColorTextDescription);
+    }
+
+    private void ApplyRelative(NodeId node)
+    {
+        if (MountedArena is { } arena && !node.IsNone && arena.IsAlive(node))
+        {
+            LayoutStyleTable.Edit(arena, node).Position = PositionType.Relative;
+        }
+    }
+
+    private void ApplyAbsolutePlaceholder(NodeId node)
+    {
+        if (MountedArena is { } arena && !node.IsNone && arena.IsAlive(node))
+        {
+            ref var ext = ref LayoutStyleTable.Edit(arena, node);
+            ext.Position = PositionType.Absolute;
+            ext.InsetLeft = LayoutLength.Px(9f);
+        }
     }
 }

@@ -664,6 +664,68 @@ public sealed class AntdWeb3Tests
         swap.Unmount(arena);
         payPanel.Unmount(arena);
         Assert.Equal(initialActive, arena.ActiveCount);
+        Assert.Equal(0, VectorPathTable.TryGetFor(arena)?.Count ?? 0);
+    }
+
+    [Fact]
+    public async Task Web3AuditRegressions_QrCodeZeroVecLeak_PayPanelWrap_ModalExplicitAdapterPriority_SimpleVertical()
+    {
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        var root = arena.CreateNode(ElementTag.Root, "root");
+        var cache = new StyleSheetCache();
+        var theme = ThemeEngine.Resolve();
+        var baseNodes = arena.ActiveCount;
+
+        // 1. P0-1: AntQRCode clears VectorPathTable on unmount (zero vector leaks in Web3PayPanel & Web3ConnectModal)
+        var pay = new Web3PayPanel
+        {
+            Request = new Web3PaymentRequest("0x71C7656EC7ab88b098defB751B7401B5f6d8976F", Web3Tokens.USDC, 50m, Web3Chains.Ethereum, 0.001m, "M1")
+        };
+        InScope(scheduler, () =>
+        {
+            pay.Mount(arena, root);
+            pay.ApplyTheme(arena, in theme, cache);
+        });
+        Assert.Equal(1, VectorPathTable.TryGetFor(arena)?.Count ?? 0);
+        pay.Unmount(arena);
+        Assert.Equal(0, VectorPathTable.TryGetFor(arena)?.Count ?? 0);
+
+        // 2. P1-2: Explicit Adapter on Web3ConnectModal overrides ambient Web3ConfigProvider adapter
+        var healthyAmbient = new Web3MockAdapter(Web3ChainFamily.Evm) { ShouldFailConnect = false };
+        var failingExplicit = new Web3MockAdapter(Web3ChainFamily.Evm) { ShouldFailConnect = true, ConnectErrorMessage = "Explicit adapter error" };
+        Web3ConnectModal? modal = null;
+        var provider = new Web3ConfigProvider
+        {
+            Adapter = healthyAmbient,
+            DefaultSlot = (ref ComponentMountContext c, NodeId p, NodeId b, ref DisposableBag d) =>
+            {
+                modal = new Web3ConnectModal
+                {
+                    Adapter = failingExplicit,
+                    WalletList = [Web3Wallets.MetaMask, Web3Wallets.WalletConnect],
+                    Mode = Web3ConnectModalMode.Simple,
+                    Open = true
+                };
+                c.MountChild(modal, p, ref d, b);
+            }
+        };
+        InScope(scheduler, () =>
+        {
+            provider.Mount(arena, root);
+            _ = Web3ThemeRegistry.ApplyWeb3Theme(arena, root, in theme, cache);
+        });
+        Assert.NotNull(modal);
+        modal!.SelectWallet(Web3Wallets.MetaMask);
+        var ok = await modal.ConnectSelectedWalletAsync();
+        scheduler.FlushFrame();
+        Assert.False(ok);
+        Assert.True(modal.Open);
+        Assert.Equal("Explicit adapter error", modal.ErrorMessage);
+
+        provider.Unmount(arena);
+        Assert.Equal(baseNodes, arena.ActiveCount);
+        Assert.Equal(0, VectorPathTable.TryGetFor(arena)?.Count ?? 0);
     }
 
     private sealed class StubEvmAdapter : EvmAdapterBase

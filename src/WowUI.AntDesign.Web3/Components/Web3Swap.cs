@@ -2,6 +2,7 @@ using System.Globalization;
 using WowUI.AntDesign;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Style;
 
 namespace WowUI.AntDesign.Web3;
@@ -225,7 +226,7 @@ public sealed class Web3Swap : Web3DeclarativeComponentBase
                     CultureInfo.InvariantCulture,
                     $"{ResolveLocale().Slippage}: {_slippagePercent.Value:0.##}%"))
                     .Class("ant-web3-swap-slippage");
-            });
+            }).Ref(ApplyNoShrink);
 
             b.Add(Ui.Component(() => new Web3CryptoInput
             {
@@ -249,7 +250,7 @@ public sealed class Web3Swap : Web3DeclarativeComponentBase
                     .Class("ant-web3-swap-flip-btn")
                     .Ref(_flipButtonRef)
                     .OnClick(FlipTokens);
-            });
+            }).Ref(ApplyNoShrink);
 
             b.Add(Ui.Component(() => new Web3CryptoInput
             {
@@ -287,20 +288,20 @@ public sealed class Web3Swap : Web3DeclarativeComponentBase
                     {
                         r.Text(locale.ExchangeRate).Class("ant-web3-swap-quote-label");
                         r.Text(rateText).Class("ant-web3-swap-quote-value");
-                    });
+                    }).Ref(ApplyNoShrink);
                     q.Div("ant-web3-swap-quote-row", r =>
                     {
                         r.Text(locale.PriceImpact).Class("ant-web3-swap-quote-label");
                         r.Text(impactText).Class(quote.PriceImpactPercent >= 2m
                             ? "ant-web3-swap-quote-value ant-web3-swap-impact-high"
                             : "ant-web3-swap-quote-value");
-                    });
+                    }).Ref(ApplyNoShrink);
                     q.Div("ant-web3-swap-quote-row", r =>
                     {
                         r.Text(locale.EstimatedGas).Class("ant-web3-swap-quote-label");
                         r.Text(gasText).Class("ant-web3-swap-quote-value");
-                    });
-                });
+                    }).Ref(ApplyNoShrink);
+                }).Ref(ApplyNoShrink);
             }));
 
             b.Add(Ui.Dynamic(() =>
@@ -315,8 +316,9 @@ public sealed class Web3Swap : Web3DeclarativeComponentBase
                 .Class("ant-web3-swap-btn")
                 .StateWhen(ElementStateFlags.Disabled, () => _swapping.Value || CurrentQuote is null)
                 .Ref(_swapButtonRef)
+                .Ref(ApplyNoShrink)
                 .OnClick(() => RunAsync(ExecuteSwapAsync));
-        });
+        }).Ref(ApplyNoShrink);
     }
 
     /// <inheritdoc />
@@ -387,7 +389,8 @@ public sealed class Web3Swap : Web3DeclarativeComponentBase
 
         css.Rule(ClsQuoteRow)
             .FlexRow()
-            .AlignCenter();
+            .AlignCenter()
+            .Height(18f);
 
         css.Rule(ClsQuoteLabel)
             .FlexGrow(1f)
@@ -429,6 +432,16 @@ public sealed class Web3Swap : Web3DeclarativeComponentBase
         _fromInput = null;
         _toInput = null;
         base.OnUnmounting();
+    }
+
+    private void ApplyNoShrink(NodeId node)
+    {
+        if (MountedArena is { } arena && !node.IsNone && arena.IsAlive(node))
+        {
+            ref var ext = ref LayoutStyleTable.Edit(arena, node);
+            ext.HasFlexShrink = true;
+            ext.FlexShrink = 0f;
+        }
     }
 
     private Web3SwapQuote? ComputeQuote()

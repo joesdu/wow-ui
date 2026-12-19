@@ -2,6 +2,7 @@ using System.Globalization;
 using WowUI.AntDesign;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Style;
 
 namespace WowUI.AntDesign.Web3;
@@ -243,7 +244,7 @@ public sealed class Web3CryptoInput : Web3DeclarativeComponentBase
                         }
                     });
                 }));
-            });
+            }).Ref(ApplyNoShrink);
 
             b.Div("ant-web3-crypto-input-main", main =>
             {
@@ -264,15 +265,15 @@ public sealed class Web3CryptoInput : Web3DeclarativeComponentBase
                     select.Disabled = _disabled.Value;
                 })
                 .Ref(select => _tokenSelect = select));
-            });
+            }).Ref(ApplyNoShrink);
 
             b.Div("ant-web3-crypto-input-footer", footer =>
             {
                 footer.Text(() => FormattedUsdEstimate)
                     .Class("ant-web3-crypto-input-usd")
                     .Ref(_usdTextRef);
-            });
-        });
+            }).Ref(ApplyNoShrink);
+        }).Ref(ApplyNoShrink);
     }
 
     /// <inheritdoc />
@@ -298,6 +299,7 @@ public sealed class Web3CryptoInput : Web3DeclarativeComponentBase
         css.Rule(ClsHeader)
             .FlexRow()
             .AlignCenter()
+            .Height(22f)
             .Gap(8f);
 
         css.Rule(ClsLabel)
@@ -344,11 +346,22 @@ public sealed class Web3CryptoInput : Web3DeclarativeComponentBase
 
         css.Rule(ClsFooter)
             .FlexRow()
-            .AlignCenter();
+            .AlignCenter()
+            .Height(20f);
 
         css.Rule(ClsUsdText)
             .FontSize(a.FontSizeSM)
             .Color(a.ColorTextDescription);
+    }
+
+    private void ApplyNoShrink(NodeId node)
+    {
+        if (MountedArena is { } arena && !node.IsNone && arena.IsAlive(node))
+        {
+            ref var ext = ref LayoutStyleTable.Edit(arena, node);
+            ext.HasFlexShrink = true;
+            ext.FlexShrink = 0f;
+        }
     }
 
     /// <inheritdoc />

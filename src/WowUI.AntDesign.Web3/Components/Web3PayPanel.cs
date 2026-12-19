@@ -2,6 +2,7 @@ using System.Globalization;
 using WowUI.AntDesign;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Style;
 
 namespace WowUI.AntDesign.Web3;
@@ -298,9 +299,9 @@ public sealed class Web3PayPanel : Web3DeclarativeComponentBase
                         _ => Ui.Text("Ready").Class("ant-web3-pay-status")
                     };
                 }));
-            });
+            }).Ref(ApplyNoShrink);
 
-            b.Text(() => ResolveLocale().Network).Class("ant-web3-pay-section-label");
+            b.Text(() => ResolveLocale().Network).Class("ant-web3-pay-section-label").Ref(ApplyNoShrink);
             b.Div("ant-web3-pay-chip-row", row =>
             {
                 row.Add(Ui.ForReactive(
@@ -310,10 +311,11 @@ public sealed class Web3PayPanel : Web3DeclarativeComponentBase
                         .Class("ant-web3-pay-chip")
                         .ClassWhen("ant-web3-pay-chip-active", () => _selectedChain.Value.Id == chainSig.Value.Id)
                         .Data("chain-id", () => chainSig.Value.Id.ToString(CultureInfo.InvariantCulture))
+                        .Ref(ApplyNoShrink)
                         .OnClick(() => SelectChain(chainSig.Value))));
-            });
+            }).Ref(ApplyWrapNoShrink);
 
-            b.Text(() => ResolveLocale().SelectToken).Class("ant-web3-pay-section-label");
+            b.Text(() => ResolveLocale().SelectToken).Class("ant-web3-pay-section-label").Ref(ApplyNoShrink);
             b.Div("ant-web3-pay-chip-row", row =>
             {
                 row.Add(Ui.ForReactive(
@@ -324,8 +326,9 @@ public sealed class Web3PayPanel : Web3DeclarativeComponentBase
                         .ClassWhen("ant-web3-pay-chip-active", () =>
                             string.Equals(_selectedToken.Value.Symbol, tokSig.Value.Symbol, StringComparison.OrdinalIgnoreCase) &&
                             _selectedToken.Value.ChainId == tokSig.Value.ChainId)
+                        .Ref(ApplyNoShrink)
                         .OnClick(() => SelectToken(tokSig.Value))));
-            });
+            }).Ref(ApplyWrapNoShrink);
 
             b.Div("ant-web3-pay-summary", summary =>
             {
@@ -333,12 +336,12 @@ public sealed class Web3PayPanel : Web3DeclarativeComponentBase
                 {
                     r.Text(() => ResolveLocale().Recipient).Class("ant-web3-pay-summary-key");
                     r.Text(() => Web3Formatting.FormatAddress(_recipientAddress.Value)).Class("ant-web3-pay-summary-val");
-                });
+                }).Ref(ApplyNoShrink);
                 summary.Div("ant-web3-pay-summary-row", r =>
                 {
                     r.Text(() => ResolveLocale().Network).Class("ant-web3-pay-summary-key");
                     r.Text(() => _selectedChain.Value.Name).Class("ant-web3-pay-summary-val");
-                });
+                }).Ref(ApplyNoShrink);
                 summary.Div("ant-web3-pay-summary-row", r =>
                 {
                     r.Text("Total").Class("ant-web3-pay-summary-key");
@@ -346,7 +349,7 @@ public sealed class Web3PayPanel : Web3DeclarativeComponentBase
                         CultureInfo.InvariantCulture,
                         $"{_amount.Value:0.######} {_selectedToken.Value.Symbol}"))
                         .Class("ant-web3-pay-summary-val");
-                });
+                }).Ref(ApplyNoShrink);
                 summary.Div("ant-web3-pay-summary-row", r =>
                 {
                     r.Text(() => ResolveLocale().EstimatedGas).Class("ant-web3-pay-summary-key");
@@ -354,15 +357,15 @@ public sealed class Web3PayPanel : Web3DeclarativeComponentBase
                         CultureInfo.InvariantCulture,
                         $"{_estimatedGas.Value:0.######} {_selectedChain.Value.NativeSymbol}"))
                         .Class("ant-web3-pay-summary-val");
-                });
-            });
+                }).Ref(ApplyNoShrink);
+            }).Ref(ApplyNoShrink);
 
             b.Div("ant-web3-pay-qr-wrap", qrWrap =>
             {
-                qrWrap.Text(() => ResolveLocale().ScanQrCode).Class("ant-web3-pay-section-label");
+                qrWrap.Text(() => ResolveLocale().ScanQrCode).Class("ant-web3-pay-section-label").Ref(ApplyNoShrink);
                 qrWrap.Add(Ui.Component(() => new AntQRCode
                 {
-                    Size = 168f,
+                    Size = 128f,
                     Bordered = true
                 })
                 .Bind(qr =>
@@ -374,7 +377,7 @@ public sealed class Web3PayPanel : Web3DeclarativeComponentBase
                     _activeQrCode = qr;
                     ApplyLatestThemeToChild(qr);
                 }));
-            });
+            }).Ref(ApplyNoShrink);
 
             b.Div("ant-web3-pay-actions", actions =>
             {
@@ -390,8 +393,8 @@ public sealed class Web3PayPanel : Web3DeclarativeComponentBase
                     .Class("ant-web3-pay-cancel-btn")
                     .Ref(_cancelButtonRef)
                     .OnClick(Cancel);
-            });
-        }).Data("payment-status", () => _status.Value.ToString().ToLowerInvariant());
+            }).Ref(ApplyNoShrink);
+        }).Data("payment-status", () => _status.Value.ToString().ToLowerInvariant()).Ref(ApplyNoShrink);
     }
 
     /// <inheritdoc />
@@ -409,8 +412,8 @@ public sealed class Web3PayPanel : Web3DeclarativeComponentBase
         css.Rule(ClsRoot)
             .FlexColumn()
             .Width(440f)
-            .Gap(12f)
-            .Padding(18f)
+            .Gap(8f)
+            .Padding(14f)
             .BorderRadius(a.BorderRadiusLG)
             .Border(a.LineWidth, t.PayPanelBorderColor)
             .Background(a.ColorBgContainer)
@@ -443,6 +446,7 @@ public sealed class Web3PayPanel : Web3DeclarativeComponentBase
             .Color(t.PriceNegativeColor);
 
         css.Rule(ClsSectionLabel)
+            .Height(18f)
             .FontSize(a.FontSizeSM)
             .FontWeight(500)
             .Color(a.ColorTextSecondary);
@@ -470,13 +474,14 @@ public sealed class Web3PayPanel : Web3DeclarativeComponentBase
         css.Rule(ClsSummary)
             .FlexColumn()
             .Gap(6f)
-            .Padding(12f)
+            .Padding(10f, 12f)
             .BorderRadius(a.BorderRadius)
             .Background(t.AddressBg);
 
         css.Rule(ClsSummaryRow)
             .FlexRow()
-            .AlignCenter();
+            .AlignCenter()
+            .Height(20f);
 
         css.Rule(ClsSummaryKey)
             .FlexGrow(1f)
@@ -521,6 +526,27 @@ public sealed class Web3PayPanel : Web3DeclarativeComponentBase
             .Border(a.LineWidth, a.ColorBorder)
             .Background(t.ConnectButtonBg)
             .Color(a.ColorText);
+    }
+
+    private void ApplyNoShrink(NodeId node)
+    {
+        if (MountedArena is { } arena && !node.IsNone && arena.IsAlive(node))
+        {
+            ref var ext = ref LayoutStyleTable.Edit(arena, node);
+            ext.HasFlexShrink = true;
+            ext.FlexShrink = 0f;
+        }
+    }
+
+    private void ApplyWrapNoShrink(NodeId node)
+    {
+        if (MountedArena is { } arena && !node.IsNone && arena.IsAlive(node))
+        {
+            ref var ext = ref LayoutStyleTable.Edit(arena, node);
+            ext.FlexWrap = FlexWrap.Wrap;
+            ext.HasFlexShrink = true;
+            ext.FlexShrink = 0f;
+        }
     }
 
     /// <inheritdoc />

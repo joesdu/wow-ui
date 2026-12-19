@@ -2,6 +2,7 @@ using System.Globalization;
 using WowUI.AntDesign;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Style;
 
 namespace WowUI.AntDesign.Web3;
@@ -350,6 +351,14 @@ public sealed class Web3ConnectModal : Web3DeclarativeComponentBase
                 return true;
             }
 
+            // Prefer explicit Adapter property on this modal before falling back to ambient Web3Context.
+            if (Adapter is { } explicitAdapter)
+            {
+                _ = await explicitAdapter.ConnectAsync(wallet, cancellationToken);
+                Close();
+                return true;
+            }
+
             var ctx = ResolveWeb3Context();
             if (ctx is not null)
             {
@@ -359,14 +368,6 @@ public sealed class Web3ConnectModal : Web3DeclarativeComponentBase
                     _errorMessage.Value = ctx.LastError.Peek() ?? "Wallet connection failed.";
                     return false;
                 }
-                Close();
-                return true;
-            }
-
-            var adapter = ResolveAdapter();
-            if (adapter is not null)
-            {
-                _ = await adapter.ConnectAsync(wallet, cancellationToken);
                 Close();
                 return true;
             }
@@ -448,36 +449,37 @@ public sealed class Web3ConnectModal : Web3DeclarativeComponentBase
                         }).Ref(_errorBannerRef);
                     }
 
-                    dialog.Div("ant-web3-modal-body", body =>
+                    dialog.Div(isSimple ? "ant-web3-modal-body ant-web3-modal-body-simple" : "ant-web3-modal-body", body =>
                     {
-                        body.Div("ant-web3-modal-sidebar", sidebar =>
+                        body.Div(isSimple ? "ant-web3-modal-sidebar ant-web3-modal-sidebar-simple" : "ant-web3-modal-sidebar", sidebar =>
                         {
                             for (var g = 0; g < grouped.Count; g++)
                             {
                                 var (groupName, groupWallets) = grouped[g];
-                                sidebar.Text(groupName).Class("ant-web3-modal-group-title");
+                                sidebar.Text(groupName).Class("ant-web3-modal-group-title").Ref(ApplyNoShrink);
                                 for (var w = 0; w < groupWallets.Count; w++)
                                 {
                                     var wallet = groupWallets[w];
                                     var isSelected = selected is not null && string.Equals(selected.Id, wallet.Id, StringComparison.Ordinal);
                                     sidebar.Button(card =>
                                     {
-                                        card.Text(wallet.Name).Class("ant-web3-modal-wallet-name");
+                                        card.Text(wallet.Name).Class("ant-web3-modal-wallet-name").Ref(ApplyNoShrink);
                                         if (!string.IsNullOrWhiteSpace(wallet.Description))
                                         {
-                                            card.Text(wallet.Description).Class("ant-web3-modal-wallet-desc");
+                                            card.Text(wallet.Description).Class("ant-web3-modal-wallet-desc").Ref(ApplyNoShrink);
                                         }
                                         if (wallet.HasExtension)
                                         {
-                                            card.Text(locale.ExtensionAvailable).Class("ant-web3-modal-wallet-tag");
+                                            card.Text(locale.ExtensionAvailable).Class("ant-web3-modal-wallet-tag").Ref(ApplyNoShrink);
                                         }
                                         else if (wallet.SupportsQrCode)
                                         {
-                                            card.Text(locale.QrSupported).Class("ant-web3-modal-wallet-tag");
+                                            card.Text(locale.QrSupported).Class("ant-web3-modal-wallet-tag").Ref(ApplyNoShrink);
                                         }
                                     })
                                     .Class(isSelected ? "ant-web3-modal-wallet-card ant-web3-modal-wallet-card-selected" : "ant-web3-modal-wallet-card")
                                     .Data("wallet-id", wallet.Id)
+                                    .Ref(ApplyNoShrink)
                                     .OnClick(() => SelectWallet(wallet));
                                 }
                             }
@@ -619,6 +621,10 @@ public sealed class Web3ConnectModal : Web3DeclarativeComponentBase
             .Gap(16f)
             .Padding(16f);
 
+        css.Rule(".ant-web3-modal-body-simple")
+            .FlexColumn()
+            .Gap(12f);
+
         css.Rule(ClsSidebar)
             .FlexColumn()
             .Width(260f)
@@ -627,6 +633,9 @@ public sealed class Web3ConnectModal : Web3DeclarativeComponentBase
             .BorderRadius(a.BorderRadius)
             .Background(t.ModalSidebarBg);
 
+        css.Rule(".ant-web3-modal-sidebar-simple")
+            .Width(CssLength.Percent(100f));
+
         css.Rule(ClsGroupTitle)
             .FontSize(a.FontSizeSM)
             .FontWeight(a.FontWeightStrong)
@@ -634,7 +643,7 @@ public sealed class Web3ConnectModal : Web3DeclarativeComponentBase
 
         css.Rule(ClsWalletCard)
             .FlexColumn()
-            .Gap(4f)
+            .Gap(6f)
             .Padding(10f, 12f)
             .BorderRadius(a.BorderRadius)
             .Border(a.LineWidth, a.ColorBorderSecondary)
@@ -651,14 +660,18 @@ public sealed class Web3ConnectModal : Web3DeclarativeComponentBase
         css.Rule(ClsWalletName)
             .FontSize(a.FontSize)
             .FontWeight(600)
+            .LineHeight(1.35f)
             .Color(a.ColorText);
 
         css.Rule(ClsWalletDesc)
             .FontSize(a.FontSizeSM)
+            .LineHeight(1.4f)
+            .Padding(new CssEdgeInsets(CssLength.Zero, CssLength.Zero, CssLength.Px(4f), CssLength.Zero))
             .Color(a.ColorTextDescription);
 
         css.Rule(ClsWalletTag)
             .FontSize(a.FontSizeSM)
+            .LineHeight(1.3f)
             .Color(a.ColorPrimaryText);
 
         css.Rule(ClsDetail)
@@ -696,6 +709,16 @@ public sealed class Web3ConnectModal : Web3DeclarativeComponentBase
             .FontWeight(500)
             .When(ElementStateFlags.Hover, r => r.Background(a.ColorPrimaryHover))
             .When(ElementStateFlags.Disabled, r => r.Opacity(a.OpacityLoading));
+    }
+
+    private void ApplyNoShrink(NodeId node)
+    {
+        if (MountedArena is { } arena && !node.IsNone && arena.IsAlive(node))
+        {
+            ref var ext = ref LayoutStyleTable.Edit(arena, node);
+            ext.HasFlexShrink = true;
+            ext.FlexShrink = 0f;
+        }
     }
 
     /// <inheritdoc />
