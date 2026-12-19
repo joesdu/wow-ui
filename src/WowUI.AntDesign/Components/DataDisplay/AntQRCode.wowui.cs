@@ -42,6 +42,17 @@ public partial class AntQRCode
     {
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
+        var pathNode = _qrPathNode;
+
+        // Register VectorPathTable cleanup BEFORE effects so LIFO teardown disposes effects first, then frees the vector entry.
+        disposables.Add(new ActionDisposable(() =>
+        {
+            if (!pathNode.IsNone && arena.IsAlive(pathNode))
+            {
+                VectorPathTable.TryGetFor(arena)?.Clear(arena, pathNode);
+            }
+        }));
+
         disposables.Add(new ReactiveEffect(() =>
         {
             _ = Value;

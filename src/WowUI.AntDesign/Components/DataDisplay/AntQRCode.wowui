@@ -47,6 +47,7 @@
   position: relative;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   padding: {token.Padding};
   border-width: 1px;
   border-color: {token.BorderColor};
@@ -59,6 +60,7 @@
 }
 
 .ant-qrcode-canvas {
+  flex-shrink: 0;
   color: {token.Alias.ColorText};
 }
 
