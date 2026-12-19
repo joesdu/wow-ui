@@ -5,16 +5,14 @@ using WowUI.AntDesign;
 using WowUI.Core;
 using WowUI.Demo.HotReload;
 using WowUI.Demo.Shared;
+using WowUI.Desktop;
 using WowUI.DevTools;
 using WowUI.HotReload;
-using WowUI.Layout;
 using WowUI.Platform.Desktop;
-using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
 using WowUI.Rendering.Impeller;
 using WowUI.Style;
 
-var headless = args.Contains("--headless", StringComparer.OrdinalIgnoreCase);
 
 var smokeTestIdx = Array.FindIndex(args, a => string.Equals(a, "--smoke-test", StringComparison.OrdinalIgnoreCase));
 var smokeTestFrames = 0;
@@ -43,15 +41,23 @@ var waitTimeoutSeconds = timeoutIdx >= 0 && timeoutIdx + 1 < args.Length && int.
     ? Math.Max(5, parsedTimeout)
     : 45;
 
-if (headless || !OperatingSystem.IsWindows())
-{
-    RunHeadlessDemo();
-    return 0;
-}
+var builder = WowUIDesktopApplication.CreateSlimBuilder(args);
+// The live GPU host relies on Win32 capture and vsync APIs; other platforms run the headless check.
+builder.Window.Headless |= !OperatingSystem.IsWindows();
+builder.Window.Title = "WowUI — Live Hot Reload Host (.NET 11 + Avalonia.NImpeller Vulkan)";
+builder.Window.Width = 960;
+builder.Window.Height = 620;
+builder.Window.CenterOnScreen = false;
+// Hover / press / F12 picking below is tied to the DevTools overlay, so the default input router stays off.
+builder.Window.EnableInputRouting = false;
 
-return RunNativeHotReloadDemo(smokeTestFrames, screenshotPath, captureDir, styleCaptureDir, waitTimeoutSeconds);
+using var app = builder.Build();
+return app.Run(session => app.Options.Headless
+    ? RunHeadlessDemo(session)
+    : RunNativeHotReloadDemo(session, smokeTestFrames, screenshotPath, captureDir, styleCaptureDir, waitTimeoutSeconds));
 
 static int RunNativeHotReloadDemo(
+    WowUIDesktopSession session,
     int smokeTestFrames,
     string? screenshotPath,
     string? captureDir,
@@ -60,18 +66,12 @@ static int RunNativeHotReloadDemo(
 {
     Console.WriteLine($"=== WowUI Hot Reload Demo (HotReloadEnabled={HotReloadFeature.IsSupported} | .NET 11 + NImpeller Vulkan) ===");
 
-    using var platform = DesktopPlatformHost.CreateNativeWindow(
-        "WowUI — Live Hot Reload Host (.NET 11 + Avalonia.NImpeller Vulkan)",
-        logicalWidth: 960,
-        logicalHeight: 620);
-
-    var window = platform.Window!;
+    var window = session.Platform.Window!;
     var initialHwnd = window.Hwnd;
-    using var backend = (ImpellerRenderBackend)platform.CreateRenderBackend();
-    var arena = new NodeArena();
-    var reactive = new ReactiveScheduler();
-    var layout = new FlexLayoutEngine();
-    var pipeline = new RenderFramePipeline(arena, reactive, layout, backend);
+    var backend = (ImpellerRenderBackend)session.Backend;
+    var arena = session.Arena;
+    var reactive = session.Scheduler;
+    var pipeline = session.Pipeline;
 
     var themePresets = new (string Label, ThemeConfig Config)[]
     {
@@ -98,7 +98,7 @@ static int RunNativeHotReloadDemo(
     {
         configProvider = new ConfigProvider(themePresets[0].Config);
     }
-    var root = arena.CreateNode(ElementTag.Root, "AppRoot");
+    var root = session.Context.Root;
 
     var devTools = new DevToolsAgent(arena, pipeline, backend, reactive, configProvider.StyleCache, () => configProvider.Theme.Value);
     devTools.AttachOverlay(root);
@@ -375,9 +375,6 @@ static int RunNativeHotReloadDemo(
             StyleResolver.ApplyStyleSheet(arena, node, sheet);
         }
     }
-
-    window.Resized += (_, _, _) => arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
-    window.PaintRequested += pipeline.RequestFrame;
 
     window.PointerMoved += (lx, ly) =>
     {
@@ -656,22 +653,19 @@ static bool IsInSubtree(NodeArena arena, NodeId node, NodeId ancestor)
     return false;
 }
 
-static void RunHeadlessDemo()
+static int RunHeadlessDemo(WowUIDesktopSession session)
 {
     Console.WriteLine($"=== WowUI Hot Reload Headless Demo (HotReloadEnabled={HotReloadFeature.IsSupported}) ===");
-    using var platform = new DesktopPlatformHost(960, 620, scaleFactor: 1f);
-    using var backend = platform.CreateRenderBackend();
-    var arena = new NodeArena();
-    var reactive = ReactiveScheduler.Current;
-    var layout = new FlexLayoutEngine();
-    var pipeline = new RenderFramePipeline(arena, reactive, layout, backend);
+    var arena = session.Arena;
+    var reactive = session.Scheduler;
+    var pipeline = session.Pipeline;
     var configProvider = new ConfigProvider(new ThemeConfig
     {
         Algorithms = [ThemeAlgorithm.Dark],
         Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex("#1677FF") }
     });
 
-    var root = arena.CreateNode(ElementTag.Root, "AppRoot");
+    var root = session.Context.Root;
     using var banner = HotReloadHost.Mount(new HotReloadMountOptions<HotReloadBanner>
     {
         Key = "HeadlessBanner",
@@ -706,4 +700,5 @@ static void RunHeadlessDemo()
 
     var frame2 = pipeline.TickFrame(root, 960, 620, 1f);
     Console.WriteLine($"[Headless HotReload] Frame1Cmds={frame1.DrawCommands} | Frame2Cmds={frame2.DrawCommands} | ReloadGen={showcase.ReloadGeneration} | Clicks={showcase.Component.ClickCount.Peek()} | BannerClicks={banner.Component.BannerClicks.Peek()}");
+    return 0;
 }

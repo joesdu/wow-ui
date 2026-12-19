@@ -624,4 +624,17 @@
   - `.\build\push.ps1` 3/3 PASS：29 个 `.nupkg`（28 个附 `.snupkg`）推送至 `https://bagetter.easilynet.top`，v3 `PackageBaseAddress` 全部列出 `0.1.0-alpha.1`；仅从远程源还原的仓库外消费者构建 `-warnaserror` 并无头运行 `[RemoteNuGetSmoke] PASS`。
   - 注：仅 Windows x64 实机验证；`WowUI.Desktop` 在 macOS / Linux 上的窗口路径复用既有 `DesktopPlatformHost`，未在本机运行（未验证）。
 
-> 下一个任务：暂无（**M22 全部完成**）。
+---
+
+## M23 桌面示例迁移至 `WowUI.Desktop`
+
+> 用户要求（2026-12-19）：`samples/` 中全部桌面示例改用 `WowUIDesktopApplication`。为控制 Native AOT 体积，示例使用新增的精简构建器 `CreateSlimBuilder`（用户确认）；若迁移后仍超 `build/aot-budgets.json` 预算，先带实测数据请用户决定。各示例的命令行开关、烟雾/截屏输出标记（`verify.ps1`、`check-aot-budget.ps1`、CI 依赖）保持不变。
+
+- [x] **M23-01** 宿主扩展：`CreateSlimBuilder`、无根组件会话（`CreateSession()` / `Run(Func<WowUIDesktopSession,int>)`）、`ExecutionMode` / `Fonts` / `UseNativeMacOsTrafficLights` / `EnableInputRouting` / `PaceToVSync` / `ConfigureNativeWindow` 选项、会话 `FrameStarting` / `FrameRendered` 钩子、`StartupTimestamps` 与垂直同步节流、`DesktopPlatformHost.CreateRenderBackend(mode, fonts)` 重载；Win32 模态缩放回调仅在内置 `Run()` 内订阅；缩放不再整树重解析样式；宿主工厂改为委托传入以免 AOT 同时保留两套主机默认值（HotReload 实测 13.24 → 11.30 MB）。完成于 2026-12-19；验证：`DesktopHostingTests` 新增 4 项（共 15 项）全过。
+- [x] **M23-02** `Demo.ArcGallery` 迁移（`CreateSlimBuilder` + `UseArcDesign()` + 内置输入路由与渲染循环，`Program.cs` 503 → 129 行）。完成于 2026-12-19；验证：`--headless` `[ArcGalleryHeadless] PASS | Pages=6/6 | Leaked=0`；`--smoke-test 20` Light/Overview 与 `--theme dark-compact --accent violet --page charts` 两组 Vulkan 截屏 20/20 并人工目检通过。
+- [x] **M23-03** `Demo.Gallery` 迁移（会话 + `GalleryInputRouter` + 帧钩子，保留 `--gallery-smoke` / `--click-smoke` / `--overlay-smoke`）。完成于 2026-12-19；验证：`--headless` PASS（7/7 页）；`--gallery-smoke` `Rendered=24 | Presented=24`；`--click-smoke` 7 次真实 Win32 消息点击 PASS；`--overlay-smoke` `ChecksPassed=220 | Failures=0 | Presented=640/640`；暗色 General 页滚动截屏人工目检通过。
+- [x] **M23-04** `Demo.HotReload` 迁移（会话 + 双热重载挂载句柄 + DevTools）。完成于 2026-12-19；验证：`--headless` `[Headless HotReload] ... ReloadGen=1`；`--smoke-test 30` `GpuPresentedFrames=30/30 | SameHwnd=True | ReloadGen=1`（进程内热重载重挂载 5.37 ms），截屏人工目检通过。未重跑 `dotnet watch` 实时编辑流程（未验证）。
+- [x] **M23-05** `Demo.Desktop` 迁移（Win32 / Linux / macOS / 无头路径全部改由会话提供窗口、后端、管线；保留全部脚本化 GPU 回归测试与输出标记）。完成于 2026-12-19；验证：迁移前基线与迁移后各跑同一组 22 个模式（`--headless`、`--smoke-test 45`、`--idle-test`、`--resize-test`、`--input-test`、文本/排版/RepaintBoundary/双线程/合成/特效/图片/动画/无障碍/DevTools/性能实验室/兼容/实时缩放/托盘通知、`--basic`/`--single-thread`/`--eager-fonts`）**22/22 PASS**；无头路径 MVVM 冒烟在会话 UI 同步上下文下会自锁，已改为暂时移除同步上下文运行。首轮 compositor/effects/animation 三项因截屏区域被其他窗口遮挡出现 `RGB(30,30,30)` 假失败，基线与新版各复跑 2 轮均通过。Linux / macOS 窗口路径未在本机运行（未验证，CI 覆盖）。
+- [x] **M23-06** 全量验收与文档同步。完成于 2026-12-19；验证：`.\build\verify.ps1 -Gpu -Screenshot artifacts\verify\gpu.bmp` PASS（完整重建 0 警告 0 错误、**1,108/1,108** 测试、无头、GPU 45/45）；`.\build\pack.ps1` 4/4 PASS；`.\build\check-aot-budget.ps1` **4/4 PASS**（MSVC 经 `PATH` 临时指向 VS 2026 Insiders `link.exe`，见 TD-16）：`demo-desktop` 15.75/16.00 MB、192 ms，`demo-gallery` 15.44/16.00 MB、191 ms（上限经用户确认由 15.0 上调至 16.0 MB），`demo-hotreload` 11.30/11.50 MB、176 ms，全部 0 IL 警告；同步 `GETTING_STARTED.md`、`ARCHITECTURE.md` §7.5、`BENCHMARKS_AND_AOT.md` 与 `build/aot-budgets.json` 基线。
+
+> 下一个任务：暂无（**M23 全部完成**）。注：`0.1.0-alpha.1` 已在 BaGetter 上，`--skip-duplicate` 不会覆盖；如需推送 M23 后的 `WowUI.Desktop`，需先提升版本号。

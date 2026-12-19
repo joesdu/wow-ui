@@ -11,6 +11,7 @@ using WowUI.AntDesign;
 using WowUI.Core;
 using WowUI.Demo.Desktop;
 using WowUI.Demo.Shared;
+using WowUI.Desktop;
 using WowUI.DevTools;
 using WowUI.HotReload;
 using WowUI.Layout;
@@ -84,50 +85,81 @@ var holdMs = holdMsIdx >= 0 && holdMsIdx + 1 < args.Length && int.TryParse(args[
     : 0;
 var linuxThemeDark = args.Contains("--dark", StringComparer.OrdinalIgnoreCase);
 
-if (headless)
+WowUI.Platform.Desktop.Linux.LinuxSessionInfo? linuxSession = OperatingSystem.IsLinux() ? WowUI.Platform.Desktop.Linux.LinuxSessionDetector.Detect() : null;
+var builder = WowUIDesktopApplication.CreateSlimBuilder(args);
+builder.Window.Headless |= linuxSession is { Backend: WowUI.Platform.Desktop.Linux.LinuxDisplayServer.Unknown }
+    || !(OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS());
+// Hover / press / picker handling is tied to the in-app DevTools panel, so the default input router stays off.
+builder.Window.EnableInputRouting = false;
+builder.Window.CenterOnScreen = false;
+builder.Window.ExecutionMode = singleThreadMode ? RenderExecutionMode.SingleThreaded : RenderExecutionMode.DualThreadPipelined;
+builder.Window.Width = 960;
+builder.Window.Height = 540;
+if (OperatingSystem.IsWindows())
 {
-    RunHeadlessDemo();
-    return 0;
+    var isAutomatedLegacyTest = smokeTestFrames > 0 || idleTestMs > 0 || resizeTest || inputTest
+        || textMeasureTest || textTypographyTest || repaintBoundaryTest || dualThreadTest
+        || compositorTest || effectsTest || imageTest || animationTest || a11yTest || devtoolsTest || trayNotifyTest;
+    var startInPerfLab = !basicDemoMode && (perfShowcaseTest || compatShowcaseTest || liveResizeTest || !isAutomatedLegacyTest);
+    builder.Window.Title = startInPerfLab
+        ? "WowUI — GPU Performance Lab (.NET 11 + Avalonia.NImpeller Vulkan)"
+        : "WowUI — .NET 11 + Avalonia.NImpeller (Vulkan) + AntD Token";
+    builder.Window.Width = startInPerfLab ? 1280 : 960;
+    builder.Window.Height = startInPerfLab ? 780 : 540;
+    builder.Window.EnableDirectComposition = !dualThreadTest;
+    builder.Window.Fonts = eagerFonts ? FontRegistryOptions.EagerSystemFonts : singleThreadMode ? FontRegistryOptions.Default : null;
+}
+else if (OperatingSystem.IsLinux())
+{
+    builder.Window.Title = $"WowUI — .NET 11 + Avalonia.NImpeller (Linux {linuxSession?.Backend} Vulkan)";
+}
+else if (OperatingSystem.IsMacOS())
+{
+    builder.Window.Title = "WowUI — .NET 11 + Avalonia.NImpeller (macOS Metal)";
+    if (!string.IsNullOrWhiteSpace(screenshotPath))
+    {
+        builder.Window.ConfigureNativeWindow = static window =>
+            (window as WowUI.Platform.Desktop.MacOs.MacOsNativeWindow)?.SetFramebufferReadbackEnabled(true);
+    }
+}
+
+using var app = builder.Build();
+
+if (app.Options.Headless)
+{
+    return app.Run(static desktop =>
+    {
+        RunHeadlessDemo(desktop);
+        return 0;
+    });
 }
 
 if (OperatingSystem.IsLinux())
 {
-    var linuxSession = WowUI.Platform.Desktop.Linux.LinuxSessionDetector.Detect();
-    if (linuxSession.Backend != WowUI.Platform.Desktop.Linux.LinuxDisplayServer.Unknown)
-    {
-        return RunNativeLinuxImpellerDemo(
-            linuxSession,
-            smokeTestFrames > 0 ? smokeTestFrames : 30,
-            singleThreadMode,
-            linuxThemeDark,
-            holdMs,
-            mainEntryTimestamp);
-    }
-
-    RunHeadlessDemo();
-    return 0;
+    return app.Run(desktop => RunNativeLinuxImpellerDemo(
+        desktop,
+        linuxSession!.Value,
+        smokeTestFrames > 0 ? smokeTestFrames : 30,
+        linuxThemeDark,
+        holdMs,
+        mainEntryTimestamp));
 }
 
 if (OperatingSystem.IsMacOS())
 {
-    return RunNativeMacOsImpellerDemo(
+    return app.Run(desktop => RunNativeMacOsImpellerDemo(
+        desktop,
         smokeTestFrames > 0 ? smokeTestFrames : 30,
-        singleThreadMode,
         linuxThemeDark,
         holdMs,
         screenshotPath,
-        mainEntryTimestamp);
+        mainEntryTimestamp));
 }
 
-if (!OperatingSystem.IsWindows())
-{
-    RunHeadlessDemo();
-    return 0;
-}
-
-return RunNativeWin32ImpellerDemo(smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, animationTest, a11yTest, devtoolsTest, perfShowcaseTest, compatShowcaseTest, liveResizeTest, trayNotifyTest, basicDemoMode, requestedPace, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc);
+return app.Run(desktop => !OperatingSystem.IsWindows() ? 1 : RunNativeWin32ImpellerDemo(desktop, smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, animationTest, a11yTest, devtoolsTest, perfShowcaseTest, compatShowcaseTest, liveResizeTest, trayNotifyTest, basicDemoMode, requestedPace, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc));
 
 static int RunNativeWin32ImpellerDemo(
+    WowUIDesktopSession desktop,
     int smokeTestFrames,
     int idleTestMs,
     bool resizeTest,
@@ -166,62 +198,14 @@ static int RunNativeWin32ImpellerDemo(
         ? "=== WowUI Native GPU Performance Lab (Win32 + Avalonia.NImpeller Vulkan + .NET 11) ==="
         : "=== WowUI Native GPU Window (Win32 + Avalonia.NImpeller Vulkan + .NET 11) ===");
 
-    var tWin0 = Stopwatch.GetTimestamp();
-    using var platform = DesktopPlatformHost.CreateNativeWindow(
-        startInPerfLab
-            ? "WowUI — GPU Performance Lab (.NET 11 + Avalonia.NImpeller Vulkan)"
-            : "WowUI — .NET 11 + Avalonia.NImpeller (Vulkan) + AntD Token",
-        logicalWidth: startInPerfLab ? 1280 : 960,
-        logicalHeight: startInPerfLab ? 780 : 540,
-        enableDirectComposition: !dualThreadTest);
-    var tWin1 = Stopwatch.GetTimestamp();
-
+    var platform = desktop.Platform;
     var window = platform.Window!;
-    ImpellerRenderBackend backend;
-    var requestedMode = singleThreadMode ? RenderExecutionMode.SingleThreaded : platform.PreferredExecutionMode;
-    if (eagerFonts || singleThreadMode)
-    {
-        var fontOptions = eagerFonts ? FontRegistryOptions.EagerSystemFonts : FontRegistryOptions.Default;
-        backend = new ImpellerRenderBackend(ImpellerGraphicsApi.Auto, requestedMode, fontOptions);
-        var initBackingW = window.IsDirectCompositionActive ? window.BackingPhysicalWidth : 0;
-        var initBackingH = window.IsDirectCompositionActive ? window.BackingPhysicalHeight : 0;
-        backend.AttachWin32VulkanWindow(
-            window.HInstance,
-            window.PresentationHwnd,
-            window.PhysicalWidth,
-            window.PhysicalHeight,
-            window.ScaleFactor,
-            backingPhysicalWidth: initBackingW,
-            backingPhysicalHeight: initBackingH);
-        window.Resized += (physW, physH, scale) =>
-        {
-            if (!backend.IsDisposed)
-            {
-                if (window.IsDirectCompositionActive)
-                {
-                    backend.OnSurfaceChanged(physW, physH, scale, window.BackingPhysicalWidth, window.BackingPhysicalHeight);
-                }
-                else
-                {
-                    backend.OnSurfaceChanged(physW, physH, scale);
-                }
-            }
-        };
-    }
-    else
-    {
-        backend = (ImpellerRenderBackend)platform.CreateRenderBackend();
-    }
-    using var backendScope = backend;
-    var tBackend1 = Stopwatch.GetTimestamp();
-
-    var arena = new NodeArena();
-    var reactive = ReactiveScheduler.Current;
-    reactive.FrameWorkEnqueued += window.PostWakeUp;
-    var uiDispatcher = reactive.CreateDispatcher(window.PostWakeUp);
-    using var syncCtxScope = UiAsyncRuntime.InstallSynchronizationContext(uiDispatcher);
-    var layout = new FlexLayoutEngine();
-    var pipeline = new RenderFramePipeline(arena, reactive, layout, backend);
+    var backend = (ImpellerRenderBackend)desktop.Backend;
+    var (tWin0, tWin1, tBackend1) = desktop.StartupTimestamps;
+    var arena = desktop.Arena;
+    var reactive = desktop.Scheduler;
+    var layout = desktop.Context.Layout;
+    var pipeline = desktop.Pipeline;
 
     var themePresets = new (string Label, ThemeConfig Config)[]
     {
@@ -249,7 +233,7 @@ static int RunNativeWin32ImpellerDemo(
     var activeMotion = true;
     var configProvider = new ConfigProvider(themePresets[themeIndex].Config);
 
-    var root = arena.CreateNode(ElementTag.Root, "AppRoot");
+    var root = desktop.Context.Root;
 
     NodeId hoveredNode = NodeId.None;
     NodeId pressedNode = NodeId.None;
@@ -694,9 +678,6 @@ static int RunNativeWin32ImpellerDemo(
             StyleResolver.ResolveNode(arena, node);
         }
     }
-
-    window.Resized += (_, _, _) => arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
-    window.PaintRequested += pipeline.RequestFrame;
 
     window.PointerMoved += (lx, ly) =>
     {
@@ -3912,7 +3893,10 @@ static int RunScriptedAccessibilityTest(
             IsBackground = true,
             Name = "WowUI-UIA-ClientProbe"
         };
-        worker.SetApartmentState(ApartmentState.MTA);
+        if (OperatingSystem.IsWindows())
+        {
+            worker.SetApartmentState(ApartmentState.MTA);
+        }
         worker.Start();
 
         var sw = Stopwatch.StartNew();
@@ -4301,15 +4285,12 @@ static (byte R, byte G, byte B) SampleBmpPixelRgb(string bmpPath, int x, int y)
     return (bytes[idx + 2], bytes[idx + 1], bytes[idx]);
 }
 
-static void RunHeadlessDemo()
+static void RunHeadlessDemo(WowUIDesktopSession desktop)
 {
     Console.WriteLine("=== WowUI Headless Bootstrap Demo ===");
-    using var platform = new DesktopPlatformHost(1280, 720, scaleFactor: 2f);
-    using var backend = platform.CreateRenderBackend();
-    var arena = new NodeArena();
-    var reactive = ReactiveScheduler.Current;
-    var layout = new FlexLayoutEngine();
-    var pipeline = new RenderFramePipeline(arena, reactive, layout, backend);
+    var backend = desktop.Backend;
+    var arena = desktop.Arena;
+    var pipeline = desktop.Pipeline;
 
     var configProvider = new ConfigProvider(new ThemeConfig
     {
@@ -4317,20 +4298,32 @@ static void RunHeadlessDemo()
         Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex("#1677FF") }
     });
 
-    var root = arena.CreateNode(ElementTag.Root, "AppRoot");
+    var root = desktop.Context.Root;
     using var card = new CounterCard { Heading = "WowUI Compiled .wowui Component" };
     card.Mount(arena, root);
     card.ApplyTheme(arena, configProvider.Theme.Value, configProvider.StyleCache);
 
     var frame1 = pipeline.TickFrame(root, 1280, 720, 2f);
-    var mvvmSmoke = ToolkitMvvmAotSmoke.Run();
+    // The MVVM smoke blocks on async command completion, so it runs without the session's UI SynchronizationContext
+    // (continuations would otherwise queue for a UI frame that cannot run while this thread waits).
+    var uiContext = SynchronizationContext.Current;
+    SynchronizationContext.SetSynchronizationContext(null);
+    string mvvmSmoke;
+    try
+    {
+        mvvmSmoke = ToolkitMvvmAotSmoke.Run();
+    }
+    finally
+    {
+        SynchronizationContext.SetSynchronizationContext(uiContext);
+    }
     Console.WriteLine($"[Headless Frame #1] Backend={backend.BackendName} | Runtime={WowRuntimeFeatures.Mode} (AOT={WowRuntimeFeatures.IsAotCompiled}, DynamicCode={WowRuntimeFeatures.IsDynamicCodeSupported}) | DrawCmds={frame1.DrawCommands} | Time={frame1.TotalFrameMs:F3}ms | {mvvmSmoke}");
 }
 
 static int RunNativeLinuxImpellerDemo(
+    WowUIDesktopSession desktop,
     WowUI.Platform.Desktop.Linux.LinuxSessionInfo session,
     int smokeTestFrames,
-    bool singleThreadMode,
     bool startDark,
     int holdMs,
     long mainEntryTimestamp)
@@ -4338,22 +4331,10 @@ static int RunNativeLinuxImpellerDemo(
     static double ElapsedMs(long start, long end) => (end - start) * 1000.0 / Stopwatch.Frequency;
 
     Console.WriteLine($"=== WowUI Native GPU Window (Linux {session.Backend} + Avalonia.NImpeller Vulkan + .NET 11) ===");
-    using var platform = DesktopPlatformHost.CreateNativeWindow(
-        $"WowUI — .NET 11 + Avalonia.NImpeller (Linux {session.Backend} Vulkan)",
-        logicalWidth: 960,
-        logicalHeight: 540);
-    var window = platform.NativeWindow!;
-
-    using var backend = (ImpellerRenderBackend)platform.CreateRenderBackend();
-    if (singleThreadMode)
-    {
-        backend.SetExecutionMode(RenderExecutionMode.SingleThreaded);
-    }
-
-    var arena = new NodeArena();
-    var reactive = ReactiveScheduler.Current;
-    var layout = new FlexLayoutEngine(backend.TextMeasurer);
-    var pipeline = new RenderFramePipeline(arena, reactive, layout, backend);
+    var window = desktop.Window;
+    var backend = (ImpellerRenderBackend)desktop.Backend;
+    var arena = desktop.Arena;
+    var pipeline = desktop.Pipeline;
 
     var isDark = startDark;
     var configProvider = new ConfigProvider(new ThemeConfig
@@ -4362,7 +4343,7 @@ static int RunNativeLinuxImpellerDemo(
         Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex("#1677FF") }
     });
 
-    var root = arena.CreateNode(ElementTag.Root, "AppRoot");
+    var root = desktop.Context.Root;
     using var app = new ShowcaseApp();
     app.Mount(arena, root);
 
@@ -4434,8 +4415,8 @@ static int RunNativeLinuxImpellerDemo(
 }
 
 static int RunNativeMacOsImpellerDemo(
+    WowUIDesktopSession desktop,
     int smokeTestFrames,
-    bool singleThreadMode,
     bool startDark,
     int holdMs,
     string? screenshotPath,
@@ -4444,31 +4425,16 @@ static int RunNativeMacOsImpellerDemo(
     static double ElapsedMs(long start, long end) => (end - start) * 1000.0 / Stopwatch.Frequency;
 
     Console.WriteLine("=== WowUI Native GPU Window (macOS Cocoa + CAMetalLayer + Avalonia.NImpeller Metal + .NET 11) ===");
-    using var platform = DesktopPlatformHost.CreateNativeWindow(
-        "WowUI — .NET 11 + Avalonia.NImpeller (macOS Metal)",
-        logicalWidth: 960,
-        logicalHeight: 540);
-    var window = platform.NativeWindow!;
+    // Framebuffer readback for --screenshot is enabled through WowUIDesktopOptions.ConfigureNativeWindow before the backend attaches.
+    var window = desktop.Window;
     var macWindow = window as WowUI.Platform.Desktop.MacOs.MacOsNativeWindow;
-    if (!string.IsNullOrWhiteSpace(screenshotPath))
-    {
-        macWindow?.SetFramebufferReadbackEnabled(true);
-    }
-
-    using var backend = (ImpellerRenderBackend)platform.CreateRenderBackend();
-    if (singleThreadMode)
-    {
-        backend.SetExecutionMode(RenderExecutionMode.SingleThreaded);
-    }
-
-    var drawableSource = platform.MetalDrawableSource;
+    var backend = (ImpellerRenderBackend)desktop.Backend;
+    var drawableSource = desktop.Platform.MetalDrawableSource;
     Console.WriteLine(
         $"[MacOsInit] Device=0x{(macWindow?.MetalDeviceHandle ?? 0):X} | Layer=0x{(macWindow?.MetalLayerHandle ?? 0):X} | Physical={window.PhysicalWidth}x{window.PhysicalHeight} @{window.ScaleFactor:F1}x | NativeGpu={backend.IsNativeGpuActive} | Fonts={backend.RegisteredFontCount}");
 
-    var arena = new NodeArena();
-    var reactive = ReactiveScheduler.Current;
-    var layout = new FlexLayoutEngine(backend.TextMeasurer);
-    var pipeline = new RenderFramePipeline(arena, reactive, layout, backend);
+    var arena = desktop.Arena;
+    var pipeline = desktop.Pipeline;
 
     var isDark = startDark;
     var configProvider = new ConfigProvider(new ThemeConfig
@@ -4477,7 +4443,7 @@ static int RunNativeMacOsImpellerDemo(
         Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex("#1677FF") }
     });
 
-    var root = arena.CreateNode(ElementTag.Root, "AppRoot");
+    var root = desktop.Context.Root;
     using var app = new ShowcaseApp();
     app.Mount(arena, root);
 

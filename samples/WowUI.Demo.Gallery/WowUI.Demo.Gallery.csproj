@@ -9,8 +9,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\WowUI.AntDesign\WowUI.AntDesign.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Lucide.Icons\WowUI.Lucide.Icons.csproj" />
-    <ProjectReference Include="..\..\src\WowUI.Platform.Desktop\WowUI.Platform.Desktop.csproj" />
-    <ProjectReference Include="..\..\src\WowUI.Rendering.Impeller\WowUI.Rendering.Impeller.csproj" />
-    <ProjectReference Include="..\..\src\WowUI.Rendering.Abstractions\WowUI.Rendering.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Desktop\WowUI.Desktop.csproj" />
   </ItemGroup>
 </Project>

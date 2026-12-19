@@ -35,9 +35,9 @@
       "headlessExpectedPattern": "\\[Headless Frame #1\\]",
       "maxDeployableMb": 16.0,
       "maxColdStartMedianMs": 300.0,
-      "baselineDeployableMb": 14.15,
-      "baselineExeMb": 7.59,
-      "baselineColdStartMedianMs": 196.0
+      "baselineDeployableMb": 15.75,
+      "baselineExeMb": 9.20,
+      "baselineColdStartMedianMs": 192.0
     },
     {
       "id": "demo-gallery",
@@ -56,11 +56,11 @@
         "--headless"
       ],
       "headlessExpectedPattern": "\\[GalleryHeadless\\] PASS",
-      "maxDeployableMb": 15.0,
+      "maxDeployableMb": 16.0,
       "maxColdStartMedianMs": 300.0,
-      "baselineDeployableMb": 13.53,
-      "baselineExeMb": 6.97,
-      "baselineColdStartMedianMs": 235.0
+      "baselineDeployableMb": 15.44,
+      "baselineExeMb": 8.88,
+      "baselineColdStartMedianMs": 191.0
     },
     {
       "id": "demo-hotreload",
@@ -82,9 +82,9 @@
       "headlessExpectedPattern": "HotReloadEnabled=False[\\s\\S]*\\[Headless HotReload\\]",
       "maxDeployableMb": 11.5,
       "maxColdStartMedianMs": 300.0,
-      "baselineDeployableMb": 9.69,
-      "baselineExeMb": 3.14,
-      "baselineColdStartMedianMs": 177.0
+      "baselineDeployableMb": 11.30,
+      "baselineExeMb": 4.75,
+      "baselineColdStartMedianMs": 176.0
     },
     {
       "id": "wowui-lsp",

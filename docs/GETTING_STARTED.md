@@ -171,6 +171,8 @@ return app.Run<HelloCard>();                        // 根组件构造函数参�
 - `builder.Window` 的取值会被配置节 `WowUI` 覆盖（如 `--WowUI:Title=...`）；`--headless` 无窗口运行，`--smoke-test N` 渲染 N 帧后退出，`--screenshot path.bmp` 退出前截图（Windows）。
 - `IHostedService` 随窗口启动与停止；调用 `IHostApplicationLifetime.StopApplication()` 会关闭窗口。
 - 完整示例：`samples/WowUI.Demo.QuickStart`。
+- **体积敏感的 Native AOT 应用**改用 `WowUIDesktopApplication.CreateSlimBuilder(args)`：仅 DI + 命令行配置 + 主机生命周期，不含 appsettings / 环境变量 / 控制台日志（需要时自行 `builder.Configuration.Add...` / `builder.Logging.Add...`）。仓库内 ArcGallery / Gallery / HotReload / Desktop 示例均使用它。
+- **自行组织节点树或渲染循环**时使用 `app.Run(session => { ...; return session.Run(); })`：会话不挂载根组件，提供 `Window`、`Backend`、`Arena`、`Pipeline`、`Context`（根节点 / 焦点 / 弹层 / 动画）与 `FrameStarting` / `FrameRendered` 帧钩子；自带 DevTools 等输入处理的应用设置 `builder.Window.EnableInputRouting = false`。`ExecutionMode`、`Fonts`、`ChromeMode`、`ConfigureNativeWindow` 等窗口与渲染选项均在 `builder.Window` 上配置。
 
 #### 3.2.1 进阶：手动组装渲染循环
 

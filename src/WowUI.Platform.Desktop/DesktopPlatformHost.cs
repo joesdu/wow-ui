@@ -190,11 +190,17 @@ public sealed class DesktopPlatformHost : IPlatformHost
     public RenderExecutionMode PreferredExecutionMode => RenderExecutionMode.DualThreadPipelined;
     public WindowMetrics CurrentMetrics { get; private set; }
 
-    public IRenderBackend CreateRenderBackend()
+    public IRenderBackend CreateRenderBackend() => CreateRenderBackend(PreferredExecutionMode, fontOptions: null);
+
+    /// <summary>
+    /// Creates an <see cref="ImpellerRenderBackend"/> with an explicit <paramref name="executionMode"/> and optional
+    /// <paramref name="fontOptions"/>, attached to this host's native surface and kept in sync with window resizes.
+    /// </summary>
+    public IRenderBackend CreateRenderBackend(RenderExecutionMode executionMode, FontRegistryOptions? fontOptions)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        var backend = new ImpellerRenderBackend(ImpellerGraphicsApi.Auto, PreferredExecutionMode);
+        var backend = new ImpellerRenderBackend(ImpellerGraphicsApi.Auto, executionMode, fontOptions);
         if (_win32Window is not null && OperatingSystem.IsWindows())
         {
             var backingW = _win32Window.IsDirectCompositionActive ? _win32Window.BackingPhysicalWidth : 0;

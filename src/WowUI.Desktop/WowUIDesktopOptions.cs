@@ -1,6 +1,9 @@
 using System.Globalization;
 using Microsoft.Extensions.Configuration;
+using WowUI.Core;
 using WowUI.Platform.Abstractions;
+using WowUI.Platform.Desktop;
+using WowUI.Rendering.Abstractions;
 
 namespace WowUI.Desktop;
 
@@ -37,8 +40,29 @@ public sealed class WowUIDesktopOptions
     /// <summary>Windows only: present through DirectComposition for flicker-free live resize.</summary>
     public bool EnableDirectComposition { get; set; } = true;
 
+    /// <summary>macOS borderless windows: keep the native AppKit traffic lights instead of self-drawn ones.</summary>
+    public bool UseNativeMacOsTrafficLights { get; set; } = true;
+
+    /// <summary>Renderer threading model; <see cref="RenderExecutionMode.SingleThreaded"/> renders on the UI thread.</summary>
+    public RenderExecutionMode ExecutionMode { get; set; } = RenderExecutionMode.DualThreadPipelined;
+
+    /// <summary>Optional font registry configuration (for example eager system font loading).</summary>
+    public FontRegistryOptions? Fonts { get; set; }
+
+    /// <summary>Invoked with the native window after it is created and before the render backend attaches to it.</summary>
+    public Action<INativeDesktopWindow>? ConfigureNativeWindow { get; set; }
+
+    /// <summary>
+    /// Routes pointer, wheel, keyboard and text input through <see cref="WowUIDesktopInputRouter"/>. Disable it when the
+    /// application wires its own input handling to <see cref="WowUIDesktopSession.Window"/>.
+    /// </summary>
+    public bool EnableInputRouting { get; set; } = true;
+
     /// <summary>Sizes the root component to the window client area on every resize.</summary>
     public bool StretchRootToWindow { get; set; } = true;
+
+    /// <summary>Windows: waits for the display's vertical blank between consecutive frames while animating.</summary>
+    public bool PaceToVSync { get; set; } = true;
 
     /// <summary>Maximum wait (ms) for OS events while idle; the loop renders only when something changed.</summary>
     public int IdleWaitMs { get; set; } = 50;
@@ -71,8 +95,15 @@ public sealed class WowUIDesktopOptions
         MinHeight = ReadFloat(section, nameof(MinHeight), MinHeight);
         CenterOnScreen = ReadBool(section, nameof(CenterOnScreen), CenterOnScreen);
         EnableDirectComposition = ReadBool(section, nameof(EnableDirectComposition), EnableDirectComposition);
+        UseNativeMacOsTrafficLights = ReadBool(section, nameof(UseNativeMacOsTrafficLights), UseNativeMacOsTrafficLights);
+        EnableInputRouting = ReadBool(section, nameof(EnableInputRouting), EnableInputRouting);
         StretchRootToWindow = ReadBool(section, nameof(StretchRootToWindow), StretchRootToWindow);
+        PaceToVSync = ReadBool(section, nameof(PaceToVSync), PaceToVSync);
         IdleWaitMs = ReadInt(section, nameof(IdleWaitMs), IdleWaitMs);
+        if (Enum.TryParse<RenderExecutionMode>(section[nameof(ExecutionMode)], ignoreCase: true, out var mode))
+        {
+            ExecutionMode = mode;
+        }
         Headless = ReadBool(section, nameof(Headless), Headless);
         AutoExitAfterFrames = ReadInt(section, nameof(AutoExitAfterFrames), AutoExitAfterFrames);
         ScreenshotPath = section[nameof(ScreenshotPath)] ?? ScreenshotPath;
@@ -87,7 +118,8 @@ public sealed class WowUIDesktopOptions
         ChromeMode = ChromeMode,
         MinLogicalWidth = MinWidth,
         MinLogicalHeight = MinHeight,
-        CenterOnScreen = CenterOnScreen
+        CenterOnScreen = CenterOnScreen,
+        UseNativeMacOsTrafficLights = UseNativeMacOsTrafficLights
     };
 
     private static int ReadInt(IConfiguration section, string key, int fallback)

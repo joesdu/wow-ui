@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -38,7 +39,21 @@ public sealed class WowUIDesktopApplication : IDisposable
     }
 
     /// <summary>Creates a builder preconfigured with configuration (appsettings.json, environment, command line), logging and WowUI services.</summary>
-    public static WowUIDesktopApplicationBuilder CreateBuilder(string[]? args = null) => new(args ?? []);
+    public static WowUIDesktopApplicationBuilder CreateBuilder(string[]? args = null)
+        => new(args ?? [], static settings => Host.CreateApplicationBuilder(settings));
+
+    /// <summary>
+    /// Creates a minimal builder for size-sensitive Native AOT apps: dependency injection, command-line configuration
+    /// and host lifetime only. No appsettings.json, environment variables or logging providers are added (add them with
+    /// <see cref="WowUIDesktopApplicationBuilder.Configuration"/> / <see cref="WowUIDesktopApplicationBuilder.Logging"/> when needed).
+    /// </summary>
+    public static WowUIDesktopApplicationBuilder CreateSlimBuilder(string[]? args = null)
+        => new(args ?? [], static settings =>
+        {
+            var builder = Host.CreateEmptyApplicationBuilder(settings);
+            builder.Configuration.AddCommandLine(settings.Args ?? []);
+            return builder;
+        });
 
     /// <summary>Application service provider.</summary>
     public IServiceProvider Services => _host.Services;
@@ -56,20 +71,18 @@ public sealed class WowUIDesktopApplication : IDisposable
     /// </summary>
     public int Run<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TRoot>()
         where TRoot : WowComponent
+        => Run(static session => session.Run(), CreateSession<TRoot>);
+
+    /// <summary>
+    /// Starts hosted services, opens the main window without a root component and runs <paramref name="body"/> on the
+    /// calling thread. Use it when the application mounts its own tree under <see cref="WowUIContext.Root"/> or drives a
+    /// custom loop; call <see cref="WowUIDesktopSession.Run"/> inside <paramref name="body"/> for the standard loop.
+    /// Returns the value returned by <paramref name="body"/> as the process exit code.
+    /// </summary>
+    public int Run(Func<WowUIDesktopSession, int> body)
     {
-        _host.StartAsync().GetAwaiter().GetResult();
-        try
-        {
-            using var session = CreateSession<TRoot>();
-            // IHostApplicationLifetime.StopApplication() (or Ctrl+C) closes the window on the UI thread.
-            using var stopping = _host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping
-                .Register(() => session.Dispatcher.Post(session.Window.RequestClose));
-            return session.Run();
-        }
-        finally
-        {
-            _host.StopAsync().GetAwaiter().GetResult();
-        }
+        ArgumentNullException.ThrowIfNull(body);
+        return Run(body, CreateSession);
     }
 
     /// <summary>
@@ -79,15 +92,51 @@ public sealed class WowUIDesktopApplication : IDisposable
     /// </summary>
     public WowUIDesktopSession CreateSession<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TRoot>()
         where TRoot : WowComponent
+        => CreateSessionCore(static (session, services) =>
+        {
+            var registered = services.GetService<TRoot>();
+            session.Mount(registered ?? ActivatorUtilities.CreateInstance<TRoot>(services), ownsComponent: registered is null);
+        });
+
+    /// <summary>
+    /// Opens the main window (or a <see cref="HeadlessDesktopWindow"/>) without a root component. Mount components under
+    /// <see cref="WowUIContext.Root"/> or call <see cref="WowUIDesktopSession.Mount"/>. Hosted services are not started.
+    /// </summary>
+    public WowUIDesktopSession CreateSession() => CreateSessionCore(mount: null);
+
+    private int Run(Func<WowUIDesktopSession, int> body, Func<WowUIDesktopSession> createSession)
+    {
+        _host.StartAsync().GetAwaiter().GetResult();
+        try
+        {
+            using var session = createSession();
+            // IHostApplicationLifetime.StopApplication() (or Ctrl+C) closes the window on the UI thread.
+            using var stopping = _host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping
+                .Register(() => session.Dispatcher.Post(session.Window.RequestClose));
+            return body(session);
+        }
+        finally
+        {
+            _host.StopAsync().GetAwaiter().GetResult();
+        }
+    }
+
+    private WowUIDesktopSession CreateSessionCore(Action<WowUIDesktopSession, IServiceProvider>? mount)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var logger = _host.Services.GetService<ILoggerFactory>()?.CreateLogger("WowUI.Desktop");
+        var windowCreateStart = Stopwatch.GetTimestamp();
         var platform = CreatePlatform(out var window);
+        var windowCreated = Stopwatch.GetTimestamp();
         IRenderBackend? backend = null;
         WowUIDesktopSession? session = null;
         try
         {
-            backend = Options.Headless ? new HeadlessRenderBackend() : platform.CreateRenderBackend();
+            Options.ConfigureNativeWindow?.Invoke(window);
+            backend = Options.Headless
+                ? new HeadlessRenderBackend()
+                : platform.CreateRenderBackend(Options.ExecutionMode, Options.Fonts);
+            var backendCreated = Stopwatch.GetTimestamp();
             session = new WowUIDesktopSession(
                 window,
                 backend,
@@ -96,11 +145,9 @@ public sealed class WowUIDesktopApplication : IDisposable
                 Options,
                 _host.Services.GetServices<IWowUIDesignSystem>(),
                 logger);
+            session.StartupTimestamps = new WowUIDesktopStartupTimestamps(windowCreateStart, windowCreated, backendCreated);
             _desktopServices.Attach(session);
-
-            var registered = _host.Services.GetService<TRoot>();
-            var root = registered ?? ActivatorUtilities.CreateInstance<TRoot>(_host.Services);
-            session.Mount(root, ownsComponent: registered is null);
+            mount?.Invoke(session, _host.Services);
 
             var ownedBackend = backend;
             var ownedSession = session;
@@ -161,7 +208,9 @@ public sealed class WowUIDesktopApplicationBuilder : IWowUIBuilder, IHostApplica
     private readonly HostApplicationBuilder _inner;
     private bool _built;
 
-    internal WowUIDesktopApplicationBuilder(string[] args)
+    // The host factory is passed in (rather than selected by a flag) so Native AOT trimming keeps only the host defaults
+    // of the entry point the application actually calls.
+    internal WowUIDesktopApplicationBuilder(string[] args, Func<HostApplicationBuilderSettings, HostApplicationBuilder> createHost)
     {
         // "--headless" is a value-less flag; strip it so the command-line provider never pairs it with the next argument.
         var headless = Array.Exists(args, a => string.Equals(a, "--headless", StringComparison.OrdinalIgnoreCase));
@@ -169,7 +218,7 @@ public sealed class WowUIDesktopApplicationBuilder : IWowUIBuilder, IHostApplica
             ? Array.FindAll(args, a => !string.Equals(a, "--headless", StringComparison.OrdinalIgnoreCase))
             : args;
 
-        _inner = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = hostArgs });
+        _inner = createHost(new HostApplicationBuilderSettings { Args = hostArgs });
         _inner.Configuration.AddCommandLine(hostArgs, WowUIDesktopOptions.CommandLineSwitchMappings);
         Window.Headless = headless;
 

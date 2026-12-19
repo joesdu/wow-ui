@@ -15,8 +15,7 @@
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Demo.Shared\WowUI.Demo.Shared.csproj" />
     <ProjectReference Include="..\..\src\WowUI.HotReload\WowUI.HotReload.csproj" />
-    <ProjectReference Include="..\..\src\WowUI.Platform.Desktop\WowUI.Platform.Desktop.csproj" />
-    <ProjectReference Include="..\..\src\WowUI.Rendering.Impeller\WowUI.Rendering.Impeller.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Desktop\WowUI.Desktop.csproj" />
     <ProjectReference Include="..\..\src\WowUI.DevTools\WowUI.DevTools.csproj" />
     <!-- Roslyn Incremental Source Generator for local .wowui components -->
     <ProjectReference Include="..\..\src\WowUI.Compiler\WowUI.Compiler.csproj"

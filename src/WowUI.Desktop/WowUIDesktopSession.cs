@@ -75,14 +75,32 @@ public sealed partial class WowUIDesktopSession : IDisposable
         }
 
         Input = new WowUIDesktopInputRouter(Context, Pipeline, window, _designSystems);
-        Input.Attach();
+        if (options.EnableInputRouting)
+        {
+            Input.Attach();
+        }
         window.Resized += OnResized;
         window.PaintRequested += Pipeline.RequestFrame;
-        if (OperatingSystem.IsWindows() && window is Win32NativeWindow win32)
+
+        // Rootless sessions (the application mounts its own tree under Context.Root) still get design-system theming.
+        if (_designSystems.Length > 0)
         {
-            win32.ModalTickRequested += OnModalTick;
+            ApplyTheme();
+        }
+        else
+        {
+            SyncViewport(resolveTree: false);
         }
     }
+
+    /// <summary>Stopwatch timestamps of window and render backend creation, for startup diagnostics.</summary>
+    public WowUIDesktopStartupTimestamps StartupTimestamps { get; internal set; }
+
+    /// <summary>Raised at the start of every <see cref="RenderFrame"/> with the frame delta in milliseconds (call <see cref="RenderFramePipeline.RequestFrame"/> to keep animating).</summary>
+    public event Action<double>? FrameStarting;
+
+    /// <summary>Raised after every non-skipped frame.</summary>
+    public event Action<FrameMetrics>? FrameRendered;
 
     public INativeDesktopWindow Window { get; }
     public IRenderBackend Backend { get; }
@@ -144,13 +162,14 @@ public sealed partial class WowUIDesktopSession : IDisposable
         }
 
         Pipeline.ClearColorRgba = Context.ClearColorRgba;
-        SyncViewport();
+        SyncViewport(resolveTree: true);
     }
 
     /// <summary>Renders one frame if anything changed (or a frame was requested).</summary>
     public FrameMetrics RenderFrame(double deltaMs)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        FrameStarting?.Invoke(deltaMs);
         if (Context.IsThemeInvalidated)
         {
             ApplyTheme();
@@ -168,6 +187,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
         if (!metrics.Skipped)
         {
             RenderedFrames++;
+            FrameRendered?.Invoke(metrics);
         }
         return metrics;
     }
@@ -179,7 +199,21 @@ public sealed partial class WowUIDesktopSession : IDisposable
         var autoExit = _options.AutoExitAfterFrames;
         var start = Stopwatch.GetTimestamp();
         var lastTick = start;
+        // Win32 live resize runs a modal loop; keep rendering from it only while this loop owns the window.
+        var win32 = OperatingSystem.IsWindows() ? Window as Win32NativeWindow : null;
+        if (OperatingSystem.IsWindows() && win32 is not null) win32.ModalTickRequested += OnModalTick;
+        try
+        {
+            return RunLoop(autoExit, start, lastTick);
+        }
+        finally
+        {
+            if (OperatingSystem.IsWindows() && win32 is not null) win32.ModalTickRequested -= OnModalTick;
+        }
+    }
 
+    private int RunLoop(int autoExit, long start, long lastTick)
+    {
         while (Window.PollEvents())
         {
             if (Window.IsMinimized || Window.LogicalWidth <= 0f || Window.LogicalHeight <= 0f)
@@ -214,6 +248,10 @@ public sealed partial class WowUIDesktopSession : IDisposable
             {
                 Window.WaitForEvents(_options.IdleWaitMs);
             }
+            else if (_options.PaceToVSync && OperatingSystem.IsWindows() && Window is Win32NativeWindow)
+            {
+                Win32NativeWindow.WaitForVsync();
+            }
         }
 
         Backend.Flush();
@@ -236,10 +274,6 @@ public sealed partial class WowUIDesktopSession : IDisposable
         Input.Detach();
         Window.Resized -= OnResized;
         Window.PaintRequested -= Pipeline.RequestFrame;
-        if (OperatingSystem.IsWindows() && Window is Win32NativeWindow win32)
-        {
-            win32.ModalTickRequested -= OnModalTick;
-        }
 
         if (RootComponent is { } component)
         {
@@ -263,7 +297,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
 
     private void OnResized(int physicalWidth, int physicalHeight, float scaleFactor)
     {
-        SyncViewport();
+        SyncViewport(resolveTree: false);
         Context.Overlays.RepositionAll(new LayoutRect(0f, 0f, Window.LogicalWidth, Window.LogicalHeight));
     }
 
@@ -273,7 +307,8 @@ public sealed partial class WowUIDesktopSession : IDisposable
         _ = RenderFrame(8.0);
     }
 
-    private void SyncViewport()
+    // Inline styles commit immediately, so a resize only re-sizes the root; full resolution follows theme changes.
+    private void SyncViewport(bool resolveTree)
     {
         var width = Window.LogicalWidth;
         var height = Window.LogicalHeight;
@@ -289,10 +324,13 @@ public sealed partial class WowUIDesktopSession : IDisposable
             StyleResolver.SetInlineStyle(Arena, node, new StyleDeclaration { Width = width, Height = height });
         }
 
-        StyleResolver.ResolveTree(Arena, Context.Root);
-        if (Arena.IsAlive(Context.Overlays.OverlayLayerRoot))
+        if (resolveTree)
         {
-            StyleResolver.ResolveTree(Arena, Context.Overlays.OverlayLayerRoot);
+            StyleResolver.ResolveTree(Arena, Context.Root);
+            if (Arena.IsAlive(Context.Overlays.OverlayLayerRoot))
+            {
+                StyleResolver.ResolveTree(Arena, Context.Overlays.OverlayLayerRoot);
+            }
         }
         Arena.MarkDirty(Context.Root, DirtyFlags.Layout | DirtyFlags.Paint);
         Pipeline.RequestFrame();
@@ -339,3 +377,6 @@ public sealed partial class WowUIDesktopSession : IDisposable
         public static partial void ScreenshotFailed(ILogger logger, string path);
     }
 }
+
+/// <summary>Stopwatch timestamps (<see cref="Stopwatch.GetTimestamp"/>) recorded while a session is created.</summary>
+public readonly record struct WowUIDesktopStartupTimestamps(long WindowCreateStart, long WindowCreated, long BackendCreated);

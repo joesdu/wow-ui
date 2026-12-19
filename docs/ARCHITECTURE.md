@@ -594,6 +594,8 @@ WowUI.Desktop  ── Microsoft.Extensions.Hosting（DI / Configuration / Loggin
 - **设计系统 `IWowUIDesignSystem`**：`Attach`（根组件挂载前安装环境配置，如 AntD 的 `AntConfigContext` 栈 + 根子树作用域，并以 `ReactiveEffect` 监听主题信号调用 `WowUIContext.InvalidateTheme()`）→ `ApplyTheme`（注册全部样式表、主题化根组件、设置清屏色 / 根背景 / 继承前景色）→ 释放 `Attach` 返回的句柄。`ConfigProvider` / `ArcConfigProvider` 为 DI 单例，在 UI 线程惰性创建，使其 `Signal` 绑定 UI 调度器。
 - **DI 生命周期**：DI 容器会释放其工厂返回的 `IDisposable` 实例，因此窗口持有的托盘 / 通知 / 无障碍 / 窗口对象只经非可释放外观 `IWowUIDesktopServices` 暴露；直接注册的仅有 `IClipboard`、`IUiDispatcher`、`WowUIContext`。
 - **配置**：`WowUI` 配置节覆盖代码中的 `WowUIDesktopOptions`（手写读取，无反射绑定器）；`--headless`（`HeadlessDesktopWindow` + `HeadlessRenderBackend`，供 CI 与单元测试）、`--smoke-test N`、`--screenshot path.bmp` 为内置开关。
+- **两种构建器（`M23`）**：`CreateBuilder` = `Host.CreateApplicationBuilder`（appsettings / 环境变量 / 控制台日志）；`CreateSlimBuilder` = `Host.CreateEmptyApplicationBuilder` + 命令行配置。宿主工厂由入口方法以委托传入构建器，使 Native AOT 裁剪只保留实际调用的那一套默认值（若以布尔开关在同一构造函数内二选一，两套默认值都会被保留，实测多出约 1.9 MB）。
+- **无根组件会话与自定义循环（`M23`）**：`Run(Func<WowUIDesktopSession,int>)` / `CreateSession()` 供自行挂载节点树（热重载挂载句柄、`GalleryApp`）或自带帧循环（`Demo.Desktop` 脚本化 GPU 回归）的应用使用；内置 `Run()` 循环才订阅 Win32 模态缩放回调，避免与应用自身的模态渲染重复。会话还提供 `FrameStarting` / `FrameRendered` 钩子、`StartupTimestamps`（窗口 / 后端创建时间戳）与 `EnableInputRouting`、`ExecutionMode`、`Fonts`、`ConfigureNativeWindow` 选项；窗口缩放只重设根节点内联尺寸（内联样式立即提交），整树样式解析仅在主题应用时进行。
 
 ---
 

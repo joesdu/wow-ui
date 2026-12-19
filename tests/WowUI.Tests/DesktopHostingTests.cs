@@ -210,6 +210,87 @@ public sealed class DesktopHostingTests
     }
 
     [Fact]
+    public void SlimBuilder_HasNoLoggingProvidersButHonorsCommandLineAndHeadless()
+    {
+        var builder = WowUIDesktopApplication.CreateSlimBuilder(["--headless", "--smoke-test", "2", "--WowUI:Title=Slim"]);
+        builder.Services.AddSingleton<ProbeService>();
+        using var app = builder.Build();
+
+        Assert.True(app.Options.Headless);
+        Assert.Equal(2, app.Options.AutoExitAfterFrames);
+        Assert.Equal("Slim", app.Options.Title);
+        Assert.Empty(app.Services.GetServices<ILoggerProvider>());
+        Assert.Equal(0, app.Run<ProbeRoot>());
+    }
+
+    [Fact]
+    public void RunBody_ProvidesRootlessSessionWithFrameHooks()
+    {
+        var builder = CreateHeadlessBuilder();
+        builder.Window.EnableInputRouting = false;
+        using var app = builder.Build();
+        var starting = 0;
+        var rendered = 0;
+        var clicks = 0;
+
+        var exit = app.Run(session =>
+        {
+            Assert.Null(session.RootComponent);
+            var button = session.Arena.CreateNode(ElementTag.Button, "manual-button");
+            session.Arena.AppendChild(session.Context.Root, button);
+            StyleResolver.SetInlineStyle(session.Arena, button, new StyleDeclaration { Width = 100f, Height = 40f });
+            session.Arena.AddEventListener(button, EventKind.Click, _ => clicks++);
+            session.FrameStarting += _ => starting++;
+            session.FrameRendered += _ => rendered++;
+
+            _ = session.RenderFrame(16.0);
+            ((HeadlessDesktopWindow)session.Window).SimulateClick(10f, 10f);
+            Assert.Equal(0, clicks);
+
+            session.Input.OnPointerDown(10f, 10f);
+            session.Input.OnPointerUp(10f, 10f);
+            Assert.Equal(1, clicks);
+            return 7;
+        });
+
+        Assert.Equal(7, exit);
+        Assert.Equal(1, starting);
+        Assert.Equal(1, rendered);
+    }
+
+    [Fact]
+    public void CreateSession_ConfiguresNativeWindowBeforeBackendAndRecordsStartupTimestamps()
+    {
+        var builder = CreateHeadlessBuilder();
+        ConfiguredWindowProbe? configured = null;
+        builder.Window.ConfigureNativeWindow = window => configured = new ConfiguredWindowProbe(window);
+        using var app = builder.Build();
+        using var session = app.CreateSession();
+        var stamps = session.StartupTimestamps;
+
+        Assert.NotNull(configured);
+        Assert.Same(session.Window, configured!.Window);
+        Assert.True(stamps.WindowCreateStart > 0);
+        Assert.True(stamps.WindowCreateStart <= stamps.WindowCreated);
+        Assert.True(stamps.WindowCreated <= stamps.BackendCreated);
+    }
+
+    private sealed record ConfiguredWindowProbe(WowUI.Platform.Desktop.INativeDesktopWindow Window);
+
+    [Fact]
+    public void RootlessSession_WithDesignSystem_AppliesThemeBeforeAnyMount()
+    {
+        var builder = CreateHeadlessBuilder();
+        builder.UseAntDesign();
+        using var app = builder.Build();
+        using var session = app.CreateSession();
+        var provider = app.Services.GetRequiredService<ConfigProvider>();
+
+        Assert.Equal(provider.Theme.Value.Alias.ColorBgLayout.Packed, session.Pipeline.ClearColorRgba);
+        Assert.Equal(provider.Theme.Value.Alias.ColorText, session.Context.Foreground);
+    }
+
+    [Fact]
     public void Packaging_DesktopFlowsCompilerAndPushScriptIsAsciiAndRegistered()
     {
         var root = FindRepoRoot();
