@@ -1,0 +1,61 @@
+@namespace WowUIMobileApp
+@using System
+@using WowUI.AntDesign.Mobile
+@using WowUI.Reactive
+
+<script>
+public Action? OnToggleTheme { get; set; }
+public Signal<int> TapCount { get; } = new(0);
+
+public void Increment() => TapCount.Value++;
+public void HandleToggleTheme() => OnToggleTheme?.Invoke();
+</script>
+
+<template>
+  <div class="mobile-page">
+    <AdmNavBar Title="WowUIMobileApp" BackIcon={false} />
+    <div class="mobile-content">
+      <AdmCard Title="WowUI Mobile + Impeller">
+        <div class="card-body">
+          <text class="counter-text">Taps: {TapCount.Value}</text>
+          <AdmButton
+            Text="Tap Me"
+            Color={AdmButtonColor.Primary}
+            Fill={AdmButtonFill.Solid}
+            Block={true}
+            OnClick={Increment} />
+          <AdmButton
+            Text="Toggle Dark Theme"
+            Color={AdmButtonColor.Primary}
+            Fill={AdmButtonFill.Outline}
+            Block={true}
+            OnClick={HandleToggleTheme} />
+        </div>
+      </AdmCard>
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+.mobile-page {
+  flex-direction: column;
+  flex-grow: 1;
+  background: {token.ColorBgLayout};
+}
+
+.mobile-content {
+  flex-direction: column;
+  padding: {token.PaddingMD};
+  gap: {token.MarginMD};
+}
+
+.card-body {
+  flex-direction: column;
+  gap: {token.MarginSM};
+}
+
+.counter-text {
+  font-size: {token.FontSizeHeading4};
+  color: {token.ColorText};
+}
+</style>

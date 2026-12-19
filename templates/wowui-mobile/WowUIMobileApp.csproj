@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Default builds on net11.0 without mobile workloads; pass -p:EnableAndroidTarget=true,
+         -p:EnableIosTarget=true, or -p:EnableMobileTargets=true when mobile workloads are installed. -->
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' == 'true'">net11.0;net11.0-android;net11.0-ios</TargetFrameworks>
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableAndroidTarget)' == 'true' and '$(EnableIosTarget)' != 'true'">net11.0;net11.0-android</TargetFrameworks>
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableIosTarget)' == 'true' and '$(EnableAndroidTarget)' != 'true'">net11.0;net11.0-ios</TargetFrameworks>
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableAndroidTarget)' == 'true' and '$(EnableIosTarget)' == 'true'">net11.0;net11.0-android;net11.0-ios</TargetFrameworks>
+    <TargetFramework Condition="'$(TargetFrameworks)' == ''">net11.0</TargetFramework>
+    <LangVersion>preview</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-android'">
+    <ApplicationId>com.example.wowuimobileapp</ApplicationId>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
+    <SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
+    <DefineConstants>$(DefineConstants);ANDROID</DefineConstants>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-ios'">
+    <ApplicationId>com.example.wowuimobileapp</ApplicationId>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <DefineConstants>$(DefineConstants);IOS</DefineConstants>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WowUI.Platform.Mobile" Version="0.1.0-alpha.2" />
+    <PackageReference Include="WowUI.AntDesign.Mobile" Version="0.1.0-alpha.2" />
+    <PackageReference Include="WowUI.Compiler" Version="0.1.0-alpha.2" />
+  </ItemGroup>
+</Project>

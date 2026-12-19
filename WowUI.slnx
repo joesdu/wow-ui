@@ -80,6 +80,9 @@
   <Folder Name="/tooling/PreviewHost/">
     <Project Path="tooling/WowUI.PreviewHost/WowUI.PreviewHost.csproj" />
   </Folder>
+  <Folder Name="/tooling/Templates/">
+    <Project Path="src/WowUI.Templates/WowUI.Templates.csproj" />
+  </Folder>
   <Folder Name="/tooling/Grammars/">
     <File Path="tooling/grammars/wowui.tmLanguage.json" />
     <File Path="tooling/grammars/wowui.language-configuration.json" />

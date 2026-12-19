@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using R3;
@@ -197,6 +198,68 @@ public sealed partial class PackagingVerificationTests
         Assert.Contains("analyzers/dotnet/cs/WowUI.Compiler.dll", text, StringComparison.Ordinal);
         Assert.Contains("buildTransitive/WowUI.Compiler.props", text, StringComparison.Ordinal);
         Assert.Contains("[NuGetSmoke] PASS", text, StringComparison.Ordinal);
+        Assert.Contains("[DesktopNuGetSmoke] PASS", text, StringComparison.Ordinal);
+        Assert.Contains("[TemplatesSmoke] PASS", text, StringComparison.Ordinal);
+        Assert.Contains("--debug:custom-hive", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WowUiTemplates_ConfiguresPackageTypeAllFiveManifestsAndMatchesRepoVersion()
+    {
+        var root = FindRepoRoot();
+        var propsDoc = XDocument.Load(Path.Combine(root, "Directory.Build.props"));
+        var repoVersion = propsDoc.Descendants()
+            .First(static e => e.Parent?.Name.LocalName == "PropertyGroup" && e.Name.LocalName == "Version")
+            .Value.Trim();
+
+        var slnxText = File.ReadAllText(Path.Combine(root, "WowUI.slnx"));
+        Assert.Contains("Path=\"src/WowUI.Templates/WowUI.Templates.csproj\"", slnxText, StringComparison.Ordinal);
+
+        var csprojPath = Path.Combine(root, "src", "WowUI.Templates", "WowUI.Templates.csproj");
+        Assert.True(File.Exists(csprojPath), "src/WowUI.Templates/WowUI.Templates.csproj must exist.");
+        var csprojDoc = XDocument.Load(csprojPath);
+        string? GetProp(string name) => csprojDoc.Descendants().FirstOrDefault(e => e.Name.LocalName == name)?.Value.Trim();
+
+        Assert.Equal("Template", GetProp("PackageType"));
+        Assert.Equal("WowUI.Templates", GetProp("PackageId"));
+        Assert.Equal("false", GetProp("IncludeBuildOutput"));
+        Assert.Equal("false", GetProp("IncludeSymbols"));
+        Assert.Equal("true", GetProp("NoDefaultExcludes"));
+        Assert.Equal("true", GetProp("SuppressDependenciesWhenPacking"));
+        Assert.False(string.IsNullOrWhiteSpace(GetProp("Description")));
+
+        (string ShortName, string SourceName)[] expectedTemplates =
+        [
+            ("wowui-desktop", "WowUIApp"),
+            ("wowui-antd", "WowUIAntdApp"),
+            ("wowui-arc", "WowUIArcApp"),
+            ("wowui-mobile", "WowUIMobileApp"),
+            ("wowui-wasm", "WowUIWasmApp")
+        ];
+
+        var seenIdentities = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (shortName, sourceName) in expectedTemplates)
+        {
+            var templateDir = Path.Combine(root, "templates", shortName);
+            var manifestPath = Path.Combine(templateDir, ".template.config", "template.json");
+            Assert.True(File.Exists(manifestPath), $"Template manifest missing: {manifestPath}");
+
+            using var json = JsonDocument.Parse(File.ReadAllText(manifestPath));
+            var obj = json.RootElement;
+            Assert.Equal(shortName, obj.GetProperty("shortName").GetString());
+            Assert.Equal(sourceName, obj.GetProperty("sourceName").GetString());
+            var identity = obj.GetProperty("identity").GetString();
+            Assert.False(string.IsNullOrWhiteSpace(identity));
+            Assert.True(seenIdentities.Add(identity!), $"Duplicate template identity '{identity}'.");
+            Assert.Equal("project", obj.GetProperty("tags").GetProperty("type").GetString());
+            Assert.Equal("C#", obj.GetProperty("tags").GetProperty("language").GetString());
+            Assert.Equal(repoVersion, obj.GetProperty("symbols").GetProperty("WowUIVersion").GetProperty("defaultValue").GetString());
+
+            var templateCsproj = Path.Combine(templateDir, $"{sourceName}.csproj");
+            Assert.True(File.Exists(templateCsproj), $"Template project missing: {templateCsproj}");
+            var templateCsprojText = File.ReadAllText(templateCsproj);
+            Assert.Contains($"Version=\"{repoVersion}\"", templateCsprojText, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

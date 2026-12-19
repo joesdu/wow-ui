@@ -1,0 +1,46 @@
+<Project>
+  <!-- Isolate WASM intermediate assets so desktop net11.0 and browser-wasm never collide on project.assets.json -->
+  <PropertyGroup Condition="'$(EnableWasmTarget)' == 'true'">
+    <BaseIntermediateOutputPath>obj\wasm\</BaseIntermediateOutputPath>
+    <BaseOutputPath>bin\wasm\</BaseOutputPath>
+  </PropertyGroup>
+
+  <!-- Default builds as net11.0 desktop CLI (runs real SkiaSharp on Windows/Linux/macOS);
+       pass -p:EnableWasmTarget=true (with wasm-tools installed) to build a real browser-wasm .wasm AppBundle -->
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk.WebAssembly" Condition="'$(EnableWasmTarget)' == 'true'" />
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" Condition="'$(EnableWasmTarget)' != 'true'" />
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>preview</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(EnableWasmTarget)' == 'true'">
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <DefineConstants>$(DefineConstants);BROWSER</DefineConstants>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <WasmBuildNative>true</WasmBuildNative>
+    <WasmEnableSIMD>true</WasmEnableSIMD>
+    <PublishTrimmed>true</PublishTrimmed>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WowUI.Platform.Browser" Version="0.1.0-alpha.2" />
+    <PackageReference Include="WowUI.Rendering.Web" Version="0.1.0-alpha.2" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.1.0-alpha.2" />
+    <PackageReference Include="WowUI.Compiler" Version="0.1.0-alpha.2" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.159.0" Condition="'$(EnableWasmTarget)' != 'true'" />
+    <PackageReference Include="SkiaSharp.NativeAssets.WebAssembly" Version="3.119.4" Condition="'$(EnableWasmTarget)' == 'true'" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(EnableWasmTarget)' != 'true'">
+    <None Include="wwwroot\index.html" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk.WebAssembly" Condition="'$(EnableWasmTarget)' == 'true'" />
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" Condition="'$(EnableWasmTarget)' != 'true'" />
+</Project>

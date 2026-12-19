@@ -1,0 +1,81 @@
+@namespace WowUIArcApp
+@using WowUI.ArcDesign
+@using WowUI.Reactive
+
+<script>
+private readonly ArcConfigProvider _theme;
+private bool _dark;
+
+public MainView(ArcConfigProvider theme)
+{
+    _theme = theme;
+}
+
+public Signal<int> Counter { get; } = new(0);
+public Signal<string> ModeLabel { get; } = new("Light · Default");
+
+public void Increment() => Counter.Value++;
+
+public void ToggleAppearance()
+{
+    _dark = !_dark;
+    var next = _dark
+        ? ArcThemeConfig.DarkDefault with { Accent = ArcAccentPreset.Violet }
+        : ArcThemeConfig.LightDefault;
+    _theme.UpdateTheme(next);
+    ModeLabel.Value = _dark ? "Dark · Violet" : "Light · Default";
+}
+</script>
+
+<template>
+  <div class="arc-shell">
+    <div class="arc-panel">
+      <text class="arc-title">WowUI Arc Design App</text>
+      <text class="arc-desc">Native Vulkan/Metal GPU UI · Active Theme: {ModeLabel.Value}</text>
+      <text class="arc-metric">Counter: {Counter.Value}</text>
+      <div class="arc-actions">
+        <ArcButton Text="Increment" Variant={ArcButtonVariant.Primary} OnClick={Increment} />
+        <ArcButton Text="Toggle Theme" Variant={ArcButtonVariant.Outline} OnClick={ToggleAppearance} />
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+.arc-shell {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: {token.ColorBgLayout};
+}
+
+.arc-panel {
+  flex-direction: column;
+  width: 480px;
+  padding: {token.PaddingLG};
+  gap: {token.MarginMD};
+  background: {token.ColorBgContainer};
+  border: 1px solid {token.ColorBorderSecondary};
+  border-radius: {token.BorderRadiusLG};
+}
+
+.arc-title {
+  font-size: {token.FontSizeHeading3};
+  color: {token.ColorText};
+}
+
+.arc-desc {
+  font-size: {token.FontSize};
+  color: {token.ColorTextSecondary};
+}
+
+.arc-metric {
+  font-size: {token.FontSizeHeading4};
+  color: {token.ColorPrimary};
+}
+
+.arc-actions {
+  flex-direction: row;
+  gap: {token.MarginSM};
+}
+</style>

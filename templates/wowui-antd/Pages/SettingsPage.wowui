@@ -1,0 +1,46 @@
+@namespace WowUIAntdApp.Pages
+@using WowUI.AntDesign
+@using WowUI.Reactive
+
+<script>
+public Signal<bool> CompactHint { get; } = new(false);
+
+public void ToggleHint() => CompactHint.Value = !CompactHint.Value;
+</script>
+
+<template>
+  <div class="page-card">
+    <text class="page-title">Settings</text>
+    <text class="page-body">Press F12 in Debug builds to inspect the live element tree and Design Tokens.</text>
+    <div class="page-actions">
+      <AntButton Text={CompactHint.Value ? "Diagnostics: Verbose" : "Diagnostics: Standard"} OnClick={ToggleHint} />
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+.page-card {
+  flex-direction: column;
+  max-width: 520px;
+  padding: {token.PaddingLG};
+  gap: {token.MarginMD};
+  background: {token.ColorBgContainer};
+  border: 1px solid {token.ColorBorderSecondary};
+  border-radius: {token.BorderRadiusLG};
+}
+
+.page-title {
+  font-size: {token.FontSizeHeading3};
+  color: {token.ColorText};
+}
+
+.page-body {
+  font-size: {token.FontSize};
+  color: {token.ColorTextSecondary};
+}
+
+.page-actions {
+  flex-direction: row;
+  gap: {token.MarginSM};
+}
+</style>

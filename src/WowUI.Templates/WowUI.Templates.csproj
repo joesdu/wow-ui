@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <PackageType>Template</PackageType>
+    <PackageId>WowUI.Templates</PackageId>
+    <Title>WowUI Project Templates</Title>
+    <Description>Official dotnet new project templates for WowUI (wowui-desktop, wowui-antd, wowui-arc, wowui-mobile, wowui-wasm).</Description>
+    <PackageTags>wowui;dotnet-new;templates;ui;gpu;impeller;ant-design;arc-design;mobile;wasm;aot</PackageTags>
+    <IncludeContentInPack>true</IncludeContentInPack>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IncludeSymbols>false</IncludeSymbols>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <NoDefaultExcludes>true</NoDefaultExcludes>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <NoWarn>$(NoWarn);NU5128;NU5110;NU5111</NoWarn>
+    <IsAotCompatible>false</IsAotCompatible>
+    <EnableTrimAnalyzer>false</EnableTrimAnalyzer>
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="..\..\templates\**\*"
+             Exclude="..\..\templates\**\bin\**;..\..\templates\**\obj\**"
+             Pack="true"
+             PackagePath="content/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

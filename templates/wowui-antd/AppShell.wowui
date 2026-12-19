@@ -1,0 +1,83 @@
+@namespace WowUIAntdApp
+@using WowUI.AntDesign
+@using WowUI.Core
+@using WowUI.Reactive
+@using WowUI.Router
+@using WowUI.Style
+
+<script>
+private readonly ConfigProvider _theme;
+private readonly WowRouter _router;
+private bool _dark;
+
+public AppShell(ConfigProvider theme, WowRouter router)
+{
+    _theme = theme;
+    _router = router;
+}
+
+public Signal<string> ThemeLabel { get; } = new("Dark Mode");
+
+public void GoHome() => UiAsyncRuntime.ObserveTask(_router.NavigateAsync("/").AsTask());
+
+public void GoSettings() => UiAsyncRuntime.ObserveTask(_router.NavigateAsync("/settings").AsTask());
+
+public void ToggleTheme()
+{
+    _dark = !_dark;
+    _theme.UpdateTheme(new ThemeConfig
+    {
+        Algorithms = [_dark ? ThemeAlgorithm.Dark : ThemeAlgorithm.Default]
+    });
+    ThemeLabel.Value = _dark ? "Light Mode" : "Dark Mode";
+}
+</script>
+
+<template>
+  <div class="layout">
+    <div class="topbar">
+      <text class="brand">WowUI Ant Design App</text>
+      <div class="nav">
+        <AntButton Text="Home" Type={AntButtonType.Text} OnClick={GoHome} />
+        <AntButton Text="Settings" Type={AntButtonType.Text} OnClick={GoSettings} />
+        <AntButton Text={ThemeLabel.Value} OnClick={ToggleTheme} />
+      </div>
+    </div>
+    <div class="content">
+      <RouterOutlet />
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+.layout {
+  flex-direction: column;
+  background: {token.ColorBgLayout};
+}
+
+.topbar {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  background: {token.ColorBgContainer};
+  border: 1px solid {token.ColorBorderSecondary};
+}
+
+.brand {
+  font-size: {token.FontSizeHeading4};
+  color: {token.ColorText};
+}
+
+.nav {
+  flex-direction: row;
+  align-items: center;
+  gap: {token.MarginSM};
+}
+
+.content {
+  flex-direction: column;
+  flex-grow: 1;
+  padding: {token.PaddingLG};
+}
+</style>

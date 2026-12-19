@@ -1,0 +1,46 @@
+@namespace WowUIAntdApp.Pages
+@using WowUI.AntDesign
+@using WowUI.Reactive
+
+<script>
+public Signal<int> ClickCount { get; } = new(0);
+
+public void Increment() => ClickCount.Value++;
+</script>
+
+<template>
+  <div class="page-card">
+    <text class="page-title">Welcome to WowUI + Ant Design</text>
+    <text class="page-body">Fine-grained reactive counter: {ClickCount.Value}</text>
+    <div class="page-actions">
+      <AntButton Type={AntButtonType.Primary} Text="Increment Counter" OnClick={Increment} />
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+.page-card {
+  flex-direction: column;
+  max-width: 520px;
+  padding: {token.PaddingLG};
+  gap: {token.MarginMD};
+  background: {token.ColorBgContainer};
+  border: 1px solid {token.ColorBorderSecondary};
+  border-radius: {token.BorderRadiusLG};
+}
+
+.page-title {
+  font-size: {token.FontSizeHeading3};
+  color: {token.ColorText};
+}
+
+.page-body {
+  font-size: {token.FontSize};
+  color: {token.ColorTextSecondary};
+}
+
+.page-actions {
+  flex-direction: row;
+  gap: {token.MarginSM};
+}
+</style>

@@ -1,0 +1,59 @@
+@namespace WowUIWasmApp
+@using System
+@using WowUI.AntDesign
+@using WowUI.Reactive
+
+<script>
+public Action? OnToggleTheme { get; set; }
+public Signal<int> ClickCount { get; } = new(0);
+
+public void Increment() => ClickCount.Value++;
+public void HandleToggleTheme() => OnToggleTheme?.Invoke();
+</script>
+
+<template>
+  <div class="wasm-page">
+    <div class="wasm-card">
+      <text class="wasm-title">WowUI WebAssembly App</text>
+      <text class="wasm-subtitle">Skwasm / SkiaSharp Canvas · Clicks: {ClickCount.Value}</text>
+      <div class="wasm-actions">
+        <AntButton Type={AntButtonType.Primary} Text="Increment" OnClick={Increment} />
+        <AntButton Text="Toggle Theme" OnClick={HandleToggleTheme} />
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+.wasm-page {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: {token.ColorBgLayout};
+}
+
+.wasm-card {
+  flex-direction: column;
+  width: 460px;
+  padding: {token.PaddingLG};
+  gap: {token.MarginMD};
+  background: {token.ColorBgContainer};
+  border: 1px solid {token.ColorBorderSecondary};
+  border-radius: {token.BorderRadiusLG};
+}
+
+.wasm-title {
+  font-size: {token.FontSizeHeading3};
+  color: {token.ColorText};
+}
+
+.wasm-subtitle {
+  font-size: {token.FontSize};
+  color: {token.ColorTextSecondary};
+}
+
+.wasm-actions {
+  flex-direction: row;
+  gap: {token.MarginSM};
+}
+</style>

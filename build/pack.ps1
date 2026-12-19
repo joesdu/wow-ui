@@ -20,6 +20,10 @@
       4. Desktop smoke - creates a second isolated consumer referencing ONLY WowUI.Desktop + WowUI.AntDesign
                         (no WowUI.Compiler reference), compiles a .wowui root component with constructor
                         injection, and runs it headless through WowUIDesktopApplication + UseAntDesign().
+      5. Templates smoke - installs WowUI.Templates.<ver>.nupkg into an isolated dotnet new custom hive,
+                        generates all 5 templates (wowui-desktop, wowui-antd, wowui-arc, wowui-mobile,
+                        wowui-wasm) outside the repo, builds each with -warnaserror against local .nupkgs,
+                        and runs each headless.
 
     This file is intentionally ASCII-only for Windows PowerShell 5.1 compatibility.
 
@@ -214,7 +218,7 @@ $steps.Add(@{ Name = 'Verify nupkg layout'; Action = {
         $nupkgPath = Join-Path $outputFullPath "$id.$version.nupkg"
         $snupkgPath = Join-Path $outputFullPath "$id.$version.snupkg"
 
-        if ($id -ne 'WowUI.Compiler' -and -not (Test-Path $snupkgPath)) {
+        if ($id -ne 'WowUI.Compiler' -and $id -ne 'WowUI.Templates' -and -not (Test-Path $snupkgPath)) {
             return New-StepResult $false "Missing symbol package: $id.$version.snupkg" $null
         }
 
@@ -269,6 +273,23 @@ $steps.Add(@{ Name = 'Verify nupkg layout'; Action = {
                 }
                 if ($nuspecText -notmatch '<dependency id="Microsoft\.Extensions\.Hosting"') {
                     return New-StepResult $false 'WowUI.Desktop nuspec must depend on Microsoft.Extensions.Hosting' @($nuspecText)
+                }
+            }
+
+            # WowUI.Templates must declare PackageType=Template, ship zero lib/ assemblies, and contain all 5 template.json manifests.
+            if ($id -eq 'WowUI.Templates') {
+                if ($nuspecText -notmatch '<packageType\s+name="Template"') {
+                    return New-StepResult $false 'WowUI.Templates nuspec must declare <packageType name="Template" />' @($nuspecText)
+                }
+                $hasLib = @($entries | Where-Object { $_ -like 'lib/*' }).Count -gt 0
+                if ($hasLib) {
+                    return New-StepResult $false "WowUI.Templates.$version.nupkg should not ship lib/ assemblies" $entries
+                }
+                foreach ($tpl in @('wowui-desktop', 'wowui-antd', 'wowui-arc', 'wowui-mobile', 'wowui-wasm')) {
+                    $manifest = "content/$tpl/.template.config/template.json"
+                    if ($entries -notcontains $manifest) {
+                        return New-StepResult $false "WowUI.Templates.$version.nupkg missing $manifest" $entries
+                    }
                 }
             }
         }
@@ -709,6 +730,89 @@ namespace DesktopSmoke
                 return New-StepResult $false 'missing [DesktopNuGetSmoke] PASS marker in desktop consumer output' $execRun.Output
             }
             return New-StepResult $true $passLine.Trim() $null
+        }
+        finally {
+            if (-not $KeepTempDir -and (Test-Path $tempRoot)) {
+                Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    } })
+
+    # Official dotnet new templates smoke test: install WowUI.Templates into an isolated custom hive,
+    # instantiate all 5 templates outside the repo, build with -warnaserror, and run headless.
+    $steps.Add(@{ Name = 'Templates smoke test'; Action = {
+        $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('wowui-templates-smoke-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+        $hiveDir = Join-Path $tempRoot 'hive'
+        $packagesDir = Join-Path $tempRoot 'packages'
+        New-Item -Path $hiveDir -ItemType Directory -Force | Out-Null
+        New-Item -Path $packagesDir -ItemType Directory -Force | Out-Null
+
+        try {
+            $nimpellerVersion = Get-CentralPackageProperty -Root $repoRoot -Name 'AvaloniaNImpellerVersion'
+            Initialize-SmokeWorkspace -TempRoot $tempRoot -PackagesDir $packagesDir -Seeds @(
+                @('communitytoolkit.mvvm', $null),
+                @('sdcb.simdcodecs.', $null),
+                @('avalonia.nimpeller', $nimpellerVersion),
+                @('skiasharp', $null),
+                @('microsoft.extensions.', $null))
+
+            $templatesNupkg = Join-Path $outputFullPath "WowUI.Templates.$version.nupkg"
+            $installRun = Invoke-Native 'dotnet' @('new', 'install', $templatesNupkg, '--debug:custom-hive', $hiveDir)
+            if ($installRun.ExitCode -ne 0) {
+                return New-StepResult $false "dotnet new install WowUI.Templates failed (exit $($installRun.ExitCode))" $installRun.Output
+            }
+
+            $listRun = Invoke-Native 'dotnet' @('new', 'list', '--debug:custom-hive', $hiveDir)
+            $listText = $listRun.Output -join "`n"
+            $templateCases = @(
+                @{ ShortName = 'wowui-desktop'; AppName = 'SmokeDesktopApp'; RunArgs = @('--', '--headless') },
+                @{ ShortName = 'wowui-antd';    AppName = 'SmokeAntdApp';    RunArgs = @('--', '--headless') },
+                @{ ShortName = 'wowui-arc';     AppName = 'SmokeArcApp';     RunArgs = @('--', '--headless') },
+                @{ ShortName = 'wowui-mobile';  AppName = 'SmokeMobileApp';  RunArgs = @() },
+                @{ ShortName = 'wowui-wasm';    AppName = 'SmokeWasmApp';    RunArgs = @() }
+            )
+
+            foreach ($tc in $templateCases) {
+                if ($listText -notmatch [regex]::Escape($tc.ShortName)) {
+                    return New-StepResult $false "dotnet new list missing template '$($tc.ShortName)'" $listRun.Output
+                }
+            }
+
+            foreach ($tc in $templateCases) {
+                $shortName = $tc.ShortName
+                $appName = $tc.AppName
+                $appDir = Join-Path $tempRoot $appName
+
+                $newRun = Invoke-Native 'dotnet' @('new', $shortName, '-n', $appName, '-o', $appDir, '--debug:custom-hive', $hiveDir)
+                if ($newRun.ExitCode -ne 0) {
+                    return New-StepResult $false "dotnet new $shortName failed (exit $($newRun.ExitCode))" $newRun.Output
+                }
+
+                $csprojPath = Join-Path $appDir "$appName.csproj"
+                if (-not (Test-Path $csprojPath)) {
+                    return New-StepResult $false "dotnet new $shortName did not produce $appName.csproj" $newRun.Output
+                }
+
+                $buildRun = Invoke-Native 'dotnet' @(
+                    'build', $csprojPath,
+                    '-c', $Configuration,
+                    "-p:RestorePackagesPath=$packagesDir",
+                    '-warnaserror',
+                    '-nologo',
+                    '-v', 'q'
+                )
+                if ($buildRun.ExitCode -ne 0) {
+                    return New-StepResult $false "template $shortName dotnet build failed (exit $($buildRun.ExitCode))" $buildRun.Output
+                }
+
+                $runArgs = @('run', '--project', $csprojPath, '-c', $Configuration, '--no-build') + $tc.RunArgs
+                $execRun = Invoke-Native 'dotnet' $runArgs
+                if ($execRun.ExitCode -ne 0) {
+                    return New-StepResult $false "template $shortName headless run failed (exit $($execRun.ExitCode))" $execRun.Output
+                }
+            }
+
+            return New-StepResult $true "[TemplatesSmoke] PASS | 5/5 templates (wowui-desktop, wowui-antd, wowui-arc, wowui-mobile, wowui-wasm) generated, built (-warnaserror), and ran headless" $null
         }
         finally {
             if (-not $KeepTempDir -and (Test-Path $tempRoot)) {

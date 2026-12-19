@@ -1,0 +1,84 @@
+@namespace WowUIApp
+@using WowUI.Reactive
+
+<script>
+private readonly AppGreetingService _greetings;
+
+public MainView(AppGreetingService greetings)
+{
+    _greetings = greetings;
+    StatusText = new Signal<string>(_greetings.FormatCounter(0));
+}
+
+public Signal<int> ClickCount { get; } = new(0);
+public Signal<string> StatusText { get; }
+
+public void Increment()
+{
+    ClickCount.Value++;
+    StatusText.Value = _greetings.FormatCounter(ClickCount.Value);
+}
+</script>
+
+<template>
+  <div class="shell">
+    <div class="card">
+      <text class="heading">WowUI Desktop App</text>
+      <text class="subtitle">{StatusText.Value}</text>
+      <div class="actions">
+        <button class="primary-btn" tabindex="0" onClick={Increment}>
+          <text class="primary-btn-label">Clicks: {ClickCount.Value}</text>
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+.shell {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: {token.ColorBgLayout};
+}
+
+.card {
+  flex-direction: column;
+  width: 460px;
+  padding: {token.PaddingLG};
+  gap: {token.MarginMD};
+  background: {token.ColorBgContainer};
+  border: 1px solid {token.ColorBorderSecondary};
+  border-radius: {token.BorderRadiusLG};
+}
+
+.heading {
+  font-size: {token.FontSizeHeading3};
+  color: {token.ColorText};
+}
+
+.subtitle {
+  font-size: {token.FontSize};
+  color: {token.ColorTextSecondary};
+}
+
+.actions {
+  flex-direction: row;
+  gap: {token.MarginSM};
+}
+
+.primary-btn {
+  padding: 8px 16px;
+  background: {token.ColorPrimary};
+  border-radius: {token.BorderRadius};
+
+  &:hover {
+    background: {token.ColorPrimaryHover};
+  }
+}
+
+.primary-btn-label {
+  font-size: {token.FontSize};
+  color: #FFFFFF;
+}
+</style>
