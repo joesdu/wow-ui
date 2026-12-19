@@ -5,6 +5,19 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.2.0-beta.2] - 2026-12-20
+
+Maintenance Beta release hardening Roslyn 5.13+ source-generator compatibility and GitHub Pages Skwasm Playground publishing.
+
+### Fixed
+
+- **Roslyn 5.13+ Source Generator Compatibility**: Retained `Microsoft.CodeAnalysis.CSharp 5.13.0` and `Microsoft.CodeAnalysis.Analyzers 5.13.0` in central package management while pinning `WowUI.Compiler` via `$(RoslynGeneratorVersion)` (`5.12.0`), preventing `CS9057` on `.NET SDK 11.0.101` and downstream NuGet consumers while verifying live forward compatibility inside Roslyn `5.13.0` and Visual Studio 2026 (`5.14.0`).
+
+### Changed
+
+- **GitHub Pages Automated `gh-pages` Publishing**: Updated `.github/workflows/pages.yml` to build and publish `/` + `/playground/` directly to the `gh-pages` branch, and aligned `.github/workflows/pages.yml` and `.github/workflows/release.yml` to the latest Node 24 official Actions (`checkout@v7`, `setup-dotnet@v6`, `upload-artifact@v7`, `download-artifact@v8`, `setup-node@v7`).
+- Synchronized all 33 NuGet packages and all 5 `dotnet new` templates to `0.2.0-beta.2`.
+
 ## [0.2.0-beta.1] - 2026-12-20
 
 First public Beta pre-release freezing the core `.NET 11` / Native AOT runtime, `.wowui` compiler syntax, 33-package lockstep NuGet topology, 6-platform CI gate, interactive Skwasm Playground, and IDE Marketplace release pipelines.

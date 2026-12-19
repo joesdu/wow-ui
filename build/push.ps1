@@ -227,7 +227,7 @@ return exit;
 '@
     [System.IO.File]::WriteAllText((Join-Path $projectDir 'Program.cs'), $programCs, [System.Text.UTF8Encoding]::new($false))
 
-    $build = Invoke-Native 'dotnet' @('build', $csprojPath, '-c', 'Release', "-p:RestorePackagesPath=$packagesCache", '-warnaserror', '-nologo', '-v', 'q')
+    $build = Invoke-Native 'dotnet' @('build', $csprojPath, '-c', 'Release', "-p:RestorePackagesPath=$packagesCache", '-p:RestoreNoHttpCache=true', '-warnaserror', '-nologo', '-v', 'q')
     if ($build.ExitCode -ne 0) { Fail "remote consumer build failed (exit $($build.ExitCode))" $build.Output }
 
     $run = Invoke-Native 'dotnet' @('run', '--project', $csprojPath, '-c', 'Release', '--no-build')

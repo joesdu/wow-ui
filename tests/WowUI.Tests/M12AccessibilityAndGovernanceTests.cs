@@ -381,12 +381,19 @@ public sealed class M12AccessibilityAndGovernanceTests
         Assert.False(string.IsNullOrWhiteSpace(generatorVersionText));
 
         var compilerCsproj = XDocument.Load(Path.Combine(repoRoot, "src", "WowUI.Compiler", "WowUI.Compiler.csproj"));
-        var csharpRef = compilerCsproj.Descendants()
+        var isRoslynComponent = compilerCsproj.Descendants()
+            .FirstOrDefault(static e => e.Name.LocalName == "IsRoslynComponent")
+            ?.Value.Trim();
+        Assert.Equal("true", isRoslynComponent);
+
+        var roslynComponentPkg = packagesDoc.Descendants()
             .FirstOrDefault(static e =>
-                e.Name.LocalName == "PackageReference"
-                && string.Equals(e.Attribute("Include")?.Value, "Microsoft.CodeAnalysis.CSharp", StringComparison.Ordinal));
-        Assert.NotNull(csharpRef);
-        Assert.Equal("$(RoslynGeneratorVersion)", csharpRef!.Attribute("VersionOverride")?.Value);
+                e.Name.LocalName == "PackageVersion"
+                && string.Equals(e.Attribute("Include")?.Value, "Microsoft.CodeAnalysis.CSharp", StringComparison.Ordinal)
+                && (e.Attribute("Condition")?.Value.Contains("IsRoslynComponent", StringComparison.Ordinal) ?? false)
+                && (e.Attribute("Condition")?.Value.Contains("==", StringComparison.Ordinal) ?? false));
+        Assert.NotNull(roslynComponentPkg);
+        Assert.Equal("$(RoslynGeneratorVersion)", roslynComponentPkg!.Attribute("Version")?.Value);
 
         // Verify WowUI.Compiler.dll references the pinned Roslyn generator version (preventing CS9057 on .NET SDK 11.0.101)
         // while executing cleanly inside the newer Roslyn host (e.g. 5.13.0) referenced by WowUI.Tests.

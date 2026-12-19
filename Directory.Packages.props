@@ -7,8 +7,12 @@
     <RoslynGeneratorVersion>5.12.0</RoslynGeneratorVersion>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Roslyn Compiler (5.13.0 for test host & analyzers; WowUI.Compiler overrides CSharp to $(RoslynGeneratorVersion) to avoid CS9057) -->
-    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" />
+    <!-- Roslyn Compiler:
+         Directory.Packages.props is evaluated AFTER each .csproj's <PropertyGroup>, so $(IsRoslynComponent) is already known.
+         Roslyn components (WowUI.Compiler) MUST stay on $(RoslynGeneratorVersion) (5.12.0) to avoid CS9057 on .NET SDK 11.0.101,
+         while test hosts and non-analyzer projects use the latest 5.13.0 to verify live forward compatibility. -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="$(RoslynGeneratorVersion)" Condition="'$(IsRoslynComponent)' == 'true'" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" Condition="'$(IsRoslynComponent)' != 'true'" />
     <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.13.0" />
     <!-- Native GPU Renderer -->
     <PackageVersion Include="Avalonia.NImpeller" Version="$(AvaloniaNImpellerVersion)" />
