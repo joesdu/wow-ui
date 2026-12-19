@@ -1,5 +1,9 @@
+extern alias WowUiCompiler;
+
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using WowUI.AntDesign;
 using WowUI.Controls;
 using WowUI.Core;
@@ -364,6 +368,66 @@ public sealed class M12AccessibilityAndGovernanceTests
 
             Assert.True(backend.IsDisposed);
         }
+    }
+
+    [Fact]
+    public void CompilerGenerator_PinsRoslynGeneratorVersionAndRunsInsideLatestRoslynHost()
+    {
+        var repoRoot = FindRepoRoot();
+        var packagesDoc = XDocument.Load(Path.Combine(repoRoot, "Directory.Packages.props"));
+        var generatorVersionText = packagesDoc.Descendants()
+            .FirstOrDefault(static e => e.Name.LocalName == "RoslynGeneratorVersion")
+            ?.Value.Trim();
+        Assert.False(string.IsNullOrWhiteSpace(generatorVersionText));
+
+        var compilerCsproj = XDocument.Load(Path.Combine(repoRoot, "src", "WowUI.Compiler", "WowUI.Compiler.csproj"));
+        var csharpRef = compilerCsproj.Descendants()
+            .FirstOrDefault(static e =>
+                e.Name.LocalName == "PackageReference"
+                && string.Equals(e.Attribute("Include")?.Value, "Microsoft.CodeAnalysis.CSharp", StringComparison.Ordinal));
+        Assert.NotNull(csharpRef);
+        Assert.Equal("$(RoslynGeneratorVersion)", csharpRef!.Attribute("VersionOverride")?.Value);
+
+        // Verify WowUI.Compiler.dll references the pinned Roslyn generator version (preventing CS9057 on .NET SDK 11.0.101)
+        // while executing cleanly inside the newer Roslyn host (e.g. 5.13.0) referenced by WowUI.Tests.
+        var expectedRoslynVer = Version.Parse(generatorVersionText!);
+        var generatorAssembly = typeof(WowUiCompiler::WowUI.Compiler.DesignTokenSourceGenerator).Assembly;
+        var referencedRoslyn = generatorAssembly.GetReferencedAssemblies()
+            .FirstOrDefault(static a => string.Equals(a.Name, "Microsoft.CodeAnalysis", StringComparison.Ordinal));
+        Assert.NotNull(referencedRoslyn);
+        Assert.Equal(expectedRoslynVer.Major, referencedRoslyn!.Version!.Major);
+        Assert.Equal(expectedRoslynVer.Minor, referencedRoslyn.Version.Minor);
+
+        var hostRoslynVer = typeof(CSharpCompilation).Assembly.GetName().Version!;
+        Assert.True(
+            hostRoslynVer >= referencedRoslyn.Version,
+            $"Host Roslyn ({hostRoslynVer}) must be >= generator Roslyn ({referencedRoslyn.Version}) for forward compatibility.");
+
+        // Execute the incremental generator directly inside the host Roslyn compilation to verify runtime forward compatibility.
+        const string sampleSource = """
+            using WowUI.Style;
+            namespace Demo.RoslynCompat;
+            [DesignToken]
+            public partial struct CompatToken
+            {
+                public float Gap;
+            }
+            """;
+        var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.Preview);
+        var compilation = CSharpCompilation.Create(
+            "RoslynCompatProbe",
+            [CSharpSyntaxTree.ParseText(sampleSource, parseOptions)],
+            [
+                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+                MetadataReference.CreateFromFile(typeof(DesignTokenAttribute).Assembly.Location)
+            ],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        var generator = new WowUiCompiler::WowUI.Compiler.DesignTokenSourceGenerator().AsSourceGenerator();
+        var driver = CSharpGeneratorDriver.Create([generator], parseOptions: parseOptions);
+        var runResult = driver.RunGenerators(compilation).GetRunResult();
+        Assert.Empty(runResult.Diagnostics.Where(static d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Contains(runResult.GeneratedTrees, static t => t.GetText().ToString().Contains("CompatTokenPatch", StringComparison.Ordinal));
     }
 
     private static string FindRepoRoot()

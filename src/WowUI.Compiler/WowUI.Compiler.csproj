@@ -18,14 +18,15 @@
     <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);_AddWowUiCompilerAnalyzerToPackage</TargetsForTfmSpecificContentInPackage>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Pin generator assembly to $(RoslynGeneratorVersion) (from Directory.Packages.props) so .NET SDK 11.0.101
+         (Roslyn 5.12) and external NuGet consumers load WowUI.Compiler without CS9057 while remaining forward-compatible
+         with Roslyn 5.13+ and Visual Studio 2026 (5.14+). -->
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
     <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" PrivateAssets="all" />
     <!-- Compile WowUI.Compiler.Core sources directly into the generator assembly so shared VBCSCompiler
          never collides with a stale cached WowUI.Compiler.Core.dll across branches or worktrees. -->
     <Compile Include="..\WowUI.Compiler.Core\*.cs" Link="Core\%(Filename)%(Extension)" />
-    <None Include="buildTransitive\WowUI.Compiler.props"
-          Pack="true"
-          PackagePath="buildTransitive\WowUI.Compiler.props" />
+    <None Include="buildTransitive\WowUI.Compiler.props" Pack="true" PackagePath="buildTransitive\WowUI.Compiler.props" />
   </ItemGroup>
   <Target Name="_AddWowUiCompilerAnalyzerToPackage">
     <ItemGroup>

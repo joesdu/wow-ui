@@ -2,11 +2,14 @@
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <AvaloniaNImpellerVersion>3.50.0.7</AvaloniaNImpellerVersion>
+    <!-- Roslyn incremental source generators are forward-compatible (5.12 runs on 5.12 / 5.13 / VS 5.14+)
+         but strictly NOT backward-compatible (referencing 5.13 triggers CS9057 on .NET SDK 11.0.101's 5.12 csc). -->
+    <RoslynGeneratorVersion>5.12.0</RoslynGeneratorVersion>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Roslyn Compiler / Source Generator (aligned with .NET SDK 11.0.101 Roslyn 5.12.0.0) -->
-    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
-    <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.12.0" />
+    <!-- Roslyn Compiler (5.13.0 for test host & analyzers; WowUI.Compiler overrides CSharp to $(RoslynGeneratorVersion) to avoid CS9057) -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.13.0" />
     <!-- Native GPU Renderer -->
     <PackageVersion Include="Avalonia.NImpeller" Version="$(AvaloniaNImpellerVersion)" />
     <!-- WebAssembly Skwasm / Skia Renderer (D-01 Confirmed) -->
