@@ -43,10 +43,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Setup .NET 11 Preview SDK
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
           dotnet-quality: preview
@@ -96,7 +96,7 @@ jobs:
           Write-Host "Verified all 33 NuGet packages for v$($env:RELEASE_VERSION)."
 
       - name: Upload NuGet release artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: wowui-release-nupkgs
           path: |
@@ -152,10 +152,10 @@ jobs:
             lsp_binary: wowui-lsp
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Setup .NET 11 Preview SDK
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
           dotnet-quality: preview
@@ -236,7 +236,7 @@ jobs:
           test -s "$VSIX_OUT"
 
       - name: Upload platform VS Code VSIX artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: wowui-vscode-vsix-${{ matrix.target }}
           path: artifacts/release-vscode/*.vsix
@@ -250,10 +250,10 @@ jobs:
       - vscode-marketplace-build
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 24
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
 
@@ -263,7 +263,7 @@ jobs:
           bun-version: latest
 
       - name: Download platform VSIX artifacts
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           pattern: wowui-vscode-vsix-*
           path: artifacts/release-vscode
@@ -346,10 +346,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Setup .NET 11 Preview SDK
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
           dotnet-quality: preview
@@ -403,7 +403,7 @@ jobs:
           Write-Host "Verified Visual Studio Marketplace VSIX payload and publishManifest.json."
 
       - name: Upload Visual Studio VSIX artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: wowui-vs-vsix
           path: artifacts/release-vsix/WowUI.VisualStudio.vsix

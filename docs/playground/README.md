@@ -99,4 +99,4 @@ dotnet run --project samples/WowUI.Demo.Browser -- --playground --culture ar-SA
    - 向 `_site/index.html` 注入并校验指向 `./playground/` 的 `"Launch Skwasm Playground"` 入口按钮与导航链接。
    - 将 `artifacts/wasm/publish/wwwroot/*` 完整复制至 `_site/playground/`，生成 `_site/.nojekyll`。
    - 强校验 `_site/playground/index.html`、`_site/playground/wowui-skwasm.js`、`_site/playground/_framework/dotnet.js`、`_site/playground/fonts/CascadiaCode.ttf` 与 `dotnet.native*.wasm` 均存在且非空。
-4. **发布**：使用原生 Node 24 Actions（`actions/configure-pages@v5`、`actions/upload-pages-artifact@v4`、`actions/deploy-pages@v4`）在 `pages` 并发组下发布至 `github-pages` 环境。
+4. **发布**：使用原生 Node 24 Actions（`actions/checkout@v7`、`actions/setup-dotnet@v6`）在 `pages` 并发组下将拼装好的 `_site/` 自动提交并推送至 `gh-pages` 分支，由 GitHub Pages 自动构建发布。

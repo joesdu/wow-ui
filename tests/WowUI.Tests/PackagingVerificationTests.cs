@@ -787,9 +787,10 @@ public sealed partial class PackagingVerificationTests
         Assert.Contains("samples/WowUI.Demo.Browser/WowUI.Demo.Browser.csproj", pagesContent, StringComparison.Ordinal);
         Assert.Contains("EnableWasmTarget=true", pagesContent, StringComparison.Ordinal);
         Assert.Contains("_site/playground", pagesContent, StringComparison.Ordinal);
-        Assert.Contains("actions/configure-pages@", pagesContent, StringComparison.Ordinal);
-        Assert.Contains("actions/upload-pages-artifact@", pagesContent, StringComparison.Ordinal);
-        Assert.Contains("actions/deploy-pages@", pagesContent, StringComparison.Ordinal);
+        Assert.Contains("contents: write", pagesContent, StringComparison.Ordinal);
+        Assert.Contains("actions/checkout@v7", pagesContent, StringComparison.Ordinal);
+        Assert.Contains("actions/setup-dotnet@v6", pagesContent, StringComparison.Ordinal);
+        Assert.Contains("git push origin gh-pages", pagesContent, StringComparison.Ordinal);
 
         // 2. NuGet + VS Code & Visual Studio Marketplace release workflow
         var releasePath = Path.Combine(root, ".github", "workflows", "release.yml");
@@ -806,6 +807,11 @@ public sealed partial class PackagingVerificationTests
         Assert.Contains("vscode-marketplace-build", releaseJobs);
         Assert.Contains("vscode-marketplace-publish", releaseJobs);
         Assert.Contains("vs-marketplace-build-and-publish", releaseJobs);
+        Assert.Contains("actions/checkout@v7", releaseContent, StringComparison.Ordinal);
+        Assert.Contains("actions/setup-dotnet@v6", releaseContent, StringComparison.Ordinal);
+        Assert.Contains("actions/upload-artifact@v7", releaseContent, StringComparison.Ordinal);
+        Assert.Contains("actions/download-artifact@v8", releaseContent, StringComparison.Ordinal);
+        Assert.Contains("actions/setup-node@v7", releaseContent, StringComparison.Ordinal);
         Assert.Contains("pack.ps1", releaseContent, StringComparison.Ordinal);
         Assert.Contains("tooling/vscode-wowui", releaseContent, StringComparison.Ordinal);
         Assert.Contains("@vscode/vsce", releaseContent, StringComparison.Ordinal);
