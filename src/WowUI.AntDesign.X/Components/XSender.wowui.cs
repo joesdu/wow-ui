@@ -162,7 +162,10 @@ public partial class XSender
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
-        _uncontrolled.Value = DefaultValue ?? string.Empty;
+        if (string.IsNullOrEmpty(_uncontrolled.Peek()) && !string.IsNullOrEmpty(DefaultValue))
+        {
+            _uncontrolled.Value = DefaultValue;
+        }
         _uncontrolled.Attach(ref disposables);
         _focused.Attach(ref disposables);
         _recording.Attach(ref disposables);

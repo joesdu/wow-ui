@@ -1044,4 +1044,51 @@ public sealed class AntdXTests
         var resolvedDark = ThemeEngine.Resolve(darkTheme);
         _ = XThemeRegistry.ApplyTheme(arena, leftProvider.RootNode, in resolvedDark, new StyleSheetCache());
     }
+
+    [Fact]
+    public void AntdXAuditRegressions_XMermaidInCanvasOverlayLabelsAndCircleEdge_XSenderInitialTextValue()
+    {
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var baseNodes = arena.ActiveCount;
+
+        // 1. P1-2: XSender preserves TextValue set before Mount() instead of wiping it with DefaultValue
+        using (var sender = new XSender { Placeholder = "Type /...", TextValue = "/diagram" })
+        {
+            sender.Mount(arena, root);
+            scheduler.FlushFrame();
+            Assert.Equal("/diagram", sender.TextValue);
+            Assert.Equal("/diagram", arena.GetText(sender.InputNode));
+            Assert.False(sender.IsShowingPlaceholder);
+            sender.Unmount(arena);
+            scheduler.FlushFrame();
+        }
+
+        // 2. P1-1: XMermaid overlays positioned node/edge labels inside the canvas & connects LR circle edges cleanly
+        using (var mm = new XMermaid(scheduler)
+        {
+            HeaderTitle = "LR Flow",
+            Content = "flowchart LR\n  A[Start] -->|Go| B((End))"
+        })
+        {
+            mm.Mount(arena, root);
+            scheduler.FlushFrame();
+
+            var labelNode = FindNodeByText(arena, mm.RootNode, "Start");
+            Assert.False(labelNode.IsNone);
+            var labelWrap = arena.GetTopology(labelNode).Parent;
+            Assert.Equal(WowUI.Layout.PositionType.Absolute, WowUI.Layout.LayoutStyleTable.For(arena).Get(arena, labelWrap).Position);
+
+            var edgeLabel = FindNodeByText(arena, mm.RootNode, "Go");
+            Assert.False(edgeLabel.IsNone);
+
+            mm.Unmount(arena);
+            scheduler.FlushFrame();
+        }
+
+        Assert.Equal(0, VectorPathTable.TryGetFor(arena)?.Count ?? 0);
+        Assert.Equal(baseNodes, arena.ActiveCount);
+    }
 }

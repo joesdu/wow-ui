@@ -1,6 +1,7 @@
 using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -655,8 +656,8 @@ public static class XMermaidVectorBuilder
 
             var ux = dx / dist;
             var uy = dy / dist;
-            var padStart = MathF.Abs(ux) > MathF.Abs(uy) ? NodeWidth * 0.5f : NodeHeight * 0.5f;
-            var padEnd = padStart + 2f;
+            var padStart = ComputeShapeEdgePadding(nodes[fi].Shape, ux, uy);
+            var padEnd = ComputeShapeEdgePadding(nodes[ti].Shape, ux, uy) + 2f;
 
             var sx = x1 + ux * padStart;
             var sy = y1 + uy * padStart;
@@ -682,6 +683,18 @@ public static class XMermaidVectorBuilder
 
         var spec = ComposeLayers(fillBuilder.Build(), edgeBuilder.Build(), arrowBuilder.Build(), viewW, viewH, in token);
         return new XMermaidRenderOutput(spec, viewW * zoom, viewH * zoom, labels);
+    }
+
+    private static float ComputeShapeEdgePadding(XMermaidNodeShape shape, float ux, float uy)
+    {
+        var halfW = NodeWidth * 0.5f;
+        var halfH = NodeHeight * 0.5f;
+        return shape switch
+        {
+            XMermaidNodeShape.Circle => MathF.Min(NodeWidth, NodeHeight) * 0.52f,
+            XMermaidNodeShape.Diamond => 1f / MathF.Max(0.001f, (MathF.Abs(ux) / halfW) + (MathF.Abs(uy) / halfH)),
+            _ => MathF.Abs(ux) > MathF.Abs(uy) ? halfW : halfH
+        };
     }
 
     private static XMermaidRenderOutput BuildSequence(XMermaidDiagram diagram, in XThemeToken token, float zoom)
@@ -949,7 +962,9 @@ public sealed class XMermaid : XDeclarativeComponentBase
     private readonly Signal<XMermaidViewMode> _viewMode;
     private readonly Signal<float> _zoom;
     private readonly Signal<string?> _headerTitle;
+    private readonly NodeRef _canvasWrapRef = new();
     private readonly NodeRef _canvasRef = new();
+    private readonly NodeRef _labelOverlayRef = new();
     private readonly NodeRef _diagramBtnRef = new();
     private readonly NodeRef _codeBtnRef = new();
     private readonly NodeRef _zoomInBtnRef = new();
@@ -1128,42 +1143,34 @@ public sealed class XMermaid : XDeclarativeComponentBase
                         })
                     : Ui.Div("x-mermaid-stage", stage =>
                     {
-                        stage.Element(ElementTag.Path, "x-mermaid-canvas")
-                            .Class("x-mermaid-canvas")
-                            .Ref(_canvasRef)
-                            .Ref(SyncCanvasVectorPath)
-                            .StyleWhen(s =>
-                            {
-                                var diagram = XMermaidParser.Parse(_content.Value);
-                                var token = CurrentXToken;
-                                var output = XMermaidVectorBuilder.Build(diagram, in token, _zoom.Value);
-                                _lastOutput = output;
-                                s.Width(output.Width).Height(output.Height);
-                            });
-
-                        stage.Div("x-mermaid-labels", lbls =>
+                        stage.Div("x-mermaid-canvas-wrap", wrap =>
                         {
-                            lbls.Dynamic(items =>
-                            {
-                                var diagram = XMermaidParser.Parse(_content.Value);
-                                for (var i = 0; i < diagram.Nodes.Count; i++)
+                            wrap.Element(ElementTag.Path, "x-mermaid-canvas")
+                                .Class("x-mermaid-canvas")
+                                .Ref(_canvasRef)
+                                .Ref(SyncCanvasVectorPath)
+                                .StyleWhen(s =>
                                 {
-                                    var node = diagram.Nodes[i];
-                                    items.Text(node.Label)
-                                        .Class("x-mermaid-label-chip")
-                                        .Data("mermaid-node", node.Id);
-                                }
-                                for (var i = 0; i < diagram.Edges.Count; i++)
-                                {
-                                    var edge = diagram.Edges[i];
-                                    if (!string.IsNullOrEmpty(edge.Label))
-                                    {
-                                        items.Text(edge.Label!)
-                                            .Class("x-mermaid-label-chip")
-                                            .Data("mermaid-edge", $"{edge.FromId}->{edge.ToId}");
-                                    }
-                                }
-                            });
+                                    var diagram = XMermaidParser.Parse(_content.Value);
+                                    var token = CurrentXToken;
+                                    var output = XMermaidVectorBuilder.Build(diagram, in token, _zoom.Value);
+                                    _lastOutput = output;
+                                    s.Width(output.Width).Height(output.Height);
+                                });
+
+                            wrap.Div("x-mermaid-label-overlay")
+                                .Boundary(NodeBoundaryFlags.IgnoreHitTest)
+                                .Ref(_labelOverlayRef)
+                                .Ref(SyncLabelOverlay);
+                        })
+                        .Ref(_canvasWrapRef)
+                        .StyleWhen(s =>
+                        {
+                            var diagram = XMermaidParser.Parse(_content.Value);
+                            var token = CurrentXToken;
+                            var output = XMermaidVectorBuilder.Build(diagram, in token, _zoom.Value);
+                            _lastOutput = output;
+                            s.Width(output.Width).Height(output.Height);
                         });
                     }));
         })
@@ -1184,6 +1191,122 @@ public sealed class XMermaid : XDeclarativeComponentBase
         var output = XMermaidVectorBuilder.Build(diagram, in token, _zoom.Peek());
         _lastOutput = output;
         VectorPathTable.For(arena).Set(arena, canvasNode, output.Spec);
+        RenderOverlayLabels(arena, in token, output);
+    }
+
+    private void SyncLabelOverlay(NodeId overlayNode)
+    {
+        if (MountedArena is not { } arena || overlayNode.IsNone || !arena.IsAlive(overlayNode))
+        {
+            return;
+        }
+        var token = CurrentXToken;
+        var output = _lastOutput ?? XMermaidVectorBuilder.Build(XMermaidParser.Parse(_content.Peek()), in token, _zoom.Peek());
+        _lastOutput = output;
+        RenderOverlayLabels(arena, in token, output);
+    }
+
+    private void RenderOverlayLabels(NodeArena arena, in XThemeToken token, XMermaidRenderOutput output)
+    {
+        var wrapNode = _canvasWrapRef.Current;
+        if (!wrapNode.IsNone && arena.IsAlive(wrapNode))
+        {
+            LayoutStyleTable.Edit(arena, wrapNode).Position = PositionType.Relative;
+        }
+
+        var overlay = _labelOverlayRef.Current;
+        if (overlay.IsNone || !arena.IsAlive(overlay))
+        {
+            return;
+        }
+
+        ref var ovExt = ref LayoutStyleTable.Edit(arena, overlay);
+        ovExt.Position = PositionType.Absolute;
+        ovExt.SetInset(LayoutLength.Px(0f));
+        ovExt.SetOverflow(OverflowMode.Hidden);
+        ovExt.SetZIndex(5);
+
+        var child = arena.GetTopology(overlay).FirstChild;
+        while (!child.IsNone)
+        {
+            var next = arena.GetTopology(child).NextSibling;
+            arena.DestroySubtree(child);
+            child = next;
+        }
+
+        var w = MathF.Max(1f, output.Width);
+        var h = MathF.Max(1f, output.Height);
+        var zoom = MathF.Max(0.25f, _zoom.Peek());
+        var labels = output.Labels;
+
+        for (var i = 0; i < labels.Count; i++)
+        {
+            var lbl = labels[i];
+            if (string.IsNullOrWhiteSpace(lbl.Text))
+            {
+                continue;
+            }
+
+            var fontSize = Math.Clamp((lbl.IsEdgeLabel ? 10.5f : 11.5f) * zoom, 8.5f, 18f);
+            var boxH = lbl.IsEdgeLabel ? MathF.Max(16f, fontSize + 5f) : MathF.Max(18f, fontSize + 6f);
+            var estW = lbl.IsEdgeLabel
+                ? MathF.Min(w * 0.65f, MathF.Max(28f, lbl.Text.Length * fontSize * 0.62f + 12f))
+                : MathF.Min(w * 0.8f, MathF.Max(40f, MathF.Min(110f * zoom, lbl.Text.Length * fontSize * 0.62f + 10f)));
+
+            var leftPct = Math.Clamp((lbl.X - estW * 0.5f) / w * 100f, 0f, MathF.Max(0f, 100f - (estW / w * 100f)));
+            var widthPct = Math.Clamp(estW / w * 100f, 4f, 100f - leftPct);
+            var topPct = Math.Clamp(lbl.Y / h * 100f, 0f, 100f);
+
+            var item = arena.CreateNode(ElementTag.Div, lbl.IsEdgeLabel ? "x-mermaid-edge-label" : "x-mermaid-node-label");
+            arena.SetBoundaries(item, NodeBoundaryFlags.IgnoreHitTest);
+            ref var iExt = ref LayoutStyleTable.Edit(arena, item);
+            iExt.Position = PositionType.Absolute;
+            iExt.InsetLeft = LayoutLength.Percent(leftPct);
+            iExt.InsetTop = LayoutLength.Percent(topPct);
+            iExt.Width = LayoutLength.Percent(widthPct);
+            iExt.HasJustifyContent = true;
+            iExt.JustifyContent = JustifyContent.Center;
+            iExt.HasAlignItems = true;
+            iExt.AlignItems = AlignItems.Center;
+            iExt.SetOverflow(OverflowMode.Hidden);
+
+            if (lbl.IsEdgeLabel)
+            {
+                StyleResolver.SetInlineStyle(arena, item, new StyleDeclaration
+                {
+                    IsFlexRow = true,
+                    Height = boxH,
+                    Padding = new EdgeInsets(0f, 4f, 0f, 4f),
+                    Margin = new EdgeInsets(-boxH * 0.5f, 0f, 0f, 0f),
+                    BorderRadius = 4f,
+                    Background = token.Alias.ColorBgContainer
+                });
+            }
+            else
+            {
+                StyleResolver.SetInlineStyle(arena, item, new StyleDeclaration
+                {
+                    IsFlexRow = true,
+                    Height = boxH,
+                    Margin = new EdgeInsets(-boxH * 0.5f, 0f, 0f, 0f)
+                });
+            }
+            arena.AppendChild(overlay, item);
+
+            var txt = arena.CreateNode(ElementTag.Text, "x-mermaid-label-text");
+            arena.SetBoundaries(txt, NodeBoundaryFlags.IgnoreHitTest);
+            arena.SetText(txt, lbl.Text);
+            StyleResolver.SetInlineStyle(arena, txt, new StyleDeclaration
+            {
+                FontSize = fontSize,
+                FontWeight = lbl.IsEdgeLabel ? 500 : 600,
+                Color = lbl.IsEdgeLabel ? token.Alias.ColorTextSecondary : token.Alias.ColorTextHeading
+            });
+            arena.AppendChild(item, txt);
+        }
+
+        StyleResolver.ResolveTree(arena, overlay);
+        arena.MarkDirty(overlay, DirtyFlags.Layout | DirtyFlags.Paint);
     }
 
     /// <inheritdoc />
@@ -1219,6 +1342,7 @@ public sealed class XMermaid : XDeclarativeComponentBase
             var output = XMermaidVectorBuilder.Build(diagram, in token, zoom);
             _lastOutput = output;
             VectorPathTable.For(arena).Set(arena, canvas, output.Spec);
+            RenderOverlayLabels(arena, in token, output);
         }, ReactiveScheduler.Current);
     }
 
@@ -1239,6 +1363,7 @@ public sealed class XMermaid : XDeclarativeComponentBase
         var output = XMermaidVectorBuilder.Build(diagram, in token, _zoom.Peek());
         _lastOutput = output;
         VectorPathTable.For(arena).Set(arena, canvas, output.Spec);
+        RenderOverlayLabels(arena, in token, output);
     }
 
     /// <inheritdoc />
