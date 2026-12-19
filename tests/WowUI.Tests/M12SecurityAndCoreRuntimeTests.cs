@@ -179,12 +179,25 @@ public sealed class M12SecurityAndCoreRuntimeTests
                 Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
             }
 
-            // 4. DNS rebinding / non-loopback Host header must return 403 Forbidden.
+            // 4. DNS rebinding / non-loopback Host header must be rejected without serving /api/snapshot.
+            //    Windows http.sys dispatches to HandleContextAsync -> 403 Forbidden; non-Windows managed HttpListener
+            //    rejects non-matching prefix hosts even earlier at the routing layer with 404 NotFound.
             using (var evilHostReq = new HttpRequestMessage(HttpMethod.Get, "/api/snapshot"))
             {
                 evilHostReq.Headers.Host = $"attacker.example:{server.Port}";
                 using var resp = await http.SendAsync(evilHostReq, cts.Token);
-                Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
+                var body = await resp.Content.ReadAsStringAsync(cts.Token);
+                if (OperatingSystem.IsWindows())
+                {
+                    Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
+                }
+                else
+                {
+                    Assert.True(
+                        resp.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.NotFound,
+                        $"Expected 403 Forbidden or 404 NotFound for non-loopback Host header, got {(int)resp.StatusCode} {resp.StatusCode}.");
+                }
+                Assert.DoesNotContain("SecretText", body, StringComparison.Ordinal);
             }
 
             // 5. Simple-request CSRF (POST /api/command with text/plain) must return 415 Unsupported Media Type.

@@ -243,6 +243,7 @@ public sealed class AntdGeneralAndOtherTests
     private sealed class DeterministicTimeProvider : TimeProvider
     {
         private long _ticks = 10_000_000L;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => _ticks;
         public void AdvanceMs(double ms) => _ticks += (long)(ms * TimeSpan.TicksPerMillisecond);
     }

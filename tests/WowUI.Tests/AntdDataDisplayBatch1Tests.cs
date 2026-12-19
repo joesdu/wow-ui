@@ -200,6 +200,7 @@ public sealed class AntdDataDisplayBatch1Tests
     private sealed class FakeClock : TimeProvider
     {
         private long _ticks = 100_000_000L;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => _ticks;
         public void AdvanceSeconds(double seconds) => _ticks += (long)(seconds * TimeSpan.TicksPerSecond);
     }

@@ -1331,7 +1331,8 @@ public sealed class LanguageServerV2Tests
         Assert.Single(affected);
         Assert.Equal(parentUri, affected[0].Uri);
 
-        var parentCompletions = lsp.GetCompletions(parentUri, new LspPosition(2, 27));
+        // Position (2, 28) is immediately after the space in `<ChildPill |Label="Hello" />` (attribute completion zone).
+        var parentCompletions = lsp.GetCompletions(parentUri, new LspPosition(2, 28));
         Assert.Contains(parentCompletions, c => c.Label == "Highlight");
 
         // 3. Watched file events under obj/ or bin/ are ignored without triggering any open-document reparses

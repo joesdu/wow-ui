@@ -685,8 +685,18 @@ describe('wowui-skwasm.js browser host runtime', () => {
     createdNotifications[0].onclick();
     expect(activatedIds).toEqual(['n1']);
 
+    // Programmatic dismiss closes the browser Notification without spuriously re-emitting
+    // onNotificationDismissed (C# BrowserNotificationCenter.Dismiss already emits ApplicationHidden).
     expect(host.dismissNotification('n1')).toBe(true);
-    expect(dismissedIds).toEqual(['n1']);
+    expect(createdNotifications[0].closed).toBe(true);
+    expect(dismissedIds).toEqual([]);
+
+    // User-initiated close on a second notification emits onNotificationDismissed exactly once.
+    expect(host.showNotification('n2', 'WowUI Web', 'User-dismissable', '', false)).toBe(true);
+    expect(createdNotifications.length).toBe(2);
+    createdNotifications[1].onclose();
+    expect(dismissedIds).toEqual(['n2']);
+    expect(host.dismissNotification('n2')).toBe(false);
 
     expect(host.setAppBadgeCount(5)).toBe(true);
     expect(badgeValue).toBe(5);
