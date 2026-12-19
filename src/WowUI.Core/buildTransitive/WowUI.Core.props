@@ -26,6 +26,7 @@
     <CompilerVisibleProperty Include="WowUICompilationMode" />
     <CompilerVisibleProperty Include="WowUIResolvedCompilationMode" />
     <CompilerVisibleProperty Include="WowUIEnableHotReload" />
+    <CompilerVisibleProperty Include="WowUIEnableDevTools" />
     <CompilerVisibleProperty Include="PublishAot" />
     <CompilerVisibleProperty Include="PublishTrimmed" />
   </ItemGroup>

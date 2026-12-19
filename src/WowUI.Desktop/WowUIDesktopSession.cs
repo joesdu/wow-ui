@@ -3,8 +3,11 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.DevTools;
 using WowUI.Hosting;
+using WowUI.HotReload;
 using WowUI.Layout;
+using WowUI.Platform.Abstractions;
 using WowUI.Platform.Desktop;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
@@ -24,10 +27,16 @@ public sealed partial class WowUIDesktopSession : IDisposable
     private readonly IWowUIDesignSystem[] _designSystems;
     private readonly List<IDisposable> _designSystemHandles = new();
     private readonly ILogger _logger;
-    private readonly UiSynchronizationContextScope _syncContextScope;
+    private readonly UiSynchronizationContextScope? _syncContextScope;
+    private readonly IDisposable _fileDialogAmbientHandle;
+    private readonly WowUIDesktopWindowManager? _windowManager;
+    private readonly bool _ownsDedicatedScheduler;
     private readonly StyleSheetCache _defaultStyleCache = new();
     private readonly ResolvedTheme _defaultTheme = ThemeEngine.Resolve();
+    private readonly IWowUIDeveloperToolsAttachment? _devToolsAttachment;
     private bool _ownsRootComponent;
+    private bool _firstFrameStarted;
+    private bool _closePreApproved;
     private bool _disposed;
 
     internal WowUIDesktopSession(
@@ -37,20 +46,36 @@ public sealed partial class WowUIDesktopSession : IDisposable
         IServiceProvider services,
         WowUIDesktopOptions options,
         IEnumerable<IWowUIDesignSystem> designSystems,
-        ILogger? logger)
+        ILogger? logger,
+        ReactiveScheduler? dedicatedScheduler = null,
+        bool installSyncContext = true,
+        WowUIDesktopSession? owner = null,
+        bool isModal = false,
+        WowUIDesktopWindowManager? windowManager = null)
     {
         Window = window;
         Backend = backend;
         Platform = platform;
+        FileDialogs = options.FileDialogs ?? platform.FileDialogs;
+        Owner = owner;
+        IsModal = isModal && owner is not null;
         _options = options;
         _designSystems = designSystems.ToArray();
         _logger = logger ?? NullLogger.Instance;
+        _windowManager = windowManager;
+        _ownsDedicatedScheduler = dedicatedScheduler is not null;
 
         Arena = new NodeArena();
-        Scheduler = ReactiveScheduler.Current;
+        _fileDialogAmbientHandle = FileDialogAmbient.Register(Arena, FileDialogs);
+        Scheduler = dedicatedScheduler ?? ReactiveScheduler.Current;
         Scheduler.FrameWorkEnqueued += window.PostWakeUp;
         Dispatcher = Scheduler.CreateDispatcher(window.PostWakeUp);
-        _syncContextScope = UiAsyncRuntime.InstallSynchronizationContext(Dispatcher);
+        if (installSyncContext)
+        {
+            _syncContextScope = UiAsyncRuntime.InstallSynchronizationContext(Dispatcher);
+        }
+
+        using var scope = EnterSchedulerScope();
 
         var layout = new FlexLayoutEngine();
         Pipeline = new RenderFramePipeline(Arena, Scheduler, layout, backend);
@@ -63,7 +88,10 @@ public sealed partial class WowUIDesktopSession : IDisposable
         var focus = new FocusManager(Arena);
         var overlays = PortalOverlayManager.Create(Arena, root, focus);
 
-        Context = new WowUIContext(Arena, root, Scheduler, layout, focus, overlays, animations, services, Pipeline.RequestFrame);
+        Context = new WowUIContext(Arena, root, Scheduler, layout, focus, overlays, animations, services, Pipeline.RequestFrame)
+        {
+            FileDialogs = FileDialogs
+        };
         Context.SetViewport(window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
 
         foreach (var designSystem in _designSystems)
@@ -74,13 +102,17 @@ public sealed partial class WowUIDesktopSession : IDisposable
             }
         }
 
-        Input = new WowUIDesktopInputRouter(Context, Pipeline, window, _designSystems);
+        Input = new WowUIDesktopInputRouter(Context, Pipeline, window, _designSystems, dedicatedScheduler)
+        {
+            IsInputBlocked = () => HasActiveModalChild
+        };
         if (options.EnableInputRouting)
         {
             Input.Attach();
         }
         window.Resized += OnResized;
         window.PaintRequested += Pipeline.RequestFrame;
+        window.Closing += OnWindowClosing;
 
         // Rootless sessions (the application mounts its own tree under Context.Root) still get design-system theming.
         if (_designSystems.Length > 0)
@@ -90,6 +122,17 @@ public sealed partial class WowUIDesktopSession : IDisposable
         else
         {
             SyncViewport(resolveTree: false);
+        }
+
+        if (DevToolsFeature.IsSupported || HotReloadFeature.IsSupported)
+        {
+            _devToolsAttachment = services.GetService(typeof(IWowUIDeveloperToolsRuntime)) is IWowUIDeveloperToolsRuntime runtime
+                ? runtime.Attach(this, isPrimaryWindow: !_ownsDedicatedScheduler)
+                : null;
+            if (DevToolsFeature.IsSupported && _devToolsAttachment is not null)
+            {
+                Input.DeveloperToolsHook = _devToolsAttachment;
+            }
         }
     }
 
@@ -102,11 +145,34 @@ public sealed partial class WowUIDesktopSession : IDisposable
     /// <summary>Raised after every non-skipped frame.</summary>
     public event Action<FrameMetrics>? FrameRendered;
 
+    /// <summary>
+    /// Raised before this window closes. Set <see cref="WindowClosingEventArgs.Cancel"/> to <see langword="true"/>
+    /// to prevent the window (and any cascading owner close) from closing.
+    /// </summary>
+    public event Action<WindowClosingEventArgs>? Closing;
+
     public INativeDesktopWindow Window { get; }
     public IRenderBackend Backend { get; }
 
-    /// <summary>Platform services (clipboard, IME, accessibility, tray, notifications) for <see cref="Window"/>.</summary>
+    /// <summary>Platform services (clipboard, IME, accessibility, tray, notifications, file dialogs) for <see cref="Window"/>.</summary>
     public DesktopPlatformHost Platform { get; }
+
+    /// <summary>Effective file/folder dialog service for this window.</summary>
+    public IFileDialogService FileDialogs { get; }
+
+    /// <summary>Owning parent window session when opened as a child or modal window; <see langword="null"/> for independent top-level windows.</summary>
+    public WowUIDesktopSession? Owner { get; }
+
+    /// <summary>True when this window was opened modally over <see cref="Owner"/>.</summary>
+    public bool IsModal { get; }
+
+    /// <summary>True when at least one non-closing modal child window is currently owned by this window.</summary>
+    public bool HasActiveModalChild => _windowManager?.HasActiveModalChild(this) == true;
+
+    /// <summary>True once this session has been disposed or its underlying window is closing.</summary>
+    public bool IsClosed => _disposed || Window.IsClosing;
+
+    internal bool IsDisposed => _disposed;
 
     public WowUIContext Context { get; }
     public NodeArena Arena { get; }
@@ -123,6 +189,59 @@ public sealed partial class WowUIDesktopSession : IDisposable
     /// <summary>Number of non-skipped frames rendered so far.</summary>
     public int RenderedFrames { get; private set; }
 
+    /// <summary>
+    /// Out-of-the-box Debug developer tools controller (in-app F12 DevTools &amp; dual-path Hot Reload) when
+    /// <see cref="WowUIDeveloperToolsExtensions.UseDeveloperTools"/> is registered and active; <see langword="null"/>
+    /// otherwise or in Release / Native AOT builds where developer tools are trimmed away.
+    /// </summary>
+    public IWowUIDeveloperTools? DeveloperTools => (DevToolsFeature.IsSupported || HotReloadFeature.IsSupported) ? _devToolsAttachment : null;
+
+    internal IWowUIDeveloperToolsAttachment? DeveloperToolsAttachment => (DevToolsFeature.IsSupported || HotReloadFeature.IsSupported) ? _devToolsAttachment : null;
+
+    internal StyleSheetCache DefaultStyleCache => _defaultStyleCache;
+
+    internal ResolvedTheme ResolveEffectiveTheme() => Context.ActiveTheme ?? _defaultTheme;
+
+    internal bool TryMountHotReloadRoot<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors)] TRoot>(
+        IServiceProvider services,
+        bool isSingletonService)
+        where TRoot : WowComponent
+    {
+        if (!HotReloadFeature.IsSupported || _devToolsAttachment is null)
+        {
+            return false;
+        }
+        if (RootComponent is not null)
+        {
+            throw new InvalidOperationException("A root component is already mounted.");
+        }
+
+        using var scope = EnterSchedulerScope();
+        return _devToolsAttachment.TryMountHotReloadRoot<TRoot>(services, isSingletonService);
+    }
+
+    internal void AttachHotReloadedRoot(WowComponent component)
+    {
+        RootComponent = component;
+        _ownsRootComponent = false;
+    }
+
+    /// <summary>
+    /// Attempts to close this window with the specified <paramref name="reason"/>, raising <see cref="Closing"/>
+    /// and cascading <see cref="WindowCloseReason.OwnerClosing"/> to owned child windows.
+    /// Returns <see langword="true"/> if closing proceeded, or <see langword="false"/> if canceled.
+    /// </summary>
+    public bool TryClose(WindowCloseReason reason = WindowCloseReason.Programmatic)
+    {
+        if (_disposed) return true;
+        var allowed = Window.TryRequestClose(reason);
+        if (allowed && _ownsDedicatedScheduler && Window is HeadlessDesktopWindow)
+        {
+            Dispose();
+        }
+        return allowed;
+    }
+
     /// <summary>Mounts <paramref name="component"/> as the application root and applies the theme.</summary>
     /// <param name="ownsComponent">When true the session disposes the component on close.</param>
     public void Mount(WowComponent component, bool ownsComponent = true)
@@ -134,15 +253,21 @@ public sealed partial class WowUIDesktopSession : IDisposable
             throw new InvalidOperationException("A root component is already mounted.");
         }
 
+        using var scope = EnterSchedulerScope();
         RootComponent = component;
         _ownsRootComponent = ownsComponent;
         component.Mount(Arena, Context.Root);
         ApplyTheme();
+        if (DevToolsFeature.IsSupported || HotReloadFeature.IsSupported)
+        {
+            _devToolsAttachment?.OnRootMounted();
+        }
     }
 
     /// <summary>Re-applies all design systems (or the default theme) and re-syncs the viewport.</summary>
     public void ApplyTheme()
     {
+        using var scope = EnterSchedulerScope();
         _ = Context.ConsumeThemeInvalidation();
         if (_designSystems.Length == 0)
         {
@@ -163,12 +288,23 @@ public sealed partial class WowUIDesktopSession : IDisposable
 
         Pipeline.ClearColorRgba = Context.ClearColorRgba;
         SyncViewport(resolveTree: true);
+        if (DevToolsFeature.IsSupported || HotReloadFeature.IsSupported)
+        {
+            var effectiveTheme = ResolveEffectiveTheme();
+            _devToolsAttachment?.OnThemeApplied(in effectiveTheme);
+        }
     }
 
     /// <summary>Renders one frame if anything changed (or a frame was requested).</summary>
     public FrameMetrics RenderFrame(double deltaMs)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        using var scope = EnterSchedulerScope();
+        if ((DevToolsFeature.IsSupported || HotReloadFeature.IsSupported) && !_firstFrameStarted)
+        {
+            _firstFrameStarted = true;
+            _devToolsAttachment?.OnFirstFrameStarting();
+        }
         FrameStarting?.Invoke(deltaMs);
         if (Context.IsThemeInvalidated)
         {
@@ -216,35 +352,40 @@ public sealed partial class WowUIDesktopSession : IDisposable
     {
         while (Window.PollEvents())
         {
-            if (Window.IsMinimized || Window.LogicalWidth <= 0f || Window.LogicalHeight <= 0f)
-            {
-                Window.WaitForEvents(_options.IdleWaitMs);
-                continue;
-            }
-
             var now = Stopwatch.GetTimestamp();
             var deltaMs = Math.Clamp(Stopwatch.GetElapsedTime(lastTick, now).TotalMilliseconds, 0.0, 50.0);
             lastTick = now;
-            if (autoExit > 0)
+
+            var primaryVisible = !Window.IsMinimized && Window.LogicalWidth > 0f && Window.LogicalHeight > 0f;
+            if (primaryVisible)
             {
-                Pipeline.RequestFrame();
+                if (autoExit > 0)
+                {
+                    Pipeline.RequestFrame();
+                }
+
+                var metrics = RenderFrame(deltaMs);
+                if (!metrics.Skipped && RenderedFrames == 1)
+                {
+                    Log.FirstFrame(_logger, Stopwatch.GetElapsedTime(start).TotalMilliseconds, Backend.BackendName, Arena.ActiveCount, metrics.DrawCommands);
+                }
+
+                if (autoExit > 0 && RenderedFrames >= autoExit)
+                {
+                    Backend.Flush();
+                    CaptureScreenshot();
+                    Window.RequestClose();
+                    break;
+                }
             }
 
-            var metrics = RenderFrame(deltaMs);
-            if (!metrics.Skipped && RenderedFrames == 1)
-            {
-                Log.FirstFrame(_logger, Stopwatch.GetElapsedTime(start).TotalMilliseconds, Backend.BackendName, Arena.ActiveCount, metrics.DrawCommands);
-            }
+            var hasSecondary = _windowManager is { HasSecondaryWindows: true };
+            var secondaryBusy = hasSecondary && _windowManager!.TickSecondaryWindows(deltaMs) > 0;
+            var primaryNeedsFrame = primaryVisible
+                && (autoExit > 0 || Pipeline.NeedsFrame(Context.Root, Window.LogicalWidth, Window.LogicalHeight, Window.ScaleFactor));
+            var secondaryNeedsFrame = hasSecondary && _windowManager!.AnySecondaryNeedsFrame();
 
-            if (autoExit > 0 && RenderedFrames >= autoExit)
-            {
-                Backend.Flush();
-                CaptureScreenshot();
-                Window.RequestClose();
-                break;
-            }
-
-            if (autoExit == 0 && !Pipeline.NeedsFrame(Context.Root, Window.LogicalWidth, Window.LogicalHeight, Window.ScaleFactor))
+            if (!primaryNeedsFrame && !secondaryNeedsFrame && !secondaryBusy)
             {
                 Window.WaitForEvents(_options.IdleWaitMs);
             }
@@ -271,11 +412,23 @@ public sealed partial class WowUIDesktopSession : IDisposable
         if (_disposed) return;
         _disposed = true;
 
+        // Tear down owned child windows before destroying this window's render backend and native handle.
+        _windowManager?.DisposeOwnedChildren(this);
+
+        using var scope = EnterSchedulerScope();
         Input.Detach();
         Window.Resized -= OnResized;
         Window.PaintRequested -= Pipeline.RequestFrame;
+        Window.Closing -= OnWindowClosing;
 
-        if (RootComponent is { } component)
+        var rootOwnedByHotReload = false;
+        if ((DevToolsFeature.IsSupported || HotReloadFeature.IsSupported) && _devToolsAttachment is not null)
+        {
+            rootOwnedByHotReload = _devToolsAttachment.OwnsRootComponent;
+            _devToolsAttachment.Dispose();
+        }
+
+        if (!rootOwnedByHotReload && RootComponent is { } component)
         {
             component.Unmount(Arena);
             if (_ownsRootComponent) component.Dispose();
@@ -286,8 +439,9 @@ public sealed partial class WowUIDesktopSession : IDisposable
         }
         _designSystemHandles.Clear();
         Context.Overlays.Dispose();
+        _fileDialogAmbientHandle.Dispose();
         Scheduler.FrameWorkEnqueued -= Window.PostWakeUp;
-        _syncContextScope.Dispose();
+        _syncContextScope?.Dispose();
         Disposed?.Invoke();
         Disposed = null;
     }
@@ -295,8 +449,55 @@ public sealed partial class WowUIDesktopSession : IDisposable
     /// <summary>Teardown of resources owned by the creator (backend, platform window); runs last in <see cref="Dispose"/>.</summary>
     internal Action? Disposed { get; set; }
 
+    internal ReactiveSchedulerScope EnterSchedulerScope()
+        => _ownsDedicatedScheduler ? Scheduler.EnterScope() : default;
+
+    internal bool TryPrepareCloseForCascade(WindowCloseReason reason, List<WowUIDesktopSession> approved)
+    {
+        var args = new WindowClosingEventArgs(reason);
+        Closing?.Invoke(args);
+        if (args.Cancel)
+        {
+            return false;
+        }
+
+        if (_windowManager is not null && !_windowManager.TryPrepareCloseOwnedChildren(this, approved))
+        {
+            return false;
+        }
+
+        approved.Add(this);
+        return true;
+    }
+
+    private void OnWindowClosing(WindowClosingEventArgs args)
+    {
+        if (_closePreApproved) return;
+
+        using var scope = EnterSchedulerScope();
+        Closing?.Invoke(args);
+        if (args.Cancel) return;
+
+        if (_windowManager is null) return;
+
+        var approvedChildren = new List<WowUIDesktopSession>();
+        if (!_windowManager.TryPrepareCloseOwnedChildren(this, approvedChildren))
+        {
+            args.Cancel = true;
+            return;
+        }
+
+        for (var i = 0; i < approvedChildren.Count; i++)
+        {
+            var child = approvedChildren[i];
+            child._closePreApproved = true;
+            child.Dispose();
+        }
+    }
+
     private void OnResized(int physicalWidth, int physicalHeight, float scaleFactor)
     {
+        using var scope = EnterSchedulerScope();
         SyncViewport(resolveTree: false);
         Context.Overlays.RepositionAll(new LayoutRect(0f, 0f, Window.LogicalWidth, Window.LogicalHeight));
     }

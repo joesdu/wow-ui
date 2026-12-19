@@ -9,6 +9,8 @@
     <ProjectReference Include="..\WowUI.Hosting\WowUI.Hosting.csproj" />
     <ProjectReference Include="..\WowUI.Platform.Desktop\WowUI.Platform.Desktop.csproj" />
     <ProjectReference Include="..\WowUI.Rendering.Impeller\WowUI.Rendering.Impeller.csproj" />
+    <ProjectReference Include="..\WowUI.HotReload\WowUI.HotReload.csproj" />
+    <ProjectReference Include="..\WowUI.DevTools\WowUI.DevTools.csproj" />
     <!-- Flows the .wowui source generator (analyzers + buildTransitive props) to WowUI.Desktop package consumers.
          A normal (non-copied) reference keeps it in the restore graph so pack emits the dependency; the WowUI.Compiler
          package has no lib/ assets. In-repo projects referencing WowUI.Desktop still add the analyzer ProjectReference themselves. -->

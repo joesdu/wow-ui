@@ -79,6 +79,11 @@ public interface IHotReloadStyleSubscription : IDisposable
 {
     /// <summary>Re-evaluates the latest hot-edited stylesheets against <paramref name="theme"/>.</summary>
     bool ReapplyForTheme(in ResolvedTheme theme);
+
+    /// <summary>
+    /// Deterministically processes an updated <c>.wowui</c> source string immediately without waiting for disk watchers.
+    /// </summary>
+    WowUiChangeClassification ProcessSourceChange(string nextSource) => WowUiChangeClassification.Unchanged;
 }
 
 /// <summary>
@@ -704,6 +709,10 @@ public sealed class WowUiStyleWatcher<TComponent> : IHotReloadStyleSubscription 
         var currentSource = DiskExternalFileResolver.TryReadFileWithRetry(_fullPath) ?? fallbackSource;
         return ProcessSourceChangeCore(currentSource, forceReparse: true, triggerFilePath: fullExternalPath, changeStartTimestamp);
     }
+
+    /// <inheritdoc />
+    WowUiChangeClassification IHotReloadStyleSubscription.ProcessSourceChange(string nextSource)
+        => ProcessSourceChange(nextSource, changeStartTimestamp: null);
 
     /// <summary>
     /// Processes an updated .wowui source string immediately (classifies change and schedules UI-thread style swap if style-only).

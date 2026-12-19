@@ -9,7 +9,8 @@ namespace WowUI.Desktop;
 /// (for example as a constructor parameter of the root component or a view model).
 /// </summary>
 /// <remarks>
-/// <see cref="IClipboard"/>, <see cref="IUiDispatcher"/> and <see cref="WowUIContext"/> are also registered directly.
+/// <see cref="IClipboard"/>, <see cref="IFileDialogService"/>, <see cref="IUiDispatcher"/>,
+/// <see cref="IWowUIWindowManager"/> and <see cref="WowUIContext"/> are also registered directly.
 /// The remaining members are reachable only through this facade so the DI container never disposes
 /// window-owned objects. Members throw <see cref="InvalidOperationException"/> before the window is created.
 /// </remarks>
@@ -26,10 +27,13 @@ public interface IWowUIDesktopServices
     IAccessibilityBridge Accessibility { get; }
     ISystemTrayIcon SystemTray { get; }
     INotificationCenter Notifications { get; }
+    IFileDialogService FileDialogs { get; }
     IUiDispatcher Dispatcher { get; }
+    IWowUIWindowManager Windows { get; }
+    IWowUIDeveloperTools? DeveloperTools { get; }
 }
 
-internal sealed class WowUIDesktopServices : IWowUIDesktopServices
+internal sealed class WowUIDesktopServices(WowUIDesktopWindowManager windows) : IWowUIDesktopServices
 {
     private WowUIDesktopSession? _session;
 
@@ -45,7 +49,10 @@ internal sealed class WowUIDesktopServices : IWowUIDesktopServices
     public IAccessibilityBridge Accessibility => Session.Platform.AccessibilityBridge;
     public ISystemTrayIcon SystemTray => Session.Platform.SystemTray;
     public INotificationCenter Notifications => Session.Platform.Notifications;
+    public IFileDialogService FileDialogs => Session.FileDialogs;
     public IUiDispatcher Dispatcher => Session.Dispatcher;
+    public IWowUIWindowManager Windows { get; } = windows;
+    public IWowUIDeveloperTools? DeveloperTools => Session.DeveloperTools;
 
     internal void Attach(WowUIDesktopSession session) => _session = session;
 

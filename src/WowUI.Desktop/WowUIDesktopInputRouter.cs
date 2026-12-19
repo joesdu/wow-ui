@@ -1,7 +1,9 @@
 using WowUI.Core;
+using WowUI.DevTools;
 using WowUI.Hosting;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Desktop;
+using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
 using WowUI.Style;
 
@@ -19,6 +21,7 @@ public sealed class WowUIDesktopInputRouter
     private readonly RenderFramePipeline _pipeline;
     private readonly IReadOnlyList<IWowUIDesignSystem> _designSystems;
     private readonly INativeDesktopWindow _window;
+    private readonly ReactiveScheduler? _scopedScheduler;
 
     private NodeId _hoveredNode = NodeId.None;
     private NodeId _pressedNode = NodeId.None;
@@ -29,6 +32,16 @@ public sealed class WowUIDesktopInputRouter
         RenderFramePipeline pipeline,
         INativeDesktopWindow window,
         IReadOnlyList<IWowUIDesignSystem> designSystems)
+        : this(context, pipeline, window, designSystems, scopedScheduler: null)
+    {
+    }
+
+    internal WowUIDesktopInputRouter(
+        WowUIContext context,
+        RenderFramePipeline pipeline,
+        INativeDesktopWindow window,
+        IReadOnlyList<IWowUIDesignSystem> designSystems,
+        ReactiveScheduler? scopedScheduler)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(pipeline);
@@ -38,7 +51,14 @@ public sealed class WowUIDesktopInputRouter
         _pipeline = pipeline;
         _window = window;
         _designSystems = designSystems;
+        _scopedScheduler = scopedScheduler;
     }
+
+    /// <summary>Optional predicate returning <see langword="true"/> when input to this window is suppressed (e.g. an active modal child window).</summary>
+    internal Func<bool>? IsInputBlocked { get; set; }
+
+    /// <summary>Optional Debug-only developer tools hook for F12 toggle, Ctrl+Shift+C element picker, and panel scrolling.</summary>
+    internal IWowUIDeveloperToolsAttachment? DeveloperToolsHook { get; set; }
 
     /// <summary>Most recently hovered node.</summary>
     public NodeId HoveredNode => _hoveredNode;
@@ -71,8 +91,27 @@ public sealed class WowUIDesktopInputRouter
         _window.TextInput -= OnTextInput;
     }
 
+    internal void CancelActiveInteraction()
+    {
+        using var scope = EnterScope();
+        var active = _activeStateNode;
+        _pressedNode = NodeId.None;
+        _activeStateNode = NodeId.None;
+        _window.ReleasePointer();
+        if (IsAlive(active)) Arena.SetStateFlag(active, ElementStateFlags.Active, false);
+        if (IsAlive(_hoveredNode))
+        {
+            Arena.UpdatePointerHover(NodeId.None, 0f, 0f);
+            _hoveredNode = NodeId.None;
+            _window.SetCursor(CursorKind.Default);
+        }
+        Invalidate();
+    }
+
     public void OnPointerMoved(float x, float y)
     {
+        if (IsInputBlocked?.Invoke() == true) return;
+        using var scope = EnterScope();
         var hit = _context.Layout.HitTest(Arena, Root, x, y);
         if (IsAlive(_pressedNode))
         {
@@ -91,10 +130,28 @@ public sealed class WowUIDesktopInputRouter
             _window.SetCursor(IsAlive(hit) ? ResolveCursor(hit) : CursorKind.Default);
             Invalidate();
         }
+
+        if (DevToolsFeature.IsSupported && DeveloperToolsHook is not null)
+        {
+            _ = DeveloperToolsHook.HandlePointerMoved(hit);
+        }
     }
 
     public void OnPointerDown(float x, float y)
     {
+        if (IsInputBlocked?.Invoke() == true) return;
+        using var scope = EnterScope();
+
+        if (DevToolsFeature.IsSupported && DeveloperToolsHook is not null)
+        {
+            var pickHit = _context.Layout.HitTest(Arena, Root, x, y);
+            if (DeveloperToolsHook.HandlePointerDown(pickHit))
+            {
+                Invalidate();
+                return;
+            }
+        }
+
         if (_context.Overlays.HandlePointerDown(x, y))
         {
             Invalidate();
@@ -119,6 +176,12 @@ public sealed class WowUIDesktopInputRouter
 
     public void OnPointerUp(float x, float y)
     {
+        if (IsInputBlocked?.Invoke() == true) return;
+        using var scope = EnterScope();
+        if (DevToolsFeature.IsSupported && DeveloperToolsHook is not null && DeveloperToolsHook.HandlePointerUp())
+        {
+            return;
+        }
         // Clear capture state before ReleasePointer(): Win32 ReleaseCapture() synchronously raises PointerCaptureLost.
         var released = _pressedNode;
         var active = _activeStateNode;
@@ -141,6 +204,7 @@ public sealed class WowUIDesktopInputRouter
 
     public void OnPointerCaptureLost()
     {
+        using var scope = EnterScope();
         var captured = _pressedNode;
         var active = _activeStateNode;
         _pressedNode = NodeId.None;
@@ -153,8 +217,14 @@ public sealed class WowUIDesktopInputRouter
 
     public void OnMouseWheel(MouseWheelEvent wheel)
     {
+        if (IsInputBlocked?.Invoke() == true) return;
+        using var scope = EnterScope();
         var hit = _context.Layout.HitTest(Arena, Root, wheel.LogicalX, wheel.LogicalY);
         if (!IsAlive(hit)) return;
+        if (DevToolsFeature.IsSupported && DeveloperToolsHook is not null && DeveloperToolsHook.HandleMouseWheel(wheel, hit))
+        {
+            return;
+        }
         Arena.DispatchEvent(new RoutedEvent(EventKind.Scroll, hit)
         {
             PointerX = wheel.LogicalX,
@@ -167,6 +237,13 @@ public sealed class WowUIDesktopInputRouter
 
     public void OnVirtualKeyDown(VirtualKey key, KeyModifiers modifiers)
     {
+        if (IsInputBlocked?.Invoke() == true) return;
+        using var scope = EnterScope();
+        if (DevToolsFeature.IsSupported && DeveloperToolsHook is not null && DeveloperToolsHook.HandleKeyDown(key, modifiers))
+        {
+            Invalidate();
+            return;
+        }
         if (key == VirtualKey.Escape && _context.Overlays.HandleKeyDown(VirtualKey.Escape, modifiers))
         {
             Invalidate();
@@ -190,11 +267,15 @@ public sealed class WowUIDesktopInputRouter
 
     public void OnTextInput(string text)
     {
+        if (IsInputBlocked?.Invoke() == true) return;
+        using var scope = EnterScope();
         var focused = _context.Focus.FocusedNode;
         if (!IsAlive(focused) || string.IsNullOrEmpty(text)) return;
         Arena.DispatchEvent(new RoutedEvent(EventKind.TextInput, focused) { Text = text, IsIncrementalTextInput = true });
         Invalidate();
     }
+
+    private ReactiveSchedulerScope EnterScope() => _scopedScheduler is not null ? _scopedScheduler.EnterScope() : default;
 
     private void Invalidate()
     {

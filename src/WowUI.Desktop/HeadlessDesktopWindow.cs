@@ -11,13 +11,21 @@ namespace WowUI.Desktop;
 /// </summary>
 public sealed class HeadlessDesktopWindow : INativeDesktopWindow
 {
-    public HeadlessDesktopWindow(int logicalWidth = 1280, int logicalHeight = 800, float scaleFactor = 1f)
+    public HeadlessDesktopWindow(int logicalWidth = 1280, int logicalHeight = 800, float scaleFactor = 1f, WindowCreateOptions? options = null)
     {
         ScaleFactor = scaleFactor;
         PhysicalWidth = (int)MathF.Round(logicalWidth * scaleFactor);
         PhysicalHeight = (int)MathF.Round(logicalHeight * scaleFactor);
         UiThreadId = Environment.CurrentManagedThreadId;
+        OwnerWindowHandle = options?.OwnerWindowHandle ?? 0;
+        IsModal = options?.IsModal == true;
     }
+
+    /// <summary>Native handle of the owning parent window when opened as a child/modal window.</summary>
+    public nint OwnerWindowHandle { get; }
+
+    /// <summary>True when opened as a modal child window blocking input to its owner.</summary>
+    public bool IsModal { get; }
 
     public TargetPlatformKind Platform => OperatingSystem.IsMacOS() ? TargetPlatformKind.MacOS
         : OperatingSystem.IsLinux() ? TargetPlatformKind.Linux
@@ -42,6 +50,7 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
     public bool IsPointerCaptured { get; private set; }
     public bool IsDisposed { get; private set; }
 
+    public event Action<WindowClosingEventArgs>? Closing;
     public event Action? Destroying;
     public event Action<int, int, float>? Resized;
     public event Action<WindowVisualState>? WindowStateChanged;
@@ -116,7 +125,23 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
     public void Minimize() => SetState(WindowVisualState.Minimized);
     public void Maximize() => SetState(WindowVisualState.Maximized);
     public void Restore() => SetState(WindowVisualState.Normal);
-    public void RequestClose() => IsClosing = true;
+    /// <summary>Simulates the user clicking the window close button (raises <see cref="Closing"/> with <see cref="WindowCloseReason.User"/>).</summary>
+    public bool SimulateUserClose() => TryRequestClose(WindowCloseReason.User);
+
+    public void RequestClose() => _ = TryRequestClose(WindowCloseReason.Programmatic);
+
+    public bool TryRequestClose(WindowCloseReason reason = WindowCloseReason.Programmatic)
+    {
+        if (IsClosing) return true;
+        var args = new WindowClosingEventArgs(reason);
+        Closing?.Invoke(args);
+        if (args.Cancel)
+        {
+            return false;
+        }
+        IsClosing = true;
+        return true;
+    }
     public void BeginMoveDrag() { }
     public void BeginResizeDrag(WindowResizeEdge edge) { }
 

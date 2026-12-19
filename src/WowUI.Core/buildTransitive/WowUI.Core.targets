@@ -67,11 +67,15 @@
     <DefineConstants>$(DefineConstants);WOWUI_JIT</DefineConstants>
   </PropertyGroup>
 
-  <!-- Effective Hot Reload policy: honor explicit <WowUIEnableHotReload>, else Debug=true / Release=false -->
+  <!-- Effective Hot Reload & DevTools policies: honor explicit <WowUIEnableHotReload> / <WowUIEnableDevTools>, else Debug=true / Release=false -->
   <PropertyGroup Condition="'$(_WowUiIsExecutableApp)' == 'true'">
     <_WowUiEffectiveHotReload Condition="'$(WowUIEnableHotReload)' != ''">$(WowUIEnableHotReload)</_WowUiEffectiveHotReload>
     <_WowUiEffectiveHotReload Condition="'$(_WowUiEffectiveHotReload)' == '' and '$(Configuration)' == 'Debug'">true</_WowUiEffectiveHotReload>
     <_WowUiEffectiveHotReload Condition="'$(_WowUiEffectiveHotReload)' == ''">false</_WowUiEffectiveHotReload>
+
+    <_WowUiEffectiveDevTools Condition="'$(WowUIEnableDevTools)' != ''">$(WowUIEnableDevTools)</_WowUiEffectiveDevTools>
+    <_WowUiEffectiveDevTools Condition="'$(_WowUiEffectiveDevTools)' == '' and '$(Configuration)' == 'Debug'">true</_WowUiEffectiveDevTools>
+    <_WowUiEffectiveDevTools Condition="'$(_WowUiEffectiveDevTools)' == ''">false</_WowUiEffectiveDevTools>
   </PropertyGroup>
 
   <!-- Trimmer-aware runtime feature switches (constant-folded under Native AOT / TrimmedJit) -->
@@ -79,11 +83,13 @@
     <RuntimeHostConfigurationOption Remove="WowUI.Compilation.IsAotConfigured" />
     <RuntimeHostConfigurationOption Remove="WowUI.Compilation.IsTrimmed" />
     <RuntimeHostConfigurationOption Remove="WowUI.HotReload.IsSupported" />
+    <RuntimeHostConfigurationOption Remove="WowUI.DevTools.IsSupported" />
     <RuntimeHostConfigurationOption Include="WowUI.Compilation.IsAotConfigured" Value="true" Trim="true" Condition="'$(WowUIResolvedCompilationMode)' == 'Aot'" />
     <RuntimeHostConfigurationOption Include="WowUI.Compilation.IsAotConfigured" Value="false" Trim="true" Condition="'$(WowUIResolvedCompilationMode)' != 'Aot'" />
     <RuntimeHostConfigurationOption Include="WowUI.Compilation.IsTrimmed" Value="true" Trim="true" Condition="'$(WowUIResolvedCompilationMode)' == 'TrimmedJit'" />
     <RuntimeHostConfigurationOption Include="WowUI.Compilation.IsTrimmed" Value="false" Trim="true" Condition="'$(WowUIResolvedCompilationMode)' != 'TrimmedJit'" />
     <RuntimeHostConfigurationOption Include="WowUI.HotReload.IsSupported" Value="$(_WowUiEffectiveHotReload)" Trim="true" />
+    <RuntimeHostConfigurationOption Include="WowUI.DevTools.IsSupported" Value="$(_WowUiEffectiveDevTools)" Trim="true" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(_WowUiIsExecutableApp)' == 'true' and '$(WowUIConfigureLowMemoryGC)' != 'false'">
@@ -96,6 +102,7 @@
     <CompilerVisibleProperty Include="WowUICompilationMode" />
     <CompilerVisibleProperty Include="WowUIResolvedCompilationMode" />
     <CompilerVisibleProperty Include="WowUIEnableHotReload" />
+    <CompilerVisibleProperty Include="WowUIEnableDevTools" />
     <CompilerVisibleProperty Include="PublishAot" />
     <CompilerVisibleProperty Include="PublishTrimmed" />
   </ItemGroup>

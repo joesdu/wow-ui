@@ -79,6 +79,9 @@ public sealed class WowUIDesktopOptions
     /// <summary>Windows only: saves the client area as BMP before auto-exit. Command line: <c>--screenshot path.bmp</c>.</summary>
     public string? ScreenshotPath { get; set; }
 
+    /// <summary>Optional file dialog service override (primarily for tests or custom hosts; defaults to the native OS dialog service).</summary>
+    public IFileDialogService? FileDialogs { get; set; }
+
     internal static readonly Dictionary<string, string> CommandLineSwitchMappings = new(StringComparer.OrdinalIgnoreCase)
     {
         ["--smoke-test"] = SectionName + ":" + nameof(AutoExitAfterFrames),
@@ -113,13 +116,40 @@ public sealed class WowUIDesktopOptions
         }
     }
 
-    internal WindowCreateOptions ToWindowCreateOptions() => new()
+    /// <summary>Creates a shallow copy of these options suitable for deriving secondary window settings.</summary>
+    public WowUIDesktopOptions Clone() => new()
+    {
+        Title = Title,
+        Width = Width,
+        Height = Height,
+        MinWidth = MinWidth,
+        MinHeight = MinHeight,
+        CenterOnScreen = CenterOnScreen,
+        ChromeMode = ChromeMode,
+        EnableDirectComposition = EnableDirectComposition,
+        UseNativeMacOsTrafficLights = UseNativeMacOsTrafficLights,
+        ExecutionMode = ExecutionMode,
+        Fonts = Fonts,
+        ConfigureNativeWindow = ConfigureNativeWindow,
+        EnableInputRouting = EnableInputRouting,
+        StretchRootToWindow = StretchRootToWindow,
+        PaceToVSync = PaceToVSync,
+        IdleWaitMs = IdleWaitMs,
+        Headless = Headless,
+        AutoExitAfterFrames = AutoExitAfterFrames,
+        ScreenshotPath = ScreenshotPath,
+        FileDialogs = FileDialogs
+    };
+
+    internal WindowCreateOptions ToWindowCreateOptions(nint ownerWindowHandle = 0, bool isModal = false) => new()
     {
         ChromeMode = ChromeMode,
         MinLogicalWidth = MinWidth,
         MinLogicalHeight = MinHeight,
         CenterOnScreen = CenterOnScreen,
-        UseNativeMacOsTrafficLights = UseNativeMacOsTrafficLights
+        UseNativeMacOsTrafficLights = UseNativeMacOsTrafficLights,
+        OwnerWindowHandle = ownerWindowHandle,
+        IsModal = isModal
     };
 
     private static int ReadInt(IConfiguration section, string key, int fallback)

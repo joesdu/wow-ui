@@ -10,6 +10,7 @@ builder.Window.Height = 600;
 
 builder.Services.AddSingleton<GreetingService>();
 builder.UseAntDesign();
+builder.UseDeveloperTools();
 
 using var app = builder.Build();
 return app.Run<MainView>();

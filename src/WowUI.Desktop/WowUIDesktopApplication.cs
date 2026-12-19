@@ -7,8 +7,10 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using WowUI.Core;
 using WowUI.Hosting;
+using WowUI.HotReload;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Desktop;
+using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
 
 namespace WowUI.Desktop;
@@ -29,14 +31,22 @@ public sealed class WowUIDesktopApplication : IDisposable
 {
     private readonly IHost _host;
     private readonly WowUIDesktopServices _desktopServices;
+    private readonly WowUIDesktopWindowManager _windowManager;
+    private readonly HashSet<Type>? _singletonComponentTypes;
     private bool _disposed;
 
-    internal WowUIDesktopApplication(IHost host, WowUIDesktopOptions options)
+    internal WowUIDesktopApplication(IHost host, WowUIDesktopOptions options, HashSet<Type>? singletonComponentTypes = null)
     {
         _host = host;
         Options = options;
+        _singletonComponentTypes = singletonComponentTypes;
         _desktopServices = (WowUIDesktopServices)host.Services.GetRequiredService<IWowUIDesktopServices>();
+        _windowManager = host.Services.GetRequiredService<WowUIDesktopWindowManager>();
+        _windowManager.AttachFactory(CreateSecondarySessionCore, IsSingletonComponentType);
     }
+
+    private bool IsSingletonComponentType(Type componentType)
+        => _singletonComponentTypes is not null && _singletonComponentTypes.Contains(componentType);
 
     /// <summary>Creates a builder preconfigured with configuration (appsettings.json, environment, command line), logging and WowUI services.</summary>
     public static WowUIDesktopApplicationBuilder CreateBuilder(string[]? args = null)
@@ -63,6 +73,9 @@ public sealed class WowUIDesktopApplication : IDisposable
 
     /// <summary>Effective window options (code values overridden by the <c>WowUI</c> configuration section).</summary>
     public WowUIDesktopOptions Options { get; }
+
+    /// <summary>Multi-window manager for opening independent and modal secondary windows.</summary>
+    public IWowUIWindowManager Windows => _windowManager;
 
     /// <summary>
     /// Starts hosted services, opens the main window, mounts <typeparamref name="TRoot"/> (resolved from DI when
@@ -92,8 +105,12 @@ public sealed class WowUIDesktopApplication : IDisposable
     /// </summary>
     public WowUIDesktopSession CreateSession<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TRoot>()
         where TRoot : WowComponent
-        => CreateSessionCore(static (session, services) =>
+        => CreateSessionCore((session, services) =>
         {
+            if (HotReloadFeature.IsSupported && session.TryMountHotReloadRoot<TRoot>(services, IsSingletonComponentType(typeof(TRoot))))
+            {
+                return;
+            }
             var registered = services.GetService<TRoot>();
             session.Mount(registered ?? ActivatorUtilities.CreateInstance<TRoot>(services), ownsComponent: registered is null);
         });
@@ -126,7 +143,7 @@ public sealed class WowUIDesktopApplication : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         var logger = _host.Services.GetService<ILoggerFactory>()?.CreateLogger("WowUI.Desktop");
         var windowCreateStart = Stopwatch.GetTimestamp();
-        var platform = CreatePlatform(out var window);
+        var platform = CreatePlatform(Options, ownerHwnd: 0, isModal: false, out var window);
         var windowCreated = Stopwatch.GetTimestamp();
         IRenderBackend? backend = null;
         WowUIDesktopSession? session = null;
@@ -144,15 +161,22 @@ public sealed class WowUIDesktopApplication : IDisposable
                 _host.Services,
                 Options,
                 _host.Services.GetServices<IWowUIDesignSystem>(),
-                logger);
+                logger,
+                dedicatedScheduler: null,
+                installSyncContext: true,
+                owner: null,
+                isModal: false,
+                windowManager: _windowManager);
             session.StartupTimestamps = new WowUIDesktopStartupTimestamps(windowCreateStart, windowCreated, backendCreated);
             _desktopServices.Attach(session);
+            _windowManager.RegisterMainWindow(session);
             mount?.Invoke(session, _host.Services);
 
             var ownedBackend = backend;
             var ownedSession = session;
             session.Disposed = () =>
             {
+                _windowManager.UnregisterWindow(ownedSession);
                 _desktopServices.Detach(ownedSession);
                 ownedBackend.Dispose();
                 platform.Dispose();
@@ -163,7 +187,105 @@ public sealed class WowUIDesktopApplication : IDisposable
         {
             if (session is not null)
             {
+                _windowManager.UnregisterWindow(session);
                 _desktopServices.Detach(session);
+                session.Dispose();
+            }
+            backend?.Dispose();
+            platform.Dispose();
+            throw;
+        }
+    }
+
+    private WowUIDesktopSession CreateSecondarySessionCore(
+        Action<WowUIDesktopSession, IServiceProvider>? mount,
+        WowUIWindowOpenOptions? openOptions)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var owner = openOptions?.Owner;
+        if (owner is { IsClosed: true })
+        {
+            throw new InvalidOperationException("Cannot open a child window owned by a closed window.");
+        }
+
+        var isModal = openOptions?.IsModal == true && owner is not null;
+        var secOptions = Options.Clone();
+        secOptions.AutoExitAfterFrames = 0;
+        secOptions.ScreenshotPath = null;
+        if (openOptions is not null)
+        {
+            if (openOptions.Title is not null) secOptions.Title = openOptions.Title;
+            if (openOptions.Width is { } w) secOptions.Width = w;
+            if (openOptions.Height is { } h) secOptions.Height = h;
+            if (openOptions.MinWidth is { } minW) secOptions.MinWidth = minW;
+            if (openOptions.MinHeight is { } minH) secOptions.MinHeight = minH;
+            if (openOptions.CenterOnScreen is { } center) secOptions.CenterOnScreen = center;
+            if (openOptions.ChromeMode is { } chrome) secOptions.ChromeMode = chrome;
+            if (openOptions.Headless is { } headless) secOptions.Headless = headless;
+            if (openOptions.FileDialogs is not null) secOptions.FileDialogs = openOptions.FileDialogs;
+            openOptions.ConfigureOptions?.Invoke(secOptions);
+        }
+
+        var logger = _host.Services.GetService<ILoggerFactory>()?.CreateLogger("WowUI.Desktop");
+        var windowCreateStart = Stopwatch.GetTimestamp();
+        var ownerHwnd = owner?.Window.NativeWindowHandle ?? 0;
+        var platform = CreatePlatform(secOptions, ownerHwnd, isModal, out var window);
+        var windowCreated = Stopwatch.GetTimestamp();
+        IRenderBackend? backend = null;
+        WowUIDesktopSession? session = null;
+        var dedicatedScheduler = new ReactiveScheduler();
+        Action wakeMain = () => _windowManager.MainWindow?.Window.PostWakeUp();
+        dedicatedScheduler.FrameWorkEnqueued += wakeMain;
+        try
+        {
+            secOptions.ConfigureNativeWindow?.Invoke(window);
+            backend = secOptions.Headless
+                ? new HeadlessRenderBackend()
+                : platform.CreateRenderBackend(secOptions.ExecutionMode, secOptions.Fonts);
+            var backendCreated = Stopwatch.GetTimestamp();
+            session = new WowUIDesktopSession(
+                window,
+                backend,
+                platform,
+                _host.Services,
+                secOptions,
+                _host.Services.GetServices<IWowUIDesignSystem>(),
+                logger,
+                dedicatedScheduler: dedicatedScheduler,
+                installSyncContext: false,
+                owner: owner,
+                isModal: isModal,
+                windowManager: _windowManager);
+            session.StartupTimestamps = new WowUIDesktopStartupTimestamps(windowCreateStart, windowCreated, backendCreated);
+            if (isModal && owner is not null)
+            {
+                owner.Input.CancelActiveInteraction();
+            }
+
+            _windowManager.RegisterSecondaryWindow(session);
+            if (mount is not null)
+            {
+                using var _ = session.EnterSchedulerScope();
+                mount(session, _host.Services);
+            }
+
+            var ownedBackend = backend;
+            var ownedSession = session;
+            session.Disposed = () =>
+            {
+                dedicatedScheduler.FrameWorkEnqueued -= wakeMain;
+                _windowManager.UnregisterWindow(ownedSession);
+                ownedBackend.Dispose();
+                platform.Dispose();
+            };
+            return session;
+        }
+        catch
+        {
+            dedicatedScheduler.FrameWorkEnqueued -= wakeMain;
+            if (session is not null)
+            {
+                _windowManager.UnregisterWindow(session);
                 session.Dispose();
             }
             backend?.Dispose();
@@ -176,24 +298,30 @@ public sealed class WowUIDesktopApplication : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _windowManager.DisposeAllSecondaryWindows();
         _host.Dispose();
     }
 
-    private DesktopPlatformHost CreatePlatform(out INativeDesktopWindow window)
+    private static DesktopPlatformHost CreatePlatform(
+        WowUIDesktopOptions options,
+        nint ownerHwnd,
+        bool isModal,
+        out INativeDesktopWindow window)
     {
-        if (Options.Headless)
+        var createOptions = options.ToWindowCreateOptions(ownerHwnd, isModal);
+        if (options.Headless)
         {
-            window = new HeadlessDesktopWindow(Options.Width, Options.Height);
-            window.SetTitle(Options.Title);
-            return DesktopPlatformHost.FromWindow(window);
+            window = new HeadlessDesktopWindow(options.Width, options.Height, options: createOptions);
+            window.SetTitle(options.Title);
+            return DesktopPlatformHost.FromWindow(window, fileDialogs: options.FileDialogs);
         }
 
         var platform = DesktopPlatformHost.CreateNativeWindow(
-            Options.Title,
-            Options.Width,
-            Options.Height,
-            Options.EnableDirectComposition,
-            Options.ToWindowCreateOptions());
+            options.Title,
+            options.Width,
+            options.Height,
+            options.EnableDirectComposition,
+            createOptions);
         window = platform.NativeWindow!;
         return platform;
     }
@@ -223,10 +351,13 @@ public sealed class WowUIDesktopApplicationBuilder : IWowUIBuilder, IHostApplica
         Window.Headless = headless;
 
         Services.AddSingleton(Window);
+        Services.AddSingleton<WowUIDesktopWindowManager>();
+        Services.AddSingleton<IWowUIWindowManager>(static sp => sp.GetRequiredService<WowUIDesktopWindowManager>());
         Services.AddSingleton<WowUIDesktopServices>();
         Services.AddSingleton<IWowUIDesktopServices>(static sp => sp.GetRequiredService<WowUIDesktopServices>());
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIDesktopServices>().Context);
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIDesktopServices>().Clipboard);
+        Services.AddTransient(static sp => sp.GetRequiredService<IWowUIDesktopServices>().FileDialogs);
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIDesktopServices>().Dispatcher);
     }
 
@@ -265,6 +396,20 @@ public sealed class WowUIDesktopApplicationBuilder : IWowUIBuilder, IHostApplica
         {
             Window.AutoExitAfterFrames = 3;
         }
-        return new WowUIDesktopApplication(_inner.Build(), Window);
+
+        HashSet<Type>? singletonTypes = null;
+        if (HotReloadFeature.IsSupported)
+        {
+            for (var i = 0; i < _inner.Services.Count; i++)
+            {
+                var desc = _inner.Services[i];
+                if (desc.Lifetime == ServiceLifetime.Singleton && typeof(WowComponent).IsAssignableFrom(desc.ServiceType))
+                {
+                    singletonTypes ??= [];
+                    singletonTypes.Add(desc.ServiceType);
+                }
+            }
+        }
+        return new WowUIDesktopApplication(_inner.Build(), Window, singletonTypes);
     }
 }
