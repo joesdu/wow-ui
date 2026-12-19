@@ -23,9 +23,31 @@
 
 ---
 
-## 2. 安装 NuGet 包
+## 2. 安装 NuGet 包与官方模板
 
-WowUI 按清晰的分层发布 29 个库包（详见 [VERSIONING.md](VERSIONING.md)）。**推荐**：桌面应用只需引用一站式宿主包 `WowUI.Desktop`（类似 `Avalonia.Desktop`，`D-11`），再按需添加 UI 库：
+WowUI 按清晰的分层锁步发布 **33 个 NuGet 包**（版本 **`0.2.0-beta.1`**，含 31 个 `.snupkg` 符号包、纯分析器包 `WowUI.Compiler` 与 5 套官方脚手架模板包 `WowUI.Templates`，详见 [VERSIONING.md](VERSIONING.md)）。
+
+### 2.1 一键脚手架创建项目（推荐）
+
+安装官方 `dotnet new` 模板包 `WowUI.Templates`（内置 `wowui-desktop`、`wowui-antd`、`wowui-arc`、`wowui-mobile`、`wowui-wasm` 五套模板）：
+
+```powershell
+# 安装 0.2.0-beta.1 官方模板包（支持 NuGet 源、BaGetter 源或本地 artifacts/nupkgs/WowUI.Templates.0.2.0-beta.1.nupkg）
+dotnet new install WowUI.Templates::0.2.0-beta.1
+
+# 创建最小桌面应用（支持 --fps vsync|60|120|144|uncapped）
+dotnet new wowui-desktop -n MyWowApp
+
+# 或创建带 Ant Design + WowUI.Router 的多页桌面应用 / Arc Design / Mobile / WASM 项目
+dotnet new wowui-antd -n MyAntdApp --fps 120
+dotnet new wowui-arc -n MyArcApp
+dotnet new wowui-mobile -n MyMobileApp
+dotnet new wowui-wasm -n MyWasmApp
+```
+
+### 2.2 手动添加 NuGet 包引用
+
+**推荐**：桌面应用只需引用一站式宿主包 `WowUI.Desktop`（类似 `Avalonia.Desktop`，`D-11`），再按需添加 UI 库与路由包：
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
@@ -39,10 +61,12 @@ WowUI 按清晰的分层发布 29 个库包（详见 [VERSIONING.md](VERSIONING.
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 通用主机（DI / 配置 / 日志）+ 原生窗口 + Impeller 渲染 + 输入路由 + 渲染循环 + .wowui 源生成器 -->
-    <PackageReference Include="WowUI.Desktop" Version="0.1.0-alpha.1" />
+    <!-- 通用主机（DI / 配置 / 日志）+ 原生窗口 + Impeller 渲染 + 输入/拖放路由 + 渲染循环 + .wowui 源生成器 -->
+    <PackageReference Include="WowUI.Desktop" Version="0.2.0-beta.1" />
     <!-- 可选 UI 库：通过 builder.UseAntDesign() 接入；Arc Design 为 WowUI.ArcDesign + UseArcDesign() -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.1.0-alpha.1" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.2.0-beta.1" />
+    <!-- 可选零反射声明式路由：通过 builder.UseRouter(...) 接入 -->
+    <PackageReference Include="WowUI.Router" Version="0.2.0-beta.1" />
   </ItemGroup>
 </Project>
 ```
@@ -72,17 +96,18 @@ WowUI 按清晰的分层发布 29 个库包（详见 [VERSIONING.md](VERSIONING.
 - **响应式流适配（`D-02` 已确认）**：
   - **首选推荐**：`WowUI.Reactive.R3`（零分配、Native AOT 与单线程 WebAssembly 优先，提供 `WowUiR3FrameProvider`、`ToSignal`、`BindToSignal`、`DebounceFrame`、`SubscribeWith`）
   - **官方兼容包**：`WowUI.Reactive.Rx`（面向已有 `System.Reactive` / ReactiveUI 代码库的完整兼容适配，零编译警告）
-- **多平台宿主包（`D-01` / `D-05` 已确认，详见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)）**：
-  - 桌面（Windows / macOS Cocoa+Metal / Linux Wayland+X11+Vulkan，纯原生 `[LibraryImport]`）：`WowUI.Platform.Desktop`
-  - 移动端（Android Vulkan/GLES / iOS Metal 静态 `impeller.framework`）：`WowUI.Platform.Mobile`
-  - 浏览器 WebAssembly（Skwasm / Skia WASM `SkiaWasmRenderBackend`）：`WowUI.Platform.Browser`
-- **Debug 热重载**：`WowUI.HotReload`
-- **F12 运行时调试器**：`WowUI.DevTools`
+- **多平台一站式宿主包（`D-01` / `D-05` / `D-11` 已确认，详见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)）**：
+  - 桌面（Windows / macOS Cocoa+Metal / Linux Wayland+X11+Vulkan，纯原生 `[LibraryImport]`）：`WowUI.Desktop`（底层 `WowUI.Platform.Desktop`）
+  - 移动端（Android Vulkan/GLES / iOS Metal 静态 `impeller.framework`）：`WowUI.Mobile`（底层 `WowUI.Platform.Mobile`）
+  - 浏览器 WebAssembly（Skwasm / Skia WASM `SkiaWasmRenderBackend`）：`WowUI.Browser`（底层 `WowUI.Platform.Browser`）
+- **声明式路由（`D-12`）**：`WowUI.Router`（零反射静态路由表、嵌套 `<RouterOutlet />` 与导航守卫）
+- **官方脚手架模板**：`WowUI.Templates`（`dotnet new install WowUI.Templates::0.2.0-beta.1`）
+- **Debug 热重载与 F12 调试器**：`WowUI.HotReload`、`WowUI.DevTools`（使用 `WowUI.Desktop` 时可直接一行 `builder.UseDeveloperTools()`，Release/AOT 静态裁剪至零字节）
 
 ### 本地打包与离线验证（仓库内开发）
 
 ```powershell
-# 打包全部 29 个库到 artifacts/nupkgs/ 并自动执行两组独立外部消费者烟雾测试（含 WowUI.Desktop 单包引用）
+# 打包全部 33 个包（含 31 个 .snupkg 与 WowUI.Templates）到 artifacts/nupkgs/ 并自动执行外部消费者与 5 套模板烟雾测试
 .\build\pack.ps1
 
 # 推送到 BaGetter 测试源并从远程源回装验证（有 ApiKey 时设置 $env:WOWUI_NUGET_API_KEY）

@@ -42,7 +42,7 @@
 
 ## 10.2 Debug 双路径热重载（`WowUI.HotReload`）
 
-追加引用 `WowUI.HotReload`（版本 `0.1.0-alpha.1`）后，开发期 `dotnet watch` 可获得两条零反射热重载路径：
+追加引用 `WowUI.HotReload`（版本 `0.2.0-beta.1`）后，开发期 `dotnet watch` 可获得两条零反射热重载路径：
 
 1. **结构 / 逻辑路径（`.NET MetadataUpdateHandler`）**：改模板或 C# 代码触发增量编译后，在同一个原生窗口内原位重挂载组件，并通过 `HotReloadStateBag` / `IHotReloadState` 保留 `Signal<T>` 与主题状态。
 2. **亚 100ms 样式极速路径（`FileSystemWatcher`）**：只改 `<style>` 时跳过节点销毁，直接重新求值作用域样式表并刷新视觉属性（仓库 `Demo.HotReload` 实测端到端约 `33 ms`、0 节点重建）。
@@ -90,7 +90,7 @@ dotnet watch --project samples/WowUI.Demo.HotReload
 
 ## 10.3 F12 DevTools 运行时调试器（`WowUI.DevTools`）
 
-引用 `WowUI.DevTools`（版本 `0.1.0-alpha.1`）即可在应用内接入原生绘制的 F12 面板与可选远程 HTTP/WS 调试服务：
+引用 `WowUI.DevTools`（版本 `0.2.0-beta.1`）即可在应用内接入原生绘制的 F12 面板与可选远程 HTTP/WS 调试服务：
 
 ```csharp
 using WowUI.DevTools;
@@ -229,7 +229,7 @@ dotnet publish -c Release -r win-x64 -p:PublishAot=true -p:OptimizationPreferenc
 # 2. Native AOT 体积与 5 轮中位冷启动预算门禁（详见 docs/BENCHMARKS_AND_AOT.md）
 .\build\check-aot-budget.ps1
 
-# 3. 打包全部 27 个 NuGet 包并执行仓库外消费者烟雾测试
+# 3. 打包全部 33 个 NuGet 包并执行仓库外消费者与 5 套模板烟雾测试
 .\build\pack.ps1
 ```
 

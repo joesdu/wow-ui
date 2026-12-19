@@ -4,6 +4,34 @@
   "description": "Syntax highlighting, incremental LSP v2 Token-CSS/LESS/C# IntelliSense, auto-@using, full/range/on-type formatting (; } \\n), F2 rename, folding, highlights, dual-mode Live Preview, and F12 DevTools integration for WowUI .wowui files.",
   "version": "0.3.2",
   "publisher": "wowui",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/joesdu/wow-ui.git"
+  },
+  "homepage": "https://joesdu.github.io/wow-ui/",
+  "bugs": {
+    "url": "https://github.com/joesdu/wow-ui/issues"
+  },
+  "keywords": [
+    "wowui",
+    ".wowui",
+    "dotnet",
+    "csharp",
+    "ui",
+    "gpu",
+    "impeller",
+    "ant-design",
+    "lsp",
+    "live-preview",
+    "devtools"
+  ],
+  "icon": "icon.png",
+  "galleryBanner": {
+    "color": "#0F172A",
+    "theme": "dark"
+  },
+  "qna": "marketplace",
   "engines": {
     "vscode": "^1.95.0"
   },

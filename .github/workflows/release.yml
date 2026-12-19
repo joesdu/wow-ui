@@ -1,0 +1,459 @@
+name: WowUI Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'NuGet release version (e.g. 0.2.0-beta.1)'
+        required: false
+        default: '0.2.0-beta.1'
+        type: string
+      extension_version:
+        description: 'VS Code and Visual Studio extension 3-part SemVer (e.g. 0.3.2)'
+        required: false
+        default: '0.3.2'
+        type: string
+      dry_run:
+        description: 'Build, package, and verify without publishing to NuGet or Marketplaces'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  NUGET_XMLDOC_MODE: skip
+  DOTNET_VERSION: "11.0.x"
+  RELEASE_DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && 'true' || 'false' }}
+
+jobs:
+  nuget-pack-and-publish:
+    name: NuGet Pack & Publish (33 Packages)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup .NET 11 Preview SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+          dotnet-quality: preview
+
+      - name: Resolve NuGet release version
+        shell: powershell
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:EVENT_NAME -eq 'workflow_dispatch' -and -not [string]::IsNullOrWhiteSpace($env:INPUT_VERSION)) {
+            $releaseVersion = $env:INPUT_VERSION.Trim()
+          } else {
+            $releaseVersion = $env:REF_NAME -replace '^v', ''
+          }
+          if ([string]::IsNullOrWhiteSpace($releaseVersion)) {
+            throw 'Unable to determine release version.'
+          }
+
+          $propsPath = Resolve-Path 'Directory.Build.props'
+          $propsText = [System.IO.File]::ReadAllText($propsPath)
+          if ($propsText -notmatch '<Version>([^<]+)</Version>') {
+            throw 'Directory.Build.props is missing <Version> element.'
+          }
+          $currentVersion = $Matches[1].Trim()
+          if ($currentVersion -ne $releaseVersion) {
+            Write-Host "Aligning Directory.Build.props version for release build: $currentVersion -> $releaseVersion"
+            $updated = [regex]::Replace($propsText, '<Version>[^<]+</Version>', "<Version>$releaseVersion</Version>", 1)
+            [System.IO.File]::WriteAllText($propsPath, $updated, [System.Text.UTF8Encoding]::new($false))
+          }
+          "RELEASE_VERSION=$releaseVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding ascii -Append
+          Write-Host "Resolved NuGet release version: $releaseVersion (dry_run=$env:RELEASE_DRY_RUN)"
+
+      - name: Pack and verify all 33 NuGet packages
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\build\pack.ps1 -Configuration Release -OutputDir artifacts/nupkgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $nupkgs = @(Get-ChildItem -Path 'artifacts/nupkgs' -Filter "WowUI.*.$($env:RELEASE_VERSION).nupkg" | Sort-Object Name)
+          if ($nupkgs.Count -ne 33) {
+            throw "Expected exactly 33 WowUI NuGet packages for version $($env:RELEASE_VERSION), found $($nupkgs.Count)."
+          }
+          Write-Host "Verified all 33 NuGet packages for v$($env:RELEASE_VERSION)."
+
+      - name: Upload NuGet release artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: wowui-release-nupkgs
+          path: |
+            artifacts/nupkgs/*.nupkg
+            artifacts/nupkgs/*.snupkg
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish packages to NuGet.org
+        shell: powershell
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nupkgs = @(Get-ChildItem -Path 'artifacts/nupkgs' -Filter "WowUI.*.$($env:RELEASE_VERSION).nupkg" | Sort-Object Name)
+          if ($env:RELEASE_DRY_RUN -eq 'true') {
+            Write-Host "[DRY RUN] Skipping NuGet.org publish for $($nupkgs.Count) packages (v$($env:RELEASE_VERSION))."
+            exit 0
+          }
+          if ([string]::IsNullOrWhiteSpace($env:NUGET_API_KEY)) {
+            Write-Host "[SKIPPED] NUGET_API_KEY secret is not configured; skipping NuGet.org publish."
+            exit 0
+          }
+
+          foreach ($pkg in $nupkgs) {
+            dotnet nuget push $pkg.FullName `
+              --source https://api.nuget.org/v3/index.json `
+              --api-key $env:NUGET_API_KEY `
+              --skip-duplicate `
+              --timeout 600
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Write-Host "Published $($nupkgs.Count) NuGet packages (v$($env:RELEASE_VERSION)) to NuGet.org."
+
+  vscode-marketplace-build:
+    name: VS Code VSIX Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: win32-x64
+            os: windows-latest
+            rid: win-x64
+            lsp_binary: wowui-lsp.exe
+          - target: linux-x64
+            os: ubuntu-latest
+            rid: linux-x64
+            lsp_binary: wowui-lsp
+          - target: darwin-arm64
+            os: macos-latest
+            rid: osx-arm64
+            lsp_binary: wowui-lsp
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup .NET 11 Preview SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+          dotnet-quality: preview
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install Linux Native AOT prerequisites
+        if: matrix.target == 'linux-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev
+
+      - name: Resolve VS Code extension version
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_EXT_VERSION: ${{ inputs.extension_version }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "${INPUT_EXT_VERSION:-}" ]; then
+            EXT_VERSION="$INPUT_EXT_VERSION"
+          else
+            EXT_VERSION=$(bun -e "const fs = require('fs'); console.log(JSON.parse(fs.readFileSync('tooling/vscode-wowui/package.json', 'utf8')).version);")
+          fi
+          if ! echo "$EXT_VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+            echo "Invalid VS Code extension version: $EXT_VERSION (expected 3-part numeric SemVer)"
+            exit 1
+          fi
+          echo "EXT_VERSION=$EXT_VERSION" >> "$GITHUB_ENV"
+          echo "Resolved VS Code extension version: $EXT_VERSION (target=${{ matrix.target }})"
+
+      - name: Publish Native AOT wowui-lsp (${{ matrix.rid }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="artifacts/release-lsp/${{ matrix.rid }}"
+          dotnet publish src/WowUI.LanguageServer/WowUI.LanguageServer.csproj \
+            -c Release \
+            -r "${{ matrix.rid }}" \
+            -o "$OUT_DIR" \
+            -warnaserror \
+            -nologo
+
+          LSP_BIN="$OUT_DIR/${{ matrix.lsp_binary }}"
+          test -f "$LSP_BIN"
+          if [ "${{ matrix.target }}" != "win32-x64" ]; then
+            chmod +x "$LSP_BIN"
+          fi
+
+          INIT='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
+          SHUT='{"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}'
+          EXIT_MSG='{"jsonrpc":"2.0","method":"exit"}'
+          LSP_OUT=$(printf 'Content-Length: %d\r\n\r\n%sContent-Length: %d\r\n\r\n%sContent-Length: %d\r\n\r\n%s' \
+            "${#INIT}" "$INIT" "${#SHUT}" "$SHUT" "${#EXIT_MSG}" "$EXIT_MSG" \
+            | "$LSP_BIN" --stdio)
+          echo "$LSP_OUT" | grep -q 'wowui-lsp'
+          echo "Verified Native AOT wowui-lsp (${{ matrix.rid }}) stdio handshake."
+
+      - name: Run Marketplace packaging tests and build platform VSIX
+        working-directory: tooling/vscode-wowui
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun test test/vsix-marketplace.test.js
+
+          VSIX_OUT="../../artifacts/release-vscode/wowui-vscode-${{ matrix.target }}-${EXT_VERSION}.vsix"
+          bun run scripts/package-vsix.js \
+            --target "${{ matrix.target }}" \
+            --bundle-lsp "../../artifacts/release-lsp/${{ matrix.rid }}/${{ matrix.lsp_binary }}" \
+            --version "$EXT_VERSION" \
+            --no-auto-version \
+            --out "$VSIX_OUT"
+          test -s "$VSIX_OUT"
+
+      - name: Upload platform VS Code VSIX artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: wowui-vscode-vsix-${{ matrix.target }}
+          path: artifacts/release-vscode/*.vsix
+          retention-days: 30
+          if-no-files-found: error
+
+  vscode-marketplace-publish:
+    name: VS Code Marketplace & OpenVSX Publish
+    runs-on: ubuntu-latest
+    needs:
+      - vscode-marketplace-build
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Download platform VSIX artifacts
+        uses: actions/download-artifact@v5
+        with:
+          pattern: wowui-vscode-vsix-*
+          path: artifacts/release-vscode
+          merge-multiple: true
+
+      - name: Verify platform VSIXs and write release summary
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -lh artifacts/release-vscode/*.vsix
+
+          for target in win32-x64 linux-x64 darwin-arm64; do
+            VSIX=$(ls -1 artifacts/release-vscode/wowui-vscode-${target}-*.vsix | head -n 1)
+            test -s "$VSIX"
+            unzip -l "$VSIX" | grep -q 'extension/LICENSE'
+            unzip -l "$VSIX" | grep -q 'extension/CHANGELOG\.md'
+            unzip -l "$VSIX" | grep -q 'extension/icon\.png'
+            unzip -l "$VSIX" | grep -q 'extension/server/wowui-lsp'
+            unzip -p "$VSIX" extension.vsixmanifest | grep -q "TargetPlatform=\"${target}\""
+            echo "Verified Marketplace VSIX (${target}): $(basename "$VSIX")"
+          done
+
+          {
+            echo "## VS Code Marketplace VSIX Summary"
+            echo ""
+            echo "- Dry run: \`${RELEASE_DRY_RUN}\`"
+            for vsix in artifacts/release-vscode/*.vsix; do
+              echo "- \`$(basename "$vsix")\` ($(stat -c%s "$vsix") bytes)"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish platform VSIXs to VS Code Marketplace
+        shell: bash
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          set -euo pipefail
+          if [ "$RELEASE_DRY_RUN" = "true" ]; then
+            echo "[DRY RUN] Skipping VS Code Marketplace publish."
+            for vsix in artifacts/release-vscode/*.vsix; do
+              echo "  would run: npx --yes @vscode/vsce publish --packagePath \"$vsix\""
+            done
+            exit 0
+          fi
+          if [ -z "${VSCE_PAT:-}" ]; then
+            echo "[SKIPPED] VSCE_PAT secret is not configured; skipping VS Code Marketplace publish."
+            exit 0
+          fi
+
+          for vsix in artifacts/release-vscode/*.vsix; do
+            echo "Publishing $(basename "$vsix") to VS Code Marketplace..."
+            npx --yes @vscode/vsce publish --packagePath "$vsix" --pat "$VSCE_PAT"
+          done
+
+      - name: Publish platform VSIXs to Open VSX Registry (optional)
+        shell: bash
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          set -euo pipefail
+          if [ "$RELEASE_DRY_RUN" = "true" ]; then
+            echo "[DRY RUN] Skipping Open VSX publish."
+            for vsix in artifacts/release-vscode/*.vsix; do
+              echo "  would run: npx --yes ovsx publish \"$vsix\""
+            done
+            exit 0
+          fi
+          if [ -z "${OVSX_PAT:-}" ]; then
+            echo "[SKIPPED] OVSX_PAT secret is not configured; skipping Open VSX publish."
+            exit 0
+          fi
+
+          for vsix in artifacts/release-vscode/*.vsix; do
+            echo "Publishing $(basename "$vsix") to Open VSX..."
+            npx --yes ovsx publish "$vsix" -p "$OVSX_PAT"
+          done
+
+  vs-marketplace-build-and-publish:
+    name: Visual Studio VSIX Build & Marketplace Publish
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup .NET 11 Preview SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+          dotnet-quality: preview
+
+      - name: Resolve Visual Studio extension version
+        shell: powershell
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_EXT_VERSION: ${{ inputs.extension_version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:EVENT_NAME -eq 'workflow_dispatch' -and -not [string]::IsNullOrWhiteSpace($env:INPUT_EXT_VERSION)) {
+            $extVersion = $env:INPUT_EXT_VERSION.Trim()
+          } else {
+            [xml]$mf = Get-Content 'tooling/vs-wowui/source.extension.vsixmanifest' -Raw
+            $ns = New-Object System.Xml.XmlNamespaceManager($mf.NameTable)
+            $ns.AddNamespace('v', 'http://schemas.microsoft.com/developer/vsx-schema/2011')
+            $extVersion = $mf.SelectSingleNode('/v:PackageManifest/v:Metadata/v:Identity/@Version', $ns).Value.Trim()
+          }
+          if ($extVersion -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Invalid Visual Studio extension version: '$extVersion' (expected 3-part numeric version)."
+          }
+          "EXT_VERSION=$extVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding ascii -Append
+          Write-Host "Resolved Visual Studio extension version: $extVersion"
+
+      - name: Build and verify WowUI.VisualStudio.vsix
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\tooling\vs-wowui\build-vsix.ps1 -NoAutoRevision -VsixVersion $env:EXT_VERSION -OutputDir artifacts/release-vsix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $vsixPath = Resolve-Path 'artifacts/release-vsix/WowUI.VisualStudio.vsix'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($vsixPath)
+          try {
+            $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
+            foreach ($req in @('LICENSE', 'icon.png', 'extension.vsixmanifest')) {
+              if ($names -notcontains $req) {
+                throw "WowUI.VisualStudio.vsix is missing required Marketplace entry: $req"
+              }
+            }
+          } finally {
+            $zip.Dispose()
+          }
+
+          $publishManifest = Get-Content 'tooling/vs-wowui/publishManifest.json' -Raw | ConvertFrom-Json
+          if ($publishManifest.identity.internalName -ne 'WowUI.VisualStudio') {
+            throw 'Unexpected publishManifest.json internalName.'
+          }
+          Write-Host "Verified Visual Studio Marketplace VSIX payload and publishManifest.json."
+
+      - name: Upload Visual Studio VSIX artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: wowui-vs-vsix
+          path: artifacts/release-vsix/WowUI.VisualStudio.vsix
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish VSIX to Visual Studio Marketplace
+        shell: powershell
+        env:
+          VS_MARKETPLACE_TOKEN: ${{ secrets.VS_MARKETPLACE_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nugetRoot = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $env:USERPROFILE '.nuget\packages' }
+          $vsixPublisher = Get-ChildItem -Path (Join-Path $nugetRoot 'microsoft.vssdk.buildtools') -Recurse -Filter 'VsixPublisher.exe' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Directory.Name -eq 'bin' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+
+          if (-not $vsixPublisher) {
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+            if (Test-Path $vswhere) {
+              $vsRoot = & $vswhere -latest -prerelease -products * -property installationPath
+              if ($vsRoot) {
+                $candidate = Join-Path $vsRoot 'VSSDK\VisualStudioIntegration\Tools\Bin\VsixPublisher.exe'
+                if (Test-Path $candidate) { $vsixPublisher = $candidate }
+              }
+            }
+          }
+
+          if (-not $vsixPublisher -or -not (Test-Path $vsixPublisher)) {
+            throw 'VsixPublisher.exe not found in NuGet Microsoft.VSSDK.BuildTools cache or Visual Studio installation.'
+          }
+          Write-Host "Located VsixPublisher.exe: $vsixPublisher"
+
+          $payloadPath = (Resolve-Path 'artifacts/release-vsix/WowUI.VisualStudio.vsix').Path
+          $manifestPath = (Resolve-Path 'tooling/vs-wowui/publishManifest.json').Path
+
+          if ($env:RELEASE_DRY_RUN -eq 'true') {
+            Write-Host "[DRY RUN] Skipping Visual Studio Marketplace publish."
+            Write-Host "  would run: `"$vsixPublisher`" publish -payload `"$payloadPath`" -publishManifest `"$manifestPath`" -personalAccessToken ***"
+            exit 0
+          }
+          if ([string]::IsNullOrWhiteSpace($env:VS_MARKETPLACE_TOKEN)) {
+            Write-Host "[SKIPPED] VS_MARKETPLACE_TOKEN secret is not configured; skipping Visual Studio Marketplace publish."
+            exit 0
+          }
+
+          & $vsixPublisher publish `
+            -payload $payloadPath `
+            -publishManifest $manifestPath `
+            -personalAccessToken $env:VS_MARKETPLACE_TOKEN
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "Published WowUI.VisualStudio.vsix (v$($env:EXT_VERSION)) to Visual Studio Marketplace."

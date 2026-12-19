@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json.schemastore.org/vsix-publish",
+  "categories": [
+    "coding",
+    "programming languages"
+  ],
+  "identity": {
+    "internalName": "WowUI.VisualStudio"
+  },
+  "overview": "README.md",
+  "priceCategory": "free",
+  "publisher": "wowui",
+  "private": false,
+  "qna": true,
+  "repo": "https://github.com/joesdu/wow-ui"
+}

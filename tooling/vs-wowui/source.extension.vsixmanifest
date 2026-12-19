@@ -4,6 +4,11 @@
     <Identity Id="WowUI.VisualStudio.8f1c7a4d-9e32-4a6b-b1f8-2c5d9e0f4112" Version="0.3.2" Language="en-US" Publisher="WowUI Team" />
     <DisplayName>WowUI (.wowui) Language &amp; Live Preview</DisplayName>
     <Description xml:space="preserve">TextMate syntax highlighting, LSP v2 IntelliSense with auto-@using, C# completion, full/range/on-type formatting (; } Enter), F2 rename, folding, highlights (shared wowui-lsp), and collapsible dual-mode interactive Live Preview split pane for WowUI .wowui single-file components.</Description>
+    <MoreInfo>https://github.com/joesdu/wow-ui</MoreInfo>
+    <License>LICENSE</License>
+    <GettingStartedGuide>https://joesdu.github.io/wow-ui/</GettingStartedGuide>
+    <ReleaseNotes>https://github.com/joesdu/wow-ui/blob/main/CHANGELOG.md</ReleaseNotes>
+    <Icon>icon.png</Icon>
     <Tags>WowUI, .wowui, CSS-in-C#, NImpeller, LSP, Live Preview</Tags>
   </Metadata>
   <Installation>

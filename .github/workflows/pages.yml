@@ -1,0 +1,161 @@
+name: Deploy WowUI Pages (Skwasm Playground)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "samples/WowUI.Demo.Browser/**"
+      - "src/WowUI.Platform.Browser/**"
+      - "src/WowUI.Browser/**"
+      - "src/WowUI.Rendering.Web/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  NUGET_XMLDOC_MODE: skip
+  DOTNET_VERSION: "11.0.x"
+
+jobs:
+  build-and-deploy:
+    name: Build & Deploy Skwasm Playground
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v5
+
+      - name: Setup .NET 11 Preview SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+          dotnet-quality: preview
+
+      - name: Install .NET wasm-tools workload
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --version
+          dotnet workload install wasm-tools --skip-manifest-update
+          dotnet workload list
+
+      - name: Publish Demo.Browser for browser-wasm (Skwasm / SkiaSharp)
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet publish samples/WowUI.Demo.Browser/WowUI.Demo.Browser.csproj \
+            -c Release \
+            -p:EnableWasmTarget=true \
+            -o artifacts/wasm/publish \
+            -warnaserror \
+            -nologo
+
+      - name: Assemble _site (landing page + /playground/)
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf _site
+          mkdir -p _site/playground
+
+          git fetch --depth=1 origin gh-pages 2>/dev/null || true
+          if git rev-parse --verify origin/gh-pages >/dev/null 2>&1; then
+            for asset in .nojekyll index.html site.css layers.svg; do
+              if git cat-file -e "origin/gh-pages:${asset}" 2>/dev/null; then
+                git show "origin/gh-pages:${asset}" > "_site/${asset}"
+              fi
+            done
+          fi
+
+          if [ ! -s _site/index.html ]; then
+            cat > _site/index.html <<'EOF'
+          <!doctype html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1" />
+            <title>WowUI - Declarative C# GPU UI Framework</title>
+            <style>
+              body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #080f1c; color: #f7fbff; font-family: system-ui, -apple-system, sans-serif; }
+              main { max-width: 640px; padding: 32px; text-align: center; }
+              h1 { margin: 0 0 12px; font-size: 48px; }
+              h1 span { color: #6afad1; }
+              p { color: #b5c7de; line-height: 1.7; margin: 0 0 24px; }
+              a.cta { display: inline-block; padding: 12px 24px; border-radius: 8px; background: #6afad1; color: #081726; font-weight: 700; text-decoration: none; }
+              a.cta:hover { background: #ffffff; }
+            </style>
+          </head>
+          <body>
+            <main>
+              <h1>Wow<span>UI</span></h1>
+              <p>Cross-platform declarative UI framework for .NET 11 (Windows, macOS, Linux, Android, iOS, and WebAssembly).</p>
+              <a class="cta" href="./playground/">Launch Skwasm Playground</a>
+            </main>
+          </body>
+          </html>
+          EOF
+          fi
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          index_path = Path("_site/index.html")
+          html = index_path.read_text(encoding="utf-8")
+
+          if "./playground/" not in html or "Launch Skwasm Playground" not in html:
+              nav_link = '<a href="./playground/">Playground</a>'
+              if "<nav>" in html and nav_link not in html:
+                  html = html.replace("<nav>", "<nav>" + nav_link, 1)
+
+              cta = '<a class="start" href="./playground/">Launch Skwasm Playground</a>'
+              if '<a class="start"' in html:
+                  html = html.replace('<a class="start"', cta + "\n                " + '<a class="start"', 1)
+              elif "</main>" in html:
+                  html = html.replace("</main>", f'        <p>{cta}</p>\n    </main>', 1)
+              elif "</body>" in html:
+                  html = html.replace("</body>", f'    <p>{cta}</p>\n</body>', 1)
+              else:
+                  html += "\n" + cta + "\n"
+
+              index_path.write_text(html, encoding="utf-8")
+          PY
+
+          cp -R artifacts/wasm/publish/wwwroot/. _site/playground/
+          touch _site/.nojekyll
+
+          test -f _site/.nojekyll
+          test -s _site/index.html
+          grep -q './playground/' _site/index.html
+          grep -q 'Launch Skwasm Playground' _site/index.html
+          test -s _site/playground/index.html
+          test -s _site/playground/wowui-skwasm.js
+          test -s _site/playground/_framework/dotnet.js
+          test -s _site/playground/fonts/CascadiaCode.ttf
+          WASM_BIN=$(find _site/playground/_framework -name "dotnet.native*.wasm" | head -n 1)
+          test -s "$WASM_BIN"
+          ls -lh _site/index.html _site/playground/index.html _site/playground/wowui-skwasm.js "$WASM_BIN"
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

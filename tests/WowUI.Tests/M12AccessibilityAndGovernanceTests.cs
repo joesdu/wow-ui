@@ -1,8 +1,13 @@
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using WowUI.AntDesign;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
+using WowUI.Platform.Mobile.Ios;
 using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
+using WowUI.Rendering.Impeller;
 using WowUI.Style;
 using Xunit;
 
@@ -274,6 +279,91 @@ public sealed class M12AccessibilityAndGovernanceTests
         Assert.Contains($"{actualWowuiCount} 组 `.wowui`", componentsDoc, StringComparison.Ordinal);
         Assert.Contains($"{actualTokenCount} 组 `[DesignToken]`", componentsDoc, StringComparison.Ordinal);
         Assert.Contains($"全部 {actualTokenCount} 组 Ant Design `[DesignToken]`", componentsDoc, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ImpellerIosContract_DefaultPackageVersionMatchesCentralPackageVersion()
+    {
+        var repoRoot = FindRepoRoot();
+        var packagesDoc = XDocument.Load(Path.Combine(repoRoot, "Directory.Packages.props"));
+
+        var centralVersion = packagesDoc.Descendants()
+            .FirstOrDefault(static e => e.Name.LocalName == "AvaloniaNImpellerVersion")
+            ?.Value.Trim();
+
+        Assert.False(string.IsNullOrWhiteSpace(centralVersion));
+        Assert.Equal(ImpellerIosFrameworkContract.DefaultPackageVersion, centralVersion);
+
+        var impellerPkg = packagesDoc.Descendants()
+            .FirstOrDefault(static e =>
+                e.Name.LocalName == "PackageVersion"
+                && string.Equals(e.Attribute("Include")?.Value, "Avalonia.NImpeller", StringComparison.Ordinal));
+        Assert.NotNull(impellerPkg);
+        Assert.Equal("$(AvaloniaNImpellerVersion)", impellerPkg!.Attribute("Version")?.Value);
+    }
+
+    [Fact]
+    public void Td10_ImpellerBackendMultiLifecycle_PreservesSharedTypographySingletonWithoutDisposing()
+    {
+        var repoRoot = FindRepoRoot();
+
+        // Source-level TD-10 guard: never dispose the process-shared ImpellerTypographyContext
+        // (upstream Avalonia.NImpeller 3.50.0.7 crashes with UnmanagedCallersOnly fatal error on Dispose).
+        var fontRegistrySrc = File.ReadAllText(Path.Combine(repoRoot, "src", "WowUI.Rendering.Impeller", "ImpellerFontRegistry.cs"));
+        var backendSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "WowUI.Rendering.Impeller", "ImpellerRenderBackend.cs"));
+
+        Assert.Contains("s_sharedTypography", fontRegistrySrc, StringComparison.Ordinal);
+        Assert.DoesNotContain("s_sharedTypography.Dispose(", fontRegistrySrc, StringComparison.Ordinal);
+        Assert.DoesNotContain("s_sharedTypography?.Dispose(", fontRegistrySrc, StringComparison.Ordinal);
+        Assert.DoesNotContain("_typography.Dispose(", backendSrc, StringComparison.Ordinal);
+        Assert.DoesNotContain("_typography?.Dispose(", backendSrc, StringComparison.Ordinal);
+
+        // Runtime multi-lifecycle verification: sequentially create, measure Latin/CJK/Emoji,
+        // submit frames, and dispose multiple headless ImpellerRenderBackend instances cleanly.
+        (RenderExecutionMode Mode, FontRegistryOptions Fonts)[] lifecycles =
+        [
+            (RenderExecutionMode.SingleThreaded, FontRegistryOptions.Default),
+            (RenderExecutionMode.DualThreadPipelined, FontRegistryOptions.Default),
+            (RenderExecutionMode.SingleThreaded, FontRegistryOptions.EagerSystemFonts)
+        ];
+
+        const string latinSample = "WowUI TD-10 Typography Governance";
+        const string cjkSample = "中文排版与字体回退稳定性验证";
+        const string emojiSample = "Ship \uD83D\uDE80 \u2764\uFE0F \uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67\u200D\uD83D\uDC66";
+
+        foreach (var (mode, fonts) in lifecycles)
+        {
+            var backend = new ImpellerRenderBackend(ImpellerGraphicsApi.Vulkan, mode, fonts);
+            try
+            {
+                Assert.False(backend.IsDisposed);
+
+                var latinMetrics = backend.TextMeasurer.Measure(new TextMeasureRequest(latinSample, 16f));
+                Assert.True(latinMetrics.Width > 0f && float.IsFinite(latinMetrics.Width));
+                Assert.True(latinMetrics.Height > 0f && float.IsFinite(latinMetrics.Height));
+
+                var cjkMetrics = backend.TextMeasurer.Measure(new TextMeasureRequest(cjkSample, 16f));
+                Assert.True(cjkMetrics.Width > 0f && float.IsFinite(cjkMetrics.Width));
+                Assert.True(cjkMetrics.Height > 0f && float.IsFinite(cjkMetrics.Height));
+                Assert.True(backend.IsCjkFontLoaded);
+
+                var emojiMetrics = backend.TextMeasurer.Measure(new TextMeasureRequest(emojiSample, 16f));
+                Assert.True(emojiMetrics.Width > 0f && float.IsFinite(emojiMetrics.Width));
+                Assert.True(emojiMetrics.Height > 0f && float.IsFinite(emojiMetrics.Height));
+                Assert.True(backend.IsEmojiFontLoaded);
+
+                var displayList = new DisplayList();
+                displayList.DrawText(new LayoutRect(0f, 0f, 440f, 32f), $"{latinSample} {cjkSample} {emojiSample}", 16f, 0xFFFFFFFFu);
+                backend.SubmitFrame(displayList, 480f, 160f, 1f);
+            }
+            finally
+            {
+                backend.Dispose();
+                backend.Dispose();
+            }
+
+            Assert.True(backend.IsDisposed);
+        }
     }
 
     private static string FindRepoRoot()

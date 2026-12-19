@@ -68,9 +68,9 @@ flowchart TD
 
 ---
 
-## 1.4 仓库的 27 个可打包库包全景图
+## 1.4 仓库的 33 个可打包 NuGet 包全景图
 
-`src/` 目录下共有 28 个 `.csproj` 项目：其中 **`WowUI.LanguageServer`** 是随 IDE 扩展分发的独立 Native AOT 可执行程序（`wowui-lsp`），其余 **27 个**全部配置为锁步版本（当前 **`0.1.0-alpha.1`**）的可打包 NuGet 库包：
+`src/` 目录下共有 34 个 `.csproj` 项目：其中 **`WowUI.LanguageServer`** 是随 IDE 扩展分发的独立 Native AOT 可执行程序（`wowui-lsp`），其余 **33 个**全部配置为锁步版本（当前 **`0.2.0-beta.1`**）的可打包 NuGet 包（含 31 个 `.snupkg` 符号包、纯分析器包 `WowUI.Compiler` 与模板包 `WowUI.Templates`）：
 
 | 分层 | 包名 | 职责说明 |
 | :--- | :--- | :--- |
@@ -84,10 +84,15 @@ flowchart TD
 | **渲染层**（3） | `WowUI.Rendering.Abstractions` | `DisplayList IR`、`RenderFramePipeline`、富文本 IR、`Sdcb.SimdCodecs 2.1.0` 图像解码 |
 | | `WowUI.Rendering.Impeller` | 唯一直接引用 `Avalonia.NImpeller` 的项目，覆盖 Vulkan / Metal / OpenGL ES |
 | | `WowUI.Rendering.Web` | `SkiaWasmRenderBackend`（`SkiaSharp`）与 `WebGpuRenderBackend`（`WOW2` 协议）；**桌面 AOT 严禁引用** |
-| **平台宿主层**（4） | `WowUI.Platform.Abstractions` | 窗口、无边框标题栏选项、剪贴板、IME、无障碍、托盘、通知契约 |
+| **平台宿主层**（4） | `WowUI.Platform.Abstractions` | 窗口、无边框标题栏选项、剪贴板、文件对话框、外部拖放、IME、无障碍、托盘、通知契约 |
 | | `WowUI.Platform.Desktop` | 纯原生 `[LibraryImport]` 桌面宿主（Win32+Vulkan / Cocoa+Metal / Wayland·X11+Vulkan） |
 | | `WowUI.Platform.Mobile` | Android（Vulkan/GLES）与 iOS（Metal + `impeller.framework`）宿主（条件目标） |
 | | `WowUI.Platform.Browser` | WebAssembly 浏览器宿主（`[JSImport]` + `wowui-skwasm.js`）（条件目标） |
+| **一站式应用宿主与路由**（5） | `WowUI.Hosting` | 平台无关通用主机契约（`IWowUIBuilder`、`IWowUIDesignSystem`、`WowUIContext` 与响应式 i18n `.UseLocalization()`） |
+| | `WowUI.Desktop` | 桌面一站式宿主（`WowUIDesktopApplication`、DI/配置/日志、多窗口、手动 FPS 锁、`.UseDeveloperTools()` 与传递 `WowUI.Compiler`） |
+| | `WowUI.Mobile` | 移动端一站式宿主（`WowUIMobileApplication`、DI、触控路由、安全区/软键盘同步与传递 `WowUI.Compiler`） |
+| | `WowUI.Browser` | 浏览器 Skwasm 一站式宿主（`WowUIBrowserApplication`、DI、`rAF` 合并循环、ARIA 镜像与传递 `WowUI.Compiler`） |
+| | `WowUI.Router` | 零反射 Native AOT 声明式路由（静态路由表、路径/查询参数、嵌套 `<RouterOutlet />`、同步/异步守卫与 `.UseRouter()`） |
 | **基础控件与 UI 生态**（8） | `WowUI.Controls` | 滚动、虚拟列表、弹层定位、Portal 浮层栈、文本编辑状态机、`DeclarativeComponent` / `Ui.*`、`FontIcon` / `SvgIcon` |
 | | `WowUI.AntDesign` | Ant Design v5/v6 完整 70 组件（102 组 `.wowui` + `.wowui.cs`、57 组 `[DesignToken]`、86 图标、无边框标题栏） |
 | | `WowUI.Lucide.Icons` | 上游 Lucide `v1.94.0` 全量 2,199 个矢量图标 + 325 别名（与 AntD 解耦，三层按需树摇） |
@@ -96,14 +101,17 @@ flowchart TD
 | | `WowUI.AntDesign.Charts` | 原生 GPU 矢量图表库（37 族 / 42 个图表类，零第三方图表依赖） |
 | | `WowUI.AntDesign.X` | AI 对话 / Agent 组件库（RICH 范式 16 类组件 + `XStream`/`XRequest`/`XAgent`/`XChatController`） |
 | | `WowUI.AntDesign.Web3` | 多链 dApp 组件库（12 组件 + 6 大链族适配器 + `Web3MockAdapter`） |
-| **编译器与工程工具**（5） | `WowUI.Compiler.Core` | `.wowui` 词法/语法/AST、LESS 预处理器、CSS 属性目录、SVG 子集解析器（`netstandard2.0;net11.0`） |
+| **编译器、模板与工程工具**（6） | `WowUI.Compiler.Core` | `.wowui` 词法/语法/AST、LESS 预处理器、CSS 属性目录、SVG 子集解析器（`netstandard2.0;net11.0`） |
 | | `WowUI.Compiler` | Roslyn 增量源生成器 + 互操作分析器（`analyzers/dotnet/cs/` + `buildTransitive/WowUI.Compiler.props`） |
+| | `WowUI.Templates` | 官方 5 套 `dotnet new` 项目脚手架模板包（`wowui-desktop`、`wowui-antd`、`wowui-arc`、`wowui-mobile`、`wowui-wasm`） |
 | | `WowUI.HotReload` | Debug 双路径热重载（Release / Native AOT 静态裁剪至零开销） |
 | | `WowUI.DevTools.Protocol` | F12 调试协议 DTO（`System.Text.Json` 源生成） |
 | | `WowUI.DevTools` | F12 调试代理、盒模型叠加层、应用内调试面板 `InAppDevToolsPanel`、远程 HTTP/WS 服务 |
 
 > [!IMPORTANT]
-> **新手只需要记住 3 个起步包**：构建一个带 Ant Design 的桌面 `.wowui` 应用，只需要引用 `WowUI.AntDesign`、`WowUI.Platform.Desktop` 和 `WowUI.Compiler`。其他包（如 `WowUI.Core`、`WowUI.Reactive`、`WowUI.Style`、`WowUI.Layout`、`WowUI.Controls`、`WowUI.Mvvm`、`WowUI.Rendering.Impeller`）都会通过传递依赖自动引入。
+> **新手起步方式**：
+> - **最快方式**：运行 `dotnet new install WowUI.Templates::0.2.0-beta.1` 生成 `wowui-antd` / `wowui-desktop` 项目，仅需引用 `WowUI.Desktop` + `WowUI.AntDesign`（`WowUI.Desktop` 会自动传递 `WowUI.Compiler` 与通用主机）。
+> - **本教程底层拆解方式**：为了带你透彻理解窗口、管线与渲染循环的每一步，第 02～04 章会手工引用 `WowUI.AntDesign`、`WowUI.Platform.Desktop` 和 `WowUI.Compiler`（其余核心包通过传递依赖自动引入）。
 
 ---
 

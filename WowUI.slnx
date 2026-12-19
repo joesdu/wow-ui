@@ -2,6 +2,8 @@
   <Folder Name="/Solution Items/">
     <File Path="AGENTS.md" />
     <File Path="README.md" />
+    <File Path="LICENSE" />
+    <File Path="CHANGELOG.md" />
     <File Path="Directory.Build.props" />
     <File Path="Directory.Packages.props" />
     <File Path=".editorconfig" />
@@ -9,6 +11,8 @@
     <File Path=".gitignore" />
     <File Path=".githooks/commit-msg" />
     <File Path=".github/workflows/ci.yml" />
+    <File Path=".github/workflows/pages.yml" />
+    <File Path=".github/workflows/release.yml" />
   </Folder>
   <Folder Name="/docs/">
     <File Path="docs/ROADMAP.md" />
@@ -19,6 +23,7 @@
     <File Path="docs/VERSIONING.md" />
     <File Path="docs/BENCHMARKS_AND_AOT.md" />
     <File Path="docs/CROSS_PLATFORM.md" />
+    <File Path="docs/playground/README.md" />
   </Folder>
   <Folder Name="/build/">
     <File Path="build/verify.ps1" />

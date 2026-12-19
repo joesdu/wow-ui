@@ -726,4 +726,255 @@ public sealed partial class PackagingVerificationTests
         var crossTheme = VisualRegressionComparer.Compare(lightBmp!, darkBmp!);
         Assert.False(crossTheme.IsMatch);
     }
+
+    [Fact]
+    public void ReleaseMetadata_RootLicenseChangelogAndDirectoryBuildPropsMatchCurrentVersion()
+    {
+        var root = FindRepoRoot();
+        var propsDoc = XDocument.Load(Path.Combine(root, "Directory.Build.props"));
+        var props = propsDoc.Descendants()
+            .Where(static e => e.Parent?.Name.LocalName == "PropertyGroup")
+            .ToList();
+
+        string? GetProp(string name) => props.FirstOrDefault(e => e.Name.LocalName == name)?.Value.Trim();
+
+        var repoVersion = GetProp("Version");
+        Assert.False(string.IsNullOrWhiteSpace(repoVersion));
+        Assert.Matches(SemVer2Regex(), repoVersion!);
+
+        Assert.Equal("https://github.com/joesdu/wow-ui", GetProp("RepositoryUrl"));
+        Assert.Equal("https://joesdu.github.io/wow-ui/", GetProp("PackageProjectUrl"));
+        var releaseNotes = GetProp("PackageReleaseNotes");
+        Assert.False(string.IsNullOrWhiteSpace(releaseNotes));
+        Assert.Contains("CHANGELOG.md", releaseNotes!, StringComparison.Ordinal);
+        Assert.Contains(repoVersion!, releaseNotes!, StringComparison.Ordinal);
+
+        var licensePath = Path.Combine(root, "LICENSE");
+        Assert.True(File.Exists(licensePath), "Root LICENSE file must exist.");
+        var licenseText = File.ReadAllText(licensePath);
+        Assert.Contains("MIT License", licenseText, StringComparison.Ordinal);
+        Assert.Contains("Permission is hereby granted, free of charge", licenseText, StringComparison.Ordinal);
+
+        var changelogPath = Path.Combine(root, "CHANGELOG.md");
+        Assert.True(File.Exists(changelogPath), "Root CHANGELOG.md file must exist.");
+        var changelogText = File.ReadAllText(changelogPath);
+        Assert.Contains($"## [{repoVersion}]", changelogText, StringComparison.Ordinal);
+
+        var slnxText = File.ReadAllText(Path.Combine(root, "WowUI.slnx"));
+        Assert.Contains("Path=\"LICENSE\"", slnxText, StringComparison.Ordinal);
+        Assert.Contains("Path=\"CHANGELOG.md\"", slnxText, StringComparison.Ordinal);
+        Assert.Contains("Path=\"docs/playground/README.md\"", slnxText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ReleaseAndPagesWorkflows_ArePureAsciiWithoutBomAndContainRequiredJobs()
+    {
+        var root = FindRepoRoot();
+        var slnxText = File.ReadAllText(Path.Combine(root, "WowUI.slnx"));
+
+        // 1. GitHub Pages Skwasm Playground workflow
+        var pagesPath = Path.Combine(root, ".github", "workflows", "pages.yml");
+        Assert.True(File.Exists(pagesPath), ".github/workflows/pages.yml must exist.");
+        Assert.Contains("Path=\".github/workflows/pages.yml\"", slnxText, StringComparison.Ordinal);
+
+        var (pagesTopKeys, pagesJobs, pagesContent) = ParseAndValidateAsciiWorkflow(pagesPath);
+        Assert.Contains("name", pagesTopKeys);
+        Assert.Contains("on", pagesTopKeys);
+        Assert.Contains("permissions", pagesTopKeys);
+        Assert.Contains("concurrency", pagesTopKeys);
+        Assert.Contains("jobs", pagesTopKeys);
+        Assert.Contains("build-and-deploy", pagesJobs);
+        Assert.Contains("samples/WowUI.Demo.Browser/WowUI.Demo.Browser.csproj", pagesContent, StringComparison.Ordinal);
+        Assert.Contains("EnableWasmTarget=true", pagesContent, StringComparison.Ordinal);
+        Assert.Contains("_site/playground", pagesContent, StringComparison.Ordinal);
+        Assert.Contains("actions/configure-pages@", pagesContent, StringComparison.Ordinal);
+        Assert.Contains("actions/upload-pages-artifact@", pagesContent, StringComparison.Ordinal);
+        Assert.Contains("actions/deploy-pages@", pagesContent, StringComparison.Ordinal);
+
+        // 2. NuGet + VS Code & Visual Studio Marketplace release workflow
+        var releasePath = Path.Combine(root, ".github", "workflows", "release.yml");
+        Assert.True(File.Exists(releasePath), ".github/workflows/release.yml must exist.");
+        Assert.Contains("Path=\".github/workflows/release.yml\"", slnxText, StringComparison.Ordinal);
+
+        var (releaseTopKeys, releaseJobs, releaseContent) = ParseAndValidateAsciiWorkflow(releasePath);
+        Assert.Contains("name", releaseTopKeys);
+        Assert.Contains("on", releaseTopKeys);
+        Assert.Contains("permissions", releaseTopKeys);
+        Assert.Contains("concurrency", releaseTopKeys);
+        Assert.Contains("jobs", releaseTopKeys);
+        Assert.Contains("nuget-pack-and-publish", releaseJobs);
+        Assert.Contains("vscode-marketplace-build", releaseJobs);
+        Assert.Contains("vscode-marketplace-publish", releaseJobs);
+        Assert.Contains("vs-marketplace-build-and-publish", releaseJobs);
+        Assert.Contains("pack.ps1", releaseContent, StringComparison.Ordinal);
+        Assert.Contains("tooling/vscode-wowui", releaseContent, StringComparison.Ordinal);
+        Assert.Contains("@vscode/vsce", releaseContent, StringComparison.Ordinal);
+        Assert.Contains("tooling/vs-wowui/publishManifest.json", releaseContent, StringComparison.Ordinal);
+        Assert.Contains("VsixPublisher.exe", releaseContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MarketplaceAssets_VsCodeAndVisualStudioExtensionsAreComplete()
+    {
+        var root = FindRepoRoot();
+        ReadOnlySpan<byte> pngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
+        // 1. VS Code Marketplace extension (tooling/vscode-wowui)
+        var vscodeDir = Path.Combine(root, "tooling", "vscode-wowui");
+        var vscodeLicensePath = Path.Combine(vscodeDir, "LICENSE");
+        var vscodeChangelogPath = Path.Combine(vscodeDir, "CHANGELOG.md");
+        var vscodeIconPath = Path.Combine(vscodeDir, "icon.png");
+        var vscodePackageJsonPath = Path.Combine(vscodeDir, "package.json");
+
+        Assert.True(File.Exists(vscodeLicensePath), "tooling/vscode-wowui/LICENSE must exist.");
+        Assert.True(File.Exists(vscodeChangelogPath), "tooling/vscode-wowui/CHANGELOG.md must exist.");
+        Assert.True(File.Exists(vscodeIconPath), "tooling/vscode-wowui/icon.png must exist.");
+        Assert.Contains("MIT License", File.ReadAllText(vscodeLicensePath), StringComparison.Ordinal);
+        Assert.False(string.IsNullOrWhiteSpace(File.ReadAllText(vscodeChangelogPath)));
+
+        var vscodeIconBytes = File.ReadAllBytes(vscodeIconPath);
+        Assert.True(
+            vscodeIconBytes.AsSpan().StartsWith(pngSignature),
+            "tooling/vscode-wowui/icon.png must have a valid PNG header.");
+
+        using (var pkgDoc = JsonDocument.Parse(File.ReadAllText(vscodePackageJsonPath)))
+        {
+            var pkg = pkgDoc.RootElement;
+            Assert.False(string.IsNullOrWhiteSpace(pkg.GetProperty("publisher").GetString()));
+            Assert.Equal("MIT", pkg.GetProperty("license").GetString());
+            Assert.Equal("icon.png", pkg.GetProperty("icon").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(pkg.GetProperty("homepage").GetString()));
+            Assert.False(string.IsNullOrWhiteSpace(pkg.GetProperty("qna").GetString()));
+            Assert.False(string.IsNullOrWhiteSpace(pkg.GetProperty("repository").GetProperty("url").GetString()));
+            Assert.False(string.IsNullOrWhiteSpace(pkg.GetProperty("bugs").GetProperty("url").GetString()));
+            Assert.False(string.IsNullOrWhiteSpace(pkg.GetProperty("galleryBanner").GetProperty("color").GetString()));
+            Assert.False(string.IsNullOrWhiteSpace(pkg.GetProperty("galleryBanner").GetProperty("theme").GetString()));
+            Assert.True(pkg.GetProperty("keywords").GetArrayLength() > 0, "VS Code package.json must declare Marketplace keywords.");
+        }
+
+        // 2. Visual Studio Marketplace VSIX extension (tooling/vs-wowui)
+        var vsDir = Path.Combine(root, "tooling", "vs-wowui");
+        var vsLicensePath = Path.Combine(vsDir, "LICENSE");
+        var vsIconPath = Path.Combine(vsDir, "icon.png");
+        var vsPublishManifestPath = Path.Combine(vsDir, "publishManifest.json");
+        var vsManifestPath = Path.Combine(vsDir, "source.extension.vsixmanifest");
+
+        Assert.True(File.Exists(vsLicensePath), "tooling/vs-wowui/LICENSE must exist.");
+        Assert.True(File.Exists(vsIconPath), "tooling/vs-wowui/icon.png must exist.");
+        Assert.True(File.Exists(vsPublishManifestPath), "tooling/vs-wowui/publishManifest.json must exist.");
+        Assert.Contains("MIT License", File.ReadAllText(vsLicensePath), StringComparison.Ordinal);
+
+        var vsIconBytes = File.ReadAllBytes(vsIconPath);
+        Assert.True(
+            vsIconBytes.AsSpan().StartsWith(pngSignature),
+            "tooling/vs-wowui/icon.png must have a valid PNG header.");
+
+        using (var pubDoc = JsonDocument.Parse(File.ReadAllText(vsPublishManifestPath)))
+        {
+            var pub = pubDoc.RootElement;
+            Assert.False(string.IsNullOrWhiteSpace(pub.GetProperty("publisher").GetString()));
+            Assert.Equal("WowUI.VisualStudio", pub.GetProperty("identity").GetProperty("internalName").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(pub.GetProperty("overview").GetString()));
+            Assert.False(string.IsNullOrWhiteSpace(pub.GetProperty("priceCategory").GetString()));
+            Assert.False(string.IsNullOrWhiteSpace(pub.GetProperty("repo").GetString()));
+            Assert.True(pub.GetProperty("categories").GetArrayLength() > 0, "Visual Studio publishManifest.json must declare categories.");
+        }
+
+        XNamespace vsxNs = "http://schemas.microsoft.com/developer/vsx-schema/2011";
+        var vsManifestDoc = XDocument.Load(vsManifestPath);
+        var metadata = vsManifestDoc.Root?.Element(vsxNs + "Metadata");
+        Assert.NotNull(metadata);
+        Assert.Equal("LICENSE", metadata!.Element(vsxNs + "License")?.Value.Trim());
+        Assert.Equal("icon.png", metadata.Element(vsxNs + "Icon")?.Value.Trim());
+        Assert.False(string.IsNullOrWhiteSpace(metadata.Element(vsxNs + "MoreInfo")?.Value));
+        Assert.False(string.IsNullOrWhiteSpace(metadata.Element(vsxNs + "GettingStartedGuide")?.Value));
+        Assert.False(string.IsNullOrWhiteSpace(metadata.Element(vsxNs + "ReleaseNotes")?.Value));
+        Assert.False(string.IsNullOrWhiteSpace(metadata.Element(vsxNs + "Tags")?.Value));
+    }
+
+    private static (HashSet<string> TopLevelKeys, HashSet<string> JobKeys, string Content) ParseAndValidateAsciiWorkflow(string filePath)
+    {
+        var bytes = File.ReadAllBytes(filePath);
+        Assert.False(
+            bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF,
+            $"{filePath} must not contain a UTF-8 BOM.");
+
+        var nonAsciiIndex = Array.FindIndex(bytes, static b => b > 127);
+        Assert.True(
+            nonAsciiIndex < 0,
+            $"{filePath} must be pure ASCII, found byte 0x{bytes[Math.Max(0, nonAsciiIndex)]:X2} at offset {nonAsciiIndex}.");
+
+        var content = Encoding.ASCII.GetString(bytes);
+        var lines = content.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+
+        var inBlockScalar = false;
+        var blockIndent = 0;
+        var topLevelKeys = new HashSet<string>(StringComparer.Ordinal);
+        var jobKeys = new HashSet<string>(StringComparer.Ordinal);
+        var inJobs = false;
+
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                continue;
+            }
+
+            var trimmed = line.TrimStart(' ');
+            var indent = line.Length - trimmed.Length;
+            Assert.False(trimmed.StartsWith('\t'), $"Tab indentation is invalid in YAML ({filePath}:{i + 1}).");
+
+            if (inBlockScalar)
+            {
+                if (indent > blockIndent)
+                {
+                    continue;
+                }
+                inBlockScalar = false;
+            }
+
+            if (trimmed.StartsWith('#'))
+            {
+                continue;
+            }
+
+            var searchPos = 0;
+            while (true)
+            {
+                var openIdx = line.IndexOf("${{", searchPos, StringComparison.Ordinal);
+                if (openIdx < 0)
+                {
+                    break;
+                }
+
+                var closeIdx = line.IndexOf("}}", openIdx + 3, StringComparison.Ordinal);
+                Assert.True(closeIdx > openIdx, $"Unclosed GitHub Actions expression in {filePath}:{i + 1}: {line}");
+                searchPos = closeIdx + 2;
+            }
+
+            if (indent == 0 && trimmed.Contains(':', StringComparison.Ordinal))
+            {
+                var key = trimmed[..trimmed.IndexOf(':', StringComparison.Ordinal)].Trim();
+                topLevelKeys.Add(key);
+                inJobs = string.Equals(key, "jobs", StringComparison.Ordinal);
+            }
+            else if (inJobs && indent == 2 && trimmed.Contains(':', StringComparison.Ordinal))
+            {
+                var jobKey = trimmed[..trimmed.IndexOf(':', StringComparison.Ordinal)].Trim();
+                jobKeys.Add(jobKey);
+            }
+
+            if (trimmed.EndsWith(": |", StringComparison.Ordinal)
+                || trimmed.EndsWith(": |-", StringComparison.Ordinal)
+                || trimmed.EndsWith(": >", StringComparison.Ordinal)
+                || trimmed.EndsWith(": >-", StringComparison.Ordinal))
+            {
+                inBlockScalar = true;
+                blockIndent = indent;
+            }
+        }
+
+        return (topLevelKeys, jobKeys, content);
+    }
 }

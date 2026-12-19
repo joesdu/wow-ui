@@ -2,6 +2,7 @@ using System.Globalization;
 using WowUI.Demo.Browser;
 using WowUI.Rendering.Abstractions;
 #if BROWSER
+using WowUI.Core;
 using WowUI.Platform.Browser;
 #endif
 
@@ -27,6 +28,10 @@ var height = ParseFloatArg(args, "--height", 540f);
 var scale = ParseFloatArg(args, "--scale", 1.5f);
 var clicks = ParseIntArg(args, "--clicks", 3);
 var deterministic = Array.Exists(args, static a => string.Equals(a, "--deterministic", StringComparison.OrdinalIgnoreCase));
+var playground = Array.Exists(args, static a => string.Equals(a, "--playground", StringComparison.OrdinalIgnoreCase));
+var cultureIdx = Array.FindIndex(args, static a => string.Equals(a, "--culture", StringComparison.OrdinalIgnoreCase));
+var requestedCulture = cultureIdx >= 0 && cultureIdx + 1 < args.Length ? args[cultureIdx + 1] : null;
+var enablePlayground = playground && !deterministic;
 
 FontRegistryOptions? fontOptions = null;
 if (deterministic)
@@ -50,7 +55,18 @@ if (deterministic)
     };
 }
 
-using var host = new BrowserShowcaseHost(width, height, scale, fontOptions: fontOptions, deterministicTelemetry: deterministic);
+using var host = new BrowserShowcaseHost(
+    width,
+    height,
+    scale,
+    fontOptions: fontOptions,
+    deterministicTelemetry: deterministic,
+    enablePlayground: enablePlayground);
+
+if (enablePlayground && !string.IsNullOrWhiteSpace(requestedCulture))
+{
+    host.SetCulture(requestedCulture);
+}
 
 for (var i = 0; i < clicks; i++)
 {
@@ -118,6 +134,26 @@ if (!string.IsNullOrWhiteSpace(snapshotPath))
     return 0;
 }
 
+if (enablePlayground)
+{
+    Console.WriteLine(string.Format(
+        CultureInfo.InvariantCulture,
+        "[Demo.Browser] PASS | Backend={0} | LightNonBg={1}/{2} (Colors={3}) | DarkNonBg={4}/{5} (Colors={6}) | LightFrameCmds={7} | DarkFrameCmds={8} | Clicks={9} | Playground=True | Culture={10} | Direction={11}",
+        host.SkiaBackend.BackendName,
+        lightStats.NonBackgroundPixels,
+        lightStats.TotalPixels,
+        lightStats.DistinctColors,
+        darkStats.NonBackgroundPixels,
+        darkStats.TotalPixels,
+        darkStats.DistinctColors,
+        lightFrame.DrawCommands,
+        darkFrame.DrawCommands,
+        host.App.ClickCount.Peek(),
+        host.CurrentCulture,
+        host.CurrentDirection));
+    return 0;
+}
+
 Console.WriteLine(string.Format(
     CultureInfo.InvariantCulture,
     "[Demo.Browser] PASS | Backend={0} | LightNonBg={1}/{2} (Colors={3}) | DarkNonBg={4}/{5} (Colors={6}) | LightFrameCmds={7} | DarkFrameCmds={8} | Clicks={9}",
@@ -163,7 +199,7 @@ static int ParseIntArg(string[] argv, string flag, int fallback)
 static async Task<int> RunBrowserInteractiveAsync()
 {
     var (initW, initH, initDpr) = WasmBrowserJsHost.ReadInitialViewport();
-    var host = new BrowserShowcaseHost(initW, initH, initDpr);
+    var host = new BrowserShowcaseHost(initW, initH, initDpr, enablePlayground: true);
     var rafPending = false;
     var fontLoaded = false;
 
@@ -173,14 +209,17 @@ static async Task<int> RunBrowserInteractiveAsync()
         var themeName = host.IsDarkTheme ? "Dark" : "Light";
         var clicks = host.App.ClickCount.Peek();
         var inspector = host.App.IsInspectorOn.Peek() ? "On" : "Off";
+        var dirLabel = host.CurrentDirection == LayoutDirection.Rtl ? "RTL" : "LTR";
         var mode = host.SkiaBackend.IsWebGl2Active
             ? "WebGL2 GPU"
             : (host.PlatformHost.JsHost.SupportsWebGl2 ? "Skia WASM -> WebGL2 Blit" : "Skia WASM -> 2D Blit");
         var status = string.Format(
             CultureInfo.InvariantCulture,
-            "WowUI WASM ({0}) | Theme: {1} | Clicks: {2} | Overlay: {3} | Font: {4} | Frames: {5} ({6:F2}ms)",
+            "WowUI Skwasm ({0}) | Theme: {1} | Locale: {2} ({3}) | Clicks: {4} | Overlay: {5} | Font: {6} | Frames: {7} ({8:F2}ms)",
             mode,
             themeName,
+            host.CurrentCulture,
+            dirLabel,
             clicks,
             inspector,
             fontLoaded ? "CascadiaCode" : "Default",

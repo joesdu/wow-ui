@@ -10,7 +10,34 @@ const STRICT_SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const MAX_INT32 = 2147483647;
 // Shared UTC 2020-01-01T00:00:00Z epoch with tooling/vs-wowui (valid through year 2088 within Int32).
 const AUTO_VERSION_EPOCH_SECONDS = 1577836800;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const VALID_TARGET_PLATFORMS = new Set([
+  'win32-x64',
+  'win32-arm64',
+  'linux-x64',
+  'linux-arm64',
+  'linux-armhf',
+  'alpine-x64',
+  'alpine-arm64',
+  'darwin-x64',
+  'darwin-arm64',
+  'web',
+  'universal'
+]);
 let lastAutoPatch = 0;
+
+function normalizeTargetPlatform(target) {
+  if (target === undefined || target === null || String(target).trim().length === 0) {
+    return null;
+  }
+  const normalized = String(target).trim().toLowerCase();
+  if (!VALID_TARGET_PLATFORMS.has(normalized)) {
+    throw new Error(
+      `Invalid --target platform '${target}'. Allowed values: ${Array.from(VALID_TARGET_PLATFORMS).join(', ')}.`
+    );
+  }
+  return normalized;
+}
 
 function parseStrictThreePartSemver(versionText, label) {
   const text = String(versionText ?? '').trim();
@@ -113,7 +140,7 @@ function createZipArchive(entries) {
     // Central Directory Header (46 bytes + filename)
     const centralHeader = Buffer.alloc(46);
     centralHeader.writeUInt32LE(0x02014b50, 0);
-    centralHeader.writeUInt16LE(20, 4); // version made by
+    centralHeader.writeUInt16LE(entry.executable ? ((3 << 8) | 20) : 20, 4); // version made by (Unix 2.0 when executable)
     centralHeader.writeUInt16LE(20, 6); // version needed
     centralHeader.writeUInt16LE(0x0800, 8); // UTF-8 flag
     centralHeader.writeUInt16LE(method, 10);
@@ -127,7 +154,7 @@ function createZipArchive(entries) {
     centralHeader.writeUInt16LE(0, 32); // comment length
     centralHeader.writeUInt16LE(0, 34); // disk number start
     centralHeader.writeUInt16LE(0, 36); // internal attrs
-    centralHeader.writeUInt32LE(0, 38); // external attrs
+    centralHeader.writeUInt32LE(entry.executable ? ((0o100755 << 16) >>> 0) : 0, 38); // external attrs
     centralHeader.writeUInt32LE(offset, 42);
 
     centralParts.push(centralHeader, nameBytes);
@@ -156,43 +183,124 @@ function xmlEscape(value) {
     .replace(/"/g, '&quot;');
 }
 
-function buildContentTypesXml(bundledServerZipPath) {
-  let extra = '';
-  if (bundledServerZipPath) {
-    const ext = path.extname(bundledServerZipPath).replace(/^\./, '');
+const BASE_CONTENT_TYPES = new Map([
+  ['json', 'application/json'],
+  ['code-snippets', 'application/json'],
+  ['js', 'application/javascript'],
+  ['md', 'text/markdown'],
+  ['png', 'image/png'],
+  ['vsixmanifest', 'text/xml']
+]);
+
+function inferExtraContentType(ext) {
+  switch (ext) {
+    case 'xml':
+    case 'config':
+      return 'text/xml';
+    case 'txt':
+      return 'text/plain';
+    case 'svg':
+      return 'image/svg+xml';
+    default:
+      return 'application/octet-stream';
+  }
+}
+
+function buildContentTypesXml(extraZipPaths) {
+  const pathList = Array.isArray(extraZipPaths)
+    ? extraZipPaths
+    : (extraZipPaths ? [extraZipPaths] : []);
+
+  const extraDefaults = new Map();
+  const overrides = new Map([
+    ['/extension/LICENSE', 'text/plain']
+  ]);
+
+  for (const rawPath of pathList) {
+    if (!rawPath) continue;
+    const norm = String(rawPath).replace(/\\/g, '/').replace(/^\/+/, '');
+    const ext = path.extname(norm).replace(/^\./, '').toLowerCase();
     if (ext.length > 0) {
-      extra = `\n  <Default Extension="${xmlEscape(ext)}" ContentType="application/octet-stream"/>`;
+      if (!BASE_CONTENT_TYPES.has(ext) && !extraDefaults.has(ext)) {
+        extraDefaults.set(ext, inferExtraContentType(ext));
+      }
     } else {
-      extra = `\n  <Override PartName="/${xmlEscape(bundledServerZipPath)}" ContentType="application/octet-stream"/>`;
+      overrides.set(`/${norm}`, 'application/octet-stream');
     }
   }
+
+  const lines = [];
+  for (const [ext, contentType] of BASE_CONTENT_TYPES.entries()) {
+    lines.push(`  <Default Extension="${xmlEscape(ext)}" ContentType="${xmlEscape(contentType)}"/>`);
+  }
+  for (const ext of Array.from(extraDefaults.keys()).sort()) {
+    lines.push(`  <Default Extension="${xmlEscape(ext)}" ContentType="${xmlEscape(extraDefaults.get(ext))}"/>`);
+  }
+  for (const partName of Array.from(overrides.keys()).sort()) {
+    lines.push(`  <Override PartName="${xmlEscape(partName)}" ContentType="${xmlEscape(overrides.get(partName))}"/>`);
+  }
+
   return `<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="json" ContentType="application/json"/>
-  <Default Extension="code-snippets" ContentType="application/json"/>
-  <Default Extension="js" ContentType="application/javascript"/>
-  <Default Extension="md" ContentType="text/markdown"/>
-  <Default Extension="vsixmanifest" ContentType="text/xml"/>${extra}
+${lines.join('\n')}
 </Types>
 `;
 }
 
-function buildVsixManifest(pkg) {
+function buildVsixManifest(pkg, options = {}) {
   const categories = (pkg.categories || []).join(',');
+  const tags = (pkg.keywords || []).join(',');
+  const targetPlatform = normalizeTargetPlatform(options.targetPlatform);
+  const targetPlatformAttr = targetPlatform ? ` TargetPlatform="${xmlEscape(targetPlatform)}"` : '';
+
+  const repoUrl = typeof pkg.repository === 'string' ? pkg.repository : (pkg.repository?.url || '');
+  const bugsUrl = typeof pkg.bugs === 'string' ? pkg.bugs : (pkg.bugs?.url || '');
+  const homepageUrl = pkg.homepage || '';
+
+  const properties = [
+    `<Property Id="Microsoft.VisualStudio.Code.Engine" Value="${xmlEscape(pkg.engines?.vscode || '^1.95.0')}" />`,
+    '<Property Id="Microsoft.VisualStudio.Code.ExtensionDependencies" Value="" />',
+    '<Property Id="Microsoft.VisualStudio.Code.ExtensionPack" Value="" />',
+    '<Property Id="Microsoft.VisualStudio.Code.ExtensionKind" Value="workspace" />'
+  ];
+
+  if (pkg.galleryBanner?.color) {
+    properties.push(`<Property Id="Microsoft.VisualStudio.Services.Branding.Color" Value="${xmlEscape(pkg.galleryBanner.color)}" />`);
+  }
+  if (pkg.galleryBanner?.theme) {
+    properties.push(`<Property Id="Microsoft.VisualStudio.Services.Branding.Theme" Value="${xmlEscape(pkg.galleryBanner.theme)}" />`);
+  }
+  if (repoUrl) {
+    properties.push(`<Property Id="Microsoft.VisualStudio.Services.Links.Source" Value="${xmlEscape(repoUrl)}" />`);
+    properties.push(`<Property Id="Microsoft.VisualStudio.Services.Links.GitHub" Value="${xmlEscape(repoUrl)}" />`);
+  }
+  if (homepageUrl) {
+    properties.push(`<Property Id="Microsoft.VisualStudio.Services.Links.Getstarted" Value="${xmlEscape(homepageUrl)}" />`);
+    properties.push(`<Property Id="Microsoft.VisualStudio.Services.Links.Learn" Value="${xmlEscape(homepageUrl)}" />`);
+  }
+  if (bugsUrl) {
+    properties.push(`<Property Id="Microsoft.VisualStudio.Services.Links.Support" Value="${xmlEscape(bugsUrl)}" />`);
+  }
+  if (pkg.qna === 'marketplace') {
+    properties.push('<Property Id="Microsoft.VisualStudio.Services.EnableMarketplaceQnA" Value="true" />');
+  }
+  properties.push('<Property Id="Microsoft.VisualStudio.Services.GitHubFlavoredMarkdown" Value="true" />');
+
+  const tagsLine = tags.length > 0 ? `\n    <Tags>${xmlEscape(tags)}</Tags>` : '';
+
   return `<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
-    <Identity Language="en-US" Id="${xmlEscape(pkg.name)}" Version="${xmlEscape(pkg.version)}" Publisher="${xmlEscape(pkg.publisher)}" />
+    <Identity Language="en-US" Id="${xmlEscape(pkg.name)}" Version="${xmlEscape(pkg.version)}" Publisher="${xmlEscape(pkg.publisher)}"${targetPlatformAttr} />
     <DisplayName>${xmlEscape(pkg.displayName || pkg.name)}</DisplayName>
-    <Description xml:space="preserve">${xmlEscape(pkg.description || '')}</Description>
+    <Description xml:space="preserve">${xmlEscape(pkg.description || '')}</Description>${tagsLine}
     <Categories>${xmlEscape(categories)}</Categories>
     <GalleryFlags>Public</GalleryFlags>
     <Properties>
-      <Property Id="Microsoft.VisualStudio.Code.Engine" Value="${xmlEscape(pkg.engines?.vscode || '^1.95.0')}" />
-      <Property Id="Microsoft.VisualStudio.Code.ExtensionDependencies" Value="" />
-      <Property Id="Microsoft.VisualStudio.Code.ExtensionPack" Value="" />
-      <Property Id="Microsoft.VisualStudio.Code.ExtensionKind" Value="workspace" />
+      ${properties.join('\n      ')}
     </Properties>
+    <License>extension/LICENSE</License>
+    <Icon>extension/icon.png</Icon>
   </Metadata>
   <Installation>
     <InstallationTarget Id="Microsoft.VisualStudio.Code" />
@@ -201,9 +309,44 @@ function buildVsixManifest(pkg) {
   <Assets>
     <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" />
     <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true" />
+    <Asset Type="Microsoft.VisualStudio.Services.Content.Changelog" Path="extension/CHANGELOG.md" Addressable="true" />
+    <Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE" Addressable="true" />
+    <Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/icon.png" Addressable="true" />
   </Assets>
 </PackageManifest>
 `;
+}
+
+function collectDirectoryFiles(rootDir, baseDir = rootDir, acc = []) {
+  const dirEntries = fs.readdirSync(baseDir, { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name));
+  for (const dirent of dirEntries) {
+    const fullPath = path.join(baseDir, dirent.name);
+    if (dirent.isDirectory()) {
+      collectDirectoryFiles(rootDir, fullPath, acc);
+    } else if (dirent.isFile()) {
+      const relPath = path.relative(rootDir, fullPath).replace(/\\/g, '/');
+      acc.push({ fullPath, relPath });
+    }
+  }
+  return acc;
+}
+
+function shouldMarkExecutable(fullPath, zipPath) {
+  const baseName = path.basename(zipPath).toLowerCase();
+  const ext = path.extname(baseName);
+  if (ext === '' && (baseName === 'wowui-lsp' || baseName === 'wowui-preview-host')) {
+    return true;
+  }
+  try {
+    const stat = fs.statSync(fullPath);
+    if (process.platform !== 'win32' && (stat.mode & 0o111) !== 0) {
+      return true;
+    }
+  } catch {
+    // Ignore stat errors; caller validates existence separately.
+  }
+  return false;
 }
 
 function readZipArchive(vsixBuffer) {
@@ -263,6 +406,7 @@ function packageVsix(options = {}) {
   const pkgPath = path.join(EXTENSION_DIR, 'package.json');
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
   const effectiveVersion = resolvePackageVersion(pkg.version, options);
+  const targetPlatform = normalizeTargetPlatform(options.targetPlatform);
   const packagedPkg = { ...pkg, version: effectiveVersion };
 
   // Enforce canonical grammar and language-configuration byte-identity before packaging
@@ -291,24 +435,50 @@ function packageVsix(options = {}) {
     'previewClient.js',
     'previewPanel.js',
     'README.md',
+    'CHANGELOG.md',
+    'LICENSE',
+    'icon.png',
     'language-configuration.json',
     'syntaxes/wowui.tmLanguage.json',
     'snippets/wowui.code-snippets'
   ];
 
+  const extraZipPaths = [];
   let bundledServerZipPath = null;
+  let resolvedLspPath = null;
   if (options.bundleLspPath !== undefined && options.bundleLspPath !== null && String(options.bundleLspPath).trim().length > 0) {
-    const resolvedLsp = path.resolve(String(options.bundleLspPath));
-    if (!fs.existsSync(resolvedLsp) || !fs.statSync(resolvedLsp).isFile()) {
-      throw new Error(`Bundled LSP executable not found: ${resolvedLsp}`);
+    resolvedLspPath = path.resolve(String(options.bundleLspPath));
+    if (!fs.existsSync(resolvedLspPath) || !fs.statSync(resolvedLspPath).isFile()) {
+      throw new Error(`Bundled LSP executable not found: ${resolvedLspPath}`);
     }
-    bundledServerZipPath = `extension/server/${path.basename(resolvedLsp)}`;
-    options = { ...options, bundleLspPath: resolvedLsp };
+    bundledServerZipPath = `extension/server/${path.basename(resolvedLspPath)}`;
+    extraZipPaths.push(bundledServerZipPath);
+  }
+
+  const bundledPreviewEntries = [];
+  if (options.bundlePreviewDir !== undefined && options.bundlePreviewDir !== null && String(options.bundlePreviewDir).trim().length > 0) {
+    const resolvedPreviewDir = path.resolve(String(options.bundlePreviewDir));
+    if (!fs.existsSync(resolvedPreviewDir) || !fs.statSync(resolvedPreviewDir).isDirectory()) {
+      throw new Error(`Bundled preview directory not found: ${resolvedPreviewDir}`);
+    }
+    const collected = collectDirectoryFiles(resolvedPreviewDir);
+    if (collected.length === 0) {
+      throw new Error(`Bundled preview directory is empty: ${resolvedPreviewDir}`);
+    }
+    for (const file of collected) {
+      const zipPath = `extension/preview/${file.relPath}`;
+      bundledPreviewEntries.push({
+        zipPath,
+        fullPath: file.fullPath,
+        executable: shouldMarkExecutable(file.fullPath, zipPath)
+      });
+      extraZipPaths.push(zipPath);
+    }
   }
 
   const entries = [
-    { zipPath: '[Content_Types].xml', data: buildContentTypesXml(bundledServerZipPath) },
-    { zipPath: 'extension.vsixmanifest', data: buildVsixManifest(packagedPkg) },
+    { zipPath: '[Content_Types].xml', data: buildContentTypesXml(extraZipPaths) },
+    { zipPath: 'extension.vsixmanifest', data: buildVsixManifest(packagedPkg, { targetPlatform }) },
     { zipPath: 'extension/package.json', data: Buffer.from(`${JSON.stringify(packagedPkg, null, 2)}\n`, 'utf8') }
   ];
 
@@ -323,17 +493,29 @@ function packageVsix(options = {}) {
     });
   }
 
-  if (bundledServerZipPath) {
+  if (bundledServerZipPath && resolvedLspPath) {
     entries.push({
       zipPath: bundledServerZipPath,
-      data: fs.readFileSync(options.bundleLspPath)
+      data: fs.readFileSync(resolvedLspPath),
+      executable: shouldMarkExecutable(resolvedLspPath, bundledServerZipPath)
+    });
+  }
+
+  for (const prev of bundledPreviewEntries) {
+    entries.push({
+      zipPath: prev.zipPath,
+      data: fs.readFileSync(prev.fullPath),
+      executable: prev.executable
     });
   }
 
   const archiveBuffer = createZipArchive(entries);
+  const defaultFileName = targetPlatform
+    ? `${pkg.name}-${targetPlatform}-${effectiveVersion}.vsix`
+    : `${pkg.name}-${effectiveVersion}.vsix`;
   const outputPath = options.outputPath
     ? path.resolve(options.outputPath)
-    : path.join(EXTENSION_DIR, `${pkg.name}-${effectiveVersion}.vsix`);
+    : path.join(EXTENSION_DIR, defaultFileName);
 
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   fs.writeFileSync(outputPath, archiveBuffer);
@@ -348,6 +530,9 @@ function packageVsix(options = {}) {
     'extension/previewClient.js',
     'extension/previewPanel.js',
     'extension/README.md',
+    'extension/CHANGELOG.md',
+    'extension/LICENSE',
+    'extension/icon.png',
     'extension/language-configuration.json',
     'extension/syntaxes/wowui.tmLanguage.json',
     'extension/snippets/wowui.code-snippets'
@@ -355,14 +540,24 @@ function packageVsix(options = {}) {
   if (bundledServerZipPath) {
     requiredInArchive.push(bundledServerZipPath);
   }
+  for (const prev of bundledPreviewEntries) {
+    requiredInArchive.push(prev.zipPath);
+  }
   for (const req of requiredInArchive) {
     if (!unpacked.has(req)) {
       throw new Error(`VSIX verification failed: missing entry '${req}'.`);
     }
   }
+  const archivedIcon = unpacked.get('extension/icon.png');
+  if (!archivedIcon || archivedIcon.length < 24 || !archivedIcon.subarray(0, 8).equals(PNG_SIGNATURE)) {
+    throw new Error('VSIX verification failed: extension/icon.png is not a valid PNG image.');
+  }
   const contentTypesXml = unpacked.get('[Content_Types].xml').toString('utf8');
   if (/Extension="\./.test(contentTypesXml)) {
     throw new Error('VSIX verification failed: [Content_Types].xml Default Extension attributes must not start with a leading period (ECMA-376).');
+  }
+  if (!contentTypesXml.includes('Extension="png" ContentType="image/png"') || !contentTypesXml.includes('PartName="/extension/LICENSE"')) {
+    throw new Error('VSIX verification failed: [Content_Types].xml missing required image/png or /extension/LICENSE entries.');
   }
   const archivedPkg = JSON.parse(unpacked.get('extension/package.json').toString('utf8'));
   const archivedManifestXml = unpacked.get('extension.vsixmanifest').toString('utf8');
@@ -372,9 +567,16 @@ function packageVsix(options = {}) {
   if (!archivedManifestXml.includes(`Version="${xmlEscape(effectiveVersion)}"`)) {
     throw new Error(`VSIX verification failed: extension.vsixmanifest missing expected Version="${effectiveVersion}".`);
   }
+  if (!archivedManifestXml.includes('<Icon>extension/icon.png</Icon>') || !archivedManifestXml.includes('<License>extension/LICENSE</License>')) {
+    throw new Error('VSIX verification failed: extension.vsixmanifest missing <Icon> or <License> metadata elements.');
+  }
+  if (targetPlatform && !archivedManifestXml.includes(`TargetPlatform="${xmlEscape(targetPlatform)}"`)) {
+    throw new Error(`VSIX verification failed: extension.vsixmanifest missing expected TargetPlatform="${targetPlatform}".`);
+  }
 
   return {
     version: effectiveVersion,
+    targetPlatform,
     outputPath,
     sizeBytes: archiveBuffer.length,
     entries: Array.from(unpacked.keys())
@@ -385,6 +587,8 @@ if (require.main === module) {
   const args = process.argv.slice(2);
   let outputPath = null;
   let bundleLspPath = null;
+  let bundlePreviewDir = null;
+  let targetPlatform = null;
   let version = null;
   let autoVersion = true;
   for (let i = 0; i < args.length; i++) {
@@ -400,6 +604,18 @@ if (require.main === module) {
         process.exit(1);
       }
       bundleLspPath = args[++i];
+    } else if (args[i] === '--bundle-preview') {
+      if (!args[i + 1]) {
+        console.error('Error: --bundle-preview requires a directory containing WowUI.PreviewHost binaries.');
+        process.exit(1);
+      }
+      bundlePreviewDir = args[++i];
+    } else if (args[i] === '--target') {
+      if (!args[i + 1]) {
+        console.error('Error: --target requires a VS Code target platform (e.g. win32-x64, linux-x64, darwin-arm64).');
+        process.exit(1);
+      }
+      targetPlatform = args[++i];
     } else if (args[i] === '--version') {
       if (!args[i + 1]) {
         console.error('Error: --version requires a 3-part SemVer string (e.g. 0.3.2).');
@@ -415,8 +631,9 @@ if (require.main === module) {
   }
 
   try {
-    const result = packageVsix({ outputPath, bundleLspPath, version, autoVersion });
-    console.log(`Packaged VSIX: ${result.outputPath} (v${result.version}, ${result.sizeBytes} bytes, ${result.entries.length} entries)`);
+    const result = packageVsix({ outputPath, bundleLspPath, bundlePreviewDir, targetPlatform, version, autoVersion });
+    const targetTag = result.targetPlatform ? `, target=${result.targetPlatform}` : '';
+    console.log(`Packaged VSIX: ${result.outputPath} (v${result.version}${targetTag}, ${result.sizeBytes} bytes, ${result.entries.length} entries)`);
     for (const entry of result.entries) {
       console.log(`  - ${entry}`);
     }
@@ -426,4 +643,12 @@ if (require.main === module) {
   }
 }
 
-module.exports = { packageVsix, readZipArchive, createZipArchive, resolvePackageVersion };
+module.exports = {
+  packageVsix,
+  readZipArchive,
+  createZipArchive,
+  resolvePackageVersion,
+  buildContentTypesXml,
+  buildVsixManifest,
+  VALID_TARGET_PLATFORMS
+};

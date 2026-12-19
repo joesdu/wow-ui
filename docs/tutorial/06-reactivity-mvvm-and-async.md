@@ -55,7 +55,7 @@ scheduler.FlushFrame();
 处理搜索框防抖、节流点击、定时器采样等流式场景时，给 **`G:\work\NoteDesk\NoteDesk.csproj`** 追加 `WowUI.Reactive.R3`：
 
 ```xml
-<PackageReference Include="WowUI.Reactive.R3" Version="0.1.0-alpha.1" />
+<PackageReference Include="WowUI.Reactive.R3" Version="0.2.0-beta.1" />
 ```
 
 为每个窗口创建一个独立的 `WowUiR3FrameProvider(scheduler)`——它**零 `ThreadPool` 依赖**，在桌面 Native AOT 与单线程 WebAssembly 上行为完全一致：

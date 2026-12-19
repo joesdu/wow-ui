@@ -49,7 +49,7 @@ git config core.hooksPath .githooks
 
 ## 2.2 理解当前支持的两种包安装方式
 
-因为 WowUI 当前处于 **`0.1.0-alpha.1`** 阶段，仓库尚未把包发布到公共 `nuget.org`。因此实际支持两种安装方式：
+WowUI 当前处于 **`0.2.0-beta.1`** 预发布阶段（已提供 33 个锁步 NuGet 包与官方脚手架模板 `dotnet new install WowUI.Templates::0.2.0-beta.1`）。本教程演示最贴近离线/源码开发的两种安装方式：
 
 | 方式 | 适用场景 | 优点 |
 | :--- | :--- | :--- |
@@ -63,7 +63,7 @@ git config core.hooksPath .githooks
 
 ## 2.3 方式 A（推荐）：打包本地 NuGet 源并创建 `NoteDesk` 项目
 
-### 步骤 1：运行打包脚本生成 27 个 `.nupkg`
+### 步骤 1：运行打包脚本生成 33 个 `.nupkg`
 
 在仓库根目录 `G:\wow-ui` 执行：
 
@@ -73,9 +73,9 @@ git config core.hooksPath .githooks
 
 该脚本会依次执行 3 件事：
 
-1. 对 `WowUI.slnx` 运行 `dotnet pack -c Release -warnaserror`，把所有 27 个库包（含 26 个 `.snupkg` 符号包，`WowUI.Compiler` 为纯分析器包无 `.snupkg`）输出到 **`G:\wow-ui\artifacts\nupkgs\`**。
-2. 逐包校验元数据、`README.md`、`MIT` 许可证，以及 `WowUI.Compiler` 中的 `analyzers/dotnet/cs/WowUI.Compiler.dll` 与 `buildTransitive/WowUI.Compiler.props`。
-3. 在仓库外的临时目录创建一个独立 `.NET 11` 消费者项目，验证不手写 `<AdditionalFiles>` 也能编译运行 `.wowui` 组件与 `[DesignToken]` 源生成器。
+1. 对 `WowUI.slnx` 运行 `dotnet pack -c Release -warnaserror`，把所有 33 个 NuGet 包（含 31 个 `.snupkg` 符号包，`WowUI.Compiler` 纯分析器包与 `WowUI.Templates` 模板包无 `.snupkg`）输出到 **`G:\wow-ui\artifacts\nupkgs\`**。
+2. 逐包校验元数据、`README.md`、`MIT` 许可证、`WowUI.Compiler` 中的 `analyzers/dotnet/cs/WowUI.Compiler.dll` 与 `buildTransitive/WowUI.Compiler.props`，以及 `WowUI.Templates` 中的全部 5 套模板清单。
+3. 在仓库外的临时目录执行独立 `.NET 11` 消费者烟雾测试与 5 套 `dotnet new` 模板隔离蜂巢构建校验，验证不手写 `<AdditionalFiles>` 也能编译运行 `.wowui` 组件与 `[DesignToken]` 源生成器。
 
 **预期成功结果**：
 
@@ -85,7 +85,7 @@ git config core.hooksPath .githooks
 PACK PASSED
 ```
 
-且你能在 `G:\wow-ui\artifacts\nupkgs\` 中看到 `WowUI.AntDesign.0.1.0-alpha.1.nupkg`、`WowUI.Platform.Desktop.0.1.0-alpha.1.nupkg`、`WowUI.Compiler.0.1.0-alpha.1.nupkg` 等全部 **27 个** `.nupkg` 文件。
+且你能在 `G:\wow-ui\artifacts\nupkgs\` 中看到 `WowUI.AntDesign.0.2.0-beta.1.nupkg`、`WowUI.Platform.Desktop.0.2.0-beta.1.nupkg`、`WowUI.Compiler.0.2.0-beta.1.nupkg`、`WowUI.Templates.0.2.0-beta.1.nupkg` 等全部 **33 个** `.nupkg` 文件。
 
 > [!TIP]
 > 如果你只为了快速重新打包而暂时跳过临时消费者测试，可以加上 `-SkipSmokeTest` 参数：`.\build\pack.ps1 -SkipSmokeTest`。
@@ -140,11 +140,11 @@ Set-Location G:\work\NoteDesk
 
   <ItemGroup>
     <!-- Ant Design v5/v6 组件库（自动传递 WowUI.Controls / Core / Reactive / Mvvm / Style / Layout） -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.1.0-alpha.1" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.2.0-beta.1" />
     <!-- 桌面原生窗口与 Avalonia.NImpeller（Vulkan / Metal / Wayland·X11）渲染后端 -->
-    <PackageReference Include="WowUI.Platform.Desktop" Version="0.1.0-alpha.1" />
+    <PackageReference Include="WowUI.Platform.Desktop" Version="0.2.0-beta.1" />
     <!-- Roslyn 增量源生成器（内置 buildTransitive/WowUI.Compiler.props） -->
-    <PackageReference Include="WowUI.Compiler" Version="0.1.0-alpha.1" />
+    <PackageReference Include="WowUI.Compiler" Version="0.2.0-beta.1" />
   </ItemGroup>
 </Project>
 ```
@@ -161,9 +161,9 @@ Set-Location G:\work\NoteDesk
 你也可以用 CLI 命令直接安装或追加包（同样会自动走 `nuget.config` 里的 `local-wowui`）：
 
 ```powershell
-dotnet add package WowUI.AntDesign --version 0.1.0-alpha.1
-dotnet add package WowUI.Platform.Desktop --version 0.1.0-alpha.1
-dotnet add package WowUI.Compiler --version 0.1.0-alpha.1
+dotnet add package WowUI.AntDesign --version 0.2.0-beta.1
+dotnet add package WowUI.Platform.Desktop --version 0.2.0-beta.1
+dotnet add package WowUI.Compiler --version 0.2.0-beta.1
 ```
 
 ### 步骤 4：编写最小自检 `Program.cs` 并运行
@@ -263,7 +263,7 @@ dotnet run
 
 | 现象 | 原因与解决方法 |
 | :--- | :--- |
-| `NU1101: 找不到包 WowUI.AntDesign` | 未执行 `.\build\pack.ps1`，或 `nuget.config` 的 `local-wowui` 路径不正确；检查该目录下是否存在 `WowUI.AntDesign.0.1.0-alpha.1.nupkg` |
+| `NU1101: 找不到包 WowUI.AntDesign` | 未执行 `.\build\pack.ps1`，或 `nuget.config` 的 `local-wowui` 路径不正确；检查该目录下是否存在 `WowUI.AntDesign.0.2.0-beta.1.nupkg` |
 | `NETSDK1045: 当前 .NET SDK 不支持将 .NET 11.0 设置为目标` | 本机 SDK 低于 11.0；请安装 `.NET 11 SDK (11.0.100+)` |
 | 报错 `SeedTokenPatch` 找不到 | 忘记引用 `WowUI.Compiler` 包（它是 `[DesignToken]` 和 `.wowui` 的 Roslyn 源生成器） |
 | `dotnet publish -p:PublishTrimmed=true` 报 `NETSDK1124` | 在含源生成器的仓库内勿用全局 `-p:PublishTrimmed=true`；改用 `-p:WowUIVerifyTrimmed=true` 或 `-p:WowUICompilationMode=TrimmedJit` |
