@@ -199,7 +199,7 @@ public sealed class ChartRenderContext
 /// legend series toggling, GPU <see cref="VectorPathTable"/> binding with deterministic
 /// zero-leak unmount cleanup, and hover/click hit-testing with live tooltip cards.
 /// </summary>
-public abstract class ChartCanvasBase : DeclarativeComponent
+public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponent
 {
     private static readonly ComponentStyleKey ChartStyleKey = ComponentStyleKey.Register("WowAntChart");
 
@@ -227,6 +227,8 @@ public abstract class ChartCanvasBase : DeclarativeComponent
     private readonly NodeRef _stageRef = new();
     private readonly NodeRef _tooltipRef = new();
     private ThemeConfig? _themeConfig;
+    private bool _hasExplicitTheme;
+    private bool _hasExplicitPatch;
     private VectorPathLayer[] _lastRenderedLayers = [];
     private ChartHitRegion[] _hitRegions = [];
     private NodeId _canvasNode = NodeId.None;
@@ -290,6 +292,7 @@ public abstract class ChartCanvasBase : DeclarativeComponent
         set
         {
             _themeConfig = value;
+            _hasExplicitTheme = value is not null;
             _themeSig.Value = ThemeEngine.Resolve(value);
         }
     }
@@ -298,14 +301,22 @@ public abstract class ChartCanvasBase : DeclarativeComponent
     public ResolvedTheme CurrentTheme
     {
         get => _themeSig.Value;
-        set => _themeSig.Value = value;
+        set
+        {
+            _hasExplicitTheme = true;
+            _themeSig.Value = value;
+        }
     }
 
     /// <summary>Optional component-level <see cref="ChartThemeTokenPatch"/> overrides.</summary>
     public ChartThemeTokenPatch ChartTokenPatch
     {
         get => _tokenPatchSig.Value;
-        set => _tokenPatchSig.Value = value;
+        set
+        {
+            _hasExplicitPatch = value.HasAnyOverride;
+            _tokenPatchSig.Value = value;
+        }
     }
 
     /// <summary>Resolved <see cref="ChartThemeToken"/> derived from <see cref="CurrentTheme"/> and <see cref="ChartTokenPatch"/>.</summary>
@@ -344,12 +355,32 @@ public abstract class ChartCanvasBase : DeclarativeComponent
     /// <summary>Applies <paramref name="theme"/> to both chart chrome stylesheets and GPU vector geometry.</summary>
     public new void ApplyTheme(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache)
     {
+        _hasExplicitTheme = true;
         _themeSig.Value = theme;
         base.ApplyTheme(arena, in theme, cache);
     }
 
+    void IThemeableComponent.ApplyTheme(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache)
+        => ApplyTheme(arena, in theme, cache);
+
     /// <summary>Updates the chart's active resolved theme without requiring an external <see cref="StyleSheetCache"/>.</summary>
-    public void ApplyTheme(in ResolvedTheme theme) => _themeSig.Value = theme;
+    public void ApplyTheme(in ResolvedTheme theme)
+    {
+        _hasExplicitTheme = true;
+        _themeSig.Value = theme;
+    }
+
+    internal void SyncAmbientTheme(in ResolvedTheme theme, in ChartThemeTokenPatch patch)
+    {
+        if (!_hasExplicitTheme)
+        {
+            _themeSig.Value = theme;
+        }
+        if (!_hasExplicitPatch)
+        {
+            _tokenPatchSig.Value = patch;
+        }
+    }
 
     /// <summary>Toggles visibility of <paramref name="seriesKey"/> and reactively rebuilds the chart.</summary>
     public bool ToggleSeries(string seriesKey)
@@ -741,6 +772,22 @@ public abstract class ChartCanvasBase : DeclarativeComponent
 
                 owner.DetachCanvas(node);
             }));
+
+            // Subscribe to ambient ChartConfigContext (if hosted via UseAntDesignCharts) before building geometry
+            // so initial and updated host themes automatically repaint chart chrome and GPU vector paths.
+            if (ChartConfigContext.TryGetForNode(arena, node) is { } ambientChart)
+            {
+                disposables.Add(new ReactiveEffect(() =>
+                {
+                    var nextTheme = ambientChart.ThemeSignal.Value;
+                    var nextPatch = ambientChart.TokenPatchSignal.Value;
+                    _ = ReactiveScheduler.RunUntracked(() =>
+                    {
+                        owner.SyncAmbientTheme(in nextTheme, in nextPatch);
+                        return (byte)0;
+                    });
+                }, scheduler));
+            }
 
             disposables.Add(new ReactiveEffect(() =>
             {

@@ -30,6 +30,9 @@ public sealed class XConfigContext
         internal set => _xTokenPatch.Value = value;
     }
 
+    /// <summary>Updates <see cref="XTokenPatch"/> dynamically, notifying mounted Ant Design X components and host design systems.</summary>
+    public void UpdateTokenPatch(in XThemeTokenPatch patch) => _xTokenPatch.Value = patch;
+
     /// <summary>Active localization strings for Ant Design X components.</summary>
     public XLocale Locale { get; internal set; }
 

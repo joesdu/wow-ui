@@ -36,6 +36,13 @@ public readonly record struct BrowserAriaPatch(
     float Width,
     float Height);
 
+/// <summary>Serialized metadata for a file chosen via the browser HTML <c>&lt;input type="file"&gt;</c> picker.</summary>
+public readonly record struct BrowserSelectedFilePayload(
+    string Name,
+    long SizeBytes,
+    string? ContentType,
+    string? Path);
+
 /// <summary>AOT-safe source-generated JSON serialization context for browser JS interop payloads.</summary>
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
@@ -43,6 +50,8 @@ public readonly record struct BrowserAriaPatch(
 [JsonSerializable(typeof(BrowserAriaPatch))]
 [JsonSerializable(typeof(BrowserAriaPatch[]))]
 [JsonSerializable(typeof(IReadOnlyList<BrowserAriaPatch>))]
+[JsonSerializable(typeof(BrowserSelectedFilePayload))]
+[JsonSerializable(typeof(BrowserSelectedFilePayload[]))]
 internal sealed partial class BrowserInteropJsonContext : JsonSerializerContext;
 
 /// <summary>
@@ -139,6 +148,17 @@ public interface IBrowserJsHost
 
     /// <summary>Updates the PWA/browser app badge via <c>navigator.setAppBadge</c>/<c>clearAppBadge</c>.</summary>
     bool SetAppBadgeCount(int count) => false;
+
+    /// <summary>Opens the browser's native file/directory picker (<c>&lt;input type="file"&gt;</c>).</summary>
+    ValueTask<IReadOnlyList<SelectedFileInfo>> OpenFilePickerAsync(
+        string accept,
+        bool allowMultiple,
+        bool selectDirectory,
+        CancellationToken cancellationToken = default)
+        => ValueTask.FromResult<IReadOnlyList<SelectedFileInfo>>(Array.Empty<SelectedFileInfo>());
+
+    /// <summary>Triggers a browser file download (<c>&lt;a download&gt;</c>) for save-file flows.</summary>
+    bool SaveFileDownload(string suggestedFileName, string? contentType = null, byte[]? contentBytes = null) => false;
 }
 
 /// <summary>
@@ -152,6 +172,8 @@ public sealed class InMemoryBrowserJsHost : IBrowserJsHost
     private readonly Dictionary<string, (string Title, string Body, string? IconUrl, bool Silent)> _activeNotifications = new(StringComparer.Ordinal);
     private readonly List<BrowserAriaPatch[]> _appliedAriaBatches = new();
     private readonly List<LayoutRect> _imeCaretHistory = new();
+    private readonly Queue<IReadOnlyList<SelectedFileInfo>> _queuedFilePickerResults = new();
+    private readonly List<(string FileName, string? ContentType, byte[]? ContentBytes)> _saveDownloads = new();
     private int _nextRafId = 1;
     private string? _clipboardText;
     private NotificationPermissionStatus _notificationPermission = NotificationPermissionStatus.NotDetermined;
@@ -224,6 +246,25 @@ public sealed class InMemoryBrowserJsHost : IBrowserJsHost
 
     /// <summary>Most recently applied PWA badge count.</summary>
     public int LastAppBadgeCount { get; private set; }
+
+    /// <summary>Number of file/folder picker invocations.</summary>
+    public int FilePickerRequestCount { get; private set; }
+
+    /// <summary>Most recent HTML <c>accept</c> attribute passed to <see cref="OpenFilePickerAsync"/>.</summary>
+    public string? LastFilePickerAccept { get; private set; }
+
+    /// <summary>Most recent <c>allowMultiple</c> flag passed to <see cref="OpenFilePickerAsync"/>.</summary>
+    public bool LastFilePickerAllowMultiple { get; private set; }
+
+    /// <summary>Most recent <c>selectDirectory</c> flag passed to <see cref="OpenFilePickerAsync"/>.</summary>
+    public bool LastFilePickerSelectDirectory { get; private set; }
+
+    /// <summary>All file save downloads triggered via <see cref="SaveFileDownload"/>.</summary>
+    public IReadOnlyList<(string FileName, string? ContentType, byte[]? ContentBytes)> SaveDownloads => _saveDownloads;
+
+    /// <summary>Queues a deterministic file picker result for the next <see cref="OpenFilePickerAsync"/> call.</summary>
+    public void EnqueueFilePickerResult(params SelectedFileInfo[] files)
+        => _queuedFilePickerResults.Enqueue(files ?? Array.Empty<SelectedFileInfo>());
 
     /// <summary>Configures the simulated <c>Notification.permission</c> value for tests.</summary>
     public void SetMockNotificationPermission(NotificationPermissionStatus status) => _notificationPermission = status;
@@ -400,6 +441,34 @@ public sealed class InMemoryBrowserJsHost : IBrowserJsHost
     public bool SetAppBadgeCount(int count)
     {
         LastAppBadgeCount = Math.Max(0, count);
+        return true;
+    }
+
+    /// <inheritdoc />
+    public ValueTask<IReadOnlyList<SelectedFileInfo>> OpenFilePickerAsync(
+        string accept,
+        bool allowMultiple,
+        bool selectDirectory,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FilePickerRequestCount++;
+        LastFilePickerAccept = accept;
+        LastFilePickerAllowMultiple = allowMultiple;
+        LastFilePickerSelectDirectory = selectDirectory;
+
+        if (_queuedFilePickerResults.Count > 0)
+        {
+            return ValueTask.FromResult(_queuedFilePickerResults.Dequeue());
+        }
+        return ValueTask.FromResult<IReadOnlyList<SelectedFileInfo>>(Array.Empty<SelectedFileInfo>());
+    }
+
+    /// <inheritdoc />
+    public bool SaveFileDownload(string suggestedFileName, string? contentType = null, byte[]? contentBytes = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(suggestedFileName);
+        _saveDownloads.Add((suggestedFileName, contentType, contentBytes));
         return true;
     }
 
@@ -587,6 +656,12 @@ public static partial class BrowserWasmJsNative
 
     [JSImport("setAppBadgeCount", ModuleName)]
     internal static partial bool SetAppBadgeCount(int count);
+
+    [JSImport("openFilePicker", ModuleName)]
+    internal static partial Task<string?> OpenFilePickerAsync(string accept, bool allowMultiple, bool selectDirectory);
+
+    [JSImport("saveFileDownload", ModuleName)]
+    internal static partial bool SaveFileDownload(string suggestedFileName, string contentType, string base64Content);
 
     internal static BrowserPlatformHost? ActiveHost { get; set; }
 
@@ -816,6 +891,45 @@ public sealed class WasmBrowserJsHost : IBrowserJsHost
     /// <inheritdoc />
     public bool SetAppBadgeCount(int count)
         => BrowserWasmJsNative.SetAppBadgeCount(Math.Max(0, count));
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<SelectedFileInfo>> OpenFilePickerAsync(
+        string accept,
+        bool allowMultiple,
+        bool selectDirectory,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var json = await BrowserWasmJsNative.OpenFilePickerAsync(accept ?? string.Empty, allowMultiple, selectDirectory)
+            .ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return Array.Empty<SelectedFileInfo>();
+        }
+
+        var payloads = JsonSerializer.Deserialize(json, BrowserInteropJsonContext.Default.BrowserSelectedFilePayloadArray);
+        if (payloads is not { Length: > 0 })
+        {
+            return Array.Empty<SelectedFileInfo>();
+        }
+
+        var results = new SelectedFileInfo[payloads.Length];
+        for (var i = 0; i < payloads.Length; i++)
+        {
+            var item = payloads[i];
+            var path = string.IsNullOrWhiteSpace(item.Path) ? item.Name : item.Path;
+            results[i] = new SelectedFileInfo(path, item.Name, item.SizeBytes);
+        }
+        return results;
+    }
+
+    /// <inheritdoc />
+    public bool SaveFileDownload(string suggestedFileName, string? contentType = null, byte[]? contentBytes = null)
+    {
+        if (string.IsNullOrWhiteSpace(suggestedFileName)) return false;
+        var base64 = contentBytes is { Length: > 0 } ? Convert.ToBase64String(contentBytes) : string.Empty;
+        return BrowserWasmJsNative.SaveFileDownload(suggestedFileName, contentType ?? "application/octet-stream", base64);
+    }
 
     private static NotificationPermissionStatus ParseBrowserPermission(string? permission) => permission switch
     {

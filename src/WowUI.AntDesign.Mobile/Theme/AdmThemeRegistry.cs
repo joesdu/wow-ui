@@ -142,4 +142,54 @@ public static partial class AdmThemeRegistry
         coordinator.RegisterComponentType<AdmThemeToken>(AdmNoticeBar.StyleKey, AdmNoticeBar.GenerateStyles);
         coordinator.RegisterComponentType<AdmThemeToken>(AdmConfigProvider.StyleKey, AdmConfigProvider.GenerateStyles);
     }
+
+    /// <summary>
+    /// Registers all 15 Roslyn-compiled <c>.wowui</c> Ant Design Mobile v5 scoped stylesheets into
+    /// <paramref name="arena"/> for <paramref name="theme"/> using <paramref name="cache"/> with zero reflection.
+    /// </summary>
+    public static void RegisterAllWowUiSheets(
+        NodeArena arena,
+        in ResolvedTheme theme,
+        StyleSheetCache cache,
+        in AdmThemeTokenPatch patch = default)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(cache);
+
+        var alias = theme.Alias;
+        var token = AdmThemeToken.FromAlias(in alias, in patch);
+        var hash = patch.GetHash();
+
+        RegisterSheet(arena, in theme, in token, hash, cache, AdmButton.StyleKey, AdmButton.GenerateStyles);
+        RegisterSheet(arena, in theme, in token, hash, cache, AdmSafeArea.StyleKey, AdmSafeArea.GenerateStyles);
+        RegisterSheet(arena, in theme, in token, hash, cache, AdmNavBar.StyleKey, AdmNavBar.GenerateStyles);
+        RegisterSheet(arena, in theme, in token, hash, cache, AdmTabBar.StyleKey, AdmTabBar.GenerateStyles);
+        RegisterSheet(arena, in theme, in token, hash, cache, AdmCard.StyleKey, AdmCard.GenerateStyles);
+        RegisterSheet(arena, in theme, in token, hash, cache, AdmList.StyleKey, AdmList.GenerateStyles);
+        RegisterSheet(arena, in theme, in token, hash, cache, AdmTag.StyleKey, AdmTag.GenerateStyles);
+        RegisterSheet(arena, in theme, in token, hash, cache, AdmInput.StyleKey, AdmInput.GenerateStyles);
+        RegisterSheet(arena, in theme, in token, hash, cache, AdmSwitch.StyleKey, AdmSwitch.GenerateStyles);
+        RegisterSheet(arena, in theme, in token, hash, cache, AdmActionSheet.StyleKey, AdmActionSheet.GenerateStyles);
+        RegisterSheet(arena, in theme, in token, hash, cache, AdmDialog.StyleKey, AdmDialog.GenerateStyles);
+        RegisterSheet(arena, in theme, in token, hash, cache, AdmToast.StyleKey, AdmToast.GenerateStyles);
+        RegisterSheet(arena, in theme, in token, hash, cache, AdmBadge.StyleKey, AdmBadge.GenerateStyles);
+        RegisterSheet(arena, in theme, in token, hash, cache, AdmNoticeBar.StyleKey, AdmNoticeBar.GenerateStyles);
+        RegisterSheet(arena, in theme, in token, hash, cache, AdmConfigProvider.StyleKey, AdmConfigProvider.GenerateStyles);
+    }
+
+    private static void RegisterSheet(
+        NodeArena arena,
+        in ResolvedTheme theme,
+        in AdmThemeToken token,
+        uint patchHash,
+        StyleSheetCache cache,
+        ComponentStyleKey key,
+        TokenStyleFactory<AdmThemeToken> factory)
+    {
+        var handle = cache.GetOrCreate(in theme, key, in token, patchHash, factory);
+        if (cache.TryGetSheet(handle, out var sheet) && sheet is not null)
+        {
+            StyleResolver.RegisterScopedStyleSheet(arena, sheet);
+        }
+    }
 }

@@ -1,6 +1,7 @@
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Layout;
+using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -73,6 +74,15 @@ public sealed class WowUIContext
 
     /// <summary>Optional inherited text color applied to <see cref="Root"/>; set by the active design system.</summary>
     public ColorRgba? Foreground { get; set; }
+
+    /// <summary>Most recently resolved theme applied by a primary design system, allowing companion libraries (e.g. Charts) to stay in sync without hard coupling.</summary>
+    public ResolvedTheme? ActiveTheme { get; set; }
+
+    /// <summary>Shared <see cref="StyleSheetCache"/> published by the primary design system, if any.</summary>
+    public StyleSheetCache? ActiveStyleCache { get; set; }
+
+    /// <summary>Native or host-provided file/folder dialog service for this window.</summary>
+    public IFileDialogService FileDialogs { get; set; } = UnsupportedFileDialogService.Instance;
 
     /// <summary>True when a theme re-application is pending.</summary>
     public bool IsThemeInvalidated => _themeInvalidated;

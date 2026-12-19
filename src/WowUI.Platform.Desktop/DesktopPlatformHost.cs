@@ -20,6 +20,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
     private readonly IAccessibilityBridge _accessibilityBridge;
     private readonly ISystemTrayIcon _systemTray;
     private readonly INotificationCenter _notifications;
+    private readonly IFileDialogService _fileDialogs;
     private readonly UiDispatcher _dispatcher;
     private readonly IDisposable? _disposableImeBridge;
     private IDisposable? _surfaceProvider;
@@ -33,6 +34,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
         _accessibilityBridge = new InMemoryAccessibilityBridge();
         _systemTray = new InMemorySystemTrayIcon();
         _notifications = new InMemoryNotificationCenter();
+        _fileDialogs = new InMemoryFileDialogService();
         _dispatcher = new UiDispatcher();
         CurrentMetrics = new WindowMetrics(width, height, scaleFactor, new SafeAreaInsets(0, 0, 0, 0));
     }
@@ -43,7 +45,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
         IImeBridge imeBridge,
         IAccessibilityBridge accessibilityBridge,
         ISystemTrayIcon systemTray,
-        INotificationCenter notifications)
+        INotificationCenter notifications,
+        IFileDialogService fileDialogs)
     {
         _nativeWindow = window;
         _win32Window = window as Win32NativeWindow;
@@ -52,6 +55,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
         _accessibilityBridge = accessibilityBridge;
         _systemTray = systemTray;
         _notifications = notifications;
+        _fileDialogs = fileDialogs;
         _dispatcher = new UiDispatcher(wakeUiLoop: window.PostWakeUp, uiThreadId: window.UiThreadId);
         _disposableImeBridge = imeBridge as IDisposable;
 
@@ -97,7 +101,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
                 new Win32ImeBridge(win32),
                 accessibility,
                 tray,
-                notifications);
+                notifications,
+                new Win32FileDialogService(win32.Hwnd));
         }
 
         if (OperatingSystem.IsMacOS())
@@ -109,7 +114,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
                 new MacOsImeBridge(macWindow),
                 new MacOsAccessibilityBridge(),
                 new MacOsSystemTrayIcon(title),
-                new MacOsNotificationCenter());
+                new MacOsNotificationCenter(),
+                new MacOsFileDialogService());
         }
 
         if (OperatingSystem.IsLinux())
@@ -124,7 +130,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
                     new LinuxImeBridge(LinuxImeProtocol.WaylandTextInputV3, wlWindow),
                     new LinuxAccessibilityBridge(),
                     new LinuxSystemTrayIcon(title),
-                    new LinuxNotificationCenter(title));
+                    new LinuxNotificationCenter(title),
+                    new LinuxFileDialogService());
             }
 
             if (session.Backend == LinuxDisplayServer.X11)
@@ -136,7 +143,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
                     new LinuxImeBridge(LinuxImeProtocol.Xim, x11Window),
                     new LinuxAccessibilityBridge(),
                     new LinuxSystemTrayIcon(title),
-                    new LinuxNotificationCenter(title));
+                    new LinuxNotificationCenter(title),
+                    new LinuxFileDialogService());
             }
 
             throw new PlatformNotSupportedException(
@@ -153,7 +161,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
         IImeBridge? imeBridge = null,
         IAccessibilityBridge? accessibilityBridge = null,
         ISystemTrayIcon? systemTray = null,
-        INotificationCenter? notifications = null)
+        INotificationCenter? notifications = null,
+        IFileDialogService? fileDialogs = null)
     {
         ArgumentNullException.ThrowIfNull(window);
         return new DesktopPlatformHost(
@@ -162,7 +171,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
             imeBridge ?? new InMemoryImeBridge(),
             accessibilityBridge ?? new InMemoryAccessibilityBridge(),
             systemTray ?? new InMemorySystemTrayIcon(),
-            notifications ?? new InMemoryNotificationCenter());
+            notifications ?? new InMemoryNotificationCenter(),
+            fileDialogs ?? new InMemoryFileDialogService());
     }
 
     /// <summary>Win32 window instance when running on Windows (preserved for Win32 API backwards compatibility).</summary>
@@ -180,6 +190,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
     public IUiDispatcher Dispatcher => _dispatcher;
     public ISystemTrayIcon SystemTray => _systemTray;
     public INotificationCenter Notifications => _notifications;
+    public IFileDialogService FileDialogs => _fileDialogs;
 
     public TargetPlatformKind Platform =>
         _nativeWindow is not null ? _nativeWindow.Platform :

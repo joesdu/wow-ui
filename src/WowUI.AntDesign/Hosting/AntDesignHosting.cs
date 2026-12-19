@@ -67,13 +67,14 @@ public sealed class AntDesignSystem : IWowUIDesignSystem
         var mountScope = AntConfigContext.Push(context.Arena, ambient);
         var subtreeScope = AntConfigContext.RegisterSubtreeScope(context.Arena, context.Root, ambient);
 
+        var themeScheduler = (_provider.Theme as Signal<ResolvedTheme>)?.Scheduler ?? context.Scheduler;
         var initialized = false;
         var themeEffect = new ReactiveEffect(() =>
         {
             _ = _provider.Theme.Value;
             if (initialized) context.InvalidateTheme();
             initialized = true;
-        }, context.Scheduler);
+        }, themeScheduler);
 
         return new ActionDisposable(() =>
         {
@@ -87,6 +88,8 @@ public sealed class AntDesignSystem : IWowUIDesignSystem
     {
         ArgumentNullException.ThrowIfNull(context);
         var theme = ReactiveScheduler.RunUntracked(() => _provider.Theme.Value);
+        context.ActiveTheme = theme;
+        context.ActiveStyleCache = _provider.StyleCache;
         context.Animations.ApplyThemeMotion(in theme);
         context.ClearColorRgba = theme.Alias.ColorBgLayout.Packed;
         context.Background = theme.Alias.ColorBgLayout;

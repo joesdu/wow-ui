@@ -1,4 +1,5 @@
 using WowUI.Core;
+using WowUI.Platform.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.ArcDesign;
@@ -10,9 +11,25 @@ namespace WowUI.ArcDesign;
 public partial class ArcAvatarUpload
 {
     private NodeId _imageNode = NodeId.None;
+    private WowUI.Reactive.ReactiveScheduler? _mountedScheduler;
 
     /// <summary>Underlying <see cref="ElementTag.Image"/> node when <see cref="ImageUrl"/> is set.</summary>
     public NodeId ImageNode => _imageNode;
+
+    /// <summary>
+    /// Optional native or mock <see cref="IFileDialogService"/> used when <see cref="OnPickFile"/> is not set.
+    /// Defaults to the host's ambient service registered via <see cref="FileDialogAmbient"/> for the active window.
+    /// </summary>
+    public IFileDialogService? FileDialogService { get; set; }
+
+    /// <summary>Accepted image file filter string (defaults to common image extensions).</summary>
+    public string? Accept { get; set; } = ".png,.jpg,.jpeg,.webp,.gif,.bmp";
+
+    /// <summary>Optional title displayed in the native system file picker dialog.</summary>
+    public string? DialogTitle { get; set; }
+
+    /// <summary>Optional callback invoked after the user picks an image file via <see cref="IFileDialogService"/>.</summary>
+    public Action<SelectedFileInfo>? OnFileSelected { get; set; }
 
     /// <summary>True when <see cref="ImageUrl"/> is non-empty.</summary>
     public bool HasImage => !string.IsNullOrWhiteSpace(ImageUrl);
@@ -36,12 +53,84 @@ public partial class ArcAvatarUpload
         ? "Uploading..."
         : (HasImage ? "Change" : "Upload");
 
-    /// <summary>Triggers the file picker callback if interactive.</summary>
+    /// <summary>Triggers <see cref="OnPickFile"/> or opens the active <see cref="IFileDialogService"/> if interactive.</summary>
     public void PickFile()
     {
         if (Disabled || Uploading) return;
-        OnPickFile?.Invoke();
+        if (OnPickFile is not null)
+        {
+            OnPickFile.Invoke();
+            return;
+        }
+
+        var service = ResolveFileDialogService();
+        if (service is { IsSupported: true })
+        {
+            UiAsyncRuntime.ObserveTask(PickFileAsync());
+        }
     }
+
+    /// <summary>
+    /// Opens the configured or ambient <see cref="IFileDialogService"/> to pick a single avatar image,
+    /// updates <see cref="ImageUrl"/> to the chosen path, and invokes <see cref="OnFileSelected"/>.
+    /// </summary>
+    public async Task<SelectedFileInfo?> PickFileAsync(CancellationToken cancellationToken = default)
+    {
+        if (Disabled || Uploading) return null;
+
+        var service = ResolveFileDialogService();
+        if (service is not { IsSupported: true })
+        {
+            return null;
+        }
+
+        var picked = await service.ShowOpenFileDialogAsync(
+            new OpenFileDialogOptions
+            {
+                Title = DialogTitle,
+                AllowMultiple = false,
+                Filters = FileDialogFilter.FromAcceptString(Accept)
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (picked.Count == 0)
+        {
+            return null;
+        }
+
+        var selected = picked[0];
+        void CommitToUi()
+        {
+            ImageUrl = selected.Path;
+            OnFileSelected?.Invoke(selected);
+        }
+
+        if (_mountedScheduler is { } sched && !sched.CheckAccess())
+        {
+            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            sched.PostToFrame(() =>
+            {
+                try
+                {
+                    CommitToUi();
+                    tcs.TrySetResult();
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+            });
+            await tcs.Task.ConfigureAwait(false);
+        }
+        else
+        {
+            CommitToUi();
+        }
+
+        return selected;
+    }
+
+    private IFileDialogService? ResolveFileDialogService()
+        => FileDialogService ?? FileDialogAmbient.TryGet(MountedArena);
 
     /// <summary>Triggers the avatar removal callback if interactive and an image is present.</summary>
     public void Remove()
@@ -57,6 +146,8 @@ public partial class ArcAvatarUpload
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
+        _mountedScheduler = WowUI.Reactive.ReactiveScheduler.Current;
+        disposables.Add(new ActionDisposable(() => _mountedScheduler = null));
         ApplyRootSemantics(ctx.Arena, rootNode, role: SemanticsRole.Group, name: "Avatar Upload", isEnabled: !Disabled);
         BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
     }

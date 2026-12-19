@@ -687,6 +687,113 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
     }
   }
 
+  function openFilePicker(accept = '', allowMultiple = false, selectDirectory = false) {
+    if (!doc || typeof doc.createElement !== 'function') {
+      return Promise.resolve('[]');
+    }
+
+    return new Promise((resolve) => {
+      const input = doc.createElement('input');
+      input.type = 'file';
+      if (accept) input.accept = String(accept);
+      if (allowMultiple) input.multiple = true;
+      if (selectDirectory) {
+        input.webkitdirectory = true;
+        input.setAttribute?.('webkitdirectory', '');
+      }
+      if (input.style) {
+        input.style.position = 'fixed';
+        input.style.left = '-9999px';
+        input.style.top = '-9999px';
+        input.style.opacity = '0';
+      }
+
+      let settled = false;
+      const finish = (filesList) => {
+        if (settled) return;
+        settled = true;
+        if (input.parentNode && typeof input.parentNode.removeChild === 'function') {
+          input.parentNode.removeChild(input);
+        }
+        const items = [];
+        if (filesList && filesList.length > 0) {
+          for (let i = 0; i < filesList.length; i++) {
+            const file = filesList[i];
+            if (!file) continue;
+            items.push({
+              name: String(file.name ?? ''),
+              sizeBytes: Number(file.size ?? 0),
+              contentType: file.type ? String(file.type) : null,
+              path: String(file.webkitRelativePath || file.name || ''),
+            });
+          }
+        }
+        resolve(JSON.stringify(items));
+      };
+
+      input.addEventListener?.('change', () => finish(input.files));
+      input.addEventListener?.('cancel', () => finish([]));
+
+      const mountTarget = doc.body ?? parentHost;
+      if (mountTarget && typeof mountTarget.appendChild === 'function') {
+        mountTarget.appendChild(input);
+      }
+      if (typeof input.click === 'function') {
+        input.click();
+      } else {
+        finish([]);
+      }
+    });
+  }
+
+  function saveFileDownload(suggestedFileName, contentType = 'application/octet-stream', base64Content = '') {
+    if (!doc || typeof doc.createElement !== 'function' || !suggestedFileName) {
+      return false;
+    }
+
+    try {
+      let bytes = new Uint8Array(0);
+      if (base64Content && typeof atob === 'function') {
+        const binary = atob(String(base64Content));
+        bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+      }
+
+      const urlApi = win?.URL ?? (typeof URL !== 'undefined' ? URL : null);
+      const BlobCtor = win?.Blob ?? (typeof Blob !== 'undefined' ? Blob : null);
+      let objectUrl = '';
+      if (urlApi && typeof urlApi.createObjectURL === 'function' && typeof BlobCtor === 'function') {
+        const blob = new BlobCtor([bytes], { type: String(contentType || 'application/octet-stream') });
+        objectUrl = urlApi.createObjectURL(blob);
+      }
+
+      const anchor = doc.createElement('a');
+      anchor.download = String(suggestedFileName);
+      anchor.href = objectUrl || `data:${String(contentType || 'application/octet-stream')};base64,${String(base64Content || '')}`;
+      if (anchor.style) {
+        anchor.style.display = 'none';
+      }
+      const mountTarget = doc.body ?? parentHost;
+      if (mountTarget && typeof mountTarget.appendChild === 'function') {
+        mountTarget.appendChild(anchor);
+      }
+      if (typeof anchor.click === 'function') {
+        anchor.click();
+      }
+      if (anchor.parentNode && typeof anchor.parentNode.removeChild === 'function') {
+        anchor.parentNode.removeChild(anchor);
+      }
+      if (objectUrl && urlApi && typeof urlApi.revokeObjectURL === 'function') {
+        urlApi.revokeObjectURL(objectUrl);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   // Wire DOM listeners cleanly so dispose() removes every single handler.
   const cleanups = [];
   function listen(target, type, handler) {
@@ -831,6 +938,8 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
     dismissNotification,
     clearNotifications,
     setAppBadgeCount,
+    openFilePicker,
+    saveFileDownload,
     dispose,
   };
 }
@@ -890,6 +999,8 @@ export function registerWasmImports(setModuleImports, host) {
     dismissNotification: (id) => host.dismissNotification(id),
     clearNotifications: () => host.clearNotifications(),
     setAppBadgeCount: (count) => host.setAppBadgeCount(count),
+    openFilePicker: (accept, allowMultiple, selectDirectory) => host.openFilePicker(accept, allowMultiple, selectDirectory),
+    saveFileDownload: (name, contentType, base64Content) => host.saveFileDownload(name, contentType, base64Content),
     supportsWebGl2: () => host.supportsWebGl2(),
     getViewportWidth: () => host.getViewportWidth(),
     getViewportHeight: () => host.getViewportHeight(),

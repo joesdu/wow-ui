@@ -1,4 +1,5 @@
 using WowUI.Core;
+using WowUI.Platform.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
@@ -54,6 +55,7 @@ public sealed class AntUploadRequestContext
 /// <summary>Ant Design v5 Upload (<c>AntUpload.wowui</c> + <c>AntUpload.wowui.cs</c>).</summary>
 public partial class AntUpload
 {
+    private static long s_nextPickedUid;
     private readonly ScopedState<AntUploadFile[]> _files = new(Array.Empty<AntUploadFile>());
     private WowUI.Reactive.ReactiveScheduler? _mountedScheduler;
 
@@ -62,6 +64,18 @@ public partial class AntUpload
 
     /// <summary>Optional file picker provider invoked on trigger click; returned files are automatically passed to <see cref="AddFile"/>.</summary>
     public Func<IReadOnlyList<AntUploadFile>?>? FileSelector { get; set; }
+
+    /// <summary>
+    /// Optional native or mock <see cref="IFileDialogService"/> invoked when <see cref="FileSelector"/> is not set.
+    /// Defaults to the host's ambient service registered via <see cref="FileDialogAmbient"/> for the active window.
+    /// </summary>
+    public IFileDialogService? FileDialogService { get; set; }
+
+    /// <summary>When <see langword="true"/>, opens a directory/folder picker instead of a file picker.</summary>
+    public bool Directory { get; set; }
+
+    /// <summary>Optional title displayed in the native system file/folder picker dialog.</summary>
+    public string? DialogTitle { get; set; }
 
     /// <summary>Current managed file list.</summary>
     public IReadOnlyList<AntUploadFile> FileList
@@ -116,7 +130,10 @@ public partial class AntUpload
         return true;
     }
 
-    /// <summary>Handles clicking the upload trigger area, invoking <see cref="OnTriggerClick"/> and optional <see cref="FileSelector"/>.</summary>
+    /// <summary>
+    /// Handles clicking the upload trigger area, invoking <see cref="OnTriggerClick"/>, then
+    /// <see cref="FileSelector"/> (if provided) or the active <see cref="IFileDialogService"/>.
+    /// </summary>
     public void TriggerSelect()
     {
         if (Disabled) return;
@@ -132,8 +149,122 @@ public partial class AntUpload
                     _ = AddFile(picked[i]);
                 }
             }
+            return;
+        }
+
+        var dialogService = ResolveFileDialogService();
+        if (dialogService is { IsSupported: true })
+        {
+            UiAsyncRuntime.ObserveTask(PickFilesAsync());
         }
     }
+
+    /// <summary>
+    /// Opens the configured or ambient <see cref="IFileDialogService"/> (respecting <see cref="Accept"/>,
+    /// <see cref="Multiple"/>, and <see cref="Directory"/>) and adds all accepted selections via <see cref="AddFile"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<AntUploadFile>> PickFilesAsync(CancellationToken cancellationToken = default)
+    {
+        if (Disabled) return Array.Empty<AntUploadFile>();
+
+        var service = ResolveFileDialogService();
+        if (service is not { IsSupported: true })
+        {
+            return Array.Empty<AntUploadFile>();
+        }
+
+        List<AntUploadFile> candidates;
+        if (Directory)
+        {
+            var folders = await service.ShowOpenFolderDialogAsync(
+                new OpenFolderDialogOptions
+                {
+                    Title = DialogTitle,
+                    AllowMultiple = Multiple
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (folders.Count == 0) return Array.Empty<AntUploadFile>();
+
+            var limit = Multiple ? folders.Count : Math.Min(1, folders.Count);
+            candidates = new List<AntUploadFile>(limit);
+            for (var i = 0; i < limit; i++)
+            {
+                var folderPath = folders[i];
+                var trimmed = folderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                var name = Path.GetFileName(trimmed);
+                if (string.IsNullOrEmpty(name)) name = folderPath;
+                candidates.Add(new AntUploadFile(
+                    Uid: $"wowui-folder-{Interlocked.Increment(ref s_nextPickedUid)}",
+                    Name: name,
+                    SizeBytes: 0,
+                    Url: folderPath));
+            }
+        }
+        else
+        {
+            var filters = FileDialogFilter.FromAcceptString(Accept);
+            var picked = await service.ShowOpenFileDialogAsync(
+                new OpenFileDialogOptions
+                {
+                    Title = DialogTitle,
+                    AllowMultiple = Multiple,
+                    Filters = filters
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (picked.Count == 0) return Array.Empty<AntUploadFile>();
+
+            var limit = Multiple ? picked.Count : Math.Min(1, picked.Count);
+            candidates = new List<AntUploadFile>(limit);
+            for (var i = 0; i < limit; i++)
+            {
+                var item = picked[i];
+                candidates.Add(new AntUploadFile(
+                    Uid: $"wowui-file-{Interlocked.Increment(ref s_nextPickedUid)}",
+                    Name: item.Name,
+                    SizeBytes: item.SizeBytes,
+                    Url: item.Path));
+            }
+        }
+
+        var added = new List<AntUploadFile>(candidates.Count);
+        void CommitToUi()
+        {
+            for (var i = 0; i < candidates.Count; i++)
+            {
+                if (AddFile(candidates[i]))
+                {
+                    added.Add(candidates[i]);
+                }
+            }
+        }
+
+        if (_mountedScheduler is { } sched && !sched.CheckAccess())
+        {
+            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            sched.PostToFrame(() =>
+            {
+                try
+                {
+                    CommitToUi();
+                    tcs.TrySetResult();
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+            });
+            await tcs.Task.ConfigureAwait(false);
+        }
+        else
+        {
+            CommitToUi();
+        }
+
+        return added;
+    }
+
+    private IFileDialogService? ResolveFileDialogService()
+        => FileDialogService ?? FileDialogAmbient.TryGet(MountedArena);
 
     private void HandleSelectClick() => TriggerSelect();
 

@@ -53,13 +53,14 @@ public sealed class ArcDesignSystem : IWowUIDesignSystem
     public IDisposable? Attach(WowUIContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        var themeScheduler = (_provider.Theme as Signal<ResolvedTheme>)?.Scheduler ?? context.Scheduler;
         var initialized = false;
         return new ReactiveEffect(() =>
         {
             _ = _provider.Theme.Value;
             if (initialized) context.InvalidateTheme();
             initialized = true;
-        }, context.Scheduler);
+        }, themeScheduler);
     }
 
     public void ApplyTheme(WowUIContext context, WowComponent? rootComponent)
@@ -68,6 +69,8 @@ public sealed class ArcDesignSystem : IWowUIDesignSystem
         var theme = ReactiveScheduler.RunUntracked(() => _provider.Theme.Value);
         var alias = theme.Alias;
         var arcToken = ArcGlobalToken.FromAlias(in alias);
+        context.ActiveTheme = theme;
+        context.ActiveStyleCache = _provider.StyleCache;
         context.Animations.ApplyThemeMotion(in theme);
         context.ClearColorRgba = arcToken.Background.Packed;
         context.Background = arcToken.Background;

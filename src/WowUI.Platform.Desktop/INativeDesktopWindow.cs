@@ -71,6 +71,17 @@ public interface INativeDesktopWindow : IWindowChromeController, IDisposable
     bool WaitForEvents(int timeoutMs = Timeout.Infinite);
     void PostWakeUp();
     bool SetClientSize(int logicalWidth, int logicalHeight);
+
+    /// <summary>
+    /// Requests closing the window with the given <paramref name="reason"/>, raising
+    /// <see cref="IWindowChromeController.Closing"/> first so listeners may cancel the close.
+    /// Returns <see langword="true"/> when closing proceeds, or <see langword="false"/> if canceled.
+    /// </summary>
+    bool TryRequestClose(WindowCloseReason reason = WindowCloseReason.Programmatic)
+    {
+        RequestClose();
+        return IsClosing;
+    }
 }
 
 /// <summary>Bidirectional conversion helpers between <see cref="VirtualKey"/> and legacy <see cref="DesktopKey"/> shortcuts.</summary>

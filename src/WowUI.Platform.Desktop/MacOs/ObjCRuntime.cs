@@ -293,6 +293,9 @@ public static unsafe partial class ObjCRuntime
     internal static partial nint SendIntPtr(nint receiver, nint selector, nint arg1, nint arg2);
 
     [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
+    internal static partial nint SendIntPtr(nint receiver, nint selector, nint arg1, byte arg2);
+
+    [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
     internal static partial nint SendIntPtr(nint receiver, nint selector, nint arg1, nint arg2, nint arg3);
 
     [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]

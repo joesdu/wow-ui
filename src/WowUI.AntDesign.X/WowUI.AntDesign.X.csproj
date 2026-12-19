@@ -15,6 +15,7 @@
   <ItemGroup>
     <ProjectReference Include="..\WowUI.AntDesign\WowUI.AntDesign.csproj" />
     <ProjectReference Include="..\WowUI.Controls\WowUI.Controls.csproj" />
+    <ProjectReference Include="..\WowUI.Hosting\WowUI.Hosting.csproj" />
     <ProjectReference Include="..\WowUI.Compiler\WowUI.Compiler.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"

@@ -60,9 +60,35 @@ public enum WindowChromeStyle : byte
     Linux = 3
 }
 
+/// <summary>Origin of a desktop window close request passed to <see cref="WindowClosingEventArgs"/>.</summary>
+public enum WindowCloseReason : byte
+{
+    /// <summary>User clicked the OS close button or pressed Alt+F4 / Cmd+W.</summary>
+    User = 0,
+
+    /// <summary>Application code invoked <see cref="IWindowChromeController.RequestClose"/>.</summary>
+    Programmatic = 1,
+
+    /// <summary>The window's parent owner window is closing.</summary>
+    OwnerClosing = 2,
+
+    /// <summary>Host application shutdown requested closing all windows.</summary>
+    ApplicationShutdown = 3
+}
+
+/// <summary>Cancelable event payload raised right before a window closes so callers can prompt or veto closing.</summary>
+public sealed class WindowClosingEventArgs(WindowCloseReason reason = WindowCloseReason.User) : EventArgs
+{
+    /// <summary>Reason why this window is closing.</summary>
+    public WindowCloseReason Reason { get; } = reason;
+
+    /// <summary>Set to <see langword="true"/> to prevent the window from closing.</summary>
+    public bool Cancel { get; set; }
+}
+
 /// <summary>
 /// Optional creation configuration for desktop windows supporting borderless chrome,
-/// minimum dimensions, screen centering, and platform-specific title bar behavior.
+/// minimum dimensions, screen centering, parent-child ownership/modality, and platform-specific title bar behavior.
 /// </summary>
 public sealed class WindowCreateOptions
 {
@@ -77,6 +103,12 @@ public sealed class WindowCreateOptions
 
     /// <summary>Centers the window on the primary work area when created.</summary>
     public bool CenterOnScreen { get; init; }
+
+    /// <summary>Optional native parent/owner window handle (<c>HWND</c> on Windows, <c>NSWindow*</c> on macOS).</summary>
+    public nint OwnerWindowHandle { get; init; }
+
+    /// <summary>When <see langword="true"/> with a valid <see cref="OwnerWindowHandle"/>, disables input to the owner until this window closes.</summary>
+    public bool IsModal { get; init; }
 
     /// <summary>
     /// On macOS <see cref="WindowChromeMode.Borderless"/> windows, preserves native AppKit traffic lights
@@ -119,6 +151,16 @@ public interface IWindowChromeController
 
     /// <summary>Raised whenever <see cref="WindowState"/> transitions.</summary>
     event Action<WindowVisualState>? WindowStateChanged;
+
+    /// <summary>
+    /// Raised before the window closes. Handlers may set <see cref="WindowClosingEventArgs.Cancel"/> to
+    /// <see langword="true"/> to keep the window open (for example to prompt about unsaved changes).
+    /// </summary>
+    event Action<WindowClosingEventArgs>? Closing
+    {
+        add { }
+        remove { }
+    }
 
     /// <summary>
     /// Optional provider returning the logical viewport rect of the custom Maximize button so Windows 11
@@ -191,6 +233,7 @@ public sealed class InMemoryWindowChromeController : IWindowChromeController
     public WindowResizeEdge LastResizeEdge { get; private set; }
 
     public event Action<WindowVisualState>? WindowStateChanged;
+    public event Action<WindowClosingEventArgs>? Closing;
     public Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
     public event Action<bool>? MaximizeButtonNcHoverChanged;
 
@@ -206,7 +249,15 @@ public sealed class InMemoryWindowChromeController : IWindowChromeController
         else Maximize();
     }
 
-    public void RequestClose() => CloseRequested = true;
+    public void RequestClose()
+    {
+        var args = new WindowClosingEventArgs(WindowCloseReason.Programmatic);
+        Closing?.Invoke(args);
+        if (!args.Cancel)
+        {
+            CloseRequested = true;
+        }
+    }
     public void BeginMoveDrag() => MoveDragCount++;
     public void BeginResizeDrag(WindowResizeEdge edge) => LastResizeEdge = edge;
 

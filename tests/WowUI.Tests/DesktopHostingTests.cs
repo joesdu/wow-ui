@@ -1,6 +1,10 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using WowUI.AntDesign;
+using WowUI.AntDesign.Charts;
+using WowUI.AntDesign.Mobile;
+using WowUI.AntDesign.Web3;
+using WowUI.AntDesign.X;
 using WowUI.ArcDesign;
 using WowUI.Compiler.Core;
 using WowUI.Core;
@@ -314,6 +318,200 @@ public sealed class DesktopHostingTests
         Assert.Contains("Desktop consumer smoke test", File.ReadAllText(Path.Combine(root, "build", "pack.ps1")), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void UseAntDesignCharts_Standalone_ThemesChartsAndReappliesOnUpdate()
+    {
+        var customStroke = 3.5f;
+        var builder = CreateHeadlessBuilder();
+        builder.UseAntDesignCharts(o => o.TokenPatch = new ChartThemeTokenPatch { DefaultStrokeWidth = customStroke })
+            .UseAntDesignCharts();
+        using var app = builder.Build();
+
+        Assert.IsType<AntDesignChartsDesignSystem>(Assert.Single(app.Services.GetServices<IWowUIDesignSystem>()));
+        using var session = app.CreateSession<ChartRoot>();
+        var root = Assert.IsType<ChartRoot>(session.RootComponent);
+        var chartConfig = app.Services.GetRequiredService<ChartConfigContext>();
+
+        _ = session.RenderFrame(16.0);
+
+        Assert.Same(chartConfig, ChartConfigContext.TryGetForNode(session.Arena, root.Chart.RootNode));
+        Assert.False(root.Chart.ChartToken.IsDark);
+        Assert.Equal(customStroke, root.Chart.ChartToken.DefaultStrokeWidth);
+        Assert.NotEmpty(root.Chart.LastRenderedLayers);
+        var lightClear = session.Pipeline.ClearColorRgba;
+
+        chartConfig.UpdateTheme(new ThemeConfig { Algorithms = [ThemeAlgorithm.Dark] });
+        _ = session.RenderFrame(16.0);
+        _ = session.RenderFrame(16.0);
+
+        Assert.True(root.Chart.ChartToken.IsDark);
+        Assert.NotEqual(lightClear, session.Pipeline.ClearColorRgba);
+        Assert.Equal(ChartThemeToken.FromAlias(chartConfig.CurrentTheme.Alias).BackgroundColor.Packed, session.Pipeline.ClearColorRgba);
+    }
+
+    [Fact]
+    public void UseAntDesign_ComposedWithCharts_FollowsPrimaryThemeSwitchesAutomatically()
+    {
+        var builder = CreateHeadlessBuilder();
+        builder.UseAntDesign().UseAntDesignCharts();
+        using var app = builder.Build();
+
+        Assert.Equal(2, app.Services.GetServices<IWowUIDesignSystem>().Count());
+        using var session = app.CreateSession<ChartRoot>();
+        var root = Assert.IsType<ChartRoot>(session.RootComponent);
+        var antProvider = app.Services.GetRequiredService<ConfigProvider>();
+
+        _ = session.RenderFrame(16.0);
+        Assert.Equal(antProvider.Theme.Value.Alias.ColorBgLayout.Packed, session.Pipeline.ClearColorRgba);
+        Assert.False(root.Chart.ChartToken.IsDark);
+
+        antProvider.UpdateTheme(new ThemeConfig { Algorithms = [ThemeAlgorithm.Dark] });
+        _ = session.RenderFrame(16.0);
+        _ = session.RenderFrame(16.0);
+
+        Assert.Equal(antProvider.Theme.Value.Alias.ColorBgLayout.Packed, session.Pipeline.ClearColorRgba);
+        Assert.True(root.Chart.ChartToken.IsDark);
+    }
+
+    [Fact]
+    public void UseAntDesignX_RegistersProviderContextAndReappliesOnThemeAndPatchChange()
+    {
+        var builder = CreateHeadlessBuilder();
+        builder.UseAntDesignX(o =>
+        {
+            o.Locale = XLocale.ZhCN;
+            o.DefaultBubbleAvatar = "AI";
+            o.ShortcutKey = XShortcutKey.CtrlEnter;
+        }).UseAntDesignX();
+        using var app = builder.Build();
+
+        Assert.Equal(2, app.Services.GetServices<IWowUIDesignSystem>().Count());
+        using var session = app.CreateSession<XRoot>();
+        var root = Assert.IsType<XRoot>(session.RootComponent);
+        var xCtx = app.Services.GetRequiredService<XConfigContext>();
+        var antProvider = app.Services.GetRequiredService<ConfigProvider>();
+
+        _ = session.RenderFrame(16.0);
+
+        var resolved = XConfigContext.TryGetForNode(session.Arena, root.Bubble.RootNode);
+        Assert.Same(xCtx, resolved);
+        Assert.Equal(XLocale.ZhCN, resolved!.Locale);
+        Assert.Equal("AI", resolved.DefaultBubbleAvatar);
+        Assert.Equal(XShortcutKey.CtrlEnter, resolved.ShortcutKey);
+
+        var customRadius = 22f;
+        xCtx.UpdateTokenPatch(new XThemeTokenPatch { BubbleRadius = customRadius });
+        _ = session.RenderFrame(16.0);
+        Assert.Equal(customRadius, xCtx.ResolveXToken().BubbleRadius);
+
+        var lightClear = session.Pipeline.ClearColorRgba;
+        antProvider.UpdateTheme(new ThemeConfig { Algorithms = [ThemeAlgorithm.Dark] });
+        _ = session.RenderFrame(16.0);
+        _ = session.RenderFrame(16.0);
+        Assert.NotEqual(lightClear, session.Pipeline.ClearColorRgba);
+    }
+
+    [Fact]
+    public void UseAntDesignWeb3_ResolvesDiAdapterAndThemesWeb3Components()
+    {
+        var mockAdapter = new Web3MockAdapter(Web3ChainFamily.Solana);
+        var builder = CreateHeadlessBuilder();
+        builder.Services.AddSingleton<IWeb3Adapter>(mockAdapter);
+        builder.UseAntDesignWeb3(o => o.Locale = Web3Locale.ZhCN).UseAntDesignWeb3();
+        using var app = builder.Build();
+
+        Assert.Equal(2, app.Services.GetServices<IWowUIDesignSystem>().Count());
+        using var session = app.CreateSession<Web3Root>();
+        var root = Assert.IsType<Web3Root>(session.RootComponent);
+        var web3Ctx = app.Services.GetRequiredService<Web3Context>();
+        var antProvider = app.Services.GetRequiredService<ConfigProvider>();
+
+        _ = session.RenderFrame(16.0);
+
+        Assert.Same(mockAdapter, web3Ctx.Adapter);
+        Assert.Equal(Web3Chains.Solana, web3Ctx.Chain.Value);
+        Assert.Equal(Web3Locale.ZhCN, web3Ctx.Locale);
+        Assert.Same(web3Ctx, Web3Context.TryGetForNode(session.Arena, root.Address.RootNode));
+
+        var lightClear = session.Pipeline.ClearColorRgba;
+        antProvider.UpdateTheme(new ThemeConfig { Algorithms = [ThemeAlgorithm.Dark] });
+        _ = session.RenderFrame(16.0);
+        _ = session.RenderFrame(16.0);
+        Assert.NotEqual(lightClear, session.Pipeline.ClearColorRgba);
+    }
+
+    [Fact]
+    public void UseAntDesignMobile_StandaloneWithoutAntDesign_BindsPortalAndSwitchesTheme()
+    {
+        var builder = CreateHeadlessBuilder();
+        builder.UseAntDesignMobile(o =>
+        {
+            o.Locale = AdmLocale.EnUS;
+            o.SafeAreaTop = 44f;
+        }).UseAntDesignMobile();
+        using var app = builder.Build();
+
+        Assert.IsType<AntDesignMobileDesignSystem>(Assert.Single(app.Services.GetServices<IWowUIDesignSystem>()));
+        Assert.Null(app.Services.GetService<ConfigProvider>());
+
+        AdmConfigContext admConfig;
+        using (var session = app.CreateSession<MobileRoot>())
+        {
+            var root = Assert.IsType<MobileRoot>(session.RootComponent);
+            admConfig = app.Services.GetRequiredService<AdmConfigContext>();
+
+            _ = session.RenderFrame(16.0);
+
+            Assert.Same(admConfig, AdmConfigContext.Resolve(null, session.Arena, root.Button.RootNode));
+            Assert.Equal(AdmLocale.EnUS, admConfig.Locale);
+            Assert.Equal(44f, admConfig.SafeAreaTop);
+            Assert.Same(session.Context.Overlays, admConfig.PortalManager);
+
+            var lightClear = session.Pipeline.ClearColorRgba;
+            var btnBg = ColorRgba.FromPacked(StyleResolver.GetComputedStyle(session.Arena, root.Button.RootNode).BackgroundRgba);
+            Assert.Equal(AdmThemeToken.DefaultPrimary, btnBg);
+
+            admConfig.UpdateTheme(AdmThemeRegistry.CreateDarkConfig());
+            _ = session.RenderFrame(16.0);
+            _ = session.RenderFrame(16.0);
+
+            Assert.NotEqual(lightClear, session.Pipeline.ClearColorRgba);
+        }
+
+        Assert.Null(admConfig.PortalManager);
+    }
+
+    [Fact]
+    public void UseAllAntDesignEcosystemExtensions_ComposeIdempotentlyInSingleHost()
+    {
+        var builder = CreateHeadlessBuilder();
+        builder.UseAntDesign()
+            .UseAntDesignCharts()
+            .UseAntDesignX()
+            .UseAntDesignWeb3()
+            .UseAntDesignCharts()
+            .UseAntDesignX()
+            .UseAntDesignWeb3();
+        using var app = builder.Build();
+
+        Assert.Equal(4, app.Services.GetServices<IWowUIDesignSystem>().Count());
+        using var session = app.CreateSession<ProbeRoot>();
+        _ = session.RenderFrame(16.0);
+
+        Assert.NotNull(AntConfigContext.TryGetForNode(session.Arena, session.Context.Root));
+        Assert.NotNull(ChartConfigContext.TryGetForNode(session.Arena, session.Context.Root));
+        Assert.NotNull(XConfigContext.TryGetForNode(session.Arena, session.Context.Root));
+        Assert.NotNull(Web3Context.TryGetForNode(session.Arena, session.Context.Root));
+
+        var antProvider = app.Services.GetRequiredService<ConfigProvider>();
+        var chartConfig = app.Services.GetRequiredService<ChartConfigContext>();
+        antProvider.UpdateTheme(new ThemeConfig { Algorithms = [ThemeAlgorithm.Dark] });
+        _ = session.RenderFrame(16.0);
+        _ = session.RenderFrame(16.0);
+
+        Assert.True(chartConfig.CurrentTheme.Alias.Map.IsDark);
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -369,6 +567,75 @@ public sealed class DesktopHostingTests
         protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
         {
             var root = ctx.CreateElement(ElementTag.Div, "ant-root");
+            ctx.MountChild(Button, root, ref disposables);
+            return root;
+        }
+    }
+
+    public sealed class ChartRoot : WowComponent
+    {
+        public LineChart Chart { get; } = new()
+        {
+            Title = "Latency",
+            Width = 360f,
+            Height = 200f,
+            Data =
+            [
+                new ChartDatum("T1", 12),
+                new ChartDatum("T2", 18),
+                new ChartDatum("T3", 9)
+            ]
+        };
+
+        protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+        {
+            var root = ctx.CreateElement(ElementTag.Div, "chart-root");
+            ctx.MountChild(Chart, root, ref disposables);
+            return root;
+        }
+    }
+
+    public sealed class XRoot : WowComponent
+    {
+        public XBubble Bubble { get; } = new() { Content = "Hello AI", Role = XMessageRole.Assistant };
+        public XPrompts Prompts { get; } = new()
+        {
+            Title = "Try",
+            Items = [new XPromptItem("p1", "Summarize")]
+        };
+
+        protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+        {
+            var root = ctx.CreateElement(ElementTag.Div, "x-root");
+            ctx.MountChild(Bubble, root, ref disposables);
+            ctx.MountChild(Prompts, root, ref disposables);
+            return root;
+        }
+    }
+
+    public sealed class Web3Root : WowComponent
+    {
+        public Web3Address Address { get; } = new()
+        {
+            Address = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+            Ellipsis = true
+        };
+
+        protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+        {
+            var root = ctx.CreateElement(ElementTag.Div, "web3-root");
+            ctx.MountChild(Address, root, ref disposables);
+            return root;
+        }
+    }
+
+    public sealed class MobileRoot : WowComponent
+    {
+        public AdmButton Button { get; } = new() { Color = AdmButtonColor.Primary, Text = "Tap" };
+
+        protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+        {
+            var root = ctx.CreateElement(ElementTag.Div, "mobile-root");
             ctx.MountChild(Button, root, ref disposables);
             return root;
         }

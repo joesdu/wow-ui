@@ -1,4 +1,5 @@
 using WowUI.Core;
+using WowUI.Platform.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
@@ -27,6 +28,30 @@ public partial class AntUploadDragger
     }
     private Func<IReadOnlyList<AntUploadFile>?>? _fileSelector;
 
+    /// <summary>Optional native or mock <see cref="IFileDialogService"/> forwarded to the inner <see cref="AntUpload"/>.</summary>
+    public IFileDialogService? FileDialogService
+    {
+        get => _fileDialogService;
+        set { _fileDialogService = value; if (_uploadRef is not null) _uploadRef.FileDialogService = value; }
+    }
+    private IFileDialogService? _fileDialogService;
+
+    /// <summary>Optional accept filter string forwarded to the inner <see cref="AntUpload"/>.</summary>
+    public string? Accept
+    {
+        get => _accept;
+        set { _accept = value; if (_uploadRef is not null) _uploadRef.Accept = value; }
+    }
+    private string? _accept;
+
+    /// <summary>When <see langword="true"/>, selects directories instead of files.</summary>
+    public bool Directory
+    {
+        get => _directory;
+        set { _directory = value; if (_uploadRef is not null) _uploadRef.Directory = value; }
+    }
+    private bool _directory;
+
     /// <summary>Accepts dropped files into the underlying <see cref="AntUpload"/>.</summary>
     public int DropFiles(IReadOnlyList<AntUploadFile> files)
     {
@@ -53,6 +78,9 @@ public partial class AntUploadDragger
         {
             _uploadRef.OnTriggerClick = _onTriggerClick;
             _uploadRef.FileSelector = _fileSelector;
+            _uploadRef.FileDialogService = _fileDialogService;
+            if (_accept is not null) _uploadRef.Accept = _accept;
+            _uploadRef.Directory = _directory;
         }
         BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
     }

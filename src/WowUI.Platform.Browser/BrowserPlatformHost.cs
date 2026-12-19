@@ -41,6 +41,7 @@ public sealed class BrowserPlatformHost : IPlatformHost
         AriaBridge = new BrowserAriaBridge(_jsHost);
         Events = new BrowserEventBridge(_jsHost);
         Notifications = new BrowserNotificationCenter(_jsHost);
+        FileDialogs = new BrowserFileDialogService(_jsHost);
         _dispatcher = new UiDispatcher(wakeUiLoop: ScheduleBrowserDispatcherDrain);
 
         _jsHost.ConfigureCanvas(safeWidth, safeHeight, safeDpr);
@@ -89,6 +90,11 @@ public sealed class BrowserPlatformHost : IPlatformHost
     public BrowserNotificationCenter Notifications { get; }
 
     INotificationCenter IPlatformHost.Notifications => Notifications;
+
+    /// <summary>Browser HTML file picker and save-download service.</summary>
+    public BrowserFileDialogService FileDialogs { get; }
+
+    IFileDialogService IPlatformHost.FileDialogs => FileDialogs;
 
     /// <summary>Most recently created primary <see cref="SkiaWasmRenderBackend"/> instance, if any.</summary>
     public SkiaWasmRenderBackend? SkiaBackend => _skiaBackend;

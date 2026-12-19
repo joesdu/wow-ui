@@ -219,6 +219,7 @@ public interface IPlatformHost : IDisposable
     IUiDispatcher Dispatcher => DefaultFallbackDispatcher;
     ISystemTrayIcon SystemTray => UnsupportedSystemTrayIcon.Instance;
     INotificationCenter Notifications => UnsupportedNotificationCenter.Instance;
+    IFileDialogService FileDialogs => UnsupportedFileDialogService.Instance;
     IRenderBackend CreateRenderBackend();
     void RequestAnimationFrame(Action onFrame);
 

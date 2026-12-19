@@ -705,4 +705,98 @@ describe('wowui-skwasm.js browser host runtime', () => {
 
     host.dispose();
   });
+
+  test('bridges browser HTML file/directory picker and save-file download triggers', async () => {
+    const env = createMockBrowserEnv();
+    const createdInputs = [];
+    const createdAnchors = [];
+    const revokedUrls = [];
+    let lastBlob = null;
+
+    const customDoc = {
+      body: env.doc.body,
+      createElement(tag) {
+        const el = env.doc.createElement(tag);
+        if (tag === 'input') {
+          el.click = () => {
+            createdInputs.push(el);
+            if (el.webkitdirectory) {
+              el.files = [
+                { name: 'a.txt', size: 12, type: 'text/plain', webkitRelativePath: 'project/a.txt' },
+                { name: 'b.txt', size: 24, type: 'text/plain', webkitRelativePath: 'project/sub/b.txt' },
+              ];
+            } else {
+              el.files = [
+                { name: 'avatar.png', size: 2048, type: 'image/png', webkitRelativePath: '' },
+              ];
+            }
+            el.dispatchEvent('change');
+          };
+        } else if (tag === 'a') {
+          el.clicked = false;
+          el.click = () => {
+            el.clicked = true;
+            createdAnchors.push(el);
+          };
+        }
+        return el;
+      },
+    };
+
+    const customWin = {
+      ...env.win,
+      Blob: class MockBlob {
+        constructor(parts, opts) {
+          this.parts = parts;
+          this.type = opts?.type;
+          lastBlob = this;
+        }
+      },
+      URL: {
+        createObjectURL(blob) {
+          return `blob:mock/${blob.type}`;
+        },
+        revokeObjectURL(url) {
+          revokedUrls.push(url);
+        },
+      },
+    };
+
+    const host = createWowUiSkwasmHost(env.canvas, {
+      window: customWin,
+      document: customDoc,
+      navigator: env.navigator,
+    });
+
+    const singleJson = await host.openFilePicker('.png,.jpg', false, false);
+    const singleFiles = JSON.parse(singleJson);
+    expect(singleFiles).toEqual([
+      { name: 'avatar.png', sizeBytes: 2048, contentType: 'image/png', path: 'avatar.png' },
+    ]);
+    expect(createdInputs[0].accept).toBe('.png,.jpg');
+    expect(createdInputs[0].multiple).toBeUndefined();
+    expect(createdInputs[0].parentNode).toBeNull();
+
+    const dirJson = await host.openFilePicker('', true, true);
+    const dirFiles = JSON.parse(dirJson);
+    expect(dirFiles.length).toBe(2);
+    expect(dirFiles[0].path).toBe('project/a.txt');
+    expect(createdInputs[1].multiple).toBe(true);
+    expect(createdInputs[1].webkitdirectory).toBe(true);
+
+    expect(host.saveFileDownload('report.txt', 'text/plain', 'SGVsbG8=')).toBe(true);
+    expect(createdAnchors.length).toBe(1);
+    expect(createdAnchors[0].download).toBe('report.txt');
+    expect(createdAnchors[0].clicked).toBe(true);
+    expect(createdAnchors[0].parentNode).toBeNull();
+    expect(lastBlob?.type).toBe('text/plain');
+    expect(revokedUrls).toEqual(['blob:mock/text/plain']);
+
+    let registeredApi = null;
+    registerWasmImports((_, api) => { registeredApi = api; }, host);
+    expect(typeof registeredApi.openFilePicker).toBe('function');
+    expect(typeof registeredApi.saveFileDownload).toBe('function');
+
+    host.dispose();
+  });
 });

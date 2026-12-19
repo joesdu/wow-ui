@@ -91,6 +91,7 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
 
     public Func<CursorKind>? CursorResolver { get; set; }
 
+    public event Action<WindowClosingEventArgs>? Closing;
     public event Action? Destroying;
     public event Action<WindowVisualState>? WindowStateChanged;
     public Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
@@ -339,10 +340,21 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
         _ = write(_wakeWriteFd, &b, 1);
     }
 
-    public void RequestClose()
+    public void RequestClose() => _ = TryRequestClose(WindowCloseReason.Programmatic);
+
+    public bool TryRequestClose(WindowCloseReason reason = WindowCloseReason.Programmatic)
     {
+        if (IsClosing) return true;
+        var args = new WindowClosingEventArgs(reason);
+        Closing?.Invoke(args);
+        if (args.Cancel)
+        {
+            return false;
+        }
+
         IsClosing = true;
         PostWakeUp();
+        return true;
     }
 
     public bool SetClientSize(int logicalWidth, int logicalHeight)
@@ -491,7 +503,7 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
                 if (ev.ClientMessage.MessageType == _wmProtocolsAtom
                     && unchecked((nuint)ev.ClientMessage.Data0) == _wmDeleteWindowAtom)
                 {
-                    IsClosing = true;
+                    _ = TryRequestClose(WindowCloseReason.User);
                 }
                 break;
             }

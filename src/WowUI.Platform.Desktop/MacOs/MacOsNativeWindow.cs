@@ -78,6 +78,7 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
 
     public Func<CursorKind>? CursorResolver { get; set; }
 
+    public event Action<WindowClosingEventArgs>? Closing;
     public event Action? Destroying;
     public event Action<WindowVisualState>? WindowStateChanged;
     public Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
@@ -418,9 +419,18 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
         }
     }
 
-    public void RequestClose()
+    public void RequestClose() => _ = TryRequestClose(WindowCloseReason.Programmatic);
+
+    public bool TryRequestClose(WindowCloseReason reason = WindowCloseReason.Programmatic)
     {
-        if (IsClosing) return;
+        if (IsClosing) return true;
+        var args = new WindowClosingEventArgs(reason);
+        Closing?.Invoke(args);
+        if (args.Cancel)
+        {
+            return false;
+        }
+
         IsClosing = true;
         if (_nsWindow != 0 && OperatingSystem.IsMacOS())
         {
@@ -434,6 +444,7 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
                 ObjCRuntime.PopAutoreleasePool(pool);
             }
         }
+        return true;
     }
 
     public bool SetClientSize(int logicalWidth, int logicalHeight)
@@ -655,6 +666,13 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
         }
         else if (_hasBeenVisible && !isMini && !isAppHidden)
         {
+            var closeArgs = new WindowClosingEventArgs(WindowCloseReason.User);
+            Closing?.Invoke(closeArgs);
+            if (closeArgs.Cancel)
+            {
+                ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("makeKeyAndOrderFront:"), 0);
+                return;
+            }
             IsClosing = true;
             return;
         }

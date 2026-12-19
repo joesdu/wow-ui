@@ -369,6 +369,10 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private readonly float _minLogicalHeight;
     private readonly float _resizeBorderThickness;
     private readonly float _resizeCornerThickness;
+    private readonly nint _ownerHwnd;
+    private readonly bool _isModal;
+    private int _ownerRestored;
+    private bool _closeConfirmed;
     private WindowVisualState _windowState = WindowVisualState.Normal;
     private bool _isMaximizeNcHovered;
     private bool _isMaximizeNcPressed;
@@ -432,6 +436,9 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     /// to handle the message, or <see langword="null"/> to delegate to <c>DefWindowProcW</c>.
     /// </summary>
     public Func<nint, nuint, nint, nint?>? GetObjectHandler { get; set; }
+
+    /// <summary>Raised before the window closes, allowing listeners to cancel closing.</summary>
+    public event Action<WindowClosingEventArgs>? Closing;
 
     /// <summary>Raised once just before the native HWND is destroyed (during <c>WM_DESTROY</c> or <see cref="Dispose"/>).</summary>
     public event Action? Destroying;
@@ -550,6 +557,9 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             ? WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN
             : WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE;
 
+        _ownerHwnd = options?.OwnerWindowHandle ?? 0;
+        _isModal = options?.IsModal == true && _ownerHwnd != 0;
+
         fixed (char* pClass = _className)
         fixed (char* pTitle = title)
         {
@@ -562,7 +572,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 posY,
                 winWidth,
                 winHeight,
-                0,
+                _ownerHwnd,
                 0,
                 HInstance,
                 0);
@@ -604,6 +614,10 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         // neither result indicates a failure that needs handling.
         _ = ShowWindow(Hwnd, SW_SHOW);
         _ = UpdateWindow(Hwnd);
+        if (_isModal)
+        {
+            _ = EnableWindow(_ownerHwnd, 0);
+        }
     }
 
     public void SetTitle(string title)
@@ -1175,14 +1189,25 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         }
     }
 
-    public void RequestClose()
+    public void RequestClose() => _ = TryRequestClose(WindowCloseReason.Programmatic);
+
+    /// <inheritdoc />
+    public bool TryRequestClose(WindowCloseReason reason = WindowCloseReason.Programmatic)
     {
-        if (Hwnd != 0 && !IsClosing)
+        if (Hwnd == 0 || IsClosing) return true;
+
+        var args = new WindowClosingEventArgs(reason);
+        Closing?.Invoke(args);
+        if (args.Cancel)
         {
-            IsClosing = true;
-            // PostMessageW only fails when the queue is full; IsClosing already stops the frame loop in that case.
-            _ = PostMessageW(Hwnd, WM_CLOSE, 0, 0);
+            return false;
         }
+
+        _closeConfirmed = true;
+        IsClosing = true;
+        // PostMessageW only fails when the queue is full; IsClosing already stops the frame loop in that case.
+        _ = PostMessageW(Hwnd, WM_CLOSE, 0, 0);
+        return true;
     }
 
     /// <summary>Programmatically resizes the client area to the specified logical dimensions (scaled by current DPI).</summary>
@@ -1907,8 +1932,19 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 break;
 
             case WM_CLOSE:
+                if (!_closeConfirmed)
+                {
+                    var closeArgs = new WindowClosingEventArgs(WindowCloseReason.User);
+                    Closing?.Invoke(closeArgs);
+                    if (closeArgs.Cancel)
+                    {
+                        return 0;
+                    }
+                }
+                _closeConfirmed = true;
                 IsClosing = true;
                 StopModalHeartbeat();
+                RestoreModalOwnerOnce();
                 // Failure leaves the window alive but IsClosing already ends the frame loop.
                 _ = DestroyWindow(hwnd);
                 return 0;
@@ -1916,6 +1952,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             case WM_DESTROY:
                 IsClosing = true;
                 StopModalHeartbeat();
+                RestoreModalOwnerOnce();
                 NotifyDestroyingOnce();
                 _compositionSurface?.Dispose();
                 _compositionSurface = null;
@@ -2155,6 +2192,15 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
+    private void RestoreModalOwnerOnce()
+    {
+        if (_isModal && _ownerHwnd != 0 && Interlocked.Exchange(ref _ownerRestored, 1) == 0)
+        {
+            _ = EnableWindow(_ownerHwnd, 1);
+            _ = SetActiveWindow(_ownerHwnd);
+        }
+    }
+
     private void NotifyDestroyingOnce()
     {
         if (Interlocked.Exchange(ref _destroyingNotified, 1) == 0)
@@ -2183,6 +2229,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             }
             IsInSizeMoveModalLoop = false;
             IsClosing = true;
+            RestoreModalOwnerOnce();
             NotifyDestroyingOnce();
             _compositionSurface?.Dispose();
             _compositionSurface = null;
@@ -2471,6 +2518,12 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     [LibraryImport("user32.dll")]
     private static partial int ValidateRect(nint hWnd, RECT* lpRect);
+
+    [LibraryImport("user32.dll")]
+    private static partial int EnableWindow(nint hWnd, int bEnable);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint SetActiveWindow(nint hWnd);
 
     [LibraryImport("user32.dll")]
     private static partial int SetWindowTextW(nint hWnd, char* lpString);
