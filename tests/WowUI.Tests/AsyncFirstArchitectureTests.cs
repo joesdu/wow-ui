@@ -55,10 +55,13 @@ public sealed class AsyncFirstArchitectureTests
 
         var resumedThreadId = 0;
         var counter = new Signal<int>(0, scheduler);
+        var bgGate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         using (UiAsyncRuntime.InstallSynchronizationContext(dispatcher))
         {
             var workflow = RunBackgroundThenMutateUiAsync();
+            Assert.False(workflow.IsCompleted);
+            _ = Task.Run(() => bgGate.SetResult(42));
 
             // Wait on the UI thread without capturing UiSynchronizationContext (await Task.Delay would deadlock on dispatcher!)
             Assert.True(workPosted.Wait(TimeSpan.FromSeconds(5)));
@@ -77,10 +80,10 @@ public sealed class AsyncFirstArchitectureTests
 
         async Task RunBackgroundThenMutateUiAsync()
         {
-            await Task.Run(() => 42);
+            var result = await bgGate.Task;
             // Because UiSynchronizationContext was captured, this continuation executes on the UI thread!
             resumedThreadId = Environment.CurrentManagedThreadId;
-            counter.Value = 42;
+            counter.Value = result;
         }
     }
 

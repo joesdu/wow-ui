@@ -12,8 +12,9 @@
     <IncludeSymbols>false</IncludeSymbols>
     <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
     <NoWarn>$(NoWarn);NU5128</NoWarn>
-    <!-- Ensure WowUI.Compiler.Core is copied next to the analyzer DLL for local ProjectReference usage -->
-    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <!-- WowUI.Compiler.Core sources are compiled directly into WowUI.Compiler.dll below; do not copy
+         Microsoft.CodeAnalysis*.dll into bin/ so transitive mobile/WASM trimmers (ILLink) never ingest Roslyn. -->
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);_AddWowUiCompilerAnalyzerToPackage</TargetsForTfmSpecificContentInPackage>
   </PropertyGroup>
   <ItemGroup>
