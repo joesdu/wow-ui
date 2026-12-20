@@ -398,6 +398,15 @@ public sealed class FlexLayoutEngine
         }
 
         var ext = extTable is not null ? extTable.GetUnchecked(node) : default;
+        if (ext.Display == LayoutDisplayMode.None)
+        {
+            box.Margin = default;
+            box.Border = default;
+            box.Padding = default;
+            box.BorderBox = default;
+            arena.ClearDirty(node, DirtyFlags.Layout | DirtyFlags.SubtreeDirty);
+            return;
+        }
         var pctDims = GetStylePercentDims(node);
         var hadExplicitW = float.IsFinite(ResolveWidthDimension(ext.Width, spec.HasExplicitWidth, spec.Width, parentContentWidth, in pctDims));
         var hadExplicitH = float.IsFinite(ResolveHeightDimension(ext.Height, spec.HasExplicitHeight, spec.Height, parentContentHeight, in pctDims));
@@ -879,6 +888,10 @@ public sealed class FlexLayoutEngine
     {
         ref var spec = ref arena.GetLayoutSpec(node);
         var ext = extTable is not null ? extTable.GetUnchecked(node) : default;
+        if (ext.Display == LayoutDisplayMode.None)
+        {
+            return default;
+        }
 
         var insetsH = spec.Padding.Horizontal + spec.Border.Horizontal;
         var insetsV = spec.Padding.Vertical + spec.Border.Vertical;
@@ -959,6 +972,10 @@ public sealed class FlexLayoutEngine
 
         Size2F result;
         var topology = arena.GetTopology(node);
+        if (ext.Display == LayoutDisplayMode.None)
+        {
+            return default;
+        }
         if (ext.Display == LayoutDisplayMode.Grid)
         {
             var dummyLaidOut = 0;
@@ -1209,6 +1226,20 @@ public sealed class FlexLayoutEngine
             while (!child.IsNone)
             {
                 var ce = extTable is not null ? extTable.GetUnchecked(child) : default;
+                if (ce.Display == LayoutDisplayMode.None)
+                {
+                    if (mode == RunMode.PerformLayout)
+                    {
+                        ref var hiddenBox = ref arena.GetBoxModel(child);
+                        hiddenBox.Margin = default;
+                        hiddenBox.Border = default;
+                        hiddenBox.Padding = default;
+                        hiddenBox.BorderBox = default;
+                        arena.ClearDirty(child, DirtyFlags.Layout | DirtyFlags.SubtreeDirty);
+                    }
+                    child = arena.GetTopology(child).NextSibling;
+                    continue;
+                }
                 if (ce.Position is PositionType.Absolute or PositionType.Fixed)
                 {
                     if (mode == RunMode.PerformLayout)

@@ -756,6 +756,19 @@ public sealed class LayoutStyleTable
         return false;
     }
 
+    /// <summary>
+    /// Zero-allocation check returning <see langword="true"/> when <paramref name="node"/> has <see cref="LayoutDisplayMode.None"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool IsDisplayNone(NodeId node)
+    {
+        var idx = node.Index;
+        return (uint)idx < (uint)_generations.Length
+            && _generations[idx] == node.Generation
+            && _hasStyle[idx]
+            && _styles[idx].Display == LayoutDisplayMode.None;
+    }
+
     internal ExtendedLayoutStyle GetUnchecked(NodeId node)
     {
         var idx = node.Index;

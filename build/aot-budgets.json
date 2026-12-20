@@ -33,10 +33,10 @@
         "--headless"
       ],
       "headlessExpectedPattern": "\\[Headless Frame #1\\]",
-      "maxDeployableMb": 16.0,
+      "maxDeployableMb": 17.0,
       "maxColdStartMedianMs": 300.0,
-      "baselineDeployableMb": 15.75,
-      "baselineExeMb": 9.20,
+      "baselineDeployableMb": 16.45,
+      "baselineExeMb": 9.90,
       "baselineColdStartMedianMs": 192.0
     },
     {

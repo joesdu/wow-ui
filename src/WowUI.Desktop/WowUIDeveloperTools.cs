@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -35,6 +36,12 @@ public sealed class WowUIDeveloperToolsOptions
 
     /// <summary>Initial viewport dock edge for the in-app F12 DevTools panel. Default <see cref="DevToolsDockPosition.Right"/>.</summary>
     public DevToolsDockPosition InitialDockPosition { get; set; } = DevToolsDockPosition.Right;
+
+    /// <summary>
+    /// When <see langword="true"/>, reserves right/bottom padding on the inspected root so the app reflows alongside
+    /// the docked F12 panel (Chrome split-dock behavior). Default <see langword="false"/> (toggleable live via header <c>Split</c>/<c>Float</c>).
+    /// </summary>
+    public bool SplitViewportOnOpen { get; set; }
 
     /// <summary>Keyboard shortcut toggling the in-app DevTools panel. Default <see cref="VirtualKey.F12"/>.</summary>
     public VirtualKey ToggleKey { get; set; } = VirtualKey.F12;
@@ -171,6 +178,14 @@ public static class WowUIDeveloperToolsExtensions
         {
             options.OpenDevToolsOnStartup = openOnStartup;
         }
+        if (bool.TryParse(section["SplitViewport"], out var splitViewport))
+        {
+            options.SplitViewportOnOpen = splitViewport;
+        }
+        if (int.TryParse(section["RemotePort"], out var remotePort) && remotePort is >= 0 and <= 65535)
+        {
+            options.RemoteServerPort = remotePort;
+        }
         configure?.Invoke(options);
         builder.Services.TryAddSingleton(options);
         builder.Services.TryAddSingleton<IWowUIDeveloperToolsRuntime, WowUIDeveloperToolsRuntime>();
@@ -216,6 +231,30 @@ public static class WowUIDeveloperToolsExtensions
             ? impl.ProcessWatchedSourceChange(filePath, nextSource)
             : WowUiChangeClassification.Unchanged;
     }
+
+    /// <summary>Trim-safe bridge forwarding custom input router key-down events to Debug F12 DevTools.</summary>
+    public static bool TryHandleDevToolsKeyDown(this WowUIDesktopSession session, VirtualKey key, KeyModifiers modifiers)
+        => DevToolsFeature.IsSupported && session.DeveloperToolsAttachment is { } dev && dev.HandleKeyDown(key, modifiers);
+
+    /// <summary>Trim-safe bridge forwarding custom input router pointer-move events to Debug F12 DevTools.</summary>
+    public static bool TryHandleDevToolsPointerMoved(this WowUIDesktopSession session, NodeId hit)
+        => DevToolsFeature.IsSupported && session.DeveloperToolsAttachment is { } dev && dev.HandlePointerMoved(hit);
+
+    /// <summary>Trim-safe bridge forwarding custom input router pointer-down events to Debug F12 DevTools (returns true if consumed by picker).</summary>
+    public static bool TryHandleDevToolsPointerDown(this WowUIDesktopSession session, NodeId hit)
+        => DevToolsFeature.IsSupported && session.DeveloperToolsAttachment is { } dev && dev.HandlePointerDown(hit);
+
+    /// <summary>Trim-safe bridge forwarding custom input router pointer-up events to Debug F12 DevTools.</summary>
+    public static bool TryHandleDevToolsPointerUp(this WowUIDesktopSession session)
+        => DevToolsFeature.IsSupported && session.DeveloperToolsAttachment is { } dev && dev.HandlePointerUp();
+
+    /// <summary>Trim-safe bridge forwarding custom input router mouse-wheel events to Debug F12 DevTools.</summary>
+    public static bool TryHandleDevToolsMouseWheel(this WowUIDesktopSession session, MouseWheelEvent wheel, NodeId hit)
+        => DevToolsFeature.IsSupported && session.DeveloperToolsAttachment is { } dev && dev.HandleMouseWheel(wheel, hit);
+
+    /// <summary>Trim-safe bridge returning a DevTools-specific cursor (e.g. resize splitter) when hovering inside the F12 panel.</summary>
+    public static CursorKind? TryResolveDevToolsCursor(this WowUIDesktopSession session, NodeId hit)
+        => DevToolsFeature.IsSupported && session.DeveloperToolsAttachment is { } dev ? dev.ResolveCursor(hit) : null;
 }
 
 /// <summary>
@@ -250,6 +289,7 @@ internal interface IWowUIDeveloperToolsAttachment : IWowUIDeveloperTools, IDispo
     bool HandlePointerDown(NodeId hit);
     bool HandlePointerUp();
     bool HandleMouseWheel(MouseWheelEvent wheel, NodeId hit);
+    CursorKind? ResolveCursor(NodeId hit);
 }
 
 internal sealed class WowUIDeveloperToolsRuntime(WowUIDeveloperToolsOptions options) : IWowUIDeveloperToolsRuntime
@@ -331,6 +371,8 @@ internal sealed class WowUIDeveloperToolsAttachment : IWowUIDeveloperToolsAttach
         _panel = new InAppDevToolsPanel(_agent, () => _session.Context.Root)
         {
             DockPosition = _options.InitialDockPosition,
+            SplitViewport = _options.SplitViewportOnOpen,
+            Clipboard = _session.Platform.Clipboard,
             OnCloseRequested = CloseDevTools
         };
         _openOnStartupPending = _options.OpenDevToolsOnStartup;
@@ -342,6 +384,8 @@ internal sealed class WowUIDeveloperToolsAttachment : IWowUIDeveloperToolsAttach
                 var server = new DevToolsRemoteServer(_agent, () => _session.Context.Root, _options.RemoteServerPort);
                 server.Start();
                 _remoteServer = server;
+                _panel.RemoteEndpointUrl = server.EndpointUrl;
+                _panel.OnOpenRemoteRequested = () => TryOpenRemoteBrowser(server.EndpointUrl);
             }
             catch
             {
@@ -601,6 +645,11 @@ internal sealed class WowUIDeveloperToolsAttachment : IWowUIDeveloperToolsAttach
             return true;
         }
 
+        if (_panel.IsOpen && _panel.HandlePanelKeyDown(key, modifiers))
+        {
+            return true;
+        }
+
         return false;
     }
 
@@ -609,10 +658,17 @@ internal sealed class WowUIDeveloperToolsAttachment : IWowUIDeveloperToolsAttach
         if (_disposed || _agent is null || _panel is null) return false;
         if (!_panel.IsOpen && !_agent.Overlay.IsPickerActive) return false;
 
-        var inspectHit = !hit.IsNone && _agent.IsNodeExcluded(hit) ? NodeId.None : hit;
-        _agent.Overlay.HoveredNode = inspectHit;
+        if (!hit.IsNone && _agent.IsNodeExcluded(hit))
+        {
+            _agent.Overlay.HoveredNode = _panel.TryGetTreeRowTarget(hit, out var rowTarget)
+                ? rowTarget
+                : NodeId.None;
+            return false;
+        }
 
-        if (_agent.Overlay.IsPickerActive && !inspectHit.IsNone)
+        _agent.Overlay.HoveredNode = hit;
+
+        if (_agent.Overlay.IsPickerActive && !hit.IsNone)
         {
             _session.Window.SetCursor(CursorKind.Crosshair);
             return true;
@@ -659,8 +715,27 @@ internal sealed class WowUIDeveloperToolsAttachment : IWowUIDeveloperToolsAttach
         if (_disposed || _agent is null || _panel is not { IsOpen: true }) return false;
         if (hit.IsNone || !_agent.IsNodeExcluded(hit)) return false;
 
-        _ = _panel.ScrollElementsTreeBy(-wheel.DeltaY * 64f);
+        _ = _panel.HandleWheelAt(hit, -wheel.DeltaY * 64f);
         return true;
+    }
+
+    public CursorKind? ResolveCursor(NodeId hit)
+    {
+        if (_disposed || _panel is not { IsOpen: true } || _agent is null) return null;
+        if (hit.IsNone || !_agent.IsNodeExcluded(hit)) return null;
+        return _panel.ResolveCursorForNode(hit);
+    }
+
+    private static void TryOpenRemoteBrowser(string url)
+    {
+        try
+        {
+            _ = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch
+        {
+            // Ignore shell launch errors on headless/restricted environments.
+        }
     }
 
     private void ClearTransientDevToolsState()

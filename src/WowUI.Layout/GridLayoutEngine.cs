@@ -234,6 +234,20 @@ internal static class GridLayoutEngine
             while (!child.IsNone)
             {
                 var ce = extTable is not null ? extTable.GetUnchecked(child) : default;
+                if (ce.Display == LayoutDisplayMode.None)
+                {
+                    if (mode == FlexLayoutEngine.RunMode.PerformLayout)
+                    {
+                        ref var hiddenBox = ref arena.GetBoxModel(child);
+                        hiddenBox.Margin = default;
+                        hiddenBox.Border = default;
+                        hiddenBox.Padding = default;
+                        hiddenBox.BorderBox = default;
+                        arena.ClearDirty(child, DirtyFlags.Layout | DirtyFlags.SubtreeDirty);
+                    }
+                    child = arena.GetTopology(child).NextSibling;
+                    continue;
+                }
                 if (ce.Position is PositionType.Absolute or PositionType.Fixed)
                 {
                     if (mode == FlexLayoutEngine.RunMode.PerformLayout)

@@ -918,7 +918,10 @@ static int RunNativeWin32ImpellerDemo(
         };
     }
 
-    using var ownedDevToolsPanel = new InAppDevToolsPanel(devTools, () => root);
+    using var ownedDevToolsPanel = new InAppDevToolsPanel(devTools, () => root)
+    {
+        Clipboard = platform.Clipboard
+    };
     devToolsPanel = ownedDevToolsPanel;
     devToolsPanel.OnCloseRequested = () => SetF12Enabled(false);
 
@@ -930,6 +933,13 @@ static int RunNativeWin32ImpellerDemo(
     {
         remoteServer = new DevToolsRemoteServer(devTools, () => root, port: 9229);
         remoteServer.Start();
+        devToolsPanel.RemoteEndpointUrl = remoteServer.EndpointUrl;
+        var remoteUrl = remoteServer.EndpointUrl;
+        devToolsPanel.OnOpenRemoteRequested = () =>
+        {
+            try { _ = Process.Start(new ProcessStartInfo(remoteUrl) { UseShellExecute = true }); }
+            catch { }
+        };
         Console.WriteLine($"[F12 Remote DevTools] Listening on {remoteServer.EndpointUrl} (WS: {remoteServer.WebSocketUrl})");
     }
     catch
@@ -943,6 +953,8 @@ static int RunNativeWin32ImpellerDemo(
 
     // Wire real Win32 pointer & keyboard events into NodeArena + LayoutStacking + StyleResolver
 
+    var focus = desktop.Context.Focus;
+
     void RefreshNodeStyle(NodeId node)
     {
         if (!node.IsNone && arena.IsAlive(node))
@@ -951,9 +963,19 @@ static int RunNativeWin32ImpellerDemo(
         }
     }
 
+    bool IsInputFocused()
+        => !focus.FocusedNode.IsNone && arena.IsAlive(focus.FocusedNode) && arena.GetTag(focus.FocusedNode) == ElementTag.Input;
+
     window.PointerMoved += (lx, ly) =>
     {
         var hit = layout.HitTest(arena, root, lx, ly);
+        if (!pressedNode.IsNone && arena.IsAlive(pressedNode))
+        {
+            arena.DispatchEvent(new RoutedEvent(EventKind.PointerMove, pressedNode) { PointerX = lx, PointerY = ly });
+            StyleResolver.ResolveDirtyTree(arena, root);
+            pipeline.RequestFrame();
+        }
+
         if (hit != hoveredNode)
         {
             if (!hoveredNode.IsNone && arena.IsAlive(hoveredNode))
@@ -966,12 +988,22 @@ static int RunNativeWin32ImpellerDemo(
             {
                 arena.SetStateFlag(hoveredNode, ElementStateFlags.Hover, true);
                 RefreshNodeStyle(hoveredNode);
-                var hoverTag = arena.GetTag(hoveredNode);
-                window.SetCursor(hoverTag == ElementTag.Button
-                    ? CursorKind.Hand
-                    : hoverTag == ElementTag.Input
-                        ? CursorKind.Text
-                        : CursorKind.Default);
+                var devCursor = devToolsPanel.IsOpen && devTools.IsNodeExcluded(hoveredNode)
+                    ? devToolsPanel.ResolveCursorForNode(hoveredNode)
+                    : null;
+                if (devCursor.HasValue)
+                {
+                    window.SetCursor(devCursor.Value);
+                }
+                else
+                {
+                    var hoverTag = arena.GetTag(hoveredNode);
+                    window.SetCursor(hoverTag == ElementTag.Button
+                        ? CursorKind.Hand
+                        : hoverTag == ElementTag.Input
+                            ? CursorKind.Text
+                            : CursorKind.Default);
+                }
             }
             else
             {
@@ -980,11 +1012,19 @@ static int RunNativeWin32ImpellerDemo(
         }
         if (f12Enabled || devTools.Overlay.IsPickerActive)
         {
-            var inspectHit = !hit.IsNone && devTools.IsNodeExcluded(hit) ? NodeId.None : hit;
-            devTools.Overlay.HoveredNode = inspectHit;
-            if (devTools.Overlay.IsPickerActive && !inspectHit.IsNone)
+            if (!hit.IsNone && devTools.IsNodeExcluded(hit))
             {
-                window.SetCursor(CursorKind.Crosshair);
+                devTools.Overlay.HoveredNode = devToolsPanel.TryGetTreeRowTarget(hit, out var rowTarget)
+                    ? rowTarget
+                    : NodeId.None;
+            }
+            else
+            {
+                devTools.Overlay.HoveredNode = hit;
+                if (devTools.Overlay.IsPickerActive && !hit.IsNone)
+                {
+                    window.SetCursor(CursorKind.Crosshair);
+                }
             }
         }
         perfLabHandle?.Component.NotifyHoveredNode(hit);
@@ -1013,12 +1053,24 @@ static int RunNativeWin32ImpellerDemo(
         pressedNode = hit;
         if (!hit.IsNone && arena.IsAlive(hit))
         {
+            window.CapturePointer();
             arena.SetStateFlag(hit, ElementStateFlags.Active, true);
             RefreshNodeStyle(hit);
+            if (arena.IsFocusable(hit))
+            {
+                focus.Focus(hit, FocusOrigin.PointerInput);
+            }
+            else
+            {
+                focus.ClearFocus();
+            }
+            arena.DispatchEvent(new RoutedEvent(EventKind.PointerDown, hit) { PointerX = lx, PointerY = ly, PointerButton = 0 });
             if (f12Enabled && !devTools.IsNodeExcluded(hit))
             {
                 devTools.Overlay.SelectedNode = hit;
             }
+            StyleResolver.ResolveDirtyTree(arena, root);
+            pipeline.RequestFrame();
         }
     };
 
@@ -1030,18 +1082,34 @@ static int RunNativeWin32ImpellerDemo(
             return;
         }
 
+        var released = pressedNode;
+        pressedNode = NodeId.None;
+        window.ReleasePointer();
         var hit = layout.HitTest(arena, root, lx, ly);
-        if (!pressedNode.IsNone && arena.IsAlive(pressedNode))
+        if (!released.IsNone && arena.IsAlive(released))
         {
-            arena.SetStateFlag(pressedNode, ElementStateFlags.Active, false);
-            RefreshNodeStyle(pressedNode);
-            if (pressedNode == hit)
+            arena.SetStateFlag(released, ElementStateFlags.Active, false);
+            RefreshNodeStyle(released);
+            arena.DispatchEvent(new RoutedEvent(EventKind.PointerUp, released) { PointerX = lx, PointerY = ly, PointerButton = 0 });
+            if (released == hit)
             {
                 arena.DispatchEvent(hit, EventKind.Click);
                 RefreshNodeStyle(hit);
             }
+            StyleResolver.ResolveDirtyTree(arena, root);
+            pipeline.RequestFrame();
         }
-        pressedNode = NodeId.None;
+    };
+
+    window.PointerDoubleClick += (lx, ly) =>
+    {
+        var hit = layout.HitTest(arena, root, lx, ly);
+        if (!hit.IsNone && arena.IsAlive(hit))
+        {
+            arena.DispatchEvent(new RoutedEvent(EventKind.DoubleClick, hit) { PointerX = lx, PointerY = ly, ClickCount = 2 });
+            StyleResolver.ResolveDirtyTree(arena, root);
+            pipeline.RequestFrame();
+        }
     };
 
     window.MouseWheel += wheel =>
@@ -1051,7 +1119,7 @@ static int RunNativeWin32ImpellerDemo(
         {
             if (devToolsPanel.IsOpen && devTools.IsNodeExcluded(hit))
             {
-                _ = devToolsPanel.ScrollElementsTreeBy(-wheel.DeltaY * 0.4f);
+                _ = devToolsPanel.HandleWheelAt(hit, -wheel.DeltaY * 64f);
             }
             else
             {
@@ -1063,8 +1131,12 @@ static int RunNativeWin32ImpellerDemo(
     window.TextInput += text =>
     {
         if (string.IsNullOrEmpty(text)) return;
-        var target = !hoveredNode.IsNone && arena.IsAlive(hoveredNode) ? hoveredNode : root;
-        _ = arena.DispatchEvent(target, EventKind.TextInput);
+        var target = !focus.FocusedNode.IsNone && arena.IsAlive(focus.FocusedNode)
+            ? focus.FocusedNode
+            : (!hoveredNode.IsNone && arena.IsAlive(hoveredNode) ? hoveredNode : root);
+        arena.DispatchEvent(new RoutedEvent(EventKind.TextInput, target) { Text = text, IsIncrementalTextInput = true });
+        StyleResolver.ResolveDirtyTree(arena, root);
+        pipeline.RequestFrame();
     };
 
     window.VirtualKeyDown += (vk, mods) =>
@@ -1074,6 +1146,26 @@ static int RunNativeWin32ImpellerDemo(
             if (!f12Enabled) SetF12Enabled(true);
             devTools.Overlay.IsPickerActive = !devTools.Overlay.IsPickerActive;
             if (devToolsPanel.IsOpen) devToolsPanel.Refresh();
+            return;
+        }
+
+        if (IsInputFocused())
+        {
+            var focusedNode = focus.FocusedNode;
+            arena.DispatchEvent(new RoutedEvent(EventKind.KeyDown, focusedNode) { KeyCode = (ushort)vk, Modifiers = mods });
+            if (vk == VirtualKey.Escape)
+            {
+                focus.ClearFocus();
+            }
+            StyleResolver.ResolveDirtyTree(arena, root);
+            pipeline.RequestFrame();
+            return;
+        }
+
+        if (devToolsPanel.IsOpen && devToolsPanel.HandlePanelKeyDown(vk, mods))
+        {
+            StyleResolver.ResolveDirtyTree(arena, root);
+            pipeline.RequestFrame();
             return;
         }
 
@@ -1111,6 +1203,17 @@ static int RunNativeWin32ImpellerDemo(
 
     window.KeyDown += key =>
     {
+        if (key == DesktopKey.F12)
+        {
+            ToggleF12();
+            return;
+        }
+
+        if (IsInputFocused())
+        {
+            return;
+        }
+
         switch (key)
         {
             case DesktopKey.Escape:
@@ -1128,9 +1231,6 @@ static int RunNativeWin32ImpellerDemo(
                 break;
             case DesktopKey.KeyT:
                 CycleTheme();
-                break;
-            case DesktopKey.F12:
-                ToggleF12();
                 break;
             case DesktopKey.KeyL:
                 devTools.Overlay.ShowLayoutBounds = !devTools.Overlay.ShowLayoutBounds;

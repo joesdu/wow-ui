@@ -302,7 +302,16 @@ public sealed class StyleDeclaration
         if ((mask & BitAnimation) != 0UL) animation = _animation;
     }
 
-    internal void CopyFrom(StyleDeclaration source)
+    /// <summary>Creates an independent shallow copy of all active declarations in this rule/inline block.</summary>
+    public StyleDeclaration Clone()
+    {
+        var copy = new StyleDeclaration();
+        copy.CopyFrom(this);
+        return copy;
+    }
+
+    /// <summary>Copies every declaration field and active property bitmask from <paramref name="source"/> into this instance.</summary>
+    public void CopyFrom(StyleDeclaration source)
     {
         _setMask = source._setMask;
         _isFlexRow = source._isFlexRow;
@@ -529,7 +538,12 @@ public readonly record struct StyleRuleOrigin(string? SourceFile, int SourceLine
 /// Matched stylesheet rule paired with its owning stylesheet's scope metadata, returned by
 /// <see cref="StyleResolver.CollectMatchedRules"/> for DevTools inspection.
 /// </summary>
-public readonly record struct StyleRuleMatch(StyleRule Rule, ushort ScopeId, bool IsScoped);
+public readonly record struct StyleRuleMatch(
+    StyleRule Rule,
+    ushort ScopeId,
+    bool IsScoped,
+    int SheetIndex = -1,
+    int RuleIndex = -1);
 
 public sealed class StyleRule
 {
@@ -706,6 +720,17 @@ public sealed class ResolvedStyleSheet
         => ThemeHash == themeHash
             ? this
             : new ResolvedStyleSheet(ScopeId, themeHash, Rules, _sortedRules, _ruleKeys, _combinatorAncestors, HasMotionRules);
+
+    internal ResolvedStyleSheet CloneForLiveEditing()
+    {
+        var clonedSorted = new StyleRule[_sortedRules.Length];
+        for (var i = 0; i < _sortedRules.Length; i++)
+        {
+            var src = _sortedRules[i];
+            clonedSorted[i] = new StyleRule(src.Selector, src.Declarations.Clone(), src.SourceOrder, src.Origin);
+        }
+        return new ResolvedStyleSheet(ScopeId, ThemeHash, clonedSorted, clonedSorted, _ruleKeys, _combinatorAncestors, HasMotionRules);
+    }
 
     public ushort ScopeId { get; }
     public uint ThemeHash { get; }
@@ -1384,7 +1409,7 @@ public static class StyleResolver
         {
             CollectMatchedRulesSingleSheet(
                 arena, arenaState, node, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeState,
-                scopedSheet!, results);
+                scopedSheet!, sheetIndex: -1, results);
             return;
         }
 
@@ -1392,7 +1417,7 @@ public static class StyleResolver
         {
             CollectMatchedRulesSingleSheet(
                 arena, arenaState, node, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeState,
-                globalSheets[0], results);
+                globalSheets[0], sheetIndex: 0, results);
             return;
         }
 
@@ -1433,7 +1458,9 @@ public static class StyleResolver
             if (bestRule is null) break;
 
             var matchedSheet = combined[bestSheet];
-            results.Add(new StyleRuleMatch(bestRule, matchedSheet.ScopeId, matchedSheet.IsScoped));
+            var matchedSheetIndex = matchedSheet.IsScoped ? -1 : bestSheet;
+            var matchedRuleIndex = cursors[bestSheet];
+            results.Add(new StyleRuleMatch(bestRule, matchedSheet.ScopeId, matchedSheet.IsScoped, matchedSheetIndex, matchedRuleIndex));
             cursors[bestSheet] = FindNextMatchingRule(
                 arena, arenaState, node, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeState,
                 hasAncestorBloom: false, ancestorClassMask: 0UL, ancestorAttrMask: 0UL, ancestorStateMask: ElementStateFlags.None,
@@ -1452,6 +1479,7 @@ public static class StyleResolver
         ulong nodeAttrMask,
         ElementStateFlags nodeState,
         ResolvedStyleSheet sheet,
+        int sheetIndex,
         List<StyleRuleMatch> results)
     {
         var sortedRules = sheet.SortedRules;
@@ -1479,7 +1507,7 @@ public static class StyleResolver
                 continue;
             }
 
-            results.Add(new StyleRuleMatch(rule, sheetScope, isScoped));
+            results.Add(new StyleRuleMatch(rule, sheetScope, isScoped, sheetIndex, i));
         }
     }
 
@@ -3253,6 +3281,65 @@ public static class StyleResolver
     /// <summary>Returns whether the specified <c>data-*</c> attribute is present on the node.</summary>
     public static bool HasDataAttribute(NodeArena arena, NodeId node, string name)
         => GetDataAttribute(arena, node, name) is not null;
+
+    /// <summary>
+    /// Collects all <c>data-*</c> attributes currently set on <paramref name="node"/> into <paramref name="results"/>
+    /// (sorted lexicographically by attribute name). Never invoked on the frame hot path.
+    /// </summary>
+    public static void CollectDataAttributes(NodeArena arena, NodeId node, List<KeyValuePair<string, string>> results)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(results);
+        results.Clear();
+        if (!arena.IsAlive(node)) return;
+        if (!ArenaStyleState.TryGet(arena, out var arenaState) || arenaState is null) return;
+        arenaState.CollectDataAttributes(node, results);
+    }
+
+    /// <summary>
+    /// Mutates a matched stylesheet rule inside <paramref name="arena"/> using per-arena copy-on-write cloning
+    /// so shared cached stylesheets in <see cref="StyleSheetCache"/> are never corrupted. Used by live F12 DevTools editing.
+    /// </summary>
+    public static bool TryEditStyleRule(
+        NodeArena arena,
+        ushort scopeId,
+        int sheetIndex,
+        int ruleIndex,
+        Action<StyleDeclaration> editAction)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(editAction);
+        if (!ArenaStyleState.TryGet(arena, out var arenaState) || arenaState is null)
+        {
+            return false;
+        }
+        if (!arenaState.TryGetEditableStyleRule(scopeId, sheetIndex, ruleIndex, out var rule) || rule is null)
+        {
+            return false;
+        }
+        editAction(rule.Declarations);
+        return true;
+    }
+
+    /// <summary>
+    /// Clones the current <see cref="StyleDeclaration"/> of a matched stylesheet rule inside <paramref name="arena"/>
+    /// (used by DevTools to snapshot rule declarations before live edits for toggle/undo/reset).
+    /// </summary>
+    public static StyleDeclaration? TryCloneStyleRuleDeclaration(
+        NodeArena arena,
+        ushort scopeId,
+        int sheetIndex,
+        int ruleIndex)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        if (!ArenaStyleState.TryGet(arena, out var arenaState) || arenaState is null)
+        {
+            return null;
+        }
+        return arenaState.TryReadStyleRule(scopeId, sheetIndex, ruleIndex, out var rule) && rule is not null
+            ? rule.Declarations.Clone()
+            : null;
+    }
 
     /// <summary>Returns the node's current computed style snapshot.</summary>
     public static ComputedStyle GetComputedStyle(NodeArena arena, NodeId node)

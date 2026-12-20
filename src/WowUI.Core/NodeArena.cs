@@ -469,6 +469,14 @@ public sealed class NodeArena
     public ElementStateFlags GetState(NodeId id) { EnsureAlive(id); return _states[id.Index]; }
     public NodeBoundaryFlags GetBoundaries(NodeId id) { EnsureAlive(id); return _boundaries[id.Index]; }
     public string? GetDebugName(NodeId id) { EnsureAlive(id); return _debugNames[id.Index]; }
+
+    /// <summary>Updates the diagnostic debug name displayed for <paramref name="id"/> in DevTools and accessibility fallbacks.</summary>
+    public void SetDebugName(NodeId id, string? debugName)
+    {
+        EnsureAlive(id);
+        _debugNames[id.Index] = string.IsNullOrWhiteSpace(debugName) ? _tags[id.Index].ToString() : debugName.Trim();
+    }
+
     public string? GetText(NodeId id) { EnsureAlive(id); return _textContents[id.Index]; }
 
     /// <summary>Gets the explicit HTML-style <c>tabindex</c> assigned to <paramref name="id"/>, or <see langword="null"/> if unset.</summary>

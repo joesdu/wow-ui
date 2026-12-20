@@ -4,6 +4,7 @@ using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Demo.ArcGallery;
 using WowUI.Desktop;
+using WowUI.DevTools;
 using WowUI.Layout;
 using WowUI.Platform.Desktop;
 using WowUI.Rendering.Impeller;
@@ -41,6 +42,7 @@ else if (screenshotPath is not null && GetOption(args, "--smoke-test") is null)
 }
 
 builder.UseArcDesign(o => o.Theme = initialConfig);
+builder.UseDeveloperTools(opts => opts.EnableHotReload = false);
 builder.Services.AddSingleton(sp => new ArcGalleryShowcase
 {
     Config = sp.GetRequiredService<ArcConfigProvider>(),
@@ -121,6 +123,29 @@ int RunWindow(WowUIDesktopSession session)
             Console.WriteLine($"[ArcGalleryStartup] Backend={session.Backend.BackendName} | Catalog={ArcComponentCatalog.AllEntries.Count} | ActiveNodes={session.Arena.ActiveCount} | DrawCmds={metrics.DrawCommands}");
         }
     };
+    if (DevToolsFeature.IsSupported && session.TryGetDevToolsAgent() is { } devAgent)
+    {
+        devAgent.OnThemeUpdateRequested = req =>
+        {
+            var cur = config.CurrentConfig;
+            var appearance = req.Preset switch
+            {
+                "dark" or "compact" => ArcAppearance.Dark,
+                "light" => ArcAppearance.Light,
+                _ => cur.Appearance
+            };
+            var density = string.Equals(req.Preset, "compact", StringComparison.OrdinalIgnoreCase)
+                ? ArcDensity.Compact
+                : (string.Equals(req.Preset, "light", StringComparison.OrdinalIgnoreCase) || string.Equals(req.Preset, "dark", StringComparison.OrdinalIgnoreCase))
+                    ? ArcDensity.Default
+                    : cur.Density;
+            config.UpdateTheme(cur with { Appearance = appearance, Density = density });
+            SyncRuntimeControls();
+            session.Context.InvalidateTheme();
+            session.Pipeline.RequestFrame();
+        };
+    }
+
     session.Mount(showcase, ownsComponent: false);
 
     if (clickSmoke && OperatingSystem.IsWindows() && session.Window is Win32NativeWindow win32 && session.Backend is ImpellerRenderBackend impellerBackend)

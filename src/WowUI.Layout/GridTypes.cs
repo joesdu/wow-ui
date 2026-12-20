@@ -10,7 +10,10 @@ public enum LayoutDisplayMode : byte
     Flex = 0,
 
     /// <summary>CSS Grid Layout Level 1 subset.</summary>
-    Grid = 1
+    Grid = 1,
+
+    /// <summary>CSS <c>display: none</c>: removes the element and its entire subtree from layout, hit-testing, and painting.</summary>
+    None = 2
 }
 
 /// <summary>CSS <c>grid-auto-flow</c> placement direction for auto-placed grid items.</summary>

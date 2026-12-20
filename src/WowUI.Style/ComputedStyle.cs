@@ -553,6 +553,7 @@ internal sealed class ArenaStyleState
     private ResolvedStyleSheet[]? _combinedSheetsScratch;
     private readonly Dictionary<ushort, ResolvedStyleSheet> _scopedSheets = new();
     private readonly List<ResolvedStyleSheet> _globalSheets = new();
+    private List<ResolvedStyleSheet>? _liveEditedSheets;
 
     private ArenaStyleState(int initialCapacity)
     {
@@ -1204,6 +1205,91 @@ internal sealed class ArenaStyleState
 
     public void ClearGlobalSheets() => _globalSheets.Clear();
 
+    public bool TryGetEditableStyleRule(ushort scopeId, int sheetIndex, int ruleIndex, out StyleRule? rule)
+    {
+        rule = null;
+        if (ruleIndex < 0) return false;
+
+        ResolvedStyleSheet? sheet;
+        if (scopeId != 0)
+        {
+            if (!_scopedSheets.TryGetValue(scopeId, out sheet) || sheet is null)
+            {
+                return false;
+            }
+            if ((uint)ruleIndex >= (uint)sheet.SortedRules.Length)
+            {
+                return false;
+            }
+            if (!IsLiveEditedSheet(sheet))
+            {
+                var cloned = sheet.CloneForLiveEditing();
+                _scopedSheets[scopeId] = cloned;
+                (_liveEditedSheets ??= new List<ResolvedStyleSheet>(2)).Add(cloned);
+                sheet = cloned;
+            }
+            rule = sheet.SortedRules[ruleIndex];
+            return true;
+        }
+
+        if ((uint)sheetIndex >= (uint)_globalSheets.Count)
+        {
+            return false;
+        }
+        sheet = _globalSheets[sheetIndex];
+        if ((uint)ruleIndex >= (uint)sheet.SortedRules.Length)
+        {
+            return false;
+        }
+        if (!IsLiveEditedSheet(sheet))
+        {
+            var cloned = sheet.CloneForLiveEditing();
+            _globalSheets[sheetIndex] = cloned;
+            (_liveEditedSheets ??= new List<ResolvedStyleSheet>(2)).Add(cloned);
+            sheet = cloned;
+        }
+        rule = sheet.SortedRules[ruleIndex];
+        return true;
+    }
+
+    private bool IsLiveEditedSheet(ResolvedStyleSheet sheet)
+    {
+        if (_liveEditedSheets is null) return false;
+        for (var i = 0; i < _liveEditedSheets.Count; i++)
+        {
+            if (ReferenceEquals(_liveEditedSheets[i], sheet)) return true;
+        }
+        return false;
+    }
+
+    public bool TryReadStyleRule(ushort scopeId, int sheetIndex, int ruleIndex, out StyleRule? rule)
+    {
+        rule = null;
+        if (ruleIndex < 0) return false;
+
+        if (scopeId != 0)
+        {
+            if (!_scopedSheets.TryGetValue(scopeId, out var scoped) || scoped is null || (uint)ruleIndex >= (uint)scoped.SortedRules.Length)
+            {
+                return false;
+            }
+            rule = scoped.SortedRules[ruleIndex];
+            return true;
+        }
+
+        if ((uint)sheetIndex >= (uint)_globalSheets.Count)
+        {
+            return false;
+        }
+        var global = _globalSheets[sheetIndex];
+        if ((uint)ruleIndex >= (uint)global.SortedRules.Length)
+        {
+            return false;
+        }
+        rule = global.SortedRules[ruleIndex];
+        return true;
+    }
+
     public bool HasAnyCombinatorRules()
     {
         for (var i = 0; i < _globalSheets.Count; i++)
@@ -1251,6 +1337,29 @@ internal sealed class ArenaStyleState
             return false;
         }
         return map.TryGetValue(nameAtom, out value);
+    }
+
+    public void CollectDataAttributes(NodeId node, List<KeyValuePair<string, string>> results)
+    {
+        var idx = node.Index;
+        if (idx >= _generations.Length || _generations[idx] != node.Generation)
+        {
+            return;
+        }
+        var map = _dataAttrs[idx];
+        if (map is null || map.Count == 0)
+        {
+            return;
+        }
+        foreach (var kv in map)
+        {
+            var name = CssAtomRegistry.GetName(kv.Key);
+            if (!string.IsNullOrEmpty(name))
+            {
+                results.Add(new KeyValuePair<string, string>(name, kv.Value));
+            }
+        }
+        results.Sort(static (a, b) => StringComparer.Ordinal.Compare(a.Key, b.Key));
     }
 
     public bool SetDataAttribute(NodeArena arena, NodeId node, ushort nameAtom, string? value)

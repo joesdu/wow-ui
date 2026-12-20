@@ -359,6 +359,7 @@ public static class LayoutStacking
         ref bool anyClipOrScroll)
     {
         if (!arena.IsAlive(contextRoot)) return;
+        if (extTable is not null && extTable.IsDisplayNone(contextRoot)) return;
 
         if (extTable is not null && extTable.GetUnchecked(contextRoot).ClipsOverflow)
         {
@@ -562,6 +563,7 @@ public static class LayoutStacking
         if (!arena.IsAlive(child)) return;
 
         var ext = extTable is not null ? extTable.GetUnchecked(child) : default;
+        if (ext.Display == LayoutDisplayMode.None) return;
         if (ext.ClipsOverflow)
         {
             anyClipOrScroll = true;

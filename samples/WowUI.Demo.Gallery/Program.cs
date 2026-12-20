@@ -4,6 +4,7 @@ using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Demo.Gallery;
 using WowUI.Desktop;
+using WowUI.DevTools;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Desktop;
 using WowUI.Rendering.Impeller;
@@ -45,6 +46,7 @@ builder.Window.UseNativeMacOsTrafficLights = initialChromeStyle == WindowChromeS
 // GalleryInputRouter adds gallery shortcuts (T = cycle theme) and post-scroll virtual list sync on top of default routing.
 builder.Window.EnableInputRouting = false;
 builder.Window.AutoExitAfterFrames = clickSmoke ? 0 : gallerySmoke ? 24 : !string.IsNullOrWhiteSpace(screenshotPath) ? 10 : 0;
+builder.UseDeveloperTools(opts => opts.EnableHotReload = false);
 
 using var app = builder.Build();
 return app.Run(session => app.Options.Headless ? RunHeadlessGallerySmoke(session) : RunGpuGalleryWindow(session));
@@ -154,6 +156,24 @@ int RunGpuGalleryWindow(WowUIDesktopSession session)
         pipeline.RequestFrame();
     };
 
+    if (DevToolsFeature.IsSupported && session.TryGetDevToolsAgent() is { } devAgent)
+    {
+        devAgent.OnThemeUpdateRequested = req =>
+        {
+            var mode = req.Preset switch
+            {
+                "dark" => GalleryThemeMode.Dark,
+                "compact" => GalleryThemeMode.DarkCompact,
+                "light" => GalleryThemeMode.Light,
+                _ => gallery.ThemeMode
+            };
+            var primary = !string.IsNullOrWhiteSpace(req.PrimaryHex) && ColorRgba.TryParse(req.PrimaryHex, out var p)
+                ? p
+                : gallery.PrimaryColor;
+            gallery.SetTheme(mode, primary, req.Motion ?? gallery.MotionEnabled);
+        };
+    }
+
     var inputRouter = new GalleryInputRouter(
         arena,
         root,
@@ -165,7 +185,8 @@ int RunGpuGalleryWindow(WowUIDesktopSession session)
         setCursor: window.SetCursor,
         capturePointer: window.CapturePointer,
         releasePointer: window.ReleasePointer,
-        requestClose: null);
+        requestClose: null,
+        session: session);
 
     var needsPostLayoutSync = true;
     gallery.PageChanged = _ => needsPostLayoutSync = true;

@@ -3,6 +3,7 @@ using WowUI.Controls;
 using WowUI.Core;
 using WowUI.DevTools.Protocol;
 using WowUI.Layout;
+using WowUI.Platform.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.DevTools;
@@ -10,7 +11,7 @@ namespace WowUI.DevTools;
 /// <summary>Active inspection tab displayed inside <see cref="InAppDevToolsPanel"/>.</summary>
 public enum DevToolsTab : byte
 {
-    /// <summary>Interactive element tree, breadcrumb, 4-layer box model, :hov states, and rich live style editor.</summary>
+    /// <summary>Interactive element tree, search, breadcrumb, Styles cascade, Box Model, and live Content/DOM editor.</summary>
     Elements = 0,
 
     /// <summary>Active theme hash, algorithms, motion toggle, primary color palette, and semantic color swatches.</summary>
@@ -21,6 +22,19 @@ public enum DevToolsTab : byte
 
     /// <summary>Live Working Set, Managed Heap, Force GC, Heap Snapshot Diff, Arena/GPU progress bars, and trend sparkline.</summary>
     Memory = 3
+}
+
+/// <summary>Inspector sub-tab inside the Elements workspace of <see cref="InAppDevToolsPanel"/>.</summary>
+public enum DevToolsElementsSubTab : byte
+{
+    /// <summary>Live <c>element.style</c> declaration editor, quick tweaks, and editable matched CSS cascade rules.</summary>
+    Styles = 0,
+
+    /// <summary>Interactive 4-layer Chrome Box Model editor and full computed style table.</summary>
+    Computed = 1,
+
+    /// <summary>Live element text, debug name, CSS classes, <c>data-*</c> attributes, and DOM tree mutation tools.</summary>
+    Content = 2
 }
 
 /// <summary>Viewport docking edge for <see cref="InAppDevToolsPanel"/>.</summary>
@@ -35,22 +49,26 @@ public enum DevToolsDockPosition : byte
 
 /// <summary>
 /// Native Chrome-F12-style in-app DevTools panel rendered 100% directly by WowUI on Vulkan/Metal/GLES (zero HTML/browser).
-/// Mounts into the host overlay layer with <see cref="NodeBoundaryFlags.RepaintBoundary"/>,
-/// <see cref="PositionType.Fixed"/>, and high <c>z-index</c>; unmounts cleanly when closed so idle
-/// steady-state frames stay 0 B / 0 GC.
+/// Supports drag-to-resize docking (Right / Bottom with adaptive 2-column split), optional viewport-split mode,
+/// live arbitrary CSS editing (<c>element.style</c> &amp; matched stylesheet rules with checkboxes and arrow-key nudging),
+/// live element text/class/<c>data-*</c>/DOM mutations, Undo/Redo, and CSS export.
+/// Unmounts cleanly when closed so idle steady-state frames stay 0 B / 0 GC.
 /// </summary>
-public sealed class InAppDevToolsPanel : WowComponent
+public sealed partial class InAppDevToolsPanel : WowComponent
 {
     /// <summary>Component CSS scope key isolating DevTools panel styles from the inspected application.</summary>
     public static readonly ComponentStyleKey StyleKey = ComponentStyleKey.Register("WowUI.InAppDevToolsPanel");
 
     private const int PanelZIndex = 9000;
-    private const float DefaultRightWidth = 420f;
-    private const float DefaultBottomHeight = 276f;
+    private const float DefaultRightWidth = 440f;
+    private const float DefaultBottomHeight = 320f;
     private const float BarTrackWidth = 376f;
-    private const int MaxTreeRows = 72;
+    private const int MaxTreeRows = 160;
 
     private static readonly ushort ClassPanel = CssAtomRegistry.Intern("wdt-panel");
+    private static readonly ushort ClassSplitter = CssAtomRegistry.Intern("wdt-splitter");
+    private static readonly ushort ClassSplitterActive = CssAtomRegistry.Intern("wdt-splitter-active");
+    private static readonly ushort ClassMainShell = CssAtomRegistry.Intern("wdt-main-shell");
     private static readonly ushort ClassHeader = CssAtomRegistry.Intern("wdt-header");
     private static readonly ushort ClassTitle = CssAtomRegistry.Intern("wdt-title");
     private static readonly ushort ClassToolBtn = CssAtomRegistry.Intern("wdt-tool-btn");
@@ -61,33 +79,57 @@ public sealed class InAppDevToolsPanel : WowComponent
     private static readonly ushort ClassTabBar = CssAtomRegistry.Intern("wdt-tab-bar");
     private static readonly ushort ClassTabBtn = CssAtomRegistry.Intern("wdt-tab-btn");
     private static readonly ushort ClassTabBtnActive = CssAtomRegistry.Intern("wdt-tab-btn-active");
+    private static readonly ushort ClassSubTabBar = CssAtomRegistry.Intern("wdt-subtab-bar");
+    private static readonly ushort ClassSubTabBtn = CssAtomRegistry.Intern("wdt-subtab-btn");
+    private static readonly ushort ClassSubTabBtnActive = CssAtomRegistry.Intern("wdt-subtab-btn-active");
     private static readonly ushort ClassBody = CssAtomRegistry.Intern("wdt-body");
+    private static readonly ushort ClassSplitRow = CssAtomRegistry.Intern("wdt-split-row");
+    private static readonly ushort ClassSplitPane = CssAtomRegistry.Intern("wdt-split-pane");
     private static readonly ushort ClassCard = CssAtomRegistry.Intern("wdt-card");
     private static readonly ushort ClassCardTitle = CssAtomRegistry.Intern("wdt-card-title");
     private static readonly ushort ClassTreeScroll = CssAtomRegistry.Intern("wdt-tree-scroll");
     private static readonly ushort ClassTreeRow = CssAtomRegistry.Intern("wdt-tree-row");
     private static readonly ushort ClassTreeRowSelected = CssAtomRegistry.Intern("wdt-tree-row-selected");
+    private static readonly ushort ClassTreeRowHidden = CssAtomRegistry.Intern("wdt-tree-row-hidden");
     private static readonly ushort ClassActionBtn = CssAtomRegistry.Intern("wdt-action-btn");
     private static readonly ushort ClassActionBtnActive = CssAtomRegistry.Intern("wdt-action-btn-active");
     private static readonly ushort ClassActionBtnWarn = CssAtomRegistry.Intern("wdt-action-btn-warn");
+    private static readonly ushort ClassMiniBtn = CssAtomRegistry.Intern("wdt-mini-btn");
+    private static readonly ushort ClassCheckBtn = CssAtomRegistry.Intern("wdt-check-btn");
+    private static readonly ushort ClassCheckBtnOff = CssAtomRegistry.Intern("wdt-check-btn-off");
     private static readonly ushort ClassRow = CssAtomRegistry.Intern("wdt-row");
     private static readonly ushort ClassMetaText = CssAtomRegistry.Intern("wdt-meta-text");
     private static readonly ushort ClassMutedText = CssAtomRegistry.Intern("wdt-muted-text");
+    private static readonly ushort ClassOverriddenText = CssAtomRegistry.Intern("wdt-overridden-text");
+    private static readonly ushort ClassPropKey = CssAtomRegistry.Intern("wdt-prop-key");
+    private static readonly ushort ClassPropVal = CssAtomRegistry.Intern("wdt-prop-val");
+    private static readonly ushort ClassRuleBlock = CssAtomRegistry.Intern("wdt-rule-block");
+    private static readonly ushort ClassRuleSelector = CssAtomRegistry.Intern("wdt-rule-selector");
+    private static readonly ushort ClassDeclRow = CssAtomRegistry.Intern("wdt-decl-row");
+    private static readonly ushort ClassInput = CssAtomRegistry.Intern("wdt-input");
+    private static readonly ushort ClassInputPlaceholder = CssAtomRegistry.Intern("wdt-input-placeholder");
+    private static readonly ushort ClassInputFocused = CssAtomRegistry.Intern("wdt-input-focused");
+    private static readonly ushort ClassChip = CssAtomRegistry.Intern("wdt-chip");
+    private static readonly ushort ClassStatusBar = CssAtomRegistry.Intern("wdt-status-bar");
     private static readonly ushort ClassSwatchRow = CssAtomRegistry.Intern("wdt-swatch-row");
 
-    private static readonly ColorRgba PanelBg = new(17, 20, 27, 246);
+    private static readonly ColorRgba PanelBg = new(17, 20, 27, 255);
     private static readonly ColorRgba PanelBorder = new(48, 57, 74, 255);
     private static readonly ColorRgba CardBg = new(22, 27, 38, 255);
     private static readonly ColorRgba CardBorder = new(41, 50, 68, 255);
     private static readonly ColorRgba TreeBg = new(13, 17, 23, 255);
+    private static readonly ColorRgba RuleBg = new(16, 20, 29, 255);
+    private static readonly ColorRgba InputBg = new(11, 14, 20, 255);
     private static readonly ColorRgba AccentBlue = new(64, 150, 255, 255);
     private static readonly ColorRgba AccentLightBlue = new(145, 202, 255, 255);
     private static readonly ColorRgba AccentCyan = new(54, 207, 201, 255);
     private static readonly ColorRgba AccentGreen = new(82, 196, 26, 255);
     private static readonly ColorRgba AccentAmber = new(250, 173, 20, 255);
     private static readonly ColorRgba AccentRed = new(255, 77, 79, 255);
+    private static readonly ColorRgba AccentPurple = new(179, 127, 235, 255);
     private static readonly ColorRgba TextPrimary = new(230, 236, 245, 255);
     private static readonly ColorRgba TextMuted = new(142, 155, 176, 255);
+    private static readonly ColorRgba TextDim = new(96, 108, 128, 255);
 
     private static readonly ColorRgba StageInputColor = ColorRgba.FromHex("#597EF7");
     private static readonly ColorRgba StageReactiveColor = ColorRgba.FromHex("#B37FEB");
@@ -106,31 +148,85 @@ public sealed class InAppDevToolsPanel : WowComponent
         "#1677FF", "#722ED1", "#13C2C2", "#52C41A", "#FA541C", "#EB2F96"
     ];
 
+    private sealed record RuleEditTarget(ushort ScopeId, int SheetIndex, int RuleIndex, string Selector);
+
     private readonly DevToolsAgent _agent;
     private readonly Func<NodeId> _inspectedRootProvider;
     private readonly List<NodeId> _elementRowNodes = new(32);
     private readonly List<uint> _elementRowTargetIds = new(32);
     private readonly HashSet<uint> _collapsedNodeIds = [];
     private readonly NodeId[] _tabButtons = new NodeId[4];
+    private readonly NodeId[] _elementsSubTabButtons = new NodeId[3];
 
+    private IClipboard _clipboard = new InMemoryClipboard();
     private NodeArena? _arena;
     private ResolvedStyleSheet? _panelSheet;
+    private NodeId _splitterNode = NodeId.None;
+    private NodeId _mainShell = NodeId.None;
     private NodeId _bodyContainer = NodeId.None;
     private NodeId _treeScrollNode = NodeId.None;
+    private NodeId _inspectorScrollNode = NodeId.None;
+    private NodeId _statusBarText = NodeId.None;
     private float _savedTreeScrollY;
+    private float _savedInspectorScrollY;
+
+    // Header buttons
     private NodeId _pickerButton = NodeId.None;
+    private NodeId _undoButton = NodeId.None;
+    private NodeId _redoButton = NodeId.None;
     private NodeId _boundsButton = NodeId.None;
     private NodeId _repaintButton = NodeId.None;
+    private NodeId _splitButton = NodeId.None;
     private NodeId _dockButton = NodeId.None;
+    private NodeId _webButton = NodeId.None;
     private NodeId _closeButton = NodeId.None;
+
+    // Tab controls
     private NodeId _themeLightButton = NodeId.None;
     private NodeId _themeDarkButton = NodeId.None;
     private NodeId _themeCompactButton = NodeId.None;
     private NodeId _opacityDownButton = NodeId.None;
     private NodeId _opacityUpButton = NodeId.None;
     private NodeId _resetStyleButton = NodeId.None;
+    private NodeId _copyCssButton = NodeId.None;
     private NodeId _forceGcButton = NodeId.None;
     private NodeId _takeMemorySnapshotButton = NodeId.None;
+
+    // Native live inputs
+    private DevToolsInlineInput? _searchInput;
+    private DevToolsInlineInput? _cssPropInput;
+    private DevToolsInlineInput? _cssValInput;
+    private NodeId _cssApplyButton = NodeId.None;
+    private DevToolsInlineInput? _textContentInput;
+    private NodeId _textApplyButton = NodeId.None;
+    private DevToolsInlineInput? _nameInput;
+    private DevToolsInlineInput? _addClassInput;
+    private DevToolsInlineInput? _attrNameInput;
+    private DevToolsInlineInput? _attrValInput;
+    private DevToolsInlineInput? _boxValueInput;
+
+    // Persistent drafts across refresh cycles
+    private string _searchQuery = string.Empty;
+    private string _cssPropDraft = "background";
+    private string _cssValDraft = "#722ED1";
+    private string _boxPropDraft = "padding";
+    private string _boxValDraft = "12px";
+    private string _attrNameDraft = "data-state";
+    private string _attrValDraft = "active";
+    private string _statusMessage = "Ready — F12 Chrome Inspector (Enter to apply, ↑/↓ nudge values, Ctrl+Z undo)";
+    private RuleEditTarget? _activeRuleEditTarget;
+
+    // Resize drag state
+    private bool _isDraggingSplitter;
+    private float _dragStartPointer;
+    private float _dragStartSize;
+
+    // Optional viewport-split root padding restoration state
+    private bool _splitViewport;
+    private bool _hasAppliedSplitPadding;
+    private NodeId _splitRootNode = NodeId.None;
+    private StyleDeclaration? _savedRootInlineBeforeSplit;
+
     private NodeId _lastObservedSelected = NodeId.None;
     private bool _lastObservedBounds;
     private bool _lastObservedRepaint;
@@ -138,6 +234,7 @@ public sealed class InAppDevToolsPanel : WowComponent
     private bool _isRefreshing;
     private bool _overlaySubscribed;
     private DevToolsTab _activeTab = DevToolsTab.Elements;
+    private DevToolsElementsSubTab _activeElementsSubTab = DevToolsElementsSubTab.Styles;
     private DevToolsDockPosition _dockPosition = DevToolsDockPosition.Right;
     private float _panelSize = DefaultRightWidth;
     private MemoryTelemetryDto? _baselineMemorySnapshot;
@@ -152,11 +249,27 @@ public sealed class InAppDevToolsPanel : WowComponent
     /// <summary>True while this panel is mounted inside a <see cref="NodeArena"/>.</summary>
     public bool IsOpen => !RootNode.IsNone && _arena is not null && _arena.IsAlive(RootNode);
 
-    /// <summary>Currently active tab inside the panel.</summary>
+    /// <summary>Currently active top-level tab inside the panel.</summary>
     public DevToolsTab ActiveTab => _activeTab;
+
+    /// <summary>Currently active inspector sub-tab inside the Elements workspace.</summary>
+    public DevToolsElementsSubTab ActiveElementsSubTab => _activeElementsSubTab;
 
     /// <summary>Pinned baseline memory snapshot used for live leak/growth diffing in the Memory tab.</summary>
     public MemoryTelemetryDto? BaselineMemorySnapshot => _baselineMemorySnapshot;
+
+    /// <summary>Clipboard integration used by Copy CSS and input Copy/Cut/Paste shortcuts.</summary>
+    public IClipboard Clipboard
+    {
+        get => _clipboard;
+        set => _clipboard = value ?? new InMemoryClipboard();
+    }
+
+    /// <summary>Optional loopback HTTP URL of an active <see cref="DevToolsRemoteServer"/> shown in the header.</summary>
+    public string? RemoteEndpointUrl { get; set; }
+
+    /// <summary>Optional callback invoked when the user clicks the header <c>Web</c> button to launch the browser F12 view.</summary>
+    public Action? OnOpenRemoteRequested { get; set; }
 
     /// <summary>Dock edge (<see cref="DevToolsDockPosition.Right"/> or <see cref="DevToolsDockPosition.Bottom"/>).</summary>
     public DevToolsDockPosition DockPosition
@@ -170,7 +283,33 @@ public sealed class InAppDevToolsPanel : WowComponent
             if (IsOpen && _arena is not null)
             {
                 ApplyRootPositioning(_arena, RootNode);
+                SyncViewportSplitPadding();
                 Refresh();
+            }
+        }
+    }
+
+    /// <summary>
+    /// When <see langword="true"/>, reserves matching right/bottom padding on the inspected root so the application
+    /// reflows alongside the docked DevTools panel (Chrome split-dock behavior) instead of being overlapped.
+    /// Automatically restores original root padding on toggle-off or unmount.
+    /// </summary>
+    public bool SplitViewport
+    {
+        get => _splitViewport;
+        set
+        {
+            if (_splitViewport == value) return;
+            _splitViewport = value;
+            if (IsOpen)
+            {
+                SyncViewportSplitPadding();
+                UpdateHeaderToggleStates();
+                if (_arena is not null && !_splitButton.IsNone && _arena.IsAlive(_splitButton))
+                {
+                    StyleResolver.ResolveNode(_arena, _splitButton);
+                }
+                _agent.Pipeline.RequestFrame();
             }
         }
     }
@@ -181,19 +320,33 @@ public sealed class InAppDevToolsPanel : WowComponent
         get => _panelSize;
         set
         {
-            var clamped = Math.Clamp(value, 220f, 760f);
+            var clamped = _dockPosition == DevToolsDockPosition.Right
+                ? Math.Clamp(value, 260f, 920f)
+                : Math.Clamp(value, 220f, 640f);
             if (MathF.Abs(_panelSize - clamped) < 0.5f) return;
+            var wasWide = _panelSize >= 640f;
             _panelSize = clamped;
             if (IsOpen && _arena is not null)
             {
                 ApplyRootPositioning(_arena, RootNode);
-                _agent.Pipeline.RequestFrame();
+                SyncViewportSplitPadding();
+                if (_dockPosition == DevToolsDockPosition.Right && wasWide != (_panelSize >= 640f) && _activeTab == DevToolsTab.Elements)
+                {
+                    Refresh();
+                }
+                else
+                {
+                    _agent.Pipeline.RequestFrame();
+                }
             }
         }
     }
 
     /// <summary>Most recently captured snapshot displayed by this panel.</summary>
     public DevToolsFullSnapshotDto? LastSnapshot { get; private set; }
+
+    /// <summary>Most recent feedback message displayed in the panel status bar.</summary>
+    public string LastStatusMessage => _statusMessage;
 
     /// <summary>Clickable tree row <see cref="NodeId"/>s currently rendered in the Elements tab.</summary>
     public IReadOnlyList<NodeId> ElementRowNodes => _elementRowNodes;
@@ -204,8 +357,17 @@ public sealed class InAppDevToolsPanel : WowComponent
     /// <summary>Node handle for the header Element Picker toggle button when mounted.</summary>
     public NodeId PickerButtonNode => _pickerButton;
 
+    /// <summary>Node handle for the header Undo button when mounted.</summary>
+    public NodeId UndoButtonNode => _undoButton;
+
+    /// <summary>Node handle for the header Redo button when mounted.</summary>
+    public NodeId RedoButtonNode => _redoButton;
+
     /// <summary>Node handle for the header Dock position toggle button when mounted.</summary>
     public NodeId DockToggleButtonNode => _dockButton;
+
+    /// <summary>Node handle for the header Split/Float viewport toggle button when mounted.</summary>
+    public NodeId SplitToggleButtonNode => _splitButton;
 
     /// <summary>Node handle for the header close (<c>×</c>) button when mounted.</summary>
     public NodeId CloseButtonNode => _closeButton;
@@ -216,14 +378,41 @@ public sealed class InAppDevToolsPanel : WowComponent
     /// <summary>Node handle for the header Repaint Boundaries toggle button when mounted.</summary>
     public NodeId RepaintBoundariesButtonNode => _repaintButton;
 
-    /// <summary>Node handle for the Elements tab <c>-Op</c> button when the Elements tab is active.</summary>
+    /// <summary>Node handle for the drag-to-resize splitter strip when mounted.</summary>
+    public NodeId ResizeSplitterNode => _splitterNode;
+
+    /// <summary>Node handle for the Elements tab <c>-Op</c> button when the Elements Styles sub-tab is active.</summary>
     public NodeId OpacityDownButtonNode => _opacityDownButton;
 
-    /// <summary>Node handle for the Elements tab <c>+Op</c> button when the Elements tab is active.</summary>
+    /// <summary>Node handle for the Elements tab <c>+Op</c> button when the Elements Styles sub-tab is active.</summary>
     public NodeId OpacityUpButtonNode => _opacityUpButton;
 
-    /// <summary>Node handle for the Elements tab <c>Reset</c> inline style button when the Elements tab is active.</summary>
+    /// <summary>Node handle for the Elements tab <c>Reset</c> inline style button when active.</summary>
     public NodeId ResetStyleButtonNode => _resetStyleButton;
+
+    /// <summary>Node handle for the Copy CSS button when the Elements Styles sub-tab is active.</summary>
+    public NodeId CopyCssButtonNode => _copyCssButton;
+
+    /// <summary>Node handle for the Elements tree search filter <see cref="ElementTag.Input"/>.</summary>
+    public NodeId SearchInputNode => _searchInput?.Node ?? NodeId.None;
+
+    /// <summary>Node handle for the freeform CSS property name <see cref="ElementTag.Input"/>.</summary>
+    public NodeId CssPropertyInputNode => _cssPropInput?.Node ?? NodeId.None;
+
+    /// <summary>Node handle for the freeform CSS property value <see cref="ElementTag.Input"/>.</summary>
+    public NodeId CssValueInputNode => _cssValInput?.Node ?? NodeId.None;
+
+    /// <summary>Node handle for the Apply CSS button.</summary>
+    public NodeId CssApplyButtonNode => _cssApplyButton;
+
+    /// <summary>Node handle for the element text content <see cref="ElementTag.Input"/> when Content sub-tab is active.</summary>
+    public NodeId TextContentInputNode => _textContentInput?.Node ?? NodeId.None;
+
+    /// <summary>Node handle for the Set Text button when Content sub-tab is active.</summary>
+    public NodeId TextApplyButtonNode => _textApplyButton;
+
+    /// <summary>Node handle for the Add Class <see cref="ElementTag.Input"/> when Content sub-tab is active.</summary>
+    public NodeId AddClassInputNode => _addClassInput?.Node ?? NodeId.None;
 
     /// <summary>Node handle for the Memory tab <c>Force GC</c> button when the Memory tab is active.</summary>
     public NodeId ForceGcButtonNode => _forceGcButton;
@@ -239,6 +428,9 @@ public sealed class InAppDevToolsPanel : WowComponent
 
     /// <summary>Returns the header tab button <see cref="NodeId"/> for <paramref name="tab"/>.</summary>
     public NodeId GetTabButtonNode(DevToolsTab tab) => _tabButtons[(int)tab];
+
+    /// <summary>Returns the Elements inspector sub-tab button <see cref="NodeId"/> for <paramref name="subTab"/>.</summary>
+    public NodeId GetElementsSubTabButtonNode(DevToolsElementsSubTab subTab) => _elementsSubTabButtons[(int)subTab];
 
     /// <summary>Returns the Tokens tab theme switch button <see cref="NodeId"/> (<c>light</c>, <c>dark</c>, or <c>compact</c>).</summary>
     public NodeId GetThemeButtonNode(string preset)
@@ -265,6 +457,118 @@ public sealed class InAppDevToolsPanel : WowComponent
         }
     }
 
+    /// <summary>Switches the active Elements inspector sub-tab (<c>Styles</c> / <c>Computed</c> / <c>Content</c>).</summary>
+    public void SelectElementsSubTab(DevToolsElementsSubTab subTab)
+    {
+        if (_activeElementsSubTab != subTab)
+        {
+            _activeElementsSubTab = subTab;
+            _savedInspectorScrollY = 0f;
+        }
+        if (IsOpen && _activeTab == DevToolsTab.Elements)
+        {
+            Refresh();
+        }
+    }
+
+    /// <summary>Returns a custom cursor hint (resize splitter, text input, hand) when <paramref name="hitNode"/> lies inside this panel.</summary>
+    public CursorKind? ResolveCursorForNode(NodeId hitNode)
+    {
+        if (!IsOpen || _arena is null || hitNode.IsNone || !_arena.IsAlive(hitNode)) return null;
+        if (!_splitterNode.IsNone && hitNode == _splitterNode)
+        {
+            return _dockPosition == DevToolsDockPosition.Right ? CursorKind.ResizeEW : CursorKind.ResizeNS;
+        }
+        if (_arena.GetTag(hitNode) == ElementTag.Input) return CursorKind.Text;
+        if (_arena.GetTag(hitNode) == ElementTag.Button) return CursorKind.Hand;
+        return null;
+    }
+
+    /// <summary>
+    /// If <paramref name="hitNode"/> is one of this panel's Elements tree rows, returns <see langword="true"/>
+    /// with the corresponding inspected target <see cref="NodeId"/> so hosts can live-highlight it in the viewport.
+    /// </summary>
+    public bool TryGetTreeRowTarget(NodeId hitNode, out NodeId target)
+    {
+        target = NodeId.None;
+        if (!IsOpen || _arena is null || hitNode.IsNone || !_arena.IsAlive(hitNode)) return false;
+        for (var i = 0; i < _elementRowNodes.Count; i++)
+        {
+            if (_elementRowNodes[i] == hitNode)
+            {
+                var candidate = new NodeId(_elementRowTargetIds[i]);
+                if (_arena.IsAlive(candidate) && !_agent.IsNodeExcluded(candidate))
+                {
+                    target = candidate;
+                    return true;
+                }
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Handles keyboard shortcuts (<c>Ctrl+Z</c>, <c>Ctrl+Y</c>, <c>H</c> hide toggle) when no text input inside the panel is focused.</summary>
+    public bool HandlePanelKeyDown(VirtualKey key, KeyModifiers modifiers)
+    {
+        if (!IsOpen || _arena is null) return false;
+        if (IsAnyPanelInputFocused()) return false;
+
+        var ctrl = (modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        var shift = (modifiers & KeyModifiers.Shift) != 0;
+
+        if (ctrl && key == VirtualKey.Z)
+        {
+            ExecuteAndReport(new DevToolsCommandDto(shift ? "redo" : "undo"));
+            return true;
+        }
+        if (ctrl && key == VirtualKey.Y)
+        {
+            ExecuteAndReport(new DevToolsCommandDto("redo"));
+            return true;
+        }
+        if (!ctrl && modifiers == KeyModifiers.None && key == VirtualKey.H && _activeTab == DevToolsTab.Elements)
+        {
+            var sel = _agent.Overlay.SelectedNode;
+            if (!sel.IsNone && _arena.IsAlive(sel))
+            {
+                ExecuteAndReport(new DevToolsCommandDto("toggleHidden", NodeId: sel.RawValue));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Scrolls the nearest scrollable pane inside the DevTools panel containing <paramref name="hitNode"/>.</summary>
+    public bool HandleWheelAt(NodeId hitNode, float deltaY)
+    {
+        if (_arena is null || !IsOpen) return false;
+        var cur = hitNode;
+        while (!cur.IsNone && _arena.IsAlive(cur))
+        {
+            if (cur == _treeScrollNode && LayoutStyleTable.ScrollBy(_arena, _treeScrollNode, 0f, deltaY))
+            {
+                _savedTreeScrollY = LayoutStyleTable.GetScrollState(_arena, _treeScrollNode).ScrollOffsetY;
+                _agent.Pipeline.RequestFrame();
+                return true;
+            }
+            if (cur == _inspectorScrollNode && LayoutStyleTable.ScrollBy(_arena, _inspectorScrollNode, 0f, deltaY))
+            {
+                _savedInspectorScrollY = LayoutStyleTable.GetScrollState(_arena, _inspectorScrollNode).ScrollOffsetY;
+                _agent.Pipeline.RequestFrame();
+                return true;
+            }
+            if (cur == _bodyContainer && LayoutStyleTable.ScrollBy(_arena, _bodyContainer, 0f, deltaY))
+            {
+                _agent.Pipeline.RequestFrame();
+                return true;
+            }
+            if (cur == RootNode) break;
+            cur = _arena.GetTopology(cur).Parent;
+        }
+        return ScrollElementsTreeBy(deltaY);
+    }
+
     /// <summary>Scrolls the active Elements tree scrollport (or panel body) vertically by <paramref name="deltaY"/> logical pixels.</summary>
     public bool ScrollElementsTreeBy(float deltaY)
     {
@@ -272,6 +576,12 @@ public sealed class InAppDevToolsPanel : WowComponent
         if (!_treeScrollNode.IsNone && _arena.IsAlive(_treeScrollNode) && LayoutStyleTable.ScrollBy(_arena, _treeScrollNode, 0f, deltaY))
         {
             _savedTreeScrollY = LayoutStyleTable.GetScrollState(_arena, _treeScrollNode).ScrollOffsetY;
+            _agent.Pipeline.RequestFrame();
+            return true;
+        }
+        if (!_inspectorScrollNode.IsNone && _arena.IsAlive(_inspectorScrollNode) && LayoutStyleTable.ScrollBy(_arena, _inspectorScrollNode, 0f, deltaY))
+        {
+            _savedInspectorScrollY = LayoutStyleTable.GetScrollState(_arena, _inspectorScrollNode).ScrollOffsetY;
             _agent.Pipeline.RequestFrame();
             return true;
         }
@@ -306,6 +616,7 @@ public sealed class InAppDevToolsPanel : WowComponent
             UpdateHeaderToggleStates();
             UpdateTabButtonStates();
             RebuildActiveTabBody(_arena, snapshot);
+            UpdateStatusBarText();
 
             StyleResolver.ResolveTree(_arena, RootNode);
             _arena.MarkDirty(RootNode, DirtyFlags.Layout | DirtyFlags.Paint);
@@ -327,18 +638,56 @@ public sealed class InAppDevToolsPanel : WowComponent
 
         var root = CreateScopedNode(arena, ElementTag.Overlay, "InAppDevToolsPanel", ClassPanel);
         arena.SetBoundaries(root, NodeBoundaryFlags.RepaintBoundary | NodeBoundaryFlags.RelayoutBoundary);
+
+        // Drag-to-resize splitter strip on the inner edge of the docked panel
+        _splitterNode = CreateScopedNode(arena, ElementTag.Div, "DevToolsSplitter", ClassSplitter);
+        ref var splitExt = ref LayoutStyleTable.Edit(arena, _splitterNode);
+        splitExt.HasFlexShrink = true;
+        splitExt.FlexShrink = 0f;
+        arena.AddEventListener(_splitterNode, EventKind.PointerDown, evt =>
+        {
+            _isDraggingSplitter = true;
+            _dragStartPointer = _dockPosition == DevToolsDockPosition.Right ? evt.PointerX : evt.PointerY;
+            _dragStartSize = _panelSize;
+            arena.ToggleClass(_splitterNode, ClassSplitterActive, true);
+            StyleResolver.ResolveNode(arena, _splitterNode);
+            evt.StopPropagation();
+        });
+        arena.AddEventListener(_splitterNode, EventKind.PointerMove, evt =>
+        {
+            if (!_isDraggingSplitter) return;
+            var curPos = _dockPosition == DevToolsDockPosition.Right ? evt.PointerX : evt.PointerY;
+            var delta = _dragStartPointer - curPos;
+            PanelSize = _dragStartSize + delta;
+            evt.StopPropagation();
+        });
+        arena.AddEventListener(_splitterNode, EventKind.PointerUp, evt =>
+        {
+            if (!_isDraggingSplitter) return;
+            _isDraggingSplitter = false;
+            if (arena.IsAlive(_splitterNode))
+            {
+                arena.ToggleClass(_splitterNode, ClassSplitterActive, false);
+                StyleResolver.ResolveNode(arena, _splitterNode);
+            }
+            evt.StopPropagation();
+        });
+        arena.AppendChild(root, _splitterNode);
+
+        _mainShell = CreateScopedNode(arena, ElementTag.Div, "DevToolsMainShell", ClassMainShell);
+        arena.AppendChild(root, _mainShell);
+
         ApplyRootPositioning(arena, root);
 
-        // Chrome F12 Header Bar: [Pick] Title [Bounds] [RB] [Dock] [×]
+        // Chrome F12 Header Bar: [Pick] Title [↶] [↷] [Bounds] [RB] [Split] [Dock] [Web?] [×]
         var header = CreateScopedNode(arena, ElementTag.Div, "DevToolsHeader", ClassHeader);
-        arena.AppendChild(root, header);
+        arena.AppendChild(_mainShell, header);
 
         _pickerButton = CreateScopedNode(arena, ElementTag.Button, "DevToolsPickBtn", ClassToolBtn);
         arena.SetText(_pickerButton, "Pick");
         arena.BindEvent(_pickerButton, EventKind.Click, () =>
         {
-            _ = _agent.ExecuteCommand(new DevToolsCommandDto("setPickerMode", PickerMode: !_agent.Overlay.IsPickerActive));
-            Refresh();
+            ExecuteAndReport(new DevToolsCommandDto("setPickerMode", PickerMode: !_agent.Overlay.IsPickerActive));
         });
         arena.AppendChild(header, _pickerButton);
 
@@ -346,12 +695,21 @@ public sealed class InAppDevToolsPanel : WowComponent
         arena.SetText(title, "WowUI F12");
         arena.AppendChild(header, title);
 
+        _undoButton = CreateScopedNode(arena, ElementTag.Button, "DevToolsUndoBtn", ClassToolBtn);
+        arena.SetText(_undoButton, "↶");
+        arena.BindEvent(_undoButton, EventKind.Click, () => ExecuteAndReport(new DevToolsCommandDto("undo")));
+        arena.AppendChild(header, _undoButton);
+
+        _redoButton = CreateScopedNode(arena, ElementTag.Button, "DevToolsRedoBtn", ClassToolBtn);
+        arena.SetText(_redoButton, "↷");
+        arena.BindEvent(_redoButton, EventKind.Click, () => ExecuteAndReport(new DevToolsCommandDto("redo")));
+        arena.AppendChild(header, _redoButton);
+
         _boundsButton = CreateScopedNode(arena, ElementTag.Button, "DevToolsBoundsBtn", ClassToolBtn);
         arena.SetText(_boundsButton, "Bounds");
         arena.BindEvent(_boundsButton, EventKind.Click, () =>
         {
-            _ = _agent.ExecuteCommand(new DevToolsCommandDto("setOverlayFlags", ShowLayoutBounds: !_agent.Overlay.ShowLayoutBounds));
-            Refresh();
+            ExecuteAndReport(new DevToolsCommandDto("setOverlayFlags", ShowLayoutBounds: !_agent.Overlay.ShowLayoutBounds));
         });
         arena.AppendChild(header, _boundsButton);
 
@@ -359,10 +717,14 @@ public sealed class InAppDevToolsPanel : WowComponent
         arena.SetText(_repaintButton, "RB");
         arena.BindEvent(_repaintButton, EventKind.Click, () =>
         {
-            _ = _agent.ExecuteCommand(new DevToolsCommandDto("setOverlayFlags", ShowRepaintBoundaries: !_agent.Overlay.ShowRepaintBoundaries));
-            Refresh();
+            ExecuteAndReport(new DevToolsCommandDto("setOverlayFlags", ShowRepaintBoundaries: !_agent.Overlay.ShowRepaintBoundaries));
         });
         arena.AppendChild(header, _repaintButton);
+
+        _splitButton = CreateScopedNode(arena, ElementTag.Button, "DevToolsSplitBtn", ClassToolBtn);
+        arena.SetText(_splitButton, _splitViewport ? "Split" : "Float");
+        arena.BindEvent(_splitButton, EventKind.Click, () => SplitViewport = !SplitViewport);
+        arena.AppendChild(header, _splitButton);
 
         _dockButton = CreateScopedNode(arena, ElementTag.Button, "DevToolsDockBtn", ClassToolBtn);
         arena.SetText(_dockButton, _dockPosition == DevToolsDockPosition.Right ? "Dock:B" : "Dock:R");
@@ -373,6 +735,26 @@ public sealed class InAppDevToolsPanel : WowComponent
                 : DevToolsDockPosition.Right;
         });
         arena.AppendChild(header, _dockButton);
+
+        if (!string.IsNullOrWhiteSpace(RemoteEndpointUrl) || OnOpenRemoteRequested is not null)
+        {
+            _webButton = CreateScopedNode(arena, ElementTag.Button, "DevToolsWebBtn", ClassToolBtn);
+            arena.SetText(_webButton, "Web");
+            arena.BindEvent(_webButton, EventKind.Click, () =>
+            {
+                if (OnOpenRemoteRequested is not null)
+                {
+                    OnOpenRemoteRequested();
+                    SetStatus($"Opened remote F12: {RemoteEndpointUrl ?? "browser"}");
+                }
+                else if (!string.IsNullOrWhiteSpace(RemoteEndpointUrl))
+                {
+                    _clipboard.SetText(RemoteEndpointUrl);
+                    SetStatus($"Copied remote F12 URL: {RemoteEndpointUrl}");
+                }
+            });
+            arena.AppendChild(header, _webButton);
+        }
 
         _closeButton = CreateScopedNode(arena, ElementTag.Button, "DevToolsCloseBtn", ClassCloseBtn);
         arena.SetText(_closeButton, "×");
@@ -393,17 +775,28 @@ public sealed class InAppDevToolsPanel : WowComponent
 
         // 4 interactive tabs: Elements | Tokens | Perf | Memory
         var tabBar = CreateScopedNode(arena, ElementTag.Div, "DevToolsTabBar", ClassTabBar);
-        arena.AppendChild(root, tabBar);
+        arena.AppendChild(_mainShell, tabBar);
 
         AddTabButton(arena, tabBar, DevToolsTab.Elements, "Elements");
         AddTabButton(arena, tabBar, DevToolsTab.Tokens, "Tokens");
         AddTabButton(arena, tabBar, DevToolsTab.Perf, "Perf");
         AddTabButton(arena, tabBar, DevToolsTab.Memory, "Memory");
 
-        // Scrollable tab content body so rich controls never clip on compact viewports
+        // Tab content body
         _bodyContainer = CreateScopedNode(arena, ElementTag.ScrollView, "DevToolsBody", ClassBody);
         LayoutStyleTable.Edit(arena, _bodyContainer).SetOverflow(OverflowMode.Hidden, OverflowMode.Scroll);
-        arena.AppendChild(root, _bodyContainer);
+        arena.AppendChild(_mainShell, _bodyContainer);
+
+        // Status bar footer
+        var statusBar = CreateScopedNode(arena, ElementTag.Div, "DevToolsStatusBar", ClassStatusBar);
+        ref var sbExt = ref LayoutStyleTable.Edit(arena, statusBar);
+        sbExt.HasFlexShrink = true;
+        sbExt.FlexShrink = 0f;
+        arena.AppendChild(_mainShell, statusBar);
+
+        _statusBarText = CreateScopedNode(arena, ElementTag.Text, "DevToolsStatusText", ClassMutedText);
+        arena.SetText(_statusBarText, _statusMessage);
+        arena.AppendChild(statusBar, _statusBarText);
 
         return root;
     }
@@ -422,12 +815,15 @@ public sealed class InAppDevToolsPanel : WowComponent
             _overlaySubscribed = true;
         }
 
+        SyncViewportSplitPadding();
         Refresh();
     }
 
     /// <inheritdoc />
     protected override void OnUnmounting()
     {
+        RestoreViewportSplitPadding();
+
         if (_overlaySubscribed)
         {
             _agent.Overlay.Changed -= HandleOverlayChanged;
@@ -435,31 +831,31 @@ public sealed class InAppDevToolsPanel : WowComponent
         }
 
         _agent.Overlay.IsPickerActive = false;
+        _isDraggingSplitter = false;
 
         if (!RootNode.IsNone && _agent.ExcludedSubtreeRoot == RootNode)
         {
             _agent.ExcludedSubtreeRoot = NodeId.None;
         }
 
-        _elementRowNodes.Clear();
-        _elementRowTargetIds.Clear();
-        _collapsedNodeIds.Clear();
+        ClearTransientControlHandles();
+        _splitterNode = NodeId.None;
+        _mainShell = NodeId.None;
         _bodyContainer = NodeId.None;
-        _treeScrollNode = NodeId.None;
+        _statusBarText = NodeId.None;
         _pickerButton = NodeId.None;
+        _undoButton = NodeId.None;
+        _redoButton = NodeId.None;
         _boundsButton = NodeId.None;
         _repaintButton = NodeId.None;
+        _splitButton = NodeId.None;
         _dockButton = NodeId.None;
+        _webButton = NodeId.None;
         _closeButton = NodeId.None;
-        _themeLightButton = NodeId.None;
-        _themeDarkButton = NodeId.None;
-        _themeCompactButton = NodeId.None;
-        _opacityDownButton = NodeId.None;
-        _opacityUpButton = NodeId.None;
-        _resetStyleButton = NodeId.None;
-        _forceGcButton = NodeId.None;
-        _takeMemorySnapshotButton = NodeId.None;
+        _collapsedNodeIds.Clear();
+        _activeRuleEditTarget = null;
         Array.Clear(_tabButtons);
+        Array.Clear(_elementsSubTabButtons);
         _arena = null;
         _agent.Pipeline.RequestFrame();
     }
@@ -475,6 +871,7 @@ public sealed class InAppDevToolsPanel : WowComponent
             }
             else if (_overlaySubscribed)
             {
+                RestoreViewportSplitPadding();
                 _agent.Overlay.Changed -= HandleOverlayChanged;
                 _overlaySubscribed = false;
                 if (!RootNode.IsNone && _agent.ExcludedSubtreeRoot == RootNode)
@@ -484,6 +881,131 @@ public sealed class InAppDevToolsPanel : WowComponent
             }
         }
         base.Dispose(disposing);
+    }
+
+    private void ClearTransientControlHandles()
+    {
+        _elementRowNodes.Clear();
+        _elementRowTargetIds.Clear();
+        _treeScrollNode = NodeId.None;
+        _inspectorScrollNode = NodeId.None;
+        _themeLightButton = NodeId.None;
+        _themeDarkButton = NodeId.None;
+        _themeCompactButton = NodeId.None;
+        _opacityDownButton = NodeId.None;
+        _opacityUpButton = NodeId.None;
+        _resetStyleButton = NodeId.None;
+        _copyCssButton = NodeId.None;
+        _forceGcButton = NodeId.None;
+        _takeMemorySnapshotButton = NodeId.None;
+        _cssApplyButton = NodeId.None;
+        _textApplyButton = NodeId.None;
+        _searchInput = null;
+        _cssPropInput = null;
+        _cssValInput = null;
+        _textContentInput = null;
+        _nameInput = null;
+        _addClassInput = null;
+        _attrNameInput = null;
+        _attrValInput = null;
+        _boxValueInput = null;
+        Array.Clear(_elementsSubTabButtons);
+    }
+
+    private bool IsAnyPanelInputFocused()
+        => (_searchInput?.IsFocused ?? false)
+        || (_cssPropInput?.IsFocused ?? false)
+        || (_cssValInput?.IsFocused ?? false)
+        || (_textContentInput?.IsFocused ?? false)
+        || (_nameInput?.IsFocused ?? false)
+        || (_addClassInput?.IsFocused ?? false)
+        || (_attrNameInput?.IsFocused ?? false)
+        || (_attrValInput?.IsFocused ?? false)
+        || (_boxValueInput?.IsFocused ?? false);
+
+    private void SetStatus(string message)
+    {
+        _statusMessage = message;
+        UpdateStatusBarText();
+    }
+
+    private void UpdateStatusBarText()
+    {
+        if (_arena is not null && !_statusBarText.IsNone && _arena.IsAlive(_statusBarText))
+        {
+            _arena.SetText(_statusBarText, Truncate(_statusMessage, 78));
+        }
+    }
+
+    private DevToolsCommandResultDto ExecuteAndReport(DevToolsCommandDto cmd, bool refreshAfter = true)
+    {
+        var res = _agent.ExecuteCommand(cmd);
+        if (!string.IsNullOrWhiteSpace(res.Message))
+        {
+            _statusMessage = (res.Success ? "[OK] " : "[ERR] ") + res.Message;
+        }
+        if (refreshAfter)
+        {
+            Refresh();
+        }
+        else
+        {
+            UpdateStatusBarText();
+            UpdateHeaderToggleStates();
+            _agent.Pipeline.RequestFrame();
+        }
+        return res;
+    }
+
+    private void SyncViewportSplitPadding()
+    {
+        if (_arena is null) return;
+        if (!_splitViewport)
+        {
+            RestoreViewportSplitPadding();
+            return;
+        }
+
+        var inspectedRoot = _inspectedRootProvider();
+        if (inspectedRoot.IsNone || !_arena.IsAlive(inspectedRoot) || inspectedRoot == RootNode)
+        {
+            return;
+        }
+
+        if (!_hasAppliedSplitPadding || _splitRootNode != inspectedRoot)
+        {
+            RestoreViewportSplitPadding();
+            _savedRootInlineBeforeSplit = StyleResolver.GetInlineStyle(_arena, inspectedRoot);
+            _splitRootNode = inspectedRoot;
+            _hasAppliedSplitPadding = true;
+        }
+
+        var baseDecl = _savedRootInlineBeforeSplit?.Clone() ?? new StyleDeclaration();
+        var curPad = baseDecl.Padding.HasValue ? baseDecl.Padding.Value : _arena.GetBoxModel(inspectedRoot).Padding;
+        if (_dockPosition == DevToolsDockPosition.Right)
+        {
+            baseDecl.Padding = curPad with { Right = curPad.Right + _panelSize };
+        }
+        else
+        {
+            baseDecl.Padding = curPad with { Bottom = curPad.Bottom + _panelSize };
+        }
+        baseDecl.PaddingLength = Optional<CssEdgeInsets>.None;
+        StyleResolver.SetInlineStyle(_arena, inspectedRoot, baseDecl);
+        _arena.MarkDirty(inspectedRoot, DirtyFlags.Layout | DirtyFlags.Paint);
+    }
+
+    private void RestoreViewportSplitPadding()
+    {
+        if (!_hasAppliedSplitPadding) return;
+        _hasAppliedSplitPadding = false;
+        if (_arena is not null && !_splitRootNode.IsNone && _arena.IsAlive(_splitRootNode))
+        {
+            StyleResolver.SetInlineStyle(_arena, _splitRootNode, _savedRootInlineBeforeSplit?.Clone());
+            _arena.MarkDirty(_splitRootNode, DirtyFlags.Layout | DirtyFlags.Paint);
+        }
+        _splitRootNode = NodeId.None;
+        _savedRootInlineBeforeSplit = null;
     }
 
     private void HandleOverlayChanged()
@@ -496,6 +1018,11 @@ public sealed class InAppDevToolsPanel : WowComponent
         var pickerChanged = _agent.Overlay.IsPickerActive != _lastObservedPicker;
 
         if (!selChanged && !boundsChanged && !rbChanged && !pickerChanged) return;
+
+        if (selChanged)
+        {
+            _activeRuleEditTarget = null;
+        }
 
         if (selChanged && _activeTab == DevToolsTab.Elements)
         {
@@ -510,10 +1037,17 @@ public sealed class InAppDevToolsPanel : WowComponent
         UpdateHeaderToggleStates();
         if (_arena is not null && !RootNode.IsNone && _arena.IsAlive(RootNode))
         {
-            StyleResolver.ResolveNode(_arena, _pickerButton);
-            StyleResolver.ResolveNode(_arena, _boundsButton);
-            StyleResolver.ResolveNode(_arena, _repaintButton);
+            ResolveIfAlive(_arena, _pickerButton);
+            ResolveIfAlive(_arena, _boundsButton);
+            ResolveIfAlive(_arena, _repaintButton);
+            ResolveIfAlive(_arena, _undoButton);
+            ResolveIfAlive(_arena, _redoButton);
         }
+    }
+
+    private static void ResolveIfAlive(NodeArena arena, NodeId node)
+    {
+        if (!node.IsNone && arena.IsAlive(node)) StyleResolver.ResolveNode(arena, node);
     }
 
     private void AddTabButton(NodeArena arena, NodeId tabBar, DevToolsTab tab, string label)
@@ -529,21 +1063,22 @@ public sealed class InAppDevToolsPanel : WowComponent
     {
         if (_arena is null) return;
         if (!_pickerButton.IsNone && _arena.IsAlive(_pickerButton))
-        {
             _arena.ToggleClass(_pickerButton, ClassToolBtnCyan, _agent.Overlay.IsPickerActive);
-        }
         if (!_boundsButton.IsNone && _arena.IsAlive(_boundsButton))
-        {
             _arena.ToggleClass(_boundsButton, ClassToolBtnActive, _agent.Overlay.ShowLayoutBounds);
-        }
         if (!_repaintButton.IsNone && _arena.IsAlive(_repaintButton))
-        {
             _arena.ToggleClass(_repaintButton, ClassToolBtnMagenta, _agent.Overlay.ShowRepaintBoundaries);
+        if (!_splitButton.IsNone && _arena.IsAlive(_splitButton))
+        {
+            _arena.ToggleClass(_splitButton, ClassToolBtnActive, _splitViewport);
+            _arena.SetText(_splitButton, _splitViewport ? "Split" : "Float");
         }
         if (!_dockButton.IsNone && _arena.IsAlive(_dockButton))
-        {
             _arena.SetText(_dockButton, _dockPosition == DevToolsDockPosition.Right ? "Dock:B" : "Dock:R");
-        }
+        if (!_undoButton.IsNone && _arena.IsAlive(_undoButton))
+            _arena.ToggleClass(_undoButton, ClassToolBtnActive, _agent.CanUndo);
+        if (!_redoButton.IsNone && _arena.IsAlive(_redoButton))
+            _arena.ToggleClass(_redoButton, ClassToolBtnActive, _agent.CanRedo);
     }
 
     private void UpdateTabButtonStates()
@@ -567,19 +1102,13 @@ public sealed class InAppDevToolsPanel : WowComponent
         {
             _savedTreeScrollY = LayoutStyleTable.GetScrollState(arena, _treeScrollNode).ScrollOffsetY;
         }
+        if (!_inspectorScrollNode.IsNone && arena.IsAlive(_inspectorScrollNode))
+        {
+            _savedInspectorScrollY = LayoutStyleTable.GetScrollState(arena, _inspectorScrollNode).ScrollOffsetY;
+        }
 
         ClearChildren(arena, _bodyContainer);
-        _elementRowNodes.Clear();
-        _elementRowTargetIds.Clear();
-        _treeScrollNode = NodeId.None;
-        _themeLightButton = NodeId.None;
-        _themeDarkButton = NodeId.None;
-        _themeCompactButton = NodeId.None;
-        _opacityDownButton = NodeId.None;
-        _opacityUpButton = NodeId.None;
-        _resetStyleButton = NodeId.None;
-        _forceGcButton = NodeId.None;
-        _takeMemorySnapshotButton = NodeId.None;
+        ClearTransientControlHandles();
 
         switch (_activeTab)
         {
@@ -598,29 +1127,82 @@ public sealed class InAppDevToolsPanel : WowComponent
         }
     }
 
+    private bool UseHorizontalElementsSplit => _dockPosition == DevToolsDockPosition.Bottom || _panelSize >= 640f;
+
     private void BuildElementsTab(NodeArena arena, NodeId parent, DevToolsFullSnapshotDto snapshot)
     {
         var selectedId = _agent.Overlay.SelectedNode.RawValue;
-        ElementNodeDto? selectedDto = null;
+        ElementNodeDto? selectedDto = snapshot.RootElement is not null && selectedId != 0u
+            ? FindNodeById(snapshot.RootElement, selectedId)
+            : null;
 
-        // 1. Breadcrumb & Tree Controls bar
-        var navRow = CreateScopedNode(arena, ElementTag.Div, "DevToolsNavRow", ClassRow);
-        ref var navExt = ref LayoutStyleTable.Edit(arena, navRow);
-        navExt.HasFlexShrink = true;
-        navExt.FlexShrink = 0f;
-        arena.AppendChild(parent, navRow);
+        var horizontalSplit = UseHorizontalElementsSplit;
 
-        var crumbText = CreateScopedNode(arena, ElementTag.Text, "DevToolsCrumb", ClassMutedText);
-        StyleResolver.SetInlineStyle(arena, crumbText, new StyleDeclaration { FlexGrow = 1f });
-        var crumb = snapshot.RootElement is not null && selectedId != 0u
-            ? BuildBreadcrumb(snapshot.RootElement, selectedId)
-            : (_agent.Overlay.IsPickerActive ? "PICK MODE: click any element..." : "Click element or Pick (Ctrl+Shift+C)");
-        arena.SetText(crumbText, TruncateLeft(crumb, 40));
-        arena.AppendChild(navRow, crumbText);
+        NodeId treeColumn;
+        NodeId inspectorColumn;
+        if (horizontalSplit)
+        {
+            var splitContainer = CreateScopedNode(arena, ElementTag.Div, "DevToolsElementsSplit", ClassSplitRow);
+            StyleResolver.SetInlineStyle(arena, splitContainer, new InlineStyleBuilder(new StyleDeclaration())
+                .FlexRow()
+                .FlexGrow(1f)
+                .Gap(6f)
+                .Declaration);
+            arena.AppendChild(parent, splitContainer);
 
-        var parentBtn = CreateScopedNode(arena, ElementTag.Button, "DevToolsSelectParent", ClassToolBtn);
-        arena.SetText(parentBtn, "Parent");
-        arena.BindEvent(parentBtn, EventKind.Click, () =>
+            treeColumn = CreateScopedNode(arena, ElementTag.Div, "DevToolsTreePane", ClassSplitPane);
+            StyleResolver.SetInlineStyle(arena, treeColumn, new InlineStyleBuilder(new StyleDeclaration())
+                .FlexColumn()
+                .FlexGrow(1f)
+                .Gap(4f)
+                .Declaration);
+            arena.AppendChild(splitContainer, treeColumn);
+
+            inspectorColumn = CreateScopedNode(arena, ElementTag.ScrollView, "DevToolsInspectorPane", ClassSplitPane);
+            LayoutStyleTable.Edit(arena, inspectorColumn).SetOverflow(OverflowMode.Hidden, OverflowMode.Scroll);
+            StyleResolver.SetInlineStyle(arena, inspectorColumn, new InlineStyleBuilder(new StyleDeclaration())
+                .FlexColumn()
+                .FlexGrow(1.15f)
+                .Gap(5f)
+                .Declaration);
+            if (_savedInspectorScrollY > 0f)
+            {
+                LayoutStyleTable.SetScrollOffset(arena, inspectorColumn, 0f, _savedInspectorScrollY);
+            }
+            arena.AppendChild(splitContainer, inspectorColumn);
+            _inspectorScrollNode = inspectorColumn;
+        }
+        else
+        {
+            treeColumn = parent;
+            inspectorColumn = parent;
+        }
+
+        // 1. Search filter + Tree actions row
+        var searchRow = CreateScopedNode(arena, ElementTag.Div, "DevToolsSearchRow", ClassRow);
+        SetNoShrink(arena, searchRow);
+        arena.AppendChild(treeColumn, searchRow);
+
+        _searchInput = CreateInlineInput(
+            arena,
+            searchRow,
+            debugName: "DevToolsSearchInput",
+            initialValue: _searchQuery,
+            placeholder: "Filter tag / .class / #name / text...",
+            flexGrow: 1f,
+            enableNumericNudge: false,
+            onTextChanged: q =>
+            {
+                _searchQuery = q;
+                RebuildTreeRowsOnly();
+            },
+            onCommit: q =>
+            {
+                _searchQuery = q;
+                RebuildTreeRowsOnly();
+            });
+
+        AddMiniActionButton(arena, searchRow, "DevToolsSelectParent", "↑Par", () =>
         {
             var sel = _agent.Overlay.SelectedNode;
             if (!sel.IsNone && arena.IsAlive(sel))
@@ -628,32 +1210,41 @@ public sealed class InAppDevToolsPanel : WowComponent
                 var p = arena.GetTopology(sel).Parent;
                 if (!p.IsNone && arena.IsAlive(p))
                 {
-                    _ = _agent.ExecuteCommand(new DevToolsCommandDto("selectNode", NodeId: p.RawValue));
-                    Refresh();
+                    ExecuteAndReport(new DevToolsCommandDto("selectNode", NodeId: p.RawValue));
                 }
             }
         });
-        arena.AppendChild(navRow, parentBtn);
 
-        var foldBtn = CreateScopedNode(arena, ElementTag.Button, "DevToolsToggleFold", ClassToolBtn);
-        arena.SetText(foldBtn, selectedId != 0u && _collapsedNodeIds.Contains(selectedId) ? "Expand" : "Fold");
-        arena.BindEvent(foldBtn, EventKind.Click, () =>
-        {
-            var sel = _agent.Overlay.SelectedNode.RawValue;
-            if (sel != 0u)
+        AddMiniActionButton(arena, searchRow, "DevToolsToggleFold",
+            selectedId != 0u && _collapsedNodeIds.Contains(selectedId) ? "Exp" : "Fold",
+            () =>
             {
-                if (!_collapsedNodeIds.Remove(sel)) _collapsedNodeIds.Add(sel);
-                Refresh();
-            }
-        });
-        arena.AppendChild(navRow, foldBtn);
+                var sel = _agent.Overlay.SelectedNode.RawValue;
+                if (sel != 0u)
+                {
+                    if (!_collapsedNodeIds.Remove(sel)) _collapsedNodeIds.Add(sel);
+                    Refresh();
+                }
+            });
 
-        // 2. Scrollable Collapsible Elements Tree
+        // 2. Scrollable Collapsible Elements Tree (placed directly under search bar like Chrome F12)
         var treeScroll = CreateScopedNode(arena, ElementTag.ScrollView, "DevToolsElementsTree", ClassTreeScroll);
         ref var treeScrollExt = ref LayoutStyleTable.Edit(arena, treeScroll);
         treeScrollExt.SetOverflow(OverflowMode.Hidden, OverflowMode.Scroll);
-        treeScrollExt.HasFlexShrink = true;
-        treeScrollExt.FlexShrink = 0f;
+        if (horizontalSplit)
+        {
+            StyleResolver.SetInlineStyle(arena, treeScroll, new InlineStyleBuilder(new StyleDeclaration())
+                .FlexGrow(1f)
+                .Declaration);
+        }
+        else
+        {
+            treeScrollExt.HasFlexShrink = true;
+            treeScrollExt.FlexShrink = 0f;
+            StyleResolver.SetInlineStyle(arena, treeScroll, new InlineStyleBuilder(new StyleDeclaration())
+                .Height(216f)
+                .Declaration);
+        }
         arena.AddEventListener(treeScroll, EventKind.Scroll, evt =>
         {
             var dy = MathF.Abs(evt.DeltaY) > 0.01f ? evt.DeltaY : 24f;
@@ -663,252 +1254,148 @@ public sealed class InAppDevToolsPanel : WowComponent
         {
             LayoutStyleTable.SetScrollOffset(arena, treeScroll, 0f, _savedTreeScrollY);
         }
-        arena.AppendChild(parent, treeScroll);
+        arena.AppendChild(treeColumn, treeScroll);
         _treeScrollNode = treeScroll;
 
-        if (snapshot.RootElement is not null)
+        PopulateElementTreeRows(arena, treeScroll, snapshot.RootElement, selectedId, ref selectedDto);
+
+        // 3. Breadcrumb bar + Quick DOM Toolbar (+Div, +Txt, +Btn, Dup, Hide, Del) below tree
+        var crumbRow = CreateScopedNode(arena, ElementTag.Div, "DevToolsCrumbRow", ClassRow);
+        SetNoShrink(arena, crumbRow);
+        arena.AppendChild(treeColumn, crumbRow);
+        var crumbText = CreateScopedNode(arena, ElementTag.Text, "DevToolsCrumb", ClassMutedText);
+        StyleResolver.SetInlineStyle(arena, crumbText, new StyleDeclaration { FlexGrow = 1f });
+        var crumb = snapshot.RootElement is not null && selectedId != 0u
+            ? BuildBreadcrumb(snapshot.RootElement, selectedId)
+            : (_agent.Overlay.IsPickerActive ? "PICK MODE: click any element in viewport..." : "Click an element in tree or press Pick (Ctrl+Shift+C)");
+        arena.SetText(crumbText, TruncateLeft(crumb, 54));
+        arena.AppendChild(crumbRow, crumbText);
+
+        var domBar = CreateScopedNode(arena, ElementTag.Div, "DevToolsDomToolbar", ClassRow);
+        SetNoShrink(arena, domBar);
+        arena.AppendChild(treeColumn, domBar);
+
+        AddMiniActionButton(arena, domBar, "DevToolsAddDiv", "+Div", () => InsertChildQuick("div", null));
+        AddMiniActionButton(arena, domBar, "DevToolsAddTxt", "+Txt", () => InsertChildQuick("text", "New Text"));
+        AddMiniActionButton(arena, domBar, "DevToolsAddBtn", "+Btn", () => InsertChildQuick("button", "Button"));
+        AddMiniActionButton(arena, domBar, "DevToolsDupNode", "Dup", () =>
         {
+            var sel = _agent.Overlay.SelectedNode;
+            if (!sel.IsNone) ExecuteAndReport(new DevToolsCommandDto("duplicateNode", NodeId: sel.RawValue));
+        });
+        var hideBtn = AddMiniActionButton(arena, domBar, "DevToolsHideNode", selectedDto is { IsHidden: true } ? "Show" : "Hide", () =>
+        {
+            var sel = _agent.Overlay.SelectedNode;
+            if (!sel.IsNone) ExecuteAndReport(new DevToolsCommandDto("toggleHidden", NodeId: sel.RawValue));
+        });
+        if (selectedDto is { IsHidden: true }) arena.ToggleClass(hideBtn, ClassToolBtnActive, true);
+        var delBtn = AddMiniActionButton(arena, domBar, "DevToolsDelNode", "Del", () =>
+        {
+            var sel = _agent.Overlay.SelectedNode;
+            if (!sel.IsNone) ExecuteAndReport(new DevToolsCommandDto("deleteNode", NodeId: sel.RawValue));
+        });
+        arena.ToggleClass(delBtn, ClassActionBtnWarn, true);
+
+        // 5. Right / Bottom Inspector Sub-Tabs: Styles | Computed | Content
+        var subTabBar = CreateScopedNode(arena, ElementTag.Div, "DevToolsSubTabBar", ClassSubTabBar);
+        SetNoShrink(arena, subTabBar);
+        arena.AppendChild(inspectorColumn, subTabBar);
+
+        AddElementsSubTabButton(arena, subTabBar, DevToolsElementsSubTab.Styles, "Styles");
+        AddElementsSubTabButton(arena, subTabBar, DevToolsElementsSubTab.Computed, "Computed");
+        AddElementsSubTabButton(arena, subTabBar, DevToolsElementsSubTab.Content, "Content");
+
+        switch (_activeElementsSubTab)
+        {
+            case DevToolsElementsSubTab.Styles:
+                BuildStylesSubTab(arena, inspectorColumn, selectedDto);
+                break;
+            case DevToolsElementsSubTab.Computed:
+                BuildComputedSubTab(arena, inspectorColumn, selectedDto);
+                break;
+            case DevToolsElementsSubTab.Content:
+                BuildContentSubTab(arena, inspectorColumn, selectedDto);
+                break;
+        }
+    }
+
+    private void InsertChildQuick(string tag, string? text)
+    {
+        if (_arena is null) return;
+        var target = _agent.Overlay.SelectedNode;
+        if (target.IsNone || !_arena.IsAlive(target))
+        {
+            target = _inspectedRootProvider();
+        }
+        if (target.IsNone || !_arena.IsAlive(target)) return;
+        ExecuteAndReport(new DevToolsCommandDto("insertElement", NodeId: target.RawValue, Tag: tag, Text: text, PositionMode: "append"));
+    }
+
+    private void RebuildTreeRowsOnly()
+    {
+        if (_arena is null || _treeScrollNode.IsNone || !_arena.IsAlive(_treeScrollNode) || LastSnapshot is null)
+        {
+            return;
+        }
+
+        ClearChildren(_arena, _treeScrollNode);
+        _elementRowNodes.Clear();
+        _elementRowTargetIds.Clear();
+        ElementNodeDto? selDto = null;
+        PopulateElementTreeRows(_arena, _treeScrollNode, LastSnapshot.RootElement, _agent.Overlay.SelectedNode.RawValue, ref selDto);
+        StyleResolver.ResolveTree(_arena, _treeScrollNode);
+        _arena.MarkDirty(_treeScrollNode, DirtyFlags.Layout | DirtyFlags.Paint);
+        _agent.Pipeline.RequestFrame();
+    }
+
+    private void PopulateElementTreeRows(
+        NodeArena arena,
+        NodeId treeScroll,
+        ElementNodeDto? rootElement,
+        uint selectedId,
+        ref ElementNodeDto? selectedDto)
+    {
+        if (rootElement is not null)
+        {
+            var q = _searchQuery.Trim();
             var added = 0;
-            AppendElementTreeRows(arena, treeScroll, snapshot.RootElement, depth: 0, selectedId, ref selectedDto, ref added);
+            AppendElementTreeRows(arena, treeScroll, rootElement, depth: 0, selectedId, q, ref selectedDto, ref added);
+            if (added == 0)
+            {
+                AddTextLine(arena, treeScroll, ClassMutedText, $"(No nodes matching \"{q}\")");
+            }
             if (selectedDto is null && selectedId != 0u)
             {
-                selectedDto = FindNodeById(snapshot.RootElement, selectedId);
+                selectedDto = FindNodeById(rootElement, selectedId);
             }
         }
         else
         {
             AddTextLine(arena, treeScroll, ClassMutedText, "(No inspected nodes)");
         }
-
-        // 3. Box Model & Computed Readout Card
-        var boxCard = CreateScopedNode(arena, ElementTag.Div, "DevToolsBoxCard", ClassCard);
-        arena.AppendChild(parent, boxCard);
-
-        var selTitle = CreateScopedNode(arena, ElementTag.Text, "DevToolsSelectedHeader", ClassCardTitle);
-        if (selectedDto is not null)
-        {
-            var classSuffix = selectedDto.Classes.Length > 0 ? $" .{string.Join('.', selectedDto.Classes)}" : string.Empty;
-            var nameSuffix = string.IsNullOrEmpty(selectedDto.Name) ? string.Empty : $" #{selectedDto.Name}";
-            arena.SetText(selTitle, Truncate($"<{selectedDto.Tag}>{classSuffix}{nameSuffix}", 48));
-        }
-        else
-        {
-            arena.SetText(selTitle, "Box Model — Click a node or press Pick");
-        }
-        arena.AppendChild(boxCard, selTitle);
-
-        if (selectedDto is not null)
-        {
-            var bm = selectedDto.BoxModel;
-            var cs = selectedDto.ComputedStyle;
-
-            AddTextLine(arena, boxCard, ClassMetaText,
-                FormattableString.Invariant(
-                    $"Box: ({bm.BorderBox.X:F0},{bm.BorderBox.Y:F0}) {bm.BorderBox.Width:F0}x{bm.BorderBox.Height:F0} | {cs.FlexDirection} gap:{cs.Gap:F0} | Op:{cs.Opacity:F2} R:{cs.BorderRadius:F0} F:{cs.FontSize:F0}"));
-
-            AddTextLine(arena, boxCard, ClassMutedText,
-                $"Bg:{cs.BackgroundHex} | Color:{cs.TextColorHex} | Border:{cs.BorderColorHex}");
-
-            // 4-layer colored Box Model pills
-            var pillsRow = CreateScopedNode(arena, ElementTag.Div, "DevToolsBoxPills", ClassRow);
-            arena.AppendChild(boxCard, pillsRow);
-
-            AddBoxPill(arena, pillsRow,
-                FormattableString.Invariant($"M {bm.Margin.Top:F0}/{bm.Margin.Right:F0}/{bm.Margin.Bottom:F0}/{bm.Margin.Left:F0}"),
-                new ColorRgba(246, 178, 107, 46), new ColorRgba(246, 178, 107, 255));
-            AddBoxPill(arena, pillsRow,
-                FormattableString.Invariant($"B {bm.Border.Top:F0}"),
-                new ColorRgba(255, 229, 153, 40), new ColorRgba(255, 229, 153, 255));
-            AddBoxPill(arena, pillsRow,
-                FormattableString.Invariant($"P {bm.Padding.Top:F0}/{bm.Padding.Left:F0}"),
-                new ColorRgba(147, 196, 125, 46), new ColorRgba(147, 196, 125, 255));
-            AddBoxPill(arena, pillsRow,
-                FormattableString.Invariant($"C {bm.ContentBox.Width:F0}x{bm.ContentBox.Height:F0}"),
-                new ColorRgba(111, 168, 220, 60), AccentLightBlue);
-
-            // Chrome :hov Force Pseudo-State Row
-            var hovRow = CreateScopedNode(arena, ElementTag.Div, "DevToolsHovRow", ClassRow);
-            arena.AppendChild(boxCard, hovRow);
-            AddPseudoStateButton(arena, hovRow, selectedDto, ":hover", "hover", ElementStateFlags.Hover);
-            AddPseudoStateButton(arena, hovRow, selectedDto, ":active", "active", ElementStateFlags.Active);
-            AddPseudoStateButton(arena, hovRow, selectedDto, ":focus", "focus", ElementStateFlags.Focus);
-            AddPseudoStateButton(arena, hovRow, selectedDto, ":disabled", "disabled", ElementStateFlags.Disabled);
-        }
-        else
-        {
-            AddTextLine(arena, boxCard, ClassMutedText, "Use Pick (Ctrl+Shift+C) to inspect without firing clicks.");
-        }
-
-        // 4. Rich Live Style Editor Card (Steppers + Layout + Background Palette + Inline Summary)
-        var tweakCard = CreateScopedNode(arena, ElementTag.Div, "DevToolsStyleTweaks", ClassCard);
-        arena.AppendChild(parent, tweakCard);
-
-        AddTextLine(arena, tweakCard, ClassCardTitle, "Live Inline Style Editor (element.style)");
-
-        // Row 1: Opacity & Radius & Reset
-        var row1 = CreateScopedNode(arena, ElementTag.Div, "DevToolsStyleRow1", ClassRow);
-        arena.AppendChild(tweakCard, row1);
-
-        _opacityDownButton = CreateScopedNode(arena, ElementTag.Button, "DevToolsOpacityDown", ClassActionBtn);
-        arena.SetText(_opacityDownButton, "-Op");
-        arena.BindEvent(_opacityDownButton, EventKind.Click, () => AdjustSelectedOpacity(-0.2f));
-        arena.AppendChild(row1, _opacityDownButton);
-
-        _opacityUpButton = CreateScopedNode(arena, ElementTag.Button, "DevToolsOpacityUp", ClassActionBtn);
-        arena.SetText(_opacityUpButton, "+Op");
-        arena.BindEvent(_opacityUpButton, EventKind.Click, () => AdjustSelectedOpacity(+0.2f));
-        arena.AppendChild(row1, _opacityUpButton);
-
-        AddStyleStepButton(arena, row1, "-Rad", () => AdjustSelectedNumericStyle("borderRadius", -4f, 0f, 32f, v => v.BorderRadius));
-        AddStyleStepButton(arena, row1, "+Rad", () => AdjustSelectedNumericStyle("borderRadius", +4f, 0f, 32f, v => v.BorderRadius));
-
-        _resetStyleButton = CreateScopedNode(arena, ElementTag.Button, "DevToolsResetStyle", ClassActionBtn);
-        arena.ToggleClass(_resetStyleButton, ClassActionBtnWarn, true);
-        arena.SetText(_resetStyleButton, "Reset");
-        arena.BindEvent(_resetStyleButton, EventKind.Click, () =>
-        {
-            var sel = _agent.Overlay.SelectedNode;
-            if (!sel.IsNone && arena.IsAlive(sel))
-            {
-                _ = _agent.ExecuteCommand(new DevToolsCommandDto("clearInlineStyle", NodeId: sel.RawValue));
-                Refresh();
-            }
-        });
-        arena.AppendChild(row1, _resetStyleButton);
-
-        // Row 2: Padding, FontSize, FlexDirection
-        var row2 = CreateScopedNode(arena, ElementTag.Div, "DevToolsStyleRow2", ClassRow);
-        arena.AppendChild(tweakCard, row2);
-
-        AddStyleStepButton(arena, row2, "-Pad", () => AdjustSelectedPadding(-4f));
-        AddStyleStepButton(arena, row2, "+Pad", () => AdjustSelectedPadding(+4f));
-        AddStyleStepButton(arena, row2, "-Font", () => AdjustSelectedNumericStyle("fontSize", -2f, 8f, 48f, v => v.FontSize));
-        AddStyleStepButton(arena, row2, "+Font", () => AdjustSelectedNumericStyle("fontSize", +2f, 8f, 48f, v => v.FontSize));
-        AddStyleStepButton(arena, row2, "Row/Col", ToggleSelectedFlexDirection);
-
-        // Row 3: 6 Live Background Color Swatches
-        var row3 = CreateScopedNode(arena, ElementTag.Div, "DevToolsBgPaletteRow", ClassRow);
-        arena.AppendChild(tweakCard, row3);
-
-        var bgLbl = CreateScopedNode(arena, ElementTag.Text, "DevToolsBgLbl", ClassMutedText);
-        arena.SetText(bgLbl, "Bg:");
-        arena.AppendChild(row3, bgLbl);
-
-        for (var i = 0; i < StyleColorPalette.Length; i++)
-        {
-            var hex = StyleColorPalette[i];
-            var swatchBtn = CreateScopedNode(arena, ElementTag.Button, $"DevToolsBg_{i}");
-            var swDecl = new InlineStyleBuilder(new StyleDeclaration())
-                .FlexGrow(1f)
-                .Height(20f)
-                .BorderRadius(4f)
-                .Border(1f, new ColorRgba(255, 255, 255, 70))
-                .Declaration;
-            if (ColorRgba.TryParse(hex, out var col)) swDecl.Background = col;
-            StyleResolver.SetInlineStyle(arena, swatchBtn, swDecl);
-            arena.BindEvent(swatchBtn, EventKind.Click, () =>
-            {
-                var sel = _agent.Overlay.SelectedNode;
-                if (!sel.IsNone && arena.IsAlive(sel))
-                {
-                    _ = _agent.ExecuteCommand(new DevToolsCommandDto("setInlineStyle", NodeId: sel.RawValue, Property: "background", Value: hex));
-                    Refresh();
-                }
-            });
-            arena.AppendChild(row3, swatchBtn);
-        }
-
-        if (selectedDto?.InlineOverrides is { Length: > 0 } overrides)
-        {
-            var summary = string.Join("; ", overrides.Take(4).Select(o => $"{o.Property}:{o.Value}"));
-            AddTextLine(arena, tweakCard, ClassMutedText, Truncate($"Active: {summary}", 52));
-        }
     }
 
-    private void AddPseudoStateButton(NodeArena arena, NodeId row, ElementNodeDto dto, string label, string stateName, ElementStateFlags flag)
+    private static bool NodeMatchesQuery(ElementNodeDto node, string q)
     {
-        var isOn = _arena is not null && _arena.IsAlive(new NodeId(dto.NodeId)) && (_arena.GetState(new NodeId(dto.NodeId)) & flag) != 0;
-        var btn = CreateScopedNode(arena, ElementTag.Button, $"DevToolsHov_{stateName}", ClassActionBtn);
-        if (isOn) arena.ToggleClass(btn, ClassActionBtnActive, true);
-        arena.SetText(btn, label);
-        var targetId = dto.NodeId;
-        arena.BindEvent(btn, EventKind.Click, () =>
+        if (q.Length == 0) return true;
+        if (node.Tag.Contains(q, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!string.IsNullOrEmpty(node.Name) && node.Name.Contains(q, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!string.IsNullOrEmpty(node.Text) && node.Text.Contains(q, StringComparison.OrdinalIgnoreCase)) return true;
+        for (var i = 0; i < node.Classes.Length; i++)
         {
-            _ = _agent.ExecuteCommand(new DevToolsCommandDto("toggleState", NodeId: targetId, StateName: stateName));
-            Refresh();
-        });
-        arena.AppendChild(row, btn);
+            if (node.Classes[i].Contains(q, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
     }
 
-    private static void AddStyleStepButton(NodeArena arena, NodeId row, string label, Action onClick)
+    private static bool SubtreeMatchesQuery(ElementNodeDto node, string q)
     {
-        var btn = CreateScopedNode(arena, ElementTag.Button, $"DevToolsStyle_{label}", ClassActionBtn);
-        arena.SetText(btn, label);
-        arena.BindEvent(btn, EventKind.Click, onClick);
-        arena.AppendChild(row, btn);
-    }
-
-    private void AdjustSelectedOpacity(float delta)
-    {
-        if (_arena is null) return;
-        var sel = _agent.Overlay.SelectedNode;
-        if (sel.IsNone || !_arena.IsAlive(sel)) return;
-
-        var current = _arena.GetVisualStyle(sel).Opacity;
-        var next = Math.Clamp(MathF.Round((current + delta) * 100f) / 100f, 0.2f, 1f);
-        _ = _agent.ExecuteCommand(new DevToolsCommandDto(
-            "setInlineStyle",
-            NodeId: sel.RawValue,
-            Property: "opacity",
-            Value: next.ToString("0.00", CultureInfo.InvariantCulture)));
-        Refresh();
-    }
-
-    private void AdjustSelectedNumericStyle(string property, float delta, float min, float max, Func<NodeVisualStyle, float> reader)
-    {
-        if (_arena is null) return;
-        var sel = _agent.Overlay.SelectedNode;
-        if (sel.IsNone || !_arena.IsAlive(sel)) return;
-
-        var current = reader(_arena.GetVisualStyle(sel));
-        var next = Math.Clamp(MathF.Round(current + delta), min, max);
-        _ = _agent.ExecuteCommand(new DevToolsCommandDto(
-            "setInlineStyle",
-            NodeId: sel.RawValue,
-            Property: property,
-            Value: FormattableString.Invariant($"{next:0}px")));
-        Refresh();
-    }
-
-    private void AdjustSelectedPadding(float delta)
-    {
-        if (_arena is null) return;
-        var sel = _agent.Overlay.SelectedNode;
-        if (sel.IsNone || !_arena.IsAlive(sel)) return;
-
-        var current = _arena.GetBoxModel(sel).Padding.Top;
-        var next = Math.Clamp(MathF.Round(current + delta), 0f, 48f);
-        _ = _agent.ExecuteCommand(new DevToolsCommandDto(
-            "setInlineStyle",
-            NodeId: sel.RawValue,
-            Property: "padding",
-            Value: FormattableString.Invariant($"{next:0}px")));
-        Refresh();
-    }
-
-    private void ToggleSelectedFlexDirection()
-    {
-        if (_arena is null) return;
-        var sel = _agent.Overlay.SelectedNode;
-        if (sel.IsNone || !_arena.IsAlive(sel)) return;
-
-        var isRow = _arena.GetLayoutSpec(sel).IsFlexRow;
-        _ = _agent.ExecuteCommand(new DevToolsCommandDto(
-            "setInlineStyle",
-            NodeId: sel.RawValue,
-            Property: "flexDirection",
-            Value: isRow ? "column" : "row"));
-        Refresh();
+        if (q.Length == 0 || NodeMatchesQuery(node, q)) return true;
+        for (var i = 0; i < node.Children.Length; i++)
+        {
+            if (SubtreeMatchesQuery(node.Children[i], q)) return true;
+        }
+        return false;
     }
 
     private void AppendElementTreeRows(
@@ -917,6 +1404,7 @@ public sealed class InAppDevToolsPanel : WowComponent
         ElementNodeDto node,
         int depth,
         uint selectedId,
+        string query,
         ref ElementNodeDto? selectedDto,
         ref int added)
     {
@@ -926,20 +1414,17 @@ public sealed class InAppDevToolsPanel : WowComponent
         }
 
         if (added >= MaxTreeRows) return;
+        if (query.Length > 0 && !SubtreeMatchesQuery(node, query)) return;
 
         added++;
         var isSelected = node.NodeId == selectedId;
         var hasChildren = node.Children.Length > 0;
-        var isCollapsed = hasChildren && _collapsedNodeIds.Contains(node.NodeId);
+        var isCollapsed = hasChildren && query.Length == 0 && _collapsedNodeIds.Contains(node.NodeId);
 
         var row = CreateScopedNode(arena, ElementTag.Button, $"DevToolsRow_{node.NodeId}", ClassTreeRow);
-        ref var rowExt = ref LayoutStyleTable.Edit(arena, row);
-        rowExt.HasFlexShrink = true;
-        rowExt.FlexShrink = 0f;
-        if (isSelected)
-        {
-            arena.ToggleClass(row, ClassTreeRowSelected, true);
-        }
+        SetNoShrink(arena, row);
+        if (isSelected) arena.ToggleClass(row, ClassTreeRowSelected, true);
+        if (node.IsHidden) arena.ToggleClass(row, ClassTreeRowHidden, true);
 
         var indent = new string(' ', Math.Min(depth, 6) * 2);
         var arrow = hasChildren ? (isCollapsed ? "▸ " : "▾ ") : "  ";
@@ -947,17 +1432,38 @@ public sealed class InAppDevToolsPanel : WowComponent
         var showDebugName = !string.IsNullOrEmpty(node.Name)
             && !node.Name.Equals(node.Tag, StringComparison.OrdinalIgnoreCase);
         var dbg = showDebugName ? $" #{node.Name}" : string.Empty;
-        var txt = string.IsNullOrWhiteSpace(node.Text) ? string.Empty : $" \"{Truncate(node.Text, 18)}\"";
+        var txt = string.IsNullOrWhiteSpace(node.Text) ? string.Empty : $" \"{Truncate(node.Text, 16)}\"";
+        var hid = node.IsHidden ? " [hidden]" : string.Empty;
         var rb = node.BoundaryFlags.Contains("RepaintBoundary", StringComparison.Ordinal) ? " [RB]" : string.Empty;
         var mod = node.InlineOverrides is { Length: > 0 } ? " *" : string.Empty;
-        var label = Truncate($"{indent}{arrow}<{node.Tag}>{cls}{dbg}{txt}{rb}{mod}", 52);
+        var label = Truncate($"{indent}{arrow}<{node.Tag}>{cls}{dbg}{txt}{hid}{rb}{mod}", 56);
         arena.SetText(row, label);
 
         var targetId = node.NodeId;
         arena.BindEvent(row, EventKind.Click, () =>
         {
+            ExecuteAndReport(new DevToolsCommandDto("selectNode", NodeId: targetId));
+        });
+        arena.AddEventListener(row, EventKind.DoubleClick, evt =>
+        {
             _ = _agent.ExecuteCommand(new DevToolsCommandDto("selectNode", NodeId: targetId));
+            _activeElementsSubTab = DevToolsElementsSubTab.Content;
             Refresh();
+        });
+        arena.AddEventListener(row, EventKind.PointerEnter, _ =>
+        {
+            var t = new NodeId(targetId);
+            if (_arena is not null && _arena.IsAlive(t) && !_agent.IsNodeExcluded(t))
+            {
+                _agent.Overlay.HoveredNode = t;
+            }
+        });
+        arena.AddEventListener(row, EventKind.PointerLeave, _ =>
+        {
+            if (_agent.Overlay.HoveredNode.RawValue == targetId)
+            {
+                _agent.Overlay.HoveredNode = NodeId.None;
+            }
         });
 
         arena.AppendChild(container, row);
@@ -968,404 +1474,150 @@ public sealed class InAppDevToolsPanel : WowComponent
         {
             for (var i = 0; i < node.Children.Length; i++)
             {
-                AppendElementTreeRows(arena, container, node.Children[i], depth + 1, selectedId, ref selectedDto, ref added);
+                AppendElementTreeRows(arena, container, node.Children[i], depth + 1, selectedId, query, ref selectedDto, ref added);
             }
         }
     }
 
-    private void BuildTokensTab(NodeArena arena, NodeId parent, DevToolsFullSnapshotDto snapshot)
+    private void AddElementsSubTabButton(NodeArena arena, NodeId bar, DevToolsElementsSubTab subTab, string label)
     {
-        var t = snapshot.Theme;
-
-        // 1. Theme metadata card
-        var metaCard = CreateScopedNode(arena, ElementTag.Div, "DevToolsThemeMeta", ClassCard);
-        arena.AppendChild(parent, metaCard);
-
-        AddTextLine(arena, metaCard, ClassCardTitle,
-            FormattableString.Invariant($"Theme Hash: 0x{t.ThemeHash:X8}"));
-        AddTextLine(arena, metaCard, ClassMetaText,
-            $"Algorithms: {(t.Algorithms.Length > 0 ? string.Join(" + ", t.Algorithms) : "Default")}");
-        AddTextLine(arena, metaCard, ClassMutedText,
-            FormattableString.Invariant($"Radius: {t.BorderRadius:F0}px | ControlH: {t.ControlHeight:F0}px | PadMD: {t.PaddingMD:F0}px"));
-
-        // 2. Live Theme Presets + Motion Toggle + Primary Brand Swatches
-        var switchCard = CreateScopedNode(arena, ElementTag.Div, "DevToolsThemeSwitch", ClassCard);
-        arena.AppendChild(parent, switchCard);
-
-        AddTextLine(arena, switchCard, ClassCardTitle, "Live Theme Presets & Motion");
-
-        var btnRow = CreateScopedNode(arena, ElementTag.Div, "DevToolsThemeBtnRow", ClassRow);
-        arena.AppendChild(switchCard, btnRow);
-
-        _themeLightButton = CreateThemePresetButton(arena, "Light", "light", !t.IsDark && !t.IsCompact);
-        _themeDarkButton = CreateThemePresetButton(arena, "Dark", "dark", t.IsDark && !t.IsCompact);
-        _themeCompactButton = CreateThemePresetButton(arena, "Compact", "compact", t.IsCompact);
-        var motionBtn = CreateScopedNode(arena, ElementTag.Button, "DevToolsMotionToggle", ClassActionBtn);
-        if (t.Motion) arena.ToggleClass(motionBtn, ClassActionBtnActive, true);
-        arena.SetText(motionBtn, t.Motion ? "Motion:ON" : "Motion:OFF");
-        arena.BindEvent(motionBtn, EventKind.Click, () =>
-        {
-            _ = _agent.ExecuteCommand(new DevToolsCommandDto("updateTheme", Motion: !t.Motion));
-            Refresh();
-        });
-
-        arena.AppendChild(btnRow, _themeLightButton);
-        arena.AppendChild(btnRow, _themeDarkButton);
-        arena.AppendChild(btnRow, _themeCompactButton);
-        arena.AppendChild(btnRow, motionBtn);
-
-        // Live Brand Primary Color Swatches
-        var brandRow = CreateScopedNode(arena, ElementTag.Div, "DevToolsBrandRow", ClassRow);
-        arena.AppendChild(switchCard, brandRow);
-        var brandLbl = CreateScopedNode(arena, ElementTag.Text, "DevToolsBrandLbl", ClassMutedText);
-        arena.SetText(brandLbl, "Primary:");
-        arena.AppendChild(brandRow, brandLbl);
-
-        for (var i = 0; i < BrandColorPalette.Length; i++)
-        {
-            var hex = BrandColorPalette[i];
-            var btn = CreateScopedNode(arena, ElementTag.Button, $"DevToolsPrimary_{i}");
-            var decl = new InlineStyleBuilder(new StyleDeclaration())
-                .FlexGrow(1f)
-                .Height(22f)
-                .BorderRadius(4f)
-                .Border(string.Equals(t.ColorPrimary, hex, StringComparison.OrdinalIgnoreCase) ? 2f : 1f, ColorRgba.FromHex("#FFFFFF"))
-                .Declaration;
-            if (ColorRgba.TryParse(hex, out var col)) decl.Background = col;
-            StyleResolver.SetInlineStyle(arena, btn, decl);
-            arena.BindEvent(btn, EventKind.Click, () =>
-            {
-                _ = _agent.ExecuteCommand(new DevToolsCommandDto("updateTheme", PrimaryHex: hex));
-                Refresh();
-            });
-            arena.AppendChild(brandRow, btn);
-        }
-
-        // 3. Semantic Color Swatches Card
-        var swatchCard = CreateScopedNode(arena, ElementTag.Div, "DevToolsSwatchCard", ClassCard);
-        arena.AppendChild(parent, swatchCard);
-
-        AddTextLine(arena, swatchCard, ClassCardTitle, "Resolved Design Token Swatches");
-
-        AddTokenSwatch(arena, swatchCard, "ColorPrimary", t.ColorPrimary);
-        AddTokenSwatch(arena, swatchCard, "ColorBgContainer", t.ColorBgContainer);
-        AddTokenSwatch(arena, swatchCard, "ColorBgLayout", t.ColorBgLayout);
-        AddTokenSwatch(arena, swatchCard, "ColorText", t.ColorText);
-        AddTokenSwatch(arena, swatchCard, "ColorBorder", t.ColorBorder);
+        var btn = CreateScopedNode(arena, ElementTag.Button, $"DevToolsSubTab_{label}", ClassSubTabBtn);
+        if (_activeElementsSubTab == subTab) arena.ToggleClass(btn, ClassSubTabBtnActive, true);
+        arena.SetText(btn, label);
+        arena.BindEvent(btn, EventKind.Click, () => SelectElementsSubTab(subTab));
+        arena.AppendChild(bar, btn);
+        _elementsSubTabButtons[(int)subTab] = btn;
     }
 
-    private NodeId CreateThemePresetButton(NodeArena arena, string label, string preset, bool isActive)
+    private DevToolsInlineInput CreateInlineInput(
+        NodeArena arena,
+        NodeId parent,
+        string debugName,
+        string? initialValue,
+        string placeholder,
+        float flexGrow = 1f,
+        float? fixedWidth = null,
+        bool enableNumericNudge = false,
+        Action<string>? onTextChanged = null,
+        Action<string>? onCommit = null,
+        Action<string>? onNudge = null)
     {
-        var btn = CreateScopedNode(arena, ElementTag.Button, $"DevToolsTheme_{preset}", ClassActionBtn);
-        if (isActive)
-        {
-            arena.ToggleClass(btn, ClassActionBtnActive, true);
-        }
+        var node = CreateScopedNode(arena, ElementTag.Input, debugName, ClassInput);
+        var decl = new StyleDeclaration();
+        if (fixedWidth.HasValue) decl.Width = fixedWidth.Value;
+        else decl.FlexGrow = flexGrow;
+        StyleResolver.SetInlineStyle(arena, node, decl);
+        arena.AppendChild(parent, node);
+
+        var ctrl = new DevToolsInlineInput(
+            _agent.Pipeline,
+            initialValue,
+            placeholder,
+            ClassInputPlaceholder,
+            ClassInputFocused,
+            _clipboard,
+            enableNumericNudge,
+            onTextChanged,
+            onCommit,
+            onNudge);
+        ctrl.Attach(arena, node);
+        return ctrl;
+    }
+
+    private static NodeId AddMiniActionButton(NodeArena arena, NodeId parent, string debugName, string label, Action onClick)
+    {
+        var btn = CreateScopedNode(arena, ElementTag.Button, debugName, ClassMiniBtn);
         arena.SetText(btn, label);
-        arena.BindEvent(btn, EventKind.Click, () =>
-        {
-            _ = _agent.ExecuteCommand(new DevToolsCommandDto("updateTheme", Preset: preset));
-            Refresh();
-        });
+        arena.BindEvent(btn, EventKind.Click, onClick);
+        arena.AppendChild(parent, btn);
         return btn;
     }
 
-    private static void AddTokenSwatch(NodeArena arena, NodeId card, string tokenName, string hex)
+    private static void SetNoShrink(NodeArena arena, NodeId node)
     {
-        var row = CreateScopedNode(arena, ElementTag.Div, $"Swatch_{tokenName}", ClassSwatchRow);
-        arena.AppendChild(card, row);
+        ref var ext = ref LayoutStyleTable.Edit(arena, node);
+        ext.HasFlexShrink = true;
+        ext.FlexShrink = 0f;
+    }
 
-        var chip = CreateScopedNode(arena, ElementTag.Div, $"Chip_{tokenName}");
+    private void ApplyRootPositioning(NodeArena arena, NodeId root)
+    {
+        ref var ext = ref LayoutStyleTable.Edit(arena, root);
+        ext.Position = PositionType.Fixed;
+        ext.SetZIndex(PanelZIndex);
+        ext.SetOverflow(OverflowMode.Hidden, OverflowMode.Hidden);
+
         var decl = new StyleDeclaration();
-        var builder = new InlineStyleBuilder(decl)
-            .Width(18f)
-            .Height(18f)
-            .BorderRadius(4f)
-            .Border(1f, new ColorRgba(120, 134, 158, 255));
-        if (ColorRgba.TryParse(hex, out var color))
+        var builder = new InlineStyleBuilder(decl);
+
+        if (_dockPosition == DevToolsDockPosition.Right)
         {
-            builder.Background(color);
+            ext.SetInset(
+                top: LayoutLength.Px(0f),
+                right: LayoutLength.Px(0f),
+                bottom: LayoutLength.Px(0f),
+                left: LayoutLength.Auto);
+            builder.FlexRow().Width(_panelSize);
+            decl.Height = Optional<float>.None;
         }
-        StyleResolver.SetInlineStyle(arena, chip, decl);
-        arena.AppendChild(row, chip);
-
-        var nameText = CreateScopedNode(arena, ElementTag.Text, $"SwatchName_{tokenName}", ClassMetaText);
-        StyleResolver.SetInlineStyle(arena, nameText, new StyleDeclaration { FlexGrow = 1f });
-        arena.SetText(nameText, tokenName);
-        arena.AppendChild(row, nameText);
-
-        var hexText = CreateScopedNode(arena, ElementTag.Text, $"SwatchHex_{tokenName}", ClassMutedText);
-        arena.SetText(hexText, hex);
-        arena.AppendChild(row, hexText);
-    }
-
-    private static void BuildPerfTab(NodeArena arena, NodeId parent, DevToolsFullSnapshotDto snapshot)
-    {
-        var latest = snapshot.RecentFrames.Length > 0
-            ? snapshot.RecentFrames[^1]
-            : new FrameTelemetryDto(0, 0, 0, 0, 0, 0, 0, 0, snapshot.Memory.ArenaActiveNodes, 0, 0, 0);
-
-        // 1. Live FPS & Budget Summary Card
-        var topCard = CreateScopedNode(arena, ElementTag.Div, "DevToolsPerfSummary", ClassCard);
-        arena.AppendChild(parent, topCard);
-
-        var budgetTag = latest.TotalFrameMs <= 8.33 ? "120fps OK" : (latest.TotalFrameMs <= 16.67 ? "60fps OK" : "OVER 16.7ms");
-        AddTextLine(arena, topCard, ClassCardTitle,
-            FormattableString.Invariant($"FPS: {snapshot.AverageFps:F1} | #{latest.FrameNumber}: {latest.TotalFrameMs:F2} ms [{budgetTag}]"));
-        AddTextLine(arena, topCard, ClassMetaText,
-            FormattableString.Invariant($"Nodes: {latest.ActiveNodes} | LaidOut: {latest.NodesLaidOut} | DrawCmds: {latest.DrawCommands} | Alloc: {latest.ManagedAllocatedBytesDelta} B"));
-        AddTextLine(arena, topCard, ClassMutedText,
-            FormattableString.Invariant(
-                $"RepaintBoundary: {snapshot.Memory.RepaintBoundaryHitRate * 100.0:F1}% ({snapshot.Memory.RepaintBoundaryCacheHits}H/{snapshot.Memory.RepaintBoundaryCacheMisses}M, {snapshot.Memory.RepaintBoundaryCount} layers)"));
-
-        // 2. Recent 24-Frame Budget Bar Timeline
-        var timelineCard = CreateScopedNode(arena, ElementTag.Div, "DevToolsPerfTimeline", ClassCard);
-        arena.AppendChild(parent, timelineCard);
-
-        var recent = snapshot.RecentFrames;
-        var count = Math.Min(recent.Length, 24);
-        AddTextLine(arena, timelineCard, ClassCardTitle, FormattableString.Invariant($"Recent Frame Timeline ({count} frames | green <=8.3ms, amber <=16.7ms)"));
-
-        var barsRow = CreateScopedNode(arena, ElementTag.Div, "DevToolsPerfBars");
-        var barsDecl = new InlineStyleBuilder(new StyleDeclaration())
-            .FlexRow()
-            .Height(42f)
-            .Gap(2f)
-            .Padding(4f)
-            .Background(TreeBg)
-            .BorderRadius(4f)
-            .Declaration;
-        barsDecl.AlignItems = (byte)AlignItems.End;
-        StyleResolver.SetInlineStyle(arena, barsRow, barsDecl);
-        arena.AppendChild(timelineCard, barsRow);
-
-        if (count > 0)
+        else
         {
-            var start = recent.Length - count;
-            var maxMs = 16.7;
-            for (var i = start; i < recent.Length; i++)
-            {
-                if (recent[i].TotalFrameMs > maxMs) maxMs = recent[i].TotalFrameMs;
-            }
-            var barW = MathF.Max(6f, (BarTrackWidth - 16f - (count - 1) * 2f) / Math.Max(count, 1));
-            for (var i = start; i < recent.Length; i++)
-            {
-                var ms = recent[i].TotalFrameMs;
-                var h = Math.Clamp((float)(ms / maxMs * 32.0), 4f, 32f);
-                var col = ms <= 8.33 ? AccentGreen : (ms <= 16.67 ? AccentAmber : AccentRed);
-                var bar = CreateScopedNode(arena, ElementTag.Div, "PerfFrameBar");
-                StyleResolver.SetInlineStyle(arena, bar, new InlineStyleBuilder(new StyleDeclaration())
-                    .Width(barW)
-                    .Height(h)
-                    .Background(col)
-                    .BorderRadius(2f)
-                    .Declaration);
-                arena.AppendChild(barsRow, bar);
-            }
+            ext.SetInset(
+                top: LayoutLength.Auto,
+                right: LayoutLength.Px(0f),
+                bottom: LayoutLength.Px(0f),
+                left: LayoutLength.Px(0f));
+            builder.FlexColumn().Height(_panelSize);
+            decl.Width = Optional<float>.None;
         }
 
-        // 3. 6-Stage Proportional Bar Breakdown Card
-        var stagesCard = CreateScopedNode(arena, ElementTag.Div, "DevToolsPerfStages", ClassCard);
-        arena.AppendChild(parent, stagesCard);
+        StyleResolver.SetInlineStyle(arena, root, decl);
 
-        AddTextLine(arena, stagesCard, ClassCardTitle, "6-Stage Frame Pipeline Breakdown");
-
-        var stageSum = Math.Max(0.0001,
-            latest.InputMs + latest.ReactiveFlushMs + latest.StyleMs + latest.LayoutMs + latest.PaintRecordMs + latest.GpuSubmitMs);
-
-        var stackedTrack = CreateScopedNode(arena, ElementTag.Div, "DevToolsPerfStackedTrack");
-        StyleResolver.SetInlineStyle(arena, stackedTrack, new InlineStyleBuilder(new StyleDeclaration())
-            .FlexRow()
-            .Height(14f)
-            .Background(TreeBg)
-            .BorderRadius(4f)
-            .Declaration);
-        arena.AppendChild(stagesCard, stackedTrack);
-
-        AddStackedSegment(arena, stackedTrack, latest.InputMs / stageSum, StageInputColor);
-        AddStackedSegment(arena, stackedTrack, latest.ReactiveFlushMs / stageSum, StageReactiveColor);
-        AddStackedSegment(arena, stackedTrack, latest.StyleMs / stageSum, StageStyleColor);
-        AddStackedSegment(arena, stackedTrack, latest.LayoutMs / stageSum, StageLayoutColor);
-        AddStackedSegment(arena, stackedTrack, latest.PaintRecordMs / stageSum, StagePaintColor);
-        AddStackedSegment(arena, stackedTrack, latest.GpuSubmitMs / stageSum, StageGpuColor);
-
-        AddStageRow(arena, stagesCard, "Input", latest.InputMs, stageSum, StageInputColor);
-        AddStageRow(arena, stagesCard, "Reactive", latest.ReactiveFlushMs, stageSum, StageReactiveColor);
-        AddStageRow(arena, stagesCard, "Style", latest.StyleMs, stageSum, StageStyleColor);
-        AddStageRow(arena, stagesCard, "Layout", latest.LayoutMs, stageSum, StageLayoutColor);
-        AddStageRow(arena, stagesCard, "Paint", latest.PaintRecordMs, stageSum, StagePaintColor);
-        AddStageRow(arena, stagesCard, "GPU", latest.GpuSubmitMs, stageSum, StageGpuColor);
-    }
-
-    private static void AddStackedSegment(NodeArena arena, NodeId track, double ratio, ColorRgba color)
-    {
-        var w = (float)Math.Clamp(ratio * BarTrackWidth, 3.0, BarTrackWidth);
-        var seg = CreateScopedNode(arena, ElementTag.Div, "PerfStackedSeg");
-        StyleResolver.SetInlineStyle(arena, seg, new InlineStyleBuilder(new StyleDeclaration())
-            .Width(w)
-            .Height(14f)
-            .Background(color)
-            .Declaration);
-        arena.AppendChild(track, seg);
-    }
-
-    private static void AddStageRow(NodeArena arena, NodeId card, string name, double ms, double totalMs, ColorRgba color)
-    {
-        var ratio = Math.Clamp(ms / totalMs, 0.0, 1.0);
-        var row = CreateScopedNode(arena, ElementTag.Div, $"PerfStage_{name}");
-        StyleResolver.SetInlineStyle(arena, row, new InlineStyleBuilder(new StyleDeclaration())
-            .FlexColumn()
-            .Gap(2f)
-            .Declaration);
-        arena.AppendChild(card, row);
-
-        var label = CreateScopedNode(arena, ElementTag.Text, $"PerfStageLbl_{name}", ClassMutedText);
-        arena.SetText(label, FormattableString.Invariant($"{name,-9} {ms,6:F3} ms  ({ratio * 100.0,4:F0}%)"));
-        arena.AppendChild(row, label);
-
-        var track = CreateScopedNode(arena, ElementTag.Div, $"PerfStageTrack_{name}");
-        StyleResolver.SetInlineStyle(arena, track, new InlineStyleBuilder(new StyleDeclaration())
-            .FlexRow()
-            .Height(6f)
-            .Background(new ColorRgba(29, 36, 50, 255))
-            .BorderRadius(3f)
-            .Declaration);
-        arena.AppendChild(row, track);
-
-        var fill = CreateScopedNode(arena, ElementTag.Div, $"PerfStageFill_{name}");
-        var fillWidth = (float)Math.Clamp(ratio * BarTrackWidth, 4.0, BarTrackWidth);
-        StyleResolver.SetInlineStyle(arena, fill, new InlineStyleBuilder(new StyleDeclaration())
-            .Width(fillWidth)
-            .Height(6f)
-            .Background(color)
-            .BorderRadius(3f)
-            .Declaration);
-        arena.AppendChild(track, fill);
-    }
-
-    private void BuildMemoryTab(NodeArena arena, NodeId parent, DevToolsFullSnapshotDto snapshot)
-    {
-        var m = snapshot.Memory;
-
-        // 1. Memory Controls Row (Force GC + Take Snapshot + Clear Snapshot)
-        var actionCard = CreateScopedNode(arena, ElementTag.Div, "DevToolsMemActions", ClassCard);
-        arena.AppendChild(parent, actionCard);
-
-        var btnRow = CreateScopedNode(arena, ElementTag.Div, "DevToolsMemBtnRow", ClassRow);
-        arena.AppendChild(actionCard, btnRow);
-
-        _forceGcButton = CreateScopedNode(arena, ElementTag.Button, "DevToolsForceGcBtn", ClassActionBtn);
-        arena.SetText(_forceGcButton, "Force GC");
-        arena.BindEvent(_forceGcButton, EventKind.Click, () =>
+        if (!_splitterNode.IsNone && arena.IsAlive(_splitterNode))
         {
-            _ = _agent.ExecuteCommand(new DevToolsCommandDto("forceGc"));
-            Refresh();
-        });
-        arena.AppendChild(btnRow, _forceGcButton);
-
-        _takeMemorySnapshotButton = CreateScopedNode(arena, ElementTag.Button, "DevToolsSnapMemBtn", ClassActionBtn);
-        if (_baselineMemorySnapshot is not null) arena.ToggleClass(_takeMemorySnapshotButton, ClassActionBtnActive, true);
-        arena.SetText(_takeMemorySnapshotButton, "Take Snapshot");
-        arena.BindEvent(_takeMemorySnapshotButton, EventKind.Click, () =>
-        {
-            _baselineMemorySnapshot = m;
-            Refresh();
-        });
-        arena.AppendChild(btnRow, _takeMemorySnapshotButton);
-
-        var clearSnapBtn = CreateScopedNode(arena, ElementTag.Button, "DevToolsClearSnapBtn", ClassActionBtn);
-        arena.SetText(clearSnapBtn, "Clear Diff");
-        arena.BindEvent(clearSnapBtn, EventKind.Click, () =>
-        {
-            _baselineMemorySnapshot = null;
-            Refresh();
-        });
-        arena.AppendChild(btnRow, clearSnapBtn);
-
-        if (_baselineMemorySnapshot is { } b)
-        {
-            var dHeapKb = (m.ManagedHeapBytes - b.ManagedHeapBytes) / 1024.0;
-            var dNodes = m.ArenaActiveNodes - b.ArenaActiveNodes;
-            var dEffects = m.ActiveReactiveEffects - b.ActiveReactiveEffects;
-            var dTexKb = (m.GpuTextureMemoryBytes - b.GpuTextureMemoryBytes) / 1024.0;
-            AddTextLine(arena, actionCard, ClassMetaText,
-                FormattableString.Invariant($"Δ Diff: Heap {dHeapKb:+0.0;-0.0;0.0} KB | Nodes {dNodes:+0;-0;0} | Effects {dEffects:+0;-0;0} | Tex {dTexKb:+0.0;-0.0;0.0} KB"));
+            var sDecl = new StyleDeclaration();
+            if (_dockPosition == DevToolsDockPosition.Right) sDecl.Width = 5f;
+            else sDecl.Height = 5f;
+            StyleResolver.SetInlineStyle(arena, _splitterNode, sDecl);
         }
+    }
 
-        // 2. Managed Heap, Working Set & GC Card
-        var gcCard = CreateScopedNode(arena, ElementTag.Div, "DevToolsMemGc", ClassCard);
-        arena.AppendChild(parent, gcCard);
-
-        AddTextLine(arena, gcCard, ClassCardTitle, "Process Working Set & Managed GC");
-        AddTextLine(arena, gcCard, ClassMetaText,
-            FormattableString.Invariant($"Heap: {m.ManagedHeapBytes / 1024.0:F1} KB | WorkingSet: {m.ProcessWorkingSetBytes / (1024.0 * 1024.0):F1} MB | Load: {m.GcMemoryLoadPercent}%"));
-        AddTextLine(arena, gcCard, ClassMutedText,
-            FormattableString.Invariant($"GC Gen0:{m.Gen0Collections}  Gen1:{m.Gen1Collections}  Gen2:{m.Gen2Collections} | TotalAlloc: {m.TotalAllocatedBytes / 1024.0:F0} KB"));
-
-        // 3. NodeArena, StyleCache & GPU Texture Utilization Card
-        var arenaCard = CreateScopedNode(arena, ElementTag.Div, "DevToolsMemArena", ClassCard);
-        arena.AppendChild(parent, arenaCard);
-
-        AddTextLine(arena, arenaCard, ClassCardTitle, "Arena, StyleCache & GPU Resources");
-        var arenaRatio = m.ArenaCapacity > 0 ? (double)m.ArenaActiveNodes / m.ArenaCapacity : 0.0;
-        AddProgressBarRow(
-            arena,
-            arenaCard,
-            FormattableString.Invariant($"Arena: {m.ArenaActiveNodes}/{m.ArenaCapacity} ({arenaRatio * 100.0:F0}%)"),
-            arenaRatio,
-            AccentGreen);
-
-        var texRatio = m.GpuTextureCacheMaxBytes > 0 ? (double)m.GpuTextureMemoryBytes / m.GpuTextureCacheMaxBytes : 0.0;
-        AddTextLine(arena, arenaCard, ClassMetaText,
-            FormattableString.Invariant($"GPU: {m.GpuBackendName} | Tex: {m.GpuCachedTextures} ({m.GpuTextureMemoryBytes / 1024.0:F1} KB, {texRatio * 100.0:F1}%)"));
-        AddTextLine(arena, arenaCard, ClassMutedText,
-            FormattableString.Invariant($"StyleCache: {m.CachedStyleSheets} ({m.StyleCacheHits}H/{m.StyleCacheMisses}M) | Effects: {m.ActiveReactiveEffects} | DLs: {m.GpuCachedDisplayLists}"));
-
-        // 4. Native Heap Trend Sparkline Bars
-        var trendCard = CreateScopedNode(arena, ElementTag.Div, "DevToolsMemTrend", ClassCard);
-        arena.AppendChild(parent, trendCard);
-
-        var trend = snapshot.MemoryTrend ?? [];
-        AddTextLine(arena, trendCard, ClassMutedText,
-            FormattableString.Invariant($"Managed Heap Trend ({trend.Length} samples)"));
-
-        var barsRow = CreateScopedNode(arena, ElementTag.Div, "DevToolsMemTrendBars");
-        var barsDecl = new InlineStyleBuilder(new StyleDeclaration())
-            .FlexRow()
-            .Height(40f)
-            .Gap(2f)
-            .Padding(4f)
-            .Background(TreeBg)
-            .BorderRadius(4f)
-            .Declaration;
-        barsDecl.AlignItems = (byte)AlignItems.End;
-        StyleResolver.SetInlineStyle(arena, barsRow, barsDecl);
-        arena.AppendChild(trendCard, barsRow);
-
-        var count = Math.Min(trend.Length, 28);
-        if (count > 0)
+    private static NodeId CreateScopedNode(NodeArena arena, ElementTag tag, string debugName, ushort classAtom = 0)
+    {
+        var node = arena.CreateNode(tag, debugName);
+        StyleResolver.SetNodeScope(arena, node, StyleKey.ScopeId);
+        if (classAtom != 0)
         {
-            var start = trend.Length - count;
-            long maxHeap = 1;
-            for (var i = start; i < trend.Length; i++)
+            arena.ToggleClass(node, classAtom, true);
+            if (classAtom == ClassHeader || classAtom == ClassTabBar || classAtom == ClassSubTabBar
+                || classAtom == ClassCard || classAtom == ClassSwatchRow || classAtom == ClassRuleBlock)
             {
-                if (trend[i].ManagedHeapBytes > maxHeap) maxHeap = trend[i].ManagedHeapBytes;
-            }
-
-            var barWidth = MathF.Max(6f, (BarTrackWidth - 16f - (count - 1) * 2f) / Math.Max(count, 1));
-            for (var i = start; i < trend.Length; i++)
-            {
-                var h = Math.Clamp((float)((double)trend[i].ManagedHeapBytes / maxHeap * 30.0), 4f, 30f);
-                var bar = CreateScopedNode(arena, ElementTag.Div, "MemTrendBar");
-                StyleResolver.SetInlineStyle(arena, bar, new InlineStyleBuilder(new StyleDeclaration())
-                    .Width(barWidth)
-                    .Height(h)
-                    .Background(AccentBlue)
-                    .BorderRadius(2f)
-                    .Declaration);
-                arena.AppendChild(barsRow, bar);
+                SetNoShrink(arena, node);
             }
         }
+        return node;
+    }
+
+    private static void ClearChildren(NodeArena arena, NodeId parent)
+    {
+        var child = arena.GetTopology(parent).FirstChild;
+        while (!child.IsNone)
+        {
+            var next = arena.GetTopology(child).NextSibling;
+            arena.DestroySubtree(child);
+            child = next;
+        }
+    }
+
+    private static ElementNodeDto? FindNodeById(ElementNodeDto node, uint targetId)
+    {
+        if (node.NodeId == targetId) return node;
+        for (var i = 0; i < node.Children.Length; i++)
+        {
+            var found = FindNodeById(node.Children[i], targetId);
+            if (found is not null) return found;
+        }
+        return null;
     }
 
     private static string BuildBreadcrumb(ElementNodeDto root, uint targetId)
@@ -1398,136 +1650,6 @@ public sealed class InAppDevToolsPanel : WowComponent
         arena.AppendChild(parent, node);
     }
 
-    private static void AddBoxPill(NodeArena arena, NodeId row, string text, ColorRgba bg, ColorRgba fg)
-    {
-        var pill = CreateScopedNode(arena, ElementTag.Div, "BoxPill");
-        StyleResolver.SetInlineStyle(arena, pill, new InlineStyleBuilder(new StyleDeclaration())
-            .FlexGrow(1f)
-            .Height(22f)
-            .Padding(3f, 4f)
-            .Background(bg)
-            .Border(1f, fg)
-            .BorderRadius(3f)
-            .Color(fg)
-            .FontSize(10f)
-            .Declaration);
-        var lbl = CreateScopedNode(arena, ElementTag.Text, "BoxPillLbl");
-        StyleResolver.SetInlineStyle(arena, lbl, new InlineStyleBuilder(new StyleDeclaration())
-            .Color(fg)
-            .FontSize(10f)
-            .Declaration);
-        arena.SetText(lbl, text);
-        arena.AppendChild(pill, lbl);
-        arena.AppendChild(row, pill);
-    }
-
-    private void ApplyRootPositioning(NodeArena arena, NodeId root)
-    {
-        ref var ext = ref LayoutStyleTable.Edit(arena, root);
-        ext.Position = PositionType.Fixed;
-        ext.SetZIndex(PanelZIndex);
-        ext.SetOverflow(OverflowMode.Hidden, OverflowMode.Hidden);
-
-        var decl = new StyleDeclaration();
-        var builder = new InlineStyleBuilder(decl);
-
-        if (_dockPosition == DevToolsDockPosition.Right)
-        {
-            ext.SetInset(
-                top: LayoutLength.Px(0f),
-                right: LayoutLength.Px(0f),
-                bottom: LayoutLength.Px(0f),
-                left: LayoutLength.Auto);
-            builder.Width(_panelSize);
-            decl.Height = Optional<float>.None;
-        }
-        else
-        {
-            ext.SetInset(
-                top: LayoutLength.Auto,
-                right: LayoutLength.Px(0f),
-                bottom: LayoutLength.Px(0f),
-                left: LayoutLength.Px(0f));
-            builder.Height(_panelSize);
-            decl.Width = Optional<float>.None;
-        }
-
-        StyleResolver.SetInlineStyle(arena, root, decl);
-    }
-
-    private static NodeId CreateScopedNode(NodeArena arena, ElementTag tag, string debugName, ushort classAtom = 0)
-    {
-        var node = arena.CreateNode(tag, debugName);
-        StyleResolver.SetNodeScope(arena, node, StyleKey.ScopeId);
-        if (classAtom != 0)
-        {
-            arena.ToggleClass(node, classAtom, true);
-            if (classAtom == ClassHeader || classAtom == ClassTabBar || classAtom == ClassCard || classAtom == ClassSwatchRow)
-            {
-                ref var ext = ref LayoutStyleTable.Edit(arena, node);
-                ext.HasFlexShrink = true;
-                ext.FlexShrink = 0f;
-            }
-        }
-        return node;
-    }
-
-    private static void ClearChildren(NodeArena arena, NodeId parent)
-    {
-        var child = arena.GetTopology(parent).FirstChild;
-        while (!child.IsNone)
-        {
-            var next = arena.GetTopology(child).NextSibling;
-            arena.DestroySubtree(child);
-            child = next;
-        }
-    }
-
-    private static ElementNodeDto? FindNodeById(ElementNodeDto node, uint targetId)
-    {
-        if (node.NodeId == targetId) return node;
-        for (var i = 0; i < node.Children.Length; i++)
-        {
-            var found = FindNodeById(node.Children[i], targetId);
-            if (found is not null) return found;
-        }
-        return null;
-    }
-
-    private static void AddProgressBarRow(NodeArena arena, NodeId card, string labelText, double ratio, ColorRgba color)
-    {
-        var clamped = Math.Clamp(ratio, 0.0, 1.0);
-        var row = CreateScopedNode(arena, ElementTag.Div, "DevToolsProgressRow");
-        StyleResolver.SetInlineStyle(arena, row, new InlineStyleBuilder(new StyleDeclaration())
-            .FlexColumn()
-            .Gap(2f)
-            .Declaration);
-        arena.AppendChild(card, row);
-
-        var label = CreateScopedNode(arena, ElementTag.Text, "DevToolsProgressLbl", ClassMutedText);
-        arena.SetText(label, labelText);
-        arena.AppendChild(row, label);
-
-        var track = CreateScopedNode(arena, ElementTag.Div, "DevToolsProgressTrack");
-        StyleResolver.SetInlineStyle(arena, track, new InlineStyleBuilder(new StyleDeclaration())
-            .FlexRow()
-            .Height(6f)
-            .Background(new ColorRgba(29, 36, 50, 255))
-            .BorderRadius(3f)
-            .Declaration);
-        arena.AppendChild(row, track);
-
-        var fill = CreateScopedNode(arena, ElementTag.Div, "DevToolsProgressFill");
-        var fillWidth = (float)Math.Clamp(clamped * BarTrackWidth, 4.0, BarTrackWidth);
-        StyleResolver.SetInlineStyle(arena, fill, new InlineStyleBuilder(new StyleDeclaration())
-            .Width(fillWidth)
-            .Height(6f)
-            .Background(color)
-            .BorderRadius(3f)
-            .Declaration);
-        arena.AppendChild(track, fill);
-    }
-
     private static string Truncate(string text, int maxChars)
     {
         if (text.Length <= maxChars) return text;
@@ -1545,29 +1667,41 @@ public sealed class InAppDevToolsPanel : WowComponent
         var css = new StyleSheetBuilder(StyleKey.ScopeId);
 
         css.Rule(".wdt-panel")
-            .FlexColumn()
-            .Padding(8f)
-            .Gap(5f)
             .Background(PanelBg)
             .Border(1f, PanelBorder)
             .Color(TextPrimary)
             .FontSize(11.5f);
 
+        css.Rule(".wdt-splitter")
+            .Background(new ColorRgba(34, 42, 58, 255));
+
+        css.Rule(".wdt-splitter:hover")
+            .Background(AccentBlue);
+
+        css.Rule(".wdt-splitter.wdt-splitter-active")
+            .Background(AccentCyan);
+
+        css.Rule(".wdt-main-shell")
+            .FlexColumn()
+            .FlexGrow(1f)
+            .Padding(6f)
+            .Gap(5f);
+
         css.Rule(".wdt-header")
             .FlexRow()
             .Height(24f)
-            .Gap(4f)
+            .Gap(3f)
             .AlignCenter();
 
         css.Rule(".wdt-title")
             .FlexGrow(1f)
-            .FontSize(12f)
+            .FontSize(11.5f)
             .FontWeight(600)
             .Color(AccentLightBlue);
 
         css.Rule(".wdt-tool-btn")
             .Height(22f)
-            .Padding(2f, 6f)
+            .Padding(2f, 5f)
             .Background(new ColorRgba(28, 34, 46, 255))
             .Border(1f, PanelBorder)
             .BorderRadius(4f)
@@ -1594,9 +1728,9 @@ public sealed class InAppDevToolsPanel : WowComponent
             .Color(new ColorRgba(255, 133, 192, 255));
 
         css.Rule(".wdt-close-btn")
-            .Width(24f)
+            .Width(22f)
             .Height(22f)
-            .Padding(1f, 6f)
+            .Padding(1f, 5f)
             .Background(new ColorRgba(58, 27, 34, 255))
             .Border(1f, new ColorRgba(125, 48, 60, 255))
             .BorderRadius(4f)
@@ -1631,18 +1765,51 @@ public sealed class InAppDevToolsPanel : WowComponent
             .BorderColor(AccentBlue)
             .Color(AccentLightBlue);
 
+        css.Rule(".wdt-subtab-bar")
+            .FlexRow()
+            .Height(22f)
+            .Gap(3f);
+
+        css.Rule(".wdt-subtab-btn")
+            .FlexGrow(1f)
+            .Height(22f)
+            .Padding(2f, 6f)
+            .Background(new ColorRgba(20, 25, 35, 255))
+            .Border(1f, CardBorder)
+            .BorderRadius(4f)
+            .Color(TextMuted)
+            .FontSize(10.5f);
+
+        css.Rule(".wdt-subtab-btn:hover")
+            .BorderColor(AccentBlue)
+            .Color(TextPrimary);
+
+        css.Rule(".wdt-subtab-btn.wdt-subtab-btn-active")
+            .Background(new ColorRgba(24, 48, 82, 255))
+            .BorderColor(AccentBlue)
+            .Color(AccentLightBlue);
+
         css.Rule(".wdt-body")
             .FlexColumn()
             .FlexGrow(1f)
             .Gap(5f);
 
+        css.Rule(".wdt-split-row")
+            .FlexRow()
+            .FlexGrow(1f)
+            .Gap(6f);
+
+        css.Rule(".wdt-split-pane")
+            .FlexColumn()
+            .Gap(4f);
+
         css.Rule(".wdt-card")
             .FlexColumn()
-            .Padding(6f)
-            .Gap(4f)
+            .Padding(5f)
+            .Gap(3f)
             .Background(CardBg)
             .Border(1f, CardBorder)
-            .BorderRadius(6f);
+            .BorderRadius(5f);
 
         css.Rule(".wdt-card-title")
             .FontSize(11f)
@@ -1651,12 +1818,11 @@ public sealed class InAppDevToolsPanel : WowComponent
 
         css.Rule(".wdt-tree-scroll")
             .FlexColumn()
-            .Height(208f)
-            .Padding(4f)
-            .Gap(2f)
+            .Padding(3f)
+            .Gap(1f)
             .Background(TreeBg)
             .Border(1f, CardBorder)
-            .BorderRadius(6f);
+            .BorderRadius(5f);
 
         css.Rule(".wdt-tree-row")
             .Height(23f)
@@ -1675,6 +1841,10 @@ public sealed class InAppDevToolsPanel : WowComponent
             .Background(new ColorRgba(24, 58, 102, 255))
             .BorderColor(AccentBlue)
             .Color(ColorRgba.FromHex("#FFFFFF"));
+
+        css.Rule(".wdt-tree-row.wdt-tree-row-hidden")
+            .Color(TextDim)
+            .Opacity(0.65f);
 
         css.Rule(".wdt-row")
             .FlexRow()
@@ -1704,6 +1874,113 @@ public sealed class InAppDevToolsPanel : WowComponent
             .Background(new ColorRgba(52, 29, 36, 255))
             .BorderColor(new ColorRgba(128, 52, 66, 255))
             .Color(new ColorRgba(255, 163, 158, 255));
+
+        css.Rule(".wdt-mini-btn")
+            .Height(20f)
+            .Padding(1f, 5f)
+            .Background(new ColorRgba(28, 35, 48, 255))
+            .Border(1f, PanelBorder)
+            .BorderRadius(3f)
+            .Color(TextPrimary)
+            .FontSize(10f);
+
+        css.Rule(".wdt-mini-btn:hover")
+            .BorderColor(AccentBlue)
+            .Background(new ColorRgba(36, 52, 76, 255));
+
+        css.Rule(".wdt-mini-btn.wdt-tool-btn-active")
+            .Background(new ColorRgba(21, 52, 89, 255))
+            .BorderColor(AccentBlue)
+            .Color(AccentLightBlue);
+
+        css.Rule(".wdt-mini-btn.wdt-action-btn-warn")
+            .Background(new ColorRgba(52, 29, 36, 255))
+            .BorderColor(new ColorRgba(128, 52, 66, 255))
+            .Color(new ColorRgba(255, 163, 158, 255));
+
+        css.Rule(".wdt-check-btn")
+            .Width(18f)
+            .Height(18f)
+            .Padding(0f, 3f)
+            .Background(new ColorRgba(20, 56, 98, 255))
+            .Border(1f, AccentBlue)
+            .BorderRadius(3f)
+            .Color(AccentLightBlue)
+            .FontSize(10f);
+
+        css.Rule(".wdt-check-btn.wdt-check-btn-off")
+            .Background(InputBg)
+            .BorderColor(PanelBorder)
+            .Color(TextDim);
+
+        css.Rule(".wdt-input")
+            .Height(22f)
+            .Padding(2f, 6f)
+            .Background(InputBg)
+            .Border(1f, PanelBorder)
+            .BorderRadius(4f)
+            .Color(TextPrimary)
+            .FontSize(10.5f);
+
+        css.Rule(".wdt-input.wdt-input-placeholder")
+            .Color(TextDim);
+
+        css.Rule(".wdt-input.wdt-input-focused")
+            .BorderColor(AccentBlue)
+            .Background(new ColorRgba(14, 20, 30, 255));
+
+        css.Rule(".wdt-rule-block")
+            .FlexColumn()
+            .Padding(5f)
+            .Gap(3f)
+            .Background(RuleBg)
+            .Border(1f, new ColorRgba(34, 42, 58, 255))
+            .BorderRadius(5f);
+
+        css.Rule(".wdt-rule-selector")
+            .FontSize(10.5f)
+            .FontWeight(600)
+            .Color(new ColorRgba(229, 192, 123, 255));
+
+        css.Rule(".wdt-decl-row")
+            .FlexRow()
+            .Gap(4f)
+            .AlignCenter()
+            .Padding(1f, 2f);
+
+        css.Rule(".wdt-prop-key")
+            .FontSize(10.5f)
+            .Color(new ColorRgba(121, 192, 255, 255));
+
+        css.Rule(".wdt-prop-val")
+            .FontSize(10.5f)
+            .Color(new ColorRgba(255, 166, 87, 255));
+
+        css.Rule(".wdt-overridden-text")
+            .FontSize(10.5f)
+            .Color(TextDim);
+
+        css.Rule(".wdt-chip")
+            .Height(20f)
+            .Padding(1f, 6f)
+            .Background(new ColorRgba(28, 39, 58, 255))
+            .Border(1f, new ColorRgba(58, 78, 112, 255))
+            .BorderRadius(4f)
+            .Color(AccentLightBlue)
+            .FontSize(10f);
+
+        css.Rule(".wdt-chip:hover")
+            .BorderColor(AccentRed)
+            .Color(new ColorRgba(255, 163, 158, 255));
+
+        css.Rule(".wdt-status-bar")
+            .FlexRow()
+            .Height(18f)
+            .Padding(1f, 4f)
+            .Background(TreeBg)
+            .Border(1f, CardBorder)
+            .BorderRadius(3f)
+            .AlignCenter();
 
         css.Rule(".wdt-meta-text")
             .FontSize(11f)

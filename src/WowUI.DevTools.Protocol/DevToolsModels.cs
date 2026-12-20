@@ -16,10 +16,13 @@ public sealed record BoxModelDto(
     InsetsDto Border,
     InsetsDto Padding);
 
-/// <summary>Single active inline style override applied to an element (shown in DevTools element.style).</summary>
-public sealed record StyleOverrideDto(string Property, string Value);
+/// <summary>Single active or toggled-off CSS style override displayed in DevTools (<c>element.style</c> or matched rules).</summary>
+public sealed record StyleOverrideDto(string Property, string Value, bool Enabled = true);
 
-/// <summary>Single matched stylesheet rule with source origin and cascade override diagnostics.</summary>
+/// <summary>Single <c>data-*</c> HTML-like attribute stored on an inspected element node.</summary>
+public sealed record AttributeDto(string Name, string Value);
+
+/// <summary>Single matched stylesheet rule with source origin, live-edit addressing, and cascade override diagnostics.</summary>
 public sealed record StyleRuleMatchDto(
     string Selector,
     string? SourceFile,
@@ -27,9 +30,14 @@ public sealed record StyleRuleMatchDto(
     int SourceOrder,
     bool IsScoped,
     string[] Declarations,
-    string[]? OverriddenProperties = null);
+    string[]? OverriddenProperties = null,
+    ushort ScopeId = 0,
+    int SheetIndex = -1,
+    int RuleIndex = -1,
+    StyleOverrideDto[]? DisabledDeclarations = null,
+    bool IsModified = false);
 
-/// <summary>Computed visual style summary for an inspected element node.</summary>
+/// <summary>Computed visual and layout style summary for an inspected element node.</summary>
 public sealed record ComputedStyleDto(
     string BackgroundHex,
     string BorderColorHex,
@@ -46,7 +54,20 @@ public sealed record ComputedStyleDto(
     int FontWeight = 400,
     float ScaleX = 1f,
     float ScaleY = 1f,
-    float RotationDeg = 0f);
+    float RotationDeg = 0f,
+    string Display = "flex",
+    string Position = "static",
+    string JustifyContent = "flex-start",
+    string AlignItems = "stretch",
+    string FlexWrap = "nowrap",
+    float FlexGrow = 0f,
+    float FlexShrink = 1f,
+    string OverflowX = "visible",
+    string OverflowY = "visible",
+    float LineHeight = 1.5f,
+    string? FontFamily = null,
+    int? ZIndex = null,
+    string? BoxShadow = null);
 
 /// <summary>Serialized retained-tree element node for DevTools inspection.</summary>
 public sealed record ElementNodeDto(
@@ -61,7 +82,9 @@ public sealed record ElementNodeDto(
     ComputedStyleDto ComputedStyle,
     ElementNodeDto[] Children,
     StyleOverrideDto[]? InlineOverrides = null,
-    StyleRuleMatchDto[]? MatchedRules = null);
+    StyleRuleMatchDto[]? MatchedRules = null,
+    AttributeDto[]? Attributes = null,
+    bool IsHidden = false);
 
 /// <summary>Active resolved Design Token theme snapshot.</summary>
 public sealed record ThemeTokenSnapshotDto(
@@ -158,13 +181,20 @@ public sealed record DevToolsFullSnapshotDto(
     bool PickerMode = false,
     uint HoveredNodeId = 0,
     float ViewportWidth = 0f,
-    float ViewportHeight = 0f);
+    float ViewportHeight = 0f,
+    bool CanUndo = false,
+    bool CanRedo = false,
+    string? LastUndoLabel = null,
+    string? LastRedoLabel = null);
 
 /// <summary>
 /// Interactive DevTools command sent from a remote client over WebSocket (<c>/ws</c>) or HTTP (<c>POST /api/command</c>).
 /// Supported commands: <c>selectNode</c>, <c>hoverNode</c>, <c>hoverAt</c>, <c>pickAt</c>, <c>setPickerMode</c>,
-/// <c>setInlineStyle</c>, <c>removeInlineProperty</c>, <c>clearInlineStyle</c>, <c>toggleState</c>, <c>toggleClass</c>,
-/// <c>setText</c>, <c>updateTheme</c>, <c>setOverlayFlags</c>, <c>forceGc</c>, and <c>getSnapshot</c>.
+/// <c>setInlineStyle</c>, <c>applyCssText</c>, <c>toggleInlineProperty</c>, <c>removeInlineProperty</c>, <c>clearInlineStyle</c>,
+/// <c>setRuleStyle</c>, <c>toggleRuleProperty</c>, <c>removeRuleProperty</c>, <c>resetRuleStyle</c>,
+/// <c>toggleState</c>, <c>toggleClass</c>, <c>setText</c>, <c>setName</c>, <c>setAttribute</c>, <c>removeAttribute</c>,
+/// <c>toggleHidden</c>, <c>insertElement</c>, <c>duplicateNode</c>, <c>deleteNode</c>, <c>moveNode</c>,
+/// <c>exportCss</c>, <c>undo</c>, <c>redo</c>, <c>updateTheme</c>, <c>setOverlayFlags</c>, <c>forceGc</c>, and <c>getSnapshot</c>.
 /// </summary>
 public sealed record DevToolsCommandDto(
     string Command,
@@ -184,7 +214,16 @@ public sealed record DevToolsCommandDto(
     string? ClassName = null,
     bool? Enabled = null,
     string? Text = null,
-    bool? PickerMode = null);
+    bool? PickerMode = null,
+    string? AttributeName = null,
+    string? AttributeValue = null,
+    string? Tag = null,
+    string? Name = null,
+    string? PositionMode = null,
+    ushort? ScopeId = null,
+    int? SheetIndex = null,
+    int? RuleIndex = null,
+    string? CssText = null);
 
 /// <summary>Execution result returned for a <see cref="DevToolsCommandDto"/>.</summary>
 public sealed record DevToolsCommandResultDto(
@@ -192,7 +231,9 @@ public sealed record DevToolsCommandResultDto(
     string Command,
     string? Message = null,
     string? RequestId = null,
-    uint? SelectedNodeId = null);
+    uint? SelectedNodeId = null,
+    uint? CreatedNodeId = null,
+    string? ExportedCss = null);
 
 /// <summary>
 /// Typed WebSocket message envelope pushed by <c>DevToolsRemoteServer</c> (<c>Type</c> is <c>"snapshot"</c> or <c>"commandResult"</c>).
@@ -203,6 +244,7 @@ public sealed record DevToolsWsMessageDto(
     DevToolsCommandResultDto? Result = null);
 
 [JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = true,
     WriteIndented = true)]
@@ -210,6 +252,8 @@ public sealed record DevToolsWsMessageDto(
 [JsonSerializable(typeof(ElementNodeDto))]
 [JsonSerializable(typeof(StyleOverrideDto))]
 [JsonSerializable(typeof(StyleOverrideDto[]))]
+[JsonSerializable(typeof(AttributeDto))]
+[JsonSerializable(typeof(AttributeDto[]))]
 [JsonSerializable(typeof(StyleRuleMatchDto))]
 [JsonSerializable(typeof(StyleRuleMatchDto[]))]
 [JsonSerializable(typeof(ThemeTokenSnapshotDto))]

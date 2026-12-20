@@ -1185,6 +1185,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         ref float maxY)
     {
         if (!_arena.IsAlive(node)) return;
+        if (layoutExtTable is not null && layoutExtTable.IsDisplayNone(node)) return;
 
         ref var box = ref _arena.GetBoxModel(node);
         ref var visual = ref _arena.GetVisualStyle(node);
@@ -1338,6 +1339,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         int overflowClipDepth)
     {
         if (!_arena.IsAlive(node)) return;
+        if (layoutExtTable is not null && layoutExtTable.IsDisplayNone(node)) return;
 
         if (overflowClipDepth > 0
             && layoutExtTable is not null

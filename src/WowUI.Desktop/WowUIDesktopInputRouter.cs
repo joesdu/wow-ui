@@ -513,6 +513,10 @@ public sealed class WowUIDesktopInputRouter
 
     private CursorKind ResolveCursor(NodeId hit)
     {
+        if (DevToolsFeature.IsSupported && DeveloperToolsHook is not null && DeveloperToolsHook.ResolveCursor(hit) is { } devCursor)
+        {
+            return devCursor;
+        }
         for (var i = 0; i < _designSystems.Count; i++)
         {
             if (_designSystems[i].ResolveCursor(Arena, hit) is { } custom) return custom;

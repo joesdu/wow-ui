@@ -1,5 +1,6 @@
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Desktop;
 using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Desktop;
@@ -26,6 +27,7 @@ public sealed class GalleryInputRouter
     private readonly Action? _capturePointer;
     private readonly Action? _releasePointer;
     private readonly Action? _requestClose;
+    private readonly WowUIDesktopSession? _session;
 
     private NodeId _hoveredNode = NodeId.None;
     private NodeId _pressedNode = NodeId.None;
@@ -42,7 +44,8 @@ public sealed class GalleryInputRouter
         Action<CursorKind>? setCursor = null,
         Action? capturePointer = null,
         Action? releasePointer = null,
-        Action? requestClose = null)
+        Action? requestClose = null,
+        WowUIDesktopSession? session = null)
     {
         _arena = arena;
         _root = root;
@@ -55,6 +58,7 @@ public sealed class GalleryInputRouter
         _capturePointer = capturePointer;
         _releasePointer = releasePointer;
         _requestClose = requestClose;
+        _session = session;
     }
 
     /// <summary>Most recently hovered node from pointer motion hit-testing.</summary>
@@ -70,6 +74,7 @@ public sealed class GalleryInputRouter
         window.PointerMoved += OnPointerMoved;
         window.PointerDown += OnPointerDown;
         window.PointerUp += OnPointerUp;
+        window.PointerDoubleClick += OnPointerDoubleClick;
         window.PointerCaptureLost += OnPointerCaptureLost;
         window.MouseWheel += OnMouseWheel;
         window.VirtualKeyDown += OnVirtualKeyDown;
@@ -100,15 +105,27 @@ public sealed class GalleryInputRouter
             _arena.UpdatePointerHover(hit, lx, ly);
             _hoveredNode = hit;
             StyleResolver.ResolveDirtyTree(_arena, _root);
-            _setCursor?.Invoke(!hit.IsNone && _arena.IsAlive(hit)
+            var devCursor = !hit.IsNone && _arena.IsAlive(hit) ? _session?.TryResolveDevToolsCursor(hit) : null;
+            _setCursor?.Invoke(devCursor ?? (!hit.IsNone && _arena.IsAlive(hit)
                 ? ResolveCursorForHit(_arena, hit)
-                : CursorKind.Default);
+                : CursorKind.Default));
             _pipeline.RequestFrame();
         }
+        _ = _session?.TryHandleDevToolsPointerMoved(hit);
     }
 
     public void OnPointerDown(float lx, float ly)
     {
+        if (_session is not null)
+        {
+            var pickHit = _layout.HitTest(_arena, _root, lx, ly);
+            if (_session.TryHandleDevToolsPointerDown(pickHit))
+            {
+                StyleResolver.ResolveDirtyTree(_arena, _root);
+                _pipeline.RequestFrame();
+                return;
+            }
+        }
         if (_overlays.HandlePointerDown(lx, ly))
         {
             StyleResolver.ResolveDirtyTree(_arena, _root);
@@ -144,6 +161,10 @@ public sealed class GalleryInputRouter
 
     public void OnPointerUp(float lx, float ly)
     {
+        if (_session?.TryHandleDevToolsPointerUp() == true)
+        {
+            return;
+        }
         // Snapshot and clear capture state BEFORE invoking Win32 ReleaseCapture(), because ReleaseCapture()
         // synchronously delivers WM_CAPTURECHANGED -> OnPointerCaptureLost before returning.
         var releasedNode = _pressedNode;
@@ -166,6 +187,17 @@ public sealed class GalleryInputRouter
             {
                 _arena.DispatchEvent(new RoutedEvent(EventKind.Click, clickTarget) { PointerX = lx, PointerY = ly });
             }
+            StyleResolver.ResolveDirtyTree(_arena, _root);
+            _pipeline.RequestFrame();
+        }
+    }
+
+    public void OnPointerDoubleClick(float lx, float ly)
+    {
+        var hit = _layout.HitTest(_arena, _root, lx, ly);
+        if (!hit.IsNone && _arena.IsAlive(hit))
+        {
+            _arena.DispatchEvent(new RoutedEvent(EventKind.DoubleClick, hit) { PointerX = lx, PointerY = ly, ClickCount = 2 });
             StyleResolver.ResolveDirtyTree(_arena, _root);
             _pipeline.RequestFrame();
         }
@@ -196,6 +228,10 @@ public sealed class GalleryInputRouter
         var hit = _layout.HitTest(_arena, _root, wheel.LogicalX, wheel.LogicalY);
         if (!hit.IsNone && _arena.IsAlive(hit))
         {
+            if (_session?.TryHandleDevToolsMouseWheel(wheel, hit) == true)
+            {
+                return;
+            }
             var evt = new RoutedEvent(EventKind.Scroll, hit)
             {
                 PointerX = wheel.LogicalX,
@@ -211,6 +247,12 @@ public sealed class GalleryInputRouter
 
     public void OnVirtualKeyDown(VirtualKey vk, KeyModifiers mods)
     {
+        if (_session?.TryHandleDevToolsKeyDown(vk, mods) == true)
+        {
+            StyleResolver.ResolveDirtyTree(_arena, _root);
+            _pipeline.RequestFrame();
+            return;
+        }
         if (vk == VirtualKey.Escape)
         {
             if (_overlays.HandleKeyDown(VirtualKey.Escape, mods))
