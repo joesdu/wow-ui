@@ -441,6 +441,15 @@ jobs:
           "EXT_VERSION=$extVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding ascii -Append
           Write-Host "Resolved Visual Studio extension version: $extVersion"
 
+      - name: Build sample assemblies for live Visual Studio PreviewHost E2E tests
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet build samples/WowUI.Demo.Shared/WowUI.Demo.Shared.csproj -c Release -warnaserror -nologo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build samples/WowUI.Demo.QuickStart/WowUI.Demo.QuickStart.csproj -c Release -warnaserror -nologo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Build and verify WowUI.VisualStudio.vsix
         shell: powershell
         run: |
