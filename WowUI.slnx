@@ -2,6 +2,7 @@
   <Folder Name="/Solution Items/">
     <File Path="AGENTS.md" />
     <File Path="README.md" />
+    <File Path="README.en.md" />
     <File Path="LICENSE" />
     <File Path="CHANGELOG.md" />
     <File Path="Directory.Build.props" />
@@ -31,6 +32,7 @@
     <File Path="build/check-visual-regression.ps1" />
     <File Path="build/pack.ps1" />
     <File Path="build/push.ps1" />
+    <File Path="build/set-version.ps1" />
     <File Path="build/check-aot-budget.ps1" />
     <File Path="build/aot-budgets.json" />
   </Folder>

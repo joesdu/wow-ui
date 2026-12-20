@@ -5,6 +5,20 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.1.0] - 2026-12-20
+
+First public NuGet.org release of **WowUI** (34 lockstep packages including 32 `.snupkg` symbol packages, Roslyn incremental source generator `WowUI.Compiler`, and 5 official `dotnet new` project templates in `WowUI.Templates`), accompanied by refreshed bilingual documentation (`README.md` + `README.en.md`) and automated GitHub Release + NuGet Trusted Publishing CI.
+
+### Added
+
+- **Bilingual Documentation (`README.md` & `README.en.md`)**: Reworked the Chinese README and added a full English README covering IDE extension installation (Visual Studio & VS Code), `dotnet new` project templates, `.wowui` syntax highlights, NImpeller / Skwasm rendering architecture, Design Token styling, and Mermaid architecture diagrams.
+- **Automated Release Packaging & NuGet Trusted Publishing (`.github/workflows/release.yml` & `build/set-version.ps1`)**: Triggered on GitHub `release: published` (plus `workflow_dispatch`), automatically stamps the Release tag version across `Directory.Build.props` and all 5 templates, packs and smoke-tests all 34 NuGet packages, publishes to NuGet.org via OIDC Trusted Publishing (`NuGet/login@v1`), bundles both `wowui-lsp` and `wowui-preview-host` into VS / VS Code `.vsix` extensions, and attaches all compiled VSIXs plus `SHA256SUMS.txt` directly to the GitHub Release asset list.
+- **Browser-Grade F12 DevTools & Enhanced Live Preview (`DEV-01`, `PRV-01`)**: Included the upgraded Chrome-F12-style in-app & remote DevTools workspace (65+ CSS/layout properties, live Copy-on-Write stylesheet editing, node manipulation, 64-step Undo/Redo, 0-byte Release/AOT trimming) and enhanced `.wowui` design-time Live Preview engine.
+
+### Changed
+
+- Reset the lockstep NuGet package & template baseline version to `0.1.0` for the inaugural public NuGet.org release (previous `0.2.0-beta.*` builds were internal BaGetter pre-release milestones).
+
 ## [0.2.0-beta.7] - 2026-12-20
 
 Feature & polish Beta release introducing the new `WowUI.LiveMarkdown` package (bringing the lockstep NuGet surface to 34 packages / 32 `.snupkg`), adding hover data tooltips across all 25 `WowUI.ArcDesign` charts, and hardening desktop pointer/keyboard hit-testing and component interactivity.

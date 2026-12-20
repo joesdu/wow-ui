@@ -327,6 +327,9 @@ public sealed partial class PackagingVerificationTests
         }
 
         Assert.Contains("Path=\"build/pack.ps1\"", slnxText, StringComparison.Ordinal);
+        Assert.Contains("Path=\"build/set-version.ps1\"", slnxText, StringComparison.Ordinal);
+        Assert.Contains("Path=\"README.md\"", slnxText, StringComparison.Ordinal);
+        Assert.Contains("Path=\"README.en.md\"", slnxText, StringComparison.Ordinal);
         Assert.Contains("Path=\"build/visual-diff.ps1\"", slnxText, StringComparison.Ordinal);
         Assert.Contains("Path=\"build/check-aot-budget.ps1\"", slnxText, StringComparison.Ordinal);
         Assert.Contains("Path=\"build/aot-budgets.json\"", slnxText, StringComparison.Ordinal);
@@ -792,7 +795,7 @@ public sealed partial class PackagingVerificationTests
         Assert.Contains("actions/setup-dotnet@v6", pagesContent, StringComparison.Ordinal);
         Assert.Contains("git push origin gh-pages", pagesContent, StringComparison.Ordinal);
 
-        // 2. NuGet + VS Code & Visual Studio Marketplace release workflow
+        // 2. NuGet Trusted Publishing + VS Code & Visual Studio VSIX GitHub Release workflow
         var releasePath = Path.Combine(root, ".github", "workflows", "release.yml");
         Assert.True(File.Exists(releasePath), ".github/workflows/release.yml must exist.");
         Assert.Contains("Path=\".github/workflows/release.yml\"", slnxText, StringComparison.Ordinal);
@@ -807,16 +810,70 @@ public sealed partial class PackagingVerificationTests
         Assert.Contains("vscode-marketplace-build", releaseJobs);
         Assert.Contains("vscode-marketplace-publish", releaseJobs);
         Assert.Contains("vs-marketplace-build-and-publish", releaseJobs);
+        Assert.Contains("github-release", releaseJobs);
         Assert.Contains("actions/checkout@v7", releaseContent, StringComparison.Ordinal);
         Assert.Contains("actions/setup-dotnet@v6", releaseContent, StringComparison.Ordinal);
         Assert.Contains("actions/upload-artifact@v7", releaseContent, StringComparison.Ordinal);
         Assert.Contains("actions/download-artifact@v8", releaseContent, StringComparison.Ordinal);
         Assert.Contains("actions/setup-node@v7", releaseContent, StringComparison.Ordinal);
+        Assert.Contains("types: [published]", releaseContent, StringComparison.Ordinal);
+        Assert.Contains("id-token: write", releaseContent, StringComparison.Ordinal);
+        Assert.Contains("contents: write", releaseContent, StringComparison.Ordinal);
+        Assert.Contains("NuGet/login@v1", releaseContent, StringComparison.Ordinal);
+        Assert.Contains("set-version.ps1", releaseContent, StringComparison.Ordinal);
         Assert.Contains("pack.ps1", releaseContent, StringComparison.Ordinal);
+        Assert.Contains("--bundle-preview", releaseContent, StringComparison.Ordinal);
         Assert.Contains("tooling/vscode-wowui", releaseContent, StringComparison.Ordinal);
         Assert.Contains("@vscode/vsce", releaseContent, StringComparison.Ordinal);
         Assert.Contains("tooling/vs-wowui/publishManifest.json", releaseContent, StringComparison.Ordinal);
         Assert.Contains("VsixPublisher.exe", releaseContent, StringComparison.Ordinal);
+        Assert.Contains("gh release upload", releaseContent, StringComparison.Ordinal);
+        Assert.Contains("SHA256SUMS.txt", releaseContent, StringComparison.Ordinal);
+
+        // 3. Pure-ASCII build/set-version.ps1 helper
+        var setVersionPath = Path.Combine(root, "build", "set-version.ps1");
+        Assert.True(File.Exists(setVersionPath), "build/set-version.ps1 must exist.");
+        var setVersionBytes = File.ReadAllBytes(setVersionPath);
+        Assert.Equal(0, setVersionBytes.Count(static b => b > 0x7F));
+        var setVersionText = Encoding.ASCII.GetString(setVersionBytes);
+        Assert.Contains("#Requires -Version 5.1", setVersionText, StringComparison.Ordinal);
+        Assert.DoesNotContain(" && ", setVersionText, StringComparison.Ordinal);
+        Assert.Contains("Directory.Build.props", setVersionText, StringComparison.Ordinal);
+        Assert.Contains("WowUIVersion", setVersionText, StringComparison.Ordinal);
+
+        // 4. Bilingual root READMEs exist, cross-link each other, include Mermaid diagrams, and have valid relative links
+        foreach (var readmeName in new[] { "README.md", "README.en.md" })
+        {
+            var readmePath = Path.Combine(root, readmeName);
+            Assert.True(File.Exists(readmePath), $"Missing root README: {readmeName}");
+            var readmeContent = File.ReadAllText(readmePath);
+            Assert.Contains("```mermaid", readmeContent, StringComparison.Ordinal);
+            Assert.Contains(readmeName == "README.md" ? "README.en.md" : "README.md", readmeContent, StringComparison.Ordinal);
+
+            foreach (Match match in MarkdownLinkRegex().Matches(readmeContent))
+            {
+                var target = match.Groups[1].Value;
+                if (target.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                    || target.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                    || target.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)
+                    || target.StartsWith('#'))
+                {
+                    continue;
+                }
+
+                var hashIdx = target.IndexOf('#', StringComparison.Ordinal);
+                var filePart = hashIdx >= 0 ? target[..hashIdx] : target;
+                if (string.IsNullOrWhiteSpace(filePart))
+                {
+                    continue;
+                }
+
+                var resolved = Path.GetFullPath(Path.Combine(root, filePart.Replace('/', Path.DirectorySeparatorChar)));
+                Assert.True(
+                    File.Exists(resolved) || Directory.Exists(resolved),
+                    $"Broken relative link '{target}' in {readmeName} (resolved to '{resolved}').");
+            }
+        }
     }
 
     [Fact]

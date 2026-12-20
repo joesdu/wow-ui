@@ -88,6 +88,13 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
           dotnet-quality: preview
 
+      - name: Verify lockstep version consistency (Directory.Build.props and templates)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\build\set-version.ps1 -Check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Full rebuild Debug and Release (0 warnings, 0 errors)
         shell: powershell
         run: |

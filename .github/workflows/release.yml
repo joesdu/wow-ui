@@ -1,23 +1,49 @@
+# WowUI Release Pipeline
+#
+# Triggered automatically when a GitHub Release is published (release: published),
+# or manually via workflow_dispatch (with optional dry_run).
+#
+# Jobs:
+#   1. nuget-pack-and-publish           Stamps the Release tag version across Directory.Build.props
+#                                       and all 5 dotnet new templates (runner workspace only), packs
+#                                       & smoke-tests all 34 NuGet packages, and publishes to NuGet.org
+#                                       using Trusted Publishing (OIDC via NuGet/login@v1).
+#   2. vscode-marketplace-build         Builds platform-specific VS Code .vsix packages (win32-x64,
+#                                       linux-x64, darwin-arm64) bundling Native AOT wowui-lsp and
+#                                       wowui-preview-host.
+#   3. vscode-marketplace-publish       Verifies platform VS Code .vsix archives and optionally
+#                                       publishes to VS Code Marketplace / Open VSX when PATs exist.
+#   4. vs-marketplace-build-and-publish Builds & live-verifies WowUI.VisualStudio.vsix (bundling
+#                                       Native AOT wowui-lsp.exe and wowui-preview-host.exe) and
+#                                       optionally publishes to Visual Studio Marketplace.
+#   5. github-release                   Collects the compiled Visual Studio and VS Code .vsix
+#                                       packages, generates SHA256SUMS.txt, and attaches them to
+#                                       the GitHub Release assets list.
+#
+# NuGet Trusted Publishing prerequisites (configured once on nuget.org after initial manual push):
+#   Repository owner : joesdu
+#   Repository       : wow-ui
+#   Workflow file    : release.yml
+#   NuGet username   : repo variable NUGET_USER (defaults to 'joes_du')
 name: WowUI Release
 
 on:
-  push:
-    tags:
-      - 'v*'
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
-      version:
-        description: 'NuGet release version (e.g. 0.2.0-beta.7)'
-        required: false
-        default: '0.2.0-beta.7'
+      tag:
+        description: 'Release tag to build and publish (e.g. v0.1.0 or v0.1.0-preview.1)'
+        required: true
+        default: 'v0.1.0'
         type: string
       extension_version:
-        description: 'VS Code and Visual Studio extension 3-part SemVer (e.g. 0.3.2)'
+        description: 'Optional 3-part SemVer override for VS and VS Code extensions (defaults to manifest version)'
         required: false
-        default: '0.3.2'
+        default: ''
         type: string
       dry_run:
-        description: 'Build, package, and verify without publishing to NuGet or Marketplaces'
+        description: 'Build, verify, and upload workflow artifacts without pushing to NuGet, GitHub Release, or Marketplaces'
         required: false
         default: true
         type: boolean
@@ -26,7 +52,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.release.tag_name || inputs.tag || github.ref }}
   cancel-in-progress: false
 
 env:
@@ -39,8 +65,11 @@ env:
 
 jobs:
   nuget-pack-and-publish:
-    name: NuGet Pack & Publish (34 Packages)
+    name: NuGet Pack & Trusted Publish (34 Packages)
     runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -51,36 +80,36 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
           dotnet-quality: preview
 
-      - name: Resolve NuGet release version
-        shell: powershell
+      - name: Resolve Release tag and NuGet version
+        id: version
+        shell: pwsh
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_VERSION: ${{ inputs.version }}
-          REF_NAME: ${{ github.ref_name }}
+          RELEASE_TAG_INPUT: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:EVENT_NAME -eq 'workflow_dispatch' -and -not [string]::IsNullOrWhiteSpace($env:INPUT_VERSION)) {
-            $releaseVersion = $env:INPUT_VERSION.Trim()
-          } else {
-            $releaseVersion = $env:REF_NAME -replace '^v', ''
+          $tag = $env:RELEASE_TAG_INPUT
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            throw 'Unable to determine release tag from github.event.release.tag_name or inputs.tag.'
           }
-          if ([string]::IsNullOrWhiteSpace($releaseVersion)) {
-            throw 'Unable to determine release version.'
+          $tag = $tag.Trim()
+          $releaseVersion = $tag -replace '^v', ''
+          if ($releaseVersion -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+            throw "Release tag '$tag' does not resolve to a valid SemVer 2.0 version (got '$releaseVersion'). Use e.g. v0.1.0 or v0.1.0-preview.1."
           }
 
-          $propsPath = Resolve-Path 'Directory.Build.props'
-          $propsText = [System.IO.File]::ReadAllText($propsPath)
-          if ($propsText -notmatch '<Version>([^<]+)</Version>') {
-            throw 'Directory.Build.props is missing <Version> element.'
-          }
-          $currentVersion = $Matches[1].Trim()
-          if ($currentVersion -ne $releaseVersion) {
-            Write-Host "Aligning Directory.Build.props version for release build: $currentVersion -> $releaseVersion"
-            $updated = [regex]::Replace($propsText, '<Version>[^<]+</Version>', "<Version>$releaseVersion</Version>", 1)
-            [System.IO.File]::WriteAllText($propsPath, $updated, [System.Text.UTF8Encoding]::new($false))
-          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding ascii -Append
+          "version=$releaseVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding ascii -Append
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding ascii -Append
           "RELEASE_VERSION=$releaseVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding ascii -Append
-          Write-Host "Resolved NuGet release version: $releaseVersion (dry_run=$env:RELEASE_DRY_RUN)"
+          Write-Host "Resolved release tag: $tag -> NuGet version: $releaseVersion (dry_run=$env:RELEASE_DRY_RUN)"
+
+      - name: Stamp release version into Directory.Build.props and templates
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\build\set-version.ps1 $env:RELEASE_VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git --no-pager diff --stat
 
       - name: Pack and verify all 34 NuGet packages
         shell: powershell
@@ -105,31 +134,41 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+      - name: NuGet login (trusted publishing)
+        id: nuget-login
+        if: ${{ env.RELEASE_DRY_RUN != 'true' }}
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER || 'joes_du' }}
+
       - name: Publish packages to NuGet.org
-        shell: powershell
+        if: ${{ env.RELEASE_DRY_RUN != 'true' }}
+        shell: pwsh
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_TOKEN: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: |
           $ErrorActionPreference = 'Stop'
           $nupkgs = @(Get-ChildItem -Path 'artifacts/nupkgs' -Filter "WowUI.*.$($env:RELEASE_VERSION).nupkg" | Sort-Object Name)
-          if ($env:RELEASE_DRY_RUN -eq 'true') {
-            Write-Host "[DRY RUN] Skipping NuGet.org publish for $($nupkgs.Count) packages (v$($env:RELEASE_VERSION))."
-            exit 0
-          }
-          if ([string]::IsNullOrWhiteSpace($env:NUGET_API_KEY)) {
-            Write-Host "[SKIPPED] NUGET_API_KEY secret is not configured; skipping NuGet.org publish."
-            exit 0
+          if ($nupkgs.Count -ne 34) {
+            throw "Expected exactly 34 WowUI NuGet packages for version $($env:RELEASE_VERSION), found $($nupkgs.Count)."
           }
 
+          # Sibling .snupkg symbol packages in the same directory are pushed automatically by dotnet nuget push.
           foreach ($pkg in $nupkgs) {
             dotnet nuget push $pkg.FullName `
               --source https://api.nuget.org/v3/index.json `
-              --api-key $env:NUGET_API_KEY `
+              --api-key $env:NUGET_TOKEN `
               --skip-duplicate `
               --timeout 600
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          Write-Host "Published $($nupkgs.Count) NuGet packages (v$($env:RELEASE_VERSION)) to NuGet.org."
+          Write-Host "Published $($nupkgs.Count) NuGet packages (v$($env:RELEASE_VERSION)) to NuGet.org via Trusted Publishing."
+
+      - name: Dry run notice (NuGet)
+        if: ${{ env.RELEASE_DRY_RUN == 'true' }}
+        shell: pwsh
+        run: |
+          Write-Host "[DRY RUN] Skipped NuGet.org Trusted Publishing for v$($env:RELEASE_VERSION)."
 
   vscode-marketplace-build:
     name: VS Code VSIX Build (${{ matrix.target }})
@@ -142,14 +181,17 @@ jobs:
             os: windows-latest
             rid: win-x64
             lsp_binary: wowui-lsp.exe
+            preview_binary: wowui-preview-host.exe
           - target: linux-x64
             os: ubuntu-latest
             rid: linux-x64
             lsp_binary: wowui-lsp
+            preview_binary: wowui-preview-host
           - target: darwin-arm64
             os: macos-latest
             rid: osx-arm64
             lsp_binary: wowui-lsp
+            preview_binary: wowui-preview-host
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -219,6 +261,28 @@ jobs:
           echo "$LSP_OUT" | grep -q 'wowui-lsp'
           echo "Verified Native AOT wowui-lsp (${{ matrix.rid }}) stdio handshake."
 
+      - name: Publish WowUI.PreviewHost (${{ matrix.rid }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREVIEW_DIR="artifacts/release-preview/${{ matrix.rid }}"
+          dotnet publish tooling/WowUI.PreviewHost/WowUI.PreviewHost.csproj \
+            -c Release \
+            -r "${{ matrix.rid }}" \
+            --self-contained false \
+            -o "$PREVIEW_DIR" \
+            -warnaserror \
+            -nologo
+
+          # Strip debug PDB files to keep the platform VSIX compact.
+          find "$PREVIEW_DIR" -type f -name '*.pdb' -delete
+          PREVIEW_BIN="$PREVIEW_DIR/${{ matrix.preview_binary }}"
+          test -f "$PREVIEW_BIN"
+          if [ "${{ matrix.target }}" != "win32-x64" ]; then
+            chmod +x "$PREVIEW_BIN"
+          fi
+          echo "Staged WowUI.PreviewHost (${{ matrix.rid }}) at $PREVIEW_DIR."
+
       - name: Run Marketplace packaging tests and build platform VSIX
         working-directory: tooling/vscode-wowui
         shell: bash
@@ -230,6 +294,7 @@ jobs:
           bun run scripts/package-vsix.js \
             --target "${{ matrix.target }}" \
             --bundle-lsp "../../artifacts/release-lsp/${{ matrix.rid }}/${{ matrix.lsp_binary }}" \
+            --bundle-preview "../../artifacts/release-preview/${{ matrix.rid }}" \
             --version "$EXT_VERSION" \
             --no-auto-version \
             --out "$VSIX_OUT"
@@ -282,6 +347,7 @@ jobs:
             unzip -l "$VSIX" | grep -q 'extension/CHANGELOG\.md'
             unzip -l "$VSIX" | grep -q 'extension/icon\.png'
             unzip -l "$VSIX" | grep -q 'extension/server/wowui-lsp'
+            unzip -l "$VSIX" | grep -q 'extension/preview/wowui-preview-host'
             unzip -p "$VSIX" extension.vsixmanifest | grep -q "TargetPlatform=\"${target}\""
             echo "Verified Marketplace VSIX (${target}): $(basename "$VSIX")"
           done
@@ -387,9 +453,9 @@ jobs:
           $zip = [System.IO.Compression.ZipFile]::OpenRead($vsixPath)
           try {
             $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
-            foreach ($req in @('LICENSE', 'icon.png', 'extension.vsixmanifest')) {
+            foreach ($req in @('LICENSE', 'icon.png', 'extension.vsixmanifest', 'server/wowui-lsp.exe', 'preview/wowui-preview-host.exe')) {
               if ($names -notcontains $req) {
-                throw "WowUI.VisualStudio.vsix is missing required Marketplace entry: $req"
+                throw "WowUI.VisualStudio.vsix is missing required entry: $req"
               }
             }
           } finally {
@@ -400,13 +466,16 @@ jobs:
           if ($publishManifest.identity.internalName -ne 'WowUI.VisualStudio') {
             throw 'Unexpected publishManifest.json internalName.'
           }
-          Write-Host "Verified Visual Studio Marketplace VSIX payload and publishManifest.json."
+
+          $versionedPath = Join-Path (Split-Path -Parent $vsixPath) "WowUI.VisualStudio-$($env:EXT_VERSION).vsix"
+          Copy-Item -Path $vsixPath -Destination $versionedPath -Force
+          Write-Host "Verified Visual Studio Marketplace VSIX payload and prepared $(Split-Path -Leaf $versionedPath)."
 
       - name: Upload Visual Studio VSIX artifact
         uses: actions/upload-artifact@v7
         with:
           name: wowui-vs-vsix
-          path: artifacts/release-vsix/WowUI.VisualStudio.vsix
+          path: artifacts/release-vsix/WowUI.VisualStudio-*.vsix
           retention-days: 30
           if-no-files-found: error
 
@@ -457,3 +526,84 @@ jobs:
             -personalAccessToken $env:VS_MARKETPLACE_TOKEN
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "Published WowUI.VisualStudio.vsix (v$($env:EXT_VERSION)) to Visual Studio Marketplace."
+
+  github-release:
+    name: GitHub Release (Upload VS & VS Code Extensions)
+    runs-on: ubuntu-latest
+    needs:
+      - vscode-marketplace-build
+      - vs-marketplace-build-and-publish
+    permissions:
+      contents: write
+    steps:
+      - name: Download VS Code platform VSIXs
+        uses: actions/download-artifact@v8
+        with:
+          pattern: wowui-vscode-vsix-*
+          path: artifacts/release-assets
+          merge-multiple: true
+
+      - name: Download Visual Studio VSIX
+        uses: actions/download-artifact@v8
+        with:
+          name: wowui-vs-vsix
+          path: artifacts/release-assets
+
+      - name: Verify extension assets and generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -lh artifacts/release-assets/
+
+          test -s "$(ls -1 artifacts/release-assets/WowUI.VisualStudio-*.vsix | head -n 1)"
+          for target in win32-x64 linux-x64 darwin-arm64; do
+            test -s "$(ls -1 artifacts/release-assets/wowui-vscode-${target}-*.vsix | head -n 1)"
+          done
+
+          (
+            cd artifacts/release-assets
+            sha256sum *.vsix | sort -k2 > SHA256SUMS.txt
+          )
+          cat artifacts/release-assets/SHA256SUMS.txt
+
+          {
+            echo "## GitHub Release Extension Assets"
+            echo ""
+            echo "- Release tag: \`${{ github.event.release.tag_name || inputs.tag }}\`"
+            echo "- Dry run: \`${RELEASE_DRY_RUN}\`"
+            for f in artifacts/release-assets/*.vsix artifacts/release-assets/SHA256SUMS.txt; do
+              echo "- \`$(basename "$f")\` ($(stat -c%s "$f") bytes)"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload VS and VS Code extensions to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RELEASE_TAG:-}" ]; then
+            echo "::error::Release tag is empty; cannot upload GitHub Release assets."
+            exit 1
+          fi
+          if [ "$RELEASE_DRY_RUN" = "true" ]; then
+            echo "[DRY RUN] Skipping GitHub Release asset upload for tag ${RELEASE_TAG}."
+            ls -1 artifacts/release-assets/
+            exit 0
+          fi
+
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Uploading extension VSIX assets to existing GitHub Release ${RELEASE_TAG}..."
+            gh release upload "$RELEASE_TAG" artifacts/release-assets/*.vsix artifacts/release-assets/SHA256SUMS.txt \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber
+          else
+            echo "Creating GitHub Release ${RELEASE_TAG} with extension VSIX assets..."
+            gh release create "$RELEASE_TAG" artifacts/release-assets/*.vsix artifacts/release-assets/SHA256SUMS.txt \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$RELEASE_TAG" \
+              --generate-notes
+          fi
+          echo "Uploaded VS and VS Code extension assets to GitHub Release ${RELEASE_TAG}."
