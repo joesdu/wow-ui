@@ -1,6 +1,6 @@
 # WowUI
 
-> 基于 **.NET 11 / C# 15**、**Native AOT / WASM-AOT 优先**、面向 **Windows / macOS / Linux / Android / iOS / WebAssembly** 六端的高性能原生声明式 UI 框架（当前版本：**`0.2.0-beta.3`** · [更新日志](CHANGELOG.md) · [MIT 许可证](LICENSE) · [在线 Skwasm Playground](https://joesdu.github.io/wow-ui/playground/)）。
+> 基于 **.NET 11 / C# 15**、**Native AOT / WASM-AOT 优先**、面向 **Windows / macOS / Linux / Android / iOS / WebAssembly** 六端的高性能原生声明式 UI 框架（当前版本：**`0.2.0-beta.6`** · [更新日志](CHANGELOG.md) · [MIT 许可证](LICENSE) · [在线 Skwasm Playground](https://joesdu.github.io/wow-ui/playground/)）。
 
 ## 核心特性
 
@@ -32,7 +32,7 @@
 
 ```powershell
 # 安装官方 5 套项目模板包（wowui-desktop / wowui-antd / wowui-arc / wowui-mobile / wowui-wasm）
-dotnet new install WowUI.Templates::0.2.0-beta.3
+dotnet new install WowUI.Templates::0.2.0-beta.6
 
 # 创建一个内置 Ant Design 与路由的桌面应用（可选 --fps vsync|60|120|144|uncapped）
 dotnet new wowui-antd -n MyWowApp --fps 120

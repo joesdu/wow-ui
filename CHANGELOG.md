@@ -5,6 +5,14 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.2.0-beta.6] - 2026-12-20
+
+Maintenance Beta release republishing the latest `main` multi-window Vulkan concurrency/teardown and static modal dialog presentation fixes with full repository, template, and documentation version parity.
+
+### Changed
+
+- Synchronized all 33 NuGet packages, all 5 `dotnet new` templates, `README.md`, `docs/ROADMAP.md`, and `.github/workflows/release.yml` default version to `0.2.0-beta.6`.
+
 ## [0.2.0-beta.5] - 2026-12-20
 
 Maintenance Beta release hardening multi-window Win32 Vulkan stability and deferred-show static modal dialog presentation.

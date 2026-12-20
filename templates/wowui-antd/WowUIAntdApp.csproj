@@ -9,8 +9,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="WowUI.Desktop" Version="0.2.0-beta.5" />
-    <PackageReference Include="WowUI.AntDesign" Version="0.2.0-beta.5" />
-    <PackageReference Include="WowUI.Router" Version="0.2.0-beta.5" />
+    <PackageReference Include="WowUI.Desktop" Version="0.2.0-beta.6" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.2.0-beta.6" />
+    <PackageReference Include="WowUI.Router" Version="0.2.0-beta.6" />
   </ItemGroup>
 </Project>
