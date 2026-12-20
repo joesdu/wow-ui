@@ -75,6 +75,13 @@ public sealed class DesktopPlatformHost : IPlatformHost
                 }
             }
         };
+        window.Destroying += () =>
+        {
+            if (_attachedBackend is { IsDisposed: false } backend)
+            {
+                backend.DetachSurfaceKeepContext();
+            }
+        };
     }
 
     /// <summary>

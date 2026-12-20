@@ -901,8 +901,19 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         else
         {
             // ImpellerVulkanSwapchain owns VkSurfaceKHR and releases it internally on Dispose().
-            _swapchain?.Dispose();
-            _swapchain = null;
+            if (_borrowsSharedWin32Context)
+            {
+                lock (s_sharedWin32VulkanLock)
+                {
+                    _swapchain?.Dispose();
+                    _swapchain = null;
+                }
+            }
+            else
+            {
+                _swapchain?.Dispose();
+                _swapchain = null;
+            }
         }
 
         _swapchainPhysicalWidth = 0;
@@ -1461,8 +1472,19 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
                 else if (_swapchain is not null)
                 {
                     // Release swapchain images while minimized; Impeller owns and destroys the underlying VkSurfaceKHR.
-                    _swapchain.Dispose();
-                    _swapchain = null;
+                    if (_borrowsSharedWin32Context)
+                    {
+                        lock (s_sharedWin32VulkanLock)
+                        {
+                            _swapchain?.Dispose();
+                            _swapchain = null;
+                        }
+                    }
+                    else
+                    {
+                        _swapchain.Dispose();
+                        _swapchain = null;
+                    }
                     Volatile.Write(ref _swapchainPhysicalWidth, 0);
                     Volatile.Write(ref _swapchainPhysicalHeight, 0);
                 }
@@ -2400,13 +2422,28 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
     private bool TryDrawAndPresent(ImpellerDisplayList nativeDisplayList)
     {
         if (_swapchain is null) return false;
-        using var surface = _swapchain.AcquireNextSurfaceNew();
-        if (surface is null) return false;
+        if (_borrowsSharedWin32Context)
+        {
+            lock (s_sharedWin32VulkanLock)
+            {
+                if (_swapchain is null) return false;
+                using var surface = _swapchain.AcquireNextSurfaceNew();
+                if (surface is null) return false;
 
-        var drawn = surface.DrawDisplayList(nativeDisplayList);
-        if (drawn == 0) return false;
+                var drawn = surface.DrawDisplayList(nativeDisplayList);
+                if (drawn == 0) return false;
 
-        return surface.Present() != 0;
+                return surface.Present() != 0;
+            }
+        }
+
+        using var ownSurface = _swapchain.AcquireNextSurfaceNew();
+        if (ownSurface is null) return false;
+
+        var ownDrawn = ownSurface.DrawDisplayList(nativeDisplayList);
+        if (ownDrawn == 0) return false;
+
+        return ownSurface.Present() != 0;
     }
 
     private ImpellerVulkanSwapchain CreateWin32Swapchain(int physWidth, int physHeight)
@@ -4276,7 +4313,19 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
             return;
         }
 
-        var texture = _textureCache.GetOrUpload(_context, cmd.ImageKey, version, image, out var isTransient);
+        ImpellerTexture? texture;
+        bool isTransient;
+        if (_borrowsSharedWin32Context)
+        {
+            lock (s_sharedWin32VulkanLock)
+            {
+                texture = _textureCache.GetOrUpload(_context, cmd.ImageKey, version, image, out isTransient);
+            }
+        }
+        else
+        {
+            texture = _textureCache.GetOrUpload(_context, cmd.ImageKey, version, image, out isTransient);
+        }
         if (texture is null) return;
 
         try
@@ -4594,7 +4643,17 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         _nativeLayerCache.Clear();
 
         // Dispose all ImpellerTexture handles before tearing down their owning ImpellerContext.
-        _textureCache.Clear();
+        if (_borrowsSharedWin32Context)
+        {
+            lock (s_sharedWin32VulkanLock)
+            {
+                _textureCache.Clear();
+            }
+        }
+        else
+        {
+            _textureCache.Clear();
+        }
 
         ClearNativeParagraphCachesCore();
         DisposeRasterScratchObjectsCore();

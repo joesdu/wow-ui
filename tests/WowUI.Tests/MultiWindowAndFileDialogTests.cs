@@ -502,6 +502,56 @@ public sealed class MultiWindowAndFileDialogTests
         Assert.Single(dialogs.OpenFileRequests);
     }
 
+    [Fact]
+    public void Win32NativeWindow_DeferShow_RaisesPaintRequestedOnShow_AndDestroyingBeforeHwndZero()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var paintRequests = 0;
+        var destroyingCalls = 0;
+        var hwndAliveDuringDestroying = false;
+
+        using var window = new Win32NativeWindow(
+            "DeferShow Test",
+            320,
+            200,
+            enableDirectComposition: false,
+            new WindowCreateOptions
+            {
+                ChromeMode = WindowChromeMode.Borderless,
+                DeferShow = true
+            });
+
+        window.PaintRequested += () => paintRequests++;
+        window.Destroying += () =>
+        {
+            destroyingCalls++;
+            hwndAliveDuringDestroying = window.Hwnd != 0;
+        };
+
+        var beforeShow = paintRequests;
+        window.Show();
+        Assert.True(paintRequests > beforeShow, "Show() must raise PaintRequested so deferred-show windows present after reveal.");
+
+        Assert.True(window.TryRequestClose());
+        window.PollEvents();
+
+        Assert.Equal(1, destroyingCalls);
+        Assert.True(hwndAliveDuringDestroying, "Destroying must fire while the native HWND is still alive so GPU swapchains can detach cleanly.");
+    }
+
+    [Fact]
+    public void DesktopPlatformHost_WindowDestroying_DetachesRenderBackendCleanly()
+    {
+        var window = new HeadlessDesktopWindow(400, 300);
+        using var host = DesktopPlatformHost.FromWindow(window);
+        using var backend = host.CreateRenderBackend();
+
+        // Triggering Destroying (via HeadlessDesktopWindow.Dispose) must cleanly invoke DetachSurfaceKeepContext without throwing.
+        window.Dispose();
+        Assert.True(window.IsDisposed);
+    }
+
     private sealed class InteractiveWindowRoot : WowComponent
     {
         private ReactiveEffect? _effect;

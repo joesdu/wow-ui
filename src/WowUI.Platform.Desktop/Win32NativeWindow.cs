@@ -678,6 +678,9 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         {
             _ = EnableWindow(_ownerHwnd, 0);
         }
+        // When WS_CLIPCHILDREN + DirectComposition child surface covers the full client area, UpdateWindow(Hwnd)
+        // skips WM_PAINT on the host HWND; explicitly notify listeners so a visible post-show frame is presented.
+        PaintRequested?.Invoke();
     }
 
     public void SetTitle(string title)
@@ -2117,6 +2120,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 IsClosing = true;
                 StopModalHeartbeat();
                 RestoreModalOwnerOnce();
+                NotifyDestroyingOnce();
                 // Failure leaves the window alive but IsClosing already ends the frame loop.
                 _ = DestroyWindow(hwnd);
                 return 0;

@@ -272,10 +272,17 @@ public sealed class WowUIDesktopApplication : IDisposable
 
             if (deferShow)
             {
-                // Render & present Frame 1 onto the hidden swapchain before revealing the window so it appears instantly without blank/white flash.
+                // Warm layout, shaders, and text shaping before reveal, reveal the window, synchronously present
+                // once to bind the newly visible swapchain to DWM, and queue one post-pump frame so DWM flips
+                // the final pixels even for 100%-static dialogs.
                 _ = session.RenderFrame(0.0);
                 session.Backend.Flush();
                 window.Show();
+                session.Pipeline.RequestFrame();
+                _ = session.RenderFrame(0.0);
+                session.Backend.Flush();
+                session.Pipeline.RequestFrame();
+                wakeMain();
             }
 
             var ownedBackend = backend;

@@ -5,6 +5,20 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.2.0-beta.5] - 2026-12-20
+
+Maintenance Beta release hardening multi-window Win32 Vulkan stability and deferred-show static modal dialog presentation.
+
+### Fixed
+
+- **Multi-Window Shared Vulkan Context Thread Safety**: Synchronized `ImpellerRenderBackend` swapchain draw/present (`TryDrawAndPresent`), texture uploads/clears, minimize teardown, and `DetachSurfaceKeepContextCore` under the shared Win32 Vulkan context lock, eliminating concurrent-window `0xC0000005` access violations when multiple windows share one `ImpellerContext`.
+- **Vulkan Surface Teardown Order on Window Close**: Subscribed `DesktopPlatformHost` to `INativeDesktopWindow.Destroying` (now also raised right before `DestroyWindow` on `WM_CLOSE` in `Win32NativeWindow`) so `ImpellerRenderBackend.DetachSurfaceKeepContext()` synchronously drains the raster thread and destroys `VkSwapchainKHR`/`VkSurfaceKHR` before Win32 destroys the backing DirectComposition surface HWND.
+- **Static Modal Dialog Presentation Under `DeferShow` + `WS_CLIPCHILDREN`**: Raised `PaintRequested` from `Win32NativeWindow.Show()` and queued a post-show DWM flip frame in `WowUIDesktopApplication.CreateSecondarySessionCore`, fixing 100%-static modal dialogs (such as confirmation/message dialogs) appearing transparent or blank on first open.
+
+### Changed
+
+- Synchronized all 33 NuGet packages and all 5 `dotnet new` templates to `0.2.0-beta.5`.
+
 ## [0.2.0-beta.4] - 2026-12-20
 
 Maintenance Beta release fixing Arc Design dynamic-component theming, scroll container flexbox sizing & default wheel scrolling, desktop right/middle/double-click pointer routing, ambient portal overlays, and Impeller paragraph cache performance.
