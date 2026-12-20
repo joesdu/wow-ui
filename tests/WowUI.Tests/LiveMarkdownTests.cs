@@ -1,0 +1,882 @@
+using System.Collections.Immutable;
+using System.Text;
+using System.Windows.Input;
+using WowUI.Core;
+using WowUI.Layout;
+using WowUI.LiveMarkdown;
+using WowUI.Platform.Abstractions;
+using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
+using WowUI.Style;
+using Xunit;
+
+namespace WowUI.Tests;
+
+[CollectionDefinition("LiveMarkdownGlobal", DisableParallelization = true)]
+public sealed class LiveMarkdownGlobalFixture;
+
+[Collection("LiveMarkdownGlobal")]
+public sealed class LiveMarkdownTests
+{
+    private sealed class TestCommand(Action<object?> execute) : ICommand
+    {
+        public event EventHandler? CanExecuteChanged { add { } remove { } }
+        public bool CanExecute(object? parameter) => true;
+        public void Execute(object? parameter) => execute(parameter);
+    }
+
+    private sealed class HeadlessCountingBackend : IRenderBackend
+    {
+        public string BackendName => "HeadlessMarkdownTest";
+        public RenderExecutionMode ExecutionMode => RenderExecutionMode.SingleThreaded;
+        public int SubmitCount { get; private set; }
+        public int LastCommandCount { get; private set; }
+        public List<DisplayListCommand> LastCommands { get; } = new();
+        public void SubmitFrame(DisplayList displayList, float viewportWidth, float viewportHeight, float scaleFactor)
+        {
+            SubmitCount++;
+            LastCommandCount = displayList.CommandCount;
+            LastCommands.Clear();
+            LastCommands.AddRange(displayList.Commands);
+        }
+        public GpuCacheStats GetCacheStats() => new(BackendName, 0, 0, 0, 0);
+        public void Flush() { }
+        public void Dispose() { }
+    }
+
+    private sealed record CustomMentionInline(string Handle) : MarkdownInline;
+
+    private sealed class MentionInlineNode : InlineNode<CustomMentionInline>
+    {
+        protected override NodeUpdateResult UpdateCore(CustomMentionInline syntax, MarkdownNodeUpdateContext context)
+        {
+            var run = new RunInline("@" + syntax.Handle) { SourceSpan = syntax.Span };
+            run.Classes.Add("mention");
+            SetInline(run);
+            return NodeUpdateResult.Applied;
+        }
+    }
+
+    private sealed class MentionTextProjector : MarkdownTextProjector
+    {
+        protected override void AppendInline(MarkdownInline inline, StringBuilder builder, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (inline is CustomMentionInline mention)
+            {
+                builder.Append('@').Append(mention.Handle);
+                return;
+            }
+            base.AppendInline(inline, builder, cancellationToken);
+        }
+
+        protected override bool TryGetDirectInlineText(MarkdownInline inline, CancellationToken cancellationToken, out ReadOnlyMemory<char> text)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (inline is CustomMentionInline mention)
+            {
+                text = ("@" + mention.Handle).AsMemory();
+                return true;
+            }
+            return base.TryGetDirectInlineText(inline, cancellationToken, out text);
+        }
+    }
+
+    [Fact]
+    public void Parser_FixesBlockQuoteBlankLines_TableAlignments_Escapes_AndIntrawordUnderscores()
+    {
+        var md = """
+            > First quote line
+            >
+            > Second quote line
+
+            | Left | Center | Right | Default | Escaped |
+            | :--- | :---: | ---: | --- | --- |
+            | a | b | c | d | x \| y |
+
+            Keep foo_bar_baz intact, parse _italic_, **bold**, ***both***, \*escaped\*, and ``code with ` tick``.
+            """;
+
+        var doc = MarkdownPipeline.Default.Parse(md);
+        Assert.Equal(3, doc.Blocks.Count);
+
+        // 1. Blockquote with blank '>' line does not crash and preserves 2 paragraphs
+        var quote = Assert.IsType<MarkdownBlockQuote>(doc.Blocks[0]);
+        Assert.Equal(2, quote.Blocks.Count);
+
+        // 2. Table distinguishes Left / Center / Right / None and escaped pipe
+        var table = Assert.IsType<MarkdownTable>(doc.Blocks[1]);
+        Assert.Equal(
+            [MarkdownTableAlignment.Left, MarkdownTableAlignment.Center, MarkdownTableAlignment.Right, MarkdownTableAlignment.None, MarkdownTableAlignment.None],
+            table.ColumnAlignments);
+        Assert.Equal(5, table.Headers.Count);
+        var escapedCellText = Assert.IsType<MarkdownText>(Assert.Single(table.Rows[0][4])).Value;
+        Assert.Equal("x | y", escapedCellText);
+
+        // 3. Intraword underscores stay literal, escapes work, multi-backtick code span works
+        var para = Assert.IsType<MarkdownParagraph>(doc.Blocks[2]);
+        Assert.Contains(para.Inlines, i => i is MarkdownText t && t.Value.Contains("foo_bar_baz", StringComparison.Ordinal));
+        Assert.Contains(para.Inlines, i => i is MarkdownEmphasis);
+        Assert.Contains(para.Inlines, i => i is MarkdownStrong);
+        Assert.Contains(para.Inlines, i => i is MarkdownText t && t.Value.Contains("*escaped*", StringComparison.Ordinal));
+        Assert.Contains(para.Inlines, i => i is MarkdownCodeSpan c && c.Code == "code with ` tick");
+    }
+
+    [Fact]
+    public void Parser_SupportsAlerts_Setext_OrderedStart_ReferenceLinks_BareAutoLinks_AndFootnotes()
+    {
+        var md = """
+            Main Title
+            ==========
+
+            > [!WARNING] Watch Out
+            > Careful with streaming tokens.
+
+            3. Third item
+            4. Fourth item
+
+            See [WowUI][home] and https://example.com/docs. Note[^n1].
+
+            [home]: https://wowui.dev "WowUI Home"
+            [^n1]: Footnote explanation.
+            """;
+
+        var doc = MarkdownPipeline.Default.Parse(md);
+        var h1 = Assert.IsType<MarkdownHeading>(doc.Blocks[0]);
+        Assert.Equal(1, h1.Level);
+
+        var alert = Assert.IsType<MarkdownAlertBlock>(doc.Blocks[1]);
+        Assert.Equal(MarkdownAlertKind.Warning, alert.Kind);
+        Assert.Equal("Watch Out", alert.Title);
+        Assert.Single(alert.Blocks);
+
+        var list = Assert.IsType<MarkdownList>(doc.Blocks[2]);
+        Assert.True(list.Ordered);
+        Assert.Equal(3, list.StartIndex);
+        Assert.Equal(2, list.Items.Count);
+
+        var para = Assert.IsType<MarkdownParagraph>(doc.Blocks[3]);
+        Assert.Contains(para.Inlines, i => i is MarkdownLink l && l.Destination == "https://wowui.dev" && l.Title == "WowUI Home");
+        Assert.Contains(para.Inlines, i => i is MarkdownAutoLink a && a.Destination == "https://example.com/docs");
+        Assert.Contains(para.Inlines, i => i is MarkdownFootnoteReference f && f.Label == "n1" && f.Index == 1);
+
+        var fnDef = Assert.IsType<MarkdownFootnoteDefinition>(doc.Blocks[4]);
+        Assert.Equal("n1", fnDef.Label);
+        Assert.Equal(1, fnDef.Index);
+        Assert.True(doc.Footnotes.ContainsKey("n1"));
+    }
+
+    [Fact]
+    public void ObservableStringBuilder_RaisesIncrementalEvents_AndSupportsBatching()
+    {
+        var sb = new ObservableStringBuilder();
+        var events = new List<ObservableStringBuilderChangedEventArgs>();
+        var propChanges = new List<string?>();
+        sb.Changed += (in ObservableStringBuilderChangedEventArgs e) => events.Add(e);
+        sb.PropertyChanged += (_, e) => propChanges.Add(e.PropertyName);
+
+        sb.Append("# Hello");
+        sb.AppendLine();
+        Assert.Equal(2, events.Count);
+        Assert.Equal(0, events[0].StartIndex);
+        Assert.Equal(7, events[0].Length);
+        Assert.Equal(ObservableStringChangeKind.Append, events[0].ChangeKind);
+        Assert.Equal(7, events[1].StartIndex);
+        Assert.Equal(1, events[1].Length);
+
+        using (sb.BeginBatch())
+        {
+            sb.Append("Chunk 1 ");
+            sb.Append("Chunk 2");
+        }
+        Assert.Equal(3, events.Count);
+        Assert.Equal("# Hello\nChunk 1 Chunk 2", events[2].NewString);
+        Assert.Equal(8, events[2].StartIndex);
+        Assert.Equal(15, events[2].Length);
+
+        sb.Clear();
+        Assert.Equal(4, events.Count);
+        Assert.Equal(ObservableStringChangeKind.Clear, events[3].ChangeKind);
+        Assert.Equal(0, sb.Length);
+        Assert.Contains(nameof(ObservableStringBuilder.Length), propChanges);
+        Assert.Contains(nameof(ObservableStringBuilder.Text), propChanges);
+    }
+
+    [Fact]
+    public void StreamingParserAndRenderer_ReusePrefixBlocksAndArenaNodeIdsInPlace()
+    {
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        using var renderer = new MarkdownRenderer();
+        var builder = new ObservableStringBuilder();
+        renderer.MarkdownBuilder = builder;
+        _ = renderer.Mount(arena, root);
+
+        builder.Append("# Header\n\nFirst stable paragraph.\n\nSecond ");
+        Assert.Equal(3, renderer.DocumentNode.Children.Count);
+
+        var headerNode = renderer.DocumentNode.Children[0];
+        var firstParaNode = renderer.DocumentNode.Children[1];
+        var secondParaNode = renderer.DocumentNode.Children[2];
+        var headerArenaId = headerNode.Control.NodeId;
+        var firstParaArenaId = firstParaNode.Control.NodeId;
+        var secondParaArenaId = secondParaNode.Control.NodeId;
+        var firstParaUpdatesBefore = firstParaNode.UpdateCount;
+
+        // Stream additional tokens into the trailing paragraph
+        builder.Append("streaming paragraph.");
+
+        Assert.True(renderer.Parser.ReusedPrefixBlockCount >= 2);
+        Assert.Same(headerNode, renderer.DocumentNode.Children[0]);
+        Assert.Same(firstParaNode, renderer.DocumentNode.Children[1]);
+        Assert.Same(secondParaNode, renderer.DocumentNode.Children[2]);
+        Assert.Equal(headerArenaId, renderer.DocumentNode.Children[0].Control.NodeId);
+        Assert.Equal(firstParaArenaId, renderer.DocumentNode.Children[1].Control.NodeId);
+        Assert.Equal(secondParaArenaId, renderer.DocumentNode.Children[2].Control.NodeId);
+        Assert.Equal(firstParaUpdatesBefore, firstParaNode.UpdateCount);
+        Assert.Equal("Second streaming paragraph.", arena.GetText(secondParaArenaId));
+
+        renderer.Unmount(arena);
+    }
+
+    [Fact]
+    public void NodeHooks_PerRendererAndGlobal_MatchLiveMarkdownAvaloniaPattern()
+    {
+        using var renderer = new MarkdownRenderer();
+        Link? capturedLink = null;
+        CodeBlock? capturedCodeBlock = null;
+
+        var linkHook = renderer.NodeHooks.Register<LinkInlineNode>(
+            afterUpdate: context =>
+            {
+                if (context.Result == NodeUpdateResult.Applied && context.Node.Inline is Link link)
+                {
+                    capturedLink = link;
+                    link.Classes.Set("local-file", link.HRef is { IsAbsoluteUri: true, IsFile: true });
+                }
+            },
+            cleanup: context => context.Node.Inline.Classes.Remove("local-file"));
+
+        var codeHook = MarkdownNode.GlobalHooks.Register<CodeBlockNode>(
+            initialize: context =>
+            {
+                capturedCodeBlock = context.Node.Control;
+                context.Node.Control.Classes.Add("application-code");
+            },
+            cleanup: context => context.Node.Control.Classes.Remove("application-code"));
+
+        try
+        {
+            renderer.Markdown = "Open [readme](file:///C:/docs/readme.md)\n\n```csharp\nvar x = 1;\n```";
+
+            Assert.NotNull(capturedLink);
+            Assert.True(capturedLink!.Classes.Contains("local-file"));
+            Assert.NotNull(capturedCodeBlock);
+            Assert.True(capturedCodeBlock!.Classes.Contains("application-code"));
+        }
+        finally
+        {
+            linkHook.Dispose();
+            codeHook.Dispose();
+        }
+
+        Assert.False(capturedLink!.Classes.Contains("local-file"));
+        Assert.False(capturedCodeBlock!.Classes.Contains("application-code"));
+    }
+
+    [Fact]
+    public void CustomNodeRegistration_AndUnregisterBuiltIn_WorksWithoutIndexCorruption()
+    {
+        try
+        {
+            MarkdownNode.Edit(b => b
+                .Register<MentionInlineNode>()
+                .Unregister<HtmlBlockNode>());
+
+            using var renderer = new MarkdownRenderer
+            {
+                ConfigurePipeline = b => b.AddInlineParser((string text, int index, int end, int baseOffset, out MarkdownInline? inline, out int nextIndex) =>
+                {
+                    inline = null;
+                    nextIndex = index;
+                    if (text[index] != '@' || index + 1 >= end || !char.IsLetter(text[index + 1])) return false;
+                    var p = index + 1;
+                    while (p < end && (char.IsLetterOrDigit(text[p]) || text[p] == '_')) p++;
+                    inline = new CustomMentionInline(text[(index + 1)..p]) { Span = new MarkdownSourceSpan(baseOffset + index, p - index) };
+                    nextIndex = p;
+                    return true;
+                })
+            };
+
+            var sb = new ObservableStringBuilder();
+            renderer.MarkdownBuilder = sb;
+            sb.Append("# Hi\n\n<div>skipped html</div>\n\nPing @alice");
+            Assert.Equal(2, renderer.DocumentNode.Children.Count); // Heading + Paragraph (HtmlBlock skipped cleanly)
+
+            // Trigger a second incremental update with unregistered HtmlBlock still in the middle
+            sb.Append(" and @bob");
+            Assert.Equal(2, renderer.DocumentNode.Children.Count);
+            var para = Assert.IsType<ParagraphBlockNode>(renderer.DocumentNode.Children[1]);
+            Assert.Equal("Ping @alice and @bob", para.Control.Text);
+
+            // Verify custom MarkdownTextProjector off-screen projection
+            var projection = new MentionTextProjector().ProjectDocument(renderer.Document);
+            Assert.Contains("@alice", projection.FullText, StringComparison.Ordinal);
+            Assert.Contains("@bob", projection.FullText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            MarkdownNode.Edit(static b => b.ResetDefaults());
+        }
+    }
+
+    [Fact]
+    public void TextSearch_HighlightStyles_AndRetentionAcrossStreamingUpdates()
+    {
+        using var renderer = new MarkdownRenderer();
+        var highlightStyles = new TextHighlightStyles();
+        highlightStyles.Set(
+            MarkdownRenderer.DefaultTextSearchHighlightName,
+            new TextHighlightStyle
+            {
+                Background = new ColorRgba(255, 193, 7, 96),
+                Foreground = new ColorRgba(0, 0, 0, 255),
+                CornerRadius = 2f,
+                Padding = EdgeInsets.Symmetric(0f, 1f)
+            });
+        highlightStyles.Set(
+            "todo",
+            new TextHighlightStyle
+            {
+                Background = new ColorRgba(255, 80, 80, 120),
+                Underline = true
+            });
+
+        MarkdownTextBlock.SetHighlightStyles(renderer, highlightStyles);
+        Assert.Same(highlightStyles, MarkdownTextBlock.GetHighlightStyles(renderer));
+
+        var builder = new ObservableStringBuilder();
+        renderer.MarkdownBuilder = builder;
+        builder.Append("LiveMarkdown can render fast. Re-rendering is incremental.");
+
+        // WholeWord search before mounting!
+        var matches = renderer.ApplyTextSearch("render", TextSearchOptions.WholeWord, priority: 0);
+        var match = Assert.Single(matches);
+        Assert.Equal("render", match.Block.Text.Substring(match.Range.Start, match.Range.Length));
+
+        // Verify built TextSpanRuns apply highlight style background
+        var style = match.Block.BuildTextParagraphStyle(MarkdownTheme.Light);
+        Assert.NotNull(style.Spans);
+        Assert.Contains(style.Spans!, s => s.Text == "render" && s.BackgroundRgba == new ColorRgba(255, 193, 7, 96).Packed);
+
+        // Stream another paragraph containing whole word 'render' — active search retains automatically!
+        builder.Append("\n\nAnother render target.");
+        var textBlocks = renderer.EnumerateTextBlocks().ToList();
+        Assert.Equal(2, textBlocks.Count);
+        Assert.Single(textBlocks[1].ActiveHighlights);
+
+        // Custom TextSearchMatcher overload
+        var todoMatches = renderer.ApplyTextSearch(
+            static (_, text) =>
+            {
+                var idx = text.IndexOf("target", StringComparison.Ordinal);
+                return idx >= 0 ? [new TextHighlightRange(idx, 6)] : [];
+            },
+            highlightName: "todo",
+            priority: 1);
+        Assert.Single(todoMatches);
+
+        renderer.ClearTextSearch("todo");
+        Assert.Empty(textBlocks[1].ActiveHighlights);
+    }
+
+    [Fact]
+    public void Selection_Copy_HiddenBlockExclusion_AndKeyboardShortcuts()
+    {
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var clipboard = new InMemoryClipboard();
+        using var renderer = new MarkdownRenderer { Clipboard = clipboard };
+        renderer.Markdown = "# Title\n\nVisible body.\n\nHidden body.";
+        _ = renderer.Mount(arena, root);
+
+        var blocks = renderer.EnumerateTextBlocks().ToList();
+        Assert.Equal(3, blocks.Count);
+
+        // Hide third paragraph
+        renderer.DocumentNode.Children[2].Control.IsVisible = false;
+
+        renderer.SelectAll();
+        Assert.True(renderer.CanCopy);
+        Assert.Equal("Title\nVisible body.", renderer.SelectedText);
+
+        // Simulate Ctrl+C routed key event
+        var keyEvent = new RoutedEvent(EventKind.KeyDown, renderer.RootNode)
+        {
+            KeyCode = 0x43,
+            Modifiers = KeyModifiers.Control
+        };
+        arena.DispatchEvent(keyEvent);
+        Assert.True(clipboard.TryGetText(out var copied));
+        Assert.Equal("Title\nVisible body.", copied);
+
+        renderer.ClearSelection();
+        Assert.False(renderer.CanCopy);
+        Assert.Equal(string.Empty, renderer.SelectedText);
+        renderer.Unmount(arena);
+    }
+
+    [Fact]
+    public void StreamingReveal_CharacterAndLineModes_AdvanceDeterministicallyAndFinishOnSelect()
+    {
+        using var renderer = new MarkdownRenderer
+        {
+            StreamingRevealMode = StreamingRevealMode.Character,
+            StreamingRevealDuration = TimeSpan.FromMilliseconds(200),
+            StreamingRevealRiseDuration = TimeSpan.FromMilliseconds(300),
+            StreamingRevealOffset = 4.0
+        };
+
+        var builder = new ObservableStringBuilder("# Initial\n\n");
+        renderer.MarkdownBuilder = builder;
+        // Loading complete initial document shows immediately
+        Assert.False(renderer.HasActiveStreamingReveal);
+
+        // Streaming append starts reveal animation
+        builder.Append("Hello streaming world!");
+        Assert.True(renderer.HasActiveStreamingReveal);
+        var para = renderer.EnumerateTextBlocks().Last();
+        Assert.True(para.RevealVisibleLength >= 0 && para.RevealVisibleLength < para.Text.Length);
+        Assert.True(para.TranslateY > 0f);
+
+        // Advance partway
+        Assert.True(renderer.AdvanceStreamingReveal(TimeSpan.FromMilliseconds(100)));
+        Assert.True(para.RevealVisibleLength > 0);
+
+        // Selecting text finishes reveal immediately
+        renderer.SelectAll();
+        Assert.Equal(-1, para.RevealVisibleLength);
+        Assert.Equal(0f, para.TranslateY);
+        Assert.Equal(1f, para.Opacity);
+    }
+
+    [Fact]
+    public void SyntaxHighlighting_HandlesEscapes_Themes_CustomThemeRegistration_AndCodeBlockCopy()
+    {
+        var spans = SyntaxHighlighting.Highlight("csharp", "var s = \"hello \\\"world\\\"\"; // comment");
+        Assert.Contains(spans, t => t.Kind == SyntaxTokenKind.StringLiteral && t.Text == "\"hello \\\"world\\\"\"");
+        Assert.Contains(spans, t => t.Kind == SyntaxTokenKind.Comment);
+
+        var lines = SyntaxHighlighting.HighlightLines("csharp", "/* line 1\nline 2 */\npublic class Foo {}");
+        Assert.Equal(3, lines.Count);
+        Assert.All(lines[1].Tokens.Where(t => t.Kind != SyntaxTokenKind.Whitespace), t => Assert.Equal(SyntaxTokenKind.Comment, t.Kind));
+        Assert.Contains(lines[2].Tokens, t => t.Kind == SyntaxTokenKind.Type && t.Text == "Foo");
+
+        // Custom theme registration + built-in collision guard
+        const string customName = "WowUI.TestCustomTheme";
+        var customTheme = SyntaxHighlighting.GetTheme(CodeBlockThemeName.Dracula) with { Name = customName };
+        SyntaxHighlighting.RegisterCustomTheme(customName, customTheme);
+        try
+        {
+            Assert.Same(customTheme, SyntaxHighlighting.ResolveTheme(CodeBlockThemeName.DarkPlus, customName));
+            Assert.Throws<ArgumentException>(() => SyntaxHighlighting.RegisterCustomTheme("DarkPlus", customTheme));
+
+            var clipboard = new InMemoryClipboard();
+            using var renderer = new MarkdownRenderer
+            {
+                Clipboard = clipboard,
+                CodeBlockColorTheme = CodeBlockThemeName.SolarizedDark,
+                CodeBlockCustomColorTheme = customName,
+                Markdown = "```rust\nfn main() {}\n```"
+            };
+
+            var codeNode = Assert.IsType<CodeBlockNode>(Assert.Single(renderer.DocumentNode.Children));
+            Assert.Same(customTheme, codeNode.Control.ActiveTheme);
+
+            // Intercept CopyingToClipboard once with Handled = true
+            var intercepted = false;
+            renderer.CopyingToClipboard += (_, e) =>
+            {
+                intercepted = true;
+                e.Handled = true;
+            };
+            Assert.True(codeNode.Control.Copy());
+            Assert.True(intercepted);
+            Assert.False(clipboard.TryGetText(out _)); // Default clipboard write suppressed!
+        }
+        finally
+        {
+            SyntaxHighlighting.UnregisterCustomTheme(customName);
+        }
+    }
+
+    [Fact]
+    public async Task AsyncImageLoader_LoadsSvgDataUri_LocalBmpFile_CustomScheme_AndCaches()
+    {
+        // 1. Inline SVG data URI
+        const string svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><path d=\"M2 2 L22 22\" stroke=\"#000\" /></svg>";
+        var svgDataUri = "data:image/svg+xml;base64," + Convert.ToBase64String(Encoding.UTF8.GetBytes(svg));
+
+        var ramCache = new RamBasedAsyncImageLoaderCache(1024 * 1024);
+        var customFetches = 0;
+        var loader = new MarkdownAsyncImageLoader(cache: ramCache);
+        loader.RegisterHandler(new DelegateAsyncImageLoaderHandler("wowui", (_, _) =>
+        {
+            Interlocked.Increment(ref customFetches);
+            return ValueTask.FromResult<ReadOnlyMemory<byte>?>(Encoding.UTF8.GetBytes(svg));
+        }));
+
+        var svgResult = await loader.LoadImageAsync(svgDataUri);
+        Assert.NotNull(svgResult);
+        Assert.True(svgResult!.IsSvg);
+        Assert.Equal(24f, svgResult.IntrinsicWidth);
+
+        // 2. Custom scheme cached in RAM across calls
+        var firstCustom = await loader.LoadImageAsync("wowui://icons/star.svg");
+        var secondCustom = await loader.LoadImageAsync("wowui://icons/star.svg");
+        Assert.NotNull(firstCustom);
+        Assert.NotNull(secondCustom);
+        Assert.Equal(1, customFetches);
+        Assert.Equal(1, ramCache.Count);
+
+        // 3. Relative file resolution via ImageBasePath using a minimal valid 1x1 24-bit BMP
+        var tempDir = Path.Combine(Path.GetTempPath(), "wowui_md_img_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var bmpPath = Path.Combine(tempDir, "pixel.bmp");
+            await File.WriteAllBytesAsync(bmpPath, CreateMinimal1x1Bmp());
+
+            var fileResult = await loader.LoadImageAsync("pixel.bmp", basePath: tempDir);
+            Assert.NotNull(fileResult);
+            Assert.False(fileResult!.IsSvg);
+            Assert.NotNull(fileResult.Bitmap);
+            Assert.Equal(1, fileResult.Bitmap!.Width);
+            Assert.Equal(1, fileResult.Bitmap.Height);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { /* ignore */ }
+        }
+    }
+
+    [Fact]
+    public void MathAndMermaidNodes_ParseAndMountNativeGpuGeometry()
+    {
+        // Verify LiveMarkdown.Avalonia registration API works cleanly & idempotently
+        MarkdownNode.Register<MathInlineNode>();
+        MarkdownNode.Register<MathBlockNode>();
+
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var backend = new HeadlessCountingBackend();
+        var reactive = new ReactiveScheduler();
+        var layout = new FlexLayoutEngine();
+        var pipeline = new RenderFramePipeline(arena, reactive, layout, backend);
+
+        using var renderer = new MarkdownRenderer();
+        renderer.AttachRenderPipeline(pipeline);
+
+        var clickedUrls = new List<string>();
+        var commandUrls = new List<string>();
+        renderer.LinkClick += (_, e) => clickedUrls.Add(e.RawHref);
+        renderer.LinkCommand = new TestCommand(p =>
+        {
+            if (p is LinkClickedEventArgs args) commandUrls.Add(args.RawHref);
+        });
+
+        renderer.Markdown = """
+            # Equation & Diagram
+
+            Inline math $E = mc^2$ and Greek $\alpha + \beta \leq \gamma$ with [docs](https://wowui.dev).
+
+            $$
+            \frac{a + b}{\sqrt{x^2 + 1}}
+            $$
+
+            ```mermaid
+            flowchart LR
+              Client --> Gateway --> Service
+            ```
+            """;
+
+        _ = renderer.Mount(arena, root);
+        renderer.ApplyTheme(arena, ThemeEngine.Resolve(new ThemeConfig { Algorithms = [ThemeAlgorithm.Dark] }), new StyleSheetCache());
+        var metrics = pipeline.TickFrame(root, 800f, 600f, 1f);
+
+        Assert.True(backend.SubmitCount >= 1);
+        Assert.Contains(backend.LastCommands, c => c.Kind == DisplayListCommandKind.DrawText);
+        Assert.Contains(backend.LastCommands, c => c.Kind == DisplayListCommandKind.DrawPath);
+
+        // Verify math formatting
+        var para = Assert.IsType<ParagraphBlockNode>(renderer.DocumentNode.Children[1]);
+        Assert.Contains("mc²", para.Control.Text, StringComparison.Ordinal);
+        Assert.Contains("α + β ≤ γ", para.Control.Text, StringComparison.Ordinal);
+
+        var mathBlock = Assert.IsType<MathBlockNode>(renderer.DocumentNode.Children[2]);
+        Assert.Contains("√(x² + 1)", mathBlock.FormattedText, StringComparison.Ordinal);
+
+        // Verify Mermaid diagram vector nodes
+        var mermaid = Assert.IsType<MermaidBlockNode>(renderer.DocumentNode.Children[3]);
+        Assert.NotNull(mermaid.Diagram);
+        Assert.Equal(3, mermaid.Diagram!.NodeIds.Count);
+        Assert.Equal(2, mermaid.Diagram.EdgeCount);
+        Assert.NotNull(mermaid.Diagram.VectorSpec);
+
+        // Verify link activation routes through LinkClick & LinkCommand
+        var link = Assert.Single(para.Control.Links).Link;
+        _ = renderer.ActivateLink(link);
+        Assert.Equal(["https://wowui.dev"], clickedUrls);
+        Assert.Equal(["https://wowui.dev"], commandUrls);
+
+        // Verify RenderedTextProjection tracks live document version
+        Assert.Equal(renderer.Document.SourceVersion, renderer.RenderedTextProjection.SourceVersion);
+        Assert.Contains("Equation & Diagram", renderer.RenderedTextProjection.FullText, StringComparison.Ordinal);
+
+        renderer.Unmount(arena);
+        _ = metrics;
+    }
+
+    [Fact]
+    public void HyperlinkRouting_SupportsOpeningHyperlink_ContextMenu_AndArenaClick()
+    {
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        using var renderer = new MarkdownRenderer();
+
+        var openingUrls = new List<string>();
+        var contextUrls = new List<string>();
+        renderer.OpeningHyperlink += (_, e) =>
+        {
+            openingUrls.Add(e.RawHref);
+            e.Handled = true;
+        };
+        renderer.LinkContextRequested += (_, e) =>
+        {
+            contextUrls.Add(e.RawHref);
+            e.Handled = true;
+        };
+
+        renderer.Markdown = "Visit [WowUI](https://wowui.dev \"Framework\") now.";
+        _ = renderer.Mount(arena, root);
+
+        var para = Assert.IsType<ParagraphBlockNode>(Assert.Single(renderer.DocumentNode.Children));
+
+        // Left-click via NodeArena routed event triggers OpeningHyperlink
+        var leftClick = new RoutedEvent(EventKind.Click, para.Control.NodeId) { PointerButton = 0 };
+        arena.DispatchEvent(leftClick);
+        Assert.Equal(["https://wowui.dev"], openingUrls);
+
+        // Right-click triggers LinkContextRequested
+        var rightClick = new RoutedEvent(EventKind.Click, para.Control.NodeId) { PointerButton = 2 };
+        arena.DispatchEvent(rightClick);
+        Assert.Equal(["https://wowui.dev"], contextUrls);
+
+        renderer.Unmount(arena);
+    }
+
+    [Fact]
+    public async Task FileBasedImageCache_PersistsAndClearsEntries()
+    {
+        var cacheDir = Path.Combine(Path.GetTempPath(), "wowui_md_fcache_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var cache = new FileBasedAsyncImageLoaderCache(cacheDir);
+            var fetches = 0;
+            var loader = new MarkdownAsyncImageLoader(cache: cache);
+            loader.RegisterHandler(new DelegateAsyncImageLoaderHandler("asset", (_, _) =>
+            {
+                Interlocked.Increment(ref fetches);
+                return ValueTask.FromResult<ReadOnlyMemory<byte>?>(CreateMinimal1x1Bmp());
+            }));
+
+            var first = await loader.LoadImageAsync("asset://logo.bmp");
+            Assert.NotNull(first);
+            Assert.Equal(1, fetches);
+
+            // Second loader sharing the same disk cache directory hits disk without re-fetching
+            var secondLoader = new MarkdownAsyncImageLoader(cache: new FileBasedAsyncImageLoaderCache(cacheDir));
+            secondLoader.RegisterHandler(new DelegateAsyncImageLoaderHandler("asset", (_, _) =>
+            {
+                Interlocked.Increment(ref fetches);
+                return ValueTask.FromResult<ReadOnlyMemory<byte>?>(CreateMinimal1x1Bmp());
+            }));
+
+            var second = await secondLoader.LoadImageAsync("asset://logo.bmp");
+            Assert.NotNull(second);
+            Assert.Equal(1, fetches);
+
+            await cache.ClearAsync();
+            Assert.Empty(Directory.GetFiles(cacheDir, "*.cache"));
+        }
+        finally
+        {
+            try { Directory.Delete(cacheDir, recursive: true); } catch { /* ignore */ }
+        }
+    }
+
+    [Fact]
+    public void MarkdownEditor_SyncsBidirectionallyWithMarkdownRendererBuilder()
+    {
+        using var editor = new MarkdownEditor("# Initial");
+        using var renderer = new MarkdownRenderer { MarkdownBuilder = editor.MarkdownBuilder };
+
+        Assert.IsType<HeadingBlockNode>(Assert.Single(renderer.DocumentNode.Children));
+
+        // Streaming via editor propagates to renderer automatically
+        editor.AppendChunk("\n\nBody line");
+        Assert.Equal(2, renderer.DocumentNode.Children.Count);
+
+        // Streaming via builder propagates back to editor.Text & editor.Document
+        editor.MarkdownBuilder.Append(" extended.");
+        Assert.Contains("Body line extended.", editor.Text.Text, StringComparison.Ordinal);
+        Assert.Contains("Body line extended.", renderer.RenderedTextProjection.FullText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void StreamingRevealLineMode_AndPipelineToggles_BehaveAsConfigured()
+    {
+        using var renderer = new MarkdownRenderer
+        {
+            StreamingRevealMode = StreamingRevealMode.Line,
+            StreamingRevealDuration = TimeSpan.FromMilliseconds(200),
+            StreamingRevealRiseDuration = TimeSpan.FromMilliseconds(200),
+            StreamingRevealOffset = 4.0,
+            ConfigurePipeline = b => b.UseCommonMarkOnly()
+        };
+
+        var sb = new ObservableStringBuilder("Start\n\n");
+        renderer.MarkdownBuilder = sb;
+        sb.Append("~~not-strike~~ and $not-math$");
+
+        // CommonMarkOnly disables strikethrough & math
+        var para = Assert.IsType<ParagraphBlockNode>(renderer.DocumentNode.Children[1]);
+        Assert.Contains("~~not-strike~~", para.Control.Text, StringComparison.Ordinal);
+        Assert.Contains("$not-math$", para.Control.Text, StringComparison.Ordinal);
+
+        // Line mode fades opacity from 0 -> 1 over duration
+        Assert.True(renderer.HasActiveStreamingReveal);
+        Assert.True(para.Control.Opacity < 1f);
+        Assert.True(renderer.AdvanceStreamingReveal(TimeSpan.FromMilliseconds(250)));
+        Assert.False(renderer.HasActiveStreamingReveal);
+        Assert.Equal(1f, para.Control.Opacity);
+        Assert.Equal(0f, para.Control.TranslateY);
+    }
+
+    [Fact]
+    public void MermaidEngine_SupportsFlowchartShapes_Sequence_State_Pie_Zoom_Toggle_AndCopy()
+    {
+        // 1. Flowchart with shapes, dashed/thick arrows, and edge labels
+        var flow = MermaidParser.Parse("""
+            flowchart LR
+              A[Start] -->|go| B{Valid?}
+              B -.->|retry| C((Loop))
+              B ==> D[(Database)]
+            """);
+        Assert.Equal(MermaidDiagramKind.Flowchart, flow.Kind);
+        Assert.Equal(MermaidDirection.LeftRight, flow.Direction);
+        Assert.Equal(4, flow.Nodes.Count);
+        Assert.Equal(MermaidNodeShape.Diamond, flow.Nodes[1].Shape);
+        Assert.Equal(MermaidNodeShape.Circle, flow.Nodes[2].Shape);
+        Assert.Equal(MermaidNodeShape.Cylinder, flow.Nodes[3].Shape);
+        Assert.Equal(3, flow.Edges.Count);
+        Assert.True(flow.Edges[1].Dashed);
+        Assert.True(flow.Edges[2].Thick);
+        Assert.Equal("retry", flow.Edges[1].Label);
+
+        var flowVec = MermaidVectorBuilder.Build(flow, MarkdownTheme.Dark, zoom: 1f);
+        Assert.NotNull(flowVec.VectorSpec);
+        Assert.True(flowVec.VectorSpec!.Layers.Length >= 4); // shapes + edges + thick edges + arrows
+        Assert.Contains(flowVec.Labels, l => !l.IsEdgeLabel && l.Text == "Valid?");
+        Assert.Contains(flowVec.Labels, l => l.IsEdgeLabel && l.Text == "retry");
+
+        // 2. Sequence diagram with aliases, dashed return, and self-call
+        var seq = MermaidParser.Parse("""
+            sequenceDiagram
+              participant C as Client
+              actor S as Server
+              C->>S: Request
+              S->>S: Validate
+              S-->>C: 200 OK
+            """);
+        Assert.Equal(MermaidDiagramKind.Sequence, seq.Kind);
+        Assert.Equal(2, seq.Nodes.Count);
+        Assert.Equal("Client", seq.Nodes[0].Label);
+        Assert.Equal(3, seq.Edges.Count);
+        Assert.True(seq.Edges[2].Dashed);
+        var seqVec = MermaidVectorBuilder.Build(seq, MarkdownTheme.Light);
+        Assert.NotNull(seqVec.VectorSpec);
+        Assert.Contains(seqVec.Labels, l => l.IsEdgeLabel && l.Text == "Validate");
+
+        // 3. State diagram
+        var state = MermaidParser.Parse("""
+            stateDiagram-v2
+              state "Streaming Tokens" as Stream
+              [*] --> Idle
+              Idle --> Stream : send
+              Stream --> [*]
+            """);
+        Assert.Equal(MermaidDiagramKind.State, state.Kind);
+        Assert.Equal(3, state.Edges.Count);
+        Assert.Contains(state.Nodes, n => n.Id == "Stream" && n.Label == "Streaming Tokens");
+
+        // 4. Pie chart
+        var pie = MermaidParser.Parse("""
+            pie title Render Time
+              "Layout" : 30
+              "Paint" : 70
+            """);
+        Assert.Equal(MermaidDiagramKind.Pie, pie.Kind);
+        Assert.Equal("Render Time", pie.Title);
+        var pieVec = MermaidVectorBuilder.Build(pie, MarkdownTheme.Light);
+        Assert.NotNull(pieVec.VectorSpec);
+        Assert.Equal(2, pieVec.VectorSpec!.Layers.Length);
+        Assert.Contains(pieVec.Labels, l => l.Text.Contains("70%", StringComparison.Ordinal));
+
+        // 5. Mounted MermaidBlockNode interactive zoom, Diagram/Code toggle, and Copy
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var clipboard = new InMemoryClipboard();
+        using var renderer = new MarkdownRenderer
+        {
+            Clipboard = clipboard,
+            Markdown = "```mermaid\nflowchart TD\n  A[Client] --> B(Renderer)\n```"
+        };
+        _ = renderer.Mount(arena, root);
+
+        var mermaidNode = Assert.IsType<MermaidBlockNode>(Assert.Single(renderer.DocumentNode.Children));
+        var widthBefore = mermaidNode.Diagram!.DiagramWidth;
+        mermaidNode.ZoomIn(0.5f);
+        Assert.Equal(1.5f, mermaidNode.Zoom, precision: 3);
+        Assert.True(mermaidNode.Diagram!.DiagramWidth > widthBefore);
+
+        mermaidNode.ToggleViewMode();
+        Assert.Equal(MermaidViewMode.Code, mermaidNode.ViewMode);
+        mermaidNode.ToggleViewMode();
+        Assert.Equal(MermaidViewMode.Diagram, mermaidNode.ViewMode);
+
+        Assert.True(mermaidNode.Copy());
+        Assert.True(mermaidNode.IsCopied);
+        Assert.True(clipboard.TryGetText(out var copiedMermaid));
+        Assert.Contains("flowchart TD", copiedMermaid, StringComparison.Ordinal);
+
+        renderer.Unmount(arena);
+    }
+
+    private static byte[] CreateMinimal1x1Bmp()
+    {
+        // Valid 58-byte 24-bit uncompressed 1x1 BMP (single red pixel)
+        var bmp = new byte[58];
+        bmp[0] = (byte)'B'; bmp[1] = (byte)'M';
+        bmp[2] = 58; // file size
+        bmp[10] = 54; // pixel data offset
+        bmp[14] = 40; // BITMAPINFOHEADER size
+        bmp[18] = 1;  // width = 1
+        bmp[22] = 1;  // height = 1
+        bmp[26] = 1;  // planes = 1
+        bmp[28] = 24; // bpp = 24
+        bmp[34] = 4;  // image size (1 row padded to 4 bytes)
+        bmp[54] = 0x00; bmp[55] = 0x00; bmp[56] = 0xFF; bmp[57] = 0x00;
+        return bmp;
+    }
+}

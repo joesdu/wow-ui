@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>WowUI.LiveMarkdown</RootNamespace>
+    <Description>High-performance, Native-AOT incremental streaming Markdown renderer and editor for WowUI (aligned with LiveMarkdown.Avalonia) with extensible MarkdownNode pipeline, syntax highlighting, Mermaid, LaTeX math, text search, selection, and async image loading.</Description>
+    <PackageTags>wowui;markdown;livemarkdown;streaming;llm;editor;mermaid;latex;math;aot</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Controls\WowUI.Controls.csproj" />
+  </ItemGroup>
+</Project>
