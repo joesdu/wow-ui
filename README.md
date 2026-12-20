@@ -1,6 +1,6 @@
 # WowUI
 
-> 基于 **.NET 11 / C# 15**、**Native AOT / WASM-AOT 优先**、面向 **Windows / macOS / Linux / Android / iOS / WebAssembly** 六端的高性能原生声明式 UI 框架（当前版本：**`0.2.0-beta.6`** · [更新日志](CHANGELOG.md) · [MIT 许可证](LICENSE) · [在线 Skwasm Playground](https://joesdu.github.io/wow-ui/playground/)）。
+> 基于 **.NET 11 / C# 15**、**Native AOT / WASM-AOT 优先**、面向 **Windows / macOS / Linux / Android / iOS / WebAssembly** 六端的高性能原生声明式 UI 框架（当前版本：**`0.2.0-beta.7`** · [更新日志](CHANGELOG.md) · [MIT 许可证](LICENSE) · [在线 Skwasm Playground](https://joesdu.github.io/wow-ui/playground/)）。
 
 ## 核心特性
 
@@ -9,7 +9,7 @@
 - **原生高性能 GPU 渲染**：五大原生平台直连 **Avalonia.NImpeller（Flutter Impeller / Metal / Vulkan / GLES）**；WebAssembly 端通过统一 `DisplayList IR` 接入 **Skwasm / SkiaSharp**（`D-01`，零 HTML DOM 桥接；保留 `WebGpuRenderBackend` 二进制编解码向后兼容，桌面 Native AOT 严禁引用 `SkiaSharp`）。
 - **纯 C# 15 Flexbox / CSS Grid 布局与 Arena 内存模型**：无跨 FFI 回调开销，全六端天然共享，内置 `RelayoutBoundary`、`RepaintBoundary`、`direction: rtl` 布局镜像与懒加载彩色 Emoji 回退。
 - **统一响应式编程与全端应用框架**：内置 Glitch-Free Signal 内核，同时支持 **MVVM 编译期绑定**、**R3（AOT / WASM 首选）** 与 **Rx.NET（`System.Reactive`）**；配套一站式全端宿主（`WowUI.Desktop` / `WowUI.Mobile` / `WowUI.Browser`）、零反射声明式路由（`WowUI.Router`）、多窗口管理、原生文件对话框、系统级 Drag & Drop、零反射 i18n 本地化与手动 FPS 锁（`TargetFps`）。
-- **完整组件生态与 33 个锁步 NuGet 包**：内置 **8 大原生 GPU 组件与图标库**（`WowUI.Controls`、`WowUI.AntDesign` 70 组件 / 102 文件、`WowUI.ArcDesign` 276 组件、`WowUI.AntDesign.Mobile` 69 组件、`WowUI.AntDesign.Charts` 42 图表、`WowUI.AntDesign.X` 16 AI 组件、`WowUI.AntDesign.Web3` 12 多链组件、`WowUI.Lucide.Icons` 2,199 矢量图标 + 325 别名）与 **5 套官方 `dotnet new` 脚手架模板（`WowUI.Templates`）**，全库接入响应式 `SemanticsTree` 无障碍树。
+- **完整组件生态与 34 个锁步 NuGet 包**：内置 **8 大原生 GPU 组件与图标库**（`WowUI.Controls`、`WowUI.AntDesign` 70 组件 / 102 文件、`WowUI.ArcDesign` 276 组件、`WowUI.AntDesign.Mobile` 69 组件、`WowUI.AntDesign.Charts` 42 图表、`WowUI.AntDesign.X` 16 AI 组件、`WowUI.AntDesign.Web3` 12 多链组件、`WowUI.Lucide.Icons` 2,199 矢量图标 + 325 别名）、原生流式 Markdown / LaTeX / Mermaid 引擎（`WowUI.LiveMarkdown`）与 **5 套官方 `dotnet new` 脚手架模板（`WowUI.Templates`）**，全库接入响应式 `SemanticsTree` 无障碍树。
 - **开箱即用的工具链与 F12 调试器**：
   - **共享 LSP 语言服务器（`WowUI.LanguageServer`）+ 实时分栏预览（`tooling/WowUI.PreviewHost`）+ 共享 TextMate 语法（`tooling/grammars/`）**：同时支撑 **VS Code（`tooling/vscode-wowui`）** 与 **Visual Studio（`tooling/vs-wowui`）**。
   - **F12 级 UI 调试器（`WowUI.DevTools`）与 Debug 双路径热重载（`WowUI.HotReload`）**：一行 `builder.UseDeveloperTools()` 开箱即用，Release / Native AOT 静态裁剪至零开销。
@@ -18,7 +18,7 @@
 
 - **在线体验（WebAssembly Skwasm）**：[WowUI Skwasm Playground](https://joesdu.github.io/wow-ui/playground/)（无需安装本地 SDK，浏览器直接体验原生 Skia WASM 渲染与交互）
 - **从入门到精通教程**：[docs/tutorial/README.md](docs/tutorial/README.md)（10 章实战系列，从安装 NuGet 包、编写 `.wowui` 组件、构建桌面 APP 到组件库组合、复杂布局与 Native AOT 发布）
-- **快速上手与版本包拓扑**：[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) · [docs/VERSIONING.md](docs/VERSIONING.md)（33 个 NuGet 包分层、SemVer 2.0 与 AOT 承诺）
+- **快速上手与版本包拓扑**：[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) · [docs/VERSIONING.md](docs/VERSIONING.md)（34 个 NuGet 包分层、SemVer 2.0 与 AOT 承诺）
 - **更新日志与许可证**：[CHANGELOG.md](CHANGELOG.md) · [LICENSE](LICENSE)（MIT）
 - **执行计划**：[docs/ROADMAP.md](docs/ROADMAP.md)（任务顺序、状态、验收标准、技术债、待决策事项）
 - **架构设计**：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
@@ -32,7 +32,7 @@
 
 ```powershell
 # 安装官方 5 套项目模板包（wowui-desktop / wowui-antd / wowui-arc / wowui-mobile / wowui-wasm）
-dotnet new install WowUI.Templates::0.2.0-beta.6
+dotnet new install WowUI.Templates::0.2.0-beta.7
 
 # 创建一个内置 Ant Design 与路由的桌面应用（可选 --fps vsync|60|120|144|uncapped）
 dotnet new wowui-antd -n MyWowApp --fps 120

@@ -5,6 +5,26 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.2.0-beta.7] - 2026-12-20
+
+Feature & polish Beta release introducing the new `WowUI.LiveMarkdown` package (bringing the lockstep NuGet surface to 34 packages / 32 `.snupkg`), adding hover data tooltips across all 25 `WowUI.ArcDesign` charts, and hardening desktop pointer/keyboard hit-testing and component interactivity.
+
+### Added
+
+- **`WowUI.LiveMarkdown` Package (`CTRL-01` / `CTRL-02`)**: Added a zero-reflection, zero-third-party-dependency, Native AOT-friendly streaming Markdown renderer and editor library aligned with `LiveMarkdown.Avalonia`, featuring `ObservableStringBuilder`, incremental finalized-prefix parsing with UTF-16 `MarkdownSourceSpan`, extensible `MarkdownNode` visual tree (`BlockNode<T>`/`ContainerBlockNode<T>`/`InlineNode<T>`), `MarkdownRenderer`, `MarkdownTextBlock`, `CodeBlock` with 17 languages & 16 syntax themes (`.xhsd` JSON), streaming reveal modes, text search highlighting, cross-block selection/copy, `MarkdownAsyncImageLoader` (RAM/File cache + SIMD bitmap/SVG decoding), pure C# LaTeX math nodes, and a native GPU vector Mermaid engine (`flowchart`/`sequenceDiagram`/`stateDiagram`/`pie`).
+- **ArcDesign Chart Hover Tooltips (`ArcChartHoverTooltipHost`)**: Added hover region data tooltips and pointer-exit dismissal across all 25 basic/advanced charts and segmented visualization components in `WowUI.ArcDesign`.
+- **Sample Showcases**: Upgraded `Demo.ArcGallery` to showcase all 276/276 interactive components across 18 categories with live search, interaction logging, and `--click-smoke`; expanded `Demo.Gallery` to cover the full Ant Design ecosystem (Core, Charts, Web3, X) with synced top tabs; added live runtime option switcher bars to `Demo.Desktop` and `Demo.ArcGallery`.
+
+### Fixed
+
+- **Desktop Input, Hit-Testing & Overlay Positioning**: Fixed DirectComposition child-window pointer pass-through, transformed hit-test offsets, and floating overlay coordinates; completed `PointerExited` and `VirtualKeyUp` event routing and theme-switch refresh.
+- **Chart Hover & Viewport Coordinates**: Fixed scroll-viewport hover coordinates and polar, Sankey, and curved-line chart tooltip hit-testing, plus `ChartCanvasBase` initial stage sizing and `VectorPathTable` disposal cleanup.
+- **ArcDesign Interactivity & Portal Overlays**: Fixed pointer, keyboard, focus, drag, scroll, and disabled-state interactions across 70+ `WowUI.ArcDesign` components and wired popups, menus, drawers, tooltips, and mobile sheets to ambient `PortalOverlayManager` discovery.
+
+### Changed
+
+- Synchronized all 34 NuGet packages (32 `.snupkg`), all 5 `dotnet new` templates, `README.md`, `docs/ROADMAP.md`, and `.github/workflows/release.yml` default version and package count to `0.2.0-beta.7`.
+
 ## [0.2.0-beta.6] - 2026-12-20
 
 Maintenance Beta release republishing the latest `main` multi-window Vulkan concurrency/teardown and static modal dialog presentation fixes with full repository, template, and documentation version parity.

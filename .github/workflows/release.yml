@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'NuGet release version (e.g. 0.2.0-beta.6)'
+        description: 'NuGet release version (e.g. 0.2.0-beta.7)'
         required: false
-        default: '0.2.0-beta.6'
+        default: '0.2.0-beta.7'
         type: string
       extension_version:
         description: 'VS Code and Visual Studio extension 3-part SemVer (e.g. 0.3.2)'
@@ -39,7 +39,7 @@ env:
 
 jobs:
   nuget-pack-and-publish:
-    name: NuGet Pack & Publish (33 Packages)
+    name: NuGet Pack & Publish (34 Packages)
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -82,7 +82,7 @@ jobs:
           "RELEASE_VERSION=$releaseVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding ascii -Append
           Write-Host "Resolved NuGet release version: $releaseVersion (dry_run=$env:RELEASE_DRY_RUN)"
 
-      - name: Pack and verify all 33 NuGet packages
+      - name: Pack and verify all 34 NuGet packages
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -90,10 +90,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $nupkgs = @(Get-ChildItem -Path 'artifacts/nupkgs' -Filter "WowUI.*.$($env:RELEASE_VERSION).nupkg" | Sort-Object Name)
-          if ($nupkgs.Count -ne 33) {
-            throw "Expected exactly 33 WowUI NuGet packages for version $($env:RELEASE_VERSION), found $($nupkgs.Count)."
+          if ($nupkgs.Count -ne 34) {
+            throw "Expected exactly 34 WowUI NuGet packages for version $($env:RELEASE_VERSION), found $($nupkgs.Count)."
           }
-          Write-Host "Verified all 33 NuGet packages for v$($env:RELEASE_VERSION)."
+          Write-Host "Verified all 34 NuGet packages for v$($env:RELEASE_VERSION)."
 
       - name: Upload NuGet release artifact
         uses: actions/upload-artifact@v7
