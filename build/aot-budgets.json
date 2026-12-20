@@ -56,11 +56,11 @@
         "--headless"
       ],
       "headlessExpectedPattern": "\\[GalleryHeadless\\] PASS",
-      "maxDeployableMb": 16.0,
+      "maxDeployableMb": 18.5,
       "maxColdStartMedianMs": 300.0,
-      "baselineDeployableMb": 15.44,
-      "baselineExeMb": 8.88,
-      "baselineColdStartMedianMs": 191.0
+      "baselineDeployableMb": 17.73,
+      "baselineExeMb": 11.18,
+      "baselineColdStartMedianMs": 257.0
     },
     {
       "id": "demo-hotreload",

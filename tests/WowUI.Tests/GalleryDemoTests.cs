@@ -1,4 +1,7 @@
 using WowUI.AntDesign;
+using WowUI.AntDesign.Charts;
+using WowUI.AntDesign.Web3;
+using WowUI.AntDesign.X;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Demo.Gallery;
@@ -680,6 +683,8 @@ public sealed class GalleryDemoTests
         ClickNode(stepWaiting);
         Assert.Equal(2, gallery.Steps.Current);
 
+        gallery.ContentScrollView?.ScrollTo(0f, 160f, animated: false);
+        Tick();
         var page4Btn = FindNodeByText(gallery.Pagination!.RootNode, "4");
         Assert.False(page4Btn.IsNone);
         ClickNode(page4Btn);
@@ -1059,6 +1064,235 @@ public sealed class GalleryDemoTests
 
         var mods = Win32InputDecoder.DecodeKeyModifiers(ctrlDown: true, shiftDown: true, altDown: false, metaDown: true);
         Assert.Equal(KeyModifiers.Control | KeyModifiers.Shift | KeyModifiers.Meta, mods);
+    }
+
+    [Fact]
+    public async Task GalleryApp_EcosystemPages_ChartsWeb3AndX_MountThemeInteractAndDisposeZeroLeak()
+    {
+        var (arena, root, scheduler, layout, pipeline, focus, overlays, animations, clock, backend) = CreateHarness();
+        using var _b = backend;
+        using var _o = overlays;
+
+        using var gallery = new GalleryApp(arena, root, scheduler, focus, overlays, animations, pipeline, clock);
+        gallery.UpdateViewport(1360f, 840f);
+        var router = new GalleryInputRouter(arena, root, layout, pipeline, focus, overlays, gallery);
+
+        void Tick(int frames = 2)
+        {
+            for (var i = 0; i < frames; i++)
+            {
+                gallery.Tick(16.0);
+                _ = pipeline.TickFrame(root, 1360f, 840f, 1f, 16.0);
+                gallery.SyncAfterLayout();
+            }
+        }
+
+        NodeId FindNodeByText(NodeId scope, string text)
+        {
+            if (scope.IsNone || !arena.IsAlive(scope)) return NodeId.None;
+            if (string.Equals(arena.GetText(scope), text, StringComparison.Ordinal)) return scope;
+            var ch = arena.GetTopology(scope).FirstChild;
+            while (!ch.IsNone)
+            {
+                var found = FindNodeByText(ch, text);
+                if (!found.IsNone) return found;
+                ch = arena.GetTopology(ch).NextSibling;
+            }
+            return NodeId.None;
+        }
+
+        void ClickNode(NodeId node)
+        {
+            var r = OverlayPositioner.ComputeNodeViewportRect(arena, node);
+            Assert.True(r.Width > 0f && r.Height > 0f, $"Empty rect for '{arena.GetDebugName(node)}'.");
+            var cx = r.X + r.Width * 0.5f;
+            var cy = r.Y + r.Height * 0.5f;
+            router.OnPointerMoved(cx, cy);
+            router.OnPointerDown(cx, cy);
+            router.OnPointerUp(cx, cy);
+            Tick();
+        }
+
+        Tick();
+
+        // 0. Verify top-level EcosystemTabs & CoreCategoryTabs click switching + two-way sync with NavMenu
+        Assert.NotNull(gallery.EcosystemTabs);
+        Assert.NotNull(gallery.CoreCategoryTabs);
+        Assert.Equal("core", gallery.EcosystemTabs!.ActiveKey);
+        Assert.Equal("overview", gallery.CoreCategoryTabs!.ActiveKey);
+
+        ClickNode(gallery.CoreCategoryTabs.GetTabHeaderNode("data-entry"));
+        Assert.Equal(GalleryPage.DataEntry, gallery.ActivePage);
+        Assert.Equal(["data-entry"], gallery.NavMenu!.SelectedKeys);
+
+        // 1. Switch to Charts via top EcosystemTabs click and verify all 4 tabs (42 charts + ChartContainer)
+        ClickNode(gallery.EcosystemTabs.GetTabHeaderNode("charts"));
+        Assert.Equal(GalleryPage.Charts, gallery.ActivePage);
+        Assert.Equal("charts", gallery.EcosystemTabs.ActiveKey);
+        Assert.Null(gallery.CoreCategoryTabs);
+        Assert.Equal(["charts"], gallery.NavMenu.SelectedKeys);
+        Assert.NotNull(gallery.ChartsTabs);
+        Assert.NotNull(gallery.ChartLine);
+        Assert.NotNull(gallery.ChartColumn);
+        Assert.NotNull(gallery.ChartBar);
+        Assert.NotNull(gallery.ChartArea);
+
+        // Verify live chart legend toggle + pointer hover tooltip routing
+        using (scheduler.EnterScope())
+        {
+            Assert.True(gallery.ChartLine!.ToggleSeries("Alpha"));
+            Assert.Contains("Alpha", gallery.ChartLine.HiddenSeries);
+            gallery.ChartLine.ClearHiddenSeries();
+            scheduler.FlushFrame();
+        }
+        Tick();
+        Assert.NotEmpty(gallery.ChartLine!.HitRegions);
+        var lineBox = arena.GetBoxModel(gallery.ChartLine.CanvasNode).ContentBox;
+        var hr = gallery.ChartLine.HitRegions[0];
+        router.OnPointerMoved(lineBox.X + hr.X + hr.Width * 0.5f, lineBox.Y + hr.Y + hr.Height * 0.5f);
+        Tick();
+        Assert.NotNull(gallery.ChartLine.ActiveTooltip.Value);
+
+        // Cycle remaining 3 Charts sub-tabs via real pointer clicks + Light/Dark themes
+        string[] chartTabKeys = ["stats", "tiny", "graphs"];
+        foreach (var tabKey in chartTabKeys)
+        {
+            ClickNode(gallery.ChartsTabs!.GetTabHeaderNode(tabKey));
+            Assert.Equal(tabKey, gallery.ChartsTabs.ActiveKey);
+        }
+        Assert.NotNull(gallery.ChartLiquid);
+        Assert.NotNull(gallery.ChartTinyUnified);
+        Assert.NotNull(gallery.FlowDirectionChart);
+        Assert.NotNull(gallery.ChartDotMap);
+
+        gallery.SetTheme(GalleryThemeMode.Dark, ColorRgba.FromHex("#722ED1"));
+        Tick();
+        Assert.True(gallery.ChartDotMap!.ChartToken.IsDark);
+        gallery.SetTheme(GalleryThemeMode.Light, ColorRgba.FromHex("#1677FF"));
+        Tick();
+
+        // 2. Navigate to Web3 via top EcosystemTabs click and verify all 12 Web3 components + sibling provider isolation
+        ClickNode(gallery.EcosystemTabs.GetTabHeaderNode("web3"));
+        Assert.Equal(GalleryPage.Web3, gallery.ActivePage);
+        Assert.Equal("web3", gallery.EcosystemTabs.ActiveKey);
+        Assert.Equal(["web3"], gallery.NavMenu.SelectedKeys);
+
+        Assert.NotNull(gallery.Web3EvmProvider);
+        Assert.NotNull(gallery.Web3SolanaProvider);
+        Assert.NotNull(gallery.Web3EvmConnector);
+        Assert.NotNull(gallery.Web3SolanaConnector);
+        Assert.NotNull(gallery.Web3StandaloneModal);
+        Assert.NotNull(gallery.Web3AddressDemo);
+        Assert.NotNull(gallery.Web3LinkDemo);
+        Assert.NotNull(gallery.Web3PriceDemo);
+        Assert.NotNull(gallery.Web3TokenSelectDemo);
+        Assert.NotNull(gallery.Web3CryptoInputDemo);
+        Assert.NotNull(gallery.Web3SwapDemo);
+        Assert.NotNull(gallery.Web3PayPanelDemo);
+        Assert.NotNull(gallery.Web3NftImageDemo);
+        Assert.NotNull(gallery.Web3NftCardDemo);
+
+        var acct = await gallery.Web3EvmConnector!.ConnectWithWalletAsync(Web3Wallets.MetaMask);
+        using (scheduler.EnterScope()) { scheduler.FlushFrame(); }
+        Assert.NotNull(acct);
+        Assert.True(gallery.Web3EvmConnector.ConnectButton!.IsConnected);
+        Assert.False(gallery.Web3SolanaConnector!.ConnectButton!.IsConnected);
+
+        var nextChain = await gallery.Web3EvmConnector.SwitchChainAsync(Web3Chains.Polygon.Id);
+        using (scheduler.EnterScope()) { scheduler.FlushFrame(); }
+        Assert.Equal(Web3Chains.Polygon, nextChain);
+
+        Assert.NotNull(gallery.Web3StandaloneModal!.ActiveQrCode?.Matrix);
+
+        using (scheduler.EnterScope())
+        {
+            Assert.True(gallery.Web3CryptoInputDemo!.FillMax());
+            Assert.Equal("2.5", gallery.Web3CryptoInputDemo.Value);
+
+            gallery.Web3SwapDemo!.FlipTokens();
+            Assert.Equal(Web3Tokens.USDC, gallery.Web3SwapDemo.FromToken);
+
+            gallery.Web3PayPanelDemo!.SelectChain(Web3Chains.Solana);
+            Assert.StartsWith("solana:", gallery.Web3PayPanelDemo.PaymentUri, StringComparison.Ordinal);
+            scheduler.FlushFrame();
+        }
+        var paid = await gallery.Web3PayPanelDemo!.ExecutePaymentAsync();
+        using (scheduler.EnterScope())
+        {
+            scheduler.FlushFrame();
+            Assert.True(paid);
+            Assert.Equal(Web3PaymentStatus.Confirmed, gallery.Web3PayPanelDemo.Status);
+
+            gallery.Web3NftImageDemo!.SimulateLoadError();
+            Assert.True(gallery.Web3NftImageDemo.HasError);
+            gallery.Web3NftImageDemo.ResetError();
+            Assert.False(gallery.Web3NftImageDemo.HasError);
+            scheduler.FlushFrame();
+        }
+        gallery.SetTheme(GalleryThemeMode.Dark);
+        Tick();
+        gallery.SetTheme(GalleryThemeMode.Light);
+        gallery.MessageHost?.Clear();
+        Tick();
+
+        // 3. Navigate to Ant Design X via top EcosystemTabs click and verify XProvider + all 16 AI components + live XChatController
+        ClickNode(gallery.EcosystemTabs.GetTabHeaderNode("x"));
+        Assert.Equal(GalleryPage.AntDesignX, gallery.ActivePage);
+        Assert.Equal("x", gallery.EcosystemTabs.ActiveKey);
+        Assert.Equal(["x"], gallery.NavMenu.SelectedKeys);
+
+        Assert.NotNull(gallery.XProviderDemo);
+        Assert.NotNull(gallery.XChat);
+        Assert.NotNull(gallery.XConversationsDemo);
+        Assert.NotNull(gallery.XBubbleListDemo);
+        Assert.NotNull(gallery.XSenderDemo);
+        Assert.NotNull(gallery.XSuggestionDemo);
+        Assert.NotNull(gallery.XAttachmentsDemo);
+        Assert.NotNull(gallery.XThinkDemo);
+        Assert.NotNull(gallery.XThoughtChainDemo);
+        Assert.NotNull(gallery.XSourcesDemo);
+        Assert.NotNull(gallery.XActionsDemo);
+        Assert.NotNull(gallery.XNotificationDemo);
+        Assert.NotNull(gallery.XCodeHighlighterDemo);
+        Assert.NotNull(gallery.XMermaidDemo);
+        Assert.NotNull(gallery.XTypingBubbleDemo);
+
+        var initialMsgCount = gallery.XChat!.Messages.Value.Count;
+        await gallery.XChat.SendAsync("Explain AOT");
+        using (scheduler.EnterScope())
+        {
+            scheduler.FlushFrame();
+            Assert.Equal(initialMsgCount + 2, gallery.XChat.Messages.Value.Count);
+
+            Assert.True(gallery.XSuggestionDemo!.EvaluateInput("/d"));
+            Assert.True(gallery.XSuggestionDemo.IsOpen);
+            Assert.True(gallery.XSuggestionDemo.FilteredItems.Count >= 1);
+
+            gallery.XMermaidDemo!.ZoomIn();
+            Assert.Equal(1.25f, gallery.XMermaidDemo.Zoom);
+            gallery.XMermaidDemo.ToggleViewMode();
+            Assert.Equal(XMermaidViewMode.Code, gallery.XMermaidDemo.ViewMode);
+            gallery.XMermaidDemo.ToggleViewMode();
+            Assert.Equal(XMermaidViewMode.Diagram, gallery.XMermaidDemo.ViewMode);
+            scheduler.FlushFrame();
+        }
+        gallery.SetTheme(GalleryThemeMode.DarkCompact, ColorRgba.FromHex("#722ED1"), motion: false);
+        Tick();
+        Assert.True(gallery.XProviderDemo!.ActiveXToken.Alias.Map.IsDark);
+
+        // 3b. Clicking Core ecosystem tab restores last visited Core category (DataEntry), and clicking Overview returns to Overview
+        ClickNode(gallery.EcosystemTabs.GetTabHeaderNode("core"));
+        Assert.Equal(GalleryPage.DataEntry, gallery.ActivePage);
+        Assert.NotNull(gallery.CoreCategoryTabs);
+        Assert.Equal("data-entry", gallery.CoreCategoryTabs!.ActiveKey);
+        ClickNode(gallery.CoreCategoryTabs.GetTabHeaderNode("overview"));
+        Assert.Equal(GalleryPage.Overview, gallery.ActivePage);
+
+        // 4. Dispose cleanly with zero leaked overlays or VectorPathTable entries
+        gallery.MessageHost?.Clear();
+        gallery.Dispose();
+        Assert.Equal(0, overlays.Count);
+        Assert.Equal(0, VectorPathTable.TryGetFor(arena)?.Count ?? 0);
     }
 
     private static NodeId FindFirstNodeWithClass(NodeArena arena, NodeId node, ushort classAtom)

@@ -8,6 +8,9 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\WowUI.AntDesign\WowUI.AntDesign.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.AntDesign.Charts\WowUI.AntDesign.Charts.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.AntDesign.Web3\WowUI.AntDesign.Web3.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.AntDesign.X\WowUI.AntDesign.X.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Lucide.Icons\WowUI.Lucide.Icons.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Desktop\WowUI.Desktop.csproj" />
   </ItemGroup>

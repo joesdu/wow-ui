@@ -206,6 +206,13 @@ public sealed partial class GalleryApp
                                     OnSelect = (opt, pfx) => _messageApi?.Info($"Mentioned {pfx}{opt.Value}")
                                 });
 
+                                var standaloneRadio = Track(new AntRadio
+                                {
+                                    Label = "Standalone Radio",
+                                    Checked = true,
+                                    Animations = _animations
+                                });
+
                                 var stack = Track(new AntSpace
                                 {
                                     Direction = AntSpaceDirection.Vertical,
@@ -221,6 +228,7 @@ public sealed partial class GalleryApp
                                             Children =
                                             [
                                                 radioDefault,
+                                                standaloneRadio,
                                                 Track(new AntSwitch { Checked = true, Animations = _animations }),
                                                 _rate
                                             ]

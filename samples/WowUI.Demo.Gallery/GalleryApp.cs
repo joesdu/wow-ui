@@ -1,5 +1,8 @@
 using System.Globalization;
 using WowUI.AntDesign;
+using WowUI.AntDesign.Charts;
+using WowUI.AntDesign.Web3;
+using WowUI.AntDesign.X;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Layout;
@@ -30,7 +33,10 @@ public enum GalleryPage : byte
     Navigation = 3,
     DataEntry = 4,
     DataDisplay = 5,
-    Feedback = 6
+    Feedback = 6,
+    Charts = 7,
+    Web3 = 8,
+    AntDesignX = 9
 }
 
 /// <summary>Strongly-typed row model for the Gallery's 10,000-row virtualized <see cref="AntTable{TRow, TKey}"/>.</summary>
@@ -65,6 +71,8 @@ public sealed partial class GalleryApp : IDisposable
     private static readonly ushort ClassFloatDock = CssAtomRegistry.Intern("gallery-float-dock");
     private static readonly ushort ClassWatermarkBody = CssAtomRegistry.Intern("gallery-watermark-body");
     private static readonly ushort ClassMiniLayoutBox = CssAtomRegistry.Intern("gallery-mini-layout");
+    private static readonly ushort ClassTopTabBar = CssAtomRegistry.Intern("gallery-top-tab-bar");
+    private static readonly ushort ClassSubTabBar = CssAtomRegistry.Intern("gallery-sub-tab-bar");
 
     private readonly NodeArena _arena;
     private readonly ReactiveScheduler _scheduler;
@@ -79,9 +87,11 @@ public sealed partial class GalleryApp : IDisposable
     private readonly IWindowChromeController? _windowController;
     private readonly WindowChromeStyle _initialChromeStyle;
     private readonly List<WowComponent> _shellComponents = new(24);
-    private readonly List<WowComponent> _pageComponents = new(96);
+    private readonly List<WowComponent> _pageComponents = new(128);
+    private readonly List<IDisposable> _pageDisposables = new(8);
 
     private NodeId _shellNode = NodeId.None;
+    private NodeId _subTabBarHostNode = NodeId.None;
     private NodeId _contentScrollNode = NodeId.None;
     private NodeId _pageHostNode = NodeId.None;
     private NodeId _themeStatusNode = NodeId.None;
@@ -93,6 +103,7 @@ public sealed partial class GalleryApp : IDisposable
     private ColorRgba _primaryColor = ColorRgba.FromHex("#1677FF");
     private bool _motionEnabled = true;
     private GalleryPage _activePage;
+    private GalleryPage _lastCorePage = GalleryPage.Overview;
     private float _viewportWidth = 1360f;
     private float _viewportHeight = 840f;
 
@@ -105,6 +116,8 @@ public sealed partial class GalleryApp : IDisposable
     private AntButton? _btnChromeLinux;
     private AntLayoutSider? _sider;
     private AntMenu? _navMenu;
+    private AntTabs? _ecosystemTabs;
+    private AntTabs? _coreCategoryTabs;
     private AntButton? _btnLight;
     private AntButton? _btnDark;
     private AntButton? _btnCompact;
@@ -171,6 +184,50 @@ public sealed partial class GalleryApp : IDisposable
     private AntSkeleton? _skeleton;
     private AntQRCode? _qrCode;
 
+    // Charts page handles
+    private AntTabs? _chartsTabs;
+    private LineChart? _chartLine;
+    private ColumnChart? _chartColumn;
+    private BarChart? _chartBar;
+    private AreaChart? _chartArea;
+    private LiquidChart? _chartLiquid;
+    private TinyChart? _chartTinyUnified;
+    private FlowDirectionGraph? _chartFlowDirection;
+    private DotMapChart? _chartDotMap;
+
+    // Web3 page handles
+    private Web3ConfigProvider? _web3EvmProvider;
+    private Web3ConfigProvider? _web3SolanaProvider;
+    private Web3Connector? _web3EvmConnector;
+    private Web3Connector? _web3SolanaConnector;
+    private Web3ConnectModal? _web3StandaloneModal;
+    private Web3Address? _web3AddressDemo;
+    private Web3BrowserLink? _web3LinkDemo;
+    private Web3CryptoPrice? _web3PriceDemo;
+    private Web3TokenSelect? _web3TokenSelectDemo;
+    private Web3CryptoInput? _web3CryptoInputDemo;
+    private Web3Swap? _web3SwapDemo;
+    private Web3PayPanel? _web3PayPanelDemo;
+    private Web3NftImage? _web3NftImageDemo;
+    private Web3NftCard? _web3NftCardDemo;
+
+    // Ant Design X page handles
+    private XProvider? _xProviderDemo;
+    private XChatController? _xChatController;
+    private XConversations? _xConversationsDemo;
+    private XBubbleList? _xBubbleListDemo;
+    private XSender? _xSenderDemo;
+    private XSuggestion? _xSuggestionDemo;
+    private XAttachments? _xAttachmentsDemo;
+    private XThink? _xThinkDemo;
+    private XThoughtChain? _xThoughtChainDemo;
+    private XSources? _xSourcesDemo;
+    private XActions? _xActionsDemo;
+    private XNotification? _xNotificationDemo;
+    private XCodeHighlighter? _xCodeHighlighterDemo;
+    private XMermaid? _xMermaidDemo;
+    private XBubble? _xTypingBubbleDemo;
+
     private bool _disposed;
 
     public GalleryApp(
@@ -206,11 +263,16 @@ public sealed partial class GalleryApp : IDisposable
         _windowController = windowController;
         _initialChromeStyle = initialChromeStyle;
         _activePage = initialPage;
+        if (IsCorePage(initialPage))
+        {
+            _lastCorePage = initialPage;
+        }
 
         using (_scheduler.EnterScope())
         {
             _config = new ConfigProvider(BuildThemeConfig());
             MountShell(hostRoot);
+            SyncCoreSubTabBar();
             MountActivePage();
             _scheduler.FlushFrame();
         }
@@ -229,6 +291,8 @@ public sealed partial class GalleryApp : IDisposable
     public AntWindowTitleBar? TitleBar => _titleBar;
     public AntLayoutSider? Sider => _sider;
     public AntMenu? NavMenu => _navMenu;
+    public AntTabs? EcosystemTabs => _ecosystemTabs;
+    public AntTabs? CoreCategoryTabs => _coreCategoryTabs;
     public AntButton? LightThemeButton => _btnLight;
     public AntButton? DarkThemeButton => _btnDark;
     public AntButton? CompactThemeButton => _btnCompact;
@@ -290,6 +354,50 @@ public sealed partial class GalleryApp : IDisposable
     public AntSkeleton? Skeleton => _skeleton;
     public AntQRCode? QRCode => _qrCode;
 
+    // Charts handles
+    public AntTabs? ChartsTabs => _chartsTabs;
+    public LineChart? ChartLine => _chartLine;
+    public ColumnChart? ChartColumn => _chartColumn;
+    public BarChart? ChartBar => _chartBar;
+    public AreaChart? ChartArea => _chartArea;
+    public LiquidChart? ChartLiquid => _chartLiquid;
+    public TinyChart? ChartTinyUnified => _chartTinyUnified;
+    public FlowDirectionGraph? FlowDirectionChart => _chartFlowDirection;
+    public DotMapChart? ChartDotMap => _chartDotMap;
+
+    // Web3 handles
+    public Web3ConfigProvider? Web3EvmProvider => _web3EvmProvider;
+    public Web3ConfigProvider? Web3SolanaProvider => _web3SolanaProvider;
+    public Web3Connector? Web3EvmConnector => _web3EvmConnector;
+    public Web3Connector? Web3SolanaConnector => _web3SolanaConnector;
+    public Web3ConnectModal? Web3StandaloneModal => _web3StandaloneModal;
+    public Web3Address? Web3AddressDemo => _web3AddressDemo;
+    public Web3BrowserLink? Web3LinkDemo => _web3LinkDemo;
+    public Web3CryptoPrice? Web3PriceDemo => _web3PriceDemo;
+    public Web3TokenSelect? Web3TokenSelectDemo => _web3TokenSelectDemo;
+    public Web3CryptoInput? Web3CryptoInputDemo => _web3CryptoInputDemo;
+    public Web3Swap? Web3SwapDemo => _web3SwapDemo;
+    public Web3PayPanel? Web3PayPanelDemo => _web3PayPanelDemo;
+    public Web3NftImage? Web3NftImageDemo => _web3NftImageDemo;
+    public Web3NftCard? Web3NftCardDemo => _web3NftCardDemo;
+
+    // Ant Design X handles
+    public XProvider? XProviderDemo => _xProviderDemo;
+    public XChatController? XChat => _xChatController;
+    public XConversations? XConversationsDemo => _xConversationsDemo;
+    public XBubbleList? XBubbleListDemo => _xBubbleListDemo;
+    public XSender? XSenderDemo => _xSenderDemo;
+    public XSuggestion? XSuggestionDemo => _xSuggestionDemo;
+    public XAttachments? XAttachmentsDemo => _xAttachmentsDemo;
+    public XThink? XThinkDemo => _xThinkDemo;
+    public XThoughtChain? XThoughtChainDemo => _xThoughtChainDemo;
+    public XSources? XSourcesDemo => _xSourcesDemo;
+    public XActions? XActionsDemo => _xActionsDemo;
+    public XNotification? XNotificationDemo => _xNotificationDemo;
+    public XCodeHighlighter? XCodeHighlighterDemo => _xCodeHighlighterDemo;
+    public XMermaid? XMermaidDemo => _xMermaidDemo;
+    public XBubble? XTypingBubbleDemo => _xTypingBubbleDemo;
+
     /// <summary>Callback invoked after theme changes so the desktop host can request a GPU frame.</summary>
     public Action? ThemeChanged { get; set; }
 
@@ -308,6 +416,9 @@ public sealed partial class GalleryApp : IDisposable
             "data-entry" or "dataentry" or "entry" or "form" => GalleryPage.DataEntry,
             "data-display" or "datadisplay" or "display" => GalleryPage.DataDisplay,
             "feedback" => GalleryPage.Feedback,
+            "charts" or "chart" => GalleryPage.Charts,
+            "web3" => GalleryPage.Web3,
+            "x" or "ai" or "antdesignx" or "ant-design-x" or "antd-x" => GalleryPage.AntDesignX,
             _ => GalleryPage.Overview
         };
     }
@@ -322,14 +433,27 @@ public sealed partial class GalleryApp : IDisposable
 
         _overlays.CloseAll(OverlayDismissReason.Programmatic);
         _activePage = page;
+        if (IsCorePage(page))
+        {
+            _lastCorePage = page;
+        }
 
         using (_scheduler.EnterScope())
         {
             UnmountCurrentPage();
+            SyncCoreSubTabBar();
             MountActivePage();
             if (_navMenu is not null)
             {
                 _navMenu.SelectedKeys = [PageKey(page)];
+            }
+            if (_ecosystemTabs is not null)
+            {
+                _ecosystemTabs.ActiveKey = EcosystemKey(page);
+            }
+            if (_coreCategoryTabs is not null && IsCorePage(page))
+            {
+                _coreCategoryTabs.ActiveKey = PageKey(page);
             }
             _scheduler.FlushFrame();
         }
@@ -383,23 +507,28 @@ public sealed partial class GalleryApp : IDisposable
             StyleResolver.RegisterScopedStyleSheet(_arena, shellSheet);
         }
 
-        // Register all 70+ Ant Design component stylesheets in one unified pass.
+        // Register all 70+ Ant Design, Charts, Web3, and X component stylesheets in one unified pass.
         AntdFullThemeRegistry.RegisterAllSheets(_arena, in theme, _config.StyleCache, _config);
+        _ = Web3ThemeRegistry.ApplyWeb3Theme(_arena, NodeId.None, in theme, _config.StyleCache);
+        _ = XThemeRegistry.ApplyTheme(_arena, NodeId.None, in theme, _config.StyleCache);
 
-        // Cascade component-level theme updates (e.g., vector arc paths, QR matrices, internal hosts).
-        for (var i = 0; i < _shellComponents.Count; i++)
+        var chartToken = ChartThemeToken.FromAlias(theme.Alias);
+        var chartContainerHandle = _config.StyleCache.GetOrCreate(in theme, ChartContainer.StyleKey, in chartToken, 0u, ChartContainer.GenerateStyles);
+        if (_config.StyleCache.TryGetSheet(chartContainerHandle, out var chartContainerSheet) && chartContainerSheet is not null)
         {
-            if (_shellComponents[i] is IAntdThemedComponent themed)
-            {
-                themed.ApplyTheme(_arena, _config);
-            }
+            StyleResolver.RegisterScopedStyleSheet(_arena, chartContainerSheet);
         }
-        for (var i = 0; i < _pageComponents.Count; i++)
+
+        // Cascade component-level theme updates (e.g., vector arc paths, QR matrices, GPU charts, internal hosts).
+        using (_scheduler.EnterScope())
         {
-            if (_pageComponents[i] is IAntdThemedComponent themed)
+            ApplyComponentListThemes(_shellComponents, in theme);
+            if (_coreCategoryTabs is not null && !_coreCategoryTabs.RootNode.IsNone && _arena.IsAlive(_coreCategoryTabs.RootNode))
             {
-                themed.ApplyTheme(_arena, _config);
+                _coreCategoryTabs.ApplyTheme(_arena, _config);
             }
+            ApplyComponentListThemes(_pageComponents, in theme);
+            _scheduler.FlushFrame();
         }
 
         UpdateTokenSummaryText(in theme);
@@ -531,6 +660,7 @@ public sealed partial class GalleryApp : IDisposable
 
         _overlays.CloseAll(OverlayDismissReason.Programmatic);
         UnmountCurrentPage();
+        UnmountCoreSubTabs();
 
         _contentScroll?.Dispose();
         _contentScroll = null;
@@ -706,25 +836,6 @@ public sealed partial class GalleryApp : IDisposable
             Config = _config,
             DefaultSlot = (ref ComponentMountContext bctx, NodeId bparent, NodeId bbefore, ref DisposableBag _) =>
             {
-                _navMenu = TrackShell(new AntMenu
-                {
-                    Mode = AntMenuMode.Inline,
-                    Theme = AntSiderTheme.Light,
-                    Config = _config,
-                    SelectedKeys = [PageKey(_activePage)],
-                    Items =
-                    [
-                        new AntMenuItem("overview", "Overview", AntIconName.Appstore),
-                        new AntMenuItem("general", "General & Other", AntIconName.Star),
-                        new AntMenuItem("layout", "Layout", AntIconName.Bars),
-                        new AntMenuItem("navigation", "Navigation", AntIconName.Home),
-                        new AntMenuItem("data-entry", "Data Entry", AntIconName.Edit),
-                        new AntMenuItem("data-display", "Data Display", AntIconName.Eye),
-                        new AntMenuItem("feedback", "Feedback", AntIconName.Bell)
-                    ],
-                    OnClick = info => NavigateTo(ParsePage(info.Key))
-                });
-
                 _sider = TrackShell(new AntLayoutSider
                 {
                     Width = 196f,
@@ -743,7 +854,30 @@ public sealed partial class GalleryApp : IDisposable
                         StyleResolver.SetNodeScope(sctx.Arena, hdr, GalleryStyleKey.ScopeId);
                         sctx.Arena.ToggleClass(hdr, ClassSiderHeader, true);
                         sctx.AttachChild(sparent, hdr, sbefore);
-                        sctx.CreateText(hdr, "70 AntD Catalog", "SiderHeaderText");
+                        sctx.CreateText(hdr, "AntD Ecosystem", "SiderHeaderText");
+
+                        _navMenu = TrackShell(new AntMenu
+                        {
+                            Mode = AntMenuMode.Inline,
+                            Theme = AntSiderTheme.Light,
+                            Config = _config,
+                            SelectedKeys = [PageKey(_activePage)],
+                            Items =
+                            [
+                                new AntMenuItem("overview", "Overview", AntIconName.Appstore),
+                                new AntMenuItem("general", "General & Other", AntIconName.Star),
+                                new AntMenuItem("layout", "Layout", AntIconName.Bars),
+                                new AntMenuItem("navigation", "Navigation", AntIconName.Home),
+                                new AntMenuItem("data-entry", "Data Entry", AntIconName.Edit),
+                                new AntMenuItem("data-display", "Data Display", AntIconName.Eye),
+                                new AntMenuItem("feedback", "Feedback", AntIconName.Bell),
+                                AntMenuItem.Divider("ecosystem-divider"),
+                                new AntMenuItem("charts", "Charts (42)", AntIconName.ShareAlt),
+                                new AntMenuItem("web3", "Web3 (12)", AntIconName.Swap),
+                                new AntMenuItem("x", "Ant Design X", AntIconName.Comment)
+                            ],
+                            OnClick = info => NavigateTo(ParsePage(info.Key))
+                        });
                         _navMenu.Mount(sctx.Arena, sparent, sbefore);
                     }
                 });
@@ -754,6 +888,54 @@ public sealed partial class GalleryApp : IDisposable
                     Config = _config,
                     DefaultSlot = (ref ComponentMountContext mctx, NodeId mparent, NodeId mbefore, ref DisposableBag _) =>
                     {
+                        // Pinned top-level Ecosystem AntTabs bar: switch Core / Charts / Web3 / Ant Design X directly in-page.
+                        var topTabWrap = mctx.CreateElement(ElementTag.Div, "GalleryEcosystemTabBar");
+                        StyleResolver.SetNodeScope(mctx.Arena, topTabWrap, GalleryStyleKey.ScopeId);
+                        mctx.Arena.ToggleClass(topTabWrap, ClassTopTabBar, true);
+                        ref var topTabExt = ref LayoutStyleTable.Edit(mctx.Arena, topTabWrap);
+                        topTabExt.HasFlexShrink = true;
+                        topTabExt.FlexShrink = 0f;
+                        mctx.AttachChild(mparent, topTabWrap, mbefore);
+
+                        _ecosystemTabs = TrackShell(new AntTabs
+                        {
+                            TabType = AntTabType.Line,
+                            ActiveKey = EcosystemKey(_activePage),
+                            FocusManager = _focus,
+                            Items =
+                            [
+                                new AntTabItem { Key = "core", Label = "Ant Design Core (102)" },
+                                new AntTabItem { Key = "charts", Label = "Ant Design Charts (42)" },
+                                new AntTabItem { Key = "web3", Label = "Ant Design Web3 (12)" },
+                                new AntTabItem { Key = "x", Label = "Ant Design X (16)" }
+                            ],
+                            OnChange = key =>
+                            {
+                                var target = key switch
+                                {
+                                    "charts" => GalleryPage.Charts,
+                                    "web3" => GalleryPage.Web3,
+                                    "x" => GalleryPage.AntDesignX,
+                                    _ => _lastCorePage
+                                };
+                                NavigateTo(target);
+                            }
+                        });
+                        _ecosystemTabs.Mount(mctx.Arena, topTabWrap);
+                        if (!_ecosystemTabs.NavNode.IsNone && mctx.Arena.IsAlive(_ecosystemTabs.NavNode))
+                        {
+                            StyleResolver.SetInlineStyle(mctx.Arena, _ecosystemTabs.NavNode, new StyleDeclaration { Margin = EdgeInsets.Zero });
+                        }
+
+                        // Pinned secondary Core category AntTabs host (mounted while viewing any Core category page).
+                        var subTabHost = mctx.CreateElement(ElementTag.Div, "GalleryCoreSubTabHost");
+                        StyleResolver.SetNodeScope(mctx.Arena, subTabHost, GalleryStyleKey.ScopeId);
+                        ref var subTabExt = ref LayoutStyleTable.Edit(mctx.Arena, subTabHost);
+                        subTabExt.HasFlexShrink = true;
+                        subTabExt.FlexShrink = 0f;
+                        mctx.AttachChild(mparent, subTabHost, mbefore);
+                        _subTabBarHostNode = subTabHost;
+
                         var scrollNode = mctx.CreateElement(ElementTag.ScrollView, "GalleryContentScroll");
                         StyleResolver.SetNodeScope(mctx.Arena, scrollNode, GalleryStyleKey.ScopeId);
                         mctx.Arena.ToggleClass(scrollNode, ClassContentScroll, true);
@@ -854,7 +1036,7 @@ public sealed partial class GalleryApp : IDisposable
     {
         _titleBar = TrackShell(new AntWindowTitleBar
         {
-            Title = "WowUI — Ant Design v5/v6 Gallery",
+            Title = "WowUI — Ant Design Ecosystem Gallery (Core · Charts · Web3 · X)",
             Icon = AntIconName.Appstore,
             Height = 36f,
             ChromeStyle = _initialChromeStyle,
@@ -1024,7 +1206,7 @@ public sealed partial class GalleryApp : IDisposable
         _themeStatusNode = _arena.CreateNode(ElementTag.Text, "ThemeStatus");
         StyleResolver.SetNodeScope(_arena, _themeStatusNode, GalleryStyleKey.ScopeId);
         _arena.ToggleClass(_themeStatusNode, ClassFooterNote, true);
-        _arena.SetText(_themeStatusNode, "57 Tokens | 70 AntD");
+        _arena.SetText(_themeStatusNode, "Core 102 | Charts 42 | Web3 12 | X 16");
         LayoutStyleTable.Edit(_arena, _themeStatusNode).MinWidth = LayoutLength.Px(276f);
         _arena.AppendChild(bar, _themeStatusNode);
     }
@@ -1074,6 +1256,15 @@ public sealed partial class GalleryApp : IDisposable
             case GalleryPage.Feedback:
                 MountFeedbackPage(_pageHostNode);
                 break;
+            case GalleryPage.Charts:
+                MountChartsPage(_pageHostNode);
+                break;
+            case GalleryPage.Web3:
+                MountWeb3Page(_pageHostNode);
+                break;
+            case GalleryPage.AntDesignX:
+                MountAntDesignXPage(_pageHostNode);
+                break;
             default:
                 MountOverviewPage(_pageHostNode);
                 break;
@@ -1099,6 +1290,12 @@ public sealed partial class GalleryApp : IDisposable
             }
         }
         _pageComponents.Clear();
+
+        for (var i = _pageDisposables.Count - 1; i >= 0; i--)
+        {
+            _pageDisposables[i].Dispose();
+        }
+        _pageDisposables.Clear();
 
         if (!_pageHostNode.IsNone && _arena.IsAlive(_pageHostNode))
         {
@@ -1164,6 +1361,44 @@ public sealed partial class GalleryApp : IDisposable
         _result = null;
         _skeleton = null;
         _qrCode = null;
+        _chartsTabs = null;
+        _chartLine = null;
+        _chartColumn = null;
+        _chartBar = null;
+        _chartArea = null;
+        _chartLiquid = null;
+        _chartTinyUnified = null;
+        _chartFlowDirection = null;
+        _chartDotMap = null;
+        _web3EvmProvider = null;
+        _web3SolanaProvider = null;
+        _web3EvmConnector = null;
+        _web3SolanaConnector = null;
+        _web3StandaloneModal = null;
+        _web3AddressDemo = null;
+        _web3LinkDemo = null;
+        _web3PriceDemo = null;
+        _web3TokenSelectDemo = null;
+        _web3CryptoInputDemo = null;
+        _web3SwapDemo = null;
+        _web3PayPanelDemo = null;
+        _web3NftImageDemo = null;
+        _web3NftCardDemo = null;
+        _xProviderDemo = null;
+        _xChatController = null;
+        _xConversationsDemo = null;
+        _xBubbleListDemo = null;
+        _xSenderDemo = null;
+        _xSuggestionDemo = null;
+        _xAttachmentsDemo = null;
+        _xThinkDemo = null;
+        _xThoughtChainDemo = null;
+        _xSourcesDemo = null;
+        _xActionsDemo = null;
+        _xNotificationDemo = null;
+        _xCodeHighlighterDemo = null;
+        _xMermaidDemo = null;
+        _xTypingBubbleDemo = null;
         _tokenSummaryNode = NodeId.None;
         _tableMetaNode = NodeId.None;
     }
@@ -1251,16 +1486,144 @@ public sealed partial class GalleryApp : IDisposable
 
     private T TrackShell<T>(T component) where T : WowComponent
     {
-        if (component is AntComponentBase ant && ant.Config is null) ant.Config = _config;
+        ConfigureTrackedComponent(component);
         _shellComponents.Add(component);
         return component;
     }
 
     private T Track<T>(T component) where T : WowComponent
     {
-        if (component is AntComponentBase ant && ant.Config is null) ant.Config = _config;
+        ConfigureTrackedComponent(component);
         _pageComponents.Add(component);
         return component;
+    }
+
+    private T TrackDisposable<T>(T disposable) where T : IDisposable
+    {
+        _pageDisposables.Add(disposable);
+        return disposable;
+    }
+
+    private void ConfigureTrackedComponent(WowComponent component)
+    {
+        if (component is AntComponentBase ant && ant.Config is null)
+        {
+            ant.Config = _config;
+        }
+        else if (component is Web3DeclarativeComponentBase web3 && web3.Config is null)
+        {
+            web3.Config = _config;
+        }
+        else if (component is XDeclarativeComponentBase xComp && xComp.Config is null)
+        {
+            xComp.Config = _config;
+        }
+        else if (component is ChartCanvasBase chart)
+        {
+            chart.CurrentTheme = ReactiveScheduler.RunUntracked(() => _config.Theme.Value);
+        }
+    }
+
+    private void ApplyComponentListThemes(List<WowComponent> components, in ResolvedTheme theme)
+    {
+        for (var i = 0; i < components.Count; i++)
+        {
+            var comp = components[i];
+            if (comp.RootNode.IsNone || !_arena.IsAlive(comp.RootNode))
+            {
+                continue;
+            }
+
+            if (comp is IAntdThemedComponent themed)
+            {
+                themed.ApplyTheme(_arena, _config);
+            }
+            else if (comp is ChartContainer container)
+            {
+                container.ApplyTheme(_arena, in theme, _config.StyleCache);
+            }
+            else if (comp is IThemeableComponent themeable)
+            {
+                themeable.ApplyTheme(_arena, in theme, _config.StyleCache);
+            }
+        }
+    }
+
+    private static bool IsCorePage(GalleryPage page)
+        => page is not (GalleryPage.Charts or GalleryPage.Web3 or GalleryPage.AntDesignX);
+
+    private static string EcosystemKey(GalleryPage page) => page switch
+    {
+        GalleryPage.Charts => "charts",
+        GalleryPage.Web3 => "web3",
+        GalleryPage.AntDesignX => "x",
+        _ => "core"
+    };
+
+    private void SyncCoreSubTabBar()
+    {
+        if (_subTabBarHostNode.IsNone || !_arena.IsAlive(_subTabBarHostNode))
+        {
+            return;
+        }
+
+        if (!IsCorePage(_activePage))
+        {
+            UnmountCoreSubTabs();
+            _arena.ToggleClass(_subTabBarHostNode, ClassSubTabBar, false);
+            return;
+        }
+
+        _arena.ToggleClass(_subTabBarHostNode, ClassSubTabBar, true);
+        if (_coreCategoryTabs is not null)
+        {
+            _coreCategoryTabs.ActiveKey = PageKey(_activePage);
+            return;
+        }
+
+        _coreCategoryTabs = new AntTabs
+        {
+            TabType = AntTabType.Card,
+            ActiveKey = PageKey(_activePage),
+            FocusManager = _focus,
+            Items =
+            [
+                new AntTabItem { Key = "overview", Label = "Overview" },
+                new AntTabItem { Key = "general", Label = "General" },
+                new AntTabItem { Key = "layout", Label = "Layout" },
+                new AntTabItem { Key = "navigation", Label = "Navigation" },
+                new AntTabItem { Key = "data-entry", Label = "Data Entry" },
+                new AntTabItem { Key = "data-display", Label = "Data Display" },
+                new AntTabItem { Key = "feedback", Label = "Feedback" }
+            ],
+            OnChange = key => NavigateTo(ParsePage(key))
+        };
+        _coreCategoryTabs.Mount(_arena, _subTabBarHostNode);
+        if (!_coreCategoryTabs.NavNode.IsNone && _arena.IsAlive(_coreCategoryTabs.NavNode))
+        {
+            StyleResolver.SetInlineStyle(_arena, _coreCategoryTabs.NavNode, new StyleDeclaration { Margin = EdgeInsets.Zero });
+        }
+    }
+
+    private void UnmountCoreSubTabs()
+    {
+        if (_coreCategoryTabs is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!_coreCategoryTabs.RootNode.IsNone && _arena.IsAlive(_coreCategoryTabs.RootNode))
+            {
+                _coreCategoryTabs.Unmount(_arena);
+            }
+        }
+        finally
+        {
+            _coreCategoryTabs.Dispose();
+            _coreCategoryTabs = null;
+        }
     }
 
     private static string PageKey(GalleryPage page) => page switch
@@ -1271,6 +1634,9 @@ public sealed partial class GalleryApp : IDisposable
         GalleryPage.DataEntry => "data-entry",
         GalleryPage.DataDisplay => "data-display",
         GalleryPage.Feedback => "feedback",
+        GalleryPage.Charts => "charts",
+        GalleryPage.Web3 => "web3",
+        GalleryPage.AntDesignX => "x",
         _ => "overview"
     };
 
@@ -1451,6 +1817,17 @@ public sealed partial class GalleryApp : IDisposable
             .Height(220f)
             .Border(alias.LineWidth, alias.ColorBorderSecondary)
             .BorderRadius(alias.BorderRadius);
+
+        css.Rule(ClassTopTabBar)
+            .FlexColumn()
+            .Padding(new CssEdgeInsets(CssLength.Zero, CssLength.Px(16f), CssLength.Zero, CssLength.Px(16f)))
+            .Background(alias.ColorBgContainer);
+
+        css.Rule(ClassSubTabBar)
+            .FlexColumn()
+            .Padding(new CssEdgeInsets(CssLength.Px(4f), CssLength.Px(16f), CssLength.Px(4f), CssLength.Px(16f)))
+            .Background(alias.ColorBgContainer)
+            .Border(alias.LineWidth, alias.ColorBorderSecondary);
 
         return css.Build();
     }

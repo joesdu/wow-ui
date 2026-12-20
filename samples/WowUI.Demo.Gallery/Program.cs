@@ -17,7 +17,6 @@ var overlaySmoke = args.Contains("--overlay-smoke", StringComparer.OrdinalIgnore
 var themeArg = GetOptionValue(args, "--theme");
 var primaryArg = GetOptionValue(args, "--primary");
 var motionArg = GetOptionValue(args, "--motion");
-var pageArg = GetOptionValue(args, "--page");
 var scrollArg = GetOptionValue(args, "--scroll");
 var openOverlayArg = GetOptionValue(args, "--open-overlay");
 var focusInputArg = GetOptionValue(args, "--focus-input");
@@ -28,7 +27,6 @@ var screenshotDir = GetOptionValue(args, "--screenshot-dir");
 var initialMode = ParseThemeMode(themeArg);
 var initialPrimary = ParsePrimaryColor(primaryArg, initialMode);
 var initialMotion = !string.Equals(motionArg, "off", StringComparison.OrdinalIgnoreCase);
-var initialPage = GalleryApp.ParsePage(pageArg);
 var initialChromeStyle = ParseChromeStyle(chromeStyleArg);
 var initialScrollY = float.TryParse(scrollArg, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsedScroll)
     ? MathF.Max(0f, parsedScroll)
@@ -37,7 +35,7 @@ var initialScrollY = float.TryParse(scrollArg, System.Globalization.NumberStyles
 var builder = WowUIDesktopApplication.CreateSlimBuilder(args);
 // The GPU gallery and its Win32 message-driven smoke runners are Windows-only; other platforms run the headless check.
 builder.Window.Headless |= !OperatingSystem.IsWindows();
-builder.Window.Title = "WowUI — Ant Design v5/v6 Component Gallery (70 Components · .NET 11 + Vulkan Impeller)";
+builder.Window.Title = "WowUI — Ant Design Ecosystem Gallery (Core + Charts + Web3 + X · .NET 11 + Vulkan Impeller)";
 builder.Window.Width = 1360;
 builder.Window.Height = 840;
 builder.Window.MinWidth = 960f;
@@ -62,7 +60,7 @@ GalleryApp CreateGallery(WowUIDesktopSession session, bool windowed) => windowed
         session.Pipeline,
         clipboard: session.Platform.Clipboard,
         imeBridge: session.Platform.ImeBridge,
-        initialPage: initialPage,
+        initialPage: GalleryPage.Overview,
         windowController: session.Window,
         initialChromeStyle: initialChromeStyle)
     : new GalleryApp(
@@ -73,7 +71,7 @@ GalleryApp CreateGallery(WowUIDesktopSession session, bool windowed) => windowed
         session.Context.Overlays,
         session.Context.Animations,
         session.Pipeline,
-        initialPage: initialPage);
+        initialPage: GalleryPage.Overview);
 
 int RunHeadlessGallerySmoke(WowUIDesktopSession session)
 {
@@ -96,7 +94,7 @@ int RunHeadlessGallerySmoke(WowUIDesktopSession session)
     gallery.SetTheme(GalleryThemeMode.DarkCompact, ColorRgba.FromHex("#722ED1"), false);
     _ = session.RenderFrame(16.0);
 
-    // Cycle through all 7 category pages headless to confirm zero-exception mounting & layout
+    // Cycle through all 10 ecosystem pages (including all 4 Charts tabs) headless to confirm zero-exception mounting & layout
     GalleryPage[] allPages =
     [
         GalleryPage.General,
@@ -105,23 +103,38 @@ int RunHeadlessGallerySmoke(WowUIDesktopSession session)
         GalleryPage.DataEntry,
         GalleryPage.DataDisplay,
         GalleryPage.Feedback,
-        initialPage
+        GalleryPage.Charts,
+        GalleryPage.Web3,
+        GalleryPage.AntDesignX,
+        GalleryPage.Overview
     ];
     for (var i = 0; i < allPages.Length; i++)
     {
         gallery.NavigateTo(allPages[i]);
         _ = session.RenderFrame(16.0);
         gallery.SyncAfterLayout();
+
+        if (allPages[i] == GalleryPage.Charts && gallery.ChartsTabs is { } chartTabs)
+        {
+            string[] tabKeys = ["stats", "tiny", "graphs", "basic"];
+            for (var t = 0; t < tabKeys.Length; t++)
+            {
+                chartTabs.ActiveKey = tabKeys[t];
+                gallery.ApplyCurrentTheme();
+                _ = session.RenderFrame(16.0);
+                gallery.SyncAfterLayout();
+            }
+        }
     }
 
     Console.WriteLine(
-        $"[GalleryHeadless] PASS | Page={gallery.ActivePage} | PagesVerified=7/7 | Theme={gallery.ThemeMode} | TableRows={tableRows} | MountedVirtualRows={mountedRows} | ActiveArenaNodes={activeNodes} | Frame1Cmds={m1.DrawCommands} | Frame2Cmds={m2.DrawCommands}");
+        $"[GalleryHeadless] PASS | Page={gallery.ActivePage} | PagesVerified=10/10 | Theme={gallery.ThemeMode} | TableRows={tableRows} | MountedVirtualRows={mountedRows} | ActiveArenaNodes={activeNodes} | Frame1Cmds={m1.DrawCommands} | Frame2Cmds={m2.DrawCommands}");
     return 0;
 }
 
 int RunGpuGalleryWindow(WowUIDesktopSession session)
 {
-    Console.WriteLine($"=== WowUI AntD v5/v6 Gallery (Win32 + Avalonia.NImpeller Vulkan) | Page={initialPage} | Mode={initialMode} | Primary={initialPrimary.ToHex()} | Motion={initialMotion} ===");
+    Console.WriteLine($"=== WowUI AntD Ecosystem Gallery (Win32 + Avalonia.NImpeller Vulkan) | Mode={initialMode} | Primary={initialPrimary.ToHex()} | Motion={initialMotion} ===");
 
     var window = session.Window;
     var win32 = session.Platform.Window!;
@@ -183,7 +196,7 @@ int RunGpuGalleryWindow(WowUIDesktopSession session)
 
     if (clickSmoke)
     {
-        return RunClickSmoke(session, win32, backend, gallery);
+        return RunClickSmoke(session, win32, backend, gallery, screenshotDir);
     }
 
     // Per-frame gallery work: animation ticks, smoke theme switches and post-layout virtual list / overlay sync.
@@ -224,7 +237,7 @@ int RunGpuGalleryWindow(WowUIDesktopSession session)
                 gallery.ContentScrollView.ScrollTo(0f, initialScrollY, animated: false);
             }
             gallery.SyncAfterLayout();
-            gallery.UpdateHeaderTelemetry($"57 Tokens | 70 AntD | MountedRows={gallery.VirtualTable?.VirtualList?.MountedItemCount ?? 0}/10000 | Arena={arena.ActiveCount}");
+            gallery.UpdateHeaderTelemetry($"Core 102 | Charts 42 | Web3 12 | X 16 | Arena={arena.ActiveCount}");
             StyleResolver.ResolveDirtyTree(arena, root);
             pipeline.RequestFrame();
         }
@@ -247,18 +260,31 @@ int RunGpuGalleryWindow(WowUIDesktopSession session)
     var exit = session.Run();
     if (!string.IsNullOrWhiteSpace(screenshotPath) && File.Exists(screenshotPath))
     {
-        Console.WriteLine($"[GalleryScreenshot] Saved {initialMode} ({initialPage}) Vulkan GPU frame to {screenshotPath}");
+        Console.WriteLine($"[GalleryScreenshot] Saved {initialMode} ({gallery.ActivePage}) Vulkan GPU frame to {screenshotPath}");
     }
     Console.WriteLine($"[GallerySummary] Page={gallery.ActivePage} | Mode={gallery.ThemeMode} | Rendered={session.RenderedFrames} | Presented={backend.GpuPresentedFrames} | TableRows={gallery.VirtualTable?.ProcessedRows.Count ?? 0} | MountedRows={gallery.VirtualTable?.VirtualList?.MountedItemCount ?? 0} | ActiveArenaNodes={arena.ActiveCount}");
     return exit;
 }
 
-static int RunClickSmoke(WowUIDesktopSession session, Win32NativeWindow window, ImpellerRenderBackend backend, GalleryApp gallery)
+static int RunClickSmoke(WowUIDesktopSession session, Win32NativeWindow window, ImpellerRenderBackend backend, GalleryApp gallery, string? screenshotDir)
 {
     var arena = session.Arena;
     var overlays = session.Context.Overlays;
     var renderedFrames = 0;
     var result = 0;
+
+    if (!string.IsNullOrWhiteSpace(screenshotDir))
+    {
+        Directory.CreateDirectory(screenshotDir);
+    }
+
+    void SaveShot(string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(screenshotDir)) return;
+        backend.Flush();
+        Win32NativeWindow.WaitForVsync();
+        _ = window.CaptureClientAreaBmp(Path.Combine(screenshotDir, fileName));
+    }
 
     nint PackClientPoint(float logicalX, float logicalY)
     {
@@ -311,18 +337,17 @@ static int RunClickSmoke(WowUIDesktopSession session, Win32NativeWindow window, 
     }
 
     RenderFrames(3);
+    SaveShot("tab-01-core-overview-light.bmp");
 
-    SendRealWin32Click(gallery.DarkThemeButton!.RootNode, "Dark");
-    if (gallery.ThemeMode != GalleryThemeMode.Dark) { Console.Error.WriteLine("[ClickSmoke FAIL] Dark button did not switch theme."); result = 1; }
+    // 1. Switch Core sub-tabs via top CoreCategoryTabs (no CLI params)
+    SendRealWin32Click(gallery.CoreCategoryTabs!.GetTabHeaderNode("general"), "Tab:General");
+    if (gallery.ActivePage != GalleryPage.General) { Console.Error.WriteLine("[ClickSmoke FAIL] Core tab did not switch to General."); result = 1; }
 
-    SendRealWin32Click(FindByText(gallery.NavMenu!.RootNode, "General & Other"), "Menu:General");
-    if (gallery.ActivePage != GalleryPage.General) { Console.Error.WriteLine("[ClickSmoke FAIL] Sidebar did not navigate to General."); result = 1; }
+    SendRealWin32Click(gallery.CoreCategoryTabs!.GetTabHeaderNode("data-entry"), "Tab:DataEntry");
+    if (gallery.ActivePage != GalleryPage.DataEntry) { Console.Error.WriteLine("[ClickSmoke FAIL] Core tab did not switch to DataEntry."); result = 1; }
 
-    SendRealWin32Click(FindByText(gallery.NavMenu.RootNode, "Data Entry"), "Menu:DataEntry");
-    if (gallery.ActivePage != GalleryPage.DataEntry) { Console.Error.WriteLine("[ClickSmoke FAIL] Sidebar did not navigate to DataEntry."); result = 1; }
-
-    SendRealWin32Click(FindByText(gallery.NavMenu.RootNode, "Feedback"), "Menu:Feedback");
-    if (gallery.ActivePage != GalleryPage.Feedback) { Console.Error.WriteLine("[ClickSmoke FAIL] Sidebar did not navigate to Feedback."); result = 1; }
+    SendRealWin32Click(gallery.CoreCategoryTabs!.GetTabHeaderNode("feedback"), "Tab:Feedback");
+    if (gallery.ActivePage != GalleryPage.Feedback) { Console.Error.WriteLine("[ClickSmoke FAIL] Core tab did not switch to Feedback."); result = 1; }
 
     SendRealWin32Click(FindByText(gallery.ShellNode, "Open Modal"), "Open Modal");
     if (!gallery.Modal!.Open) { Console.Error.WriteLine("[ClickSmoke FAIL] Open Modal button did not open Modal."); result = 1; }
@@ -332,8 +357,41 @@ static int RunClickSmoke(WowUIDesktopSession session, Win32NativeWindow window, 
         if (gallery.Modal.Open) { Console.Error.WriteLine("[ClickSmoke FAIL] Confirm inside Modal did not close Modal."); result = 1; }
     }
 
-    SendRealWin32Click(FindByText(gallery.NavMenu.RootNode, "Overview"), "Menu:Overview");
-    if (gallery.ActivePage != GalleryPage.Overview) { Console.Error.WriteLine("[ClickSmoke FAIL] Sidebar did not return to Overview."); result = 1; }
+    // 2. Switch top-level Ecosystem AntTabs: Charts (all 4 sub-tabs) -> Web3 -> Ant Design X -> Dark Mode -> Core
+    SendRealWin32Click(gallery.EcosystemTabs!.GetTabHeaderNode("charts"), "EcosystemTab:Charts");
+    if (gallery.ActivePage != GalleryPage.Charts) { Console.Error.WriteLine("[ClickSmoke FAIL] Ecosystem tab did not switch to Charts."); result = 1; }
+    SaveShot("tab-02-charts-basic-light.bmp");
+
+    SendRealWin32Click(gallery.ChartsTabs!.GetTabHeaderNode("stats"), "ChartsSubTab:Stats");
+    if (gallery.ChartsTabs.ActiveKey != "stats") { Console.Error.WriteLine("[ClickSmoke FAIL] Charts sub-tab did not switch to stats."); result = 1; }
+    SaveShot("tab-03-charts-stats-light.bmp");
+
+    SendRealWin32Click(gallery.ChartsTabs.GetTabHeaderNode("tiny"), "ChartsSubTab:Tiny");
+    if (gallery.ChartsTabs.ActiveKey != "tiny") { Console.Error.WriteLine("[ClickSmoke FAIL] Charts sub-tab did not switch to tiny."); result = 1; }
+    SaveShot("tab-04-charts-tiny-light.bmp");
+
+    SendRealWin32Click(gallery.ChartsTabs.GetTabHeaderNode("graphs"), "ChartsSubTab:Graphs");
+    if (gallery.ChartsTabs.ActiveKey != "graphs") { Console.Error.WriteLine("[ClickSmoke FAIL] Charts sub-tab did not switch to graphs."); result = 1; }
+    SaveShot("tab-05-charts-graphs-light.bmp");
+
+    SendRealWin32Click(gallery.EcosystemTabs.GetTabHeaderNode("web3"), "EcosystemTab:Web3");
+    if (gallery.ActivePage != GalleryPage.Web3) { Console.Error.WriteLine("[ClickSmoke FAIL] Ecosystem tab did not switch to Web3."); result = 1; }
+    SaveShot("tab-06-web3-light.bmp");
+
+    SendRealWin32Click(gallery.EcosystemTabs.GetTabHeaderNode("x"), "EcosystemTab:AntDesignX");
+    if (gallery.ActivePage != GalleryPage.AntDesignX) { Console.Error.WriteLine("[ClickSmoke FAIL] Ecosystem tab did not switch to AntDesignX."); result = 1; }
+    SaveShot("tab-07-antdesignx-light.bmp");
+
+    SendRealWin32Click(gallery.DarkThemeButton!.RootNode, "Dark");
+    if (gallery.ThemeMode != GalleryThemeMode.Dark) { Console.Error.WriteLine("[ClickSmoke FAIL] Dark button did not switch theme."); result = 1; }
+    SaveShot("tab-08-antdesignx-dark.bmp");
+
+    SendRealWin32Click(gallery.EcosystemTabs.GetTabHeaderNode("core"), "EcosystemTab:Core");
+    if (gallery.ActivePage != GalleryPage.Feedback) { Console.Error.WriteLine("[ClickSmoke FAIL] Core tab did not restore last Core page (Feedback)."); result = 1; }
+
+    SendRealWin32Click(gallery.CoreCategoryTabs!.GetTabHeaderNode("overview"), "Tab:Overview");
+    if (gallery.ActivePage != GalleryPage.Overview) { Console.Error.WriteLine("[ClickSmoke FAIL] Overview tab did not switch to Overview."); result = 1; }
+    SaveShot("tab-09-core-overview-dark.bmp");
 
     backend.Flush();
     window.RequestClose();

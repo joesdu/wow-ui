@@ -800,18 +800,21 @@ public sealed class VectorPathTable
     public void Set(NodeArena arena, NodeId node, NodeVectorPathSpec? spec)
     {
         ArgumentNullException.ThrowIfNull(arena);
-        if (node.IsNone || !arena.IsAlive(node)) return;
+        if (node.IsNone) return;
 
         if (spec is null || spec.Layers.Length == 0)
         {
             if (_entries.TryGetValue(node.Index, out var existing)
                 && existing.Generation == node.Generation
-                && _entries.Remove(node.Index))
+                && _entries.Remove(node.Index)
+                && arena.IsAlive(node))
             {
                 arena.MarkDirty(node, DirtyFlags.Paint);
             }
             return;
         }
+
+        if (!arena.IsAlive(node)) return;
 
         _entries[node.Index] = (node.Generation, spec);
         arena.MarkDirty(node, DirtyFlags.Paint);

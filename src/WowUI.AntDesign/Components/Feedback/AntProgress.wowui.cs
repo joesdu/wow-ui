@@ -96,6 +96,14 @@ public partial class AntProgress
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
 
+        disposables.Add(new ActionDisposable(() =>
+        {
+            if (!_arcPathNode.IsNone)
+            {
+                VectorPathTable.TryGetFor(arena)?.Clear(arena, _arcPathNode);
+            }
+        }));
+
         disposables.Add(new ReactiveEffect(() =>
         {
             _ = Type;

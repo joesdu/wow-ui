@@ -615,6 +615,8 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
                     {
                         var t = ChartToken;
                         s.FlexColumn()
+                         .Width(Width)
+                         .Height(Height)
                          .Background(t.PlotBackgroundColor)
                          .BorderRadius(MathF.Max(2f, t.BorderRadius - 2f));
                     })
@@ -655,6 +657,7 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
                             var plot = _plotBoundsSig.Value;
                             var rightPad = MathF.Max(0f, Width - plot.Right);
                             s.FlexRow()
+                             .Width(Width)
                              .AlignCenter()
                              .Padding(new CssEdgeInsets(CssLength.Zero, CssLength.Px(rightPad), CssLength.Zero, CssLength.Px(plot.Left)));
                         })
@@ -855,9 +858,31 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
     /// </summary>
     private sealed class ChartOverlaySurface(ChartCanvasBase owner) : WowComponent
     {
+        private NodeArena? _mountedArena;
+
+        protected override void OnMounted()
+        {
+            base.OnMounted();
+            if (_mountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+            {
+                var stage = arena.GetTopology(RootNode).Parent;
+                if (!stage.IsNone && arena.IsAlive(stage))
+                {
+                    LayoutStyleTable.Edit(arena, stage).Position = PositionType.Relative;
+                }
+            }
+        }
+
+        protected override void OnUnmounting()
+        {
+            _mountedArena = null;
+            base.OnUnmounting();
+        }
+
         protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
         {
             var arena = ctx.Arena;
+            _mountedArena = arena;
             var scheduler = ReactiveScheduler.Current;
             var overlayRoot = ctx.CreateElement(ElementTag.Div, "chart-text-overlay");
             arena.SetBoundaries(overlayRoot, NodeBoundaryFlags.IgnoreHitTest);
@@ -892,6 +917,10 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
                 }
 
                 var stageNow = owner._stageRef.Current;
+                if (stageNow.IsNone || !arena.IsAlive(stageNow))
+                {
+                    stageNow = arena.GetTopology(overlayRoot).Parent;
+                }
                 if (!stageNow.IsNone && arena.IsAlive(stageNow))
                 {
                     LayoutStyleTable.Edit(arena, stageNow).Position = PositionType.Relative;

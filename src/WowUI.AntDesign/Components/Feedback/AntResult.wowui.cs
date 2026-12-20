@@ -64,6 +64,15 @@ public partial class AntResult
     {
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
+
+        disposables.Add(new ActionDisposable(() =>
+        {
+            if (!_illustrationNode.IsNone)
+            {
+                VectorPathTable.TryGetFor(arena)?.Clear(arena, _illustrationNode);
+            }
+        }));
+
         disposables.Add(new ReactiveEffect(() =>
         {
             _ = Status;

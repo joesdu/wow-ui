@@ -1,5 +1,9 @@
 using System.Globalization;
+using System.Numerics;
 using WowUI.AntDesign;
+using WowUI.AntDesign.Charts;
+using WowUI.AntDesign.Web3;
+using WowUI.AntDesign.X;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Layout;
@@ -14,9 +18,9 @@ public sealed partial class GalleryApp
     {
         MountPageBanner(
             host,
-            "Ant Design v5 / v6 Overview",
-            "70 components (102 .wowui types) · 57 [DesignToken] structs · Pure-C# Native AOT + Vulkan GPU",
-            "70 / 70 Complete");
+            "Ant Design Ecosystem Overview",
+            "70 Core AntD (102 .wowui) · 42 Charts + Container · 12 Web3 + Provider · 16 X AI + Provider · Pure-C# Native AOT + Vulkan GPU",
+            "Full Ecosystem");
 
         // Row 1: Basic highlights + Form & Controls highlights
         var topRow = Track(new AntRow
@@ -59,6 +63,21 @@ public sealed partial class GalleryApp
             ]
         });
         bottomRow.Mount(_arena, host);
+
+        // Row 4: Ecosystem Live Previews (Charts, Web3, Ant Design X)
+        var ecosystemRow = Track(new AntRow
+        {
+            GutterHorizontal = 14f,
+            GutterVertical = 14f,
+            Wrap = false,
+            Children =
+            [
+                Track(new AntCol { Span = 8, Children = [BuildOverviewChartsCard()] }),
+                Track(new AntCol { Span = 8, Children = [BuildOverviewWeb3Card()] }),
+                Track(new AntCol { Span = 8, Children = [BuildOverviewXCard()] })
+            ]
+        });
+        ecosystemRow.Mount(_arena, host);
     }
 
     private AntCard BuildOverviewBasicCard()
@@ -543,18 +562,21 @@ public sealed partial class GalleryApp
                             Bordered = true,
                             Split = true,
                             Size = AntListSize.Small,
-                            HeaderText = "Ant Design v5/v6 Full Coverage (70 Components · 102 .wowui)",
+                            HeaderText = "Ant Design Full Ecosystem Coverage (Core 102 + Charts 42 + Web3 12 + X 16)",
                             KeySelector = static s => s,
                             TextSelector = static s => s,
                             Items =
                             [
-                                "General (4): Button, FloatButton, Icon (86 GPU Vectors), Typography",
+                                "General (4): Button, FloatButton, Icon (86 AntD + 2,199 Lucide), Typography",
                                 "Layout (7): Divider, Flex, Grid, Layout, Masonry, Space, Splitter",
                                 "Navigation (7): Anchor, Breadcrumb, Dropdown, Menu, Pagination, Steps, Tabs",
                                 "Data Entry (18): AutoComplete, Cascader, Checkbox, ColorPicker, DatePicker, Form, Input, InputNumber, Mentions, Radio, Rate, Select, Slider, Switch, TimePicker, Transfer, TreeSelect, Upload",
                                 "Data Display (20): Avatar, Badge, Calendar, Card, Carousel, Collapse, Descriptions, Empty, Image, List, Popover, QRCode, Segmented, Statistic, Table, Tag, Timeline, Tooltip, Tour, Tree",
                                 "Feedback (11): Alert, Drawer, Message, Modal, Notification, Popconfirm, Progress, Result, Skeleton, Spin, Watermark",
-                                "Other (3): Affix, App, ConfigProvider"
+                                "Other (3): Affix, App, ConfigProvider",
+                                "Charts (42 + Container): 28 Plot Families (33 Classes), 8 Relation Graphs, DotMap, ChartContainer",
+                                "Web3 (12 + Provider): ConnectButton/Modal, Connector, Address, BrowserLink, CryptoPrice/Input, TokenSelect, Swap, PayPanel, NftImage/Card",
+                                "Ant Design X (16 + Provider): Welcome, Prompts, Conversations, Bubble/List, Sender, Suggestion, Attachments, FileCard, Think, ThoughtChain, Sources, Actions, Notification, CodeHighlighter, Mermaid"
                             ]
                         });
                         catalog.Mount(tctx.Arena, tparent, tbefore);
@@ -732,6 +754,177 @@ public sealed partial class GalleryApp
                             Children = [_segmented, _rate, _slider]
                         }),
                         _pagination
+                    ]
+                });
+                stack.Mount(ctx.Arena, parent, before);
+            }
+        });
+    }
+
+    private AntCard BuildOverviewChartsCard()
+    {
+        return Track(new AntCard
+        {
+            Title = "Charts · 42 GPU Plots",
+            Bordered = true,
+            Hoverable = true,
+            Size = AntCardSize.Small,
+            Extra = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag _) =>
+            {
+                Track(new AntButton
+                {
+                    Text = "Explore →",
+                    Type = AntButtonType.Link,
+                    Size = AntButtonSize.Small,
+                    Animations = _animations,
+                    OnClick = () => NavigateTo(GalleryPage.Charts)
+                }).Mount(ctx.Arena, parent, before);
+            },
+            DefaultSlot = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag _) =>
+            {
+                double[] sparkline = [18.0, 26.0, 22.0, 34.0, 31.0, 46.0, 42.0, 54.0];
+                var stack = Track(new AntSpace
+                {
+                    Direction = AntSpaceDirection.Vertical,
+                    Size = AntSpaceSize.Small,
+                    Children =
+                    [
+                        Track(new AntSpace
+                        {
+                            Size = AntSpaceSize.Small,
+                            Align = AntSpaceAlign.Center,
+                            Wrap = false,
+                            Children =
+                            [
+                                Track(new TinyAreaChart { Width = 104f, Height = 48f, Data = sparkline, Smooth = true }),
+                                Track(new TinyColumnChart { Width = 92f, Height = 48f, Data = sparkline }),
+                                Track(new TinyRingChart { Width = 48f, Height = 48f, Percent = 0.84 })
+                            ]
+                        }),
+                        Track(new AntSpace
+                        {
+                            Size = AntSpaceSize.Small,
+                            Wrap = true,
+                            Children =
+                            [
+                                Track(new AntTag { Text = "28 Plot Families", Color = AntTagColor.Primary }),
+                                Track(new AntTag { Text = "8 Relation Graphs", Color = AntTagColor.Success }),
+                                Track(new AntTag { Text = "DotMap", Color = AntTagColor.Warning })
+                            ]
+                        })
+                    ]
+                });
+                stack.Mount(ctx.Arena, parent, before);
+            }
+        });
+    }
+
+    private AntCard BuildOverviewWeb3Card()
+    {
+        return Track(new AntCard
+        {
+            Title = "Web3 · 12 Multi-Chain UIs",
+            Bordered = true,
+            Hoverable = true,
+            Size = AntCardSize.Small,
+            Extra = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag _) =>
+            {
+                Track(new AntButton
+                {
+                    Text = "Explore →",
+                    Type = AntButtonType.Link,
+                    Size = AntButtonSize.Small,
+                    Animations = _animations,
+                    OnClick = () => NavigateTo(GalleryPage.Web3)
+                }).Mount(ctx.Arena, parent, before);
+            },
+            DefaultSlot = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag _) =>
+            {
+                var stack = Track(new AntSpace
+                {
+                    Direction = AntSpaceDirection.Vertical,
+                    Size = AntSpaceSize.Small,
+                    Children =
+                    [
+                        Track(new Web3Address
+                        {
+                            Address = "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+                            Ellipsis = true,
+                            Copyable = true,
+                            Clipboard = _clipboard,
+                            OnCopy = _ => _messageApi?.Success("Copied EVM address")
+                        }),
+                        Track(new Web3CryptoPrice
+                        {
+                            Value = BigInteger.Parse("2500000000000000000", CultureInfo.InvariantCulture),
+                            Decimals = 18,
+                            Symbol = "ETH",
+                            Fixed = 4,
+                            FiatUnitPriceUsd = 3200m,
+                            ShowFiat = true
+                        }),
+                        Track(new AntSpace
+                        {
+                            Size = AntSpaceSize.Small,
+                            Wrap = true,
+                            Children =
+                            [
+                                Track(new AntTag { Text = "EVM · Solana · BTC", Color = AntTagColor.Primary }),
+                                Track(new AntTag { Text = "Swap & PayPanel", Color = AntTagColor.Success })
+                            ]
+                        })
+                    ]
+                });
+                stack.Mount(ctx.Arena, parent, before);
+            }
+        });
+    }
+
+    private AntCard BuildOverviewXCard()
+    {
+        return Track(new AntCard
+        {
+            Title = "Ant Design X · 16 AI UIs",
+            Bordered = true,
+            Hoverable = true,
+            Size = AntCardSize.Small,
+            Extra = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag _) =>
+            {
+                Track(new AntButton
+                {
+                    Text = "Explore →",
+                    Type = AntButtonType.Link,
+                    Size = AntButtonSize.Small,
+                    Animations = _animations,
+                    OnClick = () => NavigateTo(GalleryPage.AntDesignX)
+                }).Mount(ctx.Arena, parent, before);
+            },
+            DefaultSlot = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag _) =>
+            {
+                var stack = Track(new AntSpace
+                {
+                    Direction = AntSpaceDirection.Vertical,
+                    Size = AntSpaceSize.Small,
+                    Children =
+                    [
+                        Track(new XBubble
+                        {
+                            Placement = XBubblePlacement.Start,
+                            Variant = XBubbleVariant.Filled,
+                            Avatar = "AI",
+                            Content = "SSE streaming, ThoughtChain, Code & Mermaid."
+                        }),
+                        Track(new AntSpace
+                        {
+                            Size = AntSpaceSize.Small,
+                            Wrap = true,
+                            Children =
+                            [
+                                Track(new AntTag { Text = "XChatController", Color = AntTagColor.Primary }),
+                                Track(new AntTag { Text = "Mermaid GPU", Color = AntTagColor.Success }),
+                                Track(new AntTag { Text = "RAG Sources", Color = AntTagColor.Warning })
+                            ]
+                        })
                     ]
                 });
                 stack.Mount(ctx.Arena, parent, before);

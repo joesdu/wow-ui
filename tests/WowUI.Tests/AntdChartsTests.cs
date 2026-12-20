@@ -1619,6 +1619,81 @@ public sealed class AntdChartsTests
         return false;
     }
 
+    [Fact]
+    public void ChartOverlaySurface_InitialMountWithoutThemeChange_AnchorsAnnotationsInsideExactStageBounds()
+    {
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var arena = new NodeArena();
+        var root = CreateRootNode(arena, 800f, 900f);
+        var styleCache = new StyleSheetCache();
+        var layout = new FlexLayoutEngine();
+
+        // Push the chart down by 400px inside a wider 700px container so any Static-position escape
+        // to the viewport origin or width stretching mismatch is immediately exposed.
+        var spacer = arena.CreateNode(ElementTag.Div, "TopSpacer");
+        ref var spacerLayout = ref arena.GetLayoutSpec(spacer);
+        spacerLayout.Height = 400f;
+        spacerLayout.HasExplicitHeight = true;
+        arena.AppendChild(root, spacer);
+
+        var wrapper = arena.CreateNode(ElementTag.Div, "WideWrapper");
+        ref var wrapLayout = ref arena.GetLayoutSpec(wrapper);
+        wrapLayout.Width = 700f;
+        wrapLayout.HasExplicitWidth = true;
+        arena.AppendChild(root, wrapper);
+
+        using var gauge = new GaugeChart
+        {
+            Title = "Initial Mount Stage Anchor",
+            Width = 320f,
+            Height = 200f,
+            Percent = 0.72,
+            RangeStops = SampleGaugeStops
+        };
+        gauge.Mount(arena, wrapper);
+        // Intentionally call ApplyTheme with the SAME default LightTheme so _themeSig does NOT change.
+        gauge.ApplyTheme(arena, in LightTheme, styleCache);
+        DrainScheduler(scheduler);
+
+        layout.ComputeLayout(arena, root, 800f, 900f);
+
+        var stage = FindFirstDescendant(arena, gauge.RootNode, ElementTag.Div, "wow-chart-stage");
+        Assert.False(stage.IsNone);
+        Assert.Equal(PositionType.Relative, LayoutStyleTable.For(arena).Get(arena, stage).Position);
+
+        var stageBox = arena.GetBoxModel(stage).BorderBox;
+        Assert.Equal(320f, stageBox.Width, precision: 1);
+        Assert.Equal(200f, stageBox.Height, precision: 1);
+        Assert.True(stageBox.Y >= 400f, $"Expected stage below 400px spacer, got Y={stageBox.Y}.");
+
+        var annotationCount = 0;
+        void VerifyAnnotations(NodeId node)
+        {
+            if (node.IsNone || !arena.IsAlive(node)) return;
+            if (string.Equals(arena.GetDebugName(node), "chart-ann", StringComparison.Ordinal))
+            {
+                annotationCount++;
+                var annBox = arena.GetBoxModel(node).BorderBox;
+                Assert.InRange(annBox.X, stageBox.X - 2f, stageBox.Right + 2f);
+                Assert.InRange(annBox.Y, stageBox.Y - 2f, stageBox.Bottom + 2f);
+                Assert.True(annBox.Right <= stageBox.Right + 2f, $"Annotation right {annBox.Right} overflowed stage right {stageBox.Right}.");
+            }
+            var ch = arena.GetTopology(node).FirstChild;
+            while (!ch.IsNone)
+            {
+                VerifyAnnotations(ch);
+                ch = arena.GetTopology(ch).NextSibling;
+            }
+        }
+        VerifyAnnotations(stage);
+        Assert.True(annotationCount > 0, "Expected at least one chart-ann overlay node inside GaugeChart stage.");
+
+        gauge.Unmount(arena);
+        DrainScheduler(scheduler);
+        Assert.Equal(0, VectorPathTable.TryGetFor(arena)?.Count ?? 0);
+    }
+
     private sealed class ChartCardHost(
         ChartCanvasBase chart,
         string title,

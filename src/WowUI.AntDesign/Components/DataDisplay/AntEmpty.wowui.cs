@@ -37,6 +37,15 @@ public partial class AntEmpty
     {
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
+
+        disposables.Add(new ActionDisposable(() =>
+        {
+            if (!_imageNode.IsNone)
+            {
+                VectorPathTable.TryGetFor(arena)?.Clear(arena, _imageNode);
+            }
+        }));
+
         disposables.Add(new ReactiveEffect(() =>
         {
             _ = ImagePreset;

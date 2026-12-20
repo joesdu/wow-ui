@@ -88,6 +88,11 @@ public sealed class GalleryInputRouter
         else if (!hit.IsNone && _arena.IsAlive(hit))
         {
             _arena.DispatchEvent(new RoutedEvent(EventKind.PointerMove, hit) { PointerX = lx, PointerY = ly });
+            if (hit == _hoveredNode && _arena.GetTag(hit) == ElementTag.Path)
+            {
+                StyleResolver.ResolveDirtyTree(_arena, _root);
+                _pipeline.RequestFrame();
+            }
         }
 
         if (hit != _hoveredNode)
