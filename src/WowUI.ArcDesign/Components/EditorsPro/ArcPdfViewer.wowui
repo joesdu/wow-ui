@@ -398,7 +398,7 @@
 .arc-pdf-canvas {
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   flex-grow: 1;
   padding: {token.Space4};
   overflow-x: scroll;
@@ -424,6 +424,7 @@
   display: flex;
   flex-direction: column;
   min-height: 240px;
+  margin: 0px auto;
   padding: {token.Space6};
   gap: {token.Space3};
   background: {token.Surface};

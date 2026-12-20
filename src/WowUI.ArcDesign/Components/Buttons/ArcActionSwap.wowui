@@ -68,12 +68,6 @@
     opacity: {token.DisabledOpacity};
   }
 
-  &.arc-action-swap-swapped {
-    background: {token.ActiveBg};
-    border-color: {token.ActiveColor};
-    color: {token.ActiveColor};
-  }
-
   &.arc-action-swap-primary {
     background: {token.PrimaryBg};
     border-color: {token.PrimaryBg};
@@ -103,6 +97,12 @@
     &:hover {
       background: {token.OutlineBgHover};
     }
+  }
+
+  &.arc-action-swap-swapped {
+    background: {token.ActiveBg};
+    border-color: {token.ActiveColor};
+    color: {token.ActiveColor};
   }
 
   &.arc-action-swap-sm {

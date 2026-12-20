@@ -16,14 +16,14 @@
   return (
     <div class="arc-cascader"
          class:arc-cascader-open={Open}
-         class:arc-cascader-disabled={Disabled}>
+         class:arc-cascader-disabled={Disabled}
+         onKeyDown={HandleKeyDown}>
       <button ref={_triggerNode}
               class="arc-cascader-trigger"
               class:arc-cascader-open={Open}
               state:disabled={Disabled}
-              tabindex={Disabled ? -1 : 0}
-              onClick={HandleTriggerClick}
-              onKeyDown={HandleKeyDown}>
+              tabindex={Disabled ? (int?)null : 0}
+              onClick={HandleTriggerClick}>
         <text class="arc-cascader-value" class:arc-cascader-placeholder={!HasSelection}>{DisplayText}</text>
         <div class="arc-cascader-suffix">
           @if (AllowClear && !Disabled && HasSelection) {
@@ -145,6 +145,9 @@
 .arc-cascader-popup {
   display: flex;
   flex-direction: row;
+  position: absolute;
+  top: 100%;
+  left: 0px;
   padding: {token.Global.Space1};
   gap: {token.Global.Space1};
   background: {token.DropdownBg};

@@ -20,6 +20,7 @@ public partial class ArcMagnifyDock
         ColorRgba TileBg);
 
     private readonly ArcScopedState<int> _themeRev = new(0);
+    private NodeId _tooltipNode = NodeId.None;
 
     /// <summary>Sanitized peak magnification factor clamped to <c>[1.0, 2.2]</c>.</summary>
     public float EffectiveMagnificationScale
@@ -130,6 +131,10 @@ public partial class ArcMagnifyDock
             _ = HoveredIndex;
             _ = ActiveKey;
             _ = MagnificationScale;
+            if (!_tooltipNode.IsNone && arena.IsAlive(_tooltipNode))
+            {
+                arena.SetBoundaries(_tooltipNode, arena.GetBoundaries(_tooltipNode) | NodeBoundaryFlags.IgnoreHitTest);
+            }
             SyncSemantics(arena, rootNode);
         }, scheduler));
 

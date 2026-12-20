@@ -1,5 +1,6 @@
 using System.Globalization;
 using WowUI.Core;
+using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -23,6 +24,10 @@ public partial class ArcFileDropzone
     private readonly ArcScopedState<bool> _dragActive = new(false);
     private readonly ArcScopedState<string?> _validationError = new(null);
     private IReadOnlyList<ArcUploadedFile>? _lastSyncedFiles;
+    private ReactiveScheduler? _mountedScheduler;
+
+    /// <summary>Optional file dialog service used when clicking browse with no <see cref="OnBrowseRequest"/> handler.</summary>
+    public IFileDialogService? FileDialogService { get; set; }
 
     /// <summary>Currently managed files in the dropzone.</summary>
     public IReadOnlyList<ArcUploadedFile> CurrentFiles => _localFiles.Value;
@@ -170,6 +175,8 @@ public partial class ArcFileDropzone
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
         var scheduler = ReactiveScheduler.Current;
+        _mountedScheduler = scheduler;
+        disposables.Add(new ActionDisposable(() => _mountedScheduler = null));
         disposables.Add(new ReactiveEffect(() =>
         {
             var next = Files;
@@ -198,12 +205,82 @@ public partial class ArcFileDropzone
     private void HandleBrowseClick()
     {
         if (Disabled) return;
-        OnBrowseRequest?.Invoke();
+        if (OnBrowseRequest is not null)
+        {
+            OnBrowseRequest.Invoke();
+            return;
+        }
+        var svc = FileDialogService ?? FileDialogAmbient.TryGet(MountedArena);
+        if (svc is { IsSupported: true })
+        {
+            UiAsyncRuntime.ObserveTask(BrowseFilesAsync(svc));
+        }
     }
 
-    private void HandleZoneEnter()
+    private async Task BrowseFilesAsync(IFileDialogService service)
     {
-        if (!Disabled) _dragActive.Value = true;
+        var acceptStr = AcceptExtensions is { Count: > 0 } exts ? string.Join(",", exts) : null;
+        var picked = await service.ShowOpenFileDialogAsync(new OpenFileDialogOptions
+        {
+            AllowMultiple = Multiple,
+            Filters = FileDialogFilter.FromAcceptString(acceptStr)
+        }).ConfigureAwait(false);
+        if (picked.Count == 0) return;
+
+        var incoming = new ArcUploadedFile[picked.Count];
+        for (var i = 0; i < picked.Count; i++)
+        {
+            var f = picked[i];
+            var name = !string.IsNullOrWhiteSpace(f.Name) ? f.Name : Path.GetFileName(f.Path);
+            incoming[i] = new ArcUploadedFile($"file-{Guid.NewGuid():N}", name, f.SizeBytes, null);
+        }
+
+        if (_mountedScheduler is { } sched && !sched.CheckAccess())
+        {
+            sched.PostToFrame(() => _ = AddFiles(incoming));
+        }
+        else
+        {
+            _ = AddFiles(incoming);
+        }
+    }
+
+    private void HandleDragEnter(RoutedEvent evt)
+    {
+        if (Disabled || evt.DataTransfer is not { HasFiles: true } dt) return;
+        _dragActive.Value = true;
+        dt.DropEffect = DragDropEffect.Copy;
+        evt.PreventDefault();
+    }
+
+    private void HandleDragOver(RoutedEvent evt)
+    {
+        if (Disabled || evt.DataTransfer is not { HasFiles: true } dt)
+        {
+            _dragActive.Value = false;
+            return;
+        }
+        _dragActive.Value = true;
+        dt.DropEffect = DragDropEffect.Copy;
+        evt.PreventDefault();
+        evt.StopPropagation();
+    }
+
+    private void HandleDrop(RoutedEvent evt)
+    {
+        _dragActive.Value = false;
+        if (Disabled || evt.DataTransfer is not { HasFiles: true } dt) return;
+        var incoming = new ArcUploadedFile[dt.Files.Count];
+        for (var i = 0; i < dt.Files.Count; i++)
+        {
+            var f = dt.Files[i];
+            var name = !string.IsNullOrWhiteSpace(f.Name) ? f.Name : Path.GetFileName(f.Path);
+            incoming[i] = new ArcUploadedFile($"drop-{Guid.NewGuid():N}", name, f.SizeBytes, f.ContentType);
+        }
+        _ = AddFiles(incoming);
+        dt.DropEffect = DragDropEffect.Copy;
+        evt.PreventDefault();
+        evt.StopPropagation();
     }
 
     private void HandleZoneLeave() => _dragActive.Value = false;

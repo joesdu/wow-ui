@@ -136,6 +136,10 @@ public partial class ArcAvatarUpload
     public void Remove()
     {
         if (Disabled || Uploading || !HasImage) return;
+        if (OnRemove is null)
+        {
+            ImageUrl = null;
+        }
         OnRemove?.Invoke();
     }
 
@@ -146,10 +150,21 @@ public partial class ArcAvatarUpload
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
-        _mountedScheduler = WowUI.Reactive.ReactiveScheduler.Current;
+        var arena = ctx.Arena;
+        var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
+        _mountedScheduler = scheduler;
         disposables.Add(new ActionDisposable(() => _mountedScheduler = null));
-        ApplyRootSemantics(ctx.Arena, rootNode, role: SemanticsRole.Group, name: "Avatar Upload", isEnabled: !Disabled);
-        BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+        disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
+        {
+            var url = ImageUrl;
+            if (!_imageNode.IsNone && arena.IsAlive(_imageNode))
+            {
+                arena.SetText(_imageNode, url ?? string.Empty);
+                arena.MarkDirty(_imageNode, DirtyFlags.Paint);
+            }
+        }, scheduler));
+        ApplyRootSemantics(arena, rootNode, role: SemanticsRole.Group, name: "Avatar Upload", isEnabled: !Disabled);
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
 
     protected override void RegisterOwnStyleSheet(

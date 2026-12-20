@@ -243,23 +243,27 @@ public static class OverlayPositioner
         }
 
         var rect = arena.GetBoxModel(node).BorderBox;
-        if (!LayoutStyleTable.TryGetTable(arena, out var extTable) || extTable is null)
-        {
-            return rect;
-        }
+        ref var selfVis = ref arena.GetVisualStyle(node);
+        var x = rect.X + selfVis.TranslateX;
+        var y = rect.Y + selfVis.TranslateY;
 
-        if (extTable.TryGetOverflowAndScroll(node, out _, out _, out _, out _, out var selfPos)
+        LayoutStyleTable.TryGetTable(arena, out var extTable);
+        if (extTable is not null
+            && extTable.TryGetOverflowAndScroll(node, out _, out _, out _, out _, out var selfPos)
             && selfPos == PositionType.Fixed)
         {
-            return rect;
+            return new LayoutRect(x, y, rect.Width, rect.Height);
         }
 
-        var x = rect.X;
-        var y = rect.Y;
         var parent = arena.GetTopology(node).Parent;
         while (!parent.IsNone && arena.IsAlive(parent))
         {
-            if (extTable.TryGetOverflowAndScroll(parent, out _, out _, out var scrollX, out var scrollY, out var parentPos))
+            ref var parentVis = ref arena.GetVisualStyle(parent);
+            x += parentVis.TranslateX;
+            y += parentVis.TranslateY;
+
+            if (extTable is not null
+                && extTable.TryGetOverflowAndScroll(parent, out _, out _, out var scrollX, out var scrollY, out var parentPos))
             {
                 x -= scrollX;
                 y -= scrollY;

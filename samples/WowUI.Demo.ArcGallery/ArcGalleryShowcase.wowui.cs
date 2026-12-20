@@ -1,29 +1,70 @@
 using System.Globalization;
 using WowUI.ArcDesign;
+using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
+using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
 
 namespace WowUI.Demo.ArcGallery;
 
-/// <summary>Category pages available in <see cref="ArcGalleryShowcase"/>.</summary>
-public enum ArcGalleryPage : byte
-{
-    Overview = 0,
-    Charts = 1,
-    Workspace = 2,
-    Editors = 3,
-    AiSpecial = 4,
-    BlocksMobile = 5
-}
-
 public partial class ArcGalleryShowcase
 {
-    private readonly Signal<int> _clicks = new(0);
+    private readonly ArcScopedState<int> _interactions = new(0);
+    private readonly ArcScopedState<string> _lastInteraction = new("Hover any chart for floating data tooltip · Click any control");
+    private readonly ArcScopedState<string> _searchQuery = new(string.Empty);
     private readonly ArcScopedState<string> _targetFpsLabel = new("VSync");
     private readonly ArcScopedState<bool> _isCustomFps = new(false);
     private readonly ArcScopedState<string> _executionModeLabel = new("DualThread");
     private readonly ArcScopedState<bool> _isSingleThreaded = new(false);
+
+    private NodeId _sidebarScrollNode = NodeId.None;
+    private NodeId _mainScrollNode = NodeId.None;
+    private NodeId _catalogHostNode = NodeId.None;
+    private ArcBarChart? _overviewBarChart;
+    private DisposableBag _catalogDisposables;
+    private readonly List<WowComponent> _mountedCatalogCards = new(32);
+
+    /// <summary>Ambient <see cref="PortalOverlayManager"/> injected by the desktop host for modals, drawers, sheets, and tooltips.</summary>
+    public PortalOverlayManager? OverlayManager { get; set; }
+
+    /// <summary>Platform clipboard injected by the desktop host for <see cref="ArcCopyButton"/> and editors.</summary>
+    public IClipboard? Clipboard { get; set; }
+
+    /// <summary>Overview featured <see cref="ArcBarChart"/> instance for smoke verification.</summary>
+    public ArcBarChart? OverviewBarChart => _overviewBarChart;
+
+    /// <summary>Total recorded user interactions across all mounted components.</summary>
+    public int InteractionCount => _interactions.Value;
+
+    /// <summary>Most recent live interaction event description.</summary>
+    public string LastInteraction => _lastInteraction.Value;
+
+    /// <summary>Currently mounted catalog card components on the active category/search page.</summary>
+    public IReadOnlyList<WowComponent> MountedCatalogCards => _mountedCatalogCards;
+
+    /// <summary>Live search query filtering all 276 components.</summary>
+    public string SearchQuery
+    {
+        get => _searchQuery.Value;
+        set => _searchQuery.Value = value ?? string.Empty;
+    }
+
+    private bool IsSearchActive => !string.IsNullOrWhiteSpace(_searchQuery.Value);
+
+    public IReadOnlyList<ArcGalleryCategoryInfo> SidebarCategories => ArcComponentCatalog.Categories;
+
+    public IReadOnlyList<ArcGalleryCategoryInfo> JumpCategories
+    {
+        get
+        {
+            var all = ArcComponentCatalog.Categories;
+            var result = new ArcGalleryCategoryInfo[all.Count - 1];
+            for (var i = 1; i < all.Count; i++) result[i - 1] = all[i];
+            return result;
+        }
+    }
 
     public IReadOnlyList<ArcSegmentedOption> ViewOptions { get; } =
     [
@@ -34,12 +75,12 @@ public partial class ArcGalleryShowcase
 
     public IReadOnlyList<ArcChartPoint> BarPoints { get; } =
     [
-        new("Core", 150),
-        new("Adv", 10),
-        new("Dock", 15),
-        new("Pro", 9),
-        new("Spec", 50),
-        new("Blk", 32)
+        new("Core", 160),
+        new("Charts", 23),
+        new("Dock/Pro", 28),
+        new("Special", 28),
+        new("AI", 22),
+        new("Blk/Mob", 32)
     ];
 
     public IReadOnlyList<ArcChartPoint> DonutSlices { get; } =
@@ -50,206 +91,29 @@ public partial class ArcGalleryShowcase
         new("Blocks/Mob", 32)
     ];
 
-    public IReadOnlyList<string> RadarAxes { get; } = ["AOT", "GPU", "Density", "Tokens", "Motion", "A11y"];
-
-    public IReadOnlyList<ArcChartSeries> RadarSeries { get; } =
-    [
-        new("ArcDesign", [98, 96, 95, 99, 92, 94]),
-        new("Baseline", [72, 78, 64, 70, 75, 68])
-    ];
-
-    public ArcSunburstNode SunburstRoot { get; } = new(
-        "ArcDesign",
-        0,
-        [
-            new ArcSunburstNode("Core", 0, [new("Buttons", 20), new("Inputs", 20), new("Selects", 20)]),
-            new ArcSunburstNode("Data", 0, [new("Charts", 23), new("Tables", 10), new("Cards", 20)]),
-            new ArcSunburstNode("Pro", 0, [new("AI", 22), new("Special", 28), new("Blocks", 32)])
-        ]);
-
-    public IReadOnlyList<ArcChartPoint> FunnelStages { get; } =
-    [
-        new("Visit", 1000),
-        new("Trial", 640),
-        new("Active", 420),
-        new("Deploy", 290)
-    ];
-
-    public IReadOnlyList<ArcSankeyNode> SankeyNodes { get; } =
-    [
-        new("tokens", "OKLCH", 0),
-        new("less", "C+D LESS", 0),
-        new("style", "StyleIR", 1),
-        new("gpu", "Impeller", 2),
-        new("wasm", "Skwasm", 2)
-    ];
-
-    public IReadOnlyList<ArcSankeyLink> SankeyLinks { get; } =
-    [
-        new("tokens", "style", 60),
-        new("less", "style", 40),
-        new("style", "gpu", 70),
-        new("style", "wasm", 30)
-    ];
-
-    public IReadOnlyList<ArcDataGridColumn> GridColumns { get; } =
-    [
-        new("pkg", "Package", 260f),
-        new("count", "Components", 150f, Numeric: true, Align: ArcDataGridColumnAlign.Right),
-        new("radius", "Control Radius", 180f),
-        new("aot", "Native AOT", 180f)
-    ];
-
-    public IReadOnlyList<ArcDataGridRow> GridRows { get; } =
-    [
-        new("1", new Dictionary<string, string> { ["pkg"] = "Core 27 Groups", ["count"] = "160", ["radius"] = "6px / 4px", ["aot"] = "0 IL warn" }),
-        new("2", new Dictionary<string, string> { ["pkg"] = "AdvancedCharts + Grid", ["count"] = "10", ["radius"] = "8px / 6px", ["aot"] = "0 IL warn" }),
-        new("3", new Dictionary<string, string> { ["pkg"] = "Dock / Flow / Ribbon", ["count"] = "15", ["radius"] = "6px / 4px", ["aot"] = "0 IL warn" }),
-        new("4", new Dictionary<string, string> { ["pkg"] = "Special + AI + Blocks", ["count"] = "91", ["radius"] = "6px / 4px", ["aot"] = "0 IL warn" })
-    ];
-
-    public IReadOnlyList<ArcRibbonCommandItem> QuickAccessItems { get; } =
-    [
-        new("save", "Save", ArcIconName.Download),
-        new("undo", "Undo", ArcIconName.Undo2),
-        new("redo", "Redo", ArcIconName.Redo2)
-    ];
-
-    public IReadOnlyList<ArcRibbonTabModel> RibbonTabs { get; } =
-    [
-        new("home", "Home",
-        [
-            new("clip", "Clipboard", [new("paste", "Paste", ArcIconName.ClipboardPaste, ArcRibbonButtonSize.Large), new("copy", "Copy", ArcIconName.Copy)]),
-            new("theme", "Theme", [new("antd", "AntD Radius", ArcIconName.Sparkles, ArcRibbonButtonSize.Large, Active: true), new("compact", "Compact", ArcIconName.SlidersHorizontal)])
-        ]),
-        new("view", "View",
-        [
-            new("layout", "Workspace", [new("split", "Split", ArcIconName.Columns2, ArcRibbonButtonSize.Large)])
-        ])
-    ];
-
-    public IReadOnlyList<ArcDockGroupModel> DockGroups { get; } =
-    [
-        new("editor",
-        [
-            new("app", "App.wowui", ArcIconName.FileCode, Modified: true, ContentText: "@component App() {\n  return <ArcCard Title=\"Live\" />;\n}"),
-            new("tokens", "Tokens.cs", ArcIconName.Code, ContentText: "public readonly record struct ArcGlobalToken(...);")
-        ], "app"),
-        new("inspector",
-        [
-            new("props", "Props", ArcIconName.SlidersHorizontal, ContentText: "RadiusControl: 6px (4px compact)\nBackend: NImpeller Vulkan GPU"),
-            new("term", "Term", ArcIconName.Terminal, ContentText: "$ dotnet test -> 276 components PASS")
-        ], "props")
-    ];
-
-    public IReadOnlyList<ArcWorkflowNode> WorkflowNodes { get; } =
-    [
-        new("n1", "OKLCH Seed", 24f, 40f, 136f, 58f, "8 Presets", ArcIconName.Sparkles, ArcWorkflowNodeKind.Trigger),
-        new("n2", "AntD Radii", 184f, 110f, 136f, 58f, "6/8/10px", ArcIconName.SlidersHorizontal, ArcWorkflowNodeKind.Action),
-        new("n3", "Impeller GPU", 330f, 40f, 136f, 58f, "Native AOT", ArcIconName.Cpu, ArcWorkflowNodeKind.Output)
-    ];
-
-    public IReadOnlyList<ArcWorkflowEdge> WorkflowEdges { get; } =
-    [
-        new("e1", "n1", "n2"),
-        new("e2", "n2", "n3")
-    ];
-
-    public string SampleCSharpCode { get; } = """
-        var theme = new ArcThemeConfig
-        {
-            Appearance = ArcAppearance.Dark,
-            Density = ArcDensity.Compact,
-            CornerStyle = ArcCornerStyle.AntD
-        };
-        """;
-
-    public string DiffBefore { get; } = "RadiusControl = 18px;\nRadiusPanel = 26px;\nControlHeight = 44px;";
-    public string DiffAfter { get; } = "RadiusControl = 6px;\nRadiusPanel = 8px;\nControlHeight = 28px; // Compact";
-
-    public string ToolCallArgsJson { get; } = "{\"cornerStyle\":\"AntD\",\"density\":\"Compact\"}";
-
-    public string SampleA2UiJson { get; } = """
-        {
-          "type": "column",
-          "children": [
-            { "type": "heading", "text": "A2UI 1.0 Live Card" },
-            { "type": "alert", "status": "success", "title": "Zero-Reflection JSON", "text": "Rendered directly via System.Text.Json." },
-            { "type": "progress", "label": "AOT Coverage", "value": 100 }
-          ]
-        }
-        """;
-
-    public IReadOnlyList<ArcAgentPlanStep> AgentSteps { get; } =
-    [
-        new("s1", "Migrate Core 27 Groups (160)", ArcAgentStepStatus.Done, "Zero warnings", "arc-worker", 14),
-        new("s2", "Migrate Extended Ecosystem (116)", ArcAgentStepStatus.Done, "Dock/Flow/AI/Blocks", "arc-worker", 18),
-        new("s3", "Verify Native AOT & Vulkan GPU", ArcAgentStepStatus.Running, "276 components", "verify-gpu", 9)
-    ];
-
-    public IReadOnlyList<ArcRingMetric> ActivityRings { get; } =
-    [
-        new("Core", 1.0, ValueText: "160"),
-        new("Extended", 0.94, ValueText: "116"),
-        new("AOT", 1.0, ValueText: "100%")
-    ];
-
-    public IReadOnlyList<ArcDockIconItem> DockIconItems { get; } =
-    [
-        new("arc", "ArcDesign", ArcIconName.Sparkles),
-        new("code", "Editor", ArcIconName.Code),
-        new("flow", "Workflow", ArcIconName.GitBranch),
-        new("term", "Terminal", ArcIconName.Terminal),
-        new("ai", "Agents", ArcIconName.Brain)
-    ];
-
-    public IReadOnlyList<ArcServerUnit> ServerUnits { get; } =
-    [
-        new("u1", "impeller-vk-01", ArcServerUnitStatus.Online, 0.34, 0.42, "Vulkan", "win-x64"),
-        new("u2", "skwasm-web-02", ArcServerUnitStatus.Online, 0.28, 0.38, "WebGL2", "wasm")
-    ];
-
-    public IReadOnlyList<ArcMobileTabItem> MobileTabs { get; } =
-    [
-        new("home", "Home", ArcIconName.House),
-        new("search", "Explore", ArcIconName.Search),
-        new("alerts", "Inbox", ArcIconName.Bell, BadgeCount: 3),
-        new("profile", "Profile", ArcIconName.User)
-    ];
-
     public Action? ThemeChanged { get; set; }
-
-    /// <summary>When true, renders live FPS pacing and render-thread controls wired to the desktop host.</summary>
     public bool ShowRuntimeControls { get; set; }
-
-    /// <summary>Callback invoked when the user cycles target FPS pacing from the UI.</summary>
     public Action? OnCycleTargetFps { get; set; }
-
-    /// <summary>Callback invoked when the user toggles DualThread vs SingleThread execution mode from the UI.</summary>
     public Action? OnToggleExecutionMode { get; set; }
 
-    /// <summary>Displayed label for the active target FPS cap (e.g. <c>VSync</c>, <c>120 FPS</c>, <c>Uncapped</c>).</summary>
     public string TargetFpsLabel
     {
         get => _targetFpsLabel.Value;
         set => _targetFpsLabel.Value = value;
     }
 
-    /// <summary>True when a non-VSync target FPS mode is active.</summary>
     public bool IsCustomFps
     {
         get => _isCustomFps.Value;
         set => _isCustomFps.Value = value;
     }
 
-    /// <summary>Displayed label for the active renderer execution mode (<c>DualThread</c> or <c>SingleThread</c>).</summary>
     public string ExecutionModeLabel
     {
         get => _executionModeLabel.Value;
         set => _executionModeLabel.Value = value;
     }
 
-    /// <summary>True when the renderer is running in <c>SingleThreaded</c> mode.</summary>
     public bool IsSingleThreaded
     {
         get => _isSingleThreaded.Value;
@@ -267,11 +131,23 @@ public partial class ArcGalleryShowcase
 
     public static ArcGalleryPage ParsePage(string? name) => name?.Trim().ToLowerInvariant() switch
     {
-        "charts" or "datagrid" => ArcGalleryPage.Charts,
-        "workspace" or "dock" or "workflow" or "ribbon" => ArcGalleryPage.Workspace,
+        "buttons" or "icons" or "theme" => ArcGalleryPage.Buttons,
+        "toggles" or "sliders" => ArcGalleryPage.Toggles,
+        "inputs" or "textfields" or "forms" => ArcGalleryPage.Inputs,
+        "selects" or "pickers" => ArcGalleryPage.Selects,
+        "overlays" or "menus" => ArcGalleryPage.Overlays,
+        "feedback" or "messages" or "navigation" or "progress" or "gestures" => ArcGalleryPage.Feedback,
+        "cards" or "avatars" or "content" or "expand" or "activity" => ArcGalleryPage.CardsContent,
+        "tables" or "datagrid" => ArcGalleryPage.Tables,
+        "charts" => ArcGalleryPage.Charts,
+        "advancedcharts" or "advcharts" => ArcGalleryPage.AdvancedCharts,
+        "layout" or "media" or "text" or "illustrations" or "qr" => ArcGalleryPage.LayoutMedia,
         "editors" or "code" or "terminal" or "a2ui" => ArcGalleryPage.Editors,
-        "ai" or "special" => ArcGalleryPage.AiSpecial,
-        "blocks" or "mobile" => ArcGalleryPage.BlocksMobile,
+        "workspace" or "dock" or "workflow" or "ribbon" => ArcGalleryPage.Workspace,
+        "special" => ArcGalleryPage.Special,
+        "ai" or "aispecial" => ArcGalleryPage.Ai,
+        "blocks" or "blocksmobile" => ArcGalleryPage.Blocks,
+        "mobile" => ArcGalleryPage.Mobile,
         _ => ArcGalleryPage.Overview
     };
 
@@ -303,10 +179,7 @@ public partial class ArcGalleryShowcase
         }
     }
 
-    /// <summary>Currently active accent preset.</summary>
     public ArcAccentPreset ActiveAccent => ActiveConfig.Accent;
-
-    /// <summary>Currently active corner radius style.</summary>
     public ArcCornerStyle ActiveCornerStyle => ActiveConfig.CornerStyle;
 
     private bool IsLight => ActiveConfig.Appearance != ArcAppearance.Dark;
@@ -340,57 +213,116 @@ public partial class ArcGalleryShowcase
         }
     }
 
-    private string FooterText => string.IsNullOrWhiteSpace(TelemetryText)
-        ? $"WowUI.ArcDesign Gallery (276 Components) | Page={ActivePage} | Clicks={_clicks.Value} | {CornerBadgeText} | {DensityBadgeText}"
-        : $"{TelemetryText} | Page={ActivePage} | Clicks={_clicks.Value}";
+    private ArcGalleryCategoryInfo ActiveCategoryInfo
+    {
+        get
+        {
+            var cats = ArcComponentCatalog.Categories;
+            for (var i = 0; i < cats.Count; i++)
+            {
+                if (cats[i].Page == ActivePage) return cats[i];
+            }
+            return cats[0];
+        }
+    }
 
-    private void IncrementClicks() => _clicks.Value++;
+    private string ActiveBannerTitle => IsSearchActive
+        ? $"Search: \"{_searchQuery.Value.Trim()}\""
+        : ActiveCategoryInfo.Title;
+
+    private string ActiveBannerSubtitle => IsSearchActive
+        ? "Live interactive components matching across all 276 ArcDesign components"
+        : ActiveCategoryInfo.Subtitle;
+
+    private string ActiveBannerCountText
+    {
+        get
+        {
+            if (IsSearchActive)
+            {
+                var found = ArcComponentCatalog.Search(_searchQuery.Value).Count;
+                return string.Create(CultureInfo.InvariantCulture, $"{found} / {ArcComponentCatalog.AllEntries.Count} matches");
+            }
+            var info = ActiveCategoryInfo;
+            return info.Page == ArcGalleryPage.Overview
+                ? "276 / 276 Components"
+                : string.Create(CultureInfo.InvariantCulture, $"{info.ComponentCount} components on this page");
+        }
+    }
+
+    private string FooterText => string.IsNullOrWhiteSpace(TelemetryText)
+        ? $"WowUI.ArcDesign Gallery (276/276 Components) | Page={ActivePage} | Events={_interactions.Value} | {CornerBadgeText}"
+        : $"{TelemetryText} | Page={ActivePage} | Events={_interactions.Value}";
+
+    private string LastInteractionText => $"Live: {_lastInteraction.Value}";
+
+    public void RecordInteraction(string message)
+    {
+        _interactions.Value = _interactions.Peek() + 1;
+        _lastInteraction.Value = message;
+    }
+
+    private void HandleSearchChange(string query)
+    {
+        _searchQuery.Value = query ?? string.Empty;
+        ResetMainScroll();
+    }
 
     public void SelectPage(ArcGalleryPage page)
     {
+        _searchQuery.Value = string.Empty;
         ActivePage = page;
+        ResetMainScroll();
+        RecordInteraction($"Switched page -> {page}");
         ThemeChanged?.Invoke();
     }
 
     public void SelectLight()
     {
         Config?.SetAppearance(ArcAppearance.Light);
+        RecordInteraction("Appearance -> Light");
         ThemeChanged?.Invoke();
     }
 
     public void SelectDark()
     {
         Config?.SetAppearance(ArcAppearance.Dark);
+        RecordInteraction("Appearance -> Dark");
         ThemeChanged?.Invoke();
     }
 
     public void SelectDefaultDensity()
     {
         Config?.SetDensity(ArcDensity.Default);
+        RecordInteraction("Density -> Default (36px)");
         ThemeChanged?.Invoke();
     }
 
     public void SelectCompactDensity()
     {
         Config?.SetDensity(ArcDensity.Compact);
+        RecordInteraction("Density -> Compact (28px)");
         ThemeChanged?.Invoke();
     }
 
     public void SelectAccent(ArcAccentPreset accent)
     {
         Config?.SetAccent(accent);
+        RecordInteraction($"Accent -> {accent}");
         ThemeChanged?.Invoke();
     }
 
     public void SelectCornerStyle(ArcCornerStyle cornerStyle)
     {
         Config?.SetCornerStyle(cornerStyle);
+        RecordInteraction($"Corners -> {FormatCornerStyle(cornerStyle)}");
         ThemeChanged?.Invoke();
     }
 
     public void ResetThemeOptions()
     {
         Config?.UpdateTheme(ArcThemeConfig.LightDefault);
+        RecordInteraction("Theme options reset");
         ThemeChanged?.Invoke();
     }
 
@@ -398,9 +330,20 @@ public partial class ArcGalleryShowcase
 
     public void HandleToggleExecutionMode() => OnToggleExecutionMode?.Invoke();
 
+    private void ResetMainScroll()
+    {
+        if (MountedArena is { } arena && !_mainScrollNode.IsNone && arena.IsAlive(_mainScrollNode))
+        {
+            _ = LayoutStyleTable.SetScrollOffset(arena, _mainScrollNode, 0f, 0f);
+        }
+    }
+
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
+        _interactions.Attach(ref disposables);
+        _lastInteraction.Attach(ref disposables);
+        _searchQuery.Attach(ref disposables);
         _targetFpsLabel.Attach(ref disposables);
         _isCustomFps.Attach(ref disposables);
         _executionModeLabel.Attach(ref disposables);
@@ -409,7 +352,38 @@ public partial class ArcGalleryShowcase
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
-        BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
+        var arena = ctx.Arena;
+        var scheduler = ReactiveScheduler.Current;
+
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var page = ActivePage;
+            var query = _searchQuery.Value;
+            if (!arena.IsAlive(rootNode)) return;
+            var isSearch = !string.IsNullOrWhiteSpace(query);
+            _ = ReactiveScheduler.RunUntracked(() =>
+            {
+                if (!isSearch && page == ArcGalleryPage.Overview)
+                {
+                    DisposeCatalogCards(arena);
+                }
+                else
+                {
+                    RebuildCatalogCards(arena, page, query);
+                }
+                return 0;
+            });
+        }, scheduler));
+
+        disposables.Add(new ActionDisposable(() =>
+        {
+            DisposeCatalogCards(arena);
+            _catalogHostNode = NodeId.None;
+            _mainScrollNode = NodeId.None;
+            _sidebarScrollNode = NodeId.None;
+        }));
+
+        BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
 
     protected override void RegisterOwnStyleSheet(
@@ -420,5 +394,175 @@ public partial class ArcGalleryShowcase
     {
         var token = ResolveArcToken(in theme, config, out var patchHash);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+
+        // Cascade theme updates into dynamically mounted catalog cards so Dark/Light/Compact/Accent switch live.
+        for (var i = 0; i < _mountedCatalogCards.Count; i++)
+        {
+            if (_mountedCatalogCards[i] is IArcThemedComponent themed)
+            {
+                if (config is not null) themed.ApplyTheme(arena, config);
+                else themed.ApplyTheme(arena, in theme, cache);
+            }
+        }
+    }
+
+    private void DisposeCatalogCards(NodeArena arena)
+    {
+        for (var i = _mountedCatalogCards.Count - 1; i >= 0; i--)
+        {
+            var card = _mountedCatalogCards[i];
+            if (!card.RootNode.IsNone && arena.IsAlive(card.RootNode))
+            {
+                card.Unmount(arena);
+            }
+        }
+        _mountedCatalogCards.Clear();
+        _catalogDisposables.Dispose();
+        _catalogDisposables = default;
+
+        if (!_catalogHostNode.IsNone && arena.IsAlive(_catalogHostNode))
+        {
+            var child = arena.GetTopology(_catalogHostNode).FirstChild;
+            while (!child.IsNone)
+            {
+                var next = arena.GetTopology(child).NextSibling;
+                arena.DestroySubtree(child);
+                child = next;
+            }
+        }
+    }
+
+    private void RebuildCatalogCards(NodeArena arena, ArcGalleryPage page, string query)
+    {
+        DisposeCatalogCards(arena);
+
+        var host = _catalogHostNode;
+        if (host.IsNone || !arena.IsAlive(host)) return;
+
+        var entries = !string.IsNullOrWhiteSpace(query)
+            ? ArcComponentCatalog.Search(query)
+            : ArcComponentCatalog.GetEntriesForPage(page);
+
+        var cfg = Config ?? ResolveActiveConfigProvider() ?? new ArcConfigProvider(ArcThemeConfig.LightDefault);
+        var theme = cfg.Theme.Value;
+        var cache = cfg.StyleCache;
+        var galleryCtx = new ArcGalleryContext
+        {
+            Config = cfg,
+            Overlays = OverlayManager ?? PortalOverlayManager.TryGetForArena(arena),
+            Clipboard = Clipboard,
+            LogInteraction = RecordInteraction
+        };
+
+        var mountCtx = new ComponentMountContext(arena);
+
+        if (entries.Count == 0)
+        {
+            var empty = new ArcEmptyState
+            {
+                Icon = ArcIconName.Search,
+                Title = "No matching components",
+                Description = $"No ArcDesign component matched \"{query.Trim()}\". Try \"Chart\", \"Button\", \"Mobile\", or \"AI\".",
+                ActionLabel = "Clear Search",
+                OnAction = () => _searchQuery.Value = string.Empty
+            };
+            mountCtx.MountChild(empty, host, ref _catalogDisposables);
+            empty.ApplyTheme(arena, cfg);
+            _mountedCatalogCards.Add(empty);
+            StyleResolver.ResolveTree(arena, host);
+            arena.MarkDirty(host, DirtyFlags.Layout | DirtyFlags.Paint);
+            return;
+        }
+
+        // Layout cards cleanly: WideCard gets a full-width row; regular cards pair 2-per-row with min-width: 0px.
+        NodeId currentPairRow = NodeId.None;
+        var itemsInPairRow = 0;
+
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var entry = entries[i];
+            var demoComp = entry.Factory(galleryCtx);
+
+            var card = new ArcCard
+            {
+                Title = entry.ComponentName,
+                Subtitle = entry.Summary,
+                Variant = ArcCardVariant.Default,
+                Compact = cfg.CurrentConfig.Density == ArcDensity.Compact
+            };
+            card.SetSlot("extra", ArcComponentCatalog.ChildSlot(() => new ArcBadge { Text = entry.GroupName, Status = ArcStatus.Info }));
+            card.SetSlot("default", (ref ComponentMountContext c, NodeId p, NodeId before, ref DisposableBag d) =>
+            {
+                c.MountChild(demoComp, p, ref d, before);
+            });
+
+            if (entry.WideCard)
+            {
+                currentPairRow = NodeId.None;
+                itemsInPairRow = 0;
+
+                var fullRow = arena.CreateNode(ElementTag.Div, $"CatalogWideRow:{entry.ComponentName}");
+                ref var rExt = ref LayoutStyleTable.Edit(arena, fullRow);
+                rExt.Display = LayoutDisplayMode.Flex;
+                rExt.HasFlexDirection = true;
+                rExt.FlexDirection = FlexDirection.Column;
+                rExt.HasFlexShrink = true;
+                rExt.FlexShrink = 0f;
+                rExt.MinWidth = LayoutLength.Px(0f);
+                arena.AppendChild(host, fullRow);
+
+                mountCtx.MountChild(card, fullRow, ref _catalogDisposables);
+            }
+            else
+            {
+                if (currentPairRow.IsNone || itemsInPairRow >= 2)
+                {
+                    currentPairRow = arena.CreateNode(ElementTag.Div, "CatalogPairRow");
+                    ref var pExt = ref LayoutStyleTable.Edit(arena, currentPairRow);
+                    pExt.Display = LayoutDisplayMode.Flex;
+                    pExt.HasFlexDirection = true;
+                    pExt.FlexDirection = FlexDirection.Row;
+                    pExt.HasAlignItems = true;
+                    pExt.AlignItems = AlignItems.Stretch;
+                    pExt.HasFlexShrink = true;
+                    pExt.FlexShrink = 0f;
+                    pExt.SetGap(12f);
+                    arena.AppendChild(host, currentPairRow);
+                    itemsInPairRow = 0;
+                }
+
+                var cell = arena.CreateNode(ElementTag.Div, $"CatalogCell:{entry.ComponentName}");
+                ref var cExt = ref LayoutStyleTable.Edit(arena, cell);
+                cExt.Display = LayoutDisplayMode.Flex;
+                cExt.HasFlexDirection = true;
+                cExt.FlexDirection = FlexDirection.Column;
+                cExt.FlexBasis = LayoutLength.Px(0f);
+                cExt.MinWidth = LayoutLength.Px(0f);
+                StyleResolver.SetInlineStyle(arena, cell, new StyleDeclaration { FlexGrow = 1f });
+                arena.AppendChild(currentPairRow, cell);
+
+                mountCtx.MountChild(card, cell, ref _catalogDisposables);
+                itemsInPairRow++;
+            }
+
+            card.ApplyTheme(arena, cfg);
+            _mountedCatalogCards.Add(card);
+        }
+
+        // Balance an odd trailing card so it doesn't stretch awkwardly across 100% width.
+        if (!currentPairRow.IsNone && itemsInPairRow == 1)
+        {
+            var spacer = arena.CreateNode(ElementTag.Div, "CatalogCellSpacer");
+            ref var sExt = ref LayoutStyleTable.Edit(arena, spacer);
+            sExt.Display = LayoutDisplayMode.Flex;
+            sExt.FlexBasis = LayoutLength.Px(0f);
+            sExt.MinWidth = LayoutLength.Px(0f);
+            StyleResolver.SetInlineStyle(arena, spacer, new StyleDeclaration { FlexGrow = 1f });
+            arena.AppendChild(currentPairRow, spacer);
+        }
+
+        ArcFullThemeRegistry.RegisterAllSheets(arena, in theme, cache, cfg);
+        StyleResolver.ResolveTree(arena, host);
+        arena.MarkDirty(host, DirtyFlags.Layout | DirtyFlags.Paint);
     }
 }

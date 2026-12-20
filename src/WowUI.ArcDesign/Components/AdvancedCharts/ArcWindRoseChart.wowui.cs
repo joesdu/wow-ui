@@ -13,7 +13,9 @@ namespace WowUI.ArcDesign;
 public partial class ArcWindRoseChart
 {
     private readonly ArcScopedState<int> _selectedSector = new(-1);
+    private readonly ArcScopedState<int> _hoveredSector = new(-1);
     private readonly ArcScopedState<int> _themeRevision = new(0);
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
     private NodeId _canvasNode = NodeId.None;
     private uint _lastThemeHash;
 
@@ -22,6 +24,12 @@ public partial class ArcWindRoseChart
 
     /// <summary>Currently selected sector index, or <c>-1</c> when none is selected.</summary>
     public int SelectedSectorIndex => _selectedSector.Value;
+
+    /// <summary>Currently hovered sector index, or <c>-1</c>.</summary>
+    public int HoveredSectorIndex => _hoveredSector.Value;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     /// <summary>Maximum non-negative sector value across <see cref="Sectors"/>.</summary>
     public double MaxSectorValue
@@ -97,6 +105,7 @@ public partial class ArcWindRoseChart
     {
         AttachArena(ctx.Arena);
         _selectedSector.Attach(ref disposables);
+        _hoveredSector.Attach(ref disposables);
         _themeRevision.Attach(ref disposables);
     }
 
@@ -113,6 +122,7 @@ public partial class ArcWindRoseChart
             _ = SizePx;
             _ = Rings;
             _ = _selectedSector.Value;
+            _ = _hoveredSector.Value;
             _ = _themeRevision.Value;
             SyncVector(arena);
             SyncSemantics(arena, rootNode);
@@ -127,6 +137,7 @@ public partial class ArcWindRoseChart
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             if (!pathNode.IsNone && arena.IsAlive(pathNode))
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, pathNode);
@@ -174,29 +185,83 @@ public partial class ArcWindRoseChart
         return ArcChartToken.FromTheme(in theme, cfg, out _);
     }
 
-    private void HandleCanvasPointerDown(RoutedEvent evt)
+    private int HitTestSector(float lx, float ly)
     {
         var list = Sectors;
-        if (list is null || list.Count == 0 || MountedArena is not { } arena || _canvasNode.IsNone || !arena.IsAlive(_canvasNode))
-        {
-            return;
-        }
-
-        var box = OverlayPositioner.ComputeNodeViewportRect(arena, _canvasNode);
-        var cx = box.X + (box.Width > 1f ? box.Width : ResolvedSize) * 0.5f;
-        var cy = box.Y + (box.Height > 1f ? box.Height : ResolvedSize) * 0.5f;
-        var dx = evt.PointerX - cx;
-        var dy = evt.PointerY - cy;
-        if (dx * dx + dy * dy < 16f) return;
+        if (list is null || list.Count == 0) return -1;
+        var size = ResolvedSize;
+        var cx = size * 0.5f;
+        var cy = size * 0.5f;
+        var maxR = MathF.Max(18f, size * 0.44f);
+        var innerR = MathF.Max(6f, maxR * 0.14f);
+        var dx = lx - cx;
+        var dy = ly - cy;
+        var dist = MathF.Sqrt(dx * dx + dy * dy);
+        if (dist < innerR || dist > maxR + 4f) return -1;
 
         var angle = MathF.Atan2(dy, dx) + MathF.PI * 0.5f;
         if (angle < 0f) angle += MathF.PI * 2f;
         var sectorSpan = (MathF.PI * 2f) / list.Count;
         var index = (int)(angle / sectorSpan) % list.Count;
-        if (index >= 0 && index < list.Count)
+        return index >= 0 && index < list.Count ? index : -1;
+    }
+
+    private void HandleCanvasPointerDown(RoutedEvent evt)
+    {
+        if (MountedArena is not { } arena || !ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedSize, ResolvedSize, evt, out var lx, out var ly))
         {
-            SelectSector(index);
+            return;
         }
+        var index = HitTestSector(lx, ly);
+        if (index >= 0) SelectSector(index);
+    }
+
+    private void HandleCanvasPointerMove(RoutedEvent evt)
+    {
+        var list = Sectors;
+        if (list is null || list.Count == 0 || MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (!ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedSize, ResolvedSize, evt, out var lx, out var ly))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        var index = HitTestSector(lx, ly);
+        if (index < 0 || index >= list.Count)
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (_hoveredSector.Peek() != index)
+        {
+            _hoveredSector.Value = index;
+        }
+
+        var pt = list[index];
+        var val = Math.Max(0.0, ArcChartVectorHelper.Sanitize(pt.Value));
+        var max = Math.Max(1e-9, MaxSectorValue);
+        var pct = ArcChartVectorHelper.FormatPercent(val / max);
+        var token = ResolveCurrentChartToken();
+        var color = ArcChartVectorHelper.ResolvePointColor(pt, index, in token);
+        var info = new ArcChartTooltipInfo(
+            Title: pt.Label,
+            Subtitle: !string.IsNullOrWhiteSpace(Title) ? Title : "Wind Rose Sector",
+            Items: [new ArcChartTooltipItem("Magnitude", $"{ArcChartVectorHelper.FormatCompact(val)} ({pct} of peak)", color)],
+            ViewportX: evt.PointerX,
+            ViewportY: evt.PointerY);
+        _tooltip.Show(arena, RootNode, in token, info);
+    }
+
+    private void HandleCanvasPointerLeave()
+    {
+        if (_hoveredSector.Peek() != -1)
+        {
+            _hoveredSector.Value = -1;
+        }
+        _tooltip.Hide();
     }
 
     private void SyncVector(NodeArena arena)
@@ -246,7 +311,9 @@ public partial class ArcWindRoseChart
             var slotSpan = (MathF.PI * 2f) / count;
             var padRad = count > 1 ? slotSpan * 0.08f : 0f;
             var selected = _selectedSector.Value;
-            var hasSelection = selected >= 0 && selected < count;
+            var hovered = _hoveredSector.Value;
+            var focusIdx = hovered >= 0 && hovered < count ? hovered : selected;
+            var hasSelection = focusIdx >= 0 && focusIdx < count;
 
             for (var i = 0; i < count; i++)
             {
@@ -262,8 +329,8 @@ public partial class ArcWindRoseChart
                 ArcAdvancedChartGeometry.AppendAnnularSector(petalBuilder, cx, cy, innerR, petalR, a0, a1);
 
                 var color = ArcChartVectorHelper.ResolvePointColor(list[i], i, in token);
-                var isSelected = i == selected;
-                var fillAlpha = !hasSelection || isSelected ? (token.IsDark ? 0.78 : 0.70) : 0.24;
+                var isSelected = i == selected || i == hovered;
+                var fillAlpha = !hasSelection || isSelected ? (token.IsDark ? 0.80 : 0.72) : 0.24;
 
                 layers.Add(ArcChartVectorHelper.CreateFillLayer(
                     petalBuilder.Build(),

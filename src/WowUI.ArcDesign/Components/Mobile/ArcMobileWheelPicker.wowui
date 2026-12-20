@@ -16,11 +16,7 @@
     <div class="arc-mobile-wheel"
          tabindex="0"
          onKeyDown={HandleKeyDown}
-         onScroll={HandleScroll}
-         onPointerDown={HandlePointerDown}
-         onPointerMove={HandlePointerMove}
-         onPointerUp={HandlePointerUp}
-         onPointerCancel={HandlePointerCancel}>
+         onScroll={HandleScroll}>
       <div class="arc-mobile-wheel-header">
         <button class="arc-mobile-wheel-step-btn"
                 tabindex="0"
@@ -37,7 +33,12 @@
         </button>
       </div>
       <div class="arc-mobile-wheel-divider" />
-      <div class="arc-mobile-wheel-viewport">
+      <div ref={_viewportNode}
+           class="arc-mobile-wheel-viewport"
+           onPointerDown={HandlePointerDown}
+           onPointerMove={HandlePointerMove}
+           onPointerUp={HandlePointerUp}
+           onPointerCancel={HandlePointerCancel}>
         @for (var row in VisibleSlots; key: row.SlotKey) {
           @if (row.IsValid) {
             <button class="arc-mobile-wheel-row"
@@ -45,8 +46,8 @@
                     class:arc-mobile-wheel-row-near={row.Distance == 1}
                     class:arc-mobile-wheel-row-far={row.Distance >= 2}
                     state:selected={row.Distance == 0}
-                    tabindex="-1"
-                    onClick={() => SelectIndex(row.OptionIndex)}>
+                    tabindex={(int?)null}
+                    onClick={() => HandleRowClick(row.OptionIndex)}>
               <text class="arc-mobile-wheel-row-label"
                     class:arc-mobile-wheel-row-label-selected={row.Distance == 0}>{row.Label}</text>
             </button>

@@ -47,6 +47,7 @@ public interface INativeDesktopWindow : IWindowChromeController, IDisposable
     event Action<bool>? MinimizedStateChanged;
     event Action<float>? DpiChanged;
     event Action<float, float>? PointerMoved;
+    event Action? PointerExited { add { } remove { } }
     event Action<float, float>? PointerDown;
     event Action<float, float>? PointerUp;
     event Action<float, float>? PointerDoubleClick;
@@ -57,6 +58,7 @@ public interface INativeDesktopWindow : IWindowChromeController, IDisposable
     event Action<MouseWheelEvent>? MouseWheel;
     event Action<DesktopKey>? KeyDown;
     event Action<VirtualKey, KeyModifiers>? VirtualKeyDown;
+    event Action<VirtualKey, KeyModifiers>? VirtualKeyUp { add { } remove { } }
     event Action<string>? TextInput;
     event Action? ImeCompositionStarted;
     event Action<ImeCompositionUpdate>? ImeCompositionUpdated;

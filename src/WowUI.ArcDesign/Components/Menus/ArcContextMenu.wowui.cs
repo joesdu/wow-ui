@@ -214,6 +214,7 @@ public partial class ArcContextMenu
                     _panelNode = NodeId.None;
                     _rowNodes.Clear();
                     HighlightedIndex = -1;
+                    _hasPointerAnchor = false;
                 }
                 if (!_closingInternally && reason != OverlayDismissReason.Programmatic && reason != OverlayDismissReason.OverlayLayerDisposed)
                 {
@@ -284,6 +285,7 @@ public partial class ArcContextMenu
         _panelNode = NodeId.None;
         _rowNodes.Clear();
         HighlightedIndex = -1;
+        _hasPointerAnchor = false;
     }
 
     private void SetHighlighted(int index)

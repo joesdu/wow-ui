@@ -312,7 +312,10 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint WM_NCMOUSELEAVE = 0x02A2;
     private const uint WM_KEYDOWN = 0x0100;
     private const uint WM_CHAR = 0x0102;
+    private const uint WM_KEYUP = 0x0101;
     private const uint WM_SYSKEYDOWN = 0x0104;
+    private const uint WM_SYSKEYUP = 0x0105;
+    private const uint WM_MOUSELEAVE = 0x02A3;
     private const int VK_SHIFT = 0x10;
     private const int VK_CONTROL = 0x11;
     private const int VK_MENU = 0x12;
@@ -392,6 +395,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private bool _isMaximizeNcHovered;
     private bool _isMaximizeNcPressed;
     private bool _isTrackingNcMouseLeave;
+    private bool _isTrackingClientMouseLeave;
     private long _nextUiDispatchToken;
     private CursorKind _cursor = CursorKind.Default;
     private LayoutRect _lastImeCaretRect;
@@ -463,6 +467,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     public event Action<bool>? MinimizedStateChanged;
     public event Action<float>? DpiChanged;
     public event Action<float, float>? PointerMoved;
+    public event Action? PointerExited;
     public event Action<float, float>? PointerDown;
     public event Action<float, float>? PointerUp;
     public event Action<float, float>? PointerDoubleClick;
@@ -476,6 +481,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     public event Action<MouseWheelEvent>? MouseWheel;
     public event Action<DesktopKey>? KeyDown;
     public event Action<VirtualKey, KeyModifiers>? VirtualKeyDown;
+    public event Action<VirtualKey, KeyModifiers>? VirtualKeyUp;
     public event Action<string>? TextInput;
     public event Action<char>? CharReceived;
     public event Action? ImeCompositionStarted;
@@ -1997,6 +2003,20 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                     switch (ptrKind)
                     {
                         case Win32PointerMessageKind.Move:
+                            if (!_isTrackingClientMouseLeave)
+                            {
+                                var tme = new TRACKMOUSEEVENT
+                                {
+                                    cbSize = (uint)sizeof(TRACKMOUSEEVENT),
+                                    dwFlags = TME_LEAVE,
+                                    hwndTrack = hwnd,
+                                    dwHoverTime = 0
+                                };
+                                if (TrackMouseEvent(&tme) != 0)
+                                {
+                                    _isTrackingClientMouseLeave = true;
+                                }
+                            }
                             PointerMoved?.Invoke(lx, ly);
                             break;
                         case Win32PointerMessageKind.LeftDown:
@@ -2038,6 +2058,11 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 }
                 return 0;
 
+            case WM_MOUSELEAVE:
+                _isTrackingClientMouseLeave = false;
+                PointerExited?.Invoke();
+                return 0;
+
             case WM_CAPTURECHANGED:
                 PointerCaptureLost?.Invoke();
                 return 0;
@@ -2059,6 +2084,18 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                     VirtualKeyDown?.Invoke(virtualKey, ReadCurrentKeyModifiers());
                 }
                 if (msg == WM_SYSKEYDOWN)
+                {
+                    break;
+                }
+                return 0;
+
+            case WM_KEYUP:
+            case WM_SYSKEYUP:
+                if (Win32InputDecoder.TryDecodeVirtualKey(wParam, out var upVirtualKey))
+                {
+                    VirtualKeyUp?.Invoke(upVirtualKey, ReadCurrentKeyModifiers());
+                }
+                if (msg == WM_SYSKEYUP)
                 {
                     break;
                 }

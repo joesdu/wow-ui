@@ -12,14 +12,18 @@
 ) {
   return (
     <div class="arc-activity-rings">
-      <div class="arc-activity-rings-stage" style:width={ResolvedSize} style:height={ResolvedSize}>
+      <div class="arc-activity-rings-stage"
+           style:width={ResolvedSize}
+           style:height={ResolvedSize}
+           onPointerMove={HandleStagePointerMove}
+           onPointerLeave={HandleStagePointerLeave}>
         <path ref={_canvasNode}
               class="arc-activity-rings-canvas"
               style:width={ResolvedSize}
               style:height={ResolvedSize} />
         <div class="arc-activity-rings-center">
-          <text class="arc-activity-rings-avg">{AverageLabel}</text>
-          <text class="arc-activity-rings-sub">AVG</text>
+          <text class="arc-activity-rings-avg">{CenterPrimaryLabel}</text>
+          <text class="arc-activity-rings-sub">{CenterSubLabel}</text>
         </div>
       </div>
       @if (ShowLegend && LegendViews.Length > 0) {

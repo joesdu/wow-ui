@@ -30,8 +30,9 @@
                 class:arc-confirm-btn-sm={Size == ArcControlSize.Small}
                 class:arc-confirm-btn-lg={Size == ArcControlSize.Large}
                 state:disabled={EffectiveDisabled}
-                tabindex={EffectiveDisabled ? -1 : 0}
-                onClick={HandlePromptClick}>
+                tabindex={EffectiveDisabled ? (int?)null : 0}
+                onClick={HandlePromptClick}
+                onKeyDown={(RoutedEvent e) => { if ((VirtualKey)e.KeyCode is VirtualKey.Enter or VirtualKey.Space) { e.PreventDefault(); HandlePromptClick(); } }}>
           @if (Icon != ArcIconName.None) {
             <ArcIcon Name={Icon} Size={ResolvedIconSize} />
           }
@@ -45,8 +46,9 @@
                   class:arc-confirm-btn-sm={Size == ArcControlSize.Small}
                   class:arc-confirm-btn-lg={Size == ArcControlSize.Large}
                   state:disabled={EffectiveDisabled}
-                  tabindex={EffectiveDisabled ? -1 : 0}
-                  onClick={HandleConfirmClick}>
+                  tabindex={EffectiveDisabled ? (int?)null : 0}
+                  onClick={HandleConfirmClick}
+                  onKeyDown={(RoutedEvent e) => { if ((VirtualKey)e.KeyCode is VirtualKey.Enter or VirtualKey.Space) { e.PreventDefault(); HandleConfirmClick(); } }}>
             @if (ConfirmIcon != ArcIconName.None) {
               <ArcIcon Name={ConfirmIcon} Size={ResolvedIconSize} />
             }
@@ -56,8 +58,9 @@
                   class:arc-confirm-btn-sm={Size == ArcControlSize.Small}
                   class:arc-confirm-btn-lg={Size == ArcControlSize.Large}
                   state:disabled={EffectiveDisabled}
-                  tabindex={EffectiveDisabled ? -1 : 0}
-                  onClick={HandleCancelClick}>
+                  tabindex={EffectiveDisabled ? (int?)null : 0}
+                  onClick={HandleCancelClick}
+                  onKeyDown={(RoutedEvent e) => { if ((VirtualKey)e.KeyCode is VirtualKey.Enter or VirtualKey.Space) { e.PreventDefault(); HandleCancelClick(); } }}>
             <ArcIcon Name={ArcIconName.X} Size={ResolvedIconSize} />
             @if (!string.IsNullOrEmpty(CancelText)) {
               <text class="arc-confirm-label">{CancelText}</text>

@@ -22,7 +22,7 @@
              class:arc-step-active={entry.State == ArcStepState.Active}
              class:arc-step-error={entry.State == ArcStepState.Error}
              class:arc-step-disabled={entry.Item.Disabled}
-             tabindex={entry.CanClick ? 0 : -1}
+             tabindex={entry.CanClick ? 0 : (int?)null}
              onClick={() => HandleStepClick(entry)}
              onKeyDown={(RoutedEvent e) => HandleStepKeyDown(e, entry)}>
           <div class="arc-step-head">

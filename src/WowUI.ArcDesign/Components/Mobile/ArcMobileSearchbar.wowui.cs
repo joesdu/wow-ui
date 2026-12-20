@@ -92,6 +92,14 @@ public partial class ArcMobileSearchbar : IArcFormDisabledTarget
         if (Disabled) return;
         _focused.Value = false;
         _editModel.EndComposition();
+        if (MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
+        {
+            var fm = PortalOverlayManager.TryGetForArena(arena)?.FocusManager;
+            if (fm is not null && fm.FocusedNode == _inputNode)
+            {
+                _ = fm.ClearFocus();
+            }
+        }
         Clear();
         OnCancel?.Invoke();
     }

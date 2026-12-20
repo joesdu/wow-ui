@@ -134,6 +134,10 @@ public partial class ArcUserMenu
         {
             _activeOverlays = _overlayManager;
         }
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays)
+        {
+            _activeOverlays = ambientOverlays;
+        }
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "arc-user-menu-portal");
@@ -151,6 +155,10 @@ public partial class ArcUserMenu
         disposables.Add(new ActionDisposable(() =>
         {
             CloseOverlayCore();
+            if (!_ownedPortalRoot.IsNone)
+            {
+                _activeOverlays?.Dispose();
+            }
             _activeOverlays = null;
             _ownedPortalRoot = NodeId.None;
         }));
@@ -190,7 +198,7 @@ public partial class ArcUserMenu
         }
 
         var theme = CurrentTheme;
-        var global = ResolveArcToken(in theme, Config, out _);
+        var global = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
         var token = ArcMenuToken.FromGlobal(in global);
         var cache = ResolveStyleCache();
         var scopeId = StyleKey.ScopeId;
@@ -327,10 +335,28 @@ public partial class ArcUserMenu
                         SignOut();
                     }
 
+                    void OnSignOutKeyDown(RoutedEvent evt)
+                    {
+                        var key = (VirtualKey)evt.KeyCode;
+                        if (key is VirtualKey.Enter or VirtualKey.Space)
+                        {
+                            evt.PreventDefault();
+                            evt.StopPropagation();
+                            SignOut();
+                            return;
+                        }
+                        HandleMenuKeyDown(evt);
+                    }
+
                     arena.AddEventListener(signOutBtn, EventKind.Click, OnSignOutClick);
+                    arena.AddEventListener(signOutBtn, EventKind.KeyDown, OnSignOutKeyDown);
                     d.Add(new ActionDisposable(() =>
                     {
-                        if (arena.IsAlive(signOutBtn)) arena.RemoveEventListener(signOutBtn, EventKind.Click, OnSignOutClick);
+                        if (arena.IsAlive(signOutBtn))
+                        {
+                            arena.RemoveEventListener(signOutBtn, EventKind.Click, OnSignOutClick);
+                            arena.RemoveEventListener(signOutBtn, EventKind.KeyDown, OnSignOutKeyDown);
+                        }
                     }));
                 }
 
@@ -400,16 +426,15 @@ public partial class ArcUserMenu
 
     private void HandleTriggerKeyDown(RoutedEvent evt)
     {
+        if (IsOpen)
+        {
+            HandleMenuKeyDown(evt);
+            return;
+        }
         var key = (VirtualKey)evt.KeyCode;
         if (key is VirtualKey.Enter or VirtualKey.Space or VirtualKey.Down)
         {
             SetOpen(true);
-            evt.PreventDefault();
-            evt.StopPropagation();
-        }
-        else if (key == VirtualKey.Escape && IsOpen)
-        {
-            SetOpen(false);
             evt.PreventDefault();
             evt.StopPropagation();
         }

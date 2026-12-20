@@ -101,9 +101,12 @@ public partial class ArcSplitButton
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patch.GetHash());
     }
 
+    private PortalOverlayManager? EffectiveOverlayManager
+        => OverlayManager ?? (MountedArena is { } arena ? PortalOverlayManager.TryGetForArena(arena) : null);
+
     private void SyncPortalOverlay()
     {
-        var currentHost = OverlayManager;
+        var currentHost = EffectiveOverlayManager;
         if (_openOverlayHost is not null && !ReferenceEquals(_openOverlayHost, currentHost))
         {
             ClosePortalOverlayCore();
@@ -206,6 +209,10 @@ public partial class ArcSplitButton
                     }));
                 }
 
+                var activeTheme = CurrentTheme;
+                var activePatch = ResolveActiveConfigProvider()?.GlobalTokenOverride ?? default;
+                var btnToken = ArcButtonToken.FromAlias(activeTheme.Alias, in activePatch);
+                ApplyExtendedLayoutTree(arena, menuNode, in btnToken);
                 StyleResolver.ResolveTree(arena, menuNode);
             },
             onClosed: (_, reason) =>

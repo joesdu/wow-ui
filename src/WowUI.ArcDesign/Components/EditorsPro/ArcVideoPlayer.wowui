@@ -62,7 +62,10 @@
       <div class="arc-video-controls-panel">
         <div ref={_scrubTrackNode}
              class="arc-video-scrub-track"
-             onPointerDown={HandleScrubPointerDown}>
+             onPointerDown={HandleScrubPointerDown}
+             onPointerMove={HandleScrubPointerMove}
+             onPointerUp={HandleScrubPointerUp}
+             onPointerCancel={HandleScrubPointerCancel}>
           <div class="arc-video-scrub-fill" style:width={ProgressWidthLength} />
         </div>
 
@@ -110,6 +113,14 @@
   border-radius: {token.RadiusPanel};
   box-shadow: {token.ShadowRaised};
   overflow: hidden;
+
+  &.arc-video-fullscreen {
+    position: fixed;
+    inset: 0px;
+    z-index: 950;
+    border-radius: 0px;
+    border-width: 0px;
+  }
 }
 
 .arc-video-stage {

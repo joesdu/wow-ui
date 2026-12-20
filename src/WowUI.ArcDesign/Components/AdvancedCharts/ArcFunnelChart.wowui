@@ -30,7 +30,9 @@
               class="arc-funnel-canvas"
               style:width={ResolvedWidth}
               style:height={ResolvedHeight}
-              onPointerDown={HandleCanvasPointerDown} />
+              onPointerDown={HandleCanvasPointerDown}
+              onPointerMove={HandleCanvasPointerMove}
+              onPointerLeave={HandleCanvasPointerLeave} />
       </div>
       @if (ShowLegend && LegendItems.Length > 0) {
         <div class="arc-funnel-legend">
@@ -53,6 +55,8 @@
 .arc-funnel-chart {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
+  overflow: hidden;
   gap: {token.Space3};
   padding: {token.CardPadding};
   background: {token.Surface};

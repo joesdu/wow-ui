@@ -28,7 +28,7 @@
         </button>
       </div>
 
-      <div class="arc-term-output">
+      <div ref={_outputNode} class="arc-term-output">
         @if (RenderedLines.Count == 0) {
           <text class="arc-term-empty">Ready. Enter a command below.</text>
         } @else {

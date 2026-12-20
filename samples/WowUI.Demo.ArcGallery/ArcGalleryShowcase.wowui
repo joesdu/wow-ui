@@ -16,11 +16,19 @@
         <div class="arc-gallery-brand">
           <ArcIcon Name={ArcIconName.Sparkles} Size={18f} />
           <text class="arc-gallery-title">WowUI.ArcDesign</text>
-          <ArcBadge Text="276 Components" Status={ArcStatus.Info} />
+          <ArcBadge Text="276 / 276" Status={ArcStatus.Info} />
           <ArcBadge Text={CornerBadgeText} Status={ArcStatus.Success} />
           <ArcBadge Text={DensityBadgeText} Status={ArcStatus.Warning} />
         </div>
         <div class="arc-gallery-controls">
+          <div class="arc-search-box">
+            <ArcInput Value={SearchQuery}
+                      Placeholder="Search 276 components..."
+                      Size={ArcControlSize.Small}
+                      AllowClear={true}
+                      PrefixIcon={ArcIconName.Search}
+                      OnChange={HandleSearchChange} />
+          </div>
           <ArcButton Text="Light" Size={ArcControlSize.Small} Variant={IsLight ? ArcButtonVariant.Primary : ArcButtonVariant.Outline} OnClick={SelectLight} />
           <ArcButton Text="Dark" Size={ArcControlSize.Small} Variant={IsDark ? ArcButtonVariant.Primary : ArcButtonVariant.Outline} OnClick={SelectDark} />
           <ArcButton Text="Default" Size={ArcControlSize.Small} Variant={!IsCompactMode ? ArcButtonVariant.Primary : ArcButtonVariant.Outline} OnClick={SelectDefaultDensity} />
@@ -92,179 +100,109 @@
       </div>
 
       <div class="arc-gallery-shell">
-        <div class="arc-gallery-sidebar">
-          <text class="arc-nav-heading">CATEGORIES</text>
-          <button class="arc-nav-btn" class:arc-nav-btn-active={ActivePage == ArcGalleryPage.Overview} onClick={() => SelectPage(ArcGalleryPage.Overview)}>
-            <ArcIcon Name={ArcIconName.LayoutGrid} Size={14f} />
-            <text class="arc-nav-label">Overview</text>
-          </button>
-          <button class="arc-nav-btn" class:arc-nav-btn-active={ActivePage == ArcGalleryPage.Charts} onClick={() => SelectPage(ArcGalleryPage.Charts)}>
-            <ArcIcon Name={ArcIconName.ChartBar} Size={14f} />
-            <text class="arc-nav-label">Charts & Grid</text>
-          </button>
-          <button class="arc-nav-btn" class:arc-nav-btn-active={ActivePage == ArcGalleryPage.Workspace} onClick={() => SelectPage(ArcGalleryPage.Workspace)}>
-            <ArcIcon Name={ArcIconName.GitBranch} Size={14f} />
-            <text class="arc-nav-label">Dock & Flow</text>
-          </button>
-          <button class="arc-nav-btn" class:arc-nav-btn-active={ActivePage == ArcGalleryPage.Editors} onClick={() => SelectPage(ArcGalleryPage.Editors)}>
-            <ArcIcon Name={ArcIconName.Code} Size={14f} />
-            <text class="arc-nav-label">Code & Term</text>
-          </button>
-          <button class="arc-nav-btn" class:arc-nav-btn-active={ActivePage == ArcGalleryPage.AiSpecial} onClick={() => SelectPage(ArcGalleryPage.AiSpecial)}>
-            <ArcIcon Name={ArcIconName.Brain} Size={14f} />
-            <text class="arc-nav-label">AI & Special</text>
-          </button>
-          <button class="arc-nav-btn" class:arc-nav-btn-active={ActivePage == ArcGalleryPage.BlocksMobile} onClick={() => SelectPage(ArcGalleryPage.BlocksMobile)}>
-            <ArcIcon Name={ArcIconName.Smartphone} Size={14f} />
-            <text class="arc-nav-label">Blocks & Mobile</text>
-          </button>
-        </div>
-
-        <div class="arc-gallery-main">
-          @if (ActivePage == ArcGalleryPage.Overview) {
-            <div class="arc-gallery-grid">
-              <ArcCard Title="Buttons & Toggles" Subtitle="Crisp AntD corners (6px / 4px compact)">
-                <div class="arc-row">
-                  <ArcButton Text="Primary" Variant={ArcButtonVariant.Primary} Icon={ArcIconName.Check} OnClick={IncrementClicks} />
-                  <ArcButton Text="Secondary" Variant={ArcButtonVariant.Secondary} />
-                  <ArcButton Text="Outline" Variant={ArcButtonVariant.Outline} />
-                  <ArcButton Text="Danger" Variant={ArcButtonVariant.Danger} />
-                  <ArcCopyButton TextToCopy="dotnet add package WowUI.ArcDesign" Label="Copy" />
-                </div>
-                <div class="arc-row">
-                  <ArcSwitch Checked={true} Label="Compact Sync" />
-                  <ArcCheckbox Checked={true} Label="AntD Radius" />
-                  <ArcRating Value={4f} />
-                  <ArcSegmentedControl Options={ViewOptions} SelectedIndex={0} />
-                </div>
-                <ArcAlert Status={ArcStatus.Info} Title="Border Radius Calibrated" Description={RadiusSummaryText} />
-              </ArcCard>
-
-              <ArcCard Title="Inputs, Sliders & Progress" Subtitle="Zero-reflection reactive controls">
-                <div class="arc-row">
-                  <ArcInput Value="WowUI.ArcDesign" Placeholder="Library name" PrefixIcon={ArcIconName.Search} />
-                  <ArcNumberField Value={6m} Min={0m} Max={24m} />
-                </div>
-                <ArcSlider Value={68.0} ShowValue={true} />
-                <div class="arc-row">
-                  <ArcProgress Value={76f} ShowLabel={true} Label="Migration" Status={ArcStatus.Success} />
-                  <ArcProgressRing Value={84f} SizePx={64f} Status={ArcStatus.Info} />
-                </div>
-                <div class="arc-row">
-                  <ArcBadge Text="OKLCH" Status={ArcStatus.Info} />
-                  <ArcBadge Text="Native AOT" Status={ArcStatus.Success} />
-                  <ArcBadge Text="C+D .wowui" Variant={ArcBadgeVariant.Outline} />
-                  <ArcBadge Count={276} OverflowCount={99} Status={ArcStatus.Danger} Pill={true} />
-                  <ArcAvatar Name="Arc UI" StatusDot={ArcPresenceStatus.Online} />
-                </div>
-              </ArcCard>
-
-              <ArcCard Title="Native GPU Charts" Subtitle="OKLCH 4-series VectorPath">
-                <div class="arc-row">
-                  <ArcBarChart Title="Velocity" Points={BarPoints} WidthPx={230f} HeightPx={125f} ShowLegend={false} />
-                  <ArcDonutChart Title="Mix" Slices={DonutSlices} SizePx={125f} CenterValue="276" CenterLabel="Total" ShowLegend={false} />
-                </div>
-              </ArcCard>
-
-              <ArcCard Title="KPIs, Pipeline & QR" Subtitle="GPU Illustrations + ISO 18004 QR">
-                <div class="arc-row">
-                  <ArcMetricCard Label="Components" Value="276" Delta="+35 groups" Trend={ArcMetricTrend.Up} Icon={ArcIconName.Layers} />
-                  <ArcGauge Value={96.0} Label="AOT" Unit="%" SizePx={86f} Status={ArcStatus.Success} />
-                  <ArcQrCode Value="https://docs.tkcode.si/components" SizePx={82f} />
-                </div>
-                <ArcDataFlow Title="" Subtitle="" WidthPx={420f} HeightPx={88f} />
-              </ArcCard>
-            </div>
+        <scroll-view ref={_sidebarScrollNode} class="arc-gallery-sidebar">
+          <text class="arc-nav-heading">ALL 276 COMPONENTS</text>
+          @for (var cat in SidebarCategories; key: cat.Page) {
+            <button class="arc-nav-btn"
+                    class:arc-nav-btn-active={!IsSearchActive && ActivePage == cat.Page}
+                    onClick={() => SelectPage(cat.Page)}>
+              <ArcIcon Name={cat.Icon} Size={14f} />
+              <text class="arc-nav-label">{cat.Title}</text>
+              <text class="arc-nav-count">{cat.ComponentCount}</text>
+            </button>
           }
-          @else if (ActivePage == ArcGalleryPage.Charts) {
-            <div class="arc-page-col">
-              <div class="arc-row-stretch">
-                <ArcRadarChart Title="Capabilities" Axes={RadarAxes} Series={RadarSeries} SizePx={170f} ShowLegend={false} />
-                <ArcSunburst Title="Ecosystem" Root={SunburstRoot} SizePx={170f} ShowLegend={false} />
-                <ArcFunnelChart Title="Pipeline" Stages={FunnelStages} WidthPx={210f} HeightPx={170f} ShowLegend={false} />
-                <ArcSankeyFlow Title="Data Flow" Nodes={SankeyNodes} Links={SankeyLinks} WidthPx={250f} HeightPx={170f} />
+        </scroll-view>
+
+        <scroll-view ref={_mainScrollNode} class="arc-gallery-main">
+          <div class="arc-main-content">
+            <div class="arc-page-banner">
+              <div class="arc-page-banner-copy">
+                <text class="arc-page-banner-title">{ActiveBannerTitle}</text>
+                <text class="arc-page-banner-sub">{ActiveBannerSubtitle}</text>
               </div>
-              <ArcCard Title="Spreadsheet DataGrid" Subtitle="Range selection, inline edit, FillDown, CSV/TSV export">
-                <ArcDataGrid Columns={GridColumns} Rows={GridRows} Compact={IsCompactMode} />
-              </ArcCard>
+              <ArcBadge Text={ActiveBannerCountText} Status={ArcStatus.Info} />
             </div>
-          }
-          @else if (ActivePage == ArcGalleryPage.Workspace) {
-            <div class="arc-page-col">
-              <ArcRibbon Tabs={RibbonTabs} ActiveTabKey="home" Compact={IsCompactMode} QuickAccessItems={QuickAccessItems} />
-              <div class="arc-gallery-grid-2">
-                <ArcCard Title="IDE Dock Layout" Subtitle="JSON snapshot persistence + split tabs">
-                  <ArcDockLayout Groups={DockGroups} ActiveGroupId="editor" SplitRatio={0.55f} />
-                </ArcCard>
-                <ArcCard Title="Workflow Graph Canvas" Subtitle="GPU Bezier DAG + auto-arrange + undo/redo">
-                  <ArcWorkflowCanvas Nodes={WorkflowNodes} Edges={WorkflowEdges} WidthPx={480f} HeightPx={290f} />
-                </ArcCard>
-              </div>
-            </div>
-          }
-          @else if (ActivePage == ArcGalleryPage.Editors) {
-            <div class="arc-gallery-grid">
-              <ArcCard Title="Syntax-Highlighted CodeEditor" Subtitle="Pure C# Monarch-style tokenizer">
-                <ArcCodeEditor Code={SampleCSharpCode} Language={ArcSyntaxLanguage.CSharp} ActiveLine={3} Compact={IsCompactMode} />
-              </ArcCard>
-              <ArcCard Title="LCS DiffEditor" Subtitle="Side-by-side & inline diff">
-                <ArcDiffEditor OriginalCode={DiffBefore} ModifiedCode={DiffAfter} OriginalTitle="TKCode.Arc" ModifiedTitle="WowUI.ArcDesign" InlineMode={true} Compact={IsCompactMode} />
-              </ArcCard>
-              <ArcCard Title="Managed VT100 Terminal" Subtitle="ANSI SGR color buffer + history">
-                <ArcTerminalView Title="wowui-shell" Prompt=">" Compact={IsCompactMode} />
-              </ArcCard>
-              <ArcCard Title="A2UI 1.0 Declarative Renderer" Subtitle="Zero-reflection JSON UI protocol">
-                <ArcA2UiRenderer ProtocolJson={SampleA2UiJson} Compact={IsCompactMode} />
-              </ArcCard>
-            </div>
-          }
-          @else if (ActivePage == ArcGalleryPage.AiSpecial) {
-            <div class="arc-gallery-grid">
-              <ArcCard Title="AI Agent Execution Plan" Subtitle="Structured multi-step workflow">
-                <ArcAgentPlan Title="ArcDesign Migration" Steps={AgentSteps} Compact={IsCompactMode} />
-                <ArcContextWindow MaxTokens={128000} SystemTokens={8000} HistoryTokens={34000} ToolTokens={18000} ResponseTokens={12000} BarWidthPx={440f} Compact={IsCompactMode} />
-              </ArcCard>
-              <ArcCard Title="Reasoning & Tool Inspector" Subtitle="Collapsible chain-of-thought + JSON args">
-                <ArcReasoningBlock Title="Radius Calibration" Content="Reduced default control radius from 18px to 6px (4px compact) to match Ant Design v5 crisp geometry." Expanded={true} DurationSeconds={1.4} TokenCount={312} />
-                <ArcToolCall ToolName="apply_theme_tokens" Status={ArcAgentStepStatus.Done} ArgumentsJson={ToolCallArgsJson} ResultText="276 stylesheets compiled (0 warnings)" DurationMs={14} Expanded={true} />
-              </ArcCard>
-              <ArcGlassCard Title="Frosted Glass & Activity Rings" Subtitle="GPU VectorPath concentric rings">
-                <div class="arc-row">
-                  <ArcActivityRings Rings={ActivityRings} SizePx={148f} ShowLegend={true} />
-                  <ArcVoiceOrb State={ArcVoiceOrbState.Listening} Level={0.72f} SizePx={96f} />
-                </div>
-              </ArcGlassCard>
-              <ArcCard Title="Magnify Dock & Server Rack" Subtitle="Spring magnification + cluster status">
-                <ArcMagnifyDock Items={DockIconItems} ActiveKey="arc" />
-                <ArcServerRack Title="GPU Nodes" Units={ServerUnits} />
-              </ArcCard>
-            </div>
-          }
-          @else {
-            <div class="arc-page-col">
-              <ArcHeroSectionBlock Eyebrow="WowUI.ArcDesign" Headline="276 Native GPU Components" Subtitle="AntD crisp corners, Compact mode, OKLCH palettes, zero reflection, Native AOT ready." PrimaryCta="Explore Components" SecondaryCta="Compact Mode" />
-              <div class="arc-gallery-grid-2">
-                <ArcCard Title="Touch-First Mobile Suite" Subtitle="44px default / 36px compact ergonomics">
-                  <ArcMobileNavbar Title="Arc Mobile" Subtitle="Touch-First" ShowBack={true} TrailingIcon={ArcIconName.Bell} />
-                  <ArcMobilePinInput Value="4829" Length={6} />
-                  <ArcMobileTabbar Items={MobileTabs} ActiveKey="home" />
-                </ArcCard>
-                <ArcCard Title="Mobile Controls & Stepper" Subtitle="Searchbar, quantity stepper & banner">
-                  <ArcMobileSearchbar Query="ArcDesign" Placeholder="Search mobile..." ShowCancel={true} />
+
+            @if (!IsSearchActive && ActivePage == ArcGalleryPage.Overview) {
+              <div class="arc-gallery-grid">
+                <ArcCard Title="Buttons & Toggles" Subtitle="Crisp AntD corners (6px / 4px compact) — every control responds live">
                   <div class="arc-row">
-                    <ArcMobileNumberStepper Value={6} Min={0} Max={24} />
-                    <ArcMobileListItem Title="Compact Density" Subtitle="36px mobile touch height" TrailingText="On" Icon={ArcIconName.SlidersHorizontal} ShowChevron={true} />
+                    <ArcButton Text="Primary" Variant={ArcButtonVariant.Primary} Icon={ArcIconName.Check} OnClick={() => RecordInteraction("Clicked Primary Button")} />
+                    <ArcButton Text="Secondary" Variant={ArcButtonVariant.Secondary} OnClick={() => RecordInteraction("Clicked Secondary Button")} />
+                    <ArcButton Text="Outline" Variant={ArcButtonVariant.Outline} OnClick={() => RecordInteraction("Clicked Outline Button")} />
+                    <ArcButton Text="Danger" Variant={ArcButtonVariant.Danger} OnClick={() => RecordInteraction("Clicked Danger Button")} />
+                    <ArcCopyButton TextToCopy="dotnet add package WowUI.ArcDesign" Label="Copy" Clipboard={Clipboard} OnCopied={_ => RecordInteraction("Copied package command")} />
                   </div>
-                  <ArcMobileBannerNotification Visible={true} Title="Native AOT Ready" Message="276 components · 0 IL warnings" Status={ArcStatus.Success} />
+                  <div class="arc-row">
+                    <ArcSwitch Checked={true} Label="Compact Sync" OnChange={v => RecordInteraction($"Switch Compact Sync = {v}")} />
+                    <ArcCheckbox Checked={true} Label="AntD Radius" OnChange={v => RecordInteraction($"Checkbox AntD Radius = {v}")} />
+                    <ArcRating Value={4f} OnChange={v => RecordInteraction($"Rating = {v:0.#}/5")} />
+                    <ArcSegmentedControl Options={ViewOptions} SelectedIndex={0} OnChange={v => RecordInteraction($"Segmented = {v}")} />
+                  </div>
+                  <ArcAlert Status={ArcStatus.Info} Title="Border Radius Calibrated" Description={RadiusSummaryText} />
+                </ArcCard>
+
+                <ArcCard Title="Inputs, Sliders & Progress" Subtitle="Zero-reflection reactive controls">
+                  <div class="arc-row">
+                    <ArcInput Value="WowUI.ArcDesign" Placeholder="Library name" PrefixIcon={ArcIconName.Search} OnChange={v => RecordInteraction($"Input = '{v}'")} />
+                    <ArcNumberField Value={6m} Min={0m} Max={24m} OnChange={v => RecordInteraction($"NumberField = {v}")} />
+                  </div>
+                  <ArcSlider Value={68.0} ShowValue={true} OnChange={v => RecordInteraction($"Slider = {v:0}")} />
+                  <div class="arc-row">
+                    <ArcProgress Value={76f} ShowLabel={true} Label="Migration" Status={ArcStatus.Success} />
+                    <ArcProgressRing Value={84f} SizePx={64f} Status={ArcStatus.Info} />
+                  </div>
+                  <div class="arc-row">
+                    <ArcBadge Text="OKLCH" Status={ArcStatus.Info} />
+                    <ArcBadge Text="Native AOT" Status={ArcStatus.Success} />
+                    <ArcBadge Text="276 Live" Variant={ArcBadgeVariant.Outline} />
+                    <ArcBadge Count={276} OverflowCount={99} Status={ArcStatus.Danger} Pill={true} />
+                    <ArcAvatar Name="Arc UI" StatusDot={ArcPresenceStatus.Online} OnClick={() => RecordInteraction("Avatar clicked")} />
+                  </div>
+                </ArcCard>
+
+                <ArcCard Title="Interactive GPU Charts (Hover for Tooltips)" Subtitle="Move pointer over any bar or slice for floating data overlay">
+                  <div class="arc-row">
+                    <ArcBarChart ref={_overviewBarChart} Title="Velocity" Points={BarPoints} WidthPx={250f} HeightPx={140f} ShowLegend={false} OnPointSelect={(_, p) => RecordInteraction($"BarChart picked {p.Label}={p.Value}")} />
+                    <ArcDonutChart Title="Mix" Slices={DonutSlices} SizePx={140f} CenterValue="276" CenterLabel="Total" ShowLegend={false} />
+                  </div>
+                </ArcCard>
+
+                <ArcCard Title="KPIs, Pipeline & QR" Subtitle="Hover Gauge arc for live value tooltip · GPU Illustrations + ISO 18004 QR">
+                  <div class="arc-row">
+                    <ArcMetricCard Label="Components" Value="276" Delta="+17 groups" Trend={ArcMetricTrend.Up} Icon={ArcIconName.Layers} />
+                    <ArcGauge Value={96.0} Label="AOT" Unit="%" SizePx={96f} Status={ArcStatus.Success} />
+                    <ArcQrCode Value="https://docs.tkcode.si/components" SizePx={86f} />
+                  </div>
+                  <ArcDataFlow Title="" Subtitle="" WidthPx={420f} HeightPx={88f} />
                 </ArcCard>
               </div>
-            </div>
-          }
-        </div>
+
+              <ArcCard Title="Browse All 17 Component Categories (276 / 276)" Subtitle="Click any category below or in the left sidebar to inspect and interact with every component">
+                <div class="arc-cat-jump-grid">
+                  @for (var cat in JumpCategories; key: cat.Page) {
+                    <button class="arc-cat-jump-card" onClick={() => SelectPage(cat.Page)}>
+                      <div class="arc-cat-jump-head">
+                        <ArcIcon Name={cat.Icon} Size={15f} />
+                        <text class="arc-cat-jump-title">{cat.Title}</text>
+                        <text class="arc-cat-jump-count">{cat.ComponentCount}</text>
+                      </div>
+                      <text class="arc-cat-jump-sub">{cat.Subtitle}</text>
+                    </button>
+                  }
+                </div>
+              </ArcCard>
+            }
+            @else {
+              <div ref={_catalogHostNode} class="arc-catalog-host" />
+            }
+          </div>
+        </scroll-view>
       </div>
 
       <div class="arc-gallery-footer">
         <text class="arc-gallery-footer-text">{FooterText}</text>
+        <text class="arc-gallery-footer-event">{LastInteractionText}</text>
       </div>
     </div>
   );
@@ -279,7 +217,8 @@
   background: {token.Background};
   color: {token.Foreground};
   padding: {token.Space3};
-  gap: {token.Space3};
+  gap: {token.Space2};
+  overflow: hidden;
 }
 
 .arc-gallery-topbar {
@@ -301,6 +240,7 @@
   flex-direction: row;
   align-items: center;
   gap: {token.Space2};
+  flex-shrink: 0;
 }
 
 .arc-gallery-title {
@@ -315,6 +255,12 @@
   flex-wrap: wrap;
   align-items: center;
   gap: {token.Space2};
+}
+
+.arc-search-box {
+  display: flex;
+  width: 210px;
+  flex-shrink: 0;
 }
 
 .arc-gallery-options-bar {
@@ -409,19 +355,22 @@
   flex-grow: 1;
   gap: {token.Space3};
   min-height: 0px;
+  overflow: hidden;
 }
 
 .arc-gallery-sidebar {
   display: flex;
   flex-direction: column;
-  width: 162px;
+  width: 204px;
   flex-shrink: 0;
   padding: {token.Space2};
-  gap: {token.Space1};
+  gap: 3px;
   background: {token.Surface};
   border-width: {token.EdgeWidth};
   border-color: {token.Border};
   border-radius: {token.RadiusPanel};
+  overflow-y: scroll;
+  overflow-x: hidden;
 }
 
 .arc-nav-heading {
@@ -429,6 +378,7 @@
   font-weight: {token.WeightSemibold};
   color: {token.TextMuted};
   padding: {token.Space1} {token.Space2};
+  flex-shrink: 0;
 }
 
 .arc-nav-btn {
@@ -436,11 +386,12 @@
   flex-direction: row;
   align-items: center;
   gap: {token.Space2};
-  height: {token.ControlSizeMD};
+  height: 30px;
   padding: 0px {token.Space2};
   border-radius: {token.RadiusControl};
   background: transparent;
   color: {token.TextSecondary};
+  flex-shrink: 0;
 
   &:hover {
     background: {token.SurfaceMuted};
@@ -454,8 +405,16 @@
 }
 
 .arc-nav-label {
+  flex-grow: 1;
   font-size: {token.TypeSM};
   font-weight: {token.WeightMedium};
+}
+
+.arc-nav-count {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.TextMuted};
+  flex-shrink: 0;
 }
 
 .arc-gallery-main {
@@ -464,27 +423,54 @@
   flex-grow: 1;
   min-width: 0px;
   min-height: 0px;
+  overflow-y: scroll;
+  overflow-x: hidden;
 }
 
-.arc-page-col {
+.arc-main-content {
   display: flex;
   flex-direction: column;
-  flex-grow: 1;
   gap: {token.Space3};
+  padding: 0px 4px {token.Space4} 0px;
+  flex-shrink: 0;
+}
+
+.arc-page-banner {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Space2} {token.Space3};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusPanel};
+  gap: {token.Space2};
+  flex-shrink: 0;
+}
+
+.arc-page-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.arc-page-banner-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-page-banner-sub {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
 }
 
 .arc-gallery-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: {token.Space3};
-  flex-grow: 1;
-}
-
-.arc-gallery-grid-2 {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: {token.Space3};
-  flex-grow: 1;
+  flex-shrink: 0;
 }
 
 .arc-row {
@@ -496,12 +482,61 @@
   gap: {token.Space2};
 }
 
-.arc-row-stretch {
+.arc-cat-jump-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: {token.Space2};
+}
+
+.arc-cat-jump-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: {token.Space2} {token.Space3};
+  gap: 4px;
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+  color: {token.Foreground};
+
+  &:hover {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+  }
+}
+
+.arc-cat-jump-head {
   display: flex;
   flex-direction: row;
-  flex-shrink: 0;
-  align-items: stretch;
+  align-items: center;
+  width: 100%;
+  gap: 6px;
+}
+
+.arc-cat-jump-title {
+  flex-grow: 1;
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-cat-jump-count {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Accent};
+}
+
+.arc-cat-jump-sub {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-catalog-host {
+  display: flex;
+  flex-direction: column;
   gap: {token.Space3};
+  flex-shrink: 0;
 }
 
 .arc-gallery-footer {
@@ -515,10 +550,18 @@
   border-color: {token.BorderSubtle};
   border-radius: {token.RadiusControl};
   flex-shrink: 0;
+  gap: {token.Space3};
 }
 
 .arc-gallery-footer-text {
   font-size: {token.TypeXS};
   color: {token.TextSecondary};
+}
+
+.arc-gallery-footer-event {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Accent};
+  flex-shrink: 0;
 }
 </style>

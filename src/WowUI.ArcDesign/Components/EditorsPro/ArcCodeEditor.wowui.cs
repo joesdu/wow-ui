@@ -168,6 +168,10 @@ public partial class ArcCodeEditor
         var clamped = Math.Clamp(lineNumber, 1, count);
         ActiveLine = clamped;
         SyncModelToActiveLine();
+        if (!ReadOnly && MountedArena is { } arena && !_lineInputNode.IsNone && arena.IsAlive(_lineInputNode))
+        {
+            PortalOverlayManager.TryGetForArena(arena)?.FocusManager?.Focus(_lineInputNode);
+        }
     }
 
     /// <summary>

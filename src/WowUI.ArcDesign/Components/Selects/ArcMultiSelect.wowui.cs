@@ -100,7 +100,7 @@ public partial class ArcMultiSelect<TValue>
     /// <summary>Toggles inclusion of <paramref name="value"/> in <see cref="SelectedValues"/>.</summary>
     public void ToggleValue(TValue value)
     {
-        if (Disabled) return;
+        if (Disabled || IsOptionDisabled(value)) return;
         var next = new List<TValue>();
         var existing = SelectedValues;
         var removed = false;
@@ -225,6 +225,17 @@ public partial class ArcMultiSelect<TValue>
             ToggleOpen();
             evt.PreventDefault();
         }
+    }
+
+    private bool IsOptionDisabled(TValue value)
+    {
+        var opts = Options;
+        if (opts is null) return false;
+        for (var i = 0; i < opts.Count; i++)
+        {
+            if (Comparer.Equals(opts[i].Value, value)) return opts[i].Disabled;
+        }
+        return false;
     }
 
     private bool ContainsValue(IReadOnlyList<TValue>? list, TValue value)

@@ -55,6 +55,7 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
     public event Action<int, int, float>? Resized;
     public event Action<WindowVisualState>? WindowStateChanged;
     public event Action<float, float>? PointerMoved;
+    public event Action? PointerExited;
     public event Action<float, float>? PointerDown;
     public event Action<float, float>? PointerUp;
     public event Action<float, float>? PointerDoubleClick;
@@ -64,6 +65,7 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
     public event Action? PointerCaptureLost;
     public event Action<MouseWheelEvent>? MouseWheel;
     public event Action<VirtualKey, KeyModifiers>? VirtualKeyDown;
+    public event Action<VirtualKey, KeyModifiers>? VirtualKeyUp;
     public event Action<string>? TextInput;
     public event Action<ExternalDragEventArgs>? ExternalDragDrop;
 
@@ -83,6 +85,7 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
     public event Action? PaintRequested { add { } remove { } }
 
     public void SimulatePointerMove(float x, float y) => PointerMoved?.Invoke(x, y);
+    public void SimulatePointerExit() => PointerExited?.Invoke();
     public void SimulatePointerDown(float x, float y) => PointerDown?.Invoke(x, y);
     public void SimulatePointerUp(float x, float y) => PointerUp?.Invoke(x, y);
 
@@ -124,6 +127,7 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
 
     public void SimulateWheel(MouseWheelEvent wheel) => MouseWheel?.Invoke(wheel);
     public void SimulateKeyDown(VirtualKey key, KeyModifiers modifiers = KeyModifiers.None) => VirtualKeyDown?.Invoke(key, modifiers);
+    public void SimulateKeyUp(VirtualKey key, KeyModifiers modifiers = KeyModifiers.None) => VirtualKeyUp?.Invoke(key, modifiers);
     public void SimulateTextInput(string text) => TextInput?.Invoke(text);
 
     /// <summary>Simulates an external OS drag entering the window at logical (<paramref name="x"/>, <paramref name="y"/>) and returns the negotiated effect.</summary>

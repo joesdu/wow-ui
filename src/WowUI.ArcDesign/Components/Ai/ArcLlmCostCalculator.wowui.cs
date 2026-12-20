@@ -24,6 +24,8 @@ public partial class ArcLlmCostCalculator
     private NodeId _outputFillNode = NodeId.None;
     private NodeId _requestsRailNode = NodeId.None;
     private NodeId _requestsFillNode = NodeId.None;
+    private int _draggingRail; // 0=none, 1=input, 2=output, 3=requests
+    private int _capturedPointerId = -1;
 
     /// <summary>Estimated USD cost of a single LLM request.</summary>
     public double SingleRequestCostUsd
@@ -164,7 +166,70 @@ public partial class ArcLlmCostCalculator
 
     private void AdjustRequestsPerDay(int delta) => SetRequestsPerDay(RequestsPerDay + delta);
 
-    private void HandleInputRailPointer(RoutedEvent evt)
+    private void HandleInputRailDown(RoutedEvent evt)
+    {
+        if (evt.PointerButton != 0) return;
+        BeginRailDrag(1, _inputRailNode, evt);
+        ApplyInputRailPointer(evt);
+    }
+
+    private void HandleInputRailMove(RoutedEvent evt)
+    {
+        if (_draggingRail == 1) ApplyInputRailPointer(evt);
+    }
+
+    private void HandleOutputRailDown(RoutedEvent evt)
+    {
+        if (evt.PointerButton != 0) return;
+        BeginRailDrag(2, _outputRailNode, evt);
+        ApplyOutputRailPointer(evt);
+    }
+
+    private void HandleOutputRailMove(RoutedEvent evt)
+    {
+        if (_draggingRail == 2) ApplyOutputRailPointer(evt);
+    }
+
+    private void HandleRequestsRailDown(RoutedEvent evt)
+    {
+        if (evt.PointerButton != 0) return;
+        BeginRailDrag(3, _requestsRailNode, evt);
+        ApplyRequestsRailPointer(evt);
+    }
+
+    private void HandleRequestsRailMove(RoutedEvent evt)
+    {
+        if (_draggingRail == 3) ApplyRequestsRailPointer(evt);
+    }
+
+    private void BeginRailDrag(int railId, NodeId railNode, RoutedEvent evt)
+    {
+        _draggingRail = railId;
+        if (MountedArena is { } arena && !railNode.IsNone && arena.IsAlive(railNode))
+        {
+            _capturedPointerId = evt.PointerId;
+            arena.SetPointerCapture(railNode, evt.PointerId);
+        }
+    }
+
+    private void HandleRailPointerUp(RoutedEvent _) => EndRailDrag();
+    private void HandleRailPointerCancel(RoutedEvent _) => EndRailDrag();
+
+    private void EndRailDrag()
+    {
+        if (_capturedPointerId >= 0 && MountedArena is { } arena)
+        {
+            var node = _draggingRail switch { 1 => _inputRailNode, 2 => _outputRailNode, 3 => _requestsRailNode, _ => NodeId.None };
+            if (!node.IsNone && arena.IsAlive(node))
+            {
+                arena.ReleasePointerCapture(node, _capturedPointerId);
+            }
+        }
+        _capturedPointerId = -1;
+        _draggingRail = 0;
+    }
+
+    private void ApplyInputRailPointer(RoutedEvent evt)
     {
         if (TryComputeRailRatio(_inputRailNode, evt, out var ratio))
         {
@@ -173,7 +238,7 @@ public partial class ArcLlmCostCalculator
         }
     }
 
-    private void HandleOutputRailPointer(RoutedEvent evt)
+    private void ApplyOutputRailPointer(RoutedEvent evt)
     {
         if (TryComputeRailRatio(_outputRailNode, evt, out var ratio))
         {
@@ -182,12 +247,33 @@ public partial class ArcLlmCostCalculator
         }
     }
 
-    private void HandleRequestsRailPointer(RoutedEvent evt)
+    private void ApplyRequestsRailPointer(RoutedEvent evt)
     {
         if (TryComputeRailRatio(_requestsRailNode, evt, out var ratio))
         {
             SetRequestsPerDay((int)Math.Round(ratio * MaxRequestsPerDay / 50.0) * 50);
         }
+    }
+
+    private void HandleInputRailKeyDown(RoutedEvent evt)
+    {
+        var key = (VirtualKey)evt.KeyCode;
+        if (key is VirtualKey.Left or VirtualKey.Down) { evt.PreventDefault(); AdjustInputTokens(-InputStep); }
+        else if (key is VirtualKey.Right or VirtualKey.Up) { evt.PreventDefault(); AdjustInputTokens(InputStep); }
+    }
+
+    private void HandleOutputRailKeyDown(RoutedEvent evt)
+    {
+        var key = (VirtualKey)evt.KeyCode;
+        if (key is VirtualKey.Left or VirtualKey.Down) { evt.PreventDefault(); AdjustOutputTokens(-OutputStep); }
+        else if (key is VirtualKey.Right or VirtualKey.Up) { evt.PreventDefault(); AdjustOutputTokens(OutputStep); }
+    }
+
+    private void HandleRequestsRailKeyDown(RoutedEvent evt)
+    {
+        var key = (VirtualKey)evt.KeyCode;
+        if (key is VirtualKey.Left or VirtualKey.Down) { evt.PreventDefault(); AdjustRequestsPerDay(-RequestStep); }
+        else if (key is VirtualKey.Right or VirtualKey.Up) { evt.PreventDefault(); AdjustRequestsPerDay(RequestStep); }
     }
 
     private bool TryComputeRailRatio(NodeId railNode, RoutedEvent evt, out double ratio)

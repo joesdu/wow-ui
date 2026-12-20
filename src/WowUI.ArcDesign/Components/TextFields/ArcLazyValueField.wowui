@@ -41,11 +41,13 @@
         </div>
         <button class="arc-lazy-field-revert"
                 tabindex="-1"
+                onPointerDown={HandleActionPointerDown}
                 onClick={HandleRevertClick}>
           <ArcIcon Name={ArcIconName.X} Size={13f} />
         </button>
         <button class="arc-lazy-field-save"
                 tabindex="0"
+                onPointerDown={HandleActionPointerDown}
                 onClick={HandleSaveClick}>
           <text class="arc-lazy-field-save-text">{SaveLabel}</text>
         </button>

@@ -221,7 +221,7 @@ public partial class ArcWindow
 
     private void HandleTitleBarPointerDown(RoutedEvent evt)
     {
-        if (MountedArena is not { } arena || IsInteractiveChild(arena, evt.Target))
+        if (evt.PointerButton != 0 || MountedArena is not { } arena || IsInteractiveChild(arena, evt.Target))
         {
             return;
         }

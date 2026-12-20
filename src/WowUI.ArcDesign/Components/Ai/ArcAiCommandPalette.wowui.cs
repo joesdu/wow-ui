@@ -43,18 +43,18 @@ public partial class ArcAiCommandPalette
     /// <summary>Filtered list of commands matching the active <see cref="Query"/>.</summary>
     public IReadOnlyList<ArcAiCommandItem> FilteredCommands => ComputeFilteredCommands();
 
-    /// <summary>Effective selected index clamped to <see cref="FilteredCommands"/>.</summary>
+    /// <summary>Effective selected index clamped to the grouped display order.</summary>
     public int EffectiveSelectedIndex
     {
         get
         {
-            var filtered = ComputeFilteredCommands();
-            if (filtered.Length == 0) return -1;
-            var idx = Math.Clamp(SelectedIndex, 0, filtered.Length - 1);
-            if (!filtered[idx].Disabled) return idx;
-            for (var i = 0; i < filtered.Length; i++)
+            var ordered = ComputeGroupedOrderedCommands();
+            if (ordered.Length == 0) return -1;
+            var idx = Math.Clamp(SelectedIndex, 0, ordered.Length - 1);
+            if (!ordered[idx].Disabled) return idx;
+            for (var i = 0; i < ordered.Length; i++)
             {
-                if (!filtered[i].Disabled) return i;
+                if (!ordered[i].Disabled) return i;
             }
             return -1;
         }
@@ -193,6 +193,7 @@ public partial class ArcAiCommandPalette
         if (hasCtrlOrMeta && key == VirtualKey.K)
         {
             evt.PreventDefault();
+            evt.StopPropagation();
             ToggleOpen();
             return true;
         }
@@ -202,24 +203,28 @@ public partial class ArcAiCommandPalette
         if (key == VirtualKey.Escape)
         {
             evt.PreventDefault();
+            evt.StopPropagation();
             SetOpen(false);
             return true;
         }
         if (key == VirtualKey.Down)
         {
             evt.PreventDefault();
+            evt.StopPropagation();
             MoveSelection(1);
             return true;
         }
         if (key == VirtualKey.Up)
         {
             evt.PreventDefault();
+            evt.StopPropagation();
             MoveSelection(-1);
             return true;
         }
         if (key == VirtualKey.Enter)
         {
             evt.PreventDefault();
+            evt.StopPropagation();
             _ = ExecuteSelected();
             return true;
         }
@@ -262,9 +267,10 @@ public partial class ArcAiCommandPalette
         _editModel.SelectionChanged += OnModelSelectionOrCompositionChanged;
         _editModel.CompositionChanged += OnModelSelectionOrCompositionChanged;
 
+        var wasOpen = false;
         disposables.Add(new ReactiveEffect(() =>
         {
-            _ = Open;
+            var isOpen = Open;
             _ = Query;
             _ = Commands;
             _ = SelectedIndex;
@@ -288,7 +294,12 @@ public partial class ArcAiCommandPalette
                     isEnabled: true,
                     isFocusable: true,
                     isFocused: _inputFocused.Peek());
+                if (isOpen && !wasOpen)
+                {
+                    PortalOverlayManager.TryGetForArena(arena)?.FocusManager?.Focus(inputNode);
+                }
             }
+            wasOpen = isOpen;
 
             SyncSemantics(arena, rootNode);
         }, scheduler));
@@ -432,5 +443,26 @@ public partial class ArcAiCommandPalette
     {
         evt.StopPropagation();
         SetQuery(string.Empty);
+    }
+
+    private void HandleItemPointerEnter(int flatIndex, bool disabled)
+    {
+        if (!disabled && flatIndex >= 0)
+        {
+            SelectedIndex = flatIndex;
+        }
+    }
+
+    private void HandleItemKeyDown(RoutedEvent evt, ArcAiCommandItem item)
+    {
+        var key = (VirtualKey)evt.KeyCode;
+        if (key == VirtualKey.Space && !item.Disabled)
+        {
+            evt.PreventDefault();
+            evt.StopPropagation();
+            ExecuteCommand(item);
+            return;
+        }
+        _ = HandleShortcutKeyDown(evt);
     }
 }

@@ -39,7 +39,7 @@ public partial class ArcChipGroup
     /// <summary>Toggles selection for <paramref name="key"/> according to <see cref="Multiple"/>.</summary>
     public void ToggleKey(string key)
     {
-        if (Disabled || string.IsNullOrEmpty(key)) return;
+        if (Disabled || string.IsNullOrEmpty(key) || IsItemDisabled(key)) return;
         var existing = SelectedKeys ?? Array.Empty<string>();
 
         if (!Multiple)
@@ -75,7 +75,7 @@ public partial class ArcChipGroup
     /// <summary>Removes <paramref name="key"/> from the group and notifies <see cref="OnRemove"/>.</summary>
     public void RemoveKey(string key)
     {
-        if (Disabled || !Removable || string.IsNullOrEmpty(key)) return;
+        if (Disabled || !Removable || string.IsNullOrEmpty(key) || IsItemDisabled(key)) return;
         var existing = SelectedKeys;
         if (existing is { Count: > 0 })
         {
@@ -98,7 +98,36 @@ public partial class ArcChipGroup
                 OnSelectionChange?.Invoke(nextSel);
             }
         }
+        if (OnRemove is null && Items is { Count: > 0 } currentItems)
+        {
+            var remaining = new List<ArcChipItem>(currentItems.Count);
+            for (var i = 0; i < currentItems.Count; i++)
+            {
+                if (!string.Equals(currentItems[i].Key, key, StringComparison.Ordinal))
+                {
+                    remaining.Add(currentItems[i]);
+                }
+            }
+            if (remaining.Count != currentItems.Count)
+            {
+                Items = remaining;
+            }
+        }
         OnRemove?.Invoke(key);
+    }
+
+    private bool IsItemDisabled(string key)
+    {
+        var items = Items;
+        if (items is null) return false;
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (string.Equals(items[i].Key, key, StringComparison.Ordinal))
+            {
+                return items[i].Disabled;
+            }
+        }
+        return false;
     }
 
     /// <summary>Clears all selected chip keys.</summary>

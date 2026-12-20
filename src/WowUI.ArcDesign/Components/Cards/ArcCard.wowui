@@ -21,7 +21,7 @@
          class:arc-card-hoverable={Hoverable || Clickable}
          class:arc-card-compact={Compact}
          class:arc-card-clickable={Clickable}
-         tabindex={Clickable ? 0 : -1}
+         tabindex={Clickable ? 0 : (int?)null}
          onClick={HandleClick}
          onKeyDown={HandleKeyDown}>
       @if (HasHeader) {

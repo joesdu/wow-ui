@@ -11,12 +11,27 @@ namespace WowUI.ArcDesign;
 /// </summary>
 public partial class ArcDonutChart
 {
+    private readonly record struct SliceArc(int Index, float StartDeg, float EndDeg, double Value);
+
+    private readonly ArcScopedState<int> _selectedIndex = new(-1);
+    private readonly ArcScopedState<int> _hoveredIndex = new(-1);
     private readonly ArcScopedState<int> _themeRevision = new(0);
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
+    private readonly List<SliceArc> _sliceArcs = new(8);
     private NodeId _canvasNode = NodeId.None;
     private uint _lastThemeHash;
 
     /// <summary>Mounted GPU vector canvas node.</summary>
     public NodeId CanvasNode => _canvasNode;
+
+    /// <summary>Currently selected slice index, or <c>-1</c>.</summary>
+    public int SelectedSliceIndex => _selectedIndex.Value;
+
+    /// <summary>Currently hovered slice index, or <c>-1</c>.</summary>
+    public int HoveredSliceIndex => _hoveredIndex.Value;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     /// <summary>Sum of all non-negative slice values.</summary>
     public double TotalValue
@@ -41,9 +56,47 @@ public partial class ArcDonutChart
     private bool ShowCenterOverlay => ClampedInnerRatio >= 0.32f
         && (!string.IsNullOrWhiteSpace(EffectiveCenterValue) || !string.IsNullOrWhiteSpace(CenterLabel));
 
-    private string EffectiveCenterValue => !string.IsNullOrWhiteSpace(CenterValue)
-        ? CenterValue
-        : (TotalValue > 0.0 ? ArcChartVectorHelper.FormatCompact(TotalValue) : string.Empty);
+    private string EffectiveCenterValue
+    {
+        get
+        {
+            var list = Slices;
+            var active = _hoveredIndex.Value >= 0 ? _hoveredIndex.Value : _selectedIndex.Value;
+            if (list is not null && (uint)active < (uint)list.Count)
+            {
+                return ArcChartVectorHelper.FormatCompact(Math.Max(0.0, ArcChartVectorHelper.Sanitize(list[active].Value)));
+            }
+            return !string.IsNullOrWhiteSpace(CenterValue)
+                ? CenterValue
+                : (TotalValue > 0.0 ? ArcChartVectorHelper.FormatCompact(TotalValue) : string.Empty);
+        }
+    }
+
+    private string EffectiveCenterLabel
+    {
+        get
+        {
+            var list = Slices;
+            var active = _hoveredIndex.Value >= 0 ? _hoveredIndex.Value : _selectedIndex.Value;
+            if (list is not null && (uint)active < (uint)list.Count)
+            {
+                return list[active].Label;
+            }
+            return CenterLabel;
+        }
+    }
+
+    /// <summary>Selects or deselects the slice at <paramref name="index"/>.</summary>
+    public void SelectSlice(int index)
+    {
+        var list = Slices;
+        if (list is null || index < 0 || index >= list.Count)
+        {
+            _selectedIndex.Value = -1;
+            return;
+        }
+        _selectedIndex.Value = _selectedIndex.Peek() == index ? -1 : index;
+    }
 
     internal IReadOnlyList<ArcChartLegendItem> LegendItems
     {
@@ -66,7 +119,7 @@ public partial class ArcDonutChart
                     Label: pt.Label,
                     ValueText: $"{ArcChartVectorHelper.FormatCompact(positive)} ({pct})",
                     SwatchColor: ArcChartVectorHelper.ResolvePointColor(pt, i, in token),
-                    Selected: false);
+                    Selected: i == _selectedIndex.Value || i == _hoveredIndex.Value);
             }
             return items;
         }
@@ -75,6 +128,8 @@ public partial class ArcDonutChart
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
+        _selectedIndex.Attach(ref disposables);
+        _hoveredIndex.Attach(ref disposables);
         _themeRevision.Attach(ref disposables);
     }
 
@@ -92,6 +147,8 @@ public partial class ArcDonutChart
             _ = InnerRatio;
             _ = CenterLabel;
             _ = CenterValue;
+            _ = _selectedIndex.Value;
+            _ = _hoveredIndex.Value;
             _ = _themeRevision.Value;
             SyncVector(arena);
             SyncSemantics(arena, rootNode);
@@ -106,6 +163,7 @@ public partial class ArcDonutChart
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             if (!pathNode.IsNone && arena.IsAlive(pathNode))
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, pathNode);
@@ -155,6 +213,88 @@ public partial class ArcDonutChart
         return ArcChartToken.FromTheme(in theme, cfg, out _);
     }
 
+    private int HitTestSlice(float localX, float localY)
+    {
+        if (_sliceArcs.Count == 0) return -1;
+        var size = ResolvedSize;
+        var cx = size * 0.5f;
+        var cy = size * 0.5f;
+        var outerR = MathF.Max(12f, size * 0.45f);
+        var innerR = outerR * ClampedInnerRatio;
+        var dx = localX - cx;
+        var dy = localY - cy;
+        var dist = MathF.Sqrt(dx * dx + dy * dy);
+        if (dist < MathF.Max(0f, innerR - 2f) || dist > outerR + 3f) return -1;
+
+        var deg = ArcChartHoverTooltipHost.NormalizePolarDegreesFromTop(dx, dy);
+        for (var i = 0; i < _sliceArcs.Count; i++)
+        {
+            var s = _sliceArcs[i];
+            if (deg >= s.StartDeg && deg <= s.EndDeg)
+            {
+                return s.Index;
+            }
+        }
+        return -1;
+    }
+
+    private void HandleStagePointerDown(RoutedEvent evt)
+    {
+        if (MountedArena is not { } arena || !ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedSize, ResolvedSize, evt, out var lx, out var ly))
+        {
+            return;
+        }
+        var idx = HitTestSlice(lx, ly);
+        if (idx >= 0) SelectSlice(idx);
+    }
+
+    private void HandleStagePointerMove(RoutedEvent evt)
+    {
+        var list = Slices;
+        if (list is null || list.Count == 0 || MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            HandleStagePointerLeave();
+            return;
+        }
+        if (!ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedSize, ResolvedSize, evt, out var lx, out var ly))
+        {
+            HandleStagePointerLeave();
+            return;
+        }
+        var idx = HitTestSlice(lx, ly);
+        if (idx < 0 || idx >= list.Count)
+        {
+            HandleStagePointerLeave();
+            return;
+        }
+        if (_hoveredIndex.Peek() != idx)
+        {
+            _hoveredIndex.Value = idx;
+        }
+        var pt = list[idx];
+        var val = Math.Max(0.0, ArcChartVectorHelper.Sanitize(pt.Value));
+        var total = TotalValue;
+        var pct = total > 1e-9 ? ArcChartVectorHelper.FormatPercent(val / total) : "0%";
+        var token = ResolveCurrentChartToken();
+        var color = ArcChartVectorHelper.ResolvePointColor(pt, idx, in token);
+        var info = new ArcChartTooltipInfo(
+            Title: pt.Label,
+            Subtitle: !string.IsNullOrWhiteSpace(Title) ? Title : "Share",
+            Items: [new ArcChartTooltipItem("Value", $"{ArcChartVectorHelper.FormatCompact(val)} ({pct})", color)],
+            ViewportX: evt.PointerX,
+            ViewportY: evt.PointerY);
+        _tooltip.Show(arena, RootNode, in token, info);
+    }
+
+    private void HandleStagePointerLeave()
+    {
+        if (_hoveredIndex.Peek() != -1)
+        {
+            _hoveredIndex.Value = -1;
+        }
+        _tooltip.Hide();
+    }
+
     private void SyncVector(NodeArena arena)
     {
         if (_canvasNode.IsNone || !arena.IsAlive(_canvasNode)) return;
@@ -170,12 +310,15 @@ public partial class ArcDonutChart
 
         var list = Slices;
         var layers = new List<VectorPathLayer>((list?.Count ?? 0) + 1);
+        _sliceArcs.Clear();
 
         // Background ring track
         var trackPath = VectorPath.CreateCircleArc(cx, cy, midR, -90f, 360f);
         layers.Add(ArcChartVectorHelper.CreateStrokeLayer(trackPath, size, size, token.Track, thickness, opacity: 0.45f, cap: VectorStrokeCap.Butt));
 
         var total = TotalValue;
+        var activeIdx = _hoveredIndex.Value >= 0 ? _hoveredIndex.Value : _selectedIndex.Value;
+        var hasActive = list is not null && (uint)activeIdx < (uint)list.Count;
         if (list is not null && total > 1e-9)
         {
             var positiveCount = 0;
@@ -196,16 +339,20 @@ public partial class ArcDonutChart
                 var effectiveGap = rawSweep > gapDeg * 2.2f ? gapDeg : 0f;
                 var drawStart = cursorDeg + effectiveGap * 0.5f;
                 var drawSweep = MathF.Max(0.5f, rawSweep - effectiveGap);
+                _sliceArcs.Add(new SliceArc(i, cursorDeg, cursorDeg + rawSweep, v));
                 cursorDeg += rawSweep;
 
                 var color = ArcChartVectorHelper.ResolvePointColor(list[i], i, in token);
+                var isEmphasized = !hasActive || i == activeIdx;
+                var drawThickness = i == activeIdx ? thickness + 2.5f : thickness;
                 var slicePath = VectorPath.CreateCircleArc(cx, cy, midR, drawStart, drawSweep);
                 layers.Add(ArcChartVectorHelper.CreateStrokeLayer(
                     slicePath,
                     size,
                     size,
                     color,
-                    thickness,
+                    drawThickness,
+                    opacity: isEmphasized ? 1f : 0.4f,
                     cap: VectorStrokeCap.Butt));
             }
         }

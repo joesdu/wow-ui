@@ -17,6 +17,7 @@ public partial class ArcAnimatedCounter
 
     private readonly ArcScopedState<double> _currentValue = new(0.0);
     private readonly ArcScopedState<double> _progress = new(1.0);
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
     private NodeId _accentPathNode = NodeId.None;
     private ReactiveScheduler? _mountedScheduler;
     private ITimer? _tickTimer;
@@ -45,6 +46,9 @@ public partial class ArcAnimatedCounter
 
     /// <summary>Mounted GPU vector accent bar node.</summary>
     public NodeId AccentPathNode => _accentPathNode;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     private TimeProvider EffectiveTimeProvider => TimeProvider ?? global::System.TimeProvider.System;
 
@@ -153,6 +157,7 @@ public partial class ArcAnimatedCounter
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             StopTimer();
             _mountedScheduler = null;
             if (!barNode.IsNone && arena.IsAlive(barNode))
@@ -186,6 +191,22 @@ public partial class ArcAnimatedCounter
         var cfg = Config ?? ResolveAmbientThemeContext()?.Provider;
         return ArcChartToken.FromTheme(in theme, cfg, out _);
     }
+
+    private void HandlePointerMove(RoutedEvent evt)
+    {
+        if (MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode)) return;
+        var token = ResolveCurrentChartToken();
+        var exact = ArcChartVectorHelper.Sanitize(Value).ToString("G10", CultureInfo.InvariantCulture);
+        var info = new ArcChartTooltipInfo(
+            Title: FormattedText,
+            Subtitle: "Click to replay",
+            Items: [new ArcChartTooltipItem("Target", $"{Prefix}{exact}{Suffix}", token.Accent)],
+            ViewportX: evt.PointerX,
+            ViewportY: evt.PointerY);
+        _tooltip.Show(arena, RootNode, in token, info);
+    }
+
+    private void HandlePointerLeave() => _tooltip.Hide();
 
     private void StartTransition(double startVal, double targetVal)
     {

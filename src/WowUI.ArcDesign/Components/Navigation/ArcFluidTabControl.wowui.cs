@@ -185,6 +185,7 @@ public partial class ArcFluidTabControl
             SemanticsTree.SetSemantics(arena, _trackNode, role: SemanticsRole.Tab, name: "Fluid tabs");
         }
 
+        var hasScheduledInitialMeasure = false;
         disposables.Add(new ReactiveEffect(() =>
         {
             var idx = ActiveIndex;
@@ -195,7 +196,27 @@ public partial class ArcFluidTabControl
 
             UpdateIndicatorTarget(arena, idx);
             ApplyRootSemantics(arena, rootNode, role: SemanticsRole.Group, name: "Fluid tabs", value: EffectiveActiveKey);
+            if (!hasScheduledInitialMeasure && idx >= 0 && !HasMeasuredTabWidth(arena, idx))
+            {
+                hasScheduledInitialMeasure = true;
+                scheduler.PostToFrame(() =>
+                {
+                    if (arena.IsAlive(rootNode) && ActiveIndex >= 0)
+                    {
+                        _hasInitializedIndicator = false;
+                        UpdateIndicatorTarget(arena, ActiveIndex);
+                    }
+                });
+            }
         }, scheduler));
+
+        disposables.Add(new ActionDisposable(() =>
+        {
+            if (!_indicatorNode.IsNone)
+            {
+                (Animations ?? StyleResolver.GetAnimationController(arena))?.CancelAll(_indicatorNode);
+            }
+        }));
 
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
@@ -256,6 +277,26 @@ public partial class ArcFluidTabControl
                 durationMs: durationMs,
                 easing: ArcEasings.SpringSnappy);
         }
+    }
+
+    private bool HasMeasuredTabWidth(NodeArena arena, int targetIndex)
+    {
+        if (_trackNode.IsNone || !arena.IsAlive(_trackNode)) return false;
+        var btnIdx = 0;
+        var child = arena.GetTopology(_trackNode).FirstChild;
+        while (!child.IsNone)
+        {
+            if (child != _indicatorNode && arena.IsAlive(child))
+            {
+                if (btnIdx == targetIndex)
+                {
+                    return arena.GetBoxModel(child).BorderBox.Width > 0f;
+                }
+                btnIdx++;
+            }
+            child = arena.GetTopology(child).NextSibling;
+        }
+        return false;
     }
 
     private void ComputeTabBounds(NodeArena arena, int targetIndex, out float x, out float width)

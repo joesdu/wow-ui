@@ -34,7 +34,9 @@
         <path ref={_canvasNode}
               class="arc-stream-canvas"
               style:width={ResolvedWidth}
-              style:height={ResolvedHeight} />
+              style:height={ResolvedHeight}
+              onPointerMove={HandleCanvasPointerMove}
+              onPointerLeave={HandleCanvasPointerLeave} />
       </div>
       <div class="arc-stream-footer">
         <text class="arc-stream-meta">{RangeSummaryText}</text>
@@ -48,6 +50,7 @@
 .arc-stream-chart {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: {token.Space2};
   padding: {token.CardPadding};
   background: {token.Surface};

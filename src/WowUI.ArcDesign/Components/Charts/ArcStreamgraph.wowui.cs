@@ -11,12 +11,20 @@ namespace WowUI.ArcDesign;
 /// </summary>
 public partial class ArcStreamgraph
 {
+    private readonly ArcScopedState<int> _hoveredSeries = new(-1);
     private readonly ArcScopedState<int> _themeRevision = new(0);
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
     private NodeId _canvasNode = NodeId.None;
     private uint _lastThemeHash;
 
     /// <summary>Mounted GPU vector canvas node.</summary>
     public NodeId CanvasNode => _canvasNode;
+
+    /// <summary>Currently hovered stream series index, or <c>-1</c>.</summary>
+    public int HoveredSeriesIndex => _hoveredSeries.Value;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     private float ResolvedWidth => ArcChartVectorHelper.SanitizeDimension(WidthPx, 320f, 48f);
     private float ResolvedHeight => ArcChartVectorHelper.SanitizeDimension(HeightPx, 180f, 48f);
@@ -47,6 +55,7 @@ public partial class ArcStreamgraph
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
+        _hoveredSeries.Attach(ref disposables);
         _themeRevision.Attach(ref disposables);
     }
 
@@ -62,6 +71,7 @@ public partial class ArcStreamgraph
             _ = Series;
             _ = WidthPx;
             _ = HeightPx;
+            _ = _hoveredSeries.Value;
             _ = _themeRevision.Value;
             SyncVector(arena);
             SyncSemantics(arena, rootNode);
@@ -76,6 +86,7 @@ public partial class ArcStreamgraph
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             if (!pathNode.IsNone && arena.IsAlive(pathNode))
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, pathNode);
@@ -123,6 +134,118 @@ public partial class ArcStreamgraph
         var theme = CurrentTheme;
         var cfg = Config ?? ResolveAmbientThemeContext()?.Provider;
         return ArcChartToken.FromTheme(in theme, cfg, out _);
+    }
+
+    private void HandleCanvasPointerMove(RoutedEvent evt)
+    {
+        var list = Series;
+        if (list is null || list.Count == 0 || MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (!ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedWidth, ResolvedHeight, evt, out var lx, out var ly))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        const float padX = 8f;
+        const float padY = 10f;
+        var w = ResolvedWidth;
+        var h = ResolvedHeight;
+        var plotW = MathF.Max(12f, w - padX * 2f);
+        var plotH = MathF.Max(12f, h - padY * 2f);
+        if (lx < padX || lx > padX + plotW || ly < padY || ly > padY + plotH)
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var maxPoints = 0;
+        for (var s = 0; s < list.Count; s++)
+        {
+            var c = list[s].Values?.Count ?? 0;
+            if (c > maxPoints) maxPoints = c;
+        }
+        if (maxPoints == 0)
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var sampleCount = Math.Max(2, maxPoints);
+        var maxTotal = 0.0;
+        for (var j = 0; j < sampleCount; j++)
+        {
+            var colSum = 0.0;
+            for (var s = 0; s < list.Count; s++) colSum += SampleSeries(list[s].Values, j);
+            if (colSum > maxTotal) maxTotal = colSum;
+        }
+        if (maxTotal <= 1e-9) maxTotal = 1.0;
+
+        var u = Math.Clamp((lx - padX) / plotW, 0f, 1f) * (sampleCount - 1);
+        var j0 = Math.Clamp((int)MathF.Floor(u), 0, sampleCount - 1);
+        var j1 = Math.Clamp(j0 + 1, 0, sampleCount - 1);
+        var frac = u - j0;
+        var colIdx = (int)MathF.Round(u);
+
+        var totalAtX = 0.0;
+        var seriesVals = new double[list.Count];
+        for (var s = 0; s < list.Count; s++)
+        {
+            var v0 = SampleSeries(list[s].Values, j0);
+            var v1 = SampleSeries(list[s].Values, j1);
+            seriesVals[s] = v0 + (v1 - v0) * frac;
+            totalAtX += seriesVals[s];
+        }
+
+        var midY = padY + plotH * 0.5f;
+        var yScale = (plotH * 0.90f) / (float)maxTotal;
+        var cursorY = midY - (float)totalAtX * yScale * 0.5f;
+        var hitSeries = -1;
+        for (var s = 0; s < list.Count; s++)
+        {
+            var yNext = cursorY + (float)seriesVals[s] * yScale;
+            if (ly >= cursorY && ly <= yNext)
+            {
+                hitSeries = s;
+                break;
+            }
+            cursorY = yNext;
+        }
+
+        if (_hoveredSeries.Peek() != hitSeries)
+        {
+            _hoveredSeries.Value = hitSeries;
+        }
+
+        var token = ResolveCurrentChartToken();
+        var rows = new List<ArcChartTooltipItem>(list.Count);
+        for (var s = 0; s < list.Count; s++)
+        {
+            var v = SampleSeries(list[s].Values, colIdx);
+            var color = ArcChartVectorHelper.ResolveSeriesColor(list[s], s, in token);
+            rows.Add(new ArcChartTooltipItem(list[s].Name, ArcChartVectorHelper.FormatCompact(v), color));
+        }
+
+        var title = hitSeries >= 0 ? list[hitSeries].Name : (!string.IsNullOrWhiteSpace(Title) ? Title : "Stream");
+        var info = new ArcChartTooltipInfo(
+            Title: title,
+            Subtitle: string.Format(CultureInfo.InvariantCulture, "Slice #{0} · Total {1}", colIdx + 1, ArcChartVectorHelper.FormatCompact(totalAtX)),
+            Items: rows,
+            ViewportX: evt.PointerX,
+            ViewportY: evt.PointerY);
+        _tooltip.Show(arena, RootNode, in token, info);
+    }
+
+    private void HandleCanvasPointerLeave()
+    {
+        if (_hoveredSeries.Peek() != -1)
+        {
+            _hoveredSeries.Value = -1;
+        }
+        _tooltip.Hide();
     }
 
     private void SyncVector(NodeArena arena)
@@ -198,6 +321,9 @@ public partial class ArcStreamgraph
         var upper = new (float X, float Y)[sampleCount];
         var lowerRev = new (float X, float Y)[sampleCount];
 
+        var hoveredSeries = _hoveredSeries.Value;
+        var hasHover = hoveredSeries >= 0 && hoveredSeries < list.Count;
+
         for (var s = 0; s < list.Count; s++)
         {
             for (var j = 0; j < sampleCount; j++)
@@ -219,14 +345,15 @@ public partial class ArcStreamgraph
             ArcChartVectorHelper.AppendSmoothSpline(builder, lowerRev, moveToFirst: false, tension: 0.18f);
             builder.Close();
 
+            var isEmphasized = !hasHover || s == hoveredSeries;
             layers.Add(ArcChartVectorHelper.CreateFillLayer(
                 builder.Build(),
                 w,
                 h,
                 color,
-                strokeColor: ArcOklch.WithAlpha(token.Surface, 0.55),
-                strokeWidth: 0.75f,
-                opacity: 0.90f));
+                strokeColor: s == hoveredSeries ? token.Foreground : ArcOklch.WithAlpha(token.Surface, 0.55),
+                strokeWidth: s == hoveredSeries ? 1.25f : 0.75f,
+                opacity: isEmphasized ? 0.94f : 0.36f));
         }
 
         VectorPathTable.For(arena).Set(arena, _canvasNode, new NodeVectorPathSpec(layers.ToArray()));

@@ -20,7 +20,9 @@
         <path ref={_canvasNode}
               class="arc-treemap-canvas"
               style:width={ResolvedWidth}
-              style:height={ResolvedHeight} />
+              style:height={ResolvedHeight}
+              onPointerMove={HandleCanvasPointerMove}
+              onPointerLeave={HandleCanvasPointerLeave} />
       </div>
       @if (LegendItems.Count > 0) {
         <div class="arc-treemap-legend">
@@ -41,6 +43,7 @@
 .arc-treemap {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: {token.Space2};
   padding: {token.CardPadding};
   background: {token.Surface};

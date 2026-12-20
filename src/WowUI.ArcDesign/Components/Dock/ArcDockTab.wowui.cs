@@ -1,3 +1,4 @@
+using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Reactive;
 using WowUI.Style;
@@ -147,7 +148,7 @@ public partial class ArcDockTab
         var insertAfter = false;
         if (MountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
         {
-            var box = arena.GetBoxModel(RootNode).BorderBox;
+            var box = OverlayPositioner.ComputeNodeViewportRect(arena, RootNode);
             if (box.Width > 1f)
             {
                 insertAfter = evt.PointerX >= box.X + box.Width * 0.5f;

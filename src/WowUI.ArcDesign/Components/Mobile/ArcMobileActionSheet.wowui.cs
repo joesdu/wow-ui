@@ -105,6 +105,10 @@ public partial class ArcMobileActionSheet
         {
             _activeOverlays = _overlayManager;
         }
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays)
+        {
+            _activeOverlays = ambientOverlays;
+        }
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "arc-mobile-actionsheet-portal");
@@ -132,6 +136,10 @@ public partial class ArcMobileActionSheet
         disposables.Add(new ActionDisposable(() =>
         {
             CloseOverlayCore();
+            if (!_ownedPortalRoot.IsNone)
+            {
+                _activeOverlays?.Dispose();
+            }
             _activeOverlays = null;
             _ownedPortalRoot = NodeId.None;
         }));
@@ -175,7 +183,7 @@ public partial class ArcMobileActionSheet
         }
 
         var theme = CurrentTheme;
-        var global = ResolveArcToken(in theme, Config, out _);
+        var global = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
         var token = ArcMobileToken.FromGlobal(in global);
         _scrimBg = token.Scrim;
         var cache = ResolveStyleCache();

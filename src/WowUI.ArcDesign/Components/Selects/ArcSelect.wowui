@@ -48,11 +48,12 @@
       </button>
 
       @if (Open && EffectiveOverlayManager is null) {
-        <div class="arc-select-dropdown">
+        <div class="arc-select-dropdown arc-select-dropdown-inline">
           @if (Searchable) {
             <div class="arc-select-search-row">
               <ArcIcon Name={ArcIconName.Search} Size={14f} />
-              <input class="arc-select-search"
+              <input ref={_inlineSearchInputNode}
+                     class="arc-select-search"
                      bind:value={SearchQuery}
                      onKeyDown={HandleKeyDown} />
             </div>
@@ -206,6 +207,13 @@
   border-radius: {token.PanelRadius};
   box-shadow: {token.DropdownShadow};
   z-index: 40;
+
+  &.arc-select-dropdown-inline {
+    position: absolute;
+    top: 100%;
+    left: 0px;
+    right: 0px;
+  }
 }
 
 .arc-select-search-row {

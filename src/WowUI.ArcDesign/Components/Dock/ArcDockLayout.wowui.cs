@@ -25,6 +25,7 @@ public partial class ArcDockLayout
     private NodeId _splitHostNode = NodeId.None;
     private float _dragStartCoord;
     private float _dragStartRatio;
+    private int _capturedPointerId = -1;
 
     /// <summary>Workspace edge used by the embedded <see cref="ArcDockAutoHide"/> strip (default <see cref="ArcDockAutoHideEdge.Left"/>).</summary>
     public ArcDockAutoHideEdge AutoHideEdge { get; set; } = ArcDockAutoHideEdge.Left;
@@ -562,6 +563,21 @@ public partial class ArcDockLayout
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
 
+        var splitHost = _splitHostNode;
+        if (!splitHost.IsNone && arena.IsAlive(splitHost))
+        {
+            void OnLostCapture(RoutedEvent _)
+            {
+                _capturedPointerId = -1;
+                _isDraggingSplitter.Value = false;
+            }
+            arena.AddEventListener(splitHost, EventKind.LostPointerCapture, OnLostCapture);
+            disposables.Add(new ActionDisposable(() =>
+            {
+                if (arena.IsAlive(splitHost)) arena.RemoveEventListener(splitHost, EventKind.LostPointerCapture, OnLostCapture);
+            }));
+        }
+
         disposables.Add(new ReactiveEffect(() =>
         {
             _ = Groups;
@@ -692,9 +708,15 @@ public partial class ArcDockLayout
 
     private void HandleSplitterDown(RoutedEvent evt)
     {
+        if (evt.PointerButton != 0) return;
         _isDraggingSplitter.Value = true;
         _dragStartCoord = SplitOrientation == ArcDockSplitOrientation.Vertical ? evt.PointerY : evt.PointerX;
         _dragStartRatio = EffectiveSplitRatio;
+        if (MountedArena is { } arena && !_splitHostNode.IsNone && arena.IsAlive(_splitHostNode))
+        {
+            _capturedPointerId = evt.PointerId;
+            arena.SetPointerCapture(_splitHostNode, evt.PointerId);
+        }
         evt.StopPropagation();
     }
 
@@ -716,6 +738,11 @@ public partial class ArcDockLayout
 
     private void HandleSplitterUp(RoutedEvent _)
     {
+        if (_capturedPointerId >= 0 && MountedArena is { } arena && !_splitHostNode.IsNone && arena.IsAlive(_splitHostNode))
+        {
+            arena.ReleasePointerCapture(_splitHostNode, _capturedPointerId);
+        }
+        _capturedPointerId = -1;
         if (_isDraggingSplitter.Peek())
         {
             _isDraggingSplitter.Value = false;

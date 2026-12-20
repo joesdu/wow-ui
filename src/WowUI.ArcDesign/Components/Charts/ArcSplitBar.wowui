@@ -17,7 +17,9 @@
         <path ref={_canvasNode}
               class="arc-split-bar-canvas"
               style:width={ResolvedWidth}
-              style:height={ResolvedBarHeight} />
+              style:height={ResolvedBarHeight}
+              onPointerMove={HandleCanvasPointerMove}
+              onPointerLeave={HandleCanvasPointerLeave} />
       </div>
       @if (ShowLegend && LegendItems.Count > 0) {
         <div class="arc-split-bar-legend">
@@ -38,6 +40,7 @@
 .arc-split-bar {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: {token.Space2};
   padding: {token.CardPadding};
   background: {token.Surface};

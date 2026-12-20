@@ -17,14 +17,14 @@
   return (
     <div class="arc-tree-select"
          class:arc-tree-select-open={Open}
-         class:arc-tree-select-disabled={Disabled}>
+         class:arc-tree-select-disabled={Disabled}
+         onKeyDown={HandleKeyDown}>
       <button ref={_triggerNode}
               class="arc-tree-select-trigger"
               class:arc-tree-select-open={Open}
               state:disabled={Disabled}
-              tabindex={Disabled ? -1 : 0}
-              onClick={HandleTriggerClick}
-              onKeyDown={HandleKeyDown}>
+              tabindex={Disabled ? (int?)null : 0}
+              onClick={HandleTriggerClick}>
         <text class="arc-tree-select-value" class:arc-tree-select-placeholder={!HasSelection}>{DisplayText}</text>
         <div class="arc-tree-select-suffix">
           @if (AllowClear && !Disabled && HasSelection) {
@@ -169,6 +169,10 @@
 .arc-tree-select-dropdown {
   display: flex;
   flex-direction: column;
+  position: absolute;
+  top: 100%;
+  left: 0px;
+  right: 0px;
   padding: {token.Global.Space2};
   gap: {token.Global.Space2};
   background: {token.DropdownBg};

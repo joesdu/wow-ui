@@ -191,8 +191,18 @@ public partial class ArcVirtualizingUniformWrapPanel
     private void HandleScroll(RoutedEvent e)
     {
         var maxScroll = MathF.Max(0f, TotalContentHeight - SafeViewportHeight);
-        var next = Math.Clamp(SafeScrollY + e.DeltaY, 0f, maxScroll);
+        var prev = SafeScrollY;
+        var next = Math.Clamp(prev + e.DeltaY, 0f, maxScroll);
         ScrollOffsetY = next;
+        if (MountedArena is { } arena && !_viewportNode.IsNone && arena.IsAlive(_viewportNode))
+        {
+            _ = LayoutStyleTable.SetScrollOffset(arena, _viewportNode, 0f, next);
+        }
+        if (MathF.Abs(next - prev) > 0.01f)
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+        }
     }
 
     private void HandleItemClick(int index) => OnItemClick?.Invoke(index);
@@ -214,9 +224,13 @@ public partial class ArcVirtualizingUniformWrapPanel
             _ = ItemHeight;
             _ = ViewportWidth;
             _ = ViewportHeight;
-            _ = ScrollOffsetY;
+            var scrollY = SafeScrollY;
             _ = GapPx;
             SyncGridTracks(arena);
+            if (!_viewportNode.IsNone && arena.IsAlive(_viewportNode))
+            {
+                _ = LayoutStyleTable.SetScrollOffset(arena, _viewportNode, 0f, scrollY);
+            }
             SyncSemantics(arena, rootNode);
         }, scheduler));
 

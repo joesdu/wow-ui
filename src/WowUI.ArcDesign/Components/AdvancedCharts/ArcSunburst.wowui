@@ -17,7 +17,12 @@
         <text class="arc-sunburst-title">{Title}</text>
       }
       <div class="arc-sunburst-body">
-        <div class="arc-sunburst-stage" style:width={ResolvedSize} style:height={ResolvedSize}>
+        <div class="arc-sunburst-stage"
+             style:width={ResolvedSize}
+             style:height={ResolvedSize}
+             onPointerDown={HandleStagePointerDown}
+             onPointerMove={HandleStagePointerMove}
+             onPointerLeave={HandleStagePointerLeave}>
           <path ref={_canvasNode}
                 class="arc-sunburst-canvas"
                 style:width={ResolvedSize}
@@ -53,6 +58,8 @@
 .arc-sunburst {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
+  overflow: hidden;
   gap: {token.Space3};
   padding: {token.CardPadding};
   background: {token.Surface};

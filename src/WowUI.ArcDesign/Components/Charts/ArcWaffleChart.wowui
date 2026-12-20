@@ -18,7 +18,9 @@
           <path ref={_canvasNode}
                 class="arc-waffle-canvas"
                 style:width={ResolvedSize}
-                style:height={ResolvedSize} />
+                style:height={ResolvedSize}
+                onPointerMove={HandleCanvasPointerMove}
+                onPointerLeave={HandleCanvasPointerLeave} />
         </div>
         @if (ShowLegend && LegendItems.Count > 0) {
           <div class="arc-waffle-legend">
@@ -40,6 +42,7 @@
 .arc-waffle-chart {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   padding: {token.CardPadding};
   background: {token.Surface};
   border-width: {token.EdgeWidth};

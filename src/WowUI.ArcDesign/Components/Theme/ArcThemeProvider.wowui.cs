@@ -110,6 +110,38 @@ public partial class ArcThemeProvider
         if (provider is not null)
         {
             var scheduler = ReactiveScheduler.Current;
+            var firstSync = true;
+            disposables.Add(new ReactiveEffect(() =>
+            {
+                var nextAppearance = Appearance;
+                var nextAccent = Accent;
+                var nextDensity = Density;
+                var nextMotion = MotionLevel;
+                var nextSize = ControlSize;
+                var nextDisabled = Disabled;
+                var nextDir = Direction;
+
+                if (_context is not null)
+                {
+                    _context.Density = nextDensity;
+                    _context.MotionLevel = nextMotion;
+                    _context.ControlSize = nextSize;
+                    _context.Disabled = nextDisabled;
+                    _context.Direction = nextDir;
+                }
+
+                if (firstSync)
+                {
+                    firstSync = false;
+                    return;
+                }
+
+                if (_ownedProvider is not null)
+                {
+                    _ownedProvider.UpdateTheme(BuildThemeConfig());
+                }
+            }, scheduler));
+
             disposables.Add(new ReactiveEffect(() =>
             {
                 var nextTheme = provider.Theme.Value;

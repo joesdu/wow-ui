@@ -131,6 +131,7 @@ public partial class ArcHoldToConfirm
             _ = _progress.Value;
             _ = _isHolding.Value;
             _ = _isConfirmed.Value;
+            _ = Danger;
             _ = Disabled;
             _ = Label;
             _ = HoldingLabel;

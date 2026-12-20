@@ -1,4 +1,5 @@
 using System.Globalization;
+using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Layout;
 using WowUI.Reactive;
@@ -98,7 +99,7 @@ public partial class ArcImageCompare
             return;
         }
 
-        var box = arena.GetBoxModel(_frameNode).BorderBox;
+        var box = OverlayPositioner.ComputeNodeViewportRect(arena, _frameNode);
         if (Orientation == ArcImageCompareOrientation.Vertical)
         {
             var h = box.Height > 0f ? box.Height : SafeHeightPx;

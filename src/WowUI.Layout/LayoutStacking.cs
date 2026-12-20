@@ -129,10 +129,10 @@ public static class LayoutStacking
         }
 
         var paintOrder = new PooledBuffer<NodeId>();
-        var anyClipOrScroll = false;
+        var anyClipScrollOrTransform = false;
         try
         {
-            CollectStackingContext(arena, extTable, root, ref paintOrder, ref anyClipOrScroll);
+            CollectStackingContext(arena, extTable, root, ref paintOrder, ref anyClipScrollOrTransform);
             for (var i = paintOrder.Count - 1; i >= 0; i--)
             {
                 var candidate = paintOrder[i];
@@ -140,7 +140,7 @@ public static class LayoutStacking
                 {
                     continue;
                 }
-                if (!anyClipOrScroll)
+                if (!anyClipScrollOrTransform)
                 {
                     if (arena.GetBoxModel(candidate).BorderBox.Contains(x, y))
                     {
@@ -173,10 +173,10 @@ public static class LayoutStacking
 
         LayoutStyleTable.TryGetTable(arena, out var extTable);
         var paintOrder = new PooledBuffer<NodeId>();
-        var anyClipOrScroll = false;
+        var anyClipScrollOrTransform = false;
         try
         {
-            CollectStackingContext(arena, extTable, root, ref paintOrder, ref anyClipOrScroll);
+            CollectStackingContext(arena, extTable, root, ref paintOrder, ref anyClipScrollOrTransform);
             for (var i = paintOrder.Count - 1; i >= 0; i--)
             {
                 var candidate = paintOrder[i];
@@ -184,7 +184,7 @@ public static class LayoutStacking
                 {
                     continue;
                 }
-                if (!anyClipOrScroll || extTable is null)
+                if (!anyClipScrollOrTransform)
                 {
                     if (arena.GetBoxModel(candidate).BorderBox.Contains(x, y))
                     {
@@ -223,7 +223,7 @@ public static class LayoutStacking
 
     private static bool TestPointHitsNode(
         NodeArena arena,
-        LayoutStyleTable extTable,
+        LayoutStyleTable? extTable,
         NodeId root,
         NodeId candidate,
         float x,
@@ -264,7 +264,7 @@ public static class LayoutStacking
 
                 // position: fixed anchors to the viewport, escaping all ancestor clip rects and scroll offsets
                 // for both the fixed element itself and its entire descendant subtree.
-                if (extTable.GetUnchecked(current).Position == PositionType.Fixed)
+                if (extTable is not null && extTable.GetUnchecked(current).Position == PositionType.Fixed)
                 {
                     break;
                 }
@@ -281,29 +281,39 @@ public static class LayoutStacking
             var localX = x;
             var localY = y;
 
-            // Walk top-down across strict ancestors, checking each clipping container in its own layout space
-            // and translating into its scrolled content space for its descendants.
+            // Walk top-down across strict ancestors, undoing visual translations, checking each clipping
+            // container in its own layout space, and translating into its scrolled content space for descendants.
             for (var i = count - 1; i >= 1; i--)
             {
                 var ancestor = chain[i];
-                var ancExt = extTable.GetUnchecked(ancestor);
-                if (ancExt.ClipsOverflow)
-                {
-                    if (extTable.TryGetClipRectUnchecked(arena, ancestor, out var clipRect, out var innerRadius)
-                        && !ContainsRoundedRect(clipRect, innerRadius, localX, localY))
-                    {
-                        return false;
-                    }
-                }
+                ref var ancVisual = ref arena.GetVisualStyle(ancestor);
+                localX -= ancVisual.TranslateX;
+                localY -= ancVisual.TranslateY;
 
-                if (ancExt.IsScrollContainer)
+                if (extTable is not null)
                 {
-                    var scroll = extTable.GetEffectiveScrollUnchecked(ancestor);
-                    localX += scroll.ScrollOffsetX;
-                    localY += scroll.ScrollOffsetY;
+                    var ancExt = extTable.GetUnchecked(ancestor);
+                    if (ancExt.ClipsOverflow)
+                    {
+                        if (extTable.TryGetClipRectUnchecked(arena, ancestor, out var clipRect, out var innerRadius)
+                            && !ContainsRoundedRect(clipRect, innerRadius, localX, localY))
+                        {
+                            return false;
+                        }
+                    }
+
+                    if (ancExt.IsScrollContainer)
+                    {
+                        var scroll = extTable.GetEffectiveScrollUnchecked(ancestor);
+                        localX += scroll.ScrollOffsetX;
+                        localY += scroll.ScrollOffsetY;
+                    }
                 }
             }
 
+            ref var candVisual = ref arena.GetVisualStyle(candidate);
+            localX -= candVisual.TranslateX;
+            localY -= candVisual.TranslateY;
             return arena.GetBoxModel(candidate).BorderBox.Contains(localX, localY);
         }
         finally
@@ -353,6 +363,14 @@ public static class LayoutStacking
         if (extTable is not null && extTable.GetUnchecked(contextRoot).ClipsOverflow)
         {
             anyClipOrScroll = true;
+        }
+        else
+        {
+            ref var rootVis = ref arena.GetVisualStyle(contextRoot);
+            if (rootVis.TranslateX != 0f || rootVis.TranslateY != 0f)
+            {
+                anyClipOrScroll = true;
+            }
         }
 
         // Layer 1: Background & borders of the stacking context root itself.
@@ -547,6 +565,14 @@ public static class LayoutStacking
         if (ext.ClipsOverflow)
         {
             anyClipOrScroll = true;
+        }
+        else
+        {
+            ref var childVis = ref arena.GetVisualStyle(child);
+            if (childVis.TranslateX != 0f || childVis.TranslateY != 0f)
+            {
+                anyClipOrScroll = true;
+            }
         }
 
         if (ext.HasZIndex)

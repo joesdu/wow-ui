@@ -40,6 +40,9 @@ public partial class ArcCommentThread
     private readonly ArcScopedState<int> _likeVersion = new(0);
     private readonly Dictionary<string, bool> _likeOverrides = new(StringComparer.Ordinal);
     private NodeId _composerInputNode = NodeId.None;
+    private NodeId _placeholderNode = NodeId.None;
+
+    private bool ShowReplyPlaceholder => string.IsNullOrEmpty(_replyDraft.Value) && !string.IsNullOrEmpty(ReplyPlaceholder);
 
     /// <summary>Top-level comments (each may contain nested <see cref="ArcCommentItem.Replies"/>).</summary>
     public IReadOnlyList<ArcCommentItem> Comments
@@ -155,6 +158,15 @@ public partial class ArcCommentThread
             _ = _comments.Value;
             _ = AllowReply;
             SyncSemantics(arena, rootNode);
+        }, scheduler));
+
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            _ = ShowReplyPlaceholder;
+            if (!_placeholderNode.IsNone && arena.IsAlive(_placeholderNode))
+            {
+                arena.SetBoundaries(_placeholderNode, arena.GetBoundaries(_placeholderNode) | NodeBoundaryFlags.IgnoreHitTest);
+            }
         }, scheduler));
 
         disposables.Add(new ReactiveEffect(() =>

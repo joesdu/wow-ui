@@ -16,7 +16,10 @@ public partial class ArcMobileWheelPicker
 
     internal sealed record WheelSlotRow(int SlotKey, int OptionIndex, string Label, int Distance, bool IsValid);
 
+    private NodeId _viewportNode = NodeId.None;
     private bool _dragging;
+    private bool _didDrag;
+    private int _activePointerId = -1;
     private float _dragAnchorY;
 
     /// <summary>Effective odd visible row count clamped to <c>[1, 9]</c>.</summary>
@@ -131,6 +134,20 @@ public partial class ArcMobileWheelPicker
             SyncSemantics(arena, rootNode);
         }, scheduler));
 
+        var vp = _viewportNode;
+        if (!vp.IsNone && arena.IsAlive(vp))
+        {
+            void OnLostCapture(RoutedEvent _) => _dragging = false;
+            arena.AddEventListener(vp, EventKind.LostPointerCapture, OnLostCapture);
+            disposables.Add(new ActionDisposable(() =>
+            {
+                if (arena.IsAlive(vp))
+                {
+                    arena.RemoveEventListener(vp, EventKind.LostPointerCapture, OnLostCapture);
+                }
+            }));
+        }
+
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
 
@@ -200,30 +217,60 @@ public partial class ArcMobileWheelPicker
         }
     }
 
+    private void HandleRowClick(int optionIndex)
+    {
+        if (_didDrag)
+        {
+            _didDrag = false;
+            return;
+        }
+        SelectIndex(optionIndex);
+    }
+
     private void HandlePointerDown(RoutedEvent evt)
     {
         if (evt.PointerButton != 0) return;
         _dragging = true;
+        _didDrag = false;
+        _activePointerId = evt.PointerId;
         _dragAnchorY = evt.PointerY;
+        if (MountedArena is { } arena && !_viewportNode.IsNone && arena.IsAlive(_viewportNode))
+        {
+            arena.SetPointerCapture(_viewportNode, evt.PointerId);
+        }
     }
 
     private void HandlePointerMove(RoutedEvent evt)
     {
-        if (!_dragging) return;
+        if (!_dragging || evt.PointerId != _activePointerId) return;
         var deltaY = evt.PointerY - _dragAnchorY;
         if (deltaY <= -DragStepPx)
         {
             _dragAnchorY = evt.PointerY;
+            _didDrag = true;
             SelectNext();
         }
         else if (deltaY >= DragStepPx)
         {
             _dragAnchorY = evt.PointerY;
+            _didDrag = true;
             SelectPrevious();
         }
     }
 
-    private void HandlePointerUp(RoutedEvent _) => _dragging = false;
+    private void HandlePointerUp(RoutedEvent evt)
+    {
+        if (!_dragging || evt.PointerId != _activePointerId) return;
+        _dragging = false;
+        if (MountedArena is { } arena && !_viewportNode.IsNone && arena.IsAlive(_viewportNode))
+        {
+            arena.ReleasePointerCapture(_viewportNode, evt.PointerId);
+        }
+    }
 
-    private void HandlePointerCancel() => _dragging = false;
+    private void HandlePointerCancel()
+    {
+        _dragging = false;
+        _didDrag = false;
+    }
 }

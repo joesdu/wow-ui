@@ -28,6 +28,7 @@
          onPointerDown={HandleCanvasPointerDown}
          onPointerMove={HandleCanvasPointerMove}
          onPointerUp={HandleCanvasPointerUp}
+         onPointerCancel={HandleCanvasPointerCancel}
          onDragEnter={HandleCanvasDragEnter}
          onDragOver={HandleCanvasDragOver}
          onDragLeave={HandleCanvasDragLeave}
@@ -71,7 +72,7 @@
         }
       </div>
       @if (HasSlot()) {
-        <div class="arc-workflow-overlay-slot">
+        <div class="arc-workflow-overlay-slot" onPointerDown={HandleOverlaySlotPointerDown}>
           <slot />
         </div>
       }

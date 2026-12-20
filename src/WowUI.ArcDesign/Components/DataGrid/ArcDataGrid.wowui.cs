@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Reactive;
 using WowUI.Style;
@@ -38,6 +39,9 @@ public partial class ArcDataGrid
     private readonly ArcScopedState<bool> _isFileDragOver = new(false);
 
     private IReadOnlyList<ArcDataGridRow>? _lastSyncedRows;
+    private NodeId _gridNode = NodeId.None;
+    private NodeId _editorInputNode = NodeId.None;
+    private bool _pendingFocusEditor;
 
     /// <summary>Enables drag-and-drop column header reordering (default <see langword="true"/>).</summary>
     public bool AllowColumnReorder { get; set; } = true;
@@ -79,7 +83,18 @@ public partial class ArcDataGrid
     public int EditingCol => _editingCol.Value;
 
     /// <summary>Current draft string inside the active inline cell editor.</summary>
-    public string EditDraft => _editDraft.Value;
+    public string EditDraft
+    {
+        get
+        {
+            if (_pendingFocusEditor && !_editorInputNode.IsNone && MountedArena is { } arena && arena.IsAlive(_editorInputNode))
+            {
+                _pendingFocusEditor = false;
+                FocusEditorInput();
+            }
+            return _editDraft.Value;
+        }
+    }
 
     /// <summary>Currently active sort column key, or <see langword="null"/> when unsorted.</summary>
     public string? SortColumnKey => _sortColumnKey.Value;
@@ -367,6 +382,7 @@ public partial class ArcDataGrid
             || _selectionEndRow.Peek() != row
             || _selectionEndCol.Peek() != col;
 
+        _pendingFocusEditor = true;
         ReactiveScheduler.Current.Batch(() =>
         {
             _selectedRow.Value = row;
@@ -381,6 +397,12 @@ public partial class ArcDataGrid
         if (selectionChanged)
         {
             OnSelectionChanged?.Invoke(row, col, row, col);
+        }
+
+        if (_pendingFocusEditor && !_editorInputNode.IsNone && MountedArena is { } arena && arena.IsAlive(_editorInputNode))
+        {
+            _pendingFocusEditor = false;
+            FocusEditorInput();
         }
     }
 
@@ -405,6 +427,7 @@ public partial class ArcDataGrid
         _lastSyncedRows = Rows;
         _cellOverrides[new CellCoordKey(targetRow.Id, targetCol.Key)] = nextValue;
 
+        _pendingFocusEditor = false;
         ReactiveScheduler.Current.Batch(() =>
         {
             _editingRow.Value = -1;
@@ -414,6 +437,7 @@ public partial class ArcDataGrid
         });
 
         OnCellEdited?.Invoke(editRow, editCol, nextValue);
+        RestoreGridFocus();
     }
 
     /// <summary>Commits the active <see cref="EditDraft"/> to the currently edited cell.</summary>
@@ -423,12 +447,14 @@ public partial class ArcDataGrid
     public void CancelEdit()
     {
         if (_editingRow.Peek() < 0 && _editingCol.Peek() < 0) return;
+        _pendingFocusEditor = false;
         ReactiveScheduler.Current.Batch(() =>
         {
             _editingRow.Value = -1;
             _editingCol.Value = -1;
             _editDraft.Value = string.Empty;
         });
+        RestoreGridFocus();
     }
 
     /// <summary>
@@ -861,6 +887,24 @@ public partial class ArcDataGrid
                 evt.PreventDefault();
                 BeginEdit(curR, curC);
                 break;
+        }
+    }
+
+    private static void HandleEditorClick(RoutedEvent evt) => evt.StopPropagation();
+
+    private void FocusEditorInput()
+    {
+        if (MountedArena is { } arena && !_editorInputNode.IsNone && arena.IsAlive(_editorInputNode))
+        {
+            PortalOverlayManager.TryGetForArena(arena)?.FocusManager?.Focus(_editorInputNode);
+        }
+    }
+
+    private void RestoreGridFocus()
+    {
+        if (MountedArena is { } arena && !_gridNode.IsNone && arena.IsAlive(_gridNode))
+        {
+            PortalOverlayManager.TryGetForArena(arena)?.FocusManager?.Focus(_gridNode);
         }
     }
 

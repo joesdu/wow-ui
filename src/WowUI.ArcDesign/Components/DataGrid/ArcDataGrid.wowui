@@ -17,7 +17,8 @@
   Action<int, int, int, int>? OnSelectionChanged = null
 ) {
   return (
-    <div class="arc-datagrid"
+    <div ref={_gridNode}
+         class="arc-datagrid"
          class:arc-datagrid-compact={Compact}
          class:arc-datagrid-drag-over={_isFileDragOver.Value}
          tabindex="0"
@@ -110,8 +111,10 @@
                        onClick={(RoutedEvent evt) => HandleCellClick(evt, cell.RowIndex, cell.ColIndex)}
                        onDoubleClick={() => BeginEdit(cell.RowIndex, cell.ColIndex)}>
                     @if (cell.IsEditing) {
-                      <input class="arc-datagrid-editor"
+                      <input ref={_editorInputNode}
+                             class="arc-datagrid-editor"
                              tabindex="0"
+                             onClick={HandleEditorClick}
                              onTextInput={HandleEditorTextInput}
                              onKeyDown={HandleEditorKeyDown}>{EditDraft}</input>
                     } @else {

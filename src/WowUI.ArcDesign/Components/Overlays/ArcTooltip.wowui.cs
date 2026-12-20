@@ -244,7 +244,9 @@ public partial class ArcTooltip
             restoreFocusOnClose: false,
             renderContent: (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
             {
+                arena.SetBoundaries(host, arena.GetBoundaries(host) | NodeBoundaryFlags.IgnoreHitTest);
                 var bubble = c.CreateElement(ElementTag.Div, "arc-tooltip-bubble");
+                arena.SetBoundaries(bubble, arena.GetBoundaries(bubble) | NodeBoundaryFlags.IgnoreHitTest);
                 StyleResolver.SetNodeScope(arena, bubble, scopeId);
                 arena.ToggleClass(bubble, ClsBubble, true);
                 c.AttachChild(host, bubble, before);

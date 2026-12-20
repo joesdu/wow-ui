@@ -21,7 +21,12 @@ public partial class ArcCombobox
     internal readonly record struct ComboboxRow(int FilteredIndex, ArcComboboxOption Option, bool IsSelected, bool IsHighlighted);
 
     private readonly ArcScopedState<int> _highlightedIndex = new(-1);
+    private readonly ArcScopedState<bool> _isEditingQuery = new(false);
     private NodeId _inputNode = NodeId.None;
+    private NodeId _placeholderNode = NodeId.None;
+    private string? _lastObservedValue;
+    private bool _hasObservedValue;
+    private bool _suppressBlurClose;
 
     /// <summary>Message shown when no matching options exist.</summary>
     public string EmptyText { get; set; } = "No matching options";
@@ -39,6 +44,10 @@ public partial class ArcCombobox
     {
         get
         {
+            if (_isEditingQuery.Value)
+            {
+                return Query ?? string.Empty;
+            }
             var q = Query;
             if (!string.IsNullOrEmpty(q)) return q;
             return ResolveLabelForValue(Value) ?? string.Empty;
@@ -47,6 +56,7 @@ public partial class ArcCombobox
         {
             if (Disabled) return;
             var next = value ?? string.Empty;
+            _isEditingQuery.Value = true;
             Query = next;
             OnQueryChange?.Invoke(next);
             if (!Open)
@@ -57,6 +67,8 @@ public partial class ArcCombobox
             _highlightedIndex.Value = 0;
         }
     }
+
+    private bool ShowPlaceholder => string.IsNullOrEmpty(InputText) && !string.IsNullOrEmpty(Placeholder);
 
     private bool ShowCustomOption
     {
@@ -90,7 +102,7 @@ public partial class ArcCombobox
             var opts = Options;
             if (opts is null || opts.Count == 0) return Array.Empty<ComboboxRow>();
             var q = Query.Trim();
-            var hasQuery = q.Length > 0;
+            var hasQuery = _isEditingQuery.Value && q.Length > 0;
             var currentVal = Value;
             var highlighted = _highlightedIndex.Value;
             var rows = new List<ComboboxRow>(opts.Count);
@@ -117,6 +129,8 @@ public partial class ArcCombobox
     public void PickOption(ArcComboboxOption option)
     {
         if (Disabled || option.Disabled) return;
+        _suppressBlurClose = false;
+        _isEditingQuery.Value = false;
         Value = option.Value;
         Query = option.Label;
         Open = false;
@@ -131,6 +145,8 @@ public partial class ArcCombobox
         if (Disabled || !AllowCustomValue) return;
         var trimmed = Query.Trim();
         if (trimmed.Length == 0) return;
+        _suppressBlurClose = false;
+        _isEditingQuery.Value = false;
         Value = trimmed;
         Query = trimmed;
         Open = false;
@@ -143,6 +159,8 @@ public partial class ArcCombobox
     public void Clear()
     {
         if (Disabled) return;
+        _suppressBlurClose = false;
+        _isEditingQuery.Value = false;
         Value = null;
         Query = string.Empty;
         _highlightedIndex.Value = -1;
@@ -158,9 +176,30 @@ public partial class ArcCombobox
         OnOpenChange?.Invoke(true);
     }
 
+    private void HandleBlur()
+    {
+        if (_suppressBlurClose)
+        {
+            _suppressBlurClose = false;
+            return;
+        }
+        if (Open)
+        {
+            Open = false;
+            _isEditingQuery.Value = false;
+            OnOpenChange?.Invoke(false);
+        }
+    }
+
+    private void HandleControlPointerDown(RoutedEvent _)
+    {
+        _suppressBlurClose = true;
+    }
+
     private void HandleToggleClick(RoutedEvent evt)
     {
         if (Disabled) return;
+        _suppressBlurClose = false;
         evt.StopPropagation();
         var next = !Open;
         Open = next;
@@ -169,6 +208,7 @@ public partial class ArcCombobox
 
     private void HandleClearClick(RoutedEvent evt)
     {
+        _suppressBlurClose = false;
         evt.StopPropagation();
         Clear();
     }
@@ -268,12 +308,33 @@ public partial class ArcCombobox
     {
         AttachArena(ctx.Arena);
         _highlightedIndex.Attach(ref disposables);
+        _isEditingQuery.Attach(ref disposables);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var curVal = Value;
+            if (_hasObservedValue && !string.Equals(curVal, _lastObservedValue, StringComparison.Ordinal))
+            {
+                _isEditingQuery.Value = false;
+            }
+            _lastObservedValue = curVal;
+            _hasObservedValue = true;
+        }, scheduler));
+
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            _ = ShowPlaceholder;
+            if (!_placeholderNode.IsNone && arena.IsAlive(_placeholderNode))
+            {
+                arena.SetBoundaries(_placeholderNode, arena.GetBoundaries(_placeholderNode) | NodeBoundaryFlags.IgnoreHitTest);
+            }
+        }, scheduler));
+
         disposables.Add(new ReactiveEffect(() =>
         {
             if (!arena.IsAlive(rootNode)) return;

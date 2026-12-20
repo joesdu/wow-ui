@@ -28,10 +28,13 @@
         <path ref={_canvasNode}
               class="arc-sankey-canvas"
               style:width={ResolvedWidth}
-              style:height={ResolvedHeight} />
+              style:height={ResolvedHeight}
+              onPointerDown={HandleCanvasPointerDown}
+              onPointerMove={HandleCanvasPointerMove}
+              onPointerLeave={HandleCanvasPointerLeave} />
       </div>
       @if (NodeChips.Length > 0) {
-        <div class="arc-sankey-legend">
+        <div class="arc-sankey-legend" style:width={ResolvedWidth}>
           @for (var chip in NodeChips; key: chip.Key) {
             <button class="arc-sankey-chip"
                     class:arc-sankey-chip-selected={chip.Selected}
@@ -51,6 +54,7 @@
 .arc-sankey-flow {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: {token.Space3};
   padding: {token.CardPadding};
   background: {token.Surface};

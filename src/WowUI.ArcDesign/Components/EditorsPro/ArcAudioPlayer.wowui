@@ -58,7 +58,10 @@
                 class="arc-audio-waveform"
                 style:width={WaveformWidthPx}
                 style:height={WaveformHeightPx}
-                onPointerDown={HandleWaveformPointerDown} />
+                onPointerDown={HandleWaveformPointerDown}
+                onPointerMove={HandleWaveformPointerMove}
+                onPointerUp={HandleWaveformPointerUp}
+                onPointerCancel={HandleWaveformPointerCancel} />
           <div class="arc-audio-times">
             <text class="arc-audio-time">{FormattedPosition}</text>
             <text class="arc-audio-time">{FormattedDuration}</text>

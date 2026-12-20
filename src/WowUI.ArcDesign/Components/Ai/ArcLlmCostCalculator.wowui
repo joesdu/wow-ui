@@ -51,7 +51,12 @@
           </div>
           <div ref={_inputRailNode}
                class="arc-costcalc-rail"
-               onPointerDown={HandleInputRailPointer}>
+               tabindex="0"
+               onPointerDown={HandleInputRailDown}
+               onPointerMove={HandleInputRailMove}
+               onPointerUp={HandleRailPointerUp}
+               onPointerCancel={HandleRailPointerCancel}
+               onKeyDown={HandleInputRailKeyDown}>
             <div ref={_inputFillNode} class="arc-costcalc-fill arc-costcalc-fill-input" />
           </div>
         </div>
@@ -71,7 +76,12 @@
           </div>
           <div ref={_outputRailNode}
                class="arc-costcalc-rail"
-               onPointerDown={HandleOutputRailPointer}>
+               tabindex="0"
+               onPointerDown={HandleOutputRailDown}
+               onPointerMove={HandleOutputRailMove}
+               onPointerUp={HandleRailPointerUp}
+               onPointerCancel={HandleRailPointerCancel}
+               onKeyDown={HandleOutputRailKeyDown}>
             <div ref={_outputFillNode} class="arc-costcalc-fill arc-costcalc-fill-output" />
           </div>
         </div>
@@ -91,7 +101,12 @@
           </div>
           <div ref={_requestsRailNode}
                class="arc-costcalc-rail"
-               onPointerDown={HandleRequestsRailPointer}>
+               tabindex="0"
+               onPointerDown={HandleRequestsRailDown}
+               onPointerMove={HandleRequestsRailMove}
+               onPointerUp={HandleRailPointerUp}
+               onPointerCancel={HandleRailPointerCancel}
+               onKeyDown={HandleRequestsRailKeyDown}>
             <div ref={_requestsFillNode} class="arc-costcalc-fill arc-costcalc-fill-requests" />
           </div>
         </div>

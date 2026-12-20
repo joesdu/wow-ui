@@ -19,7 +19,9 @@ public partial class ArcBeeswarm
     private const float PadBottomNoAxis = 12f;
 
     private readonly ArcScopedState<int> _selectedIndex = new(-1);
+    private readonly ArcScopedState<int> _hoveredIndex = new(-1);
     private readonly ArcScopedState<int> _themeRevision = new(0);
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
     private readonly List<ArcBeeswarmLayoutDot> _placedDots = new();
     private NodeId _canvasNode = NodeId.None;
     private uint _lastThemeHash;
@@ -31,6 +33,12 @@ public partial class ArcBeeswarm
 
     /// <summary>Currently selected point index, or <c>-1</c> when none is selected.</summary>
     public int SelectedIndex => _selectedIndex.Value;
+
+    /// <summary>Currently hovered point index, or <c>-1</c>.</summary>
+    public int HoveredIndex => _hoveredIndex.Value;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     /// <summary>Deterministic collision-free screen-space circle coordinates computed for <see cref="Items"/>.</summary>
     public IReadOnlyList<ArcBeeswarmLayoutDot> PlacedDots => _placedDots;
@@ -146,6 +154,7 @@ public partial class ArcBeeswarm
     {
         AttachArena(ctx.Arena);
         _selectedIndex.Attach(ref disposables);
+        _hoveredIndex.Attach(ref disposables);
         _themeRevision.Attach(ref disposables);
     }
 
@@ -164,6 +173,7 @@ public partial class ArcBeeswarm
             _ = DotRadiusPx;
             _ = ShowAxis;
             _ = _selectedIndex.Value;
+            _ = _hoveredIndex.Value;
             _ = _themeRevision.Value;
             SyncVector(arena);
             SyncSemantics(arena, rootNode);
@@ -178,6 +188,7 @@ public partial class ArcBeeswarm
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             if (!pathNode.IsNone && arena.IsAlive(pathNode))
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, pathNode);
@@ -225,19 +236,8 @@ public partial class ArcBeeswarm
         return ArcChartToken.FromTheme(in theme, cfg, out _);
     }
 
-    private void HandleCanvasPointerDown(RoutedEvent evt)
+    private int HitTestDot(float lx, float ly)
     {
-        if (_placedDots.Count == 0 || MountedArena is not { } arena || _canvasNode.IsNone || !arena.IsAlive(_canvasNode))
-        {
-            return;
-        }
-
-        var box = OverlayPositioner.ComputeNodeViewportRect(arena, _canvasNode);
-        var scaleX = box.Width > 1f ? ResolvedWidth / box.Width : 1f;
-        var scaleY = box.Height > 1f ? ResolvedHeight / box.Height : 1f;
-        var lx = (evt.PointerX - box.X) * scaleX;
-        var ly = (evt.PointerY - box.Y) * scaleY;
-
         var bestIdx = -1;
         var bestDistSq = float.PositiveInfinity;
         for (var i = 0; i < _placedDots.Count; i++)
@@ -245,7 +245,7 @@ public partial class ArcBeeswarm
             var dot = _placedDots[i];
             var dx = lx - dot.X;
             var dy = ly - dot.Y;
-            var hitR = dot.Radius + 6f;
+            var hitR = dot.Radius + 7f;
             var dSq = dx * dx + dy * dy;
             if (dSq <= hitR * hitR && dSq < bestDistSq)
             {
@@ -253,11 +253,72 @@ public partial class ArcBeeswarm
                 bestIdx = dot.Index;
             }
         }
+        return bestIdx;
+    }
 
-        if (bestIdx >= 0)
+    private void HandleCanvasPointerDown(RoutedEvent evt)
+    {
+        if (_placedDots.Count == 0 || MountedArena is not { } arena || !ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedWidth, ResolvedHeight, evt, out var lx, out var ly))
         {
-            SelectDot(bestIdx);
+            return;
         }
+        var bestIdx = HitTestDot(lx, ly);
+        if (bestIdx >= 0) SelectDot(bestIdx);
+    }
+
+    private void HandleCanvasPointerMove(RoutedEvent evt)
+    {
+        var list = Items;
+        if (list is null || list.Count == 0 || _placedDots.Count == 0 || MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (!ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedWidth, ResolvedHeight, evt, out var lx, out var ly))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var idx = HitTestDot(lx, ly);
+        if (idx < 0 || idx >= list.Count)
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (_hoveredIndex.Peek() != idx)
+        {
+            _hoveredIndex.Value = idx;
+        }
+
+        var pt = list[idx];
+        var token = ResolveCurrentChartToken();
+        var groupColorIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < list.Count; i++)
+        {
+            var g = list[i].Group;
+            if (!string.IsNullOrWhiteSpace(g) && !groupColorIndex.ContainsKey(g))
+            {
+                groupColorIndex[g] = groupColorIndex.Count;
+            }
+        }
+        var color = ResolveBeeswarmColor(pt, idx, groupColorIndex, in token);
+        var info = new ArcChartTooltipInfo(
+            Title: pt.Label,
+            Subtitle: !string.IsNullOrWhiteSpace(pt.Group) ? pt.Group : (!string.IsNullOrWhiteSpace(Title) ? Title : "Point"),
+            Items: [new ArcChartTooltipItem("Value", ArcChartVectorHelper.FormatCompact(pt.Value), color)],
+            ViewportX: evt.PointerX,
+            ViewportY: evt.PointerY);
+        _tooltip.Show(arena, RootNode, in token, info);
+    }
+
+    private void HandleCanvasPointerLeave()
+    {
+        if (_hoveredIndex.Peek() != -1)
+        {
+            _hoveredIndex.Value = -1;
+        }
+        _tooltip.Hide();
     }
 
     private void SyncVector(NodeArena arena)
@@ -422,14 +483,16 @@ public partial class ArcBeeswarm
             }
 
             var selected = _selectedIndex.Value;
-            var hasSelection = selected >= 0 && selected < list.Count;
+            var hovered = _hoveredIndex.Value;
+            var focusIdx = hovered >= 0 && hovered < list.Count ? hovered : selected;
+            var hasSelection = focusIdx >= 0 && focusIdx < list.Count;
 
             for (var i = 0; i < _placedDots.Count; i++)
             {
                 var dot = _placedDots[i];
                 var pt = list[dot.Index];
                 var color = ResolveBeeswarmColor(pt, dot.Index, groupColorIndex, in token);
-                var isSelected = dot.Index == selected;
+                var isSelected = dot.Index == selected || dot.Index == hovered;
                 var opacity = !hasSelection || isSelected ? 1f : 0.36f;
 
                 var dotBuilder = new VectorPathBuilder(8);

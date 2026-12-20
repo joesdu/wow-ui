@@ -21,28 +21,35 @@
          class:arc-combobox-disabled={Disabled}>
       <div class="arc-combobox-control" class:arc-combobox-control-open={Open}>
         <ArcIcon Name={ArcIconName.Search} Size={14f} />
-        <input ref={_inputNode}
-               class="arc-combobox-input"
-               state:disabled={Disabled}
-               tabindex={Disabled ? -1 : 0}
-               bind:value={InputText}
-               onFocus={HandleFocus}
-               onKeyDown={HandleKeyDown} />
+        <div class="arc-combobox-input-wrap">
+          <input ref={_inputNode}
+                 class="arc-combobox-input"
+                 state:disabled={Disabled}
+                 tabindex={Disabled ? (int?)null : 0}
+                 bind:value={InputText}
+                 onFocus={HandleFocus}
+                 onBlur={HandleBlur}
+                 onKeyDown={HandleKeyDown} />
+          @if (ShowPlaceholder) {
+            <text ref={_placeholderNode} class="arc-combobox-placeholder">{Placeholder}</text>
+          }
+        </div>
         @if (!Disabled && !string.IsNullOrEmpty(InputText)) {
-          <button class="arc-combobox-clear" tabindex="-1" onClick={HandleClearClick}>
+          <button class="arc-combobox-clear" tabindex="-1" onPointerDown={HandleControlPointerDown} onClick={HandleClearClick}>
             <ArcIcon Name={ArcIconName.X} Size={13f} />
           </button>
         }
         <button class="arc-combobox-toggle"
                 state:disabled={Disabled}
                 tabindex="-1"
+                onPointerDown={HandleControlPointerDown}
                 onClick={HandleToggleClick}>
           <ArcIcon Name={Open ? ArcIconName.ChevronUp : ArcIconName.ChevronDown} Size={14f} />
         </button>
       </div>
 
       @if (Open) {
-        <div class="arc-combobox-dropdown">
+        <div class="arc-combobox-dropdown" onPointerDown={HandleControlPointerDown}>
           <scroll-view class="arc-combobox-list">
             @if (ShowCustomOption) {
               <button class="arc-combobox-option arc-combobox-custom"
@@ -121,11 +128,29 @@
   }
 }
 
+.arc-combobox-input-wrap {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  position: relative;
+  flex-grow: 1;
+  min-width: 0px;
+}
+
 .arc-combobox-input {
   flex-grow: 1;
+  min-width: 0px;
   height: 24px;
   background: transparent;
   color: {token.Global.Foreground};
+  font-size: {token.Global.TypeBase};
+}
+
+.arc-combobox-placeholder {
+  position: absolute;
+  left: 0px;
+  top: 4px;
+  color: {token.Global.TextMuted};
   font-size: {token.Global.TypeBase};
 }
 
@@ -150,6 +175,10 @@
 .arc-combobox-dropdown {
   display: flex;
   flex-direction: column;
+  position: absolute;
+  top: 100%;
+  left: 0px;
+  right: 0px;
   padding: {token.Global.Space1};
   background: {token.DropdownBg};
   border-width: {token.Global.EdgeWidth};

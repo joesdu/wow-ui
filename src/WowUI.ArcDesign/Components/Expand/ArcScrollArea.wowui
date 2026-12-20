@@ -22,15 +22,17 @@
         </div>
       </scroll-view>
       @if (ShowScrollbar && Orientation != ArcScrollOrientation.Horizontal) {
-        <div class="arc-scrollarea-track-v">
-          <div class="arc-scrollarea-thumb-v"
+        <div ref={_trackVNode} class="arc-scrollarea-track-v">
+          <div ref={_thumbVNode}
+               class="arc-scrollarea-thumb-v"
                style:height={VerticalThumbHeightPx}
                style:translateY={VerticalThumbOffsetPx} />
         </div>
       }
       @if (ShowScrollbar && Orientation != ArcScrollOrientation.Vertical) {
-        <div class="arc-scrollarea-track-h">
-          <div class="arc-scrollarea-thumb-h"
+        <div ref={_trackHNode} class="arc-scrollarea-track-h">
+          <div ref={_thumbHNode}
+               class="arc-scrollarea-thumb-h"
                style:width={HorizontalThumbWidthPx}
                style:translateX={HorizontalThumbOffsetPx} />
         </div>

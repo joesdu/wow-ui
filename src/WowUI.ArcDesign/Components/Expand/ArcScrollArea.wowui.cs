@@ -28,6 +28,10 @@ public partial class ArcScrollArea
 
     private NodeId _viewportNode = NodeId.None;
     private NodeId _contentNode = NodeId.None;
+    private NodeId _trackVNode = NodeId.None;
+    private NodeId _thumbVNode = NodeId.None;
+    private NodeId _trackHNode = NodeId.None;
+    private NodeId _thumbHNode = NodeId.None;
     private ScrollViewController? _controller;
     private float _lastSyncedOffsetX;
     private float _lastSyncedOffsetY;
@@ -89,7 +93,7 @@ public partial class ArcScrollArea
                 profile: ScrollPhysicsProfile.DesktopSmooth,
                 overflowX: overflowX,
                 overflowY: overflowY,
-                attachWheelListener: true,
+                attachWheelListener: false,
                 overscrollVisualNode: _contentNode);
             _controller = controller;
 
@@ -99,9 +103,28 @@ public partial class ArcScrollArea
                 OnScroll?.Invoke(x, y);
             }
 
+            void HandleWheelScroll(RoutedEvent evt)
+            {
+                if (!arena.IsAlive(_viewportNode)) return;
+                var dx = Orientation == ArcScrollOrientation.Vertical ? 0f : evt.DeltaX;
+                var dy = Orientation == ArcScrollOrientation.Horizontal ? 0f : evt.DeltaY;
+                if (dx == 0f && dy == 0f) return;
+                if (controller.ScrollBy(dx, dy))
+                {
+                    evt.PreventDefault();
+                    evt.StopPropagation();
+                }
+            }
+
+            var viewportNode = _viewportNode;
+            arena.AddEventListener(viewportNode, EventKind.Scroll, HandleWheelScroll);
             controller.Scrolled += HandleScrolled;
             disposables.Add(new ActionDisposable(() =>
             {
+                if (arena.IsAlive(viewportNode))
+                {
+                    arena.RemoveEventListener(viewportNode, EventKind.Scroll, HandleWheelScroll);
+                }
                 controller.Scrolled -= HandleScrolled;
                 _controller = null;
                 controller.Dispose();
@@ -110,19 +133,12 @@ public partial class ArcScrollArea
             // Sync Orientation, MaxHeightPx, MaxWidthPx
             disposables.Add(new ReactiveEffect(() =>
             {
-                if (!arena.IsAlive(_viewportNode)) return;
-                var (ox, oy) = ResolveOverflowModes(Orientation);
-                controller.SetOverflow(ox, oy);
-
-                ref var ext = ref LayoutStyleTable.Edit(arena, _viewportNode);
-                ext.MaxHeight = float.IsFinite(MaxHeightPx) && MaxHeightPx > 0f
-                    ? LayoutLength.Px(MaxHeightPx)
-                    : LayoutLength.Auto;
-                ext.MaxWidth = float.IsFinite(MaxWidthPx) && MaxWidthPx > 0f
-                    ? LayoutLength.Px(MaxWidthPx)
-                    : LayoutLength.Auto;
-                arena.MarkDirty(_viewportNode, DirtyFlags.Layout);
-                UpdateScrollbarThumbs(controller);
+                _ = Orientation;
+                _ = MaxHeightPx;
+                _ = MaxWidthPx;
+                _ = ShowScrollbar;
+                ApplyViewportConstraints(arena);
+                MarkDecorativeTracksNonHitTestable(arena);
             }, scheduler));
 
             // Sync programmatic ScrollOffsetX / ScrollOffsetY
@@ -157,6 +173,46 @@ public partial class ArcScrollArea
     {
         var token = ResolveArcToken(in theme, config, out var patchHash);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+        ApplyViewportConstraints(arena);
+        MarkDecorativeTracksNonHitTestable(arena);
+    }
+
+    private void ApplyViewportConstraints(NodeArena arena)
+    {
+        if (_viewportNode.IsNone || !arena.IsAlive(_viewportNode)) return;
+        var (ox, oy) = ResolveOverflowModes(Orientation);
+        _controller?.SetOverflow(ox, oy);
+
+        ref var ext = ref LayoutStyleTable.Edit(arena, _viewportNode);
+        ext.OverflowX = ox;
+        ext.OverflowY = oy;
+        ext.MaxHeight = float.IsFinite(MaxHeightPx) && MaxHeightPx > 0f
+            ? LayoutLength.Px(MaxHeightPx)
+            : LayoutLength.Auto;
+        ext.MaxWidth = float.IsFinite(MaxWidthPx) && MaxWidthPx > 0f
+            ? LayoutLength.Px(MaxWidthPx)
+            : LayoutLength.Auto;
+        arena.MarkDirty(_viewportNode, DirtyFlags.Layout);
+        if (_controller is { } ctrl)
+        {
+            UpdateScrollbarThumbs(ctrl);
+        }
+    }
+
+    private void MarkDecorativeTracksNonHitTestable(NodeArena arena)
+    {
+        MarkIgnoreHitTest(arena, _trackVNode);
+        MarkIgnoreHitTest(arena, _thumbVNode);
+        MarkIgnoreHitTest(arena, _trackHNode);
+        MarkIgnoreHitTest(arena, _thumbHNode);
+    }
+
+    private static void MarkIgnoreHitTest(NodeArena arena, NodeId node)
+    {
+        if (!node.IsNone && arena.IsAlive(node))
+        {
+            arena.SetBoundaries(node, arena.GetBoundaries(node) | NodeBoundaryFlags.IgnoreHitTest);
+        }
     }
 
     private void UpdateScrollbarThumbs(ScrollViewController controller)

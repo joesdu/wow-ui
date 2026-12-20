@@ -60,6 +60,7 @@ public partial class ArcProgress
             _ = Max;
             _ = Indeterminate;
             _ = Status;
+            _ = Size;
             _ = Label;
             SyncFillBar(arena);
             SyncIndeterminateAnimation(arena);

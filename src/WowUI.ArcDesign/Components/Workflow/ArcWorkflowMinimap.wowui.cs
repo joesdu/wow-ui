@@ -1,4 +1,5 @@
 using System.Globalization;
+using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Reactive;
 using WowUI.Style;
@@ -235,13 +236,15 @@ public partial class ArcWorkflowMinimap
 
     private void HandlePointerUp(RoutedEvent _) => _isDragging = false;
 
+    private void HandlePointerCancel(RoutedEvent _) => _isDragging = false;
+
     private void NavigateFromEvent(RoutedEvent evt)
     {
         var localX = evt.PointerX;
         var localY = evt.PointerY;
         if (MountedArena is { } arena && !_hostNode.IsNone && arena.IsAlive(_hostNode))
         {
-            var box = arena.GetBoxModel(_hostNode).BorderBox;
+            var box = OverlayPositioner.ComputeNodeViewportRect(arena, _hostNode);
             localX -= box.X;
             localY -= box.Y;
         }

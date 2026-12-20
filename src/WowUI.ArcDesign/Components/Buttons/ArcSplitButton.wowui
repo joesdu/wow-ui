@@ -53,7 +53,7 @@
               onClick={HandleTriggerClick}>
         <ArcIcon Name={MenuOpen ? ArcIconName.ChevronUp : ArcIconName.ChevronDown} Size={ResolvedIconSize} />
       </button>
-      @if (MenuOpen && OverlayManager is null) {
+      @if (MenuOpen && EffectiveOverlayManager is null) {
         <div class="arc-split-menu">
           @for (var item in SafeMenuItems; key: item.Key) {
             <button class="arc-split-menu-item"

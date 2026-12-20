@@ -11,12 +11,23 @@ namespace WowUI.ArcDesign;
 /// </summary>
 public partial class ArcSlopeChart
 {
+    private readonly record struct SlopeSegment(int Index, float X1, float Y1, float X2, float Y2);
+
+    private readonly ArcScopedState<int> _hoveredIndex = new(-1);
     private readonly ArcScopedState<int> _themeRevision = new(0);
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
+    private readonly List<SlopeSegment> _segments = new(8);
     private NodeId _canvasNode = NodeId.None;
     private uint _lastThemeHash;
 
     /// <summary>Mounted GPU vector canvas node.</summary>
     public NodeId CanvasNode => _canvasNode;
+
+    /// <summary>Currently hovered slope item index, or <c>-1</c>.</summary>
+    public int HoveredIndex => _hoveredIndex.Value;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     private float ResolvedWidth => ArcChartVectorHelper.SanitizeDimension(WidthPx, 300f, 64f);
     private float ResolvedHeight => ArcChartVectorHelper.SanitizeDimension(HeightPx, 200f, 48f);
@@ -52,6 +63,7 @@ public partial class ArcSlopeChart
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
+        _hoveredIndex.Attach(ref disposables);
         _themeRevision.Attach(ref disposables);
     }
 
@@ -68,6 +80,7 @@ public partial class ArcSlopeChart
             _ = RightTitle;
             _ = WidthPx;
             _ = HeightPx;
+            _ = _hoveredIndex.Value;
             _ = _themeRevision.Value;
             SyncVector(arena);
             SyncSemantics(arena, rootNode);
@@ -82,6 +95,7 @@ public partial class ArcSlopeChart
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             if (!pathNode.IsNone && arena.IsAlive(pathNode))
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, pathNode);
@@ -131,6 +145,73 @@ public partial class ArcSlopeChart
         return ArcChartToken.FromTheme(in theme, cfg, out _);
     }
 
+    private void HandleCanvasPointerMove(RoutedEvent evt)
+    {
+        var list = Items;
+        if (list is null || list.Count == 0 || _segments.Count == 0 || MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (!ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedWidth, ResolvedHeight, evt, out var lx, out var ly))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var bestIdx = -1;
+        var bestDistSq = 18f * 18f;
+        for (var i = 0; i < _segments.Count; i++)
+        {
+            var seg = _segments[i];
+            var dSq = ArcChartHoverTooltipHost.DistanceToSegmentSquared(lx, ly, seg.X1, seg.Y1, seg.X2, seg.Y2);
+            if (dSq < bestDistSq)
+            {
+                bestDistSq = dSq;
+                bestIdx = seg.Index;
+            }
+        }
+
+        if (bestIdx < 0 || bestIdx >= list.Count)
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        if (_hoveredIndex.Peek() != bestIdx)
+        {
+            _hoveredIndex.Value = bestIdx;
+        }
+
+        var item = list[bestIdx];
+        var start = ArcChartVectorHelper.Sanitize(item.StartValue);
+        var end = ArcChartVectorHelper.Sanitize(item.EndValue);
+        var delta = end - start;
+        var sign = delta > 0.0 ? "+" : string.Empty;
+        var token = ResolveCurrentChartToken();
+        var color = ArcChartVectorHelper.ResolveSlopeColor(item, bestIdx, in token);
+        var info = new ArcChartTooltipInfo(
+            Title: item.Label,
+            Subtitle: $"{LeftTitle} → {RightTitle}",
+            Items:
+            [
+                new ArcChartTooltipItem(LeftTitle, ArcChartVectorHelper.FormatCompact(start), color),
+                new ArcChartTooltipItem(RightTitle, $"{ArcChartVectorHelper.FormatCompact(end)} ({sign}{ArcChartVectorHelper.FormatCompact(delta)})", color)
+            ],
+            ViewportX: evt.PointerX,
+            ViewportY: evt.PointerY);
+        _tooltip.Show(arena, RootNode, in token, info);
+    }
+
+    private void HandleCanvasPointerLeave()
+    {
+        if (_hoveredIndex.Peek() != -1)
+        {
+            _hoveredIndex.Value = -1;
+        }
+        _tooltip.Hide();
+    }
+
     private void SyncVector(NodeArena arena)
     {
         if (_canvasNode.IsNone || !arena.IsAlive(_canvasNode)) return;
@@ -149,6 +230,7 @@ public partial class ArcSlopeChart
 
         var list = Items;
         var layers = new List<VectorPathLayer>((list?.Count ?? 0) * 2 + 2);
+        _segments.Clear();
 
         // Left & right vertical rails
         var railsBuilder = new VectorPathBuilder(8);
@@ -184,6 +266,8 @@ public partial class ArcSlopeChart
             }
 
             var dotR = token.MarkerRadius + 0.75f;
+            var hoveredIdx = _hoveredIndex.Value;
+            var hasHover = hoveredIdx >= 0 && hoveredIdx < list.Count;
             for (var i = 0; i < list.Count; i++)
             {
                 var item = list[i];
@@ -191,22 +275,33 @@ public partial class ArcSlopeChart
                 var b = ArcChartVectorHelper.Sanitize(item.EndValue);
                 var y1 = bottomY - (float)((a - minVal) / span) * plotH;
                 var y2 = bottomY - (float)((b - minVal) / span) * plotH;
+                _segments.Add(new SlopeSegment(i, leftX, y1, rightX, y2));
                 var color = ArcChartVectorHelper.ResolveSlopeColor(item, i, in token);
+                var isEmphasized = !hasHover || i == hoveredIdx;
+                var opacity = isEmphasized ? 1f : 0.35f;
 
                 var lineBuilder = new VectorPathBuilder(4);
                 lineBuilder.MoveTo(leftX, y1).LineTo(rightX, y2);
-                layers.Add(ArcChartVectorHelper.CreateStrokeLayer(lineBuilder.Build(), w, h, color, token.SeriesStrokeWidth));
+                layers.Add(ArcChartVectorHelper.CreateStrokeLayer(
+                    lineBuilder.Build(),
+                    w,
+                    h,
+                    color,
+                    i == hoveredIdx ? token.SeriesStrokeWidth + 1.25f : token.SeriesStrokeWidth,
+                    opacity: opacity));
 
+                var r = i == hoveredIdx ? dotR + 1.25f : dotR;
                 var dotsBuilder = new VectorPathBuilder(16);
-                ArcChartVectorHelper.AppendCircle(dotsBuilder, leftX, y1, dotR);
-                ArcChartVectorHelper.AppendCircle(dotsBuilder, rightX, y2, dotR);
+                ArcChartVectorHelper.AppendCircle(dotsBuilder, leftX, y1, r);
+                ArcChartVectorHelper.AppendCircle(dotsBuilder, rightX, y2, r);
                 layers.Add(ArcChartVectorHelper.CreateFillLayer(
                     dotsBuilder.Build(),
                     w,
                     h,
                     color,
                     strokeColor: token.Surface,
-                    strokeWidth: 1.5f));
+                    strokeWidth: 1.5f,
+                    opacity: opacity));
             }
         }
 

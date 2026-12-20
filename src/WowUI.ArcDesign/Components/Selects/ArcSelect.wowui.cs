@@ -33,8 +33,15 @@ public partial class ArcSelect<TValue>
     private readonly ArcScopedState<bool> _cleared = new(false);
 
     private NodeId _triggerNode = NodeId.None;
+    private NodeId _inlineSearchInputNode = NodeId.None;
     private OverlayEntry? _openEntry;
     private NodeId _portalDropdownNode = NodeId.None;
+    private NodeId _portalSearchInputNode = NodeId.None;
+    private NodeId _portalListNode = NodeId.None;
+    private readonly List<NodeId> _portalOptionButtons = new(8);
+    private DisposableBag _portalListDisposables;
+    private TValue? _lastObservedValue;
+    private bool _hasObservedValue;
 
     /// <summary>Equality comparer used to match <see cref="Value"/> against <see cref="Options"/>.</summary>
     public IEqualityComparer<TValue> Comparer { get; set; } = EqualityComparer<TValue>.Default;
@@ -263,6 +270,12 @@ public partial class ArcSelect<TValue>
                 break;
             case VirtualKey.Enter:
             case VirtualKey.Space:
+            {
+                var isSearchTarget = evt.Target == _portalSearchInputNode || evt.Target == _inlineSearchInputNode;
+                if (key == VirtualKey.Space && isSearchTarget)
+                {
+                    break;
+                }
                 if (!Open)
                 {
                     OpenDropdown();
@@ -273,6 +286,7 @@ public partial class ArcSelect<TValue>
                 }
                 evt.PreventDefault();
                 break;
+            }
         }
     }
 
@@ -371,6 +385,17 @@ public partial class ArcSelect<TValue>
 
         disposables.Add(new ReactiveEffect(() =>
         {
+            var currentVal = Value;
+            if (_hasObservedValue && !Comparer.Equals(currentVal!, _lastObservedValue!))
+            {
+                _cleared.Value = false;
+            }
+            _lastObservedValue = currentVal;
+            _hasObservedValue = true;
+        }, scheduler));
+
+        disposables.Add(new ReactiveEffect(() =>
+        {
             var isOpen = Open;
             var mgr = EffectiveOverlayManager;
             if (!arena.IsAlive(rootNode)) return;
@@ -446,6 +471,11 @@ public partial class ArcSelect<TValue>
             {
                 _openEntry = null;
                 _portalDropdownNode = NodeId.None;
+                _portalSearchInputNode = NodeId.None;
+                _portalListNode = NodeId.None;
+                _portalOptionButtons.Clear();
+                _portalListDisposables.Dispose();
+                _portalListDisposables = default;
                 if (Open)
                 {
                     Open = false;
@@ -484,7 +514,6 @@ public partial class ArcSelect<TValue>
         var dropdown = c.CreateElement(ElementTag.Div, "arc-select-portal-dropdown");
         StyleResolver.SetNodeScope(arena, dropdown, scopeId);
         arena.ToggleClass(dropdown, clsDropdown, true);
-        LayoutStyleTable.Edit(arena, dropdown).Width = LayoutLength.Px(popupWidth);
         c.AttachChild(host, dropdown, before);
         _portalDropdownNode = dropdown;
 
@@ -505,6 +534,7 @@ public partial class ArcSelect<TValue>
             arena.SetTabIndex(searchInput, 0);
             arena.SetText(searchInput, _searchQuery.Peek());
             arena.AppendChild(searchRow, searchInput);
+            _portalSearchInputNode = searchInput;
 
             void OnSearchTextInput(RoutedEvent evt)
             {
@@ -545,6 +575,7 @@ public partial class ArcSelect<TValue>
                     arena.RemoveEventListener(searchInput, EventKind.TextInput, OnSearchTextInput);
                     arena.RemoveEventListener(searchInput, EventKind.KeyDown, OnSearchKeyDown);
                 }
+                if (_portalSearchInputNode == searchInput) _portalSearchInputNode = NodeId.None;
             }));
         }
 
@@ -552,7 +583,61 @@ public partial class ArcSelect<TValue>
         StyleResolver.SetNodeScope(arena, list, scopeId);
         arena.ToggleClass(list, clsList, true);
         arena.AppendChild(dropdown, list);
+        _portalListNode = list;
 
+        RebuildPortalOptionList(arena, list, in theme, in token, cache);
+
+        d.Add(new ReactiveEffect(() =>
+        {
+            var hi = _highlightedIndex.Value;
+            if (_portalListNode.IsNone || !arena.IsAlive(_portalListNode)) return;
+            for (var i = 0; i < _portalOptionButtons.Count; i++)
+            {
+                var btn = _portalOptionButtons[i];
+                if (arena.IsAlive(btn))
+                {
+                    arena.ToggleClass(btn, clsOptionActive, i == hi);
+                }
+            }
+            StyleResolver.ResolveTree(arena, _portalListNode);
+        }, ReactiveScheduler.Current));
+
+        ApplyExtendedLayoutTree(arena, dropdown, in token);
+        LayoutStyleTable.Edit(arena, dropdown).Width = LayoutLength.Px(popupWidth);
+        StyleResolver.ResolveTree(arena, dropdown);
+    }
+
+    private void RebuildPortalOptionList(
+        NodeArena arena,
+        NodeId list,
+        in ResolvedTheme theme,
+        in ArcSelectToken token,
+        StyleSheetCache cache)
+    {
+        _portalListDisposables.Dispose();
+        _portalListDisposables = default;
+        _portalOptionButtons.Clear();
+
+        if (list.IsNone || !arena.IsAlive(list)) return;
+        var existingChild = arena.GetTopology(list).FirstChild;
+        while (!existingChild.IsNone)
+        {
+            var nextChild = arena.GetTopology(existingChild).NextSibling;
+            arena.DestroySubtree(existingChild);
+            existingChild = nextChild;
+        }
+
+        var scopeId = ArcSelectStyles.StyleKey.ScopeId;
+        var clsOption = CssAtomRegistry.Intern("arc-select-option");
+        var clsOptionSelected = CssAtomRegistry.Intern("arc-select-option-selected");
+        var clsOptionActive = CssAtomRegistry.Intern("arc-select-option-active");
+        var clsOptionBody = CssAtomRegistry.Intern("arc-select-option-body");
+        var clsOptionLabel = CssAtomRegistry.Intern("arc-select-option-label");
+        var clsOptionDesc = CssAtomRegistry.Intern("arc-select-option-desc");
+        var clsEmpty = CssAtomRegistry.Intern("arc-select-empty");
+        var clsEmptyText = CssAtomRegistry.Intern("arc-select-empty-text");
+
+        var c = new ComponentMountContext(arena);
         var rows = FilteredRows;
         if (rows.Count == 0)
         {
@@ -578,11 +663,12 @@ public partial class ArcSelect<TValue>
                 arena.SetStateFlag(btn, ElementStateFlags.Disabled, row.Option.Disabled);
                 arena.SetTabIndex(btn, row.Option.Disabled ? -1 : 0);
                 arena.AppendChild(list, btn);
+                _portalOptionButtons.Add(btn);
 
                 if (row.Option.Icon != ArcIconName.None)
                 {
                     var optIcon = new ArcIcon { Name = row.Option.Icon, Size = 15f };
-                    c.MountChild(optIcon, btn, ref d);
+                    c.MountChild(optIcon, btn, ref _portalListDisposables);
                     optIcon.ApplyTheme(arena, in theme, cache);
                 }
 
@@ -605,7 +691,7 @@ public partial class ArcSelect<TValue>
                 if (row.IsSelected)
                 {
                     var checkIcon = new ArcIcon { Name = ArcIconName.Check, Size = 14f };
-                    c.MountChild(checkIcon, btn, ref d);
+                    c.MountChild(checkIcon, btn, ref _portalListDisposables);
                     checkIcon.ApplyTheme(arena, in theme, cache);
                 }
 
@@ -616,20 +702,29 @@ public partial class ArcSelect<TValue>
                     SelectFilteredIndex(capturedIdx);
                 }
                 arena.AddEventListener(btn, EventKind.Click, OnPick);
-                d.Add(new ActionDisposable(() =>
+                _portalListDisposables.Add(new ActionDisposable(() =>
                 {
                     if (arena.IsAlive(btn)) arena.RemoveEventListener(btn, EventKind.Click, OnPick);
                 }));
             }
         }
 
-        ApplyExtendedLayoutTree(arena, dropdown, in token);
-        StyleResolver.ResolveTree(arena, dropdown);
+        ApplyExtendedLayoutTree(arena, list, in token);
+        StyleResolver.ResolveTree(arena, list);
+        arena.MarkDirty(list, DirtyFlags.Layout | DirtyFlags.Paint);
     }
 
     private void RefreshPortalDropdown()
     {
-        if (MountedArena is not { } arena || OverlayManager is not { } mgr || !Open) return;
+        if (MountedArena is not { } arena || EffectiveOverlayManager is not { } mgr || !Open) return;
+        if (!_portalListNode.IsNone && arena.IsAlive(_portalListNode))
+        {
+            var theme = CurrentTheme;
+            var globalToken = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
+            var token = ArcSelectToken.FromGlobal(in globalToken);
+            RebuildPortalOptionList(arena, _portalListNode, in theme, in token, ResolveStyleCache());
+            return;
+        }
         ClosePortalOverlay();
         OpenPortalOverlay(arena, mgr);
     }
@@ -639,6 +734,11 @@ public partial class ArcSelect<TValue>
         var entry = _openEntry;
         _openEntry = null;
         _portalDropdownNode = NodeId.None;
+        _portalSearchInputNode = NodeId.None;
+        _portalListNode = NodeId.None;
+        _portalOptionButtons.Clear();
+        _portalListDisposables.Dispose();
+        _portalListDisposables = default;
         if (entry is { IsOpen: true })
         {
             _ = entry.Close(OverlayDismissReason.Programmatic);

@@ -25,7 +25,9 @@
         <path ref={_canvasNode}
               class="arc-heatmap-canvas"
               style:width={ResolvedWidth}
-              style:height={ResolvedHeight} />
+              style:height={ResolvedHeight}
+              onPointerMove={HandleCanvasPointerMove}
+              onPointerLeave={HandleCanvasPointerLeave} />
       </div>
       <div class="arc-heatmap-footer">
         <text class="arc-heatmap-scale-label">Less</text>
@@ -44,6 +46,7 @@
 .arc-heatmap {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: {token.Space2};
   padding: {token.CardPadding};
   background: {token.Surface};

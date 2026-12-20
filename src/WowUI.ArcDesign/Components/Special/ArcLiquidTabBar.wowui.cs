@@ -150,6 +150,7 @@ public partial class ArcLiquidTabBar
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
 
+        var hasMeasuredInitial = false;
         disposables.Add(new ReactiveEffect(() =>
         {
             var idx = ActiveIndex;
@@ -157,7 +158,27 @@ public partial class ArcLiquidTabBar
             if (!arena.IsAlive(rootNode)) return;
             UpdateIndicatorTarget(arena, idx);
             SyncSemantics(arena, rootNode);
+            if (!hasMeasuredInitial && idx >= 0 && !HasMeasuredTabWidth(arena, idx))
+            {
+                hasMeasuredInitial = true;
+                scheduler.PostToFrame(() =>
+                {
+                    if (arena.IsAlive(rootNode) && ActiveIndex >= 0)
+                    {
+                        _hasInitialized = false;
+                        UpdateIndicatorTarget(arena, ActiveIndex);
+                    }
+                });
+            }
         }, scheduler));
+
+        disposables.Add(new ActionDisposable(() =>
+        {
+            if (!_pillNode.IsNone)
+            {
+                (Animations ?? StyleResolver.GetAnimationController(arena))?.CancelAll(_pillNode);
+            }
+        }));
 
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
@@ -227,6 +248,26 @@ public partial class ArcLiquidTabBar
                 durationMs: durationMs,
                 easing: ArcEasings.SpringMorph);
         }
+    }
+
+    private bool HasMeasuredTabWidth(NodeArena arena, int targetIndex)
+    {
+        if (_trackNode.IsNone || !arena.IsAlive(_trackNode)) return false;
+        var btnIdx = 0;
+        var child = arena.GetTopology(_trackNode).FirstChild;
+        while (!child.IsNone)
+        {
+            if (child != _pillNode && arena.IsAlive(child))
+            {
+                if (btnIdx == targetIndex)
+                {
+                    return arena.GetBoxModel(child).BorderBox.Width > 0f;
+                }
+                btnIdx++;
+            }
+            child = arena.GetTopology(child).NextSibling;
+        }
+        return false;
     }
 
     private void ComputeTabBounds(NodeArena arena, int targetIndex, out float x, out float width)

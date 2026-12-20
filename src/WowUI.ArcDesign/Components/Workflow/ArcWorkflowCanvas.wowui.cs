@@ -1,4 +1,5 @@
 using System.Globalization;
+using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Reactive;
 using WowUI.Style;
@@ -147,7 +148,7 @@ public partial class ArcWorkflowCanvas
         var localY = pointerY;
         if (MountedArena is { } arena && !_viewportNode.IsNone && arena.IsAlive(_viewportNode))
         {
-            var box = arena.GetBoxModel(_viewportNode).BorderBox;
+            var box = OverlayPositioner.ComputeNodeViewportRect(arena, _viewportNode);
             localX -= box.X;
             localY -= box.Y;
         }
@@ -307,6 +308,17 @@ public partial class ArcWorkflowCanvas
         var arena = ctx.Arena;
         var pathNode = _canvasPathNode;
         var scheduler = ReactiveScheduler.Current;
+
+        var vpNode = _viewportNode;
+        if (!vpNode.IsNone && arena.IsAlive(vpNode))
+        {
+            void OnLostCapture(RoutedEvent _) => CancelActivePointerGesture();
+            arena.AddEventListener(vpNode, EventKind.LostPointerCapture, OnLostCapture);
+            disposables.Add(new ActionDisposable(() =>
+            {
+                if (arena.IsAlive(vpNode)) arena.RemoveEventListener(vpNode, EventKind.LostPointerCapture, OnLostCapture);
+            }));
+        }
 
         disposables.Add(new ReactiveEffect(() =>
         {
@@ -515,6 +527,8 @@ public partial class ArcWorkflowCanvas
         VectorPathTable.For(arena).Set(arena, _canvasPathNode, new NodeVectorPathSpec(layers.ToArray()));
     }
 
+    private static void HandleOverlaySlotPointerDown(RoutedEvent evt) => evt.StopPropagation();
+
     private void HandleCanvasPointerDown(RoutedEvent evt)
     {
         if (evt.PointerButton != 0) return;
@@ -525,6 +539,10 @@ public partial class ArcWorkflowCanvas
         _pointerStartY = evt.PointerY;
         _originPanX = ArcWorkflowVectorHelper.SanitizeCoordinate(PanX);
         _originPanY = ArcWorkflowVectorHelper.SanitizeCoordinate(PanY);
+        if (MountedArena is { } arena && !_viewportNode.IsNone && arena.IsAlive(_viewportNode))
+        {
+            arena.SetPointerCapture(_viewportNode, evt.PointerId);
+        }
     }
 
     private void HandleNodePointerDown(RoutedEvent evt, string nodeId)
@@ -546,6 +564,10 @@ public partial class ArcWorkflowCanvas
         _originNodeX = ArcWorkflowVectorHelper.SanitizeCoordinate(list[idx].X);
         _originNodeY = ArcWorkflowVectorHelper.SanitizeCoordinate(list[idx].Y);
         _dragStartSnapshot = CopyNodes(list);
+        if (MountedArena is { } arena && !_viewportNode.IsNone && arena.IsAlive(_viewportNode))
+        {
+            arena.SetPointerCapture(_viewportNode, evt.PointerId);
+        }
     }
 
     private void HandleNodeClick(RoutedEvent evt, string nodeId)
@@ -581,8 +603,12 @@ public partial class ArcWorkflowCanvas
         }
     }
 
-    private void HandleCanvasPointerUp(RoutedEvent _)
+    private void HandleCanvasPointerUp(RoutedEvent evt)
     {
+        if (MountedArena is { } arena && !_viewportNode.IsNone && arena.IsAlive(_viewportNode))
+        {
+            arena.ReleasePointerCapture(_viewportNode, evt.PointerId);
+        }
         if (_draggingNodeId is not null)
         {
             if (_dragMoved && _dragStartSnapshot is not null)
@@ -594,6 +620,16 @@ public partial class ArcWorkflowCanvas
             _dragMoved = false;
             _dragStartSnapshot = null;
         }
+        _isPanning = false;
+    }
+
+    private void HandleCanvasPointerCancel(RoutedEvent _) => CancelActivePointerGesture();
+
+    private void CancelActivePointerGesture()
+    {
+        _draggingNodeId = null;
+        _dragMoved = false;
+        _dragStartSnapshot = null;
         _isPanning = false;
     }
 

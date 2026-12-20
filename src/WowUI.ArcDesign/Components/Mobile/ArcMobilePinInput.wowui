@@ -14,12 +14,13 @@
   Action<string>? OnComplete = null
 ) {
   return (
-    <div class="arc-mobile-pin"
+    <div ref={_rootNode}
+         class="arc-mobile-pin"
          class:arc-mobile-pin-status-success={Status == ArcStatus.Success}
          class:arc-mobile-pin-status-warning={Status == ArcStatus.Warning}
          class:arc-mobile-pin-status-danger={Status == ArcStatus.Danger}
          state:disabled={Disabled}
-         tabindex={Disabled ? -1 : 0}
+         tabindex={Disabled ? (int?)null : 0}
          onFocus={HandleFocus}
          onBlur={HandleBlur}
          onKeyDown={HandleKeyDown}
@@ -29,10 +30,8 @@
                 class:arc-mobile-pin-box-filled={cell.IsFilled}
                 class:arc-mobile-pin-box-active={cell.IsActive}
                 state:disabled={Disabled}
-                tabindex={Disabled ? -1 : 0}
-                onClick={() => FocusCell(cell.Index)}
-                onKeyDown={(RoutedEvent e) => HandleKeyDown(e)}
-                onTextInput={(RoutedEvent e) => HandleTextInput(e)}>
+                tabindex={(int?)null}
+                onClick={() => FocusCell(cell.Index)}>
           @if (cell.IsMaskedDot) {
             <div class="arc-mobile-pin-dot" />
           } @else if (cell.IsFilled) {

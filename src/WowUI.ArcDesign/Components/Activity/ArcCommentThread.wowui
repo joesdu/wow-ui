@@ -67,10 +67,15 @@
             </div>
           }
           <div class="arc-comment-input-row">
-            <input ref={_composerInputNode}
-                   class="arc-comment-input"
-                   bind:value={ReplyDraft}
-                   onKeyDown={HandleComposerKeyDown} />
+            <div class="arc-comment-input-wrap">
+              <input ref={_composerInputNode}
+                     class="arc-comment-input"
+                     bind:value={ReplyDraft}
+                     onKeyDown={HandleComposerKeyDown} />
+              @if (ShowReplyPlaceholder) {
+                <text ref={_placeholderNode} class="arc-comment-placeholder">{ReplyPlaceholder}</text>
+              }
+            </div>
             <button class="arc-comment-submit"
                     state:disabled={string.IsNullOrWhiteSpace(ReplyDraft)}
                     tabindex="0"
@@ -226,8 +231,18 @@
   gap: {token.Space2};
 }
 
+.arc-comment-input-wrap {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  position: relative;
+  flex-grow: 1;
+  min-width: 0px;
+}
+
 .arc-comment-input {
   flex-grow: 1;
+  min-width: 0px;
   height: {token.ControlSizeMD};
   padding: 0px {token.Space3};
   border-radius: {token.RadiusControl};
@@ -235,6 +250,14 @@
   border-color: {token.Border};
   background: {token.Background};
   color: {token.Foreground};
+  font-size: {token.TypeSM};
+}
+
+.arc-comment-placeholder {
+  position: absolute;
+  left: {token.Space3};
+  top: 7px;
+  color: {token.TextMuted};
   font-size: {token.TypeSM};
 }
 

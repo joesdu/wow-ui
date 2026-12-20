@@ -31,7 +31,9 @@
               class="arc-bar-canvas"
               style:width={ResolvedWidth}
               style:height={ResolvedHeight}
-              onPointerDown={HandleCanvasPointerDown} />
+              onPointerDown={HandleCanvasPointerDown}
+              onPointerMove={HandleCanvasPointerMove}
+              onPointerLeave={HandleCanvasPointerLeave} />
       </div>
       @if (ShowLegend && LegendItems.Count > 0) {
         <div class="arc-bar-legend">
@@ -54,6 +56,7 @@
 .arc-bar-chart {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: {token.Space3};
   padding: {token.CardPadding};
   background: {token.Surface};

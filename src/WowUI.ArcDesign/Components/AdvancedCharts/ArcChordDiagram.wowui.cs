@@ -12,8 +12,15 @@ namespace WowUI.ArcDesign;
 /// </summary>
 public partial class ArcChordDiagram
 {
+    private readonly record struct ChordArcHit(int GroupIndex, float StartDeg, float EndDeg, double Total);
+    private readonly record struct ChordRibbonHit(int I, int J, double ValIJ, double ValJI, (float X, float Y)[] Poly);
+
     private readonly ArcScopedState<int> _selectedGroup = new(-1);
+    private readonly ArcScopedState<int> _hoveredGroup = new(-1);
     private readonly ArcScopedState<int> _themeRevision = new(0);
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
+    private readonly List<ChordArcHit> _arcHits = new(8);
+    private readonly List<ChordRibbonHit> _ribbonHits = new(16);
     private NodeId _canvasNode = NodeId.None;
     private uint _lastThemeHash;
 
@@ -22,6 +29,12 @@ public partial class ArcChordDiagram
 
     /// <summary>Currently focused group index, or <c>-1</c> when all chords are equally shown.</summary>
     public int SelectedGroupIndex => _selectedGroup.Value;
+
+    /// <summary>Currently hovered group index, or <c>-1</c>.</summary>
+    public int HoveredGroupIndex => _hoveredGroup.Value;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     /// <summary>Total positive flow across all cells of <see cref="Matrix"/>.</summary>
     public double TotalFlow
@@ -81,6 +94,7 @@ public partial class ArcChordDiagram
     {
         AttachArena(ctx.Arena);
         _selectedGroup.Attach(ref disposables);
+        _hoveredGroup.Attach(ref disposables);
         _themeRevision.Attach(ref disposables);
     }
 
@@ -97,6 +111,7 @@ public partial class ArcChordDiagram
             _ = Matrix;
             _ = SizePx;
             _ = _selectedGroup.Value;
+            _ = _hoveredGroup.Value;
             _ = _themeRevision.Value;
             SyncVector(arena);
             SyncSemantics(arena, rootNode);
@@ -111,6 +126,7 @@ public partial class ArcChordDiagram
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             if (!pathNode.IsNone && arena.IsAlive(pathNode))
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, pathNode);
@@ -160,6 +176,182 @@ public partial class ArcChordDiagram
         return ArcChartToken.FromTheme(in theme, cfg, out _);
     }
 
+    private void HandleCanvasPointerDown(RoutedEvent evt)
+    {
+        if (MountedArena is not { } arena || !ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedSize, ResolvedSize, evt, out var lx, out var ly))
+        {
+            return;
+        }
+        var hitGroup = HitTestOuterArc(lx, ly);
+        if (hitGroup >= 0) SelectGroup(hitGroup);
+    }
+
+    private void HandleCanvasPointerMove(RoutedEvent evt)
+    {
+        if (MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (!ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedSize, ResolvedSize, evt, out var lx, out var ly))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var token = ResolveCurrentChartToken();
+        var groupIdx = HitTestOuterArc(lx, ly);
+        if (groupIdx >= 0)
+        {
+            if (_hoveredGroup.Peek() != groupIdx) _hoveredGroup.Value = groupIdx;
+            var label = ResolveGroupLabel(Labels, groupIdx);
+            var total = 0.0;
+            for (var k = 0; k < _arcHits.Count; k++)
+            {
+                if (_arcHits[k].GroupIndex == groupIdx) { total = _arcHits[k].Total; break; }
+            }
+            var grand = TotalFlow;
+            var share = grand > 1e-9 ? ArcChartVectorHelper.FormatPercent(total / grand) : "0%";
+            var info = new ArcChartTooltipInfo(
+                Title: label,
+                Subtitle: !string.IsNullOrWhiteSpace(Title) ? Title : "Group Flow",
+                Items: [new ArcChartTooltipItem("Outgoing", $"{ArcChartVectorHelper.FormatCompact(total)} ({share})", token.ResolveSeriesColor(groupIdx))],
+                ViewportX: evt.PointerX,
+                ViewportY: evt.PointerY);
+            _tooltip.Show(arena, RootNode, in token, info);
+            return;
+        }
+
+        for (var r = _ribbonHits.Count - 1; r >= 0; r--)
+        {
+            var rib = _ribbonHits[r];
+            if (PointInPolygon(lx, ly, rib.Poly))
+            {
+                if (_hoveredGroup.Peek() != rib.I) _hoveredGroup.Value = rib.I;
+                var labelI = ResolveGroupLabel(Labels, rib.I);
+                var labelJ = ResolveGroupLabel(Labels, rib.J);
+                var rows = new List<ArcChartTooltipItem>(2)
+                {
+                    new($"{labelI} → {labelJ}", ArcChartVectorHelper.FormatCompact(rib.ValIJ), token.ResolveSeriesColor(rib.I))
+                };
+                if (rib.I != rib.J && rib.ValJI > 1e-9)
+                {
+                    rows.Add(new($"{labelJ} → {labelI}", ArcChartVectorHelper.FormatCompact(rib.ValJI), token.ResolveSeriesColor(rib.J)));
+                }
+                var info = new ArcChartTooltipInfo(
+                    Title: rib.I == rib.J ? labelI : $"{labelI} ↔ {labelJ}",
+                    Subtitle: !string.IsNullOrWhiteSpace(Title) ? Title : "Chord Flow",
+                    Items: rows,
+                    ViewportX: evt.PointerX,
+                    ViewportY: evt.PointerY);
+                _tooltip.Show(arena, RootNode, in token, info);
+                return;
+            }
+        }
+
+        HandleCanvasPointerLeave();
+    }
+
+    private void HandleCanvasPointerLeave()
+    {
+        if (_hoveredGroup.Peek() != -1)
+        {
+            _hoveredGroup.Value = -1;
+        }
+        _tooltip.Hide();
+    }
+
+    private int HitTestOuterArc(float lx, float ly)
+    {
+        if (_arcHits.Count == 0) return -1;
+        var size = ResolvedSize;
+        var cx = size * 0.5f;
+        var cy = size * 0.5f;
+        var outerR = MathF.Max(20f, size * 0.45f);
+        var arcThickness = MathF.Max(6f, outerR * 0.13f);
+        var dx = lx - cx;
+        var dy = ly - cy;
+        var dist = MathF.Sqrt(dx * dx + dy * dy);
+        if (dist < outerR - arcThickness - 3f || dist > outerR + 3f) return -1;
+
+        var deg = ArcChartHoverTooltipHost.NormalizePolarDegreesFromTop(dx, dy);
+        for (var i = 0; i < _arcHits.Count; i++)
+        {
+            var a = _arcHits[i];
+            if (deg >= a.StartDeg && deg <= a.EndDeg) return a.GroupIndex;
+        }
+        return -1;
+    }
+
+    private static (float X, float Y)[] SampleChordPolygon(
+        float cx, float cy, float chordR,
+        float a1, float a2, float b1, float b2, float pull)
+    {
+        const int arcSteps = 4;
+        const int bezSteps = 8;
+        var pts = new List<(float X, float Y)>(arcSteps * 2 + bezSteps * 2 + 2);
+        for (var k = 0; k <= arcSteps; k++)
+        {
+            var a = a1 + (a2 - a1) * (k / (float)arcSteps);
+            pts.Add((cx + chordR * MathF.Cos(a), cy + chordR * MathF.Sin(a)));
+        }
+        var ax2 = cx + chordR * MathF.Cos(a2);
+        var ay2 = cy + chordR * MathF.Sin(a2);
+        var bx1 = cx + chordR * MathF.Cos(b1);
+        var by1 = cy + chordR * MathF.Sin(b1);
+        var c1x = ax2 + (cx - ax2) * pull;
+        var c1y = ay2 + (cy - ay2) * pull;
+        var c2x = bx1 + (cx - bx1) * pull;
+        var c2y = by1 + (cy - by1) * pull;
+        for (var k = 1; k < bezSteps; k++)
+        {
+            pts.Add(EvalCubic(ax2, ay2, c1x, c1y, c2x, c2y, bx1, by1, k / (float)bezSteps));
+        }
+        for (var k = 0; k <= arcSteps; k++)
+        {
+            var b = b1 + (b2 - b1) * (k / (float)arcSteps);
+            pts.Add((cx + chordR * MathF.Cos(b), cy + chordR * MathF.Sin(b)));
+        }
+        var bx2 = cx + chordR * MathF.Cos(b2);
+        var by2 = cy + chordR * MathF.Sin(b2);
+        var ax1 = cx + chordR * MathF.Cos(a1);
+        var ay1 = cy + chordR * MathF.Sin(a1);
+        var d1x = bx2 + (cx - bx2) * pull;
+        var d1y = by2 + (cy - by2) * pull;
+        var d2x = ax1 + (cx - ax1) * pull;
+        var d2y = ay1 + (cy - ay1) * pull;
+        for (var k = 1; k < bezSteps; k++)
+        {
+            pts.Add(EvalCubic(bx2, by2, d1x, d1y, d2x, d2y, ax1, ay1, k / (float)bezSteps));
+        }
+        return pts.ToArray();
+    }
+
+    private static (float X, float Y) EvalCubic(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3, float t)
+    {
+        var u = 1f - t;
+        var uu = u * u;
+        var tt = t * t;
+        return (
+            uu * u * x0 + 3f * uu * t * x1 + 3f * u * tt * x2 + tt * t * x3,
+            uu * u * y0 + 3f * uu * t * y1 + 3f * u * tt * y2 + tt * t * y3);
+    }
+
+    private static bool PointInPolygon(float px, float py, (float X, float Y)[] poly)
+    {
+        var inside = false;
+        for (int i = 0, j = poly.Length - 1; i < poly.Length; j = i++)
+        {
+            var xi = poly[i].X; var yi = poly[i].Y;
+            var xj = poly[j].X; var yj = poly[j].Y;
+            if (((yi > py) != (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi + 1e-6f) + xi))
+            {
+                inside = !inside;
+            }
+        }
+        return inside;
+    }
+
     private void SyncVector(NodeArena arena)
     {
         if (_canvasNode.IsNone || !arena.IsAlive(_canvasNode)) return;
@@ -176,6 +368,8 @@ public partial class ArcChordDiagram
         var mat = Matrix;
         var n = mat?.Count ?? 0;
         var layers = new List<VectorPathLayer>(Math.Max(4, n * n + n + 1));
+        _arcHits.Clear();
+        _ribbonHits.Clear();
 
         // Base circular track ring
         var trackPath = VectorPath.CreateCircleArc(cx, cy, outerMidR, -90f, 360f);
@@ -220,7 +414,9 @@ public partial class ArcChordDiagram
                 }
 
                 var selected = _selectedGroup.Value;
-                var hasSelection = selected >= 0 && selected < n;
+                var hovered = _hoveredGroup.Value;
+                var activeFocus = hovered >= 0 && hovered < n ? hovered : selected;
+                var hasSelection = activeFocus >= 0 && activeFocus < n;
 
                 // 1. Draw interior cubic Bezier chord ribbons first (beneath outer arcs)
                 for (var i = 0; i < n; i++)
@@ -290,9 +486,11 @@ public partial class ArcChordDiagram
 
                         var dominantGroup = vJI > vIJ ? j : i;
                         var color = token.ResolveSeriesColor(dominantGroup);
-                        var isIncident = !hasSelection || i == selected || j == selected;
+                        var isIncident = !hasSelection || i == activeFocus || j == activeFocus;
                         var fillAlpha = isIncident ? (token.IsDark ? 0.56 : 0.44) : 0.10;
                         var strokeAlpha = isIncident ? (token.IsDark ? 0.75 : 0.62) : 0.14;
+
+                        _ribbonHits.Add(new ChordRibbonHit(i, j, vIJ, vJI, SampleChordPolygon(cx, cy, chordR, a1, a2, b1, b2, pull)));
 
                         layers.Add(ArcChartVectorHelper.CreateFillLayer(
                             builder.Build(),
@@ -309,8 +507,9 @@ public partial class ArcChordDiagram
                 {
                     if (groupSweep[i] <= 0.1f) continue;
 
+                    _arcHits.Add(new ChordArcHit(i, groupStart[i], groupStart[i] + groupSweep[i], groupTotals[i]));
                     var color = token.ResolveSeriesColor(i);
-                    var isEmphasized = !hasSelection || i == selected;
+                    var isEmphasized = !hasSelection || i == activeFocus;
                     var opacity = isEmphasized ? 1f : 0.35f;
                     var arcPath = VectorPath.CreateCircleArc(cx, cy, outerMidR, groupStart[i], groupSweep[i]);
                     layers.Add(ArcChartVectorHelper.CreateStrokeLayer(

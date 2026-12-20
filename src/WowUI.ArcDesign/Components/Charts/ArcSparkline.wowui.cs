@@ -11,10 +11,18 @@ namespace WowUI.ArcDesign;
 /// </summary>
 public partial class ArcSparkline
 {
+    private readonly ArcScopedState<int> _hoveredIndex = new(-1);
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
     private NodeId _canvasNode = NodeId.None;
 
     /// <summary>Mounted GPU vector canvas node.</summary>
     public NodeId CanvasNode => _canvasNode;
+
+    /// <summary>Currently hovered point index, or <c>-1</c>.</summary>
+    public int HoveredIndex => _hoveredIndex.Value;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     /// <summary>Most recent finite value in <see cref="Values"/>, or <c>0</c> when empty.</summary>
     public double LatestValue
@@ -32,6 +40,7 @@ public partial class ArcSparkline
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
+        _hoveredIndex.Attach(ref disposables);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
@@ -47,6 +56,7 @@ public partial class ArcSparkline
             _ = HeightPx;
             _ = ShowArea;
             _ = Status;
+            _ = _hoveredIndex.Value;
             SyncVector(arena);
             SyncSemantics(arena, rootNode);
         }, scheduler));
@@ -59,6 +69,7 @@ public partial class ArcSparkline
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             if (!pathNode.IsNone && arena.IsAlive(pathNode))
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, pathNode);
@@ -93,6 +104,48 @@ public partial class ArcSparkline
         var theme = CurrentTheme;
         var cfg = Config ?? ResolveAmbientThemeContext()?.Provider;
         return ArcChartToken.FromTheme(in theme, cfg, out _);
+    }
+
+    private void HandleCanvasPointerMove(RoutedEvent evt)
+    {
+        var vals = Values;
+        if (vals is null || vals.Count == 0 || MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (!ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedWidth, ResolvedHeight, evt, out var lx, out _))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        var plotW = MathF.Max(4f, ResolvedWidth - 8f);
+        var ratio = Math.Clamp((lx - 4f) / plotW, 0f, 1f);
+        var idx = vals.Count == 1 ? 0 : (int)MathF.Round(ratio * (vals.Count - 1));
+        if (_hoveredIndex.Peek() != idx)
+        {
+            _hoveredIndex.Value = idx;
+        }
+
+        var token = ResolveCurrentChartToken();
+        var color = token.ResolveStatusColor(Status);
+        var v = ArcChartVectorHelper.Sanitize(vals[idx]);
+        var info = new ArcChartTooltipInfo(
+            Title: string.Format(CultureInfo.InvariantCulture, "Point #{0}", idx + 1),
+            Subtitle: $"Sparkline ({vals.Count} pts)",
+            Items: [new ArcChartTooltipItem("Value", ArcChartVectorHelper.FormatCompact(v), color)],
+            ViewportX: evt.PointerX,
+            ViewportY: evt.PointerY);
+        _tooltip.Show(arena, RootNode, in token, info);
+    }
+
+    private void HandleCanvasPointerLeave()
+    {
+        if (_hoveredIndex.Peek() != -1)
+        {
+            _hoveredIndex.Value = -1;
+        }
+        _tooltip.Hide();
     }
 
     private void SyncVector(NodeArena arena)
@@ -174,10 +227,11 @@ public partial class ArcSparkline
         }
         layers.Add(ArcChartVectorHelper.CreateStrokeLayer(lineBuilder.Build(), w, h, color, 1.75f));
 
-        // Terminal indicator dot
-        var last = pts[^1];
+        // Terminal or hovered indicator dot
+        var hi = _hoveredIndex.Value;
+        var focusPt = hi >= 0 && hi < pts.Length ? pts[hi] : pts[^1];
         var dotBuilder = new VectorPathBuilder(8);
-        ArcChartVectorHelper.AppendCircle(dotBuilder, last.X, last.Y, 2.5f);
+        ArcChartVectorHelper.AppendCircle(dotBuilder, focusPt.X, focusPt.Y, hi >= 0 ? 3.2f : 2.5f);
         layers.Add(ArcChartVectorHelper.CreateFillLayer(dotBuilder.Build(), w, h, color, strokeColor: token.Surface, strokeWidth: 1f));
 
         VectorPathTable.For(arena).Set(arena, _canvasNode, new NodeVectorPathSpec(layers.ToArray()));

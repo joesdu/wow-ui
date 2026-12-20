@@ -13,7 +13,9 @@ namespace WowUI.ArcDesign;
 public partial class ArcRadarChart
 {
     private readonly ArcScopedState<int> _highlightedSeries = new(-1);
+    private readonly ArcScopedState<int> _hoveredAxis = new(-1);
     private readonly ArcScopedState<int> _themeRevision = new(0);
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
     private NodeId _canvasNode = NodeId.None;
     private uint _lastThemeHash;
 
@@ -22,6 +24,12 @@ public partial class ArcRadarChart
 
     /// <summary>Highlighted series index, or <c>-1</c> when all series are equally emphasized.</summary>
     public int HighlightedSeriesIndex => _highlightedSeries.Value;
+
+    /// <summary>Hovered axis index, or <c>-1</c>.</summary>
+    public int HoveredAxisIndex => _hoveredAxis.Value;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     private float ResolvedSize => ArcChartVectorHelper.SanitizeDimension(SizePx, 220f, 64f);
     private int EffectiveLevels => Math.Clamp(Levels, 1, 10);
@@ -98,6 +106,7 @@ public partial class ArcRadarChart
     {
         AttachArena(ctx.Arena);
         _highlightedSeries.Attach(ref disposables);
+        _hoveredAxis.Attach(ref disposables);
         _themeRevision.Attach(ref disposables);
     }
 
@@ -115,6 +124,7 @@ public partial class ArcRadarChart
             _ = SizePx;
             _ = Levels;
             _ = _highlightedSeries.Value;
+            _ = _hoveredAxis.Value;
             _ = _themeRevision.Value;
             SyncVector(arena);
             SyncSemantics(arena, rootNode);
@@ -129,6 +139,7 @@ public partial class ArcRadarChart
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             if (!pathNode.IsNone && arena.IsAlive(pathNode))
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, pathNode);
@@ -175,6 +186,77 @@ public partial class ArcRadarChart
         return ArcChartToken.FromTheme(in theme, cfg, out _);
     }
 
+    private void HandleCanvasPointerMove(RoutedEvent evt)
+    {
+        var axisCount = ResolveAxisCount(Axes, Series);
+        var seriesList = Series;
+        if (axisCount < 3 || seriesList is null || seriesList.Count == 0 || MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (!ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedSize, ResolvedSize, evt, out var lx, out var ly))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var size = ResolvedSize;
+        var cx = size * 0.5f;
+        var cy = size * 0.5f;
+        var radius = MathF.Max(18f, size * 0.42f);
+        var dx = lx - cx;
+        var dy = ly - cy;
+        var dist = MathF.Sqrt(dx * dx + dy * dy);
+        if (dist > radius + 12f)
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var degFromTop = ArcChartHoverTooltipHost.NormalizePolarDegreesFromTop(dx, dy) + 90f; // [0, 360)
+        var stepDeg = 360f / axisCount;
+        var axisIdx = ((int)MathF.Round(degFromTop / stepDeg)) % axisCount;
+        if (axisIdx < 0) axisIdx += axisCount;
+
+        if (_hoveredAxis.Peek() != axisIdx)
+        {
+            _hoveredAxis.Value = axisIdx;
+        }
+
+        var token = ResolveCurrentChartToken();
+        var axisName = Axes is not null && axisIdx < Axes.Count && !string.IsNullOrWhiteSpace(Axes[axisIdx])
+            ? Axes[axisIdx]
+            : string.Format(CultureInfo.InvariantCulture, "Axis {0}", axisIdx + 1);
+
+        var rows = new List<ArcChartTooltipItem>(seriesList.Count);
+        for (var s = 0; s < seriesList.Count; s++)
+        {
+            var ser = seriesList[s];
+            var v = ser.Values is not null && axisIdx < ser.Values.Count
+                ? Math.Max(0.0, ArcChartVectorHelper.Sanitize(ser.Values[axisIdx]))
+                : 0.0;
+            rows.Add(new ArcChartTooltipItem(ser.Name, ArcChartVectorHelper.FormatCompact(v), ArcChartVectorHelper.ResolveSeriesColor(ser, s, in token)));
+        }
+
+        var info = new ArcChartTooltipInfo(
+            Title: axisName,
+            Subtitle: !string.IsNullOrWhiteSpace(Title) ? Title : "Radar Axis",
+            Items: rows,
+            ViewportX: evt.PointerX,
+            ViewportY: evt.PointerY);
+        _tooltip.Show(arena, RootNode, in token, info);
+    }
+
+    private void HandleCanvasPointerLeave()
+    {
+        if (_hoveredAxis.Peek() != -1)
+        {
+            _hoveredAxis.Value = -1;
+        }
+        _tooltip.Hide();
+    }
+
     private void SyncVector(NodeArena arena)
     {
         if (_canvasNode.IsNone || !arena.IsAlive(_canvasNode)) return;
@@ -213,6 +295,7 @@ public partial class ArcRadarChart
             layers.Add(ArcChartVectorHelper.CreateStrokeLayer(webBuilder.Build(), size, size, token.GridLine, 1f));
 
             // 2. Radial spokes
+            var hoveredAxis = _hoveredAxis.Value;
             var spokeBuilder = new VectorPathBuilder(axisCount * 2);
             for (var k = 0; k < axisCount; k++)
             {
@@ -220,6 +303,13 @@ public partial class ArcRadarChart
                 spokeBuilder.MoveTo(cx, cy).LineTo(cx + radius * MathF.Cos(ang), cy + radius * MathF.Sin(ang));
             }
             layers.Add(ArcChartVectorHelper.CreateStrokeLayer(spokeBuilder.Build(), size, size, token.AxisLine, 1f, opacity: 0.65f));
+            if (hoveredAxis >= 0 && hoveredAxis < axisCount)
+            {
+                var hAng = startAngle + hoveredAxis * angleStep;
+                var hSpoke = new VectorPathBuilder(4);
+                hSpoke.MoveTo(cx, cy).LineTo(cx + radius * MathF.Cos(hAng), cy + radius * MathF.Sin(hAng));
+                layers.Add(ArcChartVectorHelper.CreateStrokeLayer(hSpoke.Build(), size, size, token.Accent, 2f, opacity: 0.9f));
+            }
 
             // 3. Series polygons + markers
             if (seriesList is not null && seriesList.Count > 0)

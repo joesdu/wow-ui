@@ -11,12 +11,23 @@ namespace WowUI.ArcDesign;
 /// </summary>
 public partial class ArcSplitBar
 {
+    private readonly record struct SegmentRange(int Index, float X0, float X1);
+
+    private readonly ArcScopedState<int> _hoveredIndex = new(-1);
     private readonly ArcScopedState<int> _themeRevision = new(0);
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
+    private readonly List<SegmentRange> _ranges = new(8);
     private NodeId _canvasNode = NodeId.None;
     private uint _lastThemeHash;
 
     /// <summary>Mounted GPU vector canvas node.</summary>
     public NodeId CanvasNode => _canvasNode;
+
+    /// <summary>Currently hovered segment index, or <c>-1</c>.</summary>
+    public int HoveredSegmentIndex => _hoveredIndex.Value;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     /// <summary>Sum of all non-negative segment values.</summary>
     public double TotalValue
@@ -67,6 +78,7 @@ public partial class ArcSplitBar
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
+        _hoveredIndex.Attach(ref disposables);
         _themeRevision.Attach(ref disposables);
     }
 
@@ -81,6 +93,7 @@ public partial class ArcSplitBar
             _ = Segments;
             _ = WidthPx;
             _ = BarHeightPx;
+            _ = _hoveredIndex.Value;
             _ = _themeRevision.Value;
             SyncVector(arena);
             SyncSemantics(arena, rootNode);
@@ -95,6 +108,7 @@ public partial class ArcSplitBar
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             if (!pathNode.IsNone && arena.IsAlive(pathNode))
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, pathNode);
@@ -143,6 +157,69 @@ public partial class ArcSplitBar
         return ArcChartToken.FromTheme(in theme, cfg, out _);
     }
 
+    private void HandleCanvasPointerMove(RoutedEvent evt)
+    {
+        var list = Segments;
+        if (list is null || list.Count == 0 || _ranges.Count == 0 || MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (!ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedWidth, ResolvedBarHeight, evt, out var lx, out var ly))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (ly < -2f || ly > ResolvedBarHeight + 2f)
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var hitIdx = -1;
+        for (var i = 0; i < _ranges.Count; i++)
+        {
+            var r = _ranges[i];
+            if (lx >= r.X0 && lx <= r.X1)
+            {
+                hitIdx = r.Index;
+                break;
+            }
+        }
+        if (hitIdx < 0 || hitIdx >= list.Count)
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (_hoveredIndex.Peek() != hitIdx)
+        {
+            _hoveredIndex.Value = hitIdx;
+        }
+
+        var seg = list[hitIdx];
+        var val = Math.Max(0.0, ArcChartVectorHelper.Sanitize(seg.Value));
+        var total = TotalValue;
+        var pct = total > 1e-9 ? ArcChartVectorHelper.FormatPercent(val / total) : "0%";
+        var token = ResolveCurrentChartToken();
+        var color = ArcChartVectorHelper.ResolvePointColor(seg, hitIdx, in token);
+        var info = new ArcChartTooltipInfo(
+            Title: seg.Label,
+            Subtitle: "Segment Share",
+            Items: [new ArcChartTooltipItem("Value", $"{ArcChartVectorHelper.FormatCompact(val)} ({pct})", color)],
+            ViewportX: evt.PointerX,
+            ViewportY: evt.PointerY);
+        _tooltip.Show(arena, RootNode, in token, info);
+    }
+
+    private void HandleCanvasPointerLeave()
+    {
+        if (_hoveredIndex.Peek() != -1)
+        {
+            _hoveredIndex.Value = -1;
+        }
+        _tooltip.Hide();
+    }
+
     private void SyncVector(NodeArena arena)
     {
         if (_canvasNode.IsNone || !arena.IsAlive(_canvasNode)) return;
@@ -153,6 +230,7 @@ public partial class ArcSplitBar
         var outerR = MathF.Min(token.RadiusControl, h * 0.5f);
 
         var layers = new List<VectorPathLayer>((Segments?.Count ?? 0) + 1);
+        _ranges.Clear();
 
         var trackBuilder = new VectorPathBuilder(12);
         ArcChartVectorHelper.AppendRoundedRect(trackBuilder, 0f, 0f, w, h, outerR);
@@ -178,6 +256,9 @@ public partial class ArcSplitBar
                 var usableW = MathF.Max(4f, w - totalGaps);
                 var cursorX = 0f;
 
+                var hoveredIdx = _hoveredIndex.Value;
+                var hasHover = hoveredIdx >= 0 && hoveredIdx < list.Count;
+
                 for (var k = 0; k < activeIndices.Count; k++)
                 {
                     var idx = activeIndices[k];
@@ -190,10 +271,16 @@ public partial class ArcSplitBar
                     var leftR = k == 0 ? outerR : 1.5f;
                     var rightR = k == activeIndices.Count - 1 ? outerR : 1.5f;
                     var color = ArcChartVectorHelper.ResolvePointColor(seg, idx, in token);
+                    _ranges.Add(new SegmentRange(idx, cursorX, cursorX + segW));
 
                     var segBuilder = new VectorPathBuilder(14);
                     ArcChartVectorHelper.AppendSelectiveRoundedRect(segBuilder, cursorX, 0f, segW, h, leftR, rightR);
-                    layers.Add(ArcChartVectorHelper.CreateFillLayer(segBuilder.Build(), w, h, color));
+                    layers.Add(ArcChartVectorHelper.CreateFillLayer(
+                        segBuilder.Build(),
+                        w,
+                        h,
+                        color,
+                        opacity: !hasHover || idx == hoveredIdx ? 1f : 0.45f));
 
                     cursorX += segW + gap;
                 }

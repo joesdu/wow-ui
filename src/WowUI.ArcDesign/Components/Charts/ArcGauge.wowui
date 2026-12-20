@@ -15,7 +15,11 @@
 ) {
   return (
     <div class="arc-gauge" data-status={StatusName}>
-      <div class="arc-gauge-stage" style:width={ResolvedSize} style:height={ResolvedSize}>
+      <div class="arc-gauge-stage"
+           style:width={ResolvedSize}
+           style:height={ResolvedSize}
+           onPointerMove={HandleStagePointerMove}
+           onPointerLeave={HandleStagePointerLeave}>
         <path ref={_canvasNode}
               class="arc-gauge-canvas"
               style:width={ResolvedSize}

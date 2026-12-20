@@ -110,6 +110,10 @@ public partial class ArcMobileSideDrawer
         {
             _activeOverlays = _overlayManager;
         }
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays)
+        {
+            _activeOverlays = ambientOverlays;
+        }
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "arc-mobile-drawer-portal");
@@ -131,6 +135,10 @@ public partial class ArcMobileSideDrawer
         disposables.Add(new ActionDisposable(() =>
         {
             CloseOverlayCore();
+            if (!_ownedPortalRoot.IsNone)
+            {
+                _activeOverlays?.Dispose();
+            }
             _activeOverlays = null;
             _ownedPortalRoot = NodeId.None;
         }));
@@ -175,7 +183,7 @@ public partial class ArcMobileSideDrawer
         }
 
         var theme = CurrentTheme;
-        var global = ResolveArcToken(in theme, Config, out _);
+        var global = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
         var token = ArcMobileToken.FromGlobal(in global);
         _scrimBg = token.Scrim;
         var cache = ResolveStyleCache();

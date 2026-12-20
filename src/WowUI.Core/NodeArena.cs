@@ -978,13 +978,15 @@ public sealed class NodeArena
     {
         if (!IsAlive(root)) return NodeId.None;
         if ((_boundaries[root.Index] & NodeBoundaryFlags.IgnoreHitTest) != 0) return NodeId.None;
-        if (!_boxes[root.Index].BorderBox.Contains(x, y)) return NodeId.None;
+        var localX = x - _visuals[root.Index].TranslateX;
+        var localY = y - _visuals[root.Index].TranslateY;
+        if (!_boxes[root.Index].BorderBox.Contains(localX, localY)) return NodeId.None;
 
         // Reverse order (topmost painted sibling first)
         var child = _topology[root.Index].LastChild;
         while (!child.IsNone)
         {
-            var hit = HitTest(child, x, y);
+            var hit = HitTest(child, localX, localY);
             if (!hit.IsNone) return hit;
             child = _topology[child.Index].PrevSibling;
         }

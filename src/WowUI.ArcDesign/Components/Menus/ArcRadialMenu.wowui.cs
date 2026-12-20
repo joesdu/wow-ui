@@ -109,6 +109,10 @@ public partial class ArcRadialMenu
     {
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
+        if (!_ringNode.IsNone && arena.IsAlive(_ringNode))
+        {
+            arena.SetBoundaries(_ringNode, arena.GetBoundaries(_ringNode) | NodeBoundaryFlags.IgnoreHitTest);
+        }
 
         disposables.Add(new ReactiveEffect(() =>
         {
@@ -188,7 +192,13 @@ public partial class ArcRadialMenu
                 break;
             case VirtualKey.Enter:
             case VirtualKey.Space:
-                if (IsOpen && EffectiveActiveIndex >= 0)
+                if (!IsOpen)
+                {
+                    SetOpen(true);
+                    evt.PreventDefault();
+                    evt.StopPropagation();
+                }
+                else if (EffectiveActiveIndex >= 0)
                 {
                     SelectIndex(EffectiveActiveIndex);
                     evt.PreventDefault();
@@ -224,7 +234,7 @@ public partial class ArcRadialMenu
         }
 
         var theme = CurrentTheme;
-        var global = ResolveArcToken(in theme, Config, out _);
+        var global = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
         var token = ArcMenuToken.FromGlobal(in global);
 
         var vb = DiameterPx;

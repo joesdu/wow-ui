@@ -122,6 +122,10 @@ public partial class ArcHoverCard
         {
             _activeOverlays = _overlayManager;
         }
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays)
+        {
+            _activeOverlays = ambientOverlays;
+        }
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "arc-hover-card-portal");
@@ -142,6 +146,10 @@ public partial class ArcHoverCard
             _isTriggerHovered = false;
             _isCardHovered = false;
             CloseOverlayCore();
+            if (!_ownedPortalRoot.IsNone)
+            {
+                _activeOverlays?.Dispose();
+            }
             _activeOverlays = null;
             _ownedPortalRoot = NodeId.None;
             _mountedScheduler = null;
@@ -181,7 +189,7 @@ public partial class ArcHoverCard
         }
 
         var theme = CurrentTheme;
-        var global = ResolveArcToken(in theme, Config, out _);
+        var global = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
         var token = ArcOverlayToken.FromGlobal(in global);
         var scopeId = StyleKey.ScopeId;
         var w = float.IsFinite(CardWidth) && CardWidth > 0f ? CardWidth : 280f;

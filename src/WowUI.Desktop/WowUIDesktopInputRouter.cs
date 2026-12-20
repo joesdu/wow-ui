@@ -78,6 +78,7 @@ public sealed class WowUIDesktopInputRouter
     internal void Attach()
     {
         _window.PointerMoved += OnPointerMoved;
+        _window.PointerExited += OnPointerExited;
         _window.PointerDown += OnPointerDown;
         _window.PointerUp += OnPointerUp;
         _window.PointerDoubleClick += OnPointerDoubleClick;
@@ -87,6 +88,7 @@ public sealed class WowUIDesktopInputRouter
         _window.PointerCaptureLost += OnPointerCaptureLost;
         _window.MouseWheel += OnMouseWheel;
         _window.VirtualKeyDown += OnVirtualKeyDown;
+        _window.VirtualKeyUp += OnVirtualKeyUp;
         _window.TextInput += OnTextInput;
         _window.ExternalDragDrop += OnExternalDragDrop;
     }
@@ -94,6 +96,7 @@ public sealed class WowUIDesktopInputRouter
     internal void Detach()
     {
         _window.PointerMoved -= OnPointerMoved;
+        _window.PointerExited -= OnPointerExited;
         _window.PointerDown -= OnPointerDown;
         _window.PointerUp -= OnPointerUp;
         _window.PointerDoubleClick -= OnPointerDoubleClick;
@@ -103,6 +106,7 @@ public sealed class WowUIDesktopInputRouter
         _window.PointerCaptureLost -= OnPointerCaptureLost;
         _window.MouseWheel -= OnMouseWheel;
         _window.VirtualKeyDown -= OnVirtualKeyDown;
+        _window.VirtualKeyUp -= OnVirtualKeyUp;
         _window.TextInput -= OnTextInput;
         _window.ExternalDragDrop -= OnExternalDragDrop;
     }
@@ -137,6 +141,8 @@ public sealed class WowUIDesktopInputRouter
             return;
         }
 
+        var notificationsBefore = _context.Scheduler.TotalNotifications;
+        var activeCountBefore = Arena.ActiveCount;
         var modifiers = _window.CurrentModifiers;
         if (IsAlive(_pressedNode))
         {
@@ -160,10 +166,29 @@ public sealed class WowUIDesktopInputRouter
             }
         }
 
+        if (_context.Scheduler.TotalNotifications != notificationsBefore
+            || _context.Scheduler.HasPendingFrameActions
+            || Arena.ActiveCount != activeCountBefore
+            || Arena.GetDirty(Root) != DirtyFlags.None)
+        {
+            _pipeline.RequestFrame();
+        }
+
         if (DevToolsFeature.IsSupported && DeveloperToolsHook is not null)
         {
             _ = DeveloperToolsHook.HandlePointerMoved(hit);
         }
+    }
+
+    public void OnPointerExited()
+    {
+        if (IsInputBlocked?.Invoke() == true) return;
+        using var scope = EnterScope();
+        if (!IsAlive(_hoveredNode)) return;
+        Arena.UpdatePointerHover(NodeId.None, -1f, -1f);
+        _hoveredNode = NodeId.None;
+        _window.SetCursor(CursorKind.Default);
+        Invalidate();
     }
 
     public void OnPointerDown(float x, float y)
@@ -394,6 +419,16 @@ public sealed class WowUIDesktopInputRouter
         var focused = _context.Focus.FocusedNode;
         if (!IsAlive(focused)) return;
         Arena.DispatchEvent(new RoutedEvent(EventKind.KeyDown, focused) { KeyCode = (ushort)key, Modifiers = modifiers });
+        Invalidate();
+    }
+
+    public void OnVirtualKeyUp(VirtualKey key, KeyModifiers modifiers)
+    {
+        if (IsInputBlocked?.Invoke() == true) return;
+        using var scope = EnterScope();
+        var focused = _context.Focus.FocusedNode;
+        if (!IsAlive(focused)) return;
+        Arena.DispatchEvent(new RoutedEvent(EventKind.KeyUp, focused) { KeyCode = (ushort)key, Modifiers = modifiers });
         Invalidate();
     }
 

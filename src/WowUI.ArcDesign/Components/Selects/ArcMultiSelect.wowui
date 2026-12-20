@@ -248,6 +248,10 @@
 .arc-multiselect-dropdown {
   display: flex;
   flex-direction: column;
+  position: absolute;
+  top: 100%;
+  left: 0px;
+  right: 0px;
   padding: {token.Global.Space2};
   gap: {token.Global.Space2};
   background: {token.DropdownBg};

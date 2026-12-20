@@ -16,8 +16,13 @@ public partial class ArcFunnelChart
     private const float PadY = 10f;
     private const float StageGap = 4f;
 
+    private readonly record struct FunnelStageTrap(int Index, float Y0, float Y1, float TopW, float BotW, float CenterX);
+
     private readonly ArcScopedState<int> _selectedStage = new(-1);
+    private readonly ArcScopedState<int> _hoveredStage = new(-1);
     private readonly ArcScopedState<int> _themeRevision = new(0);
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
+    private readonly List<FunnelStageTrap> _trapezoids = new(8);
     private NodeId _canvasNode = NodeId.None;
     private uint _lastThemeHash;
 
@@ -26,6 +31,12 @@ public partial class ArcFunnelChart
 
     /// <summary>Currently selected stage index, or <c>-1</c> when none is selected.</summary>
     public int SelectedStageIndex => _selectedStage.Value;
+
+    /// <summary>Currently hovered stage index, or <c>-1</c>.</summary>
+    public int HoveredStageIndex => _hoveredStage.Value;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     /// <summary>Ratio of the final stage value to the initial stage value (<c>0.0..1.0</c>).</summary>
     public double OverallConversionRate
@@ -98,6 +109,7 @@ public partial class ArcFunnelChart
     {
         AttachArena(ctx.Arena);
         _selectedStage.Attach(ref disposables);
+        _hoveredStage.Attach(ref disposables);
         _themeRevision.Attach(ref disposables);
     }
 
@@ -115,6 +127,7 @@ public partial class ArcFunnelChart
             _ = HeightPx;
             _ = ShowPercent;
             _ = _selectedStage.Value;
+            _ = _hoveredStage.Value;
             _ = _themeRevision.Value;
             SyncVector(arena);
             SyncSemantics(arena, rootNode);
@@ -129,6 +142,7 @@ public partial class ArcFunnelChart
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             if (!pathNode.IsNone && arena.IsAlive(pathNode))
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, pathNode);
@@ -178,24 +192,89 @@ public partial class ArcFunnelChart
         return ArcChartToken.FromTheme(in theme, cfg, out _);
     }
 
+    private int HitTestStage(float lx, float ly)
+    {
+        for (var i = 0; i < _trapezoids.Count; i++)
+        {
+            var trap = _trapezoids[i];
+            if (ly < trap.Y0 || ly > trap.Y1) continue;
+            var t = (ly - trap.Y0) / MathF.Max(1f, trap.Y1 - trap.Y0);
+            var halfW = (trap.TopW + (trap.BotW - trap.TopW) * t) * 0.5f;
+            if (MathF.Abs(lx - trap.CenterX) <= halfW + 2f)
+            {
+                return trap.Index;
+            }
+        }
+        return -1;
+    }
+
     private void HandleCanvasPointerDown(RoutedEvent evt)
     {
-        var list = Stages;
-        if (list is null || list.Count == 0 || MountedArena is not { } arena || _canvasNode.IsNone || !arena.IsAlive(_canvasNode))
+        if (MountedArena is not { } arena || !ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedWidth, ResolvedHeight, evt, out var lx, out var ly))
         {
             return;
         }
+        var index = HitTestStage(lx, ly);
+        if (index >= 0) SelectStage(index);
+    }
 
-        var box = OverlayPositioner.ComputeNodeViewportRect(arena, _canvasNode);
-        var h = box.Height > 1f ? box.Height : ResolvedHeight;
-        var localY = evt.PointerY - box.Y;
-        var plotH = MathF.Max(1f, h - PadY * 2f);
-        var ratio = Math.Clamp((localY - PadY) / plotH, 0f, 0.9999f);
-        var index = (int)(ratio * list.Count);
-        if (index >= 0 && index < list.Count)
+    private void HandleCanvasPointerMove(RoutedEvent evt)
+    {
+        var list = Stages;
+        if (list is null || list.Count == 0 || MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode))
         {
-            SelectStage(index);
+            HandleCanvasPointerLeave();
+            return;
         }
+        if (!ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedWidth, ResolvedHeight, evt, out var lx, out var ly))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var idx = HitTestStage(lx, ly);
+        if (idx < 0 || idx >= list.Count)
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (_hoveredStage.Peek() != idx)
+        {
+            _hoveredStage.Value = idx;
+        }
+
+        var pt = list[idx];
+        var v = Math.Max(0.0, ArcChartVectorHelper.Sanitize(pt.Value));
+        var firstV = Math.Max(0.0, ArcChartVectorHelper.Sanitize(list[0].Value));
+        var prevV = idx > 0 ? Math.Max(0.0, ArcChartVectorHelper.Sanitize(list[idx - 1].Value)) : firstV;
+        var fromTop = firstV > 1e-9 ? ArcChartVectorHelper.FormatPercent(v / firstV) : "0%";
+        var stepRate = prevV > 1e-9 ? ArcChartVectorHelper.FormatPercent(v / prevV) : "100%";
+        var token = ResolveCurrentChartToken();
+        var color = ArcChartVectorHelper.ResolvePointColor(pt, idx, in token);
+        var rows = new List<ArcChartTooltipItem>(2)
+        {
+            new("Value", $"{ArcChartVectorHelper.FormatCompact(v)} ({fromTop})", color)
+        };
+        if (idx > 0)
+        {
+            rows.Add(new("Step Conv.", stepRate, token.Accent));
+        }
+        var info = new ArcChartTooltipInfo(
+            Title: pt.Label,
+            Subtitle: !string.IsNullOrWhiteSpace(Title) ? Title : $"Stage {idx + 1}",
+            Items: rows,
+            ViewportX: evt.PointerX,
+            ViewportY: evt.PointerY);
+        _tooltip.Show(arena, RootNode, in token, info);
+    }
+
+    private void HandleCanvasPointerLeave()
+    {
+        if (_hoveredStage.Peek() != -1)
+        {
+            _hoveredStage.Value = -1;
+        }
+        _tooltip.Hide();
     }
 
     private void SyncVector(NodeArena arena)
@@ -207,6 +286,7 @@ public partial class ArcFunnelChart
         var token = ResolveCurrentChartToken();
         var list = Stages;
         var layers = new List<VectorPathLayer>((list?.Count ?? 0) + 2);
+        _trapezoids.Clear();
 
         var plotW = MathF.Max(16f, w - PadX * 2f);
         var plotH = MathF.Max(16f, h - PadY * 2f);
@@ -228,7 +308,9 @@ public partial class ArcFunnelChart
             var minW = MathF.Min(plotW * 0.14f, 28f);
 
             var selected = _selectedStage.Value;
-            var hasSelection = selected >= 0 && selected < count;
+            var hovered = _hoveredStage.Value;
+            var activeFocus = hovered >= 0 && hovered < count ? hovered : selected;
+            var hasSelection = activeFocus >= 0 && activeFocus < count;
 
             for (var i = 0; i < count; i++)
             {
@@ -248,6 +330,7 @@ public partial class ArcFunnelChart
 
                 var y0 = PadY + i * (stageH + StageGap);
                 var y1 = y0 + stageH;
+                _trapezoids.Add(new FunnelStageTrap(i, y0, y1, topW, botW, cx));
 
                 var builder = new VectorPathBuilder(6);
                 builder.MoveTo(cx - topW * 0.5f, y0)
@@ -257,8 +340,8 @@ public partial class ArcFunnelChart
                     .Close();
 
                 var color = ArcChartVectorHelper.ResolvePointColor(list[i], i, in token);
-                var isSelected = i == selected;
-                var opacity = !hasSelection || isSelected ? 0.92f : 0.34f;
+                var isSelected = i == selected || i == hovered;
+                var opacity = !hasSelection || isSelected ? 0.94f : 0.34f;
 
                 layers.Add(ArcChartVectorHelper.CreateFillLayer(
                     builder.Build(),

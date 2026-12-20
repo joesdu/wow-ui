@@ -177,6 +177,8 @@ public partial class ArcResizablePanels
         disposables.Add(new ReactiveEffect(() =>
         {
             _ = _ratio.Value;
+            _ = _dragging.Value;
+            _ = _collapsed.Value;
             _ = Orientation;
             ApplyPaneLayout();
         }, scheduler));
@@ -207,6 +209,7 @@ public partial class ArcResizablePanels
     {
         var token = ResolveArcToken(in theme, config, out var patchHash);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+        ApplyPaneLayout();
     }
 
     private float ClampRatio(float raw)

@@ -16,7 +16,9 @@ public partial class ArcLineChart
     private const float PadBottom = 14f;
 
     private readonly ArcScopedState<int> _highlightedSeries = new(-1);
+    private readonly ArcScopedState<int> _hoveredIndex = new(-1);
     private readonly ArcScopedState<int> _themeRevision = new(0);
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
     private NodeId _canvasNode = NodeId.None;
     private uint _lastThemeHash;
 
@@ -25,6 +27,12 @@ public partial class ArcLineChart
 
     /// <summary>Currently highlighted series index, or <c>-1</c> when all series are equally emphasized.</summary>
     public int HighlightedSeriesIndex => _highlightedSeries.Value;
+
+    /// <summary>Currently hovered X sample index, or <c>-1</c>.</summary>
+    public int HoveredPointIndex => _hoveredIndex.Value;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     private float ResolvedWidth => ArcChartVectorHelper.SanitizeDimension(WidthPx, 320f, 32f);
     private float ResolvedHeight => ArcChartVectorHelper.SanitizeDimension(HeightPx, 180f, 32f);
@@ -60,6 +68,12 @@ public partial class ArcLineChart
     /// <summary>Toggles visual emphasis on the series at <paramref name="index"/>.</summary>
     public void ToggleHighlightSeries(int index)
     {
+        var count = Series?.Count ?? 0;
+        if (index < 0 || index >= count)
+        {
+            _highlightedSeries.Value = -1;
+            return;
+        }
         _highlightedSeries.Value = _highlightedSeries.Peek() == index ? -1 : index;
     }
 
@@ -67,6 +81,7 @@ public partial class ArcLineChart
     {
         AttachArena(ctx.Arena);
         _highlightedSeries.Attach(ref disposables);
+        _hoveredIndex.Attach(ref disposables);
         _themeRevision.Attach(ref disposables);
     }
 
@@ -85,6 +100,7 @@ public partial class ArcLineChart
             _ = ShowArea;
             _ = ShowGrid;
             _ = _highlightedSeries.Value;
+            _ = _hoveredIndex.Value;
             _ = _themeRevision.Value;
             SyncVector(arena);
             SyncSemantics(arena, rootNode);
@@ -99,6 +115,7 @@ public partial class ArcLineChart
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             if (!pathNode.IsNone && arena.IsAlive(pathNode))
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, pathNode);
@@ -142,6 +159,83 @@ public partial class ArcLineChart
         var theme = CurrentTheme;
         var cfg = Config ?? ResolveAmbientThemeContext()?.Provider;
         return ArcChartToken.FromTheme(in theme, cfg, out _);
+    }
+
+    private void HandleCanvasPointerMove(RoutedEvent evt)
+    {
+        var list = Series;
+        if (list is null || list.Count == 0 || MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (!ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedWidth, ResolvedHeight, evt, out var lx, out var ly))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var w = ResolvedWidth;
+        var h = ResolvedHeight;
+        var plotW = MathF.Max(8f, w - PadX * 2f);
+        var plotH = MathF.Max(8f, h - PadTop - PadBottom);
+        if (lx < PadX - 6f || lx > PadX + plotW + 6f || ly < PadTop - 6f || ly > PadTop + plotH + 6f)
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var maxCount = 0;
+        for (var i = 0; i < list.Count; i++)
+        {
+            var c = list[i].Values?.Count ?? 0;
+            if (c > maxCount) maxCount = c;
+        }
+        if (maxCount == 0)
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var ratio = Math.Clamp((lx - PadX) / plotW, 0f, 1f);
+        var idx = maxCount == 1 ? 0 : (int)MathF.Round(ratio * (maxCount - 1));
+        if (_hoveredIndex.Peek() != idx)
+        {
+            _hoveredIndex.Value = idx;
+        }
+
+        var token = ResolveCurrentChartToken();
+        var rows = new List<ArcChartTooltipItem>(list.Count);
+        for (var s = 0; s < list.Count; s++)
+        {
+            var series = list[s];
+            if (series.Values is not { Count: > 0 } vals || idx >= vals.Count) continue;
+            var color = ArcChartVectorHelper.ResolveSeriesColor(series, s, in token);
+            rows.Add(new ArcChartTooltipItem(series.Name, ArcChartVectorHelper.FormatCompact(vals[idx]), color));
+        }
+
+        if (rows.Count == 0)
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var info = new ArcChartTooltipInfo(
+            Title: string.Format(CultureInfo.InvariantCulture, "Point #{0}", idx + 1),
+            Subtitle: !string.IsNullOrWhiteSpace(Title) ? Title : null,
+            Items: rows,
+            ViewportX: evt.PointerX,
+            ViewportY: evt.PointerY);
+        _tooltip.Show(arena, RootNode, in token, info);
+    }
+
+    private void HandleCanvasPointerLeave()
+    {
+        if (_hoveredIndex.Peek() != -1)
+        {
+            _hoveredIndex.Value = -1;
+        }
+        _tooltip.Hide();
     }
 
     private void SyncVector(NodeArena arena)
@@ -208,6 +302,14 @@ public partial class ArcLineChart
 
                 var highlighted = _highlightedSeries.Value;
                 var hasHighlight = highlighted >= 0 && highlighted < seriesList.Count;
+                var hoveredIdx = _hoveredIndex.Value;
+                if (hoveredIdx >= 0 && hoveredIdx < maxCount)
+                {
+                    var gx = plotX + (maxCount == 1 ? 0.5f : hoveredIdx / (float)(maxCount - 1)) * plotW;
+                    var guide = new VectorPathBuilder(4);
+                    guide.MoveTo(gx, plotY).LineTo(gx, baselineY);
+                    layers.Add(ArcChartVectorHelper.CreateStrokeLayer(guide.Build(), w, h, token.Accent, 1f, opacity: 0.55f));
+                }
 
                 for (var s = 0; s < seriesList.Count; s++)
                 {
@@ -269,10 +371,23 @@ public partial class ArcLineChart
                         var r = token.MarkerRadius;
                         for (var i = 0; i < pts.Length; i++)
                         {
-                            ArcChartVectorHelper.AppendCircle(markerBuilder, pts[i].X, pts[i].Y, r);
+                            ArcChartVectorHelper.AppendCircle(markerBuilder, pts[i].X, pts[i].Y, i == hoveredIdx ? r + 1.8f : r);
                         }
                         layers.Add(ArcChartVectorHelper.CreateFillLayer(
                             markerBuilder.Build(),
+                            w,
+                            h,
+                            color,
+                            strokeColor: token.Surface,
+                            strokeWidth: 1.5f,
+                            opacity: lineOpacity));
+                    }
+                    else if (hoveredIdx >= 0 && hoveredIdx < pts.Length)
+                    {
+                        var hMarker = new VectorPathBuilder(8);
+                        ArcChartVectorHelper.AppendCircle(hMarker, pts[hoveredIdx].X, pts[hoveredIdx].Y, token.MarkerRadius + 1.5f);
+                        layers.Add(ArcChartVectorHelper.CreateFillLayer(
+                            hMarker.Build(),
                             w,
                             h,
                             color,

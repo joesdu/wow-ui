@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
@@ -66,6 +67,7 @@ public partial class ArcTerminalView
     private readonly ArcScopedState<int> _editVersion = new(0);
     private readonly ArcScopedState<bool> _focused = new(false);
     private NodeId _inputNode = NodeId.None;
+    private NodeId _outputNode = NodeId.None;
     private IClipboard _clipboard = ArcEditorsProShared.DefaultClipboard;
     private int _nextSequence = 1;
     private int _historyCursor = -1;
@@ -175,6 +177,7 @@ public partial class ArcTerminalView
 
         TrimToMaxLines();
         _bufferRevision.Value = _bufferRevision.Peek() + 1;
+        ScrollOutputToBottom();
     }
 
     /// <summary>
@@ -206,8 +209,13 @@ public partial class ArcTerminalView
         _inputModel.SetText(string.Empty);
         _editVersion.Value = _editVersion.Peek() + 1;
         _bufferRevision.Value = _bufferRevision.Peek() + 1;
+        ScrollOutputToBottom();
 
         OnCommand?.Invoke(trimmed);
+        if (MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
+        {
+            PortalOverlayManager.TryGetForArena(arena)?.FocusManager?.Focus(_inputNode);
+        }
     }
 
     /// <summary>Clears all visible terminal output lines while preserving command history.</summary>
@@ -376,6 +384,15 @@ public partial class ArcTerminalView
             role: SemanticsRole.Group,
             name: string.IsNullOrWhiteSpace(Title) ? "Terminal" : Title,
             value: StatsText);
+    }
+
+    private void ScrollOutputToBottom()
+    {
+        if (MountedArena is { } arena && !_outputNode.IsNone && arena.IsAlive(_outputNode))
+        {
+            var estHeight = MathF.Max(0f, _lines.Count * (Compact ? 20f : 24f) + 64f);
+            _ = LayoutStyleTable.SetScrollOffset(arena, _outputNode, 0f, estHeight);
+        }
     }
 
     private void TrimToMaxLines()

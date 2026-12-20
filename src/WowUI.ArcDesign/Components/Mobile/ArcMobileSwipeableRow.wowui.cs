@@ -15,6 +15,7 @@ public partial class ArcMobileSwipeableRow
 
     private readonly ArcScopedState<bool> _showingLeading = new(false);
     private bool _dragging;
+    private int _capturedPointerId = -1;
     private float _dragStartX;
     private float _lastDragX;
 
@@ -127,6 +128,11 @@ public partial class ArcMobileSwipeableRow
         _dragging = true;
         _dragStartX = evt.PointerX;
         _lastDragX = evt.PointerX;
+        if (MountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            _capturedPointerId = evt.PointerId;
+            arena.SetPointerCapture(RootNode, evt.PointerId);
+        }
     }
 
     private void HandlePointerMove(RoutedEvent evt)
@@ -137,6 +143,11 @@ public partial class ArcMobileSwipeableRow
 
     private void HandlePointerUp(RoutedEvent evt)
     {
+        if (_capturedPointerId >= 0 && MountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            arena.ReleasePointerCapture(RootNode, _capturedPointerId);
+        }
+        _capturedPointerId = -1;
         if (!_dragging) return;
         _dragging = false;
         var endX = evt.PointerX != 0f || _lastDragX == 0f ? evt.PointerX : _lastDragX;
@@ -154,7 +165,15 @@ public partial class ArcMobileSwipeableRow
         }
     }
 
-    private void HandlePointerCancel() => _dragging = false;
+    private void HandlePointerCancel()
+    {
+        if (_capturedPointerId >= 0 && MountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            arena.ReleasePointerCapture(RootNode, _capturedPointerId);
+        }
+        _capturedPointerId = -1;
+        _dragging = false;
+    }
 
     private void HandleKeyDown(RoutedEvent evt)
     {

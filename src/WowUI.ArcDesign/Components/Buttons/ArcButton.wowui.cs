@@ -95,21 +95,17 @@ public partial class ArcButton
             if (!arena.IsAlive(rootNode)) return;
             var isDisabled = EffectiveDisabled;
             var isLoading = Loading;
-            if (Command is null)
+            var cmd = Command;
+            if (cmd is null)
             {
                 arena.SetStateFlag(rootNode, ElementStateFlags.Disabled, isDisabled);
                 arena.SetStateFlag(rootNode, ElementStateFlags.Loading, isLoading);
             }
             else
             {
-                if (isDisabled)
-                {
-                    arena.SetStateFlag(rootNode, ElementStateFlags.Disabled, true);
-                }
-                if (isLoading)
-                {
-                    arena.SetStateFlag(rootNode, ElementStateFlags.Loading, true);
-                }
+                var cmdDisabled = !cmd.CanExecute(CommandParameter);
+                arena.SetStateFlag(rootNode, ElementStateFlags.Disabled, isDisabled || cmdDisabled);
+                arena.SetStateFlag(rootNode, ElementStateFlags.Loading, isLoading);
             }
             ApplyRootSemantics(
                 arena,

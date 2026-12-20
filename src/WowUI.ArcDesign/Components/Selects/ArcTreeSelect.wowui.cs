@@ -112,7 +112,7 @@ public partial class ArcTreeSelect
     /// <summary>Selects or toggles <paramref name="key"/> depending on <see cref="Checkable"/>.</summary>
     public void ToggleSelect(string key)
     {
-        if (Disabled || string.IsNullOrEmpty(key)) return;
+        if (Disabled || string.IsNullOrEmpty(key) || IsNodeDisabled(Nodes, key)) return;
         if (!Checkable)
         {
             var single = new[] { key };
@@ -228,6 +228,18 @@ public partial class ArcTreeSelect
             {
                 if (SubtreeMatches(node.Children[i], query)) return true;
             }
+        }
+        return false;
+    }
+
+    private static bool IsNodeDisabled(IReadOnlyList<ArcTreeSelectNode>? nodes, string key)
+    {
+        if (nodes is null) return false;
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var n = nodes[i];
+            if (string.Equals(n.Key, key, StringComparison.Ordinal)) return n.Disabled;
+            if (n.Children is not null && IsNodeDisabled(n.Children, key)) return true;
         }
         return false;
     }

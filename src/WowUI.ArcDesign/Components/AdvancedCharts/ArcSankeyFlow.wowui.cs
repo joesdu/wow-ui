@@ -16,8 +16,27 @@ public partial class ArcSankeyFlow
     private const float NodeWidth = 14f;
     private const float NodeGap = 8f;
 
+    private readonly record struct SankeyNodeHit(int Index, string Id, string Label, LayoutRect Rect, double Volume, ColorRgba Color);
+    private readonly record struct SankeyLinkHit(
+        string SourceId,
+        string SourceLabel,
+        string TargetId,
+        string TargetLabel,
+        double Value,
+        float X0,
+        float X1,
+        float Y0Top,
+        float Y0Bot,
+        float Y1Top,
+        float Y1Bot,
+        ColorRgba Color);
+
     private readonly ArcScopedState<string?> _selectedNodeId = new(null);
+    private readonly ArcScopedState<string?> _hoveredNodeId = new(null);
     private readonly ArcScopedState<int> _themeRevision = new(0);
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
+    private readonly List<SankeyNodeHit> _nodeHits = new(8);
+    private readonly List<SankeyLinkHit> _linkHits = new(16);
     private NodeId _canvasNode = NodeId.None;
     private uint _lastThemeHash;
 
@@ -26,6 +45,12 @@ public partial class ArcSankeyFlow
 
     /// <summary>Currently focused node identifier, or <see langword="null"/> when none is focused.</summary>
     public string? SelectedNodeId => _selectedNodeId.Value;
+
+    /// <summary>Currently hovered node identifier, or <see langword="null"/>.</summary>
+    public string? HoveredNodeId => _hoveredNodeId.Value;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     /// <summary>Sum of all valid positive link flow values.</summary>
     public double TotalFlow
@@ -92,6 +117,7 @@ public partial class ArcSankeyFlow
     {
         AttachArena(ctx.Arena);
         _selectedNodeId.Attach(ref disposables);
+        _hoveredNodeId.Attach(ref disposables);
         _themeRevision.Attach(ref disposables);
     }
 
@@ -109,6 +135,7 @@ public partial class ArcSankeyFlow
             _ = WidthPx;
             _ = HeightPx;
             _ = _selectedNodeId.Value;
+            _ = _hoveredNodeId.Value;
             _ = _themeRevision.Value;
             SyncVector(arena);
             SyncSemantics(arena, rootNode);
@@ -123,6 +150,7 @@ public partial class ArcSankeyFlow
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             if (!pathNode.IsNone && arena.IsAlive(pathNode))
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, pathNode);
@@ -169,6 +197,111 @@ public partial class ArcSankeyFlow
         return ArcChartToken.FromTheme(in theme, cfg, out _);
     }
 
+    private void HandleCanvasPointerDown(RoutedEvent evt)
+    {
+        if (MountedArena is not { } arena || !ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedWidth, ResolvedHeight, evt, out var lx, out var ly))
+        {
+            return;
+        }
+        for (var i = 0; i < _nodeHits.Count; i++)
+        {
+            if (_nodeHits[i].Rect.Contains(lx, ly))
+            {
+                SelectNode(_nodeHits[i].Id);
+                return;
+            }
+        }
+    }
+
+    private void HandleCanvasPointerMove(RoutedEvent evt)
+    {
+        if (MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (!ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedWidth, ResolvedHeight, evt, out var lx, out var ly))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var token = ResolveCurrentChartToken();
+        // 1. Test nodes first (drawn on top)
+        for (var i = 0; i < _nodeHits.Count; i++)
+        {
+            var nh = _nodeHits[i];
+            var expanded = new LayoutRect(nh.Rect.X - 2f, nh.Rect.Y - 2f, nh.Rect.Width + 4f, nh.Rect.Height + 4f);
+            if (expanded.Contains(lx, ly))
+            {
+                if (!string.Equals(_hoveredNodeId.Peek(), nh.Id, StringComparison.Ordinal))
+                {
+                    _hoveredNodeId.Value = nh.Id;
+                }
+                var share = TotalFlow > 1e-9 ? ArcChartVectorHelper.FormatPercent(nh.Volume / TotalFlow) : "0%";
+                var info = new ArcChartTooltipInfo(
+                    Title: nh.Label,
+                    Subtitle: !string.IsNullOrWhiteSpace(Title) ? Title : "Sankey Node",
+                    Items: [new ArcChartTooltipItem("Volume", $"{ArcChartVectorHelper.FormatCompact(nh.Volume)} ({share})", nh.Color)],
+                    ViewportX: evt.PointerX,
+                    ViewportY: evt.PointerY);
+                _tooltip.Show(arena, RootNode, in token, info);
+                return;
+            }
+        }
+
+        // 2. Test cubic Bezier links
+        for (var i = _linkHits.Count - 1; i >= 0; i--)
+        {
+            var lh = _linkHits[i];
+            var minX = MathF.Min(lh.X0, lh.X1);
+            var maxX = MathF.Max(lh.X0, lh.X1);
+            if (lx < minX || lx > maxX || maxX - minX < 0.5f) continue;
+
+            var u = Math.Clamp((lx - lh.X0) / (lh.X1 - lh.X0), 0f, 1f);
+            // Solve symmetric cubic X(t) = x0 + (x1-x0)*(3*t^2 - 2*t^3) via 5 binary search iterations for exact t
+            var tLo = 0f;
+            var tHi = 1f;
+            for (var it = 0; it < 7; it++)
+            {
+                var tm = (tLo + tHi) * 0.5f;
+                var xm = tm * tm * (3f - 2f * tm);
+                if (xm < u) tLo = tm; else tHi = tm;
+            }
+            var t = (tLo + tHi) * 0.5f;
+            var s = t * t * (3f - 2f * t);
+            var yTop = lh.Y0Top + (lh.Y1Top - lh.Y0Top) * s;
+            var yBot = lh.Y0Bot + (lh.Y1Bot - lh.Y0Bot) * s;
+            if (ly >= yTop - 2f && ly <= yBot + 2f)
+            {
+                if (!string.Equals(_hoveredNodeId.Peek(), lh.SourceId, StringComparison.Ordinal))
+                {
+                    _hoveredNodeId.Value = lh.SourceId;
+                }
+                var share = TotalFlow > 1e-9 ? ArcChartVectorHelper.FormatPercent(lh.Value / TotalFlow) : "0%";
+                var info = new ArcChartTooltipInfo(
+                    Title: $"{lh.SourceLabel} → {lh.TargetLabel}",
+                    Subtitle: !string.IsNullOrWhiteSpace(Title) ? Title : "Flow Link",
+                    Items: [new ArcChartTooltipItem("Flow", $"{ArcChartVectorHelper.FormatCompact(lh.Value)} ({share})", lh.Color)],
+                    ViewportX: evt.PointerX,
+                    ViewportY: evt.PointerY);
+                _tooltip.Show(arena, RootNode, in token, info);
+                return;
+            }
+        }
+
+        HandleCanvasPointerLeave();
+    }
+
+    private void HandleCanvasPointerLeave()
+    {
+        if (_hoveredNodeId.Peek() is not null)
+        {
+            _hoveredNodeId.Value = null;
+        }
+        _tooltip.Hide();
+    }
+
     private void SyncVector(NodeArena arena)
     {
         if (_canvasNode.IsNone || !arena.IsAlive(_canvasNode)) return;
@@ -182,6 +315,8 @@ public partial class ArcSankeyFlow
         var linkCount = links?.Count ?? 0;
 
         var layers = new List<VectorPathLayer>(nodeCount + linkCount + 2);
+        _nodeHits.Clear();
+        _linkHits.Clear();
 
         if (nodes is not null && nodeCount > 0)
         {
@@ -261,7 +396,9 @@ public partial class ArcSankeyFlow
             }
 
             var selectedId = _selectedNodeId.Value;
-            var hasSelection = !string.IsNullOrEmpty(selectedId) && idToIndex.ContainsKey(selectedId);
+            var hoveredId = _hoveredNodeId.Value;
+            var focusId = !string.IsNullOrEmpty(hoveredId) && idToIndex.ContainsKey(hoveredId) ? hoveredId : selectedId;
+            var hasSelection = !string.IsNullOrEmpty(focusId) && idToIndex.ContainsKey(focusId);
 
             // 1. Draw cubic Bezier flow ribbons beneath node blocks
             if (links is not null && linkCount > 0)
@@ -304,10 +441,14 @@ public partial class ArcSankeyFlow
                         .Close();
 
                     var linkColor = link.Color ?? nodeColors[srcIdx];
+                    var srcLabel = string.IsNullOrWhiteSpace(nodes[srcIdx].Label) ? nodes[srcIdx].Id : nodes[srcIdx].Label;
+                    var dstLabel = string.IsNullOrWhiteSpace(nodes[dstIdx].Label) ? nodes[dstIdx].Id : nodes[dstIdx].Label;
+                    _linkHits.Add(new SankeyLinkHit(link.SourceId, srcLabel, link.TargetId, dstLabel, val, x0, x1, y0Top, y0Bot, y1Top, y1Bot, linkColor));
+
                     var isIncident = !hasSelection
-                        || string.Equals(link.SourceId, selectedId, StringComparison.Ordinal)
-                        || string.Equals(link.TargetId, selectedId, StringComparison.Ordinal);
-                    var alpha = isIncident ? (token.IsDark ? 0.48 : 0.36) : 0.10;
+                        || string.Equals(link.SourceId, focusId, StringComparison.Ordinal)
+                        || string.Equals(link.TargetId, focusId, StringComparison.Ordinal);
+                    var alpha = isIncident ? (token.IsDark ? 0.52 : 0.40) : 0.10;
 
                     layers.Add(ArcChartVectorHelper.CreateFillLayer(
                         ribbonBuilder.Build(),
@@ -321,7 +462,9 @@ public partial class ArcSankeyFlow
             var nodeRadius = MathF.Min(token.RadiusXS, 3f);
             for (var i = 0; i < nodeCount; i++)
             {
-                var isSelected = hasSelection && string.Equals(nodes[i].Id, selectedId, StringComparison.Ordinal);
+                var nodeLabel = string.IsNullOrWhiteSpace(nodes[i].Label) ? nodes[i].Id : nodes[i].Label;
+                _nodeHits.Add(new SankeyNodeHit(i, nodes[i].Id, nodeLabel, new LayoutRect(nodeX[i], nodeY[i], NodeWidth, nodeH[i]), volumes[i], nodeColors[i]));
+                var isSelected = hasSelection && string.Equals(nodes[i].Id, focusId, StringComparison.Ordinal);
                 var opacity = !hasSelection || isSelected ? 1f : 0.45f;
                 var blockBuilder = new VectorPathBuilder(10);
                 ArcChartVectorHelper.AppendRoundedRect(blockBuilder, nodeX[i], nodeY[i], NodeWidth, nodeH[i], nodeRadius);

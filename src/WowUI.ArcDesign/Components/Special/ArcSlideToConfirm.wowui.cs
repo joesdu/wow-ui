@@ -107,6 +107,8 @@ public partial class ArcSlideToConfirm
         {
             _ = Progress;
             _ = Confirmed;
+            _ = Danger;
+            _ = _dragging.Value;
             _ = Label;
             _ = ConfirmedLabel;
             SyncFillWidth(arena);
@@ -173,13 +175,23 @@ public partial class ArcSlideToConfirm
     private void HandlePointerDown(RoutedEvent evt)
     {
         if (Confirmed || evt.PointerButton != 0) return;
-        _dragging.Value = true;
+        // Require starting the drag on/near the thumb rather than single-clicking the far right end.
         if (MountedArena is { } arena && !_trackNode.IsNone && arena.IsAlive(_trackNode))
         {
+            var box = OverlayPositioner.ComputeNodeViewportRect(arena, _trackNode);
+            var thumbLeft = box.X + TrackPadPx + ThumbTranslateX;
+            if (box.Width > ThumbSizePx && (evt.PointerX < thumbLeft - 12f || evt.PointerX > thumbLeft + ThumbSizePx + 18f))
+            {
+                return;
+            }
+            _dragging.Value = true;
             _capturedPointerId = evt.PointerId;
             arena.SetPointerCapture(_trackNode, evt.PointerId);
         }
-        SetProgress(RatioFromPointer(evt));
+        else
+        {
+            _dragging.Value = true;
+        }
     }
 
     private void HandlePointerMove(RoutedEvent evt)

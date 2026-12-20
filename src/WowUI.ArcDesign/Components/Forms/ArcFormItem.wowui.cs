@@ -18,6 +18,7 @@ public partial class ArcFormItem<TValue> : IArcFormField, IArcFormItemHostTarget
     private readonly ArcScopedState<bool> _inheritedDisabled = new(false);
     private readonly ArcScopedState<ArcFormLayout?> _explicitLayout = new(null);
     private NodeId _controlHostNode = NodeId.None;
+    private bool _appliedInheritedDisabled;
 
     /// <summary>Initial value restored when <see cref="Reset"/> or <see cref="ArcFormController.ResetFields"/> executes.</summary>
     public TValue InitialValue { get; set; } = default!;
@@ -224,9 +225,9 @@ public partial class ArcFormItem<TValue> : IArcFormField, IArcFormItemHostTarget
         {
             directStatus.Status = effectiveStatus;
         }
-        if (Control is IArcFormDisabledTarget directDisabled && inheritedDisabled)
+        if (Control is IArcFormDisabledTarget directDisabled && (inheritedDisabled || _appliedInheritedDisabled))
         {
-            directDisabled.Disabled = true;
+            directDisabled.Disabled = inheritedDisabled;
         }
 
         var owned = MountedChildren;
@@ -236,10 +237,11 @@ public partial class ArcFormItem<TValue> : IArcFormField, IArcFormItemHostTarget
             {
                 childStatus.Status = effectiveStatus;
             }
-            if (owned[i] is IArcFormDisabledTarget childDisabled && inheritedDisabled)
+            if (owned[i] is IArcFormDisabledTarget childDisabled && (inheritedDisabled || _appliedInheritedDisabled))
             {
-                childDisabled.Disabled = true;
+                childDisabled.Disabled = inheritedDisabled;
             }
         }
+        _appliedInheritedDisabled = inheritedDisabled;
     }
 }

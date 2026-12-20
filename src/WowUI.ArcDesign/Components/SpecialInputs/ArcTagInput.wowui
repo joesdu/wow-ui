@@ -39,7 +39,7 @@
       <input ref={_inputNode}
              class="arc-tag-draft"
              class:arc-tag-placeholder={IsShowingPlaceholder}
-             state:disabled={Disabled || IsAtCapacity}
+             state:disabled={Disabled}
              onFocus={HandleFocus}
              onBlur={HandleBlur}
              onKeyDown={HandleKeyDown}

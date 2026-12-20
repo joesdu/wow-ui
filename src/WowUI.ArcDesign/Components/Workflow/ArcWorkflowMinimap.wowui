@@ -23,7 +23,8 @@
          style:height={ResolvedHeight}
          onPointerDown={HandlePointerDown}
          onPointerMove={HandlePointerMove}
-         onPointerUp={HandlePointerUp}>
+         onPointerUp={HandlePointerUp}
+         onPointerCancel={HandlePointerCancel}>
       <path ref={_minimapPathNode}
             class="arc-workflow-minimap-canvas"
             style:width={ResolvedWidth}

@@ -25,6 +25,8 @@ public partial class ArcBrushChart
     private const double MinWindowSpan = 0.04;
 
     private readonly ArcScopedState<(double Start, double End)> _selection = new((0.2, 0.8));
+    private readonly ArcScopedState<int> _hoveredIndex = new(-1);
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
     private NodeId _canvasNode = NodeId.None;
     private double _lastExternalStart = 0.2;
     private double _lastExternalEnd = 0.8;
@@ -39,6 +41,12 @@ public partial class ArcBrushChart
 
     /// <summary>Active normalized brush selection window in <c>[0, 1]</c>.</summary>
     public (double Start, double End) ActiveSelection => _selection.Value;
+
+    /// <summary>Currently hovered sample index, or <c>-1</c>.</summary>
+    public int HoveredIndex => _hoveredIndex.Value;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     private float ResolvedWidth => ArcChartVectorHelper.SanitizeDimension(WidthPx, 320f, 64f);
     private float ResolvedHeight => ArcChartVectorHelper.SanitizeDimension(HeightPx, 96f, 36f);
@@ -75,6 +83,7 @@ public partial class ArcBrushChart
         _lastExternalEnd = SelectionEnd;
         _selection.Value = NormalizeRange(SelectionStart, SelectionEnd);
         _selection.Attach(ref disposables);
+        _hoveredIndex.Attach(ref disposables);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
@@ -118,6 +127,7 @@ public partial class ArcBrushChart
             _ = WidthPx;
             _ = HeightPx;
             _ = _selection.Value;
+            _ = _hoveredIndex.Value;
             SyncVector(arena);
             SyncSemantics(arena, rootNode);
         }, scheduler));
@@ -130,6 +140,7 @@ public partial class ArcBrushChart
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             _dragMode = BrushDragMode.None;
             _capturedPointerId = -1;
             if (!pathNode.IsNone && arena.IsAlive(pathNode))
@@ -197,11 +208,13 @@ public partial class ArcBrushChart
         var (s, e) = _selection.Peek();
         const double handleTolerance = 0.05;
 
-        if (Math.Abs(ratio - s) <= handleTolerance)
+        var distStart = Math.Abs(ratio - s);
+        var distEnd = Math.Abs(ratio - e);
+        if (distStart <= handleTolerance && distStart <= distEnd)
         {
             _dragMode = BrushDragMode.ResizeStart;
         }
-        else if (Math.Abs(ratio - e) <= handleTolerance)
+        else if (distEnd <= handleTolerance)
         {
             _dragMode = BrushDragMode.ResizeEnd;
         }
@@ -232,29 +245,66 @@ public partial class ArcBrushChart
 
     private void HandlePointerMove(RoutedEvent evt)
     {
-        if (_dragMode == BrushDragMode.None) return;
-
         var ratio = PointerToRatio(evt);
-        var (s, e) = _selection.Peek();
-        switch (_dragMode)
+        if (_dragMode != BrushDragMode.None)
         {
-            case BrushDragMode.ResizeStart:
-                SetSelection(Math.Min(ratio, e - MinWindowSpan), e);
-                break;
-            case BrushDragMode.ResizeEnd:
-                SetSelection(s, Math.Max(ratio, s + MinWindowSpan));
-                break;
-            case BrushDragMode.PanWindow:
-                var delta = ratio - _panAnchorRatio;
-                var nextStart = Math.Clamp(_panStartOffset + delta, 0.0, 1.0 - _panSpan);
-                SetSelection(nextStart, nextStart + _panSpan);
-                break;
+            var (s, e) = _selection.Peek();
+            switch (_dragMode)
+            {
+                case BrushDragMode.ResizeStart:
+                    SetSelection(Math.Min(ratio, e - MinWindowSpan), e);
+                    break;
+                case BrushDragMode.ResizeEnd:
+                    SetSelection(s, Math.Max(ratio, s + MinWindowSpan));
+                    break;
+                case BrushDragMode.PanWindow:
+                    var delta = ratio - _panAnchorRatio;
+                    var nextStart = Math.Clamp(_panStartOffset + delta, 0.0, 1.0 - _panSpan);
+                    SetSelection(nextStart, nextStart + _panSpan);
+                    break;
+            }
         }
+
+        UpdateHoverTooltip(evt, ratio);
     }
 
-    private void HandlePointerUp(RoutedEvent _)
+    private void UpdateHoverTooltip(RoutedEvent evt, double ratio)
     {
-        if (_capturedPointerId >= 0 && MountedArena is { } arena && !_canvasNode.IsNone && arena.IsAlive(_canvasNode))
+        var vals = Values;
+        if (vals is null || vals.Count == 0 || MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            HandlePointerLeave();
+            return;
+        }
+
+        var idx = vals.Count == 1 ? 0 : (int)Math.Round(Math.Clamp(ratio, 0.0, 1.0) * (vals.Count - 1));
+        if (_hoveredIndex.Peek() != idx)
+        {
+            _hoveredIndex.Value = idx;
+        }
+        var token = ResolveCurrentChartToken();
+        var v = ArcChartVectorHelper.Sanitize(vals[idx]);
+        var info = new ArcChartTooltipInfo(
+            Title: string.Format(CultureInfo.InvariantCulture, "Sample #{0}", idx + 1),
+            Subtitle: $"Window {RangeSummary}",
+            Items: [new ArcChartTooltipItem("Value", ArcChartVectorHelper.FormatCompact(v), token.Series1)],
+            ViewportX: evt.PointerX,
+            ViewportY: evt.PointerY);
+        _tooltip.Show(arena, RootNode, in token, info);
+    }
+
+    private void HandlePointerLeave()
+    {
+        if (_hoveredIndex.Peek() != -1)
+        {
+            _hoveredIndex.Value = -1;
+        }
+        _tooltip.Hide();
+    }
+
+    private void HandlePointerUp(RoutedEvent evt)
+    {
+        if (_capturedPointerId >= 0 && evt.PointerId == _capturedPointerId && MountedArena is { } arena && !_canvasNode.IsNone && arena.IsAlive(_canvasNode))
         {
             arena.ReleasePointerCapture(_canvasNode, _capturedPointerId);
             _capturedPointerId = -1;
@@ -309,7 +359,13 @@ public partial class ArcBrushChart
                 pts[i] = (plotX + tx * plotW, bottomY - 4f - ty * (plotH - 10f));
             }
 
-            if (pts.Length >= 2)
+            if (pts.Length == 1)
+            {
+                var dot = new VectorPathBuilder(8);
+                ArcChartVectorHelper.AppendCircle(dot, pts[0].X, pts[0].Y, 3f);
+                layers.Add(ArcChartVectorHelper.CreateFillLayer(dot.Build(), w, h, token.Series1));
+            }
+            else if (pts.Length >= 2)
             {
                 var areaBuilder = new VectorPathBuilder(pts.Length + 4);
                 areaBuilder.MoveTo(pts[0].X, bottomY);
@@ -325,6 +381,14 @@ public partial class ArcBrushChart
                 lineBuilder.MoveTo(pts[0].X, pts[0].Y);
                 for (var i = 1; i < pts.Length; i++) lineBuilder.LineTo(pts[i].X, pts[i].Y);
                 layers.Add(ArcChartVectorHelper.CreateStrokeLayer(lineBuilder.Build(), w, h, token.Series1, 1.75f));
+            }
+
+            var hi = _hoveredIndex.Value;
+            if (hi >= 0 && hi < pts.Length)
+            {
+                var hDot = new VectorPathBuilder(8);
+                ArcChartVectorHelper.AppendCircle(hDot, pts[hi].X, pts[hi].Y, 3.4f);
+                layers.Add(ArcChartVectorHelper.CreateFillLayer(hDot.Build(), w, h, token.Accent, strokeColor: token.Surface, strokeWidth: 1.25f));
             }
         }
 

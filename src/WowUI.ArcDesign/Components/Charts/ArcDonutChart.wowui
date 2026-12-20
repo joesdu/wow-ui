@@ -20,7 +20,12 @@
         <text class="arc-donut-title">{Title}</text>
       }
       <div class="arc-donut-body">
-        <div class="arc-donut-stage" style:width={ResolvedSize} style:height={ResolvedSize}>
+        <div class="arc-donut-stage"
+             style:width={ResolvedSize}
+             style:height={ResolvedSize}
+             onPointerDown={HandleStagePointerDown}
+             onPointerMove={HandleStagePointerMove}
+             onPointerLeave={HandleStagePointerLeave}>
           <path ref={_canvasNode}
                 class="arc-donut-canvas"
                 style:width={ResolvedSize}
@@ -30,8 +35,8 @@
               @if (!string.IsNullOrWhiteSpace(EffectiveCenterValue)) {
                 <text class="arc-donut-center-value">{EffectiveCenterValue}</text>
               }
-              @if (!string.IsNullOrWhiteSpace(CenterLabel)) {
-                <text class="arc-donut-center-label">{CenterLabel}</text>
+              @if (!string.IsNullOrWhiteSpace(EffectiveCenterLabel)) {
+                <text class="arc-donut-center-label">{EffectiveCenterLabel}</text>
               }
             </div>
           }
@@ -39,11 +44,13 @@
         @if (ShowLegend && LegendItems.Count > 0) {
           <div class="arc-donut-legend">
             @for (var item in LegendItems; key: item.Index) {
-              <div class="arc-donut-legend-row">
+              <button class="arc-donut-legend-row"
+                      class:arc-donut-legend-row-selected={item.Selected}
+                      onClick={() => SelectSlice(item.Index)}>
                 <span class="arc-donut-swatch" style:background={item.SwatchColor} />
                 <text class="arc-donut-legend-label">{item.Label}</text>
                 <text class="arc-donut-legend-val">{item.ValueText}</text>
-              </div>
+              </button>
             }
           </div>
         }
@@ -56,6 +63,7 @@
 .arc-donut-chart {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: {token.Space3};
   padding: {token.CardPadding};
   background: {token.Surface};
@@ -127,6 +135,17 @@
   flex-direction: row;
   align-items: center;
   gap: {token.Space2};
+  padding: 2px {token.Space2};
+  border-radius: {token.RadiusControl};
+  background: transparent;
+
+  &:hover {
+    background: {token.SurfaceMuted};
+  }
+
+  &.arc-donut-legend-row-selected {
+    background: {token.AccentSubtle};
+  }
 }
 
 .arc-donut-swatch {

@@ -31,6 +31,8 @@ public partial class ArcAudioPlayer
     private ITimer? _playbackTimer;
     private NodeId _waveformNode = NodeId.None;
     private bool _mounted;
+    private bool _scrubbing;
+    private int _capturedPointerId = -1;
 
     /// <summary>Controllable clock driving playback timer ticks (defaults to <see cref="TimeProvider.System"/>).</summary>
     public TimeProvider TimeProvider
@@ -276,6 +278,36 @@ public partial class ArcAudioPlayer
     }
 
     private void HandleWaveformPointerDown(RoutedEvent evt)
+    {
+        if (evt.PointerButton != 0) return;
+        if (MountedArena is { } arena && !_waveformNode.IsNone && arena.IsAlive(_waveformNode))
+        {
+            _scrubbing = true;
+            _capturedPointerId = evt.PointerId;
+            arena.SetPointerCapture(_waveformNode, evt.PointerId);
+        }
+        SeekFromWaveformPointer(evt);
+    }
+
+    private void HandleWaveformPointerMove(RoutedEvent evt)
+    {
+        if (_scrubbing) SeekFromWaveformPointer(evt);
+    }
+
+    private void HandleWaveformPointerUp(RoutedEvent _) => EndWaveformScrub();
+    private void HandleWaveformPointerCancel(RoutedEvent _) => EndWaveformScrub();
+
+    private void EndWaveformScrub()
+    {
+        if (_capturedPointerId >= 0 && MountedArena is { } arena && !_waveformNode.IsNone && arena.IsAlive(_waveformNode))
+        {
+            arena.ReleasePointerCapture(_waveformNode, _capturedPointerId);
+        }
+        _capturedPointerId = -1;
+        _scrubbing = false;
+    }
+
+    private void SeekFromWaveformPointer(RoutedEvent evt)
     {
         if (MountedArena is not { } arena || _waveformNode.IsNone || !arena.IsAlive(_waveformNode))
         {

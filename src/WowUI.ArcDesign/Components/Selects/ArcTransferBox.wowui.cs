@@ -106,7 +106,7 @@ public partial class ArcTransferBox
     /// <summary>Toggles check state for a source pane item.</summary>
     public void ToggleSourceCheck(string key)
     {
-        if (Disabled || string.IsNullOrEmpty(key)) return;
+        if (Disabled || string.IsNullOrEmpty(key) || IsItemDisabled(key)) return;
         if (!_checkedSource.Add(key)) _checkedSource.Remove(key);
         _checkVersion.Value = _checkVersion.Peek() + 1;
     }
@@ -114,9 +114,23 @@ public partial class ArcTransferBox
     /// <summary>Toggles check state for a target pane item.</summary>
     public void ToggleTargetCheck(string key)
     {
-        if (Disabled || string.IsNullOrEmpty(key)) return;
+        if (Disabled || string.IsNullOrEmpty(key) || IsItemDisabled(key)) return;
         if (!_checkedTarget.Add(key)) _checkedTarget.Remove(key);
         _checkVersion.Value = _checkVersion.Peek() + 1;
+    }
+
+    private bool IsItemDisabled(string key)
+    {
+        var items = Items;
+        if (items is null) return false;
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (string.Equals(items[i].Key, key, StringComparison.Ordinal))
+            {
+                return items[i].Disabled;
+            }
+        }
+        return false;
     }
 
     /// <summary>Toggles select-all on enabled visible source pane items.</summary>

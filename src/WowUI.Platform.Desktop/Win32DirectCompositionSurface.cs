@@ -13,8 +13,10 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
 {
     private const uint WS_CHILD = 0x40000000;
     private const uint WS_VISIBLE = 0x10000000;
+    private const uint WS_DISABLED = 0x08000000;
     private const uint WS_CLIPSIBLINGS = 0x04000000;
     private const uint WS_EX_NOPARENTNOTIFY = 0x00000004;
+    private const uint WS_EX_TRANSPARENT = 0x00000020;
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_NOREDRAW = 0x0008;
@@ -237,10 +239,10 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
             fixed (char* pClass = ChildClassName)
             {
                 surfaceHwnd = CreateWindowExW(
-                    WS_EX_NOPARENTNOTIFY,
+                    WS_EX_NOPARENTNOTIFY | WS_EX_TRANSPARENT,
                     pClass,
                     null,
-                    WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+                    WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_DISABLED,
                     0,
                     0,
                     bucketW,

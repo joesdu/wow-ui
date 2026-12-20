@@ -13,13 +13,23 @@ public partial class ArcTreemap
 {
     private readonly record struct IndexedEntry(int OriginalIndex, ArcChartPoint Point, double Value);
 
+    private readonly ArcScopedState<int> _hoveredTile = new(-1);
     private readonly ArcScopedState<int> _themeRevision = new(0);
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
     private NodeId _canvasNode = NodeId.None;
     private uint _lastThemeHash;
     private (string Label, double Value, LayoutRect Rect)[] _computedTiles = Array.Empty<(string, double, LayoutRect)>();
+    private int[] _computedTileOriginalIndices = Array.Empty<int>();
+    private double _computedTotal;
 
     /// <summary>Mounted GPU vector canvas node.</summary>
     public NodeId CanvasNode => _canvasNode;
+
+    /// <summary>Hovered index inside <see cref="ComputedTiles"/>, or <c>-1</c>.</summary>
+    public int HoveredTileIndex => _hoveredTile.Value;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     /// <summary>Most recently computed proportional tile rectangles in canvas coordinates.</summary>
     public IReadOnlyList<(string Label, double Value, LayoutRect Rect)> ComputedTiles => _computedTiles;
@@ -62,6 +72,7 @@ public partial class ArcTreemap
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
+        _hoveredTile.Attach(ref disposables);
         _themeRevision.Attach(ref disposables);
     }
 
@@ -77,6 +88,7 @@ public partial class ArcTreemap
             _ = Items;
             _ = WidthPx;
             _ = HeightPx;
+            _ = _hoveredTile.Value;
             _ = _themeRevision.Value;
             SyncVector(arena);
             SyncSemantics(arena, rootNode);
@@ -91,6 +103,7 @@ public partial class ArcTreemap
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             if (!pathNode.IsNone && arena.IsAlive(pathNode))
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, pathNode);
@@ -140,6 +153,65 @@ public partial class ArcTreemap
         return ArcChartToken.FromTheme(in theme, cfg, out _);
     }
 
+    private void HandleCanvasPointerMove(RoutedEvent evt)
+    {
+        if (_computedTiles.Length == 0 || MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (!ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedWidth, ResolvedHeight, evt, out var lx, out var ly))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var hitIdx = -1;
+        for (var i = 0; i < _computedTiles.Length; i++)
+        {
+            if (_computedTiles[i].Rect.Contains(lx, ly))
+            {
+                hitIdx = i;
+                break;
+            }
+        }
+        if (hitIdx < 0)
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        if (_hoveredTile.Peek() != hitIdx)
+        {
+            _hoveredTile.Value = hitIdx;
+        }
+
+        var tile = _computedTiles[hitIdx];
+        var origIdx = hitIdx < _computedTileOriginalIndices.Length ? _computedTileOriginalIndices[hitIdx] : hitIdx;
+        var token = ResolveCurrentChartToken();
+        var list = Items;
+        var color = list is not null && (uint)origIdx < (uint)list.Count
+            ? ArcChartVectorHelper.ResolvePointColor(list[origIdx], origIdx, in token)
+            : token.ResolveSeriesColor(origIdx);
+        var pct = _computedTotal > 1e-9 ? ArcChartVectorHelper.FormatPercent(tile.Value / _computedTotal) : "0%";
+        var info = new ArcChartTooltipInfo(
+            Title: tile.Label,
+            Subtitle: !string.IsNullOrWhiteSpace(Title) ? Title : "Treemap",
+            Items: [new ArcChartTooltipItem("Value", $"{ArcChartVectorHelper.FormatCompact(tile.Value)} ({pct})", color)],
+            ViewportX: evt.PointerX,
+            ViewportY: evt.PointerY);
+        _tooltip.Show(arena, RootNode, in token, info);
+    }
+
+    private void HandleCanvasPointerLeave()
+    {
+        if (_hoveredTile.Peek() != -1)
+        {
+            _hoveredTile.Value = -1;
+        }
+        _tooltip.Hide();
+    }
+
     private void SyncVector(NodeArena arena)
     {
         if (_canvasNode.IsNone || !arena.IsAlive(_canvasNode)) return;
@@ -187,9 +259,12 @@ public partial class ArcTreemap
         PartitionTreemap(sorted, 0, sorted.Count, total, new LayoutRect(0f, 0f, w, h), tiles);
 
         var computed = new (string Label, double Value, LayoutRect Rect)[tiles.Count];
+        var origIndices = new int[tiles.Count];
         var layers = new VectorPathLayer[tiles.Count];
         const float gutter = 2f;
         var radius = MathF.Min(token.RadiusSM, 4f);
+        var hoveredIdx = _hoveredTile.Value;
+        var hasHover = hoveredIdx >= 0 && hoveredIdx < tiles.Count;
 
         for (var i = 0; i < tiles.Count; i++)
         {
@@ -201,21 +276,25 @@ public partial class ArcTreemap
             var rh = MathF.Max(1f, rawRect.Height - inset * 2f);
             var finalRect = new LayoutRect(rx, ry, rw, rh);
             computed[i] = (entry.Point.Label, entry.Value, finalRect);
+            origIndices[i] = entry.OriginalIndex;
 
             var color = ArcChartVectorHelper.ResolvePointColor(entry.Point, entry.OriginalIndex, in token);
             var tileBuilder = new VectorPathBuilder(12);
             ArcChartVectorHelper.AppendRoundedRect(tileBuilder, rx, ry, rw, rh, radius);
+            var isHovered = i == hoveredIdx;
             layers[i] = ArcChartVectorHelper.CreateFillLayer(
                 tileBuilder.Build(),
                 w,
                 h,
                 color,
-                strokeColor: token.Surface,
-                strokeWidth: 1f,
-                opacity: 0.92f);
+                strokeColor: isHovered ? token.Foreground : token.Surface,
+                strokeWidth: isHovered ? 1.75f : 1f,
+                opacity: !hasHover || isHovered ? 0.96f : 0.48f);
         }
 
         _computedTiles = computed;
+        _computedTileOriginalIndices = origIndices;
+        _computedTotal = total;
         VectorPathTable.For(arena).Set(arena, _canvasNode, new NodeVectorPathSpec(layers));
     }
 

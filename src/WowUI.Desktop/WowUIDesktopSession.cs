@@ -356,6 +356,11 @@ public sealed partial class WowUIDesktopSession : IDisposable
         var height = Window.LogicalHeight;
         StyleResolver.ResolveDirtyTree(Arena, Context.Root);
         var metrics = Pipeline.TickFrame(Context.Root, width, height, Window.ScaleFactor, deltaMs);
+        if (Context.IsThemeInvalidated)
+        {
+            ApplyTheme();
+            Pipeline.RequestFrame();
+        }
         if (Context.Overlays.HasPendingAnchorReposition
             && Context.Overlays.SyncPendingAnchors(new LayoutRect(0f, 0f, width, height)) > 0)
         {

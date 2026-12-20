@@ -372,6 +372,9 @@ public partial class ArcA2UiRenderer
             arena.AppendChild(host, child);
         }
 
+        var resolvedTheme = CurrentTheme;
+        var resolvedToken = ResolveArcToken(in resolvedTheme, ResolveActiveConfigProvider(), out _);
+        ApplyExtendedLayoutTree(arena, host, in resolvedToken);
         StyleResolver.ResolveTree(arena, host);
     }
 

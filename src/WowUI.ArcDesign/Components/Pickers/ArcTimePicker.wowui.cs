@@ -257,7 +257,7 @@ public partial class ArcTimePicker
 
     private static void ScrollColumnToIndex(NodeArena arena, NodeId colNode, int index, float stride)
     {
-        if (colNode.IsNone || !arena.IsAlive(colNode) || index <= 0) return;
+        if (colNode.IsNone || !arena.IsAlive(colNode) || index < 0) return;
         LayoutStyleTable.Edit(arena, colNode).OverflowY = OverflowMode.Scroll;
         var targetY = MathF.Max(0f, (index - 1) * stride);
         LayoutStyleTable.SetScrollOffset(arena, colNode, 0f, targetY);

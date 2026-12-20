@@ -635,6 +635,65 @@ public partial class ArcTable<TRow, TKey>
         var global = ResolveArcToken(in theme, config, out var patchHash);
         var token = ArcTableToken.FromGlobal(in global);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+        ReapplyDynamicLayoutOverrides(arena);
+    }
+
+    private void ReapplyDynamicLayoutOverrides(NodeArena arena)
+    {
+        var hasRows = _processedRows.Count > 0;
+        var vh = float.IsFinite(ViewportHeight) && ViewportHeight > 0f ? ViewportHeight : 320f;
+        var rowH = ResolveRowHeight();
+
+        if (!BodyViewportNode.IsNone && arena.IsAlive(BodyViewportNode))
+        {
+            ref var bExt = ref LayoutStyleTable.Edit(arena, BodyViewportNode);
+            bExt.Height = hasRows ? LayoutLength.Px(vh) : LayoutLength.Px(0f);
+            bExt.HasFlexShrink = true;
+            bExt.FlexShrink = 0f;
+            arena.MarkDirty(BodyViewportNode, DirtyFlags.Layout);
+        }
+
+        if (!EmptyNode.IsNone && arena.IsAlive(EmptyNode))
+        {
+            ref var eExt = ref LayoutStyleTable.Edit(arena, EmptyNode);
+            eExt.Height = hasRows ? LayoutLength.Px(0f) : LayoutLength.Auto;
+            eExt.MinHeight = hasRows ? LayoutLength.Px(0f) : LayoutLength.Px(72f);
+            arena.MarkDirty(EmptyNode, DirtyFlags.Layout);
+        }
+
+        var cols = _columns.Peek();
+        for (var c = 0; c < cols.Count; c++)
+        {
+            var col = cols[c];
+            if (_headerCellNodes.TryGetValue(col.Key, out var th) && arena.IsAlive(th))
+            {
+                ApplyColumnLayout(arena, th, col.Width);
+            }
+        }
+
+        if (_mountedRows is not null)
+        {
+            foreach (var binding in _mountedRows.Values)
+            {
+                if (!arena.IsAlive(binding.RowNode)) continue;
+                ref var rowExt = ref LayoutStyleTable.Edit(arena, binding.RowNode);
+                rowExt.Height = LayoutLength.Px(rowH);
+                rowExt.HasFlexShrink = true;
+                rowExt.FlexShrink = 0f;
+
+                var child = arena.GetTopology(binding.RowNode).FirstChild;
+                var colIdx = 0;
+                while (!child.IsNone && colIdx < cols.Count)
+                {
+                    if (arena.IsAlive(child))
+                    {
+                        ApplyColumnLayout(arena, child, cols[colIdx].Width);
+                    }
+                    child = arena.GetTopology(child).NextSibling;
+                    colIdx++;
+                }
+            }
+        }
     }
 
     private float ResolveRowHeight()

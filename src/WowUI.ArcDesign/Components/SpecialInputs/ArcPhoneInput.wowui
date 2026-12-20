@@ -16,7 +16,7 @@
   Action<string>? OnDialCodeChange = null
 ) {
   return (
-    <div class="arc-phone-root">
+    <div class="arc-phone-root" onKeyDown={HandleKeyDown}>
       <div class="arc-phone-wrapper"
            class:arc-phone-sm={Size == ArcControlSize.Small}
            class:arc-phone-lg={Size == ArcControlSize.Large}

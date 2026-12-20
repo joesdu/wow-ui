@@ -111,19 +111,41 @@ public partial class ArcRichTextEditor
 
         if (format == ArcRichFormat.Undo)
         {
-            if (_editModel.Undo())
+            bool changed;
+            _suppressModelSync = true;
+            try
+            {
+                changed = _editModel.Undo();
+            }
+            finally
+            {
+                _suppressModelSync = false;
+            }
+            if (changed)
             {
                 CommitFromModel();
             }
+            RefocusInput();
             return;
         }
 
         if (format == ArcRichFormat.Redo)
         {
-            if (_editModel.Redo())
+            bool changed;
+            _suppressModelSync = true;
+            try
+            {
+                changed = _editModel.Redo();
+            }
+            finally
+            {
+                _suppressModelSync = false;
+            }
+            if (changed)
             {
                 CommitFromModel();
             }
+            RefocusInput();
             return;
         }
 
@@ -150,6 +172,16 @@ public partial class ArcRichTextEditor
             case ArcRichFormat.Quote:
                 ApplyLinePrefix("> ", "Quote");
                 break;
+        }
+
+        RefocusInput();
+    }
+
+    private void RefocusInput()
+    {
+        if (MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
+        {
+            PortalOverlayManager.TryGetForArena(arena)?.FocusManager?.Focus(_inputNode);
         }
     }
 

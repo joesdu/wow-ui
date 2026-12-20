@@ -63,7 +63,9 @@
                             class:arc-cmd-item-disabled={row.Item!.Disabled}
                             state:selected={row.FlatIndex == EffectiveSelectedIndex}
                             state:disabled={row.Item!.Disabled}
-                            tabindex={row.Item!.Disabled ? -1 : 0}
+                            tabindex={row.Item!.Disabled ? (int?)null : 0}
+                            onPointerEnter={() => HandleItemPointerEnter(row.FlatIndex, row.Item!.Disabled)}
+                            onKeyDown={(RoutedEvent e) => HandleItemKeyDown(e, row.Item!)}
                             onClick={() => ExecuteCommand(row.Item!)}>
                       <div class="arc-cmd-item-icon">
                         <ArcIcon Name={row.Item!.Icon} Size={14f} />

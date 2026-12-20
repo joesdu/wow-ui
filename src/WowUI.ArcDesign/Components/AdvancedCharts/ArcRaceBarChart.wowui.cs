@@ -20,7 +20,9 @@ public partial class ArcRaceBarChart
 
     private readonly ArcScopedState<int> _currentFrame = new(0);
     private readonly ArcScopedState<bool> _isPlaying = new(false);
+    private readonly ArcScopedState<int> _hoveredRank = new(-1);
     private readonly ArcScopedState<int> _themeRevision = new(0);
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
     private NodeId _canvasNode = NodeId.None;
     private ReactiveScheduler? _mountedScheduler;
     private ITimer? _playTimer;
@@ -30,6 +32,12 @@ public partial class ArcRaceBarChart
 
     /// <summary>Mounted GPU vector canvas node.</summary>
     public NodeId CanvasNode => _canvasNode;
+
+    /// <summary>Hovered rank index in current frame, or <c>-1</c>.</summary>
+    public int HoveredRankIndex => _hoveredRank.Value;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     /// <summary>Total number of frames currently provided in <see cref="Frames"/>.</summary>
     public int FrameCount => Frames?.Count ?? 0;
@@ -112,6 +120,12 @@ public partial class ArcRaceBarChart
     public void TogglePlay()
     {
         var next = !_isPlaying.Peek();
+        if (next && (Frames?.Count ?? 0) <= 1)
+        {
+            _isPlaying.Value = false;
+            StopPlaybackTimer();
+            return;
+        }
         _isPlaying.Value = next;
         if (next)
         {
@@ -129,9 +143,10 @@ public partial class ArcRaceBarChart
         _lastExternalFrameIndex = FrameIndex;
         _lastExternalPlaying = Playing;
         _currentFrame.Value = ClampFrameIndex(FrameIndex, Frames?.Count ?? 0);
-        _isPlaying.Value = Playing;
+        _isPlaying.Value = Playing && (Frames?.Count ?? 0) > 1;
         _currentFrame.Attach(ref disposables);
         _isPlaying.Attach(ref disposables);
+        _hoveredRank.Attach(ref disposables);
         _themeRevision.Attach(ref disposables);
     }
 
@@ -174,6 +189,7 @@ public partial class ArcRaceBarChart
             _ = HeightPx;
             _ = MaxBars;
             _ = _currentFrame.Value;
+            _ = _hoveredRank.Value;
             var playing = _isPlaying.Value;
             _ = _themeRevision.Value;
 
@@ -199,6 +215,7 @@ public partial class ArcRaceBarChart
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             StopPlaybackTimer();
             _mountedScheduler = null;
             if (!pathNode.IsNone && arena.IsAlive(pathNode))
@@ -324,6 +341,59 @@ public partial class ArcRaceBarChart
         return trimmed;
     }
 
+    private void HandleCanvasPointerMove(RoutedEvent evt)
+    {
+        var ranked = GetRankedEntriesForCurrentFrame();
+        if (ranked.Length == 0 || MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (!ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedWidth, ResolvedHeight, evt, out var lx, out var ly))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var plotW = MathF.Max(16f, ResolvedWidth - PadLeft - PadRight);
+        var plotH = MathF.Max(16f, ResolvedHeight - PadTop - PadBottom);
+        if (lx < PadLeft || lx > PadLeft + plotW || ly < PadTop || ly > PadTop + plotH)
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var idx = Math.Clamp((int)((ly - PadTop) / (plotH / ranked.Length)), 0, ranked.Length - 1);
+        if (_hoveredRank.Peek() != idx)
+        {
+            _hoveredRank.Value = idx;
+        }
+
+        var entry = ranked[idx];
+        var val = Math.Max(0.0, ArcChartVectorHelper.Sanitize(entry.Value));
+        var leader = Math.Max(1e-9, Math.Max(0.0, ArcChartVectorHelper.Sanitize(ranked[0].Value)));
+        var pct = ArcChartVectorHelper.FormatPercent(val / leader);
+        var token = ResolveCurrentChartToken();
+        var color = ResolveEntryColor(entry, in token);
+        var frameLabel = string.IsNullOrEmpty(CurrentFrameLabel) ? $"Frame {CurrentFrameIndex + 1}" : CurrentFrameLabel;
+        var info = new ArcChartTooltipInfo(
+            Title: $"#{idx + 1} {entry.Label}",
+            Subtitle: !string.IsNullOrWhiteSpace(Title) ? $"{Title} · {frameLabel}" : frameLabel,
+            Items: [new ArcChartTooltipItem("Score", $"{ArcChartVectorHelper.FormatCompact(val)} ({pct} of #1)", color)],
+            ViewportX: evt.PointerX,
+            ViewportY: evt.PointerY);
+        _tooltip.Show(arena, RootNode, in token, info);
+    }
+
+    private void HandleCanvasPointerLeave()
+    {
+        if (_hoveredRank.Peek() != -1)
+        {
+            _hoveredRank.Value = -1;
+        }
+        _tooltip.Hide();
+    }
+
     private void SyncVector(NodeArena arena)
     {
         if (_canvasNode.IsNone || !arena.IsAlive(_canvasNode)) return;
@@ -369,6 +439,9 @@ public partial class ArcRaceBarChart
             var offsetY = (slotH - barH) * 0.5f;
             var radius = MathF.Min(token.RadiusSM, 4f);
 
+            var hoveredRank = _hoveredRank.Value;
+            var hasHover = hoveredRank >= 0 && hoveredRank < ranked.Length;
+
             for (var i = 0; i < ranked.Length; i++)
             {
                 var entry = ranked[i];
@@ -383,6 +456,7 @@ public partial class ArcRaceBarChart
                 layers.Add(ArcChartVectorHelper.CreateFillLayer(trackBuilder.Build(), w, h, token.Track, opacity: 0.22f));
 
                 // Value bar
+                var isHov = i == hoveredRank;
                 var barBuilder = new VectorPathBuilder(12);
                 ArcChartVectorHelper.AppendRightRoundedRect(barBuilder, plotX, by, barW, barH, radius);
                 layers.Add(ArcChartVectorHelper.CreateFillLayer(
@@ -390,7 +464,9 @@ public partial class ArcRaceBarChart
                     w,
                     h,
                     color,
-                    opacity: i == 0 ? 1f : 0.90f));
+                    strokeColor: isHov ? token.Foreground : null,
+                    strokeWidth: isHov ? 1.5f : 0f,
+                    opacity: !hasHover || isHov ? (i == 0 ? 1f : 0.90f) : 0.40f));
             }
         }
 

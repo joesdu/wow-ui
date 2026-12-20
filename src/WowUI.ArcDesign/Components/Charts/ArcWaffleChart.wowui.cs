@@ -11,12 +11,20 @@ namespace WowUI.ArcDesign;
 /// </summary>
 public partial class ArcWaffleChart
 {
+    private readonly ArcScopedState<int> _hoveredCategory = new(-1);
     private readonly ArcScopedState<int> _themeRevision = new(0);
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
     private NodeId _canvasNode = NodeId.None;
     private uint _lastThemeHash;
 
     /// <summary>Mounted GPU vector canvas node.</summary>
     public NodeId CanvasNode => _canvasNode;
+
+    /// <summary>Currently hovered category index, or <c>-1</c>.</summary>
+    public int HoveredCategoryIndex => _hoveredCategory.Value;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     private float ResolvedSize => ArcChartVectorHelper.SanitizeDimension(SizePx, 180f, 48f);
     private int EffectiveGridSize => Math.Clamp(GridSize, 2, 24);
@@ -50,6 +58,7 @@ public partial class ArcWaffleChart
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
+        _hoveredCategory.Attach(ref disposables);
         _themeRevision.Attach(ref disposables);
     }
 
@@ -64,6 +73,7 @@ public partial class ArcWaffleChart
             _ = Items;
             _ = GridSize;
             _ = SizePx;
+            _ = _hoveredCategory.Value;
             _ = _themeRevision.Value;
             SyncVector(arena);
             SyncSemantics(arena, rootNode);
@@ -78,6 +88,7 @@ public partial class ArcWaffleChart
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             if (!pathNode.IsNone && arena.IsAlive(pathNode))
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, pathNode);
@@ -161,6 +172,90 @@ public partial class ArcWaffleChart
         return result;
     }
 
+    private void HandleCanvasPointerMove(RoutedEvent evt)
+    {
+        var list = Items;
+        if (list is null || list.Count == 0 || MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (!ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedSize, ResolvedSize, evt, out var lx, out var ly))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var size = ResolvedSize;
+        var grid = EffectiveGridSize;
+        var token = ResolveCurrentChartToken();
+        var gap = token.IsCompact ? 2.5f : 3f;
+        var cellSize = MathF.Max(2f, (size - gap * (grid - 1)) / grid);
+        var step = cellSize + gap;
+        if (lx < 0f || ly < 0f || lx > size || ly > size)
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var col = (int)(lx / step);
+        var row = (int)(ly / step);
+        if (col < 0 || col >= grid || row < 0 || row >= grid || (lx - col * step) > cellSize || (ly - row * step) > cellSize)
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var rowFromBottom = (grid - 1) - row;
+        var linearIndex = rowFromBottom * grid + col;
+        var totalCells = grid * grid;
+        var counts = AllocateCells(list, totalCells);
+
+        var catIdx = -1;
+        var cursor = 0;
+        for (var i = 0; i < counts.Length; i++)
+        {
+            if (linearIndex >= cursor && linearIndex < cursor + counts[i])
+            {
+                catIdx = i;
+                break;
+            }
+            cursor += counts[i];
+        }
+
+        if (catIdx < 0 || catIdx >= list.Count)
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        if (_hoveredCategory.Peek() != catIdx)
+        {
+            _hoveredCategory.Value = catIdx;
+        }
+
+        var pt = list[catIdx];
+        var val = Math.Max(0.0, ArcChartVectorHelper.Sanitize(pt.Value));
+        var share = totalCells > 0 ? ArcChartVectorHelper.FormatPercent(counts[catIdx] / (double)totalCells) : "0%";
+        var color = ArcChartVectorHelper.ResolvePointColor(pt, catIdx, in token);
+        var info = new ArcChartTooltipInfo(
+            Title: pt.Label,
+            Subtitle: string.Format(CultureInfo.InvariantCulture, "{0}/{1} cells ({2})", counts[catIdx], totalCells, share),
+            Items: [new ArcChartTooltipItem("Value", ArcChartVectorHelper.FormatCompact(val), color)],
+            ViewportX: evt.PointerX,
+            ViewportY: evt.PointerY);
+        _tooltip.Show(arena, RootNode, in token, info);
+    }
+
+    private void HandleCanvasPointerLeave()
+    {
+        if (_hoveredCategory.Peek() != -1)
+        {
+            _hoveredCategory.Value = -1;
+        }
+        _tooltip.Hide();
+    }
+
     private void SyncVector(NodeArena arena)
     {
         if (_canvasNode.IsNone || !arena.IsAlive(_canvasNode)) return;
@@ -200,6 +295,8 @@ public partial class ArcWaffleChart
         }
 
         var layers = new List<VectorPathLayer>(list.Count);
+        var hoveredCat = _hoveredCategory.Value;
+        var hasHover = hoveredCat >= 0 && hoveredCat < list.Count;
         var cellCursor = 0;
         for (var i = 0; i < list.Count; i++)
         {
@@ -212,7 +309,12 @@ public partial class ArcWaffleChart
                 AppendWaffleCell(builder, cellCursor, grid, cellSize, gap, radius);
             }
             var color = ArcChartVectorHelper.ResolvePointColor(list[i], i, in token);
-            layers.Add(ArcChartVectorHelper.CreateFillLayer(builder.Build(), size, size, color));
+            layers.Add(ArcChartVectorHelper.CreateFillLayer(
+                builder.Build(),
+                size,
+                size,
+                color,
+                opacity: !hasHover || i == hoveredCat ? 1f : 0.35f));
         }
 
         VectorPathTable.For(arena).Set(arena, _canvasNode, new NodeVectorPathSpec(layers.ToArray()));

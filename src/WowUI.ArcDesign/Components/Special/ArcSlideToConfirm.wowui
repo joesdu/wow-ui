@@ -119,7 +119,7 @@
   align-items: center;
   justify-content: center;
   width: 34px;
-  height: 34px;
+  height: 100%;
   border-width: {token.EdgeWidth};
   border-color: {token.GlassBorder};
   border-radius: {token.RadiusSM};

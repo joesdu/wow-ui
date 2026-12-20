@@ -14,7 +14,10 @@
   TimeProvider? TimeProvider = null
 ) {
   return (
-    <div class="arc-animated-counter">
+    <div class="arc-animated-counter"
+         onClick={Replay}
+         onPointerMove={HandlePointerMove}
+         onPointerLeave={HandlePointerLeave}>
       <div class="arc-counter-row">
         @if (!string.IsNullOrEmpty(Prefix)) {
           <text class="arc-counter-affix">{Prefix}</text>

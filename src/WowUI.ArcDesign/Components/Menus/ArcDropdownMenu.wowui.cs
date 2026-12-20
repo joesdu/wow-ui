@@ -275,16 +275,15 @@ public partial class ArcDropdownMenu
     private void HandleTriggerKeyDown(RoutedEvent evt)
     {
         if (Disabled) return;
+        if (IsOpen)
+        {
+            HandleMenuKeyDown(evt);
+            return;
+        }
         var key = (VirtualKey)evt.KeyCode;
         if (key is VirtualKey.Enter or VirtualKey.Space or VirtualKey.Down)
         {
             SetOpen(true);
-            evt.PreventDefault();
-            evt.StopPropagation();
-        }
-        else if (key == VirtualKey.Escape && IsOpen)
-        {
-            SetOpen(false);
             evt.PreventDefault();
             evt.StopPropagation();
         }

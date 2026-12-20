@@ -19,7 +19,7 @@
     <div class="arc-avatar-wrap"
          style:width={EffectiveSizePx}
          style:height={EffectiveSizePx}
-         tabindex={OnClick is not null ? 0 : -1}
+         tabindex={OnClick is not null ? 0 : (int?)null}
          onClick={HandleClick}
          onKeyDown={HandleKeyDown}>
       <div ref={_frameNode}

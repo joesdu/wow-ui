@@ -15,10 +15,14 @@ public partial class ArcGauge
     private const float StartAngleDeg = 150f;
     private const float TotalSweepDeg = 240f;
 
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
     private NodeId _canvasNode = NodeId.None;
 
     /// <summary>Mounted GPU vector canvas node.</summary>
     public NodeId CanvasNode => _canvasNode;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     /// <summary>Normalized gauge progress ratio clamped to <c>[0, 1]</c>.</summary>
     public double NormalizedRatio
@@ -78,6 +82,7 @@ public partial class ArcGauge
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             if (!pathNode.IsNone && arena.IsAlive(pathNode))
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, pathNode);
@@ -113,6 +118,30 @@ public partial class ArcGauge
         var cfg = Config ?? ResolveAmbientThemeContext()?.Provider;
         return ArcChartToken.FromTheme(in theme, cfg, out _);
     }
+
+    private void HandleStagePointerMove(RoutedEvent evt)
+    {
+        if (MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode)) return;
+        var token = ResolveCurrentChartToken();
+        var activeColor = token.ResolveStatusColor(Status);
+        var valText = string.IsNullOrEmpty(Unit) ? FormattedValue : $"{FormattedValue}{Unit}";
+        var pctText = ArcChartVectorHelper.FormatPercent(NormalizedRatio);
+        var rangeText = string.Format(
+            CultureInfo.InvariantCulture,
+            "{0} – {1}{2}",
+            ArcChartVectorHelper.FormatCompact(Min),
+            ArcChartVectorHelper.FormatCompact(Max),
+            Unit ?? string.Empty);
+        var info = new ArcChartTooltipInfo(
+            Title: string.IsNullOrWhiteSpace(Label) ? "Gauge" : Label,
+            Subtitle: $"Range {rangeText}",
+            Items: [new ArcChartTooltipItem("Current", $"{valText} ({pctText})", activeColor)],
+            ViewportX: evt.PointerX,
+            ViewportY: evt.PointerY);
+        _tooltip.Show(arena, RootNode, in token, info);
+    }
+
+    private void HandleStagePointerLeave() => _tooltip.Hide();
 
     private void SyncVector(NodeArena arena)
     {

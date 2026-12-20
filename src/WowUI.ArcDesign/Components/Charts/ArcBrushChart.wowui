@@ -26,7 +26,8 @@
               style:height={ResolvedHeight}
               onPointerDown={HandlePointerDown}
               onPointerMove={HandlePointerMove}
-              onPointerUp={HandlePointerUp} />
+              onPointerUp={HandlePointerUp}
+              onPointerLeave={HandlePointerLeave} />
       </div>
     </div>
   );
@@ -36,6 +37,7 @@
 .arc-brush-chart {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: {token.Space2};
   padding: {token.CardPadding};
   background: {token.Surface};

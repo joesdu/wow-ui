@@ -15,7 +15,7 @@
   return (
     <div class="arc-magnify-dock-wrap" onPointerLeave={ClearHover}>
       @if (!string.IsNullOrEmpty(HoveredLabel)) {
-        <div class="arc-magnify-dock-tooltip">
+        <div ref={_tooltipNode} class="arc-magnify-dock-tooltip">
           <text class="arc-magnify-dock-tooltip-text">{HoveredLabel}</text>
         </div>
       }
@@ -28,7 +28,8 @@
                   style:translateY={entry.LiftY}
                   state:selected={entry.Active}
                   state:disabled={entry.Item.Disabled}
-                  tabindex={entry.Item.Disabled ? -1 : 0}
+                  tabindex={entry.Item.Disabled ? (int?)null : 0}
+                  onFocus={() => SetHoveredIndex(entry.Index)}
                   onPointerEnter={() => SetHoveredIndex(entry.Index)}
                   onClick={() => ActivateItem(entry.Item.Key)}>
             <div class="arc-magnify-dock-tile" style:background={entry.TileBg}>
@@ -52,13 +53,16 @@
 <style scoped lang="less" token="ArcSpecialToken">
 .arc-magnify-dock-wrap {
   display: flex;
+  position: relative;
   flex-direction: column;
   align-items: center;
-  gap: {token.Space2};
+  padding: 32px 0px 0px 0px;
 }
 
 .arc-magnify-dock-tooltip {
   display: flex;
+  position: absolute;
+  top: 0px;
   align-items: center;
   justify-content: center;
   padding: 3px 10px;
@@ -67,6 +71,7 @@
   border-radius: {token.RadiusControl};
   background: {token.GlassBgStrong};
   box-shadow: {token.ShadowRaised};
+  z-index: 10;
 }
 
 .arc-magnify-dock-tooltip-text {

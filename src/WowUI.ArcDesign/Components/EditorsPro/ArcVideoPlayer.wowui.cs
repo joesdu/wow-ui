@@ -15,7 +15,20 @@ public partial class ArcVideoPlayer
 {
     private static readonly double[] PlaybackRates = [0.5d, 1.0d, 1.25d, 1.5d, 2.0d];
 
+    private TimeProvider _timeProvider = TimeProvider.System;
+    private ReactiveScheduler? _mountedScheduler;
+    private ITimer? _playbackTimer;
     private NodeId _scrubTrackNode = NodeId.None;
+    private bool _mounted;
+    private bool _scrubbing;
+    private int _capturedPointerId = -1;
+
+    /// <summary>Controllable clock driving playback timer ticks (defaults to <see cref="TimeProvider.System"/>).</summary>
+    public TimeProvider TimeProvider
+    {
+        get => _timeProvider;
+        set => _timeProvider = value ?? TimeProvider.System;
+    }
 
     /// <summary>Normalized playback progress ratio in <c>[0, 1]</c>.</summary>
     public double ProgressRatio
@@ -67,7 +80,25 @@ public partial class ArcVideoPlayer
             PositionSeconds = 0d;
         }
         Playing = next;
+        UpdateTimerState();
         OnPlayStateChange?.Invoke(next);
+    }
+
+    /// <summary>Deterministically advances playback position by <paramref name="deltaSeconds"/> multiplied by <see cref="PlaybackRate"/>.</summary>
+    public void Advance(double deltaSeconds)
+    {
+        if (!Playing || !double.IsFinite(deltaSeconds) || deltaSeconds <= 0d) return;
+        var next = SafePosition + deltaSeconds * SafeRate;
+        var dur = SafeDuration;
+        if (dur > 0d && next >= dur)
+        {
+            PositionSeconds = dur;
+            Playing = false;
+            StopTimer();
+            OnPlayStateChange?.Invoke(false);
+            return;
+        }
+        PositionSeconds = next;
     }
 
     /// <summary>Seeks playback to <paramref name="seconds"/> (clamped to <c>[0, DurationSeconds]</c>) and invokes <see cref="OnSeek"/>.</summary>
@@ -119,6 +150,8 @@ public partial class ArcVideoPlayer
     {
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
+        _mountedScheduler = scheduler;
+        _mounted = true;
 
         disposables.Add(new ReactiveEffect(() =>
         {
@@ -128,8 +161,16 @@ public partial class ArcVideoPlayer
             _ = DurationSeconds;
             _ = CaptionsEnabled;
             _ = IsFullScreen;
+            UpdateTimerState();
             SyncSemantics(arena, rootNode);
         }, scheduler));
+
+        disposables.Add(new ActionDisposable(() =>
+        {
+            _mounted = false;
+            StopTimer();
+            _mountedScheduler = null;
+        }));
 
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
@@ -156,7 +197,78 @@ public partial class ArcVideoPlayer
             isFocusable: true);
     }
 
+    private void UpdateTimerState()
+    {
+        if (_mounted && Playing)
+        {
+            if (_playbackTimer is null)
+            {
+                var interval = TimeSpan.FromMilliseconds(100);
+                _playbackTimer = _timeProvider.CreateTimer(
+                    static state =>
+                    {
+                        var self = (ArcVideoPlayer)state!;
+                        if (!self.Playing) return;
+                        if (self._mountedScheduler is { } sched)
+                        {
+                            sched.PostToFrame(() =>
+                            {
+                                if (self.Playing) self.Advance(0.1d);
+                            });
+                        }
+                        else
+                        {
+                            self.Advance(0.1d);
+                        }
+                    },
+                    this,
+                    interval,
+                    interval);
+            }
+        }
+        else
+        {
+            StopTimer();
+        }
+    }
+
+    private void StopTimer()
+    {
+        _playbackTimer?.Dispose();
+        _playbackTimer = null;
+    }
+
     private void HandleScrubPointerDown(RoutedEvent evt)
+    {
+        if (evt.PointerButton != 0) return;
+        if (MountedArena is { } arena && !_scrubTrackNode.IsNone && arena.IsAlive(_scrubTrackNode))
+        {
+            _scrubbing = true;
+            _capturedPointerId = evt.PointerId;
+            arena.SetPointerCapture(_scrubTrackNode, evt.PointerId);
+        }
+        SeekFromScrubPointer(evt);
+    }
+
+    private void HandleScrubPointerMove(RoutedEvent evt)
+    {
+        if (_scrubbing) SeekFromScrubPointer(evt);
+    }
+
+    private void HandleScrubPointerUp(RoutedEvent _) => EndScrub();
+    private void HandleScrubPointerCancel(RoutedEvent _) => EndScrub();
+
+    private void EndScrub()
+    {
+        if (_capturedPointerId >= 0 && MountedArena is { } arena && !_scrubTrackNode.IsNone && arena.IsAlive(_scrubTrackNode))
+        {
+            arena.ReleasePointerCapture(_scrubTrackNode, _capturedPointerId);
+        }
+        _capturedPointerId = -1;
+        _scrubbing = false;
+    }
+
+    private void SeekFromScrubPointer(RoutedEvent evt)
     {
         if (MountedArena is not { } arena || _scrubTrackNode.IsNone || !arena.IsAlive(_scrubTrackNode))
         {

@@ -20,7 +20,9 @@
         <path ref={_canvasNode}
               class="arc-streamgraph-canvas"
               style:width={ResolvedWidth}
-              style:height={ResolvedHeight} />
+              style:height={ResolvedHeight}
+              onPointerMove={HandleCanvasPointerMove}
+              onPointerLeave={HandleCanvasPointerLeave} />
       </div>
       @if (LegendItems.Count > 0) {
         <div class="arc-streamgraph-legend">
@@ -40,6 +42,7 @@
 .arc-streamgraph {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: {token.Space2};
   padding: {token.CardPadding};
   background: {token.Surface};

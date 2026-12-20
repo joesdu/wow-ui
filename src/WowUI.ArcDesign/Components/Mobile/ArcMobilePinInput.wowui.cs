@@ -1,4 +1,5 @@
 using System.Text;
+using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Reactive;
 using WowUI.Style;
@@ -16,6 +17,7 @@ public partial class ArcMobilePinInput : IArcFormStatusTarget, IArcFormDisabledT
 
     private readonly ArcScopedState<int> _activeIndex = new(0);
     private readonly ArcScopedState<bool> _focused = new(false);
+    private NodeId _rootNode = NodeId.None;
 
     /// <summary>Clamped slot count in the supported 4–8 digit range.</summary>
     public int EffectiveLength => Math.Clamp(Length, 4, 8);
@@ -197,6 +199,10 @@ public partial class ArcMobilePinInput : IArcFormStatusTarget, IArcFormDisabledT
         if (Disabled) return;
         _focused.Value = true;
         _activeIndex.Value = Math.Clamp(index, 0, EffectiveLength - 1);
+        if (MountedArena is { } arena && !_rootNode.IsNone && arena.IsAlive(_rootNode))
+        {
+            PortalOverlayManager.TryGetForArena(arena)?.FocusManager?.Focus(_rootNode);
+        }
     }
 
     private void HandleFocus()
@@ -217,15 +223,6 @@ public partial class ArcMobilePinInput : IArcFormStatusTarget, IArcFormDisabledT
         if (Disabled) return;
 
         var key = (VirtualKey)evt.KeyCode;
-        if (key >= VirtualKey.D0 && key <= VirtualKey.D9)
-        {
-            evt.PreventDefault();
-            evt.StopPropagation();
-            var ch = (char)('0' + (key - VirtualKey.D0));
-            EnterDigitAtActive(ch);
-            return;
-        }
-
         switch (key)
         {
             case VirtualKey.Backspace:

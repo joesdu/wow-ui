@@ -20,12 +20,20 @@ public partial class ArcRealtimeStream
 
     private readonly List<double> _samples = new(64);
     private readonly ArcScopedState<int> _revision = new(0);
+    private readonly ArcScopedState<int> _hoveredSample = new(-1);
     private readonly ArcScopedState<int> _themeRevision = new(0);
+    private readonly ArcChartHoverTooltipHost _tooltip = new();
     private NodeId _canvasNode = NodeId.None;
     private uint _lastThemeHash;
 
     /// <summary>Mounted GPU vector canvas node.</summary>
     public NodeId CanvasNode => _canvasNode;
+
+    /// <summary>Hovered index inside <see cref="Samples"/>, or <c>-1</c>.</summary>
+    public int HoveredSampleIndex => _hoveredSample.Value;
+
+    /// <summary>Active floating hover tooltip payload, or <see langword="null"/> when hidden.</summary>
+    public ArcChartTooltipInfo? HoveredTooltip => _tooltip.Current;
 
     /// <summary>Most recently pushed finite sample, or <c>0</c> when empty.</summary>
     public double LatestValue
@@ -121,10 +129,6 @@ public partial class ArcRealtimeStream
         }
 
         _revision.Value = _revision.Peek() + 1;
-        if (MountedArena is { } arena)
-        {
-            SyncVector(arena);
-        }
     }
 
     /// <summary>Clears all buffered samples from the rolling stream.</summary>
@@ -133,16 +137,13 @@ public partial class ArcRealtimeStream
         if (_samples.Count == 0) return;
         _samples.Clear();
         _revision.Value = _revision.Peek() + 1;
-        if (MountedArena is { } arena)
-        {
-            SyncVector(arena);
-        }
     }
 
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
         _revision.Attach(ref disposables);
+        _hoveredSample.Attach(ref disposables);
         _themeRevision.Attach(ref disposables);
     }
 
@@ -161,6 +162,7 @@ public partial class ArcRealtimeStream
             _ = HeightPx;
             _ = Status;
             _ = _revision.Value;
+            _ = _hoveredSample.Value;
             _ = _themeRevision.Value;
 
             var limit = EffectiveMaxPoints;
@@ -182,6 +184,7 @@ public partial class ArcRealtimeStream
 
         disposables.Add(new ActionDisposable(() =>
         {
+            _tooltip.Dispose();
             if (!pathNode.IsNone && arena.IsAlive(pathNode))
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, pathNode);
@@ -228,6 +231,56 @@ public partial class ArcRealtimeStream
         var theme = CurrentTheme;
         var cfg = Config ?? ResolveAmbientThemeContext()?.Provider;
         return ArcChartToken.FromTheme(in theme, cfg, out _);
+    }
+
+    private void HandleCanvasPointerMove(RoutedEvent evt)
+    {
+        var count = _samples.Count;
+        if (count == 0 || MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+        if (!ArcChartHoverTooltipHost.TryGetCanvasLocalPoint(arena, _canvasNode, ResolvedWidth, ResolvedHeight, evt, out var lx, out _))
+        {
+            HandleCanvasPointerLeave();
+            return;
+        }
+
+        var plotW = MathF.Max(12f, ResolvedWidth - PadX * 2f);
+        var cap = EffectiveMaxPoints;
+        var slotOffset = cap - count;
+        var ratio = Math.Clamp((lx - PadX) / plotW, 0f, 1f);
+        var slot = cap > 1 ? (int)MathF.Round(ratio * (cap - 1)) : cap - 1;
+        var sampleIdx = Math.Clamp(slot - slotOffset, 0, count - 1);
+
+        if (_hoveredSample.Peek() != sampleIdx)
+        {
+            _hoveredSample.Value = sampleIdx;
+        }
+
+        var val = _samples[sampleIdx];
+        var token = ResolveCurrentChartToken();
+        var color = ResolveStreamColor(Status, in token);
+        var valText = string.IsNullOrWhiteSpace(Unit)
+            ? ArcChartVectorHelper.FormatCompact(val)
+            : $"{ArcChartVectorHelper.FormatCompact(val)} {Unit}";
+        var info = new ArcChartTooltipInfo(
+            Title: string.Format(CultureInfo.InvariantCulture, "Sample #{0}", sampleIdx + 1),
+            Subtitle: !string.IsNullOrWhiteSpace(Title) ? Title : "Live Stream",
+            Items: [new ArcChartTooltipItem("Value", valText, color)],
+            ViewportX: evt.PointerX,
+            ViewportY: evt.PointerY);
+        _tooltip.Show(arena, RootNode, in token, info);
+    }
+
+    private void HandleCanvasPointerLeave()
+    {
+        if (_hoveredSample.Peek() != -1)
+        {
+            _hoveredSample.Value = -1;
+        }
+        _tooltip.Hide();
     }
 
     private void SyncVector(NodeArena arena)
@@ -324,7 +377,18 @@ public partial class ArcRealtimeStream
                 layers.Add(ArcChartVectorHelper.CreateStrokeLayer(lineBuilder.Build(), w, h, color, token.SeriesStrokeWidth));
             }
 
-            // Live endpoint halo + solid indicator dot
+            // Live endpoint halo + solid indicator dot (or hovered sample crosshair)
+            var hi = _hoveredSample.Value;
+            if (hi >= 0 && hi < pts.Length)
+            {
+                var hPt = pts[hi];
+                var guide = new VectorPathBuilder(4);
+                guide.MoveTo(hPt.X, plotY).LineTo(hPt.X, baselineY);
+                layers.Add(ArcChartVectorHelper.CreateStrokeLayer(guide.Build(), w, h, token.Accent, 1f, opacity: 0.6f));
+                var hDot = new VectorPathBuilder(8);
+                ArcChartVectorHelper.AppendCircle(hDot, hPt.X, hPt.Y, token.MarkerRadius + 1.5f);
+                layers.Add(ArcChartVectorHelper.CreateFillLayer(hDot.Build(), w, h, color, strokeColor: token.Foreground, strokeWidth: 1.5f));
+            }
             var tip = pts[^1];
             var haloBuilder = new VectorPathBuilder(8);
             ArcChartVectorHelper.AppendCircle(haloBuilder, tip.X, tip.Y, token.MarkerRadius + 3f);

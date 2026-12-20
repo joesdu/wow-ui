@@ -30,7 +30,9 @@
               class="arc-beeswarm-canvas"
               style:width={ResolvedWidth}
               style:height={ResolvedHeight}
-              onPointerDown={HandleCanvasPointerDown} />
+              onPointerDown={HandleCanvasPointerDown}
+              onPointerMove={HandleCanvasPointerMove}
+              onPointerLeave={HandleCanvasPointerLeave} />
       </div>
       @if (ShowAxis && HasItems) {
         <div class="arc-beeswarm-axis" style:width={ResolvedWidth}>
@@ -58,6 +60,7 @@
 .arc-beeswarm {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: {token.Space2};
   padding: {token.CardPadding};
   background: {token.Surface};

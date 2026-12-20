@@ -19,11 +19,12 @@
             class:arc-hold-holding={IsHolding}
             class:arc-hold-confirmed={IsConfirmed}
             state:disabled={Disabled}
-            tabindex={Disabled ? -1 : 0}
+            tabindex={Disabled ? (int?)null : 0}
             onPointerDown={HandlePointerDown}
             onPointerUp={HandlePointerUp}
             onPointerLeave={HandlePointerCancel}
             onPointerCancel={HandlePointerCancel}
+            onBlur={HandlePointerCancel}
             onKeyDown={HandleKeyDown}
             onKeyUp={HandleKeyUp}>
       <div ref={_fillNode} class="arc-hold-fill" />

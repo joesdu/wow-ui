@@ -104,6 +104,21 @@ public partial class ArcTimeDial
         var canvas = _dialCanvasNode;
         var scheduler = ReactiveScheduler.Current;
 
+        var stage = _dialStageNode;
+        if (!stage.IsNone && arena.IsAlive(stage))
+        {
+            void OnLostCapture(RoutedEvent _)
+            {
+                _dragging = false;
+                _capturedPointerId = -1;
+            }
+            arena.AddEventListener(stage, EventKind.LostPointerCapture, OnLostCapture);
+            disposables.Add(new ActionDisposable(() =>
+            {
+                if (arena.IsAlive(stage)) arena.RemoveEventListener(stage, EventKind.LostPointerCapture, OnLostCapture);
+            }));
+        }
+
         disposables.Add(new ReactiveEffect(() =>
         {
             _ = Hour;
@@ -242,7 +257,8 @@ public partial class ArcTimeDial
                 StepDown();
                 evt.PreventDefault();
                 break;
-            case VirtualKey.Tab:
+            case VirtualKey.Enter:
+            case VirtualKey.Space:
                 _selectingMinute.Value = !_selectingMinute.Peek();
                 evt.PreventDefault();
                 break;
@@ -271,6 +287,13 @@ public partial class ArcTimeDial
         var face = new VectorPathBuilder(8);
         ArcSpecialVectorHelper.AppendCircle(face, cx, cy, radius);
         layers.Add(ArcSpecialVectorHelper.CreateFillLayer(face.Build(), size, size, token.SurfaceMuted, strokeColor: token.Border, strokeWidth: 1.5f));
+
+        if (Use24Hour && !selectingMin)
+        {
+            var innerRing = new VectorPathBuilder(8);
+            ArcSpecialVectorHelper.AppendCircle(innerRing, cx, cy, radius * 0.60f);
+            layers.Add(ArcSpecialVectorHelper.CreateStrokeLayer(innerRing.Build(), size, size, token.BorderStrong, 1f, opacity: 0.45f));
+        }
 
         // 12 major ticks + 48 minor ticks
         var majorTicks = new VectorPathBuilder(24);

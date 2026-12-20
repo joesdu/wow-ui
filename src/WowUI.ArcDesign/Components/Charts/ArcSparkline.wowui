@@ -19,7 +19,9 @@
       <path ref={_canvasNode}
             class="arc-sparkline-canvas"
             style:width={ResolvedWidth}
-            style:height={ResolvedHeight} />
+            style:height={ResolvedHeight}
+            onPointerMove={HandleCanvasPointerMove}
+            onPointerLeave={HandleCanvasPointerLeave} />
     </div>
   );
 }

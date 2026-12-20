@@ -22,6 +22,7 @@ public partial class ArcLazyValueField : IArcFormStatusTarget, IArcFormDisabledT
     private NodeId _inputNode = NodeId.None;
     private string _lastCommittedValue = string.Empty;
     private bool _suppressModelSync;
+    private bool _suppressBlurCommit;
 
     /// <summary>Underlying text editing model holding the live draft text.</summary>
     public TextEditModel EditModel => _editModel;
@@ -231,6 +232,11 @@ public partial class ArcLazyValueField : IArcFormStatusTarget, IArcFormDisabledT
     {
         _focused.Value = false;
         _editModel.EndComposition();
+        if (_suppressBlurCommit)
+        {
+            _suppressBlurCommit = false;
+            return;
+        }
         if (CommitOnBlur && Dirty)
         {
             _ = Save();
@@ -275,14 +281,21 @@ public partial class ArcLazyValueField : IArcFormStatusTarget, IArcFormDisabledT
         ArcTextEditHelper.MoveCaretFromPointer(arena, _inputNode, _editModel, _textMeasurer, evt, IsShowingPlaceholder, ReadOnly);
     }
 
+    private void HandleActionPointerDown(RoutedEvent _)
+    {
+        _suppressBlurCommit = true;
+    }
+
     private void HandleSaveClick(RoutedEvent evt)
     {
+        _suppressBlurCommit = false;
         evt.StopPropagation();
         _ = Save();
     }
 
     private void HandleRevertClick(RoutedEvent evt)
     {
+        _suppressBlurCommit = false;
         evt.StopPropagation();
         Revert();
     }

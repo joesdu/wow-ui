@@ -25,7 +25,9 @@
         <path ref={_canvasNode}
               class="arc-line-canvas"
               style:width={ResolvedWidth}
-              style:height={ResolvedHeight} />
+              style:height={ResolvedHeight}
+              onPointerMove={HandleCanvasPointerMove}
+              onPointerLeave={HandleCanvasPointerLeave} />
       </div>
       @if (ShowLegend && LegendItems.Count > 0) {
         <div class="arc-line-legend">
@@ -48,6 +50,7 @@
 .arc-line-chart {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: {token.Space3};
   padding: {token.CardPadding};
   background: {token.Surface};

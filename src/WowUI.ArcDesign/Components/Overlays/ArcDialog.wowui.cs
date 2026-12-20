@@ -96,8 +96,23 @@ public partial class ArcDialog
         }
     }
 
-    /// <summary>Invokes the dialog confirmation callback.</summary>
-    public void Confirm() => OnConfirm?.Invoke();
+    /// <summary>Invokes the dialog confirmation callback (closing automatically when no external handler intercepts it).</summary>
+    public void Confirm()
+    {
+        if (OnConfirm is not null)
+        {
+            OnConfirm.Invoke();
+            return;
+        }
+
+        CloseOverlayCore();
+        var wasOpen = Open;
+        Open = false;
+        if (wasOpen)
+        {
+            OnOpenChange?.Invoke(false);
+        }
+    }
 
     /// <summary>Closes the dialog and invokes <see cref="OnCancel"/> and <see cref="OnOpenChange"/>.</summary>
     public void Cancel()
@@ -198,7 +213,7 @@ public partial class ArcDialog
         }
 
         var theme = CurrentTheme;
-        var global = ResolveArcToken(in theme, Config, out _);
+        var global = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
         var token = ArcOverlayToken.FromGlobal(in global);
         _scrimBg = token.ScrimBg;
         var cache = ResolveStyleCache();

@@ -53,6 +53,7 @@ public partial class ArcColorPicker
     private bool _draggingHue;
     private bool _draggingAlpha;
     private bool _hasExplicitValue;
+    private uint _lastObservedPacked;
 
     /// <summary>When true, displays the formatted hex text alongside the swatch in the trigger.</summary>
     public bool ShowHexText { get; set; } = true;
@@ -485,6 +486,7 @@ public partial class ArcColorPicker
     {
         AttachArena(ctx.Arena);
         _hasExplicitValue = Value.Packed != 0u;
+        _lastObservedPacked = Value.Packed;
         SyncHsvFromColor(EffectiveColor);
         _hue.Attach(ref disposables);
         _sat.Attach(ref disposables);
@@ -497,6 +499,17 @@ public partial class ArcColorPicker
     {
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
+
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var nextVal = Value;
+            if (nextVal.Packed != _lastObservedPacked)
+            {
+                _lastObservedPacked = nextVal.Packed;
+                _hasExplicitValue = nextVal.Packed != 0u;
+                SyncHsvFromColor(EffectiveColor);
+            }
+        }, scheduler));
 
         disposables.Add(new ReactiveEffect(() =>
         {

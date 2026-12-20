@@ -17,6 +17,7 @@ public partial class ArcRating
     internal readonly record struct RatingStarView(int Index, bool IsFull, bool IsHalf, ColorRgba Color);
 
     private readonly ArcScopedState<float?> _hoverValue = new(null);
+    private readonly ArcScopedState<int> _themeVersion = new(0);
 
     /// <summary>True when either <see cref="Disabled"/> or the ambient <see cref="ArcThemeProvider"/> is disabled.</summary>
     public bool EffectiveDisabled => Disabled || AmbientDisabled;
@@ -41,6 +42,7 @@ public partial class ArcRating
     {
         get
         {
+            _ = _themeVersion.Value;
             var count = Math.Max(1, Max);
             var shown = DisplayValue;
             var token = ArcToggleToken.FromAlias(CurrentTheme.Alias);
@@ -83,6 +85,7 @@ public partial class ArcRating
     {
         AttachArena(ctx.Arena);
         _hoverValue.Attach(ref disposables);
+        _themeVersion.Attach(ref disposables);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
@@ -116,6 +119,10 @@ public partial class ArcRating
         var patch = config?.GlobalTokenOverride ?? default;
         var token = ArcToggleToken.FromAlias(theme.Alias, in patch);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patch.GetHash());
+        if (IsMountedAlive)
+        {
+            _themeVersion.Value = _themeVersion.Peek() + 1;
+        }
     }
 
     private float ResolveStarValueFromPointer(int starIndex, RoutedEvent evt)
