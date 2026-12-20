@@ -139,7 +139,18 @@ public sealed class PieChart : ChartCanvasBase
             var hitR = MathF.Max(10f, MathF.Min((outerR - innerR) * 0.45f, outerR * (float)(fraction * Math.PI)));
             var formatted = $"{LinearScale.FormatValue(value)} ({FormatPercent(fraction)})";
             var tooltip = new ChartTooltipInfo(category, category, formatted, hx, hy);
-            context.AddPointHitRegion(hx, hy, hitR, tooltip, category);
+            context.AddPolarHitRegion(
+                polar.CenterX,
+                polar.CenterY,
+                innerR,
+                outerR,
+                currentAngle + effectivePad * 0.5f,
+                sweep,
+                hx,
+                hy,
+                hitR,
+                tooltip,
+                category);
 
             currentAngle += rawSweep;
         }

@@ -247,7 +247,7 @@ public sealed class SankeyChart : ChartCanvasBase
             var midX = (x0 + x1) * 0.5f;
             var midY = (y0Top + y0Bot + y1Top + y1Bot) * 0.25f;
             var tip = new ChartTooltipInfo($"{nodeNames[src]} -> {nodeNames[dst]}", "Flow", LinearScale.FormatValue(val), midX, midY);
-            context.AddPointHitRegion(midX, midY, MathF.Max(8f, ribbonH * 0.5f), tip, nodeNames[src]);
+            context.AddSankeyRibbonHitRegion(x0, y0Top, y0Bot, x1, y1Top, y1Bot, midX, midY, MathF.Max(8f, ribbonH * 0.5f), tip, nodeNames[src]);
         }
 
         // Emit vertical node bars

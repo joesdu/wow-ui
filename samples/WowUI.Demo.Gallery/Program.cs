@@ -357,10 +357,36 @@ static int RunClickSmoke(WowUIDesktopSession session, Win32NativeWindow window, 
         if (gallery.Modal.Open) { Console.Error.WriteLine("[ClickSmoke FAIL] Confirm inside Modal did not close Modal."); result = 1; }
     }
 
-    // 2. Switch top-level Ecosystem AntTabs: Charts (all 4 sub-tabs) -> Web3 -> Ant Design X -> Dark Mode -> Core
+    // 2. Switch top-level Ecosystem AntTabs: Charts (all 4 sub-tabs + scrolled hover tooltip!) -> Web3 -> Ant Design X -> Dark Mode -> Core
     SendRealWin32Click(gallery.EcosystemTabs!.GetTabHeaderNode("charts"), "EcosystemTab:Charts");
     if (gallery.ActivePage != GalleryPage.Charts) { Console.Error.WriteLine("[ClickSmoke FAIL] Ecosystem tab did not switch to Charts."); result = 1; }
-    SaveShot("tab-02-charts-basic-light.bmp");
+    // Verify real Win32 pointer hover tooltip on LineChart (snapped off-vertex) AND scrolled BarChart
+    if (gallery.ChartLine is { } lineChart && lineChart.HitRegions.Count > 1)
+    {
+        var lineVp = OverlayPositioner.ComputeNodeViewportRect(arena, lineChart.CanvasNode);
+        var pt = lineChart.HitRegions[1].Tooltip;
+        var hoverLp = PackClientPoint(lineVp.X + pt.AnchorX + 6f, lineVp.Y + pt.AnchorY + 32f);
+        _ = window.SendNativeMessage(Win32InputDecoder.WmMouseMove, 0, hoverLp);
+        RenderFrames(3);
+        if (lineChart.ActiveTooltip.Value is null) { Console.Error.WriteLine("[ClickSmoke FAIL] LineChart hover snap did not activate tooltip."); result = 1; }
+    }
+    SaveShot("tab-02-charts-basic-hover-light.bmp");
+
+    // Scroll down to BarChart & AreaChart and verify scrolled viewport hover tooltip!
+    gallery.ContentScrollView?.ScrollTo(0f, 360f, animated: false);
+    RenderFrames(3);
+    if (gallery.ChartBar is { } barChart && barChart.HitRegions.Count > 0)
+    {
+        var barVp = OverlayPositioner.ComputeNodeViewportRect(arena, barChart.CanvasNode);
+        var hr = barChart.HitRegions[0];
+        var hoverLp = PackClientPoint(barVp.X + hr.X + hr.Width * 0.5f, barVp.Y + hr.Y + hr.Height * 0.5f);
+        _ = window.SendNativeMessage(Win32InputDecoder.WmMouseMove, 0, hoverLp);
+        RenderFrames(3);
+        if (barChart.ActiveTooltip.Value is null) { Console.Error.WriteLine("[ClickSmoke FAIL] Scrolled BarChart hover did not activate tooltip."); result = 1; }
+    }
+    SaveShot("tab-02b-charts-scrolled-hover-light.bmp");
+    gallery.ContentScrollView?.ScrollTo(0f, 0f, animated: false);
+    RenderFrames(2);
 
     SendRealWin32Click(gallery.ChartsTabs!.GetTabHeaderNode("stats"), "ChartsSubTab:Stats");
     if (gallery.ChartsTabs.ActiveKey != "stats") { Console.Error.WriteLine("[ClickSmoke FAIL] Charts sub-tab did not switch to stats."); result = 1; }

@@ -58,6 +58,9 @@ public sealed class AreaChart : ChartCanvasBase
     }
 
     /// <inheritdoc />
+    protected override ChartHoverSnapMode HoverSnapMode => ChartHoverSnapMode.NearestXInPlot;
+
+    /// <inheritdoc />
     protected override void BuildChart(ChartRenderContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -204,7 +207,7 @@ public sealed class AreaChart : ChartCanvasBase
                     LinearScale.FormatValue(matrix[c, s]),
                     px,
                     py);
-                context.AddPointHitRegion(px, py, 9f, tooltip, visibleSeries[s].Name);
+                context.AddPointHitRegion(px, py, 12f, tooltip, visibleSeries[s].Name);
             }
         }
     }

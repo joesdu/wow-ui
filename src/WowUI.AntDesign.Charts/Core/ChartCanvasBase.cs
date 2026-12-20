@@ -16,6 +16,7 @@ public sealed class ChartRenderContext
 {
     private readonly List<VectorPathLayer> _layers = new(32);
     private readonly List<ChartHitRegion> _hitRegions = new(32);
+    private readonly List<ChartHitShape> _hitShapes = new(16);
     private readonly List<ChartLegendItem> _legendItems = new(8);
     private readonly HashSet<string> _registeredLegendKeys = new(StringComparer.Ordinal);
     private readonly List<string> _xAxisLabels = new(12);
@@ -130,6 +131,66 @@ public sealed class ChartRenderContext
         AddHitRegion(new ChartHitRegion(cx - r, cy - r, r * 2f, r * 2f, tooltip, seriesKey));
     }
 
+    /// <summary>
+    /// Appends an exact polar annular sector hit region covering every pixel inside
+    /// <c>[innerRadius, outerRadius]</c> and <c>[startAngleDeg, startAngleDeg + sweepAngleDeg]</c>,
+    /// while preserving a midpoint <see cref="ChartHitRegion"/> bounding box for deterministic inspection.
+    /// </summary>
+    public void AddPolarHitRegion(
+        float centerX,
+        float centerY,
+        float innerRadius,
+        float outerRadius,
+        float startAngleDeg,
+        float sweepAngleDeg,
+        float anchorX,
+        float anchorY,
+        float fallbackRadius,
+        ChartTooltipInfo tooltip,
+        string seriesKey)
+    {
+        var r = MathF.Max(6f, fallbackRadius);
+        var idx = _hitRegions.Count;
+        AddHitRegion(new ChartHitRegion(anchorX - r, anchorY - r, r * 2f, r * 2f, tooltip, seriesKey));
+        if (_hitRegions.Count > idx)
+        {
+            _hitShapes.Add(ChartHitShape.CreatePolar(
+                idx,
+                centerX,
+                centerY,
+                MathF.Max(0f, innerRadius),
+                MathF.Max(innerRadius + 2f, outerRadius),
+                startAngleDeg,
+                sweepAngleDeg));
+        }
+    }
+
+    /// <summary>
+    /// Appends an exact cubic-interpolated Sankey ribbon hit region spanning from <paramref name="x0"/>
+    /// to <paramref name="x1"/> while preserving a midpoint <see cref="ChartHitRegion"/>.
+    /// </summary>
+    public void AddSankeyRibbonHitRegion(
+        float x0,
+        float y0Top,
+        float y0Bot,
+        float x1,
+        float y1Top,
+        float y1Bot,
+        float anchorX,
+        float anchorY,
+        float fallbackRadius,
+        ChartTooltipInfo tooltip,
+        string seriesKey)
+    {
+        var r = MathF.Max(6f, fallbackRadius);
+        var idx = _hitRegions.Count;
+        AddHitRegion(new ChartHitRegion(anchorX - r, anchorY - r, r * 2f, r * 2f, tooltip, seriesKey));
+        if (_hitRegions.Count > idx)
+        {
+            _hitShapes.Add(ChartHitShape.CreateRibbon(idx, x0, y0Top, y0Bot, x1, y1Top, y1Bot));
+        }
+    }
+
     /// <summary>Appends a horizontal axis tick label.</summary>
     public void AddXAxisLabel(string label)
     {
@@ -184,6 +245,8 @@ public sealed class ChartRenderContext
 
     internal ChartHitRegion[] ToHitRegionArray() => _hitRegions.Count == 0 ? [] : _hitRegions.ToArray();
 
+    internal ChartHitShape[] ToHitShapeArray() => _hitShapes.Count == 0 ? [] : _hitShapes.ToArray();
+
     internal ChartLegendItem[] ToLegendArray() => _legendItems.Count == 0 ? [] : _legendItems.ToArray();
 
     internal string[] ToXAxisLabelArray() => _xAxisLabels.Count == 0 ? [] : _xAxisLabels.ToArray();
@@ -191,6 +254,96 @@ public sealed class ChartRenderContext
     internal string[] ToYAxisLabelArray() => _yAxisLabels.Count == 0 ? [] : _yAxisLabels.ToArray();
 
     internal ChartTextAnnotation[] ToTextAnnotationArray() => _textAnnotations.Count == 0 ? [] : _textAnnotations.ToArray();
+}
+
+/// <summary>Optional nearest-point pointer hover snapping strategy used by <see cref="ChartCanvasBase.HandlePointerMove"/>.</summary>
+public enum ChartHoverSnapMode : byte
+{
+    /// <summary>Require the pointer to fall strictly inside a registered <see cref="ChartHitRegion"/> or exact polar/ribbon shape.</summary>
+    ExactOnly = 0,
+    /// <summary>Snap to the nearest category X column (and nearest Y series within that column) while hovering inside the plot area.</summary>
+    NearestXInPlot = 1,
+    /// <summary>Snap to the nearest hit region center within <see cref="ChartCanvasBase.HoverSnapRadius"/> while hovering inside the plot area.</summary>
+    NearestPointInPlot = 2
+}
+
+internal enum ChartHitShapeKind : byte
+{
+    PolarSector = 0,
+    SankeyRibbon = 1
+}
+
+internal readonly record struct ChartHitShape(
+    ChartHitShapeKind Kind,
+    int RegionIndex,
+    float A,
+    float B,
+    float C,
+    float D,
+    float E,
+    float F)
+{
+    public static ChartHitShape CreatePolar(int regionIndex, float cx, float cy, float innerR, float outerR, float startDeg, float sweepDeg)
+        => new(ChartHitShapeKind.PolarSector, regionIndex, cx, cy, innerR, outerR, startDeg, sweepDeg);
+
+    public static ChartHitShape CreateRibbon(int regionIndex, float x0, float y0Top, float y0Bot, float x1, float y1Top, float y1Bot)
+        => new(ChartHitShapeKind.SankeyRibbon, regionIndex, x0, y0Top, y0Bot, x1, y1Top, y1Bot);
+
+    public bool Contains(float px, float py)
+    {
+        if (Kind == ChartHitShapeKind.PolarSector)
+        {
+            var dx = px - A;
+            var dy = py - B;
+            var distSq = dx * dx + dy * dy;
+            var minR = MathF.Max(0f, C - 2f);
+            var maxR = D + 2f;
+            if (distSq < minR * minR || distSq > maxR * maxR)
+            {
+                return false;
+            }
+
+            if (MathF.Abs(F) >= 359.5f)
+            {
+                return true;
+            }
+
+            var angleDeg = MathF.Atan2(dy, dx) * (180f / MathF.PI);
+            var sweep = F;
+            var start = E;
+            if (sweep < 0f)
+            {
+                start += sweep;
+                sweep = -sweep;
+            }
+
+            var delta = (angleDeg - start) % 360f;
+            if (delta < 0f)
+            {
+                delta += 360f;
+            }
+
+            return delta <= sweep + 1.2f;
+        }
+
+        // SankeyRibbon: A=x0, B=y0Top, C=y0Bot, D=x1, E=y1Top, F=y1Bot
+        var minX = MathF.Min(A, D);
+        var maxX = MathF.Max(A, D);
+        if (px < minX - 2f || px > maxX + 2f)
+        {
+            return false;
+        }
+
+        var spanX = D - A;
+        var t = MathF.Abs(spanX) > 1e-4f ? Math.Clamp((px - A) / spanX, 0f, 1f) : 0.5f;
+        // Smooth cubic Hermite interpolation closely matching the rendered cubic Bezier ribbon.
+        var s = t * t * (3f - 2f * t);
+        var topY = B + (E - B) * s;
+        var botY = C + (F - C) * s;
+        var lo = MathF.Min(topY, botY) - 4f;
+        var hi = MathF.Max(topY, botY) + 4f;
+        return py >= lo && py <= hi;
+    }
 }
 
 /// <summary>
@@ -231,6 +384,7 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
     private bool _hasExplicitPatch;
     private VectorPathLayer[] _lastRenderedLayers = [];
     private ChartHitRegion[] _hitRegions = [];
+    private ChartHitShape[] _hitShapes = [];
     private NodeId _canvasNode = NodeId.None;
 
     /// <inheritdoc />
@@ -422,16 +576,38 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
         }
     }
 
+    /// <summary>Hover snapping strategy used by <see cref="HandlePointerMove"/> when the pointer is near plot elements.</summary>
+    protected virtual ChartHoverSnapMode HoverSnapMode => ChartHoverSnapMode.ExactOnly;
+
+    /// <summary>Maximum distance in logical pixels used by <see cref="ChartHoverSnapMode.NearestPointInPlot"/>.</summary>
+    protected virtual float HoverSnapRadius => 32f;
+
     /// <summary>
     /// Deterministically hit-tests (<paramref name="canvasX"/>, <paramref name="canvasY"/>) in reverse paint order
-    /// (topmost layer wins) and returns the matching <see cref="ChartHitRegion"/>, or <see langword="null"/>.
+    /// (topmost layer wins), honoring exact polar sector and Sankey ribbon shapes when registered, and returns the
+    /// matching <see cref="ChartHitRegion"/>, or <see langword="null"/>.
     /// </summary>
     public ChartHitRegion? HitTest(float canvasX, float canvasY)
     {
         var regions = _hitRegions;
+        var shapes = _hitShapes;
         for (var i = regions.Length - 1; i >= 0; i--)
         {
-            if (regions[i].Contains(canvasX, canvasY))
+            var hasExactShape = false;
+            for (var s = shapes.Length - 1; s >= 0; s--)
+            {
+                if (shapes[s].RegionIndex == i)
+                {
+                    hasExactShape = true;
+                    if (shapes[s].Contains(canvasX, canvasY))
+                    {
+                        return regions[i];
+                    }
+                    break;
+                }
+            }
+
+            if (!hasExactShape && regions[i].Contains(canvasX, canvasY))
             {
                 return regions[i];
             }
@@ -440,13 +616,80 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
         return null;
     }
 
-    /// <summary>Updates <see cref="ActiveTooltip"/> by hit-testing (<paramref name="canvasX"/>, <paramref name="canvasY"/>).</summary>
+    /// <summary>Updates <see cref="ActiveTooltip"/> by hit-testing (<paramref name="canvasX"/>, <paramref name="canvasY"/>) with optional plot hover snapping.</summary>
     public ChartTooltipInfo? HandlePointerMove(float canvasX, float canvasY)
     {
-        var hit = HitTest(canvasX, canvasY);
+        var hit = HitTest(canvasX, canvasY) ?? FindHoverSnapRegion(canvasX, canvasY);
         var tooltip = hit?.Tooltip;
         ActiveTooltip.Value = tooltip;
         return tooltip;
+    }
+
+    private ChartHitRegion? FindHoverSnapRegion(float canvasX, float canvasY)
+    {
+        var mode = HoverSnapMode;
+        var regions = _hitRegions;
+        if (mode == ChartHoverSnapMode.ExactOnly || regions.Length == 0)
+        {
+            return null;
+        }
+
+        var plot = _plotBoundsSig.Peek();
+        const float pad = 10f;
+        if (canvasX < plot.Left - pad || canvasX > plot.Right + pad || canvasY < plot.Top - pad || canvasY > plot.Bottom + pad)
+        {
+            return null;
+        }
+
+        if (mode == ChartHoverSnapMode.NearestXInPlot)
+        {
+            var bestDx = float.PositiveInfinity;
+            var bestDy = float.PositiveInfinity;
+            var bestIdx = -1;
+            var maxDx = MathF.Max(28f, plot.Width * 0.35f);
+
+            for (var i = 0; i < regions.Length; i++)
+            {
+                var r = regions[i];
+                var cx = r.X + r.Width * 0.5f;
+                var cy = r.Y + r.Height * 0.5f;
+                var dx = MathF.Abs(canvasX - cx);
+                var dy = MathF.Abs(canvasY - cy);
+                if (dx > maxDx)
+                {
+                    continue;
+                }
+
+                // Prefer the closest X category column; within 6px of the same column, pick the series closest vertically.
+                if (dx + 6f < bestDx || (MathF.Abs(dx - bestDx) <= 6f && dy < bestDy))
+                {
+                    bestDx = dx;
+                    bestDy = dy;
+                    bestIdx = i;
+                }
+            }
+
+            return bestIdx >= 0 ? regions[bestIdx] : null;
+        }
+
+        var maxDist = MathF.Max(12f, HoverSnapRadius);
+        var maxDistSq = maxDist * maxDist;
+        var nearestDistSq = float.PositiveInfinity;
+        var nearestIdx = -1;
+        for (var i = 0; i < regions.Length; i++)
+        {
+            var r = regions[i];
+            var dx = canvasX - (r.X + r.Width * 0.5f);
+            var dy = canvasY - (r.Y + r.Height * 0.5f);
+            var distSq = dx * dx + dy * dy;
+            if (distSq <= maxDistSq && distSq < nearestDistSq)
+            {
+                nearestDistSq = distSq;
+                nearestIdx = i;
+            }
+        }
+
+        return nearestIdx >= 0 ? regions[nearestIdx] : null;
     }
 
     /// <summary>Clears <see cref="ActiveTooltip"/> when the pointer leaves the chart canvas.</summary>
@@ -509,6 +752,7 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
 
         var layers = ctx.ToLayerArray();
         var hitRegions = ctx.ToHitRegionArray();
+        var hitShapes = ctx.ToHitShapeArray();
         var legendItems = ctx.ToLegendArray();
         var xLabels = ctx.ToXAxisLabelArray();
         var yLabels = ctx.ToYAxisLabelArray();
@@ -519,6 +763,7 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
 
         _lastRenderedLayers = layers;
         _hitRegions = hitRegions;
+        _hitShapes = hitShapes;
 
         _ = ReactiveScheduler.RunUntracked(() =>
         {
@@ -818,7 +1063,7 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
 
             arena.AddEventListener(node, EventKind.PointerMove, e =>
             {
-                var (lx, ly) = ToLocalCoords(arena, node, e.PointerX, e.PointerY);
+                var (lx, ly) = ToLocalCoords(arena, node, owner.Width, owner.Height, e.PointerX, e.PointerY);
                 owner.HandlePointerMove(lx, ly);
             });
 
@@ -829,21 +1074,34 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
 
             arena.AddEventListener(node, EventKind.Click, e =>
             {
-                var (lx, ly) = ToLocalCoords(arena, node, e.PointerX, e.PointerY);
+                var (lx, ly) = ToLocalCoords(arena, node, owner.Width, owner.Height, e.PointerX, e.PointerY);
                 owner.HandleCanvasClick(lx, ly);
             });
 
             return node;
         }
 
-        private static (float X, float Y) ToLocalCoords(NodeArena arena, NodeId node, float pointerX, float pointerY)
+        private static (float X, float Y) ToLocalCoords(
+            NodeArena arena,
+            NodeId node,
+            float canvasWidth,
+            float canvasHeight,
+            float pointerX,
+            float pointerY)
         {
             if (arena.IsAlive(node))
             {
-                var box = arena.GetBoxModel(node).ContentBox;
-                if (box.Width > 0f && box.Height > 0f)
+                var vpBorder = OverlayPositioner.ComputeNodeViewportRect(arena, node);
+                var model = arena.GetBoxModel(node);
+                var vpContentX = vpBorder.X + (model.ContentBox.X - model.BorderBox.X);
+                var vpContentY = vpBorder.Y + (model.ContentBox.Y - model.BorderBox.Y);
+                var vpContentW = model.ContentBox.Width > 0f ? model.ContentBox.Width : vpBorder.Width;
+                var vpContentH = model.ContentBox.Height > 0f ? model.ContentBox.Height : vpBorder.Height;
+                if (vpContentW > 0f && vpContentH > 0f)
                 {
-                    return (pointerX - box.X, pointerY - box.Y);
+                    var localX = (pointerX - vpContentX) * (MathF.Max(1f, canvasWidth) / vpContentW);
+                    var localY = (pointerY - vpContentY) * (MathF.Max(1f, canvasHeight) / vpContentH);
+                    return (localX, localY);
                 }
             }
 
@@ -1067,11 +1325,12 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
                 }
                 left = Math.Clamp(left, 4f, MathF.Max(4f, canvasW - estTipW - 4f));
                 var top = Math.Clamp(tip.AnchorY - estTipH - 8f, 4f, MathF.Max(4f, canvasH - estTipH - 4f));
+                var maxLeftPct = Math.Clamp((canvasW - MathF.Min(estTipW, canvasW * 0.7f) - 4f) / canvasW * 100f, 1f, 84f);
 
                 ref var tipExt = ref LayoutStyleTable.Edit(arena, tipNode);
                 tipExt.Position = PositionType.Absolute;
-                tipExt.InsetLeft = LayoutLength.Percent(Math.Clamp(left / canvasW * 100f, 1f, 65f));
-                tipExt.InsetTop = LayoutLength.Percent(Math.Clamp(top / canvasH * 100f, 2f, 80f));
+                tipExt.InsetLeft = LayoutLength.Percent(Math.Clamp(left / canvasW * 100f, 1f, maxLeftPct));
+                tipExt.InsetTop = LayoutLength.Percent(Math.Clamp(top / canvasH * 100f, 2f, 82f));
                 tipExt.SetZIndex(20);
                 arena.MarkDirty(tipNode, DirtyFlags.Layout | DirtyFlags.Paint);
             }, scheduler));

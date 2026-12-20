@@ -109,6 +109,12 @@ public sealed class DotMapChart : ChartCanvasBase
     }
 
     /// <inheritdoc />
+    protected override ChartHoverSnapMode HoverSnapMode => ChartHoverSnapMode.NearestPointInPlot;
+
+    /// <inheritdoc />
+    protected override float HoverSnapRadius => 28f;
+
+    /// <inheritdoc />
     protected override (float Left, float Top, float Right, float Bottom) GetPlotPadding() => (10f, 10f, 10f, 10f);
 
     /// <inheritdoc />
@@ -266,7 +272,7 @@ public sealed class DotMapChart : ChartCanvasBase
                 : pt.Label!;
             var detail = string.Create(CultureInfo.InvariantCulture, $"{LinearScale.FormatValue(val)} ({pt.Latitude:0.#}°, {pt.Longitude:0.#}°)");
             var tip = new ChartTooltipInfo(title, cat, detail, sx, sy);
-            context.AddPointHitRegion(sx, sy, MathF.Max(8f, r + 3f), tip, cat);
+            context.AddPointHitRegion(sx, sy, MathF.Max(12f, r + 4f), tip, cat);
         }
     }
 }

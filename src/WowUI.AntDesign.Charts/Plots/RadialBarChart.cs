@@ -144,7 +144,19 @@ public sealed class RadialBarChart : ChartCanvasBase
             var midAngle = startDeg + sweep * 0.5f;
             var (hx, hy) = polar.ToCartesianDegrees(midAngle, r);
             var tip = new ChartTooltipInfo(cat, cat, LinearScale.FormatValue(val), hx, hy);
-            context.AddPointHitRegion(hx, hy, MathF.Max(8f, strokeW * 0.8f), tip, cat);
+            var halfBand = MathF.Max(5f, strokeW * 0.65f);
+            context.AddPolarHitRegion(
+                polar.CenterX,
+                polar.CenterY,
+                MathF.Max(0f, r - halfBand),
+                r + halfBand,
+                startDeg,
+                MathF.Max(6f, sweep),
+                hx,
+                hy,
+                MathF.Max(8f, strokeW * 0.8f),
+                tip,
+                cat);
         }
     }
 }

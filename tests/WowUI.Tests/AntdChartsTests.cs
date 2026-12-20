@@ -1694,6 +1694,166 @@ public sealed class AntdChartsTests
         Assert.Equal(0, VectorPathTable.TryGetFor(arena)?.Count ?? 0);
     }
 
+    [Fact]
+    public void ChartTooltips_ScrolledViewportCoords_PolarSectors_SankeyRibbons_AndLineSnap_AllRespond()
+    {
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var arena = new NodeArena();
+        var root = CreateRootNode(arena, 800f, 600f);
+        var styleCache = new StyleSheetCache();
+        var layout = new FlexLayoutEngine();
+
+        // 1. Scrolled ScrollView viewport pointer coordinates must resolve accurately via OverlayPositioner
+        var scrollNode = arena.CreateNode(ElementTag.ScrollView, "TestChartScroll");
+        ref var scrollSpec = ref arena.GetLayoutSpec(scrollNode);
+        scrollSpec.Width = 640f;
+        scrollSpec.Height = 400f;
+        scrollSpec.HasExplicitWidth = true;
+        scrollSpec.HasExplicitHeight = true;
+        arena.AppendChild(root, scrollNode);
+
+        using var scroller = new ScrollViewController(arena, scrollNode, ScrollPhysicsProfile.DesktopSmooth, OverflowMode.Hidden, OverflowMode.Scroll);
+
+        var spacer = arena.CreateNode(ElementTag.Div, "ScrollSpacer");
+        ref var spacerSpec = ref arena.GetLayoutSpec(spacer);
+        spacerSpec.Height = 420f;
+        spacerSpec.HasExplicitHeight = true;
+        arena.AppendChild(scrollNode, spacer);
+
+        using var scrolledCol = new ColumnChart
+        {
+            Title = "Scrolled Column",
+            Width = 480f,
+            Height = 240f,
+            Data = SampleMultiSeriesData
+        };
+        scrolledCol.Mount(arena, scrollNode);
+        scrolledCol.ApplyTheme(arena, in LightTheme, styleCache);
+        DrainScheduler(scheduler);
+        layout.ComputeLayout(arena, root, 800f, 600f);
+
+        scroller.ScrollTo(0f, 360f, animated: false);
+        layout.ComputeLayout(arena, root, 800f, 600f);
+
+        var firstBar = scrolledCol.HitRegions[0];
+        var vpBorder = OverlayPositioner.ComputeNodeViewportRect(arena, scrolledCol.CanvasNode);
+        var vpX = vpBorder.X + firstBar.X + firstBar.Width * 0.5f;
+        var vpY = vpBorder.Y + firstBar.Y + firstBar.Height * 0.5f;
+        // Sanity check: viewport Y must differ from raw un-scrolled layout Y by ~360px
+        Assert.True(arena.GetBoxModel(scrolledCol.CanvasNode).BorderBox.Y - vpBorder.Y > 300f);
+
+        _ = arena.DispatchEvent(new RoutedEvent(EventKind.PointerMove, scrolledCol.CanvasNode)
+        {
+            PointerX = vpX,
+            PointerY = vpY
+        });
+        DrainScheduler(scheduler);
+        Assert.NotNull(scrolledCol.ActiveTooltip.Value);
+        Assert.Equal(firstBar.Tooltip.Title, scrolledCol.ActiveTooltip.Value!.Title);
+        scrolledCol.Unmount(arena);
+
+        // 2. Polar exact sector hit-testing: PieChart, RoseChart, RadialBarChart, SunburstChart
+        using (var pie = new PieChart { Width = 400f, Height = 260f, InnerRadius = 0.45f, Data = SampleCategoryData })
+        {
+            pie.Mount(arena, root);
+            DrainScheduler(scheduler);
+            // Probe near the start edge (15 degrees past -90 deg = -75 deg) of the first slice ("Desktop", ~153 deg sweep)
+            var cx = 200f;
+            var cy = 130f;
+            var r = MathF.Min(400f - 16f, 260f - 16f) * 0.5f * 0.8f * 0.72f;
+            var rad = -75f * (MathF.PI / 180f);
+            var hit = pie.HitTest(cx + r * MathF.Cos(rad), cy + r * MathF.Sin(rad));
+            Assert.NotNull(hit);
+            Assert.Equal("Desktop", hit!.Value.SeriesKey);
+            pie.Unmount(arena);
+        }
+
+        using (var radial = new RadialBarChart { Width = 400f, Height = 260f, Data = SampleCategoryData })
+        {
+            radial.Mount(arena, root);
+            DrainScheduler(scheduler);
+            // First arc ("Desktop", full 270 deg sweep from -90 deg to +180 deg) probed at -60 deg (far from +45 deg midpoint!)
+            var plotW = 400f - 16f;
+            var plotH = 260f - 16f;
+            var outerR = MathF.Max(18f, MathF.Min(plotW, plotH) * 0.46f);
+            var innerR = outerR * 0.25f;
+            var stepR = (outerR - innerR) / SampleCategoryData.Length;
+            var r0 = innerR + 0.5f * stepR;
+            var rad = -60f * (MathF.PI / 180f);
+            var hit = radial.HitTest(200f + r0 * MathF.Cos(rad), 130f + r0 * MathF.Sin(rad));
+            Assert.NotNull(hit);
+            Assert.Equal("Desktop", hit!.Value.SeriesKey);
+            radial.Unmount(arena);
+        }
+
+        using (var rose = new RoseChart { Width = 400f, Height = 260f, Data = SampleCategoryData })
+        {
+            rose.Mount(arena, root);
+            DrainScheduler(scheduler);
+            // Probe off-center angle (-70 deg) inside first petal (-90..0 deg)
+            var maxR = MathF.Min(400f - 16f, 260f - 16f) * 0.45f;
+            var rad = -70f * (MathF.PI / 180f);
+            var hit = rose.HitTest(200f + maxR * 0.6f * MathF.Cos(rad), 130f + maxR * 0.6f * MathF.Sin(rad));
+            Assert.NotNull(hit);
+            Assert.Equal("Desktop", hit!.Value.SeriesKey);
+            rose.Unmount(arena);
+        }
+
+        using (var sunburst = new SunburstChart { Width = 400f, Height = 260f, Root = SampleHierarchyRoot })
+        {
+            sunburst.Mount(arena, root);
+            DrainScheduler(scheduler);
+            // Probe off-center angle on the first top-level ring ("rendering", 45% sweep = 162 deg from -90 deg)
+            var outerR = MathF.Max(18f, MathF.Min(400f - 16f, 260f - 16f) * 0.46f);
+            var innerR = outerR * 0.22f;
+            var ringW = (outerR - innerR) / 2f;
+            var midR = innerR + ringW * 0.5f;
+            var rad = -75f * (MathF.PI / 180f);
+            var hit = sunburst.HitTest(200f + midR * MathF.Cos(rad), 130f + midR * MathF.Sin(rad));
+            Assert.NotNull(hit);
+            Assert.Equal("rendering", hit!.Value.SeriesKey);
+            sunburst.Unmount(arena);
+        }
+
+        // 3. SankeyChart curved ribbon hit-testing far from ribbon midpoint
+        using (var sankey = new SankeyChart { Width = 480f, Height = 240f, Links = SampleSankeyLinks })
+        {
+            sankey.Mount(arena, root);
+            DrainScheduler(scheduler);
+            var firstRibbon = sankey.HitRegions[0];
+            // Offset X by -45px left of midpoint along the ribbon span
+            var hit = sankey.HitTest(firstRibbon.Tooltip.AnchorX - 45f, firstRibbon.Tooltip.AnchorY);
+            Assert.NotNull(hit);
+            sankey.Unmount(arena);
+        }
+
+        // 4. LineChart & TinyAreaChart smooth hover snapping inside plot bounds (off exact vertex)
+        using (var line = new LineChart { Width = 480f, Height = 240f, Data = SampleMultiSeriesData })
+        {
+            line.Mount(arena, root);
+            DrainScheduler(scheduler);
+            var q2Point = line.HitRegions[1];
+            // Hover 38px below the exact Q2 vertex dot (outside point circle, inside plot)
+            var tip = line.HandlePointerMove(q2Point.Tooltip.AnchorX + 8f, q2Point.Tooltip.AnchorY + 38f);
+            Assert.NotNull(tip);
+            Assert.Equal(q2Point.Tooltip.Title, tip!.Title);
+            line.Unmount(arena);
+        }
+
+        using (var tinyArea = new TinyAreaChart { Width = 260f, Height = 72f, Data = SampleTinySeries })
+        {
+            tinyArea.Mount(arena, root);
+            DrainScheduler(scheduler);
+            var tip = tinyArea.HandlePointerMove(130f, 55f);
+            Assert.NotNull(tip);
+            tinyArea.Unmount(arena);
+        }
+
+        DrainScheduler(scheduler);
+        Assert.Equal(0, VectorPathTable.TryGetFor(arena)?.Count ?? 0);
+    }
+
     private sealed class ChartCardHost(
         ChartCanvasBase chart,
         string title,

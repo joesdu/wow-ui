@@ -50,6 +50,9 @@ public sealed class LineChart : ChartCanvasBase
     }
 
     /// <inheritdoc />
+    protected override ChartHoverSnapMode HoverSnapMode => ChartHoverSnapMode.NearestXInPlot;
+
+    /// <inheritdoc />
     protected override void BuildChart(ChartRenderContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -170,7 +173,7 @@ public sealed class LineChart : ChartCanvasBase
                 }
 
                 var tooltip = new ChartTooltipInfo(cat, series, LinearScale.FormatValue(val), px, py);
-                context.AddPointHitRegion(px, py, MathF.Max(8f, pointRadius + 5f), tooltip, series);
+                context.AddPointHitRegion(px, py, MathF.Max(12f, pointRadius + 8f), tooltip, series);
             }
         }
     }

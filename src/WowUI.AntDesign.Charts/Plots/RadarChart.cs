@@ -60,6 +60,9 @@ public sealed class RadarChart : ChartCanvasBase
     protected override (float Left, float Top, float Right, float Bottom) GetPlotPadding() => (16f, 16f, 16f, 16f);
 
     /// <inheritdoc />
+    protected override ChartHoverSnapMode HoverSnapMode => ChartHoverSnapMode.NearestPointInPlot;
+
+    /// <inheritdoc />
     protected override void BuildChart(ChartRenderContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -214,7 +217,7 @@ public sealed class RadarChart : ChartCanvasBase
                 }
 
                 var tip = new ChartTooltipInfo(categories[c], visibleSeries[s].Name, LinearScale.FormatValue(matrix[c, s]), px, py);
-                context.AddPointHitRegion(px, py, 9f, tip, visibleSeries[s].Name);
+                context.AddPointHitRegion(px, py, 12f, tip, visibleSeries[s].Name);
             }
         }
     }

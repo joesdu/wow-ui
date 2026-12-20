@@ -80,7 +80,7 @@ public sealed class SunburstChart : ChartCanvasBase
                     context.CanvasHeight,
                     col));
                 var tip = new ChartTooltipInfo(root.Label, root.Tag ?? "Root", LinearScale.FormatValue(root.Value), plot.CenterX, plot.CenterY);
-                context.AddPointHitRegion(plot.CenterX, plot.CenterY, outerR * 0.5f, tip, root.Id);
+                context.AddPolarHitRegion(plot.CenterX, plot.CenterY, innerR, outerR, -90f, 360f, plot.CenterX, plot.CenterY, outerR * 0.5f, tip, root.Id);
             }
 
             return;
@@ -180,7 +180,18 @@ public sealed class SunburstChart : ChartCanvasBase
         var hx = cx + midR * MathF.Cos(midAngle);
         var hy = cy + midR * MathF.Sin(midAngle);
         var tip = new ChartTooltipInfo(node.Label, node.Tag ?? topSeriesKey, LinearScale.FormatValue(nodeVal), hx, hy);
-        context.AddPointHitRegion(hx, hy, MathF.Max(7f, ringWidth * 0.4f), tip, topSeriesKey);
+        context.AddPolarHitRegion(
+            cx,
+            cy,
+            r0,
+            r1,
+            startDeg + effectivePad * 0.5f,
+            MathF.Max(0.2f, sweepDeg - effectivePad),
+            hx,
+            hy,
+            MathF.Max(7f, ringWidth * 0.4f),
+            tip,
+            topSeriesKey);
 
         if (node.Children is null || node.Children.Count == 0 || nodeVal <= 1e-12)
         {

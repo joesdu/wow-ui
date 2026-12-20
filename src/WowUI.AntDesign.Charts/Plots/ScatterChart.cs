@@ -50,6 +50,9 @@ public sealed class ScatterChart : ChartCanvasBase
     }
 
     /// <inheritdoc />
+    protected override ChartHoverSnapMode HoverSnapMode => ChartHoverSnapMode.NearestPointInPlot;
+
+    /// <inheritdoc />
     protected override void BuildChart(ChartRenderContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -162,7 +165,7 @@ public sealed class ScatterChart : ChartCanvasBase
             var title = string.IsNullOrEmpty(p.Label) ? series : p.Label!;
             var formatted = $"({LinearScale.FormatValue(p.X)}, {LinearScale.FormatValue(p.Y)})";
             var tip = new ChartTooltipInfo(title, series, formatted, cx, cy);
-            context.AddPointHitRegion(cx, cy, MathF.Max(8f, r + 2f), tip, series);
+            context.AddPointHitRegion(cx, cy, MathF.Max(12f, r + 4f), tip, series);
         }
     }
 }

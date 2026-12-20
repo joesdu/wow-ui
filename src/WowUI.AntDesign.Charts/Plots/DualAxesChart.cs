@@ -73,6 +73,9 @@ public sealed class DualAxesChart : ChartCanvasBase
         => ShowAxes ? (32f, 16f, 32f, 22f) : (10f, 10f, 10f, 10f);
 
     /// <inheritdoc />
+    protected override ChartHoverSnapMode HoverSnapMode => ChartHoverSnapMode.NearestXInPlot;
+
+    /// <inheritdoc />
     protected override void BuildChart(ChartRenderContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -189,7 +192,7 @@ public sealed class DualAxesChart : ChartCanvasBase
                     var (cx, cy) = lineCoords[i];
                     context.AddLayer(ChartPathBuilder.CreateCircleLayer(cx, cy, 3.5f, vw, vh, leftColor, context.Token.PlotBackgroundColor, 1.5f));
                     var tip = new ChartTooltipInfo(leftPts[i].Category, leftName, LinearScale.FormatValue(leftPts[i].Value), cx, cy);
-                    context.AddPointHitRegion(cx, cy, 9f, tip, leftName);
+                    context.AddPointHitRegion(cx, cy, 12f, tip, leftName);
                 }
             }
             else
@@ -236,7 +239,7 @@ public sealed class DualAxesChart : ChartCanvasBase
                 var (cx, cy) = coords[i];
                 context.AddLayer(ChartPathBuilder.CreateCircleLayer(cx, cy, 3.8f, vw, vh, rightColor, context.Token.PlotBackgroundColor, 1.5f));
                 var tip = new ChartTooltipInfo(rightPts[i].Category, rightName, LinearScale.FormatValue(rightPts[i].Value), cx, cy);
-                context.AddPointHitRegion(cx, cy, 9f, tip, rightName);
+                context.AddPointHitRegion(cx, cy, 12f, tip, rightName);
             }
         }
     }

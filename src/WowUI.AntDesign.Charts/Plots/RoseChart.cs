@@ -130,7 +130,18 @@ public sealed class RoseChart : ChartCanvasBase
             var midR = innerR + (wedgeR - innerR) * 0.6f;
             var (hx, hy) = polar.ToCartesianDegrees(midAngle, midR);
             var tip = new ChartTooltipInfo(cat, cat, LinearScale.FormatValue(val), hx, hy);
-            context.AddPointHitRegion(hx, hy, MathF.Max(10f, (wedgeR - innerR) * 0.35f), tip, cat);
+            context.AddPolarHitRegion(
+                polar.CenterX,
+                polar.CenterY,
+                innerR,
+                wedgeR,
+                angleStart,
+                sweep,
+                hx,
+                hy,
+                MathF.Max(10f, (wedgeR - innerR) * 0.35f),
+                tip,
+                cat);
         }
     }
 }

@@ -50,6 +50,9 @@ public sealed class TinyLineChart : ChartCanvasBase
     }
 
     /// <inheritdoc />
+    protected override ChartHoverSnapMode HoverSnapMode => ChartHoverSnapMode.NearestXInPlot;
+
+    /// <inheritdoc />
     protected override (float Left, float Top, float Right, float Bottom) GetPlotPadding() => (4f, 4f, 4f, 4f);
 
     /// <inheritdoc />
@@ -105,6 +108,9 @@ public sealed class TinyAreaChart : ChartCanvasBase
         get => _fillOpacitySig.Value;
         set => _fillOpacitySig.Value = float.IsFinite(value) ? Math.Clamp(value, 0.05f, 1f) : 0.28f;
     }
+
+    /// <inheritdoc />
+    protected override ChartHoverSnapMode HoverSnapMode => ChartHoverSnapMode.NearestXInPlot;
 
     /// <inheritdoc />
     protected override (float Left, float Top, float Right, float Bottom) GetPlotPadding() => (4f, 4f, 4f, 4f);
@@ -337,6 +343,11 @@ public sealed class TinyChart : ChartCanvasBase
     public static TinyRingChart Ring(double percent) => new() { Percent = percent };
 
     /// <inheritdoc />
+    protected override ChartHoverSnapMode HoverSnapMode => Kind is TinyChartKind.Line or TinyChartKind.Area
+        ? ChartHoverSnapMode.NearestXInPlot
+        : ChartHoverSnapMode.ExactOnly;
+
+    /// <inheritdoc />
     protected override (float Left, float Top, float Right, float Bottom) GetPlotPadding() => (4f, 4f, 4f, 4f);
 
     /// <inheritdoc />
@@ -425,7 +436,7 @@ internal static class TinyChartRenderer
         {
             var (px, py) = pts[i];
             var tip = new ChartTooltipInfo($"#{i + 1}", fillArea ? "Area" : "Line", LinearScale.FormatValue(data[i]), px, py);
-            context.AddPointHitRegion(px, py, 7f, tip, "Tiny");
+            context.AddPointHitRegion(px, py, 10f, tip, "Tiny");
         }
     }
 
