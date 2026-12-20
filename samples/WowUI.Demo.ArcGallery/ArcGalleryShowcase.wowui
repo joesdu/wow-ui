@@ -23,9 +23,71 @@
         <div class="arc-gallery-controls">
           <ArcButton Text="Light" Size={ArcControlSize.Small} Variant={IsLight ? ArcButtonVariant.Primary : ArcButtonVariant.Outline} OnClick={SelectLight} />
           <ArcButton Text="Dark" Size={ArcControlSize.Small} Variant={IsDark ? ArcButtonVariant.Primary : ArcButtonVariant.Outline} OnClick={SelectDark} />
-          <ArcButton Text="Compact" Size={ArcControlSize.Small} Variant={IsCompactMode ? ArcButtonVariant.Primary : ArcButtonVariant.Outline} OnClick={ToggleCompact} />
-          <ArcButton Text="Violet" Size={ArcControlSize.Small} Variant={IsViolet ? ArcButtonVariant.Primary : ArcButtonVariant.Ghost} OnClick={ToggleAccent} />
-          <ArcButton Text="Square" Size={ArcControlSize.Small} Variant={IsSquare ? ArcButtonVariant.Primary : ArcButtonVariant.Ghost} OnClick={ToggleSquare} />
+          <ArcButton Text="Default" Size={ArcControlSize.Small} Variant={!IsCompactMode ? ArcButtonVariant.Primary : ArcButtonVariant.Outline} OnClick={SelectDefaultDensity} />
+          <ArcButton Text="Compact" Size={ArcControlSize.Small} Variant={IsCompactMode ? ArcButtonVariant.Primary : ArcButtonVariant.Outline} OnClick={SelectCompactDensity} />
+          @if (ShowRuntimeControls) {
+            <ArcButton Text={TargetFpsButtonText} Size={ArcControlSize.Small} Variant={IsCustomFps ? ArcButtonVariant.Primary : ArcButtonVariant.Outline} OnClick={HandleCycleTargetFps} />
+            <ArcButton Text={ExecutionModeLabel} Size={ArcControlSize.Small} Variant={IsSingleThreaded ? ArcButtonVariant.Primary : ArcButtonVariant.Outline} OnClick={HandleToggleExecutionMode} />
+          }
+        </div>
+      </div>
+
+      <div class="arc-gallery-options-bar">
+        <div class="arc-opt-group">
+          <text class="arc-opt-heading">ACCENT</text>
+          <button class="arc-opt-pill" class:arc-opt-pill-active={ActiveAccent == ArcAccentPreset.Neutral} onClick={() => SelectAccent(ArcAccentPreset.Neutral)}>
+            <div class="arc-swatch arc-swatch-neutral"></div>
+            <text class="arc-opt-label">Neutral</text>
+          </button>
+          <button class="arc-opt-pill" class:arc-opt-pill-active={ActiveAccent == ArcAccentPreset.Violet} onClick={() => SelectAccent(ArcAccentPreset.Violet)}>
+            <div class="arc-swatch arc-swatch-violet"></div>
+            <text class="arc-opt-label">Violet</text>
+          </button>
+          <button class="arc-opt-pill" class:arc-opt-pill-active={ActiveAccent == ArcAccentPreset.Blue} onClick={() => SelectAccent(ArcAccentPreset.Blue)}>
+            <div class="arc-swatch arc-swatch-blue"></div>
+            <text class="arc-opt-label">Blue</text>
+          </button>
+          <button class="arc-opt-pill" class:arc-opt-pill-active={ActiveAccent == ArcAccentPreset.Green} onClick={() => SelectAccent(ArcAccentPreset.Green)}>
+            <div class="arc-swatch arc-swatch-green"></div>
+            <text class="arc-opt-label">Green</text>
+          </button>
+          <button class="arc-opt-pill" class:arc-opt-pill-active={ActiveAccent == ArcAccentPreset.Amber} onClick={() => SelectAccent(ArcAccentPreset.Amber)}>
+            <div class="arc-swatch arc-swatch-amber"></div>
+            <text class="arc-opt-label">Amber</text>
+          </button>
+          <button class="arc-opt-pill" class:arc-opt-pill-active={ActiveAccent == ArcAccentPreset.Orange} onClick={() => SelectAccent(ArcAccentPreset.Orange)}>
+            <div class="arc-swatch arc-swatch-orange"></div>
+            <text class="arc-opt-label">Orange</text>
+          </button>
+          <button class="arc-opt-pill" class:arc-opt-pill-active={ActiveAccent == ArcAccentPreset.Coral} onClick={() => SelectAccent(ArcAccentPreset.Coral)}>
+            <div class="arc-swatch arc-swatch-coral"></div>
+            <text class="arc-opt-label">Coral</text>
+          </button>
+          <button class="arc-opt-pill" class:arc-opt-pill-active={ActiveAccent == ArcAccentPreset.Rose} onClick={() => SelectAccent(ArcAccentPreset.Rose)}>
+            <div class="arc-swatch arc-swatch-rose"></div>
+            <text class="arc-opt-label">Rose</text>
+          </button>
+        </div>
+
+        <div class="arc-opt-divider"></div>
+
+        <div class="arc-opt-group">
+          <text class="arc-opt-heading">CORNERS</text>
+          <button class="arc-opt-pill" class:arc-opt-pill-active={IsAntDCorners} onClick={() => SelectCornerStyle(ArcCornerStyle.AntD)}>
+            <text class="arc-opt-label">AntD</text>
+          </button>
+          <button class="arc-opt-pill" class:arc-opt-pill-active={IsCompactCorners} onClick={() => SelectCornerStyle(ArcCornerStyle.Compact)}>
+            <text class="arc-opt-label">Compact</text>
+          </button>
+          <button class="arc-opt-pill" class:arc-opt-pill-active={IsSquare} onClick={() => SelectCornerStyle(ArcCornerStyle.Square)}>
+            <text class="arc-opt-label">Square</text>
+          </button>
+          <button class="arc-opt-pill" class:arc-opt-pill-active={IsOriginalCorners} onClick={() => SelectCornerStyle(ArcCornerStyle.ArcOriginal)}>
+            <text class="arc-opt-label">Original</text>
+          </button>
+          <button class="arc-opt-pill" onClick={ResetThemeOptions}>
+            <text class="arc-opt-label">Reset</text>
+          </button>
         </div>
       </div>
 
@@ -250,8 +312,95 @@
 .arc-gallery-controls {
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   gap: {token.Space2};
+}
+
+.arc-gallery-options-bar {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Space1} {token.Space3};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusPanel};
+  gap: {token.Space2};
+  flex-shrink: 0;
+}
+
+.arc-opt-group {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: {token.Space1};
+}
+
+.arc-opt-heading {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.TextMuted};
+  padding: 0px {token.Space1};
+}
+
+.arc-opt-divider {
+  width: 1px;
+  height: 18px;
+  background: {token.Border};
+  flex-shrink: 0;
+}
+
+.arc-opt-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0px 8px;
+  background: transparent;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    border-color: {token.Border};
+    color: {token.Foreground};
+  }
+
+  &.arc-opt-pill-active {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+    color: {token.Accent};
+  }
+}
+
+.arc-opt-label {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusPill};
+  border-width: 1px;
+  border-color: {token.BorderStrong};
+  flex-shrink: 0;
+
+  &.arc-swatch-neutral { background: #353535; }
+  &.arc-swatch-violet { background: #7747FF; }
+  &.arc-swatch-blue { background: #0562EF; }
+  &.arc-swatch-green { background: #0DB879; }
+  &.arc-swatch-amber { background: #F3AD20; }
+  &.arc-swatch-orange { background: #F48120; }
+  &.arc-swatch-coral { background: #F15F55; }
+  &.arc-swatch-rose { background: #ED4E9D; }
 }
 
 .arc-gallery-shell {

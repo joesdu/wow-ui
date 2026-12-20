@@ -20,6 +20,10 @@ public enum ArcGalleryPage : byte
 public partial class ArcGalleryShowcase
 {
     private readonly Signal<int> _clicks = new(0);
+    private readonly ArcScopedState<string> _targetFpsLabel = new("VSync");
+    private readonly ArcScopedState<bool> _isCustomFps = new(false);
+    private readonly ArcScopedState<string> _executionModeLabel = new("DualThread");
+    private readonly ArcScopedState<bool> _isSingleThreaded = new(false);
 
     public IReadOnlyList<ArcSegmentedOption> ViewOptions { get; } =
     [
@@ -215,6 +219,52 @@ public partial class ArcGalleryShowcase
 
     public Action? ThemeChanged { get; set; }
 
+    /// <summary>When true, renders live FPS pacing and render-thread controls wired to the desktop host.</summary>
+    public bool ShowRuntimeControls { get; set; }
+
+    /// <summary>Callback invoked when the user cycles target FPS pacing from the UI.</summary>
+    public Action? OnCycleTargetFps { get; set; }
+
+    /// <summary>Callback invoked when the user toggles DualThread vs SingleThread execution mode from the UI.</summary>
+    public Action? OnToggleExecutionMode { get; set; }
+
+    /// <summary>Displayed label for the active target FPS cap (e.g. <c>VSync</c>, <c>120 FPS</c>, <c>Uncapped</c>).</summary>
+    public string TargetFpsLabel
+    {
+        get => _targetFpsLabel.Value;
+        set => _targetFpsLabel.Value = value;
+    }
+
+    /// <summary>True when a non-VSync target FPS mode is active.</summary>
+    public bool IsCustomFps
+    {
+        get => _isCustomFps.Value;
+        set => _isCustomFps.Value = value;
+    }
+
+    /// <summary>Displayed label for the active renderer execution mode (<c>DualThread</c> or <c>SingleThread</c>).</summary>
+    public string ExecutionModeLabel
+    {
+        get => _executionModeLabel.Value;
+        set => _executionModeLabel.Value = value;
+    }
+
+    /// <summary>True when the renderer is running in <c>SingleThreaded</c> mode.</summary>
+    public bool IsSingleThreaded
+    {
+        get => _isSingleThreaded.Value;
+        set => _isSingleThreaded.Value = value;
+    }
+
+    public static string FormatCornerStyle(ArcCornerStyle cornerStyle)
+    {
+        if (cornerStyle == ArcCornerStyle.AntD) return "AntD";
+        if (cornerStyle == ArcCornerStyle.Compact) return "Compact";
+        if (cornerStyle.IsSquare) return "Square";
+        if (cornerStyle == ArcCornerStyle.ArcOriginal) return "Original";
+        return string.Create(CultureInfo.InvariantCulture, $"{cornerStyle.BaseControlRadius:0}px");
+    }
+
     public static ArcGalleryPage ParsePage(string? name) => name?.Trim().ToLowerInvariant() switch
     {
         "charts" or "datagrid" => ArcGalleryPage.Charts,
@@ -253,11 +303,20 @@ public partial class ArcGalleryShowcase
         }
     }
 
+    /// <summary>Currently active accent preset.</summary>
+    public ArcAccentPreset ActiveAccent => ActiveConfig.Accent;
+
+    /// <summary>Currently active corner radius style.</summary>
+    public ArcCornerStyle ActiveCornerStyle => ActiveConfig.CornerStyle;
+
     private bool IsLight => ActiveConfig.Appearance != ArcAppearance.Dark;
     private bool IsDark => ActiveConfig.Appearance == ArcAppearance.Dark;
     private bool IsCompactMode => ActiveConfig.Density == ArcDensity.Compact;
-    private bool IsViolet => ActiveConfig.Accent == ArcAccentPreset.Violet;
+    private bool IsAntDCorners => ActiveConfig.CornerStyle == ArcCornerStyle.AntD;
+    private bool IsCompactCorners => ActiveConfig.CornerStyle == ArcCornerStyle.Compact;
     private bool IsSquare => ActiveConfig.CornerStyle.IsSquare;
+    private bool IsOriginalCorners => ActiveConfig.CornerStyle == ArcCornerStyle.ArcOriginal;
+    private string TargetFpsButtonText => $"FPS: {TargetFpsLabel}";
 
     private string CornerBadgeText
     {
@@ -287,51 +346,65 @@ public partial class ArcGalleryShowcase
 
     private void IncrementClicks() => _clicks.Value++;
 
-    private void SelectPage(ArcGalleryPage page)
+    public void SelectPage(ArcGalleryPage page)
     {
         ActivePage = page;
         ThemeChanged?.Invoke();
     }
 
-    private void SelectLight()
+    public void SelectLight()
     {
         Config?.SetAppearance(ArcAppearance.Light);
         ThemeChanged?.Invoke();
     }
 
-    private void SelectDark()
+    public void SelectDark()
     {
         Config?.SetAppearance(ArcAppearance.Dark);
         ThemeChanged?.Invoke();
     }
 
-    private void ToggleCompact()
+    public void SelectDefaultDensity()
     {
-        if (Config is null) return;
-        var next = Config.CurrentConfig.Density == ArcDensity.Compact ? ArcDensity.Default : ArcDensity.Compact;
-        Config.SetDensity(next);
+        Config?.SetDensity(ArcDensity.Default);
         ThemeChanged?.Invoke();
     }
 
-    private void ToggleAccent()
+    public void SelectCompactDensity()
     {
-        if (Config is null) return;
-        var next = Config.CurrentConfig.Accent == ArcAccentPreset.Violet ? ArcAccentPreset.Neutral : ArcAccentPreset.Violet;
-        Config.SetAccent(next);
+        Config?.SetDensity(ArcDensity.Compact);
         ThemeChanged?.Invoke();
     }
 
-    private void ToggleSquare()
+    public void SelectAccent(ArcAccentPreset accent)
     {
-        if (Config is null) return;
-        var next = Config.CurrentConfig.CornerStyle.IsSquare ? ArcCornerStyle.AntD : ArcCornerStyle.Square;
-        Config.SetCornerStyle(next);
+        Config?.SetAccent(accent);
         ThemeChanged?.Invoke();
     }
+
+    public void SelectCornerStyle(ArcCornerStyle cornerStyle)
+    {
+        Config?.SetCornerStyle(cornerStyle);
+        ThemeChanged?.Invoke();
+    }
+
+    public void ResetThemeOptions()
+    {
+        Config?.UpdateTheme(ArcThemeConfig.LightDefault);
+        ThemeChanged?.Invoke();
+    }
+
+    public void HandleCycleTargetFps() => OnCycleTargetFps?.Invoke();
+
+    public void HandleToggleExecutionMode() => OnToggleExecutionMode?.Invoke();
 
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
+        _targetFpsLabel.Attach(ref disposables);
+        _isCustomFps.Attach(ref disposables);
+        _executionModeLabel.Attach(ref disposables);
+        _isSingleThreaded.Attach(ref disposables);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)

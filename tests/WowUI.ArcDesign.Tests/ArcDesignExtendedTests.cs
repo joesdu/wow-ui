@@ -610,6 +610,103 @@ public sealed class ArcDesignExtendedTests
         }
     }
 
+    [Fact]
+    public void ArcGalleryShowcase_UiParameterSwitchers_CoverAllThemesAccentsCornersAndRuntimeControls()
+    {
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "ArcSwitcherRoot");
+        var layout = new FlexLayoutEngine();
+        using var backend = new SkiaWasmRenderBackend();
+        var pipeline = new RenderFramePipeline(arena, scheduler, layout, backend);
+        pipeline.StyleRecalcHook = () => StyleResolver.ResolveDirtyTree(arena, root);
+
+        var config = new ArcConfigProvider(ArcThemeConfig.LightDefault, scheduler);
+        var themeChanges = 0;
+        var fpsCycles = 0;
+        var execToggles = 0;
+
+        var showcase = new ArcGalleryShowcase
+        {
+            Config = config,
+            ShowRuntimeControls = true,
+            TargetFpsLabel = "VSync",
+            ExecutionModeLabel = "DualThread",
+            ThemeChanged = () => themeChanges++,
+            OnCycleTargetFps = () => fpsCycles++,
+            OnToggleExecutionMode = () => execToggles++
+        };
+        showcase.Mount(arena, root);
+        var theme = config.Theme.Value;
+        ArcFullThemeRegistry.RegisterAllSheets(arena, in theme, config.StyleCache, config);
+        showcase.ApplyTheme(arena, config);
+        _ = pipeline.TickFrame(root, 1280f, 820f, 1f, 16.0);
+
+        // Theme appearance & density switches
+        showcase.SelectDark();
+        Assert.Equal(ArcAppearance.Dark, config.CurrentConfig.Appearance);
+        showcase.SelectCompactDensity();
+        Assert.Equal(ArcDensity.Compact, config.CurrentConfig.Density);
+        showcase.SelectDefaultDensity();
+        Assert.Equal(ArcDensity.Default, config.CurrentConfig.Density);
+        showcase.SelectLight();
+        Assert.Equal(ArcAppearance.Light, config.CurrentConfig.Appearance);
+
+        // All 8 accent presets
+        foreach (var preset in Enum.GetValues<ArcAccentPreset>())
+        {
+            showcase.SelectAccent(preset);
+            Assert.Equal(preset, config.CurrentConfig.Accent);
+            Assert.Equal(preset, showcase.ActiveAccent);
+        }
+
+        // All 4 corner styles
+        ArcCornerStyle[] corners =
+        [
+            ArcCornerStyle.AntD,
+            ArcCornerStyle.Compact,
+            ArcCornerStyle.Square,
+            ArcCornerStyle.ArcOriginal
+        ];
+        string[] expectedCornerLabels = ["AntD", "Compact", "Square", "Original"];
+        for (var i = 0; i < corners.Length; i++)
+        {
+            showcase.SelectCornerStyle(corners[i]);
+            Assert.Equal(corners[i], config.CurrentConfig.CornerStyle);
+            Assert.Equal(corners[i], showcase.ActiveCornerStyle);
+            Assert.Equal(expectedCornerLabels[i], ArcGalleryShowcase.FormatCornerStyle(corners[i]));
+        }
+
+        // Runtime FPS & execution mode controls
+        showcase.HandleCycleTargetFps();
+        showcase.TargetFpsLabel = "120 FPS";
+        showcase.IsCustomFps = true;
+        showcase.HandleToggleExecutionMode();
+        showcase.ExecutionModeLabel = "SingleThread";
+        showcase.IsSingleThreaded = true;
+        Assert.Equal(1, fpsCycles);
+        Assert.Equal(1, execToggles);
+
+        // Reset restores LightDefault (Light / Default / Neutral / AntD)
+        showcase.ResetThemeOptions();
+        Assert.Equal(ArcAppearance.Light, config.CurrentConfig.Appearance);
+        Assert.Equal(ArcDensity.Default, config.CurrentConfig.Density);
+        Assert.Equal(ArcAccentPreset.Neutral, config.CurrentConfig.Accent);
+        Assert.Equal(ArcCornerStyle.AntD, config.CurrentConfig.CornerStyle);
+        Assert.True(themeChanges >= 17);
+
+        scheduler.FlushFrame();
+        var updatedTheme = config.Theme.Value;
+        ArcFullThemeRegistry.RegisterAllSheets(arena, in updatedTheme, config.StyleCache, config);
+        showcase.ApplyTheme(arena, config);
+        var metrics = pipeline.TickFrame(root, 1280f, 820f, 1f, 16.0);
+        Assert.True(metrics.DrawCommands > 50);
+
+        showcase.Unmount(arena);
+        Assert.Equal(1, arena.ActiveCount);
+    }
+
     private static NodeId FindFirstByTag(NodeArena arena, NodeId node, ElementTag tag)
     {
         if (!arena.IsAlive(node)) return NodeId.None;

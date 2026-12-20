@@ -141,6 +141,7 @@ public sealed partial class PerfLabApp
     public Action? OnSwitchToBasicDemo { get; set; }
     public Action<FramePaceMode>? OnPaceModeChanged { get; set; }
     public Action? OnRequestThemeReapply { get; set; }
+    public Action<bool>? OnTabChanged { get; set; }
 
     /// <summary>Current frame pacing mode (VSync / 120 Hz / 240 Hz / Uncapped).</summary>
     public FramePaceMode PaceMode => _paceMode;
@@ -214,6 +215,7 @@ public sealed partial class PerfLabApp
             _arena.MarkDirty(RootNode, DirtyFlags.Layout | DirtyFlags.Paint);
             _pipeline?.RequestFrame();
         }
+        OnTabChanged?.Invoke(perfTab);
     }
 
     public void TogglePlaying()

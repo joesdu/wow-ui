@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using WowUI.ArcDesign;
+using WowUI.Core;
 using WowUI.Demo.ArcGallery;
 using WowUI.Desktop;
 using WowUI.Rendering.Impeller;
@@ -7,15 +8,23 @@ using WowUI.Rendering.Impeller;
 var themeArg = GetOption(args, "--theme") ?? "light";
 var accentArg = GetOption(args, "--accent") ?? "neutral";
 var cornersArg = GetOption(args, "--corners") ?? "antd";
+var singleThreadMode = args.Contains("--single-thread", StringComparer.OrdinalIgnoreCase);
 var initialConfig = BuildConfig(themeArg, accentArg, cornersArg);
 var initialPage = ArcGalleryShowcase.ParsePage(GetOption(args, "--page") ?? "overview");
 
-var builder = WowUIDesktopApplication.CreateSlimBuilder(args);
+var hostArgs = singleThreadMode
+    ? Array.FindAll(args, a => !string.Equals(a, "--single-thread", StringComparison.OrdinalIgnoreCase))
+    : args;
+var builder = WowUIDesktopApplication.CreateSlimBuilder(hostArgs);
 builder.Window.Title = "WowUI.ArcDesign Gallery (276 Components · AntD Corners · Compact Mode · Vulkan Impeller)";
 builder.Window.Width = 1280;
 builder.Window.Height = 820;
 builder.Window.MinWidth = 960f;
 builder.Window.MinHeight = 600f;
+if (singleThreadMode)
+{
+    builder.Window.ExecutionMode = RenderExecutionMode.SingleThreaded;
+}
 if (GetOption(args, "--screenshot") is not null && GetOption(args, "--smoke-test") is null)
 {
     builder.Window.AutoExitAfterFrames = 12;
@@ -36,13 +45,62 @@ int RunWindow(WowUIDesktopSession session)
 {
     var showcase = app.Services.GetRequiredService<ArcGalleryShowcase>();
     var config = app.Services.GetRequiredService<ArcConfigProvider>();
+    int[] fpsPresets =
+    [
+        WowUIDesktopOptions.VSyncFps,
+        60,
+        120,
+        144,
+        240,
+        WowUIDesktopOptions.UncappedFps
+    ];
+
+    void SyncRuntimeControls()
+    {
+        var cur = config.CurrentConfig;
+        var fpsLabel = WowUIDesktopOptions.FormatTargetFps(session.TargetFps);
+        var impeller = session.Backend as ImpellerRenderBackend;
+        var isSingle = impeller is { ExecutionMode: RenderExecutionMode.SingleThreaded };
+        var execLabel = impeller is not null
+            ? (isSingle ? "SingleThread" : "DualThread")
+            : session.Backend.BackendName;
+
+        showcase.TargetFpsLabel = fpsLabel;
+        showcase.IsCustomFps = session.TargetFps != WowUIDesktopOptions.VSyncFps;
+        showcase.ExecutionModeLabel = execLabel;
+        showcase.IsSingleThreaded = isSingle;
+        showcase.TelemetryText = $"Vulkan Impeller | {cur.Appearance} | {cur.Density} | {cur.Accent} | {ArcGalleryShowcase.FormatCornerStyle(cur.CornerStyle)} | {fpsLabel} | {execLabel}";
+    }
+
+    showcase.ShowRuntimeControls = true;
     // Page switches mount new components and theme switches update the provider; both re-apply the design system.
     showcase.ThemeChanged = () =>
     {
-        var cur = config.CurrentConfig;
-        showcase.TelemetryText = $"Vulkan Impeller | {cur.Appearance} | {cur.Density} | {cur.Accent}";
+        SyncRuntimeControls();
         session.Context.InvalidateTheme();
     };
+    showcase.OnCycleTargetFps = () =>
+    {
+        var idx = Array.IndexOf(fpsPresets, session.TargetFps);
+        var next = fpsPresets[(idx + 1) % fpsPresets.Length];
+        session.SetTargetFps(next);
+        SyncRuntimeControls();
+        session.Pipeline.RequestFrame();
+    };
+    showcase.OnToggleExecutionMode = () =>
+    {
+        if (session.Backend is ImpellerRenderBackend impeller)
+        {
+            var next = impeller.ExecutionMode == RenderExecutionMode.SingleThreaded
+                ? RenderExecutionMode.DualThreadPipelined
+                : RenderExecutionMode.SingleThreaded;
+            impeller.SetExecutionMode(next);
+        }
+        SyncRuntimeControls();
+        session.Pipeline.RequestFrame();
+    };
+    SyncRuntimeControls();
+
     session.FrameRendered += metrics =>
     {
         if (session.RenderedFrames == 1)
@@ -53,8 +111,9 @@ int RunWindow(WowUIDesktopSession session)
     session.Mount(showcase, ownsComponent: false);
 
     var exit = session.Run();
-    var presented = session.Backend is ImpellerRenderBackend impeller ? impeller.GpuPresentedFrames : session.RenderedFrames;
-    Console.WriteLine($"[ArcGallerySmoke] {(exit == 0 ? "PASS" : "FAIL")} | Rendered={session.RenderedFrames} | Presented={presented} | Appearance={initialConfig.Appearance} | Density={initialConfig.Density} | Accent={initialConfig.Accent}");
+    var finalCfg = config.CurrentConfig;
+    var presented = session.Backend is ImpellerRenderBackend impellerBackend ? impellerBackend.GpuPresentedFrames : session.RenderedFrames;
+    Console.WriteLine($"[ArcGallerySmoke] {(exit == 0 ? "PASS" : "FAIL")} | Rendered={session.RenderedFrames} | Presented={presented} | Appearance={finalCfg.Appearance} | Density={finalCfg.Density} | Accent={finalCfg.Accent} | Corners={ArcGalleryShowcase.FormatCornerStyle(finalCfg.CornerStyle)}");
     return exit;
 }
 

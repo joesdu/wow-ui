@@ -1,12 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using Sdcb.SimdCodecs.Abstractions;
-using Sdcb.SimdCodecs.Bmp;
-using Sdcb.SimdCodecs.Jpeg;
-using Sdcb.SimdCodecs.Png;
-using Sdcb.SimdCodecs.Qoi;
-using Sdcb.SimdCodecs.Webp;
 using WowUI.AntDesign;
 using WowUI.Core;
 using WowUI.Demo.Desktop;
@@ -84,6 +78,28 @@ var holdMs = holdMsIdx >= 0 && holdMsIdx + 1 < args.Length && int.TryParse(args[
     ? Math.Max(0, parsedHold)
     : 0;
 var linuxThemeDark = args.Contains("--dark", StringComparer.OrdinalIgnoreCase);
+var explicitLightTheme = args.Contains("--light", StringComparer.OrdinalIgnoreCase);
+var explicitCompactTheme = args.Contains("--compact", StringComparer.OrdinalIgnoreCase);
+var sceneIdx = Array.FindIndex(args, a => string.Equals(a, "--scene", StringComparison.OrdinalIgnoreCase));
+DesktopSceneMode? requestedScene = sceneIdx >= 0 && sceneIdx + 1 < args.Length && DesktopSceneModeInfo.TryParse(args[sceneIdx + 1], out var parsedScene)
+    ? parsedScene
+    : null;
+var exitAfterIdx = Array.FindIndex(args, a => string.Equals(a, "--exit-after", StringComparison.OrdinalIgnoreCase));
+var interactiveExitAfterFrames = exitAfterIdx >= 0 && exitAfterIdx + 1 < args.Length && int.TryParse(args[exitAfterIdx + 1], out var parsedExitFrames)
+    ? Math.Max(1, parsedExitFrames)
+    : 0;
+var fpsIdx = Array.FindIndex(args, a => string.Equals(a, "--fps", StringComparison.OrdinalIgnoreCase));
+if (paceIdx < 0 && fpsIdx >= 0 && fpsIdx + 1 < args.Length && WowUIDesktopOptions.TryParseTargetFps(args[fpsIdx + 1], out var parsedTargetFps))
+{
+    requestedPace = parsedTargetFps switch
+    {
+        < 0 => FramePaceMode.Uncapped,
+        0 => FramePaceMode.VSync,
+        >= 200 => FramePaceMode.Fps240,
+        >= 90 => FramePaceMode.Fps120,
+        _ => FramePaceMode.VSync
+    };
+}
 
 WowUI.Platform.Desktop.Linux.LinuxSessionInfo? linuxSession = OperatingSystem.IsLinux() ? WowUI.Platform.Desktop.Linux.LinuxSessionDetector.Detect() : null;
 var builder = WowUIDesktopApplication.CreateSlimBuilder(args);
@@ -100,12 +116,15 @@ if (OperatingSystem.IsWindows())
     var isAutomatedLegacyTest = smokeTestFrames > 0 || idleTestMs > 0 || resizeTest || inputTest
         || textMeasureTest || textTypographyTest || repaintBoundaryTest || dualThreadTest
         || compositorTest || effectsTest || imageTest || animationTest || a11yTest || devtoolsTest || trayNotifyTest;
-    var startInPerfLab = !basicDemoMode && (perfShowcaseTest || compatShowcaseTest || liveResizeTest || !isAutomatedLegacyTest);
-    builder.Window.Title = startInPerfLab
-        ? "WowUI — GPU Performance Lab (.NET 11 + Avalonia.NImpeller Vulkan)"
-        : "WowUI — .NET 11 + Avalonia.NImpeller (Vulkan) + AntD Token";
-    builder.Window.Width = startInPerfLab ? 1280 : 960;
-    builder.Window.Height = startInPerfLab ? 780 : 540;
+    var isAnyAutomatedTest = isAutomatedLegacyTest || perfShowcaseTest || compatShowcaseTest || liveResizeTest;
+    var startInPerfLab = !basicDemoMode && requestedScene is null && (perfShowcaseTest || compatShowcaseTest || liveResizeTest || !isAutomatedLegacyTest);
+    builder.Window.Title = !isAnyAutomatedTest
+        ? "WowUI Desktop Demo — Interactive Scene & Engine Switcher (.NET 11 + NImpeller Vulkan)"
+        : startInPerfLab
+            ? "WowUI — GPU Performance Lab (.NET 11 + Avalonia.NImpeller Vulkan)"
+            : "WowUI — .NET 11 + Avalonia.NImpeller (Vulkan) + AntD Token";
+    builder.Window.Width = !isAnyAutomatedTest ? 1280 : (startInPerfLab ? 1280 : 960);
+    builder.Window.Height = !isAnyAutomatedTest ? 820 : (startInPerfLab ? 780 : 540);
     builder.Window.EnableDirectComposition = !dualThreadTest;
     builder.Window.Fonts = eagerFonts ? FontRegistryOptions.EagerSystemFonts : singleThreadMode ? FontRegistryOptions.Default : null;
 }
@@ -156,7 +175,7 @@ if (OperatingSystem.IsMacOS())
         mainEntryTimestamp));
 }
 
-return app.Run(desktop => !OperatingSystem.IsWindows() ? 1 : RunNativeWin32ImpellerDemo(desktop, smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, animationTest, a11yTest, devtoolsTest, perfShowcaseTest, compatShowcaseTest, liveResizeTest, trayNotifyTest, basicDemoMode, requestedPace, singleThreadMode, eagerFonts, screenshotPath, mainEntryTimestamp, mainEntryWallUtc));
+return app.Run(desktop => !OperatingSystem.IsWindows() ? 1 : RunNativeWin32ImpellerDemo(desktop, smokeTestFrames, idleTestMs, resizeTest, inputTest, textMeasureTest, textTypographyTest, repaintBoundaryTest, dualThreadTest, compositorTest, effectsTest, imageTest, animationTest, a11yTest, devtoolsTest, perfShowcaseTest, compatShowcaseTest, liveResizeTest, trayNotifyTest, basicDemoMode, requestedScene, linuxThemeDark, explicitLightTheme, explicitCompactTheme, requestedPace, singleThreadMode, eagerFonts, interactiveExitAfterFrames, screenshotPath, mainEntryTimestamp, mainEntryWallUtc));
 
 static int RunNativeWin32ImpellerDemo(
     WowUIDesktopSession desktop,
@@ -179,9 +198,14 @@ static int RunNativeWin32ImpellerDemo(
     bool liveResizeTest,
     bool trayNotifyTest,
     bool basicDemoMode,
+    DesktopSceneMode? requestedScene,
+    bool explicitDarkTheme,
+    bool explicitLightTheme,
+    bool explicitCompactTheme,
     FramePaceMode requestedPace,
     bool singleThreadMode,
     bool eagerFonts,
+    int interactiveExitAfterFrames,
     string? screenshotPath,
     long mainEntryTimestamp,
     DateTime mainEntryWallUtc)
@@ -192,7 +216,11 @@ static int RunNativeWin32ImpellerDemo(
         || textMeasureTest || textTypographyTest || repaintBoundaryTest || dualThreadTest
         || compositorTest || effectsTest || imageTest || animationTest || a11yTest || devtoolsTest || trayNotifyTest;
     var isAnyAutomatedTest = isAutomatedLegacyTest || perfShowcaseTest || compatShowcaseTest || liveResizeTest;
-    var startInPerfLab = !basicDemoMode && (perfShowcaseTest || compatShowcaseTest || liveResizeTest || !isAutomatedLegacyTest);
+    var initialScene = requestedScene
+        ?? (compatShowcaseTest ? DesktopSceneMode.StyleCompat
+            : basicDemoMode || isAutomatedLegacyTest ? DesktopSceneMode.Basic
+            : DesktopSceneMode.PerfLab);
+    var startInPerfLab = initialScene is DesktopSceneMode.PerfLab or DesktopSceneMode.StyleCompat;
 
     Console.WriteLine(startInPerfLab
         ? "=== WowUI Native GPU Performance Lab (Win32 + Avalonia.NImpeller Vulkan + .NET 11) ==="
@@ -226,14 +254,38 @@ static int RunNativeWin32ImpellerDemo(
         })
     };
 
-    var themeIndex = startInPerfLab ? 1 : 0;
+    var themeIndex = explicitCompactTheme ? 2
+        : explicitDarkTheme ? 1
+        : explicitLightTheme ? 0
+        : (startInPerfLab ? 1 : 0);
     var activeThemeLabel = themePresets[themeIndex].Label;
-    var activePresetName = startInPerfLab ? "dark" : "light";
-    var activePrimary = ColorRgba.FromHex("#1677FF");
+    var activePresetName = themeIndex switch
+    {
+        1 => "dark",
+        2 => "compact",
+        _ => "light"
+    };
+    var activePrimary = themeIndex == 2 ? ColorRgba.FromHex("#722ED1") : ColorRgba.FromHex("#1677FF");
     var activeMotion = true;
     var configProvider = new ConfigProvider(themePresets[themeIndex].Config);
 
     var root = desktop.Context.Root;
+    var sceneParent = root;
+    DesktopOptionSwitcherBar? switcherBar = null;
+    NodeId contentHost = NodeId.None;
+    var interactiveScenes = new DesktopInteractiveSceneHost();
+    var activeScene = initialScene;
+    var activePace = requestedPace;
+
+    if (!isAnyAutomatedTest)
+    {
+        switcherBar = new DesktopOptionSwitcherBar();
+        switcherBar.Mount(arena, root, pipeline);
+        contentHost = arena.CreateNode(ElementTag.Div, "DesktopContentHost");
+        StyleResolver.SetInlineStyle(arena, contentHost, new StyleDeclaration { FlexGrow = 1f });
+        arena.AppendChild(root, contentHost);
+        sceneParent = contentHost;
+    }
 
     NodeId hoveredNode = NodeId.None;
     NodeId pressedNode = NodeId.None;
@@ -244,6 +296,20 @@ static int RunNativeWin32ImpellerDemo(
     IHotReloadStyleSubscription? showcaseWatcher = null;
     HotReloadMountHandle<PerfLabApp>? perfLabHandle = null;
     IHotReloadStyleSubscription? perfLabWatcher = null;
+
+    void SyncSwitcherBar()
+    {
+        switcherBar?.SetState(
+            activeScene,
+            (DesktopThemePreset)themeIndex,
+            activePace,
+            backend.ExecutionMode,
+            backend.IsCjkFontLoaded && backend.IsEmojiFontLoaded,
+            backend.RegisteredFontCount,
+            f12Enabled,
+            devToolsRef?.Overlay.ShowLayoutBounds ?? false,
+            devToolsRef?.Overlay.ShowRepaintBoundaries ?? false);
+    }
 
     void ClearTransientInputState()
     {
@@ -275,6 +341,7 @@ static int RunNativeWin32ImpellerDemo(
     {
         var theme = configProvider.Theme.Value;
         pipeline.ClearColorRgba = theme.Alias.ColorBgLayout.Packed;
+        switcherBar?.ApplyTheme(arena, in theme, configProvider.StyleCache);
         if (perfLabHandle is not null)
         {
             var lab = perfLabHandle.Component;
@@ -292,10 +359,15 @@ static int RunNativeWin32ImpellerDemo(
                 currentApp.ApplyTheme(arena, theme, showcaseHandle.StyleCache);
             }
         }
+        else if (interactiveScenes.ActiveMode is not null)
+        {
+            interactiveScenes.ApplyTheme(in theme);
+        }
         if (devToolsPanel is { IsOpen: true })
         {
             devToolsPanel.Refresh();
         }
+        SyncSwitcherBar();
         arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
     }
 
@@ -348,9 +420,9 @@ static int RunNativeWin32ImpellerDemo(
         ApplyCurrentTheme();
     }
 
-    void CycleTheme()
+    void SelectThemePreset(DesktopThemePreset preset)
     {
-        themeIndex = (themeIndex + 1) % themePresets.Length;
+        themeIndex = (int)preset;
         activeThemeLabel = themePresets[themeIndex].Label;
         activePresetName = themeIndex switch
         {
@@ -369,6 +441,84 @@ static int RunNativeWin32ImpellerDemo(
             }
         });
         ApplyCurrentTheme();
+    }
+
+    void CycleTheme() => SelectThemePreset((DesktopThemePreset)((themeIndex + 1) % themePresets.Length));
+
+    void SetActivePace(FramePaceMode mode)
+    {
+        activePace = mode;
+        backend.SetPreferUncappedPresentMode(mode != FramePaceMode.VSync);
+        window.ModalTickIntervalMs = mode == FramePaceMode.VSync ? 12 : 4;
+        if (perfLabHandle is not null && perfLabHandle.Component.PaceMode != mode)
+        {
+            perfLabHandle.Component.SetPaceMode(mode);
+        }
+        SyncSwitcherBar();
+        switcherBar?.SetStatusText($"Pace: {mode} · {backend.ActiveVulkanPresentMode}");
+        pipeline.RequestFrame();
+    }
+
+    void CycleActivePace()
+    {
+        var next = activePace switch
+        {
+            FramePaceMode.Fps120 => FramePaceMode.Fps240,
+            FramePaceMode.Fps240 => FramePaceMode.Uncapped,
+            FramePaceMode.Uncapped => FramePaceMode.VSync,
+            _ => FramePaceMode.Fps120
+        };
+        SetActivePace(next);
+    }
+
+    void ToggleExecutionMode()
+    {
+        var next = backend.ExecutionMode == RenderExecutionMode.SingleThreaded
+            ? RenderExecutionMode.DualThreadPipelined
+            : RenderExecutionMode.SingleThreaded;
+        backend.SetExecutionMode(next);
+        SyncSwitcherBar();
+        switcherBar?.SetStatusText($"Engine: {backend.ExecutionMode} (switches={backend.ModeSwitchCount})");
+        pipeline.RequestFrame();
+    }
+
+    void LoadEagerFontsNow()
+    {
+        var sw = Stopwatch.StartNew();
+        _ = backend.EnsureCjkFontsLoaded();
+        _ = backend.EnsureEmojiFontsLoaded();
+        sw.Stop();
+        interactiveScenes.RefreshFontTelemetry();
+        SyncSwitcherBar();
+        switcherBar?.SetStatusText($"Fonts: {backend.RegisteredFontCount} (CJK={backend.IsCjkFontLoaded}, Emoji={backend.IsEmojiFontLoaded}, {sw.Elapsed.TotalMilliseconds:F1}ms)");
+        arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
+        pipeline.RequestFrame();
+    }
+
+    void SendInteractiveNotification()
+    {
+        _ = platform.Notifications.ShowAsync(new NotificationRequest
+        {
+            Id = "wowui-interactive-demo",
+            Title = "WowUI System Notification",
+            Body = $"Scene: {DesktopSceneModeInfo.GetShortLabel(activeScene)} · {backend.ExecutionMode} ({backend.ActiveVulkanPresentMode}) · Theme: {activePresetName} · Nodes: {arena.ActiveCount}",
+            Subtitle = "WowUI Desktop Platform",
+            Actions = [new NotificationAction("theme", "Toggle Theme"), new NotificationAction("f12", "Toggle F12")]
+        }).AsTask();
+        switcherBar?.SetStatusText($"Notification sent ({DesktopSceneModeInfo.GetShortLabel(activeScene)})");
+    }
+
+    void CaptureInteractiveScreenshot()
+    {
+        var fileName = $"desktop-{DesktopSceneModeInfo.GetSlug(activeScene)}-{DateTime.Now:HHmmss}.bmp";
+        var outPath = Path.GetFullPath(Path.Combine("artifacts", "screenshots", fileName));
+        var dir = Path.GetDirectoryName(outPath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        backend.Flush();
+        Win32NativeWindow.WaitForVsync();
+        var ok = window.CaptureClientAreaBmp(outPath);
+        switcherBar?.SetStatusText(ok ? $"Shot -> artifacts/screenshots/{fileName}" : "Screenshot capture failed");
+        if (ok) Console.WriteLine($"[Screenshot] Saved interactive frame to {outPath}");
     }
 
     void SetF12Enabled(bool enabled)
@@ -418,28 +568,49 @@ static int RunNativeWin32ImpellerDemo(
                 showcaseHandle.Component.ApplyTheme(arena, configProvider.Theme.Value, showcaseHandle.StyleCache);
             }
         }
+        SyncSwitcherBar();
         arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
         pipeline.RequestFrame();
     }
 
     void ToggleF12() => SetF12Enabled(!f12Enabled);
 
-    void MountBasicShowcase()
+    void UnmountAllScenes()
     {
         ClearTransientInputState();
-        backend.SetPreferUncappedPresentMode(false);
+        interactiveScenes.Unmount();
         perfLabWatcher?.Dispose();
         perfLabWatcher = null;
         perfLabHandle?.Dispose();
         perfLabHandle = null;
+        showcaseWatcher?.Dispose();
+        showcaseWatcher = null;
+        showcaseHandle?.Dispose();
+        showcaseHandle = null;
+    }
 
-        if (showcaseHandle is not null) return;
+    void MountBasicShowcase()
+    {
+        ClearTransientInputState();
+        interactiveScenes.Unmount();
+        backend.SetPreferUncappedPresentMode(!isAnyAutomatedTest && activePace != FramePaceMode.VSync);
+        perfLabWatcher?.Dispose();
+        perfLabWatcher = null;
+        perfLabHandle?.Dispose();
+        perfLabHandle = null;
+        activeScene = DesktopSceneMode.Basic;
+
+        if (showcaseHandle is not null)
+        {
+            SyncSwitcherBar();
+            return;
+        }
 
         showcaseHandle = HotReloadHost.Mount(new HotReloadMountOptions<ShowcaseApp>
         {
             Key = "ShowcaseApp",
             Arena = arena,
-            ParentNode = root,
+            ParentNode = sceneParent,
             Scheduler = reactive,
             InitialStyleCache = configProvider.StyleCache,
             Factory = static () => new ShowcaseApp(),
@@ -523,21 +694,29 @@ static int RunNativeWin32ImpellerDemo(
         pipeline.RequestFrame();
     }
 
-    void MountPerfLab()
+    void MountPerfLab(bool selectCompatTab = false)
     {
         ClearTransientInputState();
+        interactiveScenes.Unmount();
         showcaseWatcher?.Dispose();
         showcaseWatcher = null;
         showcaseHandle?.Dispose();
         showcaseHandle = null;
+        activeScene = selectCompatTab ? DesktopSceneMode.StyleCompat : DesktopSceneMode.PerfLab;
 
-        if (perfLabHandle is not null) return;
+        if (perfLabHandle is not null)
+        {
+            perfLabHandle.Component.SwitchLabTab(!selectCompatTab);
+            SyncSwitcherBar();
+            pipeline.RequestFrame();
+            return;
+        }
 
         perfLabHandle = HotReloadHost.Mount(new HotReloadMountOptions<PerfLabApp>
         {
             Key = "PerfLabApp",
             Arena = arena,
-            ParentNode = root,
+            ParentNode = sceneParent,
             Scheduler = reactive,
             InitialStyleCache = configProvider.StyleCache,
             Factory = static () => new PerfLabApp(),
@@ -561,13 +740,20 @@ static int RunNativeWin32ImpellerDemo(
                 lab.OnCycleTheme = CycleTheme;
                 lab.OnToggleF12 = ToggleF12;
                 lab.OnSwitchToBasicDemo = MountBasicShowcase;
+                lab.OnTabChanged = isPerf =>
+                {
+                    activeScene = isPerf ? DesktopSceneMode.PerfLab : DesktopSceneMode.StyleCompat;
+                    SyncSwitcherBar();
+                };
                 lab.OnPaceModeChanged = mode =>
                 {
+                    activePace = mode;
                     backend.SetPreferUncappedPresentMode(mode != FramePaceMode.VSync);
                     window.ModalTickIntervalMs = mode == FramePaceMode.VSync ? 12 : 4;
+                    SyncSwitcherBar();
                 };
                 lab.SetF12Active(f12Enabled);
-                lab.SetPaceMode(requestedPace);
+                lab.SetPaceMode(activePace);
                 lab.ApplyTheme(a, configProvider.Theme.Value, cache);
                 lab.AttachRuntime(
                     a,
@@ -581,7 +767,7 @@ static int RunNativeWin32ImpellerDemo(
             OnError = ex => Console.Error.WriteLine($"[HotReload Error] PerfLabApp: {ex.Message}")
         });
 
-        if (compatShowcaseTest)
+        if (selectCompatTab || compatShowcaseTest)
         {
             perfLabHandle.Component.SelectCompatTab();
         }
@@ -618,25 +804,78 @@ static int RunNativeWin32ImpellerDemo(
         pipeline.RequestFrame();
     }
 
-    void TogglePerfLabMode()
+    void SelectScene(DesktopSceneMode mode)
     {
-        if (perfLabHandle is not null)
+        if (mode == DesktopSceneMode.PerfLab)
+        {
+            MountPerfLab(selectCompatTab: false);
+        }
+        else if (mode == DesktopSceneMode.StyleCompat)
+        {
+            MountPerfLab(selectCompatTab: true);
+        }
+        else if (mode == DesktopSceneMode.Basic)
         {
             MountBasicShowcase();
         }
         else
         {
-            MountPerfLab();
+            UnmountAllScenes();
+            activeScene = mode;
+            backend.SetPreferUncappedPresentMode(activePace != FramePaceMode.VSync);
+            interactiveScenes.Mount(mode, arena, sceneParent, pipeline, backend, configProvider.Theme.Value);
+            if (mode == DesktopSceneMode.RepaintBoundary && devToolsRef is not null)
+            {
+                devToolsRef.Overlay.ShowRepaintBoundaries = true;
+            }
+            if (devToolsPanel is { IsOpen: true })
+            {
+                devToolsPanel.Refresh();
+            }
+            SyncSwitcherBar();
+            arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
+            pipeline.RequestFrame();
+        }
+
+        switcherBar?.SetStatusText($"Scene: {DesktopSceneModeInfo.GetShortLabel(activeScene)} · DComp={(window.IsDirectCompositionActive ? "ON" : "OFF")}");
+    }
+
+    void TogglePerfLabMode()
+    {
+        if (perfLabHandle is not null)
+        {
+            SelectScene(DesktopSceneMode.Basic);
+        }
+        else
+        {
+            SelectScene(DesktopSceneMode.PerfLab);
         }
     }
 
-    if (startInPerfLab)
+    if (switcherBar is not null)
     {
-        MountPerfLab();
-    }
-    else
-    {
-        MountBasicShowcase();
+        switcherBar.OnSelectScene = SelectScene;
+        switcherBar.OnSelectTheme = SelectThemePreset;
+        switcherBar.OnSelectPace = SetActivePace;
+        switcherBar.OnToggleExecutionMode = ToggleExecutionMode;
+        switcherBar.OnLoadEagerFonts = LoadEagerFontsNow;
+        switcherBar.OnToggleF12 = ToggleF12;
+        switcherBar.OnToggleBounds = () =>
+        {
+            if (devToolsRef is null) return;
+            devToolsRef.Overlay.ShowLayoutBounds = !devToolsRef.Overlay.ShowLayoutBounds;
+            SyncSwitcherBar();
+            pipeline.RequestFrame();
+        };
+        switcherBar.OnToggleRepaintBoundaries = () =>
+        {
+            if (devToolsRef is null) return;
+            devToolsRef.Overlay.ShowRepaintBoundaries = !devToolsRef.Overlay.ShowRepaintBoundaries;
+            SyncSwitcherBar();
+            pipeline.RequestFrame();
+        };
+        switcherBar.OnSendNotification = SendInteractiveNotification;
+        switcherBar.OnCaptureScreenshot = CaptureInteractiveScreenshot;
     }
 
     using var a11yBridge = new Win32UiaAccessibilityBridge(window);
@@ -646,11 +885,44 @@ static int RunNativeWin32ImpellerDemo(
     devToolsRef = devTools;
     devTools.OnWakeRequested = window.PostWakeUp;
     devTools.OnThemeUpdateRequested = ApplyThemeUpdate;
-    devTools.AttachOverlay(root);
+    if (isAnyAutomatedTest)
+    {
+        devTools.AttachOverlay(root);
+    }
+    else
+    {
+        pipeline.OverlayPaintHook = dl =>
+        {
+            if (interactiveScenes.OverlayPaint is { } scenePaint)
+            {
+                var clippedPanel = devToolsPanel is { IsOpen: true } && arena.IsAlive(devToolsPanel.RootNode);
+                if (clippedPanel)
+                {
+                    var panelBox = arena.GetBoxModel(devToolsPanel!.RootNode).BorderBox;
+                    if (panelBox.Width > 0f && panelBox.Height > 0f)
+                    {
+                        dl.PushClipRect(panelBox, ClipOperation.Difference);
+                    }
+                    else
+                    {
+                        clippedPanel = false;
+                    }
+                }
+                scenePaint(dl);
+                if (clippedPanel)
+                {
+                    dl.PopClip();
+                }
+            }
+            devTools.Overlay.PaintOverlay(arena, root, dl);
+        };
+    }
 
     using var ownedDevToolsPanel = new InAppDevToolsPanel(devTools, () => root);
     devToolsPanel = ownedDevToolsPanel;
     devToolsPanel.OnCloseRequested = () => SetF12Enabled(false);
+
+    SelectScene(initialScene);
 
     // Start optional remote F12 DevTools HTTP + WebSocket server at http://127.0.0.1:9229/
     DevToolsRemoteServer? remoteServer = null;
@@ -816,7 +1088,14 @@ static int RunNativeWin32ImpellerDemo(
                 TogglePerfLabMode();
                 break;
             case VirtualKey.V:
-                perfLabHandle?.Component.CyclePaceMode();
+                if (perfLabHandle is not null)
+                {
+                    perfLabHandle.Component.CyclePaceMode();
+                }
+                else
+                {
+                    CycleActivePace();
+                }
                 break;
             case VirtualKey.D1:
                 perfLabHandle?.Component.SetLoadTier(PerfLoadTier.Normal);
@@ -855,6 +1134,8 @@ static int RunNativeWin32ImpellerDemo(
                 break;
             case DesktopKey.KeyL:
                 devTools.Overlay.ShowLayoutBounds = !devTools.Overlay.ShowLayoutBounds;
+                SyncSwitcherBar();
+                pipeline.RequestFrame();
                 break;
             case DesktopKey.Space:
             case DesktopKey.Enter:
@@ -1190,7 +1471,20 @@ static int RunNativeWin32ImpellerDemo(
                     pipeline.RequestFrame();
                 }
             }
+            else if (interactiveScenes.ActiveMode is not null)
+            {
+                interactiveScenes.Tick();
+                if (fromModalLoop)
+                {
+                    pipeline.RequestFrame();
+                }
+            }
             else if (fromModalLoop)
+            {
+                pipeline.RequestFrame();
+            }
+
+            if (!isAnyAutomatedTest && interactiveExitAfterFrames > 0)
             {
                 pipeline.RequestFrame();
             }
@@ -1368,10 +1662,29 @@ static int RunNativeWin32ImpellerDemo(
                 break;
             }
 
+            if (!isAnyAutomatedTest && interactiveExitAfterFrames > 0 && renderedFrames >= interactiveExitAfterFrames)
+            {
+                backend.Flush();
+                if (!string.IsNullOrWhiteSpace(screenshotPath))
+                {
+                    var shotDir = Path.GetDirectoryName(Path.GetFullPath(screenshotPath));
+                    if (!string.IsNullOrEmpty(shotDir)) Directory.CreateDirectory(shotDir);
+                    Win32NativeWindow.WaitForVsync();
+                    if (window.CaptureClientAreaBmp(screenshotPath))
+                    {
+                        Console.WriteLine($"[Screenshot] Saved interactive GPU frame ({activeScene}) to {screenshotPath}");
+                    }
+                }
+                window.RequestClose();
+                break;
+            }
+
             var needsMoreFrames = smokeTestFrames > 0
                 || perfShowcaseTest
                 || compatShowcaseTest
+                || (!isAnyAutomatedTest && interactiveExitAfterFrames > 0)
                 || (perfLabHandle is not null && perfLabHandle.Component.IsPlaying.Peek())
+                || interactiveScenes.NeedsContinuousFrame
                 || pipeline.NeedsFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
 
             if (idleTestMs > 0)
@@ -1438,7 +1751,7 @@ static int RunNativeWin32ImpellerDemo(
 
             if (needsMoreFrames || !metrics.Skipped)
             {
-                var paceMode = perfLabHandle is not null ? perfLabHandle.Component.PaceMode : FramePaceMode.VSync;
+                var paceMode = perfLabHandle is not null ? perfLabHandle.Component.PaceMode : activePace;
                 window.WaitForFramePace(paceMode, ref lastPaceTimestamp);
             }
             else
@@ -1452,6 +1765,8 @@ static int RunNativeWin32ImpellerDemo(
     {
         backend.Flush();
         if (devToolsPanel.IsOpen) devToolsPanel.Unmount(arena);
+        interactiveScenes.Unmount();
+        switcherBar?.Unmount(arena);
         perfLabWatcher?.Dispose();
         perfLabHandle?.Dispose();
         showcaseWatcher?.Dispose();
@@ -2547,108 +2862,13 @@ static int RunScriptedCompositorTest(
     var white = ColorRgba.FromHex("#FFFFFF").Packed;
     var titleStyle = new TextParagraphStyle { FontWeight = 600 };
 
-    // 4-quadrant layout on 960x540 canvas
-    var q1 = new LayoutRect(20, 20, 452, 240);
-    var q2 = new LayoutRect(488, 20, 452, 240);
-    var q3 = new LayoutRect(20, 276, 452, 244);
-    var q4 = new LayoutRect(488, 276, 452, 244);
-
-    void DrawCard(LayoutRect r, string title)
-    {
-        dl.DrawRRect(r, 8f, panelBg);
-        dl.DrawBorderRRect(r, 8f, 1f, panelBorder);
-        dl.DrawText(new LayoutRect(r.X + 14, r.Y + 10, r.Width - 28, 20), title, 13f, titleColor, titleStyle);
-    }
-
-    // ---- Panel 1: ClipRect, ClipRoundedRect, and Difference punch-out ----
-    DrawCard(q1, "1. ClipRect / ClipRoundedRect / Difference Clip");
-
-    // 1a. Sharp ClipRect
-    var clipRectBox = new LayoutRect(36, 60, 126, 124);
-    dl.DrawRect(clipRectBox, ColorRgba.FromHex("#141414").Packed);
-    dl.PushClipRect(clipRectBox, ClipOperation.Intersect);
-    dl.DrawRRect(new LayoutRect(16, 74, 176, 36), 6f, ColorRgba.FromHex("#1677FF").Packed);
-    dl.DrawRRect(new LayoutRect(66, 98, 130, 108), 8f, ColorRgba.FromHex("#FA8C16").Packed);
-    dl.DrawText(new LayoutRect(42, 82, 260, 24), "Clipped Sharp 裁剪矩形边界截断测试", 14f, white);
-    dl.PopClip();
-    dl.DrawBorderRRect(clipRectBox, 0f, 1.5f, ColorRgba.FromHex("#13C2C2").Packed);
-    dl.DrawText(new LayoutRect(36, 192, 130, 18), "ClipRect (Intersect)", 12f, ColorRgba.FromHex("#13C2C2").Packed);
-
-    // 1b. Rounded ClipRoundedRect (r = 26)
-    var clipRRectBox = new LayoutRect(182, 60, 126, 124);
-    dl.DrawRRect(clipRRectBox, 26f, ColorRgba.FromHex("#141414").Packed);
-    dl.PushClipRRect(clipRRectBox, 26f, ClipOperation.Intersect);
-    dl.DrawRect(new LayoutRect(168, 52, 154, 62), ColorRgba.FromHex("#52C41A").Packed);
-    dl.DrawRect(new LayoutRect(168, 124, 154, 72), ColorRgba.FromHex("#722ED1").Packed);
-    dl.DrawText(new LayoutRect(188, 102, 180, 24), "Rounded r=26 圆角裁剪", 13f, white);
-    dl.PopClip();
-    dl.DrawBorderRRect(clipRRectBox, 26f, 1.5f, ColorRgba.FromHex("#95DE64").Packed);
-    dl.DrawText(new LayoutRect(180, 192, 136, 18), "ClipRRect (r=26)", 12f, ColorRgba.FromHex("#95DE64").Packed);
-
-    // 1c. Difference punch-out clip
-    var diffOuter = new LayoutRect(328, 60, 126, 124);
-    var diffHole = new LayoutRect(361, 93, 60, 58);
-    dl.PushClipRRect(diffHole, 18f, ClipOperation.Difference);
-    dl.DrawRRect(diffOuter, 14f, ColorRgba.FromHex("#FAAD14").Packed);
-    dl.PopClip();
-    dl.DrawBorderRRect(diffHole, 18f, 1f, ColorRgba.FromHex("#FFFFFF").Packed);
-    dl.DrawText(new LayoutRect(328, 192, 132, 18), "Difference Punch-out", 12f, ColorRgba.FromHex("#FAAD14").Packed);
-
-    // ---- Panel 2: SaveLayer Group Opacity vs Naive Per-Element Alpha ----
-    DrawCard(q2, "2. SaveLayer Group Opacity (0.50) vs Per-Element Alpha (0.50)");
-
-    // 2a. True SaveLayer group opacity (no red bleed-through inside overlap!)
-    var saveBounds = new LayoutRect(508, 58, 180, 140);
-    dl.PushSaveLayer(saveBounds, 0.50f);
-    dl.DrawRRect(new LayoutRect(516, 68, 96, 84), 8f, ColorRgba.FromHex("#FF4D4F").Packed);
-    dl.DrawRRect(new LayoutRect(560, 96, 96, 84), 8f, ColorRgba.FromHex("#1677FF").Packed);
-    dl.PopSaveLayer();
-    dl.DrawText(new LayoutRect(514, 190, 196, 36), "SaveLayer (0.50)\nClean blue overlap (no bleed)", 12f, ColorRgba.FromHex("#69B1FF").Packed);
-
-    // 2b. Naive per-element 50% alpha (red bleeds through blue -> purple overlap!)
-    dl.DrawRRect(new LayoutRect(722, 68, 96, 84), 8f, new ColorRgba(255, 77, 79, 128).Packed);
-    dl.DrawRRect(new LayoutRect(766, 96, 96, 84), 8f, new ColorRgba(22, 119, 255, 128).Packed);
-    dl.DrawText(new LayoutRect(720, 190, 200, 36), "Per-Element Alpha (0.50)\nRed bleeds through (purple)", 12f, ColorRgba.FromHex("#FF7875").Packed);
-
-    // ---- Panel 3: Arbitrary 2D Matrix3x2 Transforms (Rotate, Skew, Scale+Rotate) ----
-    DrawCard(q3, "3. Arbitrary 2D Matrix3x2 Transforms (Rotate / Skew / Scale+Rotate)");
-
-    static Matrix3x2 AroundCenter(LayoutRect r, Matrix3x2 m)
-    {
-        var cx = r.X + r.Width * 0.5f;
-        var cy = r.Y + r.Height * 0.5f;
-        return Matrix3x2.CreateTranslation(-cx, -cy) * m * Matrix3x2.CreateTranslation(cx, cy);
-    }
-
-    // 3a. Rotate -14 deg
-    var rotRect = new LayoutRect(46, 342, 118, 66);
-    dl.PushTransform(AroundCenter(rotRect, Matrix3x2.CreateRotation(-14f * MathF.PI / 180f)));
-    dl.DrawRRect(rotRect, 8f, ColorRgba.FromHex("#1677FF").Packed);
-    dl.DrawBorderRRect(rotRect, 8f, 1.5f, white);
-    dl.DrawText(new LayoutRect(rotRect.X + 12, rotRect.Y + 22, rotRect.Width - 16, 24), "Rotate -14°", 14f, white, titleStyle);
-    dl.PopTransform();
-
-    // 3b. Skew (-0.28, 0)
-    var skewRect = new LayoutRect(194, 342, 118, 66);
-    dl.PushTransform(AroundCenter(skewRect, Matrix3x2.CreateSkew(-0.28f, 0f)));
-    dl.DrawRRect(skewRect, 6f, ColorRgba.FromHex("#D48806").Packed);
-    dl.DrawBorderRRect(skewRect, 6f, 1.5f, ColorRgba.FromHex("#FFE58F").Packed);
-    dl.DrawText(new LayoutRect(skewRect.X + 10, skewRect.Y + 22, skewRect.Width - 12, 24), "Skew 斜切", 14f, white, titleStyle);
-    dl.PopTransform();
-
-    // 3c. Scale(1.12, 0.86) * Rotate(+16 deg)
-    var comboRect = new LayoutRect(334, 342, 114, 66);
-    var comboMatrix = Matrix3x2.CreateScale(1.12f, 0.86f) * Matrix3x2.CreateRotation(16f * MathF.PI / 180f);
-    dl.PushTransform(AroundCenter(comboRect, comboMatrix));
-    dl.DrawRRect(comboRect, 10f, ColorRgba.FromHex("#722ED1").Packed);
-    dl.DrawBorderRRect(comboRect, 10f, 1.5f, ColorRgba.FromHex("#D3ADF7").Packed);
-    dl.DrawText(new LayoutRect(comboRect.X + 8, comboRect.Y + 22, comboRect.Width - 10, 24), "Scale+Rot", 14f, white, titleStyle);
-    dl.PopTransform();
-
-    dl.DrawText(new LayoutRect(36, 468, 420, 36), "ImpellerDisplayListBuilder.Transform(Matrix4x4) + Pivot-centered Matrix3x2", 12f, ColorRgba.FromHex("#A6A6A6").Packed);
+    DesktopInteractiveSceneHost.PaintCompositorPanels1To3(dl, drawBackdrop: false);
 
     // ---- Panel 4: DisplayList IR Compositor & RepaintBoundary Parity ----
-    DrawCard(q4, "4. DisplayList IR Compositor & RepaintBoundary Parity");
+    var q4 = new LayoutRect(488, 276, 452, 244);
+    dl.DrawRRect(q4, 8f, panelBg);
+    dl.DrawBorderRRect(q4, 8f, 1f, panelBorder);
+    dl.DrawText(new LayoutRect(q4.X + 14, q4.Y + 10, q4.Width - 28, 20), "4. DisplayList IR Compositor & RepaintBoundary Parity", 13f, titleColor, titleStyle);
 
     var snapshotCopy = new DisplayList();
     snapshotCopy.CopyFrom(dl);
@@ -2758,122 +2978,10 @@ static int RunScriptedEffectsTest(
 
     var lightTheme = ThemeEngine.Resolve(new ThemeConfig { Algorithms = [ThemeAlgorithm.Default] });
     var dl = new DisplayList { ClearColorRgba = ColorRgba.FromHex("#F5F5F5").Packed };
-    var white = ColorRgba.FromHex("#FFFFFF").Packed;
-    var darkText = ColorRgba.FromHex("#1F1F1F").Packed;
-    var mutedLight = ColorRgba.FromHex("#595959").Packed;
     var mutedDark = ColorRgba.FromHex("#BFBFBF").Packed;
     var boldStyle = new TextParagraphStyle { FontWeight = 600 };
 
-    // Top half (#F5F5F5 light surface) & bottom half (#141414 dark surface)
-    dl.DrawRect(new LayoutRect(0, 0, 960, 266), ColorRgba.FromHex("#F5F5F5").Packed);
-    dl.DrawRect(new LayoutRect(0, 266, 960, 274), ColorRgba.FromHex("#141414").Packed);
-
-    // ---- Quadrant 1 (Top-Left): Multi-Layer AntD Elevation Shadows ----
-    dl.DrawText(new LayoutRect(24, 14, 440, 22), "1. Multi-Layer AntD Elevation Box-Shadows (Light Surface)", 14f, darkText, boldStyle);
-
-    // 1a. AntD BoxShadowTertiary (subtle card)
-    var card1a = new LayoutRect(24, 52, 132, 176);
-    dl.DrawBoxShadows(card1a, 12f, lightTheme.Alias.BoxShadowTertiary);
-    dl.DrawRRect(card1a, 12f, white);
-    dl.DrawBorderRRect(card1a, 12f, 1f, ColorRgba.FromHex("#F0F0F0").Packed);
-    dl.DrawText(new LayoutRect(card1a.X + 12, card1a.Y + 18, 108, 44), "AntD\nTertiary\n3-Layer", 13f, darkText, boldStyle);
-    dl.DrawText(new LayoutRect(card1a.X + 12, card1a.Y + 128, 108, 36), "Subtle Card\nElevation", 11f, mutedLight);
-
-    // 1b. AntD Default BoxShadow (3-layer modal/popover elevation)
-    var card1b = new LayoutRect(176, 52, 132, 176);
-    dl.DrawBoxShadows(card1b, 12f, lightTheme.Alias.BoxShadow);
-    dl.DrawRRect(card1b, 12f, white);
-    dl.DrawText(new LayoutRect(card1b.X + 12, card1b.Y + 18, 108, 44), "AntD\nBoxShadow\n3-Layer", 13f, darkText, boldStyle);
-    dl.DrawText(new LayoutRect(card1b.X + 12, card1b.Y + 128, 108, 36), "0 6 16 / 0 3 6 -4\n0 9 28 8", 11f, mutedLight);
-
-    // 1c. Strong Elevated + Spread Drop Shadow (pixel-verified below bottom edge)
-    var card1c = new LayoutRect(328, 52, 132, 176);
-    ReadOnlySpan<BoxShadowEffect> strongElev =
-    [
-        new(0f, 14f, 24f, -2f, new ColorRgba(0, 0, 0, 120).Packed),
-        new(0f, 6f, 10f, 2f, new ColorRgba(22, 119, 255, 64).Packed)
-    ];
-    dl.DrawBoxShadows(card1c, 14f, strongElev);
-    dl.DrawRRect(card1c, 14f, white);
-    dl.DrawText(new LayoutRect(card1c.X + 12, card1c.Y + 18, 108, 44), "Elevated\nSpread +\nBlue Tint", 13f, darkText, boldStyle);
-    dl.DrawText(new LayoutRect(card1c.X + 12, card1c.Y + 128, 108, 36), "y=14 blur=24\nspread=-2/+2", 11f, mutedLight);
-
-    // ---- Quadrant 2 (Top-Right): Inset Shadows & Combined Outer + Inset ----
-    dl.DrawText(new LayoutRect(496, 14, 440, 22), "2. Inset Shadows & Combined Outer + Inset Layers", 14f, darkText, boldStyle);
-
-    // 2a. Deep Recessed Inset Well (pixel-verified inner top edge vs white center)
-    var card2a = new LayoutRect(496, 52, 136, 176);
-    dl.DrawRRect(card2a, 14f, white);
-    dl.DrawBoxShadow(card2a, 14f, new BoxShadowEffect(0f, 10f, 18f, 2f, new ColorRgba(0, 0, 0, 140).Packed, Inset: true));
-    dl.DrawBorderRRect(card2a, 14f, 1f, ColorRgba.FromHex("#D9D9D9").Packed);
-    dl.DrawText(new LayoutRect(card2a.X + 12, card2a.Y + 44, 112, 44), "Inset Well\nTop Shadow", 13f, darkText, boldStyle);
-    dl.DrawText(new LayoutRect(card2a.X + 12, card2a.Y + 132, 112, 36), "inset 0 10 18 2\nrgba(0,0,0,.55)", 11f, mutedLight);
-
-    // 2b. Colored Inner Glow Inset
-    var card2b = new LayoutRect(648, 52, 136, 176);
-    dl.DrawRRect(card2b, 16f, ColorRgba.FromHex("#F0F5FF").Packed);
-    dl.DrawBoxShadow(card2b, 16f, new BoxShadowEffect(0f, 0f, 22f, 4f, new ColorRgba(22, 119, 255, 190).Packed, Inset: true));
-    dl.DrawBorderRRect(card2b, 16f, 1.5f, ColorRgba.FromHex("#69B1FF").Packed);
-    dl.DrawText(new LayoutRect(card2b.X + 12, card2b.Y + 64, 112, 56), "Inset\nBlue Glow", 13f, ColorRgba.FromHex("#0958D9").Packed, boldStyle);
-    dl.DrawText(new LayoutRect(card2b.X + 12, card2b.Y + 128, 112, 36), "inset 0 0 22 4\n#1677FF", 11f, mutedLight);
-
-    // 2c. Combined Outer Elevation + Subtle Inset Highlight/Shadow
-    var card2c = new LayoutRect(800, 52, 136, 176);
-    var combinedCss = BoxShadowEffect.ParseCss("0 10px 22px 0px rgba(114, 46, 209, 0.35), inset 0 6px 12px 0px rgba(114, 46, 209, 0.30)");
-    dl.DrawBoxShadow(card2c, 16f, in combinedCss[0]);
-    dl.DrawRRect(card2c, 16f, white);
-    dl.DrawBoxShadow(card2c, 16f, in combinedCss[1]);
-    dl.DrawText(new LayoutRect(card2c.X + 12, card2c.Y + 64, 112, 56), "Outer +\nInset CSS", 13f, ColorRgba.FromHex("#531DAB").Packed, boldStyle);
-    dl.DrawText(new LayoutRect(card2c.X + 12, card2c.Y + 128, 112, 36), "CSS Parser\n2 Layers", 11f, mutedLight);
-
-    // ---- Quadrant 3 (Bottom-Left): Colored Glows & Multi-Stop Linear Gradients ----
-    dl.DrawText(new LayoutRect(24, 280, 440, 22), "3. Colored Glow Shadows & Multi-Stop Linear Gradients", 14f, white, boldStyle);
-
-    // 3a. Neon Blue/Purple Glow + 135deg 3-stop Linear Gradient
-    var card3a = new LayoutRect(28, 316, 204, 92);
-    ReadOnlySpan<BoxShadowEffect> neonGlow =
-    [
-        new(0f, 0f, 26f, 4f, new ColorRgba(22, 119, 255, 220).Packed),
-        new(0f, 8f, 18f, 0f, new ColorRgba(114, 46, 209, 180).Packed)
-    ];
-    var grad135 = LinearGradientBrush.Parse("linear-gradient(135deg, #1677FF 0%, #722ED1 52%, #EB2F96 100%)");
-    dl.DrawBoxShadows(card3a, 14f, neonGlow);
-    dl.DrawLinearGradientRRect(card3a, 14f, grad135);
-    dl.DrawText(new LayoutRect(card3a.X + 14, card3a.Y + 16, 176, 24), "135deg + Neon Glow", 14f, white, boldStyle);
-    dl.DrawText(new LayoutRect(card3a.X + 14, card3a.Y + 46, 176, 30), "#1677FF -> #722ED1 -> #EB2F96", 11f, white);
-
-    // 3b. Horizontal Sunset Linear Gradient (pixel-verified red-left -> green-right)
-    var card3b = new LayoutRect(252, 316, 204, 92);
-    var gradSunset = LinearGradientBrush.Parse("linear-gradient(to right, #FA541C 0%, #FAAD14 50%, #52C41A 100%)");
-    dl.DrawBoxShadow(card3b, 14f, new BoxShadowEffect(0f, 4f, 18f, 0f, new ColorRgba(250, 140, 22, 150).Packed));
-    dl.DrawLinearGradientRRect(card3b, 14f, gradSunset);
-    dl.DrawText(new LayoutRect(card3b.X + 14, card3b.Y + 16, 176, 24), "to right (3 Stops)", 14f, darkText, boldStyle);
-    dl.DrawText(new LayoutRect(card3b.X + 14, card3b.Y + 46, 176, 30), "#FA541C -> #FAAD14 -> #52C41A", 11f, darkText);
-
-    // 3c. Diagonal to bottom right Linear Gradient
-    var card3c = new LayoutRect(28, 428, 428, 86);
-    var gradDiag = LinearGradientBrush.Parse("linear-gradient(to bottom right, #13C2C2 0%, #1677FF 55%, #002C8C 100%)");
-    dl.DrawBoxShadow(card3c, 12f, new BoxShadowEffect(0f, 6f, 20f, 0f, new ColorRgba(19, 194, 194, 120).Packed));
-    dl.DrawLinearGradientRRect(card3c, 12f, gradDiag);
-    dl.DrawText(new LayoutRect(card3c.X + 16, card3c.Y + 16, 396, 24), "to bottom right Diagonal (Cyan -> Blue -> Navy)", 14f, white, boldStyle);
-    dl.DrawText(new LayoutRect(card3c.X + 16, card3c.Y + 46, 396, 24), "ImpellerColorSource.CreateLinearGradientNew + ImpellerMaskFilter.CreateBlurNew", 11f, ColorRgba.FromHex("#E6F4FF").Packed);
-
-    // ---- Quadrant 4 (Bottom-Right): Radial Gradients & WebGPU Parity ----
-    dl.DrawText(new LayoutRect(496, 280, 440, 22), "4. Radial Gradients & WebGPU WOW2 Round-Trip Parity", 14f, white, boldStyle);
-
-    // 4a. Spotlight Orb Radial Gradient (pixel-verified bright focal highlight vs deep blue rim)
-    var card4a = new LayoutRect(504, 316, 124, 124);
-    var gradOrb = RadialGradientBrush.Parse("radial-gradient(circle at 32% 30%, #FFFFFF 0%, #69B1FF 28%, #1677FF 62%, #001D66 100%)");
-    dl.DrawBoxShadow(card4a, 62f, new BoxShadowEffect(0f, 0f, 24f, 2f, new ColorRgba(64, 150, 255, 200).Packed));
-    dl.DrawRadialGradientRRect(card4a, 62f, gradOrb);
-
-    // 4b. Multi-Stop Aurora Radial Gradient Card
-    var card4b = new LayoutRect(648, 316, 288, 124);
-    var gradAurora = RadialGradientBrush.Parse("radial-gradient(circle at 25% 50%, #FAAD14 0%, #EB2F96 46%, #722ED1 82%, #1F1F1F 100%)");
-    dl.DrawBoxShadow(card4b, 14f, new BoxShadowEffect(0f, 6f, 22f, 0f, new ColorRgba(235, 47, 150, 140).Packed));
-    dl.DrawRadialGradientRRect(card4b, 14f, gradAurora);
-    dl.DrawText(new LayoutRect(card4b.X + 16, card4b.Y + 18, 256, 24), "Radial Aurora (4 Stops)", 14f, white, boldStyle);
-    dl.DrawText(new LayoutRect(card4b.X + 16, card4b.Y + 48, 256, 56), "circle at 25% 50%\n#FAAD14 -> #EB2F96 -> #722ED1", 12f, white);
+    DesktopInteractiveSceneHost.PaintEffectsPanelsBase(dl, in lightTheme, out var grad135);
 
     // Verify DisplayList snapshot + RenderFramePipeline integration
     var encodedCmdCount = dl.CommandCount;
@@ -2991,169 +3099,12 @@ static int RunScriptedImageTest(
     Console.WriteLine("[ImageTest] Verifying M4-06 Sdcb.SimdCodecs decode (PNG/JPEG/WebP/BMP/QOI), premultiplied alpha, ImpellerTexture LRU cache & DevTools telemetry...");
 
     // 1. Synthesize real PNG (with smooth alpha + 50% red test swatch), JPEG, WebP (lossless alpha), BMP, and QOI streams
-    static byte[] CreateAlphaPngBytes(int w, int h)
-    {
-        var rgba = new byte[w * h * 4];
-        var cx = (w - 1) * 0.5f;
-        var cy = (h - 1) * 0.5f;
-        var rOuter = MathF.Min(w, h) * 0.44f;
-        var rInner = rOuter * 0.56f;
-        for (var y = 0; y < h; y++)
-        {
-            for (var x = 0; x < w; x++)
-            {
-                var idx = (y * w + x) * 4;
-                // Left-bottom swatch block (x in [12..56], y in [104..148]): exact 50% red (255,0,0,128) for premultiplied alpha math verification
-                if (x >= 12 && x <= 56 && y >= 104 && y <= 148)
-                {
-                    rgba[idx] = 255;
-                    rgba[idx + 1] = 0;
-                    rgba[idx + 2] = 0;
-                    rgba[idx + 3] = 128;
-                    continue;
-                }
-
-                var dx = x - cx;
-                var dy = y - cy;
-                var d = MathF.Sqrt(dx * dx + dy * dy);
-                if (d > rOuter + 1.5f)
-                {
-                    // Transparent corners
-                    continue;
-                }
-
-                // Smooth anti-aliased edge alpha to verify zero dark fringes
-                var edgeAlpha = Math.Clamp((rOuter - d) / 4f, 0f, 1f);
-                if (d < rInner)
-                {
-                    var t = d / rInner;
-                    rgba[idx] = (byte)(22 + 92 * t);
-                    rgba[idx + 1] = (byte)(194 - 75 * t);
-                    rgba[idx + 2] = 255;
-                    rgba[idx + 3] = (byte)MathF.Round(215f * (1f - 0.25f * t));
-                }
-                else
-                {
-                    var angle = (MathF.Atan2(dy, dx) + MathF.PI) / (2f * MathF.PI);
-                    rgba[idx] = (byte)MathF.Round(64 + 191 * angle);
-                    rgba[idx + 1] = (byte)MathF.Round(150 * (1f - angle) + 47 * angle);
-                    rgba[idx + 2] = (byte)MathF.Round(255 * (1f - angle) + 150 * angle);
-                    rgba[idx + 3] = (byte)MathF.Round(255f * edgeAlpha);
-                }
-            }
-        }
-        return PngWriter.Encode(rgba, w, h);
-    }
-
-    static byte[] CreateSunsetJpegBytes(int w, int h)
-    {
-        var rgb = new byte[w * h * 3];
-        for (var y = 0; y < h; y++)
-        {
-            var ty = (float)y / (h - 1);
-            for (var x = 0; x < w; x++)
-            {
-                var tx = (float)x / (w - 1);
-                var idx = (y * w + x) * 3;
-                var ridge = 0.62f + 0.12f * MathF.Sin(tx * MathF.PI * 3f) + 0.05f * MathF.Cos(tx * MathF.PI * 7f);
-                if (ty > ridge)
-                {
-                    // Deep indigo mountain silhouette
-                    rgb[idx] = (byte)(28 + 24 * tx);
-                    rgb[idx + 1] = (byte)(36 + 30 * (1f - ty));
-                    rgb[idx + 2] = (byte)(96 + 60 * tx);
-                }
-                else
-                {
-                    // Warm golden-orange sunset sky with bright sun
-                    var sdx = (tx - 0.5f) * (w / (float)h);
-                    var sdy = ty - 0.36f;
-                    var sd = MathF.Sqrt(sdx * sdx + sdy * sdy);
-                    var sun = Math.Clamp(1f - sd / 0.24f, 0f, 1f);
-                    rgb[idx] = (byte)Math.Clamp(235 + 20 * sun, 0, 255);
-                    rgb[idx + 1] = (byte)Math.Clamp(92 + 125 * (1f - ty) + 60 * sun, 0, 255);
-                    rgb[idx + 2] = (byte)Math.Clamp(36 + 90 * (1f - ty) + 140 * sun, 0, 255);
-                }
-            }
-        }
-        return JpegEncoder.Encode(rgb, w, h, channels: 3, new JpegEncodeOptions { Quality = 92 });
-    }
-
-    static byte[] CreateAlphaWebpBytes(int w, int h)
-    {
-        var rgba = new byte[w * h * 4];
-        var cx = (w - 1) * 0.5f;
-        var cy = (h - 1) * 0.5f;
-        var rad = MathF.Min(w, h) * 0.45f;
-        for (var y = 0; y < h; y++)
-        {
-            for (var x = 0; x < w; x++)
-            {
-                var dx = x - cx;
-                var dy = y - cy;
-                var d = MathF.Sqrt(dx * dx + dy * dy);
-                if (d > rad) continue;
-                var idx = (y * w + x) * 4;
-                var a = Math.Clamp((rad - d) / 3f, 0f, 1f);
-                var stripes = ((x + y) / 14) % 2 == 0;
-                rgba[idx] = stripes ? (byte)82 : (byte)19;
-                rgba[idx + 1] = stripes ? (byte)196 : (byte)194;
-                rgba[idx + 2] = stripes ? (byte)26 : (byte)194;
-                rgba[idx + 3] = (byte)MathF.Round(255f * a);
-            }
-        }
-        return WebpEncoder.EncodeLossless(rgba, w, h, PixelFormat.Rgba32);
-    }
-
-    static byte[] CreatePatternBmpBytes(int w, int h)
-    {
-        var rgba = new byte[w * h * 4];
-        for (var y = 0; y < h; y++)
-        {
-            for (var x = 0; x < w; x++)
-            {
-                var idx = (y * w + x) * 4;
-                var right = x >= w / 2;
-                var bottom = y >= h / 2;
-                (byte r, byte g, byte b) = (right, bottom) switch
-                {
-                    (false, false) => ((byte)22, (byte)119, (byte)255),   // AntD Blue
-                    (true, false) => ((byte)114, (byte)46, (byte)209),    // Purple
-                    (false, true) => ((byte)250, (byte)173, (byte)20),    // Gold
-                    _ => ((byte)82, (byte)196, (byte)26)                  // Green
-                };
-                rgba[idx] = r;
-                rgba[idx + 1] = g;
-                rgba[idx + 2] = b;
-                rgba[idx + 3] = 255;
-            }
-        }
-        return BmpEncoder.Encode(rgba, w, h, PixelFormat.Rgba32);
-    }
-
-    static byte[] CreateBadgeQoiBytes(int w, int h)
-    {
-        var rgba = new byte[w * h * 4];
-        for (var y = 0; y < h; y++)
-        {
-            for (var x = 0; x < w; x++)
-            {
-                var idx = (y * w + x) * 4;
-                rgba[idx] = (byte)(40 + x * 200 / w);
-                rgba[idx + 1] = (byte)(200 - y * 140 / h);
-                rgba[idx + 2] = 220;
-                rgba[idx + 3] = 255;
-            }
-        }
-        return QoiEncoder.Encode(rgba, w, h, PixelFormat.Rgba32);
-    }
-
     var decoder = SimdCodecsImageDecoder.Default;
-    var pngBytes = CreateAlphaPngBytes(160, 160);
-    var jpegBytes = CreateSunsetJpegBytes(240, 140);
-    var webpBytes = CreateAlphaWebpBytes(160, 160);
-    var bmpBytes = CreatePatternBmpBytes(160, 120);
-    var qoiBytes = CreateBadgeQoiBytes(128, 128);
+    var pngBytes = DesktopInteractiveSceneHost.CreateAlphaPngBytes(160, 160);
+    var jpegBytes = DesktopInteractiveSceneHost.CreateSunsetJpegBytes(240, 140);
+    var webpBytes = DesktopInteractiveSceneHost.CreateAlphaWebpBytes(160, 160);
+    var bmpBytes = DesktopInteractiveSceneHost.CreatePatternBmpBytes(160, 120);
+    var qoiBytes = DesktopInteractiveSceneHost.CreateBadgeQoiBytes(128, 128);
 
     var pngImg = decoder.Decode(pngBytes, premultiplyAlpha: true);   // 160*160*4 = 102,400 B
     var jpegImg = decoder.Decode(jpegBytes, premultiplyAlpha: true); // 240*140*4 = 134,400 B
