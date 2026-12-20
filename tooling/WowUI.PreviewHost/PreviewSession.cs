@@ -53,6 +53,8 @@ internal sealed class PreviewSession : IDisposable
     private NodeId _mountedRoot = NodeId.None;
     private PreviewAssemblyLoader.LoadedPreviewBundle? _loadedBundle;
     private WowComponent? _liveComponent;
+    private readonly List<WowComponent> _mountedHybridComponents = new();
+    private readonly List<PreviewExtendedLayoutEvaluator.CompiledSheet> _activeExtendedLayoutSheets = new();
     private List<PreviewAssemblyLoader.DiscoveredScenario> _scenarios = new();
     private string _activeScenarioId = "default";
     private WowUiDocument? _lastDocument;
@@ -676,6 +678,7 @@ internal sealed class PreviewSession : IDisposable
         string statusMessage)
     {
         ResetRuntimePipeline(disposeBundle: false);
+        EnsurePreviewBundleLoadedForHybrid();
 
         using var scope = _scheduler!.EnterScope();
         _sourceMapper.Clear();
@@ -686,9 +689,22 @@ internal sealed class PreviewSession : IDisposable
             _currentSource,
             in _theme,
             _resolver,
-            _sourceMapper);
+            _sourceMapper,
+            _loadedBundle,
+            _styleCache);
 
         _mountedRoot = staticResult.RootNode;
+        _activeExtendedLayoutSheets.Clear();
+        for (var i = 0; i < staticResult.ExtendedLayoutSheets.Count; i++)
+        {
+            _activeExtendedLayoutSheets.Add(staticResult.ExtendedLayoutSheets[i]);
+        }
+        _mountedHybridComponents.Clear();
+        for (var i = 0; i < staticResult.MountedHybridComponents.Count; i++)
+        {
+            _mountedHybridComponents.Add(staticResult.MountedHybridComponents[i]);
+        }
+
         _activeMode = "static-ast";
         _statusMessage = statusMessage;
 
@@ -696,6 +712,21 @@ internal sealed class PreviewSession : IDisposable
         if (extraDiagnostics is not null) combined.AddRange(extraDiagnostics);
         combined.AddRange(staticResult.Diagnostics);
         _diagnostics = combined;
+    }
+
+    private void EnsurePreviewBundleLoadedForHybrid()
+    {
+        if (_loadedBundle is not null || _projectInfo is null) return;
+        if (!File.Exists(_projectInfo.OutputAssemblyPath)) return;
+
+        try
+        {
+            _loadedBundle = PreviewAssemblyLoader.LoadBundle(_projectInfo.OutputAssemblyPath);
+        }
+        catch
+        {
+            // Pure zero-build static fallback remains fully functional without a compiled DLL.
+        }
     }
 
     private void TryApplyUnsavedDiffOnOpen(WowUiDocument liveBufferDoc)
@@ -731,7 +762,8 @@ internal sealed class PreviewSession : IDisposable
 
         using var scope = _scheduler.EnterScope();
         var scopeId = StyleResolver.GetNodeScope(_arena, _mountedRoot);
-        var eval = HotReloadStyleEvaluator.EvaluateDocument(nextDoc, scopeId, in _theme);
+        var tokenResolver = new PreviewTokenResolver(nextDoc, in _theme, _loadedBundle, _resolver);
+        var eval = HotReloadStyleEvaluator.EvaluateDocument(nextDoc, scopeId, in _theme, tokenResolver);
         if (!eval.Succeeded || eval.StyleSheet is null)
         {
             _diagnostics = eval.Diagnostics
@@ -745,6 +777,15 @@ internal sealed class PreviewSession : IDisposable
         if (!eval.StyleSheet.IsScoped)
         {
             _lastGlobalHotSheet = eval.StyleSheet;
+        }
+
+        // Also update extended layout rules (Grid, FlexWrap, Min/Max, Position, Overflow, AutoMargin) in place
+        var extSheet = PreviewExtendedLayoutEvaluator.Compile(nextDoc, scopeId, in _theme, tokenResolver);
+        _activeExtendedLayoutSheets.RemoveAll(s => s.ScopeId == (nextDoc.StyleScoped ? scopeId : (ushort)0));
+        if (extSheet is not null)
+        {
+            _activeExtendedLayoutSheets.Add(extSheet);
+            PreviewExtendedLayoutEvaluator.ApplyTree(_arena, _mountedRoot, _activeExtendedLayoutSheets);
         }
 
         _activeMode = "hot-patched";
@@ -977,14 +1018,9 @@ internal sealed class PreviewSession : IDisposable
             _backend.OnSurfaceChanged(physW, physH, scale);
         }
 
-        ref var rootSpec = ref _arena!.GetLayoutSpec(_hostRoot);
-        rootSpec.IsFlexRow = false;
-        rootSpec.HasExplicitWidth = true;
-        rootSpec.HasExplicitHeight = true;
-        rootSpec.Width = logicalW;
-        rootSpec.Height = logicalH;
+        ConfigureHostRootFraming(logicalW, logicalH);
 
-        ref var rootVis = ref _arena.GetVisualStyle(_hostRoot);
+        ref var rootVis = ref _arena!.GetVisualStyle(_hostRoot);
         rootVis.BackgroundRgba = _theme.Alias.ColorBgLayout.Packed;
 
         _pipeline!.ClearColorRgba = _theme.Alias.ColorBgLayout.Packed;
@@ -1068,27 +1104,118 @@ internal sealed class PreviewSession : IDisposable
             if (_arena is not null && !_hostRoot.IsNone && _arena.IsAlive(_hostRoot))
             {
                 StyleResolver.ResolveDirtyTree(_arena, _hostRoot);
+                if (_activeExtendedLayoutSheets.Count > 0)
+                {
+                    PreviewExtendedLayoutEvaluator.ApplyTree(_arena, _hostRoot, _activeExtendedLayoutSheets);
+                }
             }
         };
     }
 
-    private void ResetRuntimePipeline(bool disposeBundle)
+    private void ConfigureHostRootFraming(int logicalW, int logicalH)
     {
-        if (_liveComponent is not null && _arena is not null && _scheduler is not null)
+        ref var rootSpec = ref _arena!.GetLayoutSpec(_hostRoot);
+        rootSpec.IsFlexRow = false;
+        rootSpec.HasExplicitWidth = true;
+        rootSpec.HasExplicitHeight = true;
+        rootSpec.Width = logicalW;
+        rootSpec.Height = logicalH;
+
+        // Detect standalone leaf/control components (e.g., <button>, <input>, <span>, <text>, <path>)
+        // so they render centered at their natural intrinsic width instead of stretching 100% across the viewport.
+        var isStandaloneControl = false;
+        var isFullWidthControl = false;
+        if (!_mountedRoot.IsNone && _arena.IsAlive(_mountedRoot))
         {
-            try
+            var tag = _arena.GetTag(_mountedRoot);
+            ref readonly var childSpec = ref _arena.GetLayoutSpec(_mountedRoot);
+            var ext = LayoutStyleTable.GetStyle(_arena, _mountedRoot);
+            if (tag is ElementTag.Button or ElementTag.Input or ElementTag.Span or ElementTag.Text or ElementTag.Path or ElementTag.Image)
             {
-                using var scope = _scheduler.EnterScope();
-                _liveComponent.Unmount(_arena);
-                _liveComponent.Dispose();
+                var wantsFullWidth = childSpec.FlexGrow > 0f
+                    || (ext.Width.IsPercent && ext.Width.Value >= 80f)
+                    || (childSpec.HasExplicitWidth && childSpec.Width >= logicalW * 0.85f);
+                if (wantsFullWidth)
+                {
+                    isFullWidthControl = true;
+                }
+                else
+                {
+                    isStandaloneControl = true;
+                }
             }
-            catch
+            else if (tag == ElementTag.Div &&
+                     childSpec.FlexGrow <= 0f &&
+                     !childSpec.HasExplicitWidth &&
+                     childSpec.HasExplicitHeight &&
+                     childSpec.Height > 0f &&
+                     childSpec.Height <= 56f)
             {
-                // Ignore component teardown errors during preview reload.
+                // Single-line composite input/select/tag controls (e.g., AntSelect, AntInput, AntTag)
+                isFullWidthControl = true;
             }
-            _liveComponent = null;
         }
 
+        if (isStandaloneControl)
+        {
+            rootSpec.AlignItems = 2;      // Center horizontally so intrinsic control width is preserved
+            rootSpec.JustifyContent = 1;  // Center vertically on the component stage
+            rootSpec.Padding = EdgeInsets.All(24f);
+        }
+        else if (isFullWidthControl)
+        {
+            rootSpec.AlignItems = 0;      // Stretch block-width controls inside stage padding
+            rootSpec.JustifyContent = 1;
+            rootSpec.Padding = EdgeInsets.All(24f);
+        }
+        else
+        {
+            rootSpec.AlignItems = 0;
+            rootSpec.JustifyContent = 0;
+            rootSpec.Padding = EdgeInsets.Zero;
+        }
+    }
+
+    private void ResetRuntimePipeline(bool disposeBundle)
+    {
+        if (_arena is not null && _scheduler is not null)
+        {
+            using var scope = _scheduler.EnterScope();
+            if (_liveComponent is not null)
+            {
+                try
+                {
+                    _liveComponent.Unmount(_arena);
+                    _liveComponent.Dispose();
+                }
+                catch
+                {
+                    // Ignore component teardown errors during preview reload.
+                }
+                _liveComponent = null;
+            }
+
+            for (var i = _mountedHybridComponents.Count - 1; i >= 0; i--)
+            {
+                try
+                {
+                    _mountedHybridComponents[i].Unmount(_arena);
+                    _mountedHybridComponents[i].Dispose();
+                }
+                catch
+                {
+                    // Ignore hybrid child teardown errors during preview reload.
+                }
+            }
+            _mountedHybridComponents.Clear();
+        }
+        else
+        {
+            _liveComponent = null;
+            _mountedHybridComponents.Clear();
+        }
+
+        _activeExtendedLayoutSheets.Clear();
         _mountedRoot = NodeId.None;
         _lastGlobalHotSheet = null;
         _inspectHighlight = null;
@@ -1222,17 +1349,31 @@ internal sealed class PreviewSession : IDisposable
         _disposed = true;
         CancelPendingBuild();
 
-        if (_liveComponent is not null && _arena is not null && _scheduler is not null)
+        if (_arena is not null && _scheduler is not null)
         {
-            try
+            using var scope = _scheduler.EnterScope();
+            if (_liveComponent is not null)
             {
-                using var scope = _scheduler.EnterScope();
-                _liveComponent.Unmount(_arena);
-                _liveComponent.Dispose();
+                try
+                {
+                    _liveComponent.Unmount(_arena);
+                    _liveComponent.Dispose();
+                }
+                catch { }
+                _liveComponent = null;
             }
-            catch { }
-            _liveComponent = null;
+            for (var i = _mountedHybridComponents.Count - 1; i >= 0; i--)
+            {
+                try
+                {
+                    _mountedHybridComponents[i].Unmount(_arena);
+                    _mountedHybridComponents[i].Dispose();
+                }
+                catch { }
+            }
+            _mountedHybridComponents.Clear();
         }
+        _activeExtendedLayoutSheets.Clear();
 
         _backend?.Dispose();
         _backend = null;

@@ -1303,6 +1303,16 @@ public static class StyleResolver
         arenaState.RegisterScopedSheet(sheet);
     }
 
+    /// <summary>Returns <see langword="true"/> when a scoped stylesheet is already registered for <paramref name="scopeId"/> in <paramref name="arena"/>.</summary>
+    public static bool HasScopedStyleSheet(NodeArena arena, ushort scopeId)
+    {
+        if (scopeId == 0 || !ArenaStyleState.TryGet(arena, out var arenaState) || arenaState is null)
+        {
+            return false;
+        }
+        return arenaState.TryGetScopedSheet(scopeId, out var sheet) && sheet is not null;
+    }
+
     /// <summary>Unregisters the scoped stylesheet for the specified component scope from this arena.</summary>
     public static bool UnregisterScopedStyleSheet(NodeArena arena, ushort scopeId)
     {

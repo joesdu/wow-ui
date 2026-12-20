@@ -300,4 +300,267 @@ public sealed class PreviewHostTests
         Assert.NotNull(hoverFrame);
         Assert.Equal(beforeIdleMoves + 1, pushedFrames);
     }
+
+    private static bool ContainsPixelMatching(string base64Png, Func<byte, byte, byte, bool> predicate)
+    {
+        var bytes = Convert.FromBase64String(base64Png);
+        using var bitmap = SKBitmap.Decode(bytes);
+        Assert.NotNull(bitmap);
+        for (var y = 0; y < bitmap!.Height; y += 2)
+        {
+            for (var x = 0; x < bitmap.Width; x += 2)
+            {
+                var c = bitmap.GetPixel(x, y);
+                if (predicate(c.Red, c.Green, c.Blue))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    [Fact]
+    public async Task ComponentDesign_CustomTokenButtons_RenderAccuratelyInLiveStaticAndHotPatchModes()
+    {
+        var root = FindRepoRoot();
+        var antBtnPath = Path.Combine(root, "src", "WowUI.AntDesign", "Components", "Basic", "AntButton.wowui");
+        var antBtnSource = await File.ReadAllTextAsync(antBtnPath, TestContext.Current.CancellationToken);
+
+        using var manager = new PreviewSessionManager();
+
+        // 1. AntButton in Live mode discovers auto-variant scenarios (Primary / Danger / Disabled / Loading)
+        //    and renders centered at intrinsic width with readable "Button" label instead of a 640px blank bar.
+        var antDefault = await manager.OpenAsync(
+            new PreviewOpenParams("t-antbtn", antBtnPath, antBtnSource, root, new PreviewOptions(Width: 640, Height: 360, Mode: "auto")),
+            allowBackgroundBuild: false);
+        Assert.Equal("live", antDefault.Mode);
+        Assert.Empty(antDefault.Diagnostics);
+        Assert.Contains(antDefault.Scenarios, static s => s.Id == "auto:Type=Primary");
+        Assert.Contains(antDefault.Scenarios, static s => s.Id == "auto:Danger=true");
+
+        var inspectCenter = await manager.InspectAtAsync(new PreviewInspectAtParams("t-antbtn", 320f, 180f, Reveal: false));
+        Assert.True(inspectCenter.Hit);
+        Assert.NotNull(inspectCenter.Box);
+        Assert.InRange(inspectCenter.Box!.Width, 24f, 220f); // Intrinsic button width, NOT stretched to 640px
+
+        // Switch to auto-discovered Primary scenario -> renders real AntD blue (#1677FF) primary button
+        var antPrimary = await manager.SetOptionsAsync(new PreviewSetOptionsParams(
+            "t-antbtn",
+            new PreviewOptions(Width: 640, Height: 360, Mode: "auto", ScenarioId: "auto:Type=Primary")));
+        Assert.NotNull(antPrimary);
+        Assert.Equal("live", antPrimary!.Mode);
+        Assert.True(ContainsPixelMatching(antPrimary.PngBase64, static (r, g, b) => b > 200 && g > 90 && r < 60),
+            "Expected AntButton Primary scenario to render Ant Design primary blue pixels.");
+
+        // Switch to auto-discovered Danger scenario -> renders real AntD red (#FF4D4F) danger button
+        var antDanger = await manager.SetOptionsAsync(new PreviewSetOptionsParams(
+            "t-antbtn",
+            new PreviewOptions(Width: 640, Height: 360, Mode: "auto", ScenarioId: "auto:Danger=true")));
+        Assert.NotNull(antDanger);
+        Assert.True(ContainsPixelMatching(antDanger!.PngBase64, static (r, g, b) => r > 210 && g < 110 && b < 110),
+            "Expected AntButton Danger scenario to render Ant Design danger red pixels.");
+
+        // Live style edit on a custom-token component (token="ButtonToken") hot-patches in place with 0 errors
+        var editedStyle = antBtnSource.Replace("border-radius: {token.BorderRadius};", "border-radius: 16px;", StringComparison.Ordinal);
+        var hotPatched = await manager.UpdateDocumentAsync(new PreviewUpdateDocumentParams("t-antbtn", antBtnPath, editedStyle, TriggerRebuild: false));
+        Assert.NotNull(hotPatched);
+        Assert.Equal("hot-patched", hotPatched!.Mode);
+        Assert.Empty(hotPatched.Diagnostics);
+
+        // 2. Static AST mode on TokenButtonDemo (token="ButtonToken") resolves ButtonToken without WOWHR04
+        //    and renders a blue rounded button centered at intrinsic width.
+        var tokenBtnPath = Path.Combine(root, "samples", "WowUI.Demo.Shared", "TokenButtonDemo.wowui");
+        var tokenBtnSource = await File.ReadAllTextAsync(tokenBtnPath, TestContext.Current.CancellationToken);
+        var tokenBtnStatic = await manager.OpenAsync(
+            new PreviewOpenParams("t-tokenbtn", tokenBtnPath, tokenBtnSource, root, new PreviewOptions(Width: 640, Height: 360, Mode: "static")),
+            allowBackgroundBuild: false);
+        Assert.Equal("static-ast", tokenBtnStatic.Mode);
+        Assert.Empty(tokenBtnStatic.Diagnostics);
+        Assert.True(ContainsPixelMatching(tokenBtnStatic.PngBase64, static (r, g, b) => b > 200 && g > 90 && r < 60),
+            "Expected TokenButtonDemo in static-ast mode to resolve ButtonToken and render blue primary fill.");
+
+        // 3. Static AST mode on ArcButton (token="ArcButtonToken") evaluates @if (Loading) cleanly as false
+        //    instead of spuriously rendering loading/trailing <ArcIcon> placeholders.
+        var arcBtnPath = Path.Combine(root, "src", "WowUI.ArcDesign", "Components", "Buttons", "ArcButton.wowui");
+        var arcBtnSource = await File.ReadAllTextAsync(arcBtnPath, TestContext.Current.CancellationToken);
+        var arcBtnStatic = await manager.OpenAsync(
+            new PreviewOpenParams("t-arcbtn", arcBtnPath, arcBtnSource, root, new PreviewOptions(Width: 640, Height: 360, Mode: "static")),
+            allowBackgroundBuild: false);
+        Assert.Equal("static-ast", arcBtnStatic.Mode);
+        Assert.Empty(arcBtnStatic.Diagnostics);
+        Assert.True(arcBtnStatic.NodeCount <= 5, $"Expected false @if branches omitted in ArcButton static preview, got {arcBtnStatic.NodeCount} nodes.");
+    }
+
+    [Fact]
+    public async Task ComponentDesign_BrandNewUncompiledButton_SupportsRealTimeTypingHoverAndDataVariant()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), "wowui-preview-design-btn-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var btnPath = Path.Combine(tmpDir, "CustomDesignButton.wowui");
+            var v1Source = """
+@component CustomDesignButton(
+  string Text = "Deploy Now",
+  string Variant = "primary",
+  bool Disabled = false
+) {
+  return (
+    <button class="my-btn" class:is-disabled={Disabled} data-variant={Variant}>
+      <slot><text class="my-btn-text">{Text}</text></slot>
+    </button>
+  );
+}
+
+<style scoped lang="less" token="MyCustomBtnToken">
+.my-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-width: 120px;
+  height: {token.ControlHeight};
+  padding: 0px {token.PaddingInline};
+  border-radius: {token.BorderRadius};
+  border: 1px solid {token.DefaultBorder};
+  background: {token.DefaultBg};
+  color: {token.DefaultColor};
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+
+  &[data-variant="primary"] {
+    background: #1677FF;
+    border-color: #1677FF;
+    color: #FFFFFF;
+
+    &:hover {
+      background: #4096FF;
+    }
+  }
+
+  &[data-variant="danger"] {
+    background: #FF4D4F;
+    border-color: #FF4D4F;
+    color: #FFFFFF;
+  }
+
+  &.is-disabled {
+    opacity: 0.45;
+  }
+}
+</style>
+""";
+            await File.WriteAllTextAsync(btnPath, v1Source, TestContext.Current.CancellationToken);
+
+            using var manager = new PreviewSessionManager();
+            var frame1 = await manager.OpenAsync(
+                new PreviewOpenParams("t-newbtn", btnPath, v1Source, tmpDir, new PreviewOptions(Width: 640, Height: 360, Mode: "auto")),
+                allowBackgroundBuild: false);
+
+            Assert.Equal("static-ast", frame1.Mode);
+            // Primary variant matched via evaluated data-variant={Variant} -> blue fill at center
+            Assert.True(ContainsPixelMatching(frame1.PngBase64, static (r, g, b) => b > 200 && g > 90 && r < 60));
+
+            // Centered intrinsic sizing: outer <button class="my-btn"> respects min-width: 120px (not stretched to 640px)
+            var btnHighlighted = await manager.HighlightSourceAsync(new PreviewHighlightSourceParams("t-newbtn", btnPath, 7));
+            Assert.NotNull(btnHighlighted?.InspectHighlight?.Box);
+            Assert.InRange(btnHighlighted!.InspectHighlight!.Box!.Width, 118f, 260f);
+
+            var hit = await manager.InspectAtAsync(new PreviewInspectAtParams("t-newbtn", 320f, 180f, Reveal: false));
+            Assert.True(hit.Hit);
+            Assert.NotNull(hit.Box);
+            Assert.InRange(hit.Box!.Width, 40f, 260f);
+
+            // Hover over button center triggers :hover style update live even in zero-build Static AST mode
+            var hoverFrame = await manager.PointerEventAsync(new PreviewPointerEventParams("t-newbtn", "move", 320f, 180f));
+            Assert.NotNull(hoverFrame);
+            Assert.NotEqual(frame1.PngBase64, hoverFrame!.PngBase64);
+
+            // Real-time typing edit changing Variant default to "danger" immediately updates visual fill to red
+            var v2Source = v1Source.Replace("string Variant = \"primary\"", "string Variant = \"danger\"", StringComparison.Ordinal);
+            var frame2 = await manager.UpdateDocumentAsync(new PreviewUpdateDocumentParams("t-newbtn", btnPath, v2Source, TriggerRebuild: false));
+            Assert.NotNull(frame2);
+            Assert.True(ContainsPixelMatching(frame2!.PngBase64, static (r, g, b) => r > 210 && g < 110 && b < 110),
+                "Expected real-time Variant='danger' edit to match [data-variant=\"danger\"] and render red fill.");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task HybridStaticAst_And_DiGenericHydration_RenderMainViewLayoutGridEditorCardAndAntSelect()
+    {
+        var root = FindRepoRoot();
+        using var manager = new PreviewSessionManager();
+
+        // 1. MainView.wowui (DI constructor: GreetingService, ConfigProvider) boots into LIVE mode
+        var mainViewPath = Path.Combine(root, "samples", "WowUI.Demo.QuickStart", "MainView.wowui");
+        var mainViewSrc = await File.ReadAllTextAsync(mainViewPath, TestContext.Current.CancellationToken);
+        var mainLive = await manager.OpenAsync(
+            new PreviewOpenParams("t-main-live", mainViewPath, mainViewSrc, root, new PreviewOptions(Width: 640, Height: 420, Mode: "auto")),
+            allowBackgroundBuild: false);
+        Assert.Equal("live", mainLive.Mode);
+        Assert.Empty(mainLive.Diagnostics);
+        Assert.True(ContainsPixelMatching(mainLive.PngBase64, static (r, g, b) => b > 200 && g > 90 && r < 60),
+            "Expected live MainView to render blue primary AntButton.");
+
+        // 2. MainView.wowui in pure static mode Hybrid-mounts real <AntButton Type={AntButtonType.Primary} />
+        var mainStatic = await manager.OpenAsync(
+            new PreviewOpenParams("t-main-static", mainViewPath, mainViewSrc, root, new PreviewOptions(Width: 640, Height: 420, Mode: "static")),
+            allowBackgroundBuild: false);
+        Assert.Equal("static-ast", mainStatic.Mode);
+        Assert.Empty(mainStatic.Diagnostics);
+        Assert.True(ContainsPixelMatching(mainStatic.PngBase64, static (r, g, b) => b > 200 && g > 90 && r < 60),
+            "Expected static-ast MainView to hybrid-mount real blue primary AntButton.");
+
+        // 3. LayoutShowcaseDemo.wowui in static mode evaluates CSS Grid, box-shadow, margin:auto, and nested WowButton[data-variant="primary"]
+        var layoutPath = Path.Combine(root, "samples", "WowUI.Demo.Shared", "LayoutShowcaseDemo.wowui");
+        var layoutSrc = await File.ReadAllTextAsync(layoutPath, TestContext.Current.CancellationToken);
+        var layoutStatic = await manager.OpenAsync(
+            new PreviewOpenParams("t-layout-static", layoutPath, layoutSrc, root, new PreviewOptions(Width: 640, Height: 480, Mode: "static")),
+            allowBackgroundBuild: false);
+        Assert.Equal("static-ast", layoutStatic.Mode);
+        Assert.Empty(layoutStatic.Diagnostics);
+        // Bottom nested <WowButton Variant="primary" /> (y > 380) renders blue primary fill
+        var layoutBytes = Convert.FromBase64String(layoutStatic.PngBase64);
+        using (var bmp = SKBitmap.Decode(layoutBytes))
+        {
+            Assert.NotNull(bmp);
+            var foundBlueNestedBtn = false;
+            for (var y = 380; y < bmp!.Height; y += 2)
+            {
+                for (var x = 20; x < bmp.Width - 20; x += 4)
+                {
+                    var px = bmp.GetPixel(x, y);
+                    if (px.Blue > 200 && px.Green > 90 && px.Red < 60)
+                    {
+                        foundBlueNestedBtn = true;
+                        break;
+                    }
+                }
+                if (foundBlueNestedBtn) break;
+            }
+            Assert.True(foundBlueNestedBtn, "Expected nested <WowButton Variant='primary'> in LayoutShowcaseDemo static preview to render blue.");
+        }
+
+        // 4. EditorCard.wowui (required IReadOnlySignal<OwnerText> / IReadOnlySignal<bool>) hydrates cleanly into LIVE mode
+        var editorCardPath = Path.Combine(root, "samples", "WowUI.Demo.Shared", "Interop", "Pages", "Owner", "EditorCard.wowui");
+        var editorCardSrc = await File.ReadAllTextAsync(editorCardPath, TestContext.Current.CancellationToken);
+        var editorLive = await manager.OpenAsync(
+            new PreviewOpenParams("t-editor", editorCardPath, editorCardSrc, root, new PreviewOptions(Width: 640, Height: 360, Mode: "auto")),
+            allowBackgroundBuild: false);
+        Assert.Equal("live", editorLive.Mode);
+        Assert.Empty(editorLive.Diagnostics);
+
+        // 5. Generic AntSelect<T> resolves CLR backtick arity and closes generic type into LIVE mode
+        var selectPath = Path.Combine(root, "src", "WowUI.AntDesign", "Components", "Form", "AntSelect.wowui");
+        var selectSrc = await File.ReadAllTextAsync(selectPath, TestContext.Current.CancellationToken);
+        var selectLive = await manager.OpenAsync(
+            new PreviewOpenParams("t-select", selectPath, selectSrc, root, new PreviewOptions(Width: 640, Height: 360, Mode: "auto")),
+            allowBackgroundBuild: false);
+        Assert.Equal("live", selectLive.Mode);
+        Assert.Empty(selectLive.Diagnostics);
+    }
 }

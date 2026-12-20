@@ -692,4 +692,89 @@ public sealed class HotReloadStyleTests
         }
         return result;
     }
+
+    private sealed class StubCustomTokenResolver : IHotReloadTokenResolver
+    {
+        public bool SuppressFatalCustomTokenError => true;
+
+        public bool TryResolveFloat(string expression, out float value)
+        {
+            if (string.Equals(expression, "token.PaddingInline", StringComparison.Ordinal))
+            {
+                value = 18f;
+                return true;
+            }
+            value = 0f;
+            return false;
+        }
+
+        public bool TryResolveColor(string expression, out ColorRgba color)
+        {
+            if (string.Equals(expression, "token.CustomPrimaryBg", StringComparison.Ordinal))
+            {
+                color = ColorRgba.FromHex("#1677FF");
+                return true;
+            }
+            color = default;
+            return false;
+        }
+
+        public bool TryResolveBoxShadow(string expression, out BoxShadowToken shadow)
+        {
+            shadow = BoxShadowToken.None;
+            return false;
+        }
+    }
+
+    [Fact]
+    public void HotReloadStyleEvaluator_FullAliasTokens_BoxShadow_BorderNone_AndCustomTokenResolver()
+    {
+        var theme = ThemeEngine.Resolve();
+        const string src = """
+            @namespace Test.HotReload
+            @component StyledBtn {
+              return (<button class="btn">OK</button>);
+            }
+            <style scoped token="CustomBtnToken">
+            .btn {
+              padding: 0px {token.PaddingInline};
+              margin: 4px auto;
+              font-size: {token.FontSizeHeading3};
+              line-height: {token.LineHeight};
+              background: {token.CustomPrimaryBg};
+              border: none;
+              box-shadow: {token.BoxShadowTertiary};
+              justify-content: space-evenly;
+            }
+            </style>
+            """;
+
+        var scopeId = CssAtomRegistry.Intern("scope:CustomBtnResolverTest");
+        var doc = WowUI.Compiler.Core.WowUiParser.Parse("StyledBtn.wowui", src);
+
+        // Without custom resolver, strict WOWHR04 contract still protects live runtime
+        var strictEval = HotReloadStyleEvaluator.EvaluateDocument(doc, scopeId, in theme);
+        Assert.False(strictEval.Succeeded);
+        Assert.Contains(strictEval.Diagnostics, static d => d.Code == "WOWHR04");
+
+        // With custom token resolver, full AliasToken + custom tokens + box-shadow + border:none evaluate cleanly
+        var customEval = HotReloadStyleEvaluator.EvaluateDocument(doc, scopeId, in theme, new StubCustomTokenResolver());
+        Assert.True(customEval.Succeeded);
+        Assert.Empty(customEval.Diagnostics);
+        Assert.NotNull(customEval.StyleSheet);
+
+        var arena = new NodeArena();
+        var btn = arena.CreateNode(ElementTag.Button, "Btn");
+        arena.ToggleClass(btn, CssAtomRegistry.Intern("btn"), true);
+        StyleResolver.SetNodeScope(arena, btn, scopeId);
+        HotReloadStyleApplier.ApplySubtree(arena, btn, customEval.StyleSheet!);
+
+        Assert.Equal(18f, arena.GetLayoutSpec(btn).Padding.Left);
+        Assert.Equal(18f, arena.GetLayoutSpec(btn).Padding.Right);
+        Assert.Equal(theme.Alias.FontSizeHeading3, arena.GetVisualStyle(btn).FontSize);
+        Assert.Equal(ColorRgba.FromHex("#1677FF").Packed, arena.GetVisualStyle(btn).BackgroundRgba);
+        Assert.Equal(0f, arena.GetLayoutSpec(btn).Border.Top);
+        Assert.Equal(5, arena.GetLayoutSpec(btn).JustifyContent);
+        Assert.True(StyleResolver.GetComputedStyle(arena, btn).BoxShadow.LayerCount > 0);
+    }
 }

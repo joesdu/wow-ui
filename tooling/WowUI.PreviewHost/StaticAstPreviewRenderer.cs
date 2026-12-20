@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
 using WowUI.Compiler.Core;
 using WowUI.Core;
 using WowUI.HotReload;
@@ -10,35 +9,38 @@ using WowUI.Style;
 namespace WowUI.PreviewHost;
 
 /// <summary>
-/// Zero-build Static AST preview renderer (Scheme A fallback and instant first-paint engine).
-/// Parses <c>.wowui</c> templates, inline/external <c>&lt;style lang="less"&gt;</c>, local <c>@import</c> components,
-/// <c>&lt;slot&gt;</c> projections, and <c>&lt;path&gt;</c> vector icons into a real <see cref="NodeArena"/>,
-/// applying real <see cref="StyleResolver"/> and <see cref="FlexLayoutEngine"/> rules and registering exact
-/// 1-based source spans in <see cref="PreviewSourceMapper"/>.
+/// Hybrid Static AST preview renderer (instant first-paint and real-time unsaved editing engine).
+/// Parses <c>.wowui</c> templates, inline/external <c>&lt;style lang="less"&gt;</c> with custom component tokens,
+/// all 36 extended Flexbox/Grid/Position/Overflow layout properties, dynamic <c>class:*</c>/<c>state:*</c>/<c>data-*</c>/<c>style:*</c>
+/// bindings, C# control-flow expressions, local project-wide <c>.wowui</c> components, and hybrid real mounting
+/// of compiled library components (<c>AntButton</c>, <c>ArcButton</c>, <c>AdmButton</c>, <c>AntCard</c>, etc.)
+/// into a real <see cref="NodeArena"/> with exact 1-based source spans.
 /// </summary>
-internal static partial class StaticAstPreviewRenderer
+internal static class StaticAstPreviewRenderer
 {
     private const int MaxComponentExpansionDepth = 8;
-
-    [GeneratedRegex(@"(?:public|private|protected|internal)?\s*(?:readonly\s+)?Signal<[^>]+>\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\{\s*get;\s*\}\s*=\s*|=>\s*|=\s*)new(?:\s*<[^>]+>)?\s*\(\s*(""(?:[^""\\]|\\.)*""|[^)\r\n;]+)\s*\)", RegexOptions.CultureInvariant)]
-    private static partial Regex SignalInitRegex();
-
-    [GeneratedRegex(@"(?:public|private|protected|internal)\s+(?:string|int|float|double|bool|decimal)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\{\s*get;\s*(?:private\s+)?set;\s*\}\s*=\s*|=>\s*|=\s*)([^;\r\n]+);", RegexOptions.CultureInvariant)]
-    private static partial Regex MemberInitRegex();
 
     public sealed record StaticRenderResult(
         NodeId RootNode,
         WowUiDocument Document,
         IReadOnlyList<PreviewDiagnostic> Diagnostics,
-        int NodeCount);
+        int NodeCount,
+        IReadOnlyList<PreviewExtendedLayoutEvaluator.CompiledSheet> ExtendedLayoutSheets,
+        IReadOnlyList<WowComponent> MountedHybridComponents);
 
     private sealed class ExpansionContext
     {
         public required NodeArena Arena { get; init; }
+        public required NodeId HostRoot { get; init; }
         public required ResolvedTheme Theme { get; init; }
         public required OverlayExternalFileResolver Resolver { get; init; }
         public required PreviewSourceMapper SourceMapper { get; init; }
         public required List<PreviewDiagnostic> Diagnostics { get; init; }
+        public required List<PreviewExtendedLayoutEvaluator.CompiledSheet> ExtendedLayoutSheets { get; init; }
+        public required List<WowComponent> MountedHybridComponents { get; init; }
+        public PreviewAssemblyLoader.LoadedPreviewBundle? Bundle { get; init; }
+        public StyleSheetCache? StyleCache { get; init; }
+        public Dictionary<string, string>? ProjectWowUiIndex;
         public ushort NextScopeId = 40000;
         public int NodeCount;
     }
@@ -50,7 +52,9 @@ internal static partial class StaticAstPreviewRenderer
         string source,
         in ResolvedTheme theme,
         OverlayExternalFileResolver resolver,
-        PreviewSourceMapper sourceMapper)
+        PreviewSourceMapper sourceMapper,
+        PreviewAssemblyLoader.LoadedPreviewBundle? bundle = null,
+        StyleSheetCache? styleCache = null)
     {
         var doc = WowUiParser.Parse(filePath, source, resolver);
         var diagnostics = new List<PreviewDiagnostic>(doc.Diagnostics.Count);
@@ -74,10 +78,15 @@ internal static partial class StaticAstPreviewRenderer
         var ctx = new ExpansionContext
         {
             Arena = arena,
+            HostRoot = hostRoot,
             Theme = theme,
             Resolver = resolver,
             SourceMapper = sourceMapper,
-            Diagnostics = diagnostics
+            Diagnostics = diagnostics,
+            ExtendedLayoutSheets = new List<PreviewExtendedLayoutEvaluator.CompiledSheet>(4),
+            MountedHybridComponents = new List<WowComponent>(4),
+            Bundle = bundle,
+            StyleCache = styleCache
         };
 
         var rootNode = MountDocument(
@@ -90,19 +99,41 @@ internal static partial class StaticAstPreviewRenderer
             ancestry: new HashSet<string>(StringComparer.OrdinalIgnoreCase),
             depth: 0);
 
+        // Apply themes to any hybrid real library components mounted inside this Static AST tree
+        if (ctx.Bundle is not null && ctx.StyleCache is not null && ctx.MountedHybridComponents.Count > 0)
+        {
+            PreviewAssemblyLoader.ApplyThemesToMountedComponents(
+                ctx.Bundle,
+                arena,
+                hostRoot,
+                ctx.MountedHybridComponents,
+                in theme,
+                ctx.StyleCache);
+        }
+
         if (!rootNode.IsNone && arena.IsAlive(rootNode))
         {
             StyleResolver.ResolveTree(arena, hostRoot);
+            if (ctx.ExtendedLayoutSheets.Count > 0)
+            {
+                PreviewExtendedLayoutEvaluator.ApplyTree(arena, hostRoot, ctx.ExtendedLayoutSheets);
+            }
         }
 
-        return new StaticRenderResult(rootNode, doc, diagnostics, ctx.NodeCount);
+        return new StaticRenderResult(
+            rootNode,
+            doc,
+            diagnostics,
+            ctx.NodeCount,
+            ctx.ExtendedLayoutSheets,
+            ctx.MountedHybridComponents);
     }
 
     private static NodeId MountDocument(
         ExpansionContext ctx,
         NodeId parent,
         WowUiDocument doc,
-        Dictionary<string, string>? propOverrides,
+        Dictionary<string, object?>? propOverrides,
         IReadOnlyList<WowTemplateNode>? projectedDefaultSlot,
         Dictionary<string, List<WowTemplateNode>>? projectedNamedSlots,
         HashSet<string> ancestry,
@@ -110,7 +141,8 @@ internal static partial class StaticAstPreviewRenderer
     {
         var scopeId = ctx.NextScopeId++;
         var theme = ctx.Theme;
-        var eval = HotReloadStyleEvaluator.EvaluateDocument(doc, scopeId, in theme);
+        var tokenResolver = new PreviewTokenResolver(doc, in theme, ctx.Bundle, ctx.Resolver);
+        var eval = HotReloadStyleEvaluator.EvaluateDocument(doc, scopeId, in theme, tokenResolver);
         if (eval.Succeeded && eval.StyleSheet is not null)
         {
             if (eval.StyleSheet.IsScoped)
@@ -137,25 +169,42 @@ internal static partial class StaticAstPreviewRenderer
             }
         }
 
-        var values = ExtractDefaultValues(doc, propOverrides);
+        var extSheet = PreviewExtendedLayoutEvaluator.Compile(doc, scopeId, in theme, tokenResolver);
+        if (extSheet is not null)
+        {
+            ctx.ExtendedLayoutSheets.Add(extSheet);
+        }
+
+        var evalScope = PreviewExpressionEvaluator.BuildScope(doc, ctx.Resolver, propOverrides);
         var importedComponents = BuildComponentImportMap(doc, ctx.Resolver);
         var importedSvgs = BuildSvgImportMap(doc, ctx.Resolver);
 
         if (doc.TemplateRoot is not null)
         {
-            return MaterializeElement(
+            var rootNode = MaterializeElement(
                 ctx,
                 parent,
                 doc,
                 doc.TemplateRoot,
                 scopeId,
-                values,
+                evalScope,
+                tokenResolver,
                 importedComponents,
                 importedSvgs,
                 projectedDefaultSlot,
                 projectedNamedSlots,
                 ancestry,
                 depth);
+
+            // When designing a standalone button/control component whose template has empty default text
+            // (e.g., AntButton `<button class="ant-btn" />`, ArcButton with `Text = ""` and empty `<slot />`),
+            // inject a readable design-time sample label so the component renders visibly at natural size.
+            if (depth == 0 && !rootNode.IsNone && ctx.Arena.IsAlive(rootNode))
+            {
+                EnsureStandaloneControlHasReadableContent(ctx, rootNode, doc, scopeId);
+            }
+
+            return rootNode;
         }
 
         if (doc.TemplateRootNodes.Count > 0)
@@ -168,9 +217,11 @@ internal static partial class StaticAstPreviewRenderer
                 doc.FilePath,
                 doc.TemplateSpan,
                 $"<{doc.ComponentName}>");
-            ref var spec = ref ctx.Arena.GetLayoutSpec(wrapper);
-            spec.IsFlexRow = false;
-            spec.FlexGrow = 1f;
+            StyleResolver.SetInlineStyle(ctx.Arena, wrapper, new StyleDeclaration
+            {
+                IsFlexRow = false,
+                FlexGrow = 1f
+            });
             for (var i = 0; i < doc.TemplateRootNodes.Count; i++)
             {
                 MaterializeTemplateNode(
@@ -179,7 +230,8 @@ internal static partial class StaticAstPreviewRenderer
                     doc,
                     doc.TemplateRootNodes[i],
                     scopeId,
-                    values,
+                    evalScope,
+                    tokenResolver,
                     importedComponents,
                     importedSvgs,
                     projectedDefaultSlot,
@@ -209,10 +261,65 @@ internal static partial class StaticAstPreviewRenderer
             doc.ComponentNameSpan,
             "<text>");
         ctx.Arena.SetText(label, $"<{doc.ComponentName} /> (no template root parsed)");
-        ref var labelVis = ref ctx.Arena.GetVisualStyle(label);
-        labelVis.TextColorRgba = theme.Alias.ColorTextSecondary.Packed;
-        labelVis.FontSize = 14f;
+        StyleResolver.SetInlineStyle(ctx.Arena, label, new StyleDeclaration
+        {
+            Color = theme.Alias.ColorTextSecondary,
+            FontSize = 14f
+        });
         return placeholder;
+    }
+
+    private static void EnsureStandaloneControlHasReadableContent(
+        ExpansionContext ctx,
+        NodeId rootNode,
+        WowUiDocument doc,
+        ushort scopeId)
+    {
+        var tag = ctx.Arena.GetTag(rootNode);
+        if (tag is not (ElementTag.Button or ElementTag.Span))
+        {
+            return;
+        }
+
+        if (HasVisibleContent(ctx.Arena, rootNode))
+        {
+            return;
+        }
+
+        var sample = doc.ComponentName.Contains("Button", StringComparison.OrdinalIgnoreCase) || tag == ElementTag.Button
+            ? "Button"
+            : doc.ComponentName;
+        var labelNode = CreateTrackedNode(
+            ctx,
+            rootNode,
+            ElementTag.Text,
+            scopeId,
+            doc.FilePath,
+            doc.TemplateRoot?.TagSpan ?? doc.ComponentNameSpan,
+            "<design-time label>");
+        ctx.Arena.SetText(labelNode, sample);
+    }
+
+    private static bool HasVisibleContent(NodeArena arena, NodeId root)
+    {
+        if (!string.IsNullOrWhiteSpace(arena.GetText(root))) return true;
+        var child = arena.GetTopology(root).FirstChild;
+        while (!child.IsNone)
+        {
+            if (arena.IsAlive(child))
+            {
+                if (arena.GetTag(child) == ElementTag.Path || arena.GetTag(child) == ElementTag.Image)
+                {
+                    return true;
+                }
+                if (HasVisibleContent(arena, child))
+                {
+                    return true;
+                }
+            }
+            child = arena.GetTopology(child).NextSibling;
+        }
+        return false;
     }
 
     private static void MaterializeTemplateNode(
@@ -221,7 +328,8 @@ internal static partial class StaticAstPreviewRenderer
         WowUiDocument doc,
         WowTemplateNode node,
         ushort scopeId,
-        Dictionary<string, string> values,
+        PreviewExpressionEvaluator.EvalScope evalScope,
+        PreviewTokenResolver tokenResolver,
         Dictionary<string, string> importedComponents,
         Dictionary<string, string> importedSvgs,
         IReadOnlyList<WowTemplateNode>? projectedDefaultSlot,
@@ -238,7 +346,8 @@ internal static partial class StaticAstPreviewRenderer
                     doc,
                     el,
                     scopeId,
-                    values,
+                    evalScope,
+                    tokenResolver,
                     importedComponents,
                     importedSvgs,
                     projectedDefaultSlot,
@@ -258,30 +367,32 @@ internal static partial class StaticAstPreviewRenderer
             case WowTemplateInterpolationNode interp:
                 {
                     var t = CreateTrackedNode(ctx, parent, ElementTag.Text, scopeId, doc.FilePath, interp.Span, $"{{{interp.Expression}}}");
-                    ctx.Arena.SetText(t, EvaluateExpressionPreview(interp.Expression, values));
+                    ctx.Arena.SetText(t, PreviewExpressionEvaluator.FormatForDisplay(interp.Expression, evalScope));
                 }
                 break;
 
             case WowIfNode ifNode:
-                if (ifNode.Branches.Count > 0)
                 {
-                    // Prefer a branch whose simple identifier/negation evaluates true, else first branch
-                    var branch = SelectPreviewBranch(ifNode, values);
-                    for (var i = 0; i < branch.Body.Count; i++)
+                    var branch = SelectPreviewBranch(ifNode, evalScope);
+                    if (branch is not null)
                     {
-                        MaterializeTemplateNode(
-                            ctx,
-                            parent,
-                            doc,
-                            branch.Body[i],
-                            scopeId,
-                            values,
-                            importedComponents,
-                            importedSvgs,
-                            projectedDefaultSlot,
-                            projectedNamedSlots,
-                            ancestry,
-                            depth);
+                        for (var i = 0; i < branch.Body.Count; i++)
+                        {
+                            MaterializeTemplateNode(
+                                ctx,
+                                parent,
+                                doc,
+                                branch.Body[i],
+                                scopeId,
+                                evalScope,
+                                tokenResolver,
+                                importedComponents,
+                                importedSvgs,
+                                projectedDefaultSlot,
+                                projectedNamedSlots,
+                                ancestry,
+                                depth);
+                        }
                     }
                 }
                 break;
@@ -290,13 +401,11 @@ internal static partial class StaticAstPreviewRenderer
                 // Render 2 representative sample items in static fallback mode
                 for (var sampleIdx = 1; sampleIdx <= 2; sampleIdx++)
                 {
-                    var itemValues = new Dictionary<string, string>(values, StringComparer.Ordinal)
-                    {
-                        [forNode.ItemVariable] = $"{forNode.ItemVariable} #{sampleIdx}"
-                    };
+                    var itemScope = new PreviewExpressionEvaluator.EvalScope(evalScope);
+                    itemScope.Set(forNode.ItemVariable, $"{forNode.ItemVariable} #{sampleIdx}");
                     if (!string.IsNullOrEmpty(forNode.IndexVariable))
                     {
-                        itemValues[forNode.IndexVariable] = (sampleIdx - 1).ToString(CultureInfo.InvariantCulture);
+                        itemScope.Set(forNode.IndexVariable, sampleIdx - 1);
                     }
                     for (var i = 0; i < forNode.Body.Count; i++)
                     {
@@ -306,7 +415,8 @@ internal static partial class StaticAstPreviewRenderer
                             doc,
                             forNode.Body[i],
                             scopeId,
-                            itemValues,
+                            itemScope,
+                            tokenResolver,
                             importedComponents,
                             importedSvgs,
                             projectedDefaultSlot,
@@ -318,24 +428,27 @@ internal static partial class StaticAstPreviewRenderer
                 break;
 
             case WowSwitchNode switchNode:
-                if (switchNode.Cases.Count > 0)
                 {
-                    var chosen = switchNode.Cases[0];
-                    for (var i = 0; i < chosen.Body.Count; i++)
+                    var chosen = SelectSwitchCase(switchNode, evalScope);
+                    if (chosen is not null)
                     {
-                        MaterializeTemplateNode(
-                            ctx,
-                            parent,
-                            doc,
-                            chosen.Body[i],
-                            scopeId,
-                            values,
-                            importedComponents,
-                            importedSvgs,
-                            projectedDefaultSlot,
-                            projectedNamedSlots,
-                            ancestry,
-                            depth);
+                        for (var i = 0; i < chosen.Body.Count; i++)
+                        {
+                            MaterializeTemplateNode(
+                                ctx,
+                                parent,
+                                doc,
+                                chosen.Body[i],
+                                scopeId,
+                                evalScope,
+                                tokenResolver,
+                                importedComponents,
+                                importedSvgs,
+                                projectedDefaultSlot,
+                                projectedNamedSlots,
+                                ancestry,
+                                depth);
+                        }
                     }
                 }
                 break;
@@ -347,7 +460,8 @@ internal static partial class StaticAstPreviewRenderer
                     doc,
                     slotNode,
                     scopeId,
-                    values,
+                    evalScope,
+                    tokenResolver,
                     importedComponents,
                     importedSvgs,
                     projectedDefaultSlot,
@@ -364,7 +478,8 @@ internal static partial class StaticAstPreviewRenderer
         WowUiDocument doc,
         WowSlotNode slotNode,
         ushort scopeId,
-        Dictionary<string, string> values,
+        PreviewExpressionEvaluator.EvalScope evalScope,
+        PreviewTokenResolver tokenResolver,
         Dictionary<string, string> importedComponents,
         Dictionary<string, string> importedSvgs,
         IReadOnlyList<WowTemplateNode>? projectedDefaultSlot,
@@ -394,7 +509,8 @@ internal static partial class StaticAstPreviewRenderer
                 doc,
                 nodes[i],
                 scopeId,
-                values,
+                evalScope,
+                tokenResolver,
                 importedComponents,
                 importedSvgs,
                 projectedDefaultSlot: null,
@@ -410,7 +526,8 @@ internal static partial class StaticAstPreviewRenderer
         WowUiDocument doc,
         WowTemplateElement el,
         ushort scopeId,
-        Dictionary<string, string> values,
+        PreviewExpressionEvaluator.EvalScope evalScope,
+        PreviewTokenResolver tokenResolver,
         Dictionary<string, string> importedComponents,
         Dictionary<string, string> importedSvgs,
         IReadOnlyList<WowTemplateNode>? projectedDefaultSlot,
@@ -430,7 +547,8 @@ internal static partial class StaticAstPreviewRenderer
                     doc,
                     el.ChildNodes[i],
                     scopeId,
-                    values,
+                    evalScope,
+                    tokenResolver,
                     importedComponents,
                     importedSvgs,
                     projectedDefaultSlot,
@@ -450,12 +568,12 @@ internal static partial class StaticAstPreviewRenderer
             }
 
             if (depth < MaxComponentExpansionDepth &&
-                TryResolveLocalComponentFile(doc, el.Tag, importedComponents, ctx.Resolver, out var childPath) &&
+                TryResolveLocalComponentFile(ctx, doc, el.Tag, importedComponents, out var childPath) &&
                 !ancestry.Contains(childPath) &&
                 ctx.Resolver.TryGetFileText(childPath, out var childSource))
             {
                 var childDoc = WowUiParser.Parse(childPath, childSource, ctx.Resolver);
-                var childProps = ExtractPassedProps(el, values);
+                var childProps = ExtractPassedProps(el, evalScope);
                 ExtractSlotProjections(el, out var defaultSlotNodes, out var namedSlotNodes);
 
                 ancestry.Add(childPath);
@@ -477,15 +595,37 @@ internal static partial class StaticAstPreviewRenderer
                 }
             }
 
-            // External library component (e.g. AntButton, AntCard, ArcButton) in static fallback mode:
-            // render a semantic placeholder box with its title/label and projected children so layout stays clear.
-            return MaterializeExternalComponentPlaceholder(
+            // Hybrid Live Mounting: mount real compiled library/project components (e.g. AntButton, ArcButton,
+            // AdmButton, AntCard, AntIcon) directly inside the Static AST arena when available in the loaded bundle!
+            if (depth < MaxComponentExpansionDepth && ctx.Bundle is not null)
+            {
+                var hybridNode = TryMountHybridCompiledComponent(
+                    ctx,
+                    parent,
+                    doc,
+                    el,
+                    scopeId,
+                    evalScope,
+                    tokenResolver,
+                    importedComponents,
+                    importedSvgs,
+                    ancestry,
+                    depth);
+                if (!hybridNode.IsNone)
+                {
+                    return hybridNode;
+                }
+            }
+
+            // Pure zero-build fallback when no compiled assembly exists: render a semantic visual approximation
+            return MaterializeExternalComponentFallback(
                 ctx,
                 parent,
                 doc,
                 el,
                 scopeId,
-                values,
+                evalScope,
+                tokenResolver,
                 importedComponents,
                 importedSvgs,
                 ancestry,
@@ -499,16 +639,16 @@ internal static partial class StaticAstPreviewRenderer
             el.Attributes.TryGetValue("class", out var clsVal) ? clsVal : null);
         var node = CreateTrackedNode(ctx, parent, tag, scopeId, doc.FilePath, span, summary);
 
-        ApplyElementAttributes(ctx, node, el, values);
+        ApplyElementAttributes(ctx, node, el, evalScope, tokenResolver);
 
         // Determine if element has inline direct text or child nodes
         if (el.ChildNodes.Count == 0 && !string.IsNullOrEmpty(el.TextContent))
         {
-            ctx.Arena.SetText(node, ResolveInlineText(el.TextContent, values));
+            ctx.Arena.SetText(node, ResolveInlineText(el.TextContent, evalScope));
         }
         else if (IsPureTextContent(el))
         {
-            ctx.Arena.SetText(node, ComposePureText(el.ChildNodes, values));
+            ctx.Arena.SetText(node, ComposePureText(el.ChildNodes, evalScope));
         }
         else
         {
@@ -520,7 +660,8 @@ internal static partial class StaticAstPreviewRenderer
                     doc,
                     el.ChildNodes[i],
                     scopeId,
-                    values,
+                    evalScope,
+                    tokenResolver,
                     importedComponents,
                     importedSvgs,
                     projectedDefaultSlot,
@@ -530,10 +671,121 @@ internal static partial class StaticAstPreviewRenderer
             }
         }
 
-        // Apply sensible intrinsic defaults for <button> / <input> when unstyled
-        var theme = ctx.Theme;
-        ApplyIntrinsicDefaults(ctx.Arena, node, tag, in theme);
+        var themeForDefaults = ctx.Theme;
+        ApplyIntrinsicDefaults(ctx.Arena, node, tag, doc.CssRules.Count > 0, in themeForDefaults);
         return node;
+    }
+
+    private static NodeId TryMountHybridCompiledComponent(
+        ExpansionContext ctx,
+        NodeId parent,
+        WowUiDocument doc,
+        WowTemplateElement el,
+        ushort scopeId,
+        PreviewExpressionEvaluator.EvalScope evalScope,
+        PreviewTokenResolver tokenResolver,
+        Dictionary<string, string> importedComponents,
+        Dictionary<string, string> importedSvgs,
+        HashSet<string> ancestry,
+        int depth)
+    {
+        var compType = PreviewAssemblyLoader.ResolveTypeByName(ctx.Bundle!, el.Tag, doc.Namespace, doc.Usings);
+        if (compType is null || compType.IsAbstract || !typeof(WowComponent).IsAssignableFrom(compType))
+        {
+            return NodeId.None;
+        }
+
+        var instance = PreviewAssemblyLoader.TryConstructDesignTimeComponent(compType, out _);
+        if (instance is null)
+        {
+            return NodeId.None;
+        }
+
+        try
+        {
+            var passedProps = ExtractPassedProps(el, evalScope);
+            ExtractSlotProjections(el, out var defaultSlotNodes, out var namedSlotNodes);
+
+            // Wire default & named slot projections from the template AST directly into the real component
+            if (defaultSlotNodes.Count > 0)
+            {
+                var capturedNodes = defaultSlotNodes;
+                var capturedScope = evalScope;
+                instance.DefaultSlot = (ref ComponentMountContext slotCtx, NodeId slotParent, NodeId _, ref DisposableBag _) =>
+                {
+                    for (var i = 0; i < capturedNodes.Count; i++)
+                    {
+                        MaterializeTemplateNode(
+                            ctx,
+                            slotParent,
+                            doc,
+                            capturedNodes[i],
+                            scopeId,
+                            capturedScope,
+                            tokenResolver,
+                            importedComponents,
+                            importedSvgs,
+                            projectedDefaultSlot: null,
+                            projectedNamedSlots: null,
+                            ancestry,
+                            depth + 1);
+                    }
+                };
+            }
+
+            if (namedSlotNodes.Count > 0)
+            {
+                foreach (var kv in namedSlotNodes)
+                {
+                    var capturedList = kv.Value;
+                    var capturedScope = evalScope;
+                    instance.SetSlot(kv.Key, (ref ComponentMountContext slotCtx, NodeId slotParent, NodeId _, ref DisposableBag _) =>
+                    {
+                        for (var i = 0; i < capturedList.Count; i++)
+                        {
+                            MaterializeTemplateNode(
+                                ctx,
+                                slotParent,
+                                doc,
+                                capturedList[i],
+                                scopeId,
+                                capturedScope,
+                                tokenResolver,
+                                importedComponents,
+                                importedSvgs,
+                                projectedDefaultSlot: null,
+                                projectedNamedSlots: null,
+                                ancestry,
+                                depth + 1);
+                        }
+                    });
+                }
+            }
+
+            PreviewAssemblyLoader.HydrateDesignTimeProperties(
+                instance,
+                applySampleContent: defaultSlotNodes.Count == 0 && !passedProps.ContainsKey("Text") && !passedProps.ContainsKey("Label"),
+                propertyOverrides: passedProps);
+
+            var mountedRoot = instance.Mount(ctx.Arena, parent);
+            if (mountedRoot.IsNone || !ctx.Arena.IsAlive(mountedRoot))
+            {
+                try { instance.Dispose(); } catch { }
+                return NodeId.None;
+            }
+
+            ctx.MountedHybridComponents.Add(instance);
+            var span = !el.TagSpan.IsEmpty ? el.TagSpan : el.Span;
+            ctx.SourceMapper.RegisterDirectNode(mountedRoot, doc.FilePath, span, $"<{el.Tag}>");
+            ctx.NodeCount++;
+            return mountedRoot;
+        }
+        catch
+        {
+            try { instance.Unmount(ctx.Arena); } catch { }
+            try { instance.Dispose(); } catch { }
+            return NodeId.None;
+        }
     }
 
     private static NodeId MaterializeImportedSvg(
@@ -551,9 +803,6 @@ internal static partial class StaticAstPreviewRenderer
         {
             size = parsedSz;
         }
-        ref var spec = ref ctx.Arena.GetLayoutSpec(node);
-        spec.Width = size;
-        spec.Height = size;
 
         if (ctx.Resolver.TryGetFileText(svgPath, out var svgText))
         {
@@ -573,34 +822,130 @@ internal static partial class StaticAstPreviewRenderer
             }
         }
 
-        ref var vis = ref ctx.Arena.GetVisualStyle(node);
-        vis.TextColorRgba = ctx.Theme.Alias.ColorPrimary.Packed;
+        StyleResolver.SetInlineStyle(ctx.Arena, node, new StyleDeclaration
+        {
+            Width = size,
+            Height = size,
+            Color = ctx.Theme.Alias.ColorPrimary
+        });
         return node;
     }
 
-    private static NodeId MaterializeExternalComponentPlaceholder(
+    private static NodeId MaterializeExternalComponentFallback(
         ExpansionContext ctx,
         NodeId parent,
         WowUiDocument doc,
         WowTemplateElement el,
         ushort scopeId,
-        Dictionary<string, string> values,
+        PreviewExpressionEvaluator.EvalScope evalScope,
+        PreviewTokenResolver tokenResolver,
         Dictionary<string, string> importedComponents,
         Dictionary<string, string> importedSvgs,
         HashSet<string> ancestry,
         int depth)
     {
         var span = !el.TagSpan.IsEmpty ? el.TagSpan : el.Span;
-        var node = CreateTrackedNode(ctx, parent, ElementTag.Div, scopeId, doc.FilePath, span, $"<{el.Tag}>");
         var theme = ctx.Theme;
+        var props = ExtractPassedProps(el, evalScope);
+        var tagLower = el.Tag.ToLowerInvariant();
+
+        // Semantic button approximation when no compiled library DLL is available
+        if (tagLower.Contains("button", StringComparison.Ordinal) || tagLower.EndsWith("btn", StringComparison.Ordinal))
+        {
+            var btnNode = CreateTrackedNode(ctx, parent, ElementTag.Button, scopeId, doc.FilePath, span, $"<{el.Tag}>");
+            var variantStr = (props.TryGetValue("Type", out var tv) ? PreviewExpressionEvaluator.FormatValue(tv) : null)
+                ?? (props.TryGetValue("Variant", out var vv) ? PreviewExpressionEvaluator.FormatValue(vv) : null)
+                ?? string.Empty;
+            var isPrimary = variantStr.Contains("Primary", StringComparison.OrdinalIgnoreCase);
+            var isDanger = (props.TryGetValue("Danger", out var dv) && string.Equals(PreviewExpressionEvaluator.FormatValue(dv), "true", StringComparison.OrdinalIgnoreCase))
+                || variantStr.Contains("Danger", StringComparison.OrdinalIgnoreCase);
+            var isGhostOrText = variantStr.Contains("Text", StringComparison.OrdinalIgnoreCase)
+                || variantStr.Contains("Ghost", StringComparison.OrdinalIgnoreCase)
+                || variantStr.Contains("Link", StringComparison.OrdinalIgnoreCase);
+
+            var bg = isDanger && isPrimary ? theme.Alias.ColorError
+                : isPrimary ? theme.Alias.ColorPrimary
+                : isGhostOrText ? new ColorRgba(0, 0, 0, 0)
+                : theme.Alias.ColorBgContainer;
+            var fg = (isPrimary || (isDanger && isPrimary)) ? theme.Alias.ColorWhite
+                : isDanger ? theme.Alias.ColorError
+                : variantStr.Contains("Link", StringComparison.OrdinalIgnoreCase) ? theme.Alias.ColorLink
+                : theme.Alias.ColorText;
+            var border = isGhostOrText ? new ColorRgba(0, 0, 0, 0)
+                : isDanger ? theme.Alias.ColorError
+                : isPrimary ? theme.Alias.ColorPrimary
+                : theme.Alias.ColorBorder;
+
+            StyleResolver.SetInlineStyle(ctx.Arena, btnNode, new StyleDeclaration
+            {
+                IsFlexRow = true,
+                AlignItems = 2,
+                JustifyContent = 1,
+                Height = theme.Alias.ControlHeight,
+                Padding = EdgeInsets.Symmetric(0f, 15f),
+                Gap = 6f,
+                Background = bg,
+                Color = fg,
+                Border = isGhostOrText ? EdgeInsets.Zero : EdgeInsets.All(1f),
+                BorderColor = border,
+                BorderRadius = theme.Alias.BorderRadius,
+                FontSize = theme.Alias.FontSize
+            });
+
+            if (el.ChildNodes.Count > 0)
+            {
+                for (var i = 0; i < el.ChildNodes.Count; i++)
+                {
+                    MaterializeTemplateNode(ctx, btnNode, doc, el.ChildNodes[i], scopeId, evalScope, tokenResolver, importedComponents, importedSvgs, null, null, ancestry, depth + 1);
+                }
+            }
+            else
+            {
+                var labelText = ExtractPrimaryText(el, props, evalScope) ?? el.Tag;
+                var lbl = CreateTrackedNode(ctx, btnNode, ElementTag.Text, scopeId, doc.FilePath, span, $"<{el.Tag}>");
+                ctx.Arena.SetText(lbl, labelText);
+                StyleResolver.SetInlineStyle(ctx.Arena, lbl, new StyleDeclaration
+                {
+                    Color = fg,
+                    FontSize = theme.Alias.FontSize
+                });
+            }
+            return btnNode;
+        }
+
+        // Semantic icon approximation
+        if (tagLower.Contains("icon"))
+        {
+            var iconNode = CreateTrackedNode(ctx, parent, ElementTag.Div, scopeId, doc.FilePath, span, $"<{el.Tag} />");
+            var size = 16f;
+            if (props.TryGetValue("Size", out var sv) && float.TryParse(PreviewExpressionEvaluator.FormatValue(sv), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) && parsed > 0f)
+            {
+                size = parsed;
+            }
+            StyleResolver.SetInlineStyle(ctx.Arena, iconNode, new StyleDeclaration
+            {
+                Width = size,
+                Height = size,
+                BorderRadius = size * 0.25f,
+                Background = theme.Alias.ColorPrimaryBg,
+                Border = EdgeInsets.All(1f),
+                BorderColor = theme.Alias.ColorPrimaryBorder
+            });
+            return iconNode;
+        }
+
+        // Generic styled card placeholder (using SetInlineStyle so StyleResolver preserves it)
+        var node = CreateTrackedNode(ctx, parent, ElementTag.Div, scopeId, doc.FilePath, span, $"<{el.Tag}>");
         ApplyPlaceholderCardStyle(ctx.Arena, node, in theme, isRoot: false);
 
-        var caption = BuildExternalComponentCaption(el, values);
+        var caption = BuildExternalComponentCaption(el, props, evalScope);
         var header = CreateTrackedNode(ctx, node, ElementTag.Text, scopeId, doc.FilePath, span, $"<{el.Tag}>");
         ctx.Arena.SetText(header, caption);
-        ref var headerVis = ref ctx.Arena.GetVisualStyle(header);
-        headerVis.FontSize = 12f;
-        headerVis.TextColorRgba = theme.Alias.ColorPrimary.Packed;
+        StyleResolver.SetInlineStyle(ctx.Arena, header, new StyleDeclaration
+        {
+            FontSize = 12f,
+            Color = theme.Alias.ColorPrimary
+        });
 
         if (el.ChildNodes.Count > 0)
         {
@@ -612,7 +957,8 @@ internal static partial class StaticAstPreviewRenderer
                     doc,
                     el.ChildNodes[i],
                     scopeId,
-                    values,
+                    evalScope,
+                    tokenResolver,
                     importedComponents,
                     importedSvgs,
                     projectedDefaultSlot: null,
@@ -629,7 +975,8 @@ internal static partial class StaticAstPreviewRenderer
         ExpansionContext ctx,
         NodeId node,
         WowTemplateElement el,
-        Dictionary<string, string> values)
+        PreviewExpressionEvaluator.EvalScope evalScope,
+        PreviewTokenResolver tokenResolver)
     {
         if (el.Attributes.TryGetValue("class", out var cls) && !string.IsNullOrWhiteSpace(cls))
         {
@@ -640,18 +987,72 @@ internal static partial class StaticAstPreviewRenderer
             }
         }
 
+        StyleDeclaration? mergedInlineStyle = null;
+        var theme = ctx.Theme;
+
         for (var i = 0; i < el.AttributeNodes.Count; i++)
         {
             var attr = el.AttributeNodes[i];
-            if (attr.Name.StartsWith("data-", StringComparison.OrdinalIgnoreCase))
+
+            if (attr.Kind == WowAttributeKind.ClassBinding && !string.IsNullOrEmpty(attr.BindingTarget))
             {
-                StyleResolver.SetDataAttribute(ctx.Arena, node, attr.Name, attr.Value);
+                if (PreviewExpressionEvaluator.TryEvaluateBool(attr.Value, evalScope, out var active) && active)
+                {
+                    ctx.Arena.ToggleClass(node, CssAtomRegistry.Intern(attr.BindingTarget!), true);
+                }
+            }
+            else if (attr.Kind == WowAttributeKind.StateBinding && !string.IsNullOrEmpty(attr.BindingTarget))
+            {
+                if (PreviewExpressionEvaluator.TryEvaluateBool(attr.Value, evalScope, out var active) && active)
+                {
+                    var flag = MapStateFlag(attr.BindingTarget!);
+                    if (flag != ElementStateFlags.None)
+                    {
+                        ctx.Arena.SetStateFlag(node, flag, true);
+                    }
+                }
+            }
+            else if (attr.Name.StartsWith("data-", StringComparison.OrdinalIgnoreCase))
+            {
+                var dataVal = attr.IsExpression
+                    ? PreviewExpressionEvaluator.FormatForDisplay(attr.Value, evalScope)
+                    : attr.Value;
+                StyleResolver.SetDataAttribute(ctx.Arena, node, attr.Name, dataVal);
             }
             else if (attr.Kind == WowAttributeKind.StyleBinding && !string.IsNullOrEmpty(attr.BindingTarget))
             {
-                var theme = ctx.Theme;
-                ApplyInlineStyleHint(ctx.Arena, node, attr.BindingTarget!, attr.Value, in theme);
+                mergedInlineStyle ??= new StyleDeclaration();
+                ApplyInlineStyleProperty(mergedInlineStyle, attr.BindingTarget!, attr.Value, attr.IsExpression, evalScope, in theme, tokenResolver);
             }
+            else if (attr.Kind == WowAttributeKind.Bind &&
+                     string.Equals(attr.BindingTarget, "value", StringComparison.OrdinalIgnoreCase) &&
+                     ctx.Arena.GetTag(node) == ElementTag.Input)
+            {
+                var boundVal = PreviewExpressionEvaluator.Evaluate(attr.Value, evalScope);
+                if (boundVal.IsKnown)
+                {
+                    var textVal = PreviewExpressionEvaluator.FormatValue(boundVal.Value);
+                    if (!string.IsNullOrEmpty(textVal))
+                    {
+                        ctx.Arena.SetText(node, textVal);
+                    }
+                }
+            }
+            else if (string.Equals(attr.Name, "tabindex", StringComparison.OrdinalIgnoreCase))
+            {
+                var eval = attr.IsExpression
+                    ? PreviewExpressionEvaluator.Evaluate(attr.Value, evalScope)
+                    : PreviewExpressionEvaluator.EvalResult.Known(attr.Value);
+                if (eval.IsKnown && int.TryParse(PreviewExpressionEvaluator.FormatValue(eval.Value), NumberStyles.Integer, CultureInfo.InvariantCulture, out var tabIdx))
+                {
+                    ctx.Arena.SetTabIndex(node, tabIdx);
+                }
+            }
+        }
+
+        if (mergedInlineStyle is not null)
+        {
+            StyleResolver.SetInlineStyle(ctx.Arena, node, mergedInlineStyle);
         }
 
         if (ctx.Arena.GetTag(node) == ElementTag.Path &&
@@ -677,76 +1078,165 @@ internal static partial class StaticAstPreviewRenderer
             el.Attributes.TryGetValue("placeholder", out var placeholder) &&
             !string.IsNullOrEmpty(placeholder))
         {
-            ctx.Arena.SetText(node, ResolveInlineText(placeholder, values));
+            ctx.Arena.SetText(node, ResolveInlineText(placeholder, evalScope));
         }
     }
 
-    private static void ApplyInlineStyleHint(
-        NodeArena arena,
-        NodeId node,
+    private static ElementStateFlags MapStateFlag(string stateName) => stateName.Trim().ToLowerInvariant() switch
+    {
+        "disabled" => ElementStateFlags.Disabled,
+        "loading" => ElementStateFlags.Loading,
+        "checked" => ElementStateFlags.Checked,
+        "hover" => ElementStateFlags.Hover,
+        "active" => ElementStateFlags.Active,
+        "focus" => ElementStateFlags.Focus,
+        "focus-visible" or "focusvisible" => ElementStateFlags.FocusVisible,
+        _ => ElementStateFlags.None
+    };
+
+    private static void ApplyInlineStyleProperty(
+        StyleDeclaration decl,
         string propertyName,
         string rawValue,
-        in ResolvedTheme theme)
+        bool isExpression,
+        PreviewExpressionEvaluator.EvalScope evalScope,
+        in ResolvedTheme theme,
+        PreviewTokenResolver tokenResolver)
     {
+        var effectiveValue = rawValue;
+        if (isExpression)
+        {
+            var eval = PreviewExpressionEvaluator.Evaluate(rawValue, evalScope);
+            if (eval.IsKnown)
+            {
+                effectiveValue = PreviewExpressionEvaluator.FormatValue(eval.Value);
+            }
+        }
+
         var alias = theme.Alias;
         var prop = propertyName.Trim().ToLowerInvariant();
-        if (prop is "background" or "background-color" or "backgroundcolor")
+        switch (prop)
         {
-            if (HotReloadStyleEvaluator.TryEvaluateColor(rawValue, in alias, out var bg))
-            {
-                StyleResolver.SetInlineStyle(arena, node, new StyleDeclaration { Background = bg });
-            }
-        }
-        else if (prop is "color")
-        {
-            if (HotReloadStyleEvaluator.TryEvaluateColor(rawValue, in alias, out var fg))
-            {
-                StyleResolver.SetInlineStyle(arena, node, new StyleDeclaration { Color = fg });
-            }
-        }
-        else if (prop is "width" or "height")
-        {
-            if (HotReloadStyleEvaluator.TryEvaluateFloat(rawValue, in alias, out var px))
-            {
-                var decl = prop == "width" ? new StyleDeclaration { Width = px } : new StyleDeclaration { Height = px };
-                StyleResolver.SetInlineStyle(arena, node, decl);
-            }
+            case "background":
+            case "background-color":
+            case "backgroundcolor":
+                if (HotReloadStyleEvaluator.TryEvaluateColor(effectiveValue, in alias, tokenResolver, out var bg))
+                    decl.Background = bg;
+                break;
+            case "color":
+                if (HotReloadStyleEvaluator.TryEvaluateColor(effectiveValue, in alias, tokenResolver, out var fg))
+                    decl.Color = fg;
+                break;
+            case "border-color":
+            case "bordercolor":
+                if (HotReloadStyleEvaluator.TryEvaluateColor(effectiveValue, in alias, tokenResolver, out var bc))
+                    decl.BorderColor = bc;
+                break;
+            case "width":
+                if (HotReloadStyleEvaluator.TryEvaluateFloat(effectiveValue, in alias, tokenResolver, out var w))
+                    decl.Width = w;
+                break;
+            case "height":
+                if (HotReloadStyleEvaluator.TryEvaluateFloat(effectiveValue, in alias, tokenResolver, out var h))
+                    decl.Height = h;
+                break;
+            case "padding":
+                if (HotReloadStyleEvaluator.TryEvaluateFloat(effectiveValue, in alias, tokenResolver, out var p))
+                    decl.Padding = EdgeInsets.All(p);
+                break;
+            case "margin":
+                if (HotReloadStyleEvaluator.TryEvaluateFloat(effectiveValue, in alias, tokenResolver, out var m))
+                    decl.Margin = EdgeInsets.All(m);
+                break;
+            case "gap":
+                if (HotReloadStyleEvaluator.TryEvaluateFloat(effectiveValue, in alias, tokenResolver, out var g))
+                    decl.Gap = g;
+                break;
+            case "border-radius":
+            case "borderradius":
+                if (HotReloadStyleEvaluator.TryEvaluateFloat(effectiveValue, in alias, tokenResolver, out var r))
+                    decl.BorderRadius = r;
+                break;
+            case "border-width":
+            case "borderwidth":
+                if (HotReloadStyleEvaluator.TryEvaluateFloat(effectiveValue, in alias, tokenResolver, out var bw))
+                    decl.Border = EdgeInsets.All(bw);
+                break;
+            case "font-size":
+            case "fontsize":
+                if (HotReloadStyleEvaluator.TryEvaluateFloat(effectiveValue, in alias, tokenResolver, out var fs))
+                    decl.FontSize = fs;
+                break;
+            case "opacity":
+                if (HotReloadStyleEvaluator.TryEvaluateFloat(effectiveValue, in alias, tokenResolver, out var op))
+                    decl.Opacity = op;
+                break;
+            case "flex-grow":
+            case "flexgrow":
+                if (HotReloadStyleEvaluator.TryEvaluateFloat(effectiveValue, in alias, tokenResolver, out var grow))
+                    decl.FlexGrow = grow;
+                break;
+            case "box-shadow":
+            case "boxshadow":
+                if (HotReloadStyleEvaluator.TryEvaluateBoxShadow(effectiveValue, in alias, tokenResolver, out var bs))
+                    decl.BoxShadow = bs;
+                break;
         }
     }
 
-    private static void ApplyIntrinsicDefaults(NodeArena arena, NodeId node, ElementTag tag, in ResolvedTheme theme)
+    private static void ApplyIntrinsicDefaults(
+        NodeArena arena,
+        NodeId node,
+        ElementTag tag,
+        bool documentHasStyles,
+        in ResolvedTheme theme)
     {
-        if (tag == ElementTag.Input)
+        if (tag == ElementTag.Input && StyleResolver.GetInlineStyle(arena, node) is null && !documentHasStyles)
         {
-            ref var spec = ref arena.GetLayoutSpec(node);
-            if (float.IsNaN(spec.Height) || spec.Height <= 0f)
+            StyleResolver.SetInlineStyle(arena, node, new StyleDeclaration
             {
-                spec.Height = 32f;
-            }
+                Height = 32f,
+                Padding = EdgeInsets.Symmetric(4f, 10f),
+                Background = theme.Alias.ColorBgContainer,
+                Border = EdgeInsets.All(1f),
+                BorderColor = theme.Alias.ColorBorder,
+                BorderRadius = theme.Alias.BorderRadius,
+                Color = theme.Alias.ColorText
+            });
         }
-        else if (tag == ElementTag.Button)
+        else if (tag == ElementTag.Button && !documentHasStyles && StyleResolver.GetInlineStyle(arena, node) is null)
         {
-            ref var vis = ref arena.GetVisualStyle(node);
-            if (vis.FontSize <= 0f)
+            // Give completely unstyled <button> tags clean intrinsic button chrome while the user starts designing
+            StyleResolver.SetInlineStyle(arena, node, new StyleDeclaration
             {
-                vis.FontSize = theme.Alias.FontSize;
-            }
+                IsFlexRow = true,
+                AlignItems = 2,
+                JustifyContent = 1,
+                Height = theme.Alias.ControlHeight,
+                Padding = EdgeInsets.Symmetric(0f, 15f),
+                Background = theme.Alias.ColorBgContainer,
+                Border = EdgeInsets.All(1f),
+                BorderColor = theme.Alias.ColorBorder,
+                BorderRadius = theme.Alias.BorderRadius,
+                Color = theme.Alias.ColorText,
+                FontSize = theme.Alias.FontSize
+            });
         }
     }
 
     private static void ApplyPlaceholderCardStyle(NodeArena arena, NodeId node, in ResolvedTheme theme, bool isRoot)
     {
-        ref var spec = ref arena.GetLayoutSpec(node);
-        spec.IsFlexRow = false;
-        spec.Gap = 6f;
-        spec.Padding = isRoot ? new EdgeInsets(16f, 16f, 16f, 16f) : new EdgeInsets(8f, 10f, 8f, 10f);
-        spec.Border = EdgeInsets.All(1f);
-        if (isRoot) spec.FlexGrow = 1f;
-
-        ref var vis = ref arena.GetVisualStyle(node);
-        vis.BackgroundRgba = theme.Alias.ColorBgContainer.Packed;
-        vis.BorderColorRgba = theme.Alias.ColorBorder.Packed;
-        vis.BorderRadius = theme.Alias.BorderRadius;
+        StyleResolver.SetInlineStyle(arena, node, new StyleDeclaration
+        {
+            IsFlexRow = false,
+            Gap = 6f,
+            Padding = isRoot ? new EdgeInsets(16f, 16f, 16f, 16f) : new EdgeInsets(8f, 10f, 8f, 10f),
+            Border = EdgeInsets.All(1f),
+            FlexGrow = isRoot ? 1f : Optional<float>.None,
+            Background = theme.Alias.ColorBgContainer,
+            BorderColor = theme.Alias.ColorBorder,
+            BorderRadius = theme.Alias.BorderRadius
+        });
     }
 
     private static NodeId CreateTrackedNode(
@@ -785,100 +1275,12 @@ internal static partial class StaticAstPreviewRenderer
         };
     }
 
-    private static Dictionary<string, string> ExtractDefaultValues(
-        WowUiDocument doc,
-        Dictionary<string, string>? propOverrides)
-    {
-        var values = new Dictionary<string, string>(StringComparer.Ordinal);
-        for (var i = 0; i < doc.Params.Count; i++)
-        {
-            var p = doc.Params[i];
-            if (!string.IsNullOrWhiteSpace(p.DefaultExpression))
-            {
-                values[p.PropertyName] = CleanLiteral(p.DefaultExpression!);
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(doc.ScriptCode))
-        {
-            foreach (Match m in SignalInitRegex().Matches(doc.ScriptCode))
-            {
-                var name = m.Groups[1].Value;
-                var val = CleanLiteral(m.Groups[2].Value);
-                if (!values.ContainsKey(name))
-                {
-                    values[name] = val;
-                }
-            }
-
-            foreach (Match m in MemberInitRegex().Matches(doc.ScriptCode))
-            {
-                var name = m.Groups[1].Value;
-                var val = CleanLiteral(m.Groups[2].Value);
-                if (!values.ContainsKey(name))
-                {
-                    values[name] = val;
-                }
-            }
-        }
-
-        if (propOverrides is not null)
-        {
-            foreach (var kv in propOverrides)
-            {
-                values[kv.Key] = kv.Value;
-            }
-        }
-
-        return values;
-    }
-
-    private static string CleanLiteral(string raw)
-    {
-        var trimmed = raw.Trim();
-        if (trimmed.Length >= 2 && trimmed[0] == '"' && trimmed[^1] == '"')
-        {
-            return trimmed[1..^1].Replace("\\\"", "\"", StringComparison.Ordinal);
-        }
-        return trimmed;
-    }
-
-    private static string EvaluateExpressionPreview(string expr, Dictionary<string, string> values)
-    {
-        var trimmed = expr.Trim();
-        if (trimmed.EndsWith(".Value", StringComparison.Ordinal))
-        {
-            var rootName = trimmed[..^6].Trim();
-            if (values.TryGetValue(rootName, out var signalVal))
-            {
-                return signalVal;
-            }
-        }
-
-        if (values.TryGetValue(trimmed, out var directVal))
-        {
-            return directVal;
-        }
-
-        var dot = trimmed.IndexOf('.');
-        if (dot > 0)
-        {
-            var head = trimmed[..dot];
-            if (values.TryGetValue(head, out var headVal))
-            {
-                return $"{headVal} ({trimmed[(dot + 1)..]})";
-            }
-        }
-
-        return $"{{{trimmed}}}";
-    }
-
-    private static string ResolveInlineText(string text, Dictionary<string, string> values)
+    private static string ResolveInlineText(string text, PreviewExpressionEvaluator.EvalScope evalScope)
     {
         var trimmed = text.Trim();
         if (trimmed.Length >= 2 && trimmed[0] == '{' && trimmed[^1] == '}')
         {
-            return EvaluateExpressionPreview(trimmed[1..^1], values);
+            return PreviewExpressionEvaluator.FormatForDisplay(trimmed[1..^1], evalScope);
         }
         return text;
     }
@@ -897,7 +1299,7 @@ internal static partial class StaticAstPreviewRenderer
         return true;
     }
 
-    private static string ComposePureText(List<WowTemplateNode> nodes, Dictionary<string, string> values)
+    private static string ComposePureText(List<WowTemplateNode> nodes, PreviewExpressionEvaluator.EvalScope evalScope)
     {
         var sb = new StringBuilder();
         for (var i = 0; i < nodes.Count; i++)
@@ -908,38 +1310,90 @@ internal static partial class StaticAstPreviewRenderer
             }
             else if (nodes[i] is WowTemplateInterpolationNode interp)
             {
-                sb.Append(EvaluateExpressionPreview(interp.Expression, values));
+                sb.Append(PreviewExpressionEvaluator.FormatForDisplay(interp.Expression, evalScope));
             }
         }
         return sb.ToString();
     }
 
-    private static WowIfBranch SelectPreviewBranch(WowIfNode ifNode, Dictionary<string, string> values)
+    private static WowIfBranch? SelectPreviewBranch(WowIfNode ifNode, PreviewExpressionEvaluator.EvalScope evalScope)
     {
+        if (ifNode.Branches.Count == 0) return null;
+
+        WowIfBranch? firstUnknownNonTransient = null;
+        WowIfBranch? firstUnknownAny = null;
+        WowIfBranch? elseBranch = null;
+        var allNonElseDefinitivelyFalse = true;
+
         for (var i = 0; i < ifNode.Branches.Count; i++)
         {
             var br = ifNode.Branches[i];
-            if (br.IsElse) return br;
-            var cond = (br.Condition ?? string.Empty).Trim();
-            var negated = cond.StartsWith('!');
-            var key = negated ? cond[1..].Trim() : cond;
-            if (key.EndsWith(".Value", StringComparison.Ordinal))
+            if (br.IsElse)
             {
-                key = key[..^6].Trim();
+                elseBranch = br;
+                continue;
             }
-            if (values.TryGetValue(key, out var val))
+
+            var cond = (br.Condition ?? string.Empty).Trim();
+            if (PreviewExpressionEvaluator.TryEvaluateBool(cond, evalScope, out var result))
             {
-                var truthy = !string.Equals(val, "false", StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(val, "0", StringComparison.Ordinal)
-                    && !string.Equals(val, "null", StringComparison.OrdinalIgnoreCase)
-                    && !string.IsNullOrEmpty(val);
-                if (negated ? !truthy : truthy)
+                if (result)
                 {
                     return br;
                 }
+                continue;
+            }
+
+            allNonElseDefinitivelyFalse = false;
+            firstUnknownAny ??= br;
+            if (firstUnknownNonTransient is null &&
+                !cond.Contains("Loading", StringComparison.OrdinalIgnoreCase) &&
+                !cond.Contains("Error", StringComparison.OrdinalIgnoreCase))
+            {
+                firstUnknownNonTransient = br;
             }
         }
-        return ifNode.Branches[0];
+
+        if (allNonElseDefinitivelyFalse)
+        {
+            // Every @if/@else if condition evaluated definitively false: render @else if present, else nothing.
+            return elseBranch;
+        }
+
+        return firstUnknownNonTransient ?? elseBranch ?? firstUnknownAny;
+    }
+
+    private static WowSwitchCase? SelectSwitchCase(WowSwitchNode switchNode, PreviewExpressionEvaluator.EvalScope evalScope)
+    {
+        if (switchNode.Cases.Count == 0) return null;
+
+        var target = PreviewExpressionEvaluator.Evaluate(switchNode.Expression, evalScope);
+        WowSwitchCase? defaultCase = null;
+
+        for (var i = 0; i < switchNode.Cases.Count; i++)
+        {
+            var c = switchNode.Cases[i];
+            if (c.IsDefault)
+            {
+                defaultCase = c;
+                continue;
+            }
+
+            if (target.IsKnown && !string.IsNullOrWhiteSpace(c.CaseExpression))
+            {
+                var caseVal = PreviewExpressionEvaluator.Evaluate(c.CaseExpression!, evalScope);
+                if (caseVal.IsKnown &&
+                    string.Equals(
+                        PreviewExpressionEvaluator.FormatValue(target.Value),
+                        PreviewExpressionEvaluator.FormatValue(caseVal.Value),
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    return c;
+                }
+            }
+        }
+
+        return defaultCase ?? switchNode.Cases[0];
     }
 
     private static Dictionary<string, string> BuildComponentImportMap(
@@ -989,10 +1443,10 @@ internal static partial class StaticAstPreviewRenderer
     }
 
     private static bool TryResolveLocalComponentFile(
+        ExpansionContext ctx,
         WowUiDocument doc,
         string tag,
         Dictionary<string, string> importedComponents,
-        OverlayExternalFileResolver resolver,
         out string resolvedPath)
     {
         if (importedComponents.TryGetValue(tag, out resolvedPath!))
@@ -1000,12 +1454,25 @@ internal static partial class StaticAstPreviewRenderer
             return true;
         }
 
-        // Also check sibling <SimpleName>.wowui in the same directory
         var simple = tag.Contains('.') ? tag[(tag.LastIndexOf('.') + 1)..] : tag;
-        var res = resolver.ResolvePath(doc.FilePath, $"./{simple}.wowui");
+
+        // 1. Sibling <SimpleName>.wowui in the same directory
+        var res = ctx.Resolver.ResolvePath(doc.FilePath, $"./{simple}.wowui");
         if (res.Status == WowPathResolutionStatus.Ok && !string.IsNullOrEmpty(res.NormalizedPath))
         {
             resolvedPath = res.NormalizedPath;
+            return true;
+        }
+
+        // 2. Project-wide .wowui component discovery (supports @using MyApp.Components + <MyButton /> without @import)
+        if (ctx.ProjectWowUiIndex is null)
+        {
+            ctx.ProjectWowUiIndex = BuildProjectWowUiIndex(ctx.Resolver.ProjectRoot);
+        }
+
+        if (ctx.ProjectWowUiIndex.TryGetValue(simple, out var indexedPath))
+        {
+            resolvedPath = indexedPath;
             return true;
         }
 
@@ -1013,11 +1480,46 @@ internal static partial class StaticAstPreviewRenderer
         return false;
     }
 
-    private static Dictionary<string, string> ExtractPassedProps(
-        WowTemplateElement el,
-        Dictionary<string, string> parentValues)
+    private static Dictionary<string, string> BuildProjectWowUiIndex(string? projectRoot)
     {
-        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot))
+        {
+            return map;
+        }
+
+        try
+        {
+            foreach (var file in Directory.GetFiles(projectRoot, "*.wowui", SearchOption.AllDirectories))
+            {
+                if (file.Contains("\\bin\\", StringComparison.OrdinalIgnoreCase) ||
+                    file.Contains("\\obj\\", StringComparison.OrdinalIgnoreCase) ||
+                    file.Contains("/bin/", StringComparison.OrdinalIgnoreCase) ||
+                    file.Contains("/obj/", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var stem = Path.GetFileNameWithoutExtension(file);
+                if (!string.IsNullOrEmpty(stem) && !map.ContainsKey(stem))
+                {
+                    map[stem] = OverlayExternalFileResolver.NormalizeKey(file);
+                }
+            }
+        }
+        catch
+        {
+            // Ignore directory enumeration errors.
+        }
+
+        return map;
+    }
+
+    private static Dictionary<string, object?> ExtractPassedProps(
+        WowTemplateElement el,
+        PreviewExpressionEvaluator.EvalScope parentScope)
+    {
+        var result = new Dictionary<string, object?>(StringComparer.Ordinal);
         for (var i = 0; i < el.AttributeNodes.Count; i++)
         {
             var attr = el.AttributeNodes[i];
@@ -1028,11 +1530,12 @@ internal static partial class StaticAstPreviewRenderer
 
             if (attr.IsBooleanShorthand)
             {
-                result[attr.Name] = "true";
+                result[attr.Name] = true;
             }
             else if (attr.IsExpression)
             {
-                result[attr.Name] = EvaluateExpressionPreview(attr.Value, parentValues);
+                var eval = PreviewExpressionEvaluator.Evaluate(attr.Value, parentScope);
+                result[attr.Name] = eval.IsKnown ? eval.Value : attr.Value;
             }
             else
             {
@@ -1079,24 +1582,35 @@ internal static partial class StaticAstPreviewRenderer
         }
     }
 
-    private static string BuildExternalComponentCaption(WowTemplateElement el, Dictionary<string, string> values)
+    private static string? ExtractPrimaryText(
+        WowTemplateElement el,
+        Dictionary<string, object?> props,
+        PreviewExpressionEvaluator.EvalScope evalScope)
     {
-        string? primary = null;
         string[] candidateProps = ["Text", "Title", "Label", "Placeholder", "Header", "Content", "Name"];
         for (var i = 0; i < candidateProps.Length; i++)
         {
-            if (el.Attributes.TryGetValue(candidateProps[i], out var v) && !string.IsNullOrWhiteSpace(v))
+            if (props.TryGetValue(candidateProps[i], out var v))
             {
-                primary = ResolveInlineText(v, values);
-                break;
+                var s = PreviewExpressionEvaluator.FormatValue(v);
+                if (!string.IsNullOrWhiteSpace(s)) return s;
             }
         }
 
-        if (string.IsNullOrWhiteSpace(primary) && !string.IsNullOrWhiteSpace(el.TextContent))
+        if (!string.IsNullOrWhiteSpace(el.TextContent))
         {
-            primary = ResolveInlineText(el.TextContent, values);
+            return ResolveInlineText(el.TextContent, evalScope);
         }
 
+        return null;
+    }
+
+    private static string BuildExternalComponentCaption(
+        WowTemplateElement el,
+        Dictionary<string, object?> props,
+        PreviewExpressionEvaluator.EvalScope evalScope)
+    {
+        var primary = ExtractPrimaryText(el, props, evalScope);
         return string.IsNullOrWhiteSpace(primary)
             ? $"<{el.Tag} />"
             : $"<{el.Tag}> {primary}";

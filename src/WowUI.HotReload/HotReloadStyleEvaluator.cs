@@ -59,8 +59,32 @@ public sealed class HotReloadStyleEvaluationResult
 }
 
 /// <summary>
+/// Optional reflection-free custom token resolver plug-in for <see cref="HotReloadStyleEvaluator"/>.
+/// Allows dev-time hosts (such as <c>WowUI.PreviewHost</c>) to evaluate component-specific <c>token="ButtonToken"</c>
+/// / <c>token="ArcButtonToken"</c> / custom <c>[DesignToken]</c> expressions without breaking Native AOT safety.
+/// </summary>
+public interface IHotReloadTokenResolver
+{
+    /// <summary>Attempts to resolve a numeric token expression (e.g. <c>token.ControlHeight</c>) to a float value.</summary>
+    bool TryResolveFloat(string expression, out float value);
+
+    /// <summary>Attempts to resolve a color token expression (e.g. <c>token.DefaultBg</c>) to a <see cref="ColorRgba"/>.</summary>
+    bool TryResolveColor(string expression, out ColorRgba color);
+
+    /// <summary>Attempts to resolve a shadow token expression (e.g. <c>token.RestingShadow</c>) to a <see cref="BoxShadowToken"/>.</summary>
+    bool TryResolveBoxShadow(string expression, out BoxShadowToken shadow);
+
+    /// <summary>
+    /// When true, unresolved custom token expressions emit non-fatal diagnostics instead of aborting
+    /// the entire stylesheet evaluation with <c>WOWHR04</c>.
+    /// </summary>
+    bool SuppressFatalCustomTokenError => false;
+}
+
+/// <summary>
 /// 100% reflection-free runtime evaluator for legacy and C+D .wowui inline and imported external stylesheets backed by <see cref="WowUiParser"/>.
-/// Resolves {token.*} expressions against the active <see cref="AliasToken"/> via a compiled static switch table.
+/// Resolves {token.*} expressions against the active <see cref="AliasToken"/> via a compiled static switch table,
+/// and optionally delegates custom component token expressions to an <see cref="IHotReloadTokenResolver"/>.
 /// </summary>
 public static class HotReloadStyleEvaluator
 {
@@ -138,13 +162,26 @@ public static class HotReloadStyleEvaluator
         ushort scopeId,
         in ResolvedTheme theme,
         IWowUiExternalFileResolver? externalFileResolver)
+        => EvaluateStyle(filePath, source, scopeId, in theme, externalFileResolver, customTokenResolver: null);
+
+    /// <summary>
+    /// Parses a .wowui document (resolving external imports via <paramref name="externalFileResolver"/>)
+    /// and evaluates all merged stylesheet rules using an optional <paramref name="customTokenResolver"/>.
+    /// </summary>
+    public static HotReloadStyleEvaluationResult EvaluateStyle(
+        string filePath,
+        string source,
+        ushort scopeId,
+        in ResolvedTheme theme,
+        IWowUiExternalFileResolver? externalFileResolver,
+        IHotReloadTokenResolver? customTokenResolver)
     {
         ArgumentNullException.ThrowIfNull(filePath);
         ArgumentNullException.ThrowIfNull(source);
 
         var t0 = Stopwatch.GetTimestamp();
         var doc = WowUiParser.Parse(filePath, source, externalFileResolver);
-        return EvaluateDocument(doc, scopeId, in theme, t0);
+        return EvaluateDocument(doc, scopeId, in theme, customTokenResolver, t0);
     }
 
     /// <summary>
@@ -157,25 +194,41 @@ public static class HotReloadStyleEvaluator
         in ResolvedTheme theme)
     {
         ArgumentNullException.ThrowIfNull(doc);
-        return EvaluateDocument(doc, scopeId, in theme, Stopwatch.GetTimestamp());
+        return EvaluateDocument(doc, scopeId, in theme, customTokenResolver: null, Stopwatch.GetTimestamp());
+    }
+
+    /// <summary>
+    /// Evaluates a pre-parsed <see cref="WowUiDocument"/>'s merged stylesheet rules against <paramref name="theme"/>
+    /// with an optional <paramref name="customTokenResolver"/> for component-scoped token types.
+    /// </summary>
+    public static HotReloadStyleEvaluationResult EvaluateDocument(
+        WowUiDocument doc,
+        ushort scopeId,
+        in ResolvedTheme theme,
+        IHotReloadTokenResolver? customTokenResolver)
+    {
+        ArgumentNullException.ThrowIfNull(doc);
+        return EvaluateDocument(doc, scopeId, in theme, customTokenResolver, Stopwatch.GetTimestamp());
     }
 
     private static HotReloadStyleEvaluationResult EvaluateDocument(
         WowUiDocument doc,
         ushort scopeId,
         in ResolvedTheme theme,
+        IHotReloadTokenResolver? customTokenResolver,
         long startTimestamp)
     {
         var diagnostics = new List<HotReloadStyleDiagnostic>();
         var hasFatalError = false;
         var docFilePath = string.IsNullOrEmpty(doc.FilePath) ? null : doc.FilePath;
+        var lenientMode = customTokenResolver?.SuppressFatalCustomTokenError == true;
 
         for (var i = 0; i < doc.Diagnostics.Count; i++)
         {
             var d = doc.Diagnostics[i];
             var diagFilePath = !string.IsNullOrEmpty(d.FilePath) ? d.FilePath : docFilePath;
             diagnostics.Add(new HotReloadStyleDiagnostic(d.Code, d.Message, d.Line, diagFilePath, d.Column));
-            if (d.Severity == WowDiagnosticSeverity.Error)
+            if (d.Severity == WowDiagnosticSeverity.Error && !lenientMode)
             {
                 hasFatalError = true;
             }
@@ -260,14 +313,17 @@ public static class HotReloadStyleEvaluator
                     rule.Line,
                     ruleSourceFile,
                     selectorCol));
-                hasFatalError = true;
+                if (!lenientMode)
+                {
+                    hasFatalError = true;
+                }
                 continue;
             }
 
             for (var s = 0; s < selectors.Length; s++)
             {
                 var rb = builder.Rule(selectors[s]).FromSource(ruleSourceFile, rule.Line);
-                if (!ApplyDeclarations(rb, rule.Declarations, in token, isCustomComponentToken, ruleSourceFile, diagnostics))
+                if (!ApplyDeclarations(rb, rule.Declarations, in token, isCustomComponentToken, customTokenResolver, ruleSourceFile, diagnostics))
                 {
                     hasFatalError = true;
                 }
@@ -542,6 +598,7 @@ public static class HotReloadStyleEvaluator
         List<WowCssDeclaration> declarations,
         in AliasToken token,
         bool isCustomComponentToken,
+        IHotReloadTokenResolver? customTokenResolver,
         string? sourceFilePath,
         List<HotReloadStyleDiagnostic> diagnostics)
     {
@@ -549,7 +606,12 @@ public static class HotReloadStyleEvaluator
         ColorRgba explicitBorderColor = default;
         var hasBorderWidth = false;
         CssLength borderWidth = default;
+        var hasPadding = false;
+        var paddingInsets = CssEdgeInsets.Zero;
+        var hasMargin = false;
+        var marginInsets = CssEdgeInsets.Zero;
         var noFatalTokenError = true;
+        var suppressFatal = customTokenResolver?.SuppressFatalCustomTokenError == true;
 
         void RecordValueDiag(string propName, string rawValue, WowCssDeclaration decl)
         {
@@ -565,7 +627,10 @@ public static class HotReloadStyleEvaluator
                     decl.Line,
                     sourceFilePath,
                     col));
-                noFatalTokenError = false;
+                if (!suppressFatal)
+                {
+                    noFatalTokenError = false;
+                }
                 return;
             }
             diagnostics.Add(new HotReloadStyleDiagnostic(
@@ -585,8 +650,12 @@ public static class HotReloadStyleEvaluator
             switch (prop)
             {
                 case "flex-direction":
-                    if (string.Equals(raw, "row", StringComparison.OrdinalIgnoreCase)) rb.FlexRow();
-                    else if (string.Equals(raw, "column", StringComparison.OrdinalIgnoreCase)) rb.FlexColumn();
+                    if (string.Equals(raw, "row", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(raw, "row-reverse", StringComparison.OrdinalIgnoreCase))
+                        rb.FlexRow();
+                    else if (string.Equals(raw, "column", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(raw, "column-reverse", StringComparison.OrdinalIgnoreCase))
+                        rb.FlexColumn();
                     else
                     {
                         var col = !d.ValueSpan.IsEmpty
@@ -602,52 +671,137 @@ public static class HotReloadStyleEvaluator
                     break;
 
                 case "width":
-                    if (TryEvaluateLength(raw, in token, out var w)) rb.Width(w);
+                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var w)) rb.Width(w);
                     else RecordValueDiag("width", raw, d);
                     break;
 
                 case "height":
-                    if (TryEvaluateLength(raw, in token, out var h)) rb.Height(h);
+                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var h)) rb.Height(h);
                     else RecordValueDiag("height", raw, d);
                     break;
 
                 case "gap":
-                    if (TryEvaluateLength(raw, in token, out var gap)) rb.Gap(gap);
-                    else RecordValueDiag("gap", raw, d);
+                    {
+                        var gapParts = SplitTopLevelWhitespace(raw);
+                        if (gapParts.Count >= 1 && TryEvaluateLength(gapParts[0], in token, customTokenResolver, out var gap))
+                            rb.Gap(gap);
+                        else
+                            RecordValueDiag("gap", raw, d);
+                    }
                     break;
 
                 case "flex-grow":
-                    if (TryEvaluateFloat(raw, in token, out var grow)) rb.FlexGrow(grow);
+                    if (TryEvaluateFloat(raw, in token, customTokenResolver, out var grow)) rb.FlexGrow(grow);
                     else RecordValueDiag("flex-grow", raw, d);
                     break;
 
                 case "padding":
-                    if (TryEvaluateEdgeInsets(raw, in token, out var pad)) rb.Padding(pad);
+                    if (TryEvaluateEdgeInsets(raw, in token, customTokenResolver, allowAutoAsZero: false, out var pad))
+                    {
+                        paddingInsets = pad;
+                        hasPadding = true;
+                    }
                     else RecordValueDiag("padding", raw, d);
                     break;
 
+                case "padding-top":
+                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var pt))
+                    {
+                        paddingInsets = new CssEdgeInsets(pt, paddingInsets.Right, paddingInsets.Bottom, paddingInsets.Left);
+                        hasPadding = true;
+                    }
+                    else RecordValueDiag("padding-top", raw, d);
+                    break;
+
+                case "padding-right":
+                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var pr))
+                    {
+                        paddingInsets = new CssEdgeInsets(paddingInsets.Top, pr, paddingInsets.Bottom, paddingInsets.Left);
+                        hasPadding = true;
+                    }
+                    else RecordValueDiag("padding-right", raw, d);
+                    break;
+
+                case "padding-bottom":
+                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var pb))
+                    {
+                        paddingInsets = new CssEdgeInsets(paddingInsets.Top, paddingInsets.Right, pb, paddingInsets.Left);
+                        hasPadding = true;
+                    }
+                    else RecordValueDiag("padding-bottom", raw, d);
+                    break;
+
+                case "padding-left":
+                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var pl))
+                    {
+                        paddingInsets = new CssEdgeInsets(paddingInsets.Top, paddingInsets.Right, paddingInsets.Bottom, pl);
+                        hasPadding = true;
+                    }
+                    else RecordValueDiag("padding-left", raw, d);
+                    break;
+
                 case "margin":
-                    if (TryEvaluateEdgeInsets(raw, in token, out var margin)) rb.Margin(margin);
+                    if (TryEvaluateEdgeInsets(raw, in token, customTokenResolver, allowAutoAsZero: true, out var margin))
+                    {
+                        marginInsets = margin;
+                        hasMargin = true;
+                    }
                     else RecordValueDiag("margin", raw, d);
                     break;
 
+                case "margin-top":
+                    if (TryEvaluateMarginSingleEdge(raw, in token, customTokenResolver, out var mt))
+                    {
+                        marginInsets = new CssEdgeInsets(mt, marginInsets.Right, marginInsets.Bottom, marginInsets.Left);
+                        hasMargin = true;
+                    }
+                    else RecordValueDiag("margin-top", raw, d);
+                    break;
+
+                case "margin-right":
+                    if (TryEvaluateMarginSingleEdge(raw, in token, customTokenResolver, out var mr))
+                    {
+                        marginInsets = new CssEdgeInsets(marginInsets.Top, mr, marginInsets.Bottom, marginInsets.Left);
+                        hasMargin = true;
+                    }
+                    else RecordValueDiag("margin-right", raw, d);
+                    break;
+
+                case "margin-bottom":
+                    if (TryEvaluateMarginSingleEdge(raw, in token, customTokenResolver, out var mb))
+                    {
+                        marginInsets = new CssEdgeInsets(marginInsets.Top, marginInsets.Right, mb, marginInsets.Left);
+                        hasMargin = true;
+                    }
+                    else RecordValueDiag("margin-bottom", raw, d);
+                    break;
+
+                case "margin-left":
+                    if (TryEvaluateMarginSingleEdge(raw, in token, customTokenResolver, out var ml))
+                    {
+                        marginInsets = new CssEdgeInsets(marginInsets.Top, marginInsets.Right, marginInsets.Bottom, ml);
+                        hasMargin = true;
+                    }
+                    else RecordValueDiag("margin-left", raw, d);
+                    break;
+
                 case "border-radius":
-                    if (TryEvaluateLength(raw, in token, out var radius)) rb.BorderRadius(radius);
+                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var radius)) rb.BorderRadius(radius);
                     else RecordValueDiag("border-radius", raw, d);
                     break;
 
                 case "font-size":
-                    if (TryEvaluateLength(raw, in token, out var fontSize)) rb.FontSize(fontSize);
+                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var fontSize)) rb.FontSize(fontSize);
                     else RecordValueDiag("font-size", raw, d);
                     break;
 
                 case "font-weight":
-                    if (TryEvaluateFontWeight(raw, in token, out var fontWeight)) rb.FontWeight(fontWeight);
+                    if (TryEvaluateFontWeight(raw, in token, customTokenResolver, out var fontWeight)) rb.FontWeight(fontWeight);
                     else RecordValueDiag("font-weight", raw, d);
                     break;
 
                 case "line-height":
-                    if (TryEvaluateFloat(raw, in token, out var lineHeight)) rb.LineHeight(lineHeight);
+                    if (TryEvaluateFloat(raw, in token, customTokenResolver, out var lineHeight)) rb.LineHeight(lineHeight);
                     else RecordValueDiag("line-height", raw, d);
                     break;
 
@@ -663,18 +817,18 @@ public static class HotReloadStyleEvaluator
                     break;
 
                 case "opacity":
-                    if (TryEvaluateFloat(raw, in token, out var opacity)) rb.Opacity(opacity);
+                    if (TryEvaluateFloat(raw, in token, customTokenResolver, out var opacity)) rb.Opacity(opacity);
                     else RecordValueDiag("opacity", raw, d);
                     break;
 
                 case "background":
                 case "background-color":
-                    if (TryEvaluateColor(raw, in token, out var bg)) rb.Background(bg);
+                    if (TryEvaluateColor(raw, in token, customTokenResolver, out var bg)) rb.Background(bg);
                     else RecordValueDiag("background color", raw, d);
                     break;
 
                 case "border-color":
-                    if (TryEvaluateColor(raw, in token, out var bc))
+                    if (TryEvaluateColor(raw, in token, customTokenResolver, out var bc))
                     {
                         hasExplicitBorderColor = true;
                         explicitBorderColor = bc;
@@ -687,7 +841,7 @@ public static class HotReloadStyleEvaluator
                     break;
 
                 case "border-width":
-                    if (TryEvaluateLength(raw, in token, out var bw))
+                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var bw))
                     {
                         hasBorderWidth = true;
                         borderWidth = bw;
@@ -699,12 +853,15 @@ public static class HotReloadStyleEvaluator
                     break;
 
                 case "border":
-                    if (TryParseBorderShorthand(raw, in token, out var shorthandWidth, out var shorthandColor))
+                    if (TryParseBorderShorthand(raw, in token, customTokenResolver, out var shorthandWidth, out var shorthandColor, out var shorthandHasColor))
                     {
                         hasBorderWidth = true;
                         borderWidth = shorthandWidth;
-                        hasExplicitBorderColor = true;
-                        explicitBorderColor = shorthandColor;
+                        if (shorthandHasColor)
+                        {
+                            hasExplicitBorderColor = true;
+                            explicitBorderColor = shorthandColor;
+                        }
                     }
                     else
                     {
@@ -713,8 +870,13 @@ public static class HotReloadStyleEvaluator
                     break;
 
                 case "color":
-                    if (TryEvaluateColor(raw, in token, out var fg)) rb.Color(fg);
+                    if (TryEvaluateColor(raw, in token, customTokenResolver, out var fg)) rb.Color(fg);
                     else RecordValueDiag("color", raw, d);
+                    break;
+
+                case "box-shadow":
+                    if (TryEvaluateBoxShadow(raw, in token, customTokenResolver, out var shadow)) rb.BoxShadow(shadow);
+                    else RecordValueDiag("box-shadow", raw, d);
                     break;
 
                 case "justify-content":
@@ -725,6 +887,7 @@ public static class HotReloadStyleEvaluator
                         rb.JustifyContent(2);
                     else if (string.Equals(raw, "space-between", StringComparison.OrdinalIgnoreCase)) rb.JustifyContent(3);
                     else if (string.Equals(raw, "space-around", StringComparison.OrdinalIgnoreCase)) rb.JustifyContent(4);
+                    else if (string.Equals(raw, "space-evenly", StringComparison.OrdinalIgnoreCase)) rb.JustifyContent(5);
                     break;
 
                 case "align-items":
@@ -736,6 +899,16 @@ public static class HotReloadStyleEvaluator
                         rb.AlignItems(3);
                     break;
             }
+        }
+
+        if (hasPadding)
+        {
+            rb.Padding(paddingInsets);
+        }
+
+        if (hasMargin)
+        {
+            rb.Margin(marginInsets);
         }
 
         if (hasBorderWidth)
@@ -753,10 +926,28 @@ public static class HotReloadStyleEvaluator
         return noFatalTokenError;
     }
 
-    private static bool TryEvaluateLength(string raw, in AliasToken token, out CssLength length)
+    private static bool TryEvaluateMarginSingleEdge(
+        string raw,
+        in AliasToken token,
+        IHotReloadTokenResolver? customTokenResolver,
+        out CssLength length)
+    {
+        if (string.Equals(raw.Trim(), "auto", StringComparison.OrdinalIgnoreCase))
+        {
+            length = CssLength.Zero;
+            return true;
+        }
+        return TryEvaluateLength(raw, in token, customTokenResolver, out length);
+    }
+
+    private static bool TryEvaluateLength(
+        string raw,
+        in AliasToken token,
+        IHotReloadTokenResolver? customTokenResolver,
+        out CssLength length)
     {
         var trimmed = raw.Trim();
-        if (TryEvaluateFloat(trimmed, in token, out var px))
+        if (TryEvaluateFloat(trimmed, in token, customTokenResolver, out var px))
         {
             length = CssLength.Px(px);
             return true;
@@ -764,34 +955,54 @@ public static class HotReloadStyleEvaluator
         return CssLength.TryParse(trimmed, out length);
     }
 
-    private static bool TryEvaluateEdgeInsets(string raw, in AliasToken token, out CssEdgeInsets insets)
+    private static bool TryEvaluateEdgeInsets(
+        string raw,
+        in AliasToken token,
+        IHotReloadTokenResolver? customTokenResolver,
+        bool allowAutoAsZero,
+        out CssEdgeInsets insets)
     {
+        static bool EvalEdge(
+            string part,
+            in AliasToken tok,
+            IHotReloadTokenResolver? resolver,
+            bool autoAsZero,
+            out CssLength l)
+        {
+            if (autoAsZero && string.Equals(part.Trim(), "auto", StringComparison.OrdinalIgnoreCase))
+            {
+                l = CssLength.Zero;
+                return true;
+            }
+            return TryEvaluateLength(part, in tok, resolver, out l);
+        }
+
         var parts = SplitTopLevelWhitespace(raw.Trim());
-        if (parts.Count == 1 && TryEvaluateLength(parts[0], in token, out var all))
+        if (parts.Count == 1 && EvalEdge(parts[0], in token, customTokenResolver, allowAutoAsZero, out var all))
         {
             insets = CssEdgeInsets.All(all);
             return true;
         }
         if (parts.Count == 2 &&
-            TryEvaluateLength(parts[0], in token, out var v) &&
-            TryEvaluateLength(parts[1], in token, out var h))
+            EvalEdge(parts[0], in token, customTokenResolver, allowAutoAsZero, out var v) &&
+            EvalEdge(parts[1], in token, customTokenResolver, allowAutoAsZero, out var h))
         {
             insets = CssEdgeInsets.Symmetric(v, h);
             return true;
         }
         if (parts.Count == 3 &&
-            TryEvaluateLength(parts[0], in token, out var t3) &&
-            TryEvaluateLength(parts[1], in token, out var h3) &&
-            TryEvaluateLength(parts[2], in token, out var b3))
+            EvalEdge(parts[0], in token, customTokenResolver, allowAutoAsZero, out var t3) &&
+            EvalEdge(parts[1], in token, customTokenResolver, allowAutoAsZero, out var h3) &&
+            EvalEdge(parts[2], in token, customTokenResolver, allowAutoAsZero, out var b3))
         {
             insets = new CssEdgeInsets(t3, h3, b3, h3);
             return true;
         }
         if (parts.Count == 4 &&
-            TryEvaluateLength(parts[0], in token, out var t4) &&
-            TryEvaluateLength(parts[1], in token, out var r4) &&
-            TryEvaluateLength(parts[2], in token, out var b4) &&
-            TryEvaluateLength(parts[3], in token, out var l4))
+            EvalEdge(parts[0], in token, customTokenResolver, allowAutoAsZero, out var t4) &&
+            EvalEdge(parts[1], in token, customTokenResolver, allowAutoAsZero, out var r4) &&
+            EvalEdge(parts[2], in token, customTokenResolver, allowAutoAsZero, out var b4) &&
+            EvalEdge(parts[3], in token, customTokenResolver, allowAutoAsZero, out var l4))
         {
             insets = new CssEdgeInsets(t4, r4, b4, l4);
             return true;
@@ -800,16 +1011,155 @@ public static class HotReloadStyleEvaluator
         return false;
     }
 
-    private static bool TryParseBorderShorthand(string raw, in AliasToken token, out CssLength width, out ColorRgba color)
+    private static bool TryParseBorderShorthand(
+        string raw,
+        in AliasToken token,
+        IHotReloadTokenResolver? customTokenResolver,
+        out CssLength width,
+        out ColorRgba color,
+        out bool hasColor)
     {
-        width = default;
+        width = CssLength.Zero;
         color = token.ColorBorder;
-        var parts = SplitTopLevelWhitespace(raw);
-        if (parts.Count < 2) return false;
-        if (!TryEvaluateLength(parts[0], in token, out width)) return false;
+        hasColor = false;
+
+        var trimmed = raw.Trim();
+        if (string.Equals(trimmed, "none", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "0", StringComparison.Ordinal) ||
+            string.Equals(trimmed, "0px", StringComparison.OrdinalIgnoreCase))
+        {
+            width = CssLength.Zero;
+            color = new ColorRgba(0, 0, 0, 0);
+            hasColor = true;
+            return true;
+        }
+
+        var parts = SplitTopLevelWhitespace(trimmed);
+        if (parts.Count == 0) return false;
+        if (parts.Count == 1)
+        {
+            return TryEvaluateLength(parts[0], in token, customTokenResolver, out width);
+        }
+
+        if (!TryEvaluateLength(parts[0], in token, customTokenResolver, out width)) return false;
 
         var colorPart = parts[^1];
-        return TryEvaluateColor(colorPart, in token, out color);
+        if (TryEvaluateColor(colorPart, in token, customTokenResolver, out color))
+        {
+            hasColor = true;
+            return true;
+        }
+
+        if (parts.Count == 2 && IsBorderStyleKeyword(parts[1]))
+        {
+            hasColor = false;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsBorderStyleKeyword(string token) => token.Trim().ToLowerInvariant() switch
+    {
+        "none" or "hidden" or "dotted" or "dashed" or "solid" or "double" or "groove" or "ridge" or "inset" or "outset" => true,
+        _ => false
+    };
+
+    /// <summary>Evaluates a CSS <c>box-shadow</c> declaration (<c>none</c>, 1-3 shadow layers, or <c>{token.BoxShadow*}</c>).</summary>
+    public static bool TryEvaluateBoxShadow(
+        string raw,
+        in AliasToken token,
+        IHotReloadTokenResolver? customTokenResolver,
+        out BoxShadowToken shadow)
+    {
+        shadow = BoxShadowToken.None;
+        var trimmed = raw.Trim();
+        if (trimmed.Length == 0) return false;
+        if (string.Equals(trimmed, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            shadow = BoxShadowToken.None;
+            return true;
+        }
+
+        if (trimmed.StartsWith('{') && trimmed.EndsWith('}'))
+        {
+            var expr = trimmed.Substring(1, trimmed.Length - 2).Trim();
+            if (TryResolveTokenBoxShadow(expr, in token, out shadow))
+            {
+                return true;
+            }
+            if (customTokenResolver is not null && customTokenResolver.TryResolveBoxShadow(expr, out shadow))
+            {
+                return true;
+            }
+            return false;
+        }
+
+        var rawLayers = CssPropertyCatalog.SplitTopLevelCommas(trimmed);
+        if (rawLayers.Count == 0 || rawLayers.Count > 3) return false;
+
+        BoxShadowLayer l1 = default, l2 = default, l3 = default;
+        for (var i = 0; i < rawLayers.Count; i++)
+        {
+            if (!TryParseBoxShadowLayer(rawLayers[i], in token, customTokenResolver, out var layer))
+            {
+                return false;
+            }
+            if (i == 0) l1 = layer;
+            else if (i == 1) l2 = layer;
+            else l3 = layer;
+        }
+
+        shadow = new BoxShadowToken(l1, l2, l3, (byte)rawLayers.Count);
+        return true;
+    }
+
+    private static bool TryParseBoxShadowLayer(
+        string rawLayer,
+        in AliasToken token,
+        IHotReloadTokenResolver? customTokenResolver,
+        out BoxShadowLayer layer)
+    {
+        layer = default;
+        var parts = SplitTopLevelWhitespace(rawLayer.Trim());
+        if (parts.Count < 2) return false;
+
+        var inset = false;
+        ColorRgba? color = null;
+        var lengths = new List<float>(4);
+
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var part = parts[i];
+            if (string.Equals(part, "inset", StringComparison.OrdinalIgnoreCase))
+            {
+                inset = true;
+            }
+            else if (TryEvaluateFloat(part, in token, customTokenResolver, out var lenVal))
+            {
+                lengths.Add(lenVal);
+            }
+            else if (TryEvaluateColor(part, in token, customTokenResolver, out var colVal))
+            {
+                color = colVal;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        if (lengths.Count is < 2 or > 4) return false;
+        var blur = lengths.Count >= 3 ? MathF.Max(0f, lengths[2]) : 0f;
+        var spread = lengths.Count >= 4 ? lengths[3] : 0f;
+        layer = new BoxShadowLayer(
+            lengths[0],
+            lengths[1],
+            blur,
+            spread,
+            color ?? new ColorRgba(0, 0, 0, 51),
+            inset);
+        return true;
     }
 
     private static List<string> SplitTopLevelWhitespace(string raw)
@@ -850,7 +1200,11 @@ public static class HotReloadStyleEvaluator
         return result;
     }
 
-    private static bool TryEvaluateFontWeight(string raw, in AliasToken token, out int weight)
+    private static bool TryEvaluateFontWeight(
+        string raw,
+        in AliasToken token,
+        IHotReloadTokenResolver? customTokenResolver,
+        out int weight)
     {
         var trimmed = raw.Trim();
         if (string.Equals(trimmed, "normal", StringComparison.OrdinalIgnoreCase))
@@ -864,7 +1218,7 @@ public static class HotReloadStyleEvaluator
             return true;
         }
 
-        if (TryEvaluateFloat(trimmed, in token, out var numeric) && numeric > 0f)
+        if (TryEvaluateFloat(trimmed, in token, customTokenResolver, out var numeric) && numeric > 0f)
         {
             weight = (int)MathF.Round(numeric);
             return true;
@@ -901,30 +1255,140 @@ public static class HotReloadStyleEvaluator
 
     /// <summary>Evaluates a float literal (with optional px suffix) or {token.*} expression without reflection.</summary>
     public static bool TryEvaluateFloat(string raw, in AliasToken token, out float value)
+        => TryEvaluateFloat(raw, in token, customTokenResolver: null, out value);
+
+    /// <summary>Evaluates a float literal, {token.*} expression, or arithmetic token expression with optional custom token resolution.</summary>
+    public static bool TryEvaluateFloat(
+        string raw,
+        in AliasToken token,
+        IHotReloadTokenResolver? customTokenResolver,
+        out float value)
     {
         var trimmed = raw.Trim();
         if (trimmed.StartsWith('{') && trimmed.EndsWith('}'))
         {
             var expr = trimmed.Substring(1, trimmed.Length - 2).Trim();
-            return TryResolveTokenFloat(expr, in token, out value);
+            return TryEvaluateFloatExpression(expr, in token, customTokenResolver, out value);
         }
 
         if (trimmed.EndsWith("px", StringComparison.OrdinalIgnoreCase))
         {
             trimmed = trimmed.Substring(0, trimmed.Length - 2).Trim();
         }
+        else if (trimmed.EndsWith("f", StringComparison.OrdinalIgnoreCase) && trimmed.Length > 1)
+        {
+            trimmed = trimmed.Substring(0, trimmed.Length - 1).Trim();
+        }
 
         return float.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
     }
 
+    private static bool TryEvaluateFloatExpression(
+        string expr,
+        in AliasToken token,
+        IHotReloadTokenResolver? customTokenResolver,
+        out float value)
+    {
+        expr = UnwrapOuterParens(expr.Trim());
+        if (expr.Length == 0)
+        {
+            value = 0f;
+            return false;
+        }
+
+        if (TryParseCSharpFloatLiteral(expr, out value))
+        {
+            return true;
+        }
+
+        if (TryResolveTokenFloat(expr, in token, out value))
+        {
+            return true;
+        }
+
+        if (customTokenResolver is not null && customTokenResolver.TryResolveFloat(expr, out value))
+        {
+            return true;
+        }
+
+        var splitIdx = FindLowestPrecedenceBinaryOp(expr, out var op);
+        if (splitIdx > 0 && splitIdx < expr.Length - 1)
+        {
+            var leftStr = expr.Substring(0, splitIdx).Trim();
+            var rightStr = expr.Substring(splitIdx + 1).Trim();
+            if (TryEvaluateFloatExpression(leftStr, in token, customTokenResolver, out var l) &&
+                TryEvaluateFloatExpression(rightStr, in token, customTokenResolver, out var r))
+            {
+                value = op switch
+                {
+                    '+' => l + r,
+                    '-' => l - r,
+                    '*' => l * r,
+                    '/' => MathF.Abs(r) > 1e-6f ? l / r : 0f,
+                    _ => 0f
+                };
+                return float.IsFinite(value);
+            }
+        }
+
+        value = 0f;
+        return false;
+    }
+
+    private static int FindLowestPrecedenceBinaryOp(string expr, out char op)
+    {
+        op = '\0';
+        var depth = 0;
+        var bestIdx = -1;
+        var bestPrec = int.MaxValue;
+
+        for (var i = expr.Length - 1; i >= 1; i--)
+        {
+            var ch = expr[i];
+            if (ch == ')') depth++;
+            else if (ch == '(' && depth > 0) depth--;
+            if (depth != 0) continue;
+
+            if (ch is '+' or '-')
+            {
+                var prev = expr[i - 1];
+                if (prev is 'e' or 'E' or '(' or '+' or '-' or '*' or '/') continue;
+                op = ch;
+                return i;
+            }
+            if (ch is '*' or '/' && bestPrec > 2)
+            {
+                bestPrec = 2;
+                bestIdx = i;
+                op = ch;
+            }
+        }
+
+        return bestIdx;
+    }
+
     /// <summary>Evaluates a hex/rgb/rgba/hsl/hsla/named color literal, {token.*} expression, or LESS color expression without reflection.</summary>
     public static bool TryEvaluateColor(string raw, in AliasToken token, out ColorRgba color)
+        => TryEvaluateColor(raw, in token, customTokenResolver: null, out color);
+
+    /// <summary>Evaluates a color literal, {token.*} expression, or LESS color expression with optional custom token resolution.</summary>
+    public static bool TryEvaluateColor(
+        string raw,
+        in AliasToken token,
+        IHotReloadTokenResolver? customTokenResolver,
+        out ColorRgba color)
     {
         var trimmed = raw.Trim();
         if (trimmed.StartsWith('{') && trimmed.EndsWith('}'))
         {
             var expr = trimmed.Substring(1, trimmed.Length - 2).Trim();
-            return TryEvaluateColorExpression(expr, in token, out color);
+            return TryEvaluateColorExpression(expr, in token, customTokenResolver, out color);
+        }
+
+        if (string.Equals(trimmed, "transparent", StringComparison.OrdinalIgnoreCase))
+        {
+            color = new ColorRgba(0, 0, 0, 0);
+            return true;
         }
 
         if (ColorRgba.TryParse(trimmed, out color))
@@ -947,10 +1411,19 @@ public static class HotReloadStyleEvaluator
         return false;
     }
 
-    private static bool TryEvaluateColorExpression(string expr, in AliasToken token, out ColorRgba color)
+    private static bool TryEvaluateColorExpression(
+        string expr,
+        in AliasToken token,
+        IHotReloadTokenResolver? customTokenResolver,
+        out ColorRgba color)
     {
         expr = UnwrapOuterParens(expr.Trim());
         if (TryResolveTokenColor(expr, in token, out color))
+        {
+            return true;
+        }
+
+        if (customTokenResolver is not null && customTokenResolver.TryResolveColor(expr, out color))
         {
             return true;
         }
@@ -977,20 +1450,24 @@ public static class HotReloadStyleEvaluator
         }
 
         // ColorRgba.FromHex("#RRGGBB")
-        if (expr.StartsWith("ColorRgba.FromHex(", StringComparison.Ordinal) && expr.EndsWith(')'))
+        if ((expr.StartsWith("ColorRgba.FromHex(", StringComparison.Ordinal) ||
+             expr.StartsWith("global::WowUI.Style.ColorRgba.FromHex(", StringComparison.Ordinal)) &&
+            expr.EndsWith(')'))
         {
-            var arg = expr.Substring("ColorRgba.FromHex(".Length, expr.Length - "ColorRgba.FromHex(".Length - 1).Trim().Trim('"');
+            var open = expr.IndexOf('(');
+            var arg = expr.Substring(open + 1, expr.Length - open - 2).Trim().Trim('"');
             return TryParseHexColor(arg.AsSpan(), out color);
         }
 
-        // ({colorCode}).WithAlpha({amtCode})
-        const string withAlphaMarker = ").WithAlpha(";
+        // ({colorCode}).WithAlpha({amtCode}) or expr.WithAlpha(amt)
+        const string withAlphaMarker = ".WithAlpha(";
         var waIdx = expr.LastIndexOf(withAlphaMarker, StringComparison.Ordinal);
         if (waIdx > 0 && expr.EndsWith(')'))
         {
-            var innerColorExpr = expr.Substring(0, waIdx + 1);
+            var innerColorExpr = expr.Substring(0, waIdx);
             var alphaStr = expr.Substring(waIdx + withAlphaMarker.Length, expr.Length - (waIdx + withAlphaMarker.Length) - 1);
-            if (TryEvaluateColorExpression(innerColorExpr, in token, out var baseCol) && TryParseCSharpFloatLiteral(alphaStr, out var alpha))
+            if (TryEvaluateColorExpression(innerColorExpr, in token, customTokenResolver, out var baseCol) &&
+                TryEvaluateFloatExpression(alphaStr, in token, customTokenResolver, out var alpha))
             {
                 color = baseCol.WithAlpha(alpha);
                 return true;
@@ -1001,7 +1478,9 @@ public static class HotReloadStyleEvaluator
         if (expr.StartsWith("FastColor.Lighten(", StringComparison.Ordinal) && expr.EndsWith(')'))
         {
             var args = SplitTopLevelArgs(expr.Substring("FastColor.Lighten(".Length, expr.Length - "FastColor.Lighten(".Length - 1));
-            if (args.Count == 2 && TryEvaluateColorExpression(args[0], in token, out var c) && TryParseCSharpFloatLiteral(args[1], out var amt))
+            if (args.Count == 2 &&
+                TryEvaluateColorExpression(args[0], in token, customTokenResolver, out var c) &&
+                TryEvaluateFloatExpression(args[1], in token, customTokenResolver, out var amt))
             {
                 color = FastColor.Lighten(c, amt);
                 return true;
@@ -1011,7 +1490,9 @@ public static class HotReloadStyleEvaluator
         if (expr.StartsWith("FastColor.Darken(", StringComparison.Ordinal) && expr.EndsWith(')'))
         {
             var args = SplitTopLevelArgs(expr.Substring("FastColor.Darken(".Length, expr.Length - "FastColor.Darken(".Length - 1));
-            if (args.Count == 2 && TryEvaluateColorExpression(args[0], in token, out var c) && TryParseCSharpFloatLiteral(args[1], out var amt))
+            if (args.Count == 2 &&
+                TryEvaluateColorExpression(args[0], in token, customTokenResolver, out var c) &&
+                TryEvaluateFloatExpression(args[1], in token, customTokenResolver, out var amt))
             {
                 color = FastColor.Darken(c, amt);
                 return true;
@@ -1023,9 +1504,9 @@ public static class HotReloadStyleEvaluator
         {
             var args = SplitTopLevelArgs(expr.Substring("FastColor.Mix(".Length, expr.Length - "FastColor.Mix(".Length - 1));
             if (args.Count == 3
-                && TryEvaluateColorExpression(args[0], in token, out var bCol)
-                && TryEvaluateColorExpression(args[1], in token, out var aCol)
-                && TryParseCSharpFloatLiteral(args[2], out var w))
+                && TryEvaluateColorExpression(args[0], in token, customTokenResolver, out var bCol)
+                && TryEvaluateColorExpression(args[1], in token, customTokenResolver, out var aCol)
+                && TryEvaluateFloatExpression(args[2], in token, customTokenResolver, out var w))
             {
                 color = FastColor.Mix(bCol, aCol, w);
                 return true;
@@ -1093,99 +1574,119 @@ public static class HotReloadStyleEvaluator
         return float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
     }
 
+    private static bool TryResolveTokenBoxShadow(string expr, in AliasToken token, out BoxShadowToken shadow)
+    {
+        if (expr.StartsWith("token.Alias.", StringComparison.Ordinal))
+        {
+            expr = string.Concat("token.", expr.AsSpan("token.Alias.".Length));
+        }
+
+        switch (expr)
+        {
+            case "token.BoxShadow":
+                shadow = token.BoxShadow;
+                return true;
+            case "token.BoxShadowSecondary":
+                shadow = token.BoxShadowSecondary;
+                return true;
+            case "token.BoxShadowTertiary":
+                shadow = token.BoxShadowTertiary;
+                return true;
+            default:
+                shadow = default;
+                return false;
+        }
+    }
+
     private static bool TryResolveTokenFloat(string expr, in AliasToken token, out float value)
     {
         if (expr.StartsWith("token.Alias.", StringComparison.Ordinal))
         {
             expr = string.Concat("token.", expr.AsSpan("token.Alias.".Length));
         }
+        else if (expr.StartsWith("token.Map.Seed.", StringComparison.Ordinal))
+        {
+            expr = string.Concat("token.", expr.AsSpan("token.Map.Seed.".Length));
+        }
+        else if (expr.StartsWith("token.Map.", StringComparison.Ordinal))
+        {
+            expr = string.Concat("token.", expr.AsSpan("token.Map.".Length));
+        }
+
         switch (expr)
         {
-            case "token.FontSize":
-            case "token.Map.Seed.FontSize":
-                value = token.FontSize;
-                return true;
-            case "token.FontSizeLG":
-            case "token.Map.FontSizeLG":
-                value = token.FontSizeLG;
-                return true;
-            case "token.FontSizeSM":
-            case "token.Map.FontSizeSM":
-                value = token.Map.FontSizeSM;
-                return true;
-            case "token.BorderRadius":
-            case "token.Map.Seed.BorderRadius":
-                value = token.BorderRadius;
-                return true;
-            case "token.BorderRadiusLG":
-            case "token.Map.BorderRadiusLG":
-                value = token.BorderRadiusLG;
-                return true;
-            case "token.BorderRadiusSM":
-            case "token.Map.BorderRadiusSM":
-                value = token.Map.BorderRadiusSM;
-                return true;
-            case "token.ControlHeight":
-            case "token.Map.Seed.ControlHeight":
-                value = token.ControlHeight;
-                return true;
-            case "token.ControlHeightSM":
-            case "token.Map.ControlHeightSM":
-                value = token.Map.ControlHeightSM;
-                return true;
-            case "token.ControlHeightLG":
-            case "token.Map.ControlHeightLG":
-                value = token.Map.ControlHeightLG;
-                return true;
-            case "token.PaddingXS":
-            case "token.Map.PaddingXS":
-                value = token.Map.PaddingXS;
-                return true;
-            case "token.PaddingSM":
-            case "token.Map.PaddingSM":
-                value = token.PaddingSM;
-                return true;
-            case "token.PaddingMD":
-            case "token.Map.PaddingMD":
-                value = token.PaddingMD;
-                return true;
-            case "token.PaddingLG":
-            case "token.Map.PaddingLG":
-                value = token.Map.PaddingLG;
-                return true;
-            case "token.PaddingContentHorizontal":
-                value = token.PaddingContentHorizontal;
-                return true;
-            case "token.PaddingContentVertical":
-                value = token.PaddingContentVertical;
-                return true;
-            case "token.MarginXXS":
-            case "token.Map.MarginXXS":
-                value = token.MarginXXS;
-                return true;
-            case "token.MarginSM":
-            case "token.Map.MarginSM":
-                value = token.MarginSM;
-                return true;
-            case "token.MarginMD":
-            case "token.Map.MarginMD":
-                value = token.Map.MarginMD;
-                return true;
-            case "token.MotionDurationFastMs":
-            case "token.Map.MotionDurationFastMs":
-                value = token.MotionDurationFastMs;
-                return true;
-            case "token.MotionDurationMidMs":
-            case "token.Map.MotionDurationMidMs":
-                value = token.MotionDurationMidMs;
-                return true;
-            case "token.MotionDurationSlowMs":
-            case "token.Map.MotionDurationSlowMs":
-                value = token.Map.MotionDurationSlowMs;
-                return true;
-            case "token.FontWeightStrong":
-                value = token.FontWeightStrong;
-                return true;
+            case "token.FontSize": value = token.FontSize; return true;
+            case "token.FontSizeSM": value = token.FontSizeSM; return true;
+            case "token.FontSizeLG": value = token.FontSizeLG; return true;
+            case "token.FontSizeXL": value = token.FontSizeXL; return true;
+            case "token.FontSizeIcon": value = token.FontSizeIcon; return true;
+            case "token.FontSizeHeading1": value = token.FontSizeHeading1; return true;
+            case "token.FontSizeHeading2": value = token.FontSizeHeading2; return true;
+            case "token.FontSizeHeading3": value = token.FontSizeHeading3; return true;
+            case "token.FontSizeHeading4": value = token.FontSizeHeading4; return true;
+            case "token.FontSizeHeading5": value = token.FontSizeHeading5; return true;
+            case "token.LineHeight": value = token.LineHeight; return true;
+            case "token.LineHeightSM": value = token.LineHeightSM; return true;
+            case "token.LineHeightLG": value = token.LineHeightLG; return true;
+            case "token.LineHeightHeading1": value = token.LineHeightHeading1; return true;
+            case "token.LineHeightHeading2": value = token.LineHeightHeading2; return true;
+            case "token.LineHeightHeading3": value = token.LineHeightHeading3; return true;
+            case "token.LineHeightHeading4": value = token.LineHeightHeading4; return true;
+            case "token.LineHeightHeading5": value = token.LineHeightHeading5; return true;
+            case "token.BorderRadius": value = token.BorderRadius; return true;
+            case "token.BorderRadiusXS": value = token.BorderRadiusXS; return true;
+            case "token.BorderRadiusSM": value = token.BorderRadiusSM; return true;
+            case "token.BorderRadiusLG": value = token.BorderRadiusLG; return true;
+            case "token.BorderRadiusOuter": value = token.BorderRadiusOuter; return true;
+            case "token.LineWidth": value = token.LineWidth; return true;
+            case "token.LineWidthBold": value = token.LineWidthBold; return true;
+            case "token.LineWidthFocus": value = token.LineWidthFocus; return true;
+            case "token.ControlOutlineWidth": value = token.ControlOutlineWidth; return true;
+            case "token.ControlInteractiveSize": value = token.ControlInteractiveSize; return true;
+            case "token.ControlHeightXS": value = token.ControlHeightXS; return true;
+            case "token.ControlHeightSM": value = token.ControlHeightSM; return true;
+            case "token.ControlHeight": value = token.ControlHeight; return true;
+            case "token.ControlHeightLG": value = token.ControlHeightLG; return true;
+            case "token.SizeXXS": value = token.SizeXXS; return true;
+            case "token.SizeXS": value = token.SizeXS; return true;
+            case "token.SizeSM": value = token.SizeSM; return true;
+            case "token.Size": value = token.Size; return true;
+            case "token.SizeMS": value = token.SizeMS; return true;
+            case "token.SizeMD": value = token.SizeMD; return true;
+            case "token.SizeLG": value = token.SizeLG; return true;
+            case "token.SizeXL": value = token.SizeXL; return true;
+            case "token.SizeXXL": value = token.SizeXXL; return true;
+            case "token.SizeUnit": value = token.Map.Seed.SizeUnit; return true;
+            case "token.SizeStep": value = token.Map.Seed.SizeStep; return true;
+            case "token.PaddingXXS": value = token.PaddingXXS; return true;
+            case "token.PaddingXS": value = token.PaddingXS; return true;
+            case "token.PaddingSM": value = token.PaddingSM; return true;
+            case "token.Padding": value = token.Padding; return true;
+            case "token.PaddingMD": value = token.PaddingMD; return true;
+            case "token.PaddingLG": value = token.PaddingLG; return true;
+            case "token.PaddingXL": value = token.PaddingXL; return true;
+            case "token.PaddingContentHorizontal": value = token.PaddingContentHorizontal; return true;
+            case "token.PaddingContentHorizontalLG": value = token.PaddingContentHorizontalLG; return true;
+            case "token.PaddingContentHorizontalSM": value = token.PaddingContentHorizontalSM; return true;
+            case "token.PaddingContentVertical": value = token.PaddingContentVertical; return true;
+            case "token.PaddingContentVerticalLG": value = token.PaddingContentVerticalLG; return true;
+            case "token.PaddingContentVerticalSM": value = token.PaddingContentVerticalSM; return true;
+            case "token.MarginXXS": value = token.MarginXXS; return true;
+            case "token.MarginXS": value = token.MarginXS; return true;
+            case "token.MarginSM": value = token.MarginSM; return true;
+            case "token.Margin": value = token.Margin; return true;
+            case "token.MarginMD": value = token.MarginMD; return true;
+            case "token.MarginLG": value = token.MarginLG; return true;
+            case "token.MarginXL": value = token.MarginXL; return true;
+            case "token.MarginXXL": value = token.MarginXXL; return true;
+            case "token.MotionDurationFastMs": value = token.MotionDurationFastMs; return true;
+            case "token.MotionDurationMidMs": value = token.MotionDurationMidMs; return true;
+            case "token.MotionDurationSlowMs": value = token.MotionDurationSlowMs; return true;
+            case "token.FontWeightStrong": value = token.FontWeightStrong; return true;
+            case "token.OpacityLoading": value = token.OpacityLoading; return true;
+            case "token.OpacityImage": value = token.OpacityImage; return true;
+            case "token.ZIndexBase": value = token.ZIndexBase; return true;
+            case "token.ZIndexPopupBase": value = token.ZIndexPopupBase; return true;
             default:
                 value = 0f;
                 return false;
@@ -1198,89 +1699,117 @@ public static class HotReloadStyleEvaluator
         {
             expr = string.Concat("token.", expr.AsSpan("token.Alias.".Length));
         }
+        else if (expr.StartsWith("token.Map.Seed.", StringComparison.Ordinal))
+        {
+            expr = string.Concat("token.", expr.AsSpan("token.Map.Seed.".Length));
+        }
+        else if (expr.StartsWith("token.Map.", StringComparison.Ordinal))
+        {
+            expr = string.Concat("token.", expr.AsSpan("token.Map.".Length));
+        }
+
         switch (expr)
         {
-            case "token.ColorPrimary":
-            case "token.Map.Seed.ColorPrimary":
-                color = token.ColorPrimary;
-                return true;
-            case "token.ColorPrimaryBg":
-            case "token.Map.ColorPrimaryBg":
-                color = token.ColorPrimaryBg;
-                return true;
-            case "token.ColorPrimaryHover":
-            case "token.Map.ColorPrimaryHover":
-                color = token.ColorPrimaryHover;
-                return true;
-            case "token.ColorPrimaryActive":
-            case "token.Map.ColorPrimaryActive":
-                color = token.ColorPrimaryActive;
-                return true;
-            case "token.ColorBgContainer":
-            case "token.Map.ColorBgContainer":
-                color = token.ColorBgContainer;
-                return true;
-            case "token.ColorBgElevated":
-            case "token.Map.ColorBgElevated":
-                color = token.ColorBgElevated;
-                return true;
-            case "token.ColorBgLayout":
-            case "token.Map.ColorBgLayout":
-                color = token.ColorBgLayout;
-                return true;
-            case "token.ColorBgContainerDisabled":
-            case "token.Map.ColorBgContainerDisabled":
-                color = token.ColorBgContainerDisabled;
-                return true;
-            case "token.ColorText":
-            case "token.Map.ColorText":
-                color = token.ColorText;
-                return true;
-            case "token.ColorTextSecondary":
-            case "token.Map.ColorTextSecondary":
-                color = token.ColorTextSecondary;
-                return true;
-            case "token.ColorTextDisabled":
-            case "token.Map.ColorTextDisabled":
-                color = token.ColorTextDisabled;
-                return true;
-            case "token.ColorBorder":
-            case "token.Map.ColorBorder":
-                color = token.ColorBorder;
-                return true;
-            case "token.ColorBorderSecondary":
-            case "token.Map.ColorBorderSecondary":
-                color = token.ColorBorderSecondary;
-                return true;
-            case "token.ColorLink":
-                color = token.ColorLink;
-                return true;
-            case "token.ColorLinkHover":
-                color = token.ColorLinkHover;
-                return true;
-            case "token.ControlOutline":
-                color = token.ControlOutline;
-                return true;
-            case "token.ColorSuccess":
-            case "token.Map.Seed.ColorSuccess":
-                color = token.Map.Seed.ColorSuccess;
-                return true;
-            case "token.ColorWarning":
-            case "token.Map.Seed.ColorWarning":
-                color = token.Map.Seed.ColorWarning;
-                return true;
-            case "token.ColorError":
-            case "token.Map.Seed.ColorError":
-                color = token.Map.Seed.ColorError;
-                return true;
-            case "token.ColorBgBase":
-            case "token.Map.Seed.ColorBgBase":
-                color = token.Map.Seed.ColorBgBase;
-                return true;
-            case "token.ColorTextBase":
-            case "token.Map.Seed.ColorTextBase":
-                color = token.Map.Seed.ColorTextBase;
-                return true;
+            case "token.ColorPrimary": color = token.ColorPrimary; return true;
+            case "token.ColorPrimaryBg": color = token.ColorPrimaryBg; return true;
+            case "token.ColorPrimaryBgHover": color = token.ColorPrimaryBgHover; return true;
+            case "token.ColorPrimaryBorder": color = token.ColorPrimaryBorder; return true;
+            case "token.ColorPrimaryBorderHover": color = token.ColorPrimaryBorderHover; return true;
+            case "token.ColorPrimaryHover": color = token.ColorPrimaryHover; return true;
+            case "token.ColorPrimaryActive": color = token.ColorPrimaryActive; return true;
+            case "token.ColorPrimaryTextHover": color = token.ColorPrimaryTextHover; return true;
+            case "token.ColorPrimaryText": color = token.ColorPrimaryText; return true;
+            case "token.ColorPrimaryTextActive": color = token.ColorPrimaryTextActive; return true;
+
+            case "token.ColorSuccess": color = token.ColorSuccess; return true;
+            case "token.ColorSuccessBg": color = token.ColorSuccessBg; return true;
+            case "token.ColorSuccessBgHover": color = token.ColorSuccessBgHover; return true;
+            case "token.ColorSuccessBorder": color = token.ColorSuccessBorder; return true;
+            case "token.ColorSuccessBorderHover": color = token.ColorSuccessBorderHover; return true;
+            case "token.ColorSuccessHover": color = token.ColorSuccessHover; return true;
+            case "token.ColorSuccessActive": color = token.ColorSuccessActive; return true;
+            case "token.ColorSuccessTextHover": color = token.ColorSuccessTextHover; return true;
+            case "token.ColorSuccessText": color = token.ColorSuccessText; return true;
+            case "token.ColorSuccessTextActive": color = token.ColorSuccessTextActive; return true;
+
+            case "token.ColorWarning": color = token.ColorWarning; return true;
+            case "token.ColorWarningBg": color = token.ColorWarningBg; return true;
+            case "token.ColorWarningBgHover": color = token.ColorWarningBgHover; return true;
+            case "token.ColorWarningBorder": color = token.ColorWarningBorder; return true;
+            case "token.ColorWarningBorderHover": color = token.ColorWarningBorderHover; return true;
+            case "token.ColorWarningHover": color = token.ColorWarningHover; return true;
+            case "token.ColorWarningActive": color = token.ColorWarningActive; return true;
+            case "token.ColorWarningTextHover": color = token.ColorWarningTextHover; return true;
+            case "token.ColorWarningText": color = token.ColorWarningText; return true;
+            case "token.ColorWarningTextActive": color = token.ColorWarningTextActive; return true;
+
+            case "token.ColorError": color = token.ColorError; return true;
+            case "token.ColorErrorBg": color = token.ColorErrorBg; return true;
+            case "token.ColorErrorBgHover": color = token.ColorErrorBgHover; return true;
+            case "token.ColorErrorBorder": color = token.ColorErrorBorder; return true;
+            case "token.ColorErrorBorderHover": color = token.ColorErrorBorderHover; return true;
+            case "token.ColorErrorHover": color = token.ColorErrorHover; return true;
+            case "token.ColorErrorActive": color = token.ColorErrorActive; return true;
+            case "token.ColorErrorTextHover": color = token.ColorErrorTextHover; return true;
+            case "token.ColorErrorText": color = token.ColorErrorText; return true;
+            case "token.ColorErrorTextActive": color = token.ColorErrorTextActive; return true;
+
+            case "token.ColorInfo": color = token.ColorInfo; return true;
+            case "token.ColorInfoBg": color = token.ColorInfoBg; return true;
+            case "token.ColorInfoBgHover": color = token.ColorInfoBgHover; return true;
+            case "token.ColorInfoBorder": color = token.ColorInfoBorder; return true;
+            case "token.ColorInfoBorderHover": color = token.ColorInfoBorderHover; return true;
+            case "token.ColorInfoHover": color = token.ColorInfoHover; return true;
+            case "token.ColorInfoActive": color = token.ColorInfoActive; return true;
+            case "token.ColorInfoTextHover": color = token.ColorInfoTextHover; return true;
+            case "token.ColorInfoText": color = token.ColorInfoText; return true;
+            case "token.ColorInfoTextActive": color = token.ColorInfoTextActive; return true;
+
+            case "token.ColorWhite": color = token.ColorWhite; return true;
+            case "token.ColorBgBase": color = token.ColorBgBase; return true;
+            case "token.ColorBgContainer": color = token.ColorBgContainer; return true;
+            case "token.ColorBgElevated": color = token.ColorBgElevated; return true;
+            case "token.ColorBgLayout": color = token.ColorBgLayout; return true;
+            case "token.ColorBgSpotlight": color = token.ColorBgSpotlight; return true;
+            case "token.ColorBgMask": color = token.ColorBgMask; return true;
+            case "token.ColorBgContainerDisabled": color = token.ColorBgContainerDisabled; return true;
+            case "token.ColorBgTextHover": color = token.ColorBgTextHover; return true;
+            case "token.ColorBgTextActive": color = token.ColorBgTextActive; return true;
+            case "token.ColorTextBase": color = token.Map.Seed.ColorTextBase; return true;
+            case "token.ColorText": color = token.ColorText; return true;
+            case "token.ColorTextSecondary": color = token.ColorTextSecondary; return true;
+            case "token.ColorTextTertiary": color = token.ColorTextTertiary; return true;
+            case "token.ColorTextQuaternary": color = token.ColorTextQuaternary; return true;
+            case "token.ColorTextDisabled": color = token.ColorTextDisabled; return true;
+            case "token.ColorTextPlaceholder": color = token.ColorTextPlaceholder; return true;
+            case "token.ColorTextHeading": color = token.ColorTextHeading; return true;
+            case "token.ColorTextLabel": color = token.ColorTextLabel; return true;
+            case "token.ColorTextDescription": color = token.ColorTextDescription; return true;
+            case "token.ColorTextLightSolid": color = token.ColorTextLightSolid; return true;
+            case "token.ColorIcon": color = token.ColorIcon; return true;
+            case "token.ColorIconHover": color = token.ColorIconHover; return true;
+            case "token.ColorFill": color = token.ColorFill; return true;
+            case "token.ColorFillSecondary": color = token.ColorFillSecondary; return true;
+            case "token.ColorFillTertiary": color = token.ColorFillTertiary; return true;
+            case "token.ColorFillQuaternary": color = token.ColorFillQuaternary; return true;
+            case "token.ColorFillAlter": color = token.ColorFillAlter; return true;
+            case "token.ColorFillContent": color = token.ColorFillContent; return true;
+            case "token.ColorFillContentHover": color = token.ColorFillContentHover; return true;
+            case "token.ColorBorder": color = token.ColorBorder; return true;
+            case "token.ColorBorderSecondary": color = token.ColorBorderSecondary; return true;
+            case "token.ColorBorderBg": color = token.ColorBorderBg; return true;
+            case "token.ColorSplit": color = token.ColorSplit; return true;
+            case "token.ColorLink": color = token.ColorLink; return true;
+            case "token.ColorLinkHover": color = token.ColorLinkHover; return true;
+            case "token.ColorLinkActive": color = token.ColorLinkActive; return true;
+            case "token.ControlOutline": color = token.ControlOutline; return true;
+            case "token.ColorErrorOutline": color = token.ColorErrorOutline; return true;
+            case "token.ColorWarningOutline": color = token.ColorWarningOutline; return true;
+            case "token.ControlItemBgHover": color = token.ControlItemBgHover; return true;
+            case "token.ControlItemBgActive": color = token.ControlItemBgActive; return true;
+            case "token.ControlItemBgActiveHover": color = token.ControlItemBgActiveHover; return true;
+            case "token.ControlItemBgActiveDisabled": color = token.ControlItemBgActiveDisabled; return true;
+            case "token.ControlTmpOutline": color = token.ControlTmpOutline; return true;
             default:
                 color = default;
                 return false;

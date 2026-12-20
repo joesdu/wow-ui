@@ -656,6 +656,46 @@ public static class WowUiVsixContractResolver
             throw "Expected sub-50ms hot-patched mode on style-only edit, got mode=$($frameHot.Mode)."
         }
 
+        # Verify component design scenario: AntButton (custom ButtonToken + auto-discovered Primary variant + hot-patch)
+        $antBtnPath = Join-Path $repoRoot 'src\WowUI.AntDesign\Components\Basic\AntButton.wowui'
+        $antBtnSource = [System.IO.File]::ReadAllText($antBtnPath)
+        $btnOpts = [Activator]::CreateInstance($previewOptionsType)
+        $btnOpts.Theme = 'light'
+        $btnOpts.Width = 640
+        $btnOpts.Height = 360
+        $btnOpts.Scale = 1.0
+        $btnOpts.Mode = 'auto'
+        $btnFrame = $previewClient.OpenAsync('vs-smoke-btn', $antBtnPath, $antBtnSource, $repoRoot, $btnOpts, [System.Threading.CancellationToken]::None).GetAwaiter().GetResult()
+        if ($null -eq $btnFrame -or $btnFrame.Mode -ne 'live' -or $null -eq $btnFrame.Scenarios -or ($btnFrame.Scenarios | Where-Object { $_.Id -eq 'auto:Type=Primary' }).Count -lt 1) {
+            throw "Expected live AntButton preview with auto-discovered Primary scenario, got mode=$($btnFrame.Mode)."
+        }
+        $btnOpts.ScenarioId = 'auto:Type=Primary'
+        $btnPrimary = $previewClient.SetOptionsAsync('vs-smoke-btn', $btnOpts, [System.Threading.CancellationToken]::None).GetAwaiter().GetResult()
+        if ($null -eq $btnPrimary -or $btnPrimary.Mode -ne 'live' -or $btnPrimary.PngBase64 -eq $btnFrame.PngBase64) {
+            throw "Expected AntButton Primary scenario switch to render a distinct primary button frame."
+        }
+        $btnStyleEdit = $antBtnSource.Replace('border-radius: {token.BorderRadius};', 'border-radius: 14px;')
+        $btnHot = $previewClient.UpdateDocumentAsync('vs-smoke-btn', $antBtnPath, $btnStyleEdit, $false, [System.Threading.CancellationToken]::None).GetAwaiter().GetResult()
+        if ($null -eq $btnHot -or $btnHot.Mode -ne 'hot-patched') {
+            throw "Expected AntButton custom-token style edit to hot-patch cleanly, got mode=$($btnHot.Mode)."
+        }
+        $previewClient.CloseSessionAsync('vs-smoke-btn', [System.Threading.CancellationToken]::None).GetAwaiter().GetResult() | Out-Null
+
+        # Verify DI page component (MainView.wowui) boots into live mode via bundled PreviewHost
+        $mainViewPath = Join-Path $repoRoot 'samples\WowUI.Demo.QuickStart\MainView.wowui'
+        $mainViewSource = [System.IO.File]::ReadAllText($mainViewPath)
+        $mvOpts = [Activator]::CreateInstance($previewOptionsType)
+        $mvOpts.Theme = 'light'
+        $mvOpts.Width = 640
+        $mvOpts.Height = 420
+        $mvOpts.Scale = 1.0
+        $mvOpts.Mode = 'auto'
+        $mvFrame = $previewClient.OpenAsync('vs-smoke-mv', $mainViewPath, $mainViewSource, $repoRoot, $mvOpts, [System.Threading.CancellationToken]::None).GetAwaiter().GetResult()
+        if ($null -eq $mvFrame -or $mvFrame.Mode -ne 'live' -or $mvFrame.NodeCount -lt 8) {
+            throw "Expected live MainView preview via DI synthesis, got mode=$($mvFrame.Mode), nodes=$($mvFrame.NodeCount)."
+        }
+        $previewClient.CloseSessionAsync('vs-smoke-mv', [System.Threading.CancellationToken]::None).GetAwaiter().GetResult() | Out-Null
+
         $previewClient.ShutdownAsync().GetAwaiter().GetResult()
     } finally {
         $previewClient.Dispose()
