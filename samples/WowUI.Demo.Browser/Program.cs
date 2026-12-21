@@ -29,9 +29,40 @@ var scale = ParseFloatArg(args, "--scale", 1.5f);
 var clicks = ParseIntArg(args, "--clicks", 3);
 var deterministic = Array.Exists(args, static a => string.Equals(a, "--deterministic", StringComparison.OrdinalIgnoreCase));
 var playground = Array.Exists(args, static a => string.Equals(a, "--playground", StringComparison.OrdinalIgnoreCase));
+var workspace = Array.Exists(args, static a => string.Equals(a, "--workspace", StringComparison.OrdinalIgnoreCase));
 var cultureIdx = Array.FindIndex(args, static a => string.Equals(a, "--culture", StringComparison.OrdinalIgnoreCase));
 var requestedCulture = cultureIdx >= 0 && cultureIdx + 1 < args.Length ? args[cultureIdx + 1] : null;
 var enablePlayground = playground && !deterministic;
+
+if (workspace && !deterministic)
+{
+    var tabIdx = ParseIntArg(args, "--tab", 0);
+    using var wsHost = new ResponsiveWorkspaceHost(width, height, scale);
+    wsHost.App.SelectTab(tabIdx);
+    wsHost.ApplyTheme(dark: requestedDark);
+    var wsFrame = wsHost.RenderFrameWithLiveTelemetry();
+    if (!string.IsNullOrWhiteSpace(snapshotPath))
+    {
+        var saved = snapshotPath.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase)
+            ? wsHost.SaveSnapshotBmp(snapshotPath)
+            : wsHost.SaveSnapshotPng(snapshotPath);
+        if (!saved)
+        {
+            Console.Error.WriteLine($"[WorkspaceSnapshot FAIL] Failed to save snapshot to {snapshotPath}.");
+            return 1;
+        }
+    }
+    Console.WriteLine(string.Format(
+        CultureInfo.InvariantCulture,
+        "[Demo.Browser.Workspace] PASS | Breakpoint={0} | Size={1:F0}x{2:F0} | Theme={3} | Tab={4} | Cmds={5}",
+        wsHost.App.CurrentBreakpoint,
+        width,
+        height,
+        requestedDark ? "Dark" : "Light",
+        tabIdx,
+        wsFrame.DrawCommands));
+    return 0;
+}
 
 FontRegistryOptions? fontOptions = null;
 if (deterministic)
@@ -199,7 +230,7 @@ static int ParseIntArg(string[] argv, string flag, int fallback)
 static async Task<int> RunBrowserInteractiveAsync()
 {
     var (initW, initH, initDpr) = WasmBrowserJsHost.ReadInitialViewport();
-    var host = new BrowserShowcaseHost(initW, initH, initDpr, enablePlayground: true);
+    var host = new ResponsiveWorkspaceHost(initW, initH, initDpr);
     var rafPending = false;
     var fontLoaded = false;
 
@@ -207,20 +238,21 @@ static async Task<int> RunBrowserInteractiveAsync()
     void PublishStatus()
     {
         var themeName = host.IsDarkTheme ? "Dark" : "Light";
-        var clicks = host.App.ClickCount.Peek();
+        var builds = host.App.BuildRuns.Peek();
         var inspector = host.App.IsInspectorOn.Peek() ? "On" : "Off";
-        var dirLabel = host.CurrentDirection == LayoutDirection.Rtl ? "RTL" : "LTR";
+        var dirLabel = host.IsRtl ? "RTL" : "LTR";
+        var bp = host.App.CurrentBreakpoint.ToString();
         var mode = host.SkiaBackend.IsWebGl2Active
             ? "WebGL2 GPU"
             : (host.PlatformHost.JsHost.SupportsWebGl2 ? "Skia WASM -> WebGL2 Blit" : "Skia WASM -> 2D Blit");
         var status = string.Format(
             CultureInfo.InvariantCulture,
-            "WowUI Skwasm ({0}) | Theme: {1} | Locale: {2} ({3}) | Clicks: {4} | Overlay: {5} | Font: {6} | Frames: {7} ({8:F2}ms)",
+            "WowUI Skwasm ({0}) | {1} | Theme: {2} ({3}) | Builds: {4} | Overlay: {5} | Font: {6} | Frames: {7} ({8:F2}ms)",
             mode,
+            bp,
             themeName,
-            host.CurrentCulture,
             dirLabel,
-            clicks,
+            builds,
             inspector,
             fontLoaded ? "CascadiaCode" : "Default",
             host.SkiaBackend.SubmittedFrames,
@@ -262,13 +294,13 @@ static async Task<int> RunBrowserInteractiveAsync()
     _ = host.RenderFrameWithLiveTelemetry();
     PublishStatus();
 
-    // Keep BrowserShowcaseHost rooted for the lifetime of the browser tab; dotnet.runMain() keeps the runtime alive for [JSExport] callbacks.
+    // Keep ResponsiveWorkspaceHost rooted for the lifetime of the browser tab; dotnet.runMain() keeps the runtime alive for [JSExport] callbacks.
     BrowserLiveRoot.ActiveHost = host;
     return 0;
 }
 
 internal static class BrowserLiveRoot
 {
-    internal static BrowserShowcaseHost? ActiveHost { get; set; }
+    internal static ResponsiveWorkspaceHost? ActiveHost { get; set; }
 }
 #endif
