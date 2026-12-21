@@ -328,4 +328,46 @@ public sealed class RenderTypographyTests
         Assert.False(pipeline.TickFrame(root, 600f, 300f).Skipped);
         Assert.Null(pipeline.GetNodeTextStyle(rich));
     }
+
+    [Fact]
+    public void ImpellerFontRegistry_WindowsDirectWriteSystemFamilyDetection_MatchesSystemFontsOnly()
+    {
+        const string winFontsDir = @"C:\Windows\Fonts";
+
+        Assert.True(ImpellerFontRegistry.TryResolveWindowsDirectWriteSystemFamily(
+            new FontRegistration(FontRegistryOptions.DefaultSansFamily, Path.Combine(winFontsDir, "segoeui.ttf")),
+            winFontsDir,
+            out var sans));
+        Assert.Equal("Segoe UI", sans);
+
+        Assert.True(ImpellerFontRegistry.TryResolveWindowsDirectWriteSystemFamily(
+            new FontRegistration(FontRegistryOptions.DefaultMonoFamily, Path.Combine(winFontsDir, "consola.ttf")),
+            winFontsDir,
+            out var mono));
+        Assert.Equal("Consolas", mono);
+
+        Assert.True(ImpellerFontRegistry.TryResolveWindowsDirectWriteSystemFamily(
+            new FontRegistration(FontRegistryOptions.DefaultCjkFamily, Path.Combine(winFontsDir, "msyh.ttc")),
+            winFontsDir,
+            out var cjk));
+        Assert.Equal("Microsoft YaHei", cjk);
+
+        Assert.True(ImpellerFontRegistry.TryResolveWindowsDirectWriteSystemFamily(
+            new FontRegistration(FontRegistryOptions.DefaultEmojiFamily, Path.Combine(winFontsDir, "seguiemj.ttf")),
+            winFontsDir,
+            out var emoji));
+        Assert.Equal("Segoe UI Emoji", emoji);
+
+        // User-supplied font outside %WINDIR%\Fonts must NOT be redirected to DirectWrite even with the same filename
+        Assert.False(ImpellerFontRegistry.TryResolveWindowsDirectWriteSystemFamily(
+            new FontRegistration("AppMono", Path.Combine(@"C:\App\Assets\Fonts", "consola.ttf")),
+            winFontsDir,
+            out _));
+
+        // In-memory custom font bytes must NOT be redirected to DirectWrite
+        Assert.False(ImpellerFontRegistry.TryResolveWindowsDirectWriteSystemFamily(
+            new FontRegistration(FontRegistryOptions.DefaultSansFamily, Path.Combine(winFontsDir, "segoeui.ttf"), FontData: new byte[] { 1, 2, 3 }),
+            winFontsDir,
+            out _));
+    }
 }

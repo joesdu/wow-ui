@@ -81,7 +81,18 @@ public sealed partial class WowUIDesktopSession : IDisposable
         using var scope = EnterSchedulerScope();
 
         var layout = new FlexLayoutEngine();
-        Pipeline = new RenderFramePipeline(Arena, Scheduler, layout, backend);
+        if (backend is ImpellerRenderBackend impellerBackend
+            && options.MaxTextureCacheBytes >= 0L
+            && options.MaxTextureCacheBytes != impellerBackend.MaxTextureCacheBytes)
+        {
+            impellerBackend.SetMaxTextureCacheBytes(options.MaxTextureCacheBytes);
+        }
+        Pipeline = new RenderFramePipeline(
+            Arena,
+            Scheduler,
+            layout,
+            backend,
+            imageRegistry: new ImageSourceRegistry(options.MaxImageCacheBytes));
         _inputServicesAmbientHandle = InputServicesAmbient.Register(
             Arena,
             clipboard: platform.Clipboard,

@@ -1717,7 +1717,9 @@ static int RunNativeWin32ImpellerDemo(
             Console.WriteLine(
                 $"[LiveResizeTest] PASS | DComp={window.IsDirectCompositionActive} ({window.BackingPhysicalWidth}x{window.BackingPhysicalHeight}) | StationaryHold180msFrames={holdRendered} | ResizeSteps=30 in {resizeSw.ElapsedMilliseconds}ms | UiFps={resizeFps:F1} | GpuPresentFps={presentFps:F1} | SwapchainRecreates={resizeRecreates}/30 | Paragraphs={snap.Memory.GpuCachedParagraphs} | RecoveryRetries={backend.SwapchainRecoveryRetries}");
             window.RequestClose();
-            var dcompZeroRebuildOk = !window.IsDirectCompositionActive || (resizeRecreates == 0 && presentFps >= 60.0);
+            // On-demand bucket expansion allows at most 1 quantized grow when expanding past initial exact dimensions
+            // plus 1 shrink-to-exact settle on WM_EXITSIZEMOVE (vs 30 recreates without DComp).
+            var dcompZeroRebuildOk = !window.IsDirectCompositionActive || (resizeRecreates <= 2 && presentFps >= 60.0);
             if (holdRendered < 8 || resizeRendered < 25 || resizePresented < 25 || !dcompZeroRebuildOk || backend.SwapchainRecoveryRetries > 0)
             {
                 Console.Error.WriteLine($"[LiveResizeTest FAIL] dcomp={window.IsDirectCompositionActive}, holdRendered={holdRendered}, resizeRendered={resizeRendered}, resizePresented={resizePresented}, recreates={resizeRecreates}, presentFps={presentFps:F1}, retries={backend.SwapchainRecoveryRetries}");
@@ -2546,7 +2548,9 @@ static int RunScriptedTextTypographyTest(
     window.RequestClose();
     _ = window.PollEvents();
 
-    var lazyContractOk = eagerFonts ? cjkLoadedBefore : (!cjkLoadedBefore && cjkLoadedAfter && postMetrics.LazyBytesLoaded > 1_000_000);
+    var lazyContractOk = eagerFonts
+        ? cjkLoadedBefore
+        : (!cjkLoadedBefore && cjkLoadedAfter && (postMetrics.LazyFontsLoaded > 0 || postMetrics.LazyBytesLoaded > 1_000_000));
     var passed = e1Ok && e2Ok && richOk && bigOk && cjkOk && italOk
         && lazyContractOk
         && e1m.LineCount == 1 && e1m.DidExceedMaxLines && e1m.Width <= e1Width + 1f

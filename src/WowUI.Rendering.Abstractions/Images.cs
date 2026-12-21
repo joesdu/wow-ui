@@ -496,22 +496,55 @@ public static class ImageFitCalculator
 
 /// <summary>
 /// Thread-safe, versioned registry mapping <see cref="ImageKey"/> values to immutable <see cref="DecodedImage"/> payloads
-/// so UI recording and Raster GPU texture uploading (including LRU re-upload after eviction) remain decoupled and race-free.
+/// with O(1) LRU CPU memory budgeting (<see cref="MaxDecodedBytes"/>, default 64 MiB; <c>&lt;= 0</c> = unbounded)
+/// so UI recording and Raster GPU texture uploading remain decoupled, race-free, and bounded in long image feeds.
 /// </summary>
 public sealed class ImageSourceRegistry
 {
-    private readonly record struct Entry(uint Version, DecodedImage Image);
+    /// <summary>Default CPU decoded RGBA8888 cache budget (64 MiB, aligned with <c>ImpellerTextureCache</c>).</summary>
+    public const long DefaultMaxDecodedBytes = 64L * 1024L * 1024L;
+
+    private sealed class EntryNode
+    {
+        public ImageKey Key;
+        public uint Version;
+        public DecodedImage Image = null!;
+        public EntryNode? Prev;
+        public EntryNode? Next;
+    }
 
     private readonly Lock _sync = new();
-    private readonly Dictionary<ImageKey, Entry> _entries = new();
+    private readonly Dictionary<ImageKey, EntryNode> _entries = new();
+    private EntryNode? _head; // Most recently used
+    private EntryNode? _tail; // Least recently used
     private ulong _nextAutoKey = 1UL;
+    private long _maxDecodedBytes;
     private long _totalDecodedBytes;
+    private long _evictionCount;
     private long _mutationVersion;
+
+    /// <summary>Creates a registry with the default 64 MiB CPU decoded byte budget.</summary>
+    public ImageSourceRegistry()
+        : this(DefaultMaxDecodedBytes)
+    {
+    }
+
+    /// <summary>Creates a registry with a custom CPU decoded byte budget (<c>&lt;= 0</c> disables LRU eviction).</summary>
+    public ImageSourceRegistry(long maxDecodedBytes)
+    {
+        _maxDecodedBytes = Math.Max(0L, maxDecodedBytes);
+    }
 
     /// <summary>Number of decoded images currently registered.</summary>
     public int Count
     {
         get { lock (_sync) { return _entries.Count; } }
+    }
+
+    /// <summary>Maximum uncompressed CPU RGBA8888 byte budget (<c>0</c> = unbounded).</summary>
+    public long MaxDecodedBytes
+    {
+        get { lock (_sync) { return _maxDecodedBytes; } }
     }
 
     /// <summary>Total uncompressed CPU RGBA8888 pixel bytes across all registered images.</summary>
@@ -520,8 +553,31 @@ public sealed class ImageSourceRegistry
         get { lock (_sync) { return _totalDecodedBytes; } }
     }
 
-    /// <summary>Monotonic mutation counter incremented whenever an entry is registered, replaced, unregistered, or cleared.</summary>
+    /// <summary>Total number of entries evicted by the CPU LRU budget.</summary>
+    public long EvictionCount
+    {
+        get { lock (_sync) { return _evictionCount; } }
+    }
+
+    /// <summary>Monotonic mutation counter incremented whenever an entry is registered, replaced, unregistered, cleared, or trimmed by budget change.</summary>
     public long MutationVersion => Volatile.Read(ref _mutationVersion);
+
+    /// <summary>
+    /// Updates the CPU decoded byte budget (<c>&lt;= 0</c> disables automatic LRU eviction) and immediately evicts
+    /// least-recently-used entries until occupancy fits within the new limit.
+    /// </summary>
+    public void SetMaxDecodedBytes(long maxDecodedBytes)
+    {
+        var clamped = Math.Max(0L, maxDecodedBytes);
+        lock (_sync)
+        {
+            _maxDecodedBytes = clamped;
+            if (clamped > 0L && EvictToFitLocked(keepNode: null) > 0)
+            {
+                Interlocked.Increment(ref _mutationVersion);
+            }
+        }
+    }
 
     /// <summary>Registers or replaces a decoded image under <paramref name="key"/> and returns its monotonic version.</summary>
     public uint Register(ImageKey key, DecodedImage image)
@@ -532,17 +588,29 @@ public sealed class ImageSourceRegistry
         var premul = image.IsPremultiplied ? image : image.ToPremultiplied();
         lock (_sync)
         {
-            uint nextVersion = 1u;
+            EntryNode node;
             if (_entries.TryGetValue(key, out var existing))
             {
                 _totalDecodedBytes -= existing.Image.ByteSize;
-                nextVersion = existing.Version + 1u;
+                existing.Version++;
+                existing.Image = premul;
+                MoveToHeadLocked(existing);
+                node = existing;
+            }
+            else
+            {
+                node = new EntryNode { Key = key, Version = 1u, Image = premul };
+                _entries[key] = node;
+                InsertAtHeadLocked(node);
             }
 
-            _entries[key] = new Entry(nextVersion, premul);
             _totalDecodedBytes += premul.ByteSize;
+            if (_maxDecodedBytes > 0L)
+            {
+                _ = EvictToFitLocked(keepNode: node);
+            }
             Interlocked.Increment(ref _mutationVersion);
-            return nextVersion;
+            return node.Version;
         }
     }
 
@@ -554,8 +622,14 @@ public sealed class ImageSourceRegistry
         lock (_sync)
         {
             var key = AllocateUnusedKeyLocked();
-            _entries[key] = new Entry(1u, premul);
+            var node = new EntryNode { Key = key, Version = 1u, Image = premul };
+            _entries[key] = node;
+            InsertAtHeadLocked(node);
             _totalDecodedBytes += premul.ByteSize;
+            if (_maxDecodedBytes > 0L)
+            {
+                _ = EvictToFitLocked(keepNode: node);
+            }
             Interlocked.Increment(ref _mutationVersion);
             return key;
         }
@@ -583,7 +657,8 @@ public sealed class ImageSourceRegistry
         {
             if (_entries.Remove(key, out var removed))
             {
-                _totalDecodedBytes -= removed.Image.ByteSize;
+                UnlinkLocked(removed);
+                _totalDecodedBytes = Math.Max(0L, _totalDecodedBytes - removed.Image.ByteSize);
                 Interlocked.Increment(ref _mutationVersion);
                 return true;
             }
@@ -591,7 +666,7 @@ public sealed class ImageSourceRegistry
         }
     }
 
-    /// <summary>Attempts to retrieve the registered <see cref="DecodedImage"/> and its version for <paramref name="key"/>.</summary>
+    /// <summary>Attempts to retrieve the registered <see cref="DecodedImage"/> and its version for <paramref name="key"/>, refreshing its LRU recency.</summary>
     public bool TryGet(ImageKey key, out DecodedImage? image, out uint version)
     {
         if (key.IsNone)
@@ -603,10 +678,36 @@ public sealed class ImageSourceRegistry
 
         lock (_sync)
         {
-            if (_entries.TryGetValue(key, out var entry))
+            if (_entries.TryGetValue(key, out var node))
             {
-                image = entry.Image;
-                version = entry.Version;
+                MoveToHeadLocked(node);
+                image = node.Image;
+                version = node.Version;
+                return true;
+            }
+        }
+
+        image = null;
+        version = 0u;
+        return false;
+    }
+
+    /// <summary>Attempts to inspect the registered <see cref="DecodedImage"/> and version for <paramref name="key"/> without updating LRU recency.</summary>
+    public bool TryPeek(ImageKey key, out DecodedImage? image, out uint version)
+    {
+        if (key.IsNone)
+        {
+            image = null;
+            version = 0u;
+            return false;
+        }
+
+        lock (_sync)
+        {
+            if (_entries.TryGetValue(key, out var node))
+            {
+                image = node.Image;
+                version = node.Version;
                 return true;
             }
         }
@@ -622,10 +723,87 @@ public sealed class ImageSourceRegistry
         lock (_sync)
         {
             if (_entries.Count == 0) return;
+            var cur = _head;
+            while (cur is not null)
+            {
+                var next = cur.Next;
+                cur.Prev = null;
+                cur.Next = null;
+                cur = next;
+            }
             _entries.Clear();
+            _head = null;
+            _tail = null;
             _totalDecodedBytes = 0L;
             Interlocked.Increment(ref _mutationVersion);
         }
+    }
+
+    private int EvictToFitLocked(EntryNode? keepNode)
+    {
+        var evicted = 0;
+        while (_totalDecodedBytes > _maxDecodedBytes && _tail is not null)
+        {
+            var victim = _tail;
+            if (ReferenceEquals(victim, keepNode))
+            {
+                victim = victim.Prev;
+                if (victim is null) break;
+            }
+
+            UnlinkLocked(victim);
+            _entries.Remove(victim.Key);
+            _totalDecodedBytes = Math.Max(0L, _totalDecodedBytes - victim.Image.ByteSize);
+            _evictionCount++;
+            evicted++;
+        }
+        return evicted;
+    }
+
+    private void InsertAtHeadLocked(EntryNode node)
+    {
+        node.Prev = null;
+        node.Next = _head;
+        if (_head is not null)
+        {
+            _head.Prev = node;
+        }
+        else
+        {
+            _tail = node;
+        }
+        _head = node;
+    }
+
+    private void MoveToHeadLocked(EntryNode node)
+    {
+        if (ReferenceEquals(_head, node)) return;
+        UnlinkLocked(node);
+        InsertAtHeadLocked(node);
+    }
+
+    private void UnlinkLocked(EntryNode node)
+    {
+        if (node.Prev is not null)
+        {
+            node.Prev.Next = node.Next;
+        }
+        else if (ReferenceEquals(_head, node))
+        {
+            _head = node.Next;
+        }
+
+        if (node.Next is not null)
+        {
+            node.Next.Prev = node.Prev;
+        }
+        else if (ReferenceEquals(_tail, node))
+        {
+            _tail = node.Prev;
+        }
+
+        node.Prev = null;
+        node.Next = null;
     }
 
     private ImageKey AllocateUnusedKeyLocked()

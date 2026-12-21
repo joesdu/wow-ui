@@ -154,6 +154,32 @@ internal sealed class ImpellerTextureCache : IDisposable
         return nativeTex;
     }
 
+    /// <summary>
+    /// Looks up an already-uploaded GPU texture by <paramref name="key"/> without requiring CPU pixel payload
+    /// (used when a key was evicted from the CPU <see cref="ImageSourceRegistry"/> while still resident on GPU).
+    /// </summary>
+    public bool TryGetResident(ImageKey key, out ImpellerTexture? texture, out int width, out int height)
+    {
+        if (!key.IsNone
+            && _map.TryGetValue(key, out var existing)
+            && existing.Texture is not null
+            && existing.Width > 0
+            && existing.Height > 0)
+        {
+            _hits++;
+            MoveToHead(existing);
+            texture = existing.Texture;
+            width = existing.Width;
+            height = existing.Height;
+            return true;
+        }
+
+        texture = null;
+        width = 0;
+        height = 0;
+        return false;
+    }
+
     /// <summary>Returns true if <paramref name="key"/> currently resides in the texture cache without touching LRU order.</summary>
     public bool ContainsKey(ImageKey key) => !key.IsNone && _map.ContainsKey(key);
 

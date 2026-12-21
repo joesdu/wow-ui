@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.MemoryMappedFiles;
 using Avalonia.NImpeller;
 using WowUI.Rendering.Abstractions;
 
@@ -36,12 +37,16 @@ public readonly record struct FontRegistryMetrics(
 internal sealed class ImpellerFontRegistry
 {
     // Process-shared native typography singleton (Avalonia.NImpeller 3.50.0.7 workaround; intentionally never disposed).
+    // Note: Avalonia.NImpeller.ImpellerTypographyContext.RegisterFont copies source bytes into its own native allocation
+    // managed by FreeFontData, so source buffers must be disposed immediately instead of retained in a duplicate static list.
     private static readonly Lock s_nativeLock = new();
     internal static Lock NativeTypographyLock => s_nativeLock;
     private static ImpellerTypographyContext? s_sharedTypography;
-    private static readonly List<ImpellerUnmanagedMemory> s_sharedFontBuffers = new();
+    private static int s_nativeRegisteredFontCount;
     private static readonly HashSet<string> s_nativeRegisteredKeys = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> s_nativeLoadedFamilies = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> s_nativeAssetFamilies = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, string> s_nativeDirectWriteAliases = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, FontScriptCoverage> s_nativeFamilyCoverage = new(StringComparer.OrdinalIgnoreCase);
     private static readonly List<FontRegistration> s_nativeDeferred = new();
     private static string s_sharedPrimaryFamily = FontRegistryOptions.DefaultSansFamily;
@@ -109,11 +114,29 @@ internal sealed class ImpellerFontRegistry
         {
             if (_isNativeAttached)
             {
-                lock (s_nativeLock) { return s_sharedFontBuffers.Count; }
+                lock (s_nativeLock) { return s_nativeRegisteredFontCount; }
             }
 
             lock (_instanceLock) { return _headlessLoadedCount; }
         }
+    }
+
+    /// <summary>
+    /// Resolves a logical WowUI font family alias (e.g. <c>WowUISans</c>, <c>WowUIMono</c>, <c>WowUICjk</c>, <c>WowUIEmoji</c>)
+    /// to its Windows DirectWrite system family name when served directly by the OS font manager.
+    /// Caller must hold <see cref="NativeTypographyLock"/>.
+    /// </summary>
+    public string ResolveNativeFontFamilyLocked(string family)
+    {
+        if (_isNativeAttached
+            && !string.IsNullOrEmpty(family)
+            && !s_nativeAssetFamilies.Contains(family)
+            && s_nativeDirectWriteAliases.TryGetValue(family, out var systemFamily))
+        {
+            return systemFamily;
+        }
+
+        return family;
     }
 
     public int DeferredFontCount
@@ -228,7 +251,7 @@ internal sealed class ImpellerFontRegistry
             }
 
             _isNativeAttached = true;
-            return (s_sharedTypography, s_sharedPrimaryFamily, readMs, regMs, bytesAdded > 0 ? bytesAdded : s_nativeStartupBytes, s_sharedFontBuffers.Count);
+            return (s_sharedTypography, s_sharedPrimaryFamily, readMs, regMs, bytesAdded > 0 ? bytesAdded : s_nativeStartupBytes, s_nativeRegisteredFontCount);
         }
     }
 
@@ -848,6 +871,64 @@ internal sealed class ImpellerFontRegistry
         return true;
     }
 
+    internal static bool TryResolveWindowsDirectWriteSystemFamily(FontRegistration reg, string? windowsFontsDir, out string directWriteFamily)
+    {
+        directWriteFamily = string.Empty;
+        if (!reg.FontData.IsEmpty || string.IsNullOrWhiteSpace(reg.FilePath) || string.IsNullOrWhiteSpace(windowsFontsDir))
+        {
+            return false;
+        }
+
+        // Only delegate standard Windows system fonts living under %WINDIR%\Fonts to DirectWrite;
+        // user-supplied custom fonts (even with matching filenames outside %WINDIR%\Fonts) still register as asset fonts.
+        var dir = Path.GetDirectoryName(reg.FilePath);
+        if (string.IsNullOrEmpty(dir)
+            || !string.Equals(
+                dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                windowsFontsDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var fileName = Path.GetFileName(reg.FilePath);
+        if (string.Equals(fileName, "segoeui.ttf", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fileName, "segoeuib.ttf", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fileName, "segoeuii.ttf", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fileName, "segoeuiz.ttf", StringComparison.OrdinalIgnoreCase))
+        {
+            directWriteFamily = "Segoe UI";
+            return true;
+        }
+        if (string.Equals(fileName, "arial.ttf", StringComparison.OrdinalIgnoreCase))
+        {
+            directWriteFamily = "Arial";
+            return true;
+        }
+        if (string.Equals(fileName, "consola.ttf", StringComparison.OrdinalIgnoreCase))
+        {
+            directWriteFamily = "Consolas";
+            return true;
+        }
+        if (string.Equals(fileName, "msyh.ttc", StringComparison.OrdinalIgnoreCase))
+        {
+            directWriteFamily = "Microsoft YaHei";
+            return true;
+        }
+        if (string.Equals(fileName, "simhei.ttf", StringComparison.OrdinalIgnoreCase))
+        {
+            directWriteFamily = "SimHei";
+            return true;
+        }
+        if (string.Equals(fileName, "seguiemj.ttf", StringComparison.OrdinalIgnoreCase))
+        {
+            directWriteFamily = "Segoe UI Emoji";
+            return true;
+        }
+
+        return false;
+    }
+
     private static bool TryLoadNativeRegistrationLocked(
         ImpellerTypographyContext typo,
         FontRegistration reg,
@@ -857,61 +938,179 @@ internal sealed class ImpellerFontRegistry
     {
         try
         {
-            ReadOnlySpan<byte> bytes;
-            byte[]? diskBytes = null;
+            // On Windows, ImpellerTypographyContext already mounts DirectWrite's default system font manager,
+            // which maps %WINDIR%\Fonts via OS-shared read-only pages (~0 PrivateBytes, 0 ms I/O) instead of copying
+            // multi-megabyte font files (msyh.ttc ~19 MB, seguiemj.ttf ~12 MB) into private unmanaged heap memory.
+            if (OperatingSystem.IsWindows()
+                && !s_nativeAssetFamilies.Contains(reg.FamilyAlias)
+                && TryResolveWindowsDirectWriteSystemFamily(
+                    reg,
+                    Environment.GetFolderPath(Environment.SpecialFolder.Fonts),
+                    out var directWriteFamily))
+            {
+                s_nativeDirectWriteAliases[reg.FamilyAlias] = directWriteFamily;
+                s_nativeRegisteredKeys.Add(reg.DeduplicationKey);
+                s_nativeLoadedFamilies.Add(reg.FamilyAlias);
+                s_nativeRegisteredFontCount++;
+                if ((reg.ScriptCoverage & FontScriptCoverage.Cjk) != 0)
+                {
+                    s_nativeCjkLoaded = true;
+                }
+                if ((reg.ScriptCoverage & FontScriptCoverage.Emoji) != 0)
+                {
+                    s_nativeEmojiLoaded = true;
+                }
+                return true;
+            }
+
             if (!reg.FontData.IsEmpty)
             {
-                bytes = reg.FontData.Span;
+                var tReg0 = Stopwatch.GetTimestamp();
+                using var mem = new ImpellerUnmanagedMemory(reg.FontData.Span);
+                var registered = typo.RegisterFont(mem, reg.FamilyAlias);
+                regMs += ElapsedMs(tReg0, Stopwatch.GetTimestamp());
+                if (!registered) return false;
+
+                RecordNativeAssetRegistrationLocked(reg, reg.FontData.Length, ref totalBytes);
+                return true;
             }
-            else if (!string.IsNullOrWhiteSpace(reg.FilePath) && File.Exists(reg.FilePath))
+
+            if (!string.IsNullOrWhiteSpace(reg.FilePath) && File.Exists(reg.FilePath))
             {
+                // Prefer read-only MemoryMappedFile view over File.ReadAllBytes to avoid transient multi-MB managed LOH
+                // allocations when registering custom or non-Windows disk fonts.
                 var tRead0 = Stopwatch.GetTimestamp();
-                diskBytes = File.ReadAllBytes(reg.FilePath);
-                readMs += ElapsedMs(tRead0, Stopwatch.GetTimestamp());
-                bytes = diskBytes;
-            }
-            else
-            {
-                return false;
-            }
-
-            if (bytes.Length == 0) return false;
-
-            var tReg0 = Stopwatch.GetTimestamp();
-            ImpellerUnmanagedMemory? mem = null;
-            try
-            {
-                mem = new ImpellerUnmanagedMemory(bytes);
-                if (typo.RegisterFont(mem, reg.FamilyAlias))
+                using var mapped = MappedImpellerFontMemory.TryOpen(reg.FilePath);
+                if (mapped is not null)
                 {
-                    s_sharedFontBuffers.Add(mem);
-                    mem = null;
-                    s_nativeRegisteredKeys.Add(reg.DeduplicationKey);
-                    s_nativeLoadedFamilies.Add(reg.FamilyAlias);
-                    if ((reg.ScriptCoverage & FontScriptCoverage.Cjk) != 0)
-                    {
-                        s_nativeCjkLoaded = true;
-                    }
-                    if ((reg.ScriptCoverage & FontScriptCoverage.Emoji) != 0)
-                    {
-                        s_nativeEmojiLoaded = true;
-                    }
-                    totalBytes += bytes.Length;
+                    readMs += ElapsedMs(tRead0, Stopwatch.GetTimestamp());
+                    var tReg0 = Stopwatch.GetTimestamp();
+                    var registered = typo.RegisterFont(mapped, reg.FamilyAlias);
                     regMs += ElapsedMs(tReg0, Stopwatch.GetTimestamp());
+                    if (!registered) return false;
+
+                    RecordNativeAssetRegistrationLocked(reg, (long)mapped.Length, ref totalBytes);
                     return true;
                 }
 
-                regMs += ElapsedMs(tReg0, Stopwatch.GetTimestamp());
-                return false;
+                var diskBytes = File.ReadAllBytes(reg.FilePath);
+                readMs += ElapsedMs(tRead0, Stopwatch.GetTimestamp());
+                if (diskBytes.Length == 0) return false;
+
+                var tRegFallback0 = Stopwatch.GetTimestamp();
+                using var fallbackMem = new ImpellerUnmanagedMemory(diskBytes);
+                var fallbackRegistered = typo.RegisterFont(fallbackMem, reg.FamilyAlias);
+                regMs += ElapsedMs(tRegFallback0, Stopwatch.GetTimestamp());
+                if (!fallbackRegistered) return false;
+
+                RecordNativeAssetRegistrationLocked(reg, diskBytes.Length, ref totalBytes);
+                return true;
             }
-            finally
-            {
-                mem?.Dispose();
-            }
+
+            return false;
         }
         catch
         {
             return false;
+        }
+    }
+
+    private static void RecordNativeAssetRegistrationLocked(FontRegistration reg, long byteLength, ref long totalBytes)
+    {
+        s_nativeAssetFamilies.Add(reg.FamilyAlias);
+        s_nativeDirectWriteAliases.Remove(reg.FamilyAlias);
+        s_nativeRegisteredKeys.Add(reg.DeduplicationKey);
+        s_nativeLoadedFamilies.Add(reg.FamilyAlias);
+        s_nativeRegisteredFontCount++;
+        if ((reg.ScriptCoverage & FontScriptCoverage.Cjk) != 0)
+        {
+            s_nativeCjkLoaded = true;
+        }
+        if ((reg.ScriptCoverage & FontScriptCoverage.Emoji) != 0)
+        {
+            s_nativeEmojiLoaded = true;
+        }
+        totalBytes += byteLength;
+    }
+
+    private sealed unsafe class MappedImpellerFontMemory : IImpellerUnmanagedMemory, IDisposable
+    {
+        private readonly MemoryMappedFile _mmf;
+        private readonly MemoryMappedViewAccessor _view;
+        private byte* _ptr;
+        private readonly ulong _length;
+        private bool _disposed;
+
+        private MappedImpellerFontMemory(MemoryMappedFile mmf, MemoryMappedViewAccessor view, byte* ptr, ulong length)
+        {
+            _mmf = mmf;
+            _view = view;
+            _ptr = ptr;
+            _length = length;
+        }
+
+        public byte* Data => _ptr;
+        public ulong Length => _length;
+
+        public static MappedImpellerFontMemory? TryOpen(string filePath)
+        {
+            FileStream? fs = null;
+            MemoryMappedFile? mmf = null;
+            MemoryMappedViewAccessor? view = null;
+            byte* ptr = null;
+            try
+            {
+                fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                var len = fs.Length;
+                if (len <= 0)
+                {
+                    fs.Dispose();
+                    return null;
+                }
+
+                mmf = MemoryMappedFile.CreateFromFile(
+                    fs,
+                    mapName: null,
+                    capacity: 0,
+                    MemoryMappedFileAccess.Read,
+                    HandleInheritability.None,
+                    leaveOpen: false);
+                fs = null; // owned by mmf
+                view = mmf.CreateViewAccessor(0, len, MemoryMappedFileAccess.Read);
+                view.SafeMemoryMappedViewHandle.AcquirePointer(ref ptr);
+                if (ptr == null)
+                {
+                    view.Dispose();
+                    mmf.Dispose();
+                    return null;
+                }
+
+                return new MappedImpellerFontMemory(mmf, view, ptr, (ulong)len);
+            }
+            catch
+            {
+                if (ptr != null && view is not null)
+                {
+                    view.SafeMemoryMappedViewHandle.ReleasePointer();
+                }
+                view?.Dispose();
+                mmf?.Dispose();
+                fs?.Dispose();
+                return null;
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            if (_ptr != null)
+            {
+                _view.SafeMemoryMappedViewHandle.ReleasePointer();
+                _ptr = null;
+            }
+            _view.Dispose();
+            _mmf.Dispose();
         }
     }
 

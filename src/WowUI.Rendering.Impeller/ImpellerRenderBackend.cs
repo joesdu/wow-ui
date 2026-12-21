@@ -3658,7 +3658,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
             fgPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
 
             rootStyle.SetForeground(fgPaint);
-            rootStyle.SetFontFamily(rootFamily);
+            rootStyle.SetFontFamily(_fontRegistry.ResolveNativeFontFamilyLocked(rootFamily));
             rootStyle.SetFontSize(baseSize);
             rootStyle.SetFontWeight(ToImpellerFontWeight(baseWeight));
             rootStyle.SetFontStyle(ToImpellerFontStyle(baseFontStyle));
@@ -3807,7 +3807,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
                     }
                 }
 
-                runStyle.SetFontFamily(seg.FontFamily);
+                runStyle.SetFontFamily(_fontRegistry.ResolveNativeFontFamilyLocked(seg.FontFamily));
                 runStyle.SetFontSize(fontSize);
                 runStyle.SetFontWeight(ToImpellerFontWeight(fontWeight));
                 runStyle.SetFontStyle(ToImpellerFontStyle(fontStyle));
@@ -4349,37 +4349,64 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         }
 
         var image = ResolveCommandImage(rootFrameList, in cmd, out var version);
-        if (image is null || image.Width <= 0 || image.Height <= 0)
+        ImpellerTexture? texture;
+        bool isTransient;
+        int imgWidth;
+        int imgHeight;
+
+        if (image is not null && image.Width > 0 && image.Height > 0)
+        {
+            imgWidth = image.Width;
+            imgHeight = image.Height;
+            if (_borrowsSharedWin32Context)
+            {
+                lock (s_sharedWin32VulkanLock)
+                {
+                    texture = _textureCache.GetOrUpload(_context, cmd.ImageKey, version, image, out isTransient);
+                }
+            }
+            else
+            {
+                texture = _textureCache.GetOrUpload(_context, cmd.ImageKey, version, image, out isTransient);
+            }
+        }
+        else if (!cmd.ImageKey.IsNone)
+        {
+            // Fallback to a still-resident GPU texture if CPU ImageSourceRegistry LRU evicted the decoded bytes.
+            bool foundResident;
+            if (_borrowsSharedWin32Context)
+            {
+                lock (s_sharedWin32VulkanLock)
+                {
+                    foundResident = _textureCache.TryGetResident(cmd.ImageKey, out texture, out imgWidth, out imgHeight);
+                }
+            }
+            else
+            {
+                foundResident = _textureCache.TryGetResident(cmd.ImageKey, out texture, out imgWidth, out imgHeight);
+            }
+            if (!foundResident) return;
+            isTransient = false;
+        }
+        else
         {
             return;
         }
 
+        if (texture is null || imgWidth <= 0 || imgHeight <= 0) return;
+
         ImageFitCalculator.ComputeSourceAndDestRects(
-            image.Width,
-            image.Height,
+            imgWidth,
+            imgHeight,
             cmd.Rect,
             cmd.ImageFit,
             out var srcRect,
             out var dstRect);
         if (srcRect.Width <= 0f || srcRect.Height <= 0f || dstRect.Width <= 0f || dstRect.Height <= 0f)
         {
+            if (isTransient) texture.Dispose();
             return;
         }
-
-        ImpellerTexture? texture;
-        bool isTransient;
-        if (_borrowsSharedWin32Context)
-        {
-            lock (s_sharedWin32VulkanLock)
-            {
-                texture = _textureCache.GetOrUpload(_context, cmd.ImageKey, version, image, out isTransient);
-            }
-        }
-        else
-        {
-            texture = _textureCache.GetOrUpload(_context, cmd.ImageKey, version, image, out isTransient);
-        }
-        if (texture is null) return;
 
         try
         {

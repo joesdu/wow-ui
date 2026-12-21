@@ -4,10 +4,11 @@ using System.Runtime.InteropServices;
 namespace WowUI.Platform.Desktop;
 
 /// <summary>
-/// Pure Native AOT Windows DirectComposition (<c>dcomp.dll</c>) + DXGI (<c>d3d11.dll</c>/<c>dxgi</c>)
-/// interop presentation host managing a quantized oversized child Vulkan surface HWND.
-/// Allows 120–240 Hz zero-rebuild window resizing while host dimensions remain within the current
-/// backing bucket, eliminating Vulkan swapchain teardown/recreation stalls and white/black edge flashes.
+/// Pure Native AOT Windows DirectComposition (<c>dcomp.dll</c> via <c>DCompositionCreateDevice2(NULL)</c>,
+/// zero D3D11/DXGI device overhead) presentation host managing a child Vulkan surface HWND.
+/// Matches exact host dimensions while idle to avoid wasted swapchain/MSAA memory, and expands on demand
+/// into quantized 256 px buckets during live modal border dragging so 120–240 Hz resizing avoids repeated
+/// Vulkan swapchain teardowns before shrinking back to exact host dimensions on drag exit.
 /// </summary>
 public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
 {
@@ -26,18 +27,12 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
     private const uint WM_NCHITTEST = 0x0084;
     private const nint HTTRANSPARENT = -1;
 
-    private const uint D3D_DRIVER_TYPE_HARDWARE = 1;
-    private const uint D3D11_CREATE_DEVICE_BGRA_SUPPORT = 0x20;
-    private const uint D3D11_SDK_VERSION = 7;
-
     private const int BucketStepPx = 256;
     private const int BucketHeadroomPx = 256;
-    private const int BucketShrinkSlackPx = 512;
     private const int MaxBucketDimPx = 4096;
 
-    // Official Windows SDK COM Interface IIDs (dxgi.h / dcomp.h)
-    private static readonly Guid IidIDXGIDevice = new("54ec77fa-1377-44e6-8c32-88fd5f44c84c");
-    private static readonly Guid IidIDCompositionDevice = new("C37EA93A-E7AA-450D-B16F-9746CB0407F3");
+    // Official Windows SDK COM Interface IID (Windows 8.1+ dcomp.h): supports DCompositionCreateDevice2(NULL, ...)
+    private static readonly Guid IidIDCompositionDesktopDevice = new("5F4633FE-1E08-4CB8-8C75-CE24333F5602");
 
     private static readonly Lock s_classLock = new();
     private static ushort s_childClassAtom;
@@ -45,9 +40,6 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
 
     private readonly nint _hostHwnd;
     private nint _surfaceHwnd;
-    private nint _d3d11Device;
-    private nint _d3d11Context;
-    private nint _dxgiDevice;
     private nint _dcompDevice;
     private nint _dcompTarget;
     private nint _dcompVisual;
@@ -62,9 +54,6 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
         nint surfaceHwnd,
         int backingWidth,
         int backingHeight,
-        nint d3d11Device,
-        nint d3d11Context,
-        nint dxgiDevice,
         nint dcompDevice,
         nint dcompTarget,
         nint dcompVisual)
@@ -73,31 +62,29 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
         _surfaceHwnd = surfaceHwnd;
         _backingWidth = backingWidth;
         _backingHeight = backingHeight;
-        _d3d11Device = d3d11Device;
-        _d3d11Context = d3d11Context;
-        _dxgiDevice = dxgiDevice;
         _dcompDevice = dcompDevice;
         _dcompTarget = dcompTarget;
         _dcompVisual = dcompVisual;
     }
 
-    /// <summary>Child Win32 HWND bound to Vulkan <c>VkSurfaceKHR</c> at quantized oversized bucket dimensions.</summary>
+    /// <summary>Child Win32 HWND bound to Vulkan <c>VkSurfaceKHR</c> (exact host size while idle; quantized bucket during live drag).</summary>
     public nint SurfaceHwnd => _surfaceHwnd;
 
-    /// <summary>Current physical width of the oversized Vulkan presentation surface.</summary>
+    /// <summary>Current physical width of the Vulkan presentation backing surface.</summary>
     public int BackingPhysicalWidth => _backingWidth;
 
-    /// <summary>Current physical height of the oversized Vulkan presentation surface.</summary>
+    /// <summary>Current physical height of the Vulkan presentation backing surface.</summary>
     public int BackingPhysicalHeight => _backingHeight;
 
-    /// <summary>True when the Windows DirectComposition (<c>IDCompositionDevice</c>) + DXGI interop layer is active.</summary>
+    /// <summary>True when the Windows DirectComposition (<c>IDCompositionDesktopDevice</c>) presentation layer is active.</summary>
     public bool IsDirectCompositionActive => _dcompDevice != 0 && _dcompTarget != 0 && _dcompVisual != 0;
 
     /// <summary>
-    /// Computes quantized oversized backing bucket dimensions for zero-rebuild resizing.
-    /// Grows immediately when <paramref name="hostPhysicalWidth"/> or <paramref name="hostPhysicalHeight"/>
-    /// exceeds the current bucket, and shrinks only when <paramref name="allowShrink"/> is true and
-    /// excess slack exceeds <c>512 px</c>.
+    /// Computes backing surface dimensions for zero-waste idle presentation and low-rebuild live resizing.
+    /// When <paramref name="allowShrink"/> is <see langword="true"/> (startup, <c>WM_EXITSIZEMOVE</c>, or non-drag
+    /// programmatic resize), snaps to exact host physical dimensions. When <paramref name="allowShrink"/> is
+    /// <see langword="false"/> (active modal border drag), holds the current backing size while the host fits and
+    /// expands overflowing axis(es) in quantized 256 px buckets (+256 px headroom).
     /// </summary>
     public static (int BucketWidth, int BucketHeight, bool Changed) ComputeBucketDimensions(
         int hostPhysicalWidth,
@@ -109,6 +96,12 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
         if (hostPhysicalWidth <= 0 || hostPhysicalHeight <= 0)
         {
             return (0, 0, currentBucketWidth != 0 || currentBucketHeight != 0);
+        }
+
+        if (allowShrink)
+        {
+            var changed = hostPhysicalWidth != currentBucketWidth || hostPhysicalHeight != currentBucketHeight;
+            return (hostPhysicalWidth, hostPhysicalHeight, changed);
         }
 
         if (currentBucketWidth <= 0 || currentBucketHeight <= 0)
@@ -127,18 +120,6 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
             return (nextW, nextH, nextW != currentBucketWidth || nextH != currentBucketHeight);
         }
 
-        if (allowShrink)
-        {
-            var excessW = currentBucketWidth - hostPhysicalWidth;
-            var excessH = currentBucketHeight - hostPhysicalHeight;
-            if (excessW > BucketShrinkSlackPx || excessH > BucketShrinkSlackPx)
-            {
-                var nextW = excessW > BucketShrinkSlackPx ? AlignBucket(hostPhysicalWidth + BucketHeadroomPx, hostPhysicalWidth) : currentBucketWidth;
-                var nextH = excessH > BucketShrinkSlackPx ? AlignBucket(hostPhysicalHeight + BucketHeadroomPx, hostPhysicalHeight) : currentBucketHeight;
-                return (nextW, nextH, nextW != currentBucketWidth || nextH != currentBucketHeight);
-            }
-        }
-
         return (currentBucketWidth, currentBucketHeight, false);
     }
 
@@ -150,9 +131,9 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
     }
 
     /// <summary>
-    /// Attempts to initialize the DirectComposition + DXGI interop layer and quantized child presentation surface
-    /// for <paramref name="hostHwnd"/>. Returns <see langword="null"/> gracefully if unavailable so callers fall back
-    /// to direct host HWND Vulkan presentation.
+    /// Attempts to initialize the device-less DirectComposition (<c>DCompositionCreateDevice2(NULL)</c>) layer and
+    /// child presentation surface for <paramref name="hostHwnd"/> at exact initial physical dimensions.
+    /// Returns <see langword="null"/> gracefully if unavailable so callers fall back to direct host HWND presentation.
     /// </summary>
     public static Win32DirectCompositionSurface? TryCreate(
         nint hInstance,
@@ -167,11 +148,8 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
             Math.Max(1, initialHostPhysicalHeight),
             0,
             0,
-            allowShrink: false);
+            allowShrink: true);
 
-        nint d3d11Device = 0;
-        nint d3d11Context = 0;
-        nint dxgiDevice = 0;
         nint dcompDevice = 0;
         nint dcompTarget = 0;
         nint dcompVisual = 0;
@@ -179,62 +157,37 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
 
         try
         {
-            // 1. Initialize hardware D3D11 + DXGI device for DirectComposition
-            var hr = D3D11CreateDevice(
-                0,
-                D3D_DRIVER_TYPE_HARDWARE,
-                0,
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                null,
-                0,
-                D3D11_SDK_VERSION,
-                &d3d11Device,
-                null,
-                &d3d11Context);
-            if (hr < 0 || d3d11Device == 0)
-            {
-                return null;
-            }
-
-            var iidDxgi = IidIDXGIDevice;
-            hr = ComQueryInterface(d3d11Device, &iidDxgi, &dxgiDevice);
-            if (hr < 0 || dxgiDevice == 0)
-            {
-                CleanupPartial(ref surfaceHwnd, ref dcompVisual, ref dcompTarget, ref dcompDevice, ref dxgiDevice, ref d3d11Context, ref d3d11Device);
-                return null;
-            }
-
-            // 2. Create IDCompositionDevice + IDCompositionTarget(hostHwnd) + root IDCompositionVisual
-            var iidDcomp = IidIDCompositionDevice;
-            hr = DCompositionCreateDevice(dxgiDevice, &iidDcomp, &dcompDevice);
+            // 1. Create IDCompositionDesktopDevice with NULL renderingDevice (no D3D11/DXGI device needed because
+            //    we only manage visual-tree HWND clipping and never allocate DComp surfaces).
+            var iidDesktop = IidIDCompositionDesktopDevice;
+            var hr = DCompositionCreateDevice2(0, &iidDesktop, &dcompDevice);
             if (hr < 0 || dcompDevice == 0)
             {
-                CleanupPartial(ref surfaceHwnd, ref dcompVisual, ref dcompTarget, ref dcompDevice, ref dxgiDevice, ref d3d11Context, ref d3d11Device);
                 return null;
             }
 
             hr = DCompCreateTargetForHwnd(dcompDevice, hostHwnd, topmost: 0, &dcompTarget);
             if (hr < 0 || dcompTarget == 0)
             {
-                CleanupPartial(ref surfaceHwnd, ref dcompVisual, ref dcompTarget, ref dcompDevice, ref dxgiDevice, ref d3d11Context, ref d3d11Device);
+                CleanupPartial(ref surfaceHwnd, ref dcompVisual, ref dcompTarget, ref dcompDevice);
                 return null;
             }
 
             hr = DCompCreateVisual(dcompDevice, &dcompVisual);
             if (hr < 0 || dcompVisual == 0)
             {
-                CleanupPartial(ref surfaceHwnd, ref dcompVisual, ref dcompTarget, ref dcompDevice, ref dxgiDevice, ref d3d11Context, ref d3d11Device);
+                CleanupPartial(ref surfaceHwnd, ref dcompVisual, ref dcompTarget, ref dcompDevice);
                 return null;
             }
 
             hr = DCompTargetSetRoot(dcompTarget, dcompVisual);
             if (hr < 0)
             {
-                CleanupPartial(ref surfaceHwnd, ref dcompVisual, ref dcompTarget, ref dcompDevice, ref dxgiDevice, ref d3d11Context, ref d3d11Device);
+                CleanupPartial(ref surfaceHwnd, ref dcompVisual, ref dcompTarget, ref dcompDevice);
                 return null;
             }
 
-            // 3. Create input-transparent quantized oversized child HWND for Vulkan VkSurfaceKHR
+            // 2. Create input-transparent child HWND for Vulkan VkSurfaceKHR at exact initial host dimensions
             EnsureChildWindowClassRegistered(hInstance);
             fixed (char* pClass = ChildClassName)
             {
@@ -255,7 +208,7 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
 
             if (surfaceHwnd == 0)
             {
-                CleanupPartial(ref surfaceHwnd, ref dcompVisual, ref dcompTarget, ref dcompDevice, ref dxgiDevice, ref d3d11Context, ref d3d11Device);
+                CleanupPartial(ref surfaceHwnd, ref dcompVisual, ref dcompTarget, ref dcompDevice);
                 return null;
             }
 
@@ -264,9 +217,6 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
                 surfaceHwnd,
                 bucketW,
                 bucketH,
-                d3d11Device,
-                d3d11Context,
-                dxgiDevice,
                 dcompDevice,
                 dcompTarget,
                 dcompVisual);
@@ -275,7 +225,7 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
         }
         catch
         {
-            CleanupPartial(ref surfaceHwnd, ref dcompVisual, ref dcompTarget, ref dcompDevice, ref dxgiDevice, ref d3d11Context, ref d3d11Device);
+            CleanupPartial(ref surfaceHwnd, ref dcompVisual, ref dcompTarget, ref dcompDevice);
             return null;
         }
     }
@@ -341,10 +291,7 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
             ref _surfaceHwnd,
             ref _dcompVisual,
             ref _dcompTarget,
-            ref _dcompDevice,
-            ref _dxgiDevice,
-            ref _d3d11Context,
-            ref _d3d11Device);
+            ref _dcompDevice);
         _backingWidth = 0;
         _backingHeight = 0;
         _ = _hostHwnd;
@@ -354,10 +301,7 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
         ref nint surfaceHwnd,
         ref nint dcompVisual,
         ref nint dcompTarget,
-        ref nint dcompDevice,
-        ref nint dxgiDevice,
-        ref nint d3d11Context,
-        ref nint d3d11Device)
+        ref nint dcompDevice)
     {
         if (dcompTarget != 0)
         {
@@ -367,9 +311,6 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
         ComRelease(ref dcompVisual);
         ComRelease(ref dcompTarget);
         ComRelease(ref dcompDevice);
-        ComRelease(ref dxgiDevice);
-        ComRelease(ref d3d11Context);
-        ComRelease(ref d3d11Device);
 
         if (surfaceHwnd != 0)
         {
@@ -418,14 +359,7 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
         return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
-    // ---- Manual zero-reflection COM VTable helpers (verified against Windows SDK 10.0.26100.0 dcomp.h) ----
-
-    private static int ComQueryInterface(nint obj, Guid* riid, nint* ppv)
-    {
-        var vtbl = *(nint**)obj;
-        var fn = (delegate* unmanaged[Stdcall]<nint, Guid*, nint*, int>)vtbl[0];
-        return fn(obj, riid, ppv);
-    }
+    // ---- Manual zero-reflection COM VTable helpers (verified against Windows SDK 10.0.28000.0 dcomp.h) ----
 
     private static void ComRelease(ref nint obj)
     {
@@ -437,7 +371,7 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
         _ = fn(ptr);
     }
 
-    // IDCompositionDevice::Commit (slot 3)
+    // IDCompositionDevice2::Commit (slot 3)
     private static int DCompCommit(nint device)
     {
         var vtbl = *(nint**)device;
@@ -445,20 +379,20 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
         return fn(device);
     }
 
-    // IDCompositionDevice::CreateTargetForHwnd (slot 6)
-    private static int DCompCreateTargetForHwnd(nint device, nint hwnd, int topmost, nint* target)
-    {
-        var vtbl = *(nint**)device;
-        var fn = (delegate* unmanaged[Stdcall]<nint, nint, int, nint*, int>)vtbl[6];
-        return fn(device, hwnd, topmost, target);
-    }
-
-    // IDCompositionDevice::CreateVisual (slot 7)
+    // IDCompositionDevice2::CreateVisual (slot 6; returns IDCompositionVisual2 inheriting IDCompositionVisual)
     private static int DCompCreateVisual(nint device, nint* visual)
     {
         var vtbl = *(nint**)device;
-        var fn = (delegate* unmanaged[Stdcall]<nint, nint*, int>)vtbl[7];
+        var fn = (delegate* unmanaged[Stdcall]<nint, nint*, int>)vtbl[6];
         return fn(device, visual);
+    }
+
+    // IDCompositionDesktopDevice::CreateTargetForHwnd (slot 24 = IUnknown[3] + IDCompositionDevice2[21])
+    private static int DCompCreateTargetForHwnd(nint device, nint hwnd, int topmost, nint* target)
+    {
+        var vtbl = *(nint**)device;
+        var fn = (delegate* unmanaged[Stdcall]<nint, nint, int, nint*, int>)vtbl[24];
+        return fn(device, hwnd, topmost, target);
     }
 
     // IDCompositionTarget::SetRoot (slot 3)
@@ -500,22 +434,9 @@ public sealed unsafe partial class Win32DirectCompositionSurface : IDisposable
         public nint hIconSm;
     }
 
-    [LibraryImport("d3d11.dll")]
-    private static partial int D3D11CreateDevice(
-        nint pAdapter,
-        uint driverType,
-        nint software,
-        uint flags,
-        uint* pFeatureLevels,
-        uint featureLevels,
-        uint sdkVersion,
-        nint* ppDevice,
-        uint* pFeatureLevel,
-        nint* ppImmediateContext);
-
     [LibraryImport("dcomp.dll")]
-    private static partial int DCompositionCreateDevice(
-        nint dxgiDevice,
+    private static partial int DCompositionCreateDevice2(
+        nint renderingDevice,
         Guid* iid,
         nint* dcompositionDevice);
 

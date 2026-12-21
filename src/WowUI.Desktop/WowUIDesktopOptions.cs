@@ -61,6 +61,12 @@ public sealed class WowUIDesktopOptions
     /// <summary>Optional font registry configuration (for example eager system font loading).</summary>
     public FontRegistryOptions? Fonts { get; set; }
 
+    /// <summary>Maximum uncompressed CPU RGBA8888 byte budget for <see cref="ImageSourceRegistry"/> LRU caching (default 64 MiB; <c>&lt;= 0</c> = unbounded).</summary>
+    public long MaxImageCacheBytes { get; set; } = ImageSourceRegistry.DefaultMaxDecodedBytes;
+
+    /// <summary>Maximum GPU texture LRU cache budget in bytes for <c>ImpellerRenderBackend</c> (default 64 MiB).</summary>
+    public long MaxTextureCacheBytes { get; set; } = 64L * 1024L * 1024L;
+
     /// <summary>Invoked with the native window after it is created and before the render backend attaches to it.</summary>
     public Action<INativeDesktopWindow>? ConfigureNativeWindow { get; set; }
 
@@ -187,6 +193,8 @@ public sealed class WowUIDesktopOptions
             ? parsedFps
             : NormalizeTargetFps(TargetFps);
         IdleWaitMs = ReadInt(section, nameof(IdleWaitMs), IdleWaitMs);
+        MaxImageCacheBytes = ReadLong(section, nameof(MaxImageCacheBytes), MaxImageCacheBytes);
+        MaxTextureCacheBytes = ReadLong(section, nameof(MaxTextureCacheBytes), MaxTextureCacheBytes);
         if (Enum.TryParse<RenderExecutionMode>(section[nameof(ExecutionMode)], ignoreCase: true, out var mode))
         {
             ExecutionMode = mode;
@@ -214,6 +222,8 @@ public sealed class WowUIDesktopOptions
         UseNativeMacOsTrafficLights = UseNativeMacOsTrafficLights,
         ExecutionMode = ExecutionMode,
         Fonts = Fonts,
+        MaxImageCacheBytes = MaxImageCacheBytes,
+        MaxTextureCacheBytes = MaxTextureCacheBytes,
         ConfigureNativeWindow = ConfigureNativeWindow,
         EnableInputRouting = EnableInputRouting,
         StretchRootToWindow = StretchRootToWindow,
@@ -240,6 +250,9 @@ public sealed class WowUIDesktopOptions
 
     private static int ReadInt(IConfiguration section, string key, int fallback)
         => int.TryParse(section[key], NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : fallback;
+
+    private static long ReadLong(IConfiguration section, string key, long fallback)
+        => long.TryParse(section[key], NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : fallback;
 
     private static float ReadFloat(IConfiguration section, string key, float fallback)
         => float.TryParse(section[key], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : fallback;

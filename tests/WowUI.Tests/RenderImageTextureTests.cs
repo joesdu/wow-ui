@@ -557,6 +557,92 @@ public sealed class RenderImageTextureTests
         badSampling[^1] = 7;
         Assert.Throws<InvalidDataException>(() => WebGpuRenderBackend.DecodeDisplayList(badSampling));
     }
+
+    [Fact]
+    public void ImageSourceRegistry_LruBudget_EvictsLeastRecentlyUsedRespectsTryGetAndSupportsUnbounded()
+    {
+        // Default budget aligns with 64 MiB GPU texture cache
+        var defaultRegistry = new ImageSourceRegistry();
+        Assert.Equal(ImageSourceRegistry.DefaultMaxDecodedBytes, defaultRegistry.MaxDecodedBytes);
+        Assert.Equal(64L * 1024L * 1024L, defaultRegistry.MaxDecodedBytes);
+
+        // Each 16x16 RGBA8888 image is 1,024 bytes; budget = 2,048 bytes holds 2 images
+        const long tileBytes = 16L * 16L * 4L;
+        var registry = new ImageSourceRegistry(maxDecodedBytes: tileBytes * 2);
+        var k1 = ImageKey.FromUri("lru://1");
+        var k2 = ImageKey.FromUri("lru://2");
+        var k3 = ImageKey.FromUri("lru://3");
+        var k4 = ImageKey.FromUri("lru://4");
+
+        registry.Register(k1, new DecodedImage(16, 16, MakeSolidRgba(16, 16, 10, 20, 30, 255)));
+        registry.Register(k2, new DecodedImage(16, 16, MakeSolidRgba(16, 16, 40, 50, 60, 255)));
+        Assert.Equal(2, registry.Count);
+        Assert.Equal(tileBytes * 2, registry.TotalDecodedBytes);
+        Assert.Equal(0L, registry.EvictionCount);
+
+        // TryPeek on k1 does NOT promote k1; TryGet on k1 DOES promote k1 so k2 becomes the LRU victim
+        Assert.True(registry.TryPeek(k1, out _, out _));
+        Assert.True(registry.TryGet(k1, out _, out _));
+
+        registry.Register(k3, new DecodedImage(16, 16, MakeSolidRgba(16, 16, 70, 80, 90, 255)));
+        Assert.Equal(2, registry.Count);
+        Assert.Equal(tileBytes * 2, registry.TotalDecodedBytes);
+        Assert.Equal(1L, registry.EvictionCount);
+        Assert.True(registry.TryPeek(k1, out _, out _));
+        Assert.False(registry.TryPeek(k2, out _, out _));
+        Assert.True(registry.TryPeek(k3, out _, out _));
+
+        // Oversized single entry (> MaxDecodedBytes) evicts older entries while staying retrievable itself
+        var hugeKey = ImageKey.FromUri("lru://huge");
+        var huge = new DecodedImage(32, 32, MakeSolidRgba(32, 32, 200, 100, 50, 255)); // 4,096 B > 2,048 B
+        registry.Register(hugeKey, huge);
+        Assert.Equal(1, registry.Count);
+        Assert.Equal(huge.ByteSize, registry.TotalDecodedBytes);
+        Assert.True(registry.TryGet(hugeKey, out var gotHuge, out _));
+        Assert.Equal(huge.ContentId, gotHuge!.ContentId);
+
+        // SetMaxDecodedBytes(tileBytes) immediately trims oversized entry and increments MutationVersion
+        var verBeforeTrim = registry.MutationVersion;
+        registry.SetMaxDecodedBytes(tileBytes);
+        Assert.Equal(0, registry.Count);
+        Assert.Equal(0L, registry.TotalDecodedBytes);
+        Assert.True(registry.MutationVersion > verBeforeTrim);
+
+        // SetMaxDecodedBytes(0) disables automatic LRU eviction (unbounded)
+        registry.SetMaxDecodedBytes(0L);
+        Assert.Equal(0L, registry.MaxDecodedBytes);
+        registry.Register(k1, new DecodedImage(16, 16, MakeSolidRgba(16, 16, 1, 2, 3, 255)));
+        registry.Register(k2, new DecodedImage(16, 16, MakeSolidRgba(16, 16, 4, 5, 6, 255)));
+        registry.Register(k3, new DecodedImage(16, 16, MakeSolidRgba(16, 16, 7, 8, 9, 255)));
+        registry.Register(k4, new DecodedImage(16, 16, MakeSolidRgba(16, 16, 10, 11, 12, 255)));
+        Assert.Equal(4, registry.Count);
+        Assert.Equal(tileBytes * 4, registry.TotalDecodedBytes);
+    }
+
+    [Fact]
+    public void DesktopSession_AppliesConfiguredImageAndTextureCacheBudgets()
+    {
+        var opts = new WowUI.Desktop.WowUIDesktopOptions
+        {
+            Headless = true,
+            MaxImageCacheBytes = 8L * 1024L * 1024L,
+            MaxTextureCacheBytes = 16L * 1024L * 1024L
+        };
+        var cloned = opts.Clone();
+        Assert.Equal(8L * 1024L * 1024L, cloned.MaxImageCacheBytes);
+        Assert.Equal(16L * 1024L * 1024L, cloned.MaxTextureCacheBytes);
+
+        var builder = WowUI.Desktop.WowUIDesktopApplication.CreateSlimBuilder(["--headless"]);
+        builder.Window.MaxImageCacheBytes = 4096L;
+        builder.Window.MaxTextureCacheBytes = 12L * 1024L * 1024L;
+        using var app = builder.Build();
+        var exitCode = app.Run(session =>
+        {
+            Assert.Equal(4096L, session.Pipeline.Images.MaxDecodedBytes);
+            return 0;
+        });
+        Assert.Equal(0, exitCode);
+    }
 }
 
 [Collection(nameof(AllocationTestGroup))]

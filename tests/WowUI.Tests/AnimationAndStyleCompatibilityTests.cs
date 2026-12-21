@@ -278,32 +278,38 @@ public sealed class AnimationAndStyleCompatibilityTests
     [Fact]
     public void Win32DirectCompositionSurface_ComputeBucketDimensions_ZeroRebuildInsideBucketAndShrinksOnlyOnExit()
     {
-        // Initial allocation: 1280x780 + 256px headroom -> quantized 256px bucket (1536x1280)
-        var (bw, bh, initChanged) = Win32DirectCompositionSurface.ComputeBucketDimensions(1280, 780, 0, 0, allowShrink: false);
+        // Startup / settled allocation (allowShrink: true) matches exact host dimensions (zero idle headroom waste)
+        var (bw, bh, initChanged) = Win32DirectCompositionSurface.ComputeBucketDimensions(1280, 780, 0, 0, allowShrink: true);
         Assert.True(initChanged);
-        Assert.Equal(1536, bw);
-        Assert.Equal(1280, bh);
+        Assert.Equal(1280, bw);
+        Assert.Equal(780, bh);
 
-        // 30 consecutive live resize steps inside the bucket must produce ZERO bucket changes
+        // Live drag shrinking and expanding within current backing size produces ZERO bucket changes
         var bucketChanges = 0;
-        for (var step = 0; step < 30; step++)
+        for (var step = 0; step < 24; step++)
         {
-            var w = 1040 + step * 10;
-            var h = 660 + step * 5;
+            var w = 1040 + step * 10; // 1040..1270 <= 1280
+            var h = 660 + step * 5;   // 660..775 <= 780
             var (nextW, nextH, changed) = Win32DirectCompositionSurface.ComputeBucketDimensions(w, h, bw, bh, allowShrink: false);
             if (changed) bucketChanges++;
             bw = nextW;
             bh = nextH;
         }
         Assert.Equal(0, bucketChanges);
-        Assert.Equal(1536, bw);
-        Assert.Equal(1280, bh);
+        Assert.Equal(1280, bw);
+        Assert.Equal(780, bh);
 
-        // Dragging past bucket width triggers a single immediate quantized growth (1600 + 256 -> 2048)
+        // Dragging past initial width/height triggers a single quantized bucket expansion (+256px headroom -> 2048x1280)
         var (growW, growH, grew) = Win32DirectCompositionSurface.ComputeBucketDimensions(1600, 900, bw, bh, allowShrink: false);
         Assert.True(grew);
         Assert.Equal(2048, growW);
         Assert.Equal(1280, growH);
+
+        // Continued live dragging inside the expanded bucket produces ZERO additional rebuilds
+        var (insideW, insideH, insideChanged) = Win32DirectCompositionSurface.ComputeBucketDimensions(1820, 1050, growW, growH, allowShrink: false);
+        Assert.False(insideChanged);
+        Assert.Equal(2048, insideW);
+        Assert.Equal(1280, insideH);
 
         // Shrinking host well below bucket during live drag (allowShrink: false) must NOT shrink yet
         var (holdW, holdH, shrunkDuringDrag) = Win32DirectCompositionSurface.ComputeBucketDimensions(900, 540, growW, growH, allowShrink: false);
@@ -311,11 +317,11 @@ public sealed class AnimationAndStyleCompatibilityTests
         Assert.Equal(2048, holdW);
         Assert.Equal(1280, holdH);
 
-        // On WM_EXITSIZEMOVE (allowShrink: true), excess > 512px shrinks both axes cleanly once (1280x1024)
+        // On WM_EXITSIZEMOVE (allowShrink: true), immediately reclaims all headroom back to exact host dimensions
         var (shrunkW, shrunkH, shrunkOnExit) = Win32DirectCompositionSurface.ComputeBucketDimensions(900, 540, growW, growH, allowShrink: true);
         Assert.True(shrunkOnExit);
-        Assert.Equal(1280, shrunkW);
-        Assert.Equal(1024, shrunkH);
+        Assert.Equal(900, shrunkW);
+        Assert.Equal(540, shrunkH);
 
         // Minimize (0x0) reports zero bucket cleanly
         var (minW, minH, minChanged) = Win32DirectCompositionSurface.ComputeBucketDimensions(0, 0, shrunkW, shrunkH, allowShrink: false);
@@ -333,28 +339,44 @@ public sealed class AnimationAndStyleCompatibilityTests
         Assert.True(dcompWin.IsDirectCompositionActive);
         Assert.NotEqual(0, dcompWin.PresentationHwnd);
         Assert.NotEqual(dcompWin.Hwnd, dcompWin.PresentationHwnd);
-        Assert.True(dcompWin.BackingPhysicalWidth >= dcompWin.PhysicalWidth + 256);
-        Assert.True(dcompWin.BackingPhysicalHeight >= dcompWin.PhysicalHeight + 256);
+        // Idle startup matches exact physical dimensions (zero D3D11 + zero static swapchain headroom waste)
+        Assert.Equal(dcompWin.PhysicalWidth, dcompWin.BackingPhysicalWidth);
+        Assert.Equal(dcompWin.PhysicalHeight, dcompWin.BackingPhysicalHeight);
 
-        var initialBucketW = dcompWin.BackingPhysicalWidth;
-        var initialBucketH = dcompWin.BackingPhysicalHeight;
+        var initialW = dcompWin.PhysicalWidth;
+        var initialH = dcompWin.PhysicalHeight;
 
-        // Live resize inside the bucket keeps backing dimensions completely stable (0 rebuilds)
+        // Live resize expanding past initial size grows once into a quantized bucket, then stabilizes for remaining steps
         _ = dcompWin.SendNativeMessage(0x0231, 0, 0); // WM_ENTERSIZEMOVE
+        var bucketRebuilds = 0;
+        var prevBucketW = dcompWin.BackingPhysicalWidth;
+        var prevBucketH = dcompWin.BackingPhysicalHeight;
         try
         {
             for (var i = 0; i < 6; i++)
             {
-                Assert.True(dcompWin.SetClientSize(880 + i * 25, 500 + i * 15));
+                Assert.True(dcompWin.SetClientSize(900 + i * 30, 500 + i * 20));
                 _ = dcompWin.PollEvents();
-                Assert.Equal(initialBucketW, dcompWin.BackingPhysicalWidth);
-                Assert.Equal(initialBucketH, dcompWin.BackingPhysicalHeight);
+                if (dcompWin.BackingPhysicalWidth != prevBucketW || dcompWin.BackingPhysicalHeight != prevBucketH)
+                {
+                    bucketRebuilds++;
+                    prevBucketW = dcompWin.BackingPhysicalWidth;
+                    prevBucketH = dcompWin.BackingPhysicalHeight;
+                }
             }
+            Assert.True(bucketRebuilds <= 1, $"Expected at most 1 quantized bucket grow during 6 drag steps, saw {bucketRebuilds}.");
+            Assert.True(dcompWin.BackingPhysicalWidth >= dcompWin.PhysicalWidth);
+            Assert.True(dcompWin.BackingPhysicalHeight >= dcompWin.PhysicalHeight);
+            Assert.True(dcompWin.BackingPhysicalWidth > initialW || dcompWin.BackingPhysicalHeight > initialH);
         }
         finally
         {
             _ = dcompWin.SendNativeMessage(0x0232, 0, 0); // WM_EXITSIZEMOVE
         }
+
+        // After WM_EXITSIZEMOVE, backing surface reclaims headroom and snaps back to exact host dimensions
+        Assert.Equal(dcompWin.PhysicalWidth, dcompWin.BackingPhysicalWidth);
+        Assert.Equal(dcompWin.PhysicalHeight, dcompWin.BackingPhysicalHeight);
 
         // Direct HWND fallback mode (enableDirectComposition: false) binds PresentationHwnd directly to Hwnd
         using var directWin = new Win32NativeWindow("WowUI Direct Fallback", logicalWidth: 640, logicalHeight: 400, enableDirectComposition: false);
