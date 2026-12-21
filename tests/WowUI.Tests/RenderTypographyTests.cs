@@ -370,4 +370,35 @@ public sealed class RenderTypographyTests
             winFontsDir,
             out _));
     }
+
+    private sealed class CapturingTextMeasurer : ITextMeasurer
+    {
+        public List<int> ObservedWeights { get; } = new();
+        public bool IsNativeBacked => false;
+
+        public TextMetrics Measure(in TextMeasureRequest request)
+        {
+            ObservedWeights.Add(request.FontWeight);
+            return EstimatedTextMeasurer.Instance.Measure(in request);
+        }
+    }
+
+    [Fact]
+    public void DefaultFontWeight_IsCssNormal400AcrossLayoutStyleAndTypography()
+    {
+        Assert.Equal(400, WowUI.Style.ComputedStyle.DefaultFontWeight);
+        Assert.Equal(400, new TextMeasureRequest("Hello", 14f).FontWeight);
+        Assert.Equal(400, new TextParagraphStyle().FontWeight);
+        Assert.Equal(400, new TextParagraphStyle { Alignment = TextAlignment.Center }.CreateImmutableSnapshot().FontWeight);
+
+        var spy = new CapturingTextMeasurer();
+        _ = TextBaselineAligner.EstimateRichText("Default Weight", 14f, float.PositiveInfinity, style: null, spy);
+        _ = EstimatedTextCaretMeasurer.MeasureCaret("Default Weight", 3, 14f, float.PositiveInfinity, style: null, spy);
+        Span<LayoutRect> sel = stackalloc LayoutRect[4];
+        _ = EstimatedTextCaretMeasurer.MeasureSelectionRects("Default Weight", 0, 7, 14f, float.PositiveInfinity, style: null, sel, spy);
+        _ = EstimatedTextCaretMeasurer.HitTestCaretIndex("Default Weight", 12f, 4f, 14f, float.PositiveInfinity, style: null, spy);
+
+        Assert.NotEmpty(spy.ObservedWeights);
+        Assert.All(spy.ObservedWeights, static w => Assert.Equal(400, w));
+    }
 }

@@ -73,7 +73,7 @@ public sealed class TextParagraphStyle
 {
     private bool _isFrozen;
 
-    public int FontWeight { get; init; } = 500;
+    public int FontWeight { get; init; } = 400;
     public TextFontStyle FontStyle { get; init; } = TextFontStyle.Normal;
     public float LineHeight { get; init; }
     public uint MaxLines { get; init; }
@@ -251,7 +251,7 @@ public static class EstimatedTextCaretMeasurer
     {
         var effectiveMeasurer = measurer ?? EstimatedTextMeasurer.Instance;
         var baseSize = fontSize > 0f ? fontSize : 14f;
-        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 500;
+        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 400;
         var baseLineHeight = style?.LineHeight ?? 0f;
         var family = style?.FontFamily;
         var align = style?.Alignment ?? TextAlignment.Left;
@@ -315,7 +315,7 @@ public static class EstimatedTextCaretMeasurer
 
         var effectiveMeasurer = measurer ?? EstimatedTextMeasurer.Instance;
         var baseSize = fontSize > 0f ? fontSize : 14f;
-        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 500;
+        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 400;
         var baseLineHeight = style?.LineHeight ?? 0f;
         var family = style?.FontFamily;
         var align = style?.Alignment ?? TextAlignment.Left;
@@ -372,7 +372,7 @@ public static class EstimatedTextCaretMeasurer
 
         var effectiveMeasurer = measurer ?? EstimatedTextMeasurer.Instance;
         var baseSize = fontSize > 0f ? fontSize : 14f;
-        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 500;
+        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 400;
         var baseLineHeight = style?.LineHeight ?? 0f;
         var family = style?.FontFamily;
         var align = style?.Alignment ?? TextAlignment.Left;
@@ -657,7 +657,7 @@ public static class TextBaselineAligner
     {
         var measurer = baseMeasurer ?? EstimatedTextMeasurer.Instance;
         var baseSize = defaultFontSize > 0f ? defaultFontSize : 14f;
-        var baseWeight = style?.FontWeight > 0 ? style.FontWeight : 500;
+        var baseWeight = style?.FontWeight > 0 ? style.FontWeight : 400;
         var baseLineHeight = style?.LineHeight ?? 0f;
         var maxLines = style?.MaxLines ?? 0u;
         var hasEllipsis = !string.IsNullOrEmpty(style?.Ellipsis);

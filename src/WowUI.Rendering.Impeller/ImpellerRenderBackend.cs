@@ -3078,7 +3078,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
             return false;
         }
 
-        var style = request.FontWeight != 500 || request.LineHeight > 0f || !string.IsNullOrEmpty(request.FontFamily)
+        var style = request.FontWeight != 400 || request.LineHeight > 0f || !string.IsNullOrEmpty(request.FontFamily)
             ? new TextParagraphStyle
             {
                 FontWeight = request.FontWeight,
@@ -3212,7 +3212,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         }
 
         var baseSize = fontSize > 0f ? fontSize : 14f;
-        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 500;
+        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 400;
         var baseLineHeight = style?.LineHeight ?? 0f;
         var family = style?.FontFamily;
         var align = style?.Alignment ?? TextAlignment.Left;
@@ -3351,7 +3351,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         if (end <= start) return 0;
 
         var baseSize = fontSize > 0f ? fontSize : 14f;
-        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 500;
+        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 400;
         var baseLineHeight = style?.LineHeight ?? 0f;
         var family = style?.FontFamily;
         var align = style?.Alignment ?? TextAlignment.Left;
@@ -3432,7 +3432,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         }
 
         var baseSize = fontSize > 0f ? fontSize : 14f;
-        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 500;
+        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 400;
         var baseLineHeight = style?.LineHeight ?? 0f;
         var family = style?.FontFamily;
         var hasConstraint = float.IsFinite(maxWidth) && maxWidth > 0f;
@@ -3626,7 +3626,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         EnsureFontsLoadedForParagraph(text, style);
 
         var baseSize = fontSize > 0f ? fontSize : 14f;
-        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 500;
+        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 400;
         var baseFontStyle = style?.FontStyle ?? TextFontStyle.Normal;
         var baseLineHeight = style?.LineHeight ?? 0f;
         var maxLines = style?.MaxLines ?? 0u;

@@ -5,7 +5,7 @@ public readonly record struct TextMeasureRequest(
     string Text,
     float FontSize,
     float MaxWidth = float.PositiveInfinity,
-    int FontWeight = 500,
+    int FontWeight = 400,
     float LineHeight = 0f,
     string? FontFamily = null);
 

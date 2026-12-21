@@ -117,7 +117,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
             _colorRgba = colorRgba;
             _layoutWidthQuarterPx = layoutWidthQuarterPx;
             _fontEpoch = fontEpoch;
-            _fontWeight = style?.FontWeight ?? 500;
+            _fontWeight = style is { FontWeight: > 0 } ? style.FontWeight : 400;
             _fontStyle = style?.FontStyle ?? TextFontStyle.Normal;
             _lineHeight = style?.LineHeight ?? 0f;
             _maxLines = style?.MaxLines ?? 0u;
@@ -734,7 +734,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
 
         if (effectivePlain.Length == 0)
         {
-            var tf = _fontManager.ResolveTypeface(style?.FontFamily, style?.FontWeight ?? 500, style?.FontStyle ?? TextFontStyle.Normal);
+            var tf = _fontManager.ResolveTypeface(style?.FontFamily, style is { FontWeight: > 0 } ? style.FontWeight : 400, style?.FontStyle ?? TextFontStyle.Normal);
             ComputeLineMetrics(tf, fontSize, style?.LineHeight ?? 0f, out var lineH, out var baseline, out var ideo, out _, out _);
             return new RichTextMetrics(
                 Width: 0f,
@@ -845,7 +845,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
             return cached;
         }
 
-        var style = request.FontWeight != 500 || request.LineHeight > 0f || !string.IsNullOrEmpty(request.FontFamily)
+        var style = request.FontWeight != 400 || request.LineHeight > 0f || !string.IsNullOrEmpty(request.FontFamily)
             ? new TextParagraphStyle
             {
                 FontWeight = request.FontWeight,
@@ -1732,7 +1732,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         TextParagraphStyle? style)
     {
         var baseSize = fontSize > 0f ? fontSize : 14f;
-        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 500;
+        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 400;
         var baseFontStyle = style?.FontStyle ?? TextFontStyle.Normal;
         var baseLineHeight = style?.LineHeight ?? 0f;
         var maxLines = style?.MaxLines ?? 0u;
@@ -2479,7 +2479,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
     private float MeasureSubstringWithSkia(ReadOnlySpan<char> slice, float fontSize, TextParagraphStyle? style)
     {
         if (slice.IsEmpty) return 0f;
-        var weight = style?.FontWeight ?? 500;
+        var weight = style is { FontWeight: > 0 } ? style.FontWeight : 400;
         var fStyle = style?.FontStyle ?? TextFontStyle.Normal;
         var tf = _fontManager.ResolveTypeface(style?.FontFamily, weight, fStyle);
         using var font = CreateSkFont(tf, fontSize);
