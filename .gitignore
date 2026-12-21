@@ -1,0 +1,18 @@
+# Whitelist-only ignore rules for the gh-pages branch.
+# Ignore all top-level entries except published static site assets and playground/.
+/*
+
+!.gitignore
+!.nojekyll
+!index.html
+!site.css
+!layers.svg
+!/playground/
+
+# Common OS / editor junk inside tracked directories
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
