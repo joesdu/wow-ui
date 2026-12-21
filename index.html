@@ -213,7 +213,16 @@
         </div>
 
         <div class="hero-prism-wrap">
-          <canvas id="hero-prism-canvas" width="560" height="515" aria-label="Interactive 3D WowUI Prism"></canvas>
+          <div class="hero-engine-stage" id="hero-engine-stage">
+            <div class="hero-engine-aura" aria-hidden="true"></div>
+            <img class="hero-engine-img"
+                 src="assets/hero-engine.png"
+                 width="520"
+                 height="520"
+                 decoding="async"
+                 fetchpriority="high"
+                 alt="WowUI Three-Layer Native GPU Engine: Declarative Components & Signal DAG, Pure C# Flexbox/Grid Layout, and NImpeller / Skwasm GPU Substrate" />
+          </div>
         </div>
       </div>
 
@@ -252,7 +261,7 @@
       <div class="wrap">
         <div class="section-center-head">
           <h2 data-zh="一套组件，六个平台" data-en="One Component Tree. Six Platforms.">一套组件，六个平台</h2>
-          <p data-zh="WowUI.Demo.Browser · 实时 Skwasm (SkiaSharp WASM) 渲染画布" data-en="WowUI.Demo.Browser · Live Skwasm (SkiaSharp WASM) Canvas">WowUI.Demo.Browser · 实时 Skwasm (SkiaSharp WASM) 渲染画布</p>
+          <p data-zh="WowUI Studio · 实时 Skwasm (SkiaSharp WASM) 三端响应式工作台" data-en="WowUI Studio · Live Skwasm (SkiaSharp WASM) Responsive Workspace">WowUI Studio · 实时 Skwasm (SkiaSharp WASM) 三端响应式工作台</p>
         </div>
 
         <div class="stage-controls">
@@ -295,7 +304,7 @@
             <div class="skwasm-shield" id="skwasm-shield" title="Click to interact">
               <span class="skwasm-shield-pill">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m4 4 7.07 17 2.51-7.39L21 11.07z"/></svg>
-                <span data-zh="点击解锁并直接操作 Skwasm 原生画布（按 T 换肤 / Space 计数 / L 切换 RTL）" data-en="Click to interact live with Skwasm Canvas (T Theme · Space Count · L RTL)">点击解锁并直接操作 Skwasm 原生画布（按 T 换肤 / Space 计数 / L 切换 RTL）</span>
+                <span data-zh="点击解锁并直接操作 Skwasm 响应式工作台（切换桌面/平板/手机布局、点击导航、图表与明暗换肤）" data-en="Click to interact live with WowUI Skwasm Workspace (Desktop/Tablet/Phone layouts, tabs, charts & theming)">点击解锁并直接操作 Skwasm 响应式工作台（切换桌面/平板/手机布局、点击导航、图表与明暗换肤）</span>
               </span>
             </div>
           </div>

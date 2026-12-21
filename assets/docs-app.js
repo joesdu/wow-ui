@@ -484,7 +484,7 @@
           </div>
         </div>
         <div style="display:flex;justify-content:center;">
-          <img src="layers.svg" width="156" height="146" alt="WowUI Layered Architecture" style="filter:drop-shadow(0 16px 32px rgba(56,189,248,0.22));" />
+          <img src="assets/hero-engine.png" width="170" height="170" alt="WowUI Layered Engine Architecture" style="filter:drop-shadow(0 16px 32px rgba(56,189,248,0.22));" />
         </div>
       </section>
 
