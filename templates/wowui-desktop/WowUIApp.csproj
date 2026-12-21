@@ -10,6 +10,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="WowUI.Desktop" Version="0.1.1" />
+    <PackageReference Include="WowUI.Desktop" Version="0.1.2" />
   </ItemGroup>
 </Project>

@@ -5,6 +5,33 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.1.2] - 2026-12-21
+
+Maintenance patch release fixing horizontal/vertical `linear-gradient` backgrounds drawing nothing on Vulkan NImpeller, cutting Windows desktop idle memory by 80–120 MB, adding a CPU-side LRU to `ImageSourceRegistry`, and landing zero-allocation hot paths, pixel-snapped crisp text, CSS-standard default font weight `400`, and minimize/tray memory trimming.
+
+### Added
+
+- **`ImageSourceRegistry` CPU LRU (#6)**: O(1) doubly-linked LRU with a default `64 MiB` budget (`<= 0` disables the cap), `SetMaxDecodedBytes` / `TryPeek` / `EvictionCount`, and `MaxImageCacheBytes` / `MaxTextureCacheBytes` on `WowUIDesktopOptions` / `WowUIDesktopSession`. GPU-resident textures are reused via `ImpellerTextureCache.TryGetResident` when the CPU copy has been evicted, avoiding blank images.
+- **Memory Trimming on Minimize / Tray**: `ImpellerRenderBackend.TrimCachesOnMinimize` (on by default) clears native paragraph/layer/path/blur-filter caches and snapshot pools when the swapchain is released at `0×0`; added `RenderFramePipeline.TrimMemory()`, `WowUIDesktopOptions.TrimMemoryOnMinimize`, and `WowUIDesktopSession.TrimMemory(clearGpuTextures, trimOsWorkingSet)`.
+- **Responsive Skwasm Workspace Demo**: `WowUI.Demo.Browser` gains a three-breakpoint responsive workspace demo with an embeddable host mode.
+
+### Changed
+
+- **Default Font Weight `400`**: Unspecified font weight fallbacks in `TextMeasureRequest`, `TextParagraphStyle`, `Typography`, `ImpellerRenderBackend`, and `SkiaWasmRenderBackend` changed from `500` to the CSS-standard `400`, so Windows DirectWrite no longer resolves body text to `Segoe UI Semibold`. Explicit `font-weight: 500/600` is unaffected.
+- **Windows DirectComposition Without D3D11 (#6)**: `Win32DirectCompositionSurface` now uses `DCompositionCreateDevice2` without creating an unused D3D11 device, sizes swapchains to the actual physical size, and only grows to 256 px buckets during interactive resizing (reclaimed on `WM_EXITSIZEMOVE`).
+- **Font Registration Without Duplicate Copies (#6)**: Removed the permanent `s_sharedFontBuffers` copy in `ImpellerFontRegistry`; custom fonts are registered from read-only memory-mapped files and built-in Windows system fonts resolve through Impeller's DirectWrite path.
+
+### Fixed
+
+- **Zero-Pixel Horizontal/Vertical Linear Gradients on Vulkan (#5)**: `LinearGradientBrush` now uses exact endpoints for `0°/90°/180°/270°`, and `ImpellerRenderBackend` snaps near-axis-aligned endpoints (`<= 1.5e-3`) to exact equality, avoiding an Impeller fast-path mismatch that produced degenerate sub-pixel geometry.
+- **Blurry Text at Fractional Coordinates**: Axis-aligned `DrawText` / `DrawLayer` are snapped to the physical pixel grid (layer cache keyed by scale).
+
+### Performance
+
+- Zero-allocation rich-paragraph cache hits, `MeasureTextCached` / `BuildFallbackChain`, and span-based `FontFallbackResolver.NormalizeFamilyName`; tighter native paragraph cache sweeping with `TrimMemory()`.
+- `NodeArena` inline `SmallClassAtomSet`, `SmallLegacyEventSlot`, `SmallRoutedListenerSlot`, and `SmallDataAttrSlot`; span-based `CssAtomRegistry` / `StyleSelector` attribute lookups; `ArenaStyleState` releases per-node style state on `NodeDestroyed`.
+- Measured Native AOT idle PrivateBytes on Windows 11: `Demo.Desktop` 279.0 → 195.9 MB, `Demo.Gallery` 293.0 → 171.4 MB.
+
 ## [0.1.1] - 2026-12-21
 
 Maintenance patch release fixing scoped stylesheet propagation for nested/dynamic `.wowui` child components, asynchronous image loading & preview textures in `AntImage` / `<img>`, automatic OS clipboard/IME/text-measurer ambient injection for desktop/mobile/browser inputs, and declarative CSS single-side borders, single-line ellipsis, gradients, and adaptive-width `AntSlider`.
