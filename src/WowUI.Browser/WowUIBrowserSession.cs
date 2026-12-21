@@ -103,6 +103,9 @@ public sealed class WowUIBrowserSession : IDisposable
 
     /// <summary>Raised whenever user input, theme switch, font load, resize, or reactive state requests a browser frame.</summary>
     public event Action? RenderRequested;
+            Context.ActiveTheme = _defaultTheme;
+            Context.ActiveStyleCache = _defaultStyleCache;
+            ThemeAmbient.Publish(Arena, in _defaultTheme, _defaultStyleCache);
 
     /// <summary>Raised right before <see cref="RenderFrame"/> ticks the pipeline.</summary>
     public event Action<double>? FrameStarting;
@@ -155,10 +158,9 @@ public sealed class WowUIBrowserSession : IDisposable
         {
             Context.ClearColorRgba = _defaultTheme.Alias.ColorBgContainer.Packed;
             Context.Foreground = _defaultTheme.Alias.ColorText;
-            if (RootComponent is IThemeableComponent themeable)
-            {
-                themeable.ApplyTheme(Arena, in _defaultTheme, _defaultStyleCache);
-            }
+            ThemeAmbient.Publish(Arena, in _defaultTheme, _defaultStyleCache);
+            Context.ActiveTheme = _defaultTheme;
+            Context.ActiveStyleCache = _defaultStyleCache;
         }
         else
         {
@@ -172,6 +174,19 @@ public sealed class WowUIBrowserSession : IDisposable
         SyncViewport(resolveTree: true);
     }
 
+
+            if (Context.ActiveTheme is { } activeTheme && Context.ActiveStyleCache is { } activeCache)
+            {
+                ThemeAmbient.Publish(Arena, in activeTheme, activeCache);
+            }
+            else
+            {
+                Context.ActiveTheme = _defaultTheme;
+                Context.ActiveStyleCache = _defaultStyleCache;
+                Context.ClearColorRgba = _defaultTheme.Alias.ColorBgContainer.Packed;
+                Context.Foreground = _defaultTheme.Alias.ColorText;
+                ThemeAmbient.Publish(Arena, in _defaultTheme, _defaultStyleCache);
+            }
     /// <summary>Resizes the logical browser viewport and <c>devicePixelRatio</c> and marks the scene dirty.</summary>
     public void Resize(float logicalWidth, float logicalHeight, float devicePixelRatio)
     {

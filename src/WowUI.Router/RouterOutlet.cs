@@ -200,14 +200,29 @@ public sealed class RouterOutlet : WowComponent, IThemeableComponent
 
         if (_hasExplicitTheme && _lastStyleCache is not null)
         {
-            themeable.ApplyTheme(arena, in _lastTheme, _lastStyleCache);
+            if (!ThemeAmbient.IsApplied(arena, themeable, in _lastTheme, _lastStyleCache))
+            {
+                themeable.ApplyTheme(arena, in _lastTheme, _lastStyleCache);
+            }
             return;
         }
 
         var hostCtx = WowRouter.TryGetHostContext(arena);
         if (hostCtx is { ActiveTheme: { } activeTheme, ActiveStyleCache: { } activeCache })
         {
-            themeable.ApplyTheme(arena, in activeTheme, activeCache);
+            if (!ThemeAmbient.IsApplied(arena, themeable, in activeTheme, activeCache))
+            {
+                themeable.ApplyTheme(arena, in activeTheme, activeCache);
+            }
+            return;
+        }
+
+        if (ThemeAmbient.TryGet(arena, out var ambientTheme, out var ambientCache) && ambientCache is not null)
+        {
+            if (!ThemeAmbient.IsApplied(arena, themeable, in ambientTheme, ambientCache))
+            {
+                themeable.ApplyTheme(arena, in ambientTheme, ambientCache);
+            }
         }
     }
 

@@ -246,6 +246,18 @@ public abstract class AntComponentBase : WowComponent, IAntdCascadeThemedCompone
                 themedChild.ApplyTheme(arena, in theme, cache);
             }
         }
+        else if (child is IThemeableComponent themeableChild)
+        {
+            themeableChild.ApplyTheme(arena, in theme, cache);
+        }
+        else
+        {
+            var nested = child.MountedChildren;
+            for (var i = 0; i < nested.Count; i++)
+            {
+                CascadeChildTheme(nested[i], arena, in theme, cache, config);
+            }
+        }
     }
 
     /// <summary>Registers this component's own scoped stylesheet in <paramref name="arena"/> and updates theme-dependent layout.</summary>

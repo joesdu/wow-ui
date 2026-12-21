@@ -129,6 +129,9 @@ public sealed partial class WowUIDesktopSession : IDisposable
         if (DevToolsFeature.IsSupported || HotReloadFeature.IsSupported)
         {
             _devToolsAttachment = services.GetService(typeof(IWowUIDeveloperToolsRuntime)) is IWowUIDeveloperToolsRuntime runtime
+            Context.ActiveTheme = _defaultTheme;
+            Context.ActiveStyleCache = _defaultStyleCache;
+            ThemeAmbient.Publish(Arena, in _defaultTheme, _defaultStyleCache);
                 ? runtime.Attach(this, isPrimaryWindow: !_ownsDedicatedScheduler)
                 : null;
             if (DevToolsFeature.IsSupported && _devToolsAttachment is not null)
@@ -314,10 +317,9 @@ public sealed partial class WowUIDesktopSession : IDisposable
         {
             Context.ClearColorRgba = _defaultTheme.Alias.ColorBgContainer.Packed;
             Context.Foreground = _defaultTheme.Alias.ColorText;
-            if (RootComponent is IThemeableComponent themeable)
-            {
-                themeable.ApplyTheme(Arena, in _defaultTheme, _defaultStyleCache);
-            }
+            ThemeAmbient.Publish(Arena, in _defaultTheme, _defaultStyleCache);
+            Context.ActiveTheme = _defaultTheme;
+            Context.ActiveStyleCache = _defaultStyleCache;
         }
         else
         {
@@ -331,6 +333,19 @@ public sealed partial class WowUIDesktopSession : IDisposable
         SyncViewport(resolveTree: true);
         if (DevToolsFeature.IsSupported || HotReloadFeature.IsSupported)
         {
+
+            if (Context.ActiveTheme is { } activeTheme && Context.ActiveStyleCache is { } activeCache)
+            {
+                ThemeAmbient.Publish(Arena, in activeTheme, activeCache);
+            }
+            else
+            {
+                Context.ActiveTheme = _defaultTheme;
+                Context.ActiveStyleCache = _defaultStyleCache;
+                Context.ClearColorRgba = _defaultTheme.Alias.ColorBgContainer.Packed;
+                Context.Foreground = _defaultTheme.Alias.ColorText;
+                ThemeAmbient.Publish(Arena, in _defaultTheme, _defaultStyleCache);
+            }
             var effectiveTheme = ResolveEffectiveTheme();
             _devToolsAttachment?.OnThemeApplied(in effectiveTheme);
         }

@@ -100,6 +100,12 @@ public sealed class WowUIMobileSession : IDisposable
     public event Action<double>? FrameStarting;
 
     /// <summary>Raised after every non-skipped frame.</summary>
+        else
+        {
+            Context.ActiveTheme = _defaultTheme;
+            Context.ActiveStyleCache = _defaultStyleCache;
+            ThemeAmbient.Publish(Arena, in _defaultTheme, _defaultStyleCache);
+        }
     public event Action<FrameMetrics>? FrameRendered;
 
     /// <summary>Raised whenever hardware safe-area or virtual-keyboard insets change.</summary>
@@ -153,10 +159,9 @@ public sealed class WowUIMobileSession : IDisposable
         {
             Context.ClearColorRgba = _defaultTheme.Alias.ColorBgContainer.Packed;
             Context.Foreground = _defaultTheme.Alias.ColorText;
-            if (RootComponent is IThemeableComponent themeable)
-            {
-                themeable.ApplyTheme(Arena, in _defaultTheme, _defaultStyleCache);
-            }
+            ThemeAmbient.Publish(Arena, in _defaultTheme, _defaultStyleCache);
+            Context.ActiveTheme = _defaultTheme;
+            Context.ActiveStyleCache = _defaultStyleCache;
         }
         else
         {
@@ -170,6 +175,19 @@ public sealed class WowUIMobileSession : IDisposable
         if (Context.Direction is { } dir)
         {
             var rootStyle = StyleResolver.GetInlineStyle(Arena, Context.Root) ?? new StyleDeclaration();
+
+            if (Context.ActiveTheme is { } activeTheme && Context.ActiveStyleCache is { } activeCache)
+            {
+                ThemeAmbient.Publish(Arena, in activeTheme, activeCache);
+            }
+            else
+            {
+                Context.ActiveTheme = _defaultTheme;
+                Context.ActiveStyleCache = _defaultStyleCache;
+                Context.ClearColorRgba = _defaultTheme.Alias.ColorBgContainer.Packed;
+                Context.Foreground = _defaultTheme.Alias.ColorText;
+                ThemeAmbient.Publish(Arena, in _defaultTheme, _defaultStyleCache);
+            }
             rootStyle.Direction = dir;
             StyleResolver.SetInlineStyle(Arena, Context.Root, rootStyle);
         }

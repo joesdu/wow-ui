@@ -96,15 +96,11 @@ public sealed class AntDesignSystem : IWowUIDesignSystem
         context.Foreground = theme.Alias.ColorText;
 
         AntdFullThemeRegistry.RegisterAllSheets(context.Arena, in theme, _provider.StyleCache, _provider);
-        switch (rootComponent)
+        if (rootComponent is IAntdThemedComponent antd)
         {
-            case IAntdThemedComponent antd:
-                antd.ApplyTheme(context.Arena, _provider);
-                break;
-            case IThemeableComponent themeable:
-                themeable.ApplyTheme(context.Arena, in theme, _provider.StyleCache);
-                break;
+            antd.ApplyTheme(context.Arena, _provider);
         }
+        ThemeAmbient.Publish(context.Arena, in theme, _provider.StyleCache);
     }
 
     public CursorKind? ResolveCursor(NodeArena arena, NodeId node)

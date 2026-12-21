@@ -476,6 +476,18 @@ public abstract class ArcComponentBase : WowComponent, IArcCascadeThemedComponen
                 themedChild.ApplyTheme(arena, in theme, cache);
             }
         }
+        else if (child is IThemeableComponent themeableChild)
+        {
+            themeableChild.ApplyTheme(arena, in theme, cache);
+        }
+        else
+        {
+            var nested = child.MountedChildren;
+            for (var i = 0; i < nested.Count; i++)
+            {
+                CascadeChildTheme(nested[i], arena, in theme, cache, config);
+            }
+        }
     }
 
     protected abstract void RegisterOwnStyleSheet(

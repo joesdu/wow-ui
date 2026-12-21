@@ -125,6 +125,7 @@ public abstract class WowComponent : IDisposable
         {
             arena.InsertBefore(parent, RootNode, insertBefore);
         }
+        arena.NotifyComponentMounted(this);
         OnMounted();
         InvokeOnMountedAsync();
         return RootNode;
@@ -153,6 +154,7 @@ public abstract class WowComponent : IDisposable
         {
             arena.InsertBefore(parent, RootNode, insertBefore);
         }
+        arena.NotifyComponentMounted(this);
         OnMounted();
         InvokeOnMountedAsync();
         return RootNode;
@@ -388,7 +390,14 @@ public abstract class WowComponent : IDisposable
             }
             finally
             {
-                _disposables.Dispose();
+                try
+                {
+                    _disposables.Dispose();
+                }
+                finally
+                {
+                    arena.NotifyComponentUnmounting(this);
+                }
             }
             return;
         }
@@ -411,6 +420,7 @@ public abstract class WowComponent : IDisposable
                 }
                 finally
                 {
+                    arena.NotifyComponentUnmounting(this);
                     RootNode = NodeId.None;
                     arena.DestroySubtree(root);
                 }

@@ -146,10 +146,7 @@ public sealed class AntDesignMobileDesignSystem : IWowUIDesignSystem
         if (rootComponent is not null)
         {
             AdmThemeRegistry.ApplyThemeTree(rootComponent, context.Arena, in theme, _config.StyleCache);
-            if (rootComponent is IThemeableComponent themeable and not IAdmComponent)
-            {
-                themeable.ApplyTheme(context.Arena, in theme, _config.StyleCache);
-            }
         }
+        ThemeAmbient.Publish(context.Arena, in theme, _config.StyleCache);
     }
 }

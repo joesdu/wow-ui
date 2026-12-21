@@ -106,6 +106,10 @@ public static partial class AdmThemeRegistry
         {
             adm.ApplyTheme(arena, in theme, cache);
         }
+        else if (root is IThemeableComponent themeable)
+        {
+            themeable.ApplyTheme(arena, in theme, cache);
+        }
 
         var children = root.MountedChildren;
         for (var i = 0; i < children.Count; i++)

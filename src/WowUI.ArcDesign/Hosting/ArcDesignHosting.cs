@@ -130,14 +130,10 @@ public sealed class ArcDesignSystem : IWowUIDesignSystem
         context.Foreground = arcToken.Foreground;
 
         ArcFullThemeRegistry.RegisterAllSheets(context.Arena, in theme, _provider.StyleCache, _provider);
-        switch (rootComponent)
+        if (rootComponent is IArcThemedComponent arc)
         {
-            case IArcThemedComponent arc:
-                arc.ApplyTheme(context.Arena, _provider);
-                break;
-            case IThemeableComponent themeable:
-                themeable.ApplyTheme(context.Arena, in theme, _provider.StyleCache);
-                break;
+            arc.ApplyTheme(context.Arena, _provider);
         }
+        ThemeAmbient.Publish(context.Arena, in theme, _provider.StyleCache);
     }
 }

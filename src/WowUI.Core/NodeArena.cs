@@ -97,12 +97,29 @@ public sealed class NodeArena
     private NodeId _focusedInputNode = NodeId.None;
     private int _listenerMutationVersion;
     private int _hoverTransitionVersion;
+    private List<WowComponent>? _mountedComponents;
 
     /// <summary>
     /// Internal lightweight hook notified whenever a live node is destroyed via <see cref="DestroySubtree"/>,
     /// allowing Arena-bound services (such as <see cref="FocusManager"/>) to release per-node state immediately.
     /// </summary>
     internal event Action<NodeId>? NodeDestroyed;
+
+    /// <summary>
+    /// Raised immediately after a <see cref="WowComponent"/> attaches its <see cref="WowComponent.RootNode"/>
+    /// to this arena (before <see cref="WowComponent.OnMounted"/> runs), allowing ambient services such as
+    /// theme propagation to initialize both static and dynamically mounted child components automatically.
+    /// </summary>
+    public event Action<NodeArena, WowComponent>? ComponentMounted;
+
+    /// <summary>
+    /// Raised when a <see cref="WowComponent"/> unmounts from this arena.
+    /// </summary>
+    public event Action<NodeArena, WowComponent>? ComponentUnmounting;
+
+    /// <summary>Live <see cref="WowComponent"/> instances currently mounted in this arena.</summary>
+    public IReadOnlyList<WowComponent> MountedComponents
+        => _mountedComponents is not null ? _mountedComponents : Array.Empty<WowComponent>();
 
     private readonly Stack<int> _freeSlots = new();
     private int _nextSlot = 1; // slot 0 reserved for NodeId.None
@@ -1250,6 +1267,34 @@ public sealed class NodeArena
         }
 
         return false;
+    }
+
+    internal void NotifyComponentMounted(WowComponent component)
+    {
+        _mountedComponents ??= new List<WowComponent>(16);
+        _mountedComponents.Add(component);
+        ComponentMounted?.Invoke(this, component);
+    }
+
+    internal void NotifyComponentUnmounting(WowComponent component)
+    {
+        if (_mountedComponents is not null)
+        {
+            for (var i = _mountedComponents.Count - 1; i >= 0; i--)
+            {
+                if (ReferenceEquals(_mountedComponents[i], component))
+                {
+                    var last = _mountedComponents.Count - 1;
+                    if (i != last)
+                    {
+                        _mountedComponents[i] = _mountedComponents[last];
+                    }
+                    _mountedComponents.RemoveAt(last);
+                    break;
+                }
+            }
+        }
+        ComponentUnmounting?.Invoke(this, component);
     }
 
     private void CleanupPointerTrackingOnDestroy(NodeId destroyed, NodeId parent)

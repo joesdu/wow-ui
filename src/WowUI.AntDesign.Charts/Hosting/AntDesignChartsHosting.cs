@@ -296,9 +296,11 @@ public sealed class AntDesignChartsDesignSystem : IWowUIDesignSystem
             case ChartCanvasBase chart:
                 chart.ApplyTheme(context.Arena, in theme, cache);
                 break;
-            case IThemeableComponent themeable when _ownsHostSurface:
-                themeable.ApplyTheme(context.Arena, in theme, cache);
-                break;
+        }
+
+        if (_ownsHostSurface)
+        {
+            ThemeAmbient.Publish(context.Arena, in theme, cache);
         }
     }
 }

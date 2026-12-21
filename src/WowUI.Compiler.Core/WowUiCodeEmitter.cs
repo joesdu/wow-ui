@@ -219,6 +219,7 @@ public static class WowUiCodeEmitter
                 AppendLf(sb, "    {");
                 sb.Append("        var token = ").Append(builtInThemeExpr).Append(";\n");
                 AppendLf(sb, "        ApplyTheme(arena, in theme, in token, cache, 0u);");
+                AppendLf(sb, "        global::WowUI.Style.ThemeAmbient.CascadeChildren(this, arena, in theme, cache);");
                 AppendLf(sb, "    }");
                 sb.Append('\n');
             }
